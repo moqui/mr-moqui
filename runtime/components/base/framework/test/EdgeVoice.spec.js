@@ -206,7 +206,10 @@ feature("the edge node's engine blocks a source for itself only, and notes a tru
         const config = as(ADMIN, "org.moqui.call.VoiceServices.get#EngineConfig", {})
         const handed = (config.blockedSourceList || []).filter((row) => String(row.sourceAddress).includes(SOURCE)).length
         forget()
-        const status = () => sys(() => ec.entity.find("moqui.call.VoiceTrunk").condition("voiceTrunkId", trunkId).one()).statusId
+        // the engine's report is the trunk's VoiceTrunkState (D4): the trunk's own row is not rewritten
+        const status = () => sys(() => ec.entity.find("moqui.call.VoiceTrunkState").condition("voiceTrunkId", trunkId).one())?.statusId ?? null
+        const stamp = () => String(sys(() => ec.entity.find("moqui.call.VoiceTrunk").condition("voiceTrunkId", trunkId).one()).lastUpdatedStamp)
+        const stampBefore = stamp()
         const before = status()
         as("_edge_", "org.moqui.call.VoiceServices.note#TrunkStatus", {voiceTrunkId: trunkId, status: "failed", errorText: "x",
             instanceId: OTHER_NODE})
@@ -220,6 +223,7 @@ feature("the edge node's engine blocks a source for itself only, and notes a tru
         as("_edge_", "org.moqui.call.VoiceServices.note#TrunkStatus", {voiceTrunkId: trunkId, status: "failed", errorText: "x",
             instanceId: EDGE_NODE})
         const afterOwn = status()
+        const stampAfter = stamp()
         as("_edge_", "org.moqui.call.VoiceServices.note#TrunkStatus", {voiceTrunkId: trunkId, status: "ok", instanceId: EDGE_NODE})
         nodesUp()
         // an edge block that has ended goes at the next report; a local row stays in the admin list beside the edge's
@@ -230,9 +234,9 @@ feature("the edge node's engine blocks a source for itself only, and notes a tru
         const ended = sys(() => ec.entity.find(AUTH).condition("sourceAddress", "edge:198.51.100.92").count())
         const listed = (as(ADMIN, "org.moqui.call.VoiceServices.find#AuthBlocks", {}).blockList || []).map((row) => row.sourceAddress)
         sys(() => ec.entity.find(AUTH).condition("sourceAddress", "in", ["198.51.100.93", "edge:" + SOURCE]).deleteAll())
-        return {elsewhere, blocked, kept, handed, before, afterElsewhere, besideOwnEngine, afterOwn, ended, listed}
+        return {elsewhere, blocked, kept, handed, before, afterElsewhere, besideOwnEngine, afterOwn, stampBefore, stampAfter, ended, listed}
     },
-    then({elsewhere, blocked, kept, handed, before, afterElsewhere, besideOwnEngine, afterOwn, ended, listed}) {
+    then({elsewhere, blocked, kept, handed, before, afterElsewhere, besideOwnEngine, afterOwn, stampBefore, stampAfter, ended, listed}) {
         elsewhere.blocked == false
         blocked.blocked == true
         kept.length == 1
@@ -241,6 +245,7 @@ feature("the edge node's engine blocks a source for itself only, and notes a tru
         afterElsewhere == before
         besideOwnEngine == before
         afterOwn == "VtsFailed"
+        stampAfter == stampBefore
         ended == 0
         listed.includes("198.51.100.93")
         listed.includes("edge:198.51.100.91")
@@ -269,10 +274,10 @@ feature("each number's fallback: a user's mobile then a message, a ring group's 
     then({first, again, rows, changed, after}) {
         first.errors == ""
         Number(again.writtenCount) == 0
-        rows[USER_NUMBER].voicemailFlag == "Y"
+        rows[USER_NUMBER].isVoicemail == "Y"
         rows[USER_NUMBER].forwardNumber == MOBILE
         rows[USER_NUMBER].voiceTrunkId == trunkId
-        rows[GROUP_NUMBER].voicemailFlag == "N"
+        rows[GROUP_NUMBER].isVoicemail == "N"
         rows[GROUP_NUMBER].forwardNumber == "+15550168888"
         // the limits the edge node holds the forwards to: the user's at once and a day (the policy's defaults), and
         // the deployment's for a ring group
@@ -283,7 +288,7 @@ feature("each number's fallback: a user's mobile then a message, a ring group's 
         rows[MENU_NUMBER] == null
         Number(changed.writtenCount) == 1
         after.forwardNumber == null
-        after.voicemailFlag == "Y"
+        after.isVoicemail == "Y"
     }
 })
 
@@ -353,9 +358,12 @@ feature("a phone's digest answer is checked here: matched, noted for the edge no
         const check = (fields) => as("_edge_", "org.moqui.call.SipDeviceServices.check#SipDeviceDigest", fields)
         const wrong = check(Object.assign({}, answer, {response: "f".repeat(64)}))
         const otherRealm = check(Object.assign({}, answer, {realm: "moqui"}))
-        const before = sys(() => ec.entity.find("moqui.call.SipDevice").condition("sipDeviceId", auth.sipDeviceId).one()).edgeDigestDate
+        const deviceStamp = () => String(sys(() => ec.entity.find("moqui.call.SipDevice").condition("sipDeviceId", auth.sipDeviceId).one()).lastUpdatedStamp)
+        const stampBefore = deviceStamp()
+        const before = sys(() => ec.entity.find("moqui.call.SipDeviceState").condition("sipDeviceId", auth.sipDeviceId).one())?.edgeDigestDate
         const right = check(answer)
-        const after = sys(() => ec.entity.find("moqui.call.SipDevice").condition("sipDeviceId", auth.sipDeviceId).one()).edgeDigestDate
+        const after = sys(() => ec.entity.find("moqui.call.SipDeviceState").condition("sipDeviceId", auth.sipDeviceId).one())?.edgeDigestDate
+        const stampAfter = deviceStamp()
         // the same answer again, and a right one on a nonce made long ago: an answer the edge node kept signs nobody in
         const replayed = check(answer)
         const nextCount = check(signed(nonce, "00000002"))
@@ -368,10 +376,11 @@ feature("a phone's digest answer is checked here: matched, noted for the edge no
             expiresDate: Date.now() + 60000})
         const kept = sys(() => ec.entity.find("moqui.call.SipRegistration").condition("sipRegistrationId", "edge-voice-spec-reg").one())
         sys(() => ec.entity.find("moqui.call.SipRegistration").condition("sipRegistrationId", "edge-voice-spec-reg").deleteAll())
-        return {made, wrong, otherRealm, before, right, after, replayed, nextCount, old, auth, elsewhere, own, kept}
+        return {made, wrong, otherRealm, before, right, after, stampBefore, stampAfter, replayed, nextCount, old, auth, elsewhere, own, kept}
     },
-    then({made, wrong, otherRealm, before, right, after, replayed, nextCount, old, auth, elsewhere, own, kept}) {
+    then({made, wrong, otherRealm, before, right, after, stampBefore, stampAfter, replayed, nextCount, old, auth, elsewhere, own, kept}) {
         made.errors == ""
+        stampAfter == stampBefore
         made.domain == EDGE_REALM
         made.registrarEnabled == true
         wrong.matched == false
@@ -408,7 +417,7 @@ feature("while phones are off at the edge, its digest answers match nothing, it 
         const regRow = (id) => sys(() => ec.entity.find("moqui.call.SipRegistration").condition("sipRegistrationId", id).one())
         // the right answer while phones are off, then the same answer once they are on again: the switch alone refused it
         const offCheck = off(check)
-        const noted = sys(() => ec.entity.find("moqui.call.SipDevice").condition("sipDeviceId", auth.sipDeviceId).one()).edgeDigestDate
+        const noted = sys(() => ec.entity.find("moqui.call.SipDeviceState").condition("sipDeviceId", auth.sipDeviceId).one())?.edgeDigestDate
         const onCheck = check()
         const kept = store({change: "added", sipRegistrationId: "edge-voice-spec-off-1"})
         const added = off(() => store({change: "added", sipRegistrationId: "edge-voice-spec-off-2"}))

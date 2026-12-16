@@ -41,15 +41,17 @@ function ensureUser(userId, username, userFullName) {
     )
     account.update()
 }
-// one current membership row of the user's in the group, of the fixed date: any other row of theirs there removed first
+// one current membership row of the user's in the group, of the fixed date and with the ID the walk ends it by: any other
+// row of theirs there removed first
 function member(userGroupId, userId, fromDate) {
     const rows = Array.from(find("moqui.security.UserGroupMember").condition({userGroupId, userId}).list())
-    const current = rows.find(row => row.thruDate == null && (!fromDate || ec.user.timestampMillis(row.fromDate) === fromDate.getTime()))
+    const userGroupMemberId = userGroupId + "_" + userId
+    const current = rows.find(row => row.userGroupMemberId === userGroupMemberId && row.thruDate == null && (!fromDate || ec.user.timestampMillis(row.fromDate) === fromDate.getTime()))
     if (current && rows.length === 1) return
     find("moqui.security.UserGroupMember").condition({userGroupId, userId}).deleteAll()
     ec.entity
         .makeValue("moqui.security.UserGroupMember")
-        .setAll({userGroupId, userId, fromDate: fromDate || ec.user.nowTimestamp})
+        .setAll({userGroupMemberId, userGroupId, userId, fromDate: fromDate || ec.user.nowTimestamp})
         .create()
 }
 

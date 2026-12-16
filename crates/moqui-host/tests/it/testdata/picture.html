@@ -1,0 +1,96 @@
+<!doctype html>
+<html><head><title>Fixture</title><style>
+  body { margin: 0; font: 16px sans-serif; color: #000; background: #fff; }
+  .q-header { position: fixed; top: 0; left: 0; right: 0; height: 40px; background: #f00; }
+  #m-canvas { padding-top: 40px; height: 1400px; position: relative; }
+  .at { position: absolute; width: 150px; height: 50px; left: 10px; }
+  .red { background: #f00; color: #f00; }
+  .ok { background: #0a0; color: #fff; }
+  .right { left: 480px; height: 44px; overflow: hidden; box-sizing: border-box; border: 0; margin: 0; padding: 0; font-size: 6px; }
+  .drawn::before { content: "x"; display: block; height: 44px; visibility: visible; background: #f00; }
+  .slow { transition: all 5s; visibility: visible; }
+</style></head><body>
+<!-- every kind of what may not go to AI is pure red, and what may be seen is green -->
+<div id="apps-root"><div class="q-header">A frame</div><div id="m-canvas">
+  <div class="at ok" style="top: 50px" id="seen">Seen</div>
+  <div data-ai-opt-out="section" style="display: contents"><div class="at red slow" style="top: 110px; visibility: visible !important" id="section">A section</div><b class="red">loose text</b></div>
+  <div data-ai-opt-out="field" data-ai-field="ssn" style="display: contents"><label class="q-field at red" style="top: 170px"><input class="red" name="ssn" value="123"></label></div>
+  <label class="q-field at red" style="top: 230px" id="password"><span class="q-field__label">Password</span><input class="red" type="password" value="abc"></label>
+  <label class="q-field at red" style="top: 290px"><span class="q-field__label">API key</span><input class="red" name="apiKey" value="abc"><b class="red">chosen</b></label>
+  <p class="at red" style="top: 350px; margin: 0">Access token: abc123def</p>
+  <div class="at red" style="top: 410px" data-assist-self="terminal">A terminal</div>
+  <div class="at red" style="top: 470px" data-assist-self="assist">Assist</div>
+  <iframe class="at red" style="top: 530px; border: 0" srcdoc="<body style='background:#f00'>"></iframe>
+  <div class="at" style="top: 590px" id="host"></div>
+  <canvas class="at" style="top: 650px" id="chart" width="150" height="50"></canvas>
+  <!-- secrets in what has no secret name: values, long and nested text, a key of the conf, shadow roots -->
+  <label class="q-field at right red" style="top: 50px"><input class="red" name="note" value="password=SEEN-NOT-1"></label>
+  <textarea class="at right red" style="top: 100px" name="log">LONG token: SEEN-NOT-2</textarea>
+  <select class="at right red" style="top: 150px" name="pick"><option>one</option><option selected>secret=SEEN-NOT-3</option></select>
+  <pre class="at right red" style="top: 200px">LONG Authorization: Bearer SEEN-NOT-4-abcdefghijkl</pre>
+  <div class="at right" style="top: 250px"><i>1</i><i>2</i><i>3</i><i>4</i><i>5</i><i>6</i><i>7</i><b class="red">password: SEEN-NOT-5</b></div>
+  <div class="at right" style="top: 275px">Token: <i class="q-icon">visibility</i> <b class="red">SEEN-NOT-12</b></div>
+  <div class="at right" style="top: 300px"><div>Access token:</div><div class="red">under its name</div></div>
+  <div class="at right red" style="top: 350px" id="root1"></div>
+  <div class="at right red" style="top: 400px" id="root2"></div>
+  <div class="at right" style="top: 450px" id="root3"></div>
+  <div class="at right" style="top: 500px" id="root4"></div>
+  <div class="at right drawn" style="top: 550px" data-ai-opt-out="section">Drawn</div>
+  <div class="at right" style="top: 600px"><span data-ai-opt-out="section"><svg width="1" height="1"><rect id="shape" width="90" height="40" fill="#f00"></rect></svg></span><svg width="90" height="40"><use href="#shape"></use></svg></div>
+  <p class="at right red" style="top: 650px">badgeNo: SEEN-NOT-7</p>
+  <div id="late"></div>
+  <div class="at ok" style="top: 1300px" id="far" role="button">Far down</div>
+</div></div>
+<div class="q-menu" id="menu" style="position: fixed; left: 300px; top: 60px; width: 150px; height: 50px; background: #f00">An option</div>
+<div class="q-dialog" id="stray" style="position: fixed; left: 300px; top: 160px; width: 150px; height: 50px; background: #f00">Of no one</div>
+<div style="position: fixed; left: 300px; top: 260px; width: 150px; height: 50px; background: #f00" class="q-notification">A notice</div>
+<script>
+  const el = (id) => document.getElementById(id);
+  el("host").attachShadow({ mode: "open" }).innerHTML = '<div style="background:#f00;height:50px" data-ai-opt-out="section">In a shadow</div>';
+  document.querySelectorAll("textarea, pre").forEach((one) => { one.textContent = one.textContent.replace("LONG", "2026-12-15 INFO a line of the log. ".repeat(30)); });
+  const inRoot = (id, html, mode) => { const root = el(id).attachShadow({ mode: mode || "open" }); root.innerHTML = html; return root; };
+  inRoot("root1", "<p class='x' style='visibility: visible; background: #f00'>password: SEEN-NOT-8</p>");
+  inRoot("root2", "<input name='password' style='background: #f00' value='SEEN-NOT-9'>");
+  inRoot("root3", "<div data-ai-opt-out='section' style='background: #f00; height: 44px'>SEEN-NOT-10</div>", "closed");
+  inRoot("root4", "<div id='in'></div>").getElementById("in").attachShadow({ mode: "closed" }).innerHTML = "<div data-ai-opt-out='section' style='background: #f00; height: 44px'>SEEN-NOT-11</div>";
+  const paint = el("chart").getContext("2d"); paint.fillStyle = "#00f"; paint.fillRect(0, 0, 150, 50);
+  // one that draws a part to be kept, for a moment, as many milliseconds after its window changed its size as the query says
+  const resized = /^\?resized=(\d+)/.exec(location.search);
+  if (resized) window.addEventListener("resize", () => setTimeout(() => {
+    const part = document.createElement("div");
+    part.innerHTML = '<div class="at red" style="left:320px;top:700px" data-ai-opt-out="section">drawn late</div>';
+    el("m-canvas").appendChild(part);
+    setTimeout(() => part.remove(), 30);
+  }, Number(resized[1])));
+  // the page goes on changing: something to be kept comes and goes all the time, as does a part no one looked at
+  if (!resized) setInterval(() => { el("late").innerHTML = '<div class="at red" style="left:170px;top:110px" data-ai-opt-out="section">late</div><div class="at" style="left:170px;top:170px;background:#f00" data-ai-opt-out="field">' + Date.now() + "</div>"; }, 7);
+</script>
+<script>
+  // what js/WebrootAssistPage.js asks of js/WebrootAssist.js, which needs the whole client
+  window.moqui = { assist: { secretFields: () => null, isSecret: (name) => /password|secret|token|apikey/i.test(name), openDialogs: () => [],
+    // a form this render has, and none of the others asked for
+    valueText: (value) => String(value), gatherForms: () => [], follow: { locate: (target) => (target.domId === "Known" ? { ok: true, form: { vm: { fields: window.known } } } : { ok: false, reason: "none" }) } } };
+  window.known = { title: "As stored", status: "open" };
+</script>
+<script src="/js/WebrootAssistPage.js"></script>
+<script>
+  // the page's client as far as the reader asks: what Vue knows of the menu (made in the confidential field) and the screen
+  const field = document.querySelector("[data-ai-field]");
+  moqui.assist.vm = {
+    $: { subTree: { shapeFlag: 64, el: field.firstChild, children: [{ el: el("menu") }] } },
+    appRootPath: "", currentPath: location.pathname, currentPathList: ["x"], activeSubscreens: [{ pathName: "x" }],
+    loading: 0, currentLoadRequest: null, menuLoadGeneration: 0, menuAnswered: 0, ScreenTitle: "Fixture",
+    assistReach: ["m-canvas"], activeContainers: {}, $q: { dark: { set: (dark) => document.body.classList.toggle("body--dark", dark) } }
+  };
+  if (location.search === "?whole") el("m-canvas").setAttribute("data-ai-opt-out", "screen");
+  if (location.search === "?slow") moqui.assist.vm.loading = 1;
+  // what an agent reads of this same page
+  if (!location.search) fetch("/outline", { method: "POST", body: moqui.assist.page.outline({ maxChars: 60000 }).text });
+  if (location.search === "?broken") moqui.assist.page = null;
+  // nothing of it is kept but what comes later
+  if (resized) {
+    moqui.assist.vm.$.subTree = { shapeFlag: 0, children: [] };
+    document.querySelectorAll(".red, .right, [data-ai-opt-out], iframe, .q-menu, .q-dialog, .q-notification, #host, [data-assist-self]").forEach((one) => one.remove());
+  }
+</script>
+</body></html>

@@ -99,38 +99,43 @@ pub(crate) fn run(factory: &Arc<ExecutionContextFactory>, host: &str) -> Result<
         return Err(Error::new(format!("{host} is not set up with ACME")));
     };
     let instance = moqui_core::drain::instance_id(factory);
-    if !store::claim_lock(factory, host, &instance)? {
+    let Some(token) = store::claim_lock(factory, host, &instance)? else {
         return Err(Error::new(format!("another member of this cluster is ordering {host}")));
-    }
-    store::record(factory, host, &Outcome::Started)?;
-    acme.want();
-    let result = issue(factory, &name);
-    let recorded = match &result {
-        Ok(issued) => {
-            tracing::info!(
-                "ACME: {host} has a certificate from {} until {}",
-                issued.issuer,
-                jiff::Timestamp::from_millisecond(issued.not_after).map_or_else(|_| String::new(), |at| at.to_string())
-            );
-            store::record(
-                factory,
-                host,
-                &Outcome::Issued {
-                    issued: issued.issued,
-                    not_after: issued.not_after,
-                },
-            )
-        }
-        Err(err) => {
-            tracing::error!("ACME: ordering {host}'s certificate failed: {err}");
-            store::record(factory, host, &Outcome::Failed(err.message()))
-        }
     };
-    if let Err(err) = store::release_lock(factory, host, &instance) {
+    let outcome = (|| -> Result<(), Error> {
+        store::record(factory, host, &Outcome::Started)?;
+        acme.want();
+        let result = issue(factory, &name, &token);
+        store::check_lock(factory, host, &token)?;
+        let recorded = match &result {
+            Ok(issued) => {
+                tracing::info!(
+                    "ACME: {host} has a certificate from {} until {}",
+                    issued.issuer,
+                    jiff::Timestamp::from_millisecond(issued.not_after)
+                        .map_or_else(|_| String::new(), |at| at.to_string())
+                );
+                store::record(
+                    factory,
+                    host,
+                    &Outcome::Issued {
+                        issued: issued.issued,
+                        not_after: issued.not_after,
+                    },
+                )
+            }
+            Err(err) => {
+                tracing::error!("ACME: ordering {host}'s certificate failed: {err}");
+                store::record(factory, host, &Outcome::Failed(err.message()))
+            }
+        };
+        recorded?;
+        result.map(|_| ())
+    })();
+    if let Err(err) = store::release_lock(factory, host, &token) {
         tracing::error!("ACME: the order lock of {host} could not be released: {err}");
     }
-    recorded?;
-    result.map(|_| ())
+    outcome
 }
 
 /// [`run`] on a thread of its own, for the screen: its row shows the outcome.
@@ -196,7 +201,7 @@ pub(crate) fn directory_url(stored: &str) -> Result<String, Error> {
 }
 
 /// The steps of one order.
-fn issue(factory: &Arc<ExecutionContextFactory>, name: &NameRow) -> Result<Issued, Error> {
+fn issue(factory: &Arc<ExecutionContextFactory>, name: &NameRow, token: &str) -> Result<Issued, Error> {
     let host = name.host.clone();
     let directory = directory_url(&name.directory_url)?;
     let account_key = account_key(&seed()?)?;
@@ -240,6 +245,7 @@ fn issue(factory: &Arc<ExecutionContextFactory>, name: &NameRow) -> Result<Issue
             Ok::<_, Error>((account, order, digests))
         }
     })?;
+    store::check_lock(factory, &host, token)?;
     for digest in &digests {
         store::put_challenge(factory, &host, digest, CHALLENGE_OPEN, false)?;
     }
@@ -267,6 +273,7 @@ fn issue(factory: &Arc<ExecutionContextFactory>, name: &NameRow) -> Result<Issue
         issued: moqui_core::user::now_millis(),
         not_after,
     };
+    store::check_lock(factory, &host, token)?;
     store::save_certificate(factory, &host, &issued)?;
     Ok(issued)
 }

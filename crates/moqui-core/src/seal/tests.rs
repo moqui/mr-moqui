@@ -1003,7 +1003,7 @@ fn the_socket_pacing_and_tpm_program_settings_come_only_from_the_conf_files() {
             systemd-creds-command="/opt/creds"/></moqui-conf>"#,
     )
     .unwrap();
-    let from_files = SealConf::from_gate(&conf, &[]).unwrap();
+    let from_files = SealConf::from_gate(&conf, &[], &[]).unwrap();
     assert_eq!(
         (
             from_files.socket.as_str(),
@@ -1024,7 +1024,7 @@ fn the_socket_pacing_and_tpm_program_settings_come_only_from_the_conf_files() {
         set_by("seal@unseal-max-delay-seconds", Source::Environment),
         set_by("seal@systemd-creds-command", Source::DotEnv),
     ];
-    let overridden = SealConf::from_gate(&conf, &overrides).unwrap();
+    let overridden = SealConf::from_gate(&conf, &overrides, &[]).unwrap();
     assert_eq!(
         (
             overridden.socket.as_str(),

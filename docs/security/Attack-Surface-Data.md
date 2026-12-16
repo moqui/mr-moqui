@@ -42,6 +42,7 @@ For a find that qualifies, each filter set of the record is taken in turn:
 - An `applyCond` and a `filterMap` are evaluated over `ec.user.context` alone, in a context of their own: a name the screen or service running the find set is not seen (`crates/moqui-core/src/user/filter.rs`, `with_user_context`).
 - An `EntityFilter` applies to a find of its `entityName`, and to a find of a view that has that entity as a direct member. Other finds do not evaluate its `filterMap`.
 - On a view the condition goes on the alias of the filtered member field (`map_conditions`). With two members of the filtered entity aliased (two `Party` members), each member is held to the whole map on its own and the members' conditions are ANDed (`conditions_for`): `MANTLE_PRIVATE_CONTACT` becomes `(from is null or from = me) and (to is null or to = me)`, so a row with one shared party and one of the caller's own personal contacts is its owner's (SEC-DAT-11, fixed). With no such alias the find gets `1 = 0`, unless the set has `allowMissingAlias="Y"`, and then that field's condition is left out, logged as a warning the first time for each view and field (`filter.rs` `note_missing_alias`, SEC-DAT-11).
+- A view member marked `filter-through="ALIAS"` is held to the filter of the named member instead of its own, when a filter of the same find applies to that member's entity and that member is required (not `join-optional`); otherwise it keeps its own (`filtered_through`). It is for a shared header listed through its organization records: Mantle's payment book views join `Payment` through `PaymentOrganization`, so a seller holding a book of a group's shared payment (R26) lists it, while a direct find of `Payment` keeps the header's filter. The view must alias the named member's filtered fields, or an `allowMissingAlias` set leaves the row unfiltered.
 - An error while evaluating an `applyCond` or a `filterMap`, an unknown comparison, or a missing alias without `allowMissingAlias` adds `1 = 0` to the find and logs `entity filter failed closed`.
 - A null value in a `filterMap` is `IS NULL`. An empty list is `1 = 0`.
 
@@ -179,7 +180,7 @@ sealed under the SecretValue data key), or memory only.
 
 ### Encrypted fields
 
-`encrypt="true"` is on 65 field elements outside XML comments in `runtime/components`, which are 64 fields: `PartyIdentification.idValue` is declared in the entity and again in an `extend-entity`. No component other than these three has one. One more, `UserLoginHistory.passwordUsed`, is inside a comment.
+`encrypt="true"` is on 61 field elements outside XML comments in `runtime/components`, which are 60 fields: `PartyIdentification.idValue` is declared in the entity and again in an `extend-entity`. No component other than these three has one. One more, `UserLoginHistory.passwordUsed`, is inside a comment.
 
 - Base framework, 43 (`runtime/components/base/framework/entity/`):
   - `AgentEntities.xml`: `AgentPushConfig.token`, `.authenticationJson`, `AgentRemoteA2a.authJson`, `AgentMcpServer.authJson`, `AgentMcpUserToken.tokenJson`.
@@ -193,16 +194,23 @@ sealed under the SecretValue data key), or memory only.
   - `ServiceEntities.xml`: `SystemMessageRemote.password`, `.privateKey`, `.sharedSecret`, `.sendSharedSecret`.
   - `VaultEntities.xml`: `VaultDeviceMemory.memorySecret`. No other vault column is one: they hold ciphertext and signed records already.
   - `VoiceEntities.xml`: `VoiceTrunk.authJson`, `SipDeviceVerifier.ha1`. `XmppEntities.xml`: `XmppFastToken.token`, `XmppPushRegistration.optionsJson`.
-- mr-mantle, 16 (`runtime/components/addon/mr-mantle/entity/`):
-  - `account/MethodEntities.xml`: `BankAccount.accountNumber` (a plain number stored before is encrypted by `migrate#BankAccountNumbers` at a seed load), `CreditCard.cardNumber`, `.cardSecurityCode`, `GiftCard.cardNumber`, `.pinNumber`, `GiftCardFulfillment.cardNumber`, `.pinNumber`, `PaymentGatewayAccessToken.accessToken`. `account/BillingAndFinancialEntities.xml`: `FinancialAccount.finAccountCode`, `.finAccountPin`.
-  - `humanres/AbilityEntities.xml`: `PartyQualification.referenceNumber`. `humanres/PayrollEntities.xml`: `PayrollTaxProfile.profileValues`. `party/PartyEntities.xml`: `Person.mothersMaidenName`, `PartyIdentification.idValue` (again in `party/PartyAndAgreementExtensions.xml`). `work/CalendarEntities.xml`: `CalendarShare.publishToken`. `work/MeasurementAndRegistrationEntities.xml`: `EventRegistrationPolicy.entryCodeKey`.
+- mr-mantle, 12 (`runtime/components/addon/mr-mantle/entity/`):
+  - `account/MethodEntities.xml`: `BankAccount.accountNumber` (a plain number stored before is encrypted by `migrate#BankAccountNumbers` at a seed load), `CreditCard.cardNumber`, `.cardSecurityCode`, `PaymentGatewayAccessToken.accessToken`. `account/BillingAndFinancialEntities.xml`: `FinancialAccount.finAccountCode`, `.finAccountPin`.
+  - `humanres/AbilityEntities.xml`: `PartyQualification.referenceNumber`. `humanres/PayrollEntities.xml`: `PayrollTaxProfile.profileValues`. `party/PartyEntities.xml`: `Person.mothersMaidenName`, `PartyIdentification.idValue` (again in `party/PartyAndAgreementExtensions.xml`). `work/CalendarEntities.xml`: `CalendarShare.publishToken`. `work/MeasurementAndRegistrationEntities.xml`: `EventRegistrationOffer.entryCodeKey`.
 - dev-aide, 5 (`runtime/components/dev/dev-aide/entity/DevAideEntities.xml`): `DevAideServer.envPriorJson`, `.gatewayKey`, `.pendingVerifier`, `DevAideCredential.token`, `DevAideTaskSource.token`.
 
 Seven of them also have `enable-audit-log="update"`, so a change writes the old and the new value to `EntityAuditLog`, each encrypted again: `SystemMessageRemote.password`, `.privateKey`, `.sharedSecret`, `.sendSharedSecret`, `EmailServer.mailPassword`, `.smtpPassword` and `PartyIdentification.idValue`. Each copy is `v2` bound to `audit:<entity>`, the field, the audit row's own key (taken before the copy is sealed) and its side, old or new, so a copy put back into the live row, into another audit row or into the other column does not open; a copy longer than the column takes is never clipped, which would leave a ciphertext that opens to nothing: the row holds `_ENCRYPTED_VALUE_NOT_KEPT_:` and the copy's length (`field_rw.rs`, `audit_text`; plans/archive/Sealed-Secrets.md §3.2).
 
-Fields that hold a bank or tax identifier or a token and are neither encrypted nor hashed: `BankAccount.routingNumber`, `TaxAuthorityParty.partyTaxId`, `Employee.taxAccountNumbers` and `Employment.taxAccountNumbers`, `PartyCarrierAccount.accountNumber`, `PayPalAccount.expressCheckoutToken` (mr-mantle); `UserAccount.passwordHint`, `HttpSession.sessionToken`, `ResourceLock.lockToken` and `RecoveryAction.leaseToken` (base framework).
+Fields that hold a bank or tax identifier or a token and are neither encrypted nor hashed: `BankAccount.routingNumber`, `TaxAuthorityParty.partyTaxId`, `Employee.taxAccountNumbers` and `Employment.taxAccountNumbers` (mr-mantle); `UserAccount.passwordHint`, `HttpSession.sessionToken`, `ResourceLock.lockToken` and `RecoveryAction.leaseToken` (base framework).
 
 ### Where a decrypted value goes
+
+The entity audit writer stores primary keys by name in `EntityAuditLog.originalKeyJson` and copies fields
+marked `audit-identity="true"` into `businessIdentityJson`. Both columns hold plain text visible to readers
+of those audit rows. Use public identifiers only. The parser refuses encrypted business identifiers and the
+writer refuses an encrypted key or business identifier before constructing an audit row. Neither column
+contains a snapshot of other fields (`moqui-entity/src/entity/audit_identity.rs`,
+`identity_uses_the_complete_row_and_preserves_nulls`).
 
 The entity facade encrypts at each write and decrypts a `v2` value when its field is read, not when its row is read (`crates/moqui-entity/src/entity/field_rw.rs` `seal_read`, `open_sealed`; `value.rs` `EntityValue::get`, plans/archive/Sealed-Secrets.md §3.5). A find leaves each `v2` value as stored, bound to the entity and primary key it was read under, so a find that never reads an encrypted field decrypts nothing, and a value whose key fields a caller changes still opens under the key it was read with. What a read opened stays with that copy of the value: a clone, and each value the cache serves, opens again. A value in a format of Moqui Java is decrypted at the row read, until the rewrap moves it. A find that selects an encrypted field and not its primary key reads the key as well and drops it after taking it for the value; a view reads its member's key through an alias of it or of the field it is joined on (`FieldAlias::encrypt_key`), and a distinct or aggregate find of an encrypted field is refused. A write of a value read and not changed keeps a field's stored text: it opens under the row's key, so it is not encrypted again.
 

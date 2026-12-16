@@ -6,13 +6,15 @@
     const define = (name, value) => Object.defineProperty(g, name, { value, writable: true, configurable: true });
     const SPEC_FIELDS = ["agent", "surface", "user", "role", "tasks", "timeout", "requires", "setup", "cleanup"];
     const TASK_FIELDS = ["name", "start", "user", "role", "say", "turns", "approvals", "answers", "expect", "verify", "setup",
-        "cleanup", "timeout", "ignore", "judge"];
-    const TURN_FIELDS = ["say", "expect"];
+        "cleanup", "timeout", "ignore", "judge", "mode", "attach"];
+    const TURN_FIELDS = ["say", "attach", "expect"];
     const EXPECT_FIELDS = ["path", "parameters", "values", "answer", "answerNot", "called", "notCalled", "results",
         "held", "noWrite", "maxWrongCalls", "maxToolCalls", "questions", "state", "noInvented"];
     const SURFACES = ["drawer", "chat", "tui", "job", "a2a", "mcp"];
     // the work a task stands for, which the summary reports apart: app navigation and use, development, analysis
     const ROLES = ["nav", "dev", "analysis"];
+    // the mode the conversation starts in (docs/ai/Assist.md, Modes)
+    const MODES = ["manual", "plan"];
 
     const A = {};
     define("__agentEval", A);
@@ -48,10 +50,12 @@
             if (!task || typeof task !== "object") { A.errors.push(`${where} is not an object`); return; }
             checkFields(where, task, TASK_FIELDS);
             if (task.role && !ROLES.includes(task.role)) A.errors.push(`${where} role ${task.role} is not one of ${ROLES.join(", ")}`);
+            if (task.mode && !MODES.includes(task.mode)) A.errors.push(`${where} mode ${task.mode} is not one of ${MODES.join(", ")}`);
             if (typeof task.name !== "string" || !task.name) A.errors.push(`${where} needs a name`);
             else if (names.has(slug(task.name))) A.errors.push(`${where}: another task has the same name`);
             names.add(slug(task.name || ""));
             if (task.turns && task.say) A.errors.push(`${where} has both say and turns`);
+            if (task.turns && task.attach) A.errors.push(`${where} has both attach and turns; attach goes on a turn`);
             if (!task.turns && !task.say) A.errors.push(`${where} needs say or turns`);
             if (task.turns) {
                 if (!Array.isArray(task.turns) || !task.turns.length) A.errors.push(`${where}: turns is not an array of turns`);
@@ -85,6 +89,9 @@
         return null;
     };
 
+    // The files of a message: resource locations, one or a list.
+    const attached = (files) => (files == null ? [] : [].concat(files)).map(String);
+
     const start = (value) => {
         if (value == null) return null;
         if (typeof value === "string") return { path: value };
@@ -107,10 +114,12 @@
             slug: slug(task.name),
             start: start(task.start),
             user: task.user || null,
+            mode: task.mode || null,
             // the task's, else the spec's, else the dev agent's dev and any other's nav
             role: task.role || spec.role || (spec.agent === "dev" ? "dev" : "nav"),
-            turns: task.turns ? task.turns.map((turn) => ({ say: turn.say }))
-                : (Array.isArray(task.say) ? task.say : [task.say]).map((say) => ({ say: String(say) })),
+            turns: task.turns ? task.turns.map((turn) => ({ say: turn.say, attach: attached(turn.attach) }))
+                // with several messages the files go with the first
+                : (Array.isArray(task.say) ? task.say : [task.say]).map((say, at) => ({ say: String(say), attach: at ? [] : attached(task.attach) })),
             approvals: (task.approvals || []).map(approval).filter((answer) => answer != null),
             answers: (task.answers || []).map(String),
             timeout: task.timeout || null,

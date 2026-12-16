@@ -101,7 +101,7 @@ along with this software (see the LICENSE.md file). If not, see
         <actions><script><![CDATA[
             const out = ec.service.sync().name('org.moqui.chat.ChatScheduleServices.report#HeldFailure').parameters({
                 chatScheduledMessageId: chatScheduledMessageId || '', deviceId: deviceId || '', review: review === 'true' || review === true,
-                reasonCode: reasonCode || null, failText: failText || null}).call() || {}
+                reasonCode: reasonCode || null, lastError: lastError || null}).call() || {}
             ec.web.sendJsonResponse(ec.message.hasError() ? {reasonCode: out.reasonCode || null} : {failed: !!out.failed, reviewNeeded: !!out.reviewNeeded})
         ]]></script></actions>
         <default-response type="none"/>

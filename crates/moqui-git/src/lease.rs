@@ -12,12 +12,11 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Leases one cluster member holds on a named git resource (`moqui.resource.GitLease`; docs/interfaces/Git-Hosting.md,
-//! "Shared storage in a cluster"): the writers of an on-disk repository on shared storage, the pass of mirror fetches,
-//! a CI pool's starts, a fork against a delete. A lease is taken by one conditional `UPDATE` (or the row's first
-//! `INSERT`), a statement of its own committed at once on a reserve connection, so it holds on every database and
-//! whatever transaction the caller is in; it is renewed while held and lapses when its holder stops renewing (a
-//! member that died). Its times are the database's clock ([`db_now`]), not each member's.
+//! Leases in the `GitLease` scope of `moqui.server.NamedLock` protect writes to shared repositories, mirror fetches,
+//! CI pool starts and forks during a delete. See docs/interfaces/Git-Hosting.md, "Shared storage in a cluster".
+//! A conditional `UPDATE` claims the lease on an existing or newly inserted free row. The claim commits immediately
+//! on a reserve connection, independently of the caller's transaction. The holder renews the lease until it finishes.
+//! The database clock ([`db_now`]) determines when a lease lapses after renewals stop.
 //!
 //! **Fencing.** A holder that cannot renew (a lost database connection, a long pause) may find another member took
 //! the lease over. So a lease knows when it was last renewed, and is marked lost when a renewal changes no row or
@@ -39,14 +38,21 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock, Weak};
 use std::time::{Duration, Instant};
 
+use moqui_core::cluster::lock::{Name, ENTITY as LEASE};
 use moqui_core::context::Error;
-use moqui_core::entity::{Condition, EntityFacade};
+#[cfg(test)]
+use moqui_core::entity::Condition;
+use moqui_core::entity::EntityFacade;
 use moqui_core::transaction::TransactionManager;
+#[cfg(test)]
 use moqui_lib::object::Value;
 
+#[cfg(test)]
 use crate::conditional::{update_where, Commit};
 
-pub(crate) const LEASE: &str = "moqui.resource.GitLease";
+fn lease(name: &str) -> Name<'_> {
+    Name::new("GitLease", name)
+}
 
 /// How long a lease holds past its last renewal.
 pub(crate) const TTL: Duration = Duration::from_secs(60);
@@ -117,14 +123,6 @@ impl std::fmt::Debug for Lease {
             .field("holder", &self.held.holder)
             .finish()
     }
-}
-
-fn stamp(millis: i64) -> Value {
-    moqui_core::user::stamp_value(millis)
-}
-
-fn ttl_millis(ttl: Duration) -> i64 {
-    i64::try_from(ttl.as_millis()).unwrap_or(i64::MAX)
 }
 
 fn local_millis() -> i64 {
@@ -225,8 +223,13 @@ fn new_holder() -> String {
 
 /// Set `fields` on the lease row `name` when `condition` holds as well, a statement committed at once: how many rows
 /// changed.
+#[cfg(test)]
 fn update(entity: &EntityFacade, name: &str, fields: Vec<(&str, Value)>, condition: Condition) -> Result<u64, Error> {
-    let condition = Condition::and(vec![Condition::equals("leaseName", Value::string(name)), condition]);
+    let condition = Condition::and(vec![
+        Condition::equals("lockScope", Value::string("GitLease")),
+        Condition::equals("lockKey", Value::string(name)),
+        condition,
+    ]);
     update_where(entity, LEASE, &fields, &condition, Commit::Own)
 }
 
@@ -245,78 +248,20 @@ fn renew(entity: &EntityFacade, name: &str, holder: &str, ttl: Duration) -> Resu
     #[cfg(test)]
     tests::hold_renewal(name);
     let now = db_now_within(entity, Some(renew_limit(ttl)));
-    let condition = Condition::and(vec![
-        Condition::equals("leaseName", Value::string(name)),
-        Condition::equals("holderId", Value::string(holder)),
-        Condition::greater("leaseUntil", stamp(now)),
-    ]);
-    let changed = update_where(
-        entity,
-        LEASE,
-        &[("leaseUntil", stamp(now + ttl_millis(ttl)))],
-        &condition,
-        Commit::OwnWithin(renew_limit(ttl)),
-    )?;
-    Ok(changed > 0)
+    lease(name).renew_at(entity, holder, now, ttl, Some(renew_limit(ttl)))
 }
 
-/// One try at the lease `name` for `holder` for `ttl`: free, lapsed or its own. Whether it was taken.
 fn attempt(entity: &EntityFacade, name: &str, holder: &str, ttl: Duration) -> Result<bool, Error> {
-    let now = db_now(entity);
-    let free = Condition::or(vec![
-        Condition::is_null("holderId"),
-        Condition::less("leaseUntil", stamp(now)),
-        Condition::equals("holderId", Value::string(holder)),
-    ]);
-    let fields = vec![
-        ("holderId", Value::string(holder)),
-        ("leaseUntil", stamp(now + ttl_millis(ttl))),
-        ("takenDate", stamp(now)),
-    ];
-    if update(entity, name, fields.clone(), free.clone())? > 0 {
-        return Ok(true);
-    }
-    // no row yet: make it, free, then take it as any other; of two members making it at the same moment one row is
-    // made, and taken by one update
-    let there = entity
-        .find(LEASE)?
-        .eq("leaseName", Value::string(name))
-        .use_cache(false)
-        .disable_authz()
-        .count()?
-        > 0;
-    if there {
-        return Ok(false);
-    }
-    make_row(entity, name, now)?;
-    Ok(update(entity, name, fields, free)? > 0)
+    let owner =
+        moqui_core::context::ExecutionContext::with_current(|ec| moqui_core::cluster::instance_id(ec.factory()))
+            .flatten()
+            .unwrap_or_else(|| std::process::id().to_string());
+    lease(name).claim_at(entity, &owner, holder, db_now(entity), ttl)
 }
 
-/// Make the free row of the lease `name`, a statement of its own on a reserve connection, unless one is there: of two
-/// members making it at once, the second makes none. By an insert that does nothing on the key where the database
-/// has one (`ON CONFLICT DO NOTHING`), which holds without relying on the insert failing on the key (the in-memory test
-/// database keeps no keys); elsewhere an insert whose failure on the key is the other member's row.
+#[cfg(test)]
 fn make_row(entity: &EntityFacade, name: &str, now: i64) -> Result<(), Error> {
-    let columns = ["leaseName", "lastUpdatedStamp"];
-    let (sql, if_missing, tx) = entity.with_group(LEASE, |definition, dialect, _, tx| {
-        Ok(if moqui_db::sql::supports_insert_if_missing(dialect) {
-            (
-                moqui_db::sql::insert_if_missing(definition, dialect, &columns)?,
-                true,
-                tx.clone(),
-            )
-        } else {
-            (moqui_db::sql::insert(definition, dialect, &columns)?, false, tx.clone())
-        })
-    })?;
-    match tx.with_reserve(|conn| conn.execute(&sql, &[Value::string(name), stamp(now)])) {
-        Ok(_) => Ok(()),
-        Err(err) if if_missing => Err(err.into()),
-        Err(err) => {
-            tracing::debug!(lease = name, "a git lease row was made by another: {err}");
-            Ok(())
-        }
-    }
+    lease(name).ensure(entity, now)
 }
 
 /// Take the lease `name` now when no other holder has it; `None` when another does. Renewed every third of `ttl`
@@ -471,12 +416,7 @@ impl Drop for Held {
                 held.remove(&self.name);
             }
         });
-        let released = update(
-            &self.entity,
-            &self.name,
-            vec![("holderId", Value::Null), ("leaseUntil", Value::Null)],
-            Condition::equals("holderId", Value::string(&self.holder)),
-        );
+        let released = lease(&self.name).release(&self.entity, &self.holder);
         if let Err(err) = released {
             tracing::warn!(lease = %self.name, "a git lease was not let go (it lapses): {err}");
         }

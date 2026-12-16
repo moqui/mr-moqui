@@ -76,7 +76,8 @@ fn two_members_making_a_leases_row_at_once_make_one_and_one_holds_it() {
     let rows = entity
         .find(LEASE)
         .unwrap()
-        .eq("leaseName", Value::string(name))
+        .eq("lockScope", Value::string("GitLease"))
+        .eq("lockKey", Value::string(name))
         .use_cache(false)
         .disable_authz()
         .count()
@@ -113,8 +114,8 @@ fn a_lease_taken_over_fails_its_check_and_one_held_passes() {
     update(
         &entity,
         "t:fence",
-        vec![("holderId", Value::string("another-member"))],
-        Condition::is_not_null("holderId"),
+        vec![("leaseToken", Value::string("another-member"))],
+        Condition::is_not_null("leaseToken"),
     )
     .unwrap();
     let lost = lease.check().unwrap_err();
@@ -230,8 +231,8 @@ fn a_reentry_of_a_lost_lease_takes_it_again_in_the_database() {
     update(
         &entity,
         "t:relost",
-        vec![("holderId", Value::string("another-member"))],
-        Condition::is_not_null("holderId"),
+        vec![("leaseToken", Value::string("another-member"))],
+        Condition::is_not_null("leaseToken"),
     )
     .unwrap();
     assert!(outer.check().is_err(), "lost to another member");
@@ -242,8 +243,8 @@ fn a_reentry_of_a_lost_lease_takes_it_again_in_the_database() {
     update(
         &entity,
         "t:relost",
-        vec![("holderId", Value::Null), ("leaseUntil", Value::Null)],
-        Condition::is_not_null("holderId"),
+        vec![("leaseToken", Value::Null), ("leaseExpireDate", Value::Null)],
+        Condition::is_not_null("leaseToken"),
     )
     .unwrap();
     let again = try_take(&entity, "t:relost", TTL).unwrap().expect("free again");

@@ -86,14 +86,27 @@ pub struct FieldDefinition {
     /// `ai-opt-out`: the field's text reaches no model tool (Assist's data reads, `propose#AiFieldValue`, an
     /// approval's record; design-people PE-21).
     pub ai_opt_out: bool,
+    /// Include this plain business identifier on every audit row of the write.
+    pub audit_identity: bool,
     pub enable_audit_log: Option<String>,
     pub enable_localization: bool,
     pub create_only: bool,
     pub default_value: Option<String>,
     pub not_null: bool,
+    /// Hidden by default in the data tools. Storage and access stay unchanged.
+    pub deprecated: bool,
 }
 
 impl FieldDefinition {
+    /// Provenance on a stored row. A similarly named key or business field of another type is unaffected.
+    pub fn is_creation_stamp(&self) -> bool {
+        !self.is_pk
+            && matches!(
+                (self.name.as_str(), self.field_type.as_str()),
+                ("createdDate", "date-time") | ("createdByUserId", "id")
+            )
+    }
+
     /// True when the Java type is a string, which is when Java applies `UPPER()` for ignore-case.
     pub fn is_text(&self) -> bool {
         is_text_java_type(&self.java_type)
@@ -174,6 +187,14 @@ pub struct EntityDefinition {
     pub sequence_primary_prefix: Option<String>,
     pub sequence_primary_use_uuid: bool,
     pub sequence_secondary_padded_length: u64,
+    /// Retained for existing callers. The data tools hide it by default.
+    pub deprecated: bool,
+    /// Reproducible from a separate source. May be replaced under a new name during an upgrade.
+    pub rebuilt: bool,
+    /// Cluster or session state. Keys must still work for both versions during a rolling upgrade.
+    pub runtime: bool,
+    /// On status changes, read this field from the stored row. An empty value selects Default.
+    pub status_flow_field: Option<String>,
     pub optimistic_lock: bool,
     pub no_update_stamp: bool,
     pub has_dependents: bool,
@@ -281,6 +302,7 @@ impl EntityDefinition {
                 encrypt: alias.encrypt,
                 blind_index: alias.blind_index,
                 is_blind_index: alias.is_blind_index,
+                deprecated: alias.deprecated,
                 ai_opt_out: alias.ai_opt_out,
                 enable_localization: alias.enable_localization,
             })
@@ -291,6 +313,7 @@ impl EntityDefinition {
                 encrypt: field.encrypt,
                 blind_index: field.blind_index,
                 is_blind_index: is_blind_index_of(self, name),
+                deprecated: field.deprecated,
                 ai_opt_out: field.ai_opt_out,
                 enable_localization: field.enable_localization,
             })
@@ -823,7 +846,7 @@ fn extend_into(entity_node: &MNode, extend_node: &MNode) -> Result<(), Error> {
         let name = require_attr(&field, "name")?;
         if let Some(existing) = entity_node.first_named_attrs("field", &[("name", name.as_str())]) {
             // as Java, an extension may change a field it names again; a type changed this way is said, as it once
-            // narrowed a field the entity's own code writes wider (plans/Data-Model-Review.md, fault B12)
+            // narrowed a field the entity's own code writes wider (plans/archive/Data-Model-Review.md, fault B12)
             if let (Some(was), Some(now)) = (optional_attr(&existing, "type"), optional_attr(&field, "type")) {
                 if was != now {
                     tracing::warn!(
@@ -889,6 +912,14 @@ fn parse_entity(
     let (entity_name, package_name) = entity_identity(node)?;
     let full_name = format!("{package_name}.{entity_name}");
     let table_name = optional_attr(node, "table-name").unwrap_or_else(|| default_sql_name(&entity_name, legacy_names));
+    let rebuilt = is_true(node, "rebuilt");
+    let runtime = is_true(node, "runtime");
+    if rebuilt && runtime {
+        return Err(located(
+            node,
+            format!("entity {full_name} cannot be both rebuilt and runtime"),
+        ));
+    }
     let create_only = is_true(node, "create-only");
     let enable_audit_log = optional_attr(node, "enable-audit-log");
     let no_update_stamp = is_true(node, "no-update-stamp");
@@ -980,7 +1011,28 @@ fn parse_entity(
     } else {
         (Vec::new(), Vec::new(), Vec::new(), Vec::new(), None)
     };
+    // The flow is set when the row is made and never changed (plans/archive/Data-Model-Review.md M9): an update that only
+    // changed the flow would pass no status check, and the next status change would be checked in the new flow.
+    let status_flow_field = optional_attr(node, "status-flow-field");
+    if let Some(name) = &status_flow_field {
+        if is_view
+            || name == "statusId"
+            || !fields.iter().any(|f| f.name == "statusId")
+            || !fields
+                .iter()
+                .any(|f| f.name == *name && f.java_type == "String" && f.create_only)
+        {
+            return Err(located(
+                node,
+                format!(
+                    "entity {full_name} needs statusId and a separate create-only text field for status-flow-field \
+                     {name}"
+                ),
+            ));
+        }
+    }
     Ok(EntityDefinition {
+        status_flow_field,
         entity_name,
         package_name,
         full_name,
@@ -996,6 +1048,9 @@ fn parse_entity(
         sequence_primary_prefix: optional_attr(node, "sequence-primary-prefix"),
         sequence_primary_use_uuid: is_true(node, "sequence-primary-use-uuid"),
         sequence_secondary_padded_length: parse_u64(node, "sequence-secondary-padded-length", 2)?,
+        deprecated: is_true(node, "deprecated"),
+        rebuilt,
+        runtime,
         optimistic_lock: is_true(node, "optimistic-lock"),
         no_update_stamp,
         has_dependents: false,
@@ -1071,6 +1126,7 @@ fn add_blind_index_columns(
             name: index_name,
             field_type: BLIND_INDEX_TYPE.to_string(),
             create_only: field.create_only,
+            deprecated: field.deprecated,
             ..FieldDefinition::default()
         });
     }
@@ -1105,6 +1161,10 @@ fn parse_fields(
                 format!("field {name} type {field_type} is not a dictionary type"),
             ));
         }
+        let audit_identity = is_true(&child, "audit-identity");
+        if audit_identity && is_true(&child, "encrypt") {
+            return Err(located(&child, format!("encrypted field {name} cannot be an audit-identity")));
+        }
         fields.push(FieldDefinition {
             column_name: optional_attr(&child, "column-name").unwrap_or_else(|| default_sql_name(&name, legacy_names)),
             name,
@@ -1116,6 +1176,7 @@ fn parse_fields(
             audit: FieldAudit::parse(optional_attr(&child, "audit").as_deref()),
             audit_hmac: is_true(&child, "audit-hmac"),
             ai_opt_out: is_true(&child, "ai-opt-out"),
+            audit_identity,
             enable_audit_log: optional_attr(&child, "enable-audit-log").or_else(|| entity_audit.map(str::to_string)),
             enable_localization: is_true(&child, "enable-localization"),
             create_only: child.with_attribute("create-only", |value| match value.filter(|value| !value.is_empty()) {
@@ -1124,6 +1185,7 @@ fn parse_fields(
             }),
             default_value: optional_attr(&child, "default"),
             not_null: is_true(&child, "not-null"),
+            deprecated: is_true(&child, "deprecated"),
         });
     }
     Ok(fields)

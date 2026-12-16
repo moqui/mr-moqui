@@ -57,6 +57,10 @@ Sizes are read from each GGUF's header (Unsloth, the revision the catalog alread
   constants from the CUDA box hold. A 60,000-token prompt swapped nothing with no server up. Beside the test server and
   Postgres about 2 GB of other programs' pages went to swap, and the tasks ran on. llama.cpp has no fp8 cache for this
   model; at f16 it swapped 90 MB.
+- **Mapped weights (2026-12-13; [Candle-Upstream](Candle-Upstream.md) B).** The GPU reads the file's own pages. The
+  load takes 1.1 s from the page cache against 6.6 to 8, the process holds 0.9 to 1.9 GB of its own against 21 to 24,
+  and prompts, decode and agreement are the same. The weights still need their 19 GB of RAM while the model runs: they
+  are the page cache's, which keeps them after the process is gone.
 - **Agreement.** The first step's top 5 log probabilities within 0.001 of llama.cpp's on one short prompt and 0.12 on
   the other; its 32 tokens after 3,000 within 0.04 on average at fp8, after 12,000 within 0.10. A code word at about
   token 1,500 comes back exactly after 60,000.
@@ -112,5 +116,5 @@ it and 12 of 18 without.
 - **A draft count that follows the acceptance** (Qwen4-Local §6): without it drafting does not pay here.
 - **Prompt attention past 2,048 positions** runs a token at a time; as tiles over a group's blocks, as on CUDA, it would
   bring the long prompts nearer the short ones' speed.
-- Left out: 128k or more, vision, 3 bit (it needs IQ3_S on the CPU and Metal).
+- Left out: 128k or more, vision. 3 bit runs since 2026-12-14 ([Qwen4-Local](Qwen4-Local.md) §7).
 

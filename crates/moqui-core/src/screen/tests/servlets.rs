@@ -552,6 +552,11 @@ fn a_presenter_content_session_writes_nothing() {
         r#"({ doGet(request, response) {
             let outcome = "wrote"
             try {
+                if (request.pathInfo === "/out") {
+                    response.setContentType("text/plain")
+                    response.write("signed out: " + ec.user.logoutUser())
+                    return
+                }
                 ec.artifactExecution.disableAuthz()
                 const value = ec.entity.makeValue("moqui.basic.EnumerationType")
                 value.setFields({enumTypeId: "PresenterSpec" + Date.now() + Math.random(), description: "x"}, true, null, null)
@@ -593,5 +598,158 @@ fn a_presenter_content_session_writes_nothing() {
     };
     let fenced = write_with(&signed_in(Some("content:P1")));
     assert!(fenced.starts_with(crate::entity::fence::FENCE_ERROR), "{fenced}");
-    assert_eq!(write_with(&signed_in(None)), "wrote");
+    let plain = signed_in(None);
+    assert_eq!(write_with(&plain), "wrote");
+
+    // a request the page makes because of an act of Assist's in it runs so too, and its answer says what came of it, a
+    // sign-out among what is refused
+    let marked = |path: &str| {
+        let mut asked = request("GET", path);
+        asked.set_header("cookie", plain.split(';').next().unwrap());
+        asked.set_header(crate::screen::ASSIST_ACT_HEADER, "1");
+        let answer = serve_at(&world.factory, asked, &root);
+        let found = answer
+            .headers
+            .iter()
+            .find(|(name, _)| name == crate::screen::ASSIST_ACT_HEADER);
+        (answer.body_text(), found.map(|(_, found)| found.clone()))
+    };
+    let (text, found) = marked("/write/it");
+    assert!(text.starts_with(crate::entity::fence::FENCE_ERROR), "{text}");
+    assert_eq!(found.as_deref(), Some("refused"));
+    let (text, found) = marked("/write/out");
+    assert_eq!(text, "signed out: false");
+    assert_eq!(found.as_deref(), Some("read"), "nothing was written");
+}
+
+/// A picture of a page as its user (docs/ai/Assist.md, "Screenshots"): the web session its key signed in is that user's
+/// and writes nothing, holds no more than they let agents hold, says in the login history what it was, ends with the
+/// picture, and is refused past its time when nothing ended it.
+#[test]
+fn a_session_that_takes_a_picture_reads_as_the_agent_may_and_ends() {
+    let scripts = Scripts::new("picture");
+    let servlet = scripts.write(
+        "Look.js",
+        r#"({ doGet(request, response) {
+            let outcome = [ec.user.userId, ec.user.hasPermission("PIC_A"), ec.user.hasPermission("PIC_B")].join(" ")
+            try {
+                ec.artifactExecution.disableAuthz()
+                ec.entity.makeValue("moqui.basic.EnumerationType").setFields({enumTypeId: "PictureSpec" + Date.now(), description: "x"}, true, null, null).create()
+                outcome += " wrote"
+            } catch (err) { outcome += " refused" }
+            response.setContentType("text/plain")
+            response.write(outcome)
+        } })"#,
+    );
+    let world = World::open_in_framework(&conf(&format!(
+        r#"<servlet name="Look" location="{servlet}"><url-pattern>/look/*</url-pattern></servlet>"#
+    )));
+    let root = webroot().to_string_lossy().into_owned();
+    let text = |text: &str| moqui_lib::object::Value::string(text);
+    let make = |entity: &str, fields: &[(&str, &str)]| {
+        let mut row = world.facade.make_value(entity).unwrap();
+        for (name, value) in fields {
+            row.set(*name, text(value));
+        }
+        row.create(&world.facade).unwrap();
+    };
+    make(
+        "moqui.security.UserAccount",
+        &[("userId", "pic.user"), ("username", "pic.user")],
+    );
+    make("moqui.security.UserGroup", &[("userGroupId", "PIC_GROUP")]);
+    let from = crate::user::stamp_value(1000);
+    let mut member = world.facade.make_value("moqui.security.UserGroupMember").unwrap();
+    member.set("userGroupMemberId", text("PIC_GROUP"));
+    member.set("userGroupId", text("PIC_GROUP"));
+    member.set("userId", text("pic.user"));
+    member.set("fromDate", from.clone());
+    member.create(&world.facade).unwrap();
+    for id in ["PIC_A", "PIC_B"] {
+        make("moqui.security.UserPermission", &[("userPermissionId", id)]);
+        let mut grant = world.facade.make_value("moqui.security.UserGroupPermission").unwrap();
+        grant.set("userGroupPermissionId", text(id));
+        grant.set("userGroupId", text("PIC_GROUP"));
+        grant.set("userPermissionId", text(id));
+        grant.set("fromDate", from.clone());
+        grant.create(&world.facade).unwrap();
+    }
+    let withheld = [
+        ("userId", "pic.user"),
+        ("withholdTypeEnumId", "AWT_PERMISSION"),
+        ("withholdId", "PIC_B"),
+    ];
+    make("moqui.agent.AgentUserWithhold", &withheld);
+    let in_context = |body: &dyn Fn()| {
+        let context = world.factory.new_context();
+        let _entered = context.enter();
+        body();
+    };
+    let signed_in = |mark: &str| {
+        let context = world.factory.new_context();
+        let _entered = context.enter();
+        let _request = crate::user::session::RequestSessionScope::begin();
+        let guard = crate::user::bind(&world.factory, None, None, false).unwrap();
+        let key = crate::user::make_presenter_key("pic.user", mark).unwrap();
+        crate::user::sign_in_presenter_key(&key).unwrap();
+        crate::user::session::flush_dirty(&world.factory).unwrap();
+        let cookie = crate::user::format_session_cookie(&guard.session_id(), false).unwrap();
+        drop(guard);
+        cookie.split(';').next().unwrap().to_string()
+    };
+    let look = |cookie: &str| {
+        let mut get = request("GET", "/look/it");
+        get.set_header("cookie", cookie);
+        serve_at(&world.factory, get, &root)
+    };
+    let mark = crate::user::picture_mark("P1");
+    assert!(crate::user::mark_only_reads(&mark), "the sockets refuse it");
+    let cookie = signed_in(&mark);
+    assert_eq!(look(&cookie).body_text(), "pic.user true false refused");
+    in_context(&|| {
+        let history = world.facade.find("moqui.security.UserLoginHistory").unwrap();
+        let rows = history.eq("userId", text("pic.user")).disable_authz().list().unwrap();
+        let made_for = rows.iter().next().and_then(|row| row.get("madeForEnumId").cloned());
+        assert_eq!(made_for, Some(text("LmfScreenshot")));
+    });
+    // in a transaction that starts the Visit too, as the sign-in's own request is, the row waits for the commit
+    in_context(&|| {
+        let rows = || {
+            let find = world.facade.find("moqui.security.UserLoginHistory").unwrap();
+            let list = find.eq("userId", text("pic.user")).disable_authz().list().unwrap();
+            list.values().to_vec()
+        };
+        let before = rows().len();
+        let tx = world.facade.transactions_for("moqui.server.Visit").unwrap();
+        let visit = tx
+            .run(crate::transaction::TransactionAttribute::UseOrBegin, None, || {
+                let _request = crate::user::session::RequestSessionScope::begin();
+                let _guard = crate::user::bind(&world.factory, None, None, false).unwrap();
+                let key = crate::user::make_presenter_key("pic.user", &crate::user::picture_mark("P4")).unwrap();
+                crate::user::sign_in_presenter_key(&key).unwrap();
+                assert_eq!(rows().len(), before, "not before the Visit is there");
+                Ok(crate::user::visit_id().unwrap().unwrap())
+            })
+            .unwrap();
+        let kept = rows();
+        assert_eq!(kept.len(), before + 1);
+        assert!(kept.iter().any(|row| row.get("visitId") == Some(&text(&visit))));
+    });
+    // another picture's end leaves it, and takes the key that was not used
+    in_context(&|| {
+        let other = crate::user::picture_mark("P2");
+        let key = crate::user::make_presenter_key("pic.user", &other).unwrap();
+        assert_eq!(crate::user::end_marked_sessions("pic.user", &other).unwrap(), 0);
+        assert!(crate::user::sign_in_presenter_key(&key).is_err());
+    });
+    assert!(look(&cookie).body_text().starts_with("pic.user"));
+    in_context(&|| {
+        crate::user::end_marked_sessions("pic.user", &mark).unwrap();
+    });
+    assert!(!look(&cookie).body_text().contains("pic.user"), "its end ends it");
+
+    let late = signed_in("picture:1000:P3");
+    let refused = look(&late);
+    assert_eq!(refused.status, 401, "{}", refused.body_text());
+    assert!(!look(&late).body_text().contains("pic.user"));
 }

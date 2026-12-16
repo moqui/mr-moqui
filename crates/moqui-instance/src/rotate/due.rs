@@ -34,7 +34,7 @@ use moqui_core::entity::{EntityFacade, EntityValue};
 use moqui_lib::error::Error as LibError;
 use moqui_lib::object::{Value, ValueMap};
 
-use crate::common::{field, find, one, APP_INSTANCE, ENVIRONMENT, INSTANCE_SECRET, KIND_SECRET};
+use crate::common::{field, find, one, ENVIRONMENT, INSTANCE_DETAIL, INSTANCE_SECRET, KIND_SECRET};
 
 const VAULT: &str = "moqui.security.vault.Vault";
 const VAULT_ITEM: &str = "moqui.security.vault.VaultItem";
@@ -154,7 +154,7 @@ struct Lookup {
 
 impl Lookup {
     fn read(facade: &EntityFacade) -> Result<Lookup, LibError> {
-        let instances = find(facade, APP_INSTANCE)?
+        let instances = find(facade, INSTANCE_DETAIL)?
             .list()?
             .into_values()
             .into_iter()

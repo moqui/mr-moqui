@@ -78,7 +78,8 @@ impl EntityFacade {
         };
         self.reject_view(entity_name, "create")?;
         let rules = load_feed::match_rules_with(self, entity_name, "create");
-        if (crate::hooks::entered() && !rules.is_empty())
+        if super::grant_period::grant(entity_name).is_some()
+            || (crate::hooks::entered() && !rules.is_empty())
             || fk::dummy_fks(self)
             || !cache::writes_direct(self, entity_name, "create")?
         {
@@ -228,8 +229,31 @@ pub(super) fn convert_fields(
         values.retain(|name, _| entity.field(name).is_some());
     }
     if let Some(stamp) = stamp {
-        if entity.field(STAMP).is_some() && values.get(STAMP).is_none_or(Value::is_null) {
-            values.insert(Arc::from(STAMP), stamp());
+        // A trusted loader can pass an explicit null for unknown history. Request binding omits
+        // provenance entirely. Only a missing creation field gets the current time or user.
+        let created =
+            !values.contains_key("createdDate") && entity.field("createdDate").is_some_and(|f| f.is_creation_stamp());
+        let updated = entity.has_field(STAMP)
+            && match values.get(STAMP) {
+                Some(Value::Null) => !crate::entity::WriteSwitches::current().preserve_source_stamps,
+                Some(_) => false,
+                None => true,
+            };
+        if created || updated {
+            let time = stamp();
+            if created {
+                values.insert(Arc::from("createdDate"), time.clone());
+            }
+            if updated {
+                values.insert(Arc::from(STAMP), time);
+            }
+        }
+        if !values.contains_key("createdByUserId")
+            && entity.field("createdByUserId").is_some_and(|f| f.is_creation_stamp())
+        {
+            if let Some(user) = (crate::hooks::get().user_id)().filter(|id| !id.is_empty()) {
+                values.insert(Arc::from("createdByUserId"), Value::string(user));
+            }
         }
     }
     values

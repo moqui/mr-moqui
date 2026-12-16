@@ -92,7 +92,7 @@ spec({
         make("moqui.security.UserGroupMember", {userGroupId: groups.run, userId: users.other, fromDate: 0})
         // a registration naming services without the row contract is left out: nothing is ever called for it
         make("moqui.server.TransferTarget", {
-            targetId: "specDtNoContract",
+            transferTargetId: "specDtNoContract",
             direction: "import",
             targetMode: "rows",
             title: "Spec target without a contract",
@@ -103,7 +103,7 @@ spec({
         make(MESSAGE, {original: "Spec transfer greeting", locale: "es", localized: "Saludo antiguo"})
         // the translation target with its translation restricted to a holder of ADMIN_SETTINGS_MANAGE
         make("moqui.server.TransferTarget", {
-            targetId: "specDtRestricted",
+            transferTargetId: "specDtRestricted",
             direction: "import",
             targetMode: "rows",
             title: "Spec restricted translations",
@@ -401,7 +401,7 @@ feature("each row is on its own and only failed rows are retried: an applied row
         })
         // a row whose apply did not end: failed, its source as the preview read it
         const stopped = ec.entity.makeValue("moqui.server.TransferItem")
-        stopped.setFields({transferId: out.staged.operationKey, itemSeqId: 1, result: "failed"}, true, null, null)
+        stopped.setFields({transferBatchId: out.staged.operationKey, itemSeqId: 1, result: "failed"}, true, null, null)
         stopped.update()
         as(users.run, () => {
             out.retry = step("retry#ImportItems", {
@@ -530,7 +530,7 @@ feature("a restricted column is shown only to a holder of its permission and cle
             read: restricted("get#Transfer", {operationKey: out.staged.operationKey}),
             report: restricted("get#ImportReport", {operationKey: out.staged.operationKey})
         }))
-        out.item = one("moqui.server.TransferItem", {transferId: out.staged.operationKey, itemSeqId: 1})
+        out.item = one("moqui.server.TransferItem", {transferBatchId: out.staged.operationKey, itemSeqId: 1})
         return out
     },
     then(out) {

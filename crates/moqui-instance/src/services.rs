@@ -29,8 +29,8 @@ use moqui_lib::error::Error as LibError;
 use moqui_lib::object::Value;
 
 use crate::common::{
-    authz_off, fail, field, find, one, out, require_instance_admin, required, rows, text, Out, Params, APP_INSTANCE,
-    DATABASE_HOST, ENVIRONMENT, HOST, HOST_TYPE, IMAGE, INSTANCE_DEPENDENCY, INSTANCE_ENV, INSTANCE_HOST_CONFIG,
+    authz_off, fail, field, find, one, out, require_instance_admin, required, rows, text, Out, Params, DATABASE_HOST,
+    ENVIRONMENT, HOST, HOST_TYPE, IMAGE, INSTANCE_DEPENDENCY, INSTANCE_DETAIL, INSTANCE_ENV, INSTANCE_HOST_CONFIG,
     INSTANCE_SECRET, INSTANCE_VOLUME, KIND, KIND_DEPENDENCY, KIND_ENV, KIND_HOST_CONFIG, KIND_SECRET, KIND_VOLUME,
 };
 use crate::kinds;
@@ -377,7 +377,7 @@ pub fn create_instance(facade: &EntityFacade, given: &NewInstance) -> Result<Str
     if !valid_name(&id) {
         return Err(fail(format!("appInstanceId {id:?} is not a name")));
     }
-    if one(facade, APP_INSTANCE, "appInstanceId", &id)?.is_some() {
+    if one(facade, INSTANCE_DETAIL, "appInstanceId", &id)?.is_some() {
         return Err(fail(format!("AppInstance {id} is there already")));
     }
     if !given.host_port.is_empty() && given.host_port.parse::<u16>().ok().filter(|port| *port > 0).is_none() {
@@ -471,7 +471,7 @@ pub fn create_instance(facade: &EntityFacade, given: &NewInstance) -> Result<Str
         dependencies.push(("search", given.search_instance_id.clone(), String::new()));
     }
     let network = format!("moqui-{}", plain(&given.environment_id).to_ascii_lowercase());
-    let mut row = facade.make_value(APP_INSTANCE)?;
+    let mut row = facade.make_value(crate::common::APP_INSTANCE)?;
     let set = |row: &mut EntityValue, name: &str, value: &str| {
         if !value.is_empty() {
             row.set(name, Value::string(value));
@@ -992,8 +992,8 @@ fn deployment_environment(facade: &EntityFacade, deployment_id: &str) -> Result<
     let ci = one(
         facade,
         "moqui.resource.GitCiEnvironment",
-        "environmentId",
-        &field(&deployment, "environmentId"),
+        "gitCiEnvironmentId",
+        &field(&deployment, "gitCiEnvironmentId"),
     )?
     .ok_or_else(|| fail(format!("GitDeployment {deployment_id}'s environment is gone")))?;
     Ok(field(&ci, "instanceEnvironmentId"))

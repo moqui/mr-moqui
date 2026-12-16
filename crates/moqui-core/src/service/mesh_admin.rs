@@ -426,7 +426,7 @@ impl Address {
             admin_thru: millis_of(row, "adminThruDate"),
             last_stamp: int_of(row, "lastSenderStamp"),
             failures: int_of(row, "failureCount").unwrap_or(0),
-            next_try: millis_of(row, "nextTryDate"),
+            next_try: millis_of(row, "nextAttemptDate"),
             key,
             last_counter: int_of(row, "lastCounter").unwrap_or(0),
         }
@@ -607,7 +607,7 @@ fn fail(facade: &EntityFacade, address: &Address, why: &str, now: i64) {
     if let Err(error) = update_address(
         facade,
         &address.chat_address_id,
-        vec![("failureCount", Value::I64(failures)), ("nextTryDate", stamp(next))],
+        vec![("failureCount", Value::I64(failures)), ("nextAttemptDate", stamp(next))],
     ) {
         tracing::error!(
             "mesh admin: the failure of address {} was not counted: {error}",
@@ -1374,7 +1374,7 @@ fn unlock(
         update_address(
             facade,
             &address.chat_address_id,
-            vec![("failureCount", Value::I64(0)), ("nextTryDate", Value::Null)],
+            vec![("failureCount", Value::I64(0)), ("nextAttemptDate", Value::Null)],
         )
     })();
     if let Err(error) = opened {
@@ -1637,8 +1637,8 @@ pub fn guarded_write(entity_name: &str) -> bool {
 ///   message (refused, so none starts a run unmarked) (the framework's own queueing writes the job rows with the mark
 ///   kept, [`FrameworkWrites`]);
 /// - what holds code or scripts: a wiki space (`allowScriptPages`), the database resources (files written only through
-///   the resource facade, which checks their names), agent code policies, project scripts and webhooks, git branch
-///   rules, pipeline schedules and webhooks, report definition versions, email rules and system message hooks;
+///   the resource facade, which checks their names), instance preferences (Agent Code's policies among them), git
+///   branch rules, pipeline schedules and webhooks, report definition versions, email rules and system message hooks;
 /// - the nontransactional entities that grant access or run later: drives, their members and shares, wiki space users,
 ///   git repositories and their mirrors and leases, CI environments, runner pools, runners and secrets, deployments,
 ///   external data sources (credentials), a managed instance's actions and its recovery and sealed shares, and a
@@ -1653,10 +1653,14 @@ pub const GUARDED_ENTITIES: &[&str] = &[
     "MeshAdminConfirm",
     "MeshAdminRun",
     "MeshRadio",
+    // its running state (D4), guarded with it: what the node holding it writes is its own, not a mesh command's
+    "MeshRadioState",
     // sign-in and credentials
     "UserAccount",
     "UserAuthcFactor",
     "UserLoginKey",
+    // a device key's use (D4), guarded with its key
+    "UserLoginKeyUse",
     "UserAppPassword",
     "UserAppCode",
     "UserSshKey",
@@ -1677,8 +1681,8 @@ pub const GUARDED_ENTITIES: &[&str] = &[
     "LlmApiClient",
     "AgentMcpOAuthClient",
     "AgentMcpOAuthGrant",
-    // links and shares that let someone in, and the bridges that carry chat out
-    "AgentGuestShare",
+    // links and shares that let someone in, and the bridges that carry chat out (agent-code's AgentGuestShare returns
+    // here from plans/agent-code/AgentCodeEntities.design.xml with its code)
     "ChatInviteLink",
     "CallLink",
     "ChatBridge",
@@ -1688,12 +1692,16 @@ pub const GUARDED_ENTITIES: &[&str] = &[
     "ResourceShare",
     "WikiSpaceUser",
     "GitRepository",
+    // its state (D4), guarded with it: what pushes, fetches and collections leave
+    "GitRepositoryState",
     "GitRepositoryMirror",
-    "GitLease",
+    "NamedLock",
     "GitCiEnvironment",
     "GitRunnerPool",
     "GitRunner",
     "GitCiSecret",
+    // a secret's last use (D4), guarded with it
+    "GitCiSecretUse",
     "GitDeployment",
     "DataSource",
     "InstanceAction",
@@ -1708,6 +1716,8 @@ pub const GUARDED_ENTITIES: &[&str] = &[
     "UserPermission",
     "CapabilityBundle",
     "CapabilityBundleArtifact",
+    // its filter sets (D2), guarded with it
+    "CapabilityBundleArtifactFilter",
     "CapabilityBundlePermission",
     "ArtifactAuthz",
     "ArtifactAuthzFilter",
@@ -1741,14 +1751,17 @@ pub const GUARDED_ENTITIES: &[&str] = &[
     "WikiSpace",
     "DbResource",
     "DbResourceFile",
-    "AgentCodePolicy",
-    "AgentProjectScript",
-    "AgentWebhook",
+    // instance preferences, Agent Code's policies among them (M4, #23)
+    "InstancePreference",
     "GitBranchRule",
     "GitPipelineSchedule",
     "GitWebhook",
-    "DefinitionVersion",
+    // a webhook's last delivery (D4), guarded with it
+    "GitWebhookState",
+    "ReportDefinitionVersion",
     "EmailRule",
+    "EmailRuleCondition",
+    "EmailRuleAction",
     "SystemMessageHook",
 ];
 
@@ -2107,7 +2120,7 @@ fn enable_address_admin(parameters: &Parameters, facade: &EntityFacade) -> Out {
             ("adminFromDate", stamp(now)),
             ("adminThruDate", thru.map_or(Value::Null, stamp)),
             ("failureCount", Value::I64(0)),
-            ("nextTryDate", Value::Null),
+            ("nextAttemptDate", Value::Null),
         ],
     )?;
     audit(facade, &address, "mesh-session", "admin turned on over IP", 0);

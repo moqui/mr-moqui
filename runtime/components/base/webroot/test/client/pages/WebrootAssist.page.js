@@ -94,7 +94,7 @@ test("a snapshot: the server's items, runs and cards; this tab's unanswered mess
     assert.deepEqual(state.follow, { clientId: "tab-a", contextVersion: 3, following: true });
     assert.equal(state.contextVersion, 3);
     assert.equal(state.approvals.AP1.status, "pending");
-    assert.deepEqual(state.results.T1, { status: "done", isError: false, text: "on Orders", name: "screen" });
+    assert.deepEqual(state.results.T1, { status: "done", isError: false, text: "on Orders", name: "screen", brief: "", images: [] });
     assert.deepEqual(state.items.map((item) => item.messageId || item.clientMessageId), ["U0", "A0", "U1", "A1", "X1", "m-local"]);
     // the replay: the streamed text the snapshot has, the tool call it has; then what is new
     [ev(1, "run.state", { state: "TASK_STATE_WORKING" }), ev(2, "message.start", { messageId: "A1" }),
@@ -261,6 +261,11 @@ test("card lifecycles: an approval requested and decided, a question asked and a
     assert.equal(state.activeRunId, "R1", "a paused run is still the active one");
     next("approval.decided", { approvalId: "AP1", toolCallId: "T1", decision: "approve", status: "approved", channel: "drawer" });
     assert.equal(state.approvals.AP1.status, "approved");
+    // a run that waits for a command goes on by itself: its stream stays open, and its last line comes meanwhile
+    assert.deepEqual(next("run.state", { state: "TASK_STATE_INPUT_REQUIRED", pauseKind: "AgpsWait", pauseRef: "s1:40@1" }), []);
+    assert.equal(state.status, assist.labels.waitingCommand);
+    assist.apply(state, "R1", { seq: null, type: "tool.output", payload: { toolCallId: "T1", line: "Compiling moqui" } }, ctx);
+    assert.equal(state.output.T1, "Compiling moqui");
     next("run.state", { state: "TASK_STATE_WORKING" });
     next("tool.result", { toolCallId: "T1", name: "screen", status: "done", text: "saved" });
     assert.equal(assist.stepOf(state, "T1").status, "done");

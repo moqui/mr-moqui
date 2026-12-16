@@ -25,7 +25,7 @@ along with this software (see the LICENSE.md file). If not, see
             - sendUrl (hostname; may include a colon separated port number; without one the port is 115, as in Java)
             - username
             - password OR publicKey/privateKey
-            - sshHostKeyFingerprint (optional SHA256:... pin of the server's host key; without it the key is trusted on
+            - sshHostKeyHash (optional SHA256:... pin of the server's host key; without it the key is trusted on
               first use and a changed key is refused)
 
             Configuration for path and filename pattern is in the sendPath field on the SystemMessageType entity. sendPath

@@ -38,7 +38,8 @@
             <render-mode>
                 <text type="qvt"><![CDATA[<m-session-replay url="${WebUtilities.encodeHtml('/apps/system/Monitor/ReplayDetail/events?replayId=' + encodeURIComponent(replayId))}"></m-session-replay>]]></text>
                 <text type="tui"><![CDATA[${JSON.stringify({t:'component',name:'timeline',props:{items:replayItems}})}]]></text>
-                <text type="html,html-print,text"><![CDATA[<pre>${WebUtilities.encodeHtml(JSON.stringify(replayItems,null,2))}</pre>]]></text>
+                <text type="html,html-print"><![CDATA[<pre>${WebUtilities.encodeHtml(JSON.stringify(replayItems,null,2))}</pre>]]></text>
+                <text type="text"><![CDATA[${JSON.stringify(replayItems,null,2)}]]></text>
             </render-mode>
             <form-list name="ReplayTraces" list="traceLinks" skip-form="true">
                 <field name="traceId"><default-field title="Traces this page touched"><link url="trace" text="${traceId}" parameter-map="{traceId:traceId}" link-type="anchor"/></default-field></field>

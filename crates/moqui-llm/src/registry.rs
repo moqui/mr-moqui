@@ -147,7 +147,8 @@ pub struct Want<'a> {
     pub tier: Option<Tier>,
     /// Replaces the binding's level.
     pub reasoning: Option<ReasoningLevel>,
-    /// Only endpoints marked local (an agent that handles sensitive data).
+    /// Only endpoints marked local (an agent that handles sensitive data). A feature bound as local only is kept to
+    /// them whatever this says ([`Registry::local_only`]).
     pub local_only: bool,
 }
 
@@ -199,7 +200,7 @@ impl Registry {
     ///
     /// # Errors
     ///
-    /// Returns an error when one of the three entities cannot be read at all.
+    /// Returns an error when one of the three entities of them cannot be read at all.
     pub fn load(conf: &LlmConf, facade: &EntityFacade) -> Result<Self, Error> {
         let mut registry = Self::from_conf(conf);
         let rows = |entity: &str| -> Result<Vec<EntityValue>, Error> {
@@ -214,12 +215,19 @@ impl Registry {
         registry.apply_endpoint_rows(&rows(LLM_ENDPOINT)?);
         registry.apply_model_rows(&rows(LLM_MODEL)?);
         registry.apply_binding_rows(&rows(LLM_FEATURE_BINDING)?);
+        // the verdicts only add to the models: without them each has its default
+        match rows(LLM_MODEL_CAPABILITY) {
+            Ok(rows) => registry.apply_vision_rows(&rows),
+            Err(error) => registry.problems.push(format!(
+                "the LlmModelCapability rows could not be read, so no vision verdict applies: {error}"
+            )),
+        }
         Ok(registry)
     }
 
     pub fn apply_endpoint_rows(&mut self, rows: &[EntityValue]) {
         for row in rows {
-            let Some(id) = text_of(row, "endpointId") else {
+            let Some(id) = text_of(row, "llmEndpointId") else {
                 continue;
             };
             let protocol = match text_of(row, "protocol") {
@@ -305,7 +313,7 @@ impl Registry {
             };
             let (mut model, source) = match self.models.remove(&id) {
                 Some(known) => (known.conf, known.source.with_row()),
-                None => match text_of(row, "endpointId") {
+                None => match text_of(row, "llmEndpointId") {
                     Some(endpoint) => (ModelConf::new(&id, endpoint, ""), Source::Database),
                     None => {
                         self.problems.push(format!(
@@ -315,7 +323,7 @@ impl Registry {
                     }
                 },
             };
-            set_text(&mut model.endpoint, text_of(row, "endpointId"));
+            set_text(&mut model.endpoint, text_of(row, "llmEndpointId"));
             set_text(&mut model.name, text_of(row, "providerModel"));
             if let Some(text) = text_of(row, "tier") {
                 match Tier::parse(&text) {
@@ -419,12 +427,26 @@ impl Registry {
                 behavior.no_side_calls = !on;
             }
             set_some(&mut behavior.prompt_cache_key, flag_of(row, "promptCacheKey"));
+            set_some(&mut behavior.image_max_side, positive(row, "imageMaxSide"));
             set_some(
                 &mut model.chars_per_token,
                 decimal_of(row, "charsPerToken").and_then(|value| value.to_string().parse().ok()),
             );
             set_flag(&mut model.disabled, flag_of(row, "disabled"));
             self.models.insert(id, Model { conf: model, source });
+        }
+    }
+
+    /// The `vision` verdicts of the models: yes, or partly, is sent images.
+    fn apply_vision_rows(&mut self, rows: &[EntityValue]) {
+        for row in rows {
+            let verdict = text_of(row, "verdict").as_deref().and_then(Verdict::parse);
+            let model = text_of(row, "modelId").and_then(|id| self.models.get_mut(&id));
+            if let (Some("vision"), Some(verdict), Some(model)) =
+                (text_of(row, "capability").as_deref(), verdict, model)
+            {
+                model.conf.behavior.vision = Some(verdict != Verdict::No);
+            }
         }
     }
 
@@ -442,6 +464,7 @@ impl Registry {
                             model,
                             fallback: None,
                             reasoning: ReasoningLevel::Low,
+                            local_only: false,
                         },
                         Source::Database,
                     ),
@@ -455,6 +478,7 @@ impl Registry {
             };
             set_text(&mut bind.model, text_of(row, "modelId"));
             set_some(&mut bind.fallback, text_of(row, "fallbackModelId"));
+            set_flag(&mut bind.local_only, flag_of(row, "localOnly"));
             if let Some(text) = text_of(row, "reasoningLevel") {
                 match ReasoningLevel::parse(&text) {
                     Some(level) => bind.reasoning = level,
@@ -563,6 +587,15 @@ impl Registry {
         self.target(model_id, reasoning, false).map_err(Unusable::error)
     }
 
+    /// Whether a call for `feature` keeps to endpoints marked local: the caller asks for it (`asked`, an agent's
+    /// setting), or the feature's binding does.
+    pub fn local_only(&self, feature: Option<&str>, asked: bool) -> bool {
+        asked
+            || feature
+                .and_then(|feature| self.bindings.get(feature))
+                .is_some_and(|binding| binding.conf.local_only)
+    }
+
     /// The model bound to `feature`, else its fallback.
     ///
     /// # Errors
@@ -592,6 +625,7 @@ impl Registry {
     /// can take a call, else the first usable model on another endpoint marked `local`, of the same tier first. Its
     /// `fell_back_from` names `target`'s model. None when there is nowhere else to go.
     pub fn unreachable_fallback(&self, target: &Target, local_only: bool) -> Option<Target> {
+        let local_only = self.local_only(target.feature.as_deref(), local_only);
         let to = |model_id: &str| {
             self.target(model_id, target.reasoning, local_only)
                 .ok()
@@ -634,9 +668,10 @@ impl Registry {
     /// Returns an error saying why nothing that was asked for can take a call: a fault, as the models it reaches are the
     /// configuration's (a model by an id a caller gave is [`Self::resolve_model`]).
     pub fn resolve(&self, want: &Want<'_>) -> Result<Target, Error> {
+        let local_only = self.local_only(want.feature, want.local_only);
         if let Some(model_id) = want.model {
             return self
-                .target(model_id, want.reasoning.unwrap_or_default(), want.local_only)
+                .target(model_id, want.reasoning.unwrap_or_default(), local_only)
                 .map_err(Unusable::fault_error);
         }
         if let Some(feature) = want.feature {
@@ -650,7 +685,7 @@ impl Registry {
                 };
             };
             let reasoning = want.reasoning.unwrap_or(binding.conf.reasoning);
-            let first = match self.target(&binding.conf.model, reasoning, want.local_only) {
+            let first = match self.target(&binding.conf.model, reasoning, local_only) {
                 Ok(mut target) => {
                     target.feature = Some(feature.to_string());
                     return Ok(target);
@@ -658,7 +693,7 @@ impl Registry {
                 Err(reason) => reason,
             };
             if let Some(fallback) = &binding.conf.fallback {
-                return match self.target(fallback, reasoning, want.local_only) {
+                return match self.target(fallback, reasoning, local_only) {
                     Ok(mut target) => {
                         target.feature = Some(feature.to_string());
                         target.fell_back_from = Some(binding.conf.model.clone());
@@ -677,14 +712,14 @@ impl Registry {
             self.models.values().find(|model| {
                 wanted.is_none_or(|tier| model.conf.tier == tier)
                     && self.chats(&model.conf)
-                    && self.usable(&model.conf.id, want.local_only).is_ok()
+                    && self.usable(&model.conf.id, local_only).is_ok()
             })
         };
         let model = usable(Some(tier))
             .or_else(|| usable(Some(Tier::Balanced)))
             .or_else(|| usable(None))
             .ok_or_else(|| Error::new(format!("no usable model for tier {}", tier.as_str())))?;
-        self.target(&model.conf.id, reasoning, want.local_only)
+        self.target(&model.conf.id, reasoning, local_only)
             .map_err(Unusable::fault_error)
     }
 }
@@ -732,13 +767,14 @@ fn positive(row: &EntityValue, field: &str) -> Option<u32> {
 }
 
 /// The capabilities `probe#Model` checks.
-pub const CAPABILITIES: [&str; 6] = [
+pub const CAPABILITIES: [&str; 7] = [
     "tools",
     "parallel-tools",
     "json-schema",
     "streaming",
     "reasoning-replay",
     "prompt-caching",
+    "vision",
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

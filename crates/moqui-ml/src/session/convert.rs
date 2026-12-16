@@ -17,7 +17,7 @@
 //! (options, settings, messages, transcripts) as JSON-shaped values.
 
 use quickjs_oxide::engine::api::core::{
-    Js, JsString, NativeErrorKind, ObjectRef, PropertyKey, RuntimeError, TypedArrayKind, Value,
+    Context, Js, JsString, NativeErrorKind, ObjectRef, PropertyKey, RuntimeError, TypedArrayKind, Value,
 };
 
 /// How deep a value is followed when it is read as JSON.
@@ -93,6 +93,19 @@ pub(super) fn f32s_to_js(js: &mut impl Js, samples: &[f32]) -> Result<Value, Tex
 pub(super) fn i16s_to_js(js: &mut impl Js, samples: &[i16]) -> Result<Value, Text> {
     let bytes: Vec<u8> = samples.iter().flat_map(|s| s.to_ne_bytes()).collect();
     typed_array(js, TypedArrayKind::Int16, &bytes)
+}
+
+/// Sets `object[name]` to the files, an array of `Uint8Array`s.
+pub(super) fn set_files(cx: &mut Context, object: &Value, name: &str, files: &[Vec<u8>]) -> Result<(), Text> {
+    let object = object.as_object().ok_or("the options are not an object")?.clone();
+    let mut list = Vec::with_capacity(files.len());
+    for file in files {
+        list.push(typed_array(cx, TypedArrayKind::Uint8, file)?);
+    }
+    let list = cx.new_array_from_values(list).map_err(text_error)?;
+    cx.set_property(&object, &key(name)?, Value::Object(list))
+        .map_err(text_error)?;
+    Ok(())
 }
 
 fn typed_array(js: &mut impl Js, kind: TypedArrayKind, bytes: &[u8]) -> Result<Value, Text> {

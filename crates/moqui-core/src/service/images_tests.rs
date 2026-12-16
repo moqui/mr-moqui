@@ -279,7 +279,7 @@ fn image_row(facade: &EntityFacade, id: &str) -> Option<crate::entity::EntityVal
     facade
         .find(RICH_TEXT_IMAGE)
         .unwrap()
-        .eq("imageId", Value::string(id))
+        .eq("richTextImageId", Value::string(id))
         .one()
         .unwrap()
 }

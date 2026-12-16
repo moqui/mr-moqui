@@ -122,7 +122,6 @@ fn spec(id: &str, mode: Mode, script: PathBuf, dir: PathBuf, files: Vec<String>)
         },
         dtype: None,
         device: Some(DeviceKind::Cpu),
-        engine: None,
         lib_roots: Vec::new(),
     }
 }

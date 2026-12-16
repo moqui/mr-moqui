@@ -220,9 +220,11 @@
         share (60); max-active-shares the most shares one person has on at once (20); max-audience the most people (a
         group's members counted each), XMPP contacts and links one share has (50); link-max-views-per-minute the most reads
         a minute of a guest link's page (30); link-max-failed-tries the wrong secrets after which a guest link is refused
-        (10). -->
+        (10); allow-ongoing whether a share may run until its owner stops it, its end moved forward within
+        max-share-hours (false); ongoing-reminder-days how often the owner of an ongoing share is reminded of it (30). -->
     <location max-share-hours="24" trail-max-days="30" min-interval-seconds="5" approximate-interval-seconds="60"
-            max-active-shares="20" max-audience="50" link-max-views-per-minute="30" link-max-failed-tries="10"/>
+            max-active-shares="20" max-audience="50" link-max-views-per-minute="30" link-max-failed-tries="10"
+            allow-ongoing="false" ongoing-reminder-days="30"/>
 
     <!-- This server as a cluster member (plans/archive/Cluster.md). tls-cert and tls-key: the cluster TLS pair, base64 DER
         on one line each, generated together into runtime/.env (moqui_conf__cluster_member__tls_cert and _tls_key) and
@@ -417,7 +419,8 @@
         <!-- The Assist presenter (plans/archive/Assist-Presenter.md): enabled lets hosts start one; worker-urls, a comma list of
             browser workers' ws:// URLs this node dials with token (a secret) or token-file; empty starts a child worker
             on this machine (development: it runs as this node's user). server-url is the origin the worker's browser
-            opens the server at (empty: https://localhost and the HTTPS port). max-sessions is the child's limit.
+            opens the server at, and the browser of Assist's screenshots with the presenter off too (empty: this server's
+            own port on localhost, HTTPS unless that listener is off). max-sessions is the child's limit.
             mcp-hold-minutes: an MCP client's hold on a presenter (the present tool) is let go after this long with no
             call of it, so the call's queue goes on. -->
         <presenter enabled="false" worker-urls="" token="" token-file="" server-url="" max-sessions="2"
@@ -1212,8 +1215,16 @@
         <bind feature="classify" reasoning="none"/>
         <bind feature="ai-field" reasoning="low"/>
         <limits max-concurrent-runs="8" run-queue="64" max-steps="100" user-max-steps="400" max-run-seconds="1800"
-                user-daily-tokens="10000000" user-daily-cost="20" approval-ttl-minutes="30" lease-seconds="60"
-                heartbeat-seconds="15" event-text-flush-ms="300" user-open-runs="4"/><!-- user-open-runs: the most agent runs of one user waiting or working at once; 0 none -->
+                user-daily-tokens="10000000" user-daily-cost="20" approval-ttl-minutes="30" plan-ttl-minutes="240"
+                lease-seconds="60" heartbeat-seconds="15" event-text-flush-ms="300" user-open-runs="4"
+                long-wait-seconds="1800"/><!-- user-open-runs: the most agent runs of one user waiting or working at once; 0 none. long-wait-seconds: the longest a run waits for a terminal command to end with no worker held; 0 not at all -->
+        <!-- Auto-approve (docs/ai/Assist.md, Auto-approve): the mode in which a classifier approves, asks or denies each
+            write of an agent whose modes have auto. A convenience, not a security boundary, and off until you turn it on.
+            Any model may judge; how it did in our test is said where the mode is chosen and on System > LLM > Models. max-denials-in-row and max-denials put a conversation back in Manual (0
+            never); timeout-seconds is what the classifier has before the user is asked; environment is what it is told of
+            this server, in your words (what it is for, which accounts and remotes are yours). The model is the one bound to the
+            feature auto-approve, none by default: then the one of the conversation's agent judges, at low reasoning. -->
+        <auto-approve enabled="false" max-denials-in-row="3" max-denials="10" timeout-seconds="20" environment=""/>
         <content-log enabled="false" redact="true" retention-days="14"/>
         <!-- clean#AgentData (daily): a conversation goes this many days after its last message, a run with no
             conversation this many days after it ended; 0 keeps them -->
@@ -1376,24 +1387,22 @@
         physical cores, so to leave cores free set both in the server's environment), max-concurrent the
         session threads (auto: on a GPU helper two for each live leg it serves, two per 16 GB, and two more, at least
         4), max-memory-mb what loaded models may hold in all (0: no cap beyond the free memory),
-        idle-unload-minutes how long a model with no caller stays loaded (0: unloaded at once). engine is the tensor
-        engine: auto by default, each session on the engine its device needs (plans/archive/ML-Helper.md H7: the CPU on
-        candle's, with its q8_0 loads, in any helper; CUDA, Metal and Vulkan on the engine the helper runs them on,
-        candle's in every package), or candle or burn for every session (plans/ML-Burn-Engine.md; burn needs a helper built with the burn
-        feature, and burn-cuda or burn-vulkan for its GPUs; its CPU is Flex). device is cpu, metal, cuda, vulkan or
-        auto: auto by default, the best GPU the helper has (CUDA, then Metal, then a discrete Vulkan GPU, then an
-        integrated one that beat the CPU in a short probe, its result kept in the models location's .kernels), else the
-        CPU; cpu keeps the models off a GPU; cuda:1 names nvidia-smi's second GPU, vulkan:1 the second Vulkan GPU
-        (discrete ones first). metal is either engine's; vulkan is candle's, Burn's in a burn-vulkan build.
-        isolation is in-process (within the helper's process; worker, a child process of the helper, is later). helper
-        is the helper program: auto takes moqui-ml-helper-cuda when it is installed (beside the server's binary, else
-        on the PATH) and reports a working CUDA GPU (of engine's engine when it is candle or burn), else
-        moqui-ml-helper (the CPU, Metal on a Mac, candle's Vulkan where it was built with glslc); any other value is a
-        program's name on the PATH or a path. helper-idle-exit-minutes is how long the helper runs with no session
-        open and no call before it is stopped, giving its memory back (0: never); it starts again at the next use. -->
+        idle-unload-minutes how long a model with no caller stays loaded (0: unloaded at once). device is cpu, metal,
+        cuda, vulkan or auto: auto by default, the best GPU the helper has (CUDA, then Metal, then a discrete Vulkan
+        GPU, then an integrated one that beat the CPU in a short probe, its result kept in the models location's
+        .kernels), else the CPU; cpu keeps the models off a GPU; cuda:1 names nvidia-smi's second GPU, vulkan:1 the
+        second Vulkan GPU (discrete ones first). isolation is in-process (within the helper's process; worker, a child
+        process of the helper, is later). helper is the helper program: auto takes moqui-ml-helper-cuda when it is
+        installed (beside the server's binary, else on the PATH) and reports a working CUDA GPU, else moqui-ml-helper
+        (the CPU, Metal on a Mac, candle's Vulkan where it was built with glslc); any other value is a program's name on
+        the PATH or a path. helper-idle-exit-minutes is how long the helper runs with no session open and no call before
+        it is stopped, giving its memory back (0: never); it starts again at the next use. map-weights maps a GGUF's
+        tensors held on the CPU, or on a Mac's GPU, from their file rather than copying them (Unix;
+        docs/ai/Built-In-Models.md): false where
+        the model files are on a network filesystem, where a map may fault when the server goes away. -->
     <ml enabled="true" models-location="models" model-roots="" download="ask" threads="0" max-concurrent="4"
-            max-memory-mb="0" idle-unload-minutes="30" engine="auto" device="auto" isolation="in-process"
-            helper="auto" helper-idle-exit-minutes="30"/>
+            max-memory-mb="0" idle-unload-minutes="30" device="auto" isolation="in-process"
+            helper="auto" helper-idle-exit-minutes="30" map-weights="true"/>
 
     <!-- Media processing (plans/archive/Media.md §2.2, §2.3; docs/interfaces/Media-Helper.md): video and audio probed,
         thumbnailed and transcoded by the media helper, `moqui-gpl-helper media`, a separate GPL-3.0 program that links FFmpeg
@@ -1821,7 +1830,9 @@
                 failed-service="org.moqui.mail.EmailServices.fail#EdgeOutboundMail"/>
         <queue-kind name="mailStatus" service="org.moqui.mail.EmailServices.note#EdgeMailStatus"/>
         <replicate set="mailRecipients">
-            <entity name="moqui.basic.email.EmailAccount" fields="emailAddress,accountKindEnumId,statusId,emailServerId,quotaFullDate"/>
+            <entity name="moqui.basic.email.EmailAccount" fields="emailAddress,accountKindEnumId,statusId,emailServerId"/>
+            <!-- the account's mark of a full mailbox: its sync state (plans/archive/Data-Model-Review.md D4) -->
+            <entity name="moqui.basic.email.EmailAccountSync" fields="quotaFullDate"/>
             <entity name="moqui.basic.email.EmailIdentity" fields="emailAddress,emailAccountId"/>
             <entity name="moqui.basic.email.EmailServer" fields="storeHost"/>
         </replicate>
@@ -1883,13 +1894,13 @@
         <!-- its engine's trunks and policy (get#EngineConfig on the edge node reads the copy, so the trunks register
             and take calls while the local node is away), and each number's fallback for that time -->
         <replicate set="voiceTrunks">
-            <entity name="moqui.call.VoiceTrunk" fields="name,host,port,transportEnumId,mediaEncryptionEnumId,providerProfileEnumId,authJson,registerFlag,emergencyCapable,inboundAddresses,fromDomain,disabled"/>
+            <entity name="moqui.call.VoiceTrunk" fields="name,host,port,transportEnumId,mediaEncryptionEnumId,providerProfileEnumId,authJson,isRegister,emergencyCapable,inboundAddresses,fromDomain,disabled"/>
             <entity name="moqui.call.VoicePolicy" fields="internationalEnabled,premiumEnabled,maxConcurrentCalls,authFailureLimit,authFailureWindowSeconds,authBlockSeconds,homeCountryCode,emergencyNumbers,premiumPrefixes"/>
             <!-- the numbers alone, by which an edge node with several pairings finds the owner of a call (E16) -->
             <entity name="moqui.call.PhoneNumber" fields="voiceTrunkId"/>
         </replicate>
         <replicate set="voiceFallbacks">
-            <entity name="moqui.call.PhoneNumberFallback" fields="voiceTrunkId,voicemailFlag,greetingLocation,forwardNumber,forwardSeconds,forwardMaxConcurrent,forwardMaxPerDay"/>
+            <entity name="moqui.call.PhoneNumberFallback" fields="voiceTrunkId,isVoicemail,greetingLocation,forwardNumber,forwardSeconds,forwardMaxConcurrent,forwardMaxPerDay"/>
         </replicate>
     </edge>
 
@@ -2162,6 +2173,7 @@
 
         <dictionary-type type="number-integer" java-type="Long" default-sql-type="NUMERIC(20,0)"/>
         <dictionary-type type="number-decimal" java-type="BigDecimal" default-sql-type="NUMERIC(26,6)"/>
+        <dictionary-type type="number-rate" java-type="BigDecimal" default-sql-type="NUMERIC(28,12)"/>
         <dictionary-type type="number-float" java-type="Double" default-sql-type="DOUBLE"/>
 
         <dictionary-type type="currency-amount" java-type="BigDecimal" default-sql-type="NUMERIC(24,4)"/>
@@ -2205,6 +2217,7 @@
                 default-startup-add-missing="true" default-runtime-add-missing="false">
             <database-type type="number-integer" sql-type="DECIMAL(20,0)"/>
             <database-type type="number-decimal" sql-type="DECIMAL(26,6)"/>
+            <database-type type="number-rate" sql-type="DECIMAL(28,12)"/>
             <database-type type="number-float" sql-type="DECIMAL(30,12)"/>
             <database-type type="currency-amount" sql-type="DECIMAL(24,4)"/>
             <database-type type="currency-precise" sql-type="DECIMAL(25,5)"/>
@@ -2218,6 +2231,7 @@
                 default-startup-add-missing="true" default-runtime-add-missing="false">
             <database-type type="number-integer" sql-type="DECIMAL(20,0)"/>
             <database-type type="number-decimal" sql-type="DECIMAL(26,6)"/>
+            <database-type type="number-rate" sql-type="DECIMAL(28,12)"/>
             <database-type type="number-float" sql-type="DECIMAL(30,12)"/>
             <database-type type="currency-amount" sql-type="DECIMAL(24,4)"/>
             <database-type type="currency-precise" sql-type="DECIMAL(25,5)"/>
@@ -2247,6 +2261,7 @@
 
             <database-type type="number-integer" sql-type="DECIMAL(20,0)"/>
             <database-type type="number-decimal" sql-type="DECIMAL(26,6)"/>
+            <database-type type="number-rate" sql-type="DECIMAL(28,12)"/>
             <database-type type="number-float" sql-type="DECIMAL(32,12)"/>
 
             <database-type type="currency-amount" sql-type="DECIMAL(24,4)"/>
@@ -2294,6 +2309,7 @@
 
             <database-type type="number-integer" sql-type="DECIMAL(20,0)"/>
             <database-type type="number-decimal" sql-type="DECIMAL(26,6)"/>
+            <database-type type="number-rate" sql-type="DECIMAL(28,12)"/>
             <database-type type="number-float" sql-type="DECIMAL(32,12)"/>
 
             <database-type type="currency-amount" sql-type="DECIMAL(24,4)"/>
@@ -2332,6 +2348,7 @@
 
             <database-type type="number-integer" sql-type="DECIMAL(20,0)"/>
             <database-type type="number-decimal" sql-type="DECIMAL(26,6)"/>
+            <database-type type="number-rate" sql-type="DECIMAL(28,12)"/>
             <database-type type="number-float" sql-type="DECIMAL(32,12)"/>
 
             <database-type type="currency-amount" sql-type="DECIMAL(24,4)"/>
@@ -2368,6 +2385,7 @@
 
             <database-type type="number-integer" sql-type="NUMBER(20,0)"/>
             <database-type type="number-decimal" sql-type="NUMBER(26,6)"/>
+            <database-type type="number-rate" sql-type="NUMBER(28,12)"/>
             <database-type type="number-float" sql-type="NUMBER(32,12)"/>
 
             <database-type type="currency-amount" sql-type="NUMBER(24,4)"/>
@@ -2436,6 +2454,7 @@
 
             <database-type type="number-integer" sql-type="INTEGER"/>
             <database-type type="number-decimal" sql-type="NUMERIC"/>
+            <database-type type="number-rate" sql-type="NUMERIC"/>
             <database-type type="number-float" sql-type="REAL"/>
 
             <database-type type="currency-amount" sql-type="NUMERIC"/>

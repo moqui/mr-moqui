@@ -253,6 +253,10 @@ pub fn service_detail(name: &str) -> Option<moqui_lib::object::ValueMap> {
     map.insert("validate".to_string(), Value::Bool(def.validate_input));
     map.insert("readOnly".to_string(), Value::Bool(def.read_only));
     map.insert(
+        "outsideEffect".to_string(),
+        def.outside_effect.map_or(Value::Null, |effect| text(effect.name())),
+    );
+    map.insert(
         "semaphore".to_string(),
         text(&format!("{:?}", def.semaphore).to_lowercase()),
     );

@@ -268,7 +268,7 @@ fn bed_with(attempts: u32) -> Bed {
         &facade,
         "moqui.agent.AgentRemoteEndpoint",
         &[
-            ("endpointId", "CLAUDE"),
+            ("remoteEndpointId", "CLAUDE"),
             ("kindEnumId", "ArekWebhook"),
             ("url", &url),
             ("token", HOOK_TOKEN),
@@ -290,7 +290,11 @@ fn bed_with(attempts: u32) -> Bed {
     row(
         &facade,
         "moqui.agent.AgentRemoteEndpoint",
-        &[("endpointId", "GEMINI"), ("kindEnumId", "ArekWebhook"), ("url", &url)],
+        &[
+            ("remoteEndpointId", "GEMINI"),
+            ("kindEnumId", "ArekWebhook"),
+            ("url", &url),
+        ],
     );
     row(
         &facade,
@@ -903,7 +907,7 @@ fn a_member_whose_agent_does_not_allow_writes_reads_and_replies_only() {
         bed.facade
             .find("moqui.agent.AgentRemoteEndpoint")
             .unwrap()
-            .eq("endpointId", text("CLAUDE"))
+            .eq("remoteEndpointId", text("CLAUDE"))
             .update_all([("allowWrites".to_string(), text("N"))])
             .unwrap();
     }
@@ -1005,7 +1009,7 @@ fn a_members_writes_never_run_at_once_and_its_writes_follow_every_live_agent_of_
         &bed.facade,
         "moqui.agent.AgentRemoteEndpoint",
         &[
-            ("endpointId", "CLAUDE2"),
+            ("remoteEndpointId", "CLAUDE2"),
             ("kindEnumId", "ArekWebhook"),
             ("url", "https://hooks.example.com/2"),
         ],
@@ -1038,7 +1042,7 @@ fn a_members_writes_never_run_at_once_and_its_writes_follow_every_live_agent_of_
         bed.facade
             .find("moqui.agent.AgentRemoteEndpoint")
             .unwrap()
-            .eq("endpointId", text("CLAUDE"))
+            .eq("remoteEndpointId", text("CLAUDE"))
             .update_all([("disabled".to_string(), text("Y"))])
             .unwrap();
     }
@@ -1073,20 +1077,20 @@ fn wake_in(bed: &Bed, room: &str, what: &str) -> String {
         .to_string()
 }
 
-/// The outbox's rows, oldest first: (deliveryId, when it was delivered or failed, the stored body, the last error).
+/// The outbox's rows, oldest first: (agentPushDeliveryId, when it was delivered or failed, the stored body, the last error).
 fn deliveries(bed: &Bed) -> Vec<(String, Option<String>, String, String)> {
     let _authz = bed.ctx.disable_authz();
     bed.facade
         .find("moqui.agent.AgentPushDelivery")
         .unwrap()
-        .order_by("deliveryId", false)
+        .order_by("agentPushDeliveryId", false)
         .list()
         .unwrap()
         .values()
         .iter()
         .map(|row| {
             (
-                crate::text_of(row, "deliveryId").unwrap_or_default(),
+                crate::text_of(row, "agentPushDeliveryId").unwrap_or_default(),
                 crate::text_of(row, "failedDate").or_else(|| crate::text_of(row, "deliveredDate")),
                 crate::text_of(row, "payloadJson").unwrap_or_default(),
                 crate::text_of(row, "lastError").unwrap_or_default(),
@@ -1391,7 +1395,7 @@ fn due_now(bed: &Bed, delivery_id: &str) -> (String, i64) {
     bed.facade
         .find("moqui.agent.AgentPushDelivery")
         .unwrap()
-        .eq("deliveryId", text(delivery_id))
+        .eq("agentPushDeliveryId", text(delivery_id))
         .update_all([(
             "nextAttemptDate".to_string(),
             crate::run::stamp(crate::run::now_millis() - 1000),
@@ -1401,7 +1405,7 @@ fn due_now(bed: &Bed, delivery_id: &str) -> (String, i64) {
         .facade
         .find("moqui.agent.AgentPushDelivery")
         .unwrap()
-        .eq("deliveryId", text(delivery_id))
+        .eq("agentPushDeliveryId", text(delivery_id))
         .one()
         .unwrap()
         .unwrap();
@@ -1421,6 +1425,23 @@ fn a_changed_endpoint_stops_its_waiting_wakes_and_no_stored_body_keeps_a_token()
     assert_eq!(delivered.len(), 1);
     assert!(!delivered[0].2.contains(&token), "delivered: no live token kept");
     assert!(delivered[0].2.contains("mrt_[redacted]"), "{}", delivered[0].2);
+    // the retried row's set (M7): the claim counts the attempt and stamps it
+    {
+        let _authz = bed.ctx.disable_authz();
+        let row = bed
+            .facade
+            .find("moqui.agent.AgentPushDelivery")
+            .unwrap()
+            .eq("agentPushDeliveryId", text(&delivered[0].0))
+            .one()
+            .unwrap()
+            .unwrap();
+        assert_eq!(crate::int_of(&row, "attemptCount"), Some(1));
+        assert!(
+            crate::text_of(&row, "lastAttemptDate").is_some(),
+            "the attempt is stamped"
+        );
+    }
 
     // only an AgentAdmin stores an endpoint
     login("erin");
@@ -1446,7 +1467,7 @@ fn a_changed_endpoint_stops_its_waiting_wakes_and_no_stored_body_keeps_a_token()
         bed.facade
             .find("moqui.agent.AgentRemoteEndpoint")
             .unwrap()
-            .eq("endpointId", text("CLAUDE"))
+            .eq("remoteEndpointId", text("CLAUDE"))
             .update_all([("url".to_string(), text("http://127.0.0.1:9/hook"))])
             .unwrap();
     }
@@ -1506,13 +1527,13 @@ fn a_changed_endpoint_stops_its_waiting_wakes_and_no_stored_body_keeps_a_token()
         bed.facade
             .find("moqui.agent.AgentRemoteEndpoint")
             .unwrap()
-            .eq("endpointId", text("CLAUDE"))
+            .eq("remoteEndpointId", text("CLAUDE"))
             .update_all([("disabled".to_string(), text("Y"))])
             .unwrap();
         bed.facade
             .find("moqui.agent.AgentPushDelivery")
             .unwrap()
-            .eq("deliveryId", text(&delivery_id))
+            .eq("agentPushDeliveryId", text(&delivery_id))
             .update_all([(
                 "nextAttemptDate".to_string(),
                 crate::run::stamp(crate::run::now_millis() - 1000),
@@ -1522,7 +1543,7 @@ fn a_changed_endpoint_stops_its_waiting_wakes_and_no_stored_body_keeps_a_token()
             &bed.facade
                 .find("moqui.agent.AgentPushDelivery")
                 .unwrap()
-                .eq("deliveryId", text(&delivery_id))
+                .eq("agentPushDeliveryId", text(&delivery_id))
                 .one()
                 .unwrap()
                 .unwrap(),
@@ -1566,7 +1587,7 @@ fn a_changed_endpoint_stops_its_waiting_wakes_and_no_stored_body_keeps_a_token()
             .facade
             .find("moqui.agent.AgentRemoteEndpoint")
             .unwrap()
-            .eq("endpointId", text("CLAUDE"))
+            .eq("remoteEndpointId", text("CLAUDE"))
             .one()
             .unwrap()
             .expect("kept");
@@ -1587,7 +1608,7 @@ fn a_failed_wake_closes_its_turn_so_the_next_message_wakes_again() {
             .facade
             .find("moqui.agent.AgentRemoteEndpoint")
             .unwrap()
-            .eq("endpointId", text("CLAUDE"))
+            .eq("remoteEndpointId", text("CLAUDE"))
             .one()
             .unwrap()
             .unwrap();
@@ -1595,7 +1616,7 @@ fn a_failed_wake_closes_its_turn_so_the_next_message_wakes_again() {
         bed.facade
             .find("moqui.agent.AgentRemoteEndpoint")
             .unwrap()
-            .eq("endpointId", text("CLAUDE"))
+            .eq("remoteEndpointId", text("CLAUDE"))
             .update_all([("url".to_string(), text("http://127.0.0.1:9/hook"))])
             .unwrap();
         url
@@ -1622,7 +1643,7 @@ fn a_failed_wake_closes_its_turn_so_the_next_message_wakes_again() {
         bed.facade
             .find("moqui.agent.AgentRemoteEndpoint")
             .unwrap()
-            .eq("endpointId", text("CLAUDE"))
+            .eq("remoteEndpointId", text("CLAUDE"))
             .update_all([("url".to_string(), text(&url))])
             .unwrap();
     }
@@ -1652,7 +1673,7 @@ fn a_failed_wake_closes_its_turn_so_the_next_message_wakes_again() {
         bed.facade
             .find("moqui.agent.AgentRemoteEndpoint")
             .unwrap()
-            .eq("endpointId", text("CLAUDE"))
+            .eq("remoteEndpointId", text("CLAUDE"))
             .update_all([("url".to_string(), text("https://10.1.2.3/hook"))])
             .unwrap();
     }
@@ -1810,7 +1831,7 @@ fn as_routine(bed: &Bed, url: &str) {
     bed.facade
         .find("moqui.agent.AgentRemoteEndpoint")
         .unwrap()
-        .eq("endpointId", text("CLAUDE"))
+        .eq("remoteEndpointId", text("CLAUDE"))
         .update_all([
             ("kindEnumId".to_string(), text("ArekRoutine")),
             ("url".to_string(), text(url)),

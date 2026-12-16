@@ -23,6 +23,10 @@
 //! A GPU that shares the system's RAM (a Mac's Metal, an integrated GPU on Vulkan) holds the whole model or the load is
 //! refused ([`Plan::shared`]).
 //!
+//! **The vision tower** ([`VisionSizes`], where the model has one) is placed after, in what the decoder leaves
+//! ([`VisionPlace`]): it never moves a layer or takes a context, so a model that can see answers text as fast as one
+//! that cannot. Where no GPU has room to keep it, it waits in RAM and is copied to the GPU for an image.
+//!
 //! The working area per prompt token and the fixed reserve are calibrated on the reference box (an RTX 5070 Ti of 16
 //! GB), and hold on an M1 Pro of 32 GB (plans/Qwen4-Metal.md); an 8 GB GPU is the other configuration it is meant for.
 
@@ -32,6 +36,7 @@ use candle_core::quantized::gguf_file::Content;
 use candle_core::quantized::GgmlDType;
 
 use crate::error::{Error, Result};
+use crate::tensor::DType;
 
 const GIB: u64 = 1 << 30;
 
@@ -134,6 +139,8 @@ pub struct PlacementConfig {
     pub mtp: bool,
     /// The attention cache's element type ([`KvCache`]).
     pub kv_cache: KvCache,
+    /// The vision tower to place too; `None` for a model that sees no images.
+    pub vision: Option<VisionSizes>,
 }
 
 impl Default for PlacementConfig {
@@ -152,6 +159,80 @@ impl Default for PlacementConfig {
             second_device: None,
             mtp: false,
             kv_cache: KvCache::Auto,
+            vision: None,
+        }
+    }
+}
+
+/// What the vision tower needs, from its GGUF's header.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct VisionSizes {
+    /// Its weights on a GPU, at f16.
+    pub weights: u64,
+}
+
+/// What encoding an image of `tokens` takes on a GPU beside the tower's weights at f16 ([`super::vision::Tower::room`]);
+/// on Vulkan, which frees what is dropped later, 1.5 GiB at the least.
+pub fn image_work(tokens: usize, vulkan: bool) -> u64 {
+    let room = super::vision::tower::room(tokens, DType::F16);
+    if vulkan {
+        room.max(GIB * 3 / 2)
+    } else {
+        room
+    }
+}
+
+/// GPU memory left free beside an image being encoded there.
+const VISION_MARGIN: u64 = 128 << 20;
+
+impl VisionSizes {
+    /// The sizes of the tower in the GGUF `mmproj`.
+    pub fn read(mmproj: &Path) -> Result<Self> {
+        let mut file = std::fs::File::open(mmproj).map_err(|e| Error::io(mmproj, e))?;
+        let content = Content::read(&mut file).map_err(|e| Error::format(mmproj, e))?;
+        let values = content.tensor_infos.values().try_fold(0u64, |sum, t| {
+            sum.checked_add(t.shape.elem_count_checked().ok()? as u64)
+        });
+        match values.and_then(|n| n.checked_mul(2)) {
+            Some(weights) => Ok(VisionSizes { weights }),
+            None => Err(Error::format(mmproj, "its tensors' sizes overflow")),
+        }
+    }
+
+    /// The room it needs on a GPU with the largest image the limits give.
+    pub fn room(&self, vulkan: bool) -> u64 {
+        let most = super::vision::ImageLimits::default().max_tokens;
+        self.weights + image_work(most, vulkan)
+    }
+}
+
+/// Where the vision tower is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum VisionPlace {
+    /// Kept on this GPU, in what the decoder leaves free there.
+    Kept(String),
+    /// In RAM, and copied to this GPU for an image. Where its free memory is not enough then, the experts of as many
+    /// layers as that takes move to RAM at the first image, and stay there: `moves` as the plan sees it.
+    Copied { device: String, moves: usize },
+    /// On the CPU, where no GPU can take it.
+    Cpu,
+}
+
+impl VisionPlace {
+    /// As the plan says it.
+    pub fn text(&self, sizes: VisionSizes) -> String {
+        let gib = sizes.weights as f64 / GIB as f64;
+        match self {
+            VisionPlace::Kept(device) => format!("the vision tower on {device} ({gib:.1} GiB)"),
+            VisionPlace::Copied { device, moves } => {
+                let first = match moves {
+                    0 => String::new(),
+                    1 => ", the first of which moves the experts of a layer to RAM".to_string(),
+                    n => format!(", the first of which moves the experts of {n} layers to RAM"),
+                };
+                format!("the vision tower in RAM ({gib:.1} GiB), copied to {device} for an image{first}")
+            }
+            VisionPlace::Cpu => "the vision tower on the CPU (a large image takes about half a minute)".to_string(),
         }
     }
 }
@@ -203,7 +284,25 @@ impl ModelSizes {
                 .map(u64::from)
                 .ok_or_else(|| Error::format(body, format!("no {key}")))
         };
-        let layers = (meta("block_count")? - meta("nextn_predict_layers").unwrap_or(0)) as usize;
+        // The header's counts are a downloaded file's: a layer count past the tensors it has, or a product of its sizes
+        // that overflows, is a broken file, refused rather than wrapped.
+        let too_big = |what: &str| Error::format(body, format!("{what} overflows"));
+        let layers = meta("block_count")?
+            .checked_sub(meta("nextn_predict_layers").unwrap_or(0))
+            .ok_or_else(|| Error::format(body, "more next-token layers than blocks"))?;
+        if layers > content.tensor_infos.len() as u64 {
+            return Err(Error::format(
+                body,
+                format!("{layers} blocks but {} tensors", content.tensor_infos.len()),
+            ));
+        }
+        let layers = layers as usize;
+        let product = |what: &str, factors: &[u64]| -> Result<u64> {
+            factors
+                .iter()
+                .try_fold(1u64, |a, &b| a.checked_mul(b))
+                .ok_or_else(|| too_big(what))
+        };
         let mut sizes = ModelSizes {
             dense: 0,
             experts: vec![0; layers],
@@ -219,8 +318,22 @@ impl ModelSizes {
         };
         let mut dtypes: Vec<[Option<GgmlDType>; 3]> = vec![[None; 3]; layers];
         for (name, info) in &content.tensor_infos {
-            let elems = info.shape.elem_count() as u64;
-            let stored = elems / info.ggml_dtype.block_size() as u64 * info.ggml_dtype.type_size() as u64;
+            // Checked arithmetic throughout, as the dims are the file's: an overflow is a format error, not a wrapped
+            // size. (candle's reader already refuses a tensor whose size overflows or that is past the file's end,
+            // upstream #3583, but the sums over all the tensors are this code's own.)
+            let overflows = || Error::format(body, format!("{name}: a size of shape {:?} overflows", info.shape));
+            let counted = info.shape.elem_count_checked().ok().and_then(|elems| {
+                let stored = (elems / info.ggml_dtype.block_size()).checked_mul(info.ggml_dtype.type_size())?;
+                let as_f32 = elems.checked_mul(4)?;
+                Some((stored as u64, as_f32 as u64))
+            });
+            let Some((stored, as_f32)) = counted else {
+                return Err(overflows());
+            };
+            let add = |sum: &mut u64, n: u64| -> Result<()> {
+                *sum = sum.checked_add(n).ok_or_else(overflows)?;
+                Ok(())
+            };
             let layer: Option<usize> = name
                 .strip_prefix("blk.")
                 .and_then(|r| r.split('.').next())
@@ -229,18 +342,19 @@ impl ModelSizes {
             // device with the layers; QSA's indexers are, in the layers' weights.
             if layer.is_some_and(|l| l >= layers) && !name.contains(".indexer.") {
                 let dequantized = matches!(info.ggml_dtype, GgmlDType::F32 | GgmlDType::F16 | GgmlDType::BF16);
-                sizes.mtp += if dequantized && !name.contains("_exps.") {
-                    elems * 4
+                let size = if dequantized && !name.contains("_exps.") {
+                    as_f32
                 } else {
                     stored
                 };
+                add(&mut sizes.mtp, size)?;
             }
             if layer.is_some_and(|l| l >= layers) || name == "token_embd.weight" {
                 continue;
             }
             match (layer, name.contains("_exps.")) {
                 (Some(l), true) => {
-                    sizes.experts[l] += stored;
+                    add(&mut sizes.experts[l], stored)?;
                     let which = ["ffn_gate_exps", "ffn_up_exps", "ffn_down_exps"]
                         .iter()
                         .position(|w| name.contains(w));
@@ -250,10 +364,10 @@ impl ModelSizes {
                 }
                 _ => {
                     let dequantized = matches!(info.ggml_dtype, GgmlDType::F32 | GgmlDType::F16 | GgmlDType::BF16);
-                    let size = if dequantized { elems * 4 } else { stored };
-                    sizes.dense += size;
+                    let size = if dequantized { as_f32 } else { stored };
+                    add(&mut sizes.dense, size)?;
                     if let Some(l) = layer {
-                        sizes.layer_dense[l] += size;
+                        add(&mut sizes.layer_dense[l], size)?;
                     }
                 }
             }
@@ -276,7 +390,9 @@ impl ModelSizes {
         };
         let (kv_heads, head) = (meta("attention.head_count_kv")?, meta("attention.key_length")?);
         let (v_heads, state) = (meta("ssm.time_step_rank")?, meta("ssm.state_size")?);
-        let channels = 2 * meta("ssm.group_count")? * state + v_heads * state;
+        let channels = product("ssm.group_count", &[2, meta("ssm.group_count")?, state])?
+            .checked_add(product("ssm.time_step_rank", &[v_heads, state])?)
+            .ok_or_else(|| too_big("the recurrent channels"))?;
         let index_dim = meta("attention.indexer.key_length").unwrap_or(0);
         let compress: Vec<u64> = content
             .metadata
@@ -284,21 +400,35 @@ impl ModelSizes {
             .and_then(|v| v.to_vec().ok())
             .map(|v| v.iter().map(|r| r.to_i32().map_or(0, |r| r.max(0) as u64)).collect())
             .unwrap_or_default();
+        let layer_state = product("the recurrent state", &[v_heads, state, state])?
+            .checked_add(product("the recurrent channels", &[3, channels])?)
+            .and_then(|n| n.checked_mul(4))
+            .ok_or_else(|| too_big("the recurrent state"))?;
+        let kv_per_token = product("the attention cache", &[2, kv_heads, head, 4])?;
+        let index_per_token = product("the indexer's keys", &[index_dim, 4])?;
         for l in 0..layers {
             if recurrent(l) {
-                sizes.layer_state[l] = (v_heads * state * state + 3 * channels) * 4;
+                sizes.layer_state[l] = layer_state;
             } else {
-                sizes.layer_kv_per_token[l] = 2 * kv_heads * head * 4;
+                sizes.layer_kv_per_token[l] = kv_per_token;
                 if let Some(&block) = compress.get(l).filter(|&&b| b > 0) {
-                    sizes.layer_index_per_token[l] = index_dim * 4 / block;
+                    sizes.layer_index_per_token[l] = index_per_token / block;
                 }
             }
         }
-        sizes.kv_per_token = sizes.layer_kv_per_token.iter().sum();
+        sizes.kv_per_token = sizes
+            .layer_kv_per_token
+            .iter()
+            .try_fold(0u64, |a, &b| a.checked_add(b))
+            .ok_or_else(|| too_big("the attention cache"))?;
         if meta("nextn_predict_layers").unwrap_or(0) > 0 {
-            sizes.mtp_kv_per_token = 2 * kv_heads * head * 4;
+            sizes.mtp_kv_per_token = kv_per_token;
         }
-        sizes.state = sizes.layer_state.iter().sum();
+        sizes.state = sizes
+            .layer_state
+            .iter()
+            .try_fold(0u64, |a, &b| a.checked_add(b))
+            .ok_or_else(|| too_big("the recurrent state"))?;
         Ok(sizes)
     }
 }
@@ -339,6 +469,8 @@ pub struct Plan {
     pub reserve_others: u64,
     /// Why it chose no more contexts than it did ([`ContextsLimit`]; `None` when the config set them, or at the most).
     pub contexts_limit: Option<ContextsLimit>,
+    /// Where the vision tower goes, with its sizes ([`Self::with_vision`]).
+    pub vision: Option<(VisionPlace, VisionSizes)>,
 }
 
 /// Why a plan choosing its contexts took no more.
@@ -511,6 +643,48 @@ impl Plan {
         device.saturating_add(room) <= self.budget && second
     }
 
+    /// This plan with the config's vision tower in what it leaves free: kept on the second GPU, else on the device, else
+    /// in RAM and copied to the device for an image. Nothing runs on the device meanwhile, so an image may take the room
+    /// kept there to copy a layer up, the working area and the reserve. On a GPU whose memory is the system's
+    /// (`shares_ram`) it is kept or runs on the CPU.
+    #[must_use]
+    pub fn with_vision(mut self, config: &PlacementConfig, sizes: &ModelSizes, shares_ram: bool) -> Plan {
+        let Some(vision) = config.vision else { return self };
+        let room = vision.room(config.device.starts_with("vulkan"));
+        let second_free = self.second_budget.saturating_sub(self.second_used);
+        let on_device = config.device != "cpu";
+        let place = match &config.second_device {
+            _ if !on_device => VisionPlace::Cpu,
+            Some(second) if second_free >= room => VisionPlace::Kept(second.clone()),
+            _ if self.device_free() >= room => VisionPlace::Kept(config.device.clone()),
+            _ if shares_ram => VisionPlace::Cpu,
+            _ => {
+                let free =
+                    self.device_free() + self.prompt_copy + WORK_PER_TOKEN * working_rows(config) + config.reserve;
+                let short = (room + VISION_MARGIN).saturating_sub(free);
+                let mut got = 0;
+                let moves = sizes.experts[self.second_layers.max(self.cpu_expert_layers)..]
+                    .iter()
+                    .take_while(|&&layer| {
+                        let more = got < short;
+                        got += layer * u64::from(more);
+                        more
+                    })
+                    .count();
+                if got >= short {
+                    VisionPlace::Copied {
+                        device: config.device.clone(),
+                        moves,
+                    }
+                } else {
+                    VisionPlace::Cpu
+                }
+            }
+        };
+        self.vision = Some((place, vision));
+        self
+    }
+
     /// What it leaves free of the device's budget.
     pub fn device_free(&self) -> u64 {
         self.budget
@@ -587,6 +761,7 @@ impl Plan {
             cache: caches(config, sizes),
             reserve_others: 0,
             contexts_limit: None,
+            vision: None,
         })
     }
 
@@ -653,6 +828,7 @@ impl Plan {
             cache: caches(config, sizes),
             reserve_others: 0,
             contexts_limit: None,
+            vision: None,
         })
     }
 
@@ -736,6 +912,7 @@ impl Plan {
             cache: caches(config, sizes),
             reserve_others: 0,
             contexts_limit: None,
+            vision: None,
         })
     }
 
@@ -757,8 +934,18 @@ impl Plan {
         )
     }
 
+    /// Where the vision tower is, in words.
+    pub fn vision_text(&self) -> Option<String> {
+        self.vision.as_ref().map(|(place, sizes)| place.text(*sizes))
+    }
+
     /// The plan as one line of GiB.
     pub fn describe(&self) -> String {
+        let images = self.vision_text().map_or(String::new(), |text| format!("; {text}"));
+        self.describe_text() + &images
+    }
+
+    fn describe_text(&self) -> String {
         let gib = |b: u64| b as f64 / GIB as f64;
         if let Some(second_free) = self.second_free() {
             return format!(

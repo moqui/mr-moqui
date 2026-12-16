@@ -111,7 +111,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="skipped" type="Boolean"/>
             <parameter name="waiting" type="Boolean"/>
             <parameter name="reasonCode"/>
-            <parameter name="failText"/>
+            <parameter name="lastError"/>
         </out-parameters>
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/chat/ChatSchedule.js').execute('deliver', context))</script></actions>
     </service>
@@ -123,7 +123,7 @@ along with this software (see the LICENSE.md file). If not, see
         <in-parameters>
             <parameter name="chatScheduledMessageId" required="true"/>
             <parameter name="reasonCode"/>
-            <parameter name="failText" allow-html="any"/>
+            <parameter name="lastError" allow-html="any"/>
         </in-parameters>
         <out-parameters><parameter name="failed" type="Boolean"/></out-parameters>
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/chat/ChatSchedule.js').execute('fail', context))</script></actions>
@@ -191,13 +191,13 @@ along with this software (see the LICENSE.md file). If not, see
     <service verb="report" noun="HeldFailure">
         <description>The holding device could not send a held message: review true when it waits for the sender's decision
             (a verified person's new device or identity: listed with Review and send, not sent by itself meanwhile, not
-            counted); else one try more (reasonCode, failText), and after 5 it fails and the sender is told.</description>
+            counted); else one try more (reasonCode, lastError), and after 5 it fails and the sender is told.</description>
         <in-parameters>
             <parameter name="chatScheduledMessageId" required="true"/>
             <parameter name="deviceId" required="true"/>
             <parameter name="review" type="Boolean" default="false"/>
             <parameter name="reasonCode"/>
-            <parameter name="failText" allow-html="any"/>
+            <parameter name="lastError" allow-html="any"/>
         </in-parameters>
         <out-parameters>
             <parameter name="failed" type="Boolean"/>

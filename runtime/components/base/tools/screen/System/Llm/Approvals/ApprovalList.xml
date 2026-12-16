@@ -23,14 +23,14 @@ along with this software (see the LICENSE.md file). If not, see
     <widgets>
         <form-list name="ApprovalList" list="approvalList" skip-form="true" header-dialog="true" show-csv-button="true">
             <entity-find entity-name="moqui.agent.AgentApproval" list="approvalList" use-clone="true">
-                <search-form-inputs default-order-by="-createdDate" skip-fields="argumentsJson,snapshotJson,recordRefsJson,previewJson,feedback,resultJson">
+                <search-form-inputs default-order-by="-createdDate" skip-fields="argumentsJson,snapshotJson,recordRefsJson,previewJson,feedback,resultJson,verdictRule,verdictReason">
                     <default-parameters createdDate_poffset="-1" createdDate_period="7d"/></search-form-inputs>
-                <select-field field-name="approvalId,runId,userId,agentId,classificationEnumId,targetKind,targetName,statusId,decisionUserId,decisionChannel,decisionDate,createdDate,expireDate,policy"/>
+                <select-field field-name="agentApprovalId,agentRunId,userId,agentId,classificationEnumId,targetKind,targetName,statusId,decisionUserId,decisionChannel,decisionDate,createdDate,expireDate,policy,verdict,verdictModelId"/>
             </entity-find>
-            <field name="approvalId"><header-field title="Approval" show-order-by="true"><text-find size="10" hide-options="true"/></header-field>
-                <default-field><link url="approvalDetail" text="${approvalId}" link-type="anchor"/></default-field></field>
-            <field name="runId"><header-field title="Run"><text-find size="10" hide-options="true"/></header-field>
-                <default-field><link url="runDetail" text="${runId}" link-type="anchor" condition="runId"/></default-field></field>
+            <field name="agentApprovalId"><header-field title="Approval" show-order-by="true"><text-find size="10" hide-options="true"/></header-field>
+                <default-field><link url="approvalDetail" text="${agentApprovalId}" link-type="anchor" parameter-map="{approvalId: agentApprovalId}"/></default-field></field>
+            <field name="agentRunId"><header-field title="Run"><text-find size="10" hide-options="true"/></header-field>
+                <default-field><link url="runDetail" text="${agentRunId}" link-type="anchor" condition="agentRunId" parameter-map="{runId: agentRunId}"/></default-field></field>
             <field name="userId"><header-field title="User"><text-find size="10" hide-options="true"/></header-field><default-field>
                 <display-entity entity-name="moqui.security.UserAccount" text="${username ?? userId}"/></default-field></field>
             <field name="agentId"><header-field title="Agent"><text-find size="8" hide-options="true"/></header-field>
@@ -38,14 +38,20 @@ along with this software (see the LICENSE.md file). If not, see
             <field name="classificationEnumId"><header-field title="Class"/><default-field>
                 <display-entity entity-name="moqui.basic.Enumeration" key-field-name="enumId" text="${description}"/></default-field></field>
             <field name="targetKind"><header-field title="Kind"><drop-down allow-empty="true"><option key="screen"/><option key="service"/>
-                    <option key="tool"/></drop-down></header-field><default-field><display/></default-field></field>
+                    <option key="tool"/><option key="file"/><option key="plan"/></drop-down></header-field><default-field><display/></default-field></field>
             <field name="targetName"><header-field title="Target"><text-find size="15" hide-options="true"/></header-field>
                 <default-field><display/></default-field></field>
             <field name="statusId"><header-field title="Status" show-order-by="true"><drop-down allow-empty="true"><entity-options key="${statusId}" text="${description}">
                     <entity-find entity-name="moqui.basic.StatusItem"><econdition field-name="statusTypeId" value="AgentApproval"/>
                         <order-by field-name="sequenceNum"/></entity-find></entity-options></drop-down></header-field>
                 <default-field><display-entity entity-name="moqui.basic.StatusItem" text="${description}"/></default-field></field>
-            <field name="decisionChannel"><header-field title="Channel"/><default-field><display/></default-field></field>
+            <field name="decisionChannel"><header-field title="Channel"><drop-down allow-empty="true"><option key="drawer"/><option key="tui"/>
+                    <option key="chat"/><option key="link"/><option key="mesh"/><option key="canvas"/><option key="policy"/><option key="mode"/>
+                    <option key="auto"/></drop-down></header-field><default-field><display/></default-field></field>
+            <!-- what Auto-approve let through is the channel auto with the verdict approve -->
+            <field name="verdict"><header-field title="Auto-approve" show-order-by="true"><drop-down allow-empty="true"><option key="approve"/>
+                    <option key="ask"/><option key="deny"/></drop-down></header-field><default-field><display/></default-field></field>
+            <field name="verdictModelId"><header-field title="Judged by"/><default-field><display/></default-field></field>
             <field name="decisionDate"><header-field title="Decided"/><default-field><display/></default-field></field>
             <field name="createdDate"><header-field title="Created" show-order-by="true"><date-period allow-empty="true"/></header-field>
                 <default-field><display/></default-field></field>

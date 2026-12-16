@@ -586,7 +586,7 @@ fn a_rooms_rcs_only_and_a_messages_own_choice_win_over_the_bridges_and_a_failure
     let (state, reason, ..) = bed.delivery(&room, only);
     assert_eq!((state.as_str(), reason.as_str()), ("CdsFailed", "rcsOnlyFailed"));
     assert!(bed
-        .delivery_field(&room, only, "lastErrorText")
+        .delivery_field(&room, only, "lastError")
         .starts_with("RCS did not reach the phone"));
 
     // the bridge RCS only: the room's N lets its messages fall back, and a message's own true is RCS only again

@@ -838,7 +838,8 @@ fn the_account_kind_changes_between_personal_and_shared() {
         &[
             ("emailAccountId", text(&account)),
             ("userId", text("bob")),
-            ("fromDate", stamp(now() - 1000)),
+            // granted again after the removal above, from now: a period of its own
+            ("fromDate", stamp(now())),
             ("permissionEnumId", text("EapManage")),
         ],
     );
@@ -1494,17 +1495,30 @@ fn an_app_action_of_a_rule_runs_the_service_its_enumeration_names() {
             ("emailAccountId", text(&account)),
             ("ruleName", text("Lunch")),
             ("sequenceNum", Value::I64(3)),
-            ("enabled", text("Y")),
-            (
-                "conditionsJson",
-                text(r#"[{"field": "subject", "operator": "contains", "value": "lunch"}]"#),
-            ),
-            (
-                "actionsJson",
-                text(r#"[{"action": "failIt"}, {"action": "createTask"}, {"action": "flag"}]"#),
-            ),
         ],
     );
+    row(
+        &facade,
+        "moqui.basic.email.EmailRuleCondition",
+        &[
+            ("emailRuleId", text("LUNCH")),
+            ("conditionSeq", Value::I64(1)),
+            ("fieldCode", text("subject")),
+            ("operatorCode", text("contains")),
+            ("conditionValue", text("lunch")),
+        ],
+    );
+    for (seq, action) in ["failIt", "createTask", "flag"].into_iter().enumerate() {
+        row(
+            &facade,
+            "moqui.basic.email.EmailRuleAction",
+            &[
+                ("emailRuleId", text("LUNCH")),
+                ("actionSeq", Value::I64(i64::try_from(seq).unwrap() + 1)),
+                ("actionCode", text(action)),
+            ],
+        );
+    }
     let inbox = folder_id(&facade, &account, "EfkInbox");
     let ran = ok("run#EmailRules", &[("emailFolderId", text(&inbox))]);
     let message_of = |id: &str| one(&facade, MESSAGE, "emailMessageId", id);

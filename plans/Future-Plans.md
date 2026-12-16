@@ -176,9 +176,9 @@ After them:
   routing, a status flow), starting with the comparison of a bound Excalidraw board against Vue Flow, maxGraph and
   diagram-js on two models; it needs a plan of its own (a proposal first). Dev-HEMP's stories on a board wait for it.
 - End-to-end encrypted boards: Yjs updates sealed with a room key, the server keeping only ciphertext and no preview.
-- Board templates (a retrospective, a flow, a week's plan) in a templates space; Assist writing Mermaid for a board as a
-  kept-source frame; a presenter's timer and voting; export to PDF with the page's print layout; share and annotation
-  on iOS.
+- Board templates (a retrospective, a flow, a week's plan) in a templates space; a presenter's timer and voting; export to
+  PDF with the page's print layout; share and annotation on iOS. Assist drawing on a board, Mermaid included, is in
+  [Assist-Upgrades2](Assist-Upgrades2.md#j4-whiteboards).
 - Several shares on the stage at once (one at a time with take over is built).
 - A board drawn in place in IronStone Knowledge (it opens Comms' board editor now).
 - The Android screen share keeps its crypto device for the share: a page that registers its device again mid-call
@@ -406,10 +406,10 @@ the packages began to carry the GPL helper and the source release its source (Me
 ## Machine learning
 
 From [Machine-Learning](archive/Machine-Learning.md), built through M11 on 2026-12-09 and archived: the engine
-(`moqui-ml`, `ec.ml`, candle with Burn's backends as build options), the Qwen3 embedder, reranker, ASR and TTS, the
-speech worker, Assist in calls, transcripts, speech on the desktop and Android, small chat models and the gateway's
-chat for them. The Burn engine's own plan, [ML-Burn-Engine](ML-Burn-Engine.md), stays open (Burn's main on the
-branch `burn-update-0-23`, BE10; `ring`; admission's estimate on a GPU). Moved here on 2026-12-09:
+(`moqui-ml`, `ec.ml`, candle), the Qwen3 embedder, reranker, ASR and TTS, the speech worker, Assist in calls,
+transcripts, speech on the desktop and Android, small chat models and the gateway's chat for them. Burn's engine beside
+candle was removed on 2026-12-13 once candle had Vulkan ([ML-Burn-Engine](archive/ML-Burn-Engine.md) names the last
+commit with it, and Burn's main is on the branch `burn-update-0-23`). Moved here on 2026-12-09:
 - **A 30B class model for Assist** (D26, [§2.11](archive/Machine-Learning.md#211-chat-models); since 2026-12-11
   Qwen4-35B-A3B on one GPU and the CPU, [Qwen4-Local](Qwen4-Local.md)). Assist's main model
   stays on an endpoint until one is measured against llama.cpp as §2.11's small models were. It needs a
@@ -423,14 +423,14 @@ branch `burn-update-0-23`, BE10; `ring`; admission's estimate on a GPU). Moved h
   [§2.11](archive/Machine-Learning.md#211-chat-models)); admission counts a GGUF by its file, and a q8_0 speech load
   by its 8-bit copy. Count the tiles where candle makes them (`store/need.rs`), or ask candle upstream for a mode that
   keeps only the tiles once made.
+- **Quantized checkpoints straight from safetensors** (the user, 2026-12-13; [Qwen4-Local](Qwen4-Local.md) §7,
+  QV5). Today the loader reads dense safetensors (F8_E4M3 among the dtypes), but a quantized model must be a GGUF. Read
+  compressed-tensors' and ModelOpt's formats (NVFP4, FP8 with its scales, MXFP8; AWQ and GPTQ int4 later) as
+  published, each tensor's scheme from the checkpoint's config, with no conversion or file written. Qwen4's NVFP4
+  releases and Qwen's own FP8 one come first.
 - **Built since in [ML-Helper](archive/ML-Helper.md)** (archived 2026-12-10): the engine in helper binaries (a CPU
-  helper, optional candle CUDA and Burn Vulkan ones), each session on its device's engine, the 1.7B speech models as
-  the GPU default, GPU memory in admission, a cheaper end of a live turn and the gateway's cache key. What it left:
-- **Burn's Vulkan against candle's CUDA on the same card.** On the RTX 5070 Ti, Qwen3-TTS 1.7B speaks at RTF 2.1
-  through Burn's Vulkan against 0.24 on candle's CUDA, and ASR 1.7B runs at 0.1 against 0.024: Burn's per-operation
-  dispatch on decode loops ([ML-Burn-Engine](ML-Burn-Engine.md) §5, BE8; Burn's main, BE10, moved the GPU work but
-  is host-bound). Live speech on AMD and Intel GPUs waits on it; until then their TTS runs on candle's CPU (ML-Helper
-  H7).
+  helper, optional candle CUDA and Burn Vulkan ones; Burn since removed), the 1.7B speech models as the GPU default,
+  GPU memory in admission, a cheaper end of a live turn and the gateway's cache key. What it left:
 - **The server's side of a helper's stream bounded.** The engine holds a call's chunks to 64 (a slow reader slows
   the script), but the server's link queues each call's chunks without a bound; bounding it needs credit-based flow
   control in the helper protocol ([Ml-Helper](../docs/interfaces/Ml-Helper.md)).
@@ -442,7 +442,27 @@ branch `burn-update-0-23`, BE10; `ring`; admission's estimate on a GPU). Moved h
 - **The iOS app's speech**, when the iOS app is built.
 - **Voice cloning and a person's own voice for Assist**: consent and misuse need their own design first.
 - **Image models** for mr-home's photo search and tags (CLIP-like) and OCR: a plan of their own on this engine.
-- **Training and fine-tuning**: `ec.ml` has no autograd.
+- **Training and fine-tuning: left to specialists, by strategy** (the user, 2026-12-13). `ec.ml` has no autograd, and
+  none is planned.
+  - *Context before weights.* Assist's answers come from careful context construction: skills, memories, the screens
+    and the tools' results in the prompt. How much fine-tuning would add over that is unproven either way, so it is
+    measured before anything is built for it.
+  - *Public code is the training data.* Moqui Java is open source and has been around long enough that LLMs already
+    know it, which avoids much of the need to fine-tune. The same will become true of MR Moqui as its code and docs
+    are public and read. Keeping them public and clear is the cheapest way to "train" for it.
+  - *Where training is real:* classifiers, rerankers and small special-purpose models; and the memories and skills
+    MR Moqui manages, some of which may one day be made more permanent in a model's weights.
+  - *Who trains.* Unsloth and similar specialists, as separate tools, as MR Moqui will almost certainly never have a
+    Blender of its own. MR Moqui's part is the ends:
+    - exporting the data in the formats those tools take: skills, memories, labelled examples and eval sets;
+    - taking back the result, as a GGUF or safetensors model, or a LoRA adapter (which would need adapters in the
+      engine);
+    - checking it with its own evals before it serves anything.
+  - Upstream candle's training work (backward passes and optimizers) is therefore not followed
+    ([Candle-Upstream](Candle-Upstream.md)).
+- **Upstream candle's open work** for our targets and later models (correctness, mapped weights, arm64 kernels, FP8
+  and MXFP4, vision, image generation, the `wax` kernel compiler): [Candle-Upstream](Candle-Upstream.md), a watch
+  list.
 
 ## Dev AIDE
 
@@ -497,9 +517,53 @@ the interrupt of a blocked upstream call, and the `a2a` and `mcp` scopes of `Llm
   `usage.rs`); the legacy `/completions`, files, batches, images and stored-response APIs (medium each,
   `gateway.rs`). The audio routes and chat for built-in models are built
   ([Machine-Learning §2.6 and M11](archive/Machine-Learning.md#26-speech-on-the-server)).
+- **Local first, then escalate** (needs a design; from the Assist session of 2026-12-15): a binding is one model and a
+  fallback for when that one is unusable or unreachable, so nothing routes by what is asked or by a poor local answer.
+  To decide: what counts as a poor answer (an invalid schema, a failed tool call, the model's own say), what may leave
+  the site when it escalates (`LlmFeatureBinding.localOnly` and the agent's `localOnly` already forbid it), and how the
+  user sees which model answered.
 - **Decisions that wait on work**: OAuth for MCP and A2A (the first plan's question 10), Moqui as the authorization
   server and JWTs from an external identity provider through the general JWT tooling SSO will need; cluster-wide
   gateway limits need a shared store, and the first plan chose none.
+
+## Assist after the upgrades
+
+Left by [Assist-Upgrades](archive/Assist-Upgrades.md), archived 2026-12-16. Its next work is in
+[Assist-Upgrades2](Assist-Upgrades2.md), the tools that draw first: a screen defines tools for agents (its
+[part J](Assist-Upgrades2.md#j-screen-tools)), for whiteboards, sheets, calendars, dashboards and chat. Guide
+[Assist](../docs/ai/Assist.md).
+- **More screens with tools of their own**, when those have shown their worth, by what a user would ask there:
+  - the timeline (one contract for Projects' Timeline, the production schedule and the shift roster): move an item, add a
+    dependency, say what is overbooked;
+  - the backlog (rank, plan a sprint to its capacity) and the team planner (who can take this work);
+  - My time (fill the week from the calendar), the skills matrix, pages of Knowledge and Notes, and maps.
+- **Writes from the user's own page** (its D5): today Assist never sends one. A button that would is shown to the user, or
+  the change is made with `screen`.
+- **A picture already read** answers the next question on it at once: on Qwen4 each new conversation encodes its pictures
+  again (1.0 s for 1080p on the RTX 5070 Ti). Kept by the image's hash, and only for who may see it.
+- **Screenshots for an account with `ipAllowed`**: the server signs in from loopback for a picture, so an account that does
+  not allow it gets none, and is told so.
+
+## Assist: images in Files and Knowledge
+
+Left out of [Assist-Upgrades](archive/Assist-Upgrades.md) (H, item 5) by the user, 2026-12-16, since it adds to the file entities
+the [data model review](archive/Data-Model-Review.md) is changing. Assist describes a picture, for search and as its alternative
+text. What was found, read at a339aea8a:
+
+- **When**: on request (a button and a service); for new pictures by a setting, off by default, in a job with a daily limit
+  that runs as the uploader (`upload#Resource`, `capture#File`, `upload#WikiPageAttachment`).
+- **Where it is kept**: no field fits, since `DbResource` has none and a git drive's file has no row. So an entity by path,
+  as `ResourceFavorite` and `ResourceTagMember` are: `moqui.resource.ResourceDescription` with the location and its hash, the
+  description, whether AI made it (no longer once a person edits it) and the version it describes. Not by the bytes' hash:
+  one user's words would show on another's equal file.
+- **It follows its file**: `move#DriveMetadata` and `remove#DriveMetadata` for drives; `move#WikiPage`,
+  `copy#WikiPageFiles`, `delete#WikiPageAttachment` and the trash for pages.
+- **Used in**: the `MoquiDriveFile` search document (`extractedText` is null for an image, so no new field); the alt text of
+  `render#WikiPage` where a picture has none; the lists of files and attachments.
+- **To decide**: what `ai-opt-out` is for a file. Today it is of screens, forms and fields; the proposal is a flag on the
+  drive and on the wiki space. Left out in any case: records drives, mirrors, the trash, vaults and encrypted places.
+- **The button** is mr-boss's (`screen/Commons/Files.qvue`, `Knowledge.qvue`). The model call is a completion with images and
+  a schema, as `ec.llm.extract` makes; a model that does not see is refused with the reason.
 
 ## Assist presenter
 
@@ -517,8 +581,9 @@ archived plan:
   check or CAPTCHA detected in the worker (today only the prompt says to stop), and a check that an untrusted page
   cannot reach the content tab's WebRTC. It waits for [Release-Checks](Release-Checks.md) RC1's watch of the server's
   Chromium and a Stable or distribution Chromium (a snapshot misses Stable's security merges).
-- **AP6, vision** (§2.7, D7): image input in the gateway and the runtime, `browser.screenshot`, a provider's
-  computer-use tool, acts by coordinates; a screenshot of each act kept with the run (`@act-screenshots` again).
+- **AP6, vision** (§2.7, D7): image input and the `browser` tool's `screenshot` are built
+  ([Assist-Upgrades](archive/Assist-Upgrades.md) E and H). Left: a provider's computer-use tool, acts by coordinates, and a
+  screenshot of each act kept with the run (`@act-screenshots` again).
 - **AP7, voice** (§2.13, D14): requests from directors' captions, the `speak` binding and the speech worker. Taken
   over and widened by [Machine-Learning §2.8](archive/Machine-Learning.md#28-assist-in-calls).
 - **AP8, unattended runs** (§2.14): triggers of presenter profiles with kept screenshots and inbox approvals.
@@ -652,6 +717,19 @@ bindings' own tests and `ironcalc_base` on `wasm32-wasip2`, which upstream's CI 
   terminal lets the panel win).
 - **Code size:** `crates/moqui-calc/src/service.rs` (about 1,700 lines) and `room.rs` (about 1,960) are past
   Practices-Rust's split point.
+
+## Data model
+
+From the [data model review](archive/Data-Model-Review.md) (archived), for after 0.1.0, when a change keeps an older
+member working ([Build-Test, Changing the model after 0.1.0](../docs/Build-Test.md#changing-the-model-after-010)):
+
+- **Trash without the JSON copy.** `ResourceTrash.attachmentRowJson` (the whole original record) goes once restore covers
+  every content type with typed references ([Framework-Content 3.1](archive/data-model-review/Framework-Content.md#31-content-m1-q2-how-record-files-work-today)); after 0.1.0 the field is
+  deprecated, not removed.
+- **A seed's deletes in an upgrade.** A reloaded seed only adds rows: removing a filter set from a capability bundle's
+  binding (`CapabilityBundleArtifactFilter`), or any seed row, needs a delete the upgrade states.
+- **The import's open shape.** An order item's reference to a financial account transaction is not deferred; no real
+  source has had one. Defer it when one does ([import](archive/data-model-review/import/README.md)).
 
 ## Messaging — runtime-reflective FlatBuffers ([Messaging.md](proposals/Messaging.md), 1286 lines)
 Binary request/response and WebSocket document subscriptions using FlatBuffers `.bfbs` schemas generated at runtime from service, screen-transition and Data Document definitions, with a Rust reflective reader, a browser reader/writer on Emscripten WASM, shared message buffers and large-scale fan-out. JSON and other contracts stay. Status: roadmap shows 0 of 6 phases done. Today `moqui-browser` speaks JSON ([`crates/moqui-browser/src/api.rs`](../crates/moqui-browser/src/api.rs)) and cites this plan for the binary forms. Prerequisites in place: Wasm browser build, cached QuickJS service functions, committed-update path. Go/no-go gates are in §19; capacity model in §12–13.

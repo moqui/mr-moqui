@@ -272,7 +272,7 @@ fn with_no_context_the_providers_factory_answers_and_membership_does_not_lapse()
 }
 
 /// DG13: a refused push for review counts on every member: what one member counted stops the next on another
-/// (`GitReviewRefusal`, `review-max-refused`).
+/// (`BucketCounter`, `review-max-refused`).
 #[test]
 fn refused_pushes_for_review_count_on_every_member() {
     let fixture = fixture_with(

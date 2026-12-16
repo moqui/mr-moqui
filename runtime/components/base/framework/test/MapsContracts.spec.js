@@ -54,7 +54,7 @@ spec({
             ec.entity
                 .makeValue(ADAPTER)
                 .setAll({
-                    adapterKey: OK,
+                    mapAdapterKey: OK,
                     description: "Spec adapter",
                     contextServiceName: S + "get#RecordMapContext",
                     storeServiceName: S + "store#RecordLocation",
@@ -64,16 +64,16 @@ spec({
                 .create()
             ec.entity
                 .makeValue(ADAPTER)
-                .setAll({adapterKey: MISSING, contextServiceName: "spec.MapsMissing.get#Nothing", sequenceNum: 2})
+                .setAll({mapAdapterKey: MISSING, contextServiceName: "spec.MapsMissing.get#Nothing", sequenceNum: 2})
                 .create()
             ec.entity
                 .makeValue(ADAPTER)
-                .setAll({adapterKey: READ_ONLY, contextServiceName: S + "get#RecordMapContext", sequenceNum: 3})
+                .setAll({mapAdapterKey: READ_ONLY, contextServiceName: S + "get#RecordMapContext", sequenceNum: 3})
                 .create()
             // a service that exists but takes none of get#RecordMapContext's parameters
             ec.entity
                 .makeValue(ADAPTER)
-                .setAll({adapterKey: NOT_IMPLEMENTED, contextServiceName: S + "find#MapAdapters", sequenceNum: 4})
+                .setAll({mapAdapterKey: NOT_IMPLEMENTED, contextServiceName: S + "find#MapAdapters", sequenceNum: 4})
                 .create()
             ec.entity
                 .makeValue("moqui.security.UserAccount")
@@ -85,7 +85,7 @@ spec({
         ec.message.clearErrors()
         ec.user.internalLoginUser("john.doe")
         sys(() => {
-            ec.entity.find(ADAPTER).condition("adapterKey", "in", [OK, MISSING, READ_ONLY, NOT_IMPLEMENTED]).deleteAll()
+            ec.entity.find(ADAPTER).condition("mapAdapterKey", "in", [OK, MISSING, READ_ONLY, NOT_IMPLEMENTED]).deleteAll()
             ec.entity.find("moqui.security.UserAccount").condition("userId", USER).deleteAll()
         })
     }
@@ -184,20 +184,20 @@ feature("a user with no group but ALL_USERS opens the dialog and resolves an ada
 feature("a fresh install makes no outside request: OpenFreeMap is disabled and the default profile is drawn from this server", {
     when() {
         const preference = one("moqui.security.UserGroupPreference", {userGroupId: "ALL_USERS", preferenceKey: "maps.profile"})
-        const profile = one("moqui.maps.MapProfile", {profileId: preference.preferenceValue})
+        const profile = one("moqui.maps.MapProfile", {mapProfileId: preference.preferenceValue})
         const layerIds = [profile.basemapLayerId].concat(
-            all("moqui.maps.MapProfileLayer", {profileId: profile.profileId}).map(row => row.layerId)
+            all("moqui.maps.MapProfileLayer", {mapProfileId: profile.mapProfileId}).map(row => row.layerId)
         )
         const layers = layerIds.map(layerId => one("moqui.maps.MapLayer", {layerId}))
         return {
             profile,
             layers,
             freeMap: one("moqui.maps.MapProvider", {providerId: "OPENFREEMAP"}),
-            freeMapProfile: one("moqui.maps.MapProfile", {profileId: "OPENFREEMAP"})
+            freeMapProfile: one("moqui.maps.MapProfile", {mapProfileId: "OPENFREEMAP"})
         }
     },
     then({profile, layers, freeMap, freeMapProfile}) {
-        profile.profileId == "OUTLINE"
+        profile.mapProfileId == "OUTLINE"
         profile.externalAccess == "N"
         profile.disabled != "Y"
         layers.length == 1

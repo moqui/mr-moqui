@@ -62,7 +62,7 @@ impl FieldKind {
             "time" | "text-short" | "text-medium" | "text-intermediate" | "text-long" | "text-very-long"
             | "text-fts" => Self::Text,
             "number-integer" => Self::Long,
-            "number-decimal" | "number-float" | "currency-amount" | "currency-precise" => Self::Double,
+            "number-decimal" | "number-rate" | "number-float" | "currency-amount" | "currency-precise" => Self::Double,
             "binary-very-long" => Self::Binary,
             _ => return None,
         })

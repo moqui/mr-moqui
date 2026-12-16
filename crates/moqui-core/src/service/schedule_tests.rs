@@ -1073,7 +1073,7 @@ fn make_outbox_available(facade: &EntityFacade) {
         .find(super::super::outbox::OUTBOX)
         .unwrap()
         .disable_authz()
-        .update_all([("availableDate".to_string(), stamp_ago(1_000))])
+        .update_all([("nextAttemptDate".to_string(), stamp_ago(1_000))])
         .unwrap();
 }
 
@@ -1185,6 +1185,37 @@ fn tx_commit_rules_that_find_the_queue_full_stay_in_the_outbox_and_run_later() {
     });
     assert_eq!(rule_row(&world.facade).as_deref(), Some("blue-b-done"));
     wait_for("the outbox row to be deleted", || outbox_rows(&world.facade).is_empty());
+    hold.open();
+}
+
+/// With the schedules held, as a spec run boots ([`crate::context::BootOptions::hold_schedules`]), a pass starts no job
+/// that is due, and still runs a stored call and the rules in the outbox; the job runs when it is asked for.
+#[test]
+fn held_schedules_start_no_due_job_and_keep_the_queued_calls_and_the_outbox() {
+    let world = map_rule_world(1, 1);
+    let _entered = world.ctx.enter();
+    let _authz = world.ctx.disable_authz();
+    add_job(&world, "J1", "echo#Note", "* * * * * *", &[]);
+    let pools = world.ctx.factory().service_pools();
+    pools.hold_schedules();
+    let hold = Hold::new();
+    fill_queue(pools, &hold);
+    let params = BTreeMap::from([("note".to_string(), Value::string("held"))]);
+    pools.submit("mark#Row", &params).expect("stored, not lost");
+    commit_map();
+    assert_eq!(queued_jobs(&world.facade).len(), 1);
+    make_outbox_available(&world.facade);
+    wait_for("the stored call and the outbox's rules to run", || {
+        pools.tick();
+        queued_jobs(&world.facade).is_empty() && outbox_rows(&world.facade).is_empty()
+    });
+    assert_eq!(rule_row(&world.facade).as_deref(), Some("blue-b-done"));
+    assert_eq!(pools.tick(), super::super::jobs::PassReport::default());
+    assert!(runs(&world, "J1").is_empty(), "due every second, never started");
+    super::super::jobs::run_job_now("J1", &BTreeMap::new()).expect("asked for by name");
+    wait_for("the job asked for to run", || {
+        runs(&world, "J1").iter().any(|run| text(run, "hasError") == "N")
+    });
     hold.open();
 }
 
@@ -1342,7 +1373,7 @@ fn a_lock_held_by_a_gone_member_is_taken_over_before_it_expires() {
         let mut lock = world.facade.make_value("moqui.service.job.ServiceJobRunLock").unwrap();
         lock.set("jobName", Value::string(job));
         lock.set("jobRunId", Value::string(run));
-        lock.set("instanceId", Value::string(instance));
+        lock.set("leaseOwner", Value::string(instance));
         lock.set("lastRunTime", started.clone());
         lock.create(&world.facade).unwrap();
     }
@@ -1613,7 +1644,7 @@ fn a_pass_reads_locks_in_one_query_and_a_job_not_due_costs_none_of_its_own() {
         lock.set("lastRunTime", now.clone());
         if job == "RUNNING" {
             lock.set("jobRunId", Value::string("RUNNING_RUN"));
-            lock.set("instanceId", Value::string("another-member"));
+            lock.set("leaseOwner", Value::string("another-member"));
         }
         lock.create(&world.facade).unwrap();
     }
@@ -1676,7 +1707,7 @@ fn a_lock_whose_lease_lapsed_on_a_live_member_is_taken_over() {
         let mut lock = world.facade.make_value("moqui.service.job.ServiceJobRunLock").unwrap();
         lock.set("jobName", Value::string(job));
         lock.set("jobRunId", Value::string(run));
-        lock.set("instanceId", Value::string("live-member"));
+        lock.set("leaseOwner", Value::string("live-member"));
         lock.set("lastRunTime", started.clone());
         lock.set("leaseExpireDate", lease);
         lock.create(&world.facade).unwrap();

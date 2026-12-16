@@ -49,6 +49,7 @@ const V2 = file([
 ])
 
 const DATES = "data/SpecDates.xml"
+const NO_KEY = "data/SpecNoKey.xml"
 const READER = "spec.load.reader"
 
 const call = (name, parameters) => {
@@ -123,7 +124,7 @@ spec({
             ec.entity.find("moqui.test.TestEntity").condition("testId", id("T")).deleteAll()
         })
         ec.user.internalLoginUser("john.doe")
-        fixture().cleanup(ROOT, [PATH, DATES])
+        fixture().cleanup(ROOT, [PATH, DATES, NO_KEY])
     }
 })
 
@@ -432,5 +433,69 @@ feature("the terminal's Load the changed records loads when nothing needs a choi
         e == "Cinq"
         named.status == 302
         after == "By hand"
+    }
+})
+
+feature("a record with no key is offered, written as a new row only when chosen, and an edit adds one rather than losing it", {
+    when() {
+        const noKey = (name, parameters) => call(name, Object.assign({path: NO_KEY}, parameters || {}))
+        const text = description =>
+            '<entity-facade-xml type="seed">\n    <moqui.basic.Enumeration enumTypeId="' +
+            TYPE +
+            '" description="' +
+            description +
+            '"/>\n</entity-facade-xml>\n'
+        const rows = description =>
+            asSystem(() =>
+                Array.from(
+                    ec.entity.find("moqui.basic.Enumeration").condition("enumTypeId", TYPE).condition("description", description).list()
+                ).map(row => row.enumId)
+            )
+        const choose = plan => {
+            const choices = {}
+            for (const record of plan.records || []) if (record.action === "unkeyed" && record.change === "added") choices[record.key] = "file"
+            return JSON.stringify(choices)
+        }
+        fixture().write(ROOT, NO_KEY, text("No key one"))
+        const plan = noKey("plan#DataLoad").out
+        const hashes = {baseHash: plan.baseHash, fileHash: plan.fileHash}
+        // no choice: nothing written, and the base held so it is offered again
+        const unchosen = noKey("load#ChangedRecords", hashes)
+        const before = rows("No key one").length
+        const loaded = noKey("load#ChangedRecords", Object.assign({choices: choose(plan)}, hashes))
+        const one = rows("No key one")
+        const again = noKey("plan#DataLoad").out
+        // edited: the new values are a new row, and the old row stays (its row is not found to delete)
+        fixture().write(ROOT, NO_KEY, text("No key two"))
+        const edited = noKey("plan#DataLoad").out
+        const reloaded = noKey("load#ChangedRecords", {baseHash: edited.baseHash, fileHash: edited.fileHash, choices: choose(edited)})
+        return {plan, unchosen, before, loaded, one, again, edited, reloaded, kept: rows("No key one").length, two: rows("No key two").length}
+    },
+    then({plan, unchosen, before, loaded, one, again, edited, reloaded, kept, two}) {
+        plan.counts.unkeyed == 1
+        plan.counts.write == 0
+        plan.counts.skip == 0
+        plan.records[0].action == "unkeyed"
+        plan.records[0].change == "added"
+        unchosen.errors == ""
+        unchosen.out.written == 0
+        unchosen.out.baselineMoved == false
+        before == 0
+        loaded.errors == ""
+        loaded.out.written == 1
+        loaded.out.baselineMoved == true
+        // the load made its key
+        one.length == 1
+        one[0] != null && one[0] !== ""
+        again.counts.unchanged == 1
+        again.counts.unkeyed == 0
+        edited.counts.unkeyed == 2
+        edited.records.filter(record => record.change === "removed").length == 1
+        reloaded.errors == ""
+        reloaded.out.written == 1
+        reloaded.out.kept == 1
+        reloaded.out.baselineMoved == true
+        kept == 1
+        two == 1
     }
 })

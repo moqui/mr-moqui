@@ -39,7 +39,6 @@ use super::now_millis;
 use super::radio::{Radio, Session};
 
 const DELIVERY: &str = "moqui.chat.ChatBridgeDelivery";
-const RADIO: &str = "moqui.chat.MeshRadio";
 /// How long a radio stays connected before it is no longer taken as losing its link over and over.
 pub const STABLE: std::time::Duration = std::time::Duration::from_secs(120);
 /// A first drop older than this when the radio connects again was one long outage, not a link that keeps dropping
@@ -49,32 +48,26 @@ pub const OUTAGE_MS: i64 = 5 * 60_000;
 /// The radio connected at `at`: a `downSinceDate` older than [`OUTAGE_MS`] is cleared (one long outage, now over); a
 /// younger one stays until the radio has been connected [`STABLE`]. A failure is logged.
 pub fn note_up(facade: &EntityFacade, radio_id: &str, at: i64) {
-    let cleared = facade.find(RADIO).and_then(|find| {
-        find.eq("meshRadioId", Value::string(radio_id))
-            .condition(moqui_core::entity::Condition::less(
-                "downSinceDate",
-                moqui_core::user::stamp_value(at - OUTAGE_MS),
-            ))
-            .disable_authz()
-            .update_all(vec![("downSinceDate".to_string(), Value::Null)])
-    });
-    if let Err(error) = cleared {
-        tracing::warn!("Mesh radio {radio_id}: its long outage was not cleared: {error}");
-    }
+    super::radio::update_state(
+        facade,
+        radio_id,
+        Some(moqui_core::entity::Condition::less(
+            "downSinceDate",
+            moqui_core::user::stamp_value(at - OUTAGE_MS),
+        )),
+        vec![("downSinceDate".to_string(), Value::Null)],
+    );
 }
 
 /// The radio's link went down at `at`: its `downSinceDate`, unless it is down since earlier (a link that comes back and
 /// drops again keeps the first). A failure is logged.
 pub fn note_down(facade: &EntityFacade, radio_id: &str, at: i64) {
-    let written = facade.find(RADIO).and_then(|find| {
-        find.eq("meshRadioId", Value::string(radio_id))
-            .condition(moqui_core::entity::Condition::is_null("downSinceDate"))
-            .disable_authz()
-            .update_all(vec![("downSinceDate".to_string(), moqui_core::user::stamp_value(at))])
-    });
-    if let Err(error) = written {
-        tracing::warn!("Mesh radio {radio_id}: when it went down was not written: {error}");
-    }
+    super::radio::update_state(
+        facade,
+        radio_id,
+        Some(moqui_core::entity::Condition::is_null("downSinceDate")),
+        vec![("downSinceDate".to_string(), moqui_core::user::stamp_value(at))],
+    );
 }
 
 /// What a refresh found of a radio's queue and the radios it heard, for the gauges between refreshes.

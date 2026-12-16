@@ -71,8 +71,16 @@ function makeUser(userId, username) {
         emailAddress: username + "@example.com",
         disabled: "N"
     })
-    // BasicComms is opened by BASIC_COMMS_USERS, not ALL_USERS
-    store("moqui.security.UserGroupMember", {userGroupId: "BASIC_COMMS_USERS", userId, fromDate: "2026-01-01 00:00:00"})
+    // BasicComms is opened by BASIC_COMMS_USERS, not ALL_USERS. A rerun on an existing database keeps the open period an
+    // earlier run made: a second would overlap it.
+    const open = sys(() =>
+        ec.entity
+            .find("moqui.security.UserGroupMember")
+            .condition({userGroupId: "BASIC_COMMS_USERS", userId, thruDate: null})
+            .count()
+    )
+    if (!open)
+        store("moqui.security.UserGroupMember", {userGroupId: "BASIC_COMMS_USERS", userId, fromDate: "2026-01-01 00:00:00"})
     sys(() => {
         if (ec.entity.find("moqui.security.UserGroup").condition("userGroupId", FRAMEWORK_GROUP).count() == 0) return
         if (

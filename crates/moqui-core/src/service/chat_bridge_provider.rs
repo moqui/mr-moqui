@@ -325,8 +325,8 @@ pub fn sweep_contents(factory: &ExecutionContextFactory, facade: &EntityFacade, 
             .condition(Condition::not_equals("statusEnumId", Value::string("CdsPending")))
             .condition(Condition::less("lastAttemptDate", stamp(before)))
             .condition(Condition::or(vec![
-                Condition::is_null("leaseExpiresDate"),
-                Condition::less("leaseExpiresDate", stamp(now)),
+                Condition::is_null("leaseExpireDate"),
+                Condition::less("leaseExpireDate", stamp(now)),
             ]))
             .order_by("lastAttemptDate", false)
             .limit(SWEEP_MAX)

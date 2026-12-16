@@ -260,6 +260,7 @@ function prefill(model, cache, ids, chunk) {
 
 function generate(model, messages, opts, onToken) {
     const o = opts || {}
+    if (o.images && o.images.length) throw new Error("image refused: the model reads text only")
     const c = model.conf
     const started = Date.now()
     const tools = Array.isArray(o.tools) ? o.tools : []
@@ -291,6 +292,8 @@ function generate(model, messages, opts, onToken) {
     trim_caches(model, model.position_bytes * Math.min(model.context, 2 * (ids.length + room)), 0)
     const fed = Array.from(ids)
     let logits = prefill(model, cache, ids.subarray(common), pick("prefill_chunk", o, c, 512))
+    // the prompt's end once the device has run it (a GPU's ops return before they run)
+    ec.ml.synchronize(logits)
     const prefill_ms = Date.now() - started
 
     const r = C.reply(model, o, tools, ids, started, onToken)

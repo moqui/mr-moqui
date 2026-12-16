@@ -19,8 +19,8 @@
 //!   until [`EventSink::flush`], which writes them to `AgentRunEvent` in one short transaction, numbered from
 //!   `AgentRun.lastEventSeq` read for update (as chat numbers `ChatRoom.lastEventSeq`), and puts them in the hub once
 //!   committed.
-//! - **Live** events (`text.delta`, `reasoning.delta`, `tool.args`, `canvas.delta`, `status`) go only to this node's
-//!   [`RunHub`](super::hub::RunHub).
+//! - **Live** events (`text.delta`, `reasoning.delta`, `tool.args`, `tool.output`, `canvas.delta`, `status`) go only to
+//!   this node's [`RunHub`](super::hub::RunHub).
 //!
 //! Text is coalesced: the deltas go live at once, and a `text.chunk` is stored every 300 ms (the conf's
 //! `event-text-flush-ms`) or 512 characters. Each text event carries `(messageId, part, offset)`, the offset in
@@ -39,6 +39,7 @@ use moqui_lib::object::Value;
 use serde_json::{json, Value as Json};
 
 use super::hub::RunHub;
+use crate::tools::PauseKind;
 use moqui_core::context::{ExecutionContext, ExecutionContextFactory};
 use moqui_core::entity::{EntityFacade, EntityValue};
 use moqui_core::transaction::TransactionAttribute;
@@ -53,7 +54,14 @@ pub const SIGNAL_TOPIC: &str = "AgentRun";
 pub const TEXT_FLUSH_CHARS: usize = 512;
 
 /// The live-only event types.
-pub const LIVE_TYPES: &[&str] = &["text.delta", "reasoning.delta", "tool.args", "canvas.delta", "status"];
+pub const LIVE_TYPES: &[&str] = &[
+    "text.delta",
+    "reasoning.delta",
+    "tool.args",
+    "tool.output",
+    "canvas.delta",
+    "status",
+];
 
 /// A stored event as read back.
 #[derive(Clone, Debug, PartialEq)]
@@ -68,7 +76,7 @@ pub struct StoredEvent {
 impl StoredEvent {
     pub fn of(row: &EntityValue) -> Self {
         Self {
-            run_id: crate::text_of(row, "runId").unwrap_or_default(),
+            run_id: crate::text_of(row, "agentRunId").unwrap_or_default(),
             seq: crate::int_of(row, "eventSeq").unwrap_or_default(),
             event_type: crate::text_of(row, "eventType").unwrap_or_default(),
             payload: crate::text_of(row, "payloadJson")
@@ -92,7 +100,7 @@ impl StoredEvent {
 pub fn stored_after(facade: &EntityFacade, run_id: &str, after: i64, limit: i64) -> Result<Vec<StoredEvent>, Error> {
     let rows = facade
         .find(RUN_EVENT)?
-        .eq("runId", Value::string(run_id))
+        .eq("agentRunId", Value::string(run_id))
         .condition(Condition::greater("eventSeq", Value::I64(after)))
         .order_by("eventSeq", false)
         .limit(limit)
@@ -102,15 +110,21 @@ pub fn stored_after(facade: &EntityFacade, run_id: &str, after: i64, limit: i64)
 }
 
 /// Whether an event ends what a stream follows: the run is done (`run.done`, after the end's `run.state`), or waits
-/// for its user.
+/// for its user. A run that waits on a command or on its user's page goes on by itself.
 pub fn ends_stream(event_type: &str, payload: &Json) -> bool {
     match event_type {
         "run.done" => true,
-        "run.state" => payload
-            .get("state")
-            .and_then(Json::as_str)
-            .and_then(super::RunState::from_wire)
-            .is_some_and(super::RunState::is_paused),
+        "run.state" => {
+            !payload["pauseKind"]
+                .as_str()
+                .and_then(PauseKind::from_enum_id)
+                .is_some_and(PauseKind::goes_on_alone)
+                && payload
+                    .get("state")
+                    .and_then(Json::as_str)
+                    .and_then(super::RunState::from_wire)
+                    .is_some_and(super::RunState::is_paused)
+        }
         _ => false,
     }
 }
@@ -388,7 +402,7 @@ fn write_events(
     for (event_type, payload) in events {
         seq += 1;
         let mut row = facade.make_value(RUN_EVENT)?;
-        row.set("runId", Value::string(run_id));
+        row.set("agentRunId", Value::string(run_id));
         row.set("eventSeq", Value::I64(seq));
         row.set("eventType", Value::string(event_type));
         row.set("payloadJson", Value::string(payload.to_string()));

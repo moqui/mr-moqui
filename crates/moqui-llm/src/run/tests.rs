@@ -29,6 +29,14 @@ use crate::tools::tests::{calls, TEST_CAP};
 use moqui_core::context::{ExecutionContext, ExecutionContextFactory};
 use moqui_core::entity::EntityFacade;
 
+/// The runs that wait on a command ([`super::waits`]).
+#[path = "waits_tests.rs"]
+mod waits_tests;
+
+/// The runs that ask the user's page ([`crate::tools::page`]).
+#[path = "page_tests.rs"]
+mod page_tests;
+
 const USER: &str = "run.tester";
 const WAIT: Duration = Duration::from_secs(15);
 
@@ -126,6 +134,27 @@ fn stored(bed: &Bed, run_id: &str) -> Vec<StoredEvent> {
     events::stored_after(&bed.facade, run_id, 0, 10_000).unwrap()
 }
 
+/// The parts of `kind` of a conversation's messages, as the clients read them.
+fn history_parts(bed: &Bed, conversation_id: &str, kind: &str) -> Vec<Json> {
+    let rows = |entity: &str, field: &str, id: &str, order: &str| {
+        let find = bed.facade.find(entity).unwrap().eq(field, Value::string(id));
+        find.order_by(order, false).list().unwrap().values().to_vec()
+    };
+    rows(MESSAGE, "conversationId", conversation_id, "messageSeq")
+        .iter()
+        .flat_map(|message| {
+            rows(
+                PART,
+                "agentMessageId",
+                &text_of(message, "agentMessageId").unwrap(),
+                "partSeq",
+            )
+        })
+        .map(|part| crate::assist::read::part_json(&part, &HashMap::new(), &HashMap::new(), &[]))
+        .filter(|part| part["kind"] == kind)
+        .collect()
+}
+
 fn types(events: &[StoredEvent]) -> Vec<&str> {
     events.iter().map(|event| event.event_type.as_str()).collect()
 }
@@ -134,7 +163,7 @@ fn run_row(bed: &Bed, run_id: &str) -> moqui_core::entity::EntityValue {
     bed.facade
         .find(RUN)
         .unwrap()
-        .eq("runId", Value::string(run_id))
+        .eq("agentRunId", Value::string(run_id))
         .one()
         .unwrap()
         .unwrap()
@@ -144,7 +173,7 @@ fn call_statuses(bed: &Bed, run_id: &str) -> Vec<(String, String)> {
     bed.facade
         .find(TOOL_CALL)
         .unwrap()
-        .eq("runId", Value::string(run_id))
+        .eq("agentRunId", Value::string(run_id))
         .order_by("toolCallId", false)
         .list()
         .unwrap()
@@ -248,7 +277,7 @@ fn a_run_streams_its_answer_as_numbered_events_and_completes() {
         .facade
         .find("moqui.agent.AgentRunStep")
         .unwrap()
-        .eq("runId", Value::string(&started.run_id))
+        .eq("agentRunId", Value::string(&started.run_id))
         .one()
         .unwrap()
         .unwrap();
@@ -260,7 +289,7 @@ fn a_run_streams_its_answer_as_numbered_events_and_completes() {
         .one()
         .unwrap()
         .unwrap();
-    assert_eq!(text_of(&call, "runId").as_deref(), Some(started.run_id.as_str()));
+    assert_eq!(text_of(&call, "agentRunId").as_deref(), Some(started.run_id.as_str()));
     // the same request again is the same run
     let again = start_run(
         &bed.factory,
@@ -347,6 +376,29 @@ fn tool_calls_run_in_model_order_with_independent_reads_in_parallel() {
         .filter(|kind| kind.starts_with("tool."))
         .collect::<Vec<_>>();
     assert_eq!(kinds.iter().filter(|kind| **kind == "tool.call").count(), 4);
+    // the line a tool gives its call is in the start event and in the history; the others have none
+    let called = all.iter().find(|event| event.event_type == "tool.call").unwrap();
+    assert_eq!(called.payload["title"], "test_read · par-a");
+    assert_eq!(
+        history_parts(&bed, &started.conversation_id, "tool-call")
+            .iter()
+            .map(|part| part["title"].as_str())
+            .collect::<Vec<_>>(),
+        [Some("test_read · par-a"), Some("test_read · par-b"), None, None]
+    );
+    // so is the short result of one that gives it; its output line while it worked went out live and is not kept
+    let ended = all.iter().find(|event| event.event_type == "tool.result").unwrap();
+    assert_eq!(ended.payload["brief"], "1 key");
+    let results = history_parts(&bed, &started.conversation_id, "tool-result");
+    assert_eq!(
+        (&results[0]["brief"], &results[2]["brief"]),
+        (&json!("1 key"), &Json::Null)
+    );
+    let live = engine(&bed.factory).hub().wait(&started.run_id, None, Duration::ZERO);
+    assert!(live
+        .iter()
+        .any(|event| event.event_type == "tool.output" && event.payload["line"] == "reading par-a"));
+    assert!(!types(&all).contains(&"tool.output"));
     assert_eq!(kinds.iter().filter(|kind| **kind == "tool.result").count(), 4);
     assert_eq!(int_of(&run_row(&bed, &started.run_id), "toolCallCount"), Some(3));
 }
@@ -556,7 +608,7 @@ fn a_cancel_from_another_node_reaches_the_run_through_the_lease_renewal() {
     bed.facade
         .find(RUN)
         .unwrap()
-        .eq("runId", Value::string(&started.run_id))
+        .eq("agentRunId", Value::string(&started.run_id))
         .update_all([("cancelRequested".to_string(), Value::string("Y"))])
         .unwrap();
     let renewal = lease::renew(&bed.factory).unwrap();
@@ -623,6 +675,130 @@ fn an_interactive_run_pauses_at_its_budget_and_a_background_one_fails() {
         text_of(&run_row(&bed, &job.run_id), "errorCode").as_deref(),
         Some("budget_exhausted")
     );
+}
+
+/// A call the quota has no room for ends the run with what is left and where the limit is set, and leaves no empty
+/// message: the conversation goes on once there is room, one that has an empty message from before included.
+#[test]
+fn a_call_over_the_quota_says_which_limit_and_leaves_the_conversation_usable() {
+    let bed = bed_model(
+        "quota-stop",
+        "",
+        r#"<limits user-daily-cost="0.1"/>"#,
+        r#"max-output="1000""#,
+    );
+    let _entered = bed.ctx.enter();
+    // 11800 output tokens at 8 per million are 0.0944, and the next call's 1000 may cost 0.008 with its prompt besides
+    fake::script(
+        &bed.endpoint,
+        vec![fake::Reply::steps(vec![
+            tool("q1", "test_read", json!({"key": "quota"})),
+            Step::Usage(crate::usage::Usage {
+                output: 11_800,
+                ..crate::usage::Usage::default()
+            }),
+            Step::Finish("tool_calls".to_string()),
+        ])],
+    );
+    let started = start_run(&bed.factory, &request("Read it")).unwrap();
+    assert_eq!(wait_for(&bed.factory, &started.run_id, WAIT).unwrap(), RunState::Failed);
+    let run = run_row(&bed, &started.run_id);
+    assert_eq!(text_of(&run, "errorCode").as_deref(), Some("budget_exhausted"));
+    let error = text_of(&run, "errorText").unwrap();
+    assert!(
+        error.contains("the cost quota of 0.1 today has 0.0056 left, and this call may cost 0.0")
+            && error.ends_with("(conf llm-facade/limits@user-daily-cost)"),
+        "{error}"
+    );
+    let messages = || {
+        bed.facade
+            .find(MESSAGE)
+            .unwrap()
+            .eq("conversationId", Value::string(&started.conversation_id))
+            .count()
+            .unwrap()
+    };
+    assert_eq!(messages(), 3, "the user's, the call's and its result");
+
+    // an empty message stored before this was fixed, then room
+    row(
+        &bed.facade,
+        MESSAGE,
+        &[
+            ("agentMessageId", "quota-stop-empty"),
+            ("conversationId", &started.conversation_id),
+            ("messageSeq", "4"),
+            ("role", "assistant"),
+        ],
+    );
+    row(
+        &bed.facade,
+        "moqui.llm.LlmQuota",
+        &[("quotaId", "QUOTA_STOP"), ("userId", USER), ("maxCost", "5")],
+    );
+    fake::script(&bed.endpoint, vec![fake::Reply::text("Going on.")]);
+    let next = start_run(
+        &bed.factory,
+        &StartRequest {
+            conversation_id: Some(started.conversation_id.clone()),
+            ..request("Go on")
+        },
+    )
+    .unwrap();
+    assert_eq!(wait_for(&bed.factory, &next.run_id, WAIT).unwrap(), RunState::Completed);
+    let sent = fake::requests(&bed.endpoint);
+    assert_eq!(roles(sent.last().unwrap()), ["user", "assistant", "tool", "user"]);
+}
+
+/// A run's step reserves what its last call left in the provider's cache as a cache read, so the reserve of a long
+/// conversation's next call is near what it costs and not its whole prompt's price.
+#[test]
+fn a_steps_reserve_counts_what_the_last_step_left_in_the_cache() {
+    let bed = bed_model("cached-reserve", "", "", r#"max-output="100""#);
+    let _entered = bed.ctx.enter();
+    let gated = |gate: &str, step: Step, finish: &str| {
+        fake::Reply::steps(vec![
+            Step::Gate(gate.to_string()),
+            step,
+            Step::Finish(finish.to_string()),
+        ])
+    };
+    fake::script(
+        &bed.endpoint,
+        vec![
+            tools(vec![tool("r1", "test_read", json!({"key": "one"}))]),
+            gated(
+                "cached-reserve-2",
+                tool("r2", "test_read", json!({"key": "two"})),
+                "tool_calls",
+            ),
+            gated("cached-reserve-3", Step::Text("Done.".to_string()), "stop"),
+        ],
+    );
+    let started = start_run(&bed.factory, &request("Read both")).unwrap();
+    // the tokens the call in flight holds, once `calls` requests were sent
+    let reserved = |calls: usize| {
+        wait_until("the call is in flight", || fake::requests(&bed.endpoint).len() == calls);
+        let rows = bed
+            .facade
+            .find("moqui.llm.LlmQuotaReservation")
+            .unwrap()
+            .eq("userId", Value::string(USER))
+            .list()
+            .unwrap();
+        assert_eq!(rows.len(), 1);
+        int_of(&rows.values()[0], "tokens").unwrap()
+    };
+    // the first call read nothing from the cache, so the second reserves its whole prompt; the second read the prefix
+    let second = reserved(2);
+    fake::open_gate("cached-reserve-2");
+    let third = reserved(3);
+    fake::open_gate("cached-reserve-3");
+    assert_eq!(
+        wait_for(&bed.factory, &started.run_id, WAIT).unwrap(),
+        RunState::Completed
+    );
+    assert!(third * 2 < second, "{third} of {second}");
 }
 
 /// A standard model's tool calls follow the run's step cap: two calls in the first step reach a cap of two, so the drawer
@@ -842,7 +1018,7 @@ fn stranded(bed: &Bed, attempt: &str, keys: [&str; 3]) -> (String, [String; 3]) 
         facade,
         RUN,
         &[
-            ("runId", &run_id),
+            ("agentRunId", &run_id),
             ("conversationId", &conversation_id),
             ("agentId", "assist"),
             ("userId", USER),
@@ -859,7 +1035,7 @@ fn stranded(bed: &Bed, attempt: &str, keys: [&str; 3]) -> (String, [String; 3]) 
     let mut run = facade
         .find(RUN)
         .unwrap()
-        .eq("runId", Value::string(&run_id))
+        .eq("agentRunId", Value::string(&run_id))
         .one()
         .unwrap()
         .unwrap();
@@ -893,7 +1069,7 @@ fn stranded(bed: &Bed, attempt: &str, keys: [&str; 3]) -> (String, [String; 3]) 
             &[
                 ("toolCallId", &id),
                 ("providerCallId", &format!("p{index}")),
-                ("runId", &run_id),
+                ("agentRunId", &run_id),
                 ("stepSeq", "1"),
                 ("toolName", name),
                 ("argumentsJson", &arguments.to_string()),
@@ -934,7 +1110,7 @@ fn a_stale_run_is_taken_over_and_a_write_left_running_is_an_unknown_outcome() {
         &bed.facade,
         RUN,
         &[
-            ("runId", "run-held"),
+            ("agentRunId", "run-held"),
             ("userId", USER),
             ("agentId", "assist"),
             ("statusId", "AgrWorking"),
@@ -980,6 +1156,23 @@ fn a_stale_run_is_taken_over_and_a_write_left_running_is_an_unknown_outcome() {
     );
 }
 
+/// A read's call that acts (the dev tools' `terminal` typing a line) is never repeated by a takeover: the model is told
+/// it may have run.
+#[test]
+fn a_read_call_that_acts_is_not_run_again_by_a_takeover() {
+    let bed = bed("once");
+    let _entered = bed.ctx.enter();
+    fake::script(&bed.endpoint, vec![fake::Reply::text("Checked what happened.")]);
+    let (run_id, _) = stranded(&bed, "1", ["once-read", "once-write", "oc-next"]);
+    assert_eq!(lease::sweep(&bed.factory).unwrap(), 1);
+    assert_eq!(wait_for(&bed.factory, &run_id, WAIT).unwrap(), RunState::Completed);
+    assert_eq!((calls("once-read").len(), calls("oc-next").len()), (0, 1));
+    assert!(fake::requests(&bed.endpoint)[0]["messages"][2]["text"]
+        .as_str()
+        .unwrap()
+        .contains("outcome of this test_read call is unknown"));
+}
+
 #[test]
 fn a_run_past_its_attempts_fails_and_a_lease_is_held_by_one_node() {
     let bed = bed("attempts");
@@ -1003,7 +1196,11 @@ fn a_run_past_its_attempts_fails_and_a_lease_is_held_by_one_node() {
     row(
         &bed.facade,
         RUN,
-        &[("runId", "run-lease"), ("userId", USER), ("statusId", "AgrWorking")],
+        &[
+            ("agentRunId", "run-lease"),
+            ("userId", USER),
+            ("statusId", "AgrWorking"),
+        ],
     );
     assert!(lease::claim(&bed.facade, "run-lease", "node-a", 60_000).unwrap());
     assert!(
@@ -1129,7 +1326,7 @@ fn a_write_needs_the_lease_and_a_lost_node_cannot_end_the_run() {
         &bed.facade,
         RUN,
         &[
-            ("runId", "run-hold"),
+            ("agentRunId", "run-hold"),
             ("userId", USER),
             ("statusId", "AgrWorking"),
             ("leaseOwner", "node-b"),
@@ -1181,7 +1378,7 @@ fn a_step_of_an_older_holding_writes_nothing_once_the_run_is_claimed_again() {
     row(
         &bed.facade,
         RUN,
-        &[("runId", "run-gen"), ("userId", USER), ("statusId", "AgrWorking")],
+        &[("agentRunId", "run-gen"), ("userId", USER), ("statusId", "AgrWorking")],
     );
     assert_eq!(
         lease::claim_generation(&bed.facade, "run-gen", "node-a", 60_000).unwrap(),
@@ -1227,7 +1424,7 @@ fn a_step_of_an_older_holding_writes_nothing_once_the_run_is_claimed_again() {
         QUESTION,
         &[
             ("questionId", "q-gen"),
-            ("runId", &run_id),
+            ("agentRunId", &run_id),
             ("userId", USER),
             ("statusId", "AgqOpen"),
         ],
@@ -1389,7 +1586,7 @@ fn a_pause_past_its_expiry_fails_the_run_at_the_sweep() {
         QUESTION,
         &[
             ("questionId", "q-old"),
-            ("runId", "run-paused"),
+            ("agentRunId", "run-paused"),
             ("statusId", "AgqOpen"),
         ],
     );
@@ -1397,7 +1594,7 @@ fn a_pause_past_its_expiry_fails_the_run_at_the_sweep() {
         &bed.facade,
         RUN,
         &[
-            ("runId", "run-paused"),
+            ("agentRunId", "run-paused"),
             ("userId", USER),
             ("statusId", "AgrInputRequired"),
             ("pauseKindEnumId", "AgpsQuestion"),
@@ -1408,7 +1605,7 @@ fn a_pause_past_its_expiry_fails_the_run_at_the_sweep() {
         &bed.facade,
         RUN,
         &[
-            ("runId", "run-waiting"),
+            ("agentRunId", "run-waiting"),
             ("userId", USER),
             ("statusId", "AgrInputRequired"),
         ],
@@ -1464,11 +1661,15 @@ fn a_watch_hides_nothing_from_another_stream_and_a_follower_fills_a_gap_from_the
     row(
         &bed.facade,
         RUN,
-        &[("runId", "run-moved"), ("userId", USER), ("statusId", "AgrWorking")],
+        &[
+            ("agentRunId", "run-moved"),
+            ("userId", USER),
+            ("statusId", "AgrWorking"),
+        ],
     );
     for seq in 1..=6 {
         let mut event = bed.facade.make_value(events::RUN_EVENT).unwrap();
-        event.set("runId", Value::string("run-moved"));
+        event.set("agentRunId", Value::string("run-moved"));
         event.set("eventSeq", Value::I64(seq));
         event.set("eventType", Value::string("status"));
         event.set("payloadJson", Value::string(json!({"n": seq}).to_string()));
@@ -1657,12 +1858,12 @@ fn a_follower_behind_a_wrapped_ring_fills_the_gap_from_the_database() {
     row(
         &bed.facade,
         RUN,
-        &[("runId", "run-wrap"), ("userId", USER), ("statusId", "AgrWorking")],
+        &[("agentRunId", "run-wrap"), ("userId", USER), ("statusId", "AgrWorking")],
     );
     let total = i64::try_from(hub::RING).unwrap() + 10;
     for seq in 1..=10 {
         let mut event = bed.facade.make_value(events::RUN_EVENT).unwrap();
-        event.set("runId", Value::string("run-wrap"));
+        event.set("agentRunId", Value::string("run-wrap"));
         event.set("eventSeq", Value::I64(seq));
         event.set("eventType", Value::string("status"));
         event.set("payloadJson", Value::string(json!({"n": seq}).to_string()));
@@ -1704,7 +1905,7 @@ fn step_usage(bed: &Bed, run_id: &str) -> Vec<(u64, u64, bool)> {
     bed.facade
         .find("moqui.agent.AgentRunStep")
         .unwrap()
-        .eq("runId", Value::string(run_id))
+        .eq("agentRunId", Value::string(run_id))
         .order_by("stepSeq", false)
         .list()
         .unwrap()
@@ -1884,7 +2085,10 @@ fn a_forty_turn_conversation_at_32k_stays_within_budget_with_few_compactions_and
     // the window's budget, with the compact Constitution a 32k model gets
     let first = steps[0].0;
     let prefix = fake::requests(&bed.endpoint)[0].to_string();
-    assert!(prefix.contains("run_tool rule"), "a 32k model gets the compact Constitution");
+    assert!(
+        prefix.contains("run_tool rule"),
+        "a 32k model gets the compact Constitution"
+    );
     assert!(
         first * 5 <= window.budget,
         "the first prompt is {first} tokens, over a fifth of the budget of {}",
@@ -2192,7 +2396,7 @@ fn assert_run_counts_every_call(bed: &Bed, run_id: &str, calls: usize) {
         .facade
         .find("moqui.llm.LlmCall")
         .unwrap()
-        .eq("runId", Value::string(run_id))
+        .eq("agentRunId", Value::string(run_id))
         .list()
         .unwrap();
     assert_eq!(rows.values().len(), calls);
@@ -2274,7 +2478,7 @@ fn external_harness_runs_are_never_claimed_or_recovered_by_the_native_engine() {
         &bed.facade,
         RUN,
         &[
-            ("runId", "external-run"),
+            ("agentRunId", "external-run"),
             ("userId", USER),
             ("statusId", "AgrWorking"),
             ("externalHarnessId", "steward-t3"),
@@ -2284,7 +2488,7 @@ fn external_harness_runs_are_never_claimed_or_recovered_by_the_native_engine() {
         .facade
         .find(RUN)
         .unwrap()
-        .eq("runId", Value::string("external-run"))
+        .eq("agentRunId", Value::string("external-run"))
         .one()
         .unwrap()
         .unwrap();
@@ -2334,7 +2538,7 @@ fn lifetime(bed: &Bed, key: &str, old: usize) -> String {
             let mut message = facade
                 .find(MESSAGE)
                 .unwrap()
-                .eq("messageId", Value::string(&id))
+                .eq("agentMessageId", Value::string(&id))
                 .one()
                 .unwrap()
                 .unwrap();
@@ -2439,7 +2643,7 @@ fn an_external_runs_reported_turns_are_priced_rolled_up_once_and_its_budget_requ
     let bed = bed("external-usage");
     for (run_id, harness) in [("external-usage", Some("steward-t3")), ("native-usage", None)] {
         let mut fields = vec![
-            ("runId", run_id),
+            ("agentRunId", run_id),
             ("userId", USER),
             ("statusId", "AgrWorking"),
             ("maxCost", "0.01"),
@@ -2612,7 +2816,7 @@ fn a_steps_internal_error_text_is_not_stored_or_sent() {
         let _authz = bed.ctx.disable_authz();
         let mut run = bed.facade.make_value(RUN).unwrap();
         for (field, value) in [
-            ("runId", "INTERNAL_RUN"),
+            ("agentRunId", "INTERNAL_RUN"),
             ("conversationId", "INTERNAL_CONV"),
             ("agentId", "assist"),
             ("userId", "NO_SUCH_USER_7QX"),
@@ -2635,7 +2839,7 @@ fn a_steps_internal_error_text_is_not_stored_or_sent() {
         .facade
         .find("moqui.agent.AgentRunEvent")
         .unwrap()
-        .eq("runId", Value::string("INTERNAL_RUN"))
+        .eq("agentRunId", Value::string("INTERNAL_RUN"))
         .disable_authz()
         .list()
         .unwrap();
@@ -2674,8 +2878,15 @@ fn a_conversation_started_on_a_mapped_screen_carries_its_domain_and_one_elsewher
             .unwrap()
             .and_then(|row| text_of(&row, "constitutionDomains"))
     };
-    assert_eq!(domains_of(Some("/qapps/marble/Order/OrderDetail?orderId=1")).as_deref(), Some("dev,sales"));
-    assert_eq!(domains_of(Some("/apps/marble/OrderX")).as_deref(), Some("dev"), "a prefix is a whole path segment");
+    assert_eq!(
+        domains_of(Some("/qapps/marble/Order/OrderDetail?orderId=1")).as_deref(),
+        Some("dev,sales")
+    );
+    assert_eq!(
+        domains_of(Some("/apps/marble/OrderX")).as_deref(),
+        Some("dev"),
+        "a prefix is a whole path segment"
+    );
     assert_eq!(domains_of(None).as_deref(), Some("dev"));
 }
 
@@ -2686,12 +2897,19 @@ fn a_small_model_reads_a_rule_of_its_runs_constitution_with_the_rule_tool() {
     fake::script(
         &bed.endpoint,
         vec![
-            tools(vec![tool("r1", "run_tool", json!({"name": "rule", "parameters": {"id": "C01"}}))]),
+            tools(vec![tool(
+                "r1",
+                "run_tool",
+                json!({"name": "rule", "parameters": {"id": "C01"}}),
+            )]),
             fake::Reply::text("Read it."),
         ],
     );
     let started = start_run(&bed.factory, &request("What does the first rule say?")).unwrap();
-    assert_eq!(wait_for(&bed.factory, &started.run_id, WAIT).unwrap(), RunState::Completed);
+    assert_eq!(
+        wait_for(&bed.factory, &started.run_id, WAIT).unwrap(),
+        RunState::Completed
+    );
     let sent = fake::requests(&bed.endpoint);
     assert!(sent[0].to_string().contains("run_tool rule"), "the compact section");
     let result = sent[1]["messages"]

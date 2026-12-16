@@ -229,3 +229,26 @@ fn each_row_reads_the_source_in_order_up_to_its_limit() {
     let not_three = [filter("enumId", "!=", Value::string("EACH3"))];
     assert_eq!(read(&[], &not_three, 100), ["EACH1", "EACH2", "EACH4", "EACH5"]);
 }
+
+#[test]
+fn deprecated_grid_fields_require_an_explicit_request() {
+    use moqui_db::model::{EntityDefinition, FieldDefinition};
+    let entity = EntityDefinition {
+        fields: vec![
+            FieldDefinition {
+                name: "current".into(),
+                is_pk: true,
+                deprecated: true,
+                ..Default::default()
+            },
+            FieldDefinition {
+                name: "former".into(),
+                deprecated: true,
+                ..Default::default()
+            },
+        ],
+        ..Default::default()
+    };
+    assert_eq!(super::grid_fields(&entity, &[]), [&entity.fields[0]]);
+    assert_eq!(super::grid_fields(&entity, &["former".into()]), [&entity.fields[1]]);
+}

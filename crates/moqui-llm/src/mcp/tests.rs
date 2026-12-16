@@ -940,6 +940,7 @@ fn a_rejected_write_is_an_error_with_the_feedback() {
         &approval_id,
         &Decider::scripted(USER, Channel::Link),
         &Decision::Reject {
+            pasted: Vec::new(),
             feedback: "Use the other enumeration".to_string(),
         },
     )
@@ -1114,7 +1115,7 @@ fn an_api_client_of_the_key_must_have_the_mcp_scope_and_allow_the_agent() {
         &bed.facade,
         "moqui.llm.LlmApiClient",
         &[
-            ("clientId", "MCP_CLIENT"),
+            ("llmApiClientId", "MCP_CLIENT"),
             ("userId", USER),
             ("loginKey", &hash),
             ("scopes", "a2a"),
@@ -1125,7 +1126,7 @@ fn an_api_client_of_the_key_must_have_the_mcp_scope_and_allow_the_agent() {
             .facade
             .find("moqui.llm.LlmApiClient")
             .unwrap()
-            .eq("clientId", Value::string("MCP_CLIENT"))
+            .eq("llmApiClientId", Value::string("MCP_CLIENT"))
             .disable_authz()
             .one()
             .unwrap()
@@ -1167,6 +1168,7 @@ fn a_tool_policy_that_cannot_be_read_refuses_the_request() {
         &bed.facade,
         "moqui.agent.AgentToolPolicy",
         &[
+            ("agentToolPolicyId", "MCP_1"),
             ("agentId", "mcp"),
             ("sequenceNum", "1"),
             ("toolPattern", "enum_*"),
@@ -1265,7 +1267,7 @@ fn a_write_of_an_exposure_with_mcp_approval_policy_runs_at_once_as_a_policy_appr
     let [approval] = approvals.values() else {
         panic!("one approval: {approvals:?}")
     };
-    let approval_id = crate::text_of(approval, "approvalId").unwrap();
+    let approval_id = crate::text_of(approval, "agentApprovalId").unwrap();
     let view = approval::load(&bed.facade, &approval_id).unwrap().unwrap();
     assert_eq!(view.status, ApprovalStatus::Executed);
     assert_eq!(view.decision_channel.as_deref(), Some(Channel::Policy.as_str()));
@@ -1875,7 +1877,7 @@ fn a_rooms_wiki_space_follows_the_agent_chat_rule_and_a_remote_member_reads_no_o
         &bed.facade,
         "moqui.agent.AgentRemoteEndpoint",
         &[
-            ("endpointId", "EP1"),
+            ("remoteEndpointId", "EP1"),
             ("kindEnumId", "ArekWebhook"),
             ("url", "https://hooks.example.com/x"),
         ],

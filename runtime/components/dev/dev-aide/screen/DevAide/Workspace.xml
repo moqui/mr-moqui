@@ -21,12 +21,14 @@ along with this software (see the LICENSE.md file). If not, see
     same services. -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Workspace" default-menu-index="9" menu-image="sym_o_folder_code" menu-image-type="icon" render-modes="qvue,tui">
-    <!-- the file to open (rootId, path, line, view), and the terminal form's own: its tab, a search, the change, commit
-        and page shown, and the diff of the open file -->
+    <!-- the file to open: rootId, path, line and view; or location, its component:// one or its full path (not "file": the
+        terminal form has a value of that name, which its links would take along). And the terminal form's own: its tab, a
+        search, the change, commit and page shown, and the diff of the open file -->
     <parameter name="rootId"/>
     <parameter name="path"/>
     <parameter name="line"/>
     <parameter name="view"/>
+    <parameter name="location"/>
     <parameter name="tab"/>
     <parameter name="query"/>
     <parameter name="regex"/>

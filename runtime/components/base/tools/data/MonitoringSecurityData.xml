@@ -70,21 +70,21 @@
         <authz artifactAuthzId="REPORT_WIDEN_ADMIN" userGroupId="ADMIN" authzTypeEnumId="AUTHZT_ALWAYS" authzActionEnumId="AUTHZA_ALL"/>
     </artifactGroups>
     <moqui.security.UserPermission userPermissionId="MONITOR_INGEST" description="Send telemetry through source-scoped ingestion keys"/>
-    <moqui.security.UserGroupPermission userGroupId="ADMIN" userPermissionId="MONITOR_INGEST" fromDate="0"/>
+    <moqui.security.UserGroupPermission userGroupPermissionId="SEED_UGP_0116" userGroupId="ADMIN" userPermissionId="MONITOR_INGEST" fromDate="0"/>
     <moqui.security.UserPermission userPermissionId="MONITOR_REPLAY" description="See browser session replays (Monitor › Replays)"/>
-    <moqui.security.UserGroupPermission userGroupId="ADMIN" userPermissionId="MONITOR_REPLAY" fromDate="0"/>
+    <moqui.security.UserGroupPermission userGroupPermissionId="SEED_UGP_0120" userGroupId="ADMIN" userPermissionId="MONITOR_REPLAY" fromDate="0"/>
     <moqui.security.UserPermission userPermissionId="MONITOR_INCIDENT" description="See and work on regressions and incidents (Monitor › Releases and Incidents)"/>
-    <moqui.security.UserGroupPermission userGroupId="ADMIN" userPermissionId="MONITOR_INCIDENT" fromDate="0"/>
+    <moqui.security.UserGroupPermission userGroupPermissionId="SEED_UGP_0115" userGroupId="ADMIN" userPermissionId="MONITOR_INCIDENT" fromDate="0"/>
     <moqui.security.UserPermission userPermissionId="MONITOR_RECOVER" description="Approve, refuse, mark done and cancel recovery actions"/>
-    <moqui.security.UserGroupPermission userGroupId="ADMIN" userPermissionId="MONITOR_RECOVER" fromDate="0"/>
+    <moqui.security.UserGroupPermission userGroupPermissionId="SEED_UGP_0118" userGroupId="ADMIN" userPermissionId="MONITOR_RECOVER" fromDate="0"/>
     <moqui.security.UserPermission userPermissionId="MONITOR_RECOVER_ADMIN" description="Manage recovery policies and adapters and the recovery emergency stop"/>
-    <moqui.security.UserGroupPermission userGroupId="ADMIN" userPermissionId="MONITOR_RECOVER_ADMIN" fromDate="0"/>
+    <moqui.security.UserGroupPermission userGroupPermissionId="SEED_UGP_0119" userGroupId="ADMIN" userPermissionId="MONITOR_RECOVER_ADMIN" fromDate="0"/>
     <moqui.security.UserPermission userPermissionId="MONITOR_SETTINGS" description="Change logging and telemetry settings for a while (Monitor › Settings)"/>
-    <moqui.security.UserGroupPermission userGroupId="ADMIN" userPermissionId="MONITOR_SETTINGS" fromDate="0"/>
+    <moqui.security.UserGroupPermission userGroupPermissionId="SEED_UGP_0121" userGroupId="ADMIN" userPermissionId="MONITOR_SETTINGS" fromDate="0"/>
     <moqui.security.UserPermission userPermissionId="MONITOR_PRIVATE_NETWORK" description="Let a scrape target or synthetic check reach loopback and private addresses (Monitor › Checks)"/>
-    <moqui.security.UserGroupPermission userGroupId="ADMIN" userPermissionId="MONITOR_PRIVATE_NETWORK" fromDate="0"/>
+    <moqui.security.UserGroupPermission userGroupPermissionId="SEED_UGP_0117" userGroupId="ADMIN" userPermissionId="MONITOR_PRIVATE_NETWORK" fromDate="0"/>
     <moqui.security.UserPermission userPermissionId="REPORT_SAVE_LOCATION" description="Write scheduled report files to configured server resource locations"/>
-    <moqui.security.UserGroupPermission userGroupId="ADMIN" userPermissionId="REPORT_SAVE_LOCATION" fromDate="0"/>
+    <moqui.security.UserGroupPermission userGroupPermissionId="SEED_UGP_0175" userGroupId="ADMIN" userPermissionId="REPORT_SAVE_LOCATION" fromDate="0"/>
     <moqui.security.ArtifactGroup artifactGroupId="REPORT_ALERT_EVALUATION" description="Evaluate alert rules for all owners"/>
     <moqui.security.ArtifactGroupMember artifactGroupId="REPORT_ALERT_EVALUATION" artifactTypeEnumId="AT_SERVICE" artifactName="org.moqui.report.alert.evaluateAll" inheritAuthz="Y"/>
     <moqui.security.ArtifactAuthz artifactAuthzId="REPORT_ALERT_EVALUATION_ADMIN" artifactGroupId="REPORT_ALERT_EVALUATION" userGroupId="ADMIN" authzTypeEnumId="AUTHZT_ALWAYS" authzActionEnumId="AUTHZA_ALL"/>

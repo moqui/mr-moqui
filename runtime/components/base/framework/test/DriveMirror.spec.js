@@ -50,7 +50,7 @@ spec({
             remoteUrl: "https://git.example.com/team/docs.git", username: "bot", accessToken: "spec-secret-token", fetchIntervalMinutes: 60})
         store("moqui.resource.ResourceDrive", {driveId: DRIVE, driveName: "Spec mirror", driveKindEnumId: "RdkMirror",
             rootLocation: "git://" + REPO + "/", repositoryId: REPO, ownerUserId: "EX_JOHN_DOE", createdDate: ec.user.nowTimestamp})
-        store("moqui.resource.ResourceDriveMember", {driveMemberId: "SPEC_MIRROR_MGR", driveId: DRIVE, userId: MANAGER,
+        store("moqui.resource.ResourceDriveMember", {resourceDriveMemberId: "SPEC_MIRROR_MGR", driveId: DRIVE, userId: MANAGER,
             permissionEnumId: "RdpManage", fromDate: ec.user.nowTimestamp})
     },
     cleanupSpec() {

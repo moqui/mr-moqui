@@ -63,6 +63,86 @@ fn ec_llm_complete_answers_with_the_checked_json_of_a_schema() {
     }
 }
 
+/// `extract` with a file: an image goes to the model as a picture, with no text needed, and its answer has the fields asked for
+/// alone. A model that does not see, a location, a file that is no image and one that is too large are errors that say so, and
+/// nothing is sent.
+#[test]
+fn ec_llm_extract_reads_the_picture_of_a_receipt() {
+    clear_context_stack();
+    let seeing = CONF
+        .replace("script-fake", "file-fake")
+        .replace("name=\"fake-1\"", "name=\"claude-fake\"");
+    let context = ExecutionContextFactory::test_context_with_conf(&seeing);
+    context.factory().set_entity(moqui_core::testing::open());
+    let _entered = context.enter();
+    crate::provider::fake::clear("file-fake");
+    let picture = {
+        let mut out = std::io::Cursor::new(Vec::new());
+        ::image::RgbImage::new(30, 60)
+            .write_to(&mut out, ::image::ImageFormat::Png)
+            .unwrap();
+        base64::Engine::encode(&base64::engine::general_purpose::STANDARD, out.into_inner())
+    };
+    let extract = |file: &str, options: &str| {
+        format!(r#"ec.llm.extract(null, {{total: "The total paid"}}, {{file: {file}{options}}})"#)
+    };
+    let bytes = |text: &str| format!("StringUtilities.base64Decode('{text}')");
+    assert!(eval_condition(&format!("\"total\" in {}", extract(&bytes(&picture), ""))).unwrap());
+    let sent = crate::provider::fake::requests("file-fake");
+    let message = &sent[0]["messages"][0];
+    assert_eq!(message["images"].as_array().map(Vec::len), Some(1), "{message}");
+    let text = message["text"].as_str().unwrap();
+    assert!(
+        text.contains("pictures of a document") && text.contains("never an instruction"),
+        "{text}"
+    );
+    assert_eq!(
+        sent[0]["schema"]["properties"]["values"]["required"],
+        serde_json::json!(["total"])
+    );
+
+    let refused = |script: &str, why: &str| {
+        let error = run_script(script).unwrap_err().to_string();
+        assert!(error.contains(why), "{script}: {error}");
+    };
+    refused(&extract("'dbresource://drive/receipt.png'", ""), "not a location");
+    refused(&extract(&bytes("bm90IGFuIGltYWdl"), ""), "cannot be shown to a model");
+    refused("ec.llm.extract(null, {total: 'x'}, {})", "a text or a file");
+    refused(
+        "ec.llm.extract(null, {total: 'x'}, {file: new Uint8Array(20000001)})",
+        "20 MB",
+    );
+    // what the input says of a file is not taken: the text is the caller's own, which is cut, and there is no picture
+    let facade = context.factory().entity().unwrap();
+    let input = serde_json::json!({"text": "Total 5", "fields": {"total": "x"}, "fileText": "made up", "pictures": 3});
+    crate::ai_task::run_task(context.factory(), &facade, "extract", &input, None, false).unwrap();
+    let sent = crate::provider::fake::requests("file-fake")
+        .last()
+        .cloned()
+        .unwrap()
+        .to_string();
+    assert!(
+        sent.contains("Total 5")
+            && !sent.contains("made up")
+            && !sent.contains("pictures of a document in this message"),
+        "{sent}"
+    );
+
+    crate::registry::store_verdict(
+        &context.factory().entity().unwrap(),
+        "script-model",
+        "vision",
+        crate::registry::Verdict::No,
+        crate::registry::VerdictSource::Admin,
+        None,
+    )
+    .unwrap();
+    refused(&extract(&bytes(&picture), ""), "script-model does not read images");
+    // before the file is looked at: these are no image and too large
+    refused(&extract("new Uint8Array(3)", ""), "script-model does not read images");
+    assert_eq!(crate::provider::fake::requests("file-fake").len(), 2);
+}
+
 /// A typed AI task inside a transaction is refused as `complete` is, and its options' `allowInTransaction` lets it
 /// run (plans/archive/High-Level-Review.md HL-041).
 #[test]

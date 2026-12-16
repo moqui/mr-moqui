@@ -79,6 +79,8 @@ fn open(s: &mut Scope<'_>, ml: &Ml) -> Res<Tokenizer> {
     if crate::weights::has_ext(&path, "gguf") {
         let options = crate::weights::LoadOptions {
             root: ml.env.root.clone(),
+            // as the model's own load (ec.ml.load), so a GGUF the script holds is the same load
+            map_weights: ml.env.map_weights,
             ..crate::weights::LoadOptions::default()
         };
         let sd = crate::weights::load(&[path], &options)?;

@@ -51,7 +51,7 @@ function made(revision) {
 }
 const archives = {}
 const layerRow = layerId =>
-    ec.entity.find("moqui.maps.MapLayer").condition("layerId", layerId).disableAuthz().useCache(false).one()
+    ec.entity.find("moqui.maps.MapLayerAndSource").condition("layerId", layerId).disableAuthz().useCache(false).one()
 function register(layerId, resourceLocation) {
     ec.message.clearErrors()
     const out =
@@ -119,11 +119,11 @@ spec({
             createdDate: ec.user.nowTimestamp
         })
         make("moqui.resource.ResourceShare", {
-            shareId: SHARE,
+            resourceShareId: SHARE,
             driveId: DRIVE,
             path: "maps",
             isDirectory: "Y",
-            sharedWithUserId: USER,
+            userId: USER,
             permissionEnumId: "RspView",
             createdByUserId: "EX_JOHN_DOE",
             createdDate: ec.user.nowTimestamp
@@ -154,11 +154,11 @@ spec({
             createdDate: ec.user.nowTimestamp
         })
         make("moqui.resource.ResourceShare", {
-            shareId: GIT_SHARE,
+            resourceShareId: GIT_SHARE,
             driveId: GIT_DRIVE,
             path: "maps",
             isDirectory: "Y",
-            sharedWithUserId: USER,
+            userId: USER,
             permissionEnumId: "RspView",
             createdByUserId: "EX_JOHN_DOE",
             createdDate: ec.user.nowTimestamp
@@ -182,12 +182,10 @@ spec({
         ec.user.internalLoginUser("john.doe")
         ec.artifactExecution.disableAuthz()
         const del = (entity, field, values) => ec.entity.find(entity).condition(field, "in", values).deleteAll()
-        del(
-            "moqui.maps.MapLayer",
-            "layerId",
-            backends.map(backend => backend.layerId)
-        )
-        del("moqui.resource.ResourceShare", "shareId", [SHARE, GIT_SHARE])
+        // each layer's source row (MapLayerSource) goes with it
+        for (const entity of ["moqui.maps.MapLayerSource", "moqui.maps.MapLayer"])
+            del(entity, "layerId", backends.map(backend => backend.layerId))
+        del("moqui.resource.ResourceShare", "resourceShareId", [SHARE, GIT_SHARE])
         del("moqui.resource.ResourceDrive", "driveId", [DRIVE, GIT_DRIVE])
         for (const backend of backends.slice(0, 2))
             try {
@@ -312,7 +310,7 @@ feature("a revoked share of the drive is refused at the next range", {
         sys(() =>
             ec.entity
                 .makeValue("moqui.resource.ResourceShare")
-                .setAll({shareId: SHARE, revokedDate: ec.user.nowTimestamp})
+                .setAll({resourceShareId: SHARE, revokedDate: ec.user.nowTimestamp})
                 .update()
         )
         const revoked = read(drive.layerId, revision, range).status

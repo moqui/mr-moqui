@@ -26,7 +26,7 @@ const checkRow = () =>
         .condition({adapterKey: "mapProvider", connectionKey: PROVIDER})
         .useCache(false)
         .one()
-const layerRow = () => ec.entity.find("moqui.maps.MapLayer").condition("layerId", LAYER).useCache(false).one()
+const layerRow = () => ec.entity.find("moqui.maps.MapLayerAndSource").condition("layerId", LAYER).useCache(false).one()
 function admin(action) {
     ec.user.internalLoginUser("john.doe")
     ec.message.clearErrors()
@@ -150,6 +150,7 @@ spec({
         ec.user.internalLoginUser("john.doe")
         ec.artifactExecution.disableAuthz()
         const del = (entity, field, values) => ec.entity.find(entity).condition(field, "in", values).deleteAll()
+        del("moqui.maps.MapLayerSource", "layerId", [LAYER])
         del("moqui.maps.MapLayer", "layerId", [LAYER])
         del("moqui.server.ConnectionCheck", "connectionKey", [PROVIDER])
         del("moqui.maps.MapProvider", "providerId", [PROVIDER])
@@ -160,7 +161,7 @@ feature("a Sentinel-2 COG: its provider passed its test by a range of the COG, t
     when() {
         const row = layerRow()
         const projection = row.crs
-            ? ec.entity.find("moqui.maps.MapProjection").condition("projectionId", row.crs).useCache(false).one()
+            ? ec.entity.find("moqui.maps.MapProjection").condition("mapProjectionId", row.crs).useCache(false).one()
             : null
         return {check: checkRow(), row, raster: JSON.parse(String(row.rasterJson || "{}")), projection}
     },

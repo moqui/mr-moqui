@@ -13,6 +13,7 @@
 const CALLS = 'component://framework/service/org/moqui/call/Calls.js'
 const VOICE = 'component://framework/service/org/moqui/call/Voice.js'
 const DEVICE = 'moqui.call.SipDevice'
+const DEVICE_STATE = 'moqui.call.SipDeviceState'
 const VERIFIER = 'moqui.call.SipDeviceVerifier'
 const REGISTRATION = 'moqui.call.SipRegistration'
 const SESSION = 'moqui.call.CallSession'
@@ -164,15 +165,36 @@ function manageable(sipDeviceId) {
   return { device }
 }
 
+/** A device's running state (SipDeviceState, D4): when it last registered and had a digest checked for the edge node. */
+function deviceState(sipDeviceId) {
+  return one(DEVICE_STATE, { sipDeviceId }) || {}
+}
+
+/** Keep the device's running state: its own row, so a registration does not rewrite the device's configuration. The
+    device's row is locked (not written) first, as the other companions do, so two first registrations do not both
+    create the state row. */
+function noteDeviceState(sipDeviceId, fields) {
+  if (!find(DEVICE).condition('sipDeviceId', sipDeviceId).forUpdate(true).one()) return
+  const row = find(DEVICE_STATE).condition('sipDeviceId', sipDeviceId).forUpdate(true).one()
+  if (row) {
+    row.setFields(fields, true, null, null)
+    row.update()
+  } else {
+    const made = ec.entity.makeValue(DEVICE_STATE)
+    made.setFields(Object.assign({ sipDeviceId }, fields), true, null, null)
+    made.create()
+  }
+}
+
 function view(device, now) {
-  const registrations = rows(REGISTRATION, { sipDeviceId: device.sipDeviceId }).filter((r) => ms(r.expiresDate) > now)
+  const registrations = rows(REGISTRATION, { sipDeviceId: device.sipDeviceId }).filter((r) => ms(r.expireDate) > now)
   return {
     sipDeviceId: device.sipDeviceId, name: device.name || null, username: device.username, userId: device.userId,
     userName: userName(device.userId), deviceProfile: device.deviceProfile || 'standard',
-    status: STATUS_CODES[device.statusId] || null, createdDate: ms(device.createdDate), lastSeenDate: ms(device.lastSeenDate),
+    status: STATUS_CODES[device.statusId] || null, createdDate: ms(device.createdDate), lastSeenDate: ms(deviceState(device.sipDeviceId).lastSeenDate),
     registrationList: registrations.map((r) => ({
       contactUri: r.contactUri, transport: r.transport, sourceAddress: r.sourceAddress, sourcePort: r.sourcePort == null ? null : Number(r.sourcePort),
-      userAgent: r.userAgent || null, expiresDate: ms(r.expiresDate), outbound: r.outboundFlag === 'Y', instanceId: r.instanceId,
+      userAgent: r.userAgent || null, expiresDate: ms(r.expireDate), outbound: r.isOutbound === 'Y', instanceId: r.instanceId,
     })),
   }
 }
@@ -305,7 +327,7 @@ function edgeNodeAllowed(instanceId) {
 
 /** Whether the edge node's delegate user had a digest answer of this device checked here just now (or any other caller). */
 function edgeDigestFresh(device) {
-  return !isEdgeCaller() || (ms(device.edgeDigestDate) || 0) >= nowMs() - EDGE_DIGEST_MS
+  return !isEdgeCaller() || (ms(deviceState(device.sipDeviceId).edgeDigestDate) || 0) >= nowMs() - EDGE_DIGEST_MS
 }
 
 /**
@@ -334,11 +356,7 @@ function checkDigest(p) {
       ec.logger.warn(`SIP device ${auth.sipDeviceId}: the edge node sent an answer with an old or used nonce, refused`)
       return { matched: false }
     }
-    const device = find(DEVICE).condition('sipDeviceId', auth.sipDeviceId).forUpdate(true).one()
-    if (device) {
-      device.set('edgeDigestDate', ec.user.nowTimestamp)
-      device.update()
-    }
+    if (one(DEVICE, { sipDeviceId: auth.sipDeviceId })) noteDeviceState(auth.sipDeviceId, { edgeDigestDate: ec.user.nowTimestamp })
   }
   return { matched: true, sipDeviceId: auth.sipDeviceId, username: auth.username, credentialRevision: auth.credentialRevision }
 }
@@ -364,8 +382,8 @@ function storeRegistration(p) {
   const fields = {
     sipDeviceId: p.sipDeviceId, instanceId: p.instanceId, contactUri: String(p.contactUri || '').slice(0, 250), transport: p.transport,
     sourceAddress: p.sourceAddress, sourcePort: p.sourcePort, sipCallId: String(p.sipCallId || '').slice(0, 250), cseq: p.cseq,
-    instanceKey: p.instanceKey || null, regId: p.regId ?? null, outboundFlag: yes(p.outbound) ? 'Y' : 'N',
-    credentialRevision: p.credentialRevision, expiresDate: new Date(Number(p.expiresDate)),
+    instanceKey: p.instanceKey || null, regId: p.regId ?? null, isOutbound: yes(p.outbound) ? 'Y' : 'N',
+    credentialRevision: p.credentialRevision, expireDate: new Date(Number(p.expiresDate)),
     lastRefreshDate: new Date(Number(p.lastRefreshDate || nowMs())), userAgent: p.userAgent ? String(p.userAgent).slice(0, 250) : null,
   }
   if (row) {
@@ -376,8 +394,7 @@ function storeRegistration(p) {
     created.setFields(Object.assign({ sipRegistrationId: p.sipRegistrationId, createdDate: now }, fields), true, null, null)
     created.create()
   }
-  device.set('lastSeenDate', now)
-  device.update()
+  noteDeviceState(device.sipDeviceId, { lastSeenDate: now })
   return {}
 }
 
@@ -387,7 +404,7 @@ function expireRegistrations() {
   const now = new Date(nowMs())
   let count = 0
   for (const row of rows(REGISTRATION)) {
-    if (ms(row.expiresDate) > now.getTime() && live.has(row.instanceId)) continue
+    if (ms(row.expireDate) > now.getTime() && live.has(row.instanceId)) continue
     try {
       row.delete()
       count++
@@ -431,7 +448,7 @@ function ringDevices(p) {
     for (const device of rows(DEVICE, { userId, statusId: 'SdsActive' })) {
       // the node the phone is registered with: the call's when it is there too
       const nodes = Array.from(find(REGISTRATION).condition('sipDeviceId', device.sipDeviceId)
-        .condition('expiresDate', '>', new Date(now)).list()).map((r) => r.instanceId).filter((id) => ringNodes.has(id))
+        .condition('expireDate', '>', new Date(now)).list()).map((r) => r.instanceId).filter((id) => ringNodes.has(id))
       if (!nodes.length) continue
       const node = nodes.includes(session.mediaNodeId) ? session.mediaNodeId : nodes[0]
       const leg = ec.entity.makeValue(LEG)

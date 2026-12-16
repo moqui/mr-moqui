@@ -838,6 +838,7 @@ impl SearchFacade {
     ///
     /// Returns an error when the definition does not resolve or the store cannot be made.
     pub fn ensure_index(&self, data_document_id: &str) -> Result<(), Error> {
+        not_fenced()?;
         lock(&self.ensured).remove(data_document_id);
         lock(&self.mappings).remove(data_document_id);
         document::clear_document_cache(&self.entity);
@@ -861,6 +862,7 @@ impl SearchFacade {
     ///
     /// Returns an error when a document has no `_type` or `_id`, or the store write fails.
     pub fn index_documents(&self, documents: &[Document]) -> Result<usize, Error> {
+        not_fenced()?;
         // By type, and by the time the document's data was read (`_timestamp`, set when a document is assembled).
         let mut grouped: IndexMap<ReadGroup, Vec<(String, Document)>> = IndexMap::default();
         for doc in documents {
@@ -887,6 +889,7 @@ impl SearchFacade {
     ///
     /// Returns an error when the definition does not resolve or the store write fails.
     pub fn delete_document(&self, data_document_id: &str, id: &str) -> Result<bool, Error> {
+        not_fenced()?;
         let mapping = self.mapping(data_document_id)?;
         if !self.backend.index_exists(&mapping)? {
             return Ok(false);
@@ -900,6 +903,7 @@ impl SearchFacade {
     ///
     /// Returns an error when the filter does not compile or the store write fails.
     pub fn delete_matching(&self, target: &Target, filter: &Query) -> Result<u64, Error> {
+        not_fenced()?;
         let mut count = 0;
         for id in self.target_documents(target)? {
             let mapping = self.mapping(&id)?;
@@ -1217,6 +1221,7 @@ impl SearchFacade {
     ///
     /// Returns an error when the definition does not resolve or the drop fails.
     pub fn drop_index(&self, data_document_id: &str) -> Result<(), Error> {
+        not_fenced()?;
         let mapping = self.mapping(data_document_id)?;
         lock(&self.ensured).remove(data_document_id);
         self.backend.drop_index(&mapping)
@@ -1461,6 +1466,12 @@ pub fn index_feeds_on_start_empty() {
     if let Err(err) = outcome {
         tracing::error!("Error checking or indexing for all DataFeed with indexOnStartEmpty=Y: {err}");
     }
+}
+
+/// A search index is no part of the database's transaction, nor of a sim's copy: it is not written from what only reads.
+fn not_fenced() -> Result<(), Error> {
+    crate::entity::fence::check_effect(crate::entity::fence::Effect::Resource, "the search index")?;
+    Ok(())
 }
 
 #[cfg(test)]

@@ -52,7 +52,7 @@ use moqui_ml_meta::catalog::Catalog;
 use moqui_ml_meta::device::DeviceKind;
 use moqui_ml_meta::store::download::{self, Answer, Download, Get, Transport};
 use moqui_ml_meta::store::{is_mount_point, location, OwnLocation, Store};
-use moqui_ml_proto::types::{DownloadPolicy, EngineConfig, Isolation, TensorEngine as Engine};
+use moqui_ml_proto::types::{DownloadPolicy, EngineConfig, Isolation};
 
 use moqui_core::context::ExecutionContextFactory;
 
@@ -70,7 +70,7 @@ pub const DEFAULT_HELPER_IDLE_EXIT_MINUTES: u64 = 30;
 pub const HELPER_SPILL: &str = "tmp/ml-helper";
 
 /// The `ml` conf element: `<ml enabled models-location model-roots download threads max-concurrent max-memory-mb
-/// idle-unload-minutes engine device isolation helper helper-idle-exit-minutes/>`.
+/// idle-unload-minutes device isolation helper helper-idle-exit-minutes map-weights/>`.
 #[derive(Debug, Clone)]
 pub struct MlSettings {
     pub enabled: bool,
@@ -84,11 +84,6 @@ pub struct MlSettings {
     pub max_concurrent: usize,
     pub max_memory_mb: u64,
     pub idle_unload_minutes: u64,
-    /// `ml@engine`: `auto` (the default: each session on the engine its device needs, plans/archive/ML-Helper.md H7) is
-    /// candle with `per_device`; `candle` or `burn` (plans/ML-Burn-Engine.md §2) every session on it.
-    pub engine: Engine,
-    /// `ml@engine` `auto`.
-    pub per_device: bool,
     pub device: DeviceKind,
     pub isolation: Isolation,
     /// `ml@helper`: `auto` (a GPU helper whose GPU works, else the CPU helper), or a program's name or path
@@ -96,6 +91,9 @@ pub struct MlSettings {
     pub helper: String,
     /// `ml@helper-idle-exit-minutes`: the helper is stopped this long after its last session and call; 0 never.
     pub helper_idle_exit_minutes: u64,
+    /// `ml@map-weights`: a GGUF's CPU tensors mapped from the file rather than copied (on Unix); off for model files on
+    /// a network filesystem.
+    pub map_weights: bool,
     /// The runtime's `tmp/ml-helper`, which large samples cross through.
     pub spill: PathBuf,
     /// A setting that keeps the engine from starting (an `isolation` that does not read): local models answer
@@ -138,19 +136,6 @@ impl MlSettings {
                 DownloadPolicy::Never
             }
         };
-        let engine_text = text("engine");
-        // whether the helper was built with it is the helper's to say: a session there fails naming it
-        let (engine, per_device) = if engine_text.is_empty() || engine_text.eq_ignore_ascii_case("auto") {
-            (Engine::Candle, true)
-        } else {
-            Engine::parse(&engine_text).map_or_else(
-                |error| {
-                    tracing::error!("ml@engine: {error} (or auto); auto is used");
-                    (Engine::Candle, true)
-                },
-                |engine| (engine, false),
-            )
-        };
         let device_text = text("device");
         let device = if device_text.is_empty() {
             DeviceKind::Auto
@@ -185,6 +170,15 @@ impl MlSettings {
                 false
             }
         };
+        let map_text = text("map-weights");
+        let map_weights = match map_text.to_ascii_lowercase().as_str() {
+            "" | "true" | "y" | "yes" => true,
+            "false" | "n" | "no" => false,
+            other => {
+                tracing::error!("ml@map-weights is {other:?}, not true or false; true is used");
+                true
+            }
+        };
         MlSettings {
             enabled,
             runtime: runtime.to_path_buf(),
@@ -211,8 +205,6 @@ impl MlSettings {
             },
             max_memory_mb: number("max-memory-mb", 0),
             idle_unload_minutes: number("idle-unload-minutes", DEFAULT_IDLE_UNLOAD_MINUTES),
-            engine,
-            per_device,
             device,
             isolation,
             helper: match text("helper") {
@@ -220,6 +212,7 @@ impl MlSettings {
                 helper => helper,
             },
             helper_idle_exit_minutes: number("helper-idle-exit-minutes", DEFAULT_HELPER_IDLE_EXIT_MINUTES),
+            map_weights,
             spill: runtime.join(HELPER_SPILL),
             refusal,
         }
@@ -247,28 +240,10 @@ impl MlSettings {
             max_concurrent: self.max_concurrent,
             max_memory_mb: self.max_memory_mb,
             idle_unload_minutes: self.idle_unload_minutes,
-            engine: self.engine,
-            per_device: self.per_device,
             device: self.device,
             isolation: self.isolation,
+            map_weights: self.map_weights,
             ..EngineConfig::default()
-        }
-    }
-
-    /// `ml@engine` as the conf writes it: `auto`, `candle` or `burn`.
-    pub fn engine_name(&self) -> &'static str {
-        if self.per_device {
-            "auto"
-        } else {
-            self.engine.name()
-        }
-    }
-
-    /// `ml@engine` as the helper's choice reads it (`ml@helper` `auto`).
-    pub fn engine_choice(&self) -> super::remote::EngineChoice {
-        super::remote::EngineChoice {
-            engine: self.engine,
-            per_device: self.per_device,
         }
     }
 

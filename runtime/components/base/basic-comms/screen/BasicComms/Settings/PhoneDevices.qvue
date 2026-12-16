@@ -66,7 +66,7 @@ along with this software (see the LICENSE.md file). If not, see
             <q-card-section class="text-h6">{{t('Set up the phone')}}</q-card-section>
             <q-card-section>
                 <div class="text-warning q-mb-sm">{{t('The password is shown only now. Copy it into the phone before you close this.')}}</div>
-                <q-list dense>
+                <q-list dense data-ai-opt-out="section">
                     <q-item v-for="f in fields" :key="f.key">
                         <q-item-section><q-item-label caption>{{f.label}}</q-item-label><q-item-label class="text-mono">{{f.value}}</q-item-label></q-item-section>
                         <q-item-section side><q-btn flat dense round size="sm" icon="sym_o_content_copy" :aria-label="t('Copy') + ' ' + f.label" @click="copy(f)"></q-btn></q-item-section>

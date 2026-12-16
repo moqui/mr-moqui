@@ -270,6 +270,11 @@ try:
     if not chosen:
         fail("Walk family offered among the groups Ann is in")
     say(f"Share my location: {chosen}, 1 h, exact")
+    # the dialog's steps: who, for how long and how exactly, then what is confirmed
+    click("#MapsShareNext")
+    wait_for("the share dialog's duration", "!!document.querySelector('#MapsShareUntil')", 10)
+    click("#MapsShareNext")
+    wait_for("the share dialog's review", "!!document.querySelector('#MapsShareReview')", 10)
     click("#MapsShareCreate")
 
     # ---- the app's own confirmation dialog, answered Send ----

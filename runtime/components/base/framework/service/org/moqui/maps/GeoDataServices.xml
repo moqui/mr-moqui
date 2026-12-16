@@ -23,7 +23,7 @@ along with this software (see the LICENSE.md file). If not, see
         Java counterpart. -->
 
     <service verb="import" noun="GeoData" type="rust" location="moqui_tools::geo::service::import_geo_data"
-            transaction="ignore">
+            transaction="ignore" outside-effect="resource">
         <description>Import a data set, here (a ServiceJob runs it in the background). A run's scope is its source key
             (every data set sharing the sourceKey, which must share one format) and its country. Preflight, refused with
             an error and no run: the set registered and enabled; for a set downloaded from its URL, outside requests
@@ -115,7 +115,7 @@ along with this software (see the LICENSE.md file). If not, see
             divisions is refused, those rows being shared. A removal stopped part way leaves whole batches removed, and a
             Remove again finishes it. A batch that fails is rolled back and the removal goes on with the next; the error
             names the failed batches' Geo IDs. Refused while an import of the source key and country, or another removal
-            of the set, is in progress: the removal marks the data set (removingStamp, removingCountryGeoId, touched
+            of the set, is in progress: the removal marks the data set (GeoDataSetState removingDate, removingCountryGeoId, touched
             before each batch, abandoned after an hour unchanged), and start#GeoDataImport and the import refuse the scope
             meanwhile; an import that starts anyway stops the removal before its next batch. rowsDeleted and rowsRetired
             count rows. When every batch is removed, the operator's uploads its runs read (under

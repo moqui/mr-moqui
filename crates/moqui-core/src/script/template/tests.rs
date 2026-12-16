@@ -321,6 +321,25 @@ fn assigning_a_global_name_leaves_the_prelude_as_it_was_on() {
     assert_eq!(locked, expected);
 }
 
+/// The HTML escape writes an opening brace as a character reference, so a stored value with `{{ }}` that an
+/// `.html.fancy` template writes into a qvt page is text there and not an expression of its Vue template. Braces the
+/// template itself writes, and `raw()`, are as they were.
+#[test]
+fn the_html_escape_writes_an_opening_brace_as_a_reference() {
+    on_template_engines(the_html_escape_writes_an_opening_brace_as_a_reference_on);
+}
+
+fn the_html_escape_writes_an_opening_brace_as_a_reference_on() {
+    let source = "<p title=\"${name}\">{${name}} ${html(name)} ${raw(name)}</p>";
+    let data = moqui_lib::json::from_json(&serde_json::json!({"name": "{{7*191}}"}));
+    let expected = "<p title=\"&#123;&#123;7*191}}\">{&#123;&#123;7*191}}} &#123;&#123;7*191}} {{7*191}}</p>";
+    assert_eq!(render_locked_with(source, Escape::Html, &data).unwrap(), expected);
+    assert_eq!(
+        render_locked_with(source, Escape::None, &data).unwrap(),
+        "<p title=\"{{7*191}}\">{{{7*191}}} &#123;&#123;7*191}} {{7*191}}</p>"
+    );
+}
+
 #[test]
 fn locked_down_sees_plain_values_and_decimals_as_strings() {
     on_template_engines(locked_down_sees_plain_values_and_decimals_as_strings_on);

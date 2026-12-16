@@ -83,10 +83,15 @@ along with this software (see the LICENSE.md file). If not, see
     </service>
 
     <service verb="run" noun="Extract" type="rust" location="moqui_llm::ai_task::run_extract" transaction="ignore">
-        <description>Named values from a text: fieldMap names each value with a description (each a string, empty when
-            the text does not give it), or schema is the JSON schema of the values object.</description>
+        <description>Named values from a text, or from an image or a PDF (a receipt, an invoice, a scan): fieldMap names each
+            value with a description (each a string, empty when it is not given), or schema is the JSON schema of the values
+            object. The file is one of Files (driveId, path) that the caller may see, or an uploaded one, at most 20 MB.</description>
         <in-parameters>
-            <parameter name="text" required="true" allow-html="any"/>
+            <parameter name="text" allow-html="any"/>
+            <parameter name="driveId"/>
+            <parameter name="path"/>
+            <parameter name="file" type="Object"><description>An uploaded file, in place of driveId and path; not with async</description></parameter>
+            <parameter name="pages"><description>The pages of a PDF to read, such as 2 or 1-3, five at most; the first five when empty</description></parameter>
             <parameter name="fieldMap" type="Map"/>
             <parameter name="schema"/>
             <parameter name="async" type="Boolean" default="false"/>

@@ -106,8 +106,10 @@ fn scope_allows(secret: &EntityValue, run: &EntityValue, environment: Option<&En
             let Some(environment) = environment else {
                 return false;
             };
-            let wanted = field(secret, "environmentId");
-            wanted.is_some() && wanted == field(environment, "environmentId") && environment_allows(environment, run)
+            let wanted = field(secret, "gitCiEnvironmentId");
+            wanted.is_some()
+                && wanted == field(environment, "gitCiEnvironmentId")
+                && environment_allows(environment, run)
         }
         _ => false,
     }
@@ -156,7 +158,7 @@ fn environment_of(entity: &EntityFacade, run: &EntityValue, name: &str) -> Resul
     )
 }
 
-/// The environments of `specs` (the jobs' `jobSpec`s, each naming its `environment`) that require approval
+/// The environments of `specs` (the jobs' `jobSpecJson`s, each naming its `environment`) that require approval
 /// (`approvalRequired`), by name, of the repository or its owner: a run with such a job waits for a maintainer's
 /// approval before it is queued, and is approved only by another than who triggered it (plans/Dogfood.md §8.4, §8.6).
 pub(crate) fn approval_environments<'a>(
@@ -209,9 +211,9 @@ pub(crate) fn environment_named(
         .cloned())
 }
 
-/// The secrets the job of `spec` (its `jobSpec`) is given in `run`: none for an untrusted run; otherwise each one it
+/// The secrets the job of `spec` (its `jobSpecJson`) is given in `run`: none for an untrusted run; otherwise each one it
 /// asks for whose scope the run meets, the repository's before its owner's. A secret that is not given leaves its
-/// variable unset. `touch` records the use (`lastUsedDate`).
+/// variable unset. `touch` records the use (`GitCiSecretUse.lastUsedDate`).
 pub fn secrets_for(
     entity: &EntityFacade,
     run: &EntityValue,
@@ -272,16 +274,13 @@ pub fn secrets_for(
         let Some(value) = field(secret, "secretValue") else {
             continue;
         };
+        // the use is the secret's GitCiSecretUse row, not the secret's own (D4)
         if touch {
             if let Some(id) = field(secret, "secretId") {
-                super::set_fields(
-                    entity,
-                    CI_SECRET,
-                    "secretId",
-                    &id,
-                    None,
-                    vec![("lastUsedDate", moqui_core::user::now_value())],
-                )?;
+                let mut used = moqui_core::entity::EntityValue::make(entity, super::CI_SECRET_USE)?;
+                used.set("secretId", Value::string(&id));
+                used.set("lastUsedDate", moqui_core::user::now_value());
+                used.create_or_update(entity)?;
             }
         }
         given.push(Given { env, value });

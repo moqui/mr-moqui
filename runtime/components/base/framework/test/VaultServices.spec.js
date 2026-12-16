@@ -57,7 +57,7 @@ function makeUser(userId) {
     })
 }
 const eventsOf = (deliveryId) =>
-    sys(() => ec.entity.find("moqui.security.vault.VaultEvent").condition("deliveryId", deliveryId).list()).map(event => event.eventTypeEnumId)
+    sys(() => ec.entity.find("moqui.security.vault.VaultEvent").condition("vaultDeliveryId", deliveryId).list()).map(event => event.eventTypeEnumId)
 
 spec({
     setupSpec() {
@@ -105,7 +105,7 @@ feature("a delivery is listed and filed only by its recipient", {
         const deliveryId = "vaultspec-dl-" + RUN
         sys(() => {
             const row = ec.entity.makeValue("moqui.security.vault.VaultDelivery")
-            row.setFields({deliveryId, recipientUserId: B, recipientKeyId: "vaultspec-pk-b", purpose: "item", senderKind: "user",
+            row.setFields({vaultDeliveryId: deliveryId, recipientUserId: B, recipientKeyId: "vaultspec-pk-b", purpose: "item", senderKind: "user",
                 senderId: A, sealedValue: "ab".repeat(80), signature: "cd".repeat(64), sentDate: ec.user.nowTimestamp}, true, null, null)
             row.create()
         })

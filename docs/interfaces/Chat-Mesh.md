@@ -20,6 +20,8 @@ Contents: [radios](#radios) · [rooms on the mesh](#rooms-on-the-mesh) · [a per
 - **A radio is a bridge.** System › Chat Bridges, Mesh radios, Add a radio: a MeshCore companion on the server's USB
   port (a serial path: `/dev/ttyACM0`, `COM5`) or a Wi-Fi companion on the local network (a host, port 5000). It is a
   `ChatBridge` of type `CbtMeshCore` (adapter `meshcore`) with its `moqui.chat.MeshRadio` row; one radio a bridge.
+  What the node holding it reads of it as it runs (status, last error, frames, battery, what it hears, airtime, queue,
+  health, the helper's report, a test send) is its `MeshRadioState`, so the driver never writes the radio's own row.
 - **TCP on the local network** is reached at the addresses it was checked at: each connect resolves the host, checks
   every address, and connects to those, so a name that answers otherwise in between is never reached.
 - **TCP is local only.** A TCP companion has no password or encryption, and a new client takes the radio from the one
@@ -34,7 +36,7 @@ Contents: [radios](#radios) · [rooms on the mesh](#rooms-on-the-mesh) · [a per
   machine, lets its registered addresses send server commands (below). Its airtime: spent in the window of what its
   budget allows, the deliveries waiting and dropped, and the budget's settings ([Airtime](#airtime)).
 - **One node holds each radio.** A coordinator thread on each node claims the mesh bridges' leases
-  (`moqui.edge.EdgeSenderLock` rows `mesh:<bridge>`) and runs a worker for each it holds, as GroupMe's push channel
+  (`moqui.server.NamedLock` rows with scope `EdgeSender` and keys `mesh:<bridge>`) and runs a worker for each it holds, as GroupMe's push channel
   does. The connection reconnects with backoff and asks the radio's battery after a quiet minute (a radio that does not answer is a lost link); a lost link marks the radio and
   the bridge not connected, and a radio that cannot be opened (no path, a public host) is written to its row and tried
   again each minute; the other radios go on. At connect the server sets the radio's clock (the radio refuses to go
@@ -514,7 +516,7 @@ licenses, see GitHub for details. No warranty is provided - use at your own risk
   its `AddUpdateContact` command and `MeshCore::keep_contact` keep an address as a favourite; `airtime.rs` (the time on
   air and a MeshCore text packet's bytes); `helper/network.rs` (feature `helper`: the `MeshNetwork` over a helper
   process, started, watched and restarted) and `fake/helper.rs` (a fake helper of our own over in-memory pipes).
-- Framework: `ChatEntities.xml` (the Mesh block: `MeshRadio`, `ChatAddress`, `ChatAddressLinkCode`, `MeshFollow`;
+- Framework: `ChatEntities.xml` (the Mesh block: `MeshRadio`, `MeshRadioState`, `ChatAddress`, `ChatAddressLinkCode`, `MeshFollow`;
   `CbtMeshCore`, `MnMeshCore`; the outbound policy and airtime block: `ChatRoomBridge`'s policy, `MeshRadio`'s budget,
   `ChatBridgeFilter`, `ChatBridgePriority`; the Mesh admin block of CM6; the custody, health and positions block:
   `MeshRadio`'s kept key, advert position and health, `ChatAddress.sendPosition`), `org.moqui.chat.MeshServices`

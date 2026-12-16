@@ -18,12 +18,12 @@
 //! here are deleted there. A push forces each ref its patterns cover to the local value. Pushes are asked for after
 //! each change of the repository (the framework's post-receive rule) and run from a queue: `nextAttemptDate`, set to
 //! now when a push is wanted and pushed back after each failure (1 minute doubling to 6 hours), which
-//! `run#GitRepositoryMirrors` works through each minute. One push of a mirror at a time across a cluster (a GitLease of
-//! its own), and a push asked for while one runs is pushed by that one when it ends. The application's outbound check
+//! `run#GitRepositoryMirrors` works through each minute. A `NamedLock` in the `GitLease` scope allows one push of a mirror
+//! at a time across a cluster. A push asked for while one runs follows it when it ends. The application's outbound check
 //! is asked before each push. A failure is kept on the row (`lastError`, the credential taken out) and the first of a
 //! run of failures is a notification (topic `GitMirrorFailure`) to the user who stored the mirror. A mirror is kept
 //! by who administers the repository (the delete right, [`RIGHT`]), and its credential rides on the right of who gave
-//! it: a push of a mirror whose `createdByUserId` no longer has it pauses the mirror instead of using the credential.
+//! it: a push of a mirror whose `credentialUserId` no longer has it pauses the mirror instead of using the credential.
 //! The push holds the mirror's lease and checks it again right before it records its outcome.
 
 use moqui_core::context::Error;
@@ -282,7 +282,7 @@ impl GitProvider {
             let Some(row) = self.mirror_row(mirror_id)? else {
                 return Err(Error::new(format!("no push mirror {mirror_id}")));
             };
-            if text(row.get("enabled")).as_deref() == Some("N") {
+            if text(row.get("disabled")).as_deref() == Some("Y") {
                 return Ok(format!("push mirror {mirror_id} is not enabled"));
             }
             let repository_id = text(row.get("repositoryId")).unwrap_or_default();
@@ -403,8 +403,8 @@ impl GitProvider {
         covered: Option<&[RefMap]>,
         private: bool,
     ) -> Result<push::PushOutcome, Error> {
-        let fingerprint = text(row.get("hostKeyFingerprint"))
-            .ok_or_else(|| Error::new("an ssh push mirror needs its hostKeyFingerprint"))?;
+        let fingerprint = text(row.get("hostKeyHash"))
+            .ok_or_else(|| Error::new("an ssh push mirror needs its host key (hostKeyFingerprint)"))?;
         let (address, port) = ssh_address(&url.host, private)?;
         let user = url.user.clone().or(username).unwrap_or_else(|| "git".into());
         let mut client = moqui_core::sftp::SftpClient::new(&address, &user, Some(port))?;
@@ -439,7 +439,7 @@ impl GitProvider {
         Ok(pushed)
     }
 
-    /// Pause a mirror (`enabled` N, nothing due) with why on its row, in a transaction of its own.
+    /// Pause a mirror (`disabled` Y, nothing due) with why on its row, in a transaction of its own.
     fn pause_mirror(&self, mirror_id: &str, why: &str) {
         let paused = (|| -> Result<(), Error> {
             let entity = self.entity()?;
@@ -450,7 +450,7 @@ impl GitProvider {
                     .find(GIT_REPOSITORY_MIRROR)?
                     .eq("mirrorId", Value::string(mirror_id))
                     .update_all([
-                        ("enabled".to_string(), Value::string("N")),
+                        ("disabled".to_string(), Value::string("Y")),
                         ("lastResult".to_string(), Value::string("paused")),
                         ("lastError".to_string(), Value::string(kept_text(why))),
                         ("nextAttemptDate".to_string(), Value::Null),
@@ -484,7 +484,7 @@ impl GitProvider {
                     };
                     let attempts = long(row.get("attemptCount")).unwrap_or(0);
                     let now = now_millis();
-                    let (fields, answer) = match outcome {
+                    let (mut fields, answer) = match outcome {
                         Ok(done) => {
                             let again = millis(row.get("nextAttemptDate")).is_some_and(|next| next >= started);
                             let mut fields = vec![
@@ -508,6 +508,7 @@ impl GitProvider {
                             attempts == 0,
                         ),
                     };
+                    fields.push(("lastAttemptDate".to_string(), stamp(started)));
                     entity
                         .find(GIT_REPOSITORY_MIRROR)?
                         .eq("mirrorId", Value::string(mirror_id))
@@ -523,22 +524,27 @@ impl GitProvider {
     }
 }
 
-/// A mirror that is enabled: `enabled` not N (empty is enabled).
+/// A mirror that is enabled: `disabled` not Y (empty is enabled).
 fn enabled() -> Condition {
     Condition::or(vec![
-        Condition::is_null("enabled"),
-        Condition::not_equals("enabled", Value::string("N")),
+        Condition::is_null("disabled"),
+        Condition::not_equals("disabled", Value::string("Y")),
     ])
 }
 
-/// Why a mirror's credential is not to be used now: the user who gave it (`createdByUserId`) no longer has [`RIGHT`]
+/// Mirrors stored before credential ownership was separated recorded it in the creation field.
+fn credential_owner(row: &EntityValue) -> Option<String> {
+    text(row.get("credentialUserId")).or_else(|| text(row.get("createdByUserId")))
+}
+
+/// Why a mirror's credential is not to be used now: the user who gave it (`credentialUserId`) no longer has [`RIGHT`]
 /// on the repository, decided as that user. Not for a mirror stored with authorization disabled (the application's,
 /// `storedAuthzDisabled`) or with no user.
 fn creator_without_right(row: &EntityValue, repository_id: &str) -> Option<String> {
     if text(row.get("storedAuthzDisabled")).as_deref() == Some("Y") {
         return None;
     }
-    let creator = text(row.get("createdByUserId"))?;
+    let creator = credential_owner(row)?;
     let may = moqui_core::user::as_user(&creator, || crate::server::permitted(repository_id, RIGHT)).unwrap_or(false);
     (!may).then(|| {
         format!(
@@ -554,7 +560,7 @@ fn lease_name(mirror_id: &str) -> String {
 
 /// Tell the user who stored the mirror that its pushes fail (topic [`FAILURE_TOPIC`], kept and shown as an alert).
 fn notify_failure(row: &EntityValue, error: &str) {
-    let Some(user_id) = text(row.get("createdByUserId")) else {
+    let Some(user_id) = credential_owner(row) else {
         return;
     };
     let repository_id = text(row.get("repositoryId")).unwrap_or_default();

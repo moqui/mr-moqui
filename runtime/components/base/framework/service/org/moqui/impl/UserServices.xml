@@ -399,7 +399,8 @@ along with this software (see the LICENSE.md file). If not, see
             <set field="historyLimit" from="ec.user.loginRules.historyLimit"/>
             <entity-find entity-name="moqui.security.UserPasswordHistory" list="duplicateUserPasswordHistoryList">
                 <econdition field-name="userId" from="userId"/>
-                <!-- can't query by this field since it is encrypted: <econdition field-name="password" from="newPassword"/> -->
+                <order-by field-name="fromDate"/>
+                <order-by field-name="userPasswordHistoryId"/>
             </entity-find>
             <iterate list="duplicateUserPasswordHistoryList" entry="duplicateUserPasswordHistory">
                 <if condition="ec.user.passwordsMatch(newPassword, duplicateUserPasswordHistory.get('password'), duplicateUserPasswordHistory.get('passwordHashType'),
@@ -412,18 +413,16 @@ along with this software (see the LICENSE.md file). If not, see
             <if condition="passwordIssues"><return error="true" message="Found issues with password so not updating"/></if>
             <!-- from here on the newPassword is considered okay -->
 
-            <!-- save history, then while more in history than password.@history-limit default 5 then remove oldest -->
-            <service-call name="create#moqui.security.UserPasswordHistory"
-                    in-map="{userId: userId, password: userAccount.get('currentPassword'), passwordSalt: userAccount.get('passwordSalt'),
-                        passwordHashType: userAccount.get('passwordHashType'), fromDate: ec.user.nowTimestamp}"/>
-            <entity-find entity-name="moqui.security.UserPasswordHistory" list="existingUserPasswordHistoryList">
-                <econdition field-name="userId" from="userId"/>
-                <order-by field-name="fromDate"/>
-            </entity-find>
+            <!-- Make room before inserting so a tied timestamp cannot evict the password just replaced. -->
             <script>
-                for (let i = 0; i &lt; existingUserPasswordHistoryList.length - historyLimit; i++)
-                    existingUserPasswordHistoryList.get(i).delete()
+                for (let i = 0; i &lt; duplicateUserPasswordHistoryList.length - Math.max(0, historyLimit - 1); i++)
+                    duplicateUserPasswordHistoryList.get(i).delete()
             </script>
+            <if condition="historyLimit &gt; 0">
+                <service-call name="create#moqui.security.UserPasswordHistory"
+                        in-map="{userId: userId, password: userAccount.get('currentPassword'), passwordSalt: userAccount.get('passwordSalt'),
+                            passwordHashType: userAccount.get('passwordHashType'), fromDate: ec.user.nowTimestamp}"/>
+            </if>
 
             <if condition="!disabled">
                 <set field="disabled" from="userAccount.get('disabled') == 'Y' &amp;&amp; !userAccount.get('disabledDateTime') ? 'Y' : 'N'"/></if>
@@ -648,10 +647,10 @@ along with this software (see the LICENSE.md file). If not, see
             <if condition="!adminNeeded.needed">
                 <return error="true" message="Can only create initial admin account if there are no UserAccount records"/></if>
             <service-call name="org.moqui.impl.UserServices.create#UserAccount" in-map="context" out-map="context"/>
-            <service-call name="create#moqui.security.UserGroupMember" in-map="{userId: userId, userGroupId: 'ADMIN'}"
+            <service-call name="create#moqui.security.UserGroupMember" in-map="{userId: userId, userGroupId: 'ADMIN', fromDate: ec.user.nowTimestamp}"
                     disable-authz="true"/>
             <if condition="joinAdvanced">
-                <service-call name="create#moqui.security.UserGroupMember" in-map="{userId: userId, userGroupId: 'ADMIN_ADV'}"
+                <service-call name="create#moqui.security.UserGroupMember" in-map="{userId: userId, userGroupId: 'ADMIN_ADV', fromDate: ec.user.nowTimestamp}"
                         disable-authz="true"/></if>
         </actions>
     </service>

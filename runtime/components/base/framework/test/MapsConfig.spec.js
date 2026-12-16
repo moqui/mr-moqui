@@ -155,13 +155,13 @@ spec({
         provider("MAPS_CFG_TEST", {endpointUrl: "https://style.cfg.example/styles/liberty", disabled: "Y", apiKey})
         provider("MAPS_CFG_FRESH", {endpointUrl: "https://fresh.cfg.example/styles/base", disabled: "N"})
         make("moqui.maps.MapAdapter", {
-            adapterKey: UNGRANTED,
+            mapAdapterKey: UNGRANTED,
             description: "Spec ungranted",
             sequenceNum: 2,
             contextServiceName: "org.moqui.mapstest.MapsTestServices.get#UngrantedContext"
         })
         make("moqui.maps.MapAdapter", {
-            adapterKey: ADAPTER,
+            mapAdapterKey: ADAPTER,
             description: "Spec places",
             sequenceNum: 1,
             contextServiceName: "org.moqui.mapstest.MapsTestServices.get#RecordMapContext",
@@ -211,10 +211,10 @@ spec({
             sourceUrl: "/spec/maps/private.json",
             viewPermission: "MAPS_CFG_PERMISSION"
         })
-        layer("MAPS_CFG_RECORDS", {formatEnumId: "MLF_ADAPTER", adapterKey: ADAPTER})
-        layer("MAPS_CFG_RECORDS_HIDDEN", {formatEnumId: "MLF_ADAPTER", adapterKey: ADAPTER})
+        layer("MAPS_CFG_RECORDS", {formatEnumId: "MLF_ADAPTER", mapAdapterKey: ADAPTER})
+        layer("MAPS_CFG_RECORDS_HIDDEN", {formatEnumId: "MLF_ADAPTER", mapAdapterKey: ADAPTER})
         make("moqui.maps.MapProfile", {
-            profileId: "MAPS_CFG_PROFILE",
+            mapProfileId: "MAPS_CFG_PROFILE",
             profileName: "Spec hosted",
             basemapLayerId: "MAPS_CFG_BASE_ON",
             centerLongitude: 10,
@@ -224,13 +224,13 @@ spec({
             allowedOverrides: "basemap,layers,extent,units"
         })
         make("moqui.maps.MapProfile", {
-            profileId: "MAPS_CFG_PROFILE_OFF",
+            mapProfileId: "MAPS_CFG_PROFILE_OFF",
             profileName: "Spec off",
             basemapLayerId: "MAPS_CFG_BASE_OFF",
             externalAccess: "Y"
         })
         make("moqui.maps.MapProfile", {
-            profileId: "MAPS_CFG_PROFILE_LOCAL",
+            mapProfileId: "MAPS_CFG_PROFILE_LOCAL",
             profileName: "Spec local",
             basemapLayerId: "OUTLINE_NE110",
             centerLongitude: 0,
@@ -240,7 +240,7 @@ spec({
             allowedOverrides: "layers,extent"
         })
         const profileLayer = (profileId, layerId, sequenceNum, defaultVisible = "Y") =>
-            make("moqui.maps.MapProfileLayer", {profileId, layerId, sequenceNum, defaultVisible})
+            make("moqui.maps.MapProfileLayer", {mapProfileId: profileId, layerId, sequenceNum, defaultVisible})
         profileLayer("MAPS_CFG_PROFILE", "MAPS_CFG_LOCAL", 1)
         profileLayer("MAPS_CFG_PROFILE", "MAPS_CFG_DISABLED", 2)
         profileLayer("MAPS_CFG_PROFILE", "MAPS_CFG_REMOTE", 3, "N")
@@ -290,10 +290,10 @@ spec({
         del("moqui.security.ArtifactAuthz", "artifactAuthzId", [GRANT])
         del("moqui.security.ArtifactGroupMember", "artifactGroupId", [GRANT])
         del("moqui.security.ArtifactGroup", "artifactGroupId", [GRANT])
-        del("moqui.maps.MapProfileLayer", "profileId", profiles)
-        del("moqui.maps.MapProfile", "profileId", profiles)
+        del("moqui.maps.MapProfileLayer", "mapProfileId", profiles)
+        del("moqui.maps.MapProfile", "mapProfileId", profiles)
         del("moqui.maps.MapLayer", "layerId", layers)
-        del("moqui.maps.MapAdapter", "adapterKey", [ADAPTER, UNGRANTED])
+        del("moqui.maps.MapAdapter", "mapAdapterKey", [ADAPTER, UNGRANTED])
         del("moqui.maps.MapRoute", "mapRouteId", routes)
         del("moqui.maps.MapProvider", "providerId", providers)
         del("moqui.security.UserGroupMember", "userId", Object.values(users))
@@ -576,7 +576,7 @@ feature("a saved view is its owner's: another user reads it only when shared and
             own,
             otherPrivate,
             deleted,
-            row: one("moqui.maps.MapSavedView", {savedViewId: made.savedViewId})
+            row: one("moqui.maps.MapSavedView", {mapSavedViewId: made.savedViewId})
         }
     },
     then({made, privateRead, shared, sharedRead, otherChange, otherDelete, own, otherPrivate, deleted, row}) {

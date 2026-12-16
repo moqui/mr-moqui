@@ -44,6 +44,8 @@ const CHILD_TOKEN_ENV: &str = "MOQUI_PRESENTER_WORKER_TOKEN";
 pub(crate) struct WorkerLink {
     pub(crate) worker_id: String,
     pub(crate) label: String,
+    /// On this machine: what goes over its `ws://` link stays here.
+    near: bool,
     outgoing: mpsc::UnboundedSender<String>,
     pending: Mutex<HashMap<u64, oneshot::Sender<Json>>>,
     next_id: AtomicU64,
@@ -52,6 +54,11 @@ pub(crate) struct WorkerLink {
 }
 
 impl WorkerLink {
+    /// Send `message`, which has no reply.
+    pub(crate) fn tell(&self, message: &Json) {
+        let _ = self.outgoing.send(message.to_string());
+    }
+
     /// Send `message` with a new `id` and wait up to `wait` for its reply.
     pub(crate) async fn request(&self, mut message: Json, wait: Duration) -> Result<Json, String> {
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
@@ -106,6 +113,15 @@ impl Links {
             .filter_map(|link| link.free().map(|free| (free, Arc::clone(link))))
             .max_by_key(|(free, _)| *free)
             .map(|(_, link)| link)
+    }
+
+    /// A worker on this machine whose browser runs, with room for a session or not: for a picture of a page as its user,
+    /// whose sign-in key and picture no link in the clear carries elsewhere.
+    pub(crate) fn near(&self) -> Option<Arc<WorkerLink>> {
+        let live = lock(&self.live);
+        live.values()
+            .find(|link| link.near && lock(&link.room).2 == "ok")
+            .cloned()
     }
 
     /// Why no worker may take a session: none connected, or the first one's sandbox refusal.
@@ -215,7 +231,8 @@ fn start_child(factory: &Arc<ExecutionContextFactory>, presenter: &Arc<Presenter
                     .arg("--temp")
                     .arg(&temp)
                     .env(CHILD_TOKEN_ENV, &token)
-                    .stdin(std::process::Stdio::null());
+                    .arg("--with-parent")
+                    .stdin(std::process::Stdio::piped());
                 command.spawn()
             });
             let mut child = match child {
@@ -226,6 +243,9 @@ fn start_child(factory: &Arc<ExecutionContextFactory>, presenter: &Arc<Presenter
                     continue;
                 }
             };
+            // held open, and taken from the child, whose wait would close it: the child ends when this process does,
+            // however that is
+            let held = child.stdin.take();
             let label = format!("child 127.0.0.1:{port}");
             let task = crate::edge::handle().spawn(dial_loop(
                 presenter.clone(),
@@ -234,6 +254,7 @@ fn start_child(factory: &Arc<ExecutionContextFactory>, presenter: &Arc<Presenter
                 label,
             ));
             let status = child.wait();
+            drop(held);
             task.abort();
             if presenter.upgrade().is_none() {
                 return;
@@ -244,6 +265,16 @@ fn start_child(factory: &Arc<ExecutionContextFactory>, presenter: &Arc<Presenter
     if let Err(err) = spawned {
         tracing::error!("Assist presenter: could not start the child worker's thread: {err}");
     }
+}
+
+/// Whether the worker at `url` is reached over loopback.
+fn on_this_machine(url: &str) -> bool {
+    url::Url::parse(url).is_ok_and(|url| match url.host() {
+        Some(url::Host::Domain(name)) => name.eq_ignore_ascii_case("localhost"),
+        Some(url::Host::Ipv4(address)) => address.is_loopback(),
+        Some(url::Host::Ipv6(address)) => address.is_loopback(),
+        None => false,
+    })
 }
 
 fn free_port() -> Option<u16> {
@@ -295,6 +326,7 @@ async fn run_link(presenter: &Arc<Presenter>, url: &str, token: &str, label: &st
     let link = Arc::new(WorkerLink {
         worker_id: worker_id.clone(),
         label: label.to_string(),
+        near: on_this_machine(url),
         outgoing,
         pending: Mutex::new(HashMap::new()),
         next_id: AtomicU64::new(1),

@@ -45,6 +45,8 @@ use super::{
     Budget, Change, EventSink, Hold, Holder, LocalRun, RunRow, RunState, TurnContext, INPUT, MESSAGE, PART, QUESTION,
     RUN, TOOL_CALL,
 };
+use crate::images::tokens::{self as image_tokens, ImageRule};
+use crate::images::{send, steady};
 use crate::prompt::{self, Catalog, PrefixSpec, PromptTexts, PromptVars};
 use crate::provider::{
     self, CallOptions, Finish, Message, ModelRequest, ProviderEvent, Recorder, ReplayBag, Role, Signal,
@@ -221,7 +223,7 @@ fn append_in_tx(
     row.set("role", Value::string(role));
     row.set("createdDate", stamp(now));
     if let Some(run_id) = run_id {
-        row.set("runId", Value::string(run_id));
+        row.set("agentRunId", Value::string(run_id));
     }
     if let Some(user_id) = user_id {
         row.set("userId", Value::string(user_id));
@@ -238,10 +240,10 @@ fn append_in_tx(
         row.set("replayModelId", Value::string(&bag.model_id));
     }
     row.create(facade)?;
-    let message_id = text_of(&row, "messageId").unwrap_or_default();
+    let message_id = text_of(&row, "agentMessageId").unwrap_or_default();
     for (index, part) in parts.iter().enumerate() {
         let mut part_row = facade.make_value(PART)?;
-        part_row.set("messageId", Value::string(&message_id));
+        part_row.set("agentMessageId", Value::string(&message_id));
         part_row.set("partSeq", Value::I64(i64::try_from(index).unwrap_or(0) + 1));
         part_row.set("partKindEnumId", Value::string(part.kind));
         if let Some(text) = &part.text {
@@ -276,9 +278,18 @@ fn append_in_tx(
     Ok(message_id)
 }
 
-/// The model of a step: the agent's feature binding (or its tier); when the client chose a tier the agent leaves open
-/// and the bound model is of another, the first usable model of the chosen tier, at the agent's reasoning level or the
-/// binding's.
+/// The feature whose binding gives the agent's model.
+fn feature_of(agent: &AgentDef) -> &str {
+    agent.feature_id.as_deref().unwrap_or("assist")
+}
+
+/// Whether the agent's calls keep to endpoints marked local, by its own setting or its feature's: for a model of a tier
+/// the user picked too, which is no longer the feature's.
+pub(crate) fn keeps_local(registry: &crate::registry::Registry, agent: &AgentDef) -> bool {
+    registry.local_only(Some(feature_of(agent)), agent.local_only)
+}
+
+/// The model of a step ([`target_of_agent`]) at the tier its client chose.
 fn resolve_target(
     llm: &crate::LlmFacade,
     facade: &EntityFacade,
@@ -288,27 +299,38 @@ fn resolve_target(
     if !llm.enabled() {
         return Err(Error::new("the llm-facade is disabled"));
     }
-    let registry = llm.registry(facade);
+    target_of_agent(&llm.registry(facade), agent, run.tier)
+}
+
+/// The model of an agent: its feature binding (or its tier); when the client `chose` a tier the agent leaves open
+/// and the bound model is of another, the first usable model of the chosen tier, at the agent's reasoning level or the
+/// binding's.
+pub(crate) fn target_of_agent(
+    registry: &crate::registry::Registry,
+    agent: &AgentDef,
+    chose: Option<crate::conf::Tier>,
+) -> Result<Target, Error> {
+    let local_only = keeps_local(registry, agent);
     let bound = registry.resolve(&Want {
-        feature: Some(agent.feature_id.as_deref().unwrap_or("assist")),
+        feature: Some(feature_of(agent)),
         tier: agent.tier,
         reasoning: agent.reasoning,
-        local_only: agent.local_only,
+        local_only,
         ..Want::default()
     });
-    let Some(tier) = run.tier.filter(|_| agent.tier.is_none()) else {
+    let Some(tier) = chose.filter(|_| agent.tier.is_none()) else {
         return bound;
     };
     if bound.as_ref().is_ok_and(|target| target.model.tier == tier) {
         return bound;
     }
-    match registry.tier_model(tier, agent.local_only) {
+    match registry.tier_model(tier, local_only) {
         Some(model_id) => registry.resolve(&Want {
             model: Some(model_id),
             reasoning: agent
                 .reasoning
                 .or_else(|| bound.as_ref().ok().map(|target| target.reasoning)),
-            local_only: agent.local_only,
+            local_only,
             ..Want::default()
         }),
         None => bound,
@@ -448,7 +470,7 @@ pub(crate) fn narrowed_since(facade: &EntityFacade, run: &RunRow, inputs: &[Open
 pub(crate) fn open_inputs(facade: &EntityFacade, run_id: &str) -> Result<Vec<OpenInput>, Error> {
     let rows = facade
         .find(INPUT)?
-        .eq("runId", Value::string(run_id))
+        .eq("agentRunId", Value::string(run_id))
         .condition(Condition::is_null("consumedDate"))
         .order_by("receivedDate", false)
         .order_by("inputId", false)
@@ -463,6 +485,7 @@ pub(crate) fn open_inputs(facade: &EntityFacade, run_id: &str) -> Result<Vec<Ope
                 Some("AgikAnswer") => "answer",
                 Some("AgikDecision") => "decision",
                 Some("AgikRemote") => "remote",
+                Some("AgikWait") => "wait",
                 _ => "message",
             }
             .to_string(),
@@ -551,7 +574,7 @@ impl StoredCall {
 fn last_calls(facade: &EntityFacade, run_id: &str) -> Result<Vec<StoredCall>, Error> {
     let Some(message) = facade
         .find(MESSAGE)?
-        .eq("runId", Value::string(run_id))
+        .eq("agentRunId", Value::string(run_id))
         .eq("role", Value::string("assistant"))
         .order_by("messageSeq", true)
         .limit(1)
@@ -563,10 +586,10 @@ fn last_calls(facade: &EntityFacade, run_id: &str) -> Result<Vec<StoredCall>, Er
     else {
         return Ok(Vec::new());
     };
-    let message_id = text_of(&message, "messageId").unwrap_or_default();
+    let message_id = text_of(&message, "agentMessageId").unwrap_or_default();
     let parts = facade
         .find(PART)?
-        .eq("messageId", Value::string(&message_id))
+        .eq("agentMessageId", Value::string(&message_id))
         .eq("partKindEnumId", Value::string("AgpkToolCall"))
         .order_by("partSeq", false)
         .disable_authz()
@@ -627,12 +650,14 @@ fn resume_input(inputs: &[OpenInput], approval: Option<&crate::approval::Approva
                 .and_then(Json::as_str)
                 == Some(approval_id)
     };
-    approval
-        .and_then(|view| inputs.iter().position(|input| decision_on(input, &view.approval_id)))
+    // the end of a long wait first, which nothing else is (a worker's end may be open beside it)
+    let waited = inputs.iter().position(|input| input.kind == "wait");
+    waited
+        .or_else(|| approval.and_then(|view| inputs.iter().position(|input| decision_on(input, &view.approval_id))))
         .or_else(|| {
             inputs
                 .iter()
-                .position(|input| input.kind == "answer" || input.kind == "remote")
+                .position(|input| matches!(input.kind.as_str(), "answer" | "remote"))
         })
         .or_else(|| {
             approval
@@ -647,6 +672,16 @@ fn resume_input(inputs: &[OpenInput], approval: Option<&crate::approval::Approva
 /// or was canceled) may have taken effect and is an unknown outcome (HL-040). A call whose result is stored already is
 /// left as it is.
 pub(crate) fn close_open_calls(facade: &EntityFacade, run_id: &str, sink: &mut EventSink) -> Result<(), Error> {
+    close_open_calls_with(facade, run_id, sink, "Not run: the run ended before this call.")
+}
+
+/// [`close_open_calls`], with what the model reads of a call that did not run.
+pub(crate) fn close_open_calls_with(
+    facade: &EntityFacade,
+    run_id: &str,
+    sink: &mut EventSink,
+    not_run: &str,
+) -> Result<(), Error> {
     let Some(run) = load_run(facade, run_id)? else {
         return Ok(());
     };
@@ -661,12 +696,44 @@ pub(crate) fn close_open_calls(facade: &EntityFacade, run_id: &str, sink: &mut E
                     "AgtcUnknownOutcome",
                 )
             }
-            _ => ("Not run: the run ended before this call.".to_string(), "AgtcFailed"),
+            _ => (not_run.to_string(), "AgtcFailed"),
         };
         // in the transition's own transaction, which gave the lease up
         store_result(facade, &run, &call, &text, true, status, sink, Hold::LeaseOrNone)?;
     }
     Ok(())
+}
+
+/// The call a paused run waits in ([`super::waits`]): its id, tool and arguments.
+pub(super) fn waiting_call(facade: &EntityFacade, run_id: &str) -> Result<Option<(String, String, Json)>, Error> {
+    Ok(last_calls(facade, run_id)?
+        .into_iter()
+        .find(|call| call.status == "AgtcAwaiting")
+        .map(|call| (call.tool_call_id, call.name, call.arguments)))
+}
+
+/// Close the call a run that ended was waiting in: it ran, and what it waited on goes on without the run.
+pub(super) fn close_waiting_call(facade: &EntityFacade, run: &RunRow, sink: &mut EventSink) -> Result<(), Error> {
+    let Some(call) = last_calls(facade, &run.run_id)?
+        .into_iter()
+        .find(|call| call.status == "AgtcAwaiting")
+    else {
+        return Ok(());
+    };
+    store_result_with(
+        facade,
+        run,
+        &call,
+        "The run ended while it waited. What it waited on may still be running: a command goes on in its terminal until \
+         it ends or the user stops it there. Look before you start it again.",
+        Some("left running"),
+        &[],
+        true,
+        "AgtcFailed",
+        sink,
+        Hold::LeaseOrNone,
+        None,
+    )
 }
 
 /// Whether the call's result is stored (a tool message names it).
@@ -678,6 +745,14 @@ fn has_result(facade: &EntityFacade, tool_call_id: &str) -> Result<bool, Error> 
         .disable_authz()
         .count()?
         > 0)
+}
+
+/// `object` with `key` when there is a text for it.
+fn with_text(mut object: Json, key: &str, text: Option<&str>) -> Json {
+    if let Some(text) = text {
+        object[key] = json!(text);
+    }
+    object
 }
 
 /// Store a tool call's result: its row's status and summary, and the tool message the model reads; only while `hold`
@@ -693,17 +768,31 @@ fn store_result(
     sink: &mut EventSink,
     hold: Hold,
 ) -> Result<(), Error> {
-    store_result_with(facade, run, call, text, is_error, status_id, sink, hold, None)
+    store_result_with(
+        facade,
+        run,
+        call,
+        text,
+        None,
+        &[],
+        is_error,
+        status_id,
+        sink,
+        hold,
+        None,
+    )
 }
 
-/// [`store_result`] with the artifact of a spilled result, written in the same transaction under the lease check; an
-/// artifact whose result is not stored is removed.
+/// [`store_result`] with the short result the clients show (`brief`), its stored images, and the artifact of a spilled
+/// result, written in the same transaction under the lease check; an artifact whose result is not stored is removed.
 #[allow(clippy::too_many_arguments)]
 fn store_result_with(
     facade: &EntityFacade,
     run: &RunRow,
     call: &StoredCall,
     text: &str,
+    brief: Option<&str>,
+    images: &[crate::images::ImageRef],
     is_error: bool,
     status_id: &str,
     sink: &mut EventSink,
@@ -744,9 +833,13 @@ fn store_result_with(
             &[Part {
                 kind: "AgpkToolResult",
                 text: Some(text.to_string()),
+                data: crate::images::result_data(images),
                 tool_call_id: Some(call.tool_call_id.clone()),
-                metadata: Some(json!({"providerCallId": call.provider_id, "name": call.name, "isError": is_error})),
-                ..Part::default()
+                metadata: Some(with_text(
+                    json!({"providerCallId": call.provider_id, "name": call.name, "isError": is_error}),
+                    "brief",
+                    brief,
+                )),
             }],
             None,
             None,
@@ -765,11 +858,12 @@ fn store_result_with(
         "AgtcDenied" => "denied",
         _ => "failed",
     };
-    sink.emit(
-        "tool.result",
-        json!({"toolCallId": call.tool_call_id, "name": call.name, "status": status, "isError": is_error,
-            "text": text.chars().take(2000).collect::<String>()}),
-    );
+    let mut payload = json!({"toolCallId": call.tool_call_id, "name": call.name, "status": status, "isError": is_error,
+        "text": text.chars().take(2000).collect::<String>()});
+    if !images.is_empty() {
+        payload["images"] = crate::assist::pictures::shown(images);
+    }
+    sink.emit("tool.result", with_text(payload, "brief", brief));
     Ok(())
 }
 
@@ -878,6 +972,19 @@ pub(crate) fn run_step(factory: &Arc<ExecutionContextFactory>, run_id: &str) {
     engine.forget_if(run_id, &local);
 }
 
+/// What a run whose model declined says: its provider's category and words for it, where it gives them.
+fn declined_text(why: Option<&provider::Declined>) -> String {
+    let category = why.and_then(|why| why.category.as_deref());
+    let mut text = match category {
+        Some(category) => format!("the model declined (category {})", prompt::one_line(category, 40)),
+        None => "the model declined".to_string(),
+    };
+    if let Some(explanation) = why.and_then(|why| why.explanation.as_deref()) {
+        text.push_str(&format!(": {}", prompt::one_line(explanation, 400)));
+    }
+    text
+}
+
 /// What a run that failed in a step for an error of its own says to its user: a fixed text with the run's id, never the
 /// error's text, which the server log holds (SEC-AI-91).
 pub(crate) fn step_failure_text(run_id: &str) -> String {
@@ -901,6 +1008,8 @@ struct Turn {
     withheld: Option<Arc<Withheld>>,
     /// The agent's tool policy, for what it says of a tool's writes.
     policy: ToolPolicy,
+    /// The mode it works in, read again before each round of calls ([`crate::approval::mode`]).
+    mode: crate::approval::mode::Mode,
     budget: Budget,
     sink: EventSink,
     local: Arc<LocalRun>,
@@ -1015,6 +1124,7 @@ fn step(factory: &Arc<ExecutionContextFactory>, run_id: &str, local: &Arc<LocalR
         &tools_off,
     );
     let per_tool = quietly(|| tool_counts(&facade, run_id))?;
+    let mode = quietly(|| crate::approval::mode::of_run(&facade, &run))?;
     let budget = Budget {
         caps: run.limits.clone(),
         steps: run.step_count,
@@ -1055,6 +1165,7 @@ fn step(factory: &Arc<ExecutionContextFactory>, run_id: &str, local: &Arc<LocalR
         tools_off,
         withheld,
         policy,
+        mode,
         budget,
         sink,
         local: Arc::clone(local),
@@ -1120,7 +1231,7 @@ pub(crate) fn seen_references(facade: &EntityFacade, conversation_id: &str) -> R
     let ids: Vec<Value> = messages
         .values()
         .iter()
-        .filter_map(|row| text_of(row, "messageId"))
+        .filter_map(|row| text_of(row, "agentMessageId"))
         .map(Value::string)
         .collect();
     if ids.is_empty() {
@@ -1128,7 +1239,7 @@ pub(crate) fn seen_references(facade: &EntityFacade, conversation_id: &str) -> R
     }
     let parts = facade
         .find(PART)?
-        .condition(Condition::is_in("messageId", ids))
+        .condition(Condition::is_in("agentMessageId", ids))
         .disable_authz()
         .list()?;
     for part in parts.values() {
@@ -1205,7 +1316,7 @@ fn tool_counts(facade: &EntityFacade, run_id: &str) -> Result<HashMap<String, u3
     let mut counts = HashMap::new();
     for row in facade
         .find(TOOL_CALL)?
-        .eq("runId", Value::string(run_id))
+        .eq("agentRunId", Value::string(run_id))
         .condition(Condition::is_in(
             "statusId",
             ["AgtcRunning", "AgtcDone", "AgtcFailed", "AgtcUnknownOutcome"]
@@ -1269,8 +1380,17 @@ impl Turn {
                     let Some(input) = locked_input(&facade, &input)? else {
                         return Ok(false);
                     };
+                    // a second end of a wait the call went on from already: the runtime's, and nothing the user said
+                    if input.kind == "wait" {
+                        consume_input(&facade, &input.input_id)?;
+                        return Ok(false);
+                    }
                     let tail = input.tail();
-                    let metadata = tail.map(|tail| json!({"tail": tail}));
+                    let said = input
+                        .data
+                        .as_ref()
+                        .and_then(|data| data.get(crate::approval::auto::shown::SAID));
+                    let metadata = super::message_metadata(tail.as_deref(), said);
                     let attachments: Vec<Json> = input
                         .data
                         .as_ref()
@@ -1318,32 +1438,95 @@ impl Turn {
                     .emit("input.folded", json!({"inputId": input.input_id, "kind": input.kind}));
             }
         }
-        if let Some(exhausted) = self.exhausted()? {
+        if let Some(exhausted) = self.budget.exhausted() {
             return self.budget_stop(exhausted);
+        }
+        if let Some(reason) = self.over_quota()? {
+            return self.quota_stop(&reason);
         }
         if self.local.cancel.is_canceled() {
             return self.end_canceled();
         }
+        self.tell_mode()?;
         self.call_model(target, started)
     }
 
-    /// The run's own caps, then whether the user's quota is used up (with the calls in flight); each attempt of the
-    /// step's model call is then admitted with what it may use at most (`CallOptions::quota`).
-    fn exhausted(&self) -> Result<Option<Exhausted>, Error> {
-        if let Some(exhausted) = self.budget.exhausted() {
-            return Ok(Some(exhausted));
+    /// Tell the model the conversation's mode when it changed, and the clients that the run works in it now.
+    fn tell_mode(&mut self) -> Result<(), Error> {
+        let holder = self.sink.holder().clone();
+        let notes = super::mode_note::ModeNotes {
+            factory: &self.factory,
+            facade: &self.facade,
+            run: &self.run,
+            agent: &self.agent,
+            mode: self.mode,
+            holder: &holder,
+        };
+        if notes.tell()? {
+            self.sink.emit(
+                "mode.changed",
+                json!({"conversationId": self.run.conversation_id, "mode": self.mode.as_str()}),
+            );
         }
+        Ok(())
+    }
+
+    /// Why the user's quota is used up (with the calls in flight), when it is; each attempt of the step's model call is
+    /// then admitted with what it may use at most (`CallOptions::quota`).
+    fn over_quota(&self) -> Result<Option<String>, Error> {
         let limits = crate::facade(&self.factory).conf().limits.clone();
         let quota =
             quietly(|| crate::usage::check_quota(&self.facade, &limits, &self.run.user_id, "agent", now_millis()))?;
-        Ok(quota.exceeded.is_some().then_some(Exhausted::Quota))
+        Ok(quota.exceeded)
     }
 
-    /// A cap is reached: an interactive run asks whether to go on, a background one (or a used-up quota) fails.
+    /// The user's quota does not allow the next call: the run fails, saying which limit, what is left of it and where it
+    /// is set.
+    fn quota_stop(&mut self, reason: &str) -> Result<Next, Error> {
+        let facade = self.facade.clone();
+        let run_id = self.run.run_id.clone();
+        let text = format!("the run reached the user's model usage quota: {reason}");
+        fail(&facade, &mut self.sink, &run_id, "budget_exhausted", &text)
+    }
+
+    /// What the run's last step left in the provider's cache, when that was the same model and not too long ago.
+    fn cached_prompt(&self, target: &Target) -> Option<provider::CachedPrompt> {
+        let row = quietly(|| {
+            self.facade
+                .find("moqui.agent.AgentRunStep")?
+                .eq("agentRunId", Value::string(&self.run.run_id))
+                .eq("stepSeq", Value::I64(self.run_ref.step_seq - 1))
+                .disable_authz()
+                .one()
+        });
+        let row = match row {
+            Ok(row) => row?,
+            Err(error) => {
+                tracing::error!(
+                    "the last step of agent run {} could not be read for its cached prompt: {error}",
+                    self.run.run_id
+                );
+                return None;
+            }
+        };
+        if text_of(&row, "modelId").as_deref() != Some(target.model.id.as_str()) {
+            return None;
+        }
+        let count = |field: &str| int_of(&row, field).and_then(|n| u64::try_from(n).ok()).unwrap_or(0);
+        let tokens = count("cachedInputTokens") + count("cacheWriteTokens");
+        let age = now_millis().saturating_sub(row.get("endedDate").and_then(crate::millis_of)?);
+        let left = provider::CACHE_HELD.checked_sub(Duration::from_millis(u64::try_from(age).unwrap_or(0)))?;
+        (tokens > 0).then(|| provider::CachedPrompt {
+            tokens,
+            until: Instant::now() + left,
+        })
+    }
+
+    /// A cap is reached: an interactive run asks whether to go on, a background one fails.
     fn budget_stop(&mut self, exhausted: Exhausted) -> Result<Next, Error> {
         let facade = self.facade.clone();
         let run_id = self.run.run_id.clone();
-        if exhausted == Exhausted::Quota || !self.run.caps.interactive() {
+        if !self.run.caps.interactive() {
             let text = format!("the run reached its {} limit", exhausted.as_str());
             return fail(&facade, &mut self.sink, &run_id, "budget_exhausted", &text);
         }
@@ -1360,7 +1543,7 @@ impl Turn {
                 held(&facade, &run_id, &holder, Hold::Lease)?;
                 let mut row = facade.make_value(QUESTION)?;
                 row.set_sequenced_id_primary(&facade)?;
-                row.set("runId", Value::string(&run_id));
+                row.set("agentRunId", Value::string(&run_id));
                 row.set("userId", Value::string(&self.run.user_id));
                 row.set("questionText", Value::string(&text));
                 row.set("choicesJson", Value::string(json!(["continue", "stop"]).to_string()));
@@ -1547,9 +1730,11 @@ impl Turn {
     /// call names its likely intent, which goes into the message's stored tail as `likely: data`, so every later call
     /// sends the same bytes. A call that fails or answers no intent adds nothing. Out: whether the tail changed.
     fn intent_hint(&self, target: &Target, history: &mut window::History) -> bool {
-        let Some(entry) = history.entries.last() else {
+        // a note of the mode may follow the message
+        let Some(at) = history.entries.iter().rposition(|entry| !entry.message.note) else {
             return false;
         };
+        let entry = &history.entries[at];
         if target.model.behavior.no_side_calls
             || entry.message.role != Role::User
             || entry.tail.as_deref().is_some_and(|tail| tail.contains("\nlikely: "))
@@ -1596,7 +1781,7 @@ impl Turn {
                 held(&self.facade, &self.run.run_id, &holder, Hold::Lease)?;
                 self.facade
                     .find(MESSAGE)?
-                    .eq("messageId", Value::string(&message_id))
+                    .eq("agentMessageId", Value::string(&message_id))
                     .disable_authz()
                     .update_all([(
                         "metadataJson".to_string(),
@@ -1612,10 +1797,9 @@ impl Turn {
             );
             return false;
         }
-        if let Some(entry) = history.entries.last_mut() {
-            entry.tail = Some(tail);
-            entry.metadata = metadata;
-        }
+        let entry = &mut history.entries[at];
+        entry.tail = Some(tail);
+        entry.metadata = metadata;
         true
     }
 
@@ -1665,6 +1849,14 @@ impl Turn {
             holder: &holder,
             cancel: &self.local.cancel,
             side: &self.side,
+            notes: super::mode_note::ModeNotes {
+                factory: &self.factory,
+                facade: &self.facade,
+                run: &self.run,
+                agent: &self.agent,
+                mode: self.mode,
+                holder: &holder,
+            },
         };
         let mut compactions = Vec::new();
         // the user asked to summarize the earlier messages (the drawer, plan AS10): this run's first call does it,
@@ -1679,7 +1871,7 @@ impl Turn {
         // the window (plan 7.8): compacted in stages only over the high watermark, so the calls between compactions
         // share the prefix cache
         let estimate = estimate(&request, &history, target);
-        if window::needs_compaction(estimate, &window) {
+        if window::needs_compaction(estimate, &window) || image_tokens::over_limits(&request, target) {
             let outcome = compactor.run(target, &request, &mut history, &window, How::Watermark)?;
             request = request_from(&frozen, &history, target, &self.run.conversation_id);
             let full = outcome.full;
@@ -1700,12 +1892,13 @@ impl Turn {
                 );
             }
         }
+        compactor.settle_images(target, &frozen, &mut history, &mut request)?;
         let mut message = quietly(|| -> Result<EntityValue, Error> {
             let mut row = facade.make_value(MESSAGE)?;
             row.set_sequenced_id_primary(&facade)?;
             Ok(row)
         })?;
-        let message_id = text_of(&message, "messageId").unwrap_or_default();
+        let message_id = text_of(&message, "agentMessageId").unwrap_or_default();
         let step_seq = self.run_ref.step_seq;
         self.sink.emit(
             "message.start",
@@ -1731,10 +1924,16 @@ impl Turn {
                 }
             };
             let smaller = (outcome.changed() && !outcome.full)
-                .then(|| request_from(&frozen, &history, target, compactor.conversation_id));
+                .then(|| request_from(&frozen, &history, target, compactor.conversation_id))
+                .map(|smaller| ModelRequest {
+                    pictures: request.pictures.clone(),
+                    ..smaller
+                });
             overflowed = Some(outcome);
             smaller
         };
+        // a compaction of this step rewrote the prompt the cache holds
+        let cached = compactions.is_empty().then(|| self.cached_prompt(target)).flatten();
         let sink = &mut self.sink;
         // the program of a write_ui call as it streams, for the canvas's canvas.delta
         let mut canvases = crate::ui::StreamingPrograms::default();
@@ -1774,6 +1973,7 @@ impl Turn {
         options.nudge = Some(provider::EMPTY_NUDGE.to_string());
         // each attempt (a retry, the larger-output re-ask, the nudge) is admitted with what it may use
         options.quota = Some("agent");
+        options.cached = cached;
         options.compact = Some(&mut compact);
         options.recorder = Some(Recorder {
             llm: &llm,
@@ -1789,7 +1989,8 @@ impl Turn {
         drop(options);
         // the bound endpoint could not be reached and nothing came back: once more on the binding's fallback or a local
         // endpoint (plans/archive/Chat-Mesh.md §4.5), with no compaction of its own
-        let fallback = unreachable_fallback(&llm.registry(&facade), target, &reply, self.agent.local_only);
+        let registry = llm.registry(&facade);
+        let fallback = unreachable_fallback(&registry, target, &reply, keeps_local(&registry, &self.agent));
         if let Some(fallback) = &fallback {
             tracing::warn!(
                 "agent run {run_id} step {step_seq}: model {} could not be reached ({}); trying {}",
@@ -1797,7 +1998,13 @@ impl Turn {
                 reply.finish.error().map(ToString::to_string).unwrap_or_default(),
                 fallback.model.id
             );
-            let again = request_from(&frozen, &history, fallback, &self.run.conversation_id);
+            let mut again = request_from(&frozen, &history, fallback, &self.run.conversation_id);
+            if image_tokens::over_limits(&again, fallback) {
+                let window = Window::for_agent(&fallback.model, None, false, self.agent.min_context_window);
+                compactions.push(compactor.run(fallback, &again, &mut history, &window, How::Watermark)?);
+                again = request_from(&frozen, &history, fallback, &self.run.conversation_id);
+            }
+            compactor.settle_images(fallback, &frozen, &mut history, &mut again)?;
             let mut options = CallOptions::new(CallSource::Agent);
             options.user_id = Some(self.run.user_id.clone());
             options.run_id = Some(run_id.clone());
@@ -1812,6 +2019,8 @@ impl Turn {
             });
             options.sink = Some(&mut on_signal);
             reply = provider::call(fallback, &again, &mut options);
+            drop(options);
+            request = again;
         }
         if let Some(fallback) = &fallback {
             down_endpoints(&self.factory).remember(&run_id, &target.endpoint.id, fallback);
@@ -1829,7 +2038,9 @@ impl Turn {
             return Ok(Next::Stop);
         }
         let sent_chars = crate::tokens::RequestChars::sent(&request, target).total();
-        if reply.usage.input > 0 {
+        // an image's tokens are an estimate of their own, so a request with one teaches nothing of its text
+        let sent_image_tokens = ImageRule::of(target).of_request(&request);
+        if reply.usage.input > 0 && sent_image_tokens == 0 {
             crate::tokens::observe(
                 &target.model,
                 sent_chars,
@@ -1894,12 +2105,18 @@ impl Turn {
         if let Some(raw) = &raw {
             metadata.insert("raw".to_string(), json!(raw));
         }
+        if steady::has_images(&request.history) {
+            metadata.insert(steady::FORM.to_string(), json!(steady::form(target)));
+        }
         if reply.attempts == 1 && reply.usage.input > 0 {
             message.set(
                 "tokenCount",
                 Value::I64(i64::try_from(reply.usage.input).unwrap_or(i64::MAX)),
             );
             metadata.insert("promptChars".to_string(), json!(sent_chars));
+            if sent_image_tokens > 0 {
+                metadata.insert("promptImageTokens".to_string(), json!(sent_image_tokens));
+            }
         }
         // links no tool returned are made plain in every assistant text before it is stored, a step's that also calls
         // a tool included, so a conversation read again (a reload, another tab) shows none live (plan 7.7, SEC-AI-92)
@@ -1966,9 +2183,9 @@ impl Turn {
         if canceled {
             return self.end_canceled();
         }
-        // an attempt the quota refused (the user's other calls hold what was left): stopped as at a used-up quota
-        if provider::quota_refused(&reply.finish) {
-            return self.budget_stop(Exhausted::Quota);
+        // an attempt the quota refused (it may use more than is left): stopped as at a used-up quota
+        if let Some(reason) = provider::quota_refused(&reply.finish) {
+            return self.quota_stop(reason);
         }
         match &reply.finish {
             Finish::Stop | Finish::ToolCalls | Finish::Length => {
@@ -2031,7 +2248,7 @@ impl Turn {
                         "content_filter".to_string(),
                         "the provider's content filter stopped the answer".to_string(),
                     ),
-                    Finish::Refusal => ("refusal".to_string(), "the model declined".to_string()),
+                    Finish::Refusal => ("refusal".to_string(), declined_text(reply.declined.as_ref())),
                     _ => (other.as_str().to_string(), other.as_str().replace('_', " ")),
                 };
                 let ended = fail(&facade, &mut self.sink, &run_id, &code, &text);
@@ -2195,12 +2412,25 @@ impl Turn {
                 Some(call.error.clone()),
             )
         }));
+        // the line the clients show of each call; one whose arguments did not parse has none
+        let llm = crate::facade(&self.factory);
+        let redact_keys = &llm.conf().content_log.redact_keys;
+        let titles: Vec<Option<String>> = wanted
+            .iter()
+            .map(|(_, name, arguments, error)| {
+                let offered = self.offered.iter().find(|offered| offered.tool.spec().name == *name);
+                let tool = offered.map(|offered| offered.tool.as_ref());
+                error
+                    .is_none()
+                    .then(|| tools::title::of_call(name, tool, arguments, redact_keys))?
+            })
+            .collect();
         let holder = self.sink.holder().clone();
         let (calls, bad) = in_cache_tx(&facade, || {
             // the run's row as the lease check locked it, updated at the end with the step's counts
             let mut row = held(&facade, &run.run_id, &holder, Hold::Lease)?;
             let mut step = facade.make_value("moqui.agent.AgentRunStep")?;
-            step.set("runId", Value::string(&run.run_id));
+            step.set("agentRunId", Value::string(&run.run_id));
             step.set("stepSeq", Value::I64(step_seq));
             if let Some(call_id) = reply.call_ids.last() {
                 step.set("callId", Value::string(call_id));
@@ -2236,14 +2466,14 @@ impl Turn {
             }
             let mut calls = Vec::new();
             let mut bad = Vec::new();
-            for (provider_id, name, arguments, error) in &wanted {
+            for ((provider_id, name, arguments, error), title) in wanted.iter().zip(&titles) {
                 let mut row = facade.make_value(TOOL_CALL)?;
                 row.set_sequenced_id_primary(&facade)?;
                 let tool_call_id = text_of(&row, "toolCallId").unwrap_or_default();
                 let class = class_of(name);
                 let status = if error.is_some() { "AgtcFailed" } else { "AgtcPending" };
                 row.set("providerCallId", Value::string(provider_id));
-                row.set("runId", Value::string(&run.run_id));
+                row.set("agentRunId", Value::string(&run.run_id));
                 row.set("stepSeq", Value::I64(step_seq));
                 row.set("toolName", Value::string(name));
                 if let Some(class) = class {
@@ -2261,7 +2491,11 @@ impl Turn {
                 row.create(&facade)?;
                 parts.push(Part {
                     kind: "AgpkToolCall",
-                    data: Some(json!({"id": provider_id, "name": name, "arguments": arguments})),
+                    data: Some(with_text(
+                        json!({"id": provider_id, "name": name, "arguments": arguments}),
+                        "title",
+                        title.as_deref(),
+                    )),
                     tool_call_id: Some(tool_call_id.clone()),
                     ..Part::default()
                 });
@@ -2278,18 +2512,23 @@ impl Turn {
                 }
                 calls.push(stored);
             }
-            append_message_as(
-                &facade,
-                &run.conversation_id,
-                Some(&run.run_id),
-                "assistant",
-                None,
-                None,
-                &parts,
-                metadata,
-                reply.replay.as_ref(),
-                Some(message.clone()),
-            )?;
+            // a call that ended with nothing (refused, failed, canceled) leaves its step but no message: an empty one
+            // would go with every later request of the conversation, which a provider may refuse
+            let raw = metadata.is_some_and(|metadata| metadata.get("raw").is_some());
+            if !parts.is_empty() || reply.replay.is_some() || raw {
+                append_message_as(
+                    &facade,
+                    &run.conversation_id,
+                    Some(&run.run_id),
+                    "assistant",
+                    None,
+                    None,
+                    &parts,
+                    metadata,
+                    reply.replay.as_ref(),
+                    Some(message.clone()),
+                )?;
+            }
             let add = |row: &EntityValue, field: &str, value: u64| {
                 Value::I64(int_of(row, field).unwrap_or(0) + i64::try_from(value).unwrap_or(i64::MAX))
             };
@@ -2305,13 +2544,12 @@ impl Turn {
             row.update(&facade)?;
             Ok((calls, bad))
         })?;
-        let message_id = text_of(message, "messageId");
-        for call in &calls {
-            self.sink.emit(
-                "tool.call",
-                json!({"toolCallId": call.tool_call_id, "messageId": message_id, "name": call.name,
-                    "arguments": call.arguments, "classification": call.classification.map(Classification::as_str)}),
-            );
+        let message_id = text_of(message, "agentMessageId");
+        for (call, title) in calls.iter().zip(&titles) {
+            let payload = json!({"toolCallId": call.tool_call_id, "messageId": message_id, "name": call.name,
+                "arguments": call.arguments, "classification": call.classification.map(Classification::as_str)});
+            self.sink
+                .emit("tool.call", with_text(payload, "title", title.as_deref()));
         }
         for (call, error) in &bad {
             let text = format!(
@@ -2337,6 +2575,8 @@ impl Turn {
     /// not run. A paused call resumes with the first input for it.
     fn run_calls(&mut self, calls: &[StoredCall], inputs: &mut Vec<OpenInput>) -> Result<ToolsEnd, Error> {
         let facade = self.facade.clone();
+        // the user may have changed it while the model wrote these calls
+        self.mode = quietly(|| crate::approval::mode::of_run(&facade, &self.run))?;
         let mut index = 0;
         while index < calls.len() {
             if self.local.cancel.is_canceled() {
@@ -2357,7 +2597,7 @@ impl Turn {
                     }
                     let read = offered
                         .as_ref()
-                        .is_some_and(|offered| offered.tool.spec().classification.is_read());
+                        .is_some_and(|offered| tools::runs_again(offered.tool.as_ref(), &call.arguments));
                     let approval = quietly(|| crate::approval::of_call(&facade, &self.run.run_id, &call.tool_call_id))?;
                     // a READ runs again; a write, or a read that holds a write for approval, never does
                     if !read || approval.is_some() {
@@ -2385,7 +2625,18 @@ impl Turn {
                             let would_run = approval
                                 .as_ref()
                                 .is_none_or(|view| view.status == crate::approval::ApprovalStatus::Approved);
-                            if would_run && self.tool_off(&call.name) {
+                            // and the output of a wait, though its approval was carried out
+                            if input.kind == "wait" && self.tool_off(&call.name) {
+                                tools::format::ToolError::new(
+                                    "tool_off",
+                                    format!(
+                                        "The user turned the tool {} off for agents in Assist settings while this call \
+                                         waited, so what it came to is not read. Do not work around it; tell the user.",
+                                        call.name
+                                    ),
+                                )
+                                .outcome()
+                            } else if would_run && self.tool_off(&call.name) {
                                 self.refuse_off(call, offered, approval.as_ref())
                             } else {
                                 let args = tools::repair::repair(&call.arguments, &offered.tool.spec().parameters).args;
@@ -2713,7 +2964,7 @@ impl Turn {
         let earlier = quietly(|| {
             self.facade
                 .find(TOOL_CALL)?
-                .eq("runId", Value::string(&self.run.run_id))
+                .eq("agentRunId", Value::string(&self.run.run_id))
                 .eq("toolName", Value::string(&call.name))
                 .eq("argumentsHash", Value::string(&hash))
                 .eq("statusId", Value::string("AgtcFailed"))
@@ -2755,7 +3006,7 @@ impl Turn {
                 )?;
                 let Some(mut row) = facade
                     .find(RUN)?
-                    .eq("runId", Value::string(&run_id))
+                    .eq("agentRunId", Value::string(&run_id))
                     .for_update(true)
                     .disable_authz()
                     .one()?
@@ -2786,6 +3037,7 @@ impl Turn {
         Approvals::new(write_rule.mode, can_ask)
             .with_write_rule(write_rule)
             .with_turned_off(self.tool_off(&spec.name))
+            .with_run_mode(self.mode)
             .with_ttl_minutes(crate::facade(&self.factory).conf().limits.approval_ttl_minutes)
     }
 
@@ -2934,7 +3186,7 @@ impl Turn {
                 .offered
                 .iter()
                 .find(|offered| offered.tool.spec().name == call.name)
-                .is_some_and(|offered| offered.tool.spec().classification.is_read());
+                .is_some_and(|offered| tools::runs_again(offered.tool.as_ref(), &call.arguments));
             let approval = quietly(|| crate::approval::of_call(&self.facade, &self.run.run_id, &call.tool_call_id))?;
             if !read || approval.is_some() {
                 self.close_stopped(call, approval.as_ref(), "the tool failed")?;
@@ -2964,14 +3216,32 @@ impl Turn {
         match outcome {
             ToolOutcome::Done(result) => {
                 // outside the read fence: an over-cap result is stored as the call's artifact, with the result
-                let (text, artifact) = spill.finish(&result.text);
-                let text = text + &note;
+                // (a page of an artifact is never stored as another: it fits the cap, else it is cut)
+                let (text, artifact) = if call.name == "data" && call.arguments.get("artifact").is_some() {
+                    (spill.fit(&result.text), None)
+                } else {
+                    spill.finish(&result.text)
+                };
+                // and its images, which a read tool could not store itself
+                let place = crate::images::store::Place {
+                    user_id: &run.user_id,
+                    conversation_id: Some(&run.conversation_id),
+                    run_id: Some(&run.run_id),
+                };
+                let (images, unkept) =
+                    crate::images::store::keep(self.factory.resource(), &facade, &place, result.images);
+                let text = text + &unkept + &note;
+                let llm = crate::facade(&self.factory);
+                let redact_keys = &llm.conf().content_log.redact_keys;
+                let brief = result.brief.and_then(|brief| tools::live::brief(&brief, redact_keys));
                 quietly(|| {
                     store_result_with(
                         &facade,
                         &run,
                         call,
                         &text,
+                        brief.as_deref(),
+                        &images,
                         false,
                         "AgtcDone",
                         &mut self.sink,
@@ -3022,10 +3292,12 @@ impl Turn {
     fn pause(&mut self, pause: tools::Pause) -> Result<ToolsEnd, Error> {
         let facade = self.facade.clone();
         let run_id = self.run.run_id.clone();
-        if let Some((event_type, payload)) = &pause.event {
+        // a question to the user's page goes out after the state it pauses the run in ([`transition`])
+        if let Some((event_type, payload)) = pause.event.as_ref().filter(|_| pause.kind != tools::PauseKind::Page) {
             self.sink.emit(event_type, payload.clone());
         }
         let to = crate::approval::pause_state(pause.kind, self.run.surface);
+        let waits_on = pause.kind.goes_on_alone().then(|| pause.reference.clone());
         quietly(|| {
             transition(
                 &facade,
@@ -3039,6 +3311,9 @@ impl Turn {
             )
         })?;
         super::engine(&self.factory).forget_if(&run_id, &self.local);
+        if let Some(reference) = waits_on {
+            super::waits::arm(&self.factory, &run_id, &reference);
+        }
         Ok(ToolsEnd::Paused)
     }
 }
@@ -3057,10 +3332,11 @@ fn request_from(
 }
 
 /// The tokens of `request`: the provider's count of the newest reply's request plus the characters added since, by the
-/// model's calibration (plan 7.8).
+/// model's calibration (plan 7.8), with the tokens of its images.
 fn estimate(request: &ModelRequest, history: &window::History, target: &Target) -> u64 {
     let chars = crate::tokens::RequestChars::sent(request, target).total();
     crate::tokens::Estimator::for_model(&target.model).since(history.anchor, chars)
+        + ImageRule::of(target).of_request(request)
 }
 
 /// The share of `input` read from the cache, when there was input.
@@ -3071,8 +3347,8 @@ fn cache_ratio(cached: u64, input: u64) -> Option<f64> {
 /// The `compaction` event of a compaction.
 fn compaction_event(step_seq: i64, outcome: &window::Outcome) -> Json {
     json!({"stepSeq": step_seq, "stages": outcome.stages, "beforeTokens": outcome.before, "afterTokens": outcome.after,
-        "digested": outcome.digested, "summarized": outcome.summarized, "summaryFallback": outcome.summary_fallback,
-        "full": outcome.full})
+        "images": outcome.images, "digested": outcome.digested, "summarized": outcome.summarized,
+        "summaryFallback": outcome.summary_fallback, "full": outcome.full})
 }
 
 /// What a compaction needs of the step, borrowed apart from its event sink (which streams the call meanwhile).
@@ -3086,6 +3362,7 @@ struct Compactor<'a> {
     holder: &'a Holder,
     cancel: &'a provider::CancelToken,
     side: &'a std::sync::Mutex<SideSpend>,
+    notes: super::mode_note::ModeNotes<'a>,
 }
 
 /// Why a conversation is compacted.
@@ -3137,15 +3414,17 @@ impl Compactor<'_> {
         how: How,
     ) -> Result<window::Outcome, Error> {
         let chars = crate::tokens::RequestChars::sent(request, target);
-        // the conversation's own ratio when the provider counted a request of it, else the model's calibration
+        // the conversation's own ratio when the provider counted a request of it without images, else the model's
+        // calibration
         let chars_per_token = match history.anchor {
-            Some((tokens, at)) if tokens > 0 && at > 0 => at as f64 / tokens as f64,
+            Some((tokens, at)) if tokens > 0 && at > 0 && !history.anchor_has_images => at as f64 / tokens as f64,
             _ => crate::tokens::Estimator::for_model(&target.model).k,
         };
         let budget = window::Budget {
             fixed_chars: chars.system + chars.tools,
             chars_per_token,
             window: *window,
+            images: ImageRule::of(target),
         };
         let prompt = PromptTexts::of(self.factory).summary;
         let mut summarize = |input: &window::SummaryInput| self.summarize(target, &prompt, input);
@@ -3154,15 +3433,8 @@ impl Compactor<'_> {
             How::Watermark | How::Overflow => window::compact(history, &budget, how == How::Overflow, &mut summarize),
         };
         if outcome.changed() {
-            quietly(|| {
-                in_tx(self.facade, || {
-                    held(self.facade, self.run_id, self.holder, Hold::Lease)?;
-                    window::persist(self.facade, self.conversation_id, history)
-                })
-            })?;
-            for entry in &mut history.entries {
-                entry.dirty = false;
-            }
+            self.store(history)?;
+            self.notes.after_compaction(history)?;
             history.anchor = None;
             tracing::info!(
                 "agent run {} compacted its conversation {} ({}): about {} to {} tokens",
@@ -3174,6 +3446,52 @@ impl Compactor<'_> {
             );
         }
         Ok(outcome)
+    }
+
+    /// Read the images of `request` for `target`, and keep the rule that a model gets an image with the same bytes in
+    /// every call ([`steady`]): what changed since its last reply (the model's side or its sight, a file that is gone)
+    /// is stored, with the reasoning after it stripped, and `request` is made again. Images that cannot be read for
+    /// now are left to the call, which tries again.
+    fn settle_images(
+        &self,
+        target: &Target,
+        frozen: &prompt::FrozenPrefix,
+        history: &mut window::History,
+        request: &mut ModelRequest,
+    ) -> Result<(), Error> {
+        if !send::unresolved(request) {
+            return Ok(());
+        }
+        let (pictures, lost) = match send::resolve(request, target, Some(self.facade)) {
+            Ok((pictures, lost)) => (Some(pictures), lost),
+            Err(error) => {
+                tracing::warn!(
+                    "the images of agent run {} are read again by its call: {error}",
+                    self.run_id
+                );
+                (None, Vec::new())
+            }
+        };
+        if steady::settle(history, target, &lost) {
+            self.store(history)?;
+            *request = request_from(frozen, history, target, self.conversation_id);
+        }
+        request.pictures = pictures;
+        Ok(())
+    }
+
+    /// Store what changed in `history`, while this node holds the run's lease.
+    fn store(&self, history: &mut window::History) -> Result<(), Error> {
+        quietly(|| {
+            in_tx(self.facade, || {
+                held(self.facade, self.run_id, self.holder, Hold::Lease)?;
+                window::persist(self.facade, self.conversation_id, history)
+            })
+        })?;
+        for entry in &mut history.entries {
+            entry.dirty = false;
+        }
+        Ok(())
     }
 
     /// The summary of older turns on the agent's model (answered question 9); `None` when the call does not answer, so
@@ -3225,7 +3543,13 @@ pub(crate) fn invoke(
     let guard = fenced.then(|| fence::enter(format!("tool {name}")));
     let outcome = catch_unwind(AssertUnwindSafe(|| match input {
         Some(input) => tool.resume(&mut ctx, args, input),
-        None => tool.call(&mut ctx, args),
+        None => {
+            if let Some(refused) = crate::approval::mode::before(&ctx, tool) {
+                return refused;
+            }
+            let outcome = tool.call(&mut ctx, args);
+            crate::approval::mode::settle(&mut ctx, outcome)
+        }
     }))
     .unwrap_or_else(|_| {
         tracing::error!("agent tool {name} panicked");

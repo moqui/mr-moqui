@@ -21,7 +21,7 @@
 //!   `number`, `gateway` (`cheogram.com`); optionally `host` and `port` (else the domain's SRV records), `directTls`,
 //!   `caPem` (a CA the server's certificate is checked against besides the public roots, for a private server or a
 //!   test) and `allowInternalAddresses` (a test's).
-//! - **One connection a bridge in a cluster**: the node holding its lease (`EdgeSenderLock` `jmp-client:<bridge>`,
+//! - **One connection a bridge in a cluster**: the node holding its lease (`NamedLock` scope `EdgeSender` `jmp-client:<bridge>`,
 //!   [`crate::lease`]; at most `chat@jmp-client-node-max` a node) runs its session on a thread of its own. A send on
 //!   another node is tried again until it reaches the holder's queue (not connected there).
 //! - **In**: messages from the gateway, and `received` carbons of them (one the person's other apps were sent), as the

@@ -512,7 +512,7 @@ the server), for its cache seconds or, when empty, the answer's own `Cache-Contr
 (`RATE_LIMITED`, not queued), 1 for Nominatim and Photon when empty: a request claims its slot atomically, on each server
 by itself, so a cluster of n servers may send n times the rate. Its requests per day, when set, are the most searches it is
 sent in a calendar day (UTC), refused past that (`DAILY_LIMIT`): a search claims one by locking the provider's
-`moqui.maps.MapProviderDayCount` row in a transaction of its own before it is sent, so the servers of a cluster share the
+`MapProvider` row in `moqui.server.BucketCounter` in a transaction of its own before it is sent, so the servers of a cluster share the
 day's count (a cached answer and the connection test claim none). Browse's search asks the geocoder third, after saved places and records and the postal codes, only
 when one is enabled, and says which service was asked and its attribution. Opening a map or the local-map dialog never
 calls it: an address leaves the server only when the user searches.
@@ -794,7 +794,7 @@ nothing outside them. A GERS ID (`gersId`, with the run's release) is an externa
 promise it never changes. Footprints are not legal property boundaries.
 
 **Search.** Browse's search lists the places of the active Places runs within the view on screen whose name or category
-has the text (two characters at least; the names that start with it first, by the `importId` and `nameSearch` index, then
+has the text (two characters at least; the names that start with it first, by the `overtureImportId` and `nameSearch` index, then
 the names and categories that have it anywhere, each query bounded; then the nearest to the view's middle), after the saved places, records and
 postal codes and before the geocoder: local rows, no outside request. Each result names its category, locality, source
 datasets and licenses, its GERS ID and release, and the search says "Places from Overture Maps Foundation" with the theme's
@@ -1005,8 +1005,9 @@ The services are `org.moqui.maps.LocationServices` (`framework/service/org/moqui
 in `LocationShares.js`), every signed-in user's for their own shares (`LocationShareServices`, framework
 `data/MapsLocationData.xml`). The entities (`moqui.maps`, `framework/entity/MapLocationEntities.xml`) are
 `LocationShare`, `LocationShareAudience`, `LocationShareAudienceMember` (a group entry's snapshot),
-`LocationShareOwner` (the lock row of an owner's share count), `LocationLatest`, `LocationTrailPoint` and
-`LocationXmppLatest` (the owner's XMPP app's latest, for the share's XMPP contacts only). The hourly job
+`LocationLatest`, `LocationTrailPoint` and
+`LocationXmppLatest` (the owner's XMPP app's latest, for the share's XMPP contacts only).
+The share count is serialized by a `moqui.server.NamedLock` row with scope `LocationOwner` and the owner's user ID as key. The hourly job
 `clean_LocationShares_hourly` ends and removes them ([Retention and trails](#retention-and-trails)).
 
 ### Who sees what
@@ -1037,14 +1038,14 @@ in `LocationShares.js`), every signed-in user's for their own shares (`LocationS
 - **A group's snapshot** (`LocationShareAudienceMember`) is the group's members when the owner adds the group, each with
   the membership row that makes them one, less every one the chat directory refuses the owner at that act (its hooks,
   the external-caller rule, the people who blocked the owner; a block made later applies at the next re-add, as for a
-  direct user). Only `create#Share`, and `update#Share` when the owner adds the group again, write it. A person taken
+  direct user). Only `create#Share`, and `update#Share` when the owner adds the group again, add members to it. A person taken
   out of the group sees nothing of the share from then on and gets no more of its pushes. One put into it later, by
   anyone and with whatever dates (an administrator, an app or a household organizer; a backdated, reopened or new
   membership, a member removed and given a new row), sees nothing until the owner adds the group again (Add the group
   again in Who sees my location), which lets in and tells its new members, names them to the owner, and tells anyone
-  it leaves out. The one way back without the owner, which plans/archive/Location-Sharing.md §3.1 accepts: a snapshot member's
-  own row, ended and reopened, or deleted and made again with the same `fromDate` (an administrator can do either in
-  System › Access), lets that same person back, keeping their first reach, so they see what was received while out.
+  it leaves out. Each snapshot names the period by `userGroupMemberId`. Reopening the same period restores the original
+  reach, so that member can see positions received while out. Deleting the period removes its snapshots, even if the
+  replacement reuses the start or id. A legacy snapshot without a period id requires the owner to add the group again.
 - **What nobody else sees.** No grant of these services reads another person's shares: another person's share answers
   `SHARE_NOT_FOUND` to every call, an administrator's included, and a household's organizer, a group's owner or a
   manager has no reader of them either. The generic entity tools, entity REST, entity-auto services and the agents'
@@ -1072,6 +1073,41 @@ devices are told when a share starts, the owner and the audience when it changes
 (and the owner) that it was revoked; the audience learns of a start by the `LocationShared` notification. A stop, or
 the end by time, stops the feed at once, and a device still sending the share is answered 410 and stops.
 
+### Ongoing shares
+
+An installation that sets `location@allow-ongoing="true"` (default `false`) lets an owner start a share that runs until
+they stop it: `create#Share` with `ongoing=true` (refused `ONGOING_OFF` otherwise), no `thruDate` needed. The share
+still has a real `thruDate`, never more than `location@max-share-hours` ahead, so every reader of the end works as for
+any share:
+
+- **The end moves forward.** When less than half of the window is left, the server moves the end to now +
+  `location@max-share-hours`: in the answer to a report (`report#Position` answers `thruDate`, and the phone's
+  reporter keeps it), and in the hourly `clean#LocationShares` for a share whose device did not report. The owner and
+  the audience are told (`changed`).
+- **What ends it.** The owner's Stop, a revoke of the device key it is sent from, or the setting turned off: then no end
+  moves, and each ongoing share ends at its current end. An ongoing share is for no record (`store#ShareRecord`
+  refuses it).
+- **The reminder.** Every `location@ongoing-reminder-days` (30; 0 for none) the daily `remind#OngoingShares` sends the
+  owner one `LocationOngoingReminder` notice that lists each of their ongoing shares and its audience, to My location
+  shares, where each has its Stop.
+
+### A chat room as the audience
+
+`LsaChatRoom` (`chatRoomId`) shares with a chat room as its members change: its readers are the room's current members
+(not left, the room not blocked or in spam), asked at every read and every push, never the owner and nobody blocked
+either way with the owner. Only a room of an invite-only type is taken (its `ChatRoomType` value's `optionValue` is
+`invite-only`, a type an app adds; [Comms, Invite-only rooms](Comms.md#invite-only-rooms)), not archived, not
+encrypted, that the owner is a current member of; else `ROOM_NOT_ALLOWED`. So the audience grows only by a person's
+accepted invite:
+
+- **A person who joins** reads the share at the next read, from when they joined (a position received before is not
+  theirs), with no audience row written. The share does not pause: its `audienceVersion` stays, so a phone's reports
+  go on; this is for this type alone, every other audience type keeps the pause. Each sharer is told once
+  (`LocationAudienceJoined`: the person and the room).
+- **A person who leaves**, is taken out or blocks the room reads nothing at the next read and gets no more pushes, and
+  their own shares with the room end (`end#RoomShares`). A sharer's block hides that sharer's share from the person.
+- The room has at most `location@max-audience` members.
+
 ### In Maps
 
 - **The live layer.** Browse's configuration carries `locationShares` (`get#EffectiveConfig` with `locationShares`
@@ -1088,13 +1124,18 @@ the end by time, stops the feed at once, and a device still sending the share is
 - **The Live location panel.** *Shared with me*: each person's label, the age of the position, the end, Show on map,
   and Directions (in the Android app a `geo:` link its `openExternal` hands to the phone's maps app; elsewhere Open in
   OpenStreetMap, the place at openstreetmap.org in a new window, offered only while `maps@external-requests` is on,
-  which is the only way a position leaves the server from here, by the user's act). *Who sees my location*: each share
+  which is the only way a position leaves the server from here, by the user's act; a build with walking directions of
+  its own gives the page `window.walkToSharedPoint({lat, lon, label})`, which is used instead). *Who sees my location*: each share
   of the user's own with its audience and end, where its last position came from, Stop, Extend (a new end, the
   audience never sent again), Delete trail, a person or group taken out, and for a group Add the group again.
-- **Share my location** (the panel's button): people the user may message (as Chat finds them), groups the user is
-  in, XMPP contacts when the server has XMPP (`xmpp-server@enabled`, with "Also use my XMPP app's location": [Over XMPP](#over-xmpp)), a guest
-  link (its page's link shown once, in the dialog: [Guest links](#guest-links)), until (15 minutes to
-  `location@max-share-hours`), exact or approximate, a trail or not, and the name they see.
+- **The status above the map** says whether the user shares their location now (or that it could not be read), with
+  the Share my location button, and under it a banner for each share, with its precision and Stop.
+- **Share my location** asks in three steps, and nothing is shared, nor the phone's permission asked, before the last is
+  confirmed. *Who*: people the user may message (as Chat finds them) or an invite-only circle, and under More ways to
+  share the groups the user is in, XMPP contacts when the server has XMPP (`xmpp-server@enabled`, with "Also use my XMPP app's location": [Over XMPP](#over-xmpp)), a guest
+  link (its page's link shown once, in the dialog: [Guest links](#guest-links)). *How long*: 15 minutes to
+  `location@max-share-hours`, exact or approximate, and under Advanced settings a trail or not and the name they see.
+  *Confirm*: all of it in words, with the end it will have; a review left open past that end asks for the duration again.
 - **The terminal.** Browse's twin lists, under its map, the user's own shares (with whom, until, the last position's
   age and coordinates, Stop) and those shared with them (`Maps/LocationSharesTui.xml`).
 - **My location shares** (`Maps/MyShares.xml`), where the chip goes, which every signed-in user may open, Maps user or
@@ -1261,7 +1302,7 @@ mesh radio" when the last position came from there. Nothing logs a position.
 **The Mesh radios layer** (`MESH_RADIOS`, adapter `meshRadios`, `MeshRadioServices.find#RadioFeatures`, a record layer
 in no profile): the server's radios at the position their adverts carry, and the radios they hear that advertise one
 (repeaters, room servers, sensors, people's radios linked to no one), each named with its kind, hops and when it was
-last heard, from what each radio last read of its contacts (`MeshRadio.heardJson`, its 30 latest, every ten minutes).
+last heard, from what each radio last read of its contacts (`MeshRadioState.heardJson`, its 30 latest, every ten minutes).
 For a bridge administrator only (`ChatBridgeAdmin`: the layer's `viewPermission`, and the service answers nothing to
 anyone else), as the radios' setup is theirs; a radio linked to a user is never on it, since its position is its
 person's to share. The offline packages draw it where the mesh is the only network.

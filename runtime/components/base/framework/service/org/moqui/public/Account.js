@@ -24,21 +24,11 @@ const create = (name, p) => {
 /* Counts one attempt of `key` in its window and answers whether it is within `limit`. With `peek` it counts nothing and
    answers whether one more would be: a caller that counts only failures asks first, then records a failure. */
 function recordAttempt(p) {
-    const duration = Number(p.windowMillis),
-        bucketId = digest(p.key + ':' + Math.floor(now() / duration)),
-        old = find('AccountAttempt', { bucketId }).forUpdate(!p.peek).one()
-    if (p.peek) return { allowed: Number(old?.attemptCount || 0) < Number(p.limit) }
-    const count = Number(old?.attemptCount || 0) + 1
-    if (old) {
-        old.set('attemptCount', count)
-        old.update()
-    } else
-        create('AccountAttempt', {
-            bucketId,
-            attemptCount: count,
-            expiresAt: now() + duration * 2,
-        })
-    return { allowed: count <= Number(p.limit) }
+    const duration = Number(p.windowMillis), time = now()
+    const bucketId = digest(p.key + ':' + Math.floor(time / duration))
+    const counters = ec.resource.script('component://framework/service/org/moqui/BucketCounter.js')
+    const count = Number(counters.adjust('PublicAccount', bucketId, time, p.peek ? null : 1, null, duration).countValue)
+    return { allowed: p.peek ? count < Number(p.limit) : count <= Number(p.limit) }
 }
 /* `verified`: the caller already authenticated this client another way, the host's PassAuthority over gRPC (the
    secret on its direct listener, or the edge link's identity); only its sites are checked then. Server code only. */
@@ -213,8 +203,8 @@ function beginRegistration(p) {
             for (const earlier of find('RegistrationChallenge', { userId })
                 .forUpdate(true)
                 .list())
-                if (!earlier.consumedAt) {
-                    earlier.set('consumedAt', ec.user.nowTimestamp)
+                if (!earlier.usedDate) {
+                    earlier.set('usedDate', ec.user.nowTimestamp)
                     earlier.update()
                 }
             // the challenge's code is made by the worker that mails it (sendVerification): nothing of it is in this
@@ -222,11 +212,11 @@ function beginRegistration(p) {
             // then the digest is of a value nobody knows. The address is the account's own as stored (its case kept).
             const challengeId = ec.user.randomString(32)
             create('RegistrationChallenge', {
-                challengeId,
+                registrationChallengeId: challengeId,
                 userId,
                 emailAddress: old?.emailAddress || email,
                 tokenHash: digest(ec.user.randomString(64)),
-                expiresAt: now() + 3600000,
+                expireDate: now() + 3600000,
                 newAccount: own ? 'N' : 'Y',
             })
             ec.service
@@ -247,10 +237,10 @@ function beginRegistration(p) {
    only in the mail) and the verification mail. A challenge consumed or expired since gets none; a failed send is logged,
    and asking again resends. */
 function sendVerification(p) {
-    const c = find('RegistrationChallenge', { challengeId: p.challengeId || '' })
+    const c = find('RegistrationChallenge', { registrationChallengeId: p.challengeId || '' })
         .forUpdate(true)
         .one()
-    if (!c || c.consumedAt || ec.user.timestampMillis(c.expiresAt) <= now()) return {}
+    if (!c || c.usedDate || ec.user.timestampMillis(c.expireDate) <= now()) return {}
     const template = ec.factory.getConfValue('pass-authority@verification-template')
     if (!template) return {}
     const token = ec.user.randomString(64)
@@ -269,7 +259,7 @@ function sendVerification(p) {
         .call()
     if (ec.message.hasError()) {
         ec.message.clearErrors()
-        ec.logger.error('Registration verification mail failed for challenge ' + c.challengeId)
+        ec.logger.error('Registration verification mail failed for challenge ' + c.registrationChallengeId)
     }
     return {}
 }
@@ -279,7 +269,7 @@ function verifyRegistration(p) {
     })
         .forUpdate(true)
         .one()
-    if (!c || c.consumedAt || ec.user.timestampMillis(c.expiresAt) <= now())
+    if (!c || c.usedDate || ec.user.timestampMillis(c.expireDate) <= now())
         fail('NotFound', ec.l10n.localize('Verification link expired or not found'))
     if (c.newAccount === 'Y' && !p.newPassword)
         return { passwordRequired: true }
@@ -300,7 +290,7 @@ function verifyRegistration(p) {
         create('VerifiedAddress', {
             userId: ua.userId,
             emailAddress: ua.emailAddress,
-            verifiedAt: ec.user.nowTimestamp,
+            verifiedDate: ec.user.nowTimestamp,
         })
     if (c.newAccount === 'Y') {
         const password = String(p.newPassword || '')
@@ -321,7 +311,7 @@ function verifyRegistration(p) {
             fail('Unprocessable', ec.l10n.localize('Password does not satisfy account policy'))
         }
     }
-    c.set('consumedAt', ec.user.nowTimestamp)
+    c.set('usedDate', ec.user.nowTimestamp)
     c.update()
     return { verified: true }
 }
@@ -377,19 +367,19 @@ function issueDelegation(p) {
     const token = ec.user.randomString(64),
         expiresAt = now() + 15 * 60000
     create('DelegatedSession', {
-        delegationId: ec.user.randomString(32),
+        delegatedSessionId: ec.user.randomString(32),
         userId: ua.userId,
         clientId: p.clientId,
         siteId: p.siteId,
         visitId: ec.user.visitId,
-        accountStamp: digest(
+        credentialHash: digest(
             String(ua.currentPassword || '') +
                 '|' +
                 String(ua.passwordSalt || ''),
         ),
         tokenHash: digest(token),
-        issuedAt: ec.user.nowTimestamp,
-        expiresAt,
+        createdDate: ec.user.nowTimestamp,
+        expireDate: expiresAt,
     })
     return {
         credential: token,
@@ -403,7 +393,7 @@ function authenticateDelegation(token, clientId, siteId) {
         clientId,
         siteId,
     }).one()
-    if (!v || v.revokedAt || ec.user.timestampMillis(v.expiresAt) <= now())
+    if (!v || v.revokedDate || ec.user.timestampMillis(v.expireDate) <= now())
         fail('AuthenticationRequired', ec.l10n.localize('Session expired'))
     const ua = ec.entity
         .find('moqui.security.UserAccount')
@@ -411,8 +401,8 @@ function authenticateDelegation(token, clientId, siteId) {
         .one()
     if (closed(ua)) fail('AuthenticationRequired', ec.l10n.localize('Session expired'))
     if (
-        v.accountStamp &&
-        v.accountStamp !==
+        v.credentialHash &&
+        v.credentialHash !==
             digest(
                 String(ua.currentPassword || '') +
                     '|' +
@@ -437,17 +427,17 @@ function authenticateDelegation(token, clientId, siteId) {
         }
     }
     // Activity in the last third of the lifetime slides the expiry, never past twelve hours from issue.
-    const expires = ec.user.timestampMillis(v.expiresAt),
-        cap = v.issuedAt
-            ? ec.user.timestampMillis(v.issuedAt) + 12 * 3600000
+    const expires = ec.user.timestampMillis(v.expireDate),
+        cap = v.createdDate
+            ? ec.user.timestampMillis(v.createdDate) + 12 * 3600000
             : expires
     if (expires - now() < 5 * 60000 && expires < cap) {
         const renewed = ec.entity
             .find(prefix + 'DelegatedSession')
-            .condition('delegationId', v.delegationId)
+            .condition('delegatedSessionId', v.delegatedSessionId)
             .forUpdate(true)
             .one()
-        renewed.set('expiresAt', Math.min(now() + 15 * 60000, cap))
+        renewed.set('expireDate', Math.min(now() + 15 * 60000, cap))
         renewed.update()
     }
     // Token issuance followed password/second factor; this request cannot supply a different subject.
@@ -455,12 +445,12 @@ function authenticateDelegation(token, clientId, siteId) {
     return v
 }
 function ssoHandoff(p, lock) {
-    const q = find('SsoHandoff', { handoffId: p.handoffId }),
+    const q = find('SsoHandoff', { ssoHandoffId: p.handoffId }),
         row = (lock ? q.forUpdate(true) : q).one()
     if (
         !row ||
-        row.consumedAt ||
-        ec.user.timestampMillis(row.expiresAt) <= now() ||
+        row.usedDate ||
+        ec.user.timestampMillis(row.expireDate) <= now() ||
         row.siteId !== p.siteId
     )
         fail('NotFound', ec.l10n.localize('Sign-in handoff expired'))
@@ -500,26 +490,26 @@ function prepareSso(p) {
     )
         fail('Unavailable', ec.l10n.localize('Sign-in provider is unavailable'))
     const row = create('SsoHandoff', {
-        handoffId: ec.user.randomString(32),
+        ssoHandoffId: ec.user.randomString(32),
         clientId: p.clientId,
         siteId: p.siteId,
         authFlowId: p.authFlowId,
         callbackUri: callback,
-        state: p.state,
+        oauthState: p.state,
         verifierHash: digest(p.verifier),
-        expiresAt: now() + 600000,
+        expireDate: now() + 600000,
     })
-    return { handoffId: row.handoffId }
+    return { handoffId: row.ssoHandoffId }
 }
 function startSso(p) {
     const row = ssoHandoff(p, false)
     if (row.codeHash) fail('NotFound', ec.l10n.localize('Sign-in handoff expired'))
-    ec.web.sessionAttributes.passSsoHandoffId = row.handoffId
+    ec.web.sessionAttributes.passSsoHandoffId = row.ssoHandoffId
     const returnTo =
         '/rest/s1/pass/v1/sites/' +
         encodeURIComponent(row.siteId) +
         '/account/sso-complete?handoffId=' +
-        encodeURIComponent(row.handoffId)
+        encodeURIComponent(row.ssoHandoffId)
     ec.service
         .sync()
         .name('org.moqui.sso.AuthServices.login#User')
@@ -530,7 +520,7 @@ function startSso(p) {
 function completeSso(p) {
     const row = ssoHandoff(p, true)
     if (
-        ec.web.sessionAttributes.passSsoHandoffId !== row.handoffId ||
+        ec.web.sessionAttributes.passSsoHandoffId !== row.ssoHandoffId ||
         row.codeHash
     )
         fail('NotFound', ec.l10n.localize('Sign-in handoff expired'))
@@ -542,16 +532,16 @@ function completeSso(p) {
     const code = ec.user.randomString(64)
     row.set('userId', ua.userId)
     row.set('codeHash', digest(code))
-    row.set('codeExpiresAt', now() + 60000)
+    row.set('codeExpireDate', now() + 60000)
     row.update()
     ec.web.sessionAttributes.remove('passSsoHandoffId')
     return {
         redirectUrl:
             row.callbackUri +
             '?handoffId=' +
-            encodeURIComponent(row.handoffId) +
+            encodeURIComponent(row.ssoHandoffId) +
             '&state=' +
-            encodeURIComponent(row.state) +
+            encodeURIComponent(row.oauthState) +
             '&code=' +
             encodeURIComponent(code),
     }
@@ -564,7 +554,7 @@ function exchangeSso(p) {
         !row.codeHash ||
         row.codeHash !== digest(p.code || '') ||
         row.verifierHash !== digest(p.verifier || '') ||
-        ec.user.timestampMillis(row.codeExpiresAt) <= now()
+        ec.user.timestampMillis(row.codeExpireDate) <= now()
     )
         fail('AuthenticationRequired', ec.l10n.localize('Sign-in handoff expired'))
     const ua = ec.entity
@@ -573,7 +563,7 @@ function exchangeSso(p) {
         .one()
     if (closed(ua)) fail('AuthenticationRequired', ec.l10n.localize('Account is unavailable'))
     ec.user.internalLoginUser(ua.username)
-    row.set('consumedAt', ec.user.nowTimestamp)
+    row.set('usedDate', ec.user.nowTimestamp)
     row.update()
     return { ...issueDelegation(p), authenticated: true, verified: verified() }
 }

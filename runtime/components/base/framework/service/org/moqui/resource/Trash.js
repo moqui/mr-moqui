@@ -207,6 +207,10 @@ function deleteCopy(trash) {
     if (result.failures.length) throw new Error(result.failures[0].error)
   }
   withoutAuthz(() => trash.delete())
+  // a drive's file deleted for good: its favorites and tags name nothing now
+  if (trash.driveId)
+    ec.service.sync().name('org.moqui.resource.FileServices.remove#DriveMetadata')
+      .parameters({driveId: trash.driveId, path: trash.path}).disableAuthz().call()
 }
 
 /** delete#Item: delete an item of a trash for good. */

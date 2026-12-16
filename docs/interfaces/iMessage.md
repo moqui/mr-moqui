@@ -29,7 +29,7 @@ The design is [plans/archive/Comms-Messaging2.md](../../plans/archive/Comms-Mess
   - `ChatBridge.healthJson` (what the adapter last read of the Mac) and `ChatBridge.syncCursor` (the catch-up's mark);
   - `ChatBridge.ownerUserId` (the owner, kept plain).
 
-  The lease of a bridge is a `moqui.edge.EdgeSenderLock` row, `imessage:<chatBridgeId>`.
+  The lease of a bridge is a `moqui.server.NamedLock` row with scope `EdgeSender` and key `imessage:<chatBridgeId>`.
 - **Services:** `org.moqui.chat.IMessageServices` (`IMessage.js`): `ensure#Room`, `receive#Tapback` and `check#Bridge`
   are internal; `check#Server` is the adapter's (Rust); `get#MyIMessage`, `connect#MyIMessage` and
   `disconnect#MyIMessage` are the user's own bridge.

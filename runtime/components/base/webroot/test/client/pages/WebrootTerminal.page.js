@@ -186,7 +186,7 @@ test("the terminal's components and the Terminal screen compile", async () => {
         compiler.compile(template, {mode: "function", onError: err => errors.push(err.message)})
         assert.deepEqual(errors, [], name)
     }
-    for (const name of ["m-terminal-view", "m-terminal-node", "m-terminal-copy", "m-terminal-floats"]) compile(name, moqui.qvtComponents[name].template)
+    for (const name of ["m-terminal-view", "m-terminal-node", "m-terminal-copy", "m-terminal-floats", "m-terminal-settings"]) compile(name, moqui.qvtComponents[name].template)
     const source = await fetch("/files/component/webroot/screen/webroot/apps/Terminal.qvue").then(response => response.text())
     const screen = moqui.parseVue(source)
     compile("Terminal.qvue", screen.template)
@@ -253,6 +253,41 @@ test("prompts the shell marks are places to jump to in the scrollback", async ()
         assert.ok(store.jumpPrompt(key, true))
         assert.ok(term.buffer.active.getLine(term.buffer.active.viewportY).translateToString(true).startsWith("$ cmd 1"))
     } finally {
+        store.end(key)
+        screen.remove()
+    }
+})
+
+test("a program's clear keeps a shell's output in the scrollback, unless Settings says not to; a full-screen program's does not", async () => {
+    const store = moqui.terminal
+    const key = "clear-" + (++made)
+    const screen = document.createElement("div")
+    screen.style.cssText = "width:800px;height:200px"
+    document.body.appendChild(screen)
+    const keeps = store.state.settings.keepOnClear
+    // what `clear` writes for TERM=xterm-256color
+    const clear = "\u001b[H\u001b[2J\u001b[3J"
+    try {
+        store.create(key, { kind: "host", connect: false, send: () => {} })
+        store.attach(key, screen)
+        const term = store.session(key).term
+        const text = () => Array.from({ length: term.buffer.active.length }, (_, y) => term.buffer.active.getLine(y).translateToString(true)).join("\n")
+        assert.equal(keeps, true, "on by default")
+        await write(term, "before the clear\r\n" + clear + "after it\r\n" + clear + "at last")
+        for (const kept of ["before the clear", "after it", "at last"]) assert.ok(text().includes(kept), kept + " in " + text())
+        assert.equal(term.buffer.active.getLine(term.buffer.active.baseY).translateToString(true), "at last", "the screen itself is clear")
+        // a full-screen program clears its own screen, and the shell's output is there after it
+        const before = term.buffer.active.length
+        await write(term, "\u001b[?1049h" + clear + "full screen" + clear + "\u001b[?1049l")
+        assert.equal(term.buffer.active.length, before)
+        assert.ok(text().includes("before the clear") && !text().includes("full screen"))
+        store.clearScrollback(key)
+        assert.ok(!text().includes("before the clear"), "the menu's Clear scrollback still clears")
+        store.state.settings.keepOnClear = false
+        await write(term, "\r\ngone\r\n" + clear + "alone")
+        assert.equal(text().trim(), "alone", "off: the program's clear clears")
+    } finally {
+        store.state.settings.keepOnClear = keeps
         store.end(key)
         screen.remove()
     }

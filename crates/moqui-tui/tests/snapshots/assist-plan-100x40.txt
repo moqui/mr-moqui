@@ -1,0 +1,40 @@
+ ≡ apps ▸ tasks ▸ Tasks                                                                   Tue 14:32
+────────────────────────────────────────────────────┬───────────────────────────────────────────────
+ Open tasks                                         │ Dev Assist · Add a due date
+ Ship it                                            │ ─────────────────────────────────────────────
+                                                    │ > Add a due date
+                                                    │ · propose_edit · 1 file: Order.xml not done,
+                                                    │ Plan is on
+                                                    │ · present_plan · Order dates …
+                                                    │ Plan: Order dates
+                                                    │ # Order dates
+                                                    │
+                                                    │ Each order has a due date.
+                                                    │
+                                                    │ ## Data
+                                                    │
+                                                    │ One column, empty for the orders there are.
+                                                    │ 1. Add the field dueDate
+                                                    │ 2. Show it on the order
+                                                    │ 3. Test it
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │ ! Plan: Order dates
+                                                    │ 3 steps; the whole plan is above (Tab to it,
+                                                    │ then Up)
+                                                    │ File:
+                                                    │ component://my-site/plans/assist/Order-Dates.
+                                                    │ md
+                                                    │ [ Approve, ask for each change ]
+                                                    │ [ Keep planning ]
+                                                    │ Waiting for your approval
+                                                    │ Plan ▸ Ask Dev Assist (F2)
+────────────────────────────────────────────────────┴───────────────────────────────────────────────
+ Plan: looks and plans; changes nothing until you approve
+ Enter=Review  Up/Down=Card  Tab=Next  o=Canvas  F10=Assist  Esc=Screen

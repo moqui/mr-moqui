@@ -141,12 +141,6 @@ function schema_labels(schema) {
     return []
 }
 
-// Whether the session's device compiles its kernels at run time (Burn's GPUs): then the load warms them.
-function compiles() {
-    const device = ec.ml.devices().find(d => d.default)
-    return !!(device && device.compiles)
-}
-
 ;({
     load(weights, conf) {
         const c = conf || {}
@@ -168,9 +162,6 @@ function compiles() {
             max_tokens: c.max_tokens || 8192,
             batch_tokens: c.batch_tokens || 4096
         }
-        // a padded batch of two, so the first call finds its kernels compiled
-        if (compiles())
-            score(model, [prompt(model, YES_NO_TASK, "warm", "up"), prompt(model, LABEL_TASK, "the kernels", "compiled at load")])
         return model
     },
 

@@ -106,7 +106,8 @@ origin (and on a client's, [Client of a server](#client-of-a-server)), and the w
 - **Commands:** `notify` (a native notification; a click shows the window at its link), `set_counts` (the shell's
   counts on the tray and the dock or launcher badge), `set_presence` (the user's presence on the tray), `open_external`
   (http, https, mailto, tel and sip only, never the node), `node_setup_secret` (a sidecar's first administrator),
-  `secure_screen` (screen protection), and on the node in process the sockets. The Comms app the OS's `mailto:` and
+  `secure_screen` (screen protection), `capture_page` (a picture of the asking page's own webview, for Assist; none while
+  its window is protected), and on the node in process the sockets. The Comms app the OS's `mailto:` and
   `tel:` links open is the node's `comms@app-root`, which the host reads from the node's conf, never from a page
   (`os::conf_comms_root`).
 - **ACL:** the commands are in the app manifest (`build.rs`), so each is checked; the only capability that grants them

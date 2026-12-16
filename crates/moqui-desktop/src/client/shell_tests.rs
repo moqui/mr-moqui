@@ -35,6 +35,7 @@ fn the_repository_shell_has_its_page_scripts_and_libraries() {
         "/js/WebrootCallKeys.js",
         "/js/WebrootSpeech.js",
         "/js/WebrootAssist.js",
+        "/js/WebrootAssistImages.js",
     ] {
         assert!(body.contains(script), "{script}");
     }

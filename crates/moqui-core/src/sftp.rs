@@ -384,7 +384,7 @@ impl SftpClient {
 
     /// A client for a `SystemMessageRemote`: to `host` (`host` or `host:port`) as `username`, with the remote's
     /// `privateKey` (and `publicKey`) when it has one, else its `password`, and the host key pinned to its
-    /// `sshHostKeyFingerprint` when set, and kept off internal addresses as its `allowPrivateNetwork` says
+    /// `sshHostKeyHash` when set, and kept off internal addresses as its `allowPrivateNetwork` says
     /// (`outbound::deny_private_network`). The SFTP sync, the backup mirror, and a git push mirror connect so.
     ///
     /// # Errors
@@ -402,7 +402,7 @@ impl SftpClient {
         } else {
             client.public_key_pkcs8(&private_key, Some(&field("publicKey")));
         }
-        client.host_key_fingerprint(&field("sshHostKeyFingerprint"));
+        client.host_key_fingerprint(&field("sshHostKeyHash"));
         client.config.deny_internal = crate::outbound::deny_private_network(&field("allowPrivateNetwork"));
         Ok(client)
     }

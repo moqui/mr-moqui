@@ -640,7 +640,7 @@ pub(crate) async fn listen(
 }
 
 /// The built-in engine's sessions closed and their threads waited for, so none is on a GPU when the process exits
-/// (plans/ML-Burn-Engine.md §7); a bounded wait, on a blocking thread.
+/// (plans/archive/ML-Burn-Engine.md §7); a bounded wait, on a blocking thread.
 async fn stop_builtin_engine() {
     #[cfg(feature = "llm")]
     if let Err(err) = tokio::task::spawn_blocking(moqui_llm::stop).await {

@@ -17,7 +17,7 @@
 //!
 //! ```text
 //! moqui-ml-helper serve --listen <address:port> [--config <file>] [--keys <file>] [--tls-cert <pem> --tls-key <pem>]
-//!     [--models <dir>] [--model <id>]... [--scripts <dir>] [--engine <name>] [--device <name>]
+//!     [--models <dir>] [--model <id>]... [--scripts <dir>] [--device <name>]
 //!     [--max-memory-mb <n>] [--max-concurrent <n|auto>] [--allow-unconfined]
 //! ```
 //!
@@ -40,7 +40,7 @@ pub const EXIT_USAGE: i32 = 2;
 
 const USAGE: &str = "usage: moqui-ml-helper serve --listen <address:port> [--config <settings.toml | raw.json>] \
                      [--keys <file>] [--tls-cert <pem file> --tls-key <pem file>] [--models <dir>] \
-                     [--model <id>]... [--scripts <dir>] [--engine <auto|candle|burn>] [--device <name>] \
+                     [--model <id>]... [--scripts <dir>] [--device <name>] \
                      [--max-memory-mb <n>] [--max-concurrent <n|auto>] [--allow-unconfined]";
 
 /// The serve mode's arguments.

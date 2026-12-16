@@ -188,6 +188,10 @@ impl AgentTool for DelegateTool {
         &self.0
     }
 
+    fn title(&self, args: &Json) -> Option<String> {
+        super::title::text(args, "message").map(str::to_string)
+    }
+
     fn call(&self, ctx: &mut TurnContext<'_>, args: Json) -> ToolOutcome {
         let message = args
             .get("message")
@@ -484,7 +488,11 @@ impl DelegateTool {
         let data = json!({"remote": self.1.remote_id, "taskId": task.id, "contextId": task.context_id,
             "state": task.state, "approvalId": approval_id});
         if ok {
-            ToolOutcome::Done(ToolResult { text, data: Some(data) })
+            ToolOutcome::Done(ToolResult {
+                text,
+                data: Some(data),
+                ..ToolResult::default()
+            })
         } else {
             ToolOutcome::Failed(text)
         }
@@ -543,10 +551,15 @@ pub(crate) fn request_approval(
         record_refs: Json::Null,
         preview: PreviewMode::None,
         handoff: None,
+        always_asks: false,
+        plan_allows: None,
+        asks: None,
+        facts: Json::Null,
     };
     match approval::request(ctx, &asked) {
         Requested::Pause(pause) => Err(ToolOutcome::Pause(pause)),
         Requested::Refused(why) => Err(ToolError::new("not_allowed", why).outcome()),
+        Requested::Denied(why) => Err(ToolOutcome::Failed(why)),
         Requested::Approved(grant) => {
             let loaded = facade()
                 .ok()
@@ -833,7 +846,7 @@ pub(crate) fn answer_of(ctx: &mut TurnContext<'_>, input: &ToolInput) -> Answere
                 crate::run::held(&facade, &run.run_id, &holder, crate::run::Hold::Lease)?;
                 facade
                     .find(QUESTION)?
-                    .eq("runId", Value::string(&run.run_id))
+                    .eq("agentRunId", Value::string(&run.run_id))
                     .eq("toolCallId", Value::string(&ctx.call.tool_call_id))
                     .eq("statusId", Value::string("AgqOpen"))
                     .disable_authz()

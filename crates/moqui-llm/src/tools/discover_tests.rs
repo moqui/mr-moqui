@@ -246,6 +246,7 @@ fn services_sort_by_status_and_say_what_grants_or_why_not() {
     let text = services_text(
         &catalog,
         &judge(&ToolPolicy::default(), &[], &[]),
+        None,
         "enumeration status",
         25,
     );
@@ -317,7 +318,13 @@ fn what_the_user_turned_off_is_off_and_named() {
     };
     {
         let _narrowed = withhold::scoped_withheld(Some(Arc::new(narrowing)));
-        let text = services_text(&catalog, &judge(&ToolPolicy::default(), &[], &[]), "enumeration", 25);
+        let text = services_text(
+            &catalog,
+            &judge(&ToolPolicy::default(), &[], &[]),
+            None,
+            "enumeration",
+            25,
+        );
         let find = line_of(&text, "enum_find");
         assert!(
             find.starts_with("[off]")
@@ -341,7 +348,13 @@ fn what_the_user_turned_off_is_off_and_named() {
             "find (off), parents (needs) and delete (agent); a tool turned off is the catalog's to leave out: {found}"
         );
     }
-    let text = services_text(&catalog, &judge(&ToolPolicy::default(), &[], &[]), "enumeration", 25);
+    let text = services_text(
+        &catalog,
+        &judge(&ToolPolicy::default(), &[], &[]),
+        None,
+        "enumeration",
+        25,
+    );
     assert!(line_of(&text, "enum_find").starts_with("[ready]"), "{text}");
     assert!(line_of(&text, "enum_create").starts_with("[approval]"), "{text}");
     moqui_core::user::logout().unwrap();
@@ -467,6 +480,7 @@ fn the_summary_says_what_is_on_and_off_within_its_cap() {
         groups: many("Group", 60),
         bundles: many("Bundle", 60),
         authz_off: true,
+        dev_agents: vec!["Dev Assist".to_string()],
     };
     let text = summary_text(&parts);
     assert!(text.chars().count() <= SUMMARY_CAP, "{}", text.chars().count());
@@ -707,7 +721,13 @@ fn discovery_records_no_failure_row() {
         let _authz = bed.ctx.disable_authz();
         bed.facade.find(entity).unwrap().count().unwrap()
     };
-    let services = services_text(&catalog, &judge(&ToolPolicy::default(), &[], &[]), "enumeration", 25);
+    let services = services_text(
+        &catalog,
+        &judge(&ToolPolicy::default(), &[], &[]),
+        None,
+        "enumeration",
+        25,
+    );
     assert!(line_of(&services, "enum_parents").starts_with("[needs]"), "{services}");
     let rest = rest_text(&catalog, &judge(&ToolPolicy::default(), &[], &[]), "", "", 25);
     assert!(
@@ -775,7 +795,7 @@ fn a_policy_rule_runs_writes_only_for_a_background_agent() {
         }],
     };
     let mut drawer = judge(&policy, &[], &[]);
-    let text = services_text(&catalog, &drawer, "enumeration", 25);
+    let text = services_text(&catalog, &drawer, None, "enumeration", 25);
     assert_eq!(
         line_of(&text, "enum_create"),
         "[approval] enum_create — Add an enumeration",
@@ -786,7 +806,7 @@ fn a_policy_rule_runs_writes_only_for_a_background_agent() {
         "{text}"
     );
     drawer.background = true;
-    let text = services_text(&catalog, &drawer, "enumeration", 25);
+    let text = services_text(&catalog, &drawer, None, "enumeration", 25);
     assert!(
         line_of(&text, "enum_create").ends_with("; the agent's policy runs it without asking"),
         "{text}"
@@ -963,4 +983,69 @@ fn a_persons_word_for_a_change_matches_the_verb_names_use() {
     );
     assert_eq!(with_verbs("changes"), "update");
     assert_eq!(with_verbs("settings"), "settings");
+}
+
+/// What the agent may not use but matches better than all it may is told of, in a few places of the list.
+#[test]
+fn a_better_match_that_is_not_usable_keeps_a_place() {
+    let found = |score: i64, status, head: &str| {
+        let found = Found {
+            status,
+            head: head.to_string(),
+            title: String::new(),
+            why: String::new(),
+        };
+        (score, found)
+    };
+    let heads = |found: Vec<(i64, Found)>, limit| -> Vec<String> {
+        best_of(found, limit).into_iter().map(|found| found.head).collect()
+    };
+    let mut many: Vec<(i64, Found)> = (0..10).map(|n| found(4, Status::Ready, &format!("r{n}"))).collect();
+    many.push(found(12, Status::NotOffered, "get#File"));
+    many.push(found(8, Status::NotOffered, "find#Files"));
+    many.push(found(4, Status::NotOffered, "other"));
+    assert_eq!(heads(many, 5), ["r0", "r1", "r2", "get#File", "find#Files"]);
+    // a match no better than the usable ones waits behind them, and one place always stays theirs
+    let even = vec![found(4, Status::NotOffered, "n"), found(4, Status::Ready, "r")];
+    assert_eq!(heads(even, 1), ["r"]);
+    let one = vec![found(9, Status::Needs, "n"), found(4, Status::Ready, "r")];
+    assert_eq!(heads(one, 1), ["r"]);
+}
+
+/// A user of Dev AIDE asking an agent without its tools for a file is told of the agent that has them; a read's words
+/// match the verbs services are named with.
+#[test]
+fn a_dev_tool_of_another_agent_is_named_with_the_agent() {
+    let dev = DevTools {
+        agents: vec!["Dev Assist".to_string()],
+        tools: vec![
+            (
+                "source".to_string(),
+                "Read a workspace file: lines (from, to)".to_string(),
+            ),
+            ("propose_edit".to_string(), "Propose a change set".to_string()),
+        ],
+    };
+    let bed = bed("devtools");
+    let _entered = bed.ctx.enter();
+    moqui_core::user::internal_login_user(USER).unwrap();
+    let catalog = catalog_of(&bed);
+    let policy = ToolPolicy::default();
+    let judge = judge(&policy, &[], &[]);
+    let text = services_text(&catalog, &judge, Some(&dev), "read file workspace", 5);
+    let line = line_of(&text, "source");
+    assert!(line.starts_with("[agent] source — Read a workspace file"), "{text}");
+    assert!(
+        line.ends_with("Dev Assist has it: the user switches to that agent"),
+        "{text}"
+    );
+    assert!(!text.contains("propose_edit"), "{text}");
+    assert!(!services_text(&catalog, &judge, None, "read file workspace", 5).contains("] source "));
+
+    let query = query_with_reads("read file");
+    assert_eq!(
+        score(&query, "", "org.moqui.devaide.WorkspaceServices.get#File", "", ""),
+        8
+    );
+    assert_eq!(score(&query_of("read file"), "", "x.get#File", "", ""), 4);
 }

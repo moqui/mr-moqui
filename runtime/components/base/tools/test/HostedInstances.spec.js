@@ -113,7 +113,7 @@ feature("Service Run does not call the entity-auto services of a hosted-instance
         // a host type names the services a hosted instance runs
         const hostType = run({ serviceName: "create#moqui.server.instance.InstanceHostType", hostTypeId: "SPEC_HI_HOST",
             startService: "org.moqui.impl.SystemMessageServices.send#AllProducedSystemMessages" })
-        const ingest = run({ serviceName: "create#moqui.monitor.IngestKey", keyId: "SPEC_HI_KEY", source: "spec" })
+        const ingest = run({ serviceName: "create#moqui.monitor.IngestKey", ingestKeyId: "SPEC_HI_KEY", source: "spec" })
         // an instance's secret binding decides which vault item its provision opens
         const binding = run({ serviceName: "create#moqui.server.instance.AppInstanceSecret", appInstanceId: "SPEC_HI_AI",
             secretName: "admin", bindingKey: "DatabaseHost:other:admin" })
@@ -121,12 +121,12 @@ feature("Service Run does not call the entity-auto services of a hosted-instance
         ec.artifactExecution.disableAuthz()
         const count = (entityName, field, value) => ec.entity.find(entityName).condition(field, value).count()
         const written = { hostType: count("moqui.server.instance.InstanceHostType", "hostTypeId", "SPEC_HI_HOST"),
-            ingest: count("moqui.monitor.IngestKey", "keyId", "SPEC_HI_KEY"),
+            ingest: count("moqui.monitor.IngestKey", "ingestKeyId", "SPEC_HI_KEY"),
             binding: count("moqui.server.instance.AppInstanceSecret", "appInstanceId", "SPEC_HI_AI"),
             type: count("moqui.basic.EnumerationType", "enumTypeId", "SPEC_HI_RUN") }
         ec.entity.find("moqui.basic.EnumerationType").condition("enumTypeId", "SPEC_HI_RUN").deleteAll()
         ec.entity.find("moqui.server.instance.InstanceHostType").condition("hostTypeId", "SPEC_HI_HOST").deleteAll()
-        ec.entity.find("moqui.monitor.IngestKey").condition("keyId", "SPEC_HI_KEY").deleteAll()
+        ec.entity.find("moqui.monitor.IngestKey").condition("ingestKeyId", "SPEC_HI_KEY").deleteAll()
         ec.artifactExecution.enableAuthz()
         return { hostType, ingest, binding, allowed, written }
     },
@@ -247,7 +247,9 @@ feature("the fleet shows an instance's last deploy as a date in the viewer's zon
             ec.user.logoutUser()
             ec.artifactExecution.disableAuthz()
             ec.entity.find("moqui.server.instance.InstanceAction").condition("instanceActionId", "SPEC_HI_FLEET_DEPLOY").deleteAll()
-            ec.entity.find("moqui.server.instance.AppInstance").condition("appInstanceId", "SPEC_HI_FLEET").deleteAll()
+            // the instance's extension rows (a render may have read or made them) go with it
+            for (const part of ["AppInstanceObserved", "AppInstancePairing", "AppInstanceSeal", "AppInstance"])
+                ec.entity.find("moqui.server.instance." + part).condition("appInstanceId", "SPEC_HI_FLEET").deleteAll()
             ec.artifactExecution.enableAuthz()
         }
     },

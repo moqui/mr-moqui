@@ -90,7 +90,7 @@ fn a_delivery_goes_only_to_its_recipient() {
         facade
             .find("moqui.security.vault.VaultEvent")
             .unwrap()
-            .eq("deliveryId", Value::string(&id))
+            .eq("vaultDeliveryId", Value::string(&id))
             .list()
             .unwrap()
             .iter()

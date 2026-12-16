@@ -310,7 +310,7 @@ impl RowsBed {
     }
 
     fn has_artifact(&self, id: &str) -> bool {
-        !self.ids(ARTIFACT, "artifactId", id, "artifactId").is_empty()
+        !self.ids(ARTIFACT, "devArtifactId", id, "devArtifactId").is_empty()
     }
 }
 
@@ -454,10 +454,10 @@ fn an_id_two_files_of_a_batch_define_is_the_later_files() {
     };
     build_files(bed.factory(), files, false).unwrap();
     let entity = "entity:rows.Thing";
-    let paths = || bed.ids(ARTIFACT, "artifactId", entity, "filePath");
+    let paths = || bed.ids(ARTIFACT, "devArtifactId", entity, "filePath");
     assert_eq!(paths(), [later]);
     assert_eq!(
-        bed.ids(ARTIFACT, "artifactId", "field:rows.Thing.name", "filePath")
+        bed.ids(ARTIFACT, "devArtifactId", "field:rows.Thing.name", "filePath")
             .len(),
         1
     );
@@ -616,10 +616,10 @@ fn an_id_two_files_of_batches_written_at_once_define_is_the_later_files() {
     for at in 0..12 {
         assert!(bed.has_artifact(&format!("entity:rows.F{at:02}")), "F{at:02}");
     }
-    let paths = || bed.ids(ARTIFACT, "artifactId", "entity:rows.Thing", "filePath");
+    let paths = || bed.ids(ARTIFACT, "devArtifactId", "entity:rows.Thing", "filePath");
     assert_eq!(paths(), [later]);
     assert_eq!(
-        bed.ids(ARTIFACT, "artifactId", "field:rows.Thing.name", "filePath")
+        bed.ids(ARTIFACT, "devArtifactId", "field:rows.Thing.name", "filePath")
             .len(),
         1
     );
@@ -693,7 +693,7 @@ fn an_id_whose_owner_fails_is_written_from_the_other_file() {
     assert_eq!(report.read, 7, "{report:?}");
     for id in ["entity:rows.Thing", "field:rows.Thing.thingId", "field:rows.Thing.name"] {
         assert_eq!(
-            bed.ids(ARTIFACT, "artifactId", id, "filePath"),
+            bed.ids(ARTIFACT, "devArtifactId", id, "filePath"),
             std::slice::from_ref(&earlier),
             "{id}"
         );
@@ -717,7 +717,7 @@ fn an_id_moved_to_another_file_is_written_after_its_old_file() {
     let _authz = bed.ctx.disable_authz();
     let _small = SmallBatches::of(1);
     build_files(bed.factory(), bed.files(), false).unwrap();
-    let paths = || bed.ids(ARTIFACT, "artifactId", "entity:rows.Thing", "filePath");
+    let paths = || bed.ids(ARTIFACT, "devArtifactId", "entity:rows.Thing", "filePath");
     assert_eq!(paths(), [z.display().to_string()]);
 
     bed.write("entity/AEntities.xml", ROWS_ENTITIES);
@@ -774,11 +774,11 @@ fn hemp_links_resolve_through_the_rows_and_a_waiting_link_when_its_target_is_add
     );
     assert_eq!(targets("outline:rows:outline/Pack"), [""]);
     assert_eq!(
-        bed.ids(ARTIFACT, "artifactId", "activity:rows:story/F#a4dd", "marks"),
+        bed.ids(ARTIFACT, "devArtifactId", "activity:rows:story/F#a4dd", "marks"),
         ["removed"]
     );
     assert_eq!(
-        bed.ids(ARTIFACT, "artifactId", "activity:rows:story/F#a3cc", "marks"),
+        bed.ids(ARTIFACT, "devArtifactId", "activity:rows:story/F#a3cc", "marks"),
         ["was rows:story/Old#a9zz"]
     );
     // the actor's file is not there: the link waits

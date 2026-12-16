@@ -214,6 +214,7 @@ fn files_write_private(call: &mut Call<'_>) -> Result<Ret, HostError> {
             "writePrivateFile needs an extension of 1 to 8 lower-case letters and digits",
         ));
     }
+    no_effect("a private file")?;
     let dir = with_ec(|ec| ec.factory().runtime_dir().join("tmp").join("private"))?;
     moqui_lib::private_fs::create_dir_all(&dir)
         .map_err(|err| HostError::message(format!("the private directory could not be made: {err}")))?;
@@ -237,6 +238,12 @@ fn files_write_private(call: &mut Call<'_>) -> Result<Ret, HostError> {
         }
     }
     Err(HostError::message("no new private file name"))
+}
+
+/// Refuse to write `target` under the read fence or in a sim.
+fn no_effect(target: &str) -> Result<(), HostError> {
+    crate::entity::fence::check_effect(crate::entity::fence::Effect::Resource, target)
+        .map_err(|refused| HostError::message(refused.message()))
 }
 
 fn files_image_available(_call: &mut Call<'_>) -> Result<Ret, HostError> {
@@ -928,6 +935,7 @@ fn sheet_text(_bytes: &[u8], _max_chars: usize) -> Result<String, String> {
 /// be read is left out and reported.
 fn files_write_zip(call: &mut Call<'_>) -> Result<Ret, HostError> {
     let target = call.text_or_empty(0);
+    no_effect(&target)?;
     let files: Vec<(String, String, bool)> = entries_of(call.value_or_null(1))
         .iter()
         .map(|item| {

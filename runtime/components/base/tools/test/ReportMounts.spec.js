@@ -72,9 +72,9 @@ function screenFiles(location, found = []) {
 function removeDefinitions() {
     sys(() => {
         for (const entityName of [
-            "moqui.report.DefinitionReference",
-            "moqui.report.DefinitionVersion",
-            "moqui.report.Definition"
+            "moqui.report.ReportDefinitionReference",
+            "moqui.report.ReportDefinitionVersion",
+            "moqui.report.ReportDefinition"
         ])
             ec.entity.find(entityName).condition("definitionId", "in", [panelId, boardId]).deleteAll()
     })
@@ -181,14 +181,14 @@ feature("a mounted editor offers the author's datasets without DASHBOARDS_APP, a
             {definitionId: panelId + "_S", definitionType: "search", definitionTitle: "S", definitionJson: "{}"},
             "post"
         )
-        const stored = sys(() => ec.entity.find("moqui.report.Definition").condition("definitionId", panelId).one())
+        const stored = sys(() => ec.entity.find("moqui.report.ReportDefinition").condition("definitionId", panelId).one())
         const text = decoded(editor.output)
         return {
             editor,
             text,
             newPanelDataset: /"datasetId":\s*"(\w+)"/.exec(text)?.[1],
             saved,
-            owner: stored?.ownerId,
+            owner: stored?.ownerUserId,
             regrouped,
             group: stored?.userGroupId,
             version: stored?.versionNumber,
@@ -352,7 +352,7 @@ feature("with no mount the links and the policy are Tools' own; Tools' roots nul
 feature("a dashboard is shared under a mount only by its feature, with a group the viewer may name", {
     when() {
         const group = () =>
-            sys(() => ec.entity.find("moqui.report.Definition").condition("definitionId", boardId).one())?.userGroupId || null
+            sys(() => ec.entity.find("moqui.report.ReportDefinition").condition("definitionId", boardId).one())?.userGroupId || null
         const before = group()
         // the mount offers its wall group, which the viewer's own grant does not let them name: not taken
         const offered = screen(mount, "Board/share", {definitionId: boardId, userGroupId: "REPORT_MOUNTS_WALL"}, "post")
@@ -373,7 +373,7 @@ feature("a dashboard is shared under a mount only by its feature, with a group t
         const afterRefused = group()
         // as the spec found it, for Tools' render of the same dashboard
         sys(() => {
-            const row = ec.entity.find("moqui.report.Definition").condition("definitionId", boardId).one()
+            const row = ec.entity.find("moqui.report.ReportDefinition").condition("definitionId", boardId).one()
             row.userGroupId = before
             row.update()
         })
@@ -397,7 +397,7 @@ feature("a dashboard is shared under a mount only by its feature, with a group t
 feature("a dashboard the owner no longer shares reads as not available to its former reader, not as a render failure", {
     when() {
         const group = () =>
-            sys(() => ec.entity.find("moqui.report.Definition").condition("definitionId", boardId).one())?.userGroupId || null
+            sys(() => ec.entity.find("moqui.report.ReportDefinition").condition("definitionId", boardId).one())?.userGroupId || null
         const before = group()
         // the owner makes it private through the mount's share
         const unshare = screen(mount, "Board/share", {definitionId: boardId, userGroupId: ""}, "post")
@@ -411,7 +411,7 @@ feature("a dashboard the owner no longer shares reads as not available to its fo
         } finally {
             ec.user.internalLoginUser(USERNAME)
             sys(() => {
-                const row = ec.entity.find("moqui.report.Definition").condition("definitionId", boardId).one()
+                const row = ec.entity.find("moqui.report.ReportDefinition").condition("definitionId", boardId).one()
                 row.userGroupId = before
                 row.update()
             })

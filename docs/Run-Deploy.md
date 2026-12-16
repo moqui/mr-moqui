@@ -817,7 +817,7 @@ The settings most deployments set or should know. Their defaults are in `MoquiDe
 | `screen-facade/pdf@chromium-path` | empty | The Chromium for PDF and the browser tests; empty looks in `runtime/chromium`, then for an installed Chromium, Google Chrome or Microsoft Edge (the PATH and the OS's install locations) |
 | `load-runner@targets`, `load-runner@max-runs`, `load-runner@max-users` | empty, `1`, `1000` | Load runs from Tools: the URL prefixes a run may reach besides this server and loopback (any URL on a dev instance; plain http to another machine only when listed), the loads at once, and the users a run |
 | `maps@external-requests`, `maps@import-max-bytes`, `maps@max-features` | `true`, `536870912` (512 MiB), `5000` | Maps ([plan](../plans/archive/Maps.md#42-metadata-and-effective-settings)): `false` stops the server's outside map requests (a geocoder, a Geo data download) and its handing a browser a profile with outside URLs; the largest Geo data download or file and what it may unzip to; the most features one overlay or viewport query returns (`0`: record layers off) |
-| `location@max-share-hours`, `location@trail-max-days`, `location@min-interval-seconds`, `location@approximate-interval-seconds`, `location@max-active-shares`, `location@max-audience`, `location@link-max-views-per-minute`, `location@link-max-failed-tries` | `24`, `30`, `5`, `60`, `20`, `50`, `30`, `10` | Shared live location ([Maps, Live location](tools/Maps.md#live-location)): the longest a share runs from its start or last extension; the longest a kept trail stays after its share ends; the shortest time between two positions a share takes (a sooner one is answered 429), and an approximate share's; the most shares a person has on at once; the most people, contacts and links a share has; the most reads a minute of a guest link's page; the wrong secrets after which a guest link is refused |
+| `location@max-share-hours`, `location@trail-max-days`, `location@min-interval-seconds`, `location@approximate-interval-seconds`, `location@max-active-shares`, `location@max-audience`, `location@link-max-views-per-minute`, `location@link-max-failed-tries`, `location@allow-ongoing`, `location@ongoing-reminder-days` | `24`, `30`, `5`, `60`, `20`, `50`, `30`, `10`, `false`, `30` | Shared live location ([Maps, Live location](tools/Maps.md#live-location)): the longest a share runs from its start or last extension; the longest a kept trail stays after its share ends; the shortest time between two positions a share takes (a sooner one is answered 429), and an approximate share's; the most shares a person has on at once; the most people, contacts and links a share has; the most reads a minute of a guest link's page; the wrong secrets after which a guest link is refused; whether a share may run until its owner stops it (its end moved forward within max-share-hours); how often, in days, the owner of an ongoing share is reminded of it |
 | `ssh-server@enabled`, `ssh-server@port`, `ssh-server@host` | `true`, `2222`, `0.0.0.0` (`127.0.0.1` in the dev conf) | The SSH server (SFTP, git, the apps in a terminal), on while its switch is true; applies while the server runs |
 | `ssh-server@access` | `open` | Who may connect over SSH: `open` (anyone, to the sign-in dialog), `login` (a password or a key), `key` (a registered key alone); applies to new connections |
 | `ssh-server@tui-enabled`, `ssh-server@sftp-enabled`, `ssh-server@git-enabled`, `ssh-server@shell-enabled` | `true` | The SSH server's terminal client, SFTP, git and admin shell, each off for everyone when false; applies to the next channel |
@@ -842,7 +842,7 @@ The settings most deployments set or should know. Their defaults are in `MoquiDe
 | `calls/assist@prompt-audio`, `calls/assist@prompt-text` | empty, "Assist is listening: the hosts, and the members they choose, can ask it by name" | What a phone leg hears after the Assist tones when Assist starts listening in its call, or when it joins while Assist listens ([Call recording, The notice and consent](interfaces/Call-Recording.md#the-notice-and-consent)); empty both: the tones alone |
 | `calls/transcript@max-file-mb`, `calls/transcript@workers`, `calls/transcript@file-job-days` | `256`, `1`, `7` | The most of a file or recording segment speech to text reads into memory at once (a larger WAV or Ogg Opus goes through the media helper, cut to fit, else is refused); the recordings transcribed at once, and as many files; and how long a file's transcript, made and not saved, is kept for its requester |
 | `llm-facade/constitution@compact-below-tokens` | `49152` | A model whose context window is under this gets the Constitution's rule titles in its prompt and reads a rule with the `rule` tool ([Constitution](ai/Constitution.md#agent-runs)); `0` always writes the whole text |
-| `llm-facade/limits@max-steps`, `llm-facade/limits@user-max-steps`, `llm-facade/limits@max-run-seconds`, `llm-facade/limits@user-daily-tokens` | `100`, `400`, `1800`, `10000000` | An agent run's turns (its steps, and a standard model's tool calls) when its agent sets none; the most a user's Turns allowed may give their drawer and terminal runs (0 none); a run's working seconds; a user's tokens a day when no `LlmQuota` row applies (0 none). A drawer or terminal run at a limit asks whether to go on ([Assist, Turns and the window](ai/Assist.md#turns-and-the-window)) |
+| `llm-facade/limits@max-steps`, `llm-facade/limits@user-max-steps`, `llm-facade/limits@max-run-seconds`, `llm-facade/limits@user-daily-tokens`, `llm-facade/limits@user-daily-cost` | `100`, `400`, `1800`, `10000000`, `20` | An agent run's turns (its steps, and a standard model's tool calls) when its agent sets none; the most a user's Turns allowed may give their drawer and terminal runs (0 none); a run's working seconds; a user's tokens a day and their calls' cost a day at the models' prices, when no `LlmQuota` row applies (0 none). A drawer or terminal run at a limit asks whether to go on ([Assist, Turns and the window](ai/Assist.md#turns-and-the-window)) |
 | `llm-facade/retention@conversation-days`, `llm-facade/retention@run-days` | `365`, `90` | Agent conversations are deleted this long after their last message, and runs with no conversation this long after they ended, with what they wrote (`clean#AgentData`, daily; [Assist](ai/Assist.md#post-archive)); `0` keeps them |
 | `calls/recording@queue-frames`, `calls/recording@segment-mb`, `calls/recording@segment-minutes`, `calls/recording@max-mb` | `4096`, `64`, `30`, `2048` | The recorder's queue, when a file is cut into the next segment, and where a recording stops |
 | `calls/recording@prompt-audio`, `calls/captions@prompt-audio` | empty | WAV files a phone leg hears after the recording and captions tones ([SIP, Notices](interfaces/SIP.md#notices)) |
@@ -851,7 +851,7 @@ The settings most deployments set or should know. Their defaults are in `MoquiDe
 | `calls/agent@services` | empty | A comma list of the services an agent user's `moqui.call.agentService` preference may name; empty asks no agent to join a call ([Call-Agent](interfaces/Call-Agent.md)) |
 | `calls/presenter@enabled` | `false` | Whether a call's host may add Assist as a presenter ([Assist, Presenter](ai/Assist.md#presenter-in-a-call)) |
 | `calls/presenter@worker-urls`, `calls/presenter@token`, `calls/presenter@token-file` | empty | The browser workers this node dials (`ws://` URLs, comma separated) and their bearer token (a secret) or a file with it; empty starts a child worker on this machine, for development |
-| `calls/presenter@server-url`, `calls/presenter@max-sessions` | empty, `2` | The origin the worker's browser opens this server at (empty: `https://localhost` and the HTTPS port); the sessions a child worker runs at once |
+| `calls/presenter@server-url`, `calls/presenter@max-sessions` | empty, `2` | The origin the worker's browser opens this server at, also for Assist's [screenshots](ai/Assist.md#screenshots) with the presenter off (empty: this server's own port on `localhost`, HTTPS unless that listener is off; set it behind a proxy that ends TLS); the sessions a child worker runs at once |
 | `calls/presenter@act-preview-ms`, `@idle-minutes`, `@max-minutes`, `@no-host-minutes`, `@failure-limit` | `600`, `30`, `240`, `5`, `3` | The pointer's moment before an act; the stops of an idle, long, hostless or failing presenter |
 | `calls/presenter@external-allow`, `calls/presenter@external-block` | empty | With external sites on (not built yet), the only domains reachable, and the domains refused |
 | `calls/presenter@mcp-hold-minutes` | `5` | An MCP client's hold on a presenter (the `present` tool, [MCP](ai/MCP.md#discovery-and-the-tools)) is let go after this long with no call of it, so the call's queue goes on |
@@ -924,8 +924,8 @@ The settings most deployments set or should know. Their defaults are in `MoquiDe
 | `demo_disabled` (a property its `component.xml` reads) | `true` | `false` loads the demo lock-down on a dev instance; a demo server names the component in its conf instead |
 | `llm-facade/endpoint[default]@url`, `llm-facade/endpoint[default]@api-key`, `llm-facade/model[default]@name` | `https://api.openai.com`, empty, empty | The default model endpoint for Assist and the LLM services (the dev conf points it at `http://127.0.0.1:1234`) |
 | `llm-facade/endpoint[local]` | protocol `local`, no URL | The built-in engine ([Built-in models](ai/Built-In-Models.md#the-engine-in-the-facade)): a model on it (its `name` a catalog model's id, such as `qwen3-embedding-0.6b`) is answered in the server's process and bound to features as any other; none is by default. A name of `fake` or `fake:…` is the fake engine of the tests; any other answers `notBuiltIn` without the `ml` build feature (Lite), and `notDownloaded` until its files are in `ml@models-location` |
-| `ml@enabled`, `ml@engine`, `ml@device`, `ml@isolation` | `true`, `auto`, `auto`, `in-process` | The built-in engine ([Built-in models](ai/Built-In-Models.md#the-engine-and-its-settings)), read at boot: `false` answers `notBuiltIn` for every local model; the tensor engine is `auto` (each session on the engine its device needs: the CPU on candle's, Vulkan on Burn's) or `candle` or `burn` for every session (burn in a helper built with the `burn` feature, its CPU Flex); the device is `cpu`, `metal`, `cuda`, `vulkan` or `auto` (the best GPU the helper has, else the CPU); `worker` isolation is later |
-| `ml@models-location`, `ml@model-roots` | `models`, empty | The model store (relative to the runtime: `runtime/models/<id>/`, as `hf download --local-dir` lays it out) and a comma list of other directories a model may be added from by hand. Writable by the server's account alone, as `runtime/db` is, and on no volume another machine or user writes: the weights decide the models' answers, and on the Burn engine's GPUs its `.kernels` holds compiled code the GPU runs ([Built-in models, The store](ai/Built-In-Models.md#the-store)); several servers do not share one |
+| `ml@enabled`, `ml@device`, `ml@isolation` | `true`, `auto`, `in-process` | The built-in engine ([Built-in models](ai/Built-In-Models.md#the-engine-and-its-settings)), read at boot: `false` answers `notBuiltIn` for every local model; the device is `cpu`, `metal`, `cuda`, `vulkan` or `auto` (the best GPU the helper has, else the CPU); `worker` isolation is later |
+| `ml@models-location`, `ml@model-roots` | `models`, empty | The model store (relative to the runtime: `runtime/models/<id>/`, as `hf download --local-dir` lays it out) and a comma list of other directories a model may be added from by hand. Writable by the server's account alone, as `runtime/db` is, and on no volume another machine or user writes: the weights decide the models' answers, and its `.kernels` holds candle's Vulkan pipelines, which the GPU runs, and the probe record that decides whether an integrated GPU is used ([Built-in models, The store](ai/Built-In-Models.md#the-store)); several servers do not share one |
 | `ml@download` | `ask` | How catalog models arrive: `ask` (an administrator runs `moqui models fetch <id>`), `auto` (fetched in the background at first use; calls answer `notDownloaded` until done) or `never` (air-gapped: copy the files in) |
 | `ml@threads`, `ml@max-concurrent`, `ml@max-memory-mb`, `ml@idle-unload-minutes` | `0`, `4`, `0`, `30` | Compute threads (0: candle's own count, `RAYON_NUM_THREADS` else the physical or performance cores, when that leaves at least two logical cores free, else half the logical cores; a number set here works best at candle's count or a divisor of it; candle's element-wise operations run on threads of its own, sized by `CANDLE_NUM_THREADS` else `RAYON_NUM_THREADS` else the physical cores, so to leave cores free set both in the server's environment), session threads, what loaded models may hold in all (0: no cap beyond the free memory, against which every load is checked) and how long a model with no caller stays loaded |
 | `media@enabled`, `media@helper-command` | `true`, `moqui-gpl-helper` | Media processing ([Media-Helper](interfaces/Media-Helper.md#the-servers-side)): video and audio probed, thumbnailed and transcoded by `moqui-gpl-helper media`, a separate GPL-3.0 program that links FFmpeg ([optional services](#optional-services)). Read at each job. The program is found as `chat/mesh@helper-command`'s is: beside the server's own executable, else on the `PATH`; any other value is used as it is (a program alone). With `enabled` on and no helper answering, the readiness check `media.helper` names it under Needs attention; without the `media` build feature (Lite), without a helper, or with `enabled` false, `org.moqui.media.MediaServices` answers `notAvailable` |
@@ -1102,12 +1102,13 @@ The account the form makes is in the `ADMIN` group. With **Also join Administrat
 deploy, load testing and hosted instances. These run code or reach data outside the apps, so leave it off unless the
 account needs them; a system may have no member at all. `ADMIN_ADV` is a privileged group: only a member can add a
 member. With no member, the operator adds one with a data load, with the server stopped on embedded Postgres (the
-`userId` is on System › Security › User Account):
+`userId` is on System › Security › User Account). Choose an unused literal `userGroupMemberId` for this period.
+Keep the same id when reloading the file. Give a later membership its own id and start date.
 
 ```sh
 cat > adv.xml <<'EOF'
 <entity-facade-xml type="install">
-    <moqui.security.UserGroupMember userGroupId="ADMIN_ADV" userId="100000" fromDate="2026-11-17 00:00:00"/>
+    <moqui.security.UserGroupMember userGroupMemberId="OpsAdvanced01" userGroupId="ADMIN_ADV" userId="100000" fromDate="2026-11-17 00:00:00"/>
 </entity-facade-xml>
 EOF
 moqui load location=$PWD/adv.xml
@@ -1732,7 +1733,11 @@ The method is fixed at init: `seal.json` records it, and a conf, `.env` or envir
 and logged, so whoever can write those files cannot move the server to the `dev` seal. Only `rekey` changes it.
 `seal@socket`, `seal@systemd-creds-command`, `seal@unseal-max-delay-seconds` and the `kms-*` and `transit-*`
 settings are read from the conf files only: an environment name or `runtime/.env` that sets one is ignored, with an
-error logged. The `tpm` program is never taken
+error logged. For the seal's own rules (the `dev` seal made at a first start, and refused on a production instance)
+`instance@purpose` is the conf files' when an environment name or `runtime/.env` would lower it: one that sets `dev`
+over a production conf is ignored there, with an error logged, while the components still load by the merged purpose. A
+process property (`-D`, as `./moq run -D` and the Desktop app's node pass it) stands, and so does an outside
+`production`. A dev instance sets its purpose in a conf file, as `runtime/conf/MoquiDevConf.xml` does. The `tpm` program is never taken
 from `seal.json`, so a restored bundle cannot name a program to run.
 
 **The file's MAC.** Outside the wrapped values, `seal.json` is plain text: its method and the method's settings (a
@@ -1990,6 +1995,13 @@ organization's) keeps its old rule ids and holds on every rule; reset or edit it
    loaded on its own. To load it, stop the server, run `cd /opt/moqui && sudo -u moqui ./moqui load types=seed`, and start it
    again. Leave out `seed-initial`, whose rows the deployment may have changed since.
 
+   For the record registry update, rename `user_recent_record.record_entity` to `record_entity_name`,
+   keeping its primary key position. The home screen protocol still calls the parameter `recordEntity`.
+   For a BOSS database, rename `resource_trash.attachment_record_entity` and
+   `attachment_record_id` to `record_entity_name` and `record_id` before starting the new framework.
+   Verify that each identifier fits 40 characters and resolves to its registered parent before narrowing it.
+   Keep the existing `attachment_row_json` for specialized restores.
+
    The check never changes a column's type or a table's key, so the changes of December 2026 are made by hand on a
    database made before them. On Postgres:
 
@@ -2004,7 +2016,7 @@ organization's) keeps its old rule ids and holds on every rule; reset or edit it
    The two terminal tables are made again at the next start, keyed by the user's id; name the OS accounts again
    ([Terminal](ui/Terminal.md#os-accounts)).
 
-   Later in December 2026 (plans/Data-Model-Review.md, the third round of faults), on Postgres: the git object ids
+   Later in December 2026 (plans/archive/Data-Model-Review.md, the third round of faults), on Postgres: the git object ids
    wide enough for SHA-256 (the `git_*` tables are in the content database), the SMS day counts' key, and the login
    history keyed by an id of its own, its rows kept:
 
@@ -2064,6 +2076,16 @@ organization's) keeps its old rule ids and holds on every rule; reset or edit it
    DELETE FROM instance_preference WHERE setting_key IN ('instance.defaultLocale', 'instance.defaultTimeZone');
    DELETE FROM instance_setting WHERE setting_key IN ('instance.defaultLocale', 'instance.defaultTimeZone');
    ```
+
+   The data model review's second batch (late December 2026) renames and moves fields of the framework's own entities
+   (the retry, lease, expiry, hash and JSON names, running state moved to companion rows such as `VoiceTrunkState`,
+   `MeshRadioState`, `EmailAccountSync` and `UserLoginKeyUse`, and `enabled`/`active` inverted to `disabled`). The
+   table check only adds the new columns beside the old ones: an old `enabled` stays unread, and the new `disabled` is
+   empty, so every row that was off turns on. There is no conversion: a database made before this batch, all of them
+   development, test or demo databases (plans/archive/Data-Model-Review.md R28), is cleaned and loaded again. An edge node and
+   its central server, and a mail edge node and the server it reports to, are upgraded in lockstep: the replicated
+   `voiceTrunks` and `voiceFallbacks` sets and the full-mailbox mark (`EmailAccountSync.quotaFullDate`) carry the new
+   names.
 
 A deploy marker for the dashboards can be posted from the upgrade script ([Monitoring](tools/Monitoring.md#deploy-markers-and-annotations)).
 
@@ -2696,7 +2718,7 @@ values are in the conf's comments.
 - **With an edge node** (plans/archive/Edge-Node2.md §4.4): each member's outbox is one queue for the pool (any linked member
   sends an item, the items of a key in order, each once) and an item from the edge node is applied once whichever
   member it reaches. One member sends replication and keeps the edge node's call media and SIP rows: the one holding
-  the lock row `EdgeSenderLock` (claimed while its link is up, taken over 30 seconds after it stops renewing, let go
+  the `EdgeSender` lease in `NamedLock` (claimed while its link is up, taken over 30 seconds after it stops renewing, let go
   when it stops). The others send it their change notes on the cluster topic `edge-replica-note`; a new sender sends
   each replicated set whole.
 
@@ -3154,7 +3176,7 @@ every package; the manager's end needs `instances` too). The instance opens no p
 - **Pairing.** A provision gives the new container its one-time token as the file `/run/secrets/moqui-pairing-token`
   (`manage@token-file`), never in its environment, labels or command. It works once, within 15 minutes, for that
   instance only: the manager finds the row by the token's SHA-256, checks it in constant time, clears it, and pins the
-  instance's link key and bundle key on the row (`linkKeyFingerprint`, `linkBundleKey`). An instance the manager did
+  instance's link key and bundle key on the row (`linkKeyHash`, `linkBundleKey` on `AppInstancePairing`). An instance the manager did
   not make (an existing server being adopted) pairs with a code made on its page in System › Instances (*Make a pairing
   code*, `create#InstancePairingCode`), shown once with the manager's address and link key fingerprint; on the instance
   `org.moqui.dev.InstanceLinkServices.pair#Manager` (`url`, `pin`, `code`, INSTANCE_ADMIN) pairs and dials. What the
@@ -3177,7 +3199,7 @@ every package; the manager's end needs `instances` too). The instance opens no p
   runs only on a link whose "unsealed" the manager took: it unsealed the instance on that link by transit, or the
   instance proved on it that it holds its root key, by a signature over the link's generation and a challenge of the
   manager's with an Ed25519 key derived from the root key (`moqui_core::seal::unsealed_proof_seed`), whose public half
-  the manager pinned (`AppInstance.unsealProofKey`). A claim with neither is taken as sealed, and the command is refused
+  the manager pinned (`AppInstanceSeal.unsealProofKey`). A claim with neither is taken as sealed, and the command is refused
   ("taken as sealed"). The manager pins that key from the root key it unwraps at a transit unseal (`unsealProofTrust`
   transit); for an environment whose method it does not unseal (tpm, passphrase, shamir) it takes the key the instance
   gives on its first unsealed link (first-use: nothing the manager holds checks that first one, so whoever held a new
@@ -3471,7 +3493,10 @@ whose `component-dir` is not named `components` (Moqui Java's `runtime/component
 | Hazelcast for a cluster | The shared database and HTTPS between members |
 | `JAVA_TOOL_OPTIONS` heap sizing | No JVM, so no heap to size |
 
-Component and data changes for a Java deployment are in [Moqui-Java-Migration.md](dev/Moqui-Java-Migration.md).
+Component and data changes for a Java deployment are in [Moqui-Java-Migration.md](dev/Moqui-Java-Migration.md). A Java
+database is not upgraded in place: it is frozen, rehearsed with `./moq import-rehearsal` and imported into a clean target
+([Moving a Moqui Java database](dev/Moqui-Java-Migration.md#moving-a-moqui-java-database)), with the write cutoff and the
+recovery of [The cutover](dev/Moqui-Java-Migration.md#the-cutover).
 
 ## Directory layout
 

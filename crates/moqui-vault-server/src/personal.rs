@@ -325,7 +325,7 @@ pub(crate) fn key_check_json(row: &EntityValue) -> Json {
         "checked_key_id": field(row, "checkedKeyId"), "checked_user_id": field(row, "checkedUserId"),
         "checked_encrypt": field(row, "checkedEncrypt"),
         "checked_verify": field(row, "checkedVerify"),
-        "checked_at": crate::common::int_field(row, "checkedAt"), "signature": field(row, "signature"),
+        "checked_at": crate::common::int_field(row, "checkedMillis"), "signature": field(row, "signature"),
     });
     shaped["keyCheckId"] = json!(field(row, "keyCheckId"));
     shaped
@@ -374,7 +374,7 @@ fn store_key_check(params: &Params, facade: &EntityFacade) -> Out {
     row.set("checkedUserId", Value::string(&check.checked_user_id));
     row.set("checkedEncrypt", Value::string(hex(&check.checked_encrypt)));
     row.set("checkedVerify", Value::string(hex(&check.checked_verify)));
-    row.set("checkedAt", Value::I64(check.checked_at));
+    row.set("checkedMillis", Value::I64(check.checked_at));
     row.set("signature", Value::string(hex(&check.signature)));
     row.set("createdDate", now());
     row.create(facade)?;

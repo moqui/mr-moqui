@@ -133,8 +133,14 @@ fn an_account_its_local_node_marked_full_is_answered_452() {
             "node-a",
             ACCOUNT,
             json!({"emailAccountId": "101"}),
-            json!({"emailAddress": "full@example.com", "accountKindEnumId": "EakHosted", "statusId": "EasActive",
-                "quotaFullDate": "2026-11-17 10:00:00.000"}),
+            json!({"emailAddress": "full@example.com", "accountKindEnumId": "EakHosted", "statusId": "EasActive"}),
+        ),
+        // the mark is the account's sync state (EmailAccountSync), replicated beside it
+        copy(
+            "node-a",
+            "moqui.basic.email.EmailAccountSync",
+            json!({"emailAccountId": "101"}),
+            json!({"quotaFullDate": "2026-11-17 10:00:00.000"}),
         ),
         copy(
             "node-a",

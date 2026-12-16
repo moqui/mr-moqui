@@ -76,9 +76,9 @@ spec({
         make("moqui.xmpp.XmppFastToken", {fastTokenId: "SPEC_RVA_FAST", userId: targetId, appPasswordId: "SPEC_RVA_APP",
             userAgentId: "spec-agent", mechanism: "HT-SHA-256-NONE", token: "x", createdDate: now,
             expireDate: later})
-        make("moqui.monitor.IngestKey", {keyId: "SPEC_RVA_INGEST", userId: targetId, source: "spec", createdDate: now, revoked: "N"})
-        make("moqui.security.public.DelegatedSession", {delegationId: "SPEC_RVA_DELEGATION", userId: targetId, tokenHash: "spec-rva",
-            issuedAt: now, expiresAt: later})
+        make("moqui.monitor.IngestKey", {ingestKeyId: "SPEC_RVA_INGEST", userId: targetId, source: "spec", createdDate: now, revoked: "N"})
+        make("moqui.security.public.DelegatedSession", {delegatedSessionId: "SPEC_RVA_DELEGATION", userId: targetId, tokenHash: "spec-rva",
+            createdDate: now, expireDate: later})
         make("moqui.service.job.ServiceJob", {jobName: JOB, serviceName: "org.moqui.impl.ServerServices.clean#PrintJobData",
             cronExpression: "0 0 3 * * ?", paused: "N"})
     },
@@ -86,8 +86,8 @@ spec({
         ec.artifactExecution.disableAuthz()
         for (const [entityName, field, id] of [
             ["moqui.service.job.ServiceJob", "jobName", JOB],
-            ["moqui.security.public.DelegatedSession", "delegationId", "SPEC_RVA_DELEGATION"],
-            ["moqui.monitor.IngestKey", "keyId", "SPEC_RVA_INGEST"],
+            ["moqui.security.public.DelegatedSession", "delegatedSessionId", "SPEC_RVA_DELEGATION"],
+            ["moqui.monitor.IngestKey", "ingestKeyId", "SPEC_RVA_INGEST"],
             ["moqui.xmpp.XmppFastToken", "fastTokenId", "SPEC_RVA_FAST"],
             ["moqui.security.UserSshKey", "sshKeyId", "SPEC_RVA_SSH"],
             ["moqui.security.UserAppPassword", "appPasswordId", "SPEC_RVA_APP"],
@@ -116,8 +116,8 @@ feature("revoke#AllAccess needs both permissions and a recent sign-in, then ends
                 app: one("moqui.security.UserAppPassword", {appPasswordId: "SPEC_RVA_APP"}).revokedDate != null,
                 ssh: one("moqui.security.UserSshKey", {sshKeyId: "SPEC_RVA_SSH"}).thruDate != null,
                 fast: Number(one("moqui.xmpp.XmppFastToken", {fastTokenId: "SPEC_RVA_FAST"}).expireDate) <= Date.now(),
-                ingest: one("moqui.monitor.IngestKey", {keyId: "SPEC_RVA_INGEST"}).revoked == "Y",
-                delegation: one("moqui.security.public.DelegatedSession", {delegationId: "SPEC_RVA_DELEGATION"}).revokedAt != null,
+                ingest: one("moqui.monitor.IngestKey", {ingestKeyId: "SPEC_RVA_INGEST"}).revoked == "Y",
+                delegation: one("moqui.security.public.DelegatedSession", {delegatedSessionId: "SPEC_RVA_DELEGATION"}).revokedDate != null,
                 job: one("moqui.service.job.ServiceJob", {jobName: JOB}).paused == "Y",
                 loggedOut: one("moqui.security.UserAccount", {userId: targetId}).hasLoggedOut == "Y",
                 operatorIn: one("moqui.security.UserAccount", {userId: operatorId}).hasLoggedOut != "Y"

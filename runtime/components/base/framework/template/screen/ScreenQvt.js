@@ -1619,7 +1619,7 @@
             if (cfg.headerDialog) {
                 const summaries = (cfg.summaryFields || []).map((field) => {
                     const value = field.summary ? field.summary() : "";
-                    return value ? '<span style="white-space:nowrap;"><strong>' + t(field.title()) + ':</strong> <span class="text-positive">' + t(value) + '</span></span>' : "";
+                    return value ? "<span" + A(Object.assign({ style: "white-space:nowrap;" }, aiOffAttrs(field.aiOff ? field.name : null))) + "><strong>" + t(field.title()) + ':</strong> <span class="text-positive">' + t(value) + '</span></span>' : "";
                 }).filter(Boolean);
                 w('<div class="form-list-filter-summary text-center q-pa-sm" style="font-weight:normal;">' + summaries.join(" "));
                 if (summaries.length) {
@@ -1774,7 +1774,8 @@
             w('<div role="columnheader" class="th text-left">');
             column.forEach((f) => {
                 const align = f.align && f.align !== "left" ? f.align : null;
-                let out = '<div><div class="' + cls("form-title", f.headerStyle || null, align === "center" ? "text-center" : align === "right" ? "text-right" : null) + '">' + t(f.submit ? "" : f.title());
+                // the name of a column kept from AI, so that the page's Assist knows it with no row or find field there
+                let out = "<div" + (f.aiOff ? ' data-ai-name="' + e(f.name) + '"' : "") + '><div class="' + cls("form-title", f.headerStyle || null, align === "center" ? "text-center" : align === "right" ? "text-right" : null) + '">' + t(f.submit ? "" : f.title());
                 if (f.orderBy) {
                     const insensitive = f.orderBy === "case-insensitive";
                     const current = String(ctx("orderByField") || "").split(",").map(parseOrder)
@@ -1793,7 +1794,7 @@
                 out += "</div>";
                 w(out);
                 if (f.find && !cfg.headerDialog) {
-                    w('<div class="' + cls("form-header-field", f.headerStyle || null) + '">');
+                    w("<div" + A(Object.assign({ class: cls("form-header-field", f.headerStyle || null) }, aiOffAttrs(f.aiOff ? f.name : null))) + ">");
                     f.find();
                     w("</div>");
                 }
@@ -2865,6 +2866,7 @@
                 "headerStyle": ${noL10n(headerField ? attr(headerField, "container-style") : "")},
                 "orderBy": ${lit(orderBy)},
                 "sub": ${attr(field, "aggregate") === "sub-list"},
+                ${aiOff(field) ? '"aiOff": true,' : ""}
                 ${Number(attr(field, "priority")) > 0 ? `"priority": ${Number(attr(field, "priority"))},` : ""}
                 "input": ${S.takesInput(field)},
                 "inputRows": ${JSON.stringify(["first", "second", "last"].filter((kind) => S.takesInput(field, kind + "-row-field")))},
@@ -2988,7 +2990,7 @@
                     ${fields.filter((field) => !S.listFieldHiddenWidget(field)).map((field) => `{"name": ${lit(attr(field, "name"))}, "title": () => ${titleCode(S.headerSub(field))}, "summary": ${summaryCode(field)}${attr(field, "hide") ? `, "hide": () => (${raw(attr(field, "hide"))})` : ""}}`).join(",\n")}
                 ],
                 "summaryFields": [
-                    ${fields.map((field) => `{"name": ${lit(attr(field, "name"))}, "title": () => ${titleCode(S.headerSub(field))}, "summary": ${summaryCode(field)}}`).join(",\n")}
+                    ${fields.map((field) => `{"name": ${lit(attr(field, "name"))}, "title": () => ${titleCode(S.headerSub(field))}, ${aiOff(field) ? '"aiOff": true, ' : ""}"summary": ${summaryCode(field)}}`).join(",\n")}
                 ],
                 "finalCells": [
                     ${finalCells.join(",\n")}

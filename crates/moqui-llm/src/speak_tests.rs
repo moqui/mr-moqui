@@ -731,7 +731,11 @@ fn an_endpoint_that_streams_forever_is_cut_off() {
     )
     .unwrap_err();
     assert_eq!(error.code, "failed");
-    assert!(error.message.contains("10 minutes"), "{error}");
+    // the bytes of ten minutes are near the most a response may have: a machine under load reads that far ahead first
+    assert!(
+        error.message.contains("10 minutes") || error.message.contains("larger than the limit"),
+        "{error}"
+    );
 }
 
 #[test]

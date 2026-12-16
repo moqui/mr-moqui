@@ -342,11 +342,10 @@ pub(crate) fn is_dtype_name(name: &str) -> bool {
     parse_dtype(name).is_ok()
 }
 
-/// The device named (`cpu`, `metal`, `cuda:1`, `vulkan`, `auto`) of the session's engine; the session's own when it is
-/// the same.
+/// The device named (`cpu`, `metal`, `cuda:1`, `vulkan`, `auto`); the session's own when it is the same.
 pub(crate) fn parse_device(ml: &Ml, name: &str) -> Res<Device> {
     let kind = crate::device::DeviceKind::parse(name).map_err(crate::Error::from)?;
-    let device = crate::device::device(ml.env.device.engine(), kind)?;
+    let device = crate::device::device(kind)?;
     if device.same_device(&ml.env.device) {
         return Ok(ml.env.device.clone());
     }
@@ -471,8 +470,8 @@ pub(crate) fn tensor_to_typed(s: &mut Scope<'_>, t: &Tensor) -> Res<Value> {
     if cpu.dtype() != dtype {
         cpu = cpu.to_dtype(dtype).map_err(fail)?;
     }
-    // the candle escape: one copy from candle's CPU storage into the new buffer (a GPU's or Burn's tensor is read into
-    // a candle CPU tensor first)
+    // the candle escape: one copy from candle's CPU storage into the new buffer (a GPU's tensor is read into a candle
+    // CPU tensor first)
     let mut cpu = cpu.to_host_candle().map_err(fail)?;
     if !cpu.is_contiguous() {
         cpu = cpu.contiguous().map_err(|e| fail(e.into()))?;

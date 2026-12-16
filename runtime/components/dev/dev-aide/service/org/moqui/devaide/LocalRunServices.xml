@@ -33,7 +33,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="note"/>
         </out-parameters>
     </service>
-    <service verb="start" noun="LocalRun" type="rust" location="dev_aide::local_run::start_local_run" allow-remote="false">
+    <service verb="start" noun="LocalRun" type="rust" location="dev_aide::local_run::start_local_run" allow-remote="false" outside-effect="process">
         <description>Run one job (pipeline, job, matrixKey: one combination of a matrix job, the first by default) of
             the working tree's ci.xml in a new host session of the Terminal, in the working tree: its steps in order as
             the job runs them (sh -c each, stopping at one that fails unless continue-on-error), with its variables and
@@ -81,7 +81,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="timedOut" type="Boolean"/>
         </out-parameters>
     </service>
-    <service verb="stop" noun="LocalRun" type="rust" location="dev_aide::local_run::stop_local_run" allow-remote="false">
+    <service verb="stop" noun="LocalRun" type="rust" location="dev_aide::local_run::stop_local_run" allow-remote="false" outside-effect="process">
         <description>A run in the job's image of the current user's removed, running or not; one still being made is
             stopped and removed once it is.</description>
         <in-parameters><parameter name="runId" required="true"/></in-parameters>
@@ -89,7 +89,7 @@ along with this software (see the LICENSE.md file). If not, see
     </service>
 
     <!-- Rebuild from the app (plans/archive/design-dev-aide.md 6.5), src/rebuild.rs. -->
-    <service verb="rebuild" noun="Server" type="rust" location="dev_aide::rebuild::rebuild_server" allow-remote="false">
+    <service verb="rebuild" noun="Server" type="rust" location="dev_aide::rebuild::rebuild_server" allow-remote="false" outside-effect="process">
         <description>./moq build of the package this server runs (--debug for target/debug/moqui, and so on), typed into
             a new host session of the Terminal in the checkout as exec ./moq build, so the session ends with the build's
             exit status. The full tier's, audited (DAA_BUILD, with the Terminal's refusal when it opened nothing); only on

@@ -32,7 +32,7 @@ along with this software (see the LICENSE.md file). If not, see
         </out-parameters>
     </service>
     <service verb="start" noun="LoadRun" type="rust" location="moqui_host::load_runner::start_load_run"
-            allow-remote="false" transaction="ignore">
+            allow-remote="false" transaction="ignore" outside-effect="process">
         <description>Start a load script on threads of this server and answer its runId; the run goes on after this
             returns. Refuses a location that is not a load script of a loaded component, a target that is not allowed
             (this server, loopback, a prefix in load-runner@targets, or any URL on a dev instance; plain http to another
@@ -54,7 +54,7 @@ along with this software (see the LICENSE.md file). If not, see
         <out-parameters><parameter name="runId"/></out-parameters>
     </service>
     <service verb="stop" noun="LoadRun" type="rust" location="moqui_host::load_runner::stop_load_run"
-            allow-remote="false" transaction="ignore">
+            allow-remote="false" transaction="ignore" outside-effect="process">
         <description>Stop a running load: after each user's current iteration, or with now before each user's next
             request. Its result is written as stopped. A run that is not running on this server is refused with that
             reason (another node, or already finished).</description>
@@ -64,7 +64,7 @@ along with this software (see the LICENSE.md file). If not, see
         </in-parameters>
     </service>
     <service verb="update" noun="LoadRunUsers" type="rust" location="moqui_host::load_runner::update_load_run_users"
-            allow-remote="false" transaction="ignore">
+            allow-remote="false" transaction="ignore" outside-effect="process">
         <description>Change a running scenario's target from now on, in place of the rest of its stages (plans/archive/LoadRunner.md
             L6): users, a closed scenario's users at once (those above it finish their iteration and wait; more start
             for a higher one) or a rate scenario's most at once; or rate, a rate scenario's iterations started per
@@ -115,13 +115,13 @@ along with this software (see the LICENSE.md file). If not, see
         <out-parameters><parameter name="result" type="Map"/></out-parameters>
     </service>
     <service verb="delete" noun="LoadRun" type="rust" location="moqui_host::load_runner::delete_load_run"
-            allow-remote="false" transaction="ignore">
+            allow-remote="false" transaction="ignore" outside-effect="resource">
         <description>Delete a finished run's directory. A running load is refused; stop it first.</description>
         <in-parameters><parameter name="runId" required="true"/></in-parameters>
         <out-parameters><parameter name="deleted" type="Boolean"/></out-parameters>
     </service>
     <service verb="import" noun="LoadRunResult" type="rust" location="moqui_host::load_runner::import_load_run_result"
-            allow-remote="false" transaction="ignore">
+            allow-remote="false" transaction="ignore" outside-effect="resource">
         <description>Keep a result from another machine (moqui test-load's result file) as a run of its own, in a new
             directory, with label when given. Its run.user is the importer, with the file's kept as run.importedUser;
             its script and target are only shown, and Run again resolves and checks them anew. A text that is not a load

@@ -162,7 +162,7 @@ feature("a device Chat made by itself counts once used on a later day or verifie
         const sameDay = ask(A, [E])
         const marked = deviceRow(E, auto).madeAutomatically
         // seen on a later day than it was made: it counts
-        setDates(E, auto, {createdDate: new Date(Date.now() - 2 * day), lastSeenDate: new Date(Date.now() - 1000)})
+        setDates(E, auto, {lastSeenDate: new Date(Date.now() + 2 * day)})
         const laterDay = ask(A, [E])
         // F's automatic device of today, verified by F: it counts
         const fAuto = device(F, "f-auto", true, true)
@@ -204,7 +204,8 @@ feature("the 50 devices a user may hold count only those seen in the last 90 day
             for (let i = 0; i < 50; i++) {
                 const row = ec.entity.makeValue("moqui.chat.ChatDevice")
                 row.setFields({userId: F, deviceId: "OLDDEVICE" + String(i).padStart(2, "0"), displayName: "Old " + i, listRevision: 1,
-                    createdDate: new Date(Date.now() - 200 * day), lastSeenDate: new Date(Date.now() - 100 * day)}, true, null, null)
+                    lastSeenDate: new Date(Date.now() - 100 * day)}, true, null, null)
+                row.set("createdDate", new Date(Date.now() - 200 * day))
                 row.create()
             }
         })

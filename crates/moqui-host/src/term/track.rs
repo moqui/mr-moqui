@@ -69,6 +69,17 @@ impl Modes {
     }
 }
 
+/// An OSC 133 mark in one read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Mark {
+    pub kind: char,
+    /// The offset in the read just after its sequence.
+    #[cfg_attr(not(feature = "devtools"), allow(dead_code))]
+    pub at: usize,
+    /// The exit status a D gave.
+    pub status: Option<i32>,
+}
+
 /// What a program said about itself in one read.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Changes {
@@ -87,14 +98,17 @@ pub(crate) struct Changes {
     /// Progress in percent; `Some(None)` when it was cleared.
     pub progress: Option<Option<u8>>,
     /// OSC 133 marks seen: 'A' prompt, 'B' input, 'C' command, 'D' finished.
-    pub marks: Vec<char>,
-    /// The exit status OSC 133;D gave.
-    pub exit_status: Option<i32>,
+    pub marks: Vec<Mark>,
     /// The points at rest in the read, as offsets into it, with the modes in force there.
     pub rests: Vec<(usize, Modes)>,
 }
 
 impl Changes {
+    /// The last mark of `kind` in the read.
+    pub fn mark(&self, kind: char) -> Option<&Mark> {
+        self.marks.iter().rev().find(|mark| mark.kind == kind)
+    }
+
     /// Anything a client is told of beside the bytes.
     pub fn any(&self) -> bool {
         self.title.is_some()
@@ -138,6 +152,8 @@ pub(crate) struct Tracker {
     modes: Modes,
     /// Bytes since the last rest point.
     since_rest: u64,
+    /// The offset in this read just after the byte now read.
+    at: usize,
 }
 
 impl Tracker {
@@ -153,6 +169,7 @@ impl Tracker {
     pub fn feed(&mut self, bytes: &[u8]) -> Changes {
         let mut changes = Changes::default();
         for (at, &byte) in bytes.iter().enumerate() {
+            self.at = at + 1;
             self.step(byte, &mut changes);
             self.since_rest += 1;
             if self.state == State::Ground && self.utf8_left == 0 && (byte == b'\n' || self.since_rest >= REST_EVERY) {
@@ -309,19 +326,24 @@ impl Tracker {
             }
             "133" => {
                 let mut parts = rest.split(';');
-                if let Some(mark) = parts.next().and_then(|mark| mark.chars().next()) {
-                    changes.marks.push(mark);
-                    match mark {
+                if let Some(kind) = parts.next().and_then(|mark| mark.chars().next()) {
+                    let mut status = None;
+                    match kind {
                         // a prompt after a command keeps the command's done or error on the dot
                         'A' if !matches!(changes.status.as_deref(), Some("done" | "error")) => {}
                         'C' => changes.status = Some("working".to_string()),
                         'D' => {
                             let exit = parts.next().and_then(|code| code.trim().parse::<i32>().ok());
-                            changes.exit_status = exit;
+                            status = exit;
                             changes.status = Some(if exit.unwrap_or(0) == 0 { "done" } else { "error" }.to_string());
                         }
                         _ => {}
                     }
+                    changes.marks.push(Mark {
+                        kind,
+                        at: self.at,
+                        status,
+                    });
                 }
             }
             "7501" => self.program_status(rest, changes),

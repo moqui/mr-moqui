@@ -147,6 +147,8 @@ impl TurnSeen {
         });
         json!({
             "say": self.say,
+            "runId": self.run_id,
+            "compactions": self.compactions,
             "state": self.state,
             "answer": self.answer,
             "invented": self.invented,
@@ -177,7 +179,7 @@ fn observe_quietly(facade: &EntityFacade, conversation_id: &str, run_id: &str, s
     let run = load_run(facade, run_id)?.ok_or_else(|| Error::new(format!("there is no agent run {run_id}")))?;
     let run_row = facade
         .find("moqui.agent.AgentRun")?
-        .eq("runId", Value::string(run_id))
+        .eq("agentRunId", Value::string(run_id))
         .disable_authz()
         .one()?;
     let mut turn = TurnSeen {
@@ -209,7 +211,7 @@ fn observe_quietly(facade: &EntityFacade, conversation_id: &str, run_id: &str, s
     // every call of the run, the side calls among them
     for row in facade
         .find("moqui.llm.LlmCall")?
-        .eq("runId", Value::string(run_id))
+        .eq("agentRunId", Value::string(run_id))
         .disable_authz()
         .list()?
         .values()
@@ -228,7 +230,7 @@ fn observe_quietly(facade: &EntityFacade, conversation_id: &str, run_id: &str, s
     // the steps, for the finish and usage of each reply
     let steps = facade
         .find("moqui.agent.AgentRunStep")?
-        .eq("runId", Value::string(run_id))
+        .eq("agentRunId", Value::string(run_id))
         .order_by("stepSeq", false)
         .disable_authz()
         .list()?;
@@ -252,26 +254,26 @@ fn observe_quietly(facade: &EntityFacade, conversation_id: &str, run_id: &str, s
     // the messages of the run and their parts
     let messages = facade
         .find("moqui.agent.AgentMessage")?
-        .eq("runId", Value::string(run_id))
+        .eq("agentRunId", Value::string(run_id))
         .order_by("messageSeq", false)
         .disable_authz()
         .list()?;
     let ids: Vec<Value> = messages
         .values()
         .iter()
-        .filter_map(|row| text_of(row, "messageId"))
+        .filter_map(|row| text_of(row, "agentMessageId"))
         .map(Value::string)
         .collect();
     let mut parts_of: HashMap<String, Vec<PartRow>> = HashMap::new();
     if !ids.is_empty() {
         let parts = facade
             .find("moqui.agent.AgentMessagePart")?
-            .condition(Condition::is_in("messageId", ids))
+            .condition(Condition::is_in("agentMessageId", ids))
             .disable_authz()
             .list()?;
         for row in parts.values() {
             parts_of
-                .entry(text_of(row, "messageId").unwrap_or_default())
+                .entry(text_of(row, "agentMessageId").unwrap_or_default())
                 .or_default()
                 .push(PartRow {
                     seq: int_of(row, "partSeq").unwrap_or(0),
@@ -290,7 +292,7 @@ fn observe_quietly(facade: &EntityFacade, conversation_id: &str, run_id: &str, s
     for message in messages.values() {
         let role = text_of(message, "role").unwrap_or_default();
         let mut parts = parts_of
-            .remove(&text_of(message, "messageId").unwrap_or_default())
+            .remove(&text_of(message, "agentMessageId").unwrap_or_default())
             .unwrap_or_default();
         parts.sort_by_key(|part| part.seq);
         match role.as_str() {
@@ -337,7 +339,7 @@ fn observe_quietly(facade: &EntityFacade, conversation_id: &str, run_id: &str, s
     // the tool calls in the order they were asked for
     let calls = facade
         .find("moqui.agent.AgentToolCall")?
-        .eq("runId", Value::string(run_id))
+        .eq("agentRunId", Value::string(run_id))
         .order_by("stepSeq", false)
         .order_by("toolCallId", false)
         .disable_authz()
@@ -387,7 +389,7 @@ fn observe_quietly(facade: &EntityFacade, conversation_id: &str, run_id: &str, s
     // the approvals the run asked for, in order
     let approvals = facade
         .find("moqui.agent.AgentApproval")?
-        .eq("runId", Value::string(run_id))
+        .eq("agentRunId", Value::string(run_id))
         .order_by("createdDate", false)
         .disable_authz()
         .list()?;
@@ -398,6 +400,10 @@ fn observe_quietly(facade: &EntityFacade, conversation_id: &str, run_id: &str, s
         .collect();
     for row in approvals.values() {
         let view = crate::approval::ApprovalView::of(row);
+        // a plan to approve is no write, and neither is a plan's file, which Plan writes with no card
+        if view.target_kind == crate::approval::TargetKind::Plan || view.decision_channel.as_deref() == Some("mode") {
+            continue;
+        }
         turn.held.push(HeldWrite {
             tool: tools_of.get(&view.tool_call_id).cloned().unwrap_or_default(),
             transition: view

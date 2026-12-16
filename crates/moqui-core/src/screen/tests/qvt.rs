@@ -307,7 +307,8 @@ fn a_nav_card_is_one_link_with_its_text_links() {
         (
             "html-print",
             vec![
-                r#"<div class="nav-card"><span class="nav-card-title">Orders</span>: Find {{x}} &amp; open orders</div>"#,
+                // the print document is HTML (a PDF's Chromium reads the reference as the brace)
+                r#"<div class="nav-card"><span class="nav-card-title">Orders</span>: Find &#123;&#123;x}} &amp; open orders</div>"#,
                 r#"<div class="nav-card"><span class="nav-card-title">Late</span></div>"#,
             ],
         ),
@@ -726,6 +727,174 @@ fn request_text_that_looks_like_an_interpolation_is_not_one() {
         out.contains("<span class=\"text-inline\">&#123;&#123;literal}}</span>"),
         "{out}"
     );
+}
+
+/// The errors standing after a section's or a screen's actions are written in place of its widgets, and they quote what
+/// the request sent, so a `{{ }}` in a parameter is text there and not an expression of the page's template.
+#[test]
+fn a_request_value_quoted_in_an_actions_error_is_not_an_interpolation() {
+    let dir = std::env::temp_dir().join(format!("moqui-qvt-action-error-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("Root")).unwrap();
+    let write = |path: &str, text: &str| std::fs::write(dir.join(path), text).unwrap();
+    let actions = r#"<actions><script>ec.message.addError('Value entered (' + when + ') is not a date')</script></actions>
+            <widgets><label text="inside"/></widgets>"#;
+    write(
+        "Root.xml",
+        r#"<screen require-authentication="false"><subscreens default-item="Section"/>
+            <widgets><subscreens-active/></widgets></screen>"#,
+    );
+    write(
+        "Root/Section.xml",
+        &format!(
+            r#"<screen require-authentication="false"><widgets>
+            <label text="before"/><section name="Dated">{actions}</section></widgets></screen>"#
+        ),
+    );
+    write(
+        "Root/Whole.xml",
+        &format!(r#"<screen require-authentication="false">{actions}</screen>"#),
+    );
+    let root = dir.join("Root.xml").to_string_lossy().into_owned();
+    let render = |mode: &str, path: &str| {
+        // a context of its own, as a request has: an error stands in the context it was added in
+        let context = ExecutionContextFactory::test_context();
+        make_render(context.factory())
+            .root_screen(root.clone())
+            .screen_path(path)
+            .render_mode(mode)
+            .parameters(BTreeMap::from([("when".to_string(), Value::string("<b>{{7*191}}"))]))
+            .render()
+            .unwrap_or_else(|err| panic!("{path}: {err}"))
+            .body_text()
+    };
+    for path in ["/Section.qvt", "/Whole.qvt"] {
+        let out = render("qvt", path);
+        assert!(!out.contains("inside"), "{path}: {out}");
+        assert!(
+            out.contains("Value entered (&lt;b&gt;&#123;&#123;7*191}}) is not a date"),
+            "{path}: {out}"
+        );
+        assert_compiles(&[path.to_string()], &[out]);
+    }
+    // an html page has the same text, where the reference reads as the brace it stands for
+    let html = render("html", "/Whole");
+    assert!(
+        html.contains("Value entered (&lt;b&gt;&#123;&#123;7*191}}) is not a date"),
+        "{html}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The other text the framework writes in place of widgets or around them in a qvt page is not an interpolation either: the
+/// title of a screen that is not offered, and a render-mode text with `encode="true"`, from a file or inline.
+#[test]
+fn the_framework_text_of_a_qvt_page_is_not_an_interpolation() {
+    let dir = std::env::temp_dir().join(format!("moqui-qvt-text-braces-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("Root")).unwrap();
+    let write = |path: &str, text: &str| std::fs::write(dir.join(path), text).unwrap();
+    write("Root/Asked.fancy", "asked for ${when}");
+    write(
+        "Root.xml",
+        r#"<screen require-authentication="false"><subscreens default-item="Text"/>
+            <widgets><subscreens-active/></widgets></screen>"#,
+    );
+    write(
+        "Root/Hidden.xml",
+        r#"<screen require-authentication="false" default-menu-title="Stock {{7*191}}">
+            <condition><expression>false</expression></condition><widgets><label text="inside"/></widgets></screen>"#,
+    );
+    let asked = dir.join("Root/Asked.fancy").to_string_lossy().into_owned();
+    write(
+        "Root/Text.xml",
+        &format!(
+            r#"<screen require-authentication="false"><widgets>
+            <render-mode><text type="qvt,html" location="{asked}" encode="true"/></render-mode>
+            <render-mode><text type="qvt,html" template="false" encode="true">inline {{{{7*191}}}}</text></render-mode>
+        </widgets></screen>"#
+        ),
+    );
+    let root = dir.join("Root.xml").to_string_lossy().into_owned();
+    let context = ExecutionContextFactory::test_context();
+    let render = |mode: &str, path: &str| {
+        make_render(context.factory())
+            .root_screen(root.clone())
+            .screen_path(path)
+            .render_mode(mode)
+            .parameters(BTreeMap::from([("when".to_string(), Value::string("<b>{{7*191}}"))]))
+            .render()
+            .unwrap_or_else(|err| panic!("{path}: {err}"))
+            .body_text()
+    };
+    let hidden = render("qvt", "/Hidden.qvt");
+    let text = render("qvt", "/Text.qvt");
+    for (out, expected) in [
+        (&hidden, "Stock &#123;&#123;7*191}} is not offered here."),
+        (&text, "asked for &lt;b&gt;&#123;&#123;7*191}}"),
+        (&text, "inline &#123;&#123;7*191}}"),
+    ] {
+        assert!(out.contains(expected), "{expected} in {out}");
+    }
+    assert_compiles(&["hidden".to_string(), "text".to_string()], &[hidden, text]);
+    // html has the same text, where the reference reads as the brace it stands for
+    assert!(render("html", "/Hidden").contains("Stock &#123;&#123;7*191}} is not offered here."));
+    let html = render("html", "/Text");
+    assert!(
+        html.contains("asked for &lt;b&gt;&#123;&#123;7*191}}") && html.contains("inline &#123;&#123;7*191}}"),
+        "{html}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Stored text that a screen's own qvt markup writes, through `WebUtilities.encodeHtml`, `sri.encodeHtml` or the escape
+/// of an `.html.fancy` template, is text in the page and not an expression of its Vue template, in the text between tags
+/// and in an attribute; a bound attribute's value, JSON for one, reads back as it was written.
+#[test]
+fn stored_text_a_screen_writes_in_its_qvt_markup_is_not_an_interpolation() {
+    let dir = std::env::temp_dir().join(format!("moqui-qvt-stored-braces-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let write = |path: &str, text: &str| std::fs::write(dir.join(path), text).unwrap();
+    write(
+        "Name.html.fancy",
+        r#"<span class="fancy" title="${name}">${name}</span>"#,
+    );
+    let fancy = dir.join("Name.html.fancy").to_string_lossy().into_owned();
+    write(
+        "Root.xml",
+        &format!(
+            r#"<screen require-authentication="false">
+            <actions><set field="name" value="&lt;b&gt;{{{{7*191}}}}"/><set field="item" from="{{label: name}}"/></actions>
+            <widgets><render-mode><text type="qvt"><![CDATA[<span class="web">${{WebUtilities.encodeHtml(name)}}</span>
+                <span class="sri" title="${{sri.encodeHtml(name)}}">${{sri.encodeHtml(name)}}</span>
+                <q-btn @click="pick(${{WebUtilities.encodeHtml(JSON.stringify(item))}})"></q-btn>]]></text></render-mode>
+            <render-mode><text type="qvt" location="{fancy}"/></render-mode></widgets></screen>"#
+        ),
+    );
+    let context = ExecutionContextFactory::test_context();
+    let out = make_render(context.factory())
+        .root_screen(dir.join("Root.xml").to_string_lossy().into_owned())
+        .screen_path("")
+        .render_mode("qvt")
+        .render()
+        .unwrap()
+        .body_text();
+    let stored = "&lt;b&gt;&#123;&#123;7*191}}";
+    for expected in [
+        format!("<span class=\"web\">{stored}</span>"),
+        format!("<span class=\"sri\" title=\"{stored}\">{stored}</span>"),
+        format!("<span class=\"fancy\" title=\"{stored}\">{stored}</span>"),
+        "@click=\"pick(&#123;&quot;label&quot;:&quot;&lt;b&gt;&#123;&#123;7*191}}&quot;})\"".to_string(),
+    ] {
+        assert!(out.contains(&expected), "{expected} in {out}");
+    }
+    assert_compiles(&["stored".to_string()], std::slice::from_ref(&out));
+    // compiled as the client compiles it, nothing is an interpolation and the bound JSON is as it was
+    let code = vue_check::compile_render(&compiler_script(), &format!("<div>{out}</div>")).unwrap();
+    assert!(!code.contains("toDisplayString"), "{code}");
+    assert!(code.contains(r#"pick({"label":"<b>{{7*191}}"})"#), "{code}");
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
@@ -1202,6 +1371,8 @@ fn client_components_are_precompiled() {
             &read("js/WebrootChatJoin.js"),
             &read("js/WebrootFloats.js"),
             &read("js/WebrootAssist.js"),
+            &read("js/WebrootAssistModes.js"),
+            &read("js/WebrootAssistAuto.js"),
             &read("js/WebrootPush.js"),
             &read("js/WebrootExt.js"),
             &read("js/WebrootEmoji.js"),

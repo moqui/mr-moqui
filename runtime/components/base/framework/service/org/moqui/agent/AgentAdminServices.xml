@@ -22,14 +22,16 @@ along with this software (see the LICENSE.md file). If not, see
         <description>The endpoints, models and feature bindings in effect: the llm-facade conf with the LlmEndpoint,
             LlmModel and LlmFeatureBinding rows over it (a row's fields replace the conf's by id). Keys are masked. Each
             entry says where it came from (source: conf, database, or conf and database); a model says whether it can take
-            a call (usable: yes, or why not) and a binding which model it resolves to. problemList names the conf entries
-            and rows that did not read.</description>
+            a call (usable: yes, or why not) and how it did in our test as the judge of Auto-approve (autoApprove), and a
+            binding which model it resolves to. problemList names the conf entries and rows that did not read. judgeNotice
+            says it when the model bound to auto-approve did not pass that test or was not tested; it judges all the same.</description>
         <out-parameters>
             <parameter name="enabled" type="Boolean"/>
             <parameter name="endpointList" type="List"/>
             <parameter name="modelList" type="List"/>
             <parameter name="bindingList" type="List"/>
             <parameter name="problemList" type="List"/>
+            <parameter name="judgeNotice"/>
             <parameter name="limits" type="Map"/>
             <parameter name="contentLog" type="Map"/>
         </out-parameters>
@@ -91,9 +93,9 @@ along with this software (see the LICENSE.md file). If not, see
 
     <service verb="rollup" noun="LlmUsage" type="rust" location="moqui_llm::services::rollup_usage"
             authenticate="false" transaction="ignore">
-        <description>Recompute the LlmUsageDaily rows of usageDate, or of today and the days before it, from LlmCall: a
-            day's rows are replaced whole, each day in its own transaction, and a day that fails does not stop the
-            others. The job rollup_LlmUsage runs it every 15 minutes.</description>
+        <description>Refresh the server rows of LlmUsageDaily from LlmCall for usageDate or for today and the days
+            before it. Preserve native harness rows. Each day runs in its own transaction. A failed day does not stop
+            the remaining days. The job rollup_LlmUsage runs it every 15 minutes.</description>
         <in-parameters>
             <parameter name="usageDate" type="Date"/>
             <parameter name="days" type="Integer" default="1"><description>With no usageDate, the days before today</description></parameter>
@@ -220,8 +222,8 @@ along with this software (see the LICENSE.md file). If not, see
         <description>Make or change an agent (System > LLM > Agents). A field left out keeps its value; one given empty
             takes its default. Each field is checked as the runtime reads it: surfaces, tier, reasoning level, canvas
             dialects (of this server; vue-sfc saves with a warning, the worker renderer not being built), Constitution
-            domains, budgets above 0, Y or N flags, a start path on this server, instructionsLocation a component's
-            Markdown file (it is read into every prompt), a2aSkillsJson a JSON list, the role group and users existing.
+            domains, budgets above 0, Y or N flags, a start path on this server, instructionsLocation and
+            planInstructionsLocation a component's Markdown file (they are read into its prompts), the modes known, a2aSkillsJson a JSON list, the role group and users existing.
             A run-as or chat user other than the caller acts as that account (a trigger may run as any agent's service
             user), so naming one needs ADMIN_LOGIN_AS and an account holding nothing the caller lacks; a change of
             either is logged to moqui.monitor.audit. A new agent's id is a letter, then letters, digits, _ and -.
@@ -235,6 +237,8 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="description"/>
             <parameter name="instructions" allow-html="any"/>
             <parameter name="instructionsLocation"/>
+            <parameter name="modes"><description>The modes a user may choose: manual, plan, auto; empty is manual only</description></parameter>
+            <parameter name="planInstructionsLocation"/>
             <parameter name="roleGroupId"/>
             <parameter name="runAsUserId"/>
             <parameter name="chatUserId"/>
@@ -462,5 +466,98 @@ along with this software (see the LICENSE.md file). If not, see
             refused.</description>
         <in-parameters><parameter name="clientId" required="true"/></in-parameters>
         <out-parameters><parameter name="loginKey"><description>The key, shown this once</description></parameter></out-parameters>
+    </service>
+    <service verb="store" noun="AgentToolPolicy">
+        <description>Create or change one rule of an agent's tool policy (System > LLM > Tools > Policies): a rule names the
+            tool or the pattern it decides, so one with no toolPattern is refused (SEC-AI-87). A new rule goes at
+            sequenceNum, or after the last rule when none is given; a place another rule of the agent holds is refused for
+            a new rule, and for a changed one the two rules trade places (reorder#AgentToolPolicies). Needs AgentAdmin.</description>
+        <in-parameters>
+            <parameter name="agentToolPolicyId"><description>The rule to change; empty for a new one</description></parameter>
+            <parameter name="agentId" required="true"/>
+            <parameter name="sequenceNum" type="Integer"/>
+            <parameter name="toolPattern"/>
+            <parameter name="classificationEnumId"/>
+            <parameter name="approvalModeEnumId"/>
+            <parameter name="allowDestructive"/>
+            <parameter name="callsPerRun" type="Integer"/>
+        </in-parameters>
+        <out-parameters><parameter name="agentToolPolicyId"/></out-parameters>
+        <actions><script><![CDATA[
+            const POLICY = 'moqui.agent.AgentToolPolicy'
+            if (!ec.user.hasPermission('AgentAdmin')) { ec.message.addError(ec.l10n.localize('AgentAdmin is required')); return }
+            const pattern = String(toolPattern ?? '').trim()
+            if (!pattern) { ec.message.addError(ec.l10n.localize('A rule needs a tool pattern: a tool or catalog name, or a pattern with *')); return }
+            // one writer of an agent's order at a time
+            const agent = ec.entity.find('moqui.agent.AgentDefinition').condition('agentId', agentId).forUpdate(true).disableAuthz().one()
+            if (agent == null) { ec.message.addError(ec.l10n.localize('Agent not found')); return }
+            const rules = Array.from(ec.entity.find(POLICY).condition('agentId', agentId).useCache(false).disableAuthz().list())
+            const fields = {toolPattern: pattern, classificationEnumId: classificationEnumId || null, approvalModeEnumId: approvalModeEnumId || null,
+                allowDestructive: allowDestructive || null, callsPerRun: callsPerRun ?? null}
+            const holder = (place) => rules.find((rule) => Number(rule.sequenceNum) === Number(place))
+            if (agentToolPolicyId) {
+                const row = rules.find((rule) => rule.agentToolPolicyId === agentToolPolicyId)
+                if (row == null) { ec.message.addError(ec.l10n.localize('Tool policy rule not found')); return }
+                row.setFields(fields, true, null, null)
+                row.update()
+                if (sequenceNum != null && Number(sequenceNum) !== Number(row.sequenceNum)) {
+                    const other = holder(sequenceNum)
+                    const placeList = [{agentToolPolicyId: row.agentToolPolicyId, sequenceNum: Number(sequenceNum)}]
+                    if (other) placeList.push({agentToolPolicyId: other.agentToolPolicyId, sequenceNum: Number(row.sequenceNum)})
+                    ec.service.sync().name('org.moqui.agent.AgentAdminServices.reorder#AgentToolPolicies').parameters({agentId, placeList}).call()
+                }
+                return
+            }
+            const place = sequenceNum != null ? Number(sequenceNum)
+                : rules.reduce((last, rule) => Math.max(last, Number(rule.sequenceNum) || 0), 0) + 10
+            if (holder(place)) { ec.message.addError(ec.l10n.localize('Another rule of this agent is at that sequence')); return }
+            const row = ec.entity.makeValue(POLICY)
+            row.setSequencedIdPrimary()
+            row.setFields(Object.assign({agentId, sequenceNum: place}, fields), true, null, null)
+            row.create()
+            agentToolPolicyId = row.agentToolPolicyId
+        ]]></script></actions>
+    </service>
+    <service verb="reorder" noun="AgentToolPolicies" no-tx-cache="true">
+        <description>Put rules of an agent's tool policy at new places (placeList: maps of agentToolPolicyId and sequenceNum),
+            the others staying where they are. The order after it is checked whole: two rules at one place are refused. The
+            unique index on the agent and place is checked at each statement, so two rules that trade places cannot be
+            written one after the other: the rules that move go first to free places past the last one, then to their own,
+            all in this service's transaction. Its writes go to the database in that order (no-tx-cache: a transaction cache
+            would hold a rule's two writes as one). Needs AgentAdmin.</description>
+        <in-parameters>
+            <parameter name="agentId" required="true"/>
+            <parameter name="placeList" type="List" required="true"/>
+        </in-parameters>
+        <actions><script><![CDATA[
+            const POLICY = 'moqui.agent.AgentToolPolicy'
+            if (!ec.user.hasPermission('AgentAdmin')) { ec.message.addError(ec.l10n.localize('AgentAdmin is required')); return }
+            const agent = ec.entity.find('moqui.agent.AgentDefinition').condition('agentId', agentId).forUpdate(true).disableAuthz().one()
+            if (agent == null) { ec.message.addError(ec.l10n.localize('Agent not found')); return }
+            const rules = new Map(Array.from(ec.entity.find(POLICY).condition('agentId', agentId).useCache(false).disableAuthz().list())
+                .map((rule) => [rule.agentToolPolicyId, rule]))
+            const wanted = new Map()
+            for (const place of Array.from(placeList || [])) {
+                const id = String(place.agentToolPolicyId ?? '')
+                const number = Number(place.sequenceNum)
+                if (!rules.has(id)) { ec.message.addError(ec.l10n.localize('Tool policy rule not found') + ': ' + id); return }
+                if (!Number.isInteger(number)) { ec.message.addError(ec.l10n.localize('A sequence is a whole number')); return }
+                wanted.set(id, number)
+            }
+            const after = Array.from(rules.values()).map((rule) => wanted.has(rule.agentToolPolicyId) ? wanted.get(rule.agentToolPolicyId) : Number(rule.sequenceNum))
+            if (new Set(after).size !== after.length) { ec.message.addError(ec.l10n.localize('Two rules of this agent would be at one sequence')); return }
+            const moving = Array.from(wanted.entries()).filter(([id, number]) => Number(rules.get(id).sequenceNum) !== number)
+            let free = Math.max(0, ...Array.from(rules.values()).map((rule) => Number(rule.sequenceNum) || 0), ...after)
+            for (const [id] of moving) {
+                const rule = rules.get(id)
+                rule.sequenceNum = ++free
+                rule.update()
+            }
+            for (const [id, number] of moving) {
+                const rule = rules.get(id)
+                rule.sequenceNum = number
+                rule.update()
+            }
+        ]]></script></actions>
     </service>
 </services>

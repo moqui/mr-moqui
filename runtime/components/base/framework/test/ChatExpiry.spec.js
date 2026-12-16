@@ -344,7 +344,7 @@ feature("scheduled send: a message sent at its time takes the room's timer then,
 feature("a room that is gone keeps its live location links for the shares' clean, so the owner's later block still reaches them", {
     when() {
         const key = {chatRoomId: "CHAT_EXPIRY_GONE_ROOM", eventSeq: 1}
-        sys(() => ec.entity.makeValue("moqui.chat.ChatLiveShare").setFields(Object.assign({shareId: "CHAT_EXPIRY_GONE_SHARE", ownerUserId: A,
+        sys(() => ec.entity.makeValue("moqui.chat.ChatLiveShare").setFields(Object.assign({locationShareId: "CHAT_EXPIRY_GONE_SHARE", ownerUserId: A,
             createdDate: ec.user.nowTimestamp}, key), true, null, null).createOrUpdate())
         const round = sys(() => ec.service.sync().name(EXPIRY + "expire#RoomMessages").parameters({chatRoomId: key.chatRoomId, nowMillis: Date.now()}).call() || {})
         const kept = count("moqui.chat.ChatLiveShare", key)

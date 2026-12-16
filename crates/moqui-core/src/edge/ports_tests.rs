@@ -24,7 +24,7 @@ fn open() -> (ExecutionContext, EntityFacade) {
 
 fn paired(facade: &EntityFacade, node: &str, status: &str) {
     let mut row = facade.make_value(CLIENT).unwrap();
-    for (field, value) in [("pairedNodeId", node), ("keyFingerprint", "ab"), ("statusId", status)] {
+    for (field, value) in [("pairedNodeId", node), ("keyHash", "ab"), ("statusId", status)] {
         row.set(field, Value::string(value));
     }
     row.create(facade).unwrap();

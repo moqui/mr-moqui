@@ -141,7 +141,7 @@ spec({
             isBasemap: "Y"
         })
         make("moqui.maps.MapProfile", {
-            profileId: PROFILE,
+            mapProfileId: PROFILE,
             profileName: "Spec keyed",
             basemapLayerId: LAYER,
             viewPermission: PERMISSION,
@@ -158,7 +158,7 @@ spec({
         ec.user.internalLoginUser("john.doe")
         ec.artifactExecution.disableAuthz()
         const del = (entity, field, values) => ec.entity.find(entity).condition(field, "in", values).deleteAll()
-        del("moqui.maps.MapProfile", "profileId", [PROFILE])
+        del("moqui.maps.MapProfile", "mapProfileId", [PROFILE])
         del("moqui.maps.MapLayer", "layerId", [LAYER, LAYER + "_DARK"])
         del("moqui.server.ConnectionCheck", "connectionKey", [PROVIDER])
         del("moqui.maps.MapProvider", "providerId", [PROVIDER])
@@ -331,10 +331,10 @@ feature("outside requests off, a user not offered the profile, a disabled profil
             offline: withConf("maps@external-requests", "false", () => proxy(READER, "/tiles/v3/1/0/0.pbf")),
             other: proxy(OTHER, "/tiles/v3/1/0/0.pbf")
         }
-        change("moqui.maps.MapProfile", {profileId: PROFILE, disabled: "Y"})
+        change("moqui.maps.MapProfile", {mapProfileId: PROFILE, disabled: "Y"})
         fresh()
         out.profileOff = proxy(READER, "/tiles/v3/1/0/0.pbf")
-        change("moqui.maps.MapProfile", {profileId: PROFILE, disabled: "N"})
+        change("moqui.maps.MapProfile", {mapProfileId: PROFILE, disabled: "N"})
         change("moqui.maps.MapLayer", {layerId: LAYER, disabled: "Y"})
         fresh()
         out.layerOff = proxy(READER, "/tiles/v3/1/0/0.pbf")

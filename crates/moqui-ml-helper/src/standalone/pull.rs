@@ -16,14 +16,15 @@
 //! `list`:
 //!
 //! ```text
-//! moqui-ml-helper pull <model-id>... [--config <file>] [--models <dir>]
+//! moqui-ml-helper pull <model-id>... [--vision] [--config <file>] [--models <dir>]
 //! moqui-ml-helper list [--verify] [--config <file>] [--models <dir>]
 //! ```
 //!
 //! `pull` downloads catalog models into the models location (or a model's own files location in the settings, checked
 //! as the server checks one) through the store the server's downloads use (moqui-ml-meta's `Store::fetch` and
 //! `Download`): each file streamed into `<file>.part`, resumed from where it stopped, and put in place only when its
-//! SHA-256 is the catalog's. It runs before any sandbox, as it needs the network, and is a command of its own: `serve`
+//! SHA-256 is the catalog's. `--vision` downloads the models' vision files instead, with which they see images: a model's
+//! own download never takes it along, and says it is there. It runs before any sandbox, as it needs the network, and is a command of its own: `serve`
 //! never downloads. `list` shows each catalog model and whether its files are here (by their sizes; with `--verify`
 //! by their SHA-256 too, changing nothing).
 
@@ -37,18 +38,33 @@ use super::{settings, Flags, Standalone};
 /// The exit code of arguments or settings that do not read (serve's).
 const EXIT_USAGE: i32 = crate::api::cli::EXIT_USAGE;
 
-const PULL_USAGE: &str = "usage: moqui-ml-helper pull <model-id>... [--config <file>] [--models <dir>]";
+const PULL_USAGE: &str = "usage: moqui-ml-helper pull <model-id>... [--vision] [--config <file>] [--models <dir>]";
 const LIST_USAGE: &str = "usage: moqui-ml-helper list [--verify] [--config <file>] [--models <dir>]";
 
-/// The ids and flags after `pull` or `list`, and whether `--verify` was given.
-fn parse(args: &[String]) -> Result<(Vec<String>, Flags, bool), String> {
-    let mut ids = Vec::new();
-    let mut flags = Flags::default();
-    let mut verify = false;
+/// What follows `pull` or `list`.
+#[derive(Default)]
+struct Asked {
+    ids: Vec<String>,
+    flags: Flags,
+    verify: bool,
+    vision: bool,
+}
+
+fn parse(args: &[String]) -> Result<Asked, String> {
+    let Asked {
+        mut ids,
+        mut flags,
+        mut verify,
+        mut vision,
+    } = Asked::default();
     let mut args = args.iter();
     while let Some(arg) = args.next() {
         if arg == "--verify" {
             verify = true;
+            continue;
+        }
+        if arg == "--vision" {
+            vision = true;
             continue;
         }
         if !arg.starts_with("--") {
@@ -69,7 +85,12 @@ fn parse(args: &[String]) -> Result<(Vec<String>, Flags, bool), String> {
             return Err(format!("{name} is not an argument here (--config and --models are)"));
         }
     }
-    Ok((ids, flags, verify))
+    Ok(Asked {
+        ids,
+        flags,
+        verify,
+        vision,
+    })
 }
 
 /// The standalone settings of `flags`, opened.
@@ -83,14 +104,15 @@ pub fn main(args: &[String]) -> i32 {
         println!("{PULL_USAGE}");
         return 0;
     }
-    let (ids, standalone) = match parse(args).and_then(|(ids, flags, verify)| {
-        if verify {
+    let (asked, standalone) = match parse(args).and_then(|asked| {
+        if asked.verify {
             return Err("--verify is list's".to_string());
         }
-        if ids.is_empty() {
+        if asked.ids.is_empty() {
             return Err("name the models to download".to_string());
         }
-        Ok((ids, open(&flags)?))
+        let standalone = open(&asked.flags)?;
+        Ok((asked, standalone))
     }) {
         Ok(parsed) => parsed,
         Err(error) => {
@@ -107,8 +129,8 @@ pub fn main(args: &[String]) -> i32 {
     };
     let mut code = 0;
     // each model on its own: one that fails is said and the rest go on
-    for id in &ids {
-        match pull(&standalone, id, &fetch, &mut std::io::stderr()) {
+    for id in &asked.ids {
+        match pull(&standalone, id, asked.vision, &fetch, &mut std::io::stderr()) {
             Ok(dir) => println!("{id}: downloaded and verified in {}", dir.display()),
             Err(error) => {
                 eprintln!("moqui-ml-helper pull {id}: {error}");
@@ -119,7 +141,7 @@ pub fn main(args: &[String]) -> i32 {
     code
 }
 
-/// Downloads catalog model `id` into the store through `fetch`, saying its licence, attribution and notice and its
+/// Downloads catalog model `id`, or with `vision` its vision file alone, into the store through `fetch`, saying its licence, attribution and notice and its
 /// progress on `out`: the directory its files are in, each checked by its SHA-256.
 ///
 /// # Errors
@@ -129,13 +151,20 @@ pub fn main(args: &[String]) -> i32 {
 pub fn pull(
     standalone: &Standalone,
     id: &str,
+    vision: bool,
     fetch: &dyn Fetch,
     out: &mut dyn Write,
 ) -> Result<std::path::PathBuf, String> {
-    let entry = standalone
+    let model = standalone
         .catalog
         .get(id)
         .ok_or_else(|| format!("{id} is in no catalog (moqui-ml-helper list shows them)"))?;
+    let tower = model.of_vision();
+    let entry = match (vision, &tower) {
+        (false, _) => model,
+        (true, Some(tower)) => tower,
+        (true, None) => return Err("it has no vision file in the catalog: it reads text only".to_string()),
+    };
     if let Some(why) = standalone.store.files_refused(id) {
         return Err(format!("its files location is refused: {why}"));
     }
@@ -176,6 +205,13 @@ pub fn pull(
         .store
         .fetch(entry, fetch, &mut progress)
         .map_err(|error| error.to_string())?;
+    if let Some(tower) = tower.filter(|tower| !vision && standalone.store.status(tower) != Status::Present) {
+        let size = mib(tower.download_bytes());
+        let _ = writeln!(
+            out,
+            "To have it see images too: moqui-ml-helper pull {id} --vision ({size})"
+        );
+    }
     standalone.store.model_dir(id).map_err(|error| error.to_string())
 }
 
@@ -185,11 +221,14 @@ pub fn list_main(args: &[String]) -> i32 {
         println!("{LIST_USAGE}");
         return 0;
     }
-    let (standalone, verify) = match parse(args).and_then(|(ids, flags, verify)| {
-        if let Some(id) = ids.first() {
+    let (standalone, verify) = match parse(args).and_then(|asked| {
+        if let Some(id) = asked.ids.first() {
             return Err(format!("{id} is not an argument of list"));
         }
-        Ok((open(&flags)?, verify))
+        if asked.vision {
+            return Err("--vision is pull's".to_string());
+        }
+        Ok((open(&asked.flags)?, asked.verify))
     }) {
         Ok(parsed) => parsed,
         Err(error) => {
@@ -203,6 +242,14 @@ pub fn list_main(args: &[String]) -> i32 {
     );
     for entry in &standalone.catalog.models {
         println!("{}", line(&standalone, entry, verify));
+        if let Some(tower) = entry.of_vision() {
+            let mut tower = line(&standalone, &tower, verify);
+            tower.replace_range(..entry.id.len(), &" ".repeat(entry.id.len()));
+            println!(
+                "{}  (its vision file, optional: pull --vision)",
+                tower.replacen("chat  ", "vision", 1)
+            );
+        }
     }
     0
 }

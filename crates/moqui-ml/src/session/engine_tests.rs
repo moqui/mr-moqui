@@ -35,9 +35,10 @@ fn engine_on(host_available: u64, gpu_free: &Arc<AtomicU64>) -> Engine {
         ..EngineConfig::default()
     };
     let hooks = EngineHooks {
-        memory: Arc::new(move || Memory {
+        // as /proc/meminfo's MemAvailable reads with no cgroup limit: mapped pages are counted free there
+        memory: Arc::new(move |mapped| Memory {
             total_bytes: Some(64 * GIB),
-            available_bytes: Some(host_available),
+            available_bytes: Some(host_available.saturating_sub(mapped)),
         }),
         device_memory: Arc::new(move |_| {
             Some(Memory {
@@ -52,7 +53,7 @@ fn engine_on(host_available: u64, gpu_free: &Arc<AtomicU64>) -> Engine {
 
 /// The device admission reads a GPU's memory of: the test's hook answers for any.
 fn any_device() -> Device {
-    device::device(crate::tensor::Engine::Candle, DeviceKind::Cpu).expect("the CPU opens")
+    device::device(DeviceKind::Cpu).expect("the CPU opens")
 }
 
 fn on_gpu(gpu: &str, weights: u64, working: u64) -> Placement {
@@ -63,6 +64,7 @@ fn on_gpu(gpu: &str, weights: u64, working: u64) -> Placement {
             working_bytes: working,
             exact: true,
         },
+        mapped: 0,
     }
 }
 
@@ -70,6 +72,7 @@ fn on_cpu(weights: u64, working: u64) -> Placement {
     Placement {
         gpu: None,
         need: need(weights, working),
+        mapped: 0,
     }
 }
 
@@ -95,6 +98,7 @@ fn slot(id: u64, model: &str, gpu: Option<&str>, need: Need, loading: bool) -> S
         charged,
         gpu: gpu.map(str::to_string),
         gpu_charged: if gpu.is_some() { need.total() } else { 0 },
+        mapped: 0,
         control: Arc::new(Control::new(Duration::from_millis(10))),
         tx: None,
         affinities: VecDeque::new(),
@@ -262,7 +266,7 @@ fn idle_sessions_are_unloaded_only_when_that_makes_room() {
             ..EngineConfig::default()
         },
         EngineHooks {
-            memory: Arc::new(|| Memory {
+            memory: Arc::new(|_| Memory {
                 total_bytes: Some(64 * GIB),
                 available_bytes: Some(60 * GIB),
             }),
@@ -283,6 +287,53 @@ fn idle_sessions_are_unloaded_only_when_that_makes_room() {
     assert!(st.slots.is_empty(), "unloaded for the 3 GiB that fits without it");
 }
 
+/// A loaded model's weights mapped from its file are the page cache's, which the system counts available: admission
+/// takes them out of its free figure (each set of weights once), as it would the process's own memory, so a load does
+/// not push them out; unloaded, they are free again.
+#[test]
+fn mapped_weights_of_loaded_models_are_not_free() {
+    let engine = engine_with(10 * GIB);
+    let device = any_device();
+    let mut st = engine.inner.lock();
+    for id in [1, 2] {
+        let mut chat = slot(id, "chat", None, need(4 * GIB, GIB), false);
+        chat.mapped = 4 * GIB;
+        chat.busy = true;
+        st.slots.push(chat);
+    }
+    assert_eq!(st.mapped_held(), 4 * GIB, "one set of weights");
+    let refused = engine
+        .inner
+        .admit(&mut st, &on_cpu(5 * GIB, 2 * GIB), &device, "other")
+        .expect_err("7 GiB past the 6 left once the mapped 4 are taken out");
+    assert_eq!(refused.available, Some(6 * GIB));
+    assert!(engine
+        .inner
+        .admit(&mut st, &on_cpu(4 * GIB, 2 * GIB), &device, "other")
+        .is_ok());
+    // idle, the mapped model is unloaded for room: its pages count free once (in the system's 10), not twice, and its
+    // working memory (the process's own) is freed besides
+    st.slots.clear();
+    let mut idle = slot(3, "chat", None, need(4 * GIB, GIB), false);
+    idle.mapped = 4 * GIB;
+    st.slots.push(idle);
+    assert!(engine
+        .inner
+        .admit(&mut st, &on_cpu(10 * GIB, 2 * GIB), &device, "other")
+        .is_err());
+    let charged = engine
+        .inner
+        .admit(&mut st, &on_cpu(10 * GIB, GIB), &device, "other")
+        .expect("fits once the idle model is unloaded");
+    assert_eq!(charged.0, 11 * GIB);
+    assert!(st.slots.is_empty());
+    // a load under way is charged whole, not as mapped
+    let mut loading = slot(4, "chat", None, need(4 * GIB, GIB), true);
+    loading.mapped = 4 * GIB;
+    st.slots.push(loading);
+    assert_eq!(st.mapped_held(), 0);
+}
+
 /// `ml@max-memory-mb` bounds the host: a GPU session's weights are the GPU's and do not count against it.
 #[test]
 fn the_memory_cap_counts_the_hosts_part_alone() {
@@ -296,7 +347,7 @@ fn the_memory_cap_counts_the_hosts_part_alone() {
             ..EngineConfig::default()
         },
         EngineHooks {
-            memory: Arc::new(|| Memory {
+            memory: Arc::new(|_| Memory {
                 total_bytes: Some(64 * GIB),
                 available_bytes: Some(60 * GIB),
             }),
@@ -380,7 +431,6 @@ fn a_gpu_fit_is_measured_against_its_memory() {
         need: need(GIB, GIB),
         dtype: None,
         device: None,
-        engine: None,
         lib_roots: Vec::new(),
     });
     assert_eq!(report.device, None);
@@ -408,7 +458,6 @@ fn a_model_that_places_itself_is_charged_its_working_memory_and_parking() {
         need: need(36 * GIB, 8 * GIB),
         dtype: None,
         device: None,
-        engine: None,
         lib_roots: Vec::new(),
     };
     let place = engine.inner.placement(&spec, &any_device());
@@ -486,7 +535,6 @@ fn cuda_refuses_a_load_past_the_free_memory() {
         need: need(GIB, 256 << 20),
         dtype: None,
         device: None,
-        engine: None,
         lib_roots: Vec::new(),
     };
     let report = engine.fit_spec(&spec);
@@ -505,6 +553,89 @@ fn cuda_refuses_a_load_past_the_free_memory() {
     assert_eq!(refusal.gpu.as_ref().map(|gpu| gpu.device.as_str()), Some("cuda:0"));
     assert!(error.to_string().contains("does not fit on cuda:0"), "{error}");
     drop(filler);
+}
+
+/// An unloaded model's CUDA memory is the driver's again when `unload` answers, not kept in its pool (which admission and
+/// Qwen4's plan read as taken, so that the next load was refused), with another model still loaded: opt-in, as the one
+/// above, `session::engine::tests::cuda_gives_back_an_unloaded_models_memory`.
+#[test]
+#[ignore = "reads a CUDA GPU's free memory, which other tests move; run alone with MOQUI_ML_TEST_DEVICE=cuda"]
+fn cuda_gives_back_an_unloaded_models_memory() {
+    let device = crate::testdata::test_device();
+    if !device.is_cuda() {
+        eprintln!("not a CUDA device: passed over");
+        return;
+    }
+    let free = || {
+        device::gpu_memory(&device)
+            .and_then(|m| m.available_bytes)
+            .expect("cuMemGetInfo answers")
+    };
+    let scratch = crate::store::scratch::Scratch::new("cuda-unload");
+    // a GiB at f32, and what a call gives of it
+    let script = scratch.write(
+        "gib.js",
+        b"({load() { return ec.ml.ones([256, 1024, 1024]) }, reset() {},
+            embed(m, t) { return t.map(() => new Float32Array([m.narrow(0, 0, 1).mean().item()])) }})",
+    );
+    scratch.write("gib/config.json", b"{}");
+    let spec = |id: &str| ModelSpec {
+        id: id.to_string(),
+        mode: Mode::Embed,
+        script: script.clone(),
+        script_sha256: None,
+        settings: serde_json::json!({}),
+        dir: scratch.path().join("gib"),
+        files: vec!["config.json".to_string()],
+        file_sha256: Vec::new(),
+        file_loads: Vec::new(),
+        need: need(GIB, 1 << 20),
+        dtype: None,
+        device: None,
+        lib_roots: Vec::new(),
+    };
+    let engine = Engine::new(
+        EngineConfig {
+            device: DeviceKind::Cuda(0),
+            threads: 2,
+            // the cap on what a script's tensors take
+            heap_floor_mb: 2048,
+            ..EngineConfig::default()
+        },
+        EngineHooks::default(),
+    );
+    let ask = |session: &Session| {
+        let request = Request::Embed {
+            texts: vec!["a".to_string()],
+            kind: crate::session::EmbedKind::Query,
+        };
+        match session.call(request) {
+            Ok(Response::Embeddings(vectors)) => assert_eq!(vectors, [[1.0]]),
+            other => panic!("{other:?}"),
+        }
+    };
+    let before = free();
+    let stays = engine.open(&spec("stays"), "a", serde_json::json!({})).expect("opens");
+    let goes = engine.open(&spec("goes"), "a", serde_json::json!({})).expect("opens");
+    ask(&stays);
+    ask(&goes);
+    let both = free();
+    assert!(both + 2 * GIB <= before, "{before} free before, {both} with two loaded");
+    drop(goes);
+    while engine.unload("goes") == 0 {
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    let one = free();
+    assert!(
+        one >= both + GIB,
+        "{both} free with two loaded, {one} with one unloaded"
+    );
+    ask(&stays);
+    drop(stays);
+    while engine.unload("stays") == 0 {
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    assert!(free() >= one + GIB, "{one} free with one loaded, {} with none", free());
 }
 
 /// On candle's Metal, admission reads the working set left (`recommendedMaxWorkingSetSize` less what the device has
@@ -568,7 +699,6 @@ fn metal_refuses_a_load_past_its_working_set() {
         need: need(GIB, 256 << 20),
         dtype: None,
         device: None,
-        engine: None,
         lib_roots: Vec::new(),
     };
     let report = engine.fit_spec(&spec);

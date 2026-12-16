@@ -33,12 +33,13 @@ impl Scratch {
         &self.0
     }
 
-    /// Writes `bytes` at `rel`, making its directories.
+    /// Writes `bytes` at `rel`, making its directories; a file there (one the store made read-only) is replaced.
     pub fn write(&self, rel: &str, bytes: &[u8]) -> PathBuf {
         let path = self.0.join(rel);
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent).expect("parent");
         }
+        let _ = std::fs::remove_file(&path);
         std::fs::write(&path, bytes).expect("write");
         path
     }

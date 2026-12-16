@@ -95,7 +95,7 @@ spec({
         sys(() => {
             for (const [featureId, modelId, providerModel] of [["transcribe", P + "ASR", ASR], ["speak", P + "TTS", TTS]]) {
                 ec.entity.find("moqui.llm.LlmFeatureBinding").condition("featureId", featureId).deleteAll()
-                make("moqui.llm.LlmModel", {modelId, endpointId: "local", providerModel, tier: "fast"})
+                make("moqui.llm.LlmModel", {modelId, llmEndpointId: "local", providerModel, tier: "fast"})
                 make("moqui.llm.LlmFeatureBinding", {featureId, modelId, reasoningLevel: "none"})
             }
         })

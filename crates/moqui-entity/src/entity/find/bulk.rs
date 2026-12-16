@@ -238,9 +238,9 @@ impl EntityFind {
     /// The pager of this find's rows. With `select`, the rows read only the primary key and these fields. A `delete`
     /// orders the rows of an entity that refers to itself so that none is deleted before a row that refers to it.
     fn key_pager(mut self, select: Option<Vec<String>>, delete: bool) -> Result<KeyPager, Error> {
-        let (pk, self_refs) = self.facade.with_entity(&self.entity_name, |entity, _, _| {
+        let (pk, self_refs, guarded) = self.facade.with_entity(&self.entity_name, |entity, _, _| {
             if entity.is_view {
-                return Ok((Vec::new(), Vec::new()));
+                return Ok((Vec::new(), Vec::new(), false));
             }
             let pk: Vec<String> = entity.pk_field_names().into_iter().map(str::to_string).collect();
             let self_refs: Vec<Vec<(String, String)>> = entity
@@ -254,7 +254,7 @@ impl EntityFind {
                 })
                 .map(|relationship| relationship.key_pairs.clone())
                 .collect();
-            Ok((pk, self_refs))
+            Ok((pk, self_refs, entity.optimistic_lock))
         })?;
         // The rows of a self-referencing entity are ordered as a whole, and a find's own order is kept, as before: such a
         // delete or update is read in one query.
@@ -271,6 +271,10 @@ impl EntityFind {
             for name in pk.iter().chain(select.iter().flatten()).chain(refs) {
                 self = self.select_field(name);
             }
+        }
+        // A projected bulk update is itself the reader of the version it intends to change.
+        if !delete && guarded && !self.select_fields.is_empty() {
+            self = self.select_field("lastUpdatedStamp");
         }
         if paged {
             self.order = pk.iter().map(|name| OrderBy::asc(name.as_str())).collect();

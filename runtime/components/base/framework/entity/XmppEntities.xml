@@ -73,7 +73,7 @@ along with this software (see the LICENSE.md file). If not, see
     <entity entity-name="XmppBlockedJid" package="moqui.xmpp" use="transactional" cache="never">
         <description>Another server's JID or domain a user blocked (XEP-0191): its messages and presence do not reach
             the user's XMPP sessions. A JID of this server's user is not kept here: blocking it blocks that person in chat
-            (ChatUserBlock), one list for both (ChatBlocks.js, plans/Data-Model-Review.md fault S9).</description>
+            (ChatUserBlock), one list for both (ChatBlocks.js, plans/archive/Data-Model-Review.md fault S9).</description>
         <field name="userId" type="id" is-pk="true"/>
         <field name="jid" type="text-medium" is-pk="true"/>
         <field name="createdDate" type="date-time"/>
@@ -121,10 +121,10 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="resource" type="text-medium"/>
         <field name="pushJid" type="text-medium"/>
         <field name="node" type="text-medium"/>
-        <field name="optionsJson" type="text-long" encrypt="true" audit="count"/>
+        <field name="optionsJson" type="text-very-long" encrypt="true" audit="count"/>
         <field name="createdDate" type="date-time"/>
         <field name="lastSentDate" type="date-time"/>
-        <field name="lastErrorText" type="text-medium"/>
+        <field name="lastError" type="text-medium"/>
         <relationship type="one" related="moqui.security.UserAccount" short-alias="user"/>
         <index name="XMPP_PUSH_USER"><index-field name="userId"/></index>
     </entity>

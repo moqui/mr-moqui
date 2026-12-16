@@ -64,9 +64,9 @@ fn florence() -> Vec<AddressPoint> {
 
 fn stage(facade: &EntityFacade, import_id: &str, points: &[AddressPoint], active: bool) {
     let mut run = facade.make_value(IMPORT).unwrap();
-    run.set("importId", Value::string(import_id));
+    run.set("overtureImportId", Value::string(import_id));
     run.set("regionId", Value::string("R1"));
-    run.set("themeId", Value::string(THEME_ID));
+    run.set("overtureThemeId", Value::string(THEME_ID));
     run.set("releaseVersion", Value::string("2026-11-18.0"));
     run.set("countryCodes", Value::string("IT"));
     run.create(facade).unwrap();
@@ -79,7 +79,7 @@ fn stage(facade: &EntityFacade, import_id: &str, points: &[AddressPoint], active
     if active {
         let mut theme = facade.make_value(REGION_THEME).unwrap();
         theme.set("regionId", Value::string("R1"));
-        theme.set("themeId", Value::string(THEME_ID));
+        theme.set("overtureThemeId", Value::string(THEME_ID));
         theme.set("activeImportId", Value::string(import_id));
         theme.create(facade).unwrap();
     }

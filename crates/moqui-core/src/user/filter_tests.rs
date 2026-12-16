@@ -48,6 +48,26 @@ const PRODUCT_XML: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
         <alias name="toProductId" entity-alias="TO" field="productId"/>
         <alias name="toOwnerPartyId" entity-alias="TO" field="ownerPartyId"/>
     </view-entity>
+    <entity entity-name="ProductBook" package="test.product">
+        <field name="productId" type="id" is-pk="true"/>
+        <field name="organizationPartyId" type="id" is-pk="true"/>
+    </entity>
+    <view-entity entity-name="ProductBooks" package="test.product">
+        <member-entity entity-alias="BOOK" entity-name="test.product.ProductBook"/>
+        <member-entity entity-alias="PROD" entity-name="test.product.Product" join-from-alias="BOOK" filter-through="BOOK">
+            <key-map field-name="productId"/></member-entity>
+        <alias name="productId" entity-alias="BOOK" field="productId"/>
+        <alias name="organizationPartyId" entity-alias="BOOK" field="organizationPartyId"/>
+        <alias name="ownerPartyId" entity-alias="PROD" field="ownerPartyId"/>
+    </view-entity>
+    <view-entity entity-name="ProductMaybeBooks" package="test.product">
+        <member-entity entity-alias="PROD" entity-name="test.product.Product" filter-through="BOOK"/>
+        <member-entity entity-alias="BOOK" entity-name="test.product.ProductBook" join-from-alias="PROD" join-optional="true">
+            <key-map field-name="productId"/></member-entity>
+        <alias name="productId" entity-alias="PROD" field="productId"/>
+        <alias name="organizationPartyId" entity-alias="BOOK" field="organizationPartyId"/>
+        <alias name="ownerPartyId" entity-alias="PROD" field="ownerPartyId"/>
+    </view-entity>
 </entities>
 "#;
 
@@ -124,7 +144,14 @@ fn a_view_with_two_members_of_the_filters_entity_holds_each_member_to_the_map() 
     .into();
     let condition = facade
         .with_entity("test.product.ProductPair", |entity, _, _| {
-            super::conditions_for(entity, "test.product.Product", &filter, (false, ""), false)
+            super::conditions_for(
+                entity,
+                "test.product.Product",
+                &filter,
+                (false, ""),
+                false,
+                &Default::default(),
+            )
         })
         .unwrap();
     let held = |alias: &str| {
@@ -140,10 +167,39 @@ fn a_view_with_two_members_of_the_filters_entity_holds_each_member_to_the_map() 
     // one member of the entity: the map as it is
     let single = facade
         .with_entity(VIEW, |entity, _, _| {
-            super::conditions_for(entity, "test.product.Product", &filter, (false, ""), false)
+            super::conditions_for(
+                entity,
+                "test.product.Product",
+                &filter,
+                (false, ""),
+                false,
+                &Default::default(),
+            )
         })
         .unwrap();
     assert_eq!(single, Some(held("ownerPartyId")));
+}
+
+/// A member filtered through another (`filter-through`, a shared header listed through its organization records) is held
+/// to that member's filter instead of its own, when a filter of the find applies to that member's entity; with no such
+/// filter, or through an optional member, which a row need not have, it keeps its own; a direct find always keeps it.
+#[test]
+fn a_member_filtered_through_another_keeps_its_own_filter_only_without_that_members_filter() {
+    let (facade, _model_dir) = product_facade();
+    let filter: std::collections::BTreeMap<String, Value> = [("ownerPartyId".to_string(), Value::string("ME"))].into();
+    let books: std::collections::BTreeSet<String> = ["test.product.ProductBook".to_string()].into();
+    let on = |view: &str, filtered: &std::collections::BTreeSet<String>| {
+        facade
+            .with_entity(view, |entity, _, _| {
+                super::conditions_for(entity, "test.product.Product", &filter, (false, ""), false, filtered)
+            })
+            .unwrap()
+    };
+    let own = Some(Condition::equals("ownerPartyId", Value::string("ME")));
+    assert_eq!(on("test.product.ProductBooks", &books), None);
+    assert_eq!(on("test.product.ProductBooks", &Default::default()), own);
+    assert_eq!(on("test.product.ProductMaybeBooks", &books), own);
+    assert_eq!(on("test.product.Product", &books), own);
 }
 
 /// SEC-DAT-11: a filter term an `allowMissingAlias` set leaves out of a find on a view with no alias for its field is

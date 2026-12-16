@@ -280,12 +280,12 @@ feature("a failed calendar change is tried again with a growing wait, given up a
     },
     then({first, second, retried, givenUp, left}) {
         first.calendarSyncPending == "Y"
-        Number(first.calendarSyncTries) == 1
+        Number(first.calendarSyncAttemptCount) == 1
         Number(first.calendarSyncNextDate) == clock - 10 * MINUTE + MINUTE
         Number(second.calendarSyncNextDate) == clock - 10 * MINUTE + 2 * MINUTE
         retried.calendarSyncPending == null
         givenUp.calendarSyncPending == null
-        Number(givenUp.calendarSyncTries) == 10
+        Number(givenUp.calendarSyncAttemptCount) == 10
         left.going == 0
         left.answers.going.length == 0
     }

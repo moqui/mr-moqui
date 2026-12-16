@@ -3,7 +3,7 @@
 OpenAI's API for the built-in engine's models, implemented once for the server's gateway
 ([Gateway](../../docs/ai/Gateway.md), `crates/moqui-llm/src/gateway`) and the helper's serve mode
 ([Candle-Vulkan](../../plans/Candle-Vulkan.md) §6): requests read into engine-neutral structs, the engine's events
-written back as the API's answers, and tool calls read out of a model's text. No candle, Burn or gemm, no framework
+written back as the API's answers, and tool calls read out of a model's text. No candle or gemm, no framework
 crate and no transport: the caller parses HTTP, keeps its own keys, quotas and logs, and runs the engine.
 
 - `src/request.rs`: a Chat Completions, Responses, embeddings or speech body checked against its allowlist into a
@@ -31,4 +31,4 @@ cargo test -p moqui-ml-api
 cargo test -p moqui-llm --lib gateway   # the gateway on it, end to end on the fake engine
 ```
 
-`scripts/check-packages.sh` holds its tree to no candle, Burn or gemm and no framework crate.
+`scripts/check-packages.sh` holds its tree to no candle or gemm and no framework crate.

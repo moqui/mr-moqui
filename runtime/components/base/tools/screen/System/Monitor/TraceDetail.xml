@@ -33,7 +33,8 @@
         <render-mode>
             <text type="qvt"><![CDATA[<m-trace-waterfall :spans="${WebUtilities.encodeHtml(JSON.stringify(spans))}"></m-trace-waterfall>]]></text>
             <text type="tui"><![CDATA[${JSON.stringify({t:'component',name:'trace-waterfall',props:{spans:spans}})}]]></text>
-            <text type="html,html-print,text"><![CDATA[<pre>${WebUtilities.encodeHtml(JSON.stringify(spanItems,null,2))}</pre>]]></text>
+            <text type="html,html-print"><![CDATA[<pre>${WebUtilities.encodeHtml(JSON.stringify(spanItems,null,2))}</pre>]]></text>
+            <text type="text"><![CDATA[${JSON.stringify(spanItems,null,2)}]]></text>
         </render-mode>
         <report-panel frame="flameFrame" panel="{title:'Flame graph (self time by span path)',visualization:'flameGraph'}"/>
     </widgets>

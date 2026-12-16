@@ -286,7 +286,7 @@ the manager link ([A deploy over the link](#a-deploy-over-the-link)).
   accepted", so a caller does not learn whether a secret is set) and counts as a failed sign-in for web protection.
   Then that the text is no older than `max-age-seconds` (and not ahead of the clock), that it is addressed to this
   server, and that an `allow` entry names its component, URL and branch. Then, holding the component's lock across
-  the cluster (a `GitLease`, `component-deploy:<name>`), it claims the attestation: one conditional update of the
+  the cluster (a `NamedLock` in the `GitLease` scope with key `component-deploy:<name>`), it claims the attestation: one conditional update of the
   component's `DeployedComponentAttestation`, which holds only when the component took no attestation issued at or
   after it, so none is replayed and none rolls back to an older attested commit. The record is apart from the
   `DeployedComponent` row, so a discarded or removed component keeps it. Then it fetches the branch from the URL,

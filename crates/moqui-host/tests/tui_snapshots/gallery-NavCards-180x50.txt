@@ -22,18 +22,18 @@
    • Nav cards           │ or whose link the user
  ◂ Home                  │ may not follow, is plain
                          │ From a list
-                         │ Admin Health group
-                         │ Enumerations of the type
-                         │ AdminHealthGroup
-                         │ Admin refresh source kin
-                         │ Enumerations of the type
-                         │ AdminRefreshSource
-                         │ Admin registration scope
-                         │ Enumerations of the type
-                         │ AdminRegistryScope
-                         │ Admin settings index gro
-                         │ Enumerations of the type
-                         │ AdminSettingsGroup
+                         │ Admin Health group       Admin refresh source kin Admin registration scope Admin settings index gro
+                         │ Enumerations of the type Enumerations of the type Enumerations of the type Enumerations of the type
+                         │ AdminHealthGroup         AdminRefreshSource       AdminRegistryScope       AdminSettingsGroup
+                         │
+                         │
+                         │
+                         │
+                         │
+                         │
+                         │
+                         │
+                         │
                          │
                          │
                          │

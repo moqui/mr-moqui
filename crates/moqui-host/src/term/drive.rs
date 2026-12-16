@@ -33,16 +33,17 @@ use super::access::{self, Facts};
 use super::registry::Registry;
 use super::screen::{Read, Scope};
 use super::services::{answer, factory, permitted, refuse, text, username};
-use super::session::{now_millis, Kind, Session};
+use super::session::{Kind, Session};
+pub(crate) use super::waiting::{Until, Watch};
 
-type Out = Result<BTreeMap<String, Value>, moqui_lib::error::Error>;
+pub(super) type Out = Result<BTreeMap<String, Value>, moqui_lib::error::Error>;
 
 /// The longest a wait may be asked for.
-const WAIT_MAX: Duration = Duration::from_secs(300);
+pub(super) const WAIT_MAX: Duration = Duration::from_secs(300);
 /// The waits of one user at once: each holds a worker thread.
 const WAITS_PER_USER: usize = 4;
 /// How often a wait looks again.
-const WAIT_STEP: Duration = Duration::from_millis(100);
+pub(super) const WAIT_STEP: Duration = Duration::from_millis(100);
 /// The longest pattern a wait takes.
 const PATTERN_MAX: usize = 1024;
 /// The lines a wait's answer and a refused match carry.
@@ -54,7 +55,7 @@ pub(super) fn register(map: &mut BTreeMap<&'static str, moqui_core::extension::R
     moqui_core::rust_service!(map, wait_terminal_session)?;
     moqui_core::rust_service!(map, find_terminal_events)?;
     moqui_core::rust_service!(map, find_drivable_terminal_sessions)?;
-    Ok(())
+    super::run::register(map)
 }
 
 /// Who drives: the signed-in user from where the request says, or a program in one of the user's sessions.
@@ -143,7 +144,10 @@ fn target(registry: &Registry, caller: &Caller, id: &str, ticket: &str, write: b
 }
 
 /// The caller and its session from the parameters, or the refusal.
-fn caller_and_target(parameters: &BTreeMap<String, Value>, write: bool) -> Result<(Arc<Registry>, Arc<Session>), Out> {
+pub(super) fn caller_and_target(
+    parameters: &BTreeMap<String, Value>,
+    write: bool,
+) -> Result<(Arc<Registry>, Arc<Session>), Out> {
     let factory = factory().map_err(Err)?;
     super::services::adopt_held(&factory);
     let registry = Registry::of(&factory);
@@ -176,7 +180,7 @@ fn lines_json(lines: &[String]) -> serde_json::Value {
 }
 
 /// What every answer says of the session beside its lines.
-fn about(session: &Session, read: Option<&Read>) -> serde_json::Value {
+pub(super) fn about(session: &Session, read: Option<&Read>) -> serde_json::Value {
     let info = session.info();
     serde_json::json!({
         "sessionId": session.id,
@@ -193,7 +197,7 @@ fn about(session: &Session, read: Option<&Read>) -> serde_json::Value {
     })
 }
 
-fn out(value: serde_json::Value) -> Out {
+pub(super) fn out(value: serde_json::Value) -> Out {
     let serde_json::Value::Object(fields) = value else {
         return Ok(BTreeMap::new());
     };
@@ -309,16 +313,6 @@ pub fn find_drivable_terminal_sessions(_parameters: &BTreeMap<String, Value>, _f
     answer("sessions", &serde_json::Value::Array(sessions))
 }
 
-/// What a wait waits for: any one of them ends it.
-#[derive(Default)]
-pub(crate) struct Until {
-    statuses: Vec<String>,
-    pub(crate) pattern: Option<regex::Regex>,
-    prompt: bool,
-    quiet_ms: Option<i64>,
-    ended: bool,
-}
-
 impl Until {
     fn of(parameters: &BTreeMap<String, Value>) -> Result<Self, String> {
         let yes = |name: &str| matches!(text(parameters, name).as_str(), "true" | "Y");
@@ -380,10 +374,10 @@ fn waits() -> &'static Mutex<HashMap<String, usize>> {
 }
 
 /// A user's place among the waits, given back when dropped.
-struct WaitSlot(String);
+pub(super) struct WaitSlot(String);
 
 impl WaitSlot {
-    fn take(username: &str) -> Option<Self> {
+    pub(super) fn take(username: &str) -> Option<Self> {
         let mut waits = lock(waits());
         let count = waits.entry(username.to_string()).or_insert(0);
         if *count >= WAITS_PER_USER {
@@ -406,10 +400,31 @@ impl Drop for WaitSlot {
     }
 }
 
-/// `wait#TerminalSession`: until the session's status is one of `status`, its screen matches `pattern`, its shell
-/// marks a `prompt` (since the wait began, or since a program's last input), its output is quiet for `quietMs`, or it
-/// `ended`; at most `timeoutSeconds` (300). Answers what matched (`matched`, empty on a timeout) and the screen's last
-/// lines.
+/// How long a call may wait: its `timeoutSeconds`, at most and by default [`WAIT_MAX`].
+pub(super) fn timeout_of(parameters: &BTreeMap<String, Value>) -> Duration {
+    text(parameters, "timeoutSeconds")
+        .parse::<f64>()
+        .ok()
+        .filter(|seconds| seconds.is_finite() && *seconds >= 0.0)
+        .map_or(WAIT_MAX, |seconds| {
+            Duration::from_secs_f64(seconds.min(WAIT_MAX.as_secs_f64()))
+        })
+}
+
+/// A count of a session's output among the parameters.
+pub(super) fn count_of(parameters: &BTreeMap<String, Value>, name: &str) -> Option<u64> {
+    let count = text(parameters, name);
+    // a page's JSON numbers may come as decimals
+    count
+        .parse::<u64>()
+        .ok()
+        .or_else(|| count.parse::<f64>().ok().filter(|n| *n >= 0.0).map(|n| n as u64))
+}
+
+/// `wait#TerminalSession`: until the session's status is one of `status`, what it wrote since a program's last input
+/// (or its screen, [`super::waiting`]) matches `pattern`, its shell marks a `prompt` since then, its output is quiet for
+/// `quietMs`, or it `ended`; at most `timeoutSeconds` (300). Answers what matched (`matched`, empty on a timeout), the
+/// screen's last lines, and `from`, which a next slice of the same wait gives as `fromCount`.
 pub fn wait_terminal_session(parameters: &BTreeMap<String, Value>, _facade: &EntityFacade) -> Out {
     let (_registry, session) = match caller_and_target(parameters, false) {
         Ok(found) => found,
@@ -419,22 +434,19 @@ pub fn wait_terminal_session(parameters: &BTreeMap<String, Value>, _facade: &Ent
         Ok(until) => until,
         Err(why) => return refuse("badWait", &why),
     };
-    let Some(_slot) = WaitSlot::take(&session.username) else {
-        return refuse("limit", "At most 4 waits on terminal sessions at once");
+    // one look holds nothing up
+    let _slot = match WaitSlot::take(&session.username) {
+        None if !(timeout_of(parameters).is_zero()) => {
+            return refuse("limit", "At most 4 waits on terminal sessions at once")
+        }
+        slot => slot,
     };
-    let seconds = text(parameters, "timeoutSeconds")
-        .parse::<f64>()
-        .ok()
-        .filter(|s| s.is_finite() && *s >= 0.0);
-    let timeout = seconds.map_or(WAIT_MAX, Duration::from_secs_f64).min(WAIT_MAX);
-    let deadline = Instant::now() + timeout;
-    let from_event = session.last_event();
+    let deadline = Instant::now() + timeout_of(parameters);
+    let mut watch = Watch::begin(&session, count_of(parameters, "fromCount"));
     let matched = loop {
-        let screen = until
-            .pattern
-            .as_ref()
-            .and_then(|_| read(&session, Scope::Last(usize::from(session.info().rows.max(1))), false));
-        if let Some(matched) = matched(&session, &until, from_event, screen.as_ref()) {
+        let (reading, reads) = (watch.reading(&session, &until), Arc::clone(&session));
+        let seen = crate::edge::block_on(async move { reading.read(&reads).await }).unwrap_or_default();
+        if let Some(matched) = watch.matched(&session, &until, seen) {
             break matched;
         }
         if Instant::now() >= deadline {
@@ -446,44 +458,9 @@ pub fn wait_terminal_session(parameters: &BTreeMap<String, Value>, _facade: &Ent
     let mut value = about(&session, tail.as_ref());
     value["matched"] = serde_json::Value::String(matched.to_string());
     value["timedOut"] = serde_json::Value::Bool(matched.is_empty());
+    value["from"] = serde_json::Value::from(watch.from());
     value["lines"] = lines_json(tail.as_ref().map_or(&[][..], |read| &read.lines));
     out(value)
-}
-
-/// What of `until` holds now, if anything, `screen` being the session's last rows when it waits for a pattern; an
-/// ended session ends any wait.
-pub(crate) fn matched(
-    session: &Session,
-    until: &Until,
-    from_event: u64,
-    screen: Option<&Read>,
-) -> Option<&'static str> {
-    let info = session.info();
-    let ended = info.ended.is_some();
-    let status = if ended { "ended" } else { info.status.as_str() };
-    if until.statuses.iter().any(|wanted| wanted == status) {
-        return Some("status");
-    }
-    // a prompt after the wait began, or after the last input a program sent (a quick command ends before its wait)
-    if until.prompt
-        && session
-            .events_after(from_event.min(session.sent_after()))
-            .iter()
-            .any(|event| event.kind == "prompt")
-    {
-        return Some("prompt");
-    }
-    if let Some(pattern) = &until.pattern {
-        if screen.is_some_and(|read| pattern.is_match(&read.lines.join("\n"))) {
-            return Some("pattern");
-        }
-    }
-    if let Some(quiet) = until.quiet_ms {
-        if info.last_output > 0 && now_millis() - info.last_output >= quiet {
-            return Some("quiet");
-        }
-    }
-    ended.then_some("ended")
 }
 
 #[cfg(test)]

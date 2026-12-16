@@ -73,6 +73,8 @@ pub(crate) fn proposed_files(
     let prepared = crate::agent::propose::prepare(context, set).map_err(|err| LibError::new(err.instruction))?;
     Ok(prepared
         .into_iter()
+        // a file the set deletes stands as it is
+        .filter(|file| !file.deleted)
         .map(|file| {
             // a session's worktree file stands at its main tree's place, where the running server reads that file's
             // services and scripts, so its service group is the loaded one (21.8)

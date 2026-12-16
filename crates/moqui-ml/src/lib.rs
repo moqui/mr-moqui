@@ -15,10 +15,8 @@
 //! The machine learning engine's native core (plans/archive/Machine-Learning.md §2.1, §2.1.1, phase M5): a tensor
 //! engine and the small set of native operations around it that model scripts, written against `ec.ml`, call.
 //!
-//! - [`tensor`]: the one tensor type every module uses, an engine enum over candle and Burn (plans/ML-Burn-Engine.md
-//!   §2), with candle's names and semantics.
-//! - [`device`]: the engine (`ml@engine`, candle or Burn) and its devices as this binary was built (the CPU, Metal, CUDA,
-//!   Vulkan), and `auto`.
+//! - [`tensor`]: the one tensor type every module uses, over candle's, with candle's names and semantics.
+//! - [`device`]: the devices as this binary was built (the CPU, Metal, CUDA, Vulkan), and `auto`.
 //! - [`weights`]: safetensors (single or sharded) and GGUF into a [`weights::StateDict`], through a process-wide cache
 //!   so every session shares one copy; quantized GGUF weights stay quantized for matrix multiplies.
 //! - [`tokenizer`]: Hugging Face tokenizers from `tokenizer.json`, from `vocab.json` and `merges.txt`, or from a GGUF.
@@ -62,7 +60,7 @@ pub mod wire;
 #[cfg(test)]
 mod testdata;
 
-/// candle itself, for the timings of candle's own paths (tests/candle_bench.rs, decoder_bench.rs) and the Burn spike;
+/// candle itself, for the timings of candle's own paths (tests/candle_bench.rs, decoder_bench.rs);
 /// the crate's API is [`tensor`]'s.
 pub use candle_core;
 pub use error::{Error, Result};

@@ -94,7 +94,7 @@ fn create_schedule(ec: &ExecutionContext, _: &ServiceInfo<'_>, p: &Parameters) -
     let mut row = facade.make_value(SCHEDULE)?;
     row.set("screenPath", Value::string("/apps/dashboards/Reports"));
     row.set("reportDefinitionId", Value::string(id));
-    row.set("reportOwnerId", Value::string(owner));
+    row.set("reportOwnerUserId", Value::string(owner));
     row.set("paused", Value::string("N"));
     row.set("noResultsAbort", Value::string("Y"));
     row.set("renderMode", Value::string(mode));
@@ -111,7 +111,7 @@ fn create_schedule(ec: &ExecutionContext, _: &ServiceInfo<'_>, p: &Parameters) -
         }
     }
     row.set_sequenced_id_primary(&facade)?;
-    row.create(&facade)?;
+    crate::report_schedule::save(&facade, &row, true)?;
     let mut schedule_lock = facade.make_value(LOCK)?;
     schedule_lock.set(
         "screenScheduledId",
@@ -133,14 +133,13 @@ fn list_schedules(ec: &ExecutionContext, _: &ServiceInfo<'_>, p: &Parameters) ->
     let facade = entity(ec)?;
     let rows = {
         let _metadata = ec.disable_authz();
-        let mut find = facade
-            .find(SCHEDULE)?
-            .use_cache(false)
-            .eq("reportOwnerId", Value::string(owner));
+        let mut rows = crate::report_schedule::owned_by(&facade, &owner)?;
         if !text(p, "screenScheduledId").is_empty() {
-            find = find.eq("screenScheduledId", Value::string(text(p, "screenScheduledId")));
+            rows.retain(|row| {
+                row.get("screenScheduledId").and_then(Value::as_str) == Some(text(p, "screenScheduledId"))
+            });
         }
-        find.order_by("screenScheduledId", false).list()?
+        rows
     };
     // each schedule with its recipients, revision and last run (delivery.rs); one that cannot be described is named
     // and the others are still listed
@@ -160,12 +159,8 @@ fn list_schedules(ec: &ExecutionContext, _: &ServiceInfo<'_>, p: &Parameters) ->
 pub(crate) fn owned(ec: &ExecutionContext, id: &str) -> Result<moqui_core::entity::EntityValue, Error> {
     let owner = viewer()?;
     let _metadata = ec.disable_authz();
-    entity(ec)?
-        .find(SCHEDULE)?
-        .use_cache(false)
-        .eq("screenScheduledId", Value::string(id))
-        .one()?
-        .filter(|row| row.get("reportOwnerId").and_then(Value::as_str) == Some(owner.as_str()))
+    crate::report_schedule::read(&entity(ec)?, id, false)?
+        .filter(|row| row.get("reportOwnerUserId").and_then(Value::as_str) == Some(owner.as_str()))
         .ok_or_else(|| fail("report schedule not found for this owner"))
 }
 fn pause_schedule(ec: &ExecutionContext, _: &ServiceInfo<'_>, p: &Parameters) -> Result<Parameters, Error> {
@@ -191,7 +186,7 @@ fn pause_schedule(ec: &ExecutionContext, _: &ServiceInfo<'_>, p: &Parameters) ->
         ),
     );
     let _metadata = ec.disable_authz();
-    row.update(&entity(ec)?)?;
+    crate::report_schedule::save(&entity(ec)?, &row, false)?;
     Ok(Parameters::new())
 }
 /// A report file only under the conf's `report` `save-roots` (`moqui_core::context::report_save_location_problem`,
@@ -928,10 +923,7 @@ fn send_report(ec: &ExecutionContext, _: &ServiceInfo<'_>, p: &Parameters) -> Re
 fn run_scheduled(ec: &ExecutionContext, _: &ServiceInfo<'_>, p: &Parameters) -> Result<Parameters, Error> {
     // The internal ScreenScheduled runner is the caller; this service is never exposed remotely.
     let _authz = ec.disable_authz();
-    let row = entity(ec)?
-        .find(SCHEDULE)?
-        .eq("screenScheduledId", Value::string(text(p, "screenScheduledId")))
-        .one()?
+    let row = crate::report_schedule::read(&entity(ec)?, text(p, "screenScheduledId"), false)?
         .ok_or_else(|| fail("schedule not found"))?;
     drop(_authz);
     deliver(ec, &row, true, None)
@@ -996,13 +988,15 @@ fn database_now(tx: &moqui_core::transaction::TransactionManager) -> Result<i64,
 fn owns_lease(row: &moqui_core::entity::EntityValue, token: &str, now: i64) -> bool {
     same_run(row, token)
         && row
-            .get("reportRunningUntil")
+            .get("leaseExpireDate")
             .and_then(moqui_core::user::value_millis)
             .is_some_and(|until| until > now)
 }
 
 fn same_run(row: &moqui_core::entity::EntityValue, token: &str) -> bool {
-    row.get("reportRunId").and_then(Value::as_str) == Some(token)
+    row.get("leaseToken")
+        .and_then(Value::as_str)
+        .is_some_and(|held| moqui_lib::codec::constant_time_eq(held.as_bytes(), token.as_bytes()))
 }
 
 struct ReportLease {
@@ -1120,13 +1114,9 @@ fn renew_lease(
         Some(std::time::Duration::from_secs(5)),
         || {
             let now = database_now(&tx)?;
-            let schedule = facade
-                .find(SCHEDULE)?
-                .eq("screenScheduledId", Value::string(id))
-                .for_update(true)
-                .one()?
-                .ok_or_else(|| fail("report schedule disappeared"))?;
-            if schedule.get("reportOwnerId").and_then(Value::as_str) != Some(owner)
+            let schedule =
+                crate::report_schedule::read(&facade, id, true)?.ok_or_else(|| fail("report schedule disappeared"))?;
+            if schedule.get("reportOwnerUserId").and_then(Value::as_str) != Some(owner)
                 || schedule.get("reportDefinitionId").and_then(Value::as_str) != Some(definition)
                 || scheduled && schedule.get("paused").and_then(Value::as_str) == Some("Y")
             {
@@ -1141,7 +1131,7 @@ fn renew_lease(
             if !owns_lease(&lease, token, now) {
                 return Err(fail("report lease was replaced or expired; delivery is blocked"));
             }
-            lease.set("reportRunningUntil", Value::I64(now + 600_000));
+            lease.set("leaseExpireDate", moqui_core::user::stamp_value(now + 600_000));
             lease.update(&facade)
         },
     )
@@ -1253,15 +1243,11 @@ pub(crate) fn deliver(
         // The cron instant this run is the occurrence of, which keys a business schedule's occurrence.
         let mut instant = None;
         // Lock the existing parent even on the first run, when no lock row has been loaded yet.
-        let current = facade
-            .find(SCHEDULE)?
-            .eq("screenScheduledId", Value::string(id))
-            .for_update(true)
-            .one()?
-            .ok_or_else(|| fail("report schedule disappeared"))?;
+        let current =
+            crate::report_schedule::read(&facade, id, true)?.ok_or_else(|| fail("report schedule disappeared"))?;
         if expected_owner
             .as_deref()
-            .is_some_and(|owner| current.get("reportOwnerId").and_then(Value::as_str) != Some(owner))
+            .is_some_and(|owner| current.get("reportOwnerUserId").and_then(Value::as_str) != Some(owner))
         {
             return Err(fail("report schedule not found for this owner"));
         }
@@ -1318,16 +1304,16 @@ pub(crate) fn deliver(
             }
             instant = Some(previous.timestamp().as_millisecond());
         }
-        if lock.get("reportRunningUntil").is_some_and(|v| {
-            moqui_lib::object::to_plain_string(v)
-                .parse::<i64>()
-                .is_ok_and(|until| until > now)
-        }) {
+        if lock
+            .get("leaseExpireDate")
+            .and_then(moqui_core::user::value_millis)
+            .is_some_and(|until| until > now)
+        {
             return Ok(None);
         }
         lock.set("screenScheduledId", Value::string(id));
-        lock.set("reportRunningUntil", Value::I64(now + 600_000));
-        lock.set("reportRunId", Value::string(&token));
+        lock.set("leaseExpireDate", moqui_core::user::stamp_value(now + 600_000));
+        lock.set("leaseToken", Value::string(&token));
         lock.update(&facade)?;
         Ok(Some((current, now, instant)))
     })?;
@@ -1350,7 +1336,7 @@ pub(crate) fn deliver(
         ec.factory(),
         id,
         &token,
-        schedule.get("reportOwnerId").and_then(Value::as_str).unwrap_or(""),
+        schedule.get("reportOwnerUserId").and_then(Value::as_str).unwrap_or(""),
         schedule.get("reportDefinitionId").and_then(Value::as_str).unwrap_or(""),
         scheduled,
     );
@@ -1366,7 +1352,7 @@ pub(crate) fn deliver(
         }
         lease.check()?;
         let owner = schedule
-            .get("reportOwnerId")
+            .get("reportOwnerUserId")
             .and_then(Value::as_str)
             .ok_or_else(|| fail("report owner missing"))?;
         let account = {
@@ -1632,8 +1618,8 @@ pub(crate) fn deliver(
             if !same_run(&lock, &token) {
                 return Ok(());
             }
-            lock.set("reportRunningUntil", Value::Null);
-            lock.set("reportRunId", Value::Null);
+            lock.set("leaseExpireDate", Value::Null);
+            lock.set("leaseToken", Value::Null);
             // Once an external effect was attempted, do not automatically duplicate it in the
             // same cron period. Failed destinations remain visible in the service job outcome.
             if result.is_ok() || attempted {
@@ -1700,8 +1686,8 @@ mod tests {
     fn lease_ownership_does_not_clear_a_newer_runner() {
         let facade = moqui_core::testing::open();
         let mut row = facade.make_value(LOCK).unwrap();
-        row.set("reportRunId", Value::string("new"));
-        row.set("reportRunningUntil", Value::I64(200));
+        row.set("leaseToken", Value::string("new"));
+        row.set("leaseExpireDate", moqui_core::user::stamp_value(200));
         assert!(!same_run(&row, "old"));
         assert!(same_run(&row, "new"));
         assert!(owns_lease(&row, "new", 100));
@@ -1785,6 +1771,74 @@ mod tests {
                 !statements.iter().any(|sql| sql.contains("CURRENT_TIMESTAMP")),
                 "paused discovery must stop before lease clock/claim: {statements:?}"
             );
+        })
+        .join()
+        .unwrap();
+    }
+
+    #[test]
+    fn a_report_schedule_keeps_its_report_facts_on_its_own_row() {
+        std::thread::spawn(|| {
+            let context = moqui_core::context::ExecutionContextFactory::test_context();
+            let _entered = context.enter();
+            let facade = moqui_core::testing::open_with(
+                &moqui_core::testing::framework_dir(),
+                moqui_core::testing::Options::default(),
+            );
+            context.factory().set_entity(facade.clone());
+            let _authz = context.disable_authz();
+            let id = "split-schedule";
+            let tx = facade.transactions_for(SCHEDULE).unwrap();
+            tx.run(moqui_core::transaction::TransactionAttribute::ForceNew, None, || {
+                let mut row = facade.make_value(SCHEDULE)?;
+                row.set("screenScheduledId", Value::string(id));
+                row.set("cronExpression", Value::string("0 0 0 * * ?"));
+                row.set("paused", Value::string("N"));
+                row.set("reportDefinitionId", Value::string("split-dashboard"));
+                row.set("reportOwnerUserId", Value::string("SPLIT_OWNER"));
+                row.set("deliveryMode", Value::string("personal"));
+                row.set("versionNumber", Value::I64(1));
+                crate::report_schedule::save(&facade, &row, true)?;
+                let screen = facade
+                    .find(SCHEDULE)?
+                    .use_cache(false)
+                    .eq("screenScheduledId", Value::string(id))
+                    .one()?
+                    .expect("the screen schedule");
+                assert!(screen.get("reportOwnerUserId").is_none());
+                assert_eq!(
+                    screen.get("cronExpression").and_then(Value::as_str),
+                    Some("0 0 0 * * ?")
+                );
+                let mut read = crate::report_schedule::read(&facade, id, false)?.expect("the schedule");
+                assert_eq!(
+                    read.get("reportOwnerUserId").and_then(Value::as_str),
+                    Some("SPLIT_OWNER")
+                );
+                assert_eq!(read.get("deliveryMode").and_then(Value::as_str), Some("personal"));
+                read.set("paused", Value::string("Y"));
+                read.set("pausedReason", Value::string("owner-disabled"));
+                read.set("versionNumber", Value::I64(2));
+                crate::report_schedule::save(&facade, &read, false)?;
+                let report = facade
+                    .find(crate::report_schedule::REPORT)?
+                    .use_cache(false)
+                    .eq("screenScheduledId", Value::string(id))
+                    .one()?
+                    .expect("the report schedule");
+                assert_eq!(
+                    report.get("pausedReason").and_then(Value::as_str),
+                    Some("owner-disabled")
+                );
+                assert_eq!(crate::delivery::number(report.get("versionNumber")), Some(2));
+                let again = crate::report_schedule::read(&facade, id, false)?.expect("the schedule");
+                assert_eq!(again.get("paused").and_then(Value::as_str), Some("Y"));
+                let owned = crate::report_schedule::owned_by(&facade, "SPLIT_OWNER")?;
+                assert_eq!(owned.len(), 1);
+                assert!(crate::report_schedule::owned_by(&facade, "SOMEONE_ELSE")?.is_empty());
+                Ok(())
+            })
+            .unwrap();
         })
         .join()
         .unwrap();

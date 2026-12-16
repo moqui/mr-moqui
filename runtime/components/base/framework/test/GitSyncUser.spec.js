@@ -79,7 +79,7 @@ feature("a sync runs as another user only while its storer still holds ADMIN_LOG
     when() {
         // stored by one who held the grant then and holds it no more: written as the framework
         sys(() => make("moqui.report.DefinitionGitSync", {syncId: "GSU_STALE", folder: "GitSyncSpec", repositoryId: "git-sync-spec",
-            userId: "GSU_LOGIN_AS", storedByUserId: "GSU_SYNCER", enabled: "Y"}))
+            userId: "GSU_LOGIN_AS", storedByUserId: "GSU_SYNCER"}))
         let error = ""
         try { call("org.moqui.report.ReportServices.push#DefinitionGitSync", {syncId: "GSU_STALE"}) } catch (e) { error = String(e.message) }
         error += ec.message.getErrorsString()
@@ -98,7 +98,7 @@ feature("a sync of a repository its storer or its user may not write is refused"
         sys(() => make("moqui.resource.GitRepository", {repositoryId: "git-sync-closed"}))
         const stored = storeAs("gsu.syncer", {syncId: "GSU_CLOSED", userId: "GSU_SYNCER", repositoryId: "git-sync-closed"})
         sys(() => make("moqui.report.DefinitionGitSync", {syncId: "GSU_CLOSED_RUN", folder: "GitSyncSpec", repositoryId: "git-sync-closed",
-            userId: "GSU_SYNCER", storedByUserId: "GSU_SYNCER", enabled: "Y"}))
+            userId: "GSU_SYNCER", storedByUserId: "GSU_SYNCER"}))
         let pushed = ""
         try { call("org.moqui.report.ReportServices.push#DefinitionGitSync", {syncId: "GSU_CLOSED_RUN"}) } catch (e) { pushed = String(e.message) }
         pushed += ec.message.getErrorsString()
@@ -110,5 +110,25 @@ feature("a sync of a repository its storer or its user may not write is refused"
         stored.includes("git-sync-closed")
         row == null
         pushed.includes("git-sync-closed")
+    },
+})
+// plans/archive/Data-Model-Review.md §6: the row keeps disabled (empty is enabled), the services' enabled its inverse
+feature("a sync's enabled is the inverse of its row's disabled: empty is on, an enabled N stores disabled Y", {
+    when() {
+        const store = (fields) => {
+            const out = call(STORE, Object.assign({syncId: "GSU_FLAG", folder: "GitSyncFlag", repositoryId: "git-sync-spec",
+                userId: "EX_JOHN_DOE"}, fields))
+            const row = sys(() => ec.entity.find("moqui.report.DefinitionGitSync").condition("syncId", "GSU_FLAG").one())
+            return {disabled: row.disabled ?? null, enabled: out.sync.enabled, errors: ec.message.getErrorsString()}
+        }
+        return {fresh: store({}), stopped: store({enabled: "N"}), kept: store({}), again: store({enabled: "Y"})}
+    },
+    then({fresh, stopped, kept, again}) {
+        fresh.errors == "" && again.errors == ""
+        fresh.disabled == null && fresh.enabled == true
+        stopped.disabled == "Y" && stopped.enabled == false
+        // a store that leaves enabled out keeps it
+        kept.disabled == "Y" && kept.enabled == false
+        again.disabled == null && again.enabled == true
     },
 })

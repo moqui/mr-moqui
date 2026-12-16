@@ -72,7 +72,7 @@ spec({
     cleanupSpec() {
         // a live share a failed run left on is stopped, so the spec runs again on --db existing
         for (const share of sys(() => Array.from(ec.entity.find("moqui.maps.LocationShare").condition("ownerUserId", "in", [A, B]).condition("endedDate", null).list())))
-            as(share.ownerUserId, MAPS + "stop#Share", {shareId: share.shareId})
+            as(share.ownerUserId, MAPS + "stop#Share", {shareId: share.locationShareId})
         // the blocks and the disabled account of the exclusions, so the spec runs again
         sys(() => {
             ec.entity.find("moqui.chat.ChatUserBlock").condition("userId", "in", USERS).deleteAll()
@@ -250,7 +250,7 @@ feature("live location's audience: those left out when it starts; one taken out 
         make("moqui.chat.ChatUserBlock", {userId: F, blockedUserId: A, blockedDate: new Date()})
         make("moqui.chat.ChatUserBlock", {userId: A, blockedUserId: G, blockedDate: new Date()})
         const sent = as(A, LOC + "send#LiveLocation", {chatRoomId: crowd, thruDate: new Date(Date.now() + 3600000)})
-        const audience = () => sys(() => Array.from(ec.entity.find("moqui.maps.LocationShareAudience").condition("shareId", sent.shareId)
+        const audience = () => sys(() => Array.from(ec.entity.find("moqui.maps.LocationShareAudience").condition("locationShareId", sent.shareId)
             .condition("revokedDate", null).list()).map((one) => one.userId).sort())
         const started = audience()
         const linked = row("moqui.chat.ChatLiveShare", {chatRoomId: crowd, eventSeq: sent.eventSeq})
@@ -279,7 +279,7 @@ feature("live location's audience: those left out when it starts; one taken out 
         as(B, MAPS + "stop#Share", {shareId: other.shareId})
         // an ended share keeps its link to the room (the end never waits on chat housekeeping) until the clean removes it
         const linkAfterStop = row("moqui.chat.ChatLiveShare", {chatRoomId: crowd, eventSeq: sent.eventSeq})
-        sys(() => ec.entity.find("moqui.maps.LocationShare").condition("shareId", sent.shareId)
+        sys(() => ec.entity.find("moqui.maps.LocationShare").condition("locationShareId", sent.shareId)
             .updateAll({endedDate: new Date(Date.now() - 40 * 86400000), trailPurgeDate: null}))
         sys(() => ec.service.sync().name(MAPS + "clean#LocationShares").call())
         const linkAfterClean = row("moqui.chat.ChatLiveShare", {chatRoomId: crowd, eventSeq: sent.eventSeq})
@@ -290,7 +290,7 @@ feature("live location's audience: those left out when it starts; one taken out 
             wrongOwnerKept, linkAfterStop, linkAfterClean}) {
         sent.errors == ""
         started == [B, I, J]
-        linked.shareId == sent.shareId
+        linked.locationShareId == sent.shareId
         linked.ownerUserId == A
         removed.errors == ""
         blocked.errors == ""
@@ -309,7 +309,7 @@ feature("live location's audience: those left out when it starts; one taken out 
         blockedSeesOther.errors == ""
         wrongOwner.revokedCount == 0
         wrongOwnerKept.errors == ""
-        linkAfterStop.shareId == sent.shareId
+        linkAfterStop.locationShareId == sent.shareId
         linkAfterClean == null
     }
 })

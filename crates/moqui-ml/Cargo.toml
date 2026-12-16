@@ -19,20 +19,9 @@ default = []
 metal = ["candle-core/metal", "candle-nn/metal", "dep:objc2-metal"]
 cuda = ["candle-core/cuda", "candle-nn/cuda"]
 # candle's Vulkan (plans/Candle-Vulkan.md): every GPU with a Vulkan driver, AMD's and Intel's and NVIDIA's without the CUDA
-# toolkit; its shaders are compiled by glslc when candle builds. `ml@device vulkan` (with `ml@engine candle`, or `auto`
-# where the build has no burn-vulkan) runs on it; `auto` does not take it yet (V6).
+# toolkit; its shaders are compiled by glslc when candle builds. `ml@device vulkan` and `auto` run on it.
 vulkan = ["candle-core/vulkan", "candle-nn/vulkan"]
 accelerate = ["candle-core/accelerate", "candle-nn/accelerate"]
-# The Burn engine under the tensor facade (plans/ML-Burn-Engine.md), chosen at run time by `ml@engine`: `burn` is Flex,
-# Burn's CPU backend (its rayon and simd, without which it runs on one thread); `burn-cuda`, `burn-vulkan` and
-# `burn-metal` add CubeCL's CUDA (compiled at run time with NVRTC), Vulkan and Metal (wgpu with its MSL compiler), each
-# with fusion and the kernel cache on disk (`burn/cubecl` for its directory, under the models location); Metal with
-# autotune too, CUDA and Vulkan without it (BE4: its cached winners fail on other shapes, and tuning each new one stalls
-# a stream). Build options in no package, burn-vulkan recommended for AMD and Intel GPUs (plans/ML-Burn-Engine.md BE5).
-burn = ["dep:burn", "dep:burn-backend", "dep:burn-dispatch", "dep:burn-std", "burn/flex", "burn/rayon", "burn/simd"]
-burn-cuda = ["burn", "burn/cuda", "burn/fusion", "burn/persistence", "burn/cubecl"]
-burn-vulkan = ["burn", "burn/vulkan", "burn/fusion", "burn/persistence", "burn/cubecl"]
-burn-metal = ["burn", "burn/metal", "burn/fusion", "burn/autotune", "burn/persistence", "burn/cubecl"]
 
 [dependencies]
 # The catalog, the model store, the memory need and hardware detection, without candle (plans/archive/ML-Helper.md
@@ -42,10 +31,6 @@ moqui-ml-meta = { workspace = true }
 moqui-ml-proto = { workspace = true }
 candle-core = { workspace = true }
 candle-nn = { workspace = true }
-burn = { workspace = true, optional = true }
-burn-backend = { workspace = true, optional = true }
-burn-dispatch = { workspace = true, optional = true }
-burn-std = { workspace = true, optional = true }
 tokenizers = { workspace = true }
 realfft = { workspace = true }
 serde_json = { workspace = true }
@@ -64,6 +49,12 @@ serde = { workspace = true }
 tracing = { workspace = true }
 # The global compute pool sized once by `ml@threads` (src/session/pool.rs).
 rayon = { workspace = true }
+# A GGUF's CPU tensors borrowed from a map of the file, not copied (src/weights/gguf.rs).
+memmap2 = { workspace = true }
+
+[target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
+# An image in a Qwen4 prompt, decoded for the vision tower (src/ops/qwen4/vision); a phone runs no model that sees.
+image = { workspace = true }
 
 [target.'cfg(unix)'.dependencies]
 # On Linux a compute thread's lower priority (its thread id's nice value).

@@ -334,7 +334,7 @@ fn run_write(factory: &Arc<ExecutionContextFactory>, target: &PreviewTarget<'_>)
             .map(|_| ())
             .map_err(|error| Error::new(error.to_string()))
         }
-        TargetKind::Tool | TargetKind::File => Err(Error::new("this kind of write has no preview")),
+        TargetKind::Tool | TargetKind::File | TargetKind::Plan => Err(Error::new("this kind of write has no preview")),
     }
 }
 
@@ -470,7 +470,7 @@ pub fn preview_approval(
         in_tx(&facade, || {
             facade
                 .find(APPROVAL)?
-                .eq("approvalId", Value::string(approval_id))
+                .eq("agentApprovalId", Value::string(approval_id))
                 .disable_authz()
                 .update_all([("previewJson".to_string(), Value::string(preview.to_string()))])
         })

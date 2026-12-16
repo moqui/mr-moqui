@@ -43,6 +43,7 @@ use super::delegate::{self, AskUser, RemoteRequest, Resume};
 use super::format::ToolError;
 use super::{AgentTool, Classification, ToolInput, ToolOutcome, ToolPolicy, ToolResult, ToolSpec};
 use crate::approval::{self, ApprovalView};
+use crate::images::ToolImage;
 use crate::mcp::client::{self as mcp, Outcome, RemoteTool, Server};
 use crate::remote::{self, Keep, Waiting};
 use crate::run::context::TurnContext;
@@ -562,6 +563,7 @@ impl McpTool {
                 text,
                 structured,
                 is_error,
+                images,
             }) => {
                 if let (Some(waiting), Some(facade)) = (waiting, &facade) {
                     delegate::keep_state(
@@ -600,6 +602,16 @@ impl McpTool {
                     ),
                     data: Some(json!({"server": self.server.server_id, "tool": self.remote_name,
                         "approvalId": approval_id, "structured": structured})),
+                    // named by the admin's names, as the title; made again by the run before they are kept
+                    images: images
+                        .into_iter()
+                        .enumerate()
+                        .map(|(at, bytes)| ToolImage::Taken {
+                            name: format!("{} of {}, image {}", self.remote_name, self.server.name, at + 1),
+                            bytes: bytes.into(),
+                        })
+                        .collect(),
+                    ..ToolResult::default()
                 })
             }
             Ok(Outcome::InputRequired {

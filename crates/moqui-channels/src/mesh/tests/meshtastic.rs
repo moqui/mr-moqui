@@ -31,7 +31,7 @@ use moqui_mesh::helper::network::{CommandSpawn, Spawn};
 use moqui_mesh::helper::proto::{self, Command, FromHelper};
 
 use super::super::drivers::meshtastic::MeshtasticDriver;
-use super::super::radio::{RadioRow, Session};
+use super::super::radio::{RadioRow, Session, RADIO_STATE};
 use super::super::{Inner, MeshAdapter};
 use super::{login, now, ok, options, out_text, row, text};
 
@@ -116,7 +116,6 @@ fn radio_rows(facade: &EntityFacade, bridge: &str, radio: &str, path: &str) {
             ("connectionKind", text("serial")),
             ("serialPath", text(path)),
             ("strangersEnabled", text("N")),
-            ("statusId", text("MrsNotConnected")),
         ],
     );
 }
@@ -226,7 +225,7 @@ impl Bed {
     fn until(&self, radio: &str, field: &str, test: impl Fn(&str) -> bool) -> String {
         let until = Instant::now() + WAIT;
         loop {
-            let value = self.field(RADIO, "meshRadioId", radio, field);
+            let value = self.field(RADIO_STATE, "meshRadioId", radio, field);
             if test(&value) {
                 return value;
             }
@@ -332,7 +331,7 @@ impl Bed {
         (
             get("statusEnumId"),
             get("attemptCount").parse().unwrap_or(0),
-            get("lastErrorText"),
+            get("lastError"),
         )
     }
 
@@ -371,7 +370,7 @@ fn a_meshtastic_radio_links_by_a_pkc_code_and_only_pkc_lines_post_as_its_user() 
     let bed = bed_of(config(), true);
     let _entered = bed.ctx.enter();
     // the row says what the helper read of the radio
-    let field = |name: &str| bed.field(RADIO, "meshRadioId", RADIO_ID, name);
+    let field = |name: &str| bed.field(RADIO_STATE, "meshRadioId", RADIO_ID, name);
     assert_eq!(field("radioName"), "Base");
     assert_eq!(field("publicKey"), key("0b"));
     assert_eq!(field("helperFound"), "Y");
@@ -541,12 +540,18 @@ fn a_helper_not_installed_says_so_on_its_row_and_the_other_radios_go_on() {
         program: "moqui-gpl-helper-not-installed-for-this-test".to_string(),
     })));
     bed.open(&missing, "MTB2");
-    let error = bed.until("MTR2", "lastErrorText", |text| !text.is_empty());
+    let error = bed.until("MTR2", "lastError", |text| !text.is_empty());
     assert!(error.starts_with("needs moqui-gpl-helper installed"), "{error}");
-    assert_eq!(bed.field(RADIO, "meshRadioId", "MTR2", "helperFound"), "N");
-    assert_eq!(bed.field(RADIO, "meshRadioId", "MTR2", "statusId"), "MrsNotConnected");
+    assert_eq!(bed.field(RADIO_STATE, "meshRadioId", "MTR2", "helperFound"), "N");
+    assert_eq!(
+        bed.field(RADIO_STATE, "meshRadioId", "MTR2", "statusId"),
+        "MrsNotConnected"
+    );
     // the first radio goes on
-    assert_eq!(bed.field(RADIO, "meshRadioId", RADIO_ID, "statusId"), "MrsConnected");
+    assert_eq!(
+        bed.field(RADIO_STATE, "meshRadioId", RADIO_ID, "statusId"),
+        "MrsConnected"
+    );
     bed.link();
 }
 
@@ -558,7 +563,7 @@ fn a_helper_that_ends_is_started_again_and_one_of_another_version_is_refused() {
     let error = bed.until(RADIO_ID, "statusId", |status| status == "MrsNotConnected");
     assert_eq!(error, "MrsNotConnected");
     assert!(bed
-        .field(RADIO, "meshRadioId", RADIO_ID, "lastErrorText")
+        .field(RADIO_STATE, "meshRadioId", RADIO_ID, "lastError")
         .starts_with("the helper ended"));
     bed.until(RADIO_ID, "statusId", |status| status == "MrsConnected");
     assert_eq!(bed.fake.spawns(), 2);
@@ -569,9 +574,12 @@ fn a_helper_that_ends_is_started_again_and_one_of_another_version_is_refused() {
     old.protocol = 99;
     let bed = bed_of(old, false);
     let _entered = bed.ctx.enter();
-    let error = bed.until(RADIO_ID, "lastErrorText", |text| !text.is_empty());
+    let error = bed.until(RADIO_ID, "lastError", |text| !text.is_empty());
     assert!(error.contains("another protocol version"), "{error}");
-    assert_eq!(bed.field(RADIO, "meshRadioId", RADIO_ID, "statusId"), "MrsNotConnected");
+    assert_eq!(
+        bed.field(RADIO_STATE, "meshRadioId", RADIO_ID, "statusId"),
+        "MrsNotConnected"
+    );
 }
 
 #[test]
@@ -579,7 +587,7 @@ fn a_radios_airtime_is_its_own_share_of_the_last_hour() {
     let bed = bed_of(config(), true);
     let _entered = bed.ctx.enter();
     bed.refresh();
-    let field = |name: &str| bed.field(RADIO, "meshRadioId", RADIO_ID, name);
+    let field = |name: &str| bed.field(RADIO_STATE, "meshRadioId", RADIO_ID, name);
     assert_eq!(field("airUtilTxPct"), "0.5");
     assert_eq!(field("channelUtilPct"), "12.5");
     assert_eq!(field("airtimeMeasured"), "Y");

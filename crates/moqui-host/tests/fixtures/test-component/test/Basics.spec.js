@@ -34,11 +34,11 @@ feature("a component service with a pinned id and clock", {
 
 feature("entity-auto fromDate is the effective time", {
     when() {
-        call("create#moqui.security.UserGroupMember", { userGroupId: "ADMIN", userId: "FixtureUser" })
+        const { userGroupMemberId } = call("create#moqui.security.UserGroupMember", { userGroupId: "ADMIN", userId: "FixtureUser" })
         return {
             member: ec.entity.find("moqui.security.UserGroupMember").condition("userId", "FixtureUser").one(),
             errs: checkData(`<entity-facade-xml>
-                <moqui.security.UserGroupMember userGroupId="ADMIN" userId="FixtureUser" fromDate="${effectiveTime}"/>
+                <moqui.security.UserGroupMember userGroupMemberId="${userGroupMemberId}" userGroupId="ADMIN" userId="FixtureUser" fromDate="${effectiveTime}"/>
             </entity-facade-xml>`),
         }
     },

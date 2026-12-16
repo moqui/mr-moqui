@@ -45,8 +45,8 @@ const LOCAL_CONF: &str =
     r#"<llm-facade><a2a client-timeout="60"/><mcp tools-ttl-ms="60000" call-timeout="30"/></llm-facade>"#;
 
 const LOCAL_DATA: &str = r#"<entity-facade-xml type="seed">
-    <moqui.llm.LlmEndpoint endpointId="remote-client-fake" protocol="fake" description="Client fake" isLocal="Y"/>
-    <moqui.llm.LlmModel modelId="remote-client-model" endpointId="remote-client-fake" providerModel="fake-client"
+    <moqui.llm.LlmEndpoint llmEndpointId="remote-client-fake" protocol="fake" description="Client fake" isLocal="Y"/>
+    <moqui.llm.LlmModel modelId="remote-client-model" llmEndpointId="remote-client-fake" providerModel="fake-client"
         tier="balanced" contextWindow="32768"/>
     <moqui.llm.LlmFeatureBinding featureId="assist" modelId="remote-client-model" reasoningLevel="none"/>
     <moqui.security.UserAccount userId="RC_ANN" username="ann.client" userFullName="Ann Client"
@@ -60,8 +60,8 @@ const REMOTE_CONF: &str = r#"<llm-facade><a2a enabled="true" blocking-wait="30"/
     <mcp server-enabled="true" approval-wait="2" tools-ttl-ms="60000"/></llm-facade>"#;
 
 const REMOTE_DATA: &str = r#"<entity-facade-xml type="seed">
-    <moqui.llm.LlmEndpoint endpointId="remote-server-fake" protocol="fake" description="Server fake" isLocal="Y"/>
-    <moqui.llm.LlmModel modelId="remote-server-model" endpointId="remote-server-fake" providerModel="fake-server"
+    <moqui.llm.LlmEndpoint llmEndpointId="remote-server-fake" protocol="fake" description="Server fake" isLocal="Y"/>
+    <moqui.llm.LlmModel modelId="remote-server-model" llmEndpointId="remote-server-fake" providerModel="fake-server"
         tier="balanced" contextWindow="32768"/>
     <moqui.llm.LlmFeatureBinding featureId="assist" modelId="remote-server-model" reasoningLevel="none"/>
     <moqui.agent.AgentDefinition agentId="assist" surfaces="drawer,chat,tui,a2a" exposeA2a="Y"
@@ -228,7 +228,7 @@ fn text(row: &moqui_core::entity::EntityValue, name: &str) -> String {
 
 /// The payloads of a run's stored events of a type.
 fn events(factory: &Arc<ExecutionContextFactory>, run_id: &str, event_type: &str) -> Vec<Json> {
-    rows(factory, "moqui.agent.AgentRunEvent", "runId", run_id)
+    rows(factory, "moqui.agent.AgentRunEvent", "agentRunId", run_id)
         .iter()
         .filter(|row| text(row, "eventType") == event_type)
         .filter_map(|row| serde_json::from_str(&text(row, "payloadJson")).ok())
@@ -388,7 +388,12 @@ fn a_local_run_delegates_and_calls_mcp_tools_of_a_second_server_over_loopback() 
     let (state, paused) = wait(&local_factory, &run_id);
     assert_eq!(state, RunState::InputRequired);
     let approval_id = paused.pause_ref.clone().unwrap();
-    let approval = &rows(&local_factory, "moqui.agent.AgentApproval", "approvalId", &approval_id)[0];
+    let approval = &rows(
+        &local_factory,
+        "moqui.agent.AgentApproval",
+        "agentApprovalId",
+        &approval_id,
+    )[0];
     assert_eq!(
         (
             text(approval, "targetKind").as_str(),
@@ -411,12 +416,12 @@ fn a_local_run_delegates_and_calls_mcp_tools_of_a_second_server_over_loopback() 
         remote_runs.iter().any(|row| text(row, "surfaceEnumId") == "AgsfA2a"),
         "the remote ran it as an A2A task"
     );
-    let kept = rows(&local_factory, "moqui.agent.AgentRemoteTask", "runId", &run_id);
+    let kept = rows(&local_factory, "moqui.agent.AgentRemoteTask", "agentRunId", &run_id);
     assert_eq!(text(&kept[0], "remoteState"), "TASK_STATE_COMPLETED");
     assert!(
         remote_runs
             .iter()
-            .any(|row| text(row, "runId") == text(&kept[0], "remoteTaskRef")),
+            .any(|row| text(row, "agentRunId") == text(&kept[0], "remoteTaskRef")),
         "the task is the remote's run"
     );
 
@@ -462,7 +467,7 @@ fn a_local_run_delegates_and_calls_mcp_tools_of_a_second_server_over_loopback() 
         .filter(|row| text(row, "statusId") == "AgaPending")
         .collect();
     assert_eq!(pending.len(), 1, "one approval waits at the remote");
-    decide(remote_address, "bob.server", &text(&pending[0], "approvalId"));
+    decide(remote_address, "bob.server", &text(&pending[0], "agentApprovalId"));
     {
         let context = local_factory.new_context();
         let _entered = context.enter();

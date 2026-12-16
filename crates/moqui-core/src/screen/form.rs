@@ -466,11 +466,14 @@ fn assemble_node(
                     }
                 }
                 let shape = entity_shape(&entity_name)?;
-                let excludes: Vec<String> = sub
+                let mut excludes: Vec<String> = sub
                     .children_named("exclude")
                     .iter()
                     .filter_map(|exclude| exclude.attribute("field-name"))
                     .collect();
+                if sub.attribute_is("exclude-deprecated", "true") {
+                    excludes.extend(shape.deprecated.iter().cloned());
+                }
                 let include = sub
                     .attribute("include")
                     .filter(|text| !text.is_empty())
@@ -975,6 +978,8 @@ pub(super) struct EntityShape {
     /// The fields the auto fields leave out: the encrypted ones and the password fields (by name, on any entity), which a
     /// screen's own find would show decrypted or as the stored hash, as generic access never answers them (SEC-DAT-92).
     pub hidden: Vec<String>,
+    /// The data tools leave these out of auto fields. Existing application forms keep them.
+    deprecated: Vec<String>,
 }
 
 /// The shapes made so far, by entity name, for the model they were read from. A form-list row and an option item ask
@@ -1114,6 +1119,19 @@ fn entity_shape_of(entity: &EntityDefinition) -> EntityShape {
         alias_function,
         pq_display,
         hidden,
+        deprecated: entity
+            .fields
+            .iter()
+            .filter(|f| f.deprecated && !f.is_pk)
+            .map(|f| f.name.clone())
+            .chain(
+                entity
+                    .aliases
+                    .iter()
+                    .filter(|a| a.deprecated && !a.is_pk)
+                    .map(|a| a.name.clone()),
+            )
+            .collect(),
     }
 }
 

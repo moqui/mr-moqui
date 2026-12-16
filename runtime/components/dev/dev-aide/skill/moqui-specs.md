@@ -18,3 +18,5 @@ records with the database and gives back what did not match, so
 then `errors.length == 0`. A feature that writes rows removes them in its `cleanup()`. Run it with `run_specs`
 (`component`, `specs` by name), which runs the saved files in a scratch database and answers each feature and each
 failure's text; on a command line it is `./moq test <component> --spec <Name>`. Propose a spec before you run it.
+A browser spec in `test/client/` runs with `run_specs` too (on a command line
+`./moq test-client <component> --serve --spec <Name>`), and the picture of a page it failed on comes with the answer.

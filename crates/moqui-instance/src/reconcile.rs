@@ -23,7 +23,7 @@ use moqui_core::entity::EntityFacade;
 use moqui_lib::error::Error as LibError;
 use moqui_lib::object::Value;
 
-use crate::common::{connect_host, field, find, host_needs_key, APP_INSTANCE};
+use crate::common::{connect_host, field, find, host_needs_key, INSTANCE_DETAIL};
 use crate::lifecycle::{host_of, observe, unreachable};
 
 /// What a reconcile pass did.
@@ -37,7 +37,7 @@ pub struct Reconciled {
 
 /// One pass over the instances that have a container.
 pub fn reconcile(facade: &EntityFacade) -> Result<Reconciled, LibError> {
-    let instances = find(facade, APP_INSTANCE)?.list()?.into_values();
+    let instances = find(facade, INSTANCE_DETAIL)?.list()?.into_values();
     let mut done = Reconciled::default();
     for row in instances {
         let id = field(&row, "appInstanceId");

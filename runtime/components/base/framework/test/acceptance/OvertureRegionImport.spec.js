@@ -12,6 +12,7 @@ const REGION = {regionName: "Acceptance Florence", west: 11.245, south: 43.765, 
 const http = ec.factory.getTool("HttpFixtures")
 const themes = {}
 const results = {}
+let releaseVersion = null
 let regionId = null
 
 const sys = run => {
@@ -45,15 +46,15 @@ function invoke(name, params) {
 // An import of the latest release, its run waited for (at most ten minutes)
 function importTheme(themeId) {
     const startedAt = Date.now()
-    const started = invoke(S + "start#OvertureImport", {regionId, themeId})
+    const started = invoke(S + "start#OvertureImport", {regionId, themeId, releaseVersion})
     if (!started.importId) return {started}
     const deadline = Date.now() + 600000
     const going = () =>
         ["OviPending", "OviRunning"].includes(
-            sys(() => ec.entity.find(IMPORT).condition({importId: started.importId}).one())?.statusId
+            sys(() => ec.entity.find(IMPORT).condition({overtureImportId: started.importId}).one())?.statusId
         )
     while (Date.now() < deadline && going()) sleep(250)
-    const run = sys(() => ec.entity.find(IMPORT).condition({importId: started.importId}).one())
+    const run = sys(() => ec.entity.find(IMPORT).condition({overtureImportId: started.importId}).one())
     const outcome = {
         themeId,
         seconds: Math.round((Date.now() - startedAt) / 100) / 10,
@@ -86,9 +87,13 @@ spec({
         http.allowNetwork(HOSTS)
         setConf("maps@external-requests", "true")
         setConf("maps@overture-catalog", "https://stac.overturemaps.org/catalog.json")
+        // Resolve latest once. Both imports must use the same release even if a new one appears between jobs.
+        const releases = invoke(S + "find#OvertureReleases", {})
+        if (releases.error || !releases.latest) throw new Error(releases.error || "No Overture release")
+        releaseVersion = releases.latest
         sys(() => {
             for (const themeId of ["PLACES", "BUILDINGS"]) {
-                const theme = ec.entity.find("moqui.maps.OvertureTheme").condition({themeId}).one()
+                const theme = ec.entity.find("moqui.maps.OvertureTheme").condition({overtureThemeId: themeId}).one()
                 themes[themeId] = {
                     licenses: theme.licenses,
                     licenseAckUserId: theme.licenseAckUserId,
@@ -105,13 +110,13 @@ spec({
         if (regionId) invoke(S + "remove#OvertureTheme", {regionId})
         sys(() => {
             if (regionId) {
-                const importIds = Array.from(ec.entity.find(IMPORT).condition({regionId}).list()).map(run => run.importId)
+                const importIds = Array.from(ec.entity.find(IMPORT).condition({regionId}).list()).map(run => run.overtureImportId)
                 if (importIds.length)
-                    ec.entity.find("moqui.maps.OverturePlace").condition("importId", "in", importIds).deleteAll()
+                    ec.entity.find("moqui.maps.OverturePlace").condition("overtureImportId", "in", importIds).deleteAll()
                 ec.entity.find(IMPORT).condition({regionId}).deleteAll()
             }
             for (const themeId of Object.keys(themes))
-                ec.entity.find("moqui.maps.OvertureTheme").condition({themeId}).one().setAll(themes[themeId]).update()
+                ec.entity.find("moqui.maps.OvertureTheme").condition({overtureThemeId: themeId}).one().setAll(themes[themeId]).update()
         })
         http.reset()
         log("results", results)
@@ -120,7 +125,6 @@ spec({
 
 feature("the latest release's places of central Florence import, read by range, and are searched", {
     when() {
-        const releases = invoke(S + "find#OvertureReleases", {})
         const places = importTheme("PLACES")
         // a release whose places name a license not yet acknowledged waits for review: acknowledged, it is activated
         let activated = null
@@ -129,7 +133,7 @@ feature("the latest release's places of central Florence import, read by range, 
                 themeId: "PLACES",
                 licenses: String(places.run.newLicenses || "").split(",")
             })
-            activated = invoke(S + "activate#OvertureImport", {importId: places.run.importId})
+            activated = invoke(S + "activate#OvertureImport", {importId: places.run.overtureImportId})
         }
         const searchStarted = Date.now()
         const found = ec.resource
@@ -139,14 +143,12 @@ feature("the latest release's places of central Florence import, read by range, 
             searchMs: Date.now() - searchStarted,
             searchResults: found.results.length
         })
-        return {releases, places, activated, found}
+        return {places, activated, found}
     },
-    then({releases, places, activated, found}) {
-        releases.error == ""
-        releases.latest != null
+    then({places, activated, found}) {
         places.started.error == ""
         places.run.statusId == "OviActive" || activated?.error == ""
-        places.run.releaseVersion == releases.latest
+        places.run.releaseVersion == releaseVersion
         places.run.rowsKept > 100
         places.run.rowGroupsSkipped > places.run.rowGroupsRead
         found.results.length > 0
@@ -162,15 +164,15 @@ feature("the latest release's buildings of central Florence become the region's 
                 themeId: "BUILDINGS",
                 licenses: String(buildings.run.newLicenses || "").split(",")
             })
-            activated = invoke(S + "activate#OvertureImport", {importId: buildings.run.importId})
+            activated = invoke(S + "activate#OvertureImport", {importId: buildings.run.overtureImportId})
         }
         results.buildings = buildings.outcome
         const regionTheme = sys(() =>
-            ec.entity.find("moqui.maps.OvertureRegionTheme").condition({regionId, themeId: "BUILDINGS"}).one()
+            ec.entity.find("moqui.maps.OvertureRegionTheme").condition({regionId, overtureThemeId: "BUILDINGS"}).one()
         )
         const layer = sys(() =>
             ec.entity
-                .find("moqui.maps.MapLayer")
+                .find("moqui.maps.MapLayerAndSource")
                 .condition({layerId: regionTheme?.layerId || "_NA_"})
                 .one()
         )
@@ -178,6 +180,7 @@ feature("the latest release's buildings of central Florence become the region's 
     },
     then({buildings, activated, layer}) {
         buildings.started.error == ""
+        buildings.run.releaseVersion == releaseVersion
         buildings.run.statusId == "OviActive" || activated?.error == ""
         buildings.run.rowsKept > 500
         buildings.run.tileCount > 0

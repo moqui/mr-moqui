@@ -4,7 +4,10 @@
 # Marketing apps merged, with the user's agreement: 8.5 s measured, rounded up. A review of regression vs acceptance follows.
 # Nov 26, 2026: raised with the user's agreement (the measured share, rounded up) for the Maps build (plans/archive/Maps.md P0 to P4,
 # O1, O2) with the merged upstream work of the same days: server 10.2 s measured, set to 11.
-server = 11
+# Dec 16, 2026: server raised with the user's agreement to the final ./moq test-framework and test-apps of the data
+# model review through Step 9 (mr-moqui plans/archive/Data-Model-Review.md): 12.1 s measured, the higher of the day's two runs,
+# rounded up. A review of regression vs acceptance is due.
+server = 13
 # Nov 5, 2026: client raised with the user's agreement to the measured 6.6 s of the UI refinement's chat checks.
 # Nov 16, 2026: client raised with the user's agreement to 9 s: 8.2 s measured with CryptoFlow's emoji verification of
 # two devices (COM-UI-012).

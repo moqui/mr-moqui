@@ -202,6 +202,24 @@ pub(super) fn clear_holds() {
 /// statement reads or writes the tables without them; and what the frame read is forgotten, since the statement may
 /// change any of it (a frame that held no write keeps its reads through the flush, and would answer a later find with
 /// the row as it was before the statement).
+/// Before a guarded update of `entity` (an optimistic-lock entity, `full_name`): write the frame's held rows, which it
+/// may depend on and which must go out in order, so the statement can count its row now; and forget what the frame
+/// read of the entity, whose row the statement changes outside the frame. What it read of other entities stays.
+pub(super) fn flush_before_guarded_update(
+    facade: &EntityFacade,
+    tx: &TransactionManager,
+    full_name: &str,
+) -> Result<(), Error> {
+    let Some((token, mode)) = tx.cache_frame() else {
+        return Ok(());
+    };
+    if mode == CacheMode::Hold {
+        flush_early(facade, tx, token, FlushCause::GuardedUpdate, full_name)?;
+    }
+    forget_reads(token, Some(full_name));
+    Ok(())
+}
+
 pub fn flush_before_sql(facade: &EntityFacade, tx: &TransactionManager) -> Result<(), Error> {
     match tx.cache_frame() {
         Some((token, CacheMode::Hold)) => {

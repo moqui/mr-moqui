@@ -163,7 +163,7 @@ fn claim(facade: &EntityFacade, owner: &str, now: i64) -> Result<Vec<Effect>, Er
         let lease_end = millis_of(row, "leaseExpireDate");
         let attempt = int_of(row, "attemptCount").unwrap_or(0) + 1;
         // read FOR UPDATE and checked in a transaction of its own, committed before the effect runs: an entity
-        // update_all reads and then writes by key, so two nodes could both claim the row (plans/Data-Model-Review.md,
+        // update_all reads and then writes by key, so two nodes could both claim the row (plans/archive/Data-Model-Review.md,
         // fault T9; as the chat bridge's claim)
         let changed = facade
             .transactions_for(EFFECT)?
@@ -185,6 +185,7 @@ fn claim(facade: &EntityFacade, owner: &str, now: i64) -> Result<Vec<Effect>, Er
                 current.set("leaseOwner", Value::string(owner));
                 current.set("leaseExpireDate", stamp(now + LEASE_MILLIS));
                 current.set("attemptCount", Value::I64(attempt));
+                current.set("lastAttemptDate", stamp(now));
                 current.update(facade)?;
                 Ok(true)
             })?;
@@ -216,7 +217,7 @@ fn finish(facade: &EntityFacade, effect: &Effect, owner: &str, outcome: Result<(
         Err(text) => {
             let status = if effect.attempt >= MAX_ATTEMPTS { FAILED } else { QUEUED };
             fields.push(("statusId".to_string(), Value::string(status)));
-            fields.push(("lastErrorText".to_string(), Value::string(text)));
+            fields.push(("lastError".to_string(), Value::string(text)));
             fields.push((
                 "nextAttemptDate".to_string(),
                 stamp(now + backoff_millis(effect.attempt)),

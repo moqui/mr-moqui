@@ -900,7 +900,7 @@ impl Bed {
             get("statusEnumId"),
             get("reasonCode"),
             get("remoteEventId"),
-            get("lastErrorText"),
+            get("lastError"),
             get("receiptStatus"),
         )
     }
@@ -928,7 +928,7 @@ impl Bed {
     }
 
     fn status(&self) -> (String, String) {
-        (self.bridge_field("statusId"), self.bridge_field("lastErrorText"))
+        (self.bridge_field("statusId"), self.bridge_field("lastError"))
     }
 
     /// Bob's message in the direct chat, caught up: its room.
@@ -1299,7 +1299,7 @@ fn edits_and_unsends_each_way() {
             &[("chatRoomId", text(&room)), ("reasonCode", text("networkRefused"))],
         )
         .expect("the edit refused");
-    assert!(refused["lastErrorText"].contains("too old"), "{refused:?}");
+    assert!(refused["lastError"].contains("too old"), "{refused:?}");
 }
 
 /// A message of ours delivered, then read: its receipts, which a repeat does not change; a send the Mac could not make

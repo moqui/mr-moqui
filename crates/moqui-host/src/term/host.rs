@@ -413,7 +413,7 @@ fn local_url(factory: &ExecutionContextFactory) -> Option<String> {
 /// The account `username`'s host programs run as (plans/archive/Terminal-Fancy2.md §4.6): none (the server's own) when
 /// `terminal@run-as` is `server`, the default; with `person`, their `moqui.terminal.TerminalOsAccount`, and `Err` with
 /// `noOsAccount` when they have none. The row is found by the id of the account `username` names now, never by the
-/// username, which may have been another account's (plans/Data-Model-Review.md, fault S1). Read with authorization off.
+/// username, which may have been another account's (plans/archive/Data-Model-Review.md, fault S1). Read with authorization off.
 pub(crate) fn run_as_for(factory: &ExecutionContextFactory, username: &str) -> Result<Option<RunAs>, &'static str> {
     match factory.conf_setting("terminal", "run-as").trim() {
         "" | "server" => return Ok(None),

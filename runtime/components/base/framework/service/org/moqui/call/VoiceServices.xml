@@ -153,7 +153,7 @@ along with this software (see the LICENSE.md file). If not, see
             greeting or a box): writes each number's PhoneNumberFallback, what the edge node's SIP engine does with its
             calls while this node is away: ring forwardNumber first (a ring group's outside fallback, or the user's
             mobile they ring with their calls and may forward to, checked against the fraud policy), then take a message
-            (voicemailFlag, with the box's greetingLocation). Only the rows that changed are written, and a number with
+            (isVoicemail, with the box's greetingLocation). Only the rows that changed are written, and a number with
             nothing to fall back to has none. On a paired local node, each greeting named is queued to the edge node
             (callAudio, keyed by its location, so each goes once). phoneNumber: only that number's.</description>
         <in-parameters><parameter name="phoneNumber"/></in-parameters>
@@ -178,7 +178,7 @@ along with this software (see the LICENSE.md file). If not, see
     </service>
 
     <service verb="store" noun="EdgeCallAudio" type="rust" location="moqui_core::service::call_media::store_edge_call_audio"
-            allow-remote="false">
+            allow-remote="false" outside-effect="resource">
         <description>On an edge node, the queue kind callAudio: a greeting or prompt of its local node (the item's
             content), for a location under dbresource://moqui/call/voicemail/greeting/ or dbresource://moqui/call/prompt/
             (payload location), kept at the same path under dbresource://moqui/edge-node/(pairedNodeId)/, apart from
@@ -357,7 +357,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="authUsername"/>
             <parameter name="realm"/>
             <parameter name="algorithms"/>
-            <parameter name="registerFlag"/>
+            <parameter name="isRegister"/>
             <parameter name="emergencyCapable"/>
             <parameter name="inboundAddresses"/>
             <parameter name="fromDomain"/>
@@ -393,7 +393,7 @@ along with this software (see the LICENSE.md file). If not, see
 
     <service verb="get" noun="TrunkPresets">
         <description>The settings each provider profile starts a trunk with (plans/archive/JMP-Chat.md J7): presetList
-            [{providerProfileEnumId, transportEnumId, mediaEncryptionEnumId, registerFlag, emergencyCapable, port}], as
+            [{providerProfileEnumId, transportEnumId, mediaEncryptionEnumId, isRegister, emergencyCapable, port}], as
             docs/interfaces/SIP.md says of each provider. The add dialog of System, Voice, Trunks fills from these.</description>
         <out-parameters><parameter name="presetList" type="List"/></out-parameters>
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/call/Voice.js').execute('trunkPresets', context))</script></actions>
@@ -451,6 +451,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="userId" required="true"/>
         </in-parameters>
         <out-parameters>
+            <parameter name="phoneNumberUserId"/>
             <parameter name="phoneNumber"/>
             <parameter name="repeated" type="Boolean"/>
             <parameter name="reasonCode"/>
@@ -461,6 +462,7 @@ along with this software (see the LICENSE.md file). If not, see
     <service verb="revoke" noun="CallerId">
         <description>Stop a user presenting a number. The VoiceAdmin permission.</description>
         <in-parameters>
+            <parameter name="phoneNumberUserId"/>
             <parameter name="phoneNumber" required="true"/>
             <parameter name="userId" required="true"/>
         </in-parameters>
@@ -606,7 +608,7 @@ along with this software (see the LICENSE.md file). If not, see
     </service>
 
     <service verb="send" noun="SipControl" type="rust" location="moqui_core::service::call_media::send_sip_control"
-            authenticate="false" allow-remote="false" transaction="ignore">
+            authenticate="false" allow-remote="false" transaction="ignore" outside-effect="process">
         <description>Internal: tell the SIP engine of a node (instanceId) what to do: {action: 'dial', callSessionId, callLegId,
             voiceTrunkId, toNumber, fromNumber, fromName, destinationClass, emergency, callbackNumber, locationReference, userId},
             {action: 'answer' | 'hangup' | 'hold' | 'resume', callSessionId, callLegId}, {action: 'dtmf', callSessionId, callLegId,

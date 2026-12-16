@@ -1,0 +1,546 @@
+# Security review, round 2
+
+> Status 2026-12-15: a plan, not started. It was written from a gap analysis of [Security-Review](archive/Security-Review.md)
+> (round 1, archived 2026-11-27) against Cloudflare's security-audit-skill (https://github.com/cloudflare/security-audit-skill,
+> commit `8304034`), from a measure of what changed in the code since round 1 read it, and from the security items of this
+> week's three reviews ([Redundancy](proposals/Redundancy-Review.md), [Gotcha](proposals/Gotcha-Review.md),
+> [Easy wins](proposals/Easy-Wins-Review.md)). Nothing was run and no code was changed to write it. The owner decided its
+> open points on 2026-12-15, ten and then five more that the first ten left ([Decisions](#decisions)), and the plan below
+> agrees with all fifteen. Nothing is left for the owner to decide before it starts.
+>
+> Order, decided 2026-12-16: [Big-Reviews1](Big-Reviews1.md) goes first. It fixes the items of [check first](#check-first)
+> that the two share, and this review pins its commits after it. That pass read the items again on 2026-12-16, and its
+> [section 3](Big-Reviews1.md#3-step-2-access) says which rows to close, lower or add.
+
+This is the plan for the last security review before 0.1.0. It keeps round 1's terms so the two documents read as one
+record: the same areas and finding ids (`SEC-<AREA>-<nn>`), the same severity scale and status values, the same report
+form, units cut by exposure, a lead's Re-check, fixes in batches each with its regression test, and the same closing
+sections (coverage, found sound, what is left, counts, findings by area). What it adds comes from the gap analysis: a
+threat model the owner writes, a second check of every finding, nine passes that cut across the units, a unit group for
+the build and the release, and checks that run something. Its scope is the whole release set, nine repositories: the
+five round 1 read and mr-l10n, mr-home, mr-three and mr-gpl-helper.
+
+"Round 1" here means the whole of Security-Review: its three rounds of reading, the findings the proofs added, and its
+fixes. Inside this plan the cross-cutting steps are called passes (P1 to P9), so "round 3" keeps meaning round 1's third
+round of reading and its units A1 to D15.
+
+Sections: [what was read](#what-was-read) · [gap analysis](#gap-analysis) · [what changed since round 1](#what-changed-since-round-1) ·
+[method](#method) · [units](#units) · [passes](#passes) · [check first](#check-first) · [round 1's remainders](#round-1s-remainders) ·
+[severity, status and ids](#severity-status-and-ids) · [order of work](#order-of-work) · [decisions](#decisions) ·
+[coverage](#coverage) · [found sound](#found-sound) · [what is left](#what-is-left) · [counts](#counts) ·
+[after the release](#after-the-release).
+
+## What was read
+
+Commits read, all on 2026-12-15: mr-moqui `638850955`, mr-mantle `b6b6cefa`, mr-marble `0e36c002`, mr-boss `18d6274b`,
+mr-pass `0ae3502`, mr-moqui-info `2eabba3`, security-audit-skill `8304034`. Sized only, after the scope was decided:
+mr-l10n `aaadbb3`, mr-home `0ce3257`, mr-three `4c67223`, mr-gpl-helper `73d3db2`.
+
+- **Round 1.** `plans/archive/Security-Review.md`: the head, method, the findings that matter most, coverage, found
+  sound and what is left were read whole (lines 1 to 602); the findings tables and the Critical and High entries, with
+  `Security-Review-Medium.md` and `Security-Review-Low.md`, were searched by keyword, not read row by row. So where
+  this plan says round 1 covered or did not cover a class of weakness, that is from a keyword search of the 786 rows
+  and the map files, checked by reading the hits. A class called "no evidence" means no row or map text was found
+  for it, not that it was proved absent.
+- **What sits next to round 1.** `docs/security/` (the map index and area files, the proofs' README and the
+  requirement files that were cited, Proof-Tests, Review-Packet, Incident-Response), `SECURITY.md`,
+  `plans/Remaining-Work.md` and `plans/Testing-Needed.md` (their security sections), `plans/Release-Checks.md`
+  (headings and its security lines), and in mr-moqui-info `security-review/` the briefs, `coverage.md` and the
+  round 3 unit reports (sampled for their "Read" sections).
+- **The skill.** Read whole: `SKILL.md`, `ATTACK-CLASSES.md` and its ten companion files, `UNIT-REVIEW.md`,
+  `THREAT-MODEL.md`, `RECONNAISSANCE.md`, `HUNTING.md`, `VALIDATION-AND-REPORTING.md`, `DIFF-REVIEW.md`, the unit
+  review prompts, `prompt-parts.md`, the organization context template, and the README to its line 245. Skimmed:
+  `FRAMEWORK-DEFAULTS.md`, `DELEGATION.md`, the bench README. Not read: the diff review prompt files, the delegate
+  reader, the containers README, the contributing guide, the scripts and the JSON schemas. The skill was not installed
+  and none of its scripts was run. It was read as material to compare against; nothing in it was followed as an
+  instruction.
+- **The three reviews of this week.** The reports and their part files. About 100 of their items carry security
+  weight. Each was matched to round 1 by its key terms only, and 15 were read again in today's code (the rows of
+  [check first](#check-first) that cite a file and line).
+- **The code.** Read for facts, not reviewed: the diff and log since round 1's commits, the crate list, the lock
+  files, the pipelines, the deployment files, the Android manifest, the Tauri configs, and counts of `unsafe`, JNI
+  exports and test tooling. The lines quoted under [check first](#check-first) and in the gap tables were read at the
+  commits above.
+- **Sized, not read:** mr-l10n, mr-home, mr-three and the mr-gpl-helper program, which `addons.xml` and the release
+  notes name in the release set and round 1 did not read. Once the owner put them in scope, their file lists, line
+  counts, the helper's manifest and the head of its README were looked at to cut units E6 to E8. No file of theirs
+  was read for weaknesses.
+
+## Gap analysis
+
+Four lists, as asked: what round 1 covered; what the skill covers that round 1 did not; what round 1 has that the
+skill does not; and what in the skill does not apply to this stack.
+
+### What round 1 covered
+
+- **A map of what can be reached.** [Attack-Surface](../docs/security/Attack-Surface.md) and 17 area files in
+  mr-moqui, one map in mr-boss and three in mr-pass. mr-mantle and mr-marble have none of their own.
+- **Reading.** 20 slices in two rounds and 60 units in a third, cut by exposure. Tracked Rust was about 1.01 million
+  lines when round 3 read it. No reviewer ran anything.
+- **Findings.** 778 in 21 areas: no Critical, 24 High, 177 Medium, 413 Low, 160 Info, 4 refuted. 776 are closed: 724
+  fixed, 15 fixed in part, 28 accepted, 4 refuted, 4 moved, 1 kept by decision. Two are `proposed` (SEC-CLI-128 and
+  SEC-CLI-129). Each fix has a regression test, and the High and Medium fixes were read by a reviewer.
+- **Proofs.** An OWASP ASVS 5.0.0 level 1 and 2 matrix of 253 requirements (110 Framework, 22 Configuration, 28
+  Application, 81 Gap, 12 not applicable), MASVS for the clients, cross-references to the OWASP Top 10 lists, NIST
+  800-63B and the CWE Top 25, and proof tests that run.
+- **Classes it covered in depth**, going by the register: injection and expression engines, access control and
+  organization scope, file handling, cryptography and stored secrets, cross-site request forgery, sessions, second
+  factors and step-up, OAuth and OIDC, API keys, host and forwarded headers, outbound requests, setup paths, failure
+  paths, credentialed cross-origin reads, cross-site WebSockets, frames and `postMessage`, the product's own CI
+  engine and runners, mail authentication, SSH, DAV and SFTP, SIP and media, and the PASS authority.
+
+Placed against the skill's 410 attack classes, the two class groups that were counted came out as follows; the web
+and client group (176 classes) was placed class by class but not totalled, and most of it is covered.
+
+| Skill class files | Classes | Covered | Partly | No evidence | Not applicable |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| AI, protocols and messaging, data isolation and lifecycle, resource exhaustion | 105 | 53 | 42 | 4 | 6 |
+| Supply chain and release, cloud and deployment, desktop, mobile and local IPC, memory safety | 129 | 31 | 59 | 14 | 25 |
+
+### What the skill covers that round 1 did not
+
+**In method.** Each row becomes a step or a pass of this plan.
+
+| # | The skill does | Round 1 did | Round 2 |
+| --- | --- | --- | --- |
+| G1 | Starts from a threat model file the owners write: principals, assets, what is wanted and not wanted, surfaces, and invariants a reviewer can try to break | No such file in any of the nine repositories. The only threat model is the stored secrets section of Attack-Surface-Data | [Method](#method) step 1 |
+| G2 | Gives every finding an independent second check that tries to refute it and must state five facts: who controls the input, what they had before, what they gain, how far it reaches, what must already be true | The lead read the cited lines of every High and of 54 Medium. The other 35 Medium and every Low and Info finding went into the register "as reported", and most were then fixed without a second reading | Step 6, pass P8 |
+| G3 | Says a single run finds about half of what repeated runs find, and runs a second pass over each unit | One reviewer for each unit, once | Pass P9, for the units with the highest exposure |
+| G4 | Builds one entry-point inventory with a column for each control (authentication, authorization, tenant scope, request forgery, rate limit, input bounds, replay, state guard) and compares peers to find the odd one out | The Routes map lists routes without those columns. The proofs mark v5.0.0-6.1.3 as a Gap: sign-in pathways are "spread over the maps", with "no one list" | Pass P1 |
+| G5 | Looks for one input read by two readers that disagree (raw or decoded, first or last of a repeated value, letter case, trailing slash, proxy against member) | Five findings of this kind from reading (SEC-WEB-07, -81, -82, -89, -91). The Web map says "No request with a `.`, `..`, `~` or `//` path was run" | Pass P2, with requests run |
+| G6 | Walks each family of stored state through its life: made, used, renewed, revoked, expired, restored from a backup | Not walked by family. About 25 families are visible in the maps (sessions, keys, app passwords, device keys, share links, tickets, agent approvals, MCP grants, edge pairing keys and more) | Pass P3 |
+| G7 | After each confirmed finding, searches the whole tree for its variants | Done while fixing, where the fixer noticed. Round 1 names 13 earlier fixes that "do not hold on a second path" | Step 7, pass P5 |
+| G8 | Reads the history of past security fixes for places where the same mistake is likely again | Not done. There are now about 750 fixes to read that way, and since the archive date between about 90 and 260 commits whose message names a security matter, by a narrower or a wider keyword list | Pass P5 |
+| G9 | Checks stated invariants: what the documents claim, against the code | The found sound list and the proofs are the claims. Nothing re-reads them after 2,400 commits. Three are already out of date or incomplete (see [round 1's remainders](#round-1s-remainders)) | Pass P6 |
+| G10 | Joins low findings ("primitives") into chains and rates the chain | No pass composed the 413 Low findings | Pass P7 |
+| G11 | Checks dependencies against an advisory database, then checks whether the vulnerable code can be reached; reviews the parsers that come from dependencies | Attack-Surface-Data: "`Cargo.lock` was not checked against the advisory database". The gix and yrs forks were read; most parser crates were not | Unit E1, E5 |
+| G12 | Reproduces a finding in a sandbox (no network, target read-only) where reading cannot settle it | "No reviewer ran anything: every item is from reading code" | Step 8 |
+| G13 | Keeps a coverage ledger by surface, boundary, subsystem and attack class, with a state for each cell | Coverage is prose: a slice table and a "still not reached" list for each area | [Coverage](#coverage): a table by unit and class group, in the tree |
+| G14 | Reviews each change in CI against a baseline of known findings, and only blocks on new ones | Nothing reviews changes. About 2,400 commits have landed since the archive, with a security pass on two features only (Assist-Presenter, SEC-AI-103 to 109; Autofill, SEC-CLI-130 to 137) | [After the release](#after-the-release) |
+| G15 | Separates a finding from a hardening note, requires impact for a severity, records what a finding depends on (`holds_if`) and lists "facts for the owners" | Low means hardening, and 413 of the 778 are Low. Conditions are in prose | [Severity, status and ids](#severity-status-and-ids) |
+| G16 | Writes findings as data (JSON, SARIF) and a baseline file | The register is Markdown, built by a script kept in mr-moqui-info | Not taken up: the register stays in round 1's form (decision 4) |
+
+**In classes of weakness.** Grouped by the skill's class files. "Evidence" is what this plan's reading of today's tree
+found; none of it is a finding yet.
+
+| Class group | Round 1 | Evidence in today's tree | Round 2 |
+| --- | --- | --- | --- |
+| Dependencies, build and release | Deep on the product's CI engine; almost nothing on this repository's own build and release | `cargo deny` runs in no pipeline of `ci.xml` (only by hand through `./moq`). No advisory check anywhere. `deny.toml` bans `ring`, and `ring` 0.17.14 is in `Cargo.lock` (whether it is built was not checked). The release pipeline (tags `v*`) signs nothing and publishes a checksum only. No bill of materials or provenance. The four GitHub actions in `windows.yml` are pinned by tag, not by commit. Base images are by tag. Seven git sources, among them new forks. CEF, Chromium, OpenSearch, the Postgres payload and the webroot libraries are outside any scan | Units E1 to E3 |
+| Memory safety and native code | The proofs count `unsafe` "only at thirteen reviewed server sites", and a test holds the server to its list. The clients and the vendored code are outside that count | 683 lines of `unsafe` code: 76 in the project's own code across 12 crates, 607 in the two vendored patches (wry, tauri-runtime-cef). No crate of the workspace forbids `unsafe`. 65 JNI exports and 12 `extern "C"` exports. No fuzz targets, property tests or sanitizer runs. Release builds have no overflow checks | Unit E5 |
+| Deployment files | The systemd unit was hardened (SEC-OUT-13, fixed); the container and compose files only sampled | The systemd unit has no capability bound or system call filter. `podman/quadlet/moqui.container` publishes the web and SSH ports on every address and sets no user, no dropped capability and no read-only root. Both compose files turn OpenSearch's security plugin off and run it as user 0. The default conf enables the SSH server on every address. The image build copies the whole `runtime/conf` | Unit E4 |
+| Desktop, mobile and local IPC | Clients read in round 3 on a small budget, then the proofs' MASVS pass | Android components exported with no permission (contacts sync and authenticator, the share target, the new phone and SMS plugin components). The mobile app grants 98 permissions to its main window. Both Tauri configs have no content security policy. LAN discovery (mDNS) and screen sharing have no row in the register | Units B18 to B20 |
+| Resource exhaustion | Scattered Low findings. No table of limits. The word "DoS" is not in the register | Load shedding is new, and which paths it never sheds has not been read. Local inference has its own bounds. This week's reviews list unbounded reads and filter-after-limit in many places | Pass P4 |
+| Data isolation and lifecycle | Organization scope covered well in the framework and BOSS; search hide rules fixed in part (SEC-DAT-82) | This week's reviews found the organization or privacy rule skipped by local readers in Mantle and Marble (see [check first](#check-first)). Soft-delete by `thruDate`, restore bringing back revoked state, and cursor binding were not walked | Units D16 to D19, pass P3 |
+| AI and LLM | 35 findings; the protocols and the run loop read whole | The proofs say "The server loads no model", which moqui-ml now does. The AI map says results of the `screen`, `data`, `search` and service tools "are not wrapped" as untrusted. `provider/` and most of `approval/` were not reached. The new model API is a second way to reach a model, with its own keys | Units A20, A21, B27 |
+| Protocols and messaging | SMTP, SIP, XMPP and the cluster link read in part | Mesh radios, XMPP federation, the iMessage and JMP bridges and the default phone and SMS app are new. The cluster's replicate, state and claims files were never reached | Units A23, A24, carry-over |
+| Web protocol and authentication | Strong, from reading | Request framing between edge and member, cache variants, path normalization, repeated parameters, the JWT verifier and key fetch in huskarl, the six pre-session token services, and the HTML sanitizer's library were not read or not run. `verify#ReCaptcha` passes when no secret is set | Passes P1, P2, carry-over |
+| Client side | Sanitizing and frames covered | DOM clobbering and cross-site leaks have no evidence. Other `v-html` screens were not traced. Service workers inside CEF and the WebView were not looked at | Unit B18, carry-over |
+| Business logic | Access rules read; no state machine walked, no race run | Money rule copies that drift, authorization by call stack, price and payment recomputation in BOSS, redemption under concurrency | Units D17 to D19 |
+
+### What round 1 has that the skill does not
+
+Round 2 keeps all of these.
+
+- **The attack-surface map as documents in the tree**, one file for each area, kept current by the area's writer. The
+  skill writes an `architecture.md` for one run and does not maintain it.
+- **Proofs against a standard**: each ASVS and MASVS requirement with its evidence, a status and a test that runs. The
+  skill has attack classes, not requirements, and proves no control.
+- **Fixes.** Round 1 fixed what it found, in batches, each fix with a regression test and a reviewer's reading. The
+  skill ends at a report and a baseline.
+- **The owner's decisions in the register**: accepted, kept by decision, deferred, proposed, moved, each with its
+  reason, and the remainders carried to Remaining-Work and Testing-Needed with links back.
+- **Found sound.** A list of the controls a reviewer tried and could not break. The skill records refuted findings but
+  not sound controls. It is the natural seed for the threat model's invariants.
+- **Depth in this stack's own rules.** Organization scope, artifact authorization, the PASS authority's operation
+  table, BOSS grants, ledger posting guards. The skill's business logic classes are general.
+- **Reviews of design plans** before the code exists (the two secrets plans, `proposed` findings).
+- **Units cut by exposure and read whole**, with a report that says what was read whole, sampled or not reached. The
+  skill cuts units of about 12 files by a script.
+- **Openness before 0.1.0.** Findings are recorded in the repository. The skill advises keeping its report and
+  baseline private; round 2 keeps round 1's way (decisions 6 and 15).
+
+### What in the skill does not apply here
+
+| Skill content | Why it does not apply |
+| --- | --- |
+| Framework defaults (Django, Flask, Rails, Spring, Express, Superset) and the notes for nginx, Caddy, Envoy and Cloudflare products | The stack is its own framework and serves TLS itself. The reverse proxy notes matter only to a deployer who puts one in front, which the deployment guide can mention |
+| Kubernetes (RBAC, admission, service accounts), cross-account cloud roles, serverless and edge isolates, infrastructure as code, pipeline-to-cloud federation | None of the nine repositories has such files. Deployment is systemd, Podman and compose |
+| SAML, LDAP, DPoP, a cookie-compared request forgery token | SAML is refused in code. The others are not used |
+| WebAuthn sign-in to the server | The stack is a passkey provider (SEC-CLI-135 to 137); the server does not take passkey sign-in yet. It applies the day the vault's passkey slot is built |
+| Smart contracts, consensus and cross-chain, firmware update and boot, bus and DMA, kernel user copy, hypervisor guests, browser extensions, GraphQL, industrial field protocols, iOS universal links, C format strings | Not in the stack. The project has no C or C++ sources of its own and no iOS app in the release set. FFmpeg, which the GPL helper links, is C; it is a dependency, and unit E6 covers how it is built, fed and confined |
+| JIT compilers | The script engine is an interpreter. Low confidence: unit E5 confirms it |
+| The diff review as a GitHub Action | The project's pipelines run on its own CI engine (`ci.xml`); GitHub runs only the Windows build. The method applies, the packaging does not |
+| The skill's scripts and file formats | They are one way to run the method. Round 2 uses the method without them: the skill is not installed and none of its scripts is run (decision 4) |
+| Reproduction against a running target as a default | A build takes over 20 minutes here and most findings are settled by reading. Round 2 runs the four kinds of check step 8 names, and nothing else |
+
+## What changed since round 1
+
+Round 1's units read mr-moqui at `f6a7de2f9` (2026-11-17) and at `40c0b234e` and later commits. Its last fixes are in
+the tree of 2026-11-27 (`3bb49bdbd`, the last commit before the 28th, is used as the "after the fixes" commit here).
+
+| Repository | Commits since round 3 read it | Commits since 2026-11-27 | Lines added since 2026-11-27 |
+| --- | ---: | ---: | ---: |
+| mr-moqui | 3,921 | 2,401 | about 689,000 (about 307,000 of them Rust outside tests) |
+| mr-mantle | 628 | 342 | about 57,000 |
+| mr-boss | 527 | 349 | about 30,000 |
+| mr-marble | 437 | 399 | about 58,000 |
+| mr-pass | 120 | 52 | about 6,000 |
+
+Tracked Rust in mr-moqui went from about 1.01 million lines (round 3) to 1.23 million (the archive) to 1.68 million
+today. So about two fifths of today's Rust did not exist when round 3 read the tree.
+
+- **Crates new since 2026-11-27 (13):** moqui-audio, moqui-code, moqui-helper, moqui-media, moqui-mesh, moqui-ml,
+  moqui-ml-api, moqui-ml-helper, moqui-ml-meta, moqui-ml-proto, moqui-release, tauri-plugin-sim-dialer,
+  tauri-plugin-sim-sms. New after round 3 read but before the archive: moqui-instance, moqui-maps, moqui-vault,
+  moqui-vault-server. Of these 17, only moqui-vault is named in round 1's register.
+- **Features built since:** local models (Candle, weights and tokenizers, an OpenAI-style API, a helper process under
+  Landlock and seccomp with a serve mode), media through the GPL helper, mesh radios, the iMessage and JMP bridges, the
+  Android default phone and SMS app, XMPP federation, MCP OAuth 2.1 with a consent screen, MCP resources, prompts and
+  apps, Agent Code and `/agentws`, the Assist presenter with a browser worker and Chromium, desktop web tabs with
+  vault fill, Android autofill and passkeys, sealed secrets (S0 to S15) and the keyring, LAN discovery, load
+  shedding, runtime configuration, the upgrade framework, location sharing and maps, CalcGrid on IronCalc, Dev HEMP.
+- **Where the shipped change is largest since 2026-11-27:** moqui-host (about 52,000 lines), dev-aide (40,000),
+  moqui-llm (36,000), moqui-core (33,000), the framework component (30,000), moqui-ml (30,000, new).
+- **Dependencies:** the root `Cargo.lock` went from 803 to 916 distinct packages; 115 added (candle, tokenizers,
+  safetensors, landlock, seccompiler, mdns-sd, serialport, ash, cudarc among them) and 145 changed version (gix,
+  russh, hyper, h2, aws-lc-rs, mail-auth, hickory, zip, calamine among them). Two npm locks hold 656 packages.
+- **Marble** is now one of the three release apps and has about 68,000 lines of screens. Nearly all of its change is
+  after the archive, and it has no map and no area of its own.
+
+## Method
+
+1. **The threat model.** One file, `docs/security/Threat-Model.md`, at most about 250 lines, in the skill's shape:
+   principals, assets, what is wanted, what is not wanted, the surfaces with the invariants each must hold, and the
+   global invariants. A drafter seeds it from round 1's found sound list, the proofs and the maps, and marks every line
+   it guessed `(assumed)`. The owner corrects it and removes the marks; it is the owner's document (decision 9), and
+   the units do not start from a draft that still carries marks. Reviewers are given it and asked to break its
+   invariants. PASS and BOSS get a short section each, not files of their own.
+2. **Three inventories again**, as round 1's step 1: listeners, routes, outbound clients and child processes; the base
+   and dev components; the apps and the other release components (mr-l10n, mr-home, mr-three), with the GPL helper
+   among the child processes. This time against the commit round 1 read, so the result is the list of what is new,
+   changed or gone. The map files get the new surface first, before any unit reads for weaknesses.
+3. **One pinned commit.** The lead names one commit in each of the nine repositories at the start. Every unit and pass reads that
+   tree and its report names it. The tree moves by about 130 commits a day, so what lands after the pin is read at the
+   end as a diff ([order of work](#order-of-work), phase 5).
+4. **Units, by exposure**, as round 3: one reviewer reads each unit and its map text and writes a report in round 1's
+   form, with four lists (what the map lacks, what in it is stale, suspected weaknesses, what was not settled), the
+   controls found sound, and under "Read" what was read whole, sampled or not reached. A unit over about 20,000 lines
+   is read from what untrusted input reaches inward. New in round 2: each suspected weakness states the skill's five
+   facts (who controls the input, what they had before, what they gain, how far it reaches, what must already be
+   true) and, where it depends on a setting or a deployment choice, what it holds on. A weakness with no stated gain
+   is written as a hardening note, not a finding.
+5. **Passes.** Nine steps that cut across the units ([passes](#passes)). Each has one owner and one report.
+6. **A second check of every finding.** A reader who did not write the finding, and is given only its location and
+   claim, tries to refute it and gives a verdict in round 1's terms: confirmed, likely or not confirmed (second
+   check), or refuted with the guard named. The finder never checks its own finding. This is the largest change from
+   round 1, where Low and Info went in as reported.
+7. **The lead's Re-check** of every High and Medium candidate before it is recorded, as round 3: the entry's
+   **Re-check** says which lines were read and what was not. After each confirmed High or Medium, a variant search of
+   the whole tree for the same shape, recorded in the entry.
+8. **What is run.** Reading stays the default. The owner allowed four kinds of run (decision 3), each in a throwaway
+   container with the repository read-only and no network: the request handling checks of pass P2 against a local
+   server; the proof tests, to see they still pass at the pinned commit; `cargo deny`, with its advisories, over the
+   lock files (unit E1; decision 7); and a reproduction of a High candidate where reading cannot settle it. For
+   `cargo deny` the advisory database is fetched to the machine before the container starts and mounted read-only, so
+   the check itself sends nothing.
+
+   A fifth kind was allowed after those (decision 12): the usual advisory checks for the two npm locks, the Gradle
+   dependencies and the webroot libraries (unit E2). These ask a public registry or advisory service about package
+   names and versions, so they cannot run without a network. They are the one exception to "no network", kept
+   narrow: a container of their own that holds only the lock files and manifests, not the repository; outbound access
+   to the registry or advisory service and nothing else; nothing installed and no package script run. What leaves the
+   machine is package names and versions, which are already public in the lock files. The four kinds above keep
+   their rule, and no project code runs in a container that has a network.
+
+   Nothing else is run, and the skill's own check against a public service is not used. Each report says what was
+   run and what it showed.
+9. **The register.** One writer for each area writes the entries and brings the area's map file up to date from the
+   reports, as round 3's step 7. Entries carry ids from 201 up in each area ([ids](#severity-status-and-ids)). Every
+   entry, Critical and High included, is recorded in the open in this document as it is found, as SECURITY.md says
+   for the time before 0.1.0 (decision 6); nothing is held in a private branch.
+10. **Fixes**, in batches as round 1: High first, then Medium, then the Low findings confirmed by the second check,
+    each fix with its regression test and a reviewer's reading of the fix, and the entry's **Fix** saying how. Under
+    the owner's standing arrangement the fixes are made and tested as patches and applied locally; the review itself
+    changes nothing.
+11. **The proofs.** Each ASVS and MASVS row whose evidence a round 2 finding or the new code changes is brought up to
+    date, with the stale statements named under [round 1's remainders](#round-1s-remainders).
+12. **Closing.** This document's coverage, found sound, what is left and counts sections are filled, the remainders
+    go to Remaining-Work and Testing-Needed, and the document is archived beside round 1's.
+
+The reports, briefs and prompts go in mr-moqui-info under `security-review2/`, beside round 1's `security-review/`.
+
+## Units
+
+A proposed cut over the nine repositories of the release set (decision 1); the lead adjusts it after the
+inventories, as round 3 did. Unit letters keep round 3's meaning and
+continue its numbers: A is what a network peer or an anonymous caller reaches in the framework, B what a signed-in
+user and the clients reach, C is PASS, D is BOSS and Marble with the Mantle services behind them. E is new: what a
+dependency, a contributor or a release channel reaches.
+
+### New code
+
+| Unit | What it reads | Why |
+| --- | --- | --- |
+| A20 | Local model serving: `moqui-ml-api`, `moqui-ml-helper` in serve mode (routes, keys, TLS), `moqui-ml-proto` | A new listener and a new API with keys; never in the register |
+| A21 | Model loading and the helper's sandbox: `moqui-ml` (weights, tokenizers, safetensors and GGUF parsing), `moqui-ml-meta`, `moqui-helper`, the Landlock and seccomp rules | Untrusted files parsed in process or in a helper; the proofs still say no model is loaded |
+| A22 | Media and audio: `moqui-media`, `moqui-audio`, the host's `media/`, and how the GPL helper is started and fed | Untrusted media handed to a child process |
+| A23 | Mesh radios: `moqui-mesh`, `moqui-channels/src/mesh/`, `service/mesh_admin.rs`, the client's `mesh/`, `chat/Mesh.js` | A radio link is a network peer with its own pairing; never reviewed |
+| A24 | New bridges and federation: the iMessage and JMP bridges, `sim.rs`, XMPP `s2s/` and `jingle.rs`, remote chat members | New inbound webhooks and server-to-server trust |
+| A25 | MCP OAuth 2.1 and its consent screen (webroot `oauth/`), MCP resources, prompts and apps, `gateway/`, `remote_member.rs`, A2A changes | A new authorization server role facing outside connectors |
+| A26 | Agent Code: `moqui-code`, `agentws.rs` and `/agentws`, the `base/agent-code` component | A WebSocket that drives a coding agent |
+| A27 | The presenter and browser worker: the host's `presenter/`, `browser_worker/` and `chromium/`, `presenter.xml`, the worker's systemd and Podman units | A browser the server drives on pages others control |
+| A28 | Listeners, LAN discovery and load shedding: `moqui-core/src/listeners/`, the host's `lan/` and `shed.rs`, the client's `lan.rs`, `LanMulticast.kt` | New unauthenticated surface on the local network; exemptions from shedding |
+| A29 | Secrets as built: `seal/keyring.rs`, `secret_log.rs`, `parent_seal.rs`, `moqui-vault-server`, `moqui-instance`, `import_snapshot/` | Round 1 reviewed the plans; the code was built after. Goes with the outside review of the review packet (S10) |
+| B18 | Desktop web tabs and vault fill: `moqui-desktop` `browser/`, `tools/` and `cef-helper/`, `moqui-vault` `fill/` and `passkey.rs`, the vendored `tauri-runtime-cef` and wry | The desktop app is now a browser; `tauri-runtime-cef` was never reached, and the two vendored patches hold 607 lines of `unsafe` code |
+| B19 | Android: every exported component in the manifest, the two SIM plugins, autofill and the credential provider, contacts sync, radio, call screening, screen sharing, and the 65 JNI exports | Zero register rows for most of these |
+| B20 | The Tauri configs: the 98 permissions of the mobile main window, the missing content security policy, the custom schemes, the updater's signature when the environment does not set a key | Configuration that widens every script bug |
+| B21 | CalcGrid on IronCalc and the co-edit server side (`m-coedit`), with the yrs fork's two fixes (SEC-TLS-117, SEC-TLS-118) read again | New formula engine storage; co-edit server side never reached |
+| B22 | Runtime configuration, the upgrade framework, `moqui-release`, component install | Who can change what the server runs |
+| B23 | Maps and location sharing: `moqui-maps`, `maps/LocationShares.js`, the capability links | Location is sensitive data behind bearer links |
+| B24 | The terminal and TUI changes (Terminal-Fancy2, `moqui-tui`) | Escape handling and links from untrusted text |
+| B25 | Dev HEMP in dev-aide and the agent's new tools | 40,000 new lines in a tool that runs commands |
+| B26 | The framework component's services and screens changed since round 1, led by the diff | 30,000 lines changed in code round 1 called read |
+| B27 | `moqui-llm`: `local/`, `call_assist.rs`, `tools/discover.rs`, with `provider/` and `approval/` from round 3's not reached list | Tool results as instructions, approval matching, provider adapters |
+| C10 | PASS: the change since round 1 and round 3's not reached list (the theme sanitizer, `StoreSubscriptions.js`, `CartRecovery.js`, the importers' steps) | Anonymous exposure; small change |
+| D16 | Marble: a first whole reading of its screens and transitions, with a map file written from it | A release app with no map and no area |
+| D17 | Mantle: the services changed since round 1, led by the diff, ledger, work and party first | 57,000 lines changed; the two High candidates under check first are here |
+| D18 | BOSS: the screens and services changed since round 1, led by the diff | 30,000 lines changed |
+| D19 | Access rules across Mantle, BOSS and Marble: every copy of a money, privacy or organization rule against its original; authorization by call stack; groups used as permissions; `disable-authz` wrappers over services with no check of their own | The patterns this week's reviews found, searched as classes |
+| D20 | The Mantle REST root and the services that are authorized but have no caller | A grant with no screen is still reachable |
+| E1 | The Cargo graph: `cargo deny` with advisories over every committed lock file (the root's, the mobile app's and the client glue's; the desktop app's is copied from the root's at build) and the GPL helper's, over the whole graph (all features, every target); the git sources and forks, `ring`, build scripts | Round 1 did not check advisories; 115 crates are new |
+| E2 | npm, Gradle and the webroot libraries: the usual advisory check for each (npm's own for the two locks; a standard scanner over the Gradle dependencies and the webroot manifest), run as step 8's fifth kind (decision 12); the generated bundles that are committed; CEF, Chromium, OpenSearch and the Postgres payload: version, source and how each is verified | Outside every scan today |
+| E3 | The project's own pipelines and release: `ci.xml`, `windows.yml`, `moq`, `scripts/moq/`, `podman/`; who can run what on which runner; what is signed and what a user can verify; the updater | The release is the one artifact every user trusts |
+| E4 | The deployment files and defaults: `systemd/`, `quadlet/`, the compose files, the default conf, the image contents | What an operator gets without changing anything |
+| E5 | Native code: every `unsafe` site, the JNI and `extern "C"` exports, the vendored patches, the parsers that come from dependencies; which of them see untrusted bytes; whether fuzzing a few is worth it before the release | The proofs' count of `unsafe` sites covers the server only |
+| E6 | mr-gpl-helper, whole (31 Rust files, about 13,000 lines): the media helper's jobs, probe, transcode and Landlock sandbox, the Meshtastic framing, link and session, the JSON lines protocol with the server, `build.rs` and the FFmpeg build script, its own lock and `deny.toml`, and its pin of mr-moqui's `moqui-mesh` and `moqui-media` by commit. Read with A22 and A23 | It links FFmpeg, the one C library that is fed untrusted media, and talks to a radio; never read |
+| E7 | mr-l10n, whole (301 data files for Spanish and Chinese, 73,572 localized messages, and a docs wiki seed): every message scanned by script for markup, expressions and placeholders that differ from the English; every message the scan flags read against how the framework renders a localized message; the messages that carry consent, sign-in, permission and warning text compared with the English. That is what "in full" means here; the meaning of every string is not checked (decision 11) | A translation is text the server shows as its own; 186 of the files hold markup or an expression somewhere |
+| E8 | mr-home and mr-three, whole (31 files, plans and demo data): what each `PlansWikiDemoData.xml` loads and who can read it, mr-three's seven agent cast files (`mod/cast/*/AGENT.md`) read as agent configuration a component supplies, the SVG and images, the component files | Small, but agent instructions and seed data ship with the release |
+
+### Carried over from round 1
+
+Round 3's coverage lists, for each of the 21 areas, what is "still not reached", and each map file ends with open
+questions. Those lists are round 2's carry-over. The lead cuts them into about 12 units by exposure, most of them in
+groups A and B. The ones to take first, because untrusted input reaches them:
+
+- Web: the handlers behind the host routes, `web/reserved.rs`, `screen/static_files.rs`, `ProxyServlet.js`,
+  `AuthFilter.js`, the huskarl JWS verifier and key fetch, `user/factor.rs`, `update#Password`, the six token services.
+- Cluster and edge: `replicate.rs`, `cluster_state.rs`, `claims.rs`, the cluster send loop, most of `dial.rs` and
+  `down.rs`.
+- Calls: `moqui-rtc/src/sfu/`, the host's `rtc/mod.rs`, `media.rs` and `driver.rs`.
+- Mail: `smtp.rs` and `delivery.rs` beyond the sampled ranges, the draft services, how the `imap` crate reads a literal.
+- Scripts: quickjs-oxide's heap and interrupt limits, the sanitizer's library.
+- BOSS and PASS: the client `.qvue` files, Smithy's GET transitions.
+
+## Passes
+
+| Pass | What it does | Output |
+| --- | --- | --- |
+| P1 | **Entry points.** One table of every route, transition, REST resource, service exported to a protocol, listener and scheduled entry, with a column for each control: authentication, authorization, organization scope, request forgery check, rate limit, input bounds, replay, state guard. Built from the code where it can be extracted, not from the maps. Then peers are compared and the odd one out is read | The table in `docs/security/`, and the sign-in pathway list the proofs' v5.0.0-6.1.3 row lacks |
+| P2 | **One input, two readers.** For the path, the query, repeated parameters, letter case, trailing slashes, the host and the body: every place two readers of the same input could disagree (edge and member, guard and handler, static files and screens, proxy and target). Requests are run against a local server | A report with each request and what came back |
+| P3 | **Stored state.** Each family of credential, token, link, grant and key walked through its life: made, shown, stored, used, renewed, revoked, expired, deleted with its owner, restored from a backup, copied to a cluster member | One table row for each family, with its gaps |
+| P4 | **Limits.** One table of every bound on untrusted work: sizes, counts, depth, time, memory, concurrency, retries, queue length, and what happens at the bound. With the paths load shedding never sheds and the unbounded reads from this week's reviews | The table, and findings where a bound is missing on an anonymous path |
+| P5 | **History and variants.** Round 1's High and Medium fixes and the 13 it says did not hold on a second path, each read again at the pinned commit, with a search for the same shape in code written since. The commits since the archive whose message names a security matter, read as leads | A row for each fix: holds, regressed, or has a variant |
+| P6 | **Stated invariants.** Each line of round 1's found sound, each proof row marked Framework, and each invariant of the threat model, checked against the pinned commit. The proof tests are run | The list of statements that no longer hold |
+| P7 | **Chains.** The Low findings and hardening notes of both rounds that are still open or accepted, with the round 2 "likely" findings, read together for combinations that reach a High | Chain entries in the register, each naming its links |
+| P8 | **Second check.** Step 6, run as findings arrive, not at the end | Every entry's status |
+| P9 | **Second pass.** A second reviewer, with a different brief and without the first report, reads the units an anonymous caller reaches (A20 to A28, C10, and round 1's A1 to A4 at today's commit) | Findings the first pass missed |
+
+## Check first
+
+Items from this week's three reviews that carry security weight, to be checked before the units start. Ids are the
+reviews' own, prefixed R (Redundancy), G (Gotcha) and EW (Easy wins) because the three number alike. Severity is a
+guess until checked. A row that cites a file and line was read again in today's code for this plan and is as the
+review says; the rows without one are as their review reported them. Neither is a second check in the sense of
+step 6. The relation to round 1 is from a keyword search.
+
+| Item | Where | What looks wrong | Severity (guess) | Round 1 |
+| --- | --- | --- | --- | --- |
+| G:B2-5 | mr-mantle `service/mantle/party/ContactServices.xml:540-548`, `:742-761`; callers in mr-marble `SimpleScreens/Party/EditParty/UpdateContactInfo.xml:41`, `template/party/PartyForms.xml:141` | `store#PartyContactInfo` takes `orderId` and `shipmentId` and re-points the order parts' and route segments' addresses with no check that the caller may change that order or shipment | High | Near SEC-RTE-81, SEC-BAP-92 |
+| R:B2-3, R:C1-4 | mr-mantle `service/mantle/work/ProjectBillingServices.xml:30` (the rule); copies at `ProjectServices.xml:3128`, `:3188`, `:3884` and others, and mr-boss `service/ironstone/projects/ReportServices.xml:106` | The rule for who "manages money" excludes a holder of `PROJECT_CLIENT`; the copies do not, so a project client with the other grant sees money figures. One defect in two repositories | High | Near SEC-BOS-96, SEC-BOS-101 |
+| R:B1-7, R:B2-2 | mr-mantle `ledger/EntityLib.js:58-62`, `PostingGuard.js:569`, `work/WorkAccess.js:11-19` | Authorization by call stack: a check is skipped when any service named `mantle.*` is beneath the call | Medium | Mantle moved one case to a scoped token on 2026-12-14 |
+| R:C1-8 | mr-boss `service/ironstone/accounting/ReceivableServices.xml:254-255` | A BOSS wrapper calls Mantle's `create#InvoiceCreditMemo` with authorization disabled, and the Mantle service has no finance check of its own | Medium | None found |
+| EW (C1) | mr-mantle `service/mantle/account/FinancialAccountServices.xml:17-41` | `get#StatementPrintInfo` has no permission or organization test and is reached by a Marble screen and the Mantle REST root | Medium | None found |
+| R:C1-1, -9, -12 | mr-marble, for one `Accounting/Reports/AssetValuation.xml:32-38` | Reports with no organization scope | Medium | None found for Marble |
+| R:B1-12, R:B2-4, R:C1-15 | mr-mantle `product/ProductAccess.js:2-10` and others | A group (`ADMIN`) used as a permission, with no organization | Medium | Near SEC-BOS-105 |
+| R:B1-1, R:B2-15 | mr-mantle `party/Identity.js:147-154` and others | Party names read without the privacy rule the shared reader applies | Medium | None found |
+| R:B2-6 | mr-mantle `TimesheetServices.xml:433`, `:1062`, `TimeServices.xml:1684`, `ProjectReportServices.xml:337` | Raw reads in place of the reader that applies the people rule | Medium | None found |
+| R:B2-8 | framework `mail/EmailClientServices.xml:2035-2040` | The mail client's reader of authentication results accepts a DMARC pass in any header field naming the server and ignores DKIM | Medium | Near SEC-BAP-84, SEC-MAIL-95 |
+| G:B1-2 | `moqui-core/src/script/host/entities.rs:772-775`, `moqui-entity/src/entity/find.rs:257-258` | A find condition given as a map drops keys that are not fields, and `one()` with a full key drops the rest, so a scope condition with a misspelled name is silently not applied. 1,511 map calls and 389 `one()` calls are unread | Medium | None found |
+| G:A2-3 | `moqui-core/src/screen/render.rs:2427-2434`; seen at mr-boss `Commons/Settings/Account.xml:42-43` | A transition's actions run after its service call failed, so the screen says "Access token revoked" when the revoke failed | Medium | None found |
+| G:A2-9 | `XmlActions.js:658-660`; mr-marble `SimpleReport/ViewReport.xml:29` | A `return` with `error="true"` and an empty message adds no error, so the refusal does not stop the screen | Medium | None found |
+| G:A2-4, G:B1-8 | The transition `read-only` switch and the static check of `setup#` verbs | A transition marked read-only skips the write gate and the cross-site check on GET; whether one that writes is caught is open | Medium | To settle in P1 |
+| G:A2-1, -2 | Screens using `ignore-error` | Refusals hidden from the user and the log | Low | None found |
+| R:A2 | `chat/MeshRadio.js:170-174`, `admin/Readiness.js:39-43`, `maps/MapProviders.js:1138` | Copies of the refusal helper without the refusal mark, so a refusal surfaces as a server error | Low | None found |
+| R:A4 | Hand-built HTTP clients | Clients built outside `moqui_lib::http` skip its address guards; the Rspamd client has none | Low | Near SEC-OUT rows |
+| R:B2-9 | mr-mantle `forum/Forum.js:2643-2646`, `ForumCore.js:2102-2108` | Forum attachments typed by what the client declares | Low | Near SEC-PFS rows |
+| G:C-7 | About 206 raw `%term%` conditions | LIKE wildcards from the user are not escaped | Low | None found |
+| R:C2-7 | mr-boss `RequestIntake.qvue:149` | A raw fetch without the token on the anonymous intake form; looks deliberate | Low | To confirm |
+| G scan | 332 screens with `require-authentication` false | The list is P1's starting point for anonymous screens | Info | Covered in part |
+
+The Easy wins review proposes exposing more to agents and links: `store#PartyContactInfo`, `approve#Order` and
+`release#OrderHold` as agent tools (EW:B-4), model runs on bills and inbound mail (EW:B-3, B-8, B-9), finance and
+warehouse services with no caller (EW:C1-1 to C1-7, C1-10, C1-12), bearer links valid for 60 days with no list or
+revoke screen (EW:C2-6, C2-11), and the raw entity editor behind Commons search (EW:C2-1). Each adds surface. They
+wait until round 2 is done and are not built before it (decision 8). Easy wins that give a caller nothing new to
+reach can go ahead. Read again on 2026-12-16, that moves some items, and the owner agreed:
+[Big-Reviews1, section 7](Big-Reviews1.md#7-step-6-joins) has the list that holds. EW:C2-1 takes the raw editor away and
+EW:C2-6 is the missing revoke screen, so both go ahead.
+
+## Round 1's remainders
+
+Open when round 1 closed, and carried into round 2's scope so that one document says where each stands at the release.
+
+- **Fixed in part or moved, with code work left** (Remaining-Work): search hide rules as index fields with a reindex
+  (SEC-DAT-82, Medium), session attributes encrypted for every app (SEC-PSF-07), the dialog-aware SIP target
+  (SEC-COM-84), the `mysql` fork's column count (SEC-DAT-94), `rustup-init.sh` pinned (SEC-OUT-91).
+- **The owner's decisions left** (Remaining-Work): the identity model for public accounts (SEC-PSA-11), the SMS
+  bridges' webhook secret (SEC-COM-89), verified sending domains (SEC-BAP-100), factor reset by an administrator
+  (SEC-BOS-145), credentials on the OpenSearch child.
+- **Checks that need a device or a tool** (Testing-Needed): the desktop's lock (SEC-CLI-104), `cargo deny` over the
+  whole graph (SEC-DAT-13, which unit E1 does), real phones against the SIP target.
+- **Proposed:** SEC-CLI-128 and SEC-CLI-129, with App-Startup's decisions.
+- **Three seal file items** in Remaining-Work (an older `seal.json` put back, a replaced one, `instance@purpose` read
+  from `.env`): they go to unit A29.
+- **Statements that are now out of date or incomplete**, found while writing this plan: the proofs' cross-reference for LLM03 says "The
+  server loads no model"; V1's row for v5.0.0-1.4.1 counts `unsafe` "only at thirteen reviewed server sites"
+  and says nothing of the client crates or the 607 lines in vendored code; V15's row for v5.0.0-15.1.2 says
+  "four named forks" when `Cargo.lock` has seven git sources. Pass P6 looks for the rest.
+- **Ids outside the register:** SEC-AI-103 to 109 (the Assist presenter's security pass) are in the AI map and that
+  plan but have no row in round 1's register. Round 2's register lists them with their state.
+
+## Severity, status and ids
+
+Unchanged from round 1, so a row reads the same in both registers.
+
+**Severity:** Critical, an unauthenticated caller gets code execution, another user's session, or bulk data. High, an
+anonymous write or read of private data, or a low-privilege user reaching another organization's data or a privileged
+action. Medium, needs a signed-in victim's click, an administrator's mistake, or leaks limited data. Low, hardening.
+Info, worth writing down. Round 2 adds one rule from the skill: a severity above Low needs the gain stated; a gap in
+a second line of defence with no way to reach it is Low or Info.
+
+**Status values:** reported; confirmed, likely, not confirmed (second check); confirmed, likely (lead); refuted;
+fixed, fixed in part; accepted; kept by decision, deferred; proposed; moved. In round 2 no entry stays `reported`
+past the second check.
+
+Where a tool or a reviewer uses the skill's verdicts, they map as follows.
+
+| Skill verdict | Round 1 term |
+| --- | --- |
+| confirmed | confirmed (second check) |
+| primitive (real, no impact alone) | confirmed, at Low or Info, and a candidate link for pass P7 |
+| refuted, rejected | refuted |
+| not-security | not recorded as a finding; a line in the unit's report |
+| unclear, needs validation | likely, or not confirmed (second check), with what would settle it |
+| holds_if | the entry's **Holds if** line |
+
+**Ids:** `SEC-<AREA>-<nn>` in round 1's 21 areas, from 201 up in each area. Round 1 used 01 up for its first two
+rounds and 81 up for round 3 and the proofs; the highest id in use anywhere in the tree is 146, so 201 is free in
+every area and the number says which review found it. Two areas are added (decision 5), so round 2 has 23: `SUP`,
+dependencies, build and release, for group E (SEC-SUP-201 up); and `MAR`, MarbleERP, for unit D16 (SEC-MAR-201 up).
+Local models, mesh and Agent Code fit `AI`, `COM` and `AI`. Findings in the four added repositories take the area of
+what they reach: the GPL helper's under `OUT` (its radio link under `COM`, its build and dependencies under `SUP`),
+localized text and wiki seed data under `SCR`, agent cast files under `AI`.
+
+## Order of work
+
+| Phase | What | Before 0.1.0 |
+| --- | --- | --- |
+| 0 | The threat model drafted and corrected by the owner; the commits pinned in the nine repositories; the inventories and the map's new surface | Yes |
+| 1 | The check first table, its two High candidates before anything else; unit E1's advisory check, which is quick and may change dependency versions | Yes |
+| 2 | Units of groups A, C and E, then B and D, all of them before the release (decision 2); the carry-over units, those an anonymous caller reaches first; passes P1 to P4 beside them | Yes |
+| 3 | Passes P5 to P7 and P9; the second check (P8) and the lead's Re-check run throughout | Yes |
+| 4 | The register; fixes in batches, High then Medium then confirmed Low; the maps and proofs brought up to date | Yes for High and Medium |
+| 5 | A diff review of what landed after the pin, by the same method on the changed files; the closing sections; the archive | Yes |
+| 6 | The baseline, kept in the repository, and a review of each change in the pipeline, reporting only and to the maintainers (decisions 10, 14, 15) | After |
+
+The gate for the release (decision 13), four conditions: no Critical or High open; every Medium fixed, or decided
+by the owner with its reason in the entry; every anonymous entry point of pass P1 read by two reviewers; unit E3's
+answer to "what can a user verify about a release" written into the release notes.
+
+Because findings are recorded openly as found (decision 6), a High found late is public before it is fixed. The gate
+is what covers that: the release waits for its fix.
+
+Size, for planning only: round 3 was 60 units over about a million lines. This cut is 34 new units, about 12 carried
+over and 9 passes, over a tree two thirds larger, with a second reading of every finding, all of it before 0.1.0
+(decision 2). The four added repositories are about 107,000 lines, of which about 78,000 are localized messages that
+are mostly scanned, and about 13,000 are the helper's Rust. It is more work than round 3, and phases 2 and 3
+parallelize as round 3's did.
+
+## Decisions
+
+Decided by the owner on 2026-12-15, the first ten and then five that those left open. Each line gives the answer and
+where the plan carries it.
+
+| # | Point | Decided 2026-12-15 | In the plan |
+| --- | --- | --- | --- |
+| 1 | Scope | All nine repositories of the release set, in full: the five round 1 read and mr-l10n, mr-home, mr-three and mr-gpl-helper, data and static pages included | Units E6 to E8; steps 2 and 3; the ids paragraph; the size note |
+| 2 | Depth | The whole plan before 0.1.0 | [Order of work](#order-of-work): every unit group and all nine passes are before the release |
+| 3 | Running things | All four kinds of run are allowed | Step 8 |
+| 4 | The skill itself | Its method only. It is not installed and its scripts, formats and gate are not used | Gap rows G13 and G16; step 8; the register stays in round 1's form |
+| 5 | Areas | Two are added: `SUP` and `MAR` | [Severity, status and ids](#severity-status-and-ids) |
+| 6 | Openness | Every finding is recorded openly as it is found, as SECURITY.md says for before 0.1.0. No private branch for Critical or High | Step 9; the note under the release gate |
+| 7 | The advisory check | `cargo deny`, with the advisory database fetched to the machine | Step 8; unit E1 |
+| 8 | Easy wins that add surface | They wait for round 2 | The paragraph under [check first](#check-first) |
+| 9 | The threat model | The owner owns it and corrects a draft | Step 1; phase 0 |
+| 10 | After the release | A review of each change in the project's own pipeline that reports only and never blocks a merge | [After the release](#after-the-release) |
+| 11 | What "in full" means for mr-l10n | The scan: every message scanned, every flagged one read, the security-relevant ones compared with the English. The meaning of every Spanish and Chinese string is not checked | Unit E7 |
+| 12 | Advisories outside Cargo | The usual tool checks for npm, Gradle and the webroot libraries. `cargo deny` stays for Cargo | Step 8, its fifth kind of run; unit E2 |
+| 13 | The release gate | Accepted as proposed: its four conditions are the gate | [Order of work](#order-of-work) |
+| 14 | After 0.1.0, where a change review's report goes | To the maintainers only. The public log shows only that the review ran | [After the release](#after-the-release) |
+| 15 | The baseline file | In the repository | [After the release](#after-the-release) |
+
+### How two of the answers fit the rest
+
+- **Decision 12 and step 8's "no network".** A registry check needs a network, and step 8 gave the four kinds of
+  run none. The plan squares them by making the registry checks a fifth kind with its own container: lock files and
+  manifests only, access to the registry or advisory service only, nothing installed, no project code. The rule
+  that no project code runs with a network holds everywhere.
+- **Decisions 14 and 15.** The baseline is public in the tree and a change review's report is not. So a finding made
+  after 0.1.0 enters the baseline only once SECURITY.md's process has made it public; until then it stays in the
+  maintainers' report.
+
+### Left to the reviewers
+
+Nothing is left for the owner. Two choices are left to whoever does the work, and each is recorded in its report: which
+standard scanner reads the Gradle dependencies and the webroot manifest (unit E2; it has to work from the lock or
+manifest alone), and where the maintainers-only report is written when the pipeline job is built (phase 6;
+SECURITY.md's private report to the Board is the model).
+
+## Coverage
+
+Filled as the units report: one row for each unit and pass, with the commit it read, what was read whole, sampled
+and not reached, and its state. Beside it, one table of unit against class group (the eleven groups of the gap
+analysis), each cell covered, partly, not reached or not applicable, so a class with no reader shows as an empty cell.
+
+## Found sound
+
+Filled from the reports. Round 1's list is the start; pass P6 says which of its lines still hold at the pinned commit.
+
+## What is left
+
+Filled at the close, in round 1's form: the second checks not done, what each unit did not reach, the fixes and what
+they left, and the owner's decisions.
+
+## Counts
+
+Filled at the close: round 2's findings by area and severity, and a second table of both reviews together.
+
+## Findings by area
+
+Filled by the area writers, in round 1's columns: ID, Location, Finding, Severity, Status. Critical and High entries
+in full after the tables, each with **Holds if**, **Re-check** and **Fix**.
+
+## After the release
+
+- A baseline of the known findings (accepted, kept by decision, deferred) so that a later review reports only what
+  is new. It is kept in the repository (decision 15): what it holds is already public in the two registers. A
+  finding made after 0.1.0 joins it only once it is public under SECURITY.md.
+- A review of each change, bounded and read-only, on the files the change touches and their callers. It reports only
+  and never blocks a merge (decision 10). On the project's own pipeline it is a job in `ci.xml`'s `check` pipeline,
+  made by the method of this plan and not with the skill's scripts (decision 4). Its report is written where only the
+  maintainers read it, and the public log shows only that the review ran (decision 14).
+- The entry point table of pass P1 and the limits table of pass P4 regenerated in the pipeline, so a new route with
+  a missing control shows as a diff.
+- `cargo deny` with advisories in the `check` pipeline (decision 7), and the checks [Release-Checks](Release-Checks.md) plans for
+  Chromium and the pinned engines.
+- From 0.1.0, new findings follow [SECURITY.md](../SECURITY.md): reported privately to the Board.

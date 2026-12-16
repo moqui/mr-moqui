@@ -605,6 +605,8 @@ interface EntityDataLoader {
 interface MoquiEntityFacade {
     find<N extends (keyof MoquiEntityMap & string) | (string & {})>(entityName: N): EntityFind<N>;
     makeValue<N extends (keyof MoquiEntityMap & string) | (string & {})>(entityName: N): EntityValue<N>;
+    /** Lock the periods of a group, phone number, presenter session or mail account and its user or permission before reading a grant for update. */
+    lockGrantPeriods(entityName: string, ownerId: string, subjectId: string): void;
     makeDataLoader(): EntityDataLoader;
     getDataDocuments(...args: unknown[]): MoquiMap[];
     /** Flatten a graph to unpersisted values, inheriting keys and skipping read-only relationships. */
@@ -624,6 +626,17 @@ interface MoquiEntityFacade {
     /** Each value created, in order. */
     createBulk(values: Iterable<EntityValue>): void;
     getEntityGroupName(entityName: string): string | null;
+    /** Names for discovery. Existing callers see deprecated entities unless they opt out. */
+    getAllEntityNames(filterRegexp?: string | null, excludeDeprecated?: boolean): string[];
+    getAllEntitiesInfo(orderByField?: string | null, filterRegexp?: string | null, masterEntitiesOnly?: boolean,
+        excludeViewEntities?: boolean): (MoquiMap & { fullEntityName: string; entityName: string; package: string;
+        tableName: string; isView: string; encryptedFields: string[]; deprecated: boolean; rebuilt: boolean; runtime: boolean })[];
+    getAllEntityRelatedFields(entityName: string, orderByField?: string | null, dbViewEntityName?: string | null):
+        (MoquiMap & { entityName: string; fieldName: string; type: string; inDbView: boolean; deprecated: boolean })[];
+    getEntityDefinition(entityName: string): (MoquiMap & {
+        entityInfo: MoquiMap & { deprecated: boolean; rebuilt: boolean; runtime: boolean };
+        getFieldInfo(fieldName: string): (MoquiMap & { name: string; type: string; isPk: boolean; deprecated: boolean }) | null;
+    }) | null;
     getConditionFactory(): MoquiEntityFacade["conditionFactory"];
     readonly conditionFactory: {
         /** A condition joined to another: `makeCondition(left, "or", right)`. */
@@ -727,6 +740,14 @@ interface MoquiThemeAdapter {
     sanitizeRichText(html: string): string;
 }
 
+interface MoquiProtectedUse {
+    recordEntityName: string;
+    recordId: string;
+    purpose: string;
+    audience: string;
+    retainUntilDate?: Timestamp | Date | null;
+}
+
 interface MoquiResourceFacade {
     /** Localizes text shorter than 256 characters, then expands `${}` against the context and `map`. */
     expand(text: string, location?: string | null, map?: MoquiMap | null): string;
@@ -795,6 +816,16 @@ interface MoquiResourceFacade {
     extractText(location: string, cacheKey: string, maxChars?: number | null, cacheOnly?: boolean | null): string | null;
     /** A zip of the files at the entries' locations, each under its path, deflated or with stored true as it is; an entry that cannot be read is in failures. */
     writeZip(target: string, entries: { path: string; location: string; stored?: boolean | null }[]): { count: number; size: number; failures: { path: string; error: string }[] };
+    /** The SHA-256 of the bytes, lower-case hex. */
+    digestBytes(bytes: Uint8Array): string;
+    /** Keep the exact bytes a business action relies on, as a use of that action; its id and SHA-256. */
+    protectContent(bytes: Uint8Array, use: MoquiProtectedUse): { contentUseId: string; contentHash: string };
+    /** The verified original bytes of this use; a missing, mismatched or unverified version throws. */
+    readProtectedContent(contentUseId: string, use: MoquiProtectedUse): Uint8Array;
+    /** The bytes observed for an imported use, verified or not, to show with its status; never for reuse. */
+    readObservedContent(contentUseId: string, use: MoquiProtectedUse): Uint8Array;
+    /** Release only this use after its retention date; shared bytes stay while another use holds them. */
+    releaseProtectedContent(contentUseId: string, use: MoquiProtectedUse): void;
     /** The digest of text's UTF-8 bytes, lower-case hex (sha256 by default). */
     digestText(text: string | null, algorithm?: "sha256" | "sha1" | null): string;
     /** HMAC-SHA256 of message with key (both UTF-8), lower-case hex or unpadded base64url; throws without a key. */
@@ -835,6 +866,9 @@ interface MoquiL10nFacade {
     formatCurrencyNoSymbol(amount: unknown, uomId?: string | null, fractionDigits?: number | null): string;
     /** Text that names no offset is read in `timeZone`, else the user's. The locale is not used. */
     parseTimestamp(text: string, format?: string | null, locale?: string | null, timeZone?: string | null): Timestamp | null;
+    /** `value` moved by `amount` of a time unit (`TF_day`, `TF_mon`, `day`, `month`, ...): exact below a day, on the calendar in
+     * `timeZone` (else the user's) from a day up. A `yyyy-MM-dd` date comes back as date text; null gives null. */
+    addPeriod(value: Timestamp | string | number | null, amount: number, uomId: string, timeZone?: string | null): Timestamp | string | null;
     parseDateTime(text: string, format?: string | null): Timestamp | null;
     parseDate(text: string, format?: string | null): unknown;
     parseTime(text: string, format?: string | null): unknown;
@@ -1527,6 +1561,10 @@ interface MoquiServerEc {
                 serviceName: string; path: string; method: string; pathParameters: string[];
             };
         };
+        lockInTransaction(scope: "CallLimit" | "LocationOwner", key: string): boolean;
+        cleanupExpiredLocks(): void;
+        claimShareZip(key: string): string | null;
+        releaseShareZip(key: string, token: string): boolean;
         sync(): ServiceCallSync;
         async(): ServiceCallAsync;
         /** A service run when the transaction in place commits or rolls back. */
@@ -1721,9 +1759,17 @@ interface MoquiLlmFacade {
     summarize(text: string, options?: { maxWords?: number; allowInTransaction?: boolean | "Y" }): string;
     /** The label of `text` among `labels` (the `classify` AI task). */
     classify(text: string, labels: string[], options?: { allowInTransaction?: boolean | "Y" }): string;
-    /** The values of `fields` (name to description) found in `text` (the `extract` AI task). */
+    /**
+     * The values of `fields` (name to description) found in `text`, or in `file` (the `extract` AI task): an image or a
+     * PDF, as the `driveId` and `path` of a file in Files that the current user may see, an uploaded file, or bytes.
+     * `pages` are the PDF's pages to read (`"2"`, `"1-3"`; five at most).
+     */
     extract(
-        text: string, fields: { [name: string]: string }, options?: { allowInTransaction?: boolean | "Y" },
+        text: string | null, fields: { [name: string]: string },
+        options?: {
+            file?: { driveId: string; path: string } | Uint8Array | MoquiUploadedFile; pages?: string | number;
+            allowInTransaction?: boolean | "Y";
+        },
     ): MoquiMap;
     /** Starts a background agent run of `agentId` with `text` as the current user (needs AgentUse and AgentAdmin); its run id. */
     startRun(agentId: string, text: string): string;
@@ -2360,8 +2406,28 @@ interface MoquiMlQwen4 {
     readonly context_length: number;
     /** The contexts its plan left room for on the device. */
     readonly contexts: number;
+    /** The bytes of its weights borrowed from a map of the body (its experts in RAM), which admission counts held. */
+    readonly mapped_bytes: number;
     /** Whether it has its multi-token prediction block. */
     readonly mtp: boolean;
+    /** Where its vision tower is, in words, or null without one. */
+    readonly vision: string | null;
+    /** The token a prompt has once for each of an image's, or null where the body takes no images. */
+    readonly image_token: number | null;
+    /**
+     * An image from its embeddings `(rows * cols, width)`, one row for each of its tokens, and its identity: `hash`, 64
+     * hexadecimal digits that no other image has.
+     */
+    image(embeds: MoquiTensor, options: { rows: number; cols: number; hash: string }): MoquiMlQwen4Image;
+    /**
+     * An image of a PNG, JPEG, GIF or WebP file, named and sized now and encoded by the vision tower (the option
+     * `vision`, its file) when a prompt that has it is run or queued. Throws `image refused: ...` for one it does not read.
+     */
+    encode(bytes: Uint8Array): MoquiMlQwen4Image;
+    /** About the seconds an image of `tokens` takes to encode where the tower runs on the CPU; null on a GPU. */
+    vision_seconds(tokens: number): number | null;
+    /** Whether `value` is a `Qwen4Image`: an object that only looks like one is not. */
+    is_image(value: unknown): boolean;
     /** A value of the body's GGUF metadata. */
     meta(key: string): unknown;
     /** The body's tokenizer. */
@@ -2378,6 +2444,24 @@ interface MoquiMlQwen4 {
     ): number[][];
 }
 
+/** An image as Qwen4's decoder takes it. */
+interface MoquiMlQwen4Image {
+    /** Its identity: two images of a size have the same tokens, so nothing is found by the tokens alone. */
+    readonly hash: string;
+    readonly rows: number;
+    readonly cols: number;
+    /** The image tokens it takes in a prompt: `rows * cols`. */
+    readonly tokens: number;
+    /** A turn of about `ms` at encoding it (all of it with none given): whether it is encoded. */
+    run(ms?: number): boolean;
+}
+
+/** Where a prompt's images are: each one's first token, its place in the prompt's ids. */
+type MoquiMlQwen4ImageSpans = { start: number; image: MoquiMlQwen4Image }[];
+
+/** An image a context holds: its place in the context's tokens, its size in tokens and its identity. */
+type MoquiMlQwen4HeldImage = { start: number; rows: number; cols: number; hash: string };
+
 /** A sequence of a Qwen4 model: the tokens run, and the one decided after them. */
 interface MoquiMlQwen4Context {
     /** The tokens run. */
@@ -2390,10 +2474,26 @@ interface MoquiMlQwen4Context {
     readonly stats: { steps: number; drafted: number; accepted: number };
     /** The queued prompt's tokens not run yet. */
     readonly queued: number;
-    /** Runs tokens after the context's (what is queued first). */
-    prefill(ids: ArrayLike<number>): void;
-    /** Queues tokens after the context's: a prompt its steps run a piece at a time. */
-    queue(ids: ArrayLike<number>): void;
+    /** The images among `tokens`; with them, what the context holds. */
+    readonly images: MoquiMlQwen4HeldImage[];
+    /** Whether its prompt was dropped inside an image: nothing goes on from it. */
+    readonly inside_image: boolean;
+    /**
+     * Runs tokens after the context's (what is queued first), `images` among them. Refuses an image token that is no
+     * image's, and an image whose tokens are not there.
+     */
+    prefill(ids: ArrayLike<number>, images?: MoquiMlQwen4ImageSpans): void;
+    /** Queues tokens after the context's, as `prefill` takes them: a prompt its steps run a piece at a time. */
+    queue(ids: ArrayLike<number>, images?: MoquiMlQwen4ImageSpans): void;
+    /** Throws what `queue` would of a whole prompt, before its first piece is queued. */
+    check(ids: ArrayLike<number>, images?: MoquiMlQwen4ImageSpans): void;
+    /**
+     * How many of its `tokens` the prompt `ids` with `images` starts with, images and all, never a part of one. The
+     * prompt goes on from the context when that is all of them.
+     */
+    common(ids: ArrayLike<number>, images?: MoquiMlQwen4ImageSpans): number;
+    /** Lets go of its states and its hold on the caches; it takes no token after. */
+    dispose(): void;
     /** Drops the queued tokens (a call stopped in its prompt). */
     drop_queued(): void;
     /** Decides the next tokens: one, or the kept drafts and the token after them. */
@@ -2413,6 +2513,10 @@ interface MoquiMlQwen4Context {
 /** A Qwen4 context parked in host memory. */
 interface MoquiMlQwen4Parked {
     readonly tokens: number[];
+    /** The images among them. */
+    readonly images: MoquiMlQwen4HeldImage[];
+    /** As its context's `common`. */
+    common(ids: ArrayLike<number>, images?: MoquiMlQwen4ImageSpans): number;
     readonly pending: number | null;
     readonly length: number;
     /** Host bytes of its own: its states, pending pairs and logits. */
@@ -2614,11 +2718,8 @@ interface MoquiMl {
     einsum(equation: string, operands: MoquiTensor[]): MoquiTensor;
     hann_window(n: number, options?: MoquiMlPlace & { periodic?: boolean }): MoquiTensor;
     manual_seed(seed: number): void;
-    /**
-     * The devices this binary can compute on, the session's marked `default`; `compiles` when the device compiles its
-     * kernels at run time (Burn's GPUs), so a model warms its common shapes at load.
-     */
-    devices(): { name: string; kind: string; default: boolean; compiles: boolean; [key: string]: unknown }[];
+    /** The devices this binary can compute on, the session's marked `default`, each of its `engine` (`candle`). */
+    devices(): { name: string; kind: string; engine: string; default: boolean; [key: string]: unknown }[];
     // weights
     /** Safetensors (one, several, or `model.safetensors.index.json`) or one GGUF, under the model's directory; loaded once per process. */
     load(files: string | string[], options?: MoquiMlPlace & { verify?: boolean; quantize?: "q8_0"; only?: string }): MoquiMlStateDict;
@@ -2678,6 +2779,8 @@ interface MoquiMl {
     dispose(value: unknown): void;
     /** The live tensor objects, the bytes they declare (a loaded weight and its views declare 0), the open scopes; with the engine's count of calls on (a measurement's, `moqui_ml::js::count_calls`), the `ec.ml` calls made and the milliseconds spent in them, else 0. */
     memory(): { tensors: number; bytes: number; scopes: number; calls: number; native_ms: number };
+    /** Waits until the devices of the tensors in `value` (the session's device without any) have run the work queued on them, so that a time taken after it includes that work; nothing on the CPU. */
+    synchronize(value?: unknown): void;
 }
 
 // ---- from the Rust constants ----

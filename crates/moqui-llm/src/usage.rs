@@ -21,11 +21,11 @@
 //! scope's calls once, as one row of totals the database sums (the `LlmCallSummary` view; plans/archive/High-Level-Review.md
 //! HL-012), and so the reservations and the month's earlier days.
 //!
-//! A call is admitted ([`admit`]) under a lock row per user and per API client (`LlmQuotaLock`), which checks the
-//! quotas with what the call may use at most and writes that as an `LlmQuotaReservation` in the same short
+//! A call is admitted ([`admit`]) under a lock row per user and per API client (`NamedLock`, scope `LlmQuota`), which
+//! checks the quotas with what the call may use at most and writes that as an `LlmQuotaReservation` in the same short
 //! transaction: a total is the finished calls plus the open reservations, so concurrent calls of one user, on any
 //! node, cannot all pass against the same total (plans/archive/High-Level-Review.md HL-012, HL-030). The reservation goes when
-//! the call's row is written ([`Reservation`] dropped), or stops counting at its `expiresDate` when a node stopped
+//! the call's row is written ([`Reservation`] dropped), or stops counting at its `expireDate` when a node stopped
 //! mid-call. No transaction is open across the call itself.
 //!
 //! Requests per minute (an `LlmQuota`'s or an `LlmApiClient`'s `requestsPerMinute`) are counted per node in memory, in a
@@ -52,7 +52,9 @@ pub(crate) const LLM_CALL: &str = "moqui.llm.LlmCall";
 const LLM_USAGE_DAILY: &str = "moqui.llm.LlmUsageDaily";
 const LLM_QUOTA: &str = "moqui.llm.LlmQuota";
 pub(crate) const LLM_QUOTA_RESERVATION: &str = "moqui.llm.LlmQuotaReservation";
-const LLM_QUOTA_LOCK: &str = "moqui.llm.LlmQuotaLock";
+/// The `moqui.server.NamedLock` scope of the admission lock rows (`user:<userId>`, `client:<clientId>`), the one scope the
+/// read fence and a sim allow (`fence::ALLOWED_LOCK_SCOPES`, `cache::SIM_PRODUCTION_LOCK_SCOPES`).
+const LLM_QUOTA_SCOPE: &str = "LlmQuota";
 /// `LlmCall` summed: a find of only its totals reads one row (plans/archive/High-Level-Review.md HL-012).
 const LLM_CALL_SUMMARY: &str = "moqui.llm.LlmCallSummary";
 /// `LlmUsageDaily` summed.
@@ -274,12 +276,12 @@ fn write_call(
     let call_id = text_of(&row, "callId").unwrap_or_default();
     let text = |value: &Option<String>| value.as_ref().map_or(Value::Null, Value::string);
     let count = |value: u64| Value::I64(i64::try_from(value).unwrap_or(i64::MAX));
-    row.set("runId", text(&call.run_id));
+    row.set("agentRunId", text(&call.run_id));
     row.set("stepSeq", call.step_seq.map_or(Value::Null, Value::I64));
     row.set("userId", text(&call.user_id));
     row.set("featureId", text(&call.feature));
     row.set("modelId", Value::string(&call.model_id));
-    row.set("endpointId", Value::string(&call.endpoint_id));
+    row.set("llmEndpointId", Value::string(&call.endpoint_id));
     row.set("providerModel", Value::string(&call.provider_model));
     row.set("protocol", Value::string(&call.protocol));
     row.set("source", Value::string(call.source.as_str()));
@@ -355,13 +357,19 @@ const SECRET_KEYS: [&str; 17] = [
     "privatekey",
 ];
 
-const REDACTED: &str = "[redacted]";
+pub(crate) const REDACTED: &str = "[redacted]";
 
 fn normalized_key(key: &str) -> String {
     key.chars()
         .filter(|ch| *ch != '-' && *ch != '_')
         .flat_map(char::to_lowercase)
         .collect()
+}
+
+/// Whether a word names a secret: one of the keys redacted in JSON, or one that ends with it (`GITHUB_TOKEN`).
+pub(crate) fn secret_name(name: &str, extra_keys: &[String]) -> bool {
+    let name = normalized_key(name);
+    SECRET_KEYS.iter().any(|key| name.ends_with(key)) || extra_keys.iter().any(|key| normalized_key(key) == name)
 }
 
 /// `text` with secrets replaced by `[redacted]`: in JSON, the values of secret-looking keys (`api_key`, `authorization`,
@@ -548,11 +556,22 @@ impl Totals {
     }
 }
 
-/// Recompute the `LlmUsageDaily` rows of `date` from its `LlmCall` rows, by user, model and source: the day's rows are
-/// replaced whole, so running it again gives the same rows. The database sums the calls by user, model and source
-/// (`LlmCallSummary`); a group with no user or model counts under [`NO_USER`] and one with no source under `agent`, so
-/// groups that name those differently (null or blank) are added together into one row. Out: the number of rows
-/// written.
+/// The date and seven dimensions have a fixed order. Lengths count UTF-8 bytes.
+/// Missing and empty identify the same bucket. A model name can stand in for an absent model ID.
+pub(crate) fn usage_key(date: jiff::civil::Date, dimensions: [&str; 7]) -> String {
+    use sha2::{Digest, Sha256};
+    let mut hash = Sha256::new();
+    hash.update(date.to_string());
+    for value in dimensions {
+        hash.update((value.len() as u64).to_be_bytes());
+        hash.update(value.as_bytes());
+    }
+    moqui_lib::codec::hex_encode(&hash.finalize())
+}
+
+/// Recompute server rows by user, model and source, retaining their IDs and all native harness rows.
+/// The calls are summed by the database. Missing users and models count under [`NO_USER`] and a
+/// missing source under `agent`. Returns the number of server rows written.
 ///
 /// # Errors
 ///
@@ -575,19 +594,36 @@ pub fn rollup_day(facade: &EntityFacade, date: jiff::civil::Date) -> Result<usiz
         );
         groups.entry(key).or_default().add_summary_row(row);
     }
-    facade
+    let mut existing = HashMap::new();
+    for row in facade
         .find(LLM_USAGE_DAILY)?
         .eq("usageDate", Value::Date(date))
+        .eq("driverEnumId", Value::Null)
         .disable_authz()
-        .delete_all()?;
+        .list()?
+        .iter()
+    {
+        let key = text_of(row, "usageKey").ok_or_else(|| Error::new("Missing daily usage key"))?;
+        existing.insert(key, row.clone());
+    }
     let now = moqui_core::user::now_value();
     let count = |value: u64| Value::I64(i64::try_from(value).unwrap_or(i64::MAX));
     for ((user_id, model_id, source), totals) in &groups {
-        let mut row = facade.make_value(LLM_USAGE_DAILY)?;
-        row.set("userId", Value::string(user_id));
-        row.set("usageDate", Value::Date(date));
-        row.set("modelId", Value::string(model_id));
-        row.set("source", Value::string(source));
+        let key = usage_key(date, [user_id, model_id, source, "", "", "", ""]);
+        let prior = existing.remove(&key);
+        let create = prior.is_none();
+        let mut row = if let Some(row) = prior {
+            row
+        } else {
+            let mut row = facade.make_value(LLM_USAGE_DAILY)?;
+            row.set_sequenced_id_primary(facade)?;
+            row.set("usageKey", Value::string(key));
+            row.set("userId", Value::string(user_id));
+            row.set("usageDate", Value::Date(date));
+            row.set("modelId", Value::string(model_id));
+            row.set("callSourceCode", Value::string(source));
+            row
+        };
         row.set("callCount", count(totals.calls));
         row.set("errorCount", count(totals.errors));
         row.set("inputTokens", count(totals.usage.input));
@@ -602,7 +638,14 @@ pub fn rollup_day(facade: &EntityFacade, date: jiff::civil::Date) -> Result<usiz
             totals.currency.as_ref().map_or(Value::Null, Value::string),
         );
         row.set("rolledUpDate", now.clone());
-        row.create(facade)?;
+        if create {
+            row.create(facade)?;
+        } else {
+            row.update(facade)?;
+        }
+    }
+    for stale in existing.into_values() {
+        stale.delete(facade)?;
     }
     Ok(groups.len())
 }
@@ -642,7 +685,7 @@ pub fn totals_between(facade: &EntityFacade, start: i64, end: i64) -> Result<Tot
     summed(calls_between(facade, start, end)?)
 }
 
-/// The totals of the `LlmUsageDaily` rows from `from` up to but not including `to`.
+/// The totals of server `LlmUsageDaily` rows from `from` up to but not including `to`.
 ///
 /// # Errors
 ///
@@ -658,6 +701,7 @@ pub fn daily_totals_between(
     summed(
         facade
             .find(LLM_USAGE_SUMMARY)?
+            .eq("driverEnumId", Value::Null)
             .condition(Condition::greater_equal("usageDate", Value::Date(from)))
             .condition(Condition::less("usageDate", Value::Date(to)))
             .disable_authz(),
@@ -802,11 +846,7 @@ pub fn quota_limits(
         .disable_authz()
         .list()?
         .iter()
-        .filter(|row| {
-            row.get("thruDate").is_none_or(|thru| {
-                thru.is_null() || moqui_lib::object::compare_obj(thru, &now).is_ok_and(|order| order.is_gt())
-            })
-        })
+        .filter(|row| moqui_core::user::membership_open(row, &now))
         .filter_map(|row| row.get("userGroupId").cloned())
         .collect();
     groups.push(Value::string("ALL_USERS"));
@@ -877,7 +917,7 @@ fn reserved(facade: &EntityFacade, field: &str, id: &str, scope: &str, now: i64)
     let mut find = facade
         .find(LLM_QUOTA_RESERVATION_SUMMARY)?
         .eq(field, Value::string(id))
-        .condition(Condition::greater("expiresDate", moqui_core::user::stamp_value(now)))
+        .condition(Condition::greater("expireDate", moqui_core::user::stamp_value(now)))
         .select_field("tokens")
         .select_field("cost")
         .disable_authz();
@@ -953,7 +993,7 @@ impl Reserve {
 }
 
 /// [`check_quota`] with what the call may use at most: a limit is over when the use reaches it, or when the use and
-/// `reserve` go past it.
+/// `reserve` go past it. The reason names where the limit is set: the conf attribute or the `LlmQuota` row.
 ///
 /// # Errors
 ///
@@ -996,9 +1036,16 @@ pub fn check_quota_reserving(
         }
         let period = if limit.period == "month" { "this month" } else { "today" };
         let exceeded = reserve.exceeds(&used, limit.max_tokens, limit.max_cost).map(|reason| {
-            reason
+            // where the limit is set, so whoever reads the reason can find it
+            let set_by = match limit.from.as_str() {
+                "conf" if reason.starts_with("the cost quota") => "conf llm-facade/limits@user-daily-cost".to_string(),
+                "conf" => "conf llm-facade/limits@user-daily-tokens".to_string(),
+                rows => format!("LlmQuota {rows}"),
+            };
+            let reason = reason
                 .replacen(" is used up", &format!(" {period} is used up"), 1)
-                .replacen(" has ", &format!(" {period} has "), 1)
+                .replacen(" has ", &format!(" {period} has "), 1);
+            format!("{reason} ({set_by})")
         });
         let status = QuotaStatus { limit, used, exceeded };
         if !status.is_within() {
@@ -1023,6 +1070,7 @@ fn month_before(
 ) -> Result<Totals, Error> {
     let mut find = facade
         .find(LLM_USAGE_SUMMARY)?
+        .eq("driverEnumId", Value::Null)
         .eq("userId", Value::string(user_id))
         .condition(Condition::greater_equal(
             "usageDate",
@@ -1031,7 +1079,7 @@ fn month_before(
         .condition(Condition::less("usageDate", Value::Date(today)))
         .disable_authz();
     if counted != "all" {
-        find = find.eq("source", Value::string(counted));
+        find = find.eq("callSourceCode", Value::string(counted));
     }
     summed(find)
 }
@@ -1079,7 +1127,7 @@ impl Reservation {
         }
     }
 
-    /// The `reservationId`, when one was written.
+    /// The `llmQuotaReservationId`, when one was written.
     pub fn id(&self) -> Option<&str> {
         self.id.as_deref()
     }
@@ -1103,7 +1151,7 @@ impl Drop for Reservation {
                 transactions.run(moqui_core::transaction::TransactionAttribute::ForceNew, None, || {
                     self.facade
                         .find(LLM_QUOTA_RESERVATION)?
-                        .eq("reservationId", Value::string(&id))
+                        .eq("llmQuotaReservationId", Value::string(&id))
                         .disable_authz()
                         .delete_all()
                         .map(|_| ())
@@ -1161,19 +1209,11 @@ pub fn admit(
     transactions.run(moqui_core::transaction::TransactionAttribute::ForceNew, None, || {
         let now = moqui_core::user::stamp_value(now_millis);
         for (key, field, id) in &keys {
-            let mut lock_row = facade.make_value(LLM_QUOTA_LOCK)?;
-            lock_row.set("lockKey", Value::string(key));
-            lock_row.create_if_missing(facade)?;
-            facade
-                .find(LLM_QUOTA_LOCK)?
-                .eq("lockKey", Value::string(key))
-                .for_update(true)
-                .disable_authz()
-                .one()?;
+            facade.lock_named_row(LLM_QUOTA_SCOPE, key)?;
             facade
                 .find(LLM_QUOTA_RESERVATION)?
                 .eq(field, Value::string(*id))
-                .condition(Condition::less_equal("expiresDate", now.clone()))
+                .condition(Condition::less_equal("expireDate", now.clone()))
                 .disable_authz()
                 .delete_all()?;
         }
@@ -1213,7 +1253,7 @@ pub fn admit(
         }
         let mut row = facade.make_value(LLM_QUOTA_RESERVATION)?;
         row.set_sequenced_id_primary(facade)?;
-        let id = text_of(&row, "reservationId").unwrap_or_default();
+        let id = text_of(&row, "llmQuotaReservationId").unwrap_or_default();
         let ttl = i64::try_from(admission.ttl.as_millis()).unwrap_or(i64::MAX);
         row.set("userId", admission.user_id.map_or(Value::Null, Value::string));
         row.set(
@@ -1230,7 +1270,7 @@ pub fn admit(
         row.set("cost", Value::Decimal(admission.reserve.cost));
         row.set("createdDate", now);
         row.set(
-            "expiresDate",
+            "expireDate",
             moqui_core::user::stamp_value(now_millis.saturating_add(ttl)),
         );
         row.create(facade)?;

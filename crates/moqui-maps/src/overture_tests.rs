@@ -305,3 +305,69 @@ fn a_row_group_claiming_more_rows_than_allowed_is_refused_before_it_is_read() {
     .unwrap_err();
     assert!(error.message().contains("decodes to more than"), "{error}");
 }
+
+#[test]
+fn neighboring_columns_share_ranges_without_reading_extra_bytes() {
+    use std::cell::Cell;
+
+    struct Meter {
+        bytes: Vec<u8>,
+        calls: Cell<usize>,
+        fetched: Cell<usize>,
+    }
+
+    impl RangeSource for Meter {
+        fn size(&self) -> u64 {
+            self.bytes.size()
+        }
+
+        fn read(&self, offset: u64, length: usize) -> Result<Vec<u8>, Error> {
+            self.calls.set(self.calls.get() + 1);
+            self.fetched.set(self.fetched.get() + length);
+            self.bytes.read(offset, length)
+        }
+    }
+
+    let limits = Limits::standard();
+    for (theme, bytes) in [
+        (Theme::Places, testdata::spec_places_r1()),
+        (Theme::Buildings, testdata::spec_buildings_r1()),
+        (Theme::Addresses, testdata::spec_addresses_r1()),
+    ] {
+        let file = open(&bytes, theme, &limits).unwrap();
+        let meter = Meter {
+            bytes,
+            calls: Cell::new(0),
+            fetched: Cell::new(0),
+        };
+        let mut baseline = 0;
+        let mut total = 0;
+        for boxes in [true, false] {
+            let leaves: Vec<_> = theme
+                .required()
+                .into_iter()
+                .chain(theme.optional())
+                .filter(|path| BBOX.contains(path) == boxes)
+                .filter_map(|path| file.meta.leaf(path))
+                .map(|leaf| (leaf, leaf))
+                .collect();
+            let before = meter.calls.get();
+            file.read_columns(&meter, 0, leaves.iter().copied(), &limits, |leaf, data| {
+                assert_eq!(data, file.read_column(&meter.bytes, 0, leaf, &limits)?);
+                total += file.meta.row_groups[0].chunk(leaf).unwrap().compressed_size;
+                Ok(())
+            })
+            .unwrap();
+            baseline += leaves.len();
+            if boxes {
+                assert_eq!(meter.calls.get() - before, 1, "{theme:?} box");
+            }
+        }
+        eprintln!(
+            "{theme:?}: {baseline} column reads became {} ranges, {total} bytes",
+            meter.calls.get()
+        );
+        assert!(meter.calls.get() < baseline);
+        assert_eq!(meter.fetched.get() as u64, total);
+    }
+}

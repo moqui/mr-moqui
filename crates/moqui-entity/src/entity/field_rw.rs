@@ -96,8 +96,8 @@ pub(crate) fn before_write_shared<'a>(
     encrypt_fields(facade, entity, values.into_owned()).map(std::borrow::Cow::Owned)
 }
 
-/// [`before_write_shared`] with no audit log, for a create that may find the row there and write nothing; the caller
-/// audits it with [`audit_write`] once it has inserted.
+/// [`before_write_shared`] with no audit log. The caller audits a conditional write with [`audit_write`]
+/// once it knows the statement wrote a row.
 pub(crate) fn seal_unaudited<'a>(
     facade: &EntityFacade,
     entity: &EntityDefinition,
@@ -115,8 +115,9 @@ pub(crate) fn audit_write(
     entity: &EntityDefinition,
     operation: &str,
     values: &FieldMap,
+    stored: Option<&FieldMap>,
 ) -> Result<(), Error> {
-    audit_log(facade, entity, operation, values, None)
+    audit_log(facade, entity, operation, values, stored)
 }
 
 /// Encrypt a row read from the database for a copy of it, with no audit: nothing about it changed.
@@ -866,7 +867,7 @@ fn is_hex_ciphertext(value: &str) -> bool {
     bytes.len().is_multiple_of(2) && bytes.iter().all(u8::is_ascii_hexdigit)
 }
 
-/// The audit log of a write (plans/Data-Model-Review.md F6, fault S8): one `EntityAuditLog` row a logged field, as Java
+/// The audit log of a write (plans/archive/Data-Model-Review.md F6, fault S8): one `EntityAuditLog` row a logged field, as Java
 /// writes them, and also for a delete (a row a field with a stored value, its value as the old one), which Java does
 /// not log. The rows of one write share a `changeId`, the first row's id, a `changeOperation` and one `changedDate`.
 fn audit_log(
@@ -908,6 +909,7 @@ fn audit_log(
         id: None,
         operation,
         date: changed_now(),
+        identity: super::audit_identity::capture(entity, values, &old, delete)?,
     };
     for field in &entity.fields {
         let Some(flag) = field.enable_audit_log.as_deref() else {
@@ -978,6 +980,7 @@ struct AuditChange<'a> {
     id: Option<String>,
     operation: &'a str,
     date: Value,
+    identity: super::audit_identity::Identity,
 }
 
 /// Whether a field with the audit `flag` is logged on `operation`. Every flag logs a delete: the values it removes.
@@ -1211,6 +1214,15 @@ fn insert_audit(
         row.insert("changeReason".to_string(), Value::string(reason));
     }
     put_pk(&mut row, entity, values);
+    if let Some((subject, group)) = &change.identity.grant {
+        // Keep organization joins and group filters independent of current membership.
+        row.insert("pkSecondaryValue".to_string(), Value::string(subject));
+        row.insert("pkRestCombinedValue".to_string(), Value::string(group));
+    }
+    row.insert("originalKeyJson".to_string(), Value::string(&change.identity.original));
+    if let Some(text) = &change.identity.business {
+        row.insert("businessIdentityJson".to_string(), Value::string(text));
+    }
     // As Java, through `create#moqui.entity.EntityAuditLog` with authorization off, so its service ECA rules run. With
     // no context entered, or one whose services write through another facade, the row is created directly.
     let same_facade = (crate::hooks::get().current_facade)()

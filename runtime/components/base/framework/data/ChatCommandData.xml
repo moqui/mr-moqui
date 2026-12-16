@@ -22,7 +22,7 @@ along with this software (see the LICENSE.md file). If not, see
     <!-- Commands in the room with the node (open#NodeRoom, and the registered commands that name it); the command
         line's commands need SSH_SHELL and terminal@command-line as at the moqui> prompt -->
     <moqui.security.UserPermission userPermissionId="CHAT_COMMAND" description="Chat: commands in the room with the node"/>
-    <moqui.security.UserGroupPermission userGroupId="ADMIN" userPermissionId="CHAT_COMMAND" fromDate="0"/>
+    <moqui.security.UserGroupPermission userGroupPermissionId="SEED_UGP_0034" userGroupId="ADMIN" userPermissionId="CHAT_COMMAND" fromDate="0"/>
 
     <!-- The services of the framework's commands and of the node room, for every signed-in user: each checks its own
         permission (the node checks a command's requiredPermission first). Inheritable, so help reads the registry. -->
@@ -46,9 +46,9 @@ along with this software (see the LICENSE.md file). If not, see
         still need SSH_SHELL); MESH_ADMIN_TRUST: set or remove the trusted mark on another user (unlock without a second
         factor), and lock all of anyone's addresses. -->
     <moqui.security.UserPermission userPermissionId="MESH_ADMIN" description="Chat Mesh: admin commands from a registered radio, in an unlocked session"/>
-    <moqui.security.UserGroupPermission userGroupId="ADMIN_ADV" userPermissionId="MESH_ADMIN" fromDate="0"/>
+    <moqui.security.UserGroupPermission userGroupPermissionId="SEED_UGP_0248" userGroupId="ADMIN_ADV" userPermissionId="MESH_ADMIN" fromDate="0"/>
     <moqui.security.UserPermission userPermissionId="MESH_ADMIN_TRUST" description="Chat Mesh: mark another user trusted to unlock admin commands without a second factor"/>
-    <moqui.security.UserGroupPermission userGroupId="ADMIN_ADV" userPermissionId="MESH_ADMIN_TRUST" fromDate="0"/>
+    <moqui.security.UserGroupPermission userGroupPermissionId="SEED_UGP_0249" userGroupId="ADMIN_ADV" userPermissionId="MESH_ADMIN_TRUST" fromDate="0"/>
     <!-- The user's own (Settings, Chat, Mesh) and the administration (System, Mesh Admin): each checks its own rule -->
     <moqui.security.ArtifactGroup artifactGroupId="MeshAdminServices" description="Mesh admin services"/>
     <moqui.security.ArtifactGroupMember artifactGroupId="MeshAdminServices" artifactTypeEnumId="AT_SERVICE" inheritAuthz="Y" nameIsPattern="Y"

@@ -154,7 +154,7 @@
             assistApprove: "Approve", assistReject: "Reject", assistFeedback: "What should the agent do instead?", assistViewRun: "View run",
             assistSendAnswer: "Send", assistAnswerInAssist: "This question picks a record: answer it in Assist.",
             assistWaitingFor: "Waiting for {0}", assistAskedBy: "Asked by {0}", assistDecidedBy: "{0} by {1}", assistNoDecide: "This could not be decided",
-            assistModeratorsDecide: "A moderator of the room decides this",
+            assistModeratorsDecide: "A moderator of the room decides this", assistPictures: "Pictures it was given: {0}", assistSharedScreen: "{0}'s shared screen",
             assistStates: { pending: "Waiting", approved: "Approved", rejected: "Rejected", executed: "Done", executing: "Running", failed: "Failed",
                 expired: "Expired", conflict: "Changed meanwhile", handedOff: "Handed to the screen", answered: "Answered", done: "Done" } },
         // The status presets until the user keeps their own (the preference CHAT_STATUS_PRESETS), as IronStone's chat settings
@@ -331,6 +331,9 @@
                 answerInAssist: card.kind === "question" && !!card.hasFields && !formHere && pending && mine,
                 canViewRun: mine && !!card.conversationId,
                 askedBy: requester ? fill(text.assistAskedBy, requester) : "",
+                // the room's pictures the agent was given for this answer, for everyone in the room
+                pictures: Array.isArray(card.pictures) && card.pictures.length ? fill(text.assistPictures,
+                    card.pictures.map((one) => (one.screen ? fill(text.assistSharedScreen, one.name) : String(one.name || ""))).join(", ")) : "",
                 waiting: card.kind === "question" && pending && !mine && requester ? fill(text.assistWaitingFor, requester) : "",
                 decided: !pending && card.kind !== "reply" ? (decidedBy ? fill(text.assistDecidedBy, stateLabel, decidedBy) : stateLabel) : ""
             };
@@ -2621,7 +2624,7 @@
                 if (err && err.reasonCode === "verifiedUserProblem") {
                     return post("reportHeld", { chatScheduledMessageId: id, deviceId, review: "true" }).then(() => ({ review: true, error: err }));
                 }
-                return post("reportHeld", { chatScheduledMessageId: id, deviceId, reasonCode: (err && err.reasonCode) || "", failText: text })
+                return post("reportHeld", { chatScheduledMessageId: id, deviceId, reasonCode: (err && err.reasonCode) || "", lastError: text })
                     .then((json) => (json.failed ? { failed: true } : { retry: true }));
             };
             if (!chat.hasHeld(id)) return lost();
@@ -3387,7 +3390,9 @@
                 '<div v-if="card.decided" class="m-assist-card-decided text-caption">{{card.decided}}</div>' +
                 '<div v-if="error" class="m-assist-card-error text-negative text-caption">{{error}}</div>' +
             '</div>' +
-            '<div v-else-if="card && card.canViewRun" class="m-assist-card-run"><q-btn flat no-caps dense size="sm" :label="labels.assistViewRun" class="m-assist-view-run" @click="viewRun"></q-btn></div>'
+            '<div v-else-if="card && (card.canViewRun || card.pictures)" class="m-assist-card-run">' +
+                '<div v-if="card.pictures" class="m-assist-card-pictures text-caption">{{card.pictures}}</div>' +
+                '<q-btn v-if="card.canViewRun" flat no-caps dense size="sm" :label="labels.assistViewRun" class="m-assist-view-run" @click="viewRun"></q-btn></div>'
     };
 
     // A verification going on (an item of moqui.crypto.state.verifications): with one of this user's own devices (My devices)

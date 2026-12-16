@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# moq's save-db, reload-save, clean-db, clean-log, clean-dev, clean-all and tidy-cargo. Sourced by moq, which holds the task table; bash 3.2, as moq is.
+# moq's save-db, reload-save, clean-db, clean-log, clean-dev, clean-all, tidy-cargo and import-rehearsal. Sourced by moq, which holds the task table; bash 3.2, as moq is.
 
 # ========== database and files ==========
 
@@ -982,6 +982,84 @@ task_reload_save() {
 
 
 # ========== help ==========
+
+# The full Java import rehearsal (plans/archive/Data-Model-Review.md §9 step 9): scripts/data-model/Rehearsal.py,
+# with the binary of the package option. The source's settings come from a private file or the environment, never
+# from the command line.
+task_import_rehearsal() {
+    local -a pass
+    local bin
+    pass=()
+    OPT_PACKAGE=
+    OPT_NOBUILD=
+    while [ $# -gt 0 ]; do
+        case $1 in
+            --lite) set_package lite ;;
+            --debug) set_package debug ;;
+            --release) set_package release ;;
+            --enterprise) set_package enterprise ;;
+            --nobuild) OPT_NOBUILD=1 ;;
+            --keep) pass+=(--keep) ;;
+            --settings | --empty-schema | --dump | --dir | --maps | --load | --fixture)
+                [ $# -ge 2 ] || die "$1 needs a path"
+                pass+=("$1" "$(abs_path "$2")")
+                shift
+                ;;
+            --components | --sets | --page-size | --reseed)
+                [ $# -ge 2 ] || die "$1 needs a value"
+                pass+=("$1" "$2")
+                shift
+                ;;
+            --password* | --host* | --user*) die "$1: give the source's settings in a private --settings file or the environment" ;;
+            *) die "unknown argument $1 (./moq help import-rehearsal)" ;;
+        esac
+        shift
+    done
+    command -v python3 >/dev/null 2>&1 || die "import-rehearsal needs python3"
+    bin=$(moqui_binary "${OPT_PACKAGE:-release}") || exit 1
+    run_cmd python3 "$ROOT/scripts/data-model/Rehearsal.py" --binary "$bin" ${pass[@]+"${pass[@]}"}
+}
+
+help_import_rehearsal() {
+    cat <<EOF
+Rehearses the whole Java import (plans/archive/Data-Model-Review.md §9 step 9; docs/tools/Database.md, The
+import rehearsal): freezes the source (pg_dump -Fc of the database the settings name, or with
+--empty-schema the empty Java schema of a Java checkout, JavaSchema.py) into a private read-only
+copy, makes a clean target (seed, seed-initial and install data) and a second as a copy of its
+database, imports every set of the registry in its order into both, the first with each set
+interrupted after its first page and resumed, the second straight, compares the two, every column
+and stamp, and writes report.md and result.json in the work
+directory (target/import-rehearsal/<time>/, private): elapsed time, peak database space, restart
+time, row counts per set and outcome, the reconciliation of history, access and balances, and the
+extensions and disposition of every source table (inventory.tsv). It exits 1 when a set's run
+(interrupted or not) fails or the two targets differ; rows held for review are reported, not
+failed. The source is only read: TLS verify-full unless it is this machine, the password in a
+private passfile. It refuses a binary older than the checkout (MOQUI_ALLOW_STALE_BINARY=1 warns).
+  --settings FILE      the private source settings (mode 0600): JSON (host, port, database, user,
+                       password, ssl_mode, ssl_root_cert, time_zone, server_time_zone, crypt,
+                       owner_as_of, content_index)
+                       or NAME=value lines; what it leaves out comes from the environment: PGHOST,
+                       PGPORT, PGDATABASE, PGUSER, PGPASSWORD (or PGPASSFILE), PGSSLMODE,
+                       PGSSLROOTCERT, JAVA_TIME_ZONE,
+                       JAVA_SERVER_TIME_ZONE, JAVA_CRYPT_PASS (and _SALT, _ITERATIONS, _ALGORITHM),
+                       JAVA_OWNER_AS_OF, JAVA_CONTENT_INDEX
+  --empty-schema DIR   rehearse on the empty schema of the Java checkout DIR (../moqui)
+  --dump FILE          a source dumped before (pg_dump -Fc): the same snapshot again
+  --components LIST    the targets' components (default base, dev and every one of addon)
+  --sets LIST          only these sets, in the registry's order
+  --load FILE          a data file loaded into the targets before the sets (repeatable): the
+                       master data the sets' rows name, which no set imports
+  --fixture FILE       SQL run into the source copy after its restore (repeatable): test rows
+  --keep               keep the source copy and its settings (source/, source.json) at the end
+  --dir DIR, --maps DIR, --page-size N, --reseed N
+                       the work directory; the key maps kept between rehearsals of one snapshot;
+                       the page size (512); the seed loads after the import (1)
+$PACKAGE_OPTIONS_HELP
+      --nobuild        Use the binary as it is built
+  ./moq import-rehearsal --empty-schema ../moqui
+  ./moq import-rehearsal --settings ~/private/java-source.json --nobuild
+EOF
+}
 
 help_save_db() {
     cat <<'EOF'

@@ -292,6 +292,7 @@ impl EntityDataWriter {
     /// A file that cannot be written, or records that cannot be read, are logged and a message error, and 0 is
     /// returned, as in Java.
     pub fn file(&mut self, filename: &str) -> Result<u64, Error> {
+        super::fence::check_effect(super::fence::Effect::Resource, filename)?;
         if Path::new(filename).exists() {
             add_error(format!("File {filename} already exists."));
             return Ok(0);
@@ -318,6 +319,7 @@ impl EntityDataWriter {
     /// A zip that cannot be written, or records that cannot be read, are logged and a message error, and 0 is
     /// returned, as in Java.
     pub fn zip_file(&mut self, filename_within_zip: &str, zip_filename: &str) -> Result<u64, Error> {
+        super::fence::check_effect(super::fence::Effect::Resource, zip_filename)?;
         if Path::new(zip_filename).exists() {
             add_error(format!("File {zip_filename} already exists."));
             return Ok(0);
@@ -356,6 +358,7 @@ impl EntityDataWriter {
     ///
     /// None: as in Java, each failure is a message error and the count is of what was written.
     pub fn directory(&self, path: &str) -> Result<u64, Error> {
+        super::fence::check_effect(super::fence::Effect::Resource, path)?;
         let dir = Path::new(path);
         if !dir.exists() {
             if let Err(err) = std::fs::create_dir(dir) {
@@ -401,6 +404,7 @@ impl EntityDataWriter {
     /// A zip that cannot be written, or records that cannot be read, are logged and a message error, and 0 is
     /// returned, as in Java.
     pub fn zip_directory(&self, path_within_zip: &str, zip_filename: &str) -> Result<u64, Error> {
+        super::fence::check_effect(super::fence::Effect::Resource, zip_filename)?;
         if Path::new(zip_filename).exists() {
             add_error(format!("File {zip_filename} already exists."));
             return Ok(0);

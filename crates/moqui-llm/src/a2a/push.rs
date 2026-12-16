@@ -152,7 +152,7 @@ pub(crate) fn check_url(factory: &ExecutionContextFactory, url: &str) -> Result<
 /// A config's wire object: never the token or the credentials.
 fn config_json(row: &EntityValue) -> Json {
     let mut config =
-        json!({"id": text_of(row, "pushConfigId"), "taskId": text_of(row, "runId"), "url": text_of(row, "url")});
+        json!({"id": text_of(row, "pushConfigId"), "taskId": text_of(row, "agentRunId"), "url": text_of(row, "url")});
     if let Some(scheme) = settings(row).0.map(|(scheme, _)| scheme) {
         config["authentication"] = json!({"scheme": scheme});
     }
@@ -219,7 +219,7 @@ pub(crate) fn create(ctx: &Ctx<'_>, task: &TaskRow, push: &PushIn) -> Result<Jso
                 None => None,
             };
             let mine = existing.as_ref().is_some_and(|row| {
-                text_of(row, "runId").as_deref() == Some(task.id())
+                text_of(row, "agentRunId").as_deref() == Some(task.id())
                     && text_of(row, "userId").as_deref() == Some(ctx.caller.user_id.as_str())
             });
             let mut row = match (existing, mine) {
@@ -227,7 +227,7 @@ pub(crate) fn create(ctx: &Ctx<'_>, task: &TaskRow, push: &PushIn) -> Result<Jso
                 (taken, _) => {
                     let count = facade
                         .find(CONFIG)?
-                        .eq("runId", Value::string(task.id()))
+                        .eq("agentRunId", Value::string(task.id()))
                         .disable_authz()
                         .count()?;
                     if count >= MAX_CONFIGS {
@@ -251,7 +251,7 @@ pub(crate) fn create(ctx: &Ctx<'_>, task: &TaskRow, push: &PushIn) -> Result<Jso
                     };
                     let mut row = facade.make_value(CONFIG)?;
                     row.set("pushConfigId", Value::string(&id));
-                    row.set("runId", Value::string(task.id()));
+                    row.set("agentRunId", Value::string(task.id()));
                     row.set("userId", Value::string(&ctx.caller.user_id));
                     row.set("createdDate", stamp(now_millis()));
                     row.create(facade)?;
@@ -385,7 +385,7 @@ fn config_of(ctx: &Ctx<'_>, task_id: &str, config_id: &str) -> Result<EntityValu
         ctx.facade
             .find(CONFIG)?
             .eq("pushConfigId", Value::string(config_id))
-            .eq("runId", Value::string(task_id))
+            .eq("agentRunId", Value::string(task_id))
             .eq("userId", Value::string(&ctx.caller.user_id))
             .disable_authz()
             .one()
@@ -436,7 +436,7 @@ pub(crate) fn list_op(ctx: &Ctx<'_>, params: &Json) -> Result<Json, Failure> {
     let rows = quietly(|| {
         ctx.facade
             .find(CONFIG)?
-            .eq("runId", Value::string(&task_id))
+            .eq("agentRunId", Value::string(&task_id))
             .eq("userId", Value::string(&ctx.caller.user_id))
             .order_by("createdDate", false)
             .order_by("pushConfigId", false)
@@ -581,7 +581,7 @@ fn project(factory: &ExecutionContextFactory, facade: &EntityFacade, state: &mut
         .find(CONFIG)?
         .condition(Condition::greater_equal("createdDate", stamp(since)))
         .select_field("pushConfigId")
-        .select_field("runId")
+        .select_field("agentRunId")
         .select_field("createdDate")
         .disable_authz()
         .list()?;
@@ -619,7 +619,7 @@ fn project(factory: &ExecutionContextFactory, facade: &EntityFacade, state: &mut
             state.tracked.insert(
                 id.clone(),
                 Tracked {
-                    run_id: text_of(row, "runId").unwrap_or_default(),
+                    run_id: text_of(row, "agentRunId").unwrap_or_default(),
                     cursor: cursors.get(&id).copied().unwrap_or(0),
                     created: row.get("createdDate").and_then(millis_of).unwrap_or(now),
                 },
@@ -637,7 +637,7 @@ fn project(factory: &ExecutionContextFactory, facade: &EntityFacade, state: &mut
     run_ids.dedup();
     let tasks: HashMap<String, TaskRow> = facade
         .find(super::ops::RUN)?
-        .condition(Condition::is_in("runId", run_ids))
+        .condition(Condition::is_in("agentRunId", run_ids))
         .disable_authz()
         .list()?
         .values()
@@ -701,7 +701,7 @@ fn project_config(
     let created = config.get("createdDate").and_then(millis_of).unwrap_or(0);
     let events = facade
         .find(RUN_EVENT)?
-        .eq("runId", Value::string(task.id()))
+        .eq("agentRunId", Value::string(task.id()))
         .eq("eventType", Value::string("run.state"))
         .condition(Condition::greater("eventSeq", Value::I64(cursor)))
         .order_by("eventSeq", false)
@@ -746,7 +746,7 @@ fn project_config(
                 let mut row = facade.make_value(DELIVERY)?;
                 row.set_sequenced_id_primary(facade)?;
                 row.set("pushConfigId", Value::string(config_id));
-                row.set("runId", Value::string(task.id()));
+                row.set("agentRunId", Value::string(task.id()));
                 row.set("eventSeq", Value::I64(stored.seq));
                 row.set("payloadJson", Value::string(response.to_string()));
                 row.set("attemptCount", Value::I64(0));
@@ -855,7 +855,7 @@ fn head_of(facade: &EntityFacade, config_id: &str, now: i64) -> Result<Option<En
         .condition(Condition::is_null("deliveredDate"))
         .condition(Condition::is_null("failedDate"))
         .order_by("eventSeq", false)
-        .order_by("deliveryId", false)
+        .order_by("agentPushDeliveryId", false)
         .limit(1)
         .disable_authz()
         .list()?
@@ -902,18 +902,18 @@ fn deliver(factory: &Arc<ExecutionContextFactory>, facade: &EntityFacade, deadli
         .condition(Condition::is_null("deliveredDate"))
         .condition(Condition::is_null("failedDate"))
         .select_field("pushConfigId")
-        .select_field("deliveryId")
+        .select_field("agentPushDeliveryId")
         .select_field("nextAttemptDate")
         .order_by("pushConfigId", false)
         .order_by("eventSeq", false)
-        .order_by("deliveryId", false)
+        .order_by("agentPushDeliveryId", false)
         .disable_authz()
         .list()?
         .values()
         .iter()
         .map(|row| Waiting {
             config_id: text_of(row, "pushConfigId").unwrap_or_default(),
-            delivery_id: text_of(row, "deliveryId").unwrap_or_default(),
+            delivery_id: text_of(row, "agentPushDeliveryId").unwrap_or_default(),
             next: row.get("nextAttemptDate").and_then(millis_of).unwrap_or(0),
         })
         .collect();
@@ -991,7 +991,7 @@ fn deliver(factory: &Arc<ExecutionContextFactory>, facade: &EntityFacade, deadli
                             Err(error) => {
                                 tracing::error!(
                                     "push notification {} of config {config_id} could not be sent: {error}",
-                                    text_of(&row, "deliveryId").unwrap_or_default()
+                                    text_of(&row, "agentPushDeliveryId").unwrap_or_default()
                                 );
                                 break;
                             }
@@ -1023,15 +1023,15 @@ fn deliver_one(
     {
         return Ok(false);
     }
-    let delivery_id = text_of(row, "deliveryId").unwrap_or_default();
+    let delivery_id = text_of(row, "agentPushDeliveryId").unwrap_or_default();
     let attempts = int_of(row, "attemptCount").unwrap_or(0);
     let timeout = Duration::from_secs(conf.timeout.max(1));
     // read FOR UPDATE and checked in one transaction: an entity update_all reads and then writes by key, so two members
-    // could both claim the row and both send it (plans/Data-Model-Review.md, fault T9; as the chat bridge's claim)
+    // could both claim the row and both send it (plans/archive/Data-Model-Review.md, fault T9; as the chat bridge's claim)
     let claimed = in_tx(facade, || {
         let row = facade
             .find(DELIVERY)?
-            .eq("deliveryId", Value::string(&delivery_id))
+            .eq("agentPushDeliveryId", Value::string(&delivery_id))
             .use_cache(false)
             .for_update(true)
             .disable_authz()
@@ -1049,6 +1049,7 @@ fn deliver_one(
             return Ok(0);
         }
         row.set("attemptCount", Value::I64(attempts + 1));
+        row.set("lastAttemptDate", stamp(now));
         row.set(
             "nextAttemptDate",
             stamp(now + i64::try_from(timeout.as_millis()).unwrap_or(15_000) + 30_000),
@@ -1078,7 +1079,7 @@ fn deliver_one(
                 in_tx(facade, || {
                     facade
                         .find(DELIVERY)?
-                        .eq("deliveryId", Value::string(&delivery_id))
+                        .eq("agentPushDeliveryId", Value::string(&delivery_id))
                         .eq("attemptCount", Value::I64(attempts + 1))
                         .disable_authz()
                         .update_all([("attemptCount".to_string(), Value::I64(attempts))])
@@ -1090,7 +1091,7 @@ fn deliver_one(
             in_tx(facade, || {
                 facade
                     .find(DELIVERY)?
-                    .eq("deliveryId", Value::string(&delivery_id))
+                    .eq("agentPushDeliveryId", Value::string(&delivery_id))
                     .disable_authz()
                     .update_all([
                         ("failedDate".to_string(), stamp(now_millis())),
@@ -1192,7 +1193,7 @@ fn deliver_one(
         }
         facade
             .find(DELIVERY)?
-            .eq("deliveryId", Value::string(&delivery_id))
+            .eq("agentPushDeliveryId", Value::string(&delivery_id))
             .disable_authz()
             .update_all(fields)
     })?;

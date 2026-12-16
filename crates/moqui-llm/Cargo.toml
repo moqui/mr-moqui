@@ -13,7 +13,7 @@ publish.workspace = true
 
 # The built-in engine (plans/archive/Machine-Learning.md §2.2, D18): a model on the local endpoint runs on moqui-ml in
 # the helper process moqui-ml-helper (src/local/engine.rs, models.rs, remote; plans/archive/ML-Helper.md H1, H-4), so
-# this feature links no candle or Burn: its GPU builds are the helper's (moqui-ml-helper's cuda, vulkan and burn-vulkan).
+# this feature links no candle: its GPU builds are the helper's (moqui-ml-helper's cuda and vulkan).
 # Without it a local model that is not the fake answers notBuiltIn (src/local).
 [features]
 ml = ["dep:moqui-ml-proto", "dep:moqui-helper"]
@@ -53,8 +53,11 @@ tracing = { workspace = true }
 url = { workspace = true }
 
 [dev-dependencies]
-# moqui_core::testing, the in-memory entity facade the tests open; telemetry for the gen_ai spans test.
-moqui-core = { workspace = true, features = ["http", "test-support", "telemetry"] }
+# moqui_core::testing, the in-memory entity facade the tests open; telemetry for the gen_ai spans test; image for the
+# images of src/images.
+moqui-core = { workspace = true, features = ["http", "test-support", "telemetry", "image"] }
+# The pictures those tests store.
+image = { workspace = true }
 # The engine's tests run the helper's loop in their own process (src/local/remote/in_process.rs) with their own engine
 # hooks; the helper's binary is the integration test's (tests/ml_helper.rs). Tests only: the library links neither.
 moqui-ml = { workspace = true }

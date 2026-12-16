@@ -132,7 +132,6 @@ fn spec(dir: &Path, id: &str, mode: Mode, script: &str) -> ModelSpec {
         },
         dtype: None,
         device: Some(DeviceKind::Cpu),
-        engine: None,
         lib_roots: Vec::new(),
     }
 }

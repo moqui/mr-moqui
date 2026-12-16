@@ -127,7 +127,7 @@ fn grant_row(bed: &Bed, client_id: &str) -> EntityValue {
     bed.facade
         .find(GRANT)
         .unwrap()
-        .eq("clientId", Value::string(client_id))
+        .eq("mcpOAuthClientId", Value::string(client_id))
         .disable_authz()
         .use_cache(false)
         .one()
@@ -337,7 +337,7 @@ fn a_metadata_document_client_names_itself_and_is_kept_a_day() {
         &bed.facade,
         CLIENT,
         &[
-            ("clientId", "CIMD_1"),
+            ("mcpOAuthClientId", "CIMD_1"),
             ("clientIdUrl", url),
             ("clientKeyHash", &super::clients::client_key_hash(url, true)),
             ("clientName", "Example"),
@@ -621,7 +621,10 @@ fn an_mcp_key_signs_in_at_mcp_alone_and_a_read_only_grant_sees_no_writes() {
     );
     // revoked from the user's devices: the grant ends with the key
     let hash = moqui_core::user::hash_login_key(&tokens.access_token).unwrap();
-    revoke_grant(&bed.facade, &text_of(&grant_row(&bed, &client), "grantId").unwrap());
+    revoke_grant(
+        &bed.facade,
+        &text_of(&grant_row(&bed, &client), "mcpOAuthGrantId").unwrap(),
+    );
     assert_eq!(grant_of_key(&bed.facade, &hash).unwrap(), None);
     assert_eq!(tools_list(&bed, &tokens.access_token).0, 401);
 }
@@ -726,14 +729,17 @@ fn the_upkeep_removes_unused_clients_and_ended_grants_after_a_day() {
         bed.facade
             .find(CLIENT)
             .unwrap()
-            .eq("clientId", Value::string(id))
+            .eq("mcpOAuthClientId", Value::string(id))
             .disable_authz()
             .count()
             .unwrap()
             > 0
     };
     assert!(exists(&used) && !exists(&unused));
-    revoke_grant(&bed.facade, &text_of(&grant_row(&bed, &used), "grantId").unwrap());
+    revoke_grant(
+        &bed.facade,
+        &text_of(&grant_row(&bed, &used), "mcpOAuthGrantId").unwrap(),
+    );
     let (grants, clients) = clean(&bed.facade, now + 49 * 3_600_000).unwrap();
     assert_eq!((grants, clients), (1, 1));
 }
@@ -756,7 +762,7 @@ fn any_refresh_token_of_a_grant_but_its_current_one_revokes_the_grant() {
     };
     let code = consent(&bed, &client, ASK);
     let first = exchange_form(&bed, &code_form(&client, &code, VERIFIER)).unwrap();
-    let grant_id = text_of(&grant_row(&bed, &client), "grantId").unwrap();
+    let grant_id = text_of(&grant_row(&bed, &client), "mcpOAuthGrantId").unwrap();
     assert!(
         first.refresh_token.starts_with(&format!("{grant_id}.")),
         "the token names its grant"
@@ -790,7 +796,7 @@ fn any_refresh_token_of_a_grant_but_its_current_one_revokes_the_grant() {
         .facade
         .find(GRANT)
         .unwrap()
-        .eq("grantId", Value::string(grant_id))
+        .eq("mcpOAuthGrantId", Value::string(grant_id))
         .use_cache(false)
         .one()
         .unwrap()
@@ -837,7 +843,7 @@ fn a_device_revoke_by_a_key_a_refresh_replaced_still_ends_the_grant() {
             _ => None,
         })
         .expect("the connection is listed");
-    let grant_id = text_of(&grant_row(&bed, &client), "grantId").unwrap();
+    let grant_id = text_of(&grant_row(&bed, &client), "mcpOAuthGrantId").unwrap();
     assert_eq!(
         device.get("grantId").map(to_plain_string).as_deref(),
         Some(grant_id.as_str())
@@ -1254,7 +1260,7 @@ fn a_device_revoke_naming_another_users_grant_ends_nothing() {
     let client = client_id(&bed);
     let code = consent(&bed, &client, ASK);
     exchange_form(&bed, &code_form(&client, &code, VERIFIER)).unwrap();
-    let grant_id = text_of(&grant_row(&bed, &client), "grantId").unwrap();
+    let grant_id = text_of(&grant_row(&bed, &client), "mcpOAuthGrantId").unwrap();
     moqui_core::user::internal_login_user(crate::mcp::tests::OTHER).unwrap();
     let parameters = BTreeMap::from([
         ("loginKey".to_string(), Value::string("not-a-key-of-theirs")),
@@ -1400,7 +1406,7 @@ fn an_account_with_no_password_confirms_by_a_mailed_code() {
             &[
                 ("userId", "oauth.sso"),
                 ("emailAddress", "oauth.sso@example.com"),
-                ("verifiedAt", "1265184000000"),
+                ("verifiedDate", "1265184000000"),
             ],
         );
     }

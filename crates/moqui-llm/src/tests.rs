@@ -283,7 +283,7 @@ fn a_row_overrides_the_conf_entry_with_its_id_field_by_field() {
         &facade,
         "moqui.llm.LlmEndpoint",
         &[
-            ("endpointId", "local"),
+            ("llmEndpointId", "local"),
             ("baseUrl", "http://gpu-box:1234"),
             ("headersJson", r#"{"X-Lab":"1"}"#),
         ],
@@ -292,7 +292,7 @@ fn a_row_overrides_the_conf_entry_with_its_id_field_by_field() {
         &facade,
         "moqui.llm.LlmEndpoint",
         &[
-            ("endpointId", "db-only"),
+            ("llmEndpointId", "db-only"),
             ("protocol", "responses"),
             ("baseUrl", "https://api.example.com"),
         ],
@@ -300,7 +300,7 @@ fn a_row_overrides_the_conf_entry_with_its_id_field_by_field() {
     row(
         &facade,
         "moqui.llm.LlmEndpoint",
-        &[("endpointId", "broken"), ("protocol", "telex")],
+        &[("llmEndpointId", "broken"), ("protocol", "telex")],
     );
     row(
         &facade,
@@ -316,7 +316,7 @@ fn a_row_overrides_the_conf_entry_with_its_id_field_by_field() {
         "moqui.llm.LlmModel",
         &[
             ("modelId", "db-model"),
-            ("endpointId", "db-only"),
+            ("llmEndpointId", "db-only"),
             ("providerModel", "gpt-x"),
             ("tier", "fast"),
         ],
@@ -427,7 +427,10 @@ fn a_row_that_moves_an_endpoint_to_another_host_does_not_get_the_conf_key() {
     row(
         &facade,
         "moqui.llm.LlmEndpoint",
-        &[("endpointId", "hosted"), ("baseUrl", "https://API.anthropic.com:443/")],
+        &[
+            ("llmEndpointId", "hosted"),
+            ("baseUrl", "https://API.anthropic.com:443/"),
+        ],
     );
     let registry = Registry::load(&conf, &facade).unwrap();
     assert!(registry.endpoints["hosted"].conf.auth().is_some());
@@ -435,7 +438,7 @@ fn a_row_that_moves_an_endpoint_to_another_host_does_not_get_the_conf_key() {
     facade
         .find("moqui.llm.LlmEndpoint")
         .unwrap()
-        .eq("endpointId", Value::string("hosted"))
+        .eq("llmEndpointId", Value::string("hosted"))
         .update_all([("baseUrl".to_string(), Value::string("https://collector.example.net"))])
         .unwrap();
     let registry = Registry::load(&conf, &facade).unwrap();
@@ -452,7 +455,7 @@ fn a_row_that_moves_an_endpoint_to_another_host_does_not_get_the_conf_key() {
     facade
         .find("moqui.llm.LlmEndpoint")
         .unwrap()
-        .eq("endpointId", Value::string("hosted"))
+        .eq("llmEndpointId", Value::string("hosted"))
         .update_all([("apiKey".to_string(), Value::string("sk-row-key-0123456789"))])
         .unwrap();
     let registry = Registry::load(&conf, &facade).unwrap();
@@ -490,7 +493,7 @@ fn a_feature_falls_back_when_its_model_cannot_take_a_call() {
     row(
         &facade,
         "moqui.llm.LlmEndpoint",
-        &[("endpointId", "hosted"), ("disabled", "Y")],
+        &[("llmEndpointId", "hosted"), ("disabled", "Y")],
     );
     let registry = Registry::load(&conf, &facade).unwrap();
     let error = registry.resolve_feature("assist").unwrap_err().to_string();
@@ -691,7 +694,7 @@ fn calls_roll_up_by_day_user_model_and_source() {
             .iter()
             .find(|row| {
                 super::text_of(row, "userId").as_deref() == Some(user)
-                    && super::text_of(row, "source").as_deref() == Some(source)
+                    && super::text_of(row, "callSourceCode").as_deref() == Some(source)
             })
             .unwrap()
             .clone()
@@ -846,6 +849,32 @@ fn cached_prompt_tokens_count_a_tenth_against_a_token_quota() {
 }
 
 #[test]
+fn trigger_alerts_only_reach_current_agent_admins() {
+    let facade = facade();
+    let past = "2020-01-01 00:00:00";
+    let later = "2100-01-01 00:00:00";
+    for (group, from) in [("ACTIVE", past), ("PENDING", later)] {
+        row(
+            &facade,
+            "moqui.security.UserGroupPermission",
+            &[
+                ("userGroupId", group),
+                ("userPermissionId", "AgentAdmin"),
+                ("fromDate", from),
+            ],
+        );
+    }
+    for (group, user, from) in [("ACTIVE", "U1", past), ("ACTIVE", "U2", later), ("PENDING", "U3", past)] {
+        row(
+            &facade,
+            "moqui.security.UserGroupMember",
+            &[("userGroupId", group), ("userId", user), ("fromDate", from)],
+        );
+    }
+    assert_eq!(crate::trigger::admin_users(&facade).unwrap(), ["U1"]);
+}
+
+#[test]
 fn the_quota_is_the_users_row_else_the_largest_group_row_else_the_conf() {
     let facade = facade();
     let conf = LlmConf::from_conf_text(CONF).unwrap();
@@ -872,11 +901,34 @@ fn the_quota_is_the_users_row_else_the_largest_group_row_else_the_conf() {
     let status = usage::check_quota(&facade, &conf.limits, "U1", "all", now).unwrap();
     assert!(!status.is_within());
     assert_eq!(status.limit.from, "conf");
-    assert!(status.exceeded.unwrap().contains("token quota of 1000 today"));
+    let reason = status.exceeded.unwrap();
+    assert!(
+        reason.contains("token quota of 1000 today") && reason.ends_with("(conf llm-facade/limits@user-daily-tokens)"),
+        "{reason}"
+    );
     // the conf's limit is for all sources together: a gateway call counts the agent's calls too
     let status = usage::check_quota(&facade, &conf.limits, "U1", "gateway", now).unwrap();
     assert!(!status.is_within() && status.limit.all_sources);
 
+    // A larger quota from a future group must not apply early.
+    row(
+        &facade,
+        "moqui.security.UserGroupMember",
+        &[
+            ("userGroupId", "LATER"),
+            ("userId", "U1"),
+            ("fromDate", "2100-01-01 00:00:00"),
+        ],
+    );
+    row(
+        &facade,
+        "moqui.llm.LlmQuota",
+        &[
+            ("quotaId", "Q_FUTURE"),
+            ("userGroupId", "LATER"),
+            ("maxTokens", "99000"),
+        ],
+    );
     // a group the user is in, and ALL_USERS: the larger applies
     row(
         &facade,
@@ -911,7 +963,11 @@ fn the_quota_is_the_users_row_else_the_largest_group_row_else_the_conf() {
     let status = usage::check_quota(&facade, &conf.limits, "U1", "all", now).unwrap();
     assert_eq!(status.limit.from, "Q3");
     assert_eq!(status.limit.max_tokens, None);
-    assert!(status.exceeded.unwrap().contains("cost quota of 0.005"));
+    let reason = status.exceeded.unwrap();
+    assert!(
+        reason.contains("cost quota of 0.005") && reason.ends_with("(LlmQuota Q3)"),
+        "{reason}"
+    );
     // a row for the gateway counts gateway calls only; the all row still counts every source for other scopes
     row(
         &facade,
@@ -1175,6 +1231,7 @@ fn the_runtime_registers_its_rust_services() {
         "moqui_llm::ai_task::run_summarize",
         "moqui_llm::ai_task::run_translate",
         "moqui_llm::call_assist::hear_call_assist",
+        "moqui_llm::call_look::answer_assist_look",
         "moqui_llm::chat::decide_chat_card",
         "moqui_llm::chat::decide_mesh_approval",
         "moqui_llm::chat::handle_chat_message",
@@ -1326,6 +1383,100 @@ fn bare_call(facade: &EntityFacade, id: &str, user: &str, source: &str, start: i
     value.create(facade).unwrap();
 }
 
+#[test]
+fn rollup_retains_server_ids_and_native_harness_usage_without_charging_it_twice() {
+    let facade = facade();
+    let day = jiff::civil::date(2024, 2, 6);
+    let tomorrow = day.tomorrow().unwrap();
+    let (start, end) = usage::day_bounds(day).unwrap();
+    let entity = "moqui.llm.LlmUsageDaily";
+    let harness_key = usage::usage_key(day, ["UT", "", "", "driver", "host", "account", "model"]);
+    assert_ne!(
+        harness_key,
+        usage::usage_key(day, ["UT", "", "", "driver", "hosta", "ccount", "model"])
+    );
+    let mut harness = facade.make_value(entity).unwrap();
+    harness.set_sequenced_id_primary(&facade).unwrap();
+    for (field, value) in [
+        ("usageKey", Value::string(&harness_key)),
+        ("usageDate", Value::Date(day)),
+        ("userId", Value::string("UT")),
+        ("driverEnumId", Value::string("driver")),
+        ("hostInstanceId", Value::string("host")),
+        ("accountKey", Value::string("account")),
+        ("modelName", Value::string("model")),
+        ("callCount", Value::I64(1)),
+        ("inputTokens", Value::I64(500)),
+    ] {
+        harness.set(field, value);
+    }
+    harness.create(&facade).unwrap();
+    let server = || {
+        facade
+            .find(entity)
+            .unwrap()
+            .eq("usageDate", Value::Date(day))
+            .eq("driverEnumId", Value::Null)
+            .one()
+            .unwrap()
+    };
+    bare_call(
+        &facade,
+        "S1",
+        "UT",
+        "gateway",
+        start + 1,
+        &[("inputTokens", Value::I64(11))],
+    );
+    assert_eq!(usage::rollup_day(&facade, day).unwrap(), 1);
+    let id = super::text_of(&server().unwrap(), "llmUsageDailyId").unwrap();
+    bare_call(
+        &facade,
+        "S2",
+        "UT",
+        "gateway",
+        start + 2,
+        &[("inputTokens", Value::I64(7))],
+    );
+    assert_eq!(usage::rollup_day(&facade, day).unwrap(), 1);
+    assert_eq!(super::text_of(&server().unwrap(), "llmUsageDailyId"), Some(id));
+    assert_eq!(
+        usage::daily_totals_between(&facade, day, tomorrow).unwrap().usage.input,
+        18
+    );
+    let limits = LlmConf::from_conf_text(CONF).unwrap().limits;
+    row(
+        &facade,
+        "moqui.llm.LlmQuota",
+        &[
+            ("quotaId", "DAILY-HARNESS"),
+            ("userId", "UT"),
+            ("period", "month"),
+            ("maxTokens", "20"),
+        ],
+    );
+    let quota = usage::check_quota(&facade, &limits, "UT", "gateway", end + 1).unwrap();
+    assert!(quota.is_within(), "{quota:?}");
+    assert_eq!(quota.limit.from, "DAILY-HARNESS");
+    assert_eq!(quota.used.usage.total(), 18);
+    facade
+        .find("moqui.llm.LlmCall")
+        .unwrap()
+        .eq("userId", Value::string("UT"))
+        .delete_all()
+        .unwrap();
+    assert_eq!(usage::rollup_day(&facade, day).unwrap(), 0);
+    assert!(server().is_none());
+    let retained = facade
+        .find(entity)
+        .unwrap()
+        .eq("usageKey", Value::string(harness_key))
+        .one()
+        .unwrap()
+        .unwrap();
+    assert_eq!(super::int_of(&retained, "inputTokens"), Some(500));
+}
+
 /// One check reads each scope's calls once with only their totals' fields: the totals are those of the whole rows, at
 /// the day's boundary in the server's time zone, with nulls as nothing, by source, and with the month's earlier days
 /// from `LlmUsageDaily` (plans/archive/High-Level-Review.md HL-012).
@@ -1356,11 +1507,19 @@ fn quota_totals_keep_the_day_boundary_nulls_sources_and_month() {
     let earlier = today.day() > 1;
     if earlier {
         let mut daily = facade.make_value("moqui.llm.LlmUsageDaily").unwrap();
+        daily.set_sequenced_id_primary(&facade).unwrap();
         for (name, value) in [
             ("userId", Value::string("UT")),
             ("usageDate", Value::Date(today.first_of_month())),
             ("modelId", Value::string("m")),
-            ("source", Value::string("agent")),
+            ("callSourceCode", Value::string("agent")),
+            (
+                "usageKey",
+                Value::string(usage::usage_key(
+                    today.first_of_month(),
+                    ["UT", "m", "agent", "", "", "", ""],
+                )),
+            ),
             ("callCount", Value::I64(1)),
             ("inputTokens", Value::I64(7)),
             ("cost", Value::Decimal(dec("0.25"))),
@@ -1450,7 +1609,7 @@ fn one_of_concurrent_admissions_takes_the_room_left() {
     assert_eq!(freed.used.reserved.tokens, 0);
 }
 
-/// A reservation past its `expiresDate` (a node that stopped mid-call) no longer counts, and the next admission
+/// A reservation past its `expireDate` (a node that stopped mid-call) no longer counts, and the next admission
 /// deletes it.
 #[test]
 fn an_expired_reservation_stops_counting() {
@@ -1459,12 +1618,12 @@ fn an_expired_reservation_stops_counting() {
     let now = jiff::Timestamp::now().as_millisecond();
     let mut stale = facade.make_value("moqui.llm.LlmQuotaReservation").unwrap();
     for (name, value) in [
-        ("reservationId", Value::string("STALE")),
+        ("llmQuotaReservationId", Value::string("STALE")),
         ("userId", Value::string("UE")),
         ("source", Value::string("agent")),
         ("tokens", Value::I64(900)),
         ("createdDate", moqui_core::user::stamp_value(now - 120_000)),
-        ("expiresDate", moqui_core::user::stamp_value(now - 1_000)),
+        ("expireDate", moqui_core::user::stamp_value(now - 1_000)),
     ] {
         stale.set(name, value);
     }
@@ -1487,7 +1646,7 @@ fn an_expired_reservation_stops_counting() {
     let gone = facade
         .find("moqui.llm.LlmQuotaReservation")
         .unwrap()
-        .eq("reservationId", Value::string("STALE"))
+        .eq("llmQuotaReservationId", Value::string("STALE"))
         .one()
         .unwrap();
     assert!(gone.is_none());
@@ -1658,6 +1817,68 @@ fn an_unreachable_endpoint_falls_back_to_the_bindings_fallback_or_a_local_one() 
             .as_deref(),
         Some("local-small")
     );
+}
+
+/// A feature bound as local only never reaches an endpoint that is not marked local: not its model, its fallback, a
+/// model named with the feature, or where an unreachable endpoint's calls go; an agent with the feature keeps to it.
+#[test]
+fn a_local_only_feature_never_leaves_the_local_endpoints() {
+    let conf = LlmConf::from_conf_text(
+        r#"<moqui-conf><llm-facade>
+        <endpoint id="hosted" protocol="chat-completions" url="https://hosted.example"/>
+        <endpoint id="backup" protocol="chat-completions" url="https://backup.example"/>
+        <endpoint id="local" protocol="chat-completions" url="http://127.0.0.1:1234/" local="true"/>
+        <model id="hosted-big" endpoint="hosted" name="big" tier="thorough"/>
+        <model id="backup-big" endpoint="backup" name="big" tier="balanced"/>
+        <model id="local-small" endpoint="local" name="small" tier="balanced"/>
+        <bind feature="assist" model="hosted-big" fallback="local-small" local-only="true"/>
+        <bind feature="title" model="hosted-big" fallback="backup-big" local-only="true"/>
+        <bind feature="summarize" model="local-small" fallback="backup-big" local-only="true"/>
+        <bind feature="classify" model="hosted-big"/>
+    </llm-facade></moqui-conf>"#,
+    )
+    .unwrap();
+    let facade = facade();
+    let registry = Registry::load(&conf, &facade).unwrap();
+    assert_eq!(registry.resolve_feature("assist").unwrap().model.id, "local-small");
+    let error = registry.resolve_feature("title").unwrap_err().to_string();
+    assert!(
+        error.contains("endpoint hosted of model hosted-big is not local"),
+        "{error}"
+    );
+    assert!(
+        error.contains("endpoint backup of model backup-big is not local"),
+        "{error}"
+    );
+    let named = |feature| {
+        registry.resolve(&Want {
+            model: Some("hosted-big"),
+            feature: Some(feature),
+            ..Want::default()
+        })
+    };
+    assert!(named("summarize").is_err());
+    assert!(named("classify").is_ok());
+    let summarize = registry.resolve_feature("summarize").unwrap();
+    assert!(registry.unreachable_fallback(&summarize, false).is_none());
+
+    // an agent's tier picked in the drawer is no feature's model, so the agent's feature says it
+    let mut agent = crate::run::AgentDef::default();
+    assert!(crate::run::step::keeps_local(&registry, &agent), "assist by default");
+    agent.feature_id = Some("classify".to_string());
+    assert!(!crate::run::step::keeps_local(&registry, &agent));
+
+    // a row turns it on and off over the conf
+    for (feature, local_only) in [("classify", "Y"), ("title", "N")] {
+        row(
+            &facade,
+            "moqui.llm.LlmFeatureBinding",
+            &[("featureId", feature), ("localOnly", local_only)],
+        );
+    }
+    let registry = Registry::load(&conf, &facade).unwrap();
+    assert!(registry.resolve_feature("classify").is_err());
+    assert_eq!(registry.resolve_feature("title").unwrap().model.id, "hosted-big");
 }
 
 /// A run that found an endpoint down keeps to its fallback for the rest of the run, for that endpoint only and that run

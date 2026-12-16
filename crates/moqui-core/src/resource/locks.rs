@@ -103,7 +103,7 @@ fn lock_of(row: &EntityValue) -> (String, Lock) {
             owner: text("ownerXml"),
             depth_infinity: text("depthInfinity") == "Y",
             seconds: text("lockSeconds").parse().unwrap_or(0),
-            expires_millis: row.get("expiresDate").and_then(value_millis).unwrap_or(0),
+            expires_millis: row.get("expireDate").and_then(value_millis).unwrap_or(0),
         },
     )
 }
@@ -130,7 +130,7 @@ fn live_around(facade: &EntityFacade, key: &str, tree: bool) -> Result<Vec<(Stri
     let rows = facade
         .find(LOCK_ENTITY)?
         .condition(near)
-        .condition(Condition::greater("expiresDate", stamp_value(now_millis())))
+        .condition(Condition::greater("expireDate", stamp_value(now_millis())))
         .disable_authz()
         .list()?;
     Ok(rows.values().iter().map(lock_of).collect())
@@ -209,7 +209,7 @@ pub fn live_count_of(facade: &EntityFacade, user_id: &str) -> Result<i64, Error>
     facade
         .find(LOCK_ENTITY)?
         .eq("userId", Value::string(user_id))
-        .condition(Condition::greater("expiresDate", stamp_value(now_millis())))
+        .condition(Condition::greater("expireDate", stamp_value(now_millis())))
         .disable_authz()
         .count()
 }
@@ -224,7 +224,7 @@ pub fn put(facade: &EntityFacade, location: &str, lock: &Lock) -> Result<(), Err
     in_own_transaction(facade, || {
         facade
             .find(LOCK_ENTITY)?
-            .condition(Condition::less_equal("expiresDate", stamp_value(now_millis())))
+            .condition(Condition::less_equal("expireDate", stamp_value(now_millis())))
             .disable_authz()
             .delete_all()?;
         let mut row = facade.make_value(LOCK_ENTITY)?;
@@ -241,7 +241,7 @@ pub fn put(facade: &EntityFacade, location: &str, lock: &Lock) -> Result<(), Err
             "lockSeconds",
             Value::I64(i64::try_from(lock.seconds).unwrap_or(i64::MAX)),
         );
-        row.set("expiresDate", stamp_value(lock.expires_millis));
+        row.set("expireDate", stamp_value(lock.expires_millis));
         row.create_or_update(facade)
     })
 }

@@ -801,7 +801,8 @@ fn effective_time_moves_now_date_filters_and_entity_auto_from_date() {
                 .parameters({userGroupId: "G1", userId: "U1"}).call();
             if (!out) throw new Error(ec.message.getErrorsString());
             const row = ec.entity.find("moqui.security.UserGroupMember").condition("userGroupId", "G1").one();
-            return String(out.fromDate) === "1265284800000" && String(row.fromDate) === "1265284800000";
+            return !!out.userGroupMemberId && out.userGroupMemberId === row.userGroupMemberId &&
+                String(row.fromDate) === "1265284800000";
         })()"#,
     );
     // in effect at the effective time, and not yet an hour before it
@@ -1620,6 +1621,8 @@ fn resource_digests_archives_and_line_windows() {
     holds(
         r#"ec.resource.digest(dir + "/abc.txt", "sha256") === "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
             && ec.resource.digest(dir + "/abc.txt", "sha1") === "a9993e364706816aba3e25717850c26c9cd0d89d"
+            && ec.resource.digestBytes(new Uint8Array([0, 255, 128, 1])) === "6509423fd9da5c225d2f8619ffae394b40f9f7686fee55a38c54b1424ac65f46"
+            && (function () { try { ec.resource.digestBytes("abc"); return false } catch (e) { return true } })()
             && ec.resource.digestText("abc") === "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
             && ec.resource.digestText("abc", "sha1") === "a9993e364706816aba3e25717850c26c9cd0d89d"
             && ec.resource.digestText("\u00e9") === "4a99557e4033c3539de2eb65472017cad5f9557f7a0625a09f1c3f6e2ba69c4c""#,

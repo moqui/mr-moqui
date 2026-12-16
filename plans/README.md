@@ -11,16 +11,21 @@ component's `plan/` folder a space of its own ([Folder spaces](../docs/data/Revi
 - [Performance-Summary.md](Performance-Summary.md): digest of the performance plan, the recorded numbers and the Mantle USL audit.
 
 **Data model**
-- [Data-Model-Review.md](Data-Model-Review.md): the review of the whole data model before 0.1.0 (Dec 12, 2026;
-  analysis, eleven domain reads and decisions; nothing changed, no work started, and the user is letting it rest
-  before any begins, so a decision may still be revisited): where the model is against Moqui Java's (1,526 entities,
-  982 new), the rule for a change that is safe in a cluster on mixed versions, and what was decided for keys (natural
-  keys without the date for about 25 dated associations, a sequenced id for 15 and for dated settings rows), for
-  what becomes one (`RecordContent`, notes as communication events, one approval model, one operation receipt, the
-  framework's locks and counters), for the legacy entities nothing writes, for names and types, and the framework
-  support it needs (a model lint, a compatibility check, the audit log, the ETL). Each domain's detail, checked
-  against the services and screens, is in [data-model-review/](data-model-review/). Its section 11 lists the faults
-  in behavior the reads found on the way, the security ones first.
+- The data model review is built through Step 9: [Data-Model-Review](archive/Data-Model-Review.md) (December 12 to 16,
+  2026) is archived with its [domain files](archive/data-model-review/README.md), baseline and import records, after a
+  whole import rehearsal on a real Java database. What is open is in [Remaining-Work](Remaining-Work.md#data-model-before-010)
+  (keys and companions to settle before 0.1.0), [Future-Plans](Future-Plans.md#data-model) and
+  [Testing-Needed](Testing-Needed.md#java-import); the rule for changes after 0.1.0 is in
+  [Build-Test](../docs/Build-Test.md#changing-the-model-after-010), the import and compatibility scripts in
+  [scripts/data-model](../scripts/data-model/README.md).
+
+**Three reviews of December 14 and 15**
+- [Big-Reviews1.md](Big-Reviews1.md) is the pass after the data model: the significant findings of the
+  [redundancy](proposals/Redundancy-Review.md), [gotcha](proposals/Gotcha-Review.md) and
+  [easy wins](proposals/Easy-Wins-Review.md) reviews, read again in the code of 2026-12-16 and put in six steps: faults,
+  access, one answer to one question, what the framework settles before 0.1.0, consolidations, and built capabilities no
+  app uses. The evidence is in [big-reviews1/](big-reviews1/). Decided 2026-12-16, all for 0.1.0 and before
+  [Security-Review2](Security-Review2.md).
 
 **UI review plans**
 
@@ -47,6 +52,12 @@ results. The [shared review protocol](ui-review-shared-gallery.md#common-review-
   Constitution, wiki pages, drive files and report panels) and MCP Apps (the `ui://` report chart and record card) are
   built: [MCP-Resources-Prompts-Apps](archive/MCP-Resources-Prompts-Apps.md) (MP1 to MA2, Dec 11, 2026) is archived,
   its live checks in [Testing-Needed](Testing-Needed.md).
+- [Assist-Upgrades2.md](Assist-Upgrades2.md): tools that a screen defines for agents, first for whiteboards, then sheets,
+  calendars, dashboards and chat; then Dev Assist's commands and specs in a container on the session's worktree, fewer
+  approvals there with landing always asked, and workers at the same time, read-only ones first; a large local model that
+  makes room on the GPU for others; and what the first plan left. Plan of 2026-12-15, revised 2026-12-16, nothing built. The first,
+  [Assist-Upgrades](archive/Assist-Upgrades.md) (plan mode, Auto-approve, tool lines, the watched terminal, image input and
+  Qwen4's vision, the page view, screenshots), is built and archived (2026-12-16).
 - [agent-code/](agent-code/README.md): the features and UI of T3 Code (a coding-agent workbench) on the agent runtime
   (design, Nov 22, 2026, not built): T3's threads, runs, turn items, projects, worktrees, checkpoints, providers and
   scheduled tasks mapped onto `AgentConversation`, `AgentRun` and the other agent entities; provider adapters for
@@ -99,14 +110,14 @@ results. The [shared review protocol](ui-review-shared-gallery.md#common-review-
 
 **Media and machine learning**
 - [Candle-Vulkan.md](Candle-Vulkan.md): Vulkan on candle for AMD, Intel and NVIDIA GPUs, in the default helper (plan,
-  2026-12-12; V0 to V7): our own backend in the fork on llama.cpp's Vulkan shaders, until level with llama.cpp's
-  Vulkan; Burn out of the packages and the default checks; `glslc` at build time, skipped with a warning; the
-  helper on another machine as a download, serving OpenAI's API (§6, RH1 to RH5). V0's baselines measured, the
+  2026-12-12; V0 to V7): our own backend in the fork on llama.cpp's Vulkan shaders, until level with llama.cpp's Vulkan;
+  Burn out of the packages and the default checks, then out of the code; `glslc` at build time, skipped with a warning;
+  the helper on another machine as a download, serving OpenAI's API (§6, RH1 to RH5). V0's baselines measured, the
   user's decisions made (VK1 to VK6); V1 next.
-- [ML-Burn-Engine.md](ML-Burn-Engine.md): the built-in engine on Burn beside candle (plan, 2026-12-07; B1 to B5 and
-  BE1 to BE10): `ec.ml` on Burn's Flex, Vulkan, CUDA and Metal, measured against candle; candle stays the default
-  engine and Burn's backends are build options (BE5); Burn's main tracked on the branch `burn-update-0-23` (BE10);
-  open: `ring` under `burn-cuda`, admission's estimate on a GPU.
+- Burn's engine beside candle is removed: [ML-Burn-Engine](archive/ML-Burn-Engine.md) (B1 to B5 and BE1 to BE10,
+  2026-12-07 to 2026-12-09) is archived, with `ec.ml` on Burn's Flex, Vulkan, CUDA and Metal measured against candle,
+  and the commit that last had it (2026-12-13, once candle had Vulkan); the tensor facade and the helper protocol's
+  engine name are kept for another engine.
 - Media is built: [Media](archive/Media.md) (M0a to M4, 2026-12-05 to 2026-12-10) is archived, with HEIC and HEIF read
   by a pure-Rust decoder in the image module, FFmpeg in the GPL helper's `media` subcommand (`moqui-gpl-helper`) behind
   a typed protocol and presets, media jobs and variants, call recordings exported as audio and video, and previews,
@@ -114,9 +125,9 @@ results. The [shared review protocol](ui-review-shared-gallery.md#common-review-
   source (D30). Its checks ran on macOS arm64 and Linux x86-64; what is after it (aarch64, Windows, hardware video, the
   codec-patent read, M10's streaming) is in [Future-Plans](Future-Plans.md#media).
 - The built-in engine's helper binaries are built: [ML-Helper](archive/ML-Helper.md) (H-0 to H-7, 2026-12-09 to
-  2026-12-10) is archived, with the engine in a CPU helper and optional candle CUDA and Burn Vulkan ones, each session
-  on its device's engine, the 1.7B speech models as the GPU default, GPU memory in admission, a cheaper end of a live
-  turn and the gateway's cache key; what is after it is in [Future-Plans](Future-Plans.md#machine-learning).
+  2026-12-10) is archived, with the engine in a CPU helper and optional candle CUDA and Burn Vulkan ones (Burn since
+  removed), the 1.7B speech models as the GPU default, GPU memory in admission, a cheaper end of a live turn and the
+  gateway's cache key; what is after it is in [Future-Plans](Future-Plans.md#machine-learning).
 - [Qwen4-Local.md](Qwen4-Local.md): Qwen4-35B-A3B on the built-in engine, on CUDA and the CPU (built; next steps in its §6), and
   [Qwen4-Metal.md](Qwen4-Metal.md): the same on a 32 GB Mac's GPU (built 2026-12-12; what is open at its end).
 - The built-in ML engine is built: [Machine-Learning](archive/Machine-Learning.md) (M0b to M11, 2026-12-05 to

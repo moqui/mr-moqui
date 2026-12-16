@@ -57,6 +57,22 @@ feature("a reader of the view tier lists a root's files, and a user without the 
     }
 })
 
+feature("the roots say where a file named by its location is, and nothing of one in no root", {
+    when() {
+        ec.user.internalLoginUser("spec.ws.reader")
+        const found = call("get#Roots", {file: "component://dev-aide/component.xml"}).out
+        const none = call("get#Roots", {file: "component://no-such-component/a.md"})
+        ec.user.internalLoginUser("john.doe")
+        return {found, none}
+    },
+    then({found, none}) {
+        found.filePath.endsWith("dev-aide/component.xml")
+        found.roots.some(root => root.id === found.fileRootId)
+        none.errors == ""
+        none.out.fileRootId == null
+    }
+})
+
 feature("the Overview offers Publish to the extend tier and up, not to a reader of the view tier", {
     when() {
         const overview = () =>

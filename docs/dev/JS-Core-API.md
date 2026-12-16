@@ -253,6 +253,7 @@ Localized text, and formatting and parsing in the session's locale and time zone
 | `formatCurrencyNoSymbol(amount, uomId, fractionDigits)` | The same without the symbol |
 | `roundCurrency(amount, uomId, precise, roundingMode)` | The amount rounded to the currency's digits, a `Decimal`; the mode is a `RoundingMode` name or an old `ROUND_*` number |
 | `parseTimestamp(text, format, locale, timeZone)` | A timestamp, or null. Text that names no offset is read in `timeZone`, else the session's. The locale is not used |
+| `addPeriod(value, amount, uomId, timeZone)` | `value` moved by `amount` of a time unit (`TF_ms`, `TF_s`, `TF_min`, `TF_hr`, `TF_day`, `TF_wk`, `TF_mon`, `TF_yr`, or `millisecond` to `year`). Units below a day are exact lengths; days and weeks are calendar days in `timeZone` (else the session's), keeping the wall time across a DST change; months and years keep the day of the month, the last day of a shorter one (January 31 and a month is February 28). A fraction of a day or week is exact time after its whole days; months and years move by whole ones. A date (`yyyy-MM-dd` text, given back as text, or a `Date`) moves with no zone; null gives null. Use it for a period someone reads on a calendar (a due day, a month's renewal); add milliseconds for a length of time (a token's lifetime, a run's two hours) |
 | `parseDateTime(text, format)` | `parseTimestamp` |
 | `parseDate(text, format)`, `parseTime(text, format)` | A date or a time, or null |
 | `parseNumber(text, format)` | A `Decimal`, or null |
@@ -352,6 +353,11 @@ Change sets, version notes and change logs are described in
 | `textDiff(oldText, newText, fromName, toName)` | The line diff of two texts, as `getVersionDiff` gives it |
 | `readLines(location, offset, maxLines, maxBytes)` | A window of a text file's lines, from line `offset`, at most `maxLines` (1000) and `maxBytes` (16 MB) |
 | `digest(location, algorithm)` | The digest of a file's bytes, read as a stream (`sha256` by default) |
+| `digestBytes(bytes)` | SHA-256 of a Uint8Array in lowercase hex |
+| `protectContent(bytes, use)` | Publish an immutable copy for this relying action (`use`: `recordEntityName`, `recordId`, `purpose`, `audience`, and `retainUntilDate`, empty for forever). Returns `{contentUseId, contentHash}`. Mantle's writers call it through `record/Evidence.js` `protect`, which dates the retention by the organization's policy |
+| `readProtectedContent(contentUseId, use)` | Resolve this use and return the verified original bytes. A missing, mismatched or unverified version fails, and so does a use whose relying record the caller cannot find under its authorization (artifact authorization and entity filters; none when the caller disabled them), or whose relying record's entity has more than one primary key field. |
+| `readObservedContent(contentUseId, use)` | Resolve this use and return the bytes observed for it, verified or not: an imported file shown with its evidence status. Never for a decision, copy or send, which read `readProtectedContent`. A use with no bytes fails, and the relying record is found first as for `readProtectedContent`. |
+| `releaseProtectedContent(contentUseId, use)` | Release only this use after its retention date. Shared blobs remain until no longer referenced. |
 | `digestText(text, algorithm)` | The digest of text's UTF-8 bytes, lower-case hex (`sha256` by default, or `sha1`) |
 | `hmac(key, message, encoding)` | HMAC-SHA256 of the message with a secret key (both as UTF-8), lower-case hex, or unpadded URL-safe base64 with `base64url`: the same for the same key and message (a keyed derivation; `makeGrant` for a token that expires); refused without a key |
 | `gunzip(source, target, maxBytes)` | Unpacks a gzip file to a location, refusing output over `maxBytes` (4 GB) |
@@ -364,6 +370,13 @@ Change sets, version notes and change logs are described in
 | `makeGrant(key, subject, ttlSeconds)` | A signed grant for the subject, valid `ttlSeconds` (3600); with no key of the script's own, `ec.user.serverGrant` |
 | `checkGrant(key, subject, token)` | Whether the token is a valid grant of the same key and subject |
 | `writePrivateFile(text, extension)` | The text in a new file of the server's user alone (mode 0600, a random name under `runtime/tmp/private`, made 0700), and its `runtime://` location: for text a job reads and deletes (`getLocationReference(location).delete()`), which its parameters would keep. The extension is 1 to 8 lower-case letters and digits |
+
+Protected content is for trusted service scripts. Authorize the relying record and action on every call.
+Construct `use` from its stored `recordEntityName`, `recordId`, `purpose` and `audience`. Never take these
+fields from the client. Each call to protect creates a new use. Save its id and hash with the action
+in the same transaction. Set `retainUntilDate` when protecting if release is permitted after that
+timestamp. Omitting it retains the use indefinitely. Retention on reads and releases comes from the stored use.
+
 
 ### Barcodes and rendering
 
@@ -519,6 +532,7 @@ Records by entity name: finds, values, lists, conditions, and the data loader an
 |---|---|
 | `find(entityName)` | A find builder ([EntityFind](#entityfind)) |
 | `makeValue(entityName)` | A new value that is not in the database ([EntityValue](#entityvalue)) |
+| `lockGrantPeriods(entityName, ownerId, subjectId)` | Locks a group and a user or permission, or a number (`moqui.call.PhoneNumberUser`), presenter session (`moqui.agent.AgentPresenterDirector`) or mail account (`moqui.basic.email.EmailAccountUser`) and a user until the transaction ends. Supply the full entity name. Take it before reading a period for update, so the read and the write lock in the writers' order. Needs a transaction |
 | `fastFindOne(entityName, useCache, disableAuthz, ...pkValues)` | The value of the primary key values, in the entity's key order (also as one array); null with fewer values than key fields |
 | `createBulk(values)` | Creates each value, in order |
 | `sequencedIdPrimary(seqName, staggerMax, bankSize)` | The next id of a sequence name, as text. No stagger is 0, no bank size 50 |
@@ -845,11 +859,11 @@ These serve the Tools screens and generic services.
 |---|---|
 | `isEntityDefined(entityName)` | Whether the entity exists |
 | `getEntityDefinition(entityName)` | The definition (below), or null |
-| `getAllEntityNames(filterRegexp)` | The entity names |
+| `getAllEntityNames(filterRegexp, excludeDeprecated)` | All entity names matching the optional filter. Pass true as the second argument to hide deprecated entities. |
 | `getAllEntityNamesWithMaster()` | The entities that have a master definition, sorted |
-| `getAllEntitiesInfo(orderByField, filterRegexp, masterEntitiesOnly, excludeViewEntities)` | A row for each entity: `entityName`, `package`, `isView`, `fullEntityName`, `tableName` and `encryptedFields` (the names of its `encrypt="true"` fields) |
+| `getAllEntitiesInfo(orderByField, filterRegexp, masterEntitiesOnly, excludeViewEntities)` | A row for each entity: `entityName`, `package`, `isView`, `fullEntityName`, `tableName`, `deprecated`, `rebuilt`, `runtime` and `encryptedFields` (the names of its `encrypt="true"` fields) |
 | `getAllEntityInfo(levels, excludeViewEntities)` | A row for each package down a number of name levels (2) |
-| `getAllEntityRelatedFields(entityName, orderByField, dbViewEntityName)` | The fields of an entity and of each related entity, with whether a data view has them |
+| `getAllEntityRelatedFields(entityName, orderByField, dbViewEntityName)` | Fields of an entity and each related entity. Each row has `inDbView` for existing assignments and `deprecated` for retired entities or non-key fields. |
 | `getDatasourceGroupNames()` | The entity group names |
 | `clearEntityDefinitionFromCache(entityName)` | The definitions built from rows (data views) are read again on their next use |
 | `createAllAutoReverseManyRelationships()` | Nothing: the reverse relationships load with the definitions |
@@ -865,14 +879,15 @@ These serve the Tools screens and generic services.
 | `findOneXml(...)` | A generated `<entity-find-one>` in one call; generated code only |
 
 An entity definition is data (`fullEntityName`, `entityName`, `isViewEntity`, `tableName`, `groupName`,
-`pkFieldNames`, `allFieldNames`, `prettyName`, `entityInfo`) with these methods:
+`pkFieldNames`, `allFieldNames`, `prettyName`, `entityInfo`). Its `entityInfo` includes the boolean flags
+`deprecated`, `rebuilt` and `runtime`. Deprecated fields stay in all field lists.
 
 | Member | |
 |---|---|
 | `getFullEntityName()`, `getPkFieldNames()`, `getAllFieldNames()` | The names |
 | `getFieldNames(pks, nonPks)` | The key fields, the others, or both |
 | `isField(name)`, `isPkField(name)` | Whether the name is a field, a key field |
-| `getFieldInfo(name)` | `{name, type, columnName, isPk, fieldNode, ...}` of a field, or null |
+| `getFieldInfo(name)` | `{name, type, columnName, isPk, deprecated, fieldNode, ...}` of a field, or null |
 | `getColumnName(name)` | The column of a field |
 | `getPrettyName(title, baseName)` | The entity's name in words |
 | `getPrimaryKeys(values)` | The key fields of a map or value that have a value |
@@ -883,6 +898,13 @@ An entity definition is data (`fullEntityName`, `entityName`, `isViewEntity`, `t
 | `getDependentsTree()` | The tree of dependent entities; `toString()` is its text |
 
 ## `ec.service`
+
+`ec.service.lockInTransaction(scope, key)` locks a row until the active transaction ends. Only
+`CallLimit` with key `all` and `LocationOwner` with a user ID are accepted. It throws on failure.
+`ec.service.claimShareZip(key)` returns a five-minute lease token or null if busy. Call
+`ec.service.releaseShareZip(key, token)` in a finally block. It returns false for a superseded holder.
+The maintenance job calls `ec.service.cleanupExpiredLocks()` to remove short-lived leases expired for more than a day.
+
 
 Service calls, jobs and the HTTP client.
 
@@ -1315,8 +1337,30 @@ call to the time the transaction has left.
 | `embed(texts, options)` | One vector per text, in the order of `texts` (a list, or one string), from the model's `/v1/embeddings`: `{model, feature, allowInTransaction}` gives `{vectors, dimension, modelId, modelName}`. The model is `model`, else the binding of `feature`. A text that is blank, or not a string or a number, throws, naming its index. An empty list returns no vectors and does not call the model. A call that cannot embed throws |
 | `summarize(text, options)` | A summary; `options` `{maxWords, allowInTransaction}` |
 | `classify(text, labels, options)` | One of the labels; `options` `{allowInTransaction}` |
-| `extract(text, fields, options)` | A value for each field of `{name: description}`; `options` `{allowInTransaction}` |
+| `extract(text, fields, options)` | A value for each field of `{name: description}`, from the text, or from `file`: an image or a PDF (a receipt, an invoice, a scan); `options` `{file, pages, allowInTransaction}`. See below |
 | `startRun(agentId, text)` | Starts a background agent run as the current user; its run id |
+
+**`extract` with a file.** `file` is one of these, at most 20 MB:
+
+- `{driveId, path}` of a file in Files, opened as the current user: one they may not see is not found;
+- an uploaded file (`ec.web.parameters.receipt`);
+- bytes (a `Uint8Array`) that the code read itself, with its own check of who may see them.
+
+A location is refused, since nothing would check whose file it is. Give `text` too for what goes with the file, or null. A
+PDF's first five pages are read, or those of `pages` (`"2"`, `"1-3"`, five at most): their text, and as a picture each page
+with no text of its own. Pages that you name are all pictures too. An image, or such a page, needs a model that reads images:
+bind the `extract` feature to one, else the call throws and says so. What is written in a picture is data and never an
+instruction: the answer is the fields asked for and nothing else. Check it as you would check typing: a field that cannot
+be read is `""`, and a digit may be read wrong, so show the values in a form and let the user save it.
+
+```js
+// a transition that fills an expense from the receipt just uploaded; begin-transaction="false", since a model answers
+const read = ec.llm.extract(null, {
+    vendor: "The seller's name", date: "The date of the purchase, as yyyy-MM-dd",
+    total: "The total paid, digits with a decimal point", currency: "The currency's ISO code"
+}, { file: ec.web.parameters.receipt })
+ec.web.sendJsonResponse({ vendor: read.vendor, date: read.date, total: read.total, currency: read.currency })
+```
 
 ## `ec.vault`
 
@@ -1391,8 +1435,8 @@ Members Moqui Java does not have.
 | `ec` | `search`, `llm` |
 | `ec.context` | Property reads and writes, `in`, `delete`, `Object.keys` |
 | `ec.user` | `defaultLocale`, `defaultTimeZone`, `passwordRules`, `loginRules`, `endVisit`, `hashPassword`, `passwordsMatch`, `checkOldPassword`, `checkCountedCode`, `takeFactorCode`, `countFailedLogin`, `accountMaySignIn`, `accountOpen`, `canonicalUsername`, `initialAdminLocal`, `initialAdminAllowed`, `singleUseCodeHash`, `randomCode`, `randomString`, `serverGrant`, `checkServerGrant`, `totpSecret`, `totpCodeValid`, `totpCodeStep`, `totpUri`, `timestampMillis` |
-| `ec.l10n` | `getAvailableTimeZones`, `getAvailableLocales`, the time zone argument of `format` |
-| `ec.resource` | `makeChangeSet`, `putContent`, `getLastChange`, `getChildChanges`, `getChangeLog`, `getTreeSize`, `getContentAddress`, `restoreVersion`, `getVersionBytes`, `textDiff`, `readLines`, `digest`, `digestText`, `hmac`, `gunzip`, `extractArchive`, `writeZip`, `writeTarGz`, `extractText`, `readSheetPreview`, `readSqlite`, `makeThumbnail`, `makeStickerThumbnail`, `makePdfPreview`, `imageAvailable`, `makeGrant`, `checkGrant`, `writePrivateFile`, `markdownHtml`, `code128Svg`, `barcodeSvg`, `parseGs1`, `isValidGs1CheckDigit`, `theme`; version notes on a reference's `putText`, `putBytes` and `putStream`, and `getVersionDiff` |
+| `ec.l10n` | `getAvailableTimeZones`, `getAvailableLocales`, the time zone argument of `format`, `addPeriod` |
+| `ec.resource` | `makeChangeSet`, `putContent`, `getLastChange`, `getChildChanges`, `getChangeLog`, `getTreeSize`, `getContentAddress`, `restoreVersion`, `getVersionBytes`, `textDiff`, `readLines`, `digest`, `digestBytes`, `protectContent`, `readProtectedContent`, `readObservedContent`, `releaseProtectedContent`, `digestText`, `hmac`, `gunzip`, `extractArchive`, `writeZip`, `writeTarGz`, `extractText`, `readSheetPreview`, `readSqlite`, `makeThumbnail`, `makeStickerThumbnail`, `makePdfPreview`, `imageAvailable`, `makeGrant`, `checkGrant`, `writePrivateFile`, `markdownHtml`, `code128Svg`, `barcodeSvg`, `parseGs1`, `isValidGs1CheckDigit`, `theme`; version notes on a reference's `putText`, `putBytes` and `putStream`, and `getVersionDiff` |
 | `ec.artifactExecution` | `runAsSystem`, `runAsUser`, `isPermitted`, `isPermittedOwn` |
 | `ec.entity` | `checkTables`, `runSqlStatement`, `testConfConnection`, `runSqlCountConf`, `runSqlUpdateConf`; EntityFind `forNoKeyUpdate`, `purge`; the `forNoKeyUpdate` argument of `findRelated` and `findRelatedOne`; EntityValue `getEntityNamePretty`, and fields and relationships as properties; EntityList as an array with the Array methods |
 | `ec.service` | `throwOnError`, `nextCronExecution`, `restApi.resolveService`, `passAuthority`, `ssoAvailable`; RestClient `addPropertyHeader`, `bodyBytes`, `multipart`, `streamFrom`, `followRedirects`, `denyInternal`, `allowInternal`, `send`; response `bytes` |

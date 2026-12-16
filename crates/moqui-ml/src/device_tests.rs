@@ -33,10 +33,10 @@ fn a_bad_device_name_is_a_device_error() {
 fn cpu_is_always_there_and_auto_finds_a_device() {
     assert!(built_with().cpu);
     assert_eq!(built_with().names()[0], "cpu");
-    assert!(device(Engine::Candle, DeviceKind::Cpu).unwrap().is_cpu());
-    let auto = device(Engine::Candle, DeviceKind::Auto).unwrap();
+    assert!(device(DeviceKind::Cpu).unwrap().is_cpu());
+    let auto = device(DeviceKind::Auto).unwrap();
     // a GPU only where the build has one: candle's Vulkan takes a discrete GPU, or one that beat the CPU, when there is
-    if !built_with().metal && !built_with().cuda && !built_with().candle_vulkan() {
+    if !built_with().metal && !built_with().cuda && !built_with().vulkan {
         assert!(auto.is_cpu());
     }
     assert_eq!(device_name(&Device::Cpu), "cpu");
@@ -45,11 +45,11 @@ fn cpu_is_always_there_and_auto_finds_a_device() {
 #[test]
 fn a_gpu_not_built_in_is_refused() {
     if !built_with().cuda {
-        let err = device(Engine::Candle, DeviceKind::Cuda(0)).unwrap_err().to_string();
+        let err = device(DeviceKind::Cuda(0)).unwrap_err().to_string();
         assert!(err.contains("not built with cuda"), "{err}");
     }
     if !built_with().metal {
-        assert!(device(Engine::Candle, DeviceKind::Metal(0)).is_err());
+        assert!(device(DeviceKind::Metal(0)).is_err());
     }
 }
 
@@ -76,7 +76,7 @@ fn a_cuda_device_that_refuses_the_kernels_says_why() {
 #[test]
 #[ignore = "needs --features metal and a Metal GPU; candle compiles its kernels first, about 10 s"]
 fn fused_blocks_run_on_metal_when_built() {
-    if let Ok(gpu) = device(Engine::Candle, DeviceKind::Metal(0)) {
+    if let Ok(gpu) = device(DeviceKind::Metal(0)) {
         fused_blocks_give_the_cpus_answers_on(&gpu);
     }
 }
@@ -89,7 +89,7 @@ fn fused_blocks_run_on_cuda_when_built() {
     if !built_with().cuda {
         return;
     }
-    let gpu = device(Engine::Candle, DeviceKind::Cuda(0)).unwrap_or_else(|e| panic!("{e}"));
+    let gpu = device(DeviceKind::Cuda(0)).unwrap_or_else(|e| panic!("{e}"));
     fused_blocks_give_the_cpus_answers_on(&gpu);
 }
 
@@ -140,14 +140,47 @@ fn fused_blocks_give_the_cpus_answers_on(gpu: &Device) {
     );
 }
 
+/// What a dropped tensor held on `gpu` is the system's again once [`give_back`] is asked, as a session's end does.
+fn gives_back_what_was_dropped(gpu: &Device) {
+    let free = || gpu_memory(gpu).and_then(|memory| memory.available_bytes).unwrap();
+    // 1 GiB, and half of it for a margin: the figure is the device's, which the other tests use meanwhile
+    let held = Tensor::zeros((256 << 20,), DType::F32, gpu).unwrap();
+    let while_held = free();
+    drop(held);
+    give_back();
+    assert!(
+        free() > while_held + (512 << 20),
+        "{} free, {while_held} while held",
+        free()
+    );
+}
+
+#[test]
+#[ignore = "needs --features metal and a Metal GPU"]
+fn metal_gives_back_what_was_dropped() {
+    if let Ok(gpu) = device(DeviceKind::Metal(0)) {
+        gives_back_what_was_dropped(&gpu);
+    }
+}
+
+/// The driver's memory pool keeps what `cuMemFreeAsync` freed until the device is next waited for: the second GPU's
+/// too, where a model had layers on both.
+#[test]
+#[ignore = "needs --features cuda and an NVIDIA GPU"]
+fn cuda_gives_back_what_was_dropped() {
+    for gpu in [0, 1].into_iter().filter_map(|n| device(DeviceKind::Cuda(n)).ok()) {
+        gives_back_what_was_dropped(&gpu);
+    }
+}
+
 /// Two sessions asking for Metal get one device, so weights the cache loaded for the first serve the second.
 #[test]
 #[ignore = "needs --features metal and a Metal GPU"]
 fn two_sessions_share_one_metal_device() {
-    let Ok(first) = device(Engine::Candle, DeviceKind::Metal(0)) else {
+    let Ok(first) = device(DeviceKind::Metal(0)) else {
         return;
     };
-    let second = device(Engine::Candle, DeviceKind::Metal(0)).unwrap();
+    let second = device(DeviceKind::Metal(0)).unwrap();
     assert!(first.same_device(&second));
     let file = crate::testdata::dir("weights").join("tiny.safetensors");
     let opts = |d: &Device| crate::weights::LoadOptions {

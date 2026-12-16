@@ -1,0 +1,575 @@
+table	component	source_rows	source_key	extensions	disposition	target	target_key	mapping_or_reason
+a2_a_artifact	framework	0	task_id,artifact_id	0	exclude	-	-	#52 left behind (Framework-Comms.md 7)
+a2_a_artifact_part	framework	0	task_id,artifact_id,artifact_part_seq_id	0	exclude	-	-	#52 left behind (Framework-Comms.md 7)
+a2_a_context	framework	0	context_id	0	exclude	-	-	#52 left behind (Framework-Comms.md 7)
+a2_a_message	framework	0	a2a_message_id	0	exclude	-	-	#52 left behind (Framework-Comms.md 7)
+a2_a_message_part	framework	0	a2a_message_id,message_part_seq_id	0	exclude	-	-	#52 left behind (Framework-Comms.md 7)
+a2_a_push_config	framework	0	config_id	0	exclude	-	-	#52 left behind (Framework-Comms.md 7)
+a2_a_task	framework	0	task_id	0	exclude	-	-	#52 left behind (Framework-Comms.md 7)
+a2_a_task_event	framework	0	task_event_id	0	exclude	-	-	#52 left behind (Framework-Comms.md 7)
+a2_a_task_status	framework	0	task_status_id	0	exclude	-	-	#52 left behind (Framework-Comms.md 7)
+acctg_trans	mantle-udm	0	acctg_trans_id	0	mapped	-	-	--set java-payments, --set java-ledger
+acctg_trans_entry	mantle-udm	0	acctg_trans_id,acctg_trans_entry_seq_id	0	mapped	-	-	--set java-payments, --set java-ledger
+agreement	mantle-udm	0	agreement_id	0	copy	-	-	--set java-copy
+agreement_addendum	mantle-udm	0	agreement_addendum_id	0	exclude	-	-	R2 retired, Unwritten-Legacy B, empty source
+agreement_assoc	mantle-udm	0	agreement_assoc_id	0	copy	-	-	--set java-copy
+agreement_content	mantle-udm	0	agreement_content_id	0	mapped	-	-	--set java-content
+agreement_item	mantle-udm	0	agreement_id,agreement_item_seq_id	0	copy	-	-	--set java-copy
+agreement_item_employment	mantle-udm	0	agreement_id,agreement_item_seq_id,party_relationship_id	0	exclude	-	-	R2 retired, Unwritten-Legacy A, empty source
+agreement_item_geo	mantle-udm	0	agreement_id,agreement_item_seq_id,geo_id	0	exclude	-	-	R2 retired, Unwritten-Legacy A, empty source
+agreement_item_party	mantle-udm	0	agreement_id,agreement_item_seq_id,party_id,role_type_id	0	exclude	-	-	R2 retired, Unwritten-Legacy C, empty source
+agreement_item_work_effort	mantle-udm	0	agreement_id,agreement_item_seq_id,work_effort_id	0	exclude	-	-	R2 retired, Unwritten-Legacy B, empty source
+agreement_party	mantle-udm	0	agreement_id,party_id,role_type_id	0	copy	-	-	--set java-copy
+agreement_term	mantle-udm	0	agreement_term_id	0	copy	-	-	--set java-copy
+app_instance	framework	0	app_instance_id	0	exclude	-	-	an instance entity, converted with AppInstance by its own set (Framework-Core.md 7)
+app_instance_env	framework	0	app_instance_id,env_name	0	exclude	-	-	an instance entity, converted with AppInstance by its own set (Framework-Core.md 7)
+app_instance_host_config	framework	0	app_instance_id,host_config_name	0	exclude	-	-	an instance entity, converted with AppInstance by its own set (Framework-Core.md 7)
+app_instance_link	framework	0	app_instance_id,instance_name	0	exclude	-	-	an instance entity, converted with AppInstance by its own set (Framework-Core.md 7)
+app_instance_volume	framework	0	app_instance_id,mount_point	0	exclude	-	-	an instance entity, converted with AppInstance by its own set (Framework-Core.md 7)
+artifact_authz	framework	111	artifact_authz_id	0	exclude	-	-	security configuration of Java's artifacts: the target's seed has MR's, review a site's own by hand
+artifact_authz_failure	framework	0	failure_id	0	copy	-	-	--set java-copy
+artifact_authz_filter	framework	71	artifact_authz_id,entity_filter_set_id	0	exclude	-	-	security configuration of Java's artifacts: the target's seed has MR's, review a site's own by hand
+artifact_group	framework	61	artifact_group_id	0	exclude	-	-	security configuration of Java's artifacts: the target's seed has MR's, review a site's own by hand
+artifact_group_member	framework	80	artifact_group_id,artifact_name,artifact_type_enum_id	0	exclude	-	-	security configuration of Java's artifacts: the target's seed has MR's, review a site's own by hand
+artifact_hit	framework	12	hit_id	0	exclude	-	-	left behind (Framework-Core.md 7)
+artifact_hit_bin	framework	288	hit_bin_id	0	exclude	-	-	left behind (Framework-Core.md 7)
+artifact_tarpit	framework	1	user_group_id,artifact_group_id	0	exclude	-	-	running state, not migrated (Framework-Core.md 7)
+artifact_tarpit_lock	framework	0	artifact_tarpit_lock_id	0	exclude	-	-	running state, not migrated (Framework-Core.md 7)
+asset	mantle-udm	0	asset_id	0	copy	-	-	--set java-copy
+asset_depreciation	mantle-udm	0	asset_id,time_period_id	0	copy	-	-	--set java-copy
+asset_detail	mantle-udm	0	asset_detail_id	0	mapped	-	-	--set java-owners
+asset_gl_appl	mantle-udm	0	asset_id,gl_account_id	0	copy	-	-	--set java-copy
+asset_identification	mantle-udm	0	asset_id,identification_type_enum_id	0	mapped	-	-	--set java-identifications
+asset_issuance	mantle-udm	0	asset_issuance_id	0	mapped	-	-	--set java-owners
+asset_issuance_party	mantle-udm	0	asset_issuance_id,party_id,role_type_id	0	copy	-	-	--set java-copy-late
+asset_maintenance	mantle-udm	0	asset_maintenance_id	0	copy	-	-	--set java-copy
+asset_maintenance_content	mantle-udm	0	asset_maintenance_id,content_date	0	mapped	-	-	--set java-content
+asset_maintenance_order_item	mantle-udm	0	asset_maintenance_id,order_id,order_item_seq_id	0	copy	-	-	--set java-copy-late
+asset_meter	mantle-udm	0	asset_id,reading_date	0	mapped	-	-	--set java-asset-links
+asset_party_assignment	mantle-udm	0	asset_id,party_id,role_type_id,from_date	0	mapped	-	-	--set java-asset-links
+asset_payment_method	mantle-udm	0	asset_id,payment_method_id	0	exclude	-	-	R2 retired, Unwritten-Legacy A, empty source
+asset_pool	mantle-udm	0	asset_pool_id	0	copy	-	-	--set java-copy
+asset_pool_party	mantle-udm	0	asset_pool_id,party_id	0	mapped	-	-	--set java-asset-links
+asset_pool_store	mantle-udm	0	asset_pool_id,product_store_id	0	mapped	-	-	--set java-asset-links
+asset_receipt	mantle-udm	0	asset_receipt_id	0	mapped	-	-	--set java-owners
+asset_registration	mantle-udm	0	asset_id,asset_reg_seq_id	0	copy	-	-	--set java-copy
+asset_reservation	mantle-udm	0	asset_reservation_id	0	copy	-	-	--set java-copy
+asset_standard_cost	mantle-udm	0	asset_id,asset_standard_cost_type_enum_id,from_date	0	exclude	-	-	K1 retired, empty source
+asset_type_gl_account	mantle-udm	11	asset_type_gl_account_id	0	copy	-	-	--set java-copy
+auth_flow	moqui-sso	0	auth_flow_id	0	exclude	-	-	no set reads it
+auth_flow_field_map	moqui-sso	0	auth_flow_id,rule_seq_id	0	exclude	-	-	no set reads it
+auth_flow_role_map	moqui-sso	0	auth_flow_id,role_name	0	exclude	-	-	no set reads it
+bank_account	mantle-udm	0	payment_method_id	0	copy	-	-	--set java-copy
+bank_account_check	mantle-udm	0	payment_method_id,check_number	0	copy	-	-	--set java-copy
+bar	framework	0	bar_id	0	exclude	-	-	no set reads it
+benefit_type	mantle-udm	3	benefit_type_id	0	copy	-	-	--set java-copy
+billing_account	mantle-udm	0	billing_account_id	0	exclude	-	-	R2 retired, Unwritten-Legacy C, empty source
+billing_account_party	mantle-udm	0	billing_account_id,party_id,role_type_id,from_date	0	exclude	-	-	K1 retired, empty source
+billing_account_term	mantle-udm	0	billing_account_term_id	0	exclude	-	-	R2 retired, Unwritten-Legacy A, empty source
+bitcoin_wallet	mantle-udm	0	payment_method_id	0	exclude	-	-	R2 retired, Unwritten-Legacy A, empty source
+budget	mantle-udm	0	budget_id	0	mapped	-	-	--set java-owners
+budget_item	mantle-udm	0	budget_id,budget_item_seq_id	0	mapped	-	-	--set java-owners
+budget_item_detail	mantle-udm	0	budget_item_detail_id	0	mapped	-	-	--set java-owners
+budget_party	mantle-udm	0	budget_id,party_id,role_type_id	0	mapped	-	-	--set java-owners
+budget_review	mantle-udm	0	budget_review_id	0	mapped	-	-	--set java-approvals
+budget_revision	mantle-udm	0	budget_id,revision_seq_id	0	mapped	-	-	--set java-owners
+budget_revision_impact	mantle-udm	0	budget_id,budget_item_seq_id,revision_seq_id	0	mapped	-	-	--set java-owners
+budget_scenario	mantle-udm	0	budget_scenario_id	0	exclude	-	-	R2 retired, Unwritten-Legacy B, empty source
+budget_scenario_application	mantle-udm	0	budget_scenario_applic_id,budget_scenario_id	0	exclude	-	-	R2 retired, Unwritten-Legacy B, empty source
+budget_scenario_rule	mantle-udm	0	budget_scenario_id,budget_item_type_enum_id	0	exclude	-	-	R2 retired, Unwritten-Legacy B, empty source
+carrier_shipment_box_type	mantle-udm	0	carrier_party_id,shipment_box_type_id	0	copy	-	-	--set java-copy
+carrier_shipment_method	mantle-udm	19	carrier_party_id,shipment_method_enum_id	0	copy	-	-	--set java-copy
+communication_event	mantle-udm	0	communication_event_id	0	mapped	-	-	--set java-notes
+communication_event_content	mantle-udm	0	communication_event_content_id	0	mapped	-	-	--set java-content
+communication_event_party	mantle-udm	0	communication_event_id,party_id,role_type_id	0	mapped	-	-	--set java-notes
+communication_event_product	mantle-udm	0	product_id,communication_event_id	0	copy	-	-	--set java-copy-late
+communication_event_purpose	mantle-udm	0	communication_event_id,purpose_enum_id	0	mapped	-	-	--set java-notes
+communication_event_type	mantle-udm	9	communication_event_type_id	0	copy	-	-	--set java-copy
+contact_list	mantle-udm	0	contact_list_id	0	copy	-	-	--set java-copy
+contact_list_comm_status	mantle-udm	0	contact_list_id,communication_event_id,contact_mech_id	0	copy	-	-	--set java-copy-late
+contact_list_email	mantle-udm	0	contact_list_id,email_type_enum_id,from_date	0	mapped	-	-	--set java-marketing
+contact_list_party	mantle-udm	0	contact_list_id,party_id,from_date	0	mapped	-	-	--set java-marketing
+contact_mech	mantle-udm	5	contact_mech_id	0	copy	-	-	--set java-copy
+contact_mech_purpose	mantle-udm	51	contact_mech_purpose_id	0	copy	-	-	--set java-copy
+container	mantle-udm	0	container_id	0	copy	-	-	--set java-copy
+credit_card	mantle-udm	0	payment_method_id	0	copy	-	-	--set java-copy
+credit_card_type_gl_account	mantle-udm	0	credit_card_type_enum_id,organization_party_id	0	copy	-	-	--set java-copy
+currency_dimension	framework	0	dimension_id	0	exclude	-	-	R2 retired, Unwritten-Legacy B, empty source
+data_document	framework	19	data_document_id	1	copy	-	-	--set java-copy
+data_document_condition	framework	12	data_document_id,condition_seq_id	0	copy	-	-	--set java-copy
+data_document_field	framework	533	data_document_id,field_seq_id	0	copy	-	-	--set java-copy
+data_document_link	framework	21	data_document_id,link_seq_id	0	copy	-	-	--set java-copy
+data_document_rel_alias	framework	0	data_document_id,relationship_name	0	copy	-	-	--set java-copy
+data_document_user_group	framework	0	data_document_id,user_group_id	0	copy	-	-	--set java-copy
+data_feed	framework	5	data_feed_id	0	copy	-	-	--set java-copy
+data_feed_document	framework	24	data_feed_id,data_document_id	0	copy	-	-	--set java-copy
+data_source	framework	0	data_source_id	0	copy	-	-	--set java-copy
+database_host	framework	1	database_host_id	0	exclude	-	-	an instance entity, converted with AppInstance by its own set (Framework-Core.md 7)
+database_type	framework	2	database_type_id	0	exclude	-	-	an instance entity, converted with AppInstance by its own set (Framework-Core.md 7)
+date_day_dimension	framework	0	dimension_id	0	exclude	-	-	R2 retired, Unwritten-Legacy B, empty source
+db_form	framework	5	form_id	0	copy	-	-	--set java-copy
+db_form_field	framework	90	form_id,field_name	0	copy	-	-	--set java-copy
+db_form_field_attribute	framework	78	form_id,field_name,attribute_name	0	copy	-	-	--set java-copy
+db_form_field_ent_opts	framework	2	form_id,field_name,sequence_num	0	copy	-	-	--set java-copy
+db_form_field_ent_opts_cond	framework	2	form_id,field_name,sequence_num,entity_field_name	0	copy	-	-	--set java-copy
+db_form_field_ent_opts_order	framework	2	form_id,field_name,sequence_num,order_sequence_num	0	copy	-	-	--set java-copy
+db_form_field_option	framework	18	form_id,field_name,sequence_num	0	copy	-	-	--set java-copy
+db_form_user_group	framework	1	form_id,user_group_id	0	copy	-	-	--set java-copy
+db_resource	framework	14	resource_id	0	mapped	-	-	--set java-files
+db_resource_file	framework	0	resource_id	0	mapped	-	-	--set java-files
+db_resource_file_history	framework	0	resource_id,version_name	0	mapped	-	-	--set java-files
+db_view_entity	framework	1	db_view_entity_name	0	copy	-	-	--set java-copy
+db_view_entity_alias	framework	4	db_view_entity_name,field_alias	0	copy	-	-	--set java-copy
+db_view_entity_key_map	framework	1	db_view_entity_name,join_from_alias,entity_alias,field_name	0	copy	-	-	--set java-copy
+db_view_entity_member	framework	2	db_view_entity_name,entity_alias	0	copy	-	-	--set java-copy
+deduction	mantle-udm	0	deduction_id	0	copy	-	-	--set java-copy
+deliverable	mantle-udm	0	deliverable_id	0	copy	-	-	--set java-copy
+delivery	mantle-udm	0	delivery_id	0	copy	-	-	--set java-copy
+email_message	framework	0	email_message_id	0	copy	-	-	--set java-copy
+email_server	framework	2	email_server_id	0	copy	-	-	--set java-copy
+email_template	framework	8	email_template_id	0	copy	-	-	--set java-copy
+email_template_attachment	framework	0	email_template_id,file_name	0	copy	-	-	--set java-copy
+empl_class_responsibility	mantle-udm	0	empl_position_class_id,responsibility_enum_id,from_date	0	exclude	-	-	K1 retired, empty source
+empl_position	mantle-udm	0	empl_position_id	0	copy	-	-	--set java-copy
+empl_position_class	mantle-udm	10	empl_position_class_id	0	copy	-	-	--set java-copy
+empl_position_class_dimension	mantle-udm	0	empl_position_class_id,uom_dimension_type_id	0	exclude	-	-	R2 retired, Unwritten-Legacy B, empty source
+empl_position_class_party	mantle-udm	0	empl_position_class_id,party_id,from_date	0	mapped	-	-	--set java-people
+empl_position_class_pty_cls_tp	mantle-udm	0	empl_position_class_id,classification_type_enum_id	0	exclude	-	-	R2 retired, Unwritten-Legacy B, empty source
+empl_position_class_skill	mantle-udm	0	empl_position_class_id,skill_type_enum_id	0	mapped	-	-	--set java-people
+empl_position_class_work_type	mantle-udm	12	empl_position_class_id,work_type_enum_id	0	copy	-	-	--set java-copy
+empl_position_party	mantle-udm	0	empl_position_id,party_id,role_type_id,from_date	0	mapped	-	-	--set java-people
+empl_position_responsibility	mantle-udm	0	empl_position_id,responsibility_enum_id,from_date	0	exclude	-	-	K1 retired, empty source
+employee	mantle-udm	0	party_id	0	copy	-	-	--set java-copy
+employment	mantle-udm	0	party_relationship_id	0	copy	-	-	--set java-copy
+employment_application	mantle-udm	0	employment_application_id	0	copy	-	-	--set java-copy
+employment_benefit	mantle-udm	0	party_relationship_id,benefit_type_id,from_date	0	mapped	-	-	--set java-people
+employment_leave	mantle-udm	0	party_relationship_id,from_date	0	mapped	-	-	--set java-people
+employment_pay_detail	mantle-udm	0	employment_pay_detail_id	0	mapped	-	-	--set java-people
+employment_pay_history	mantle-udm	0	party_relationship_id,pay_date	0	mapped	-	-	--set java-people
+employment_salary	mantle-udm	0	party_relationship_id,from_date	0	mapped	-	-	--set java-people
+entity_audit_log	framework	14	audit_history_seq_id	0	convert	moqui.entity.EntityAuditLog	auditHistorySeqId	--set java-grants for the grants, then --set java-audit
+entity_filter	framework	27	entity_filter_id	0	exclude	-	-	security configuration of Java's artifacts: the target's seed has MR's, review a site's own by hand
+entity_filter_set	framework	2	entity_filter_set_id	0	exclude	-	-	security configuration of Java's artifacts: the target's seed has MR's, review a site's own by hand
+entity_sync	framework	1	entity_sync_id	0	copy	-	-	--set java-copy
+entity_sync_artifact	framework	1	entity_sync_id,artifact_group_id	0	copy	-	-	--set java-copy
+entity_sync_history	framework	0	entity_sync_id,start_date	0	mapped	-	-	--set java-events
+entity_sync_remove	framework	0	entity_sync_remove_id,entity_name	0	exclude	-	-	R2 retired, Unwritten-Legacy A, empty source
+enum_group_member	framework	212	enum_group_enum_id,enum_id	0	copy	-	-	--set java-copy
+enumeration	framework	1917	enum_id	0	copy	-	-	--set java-copy
+enumeration_type	framework	215	enum_type_id	0	copy	-	-	--set java-copy
+example	example	0	example_id	1	exclude	-	-	no set reads it
+example_content	example	0	example_id,content_location	0	exclude	-	-	no set reads it
+example_feature	example	0	example_feature_id	0	exclude	-	-	no set reads it
+example_feature_appl	example	0	example_id,example_feature_id,from_date	0	exclude	-	-	no set reads it
+example_item	example	0	example_id,example_item_seq_id	0	exclude	-	-	no set reads it
+facility	mantle-udm	0	facility_id	0	copy	-	-	--set java-copy
+facility_box_type	mantle-udm	0	facility_id,shipment_box_type_id	0	copy	-	-	--set java-copy
+facility_certification	mantle-udm	0	facility_certification_id	0	copy	-	-	--set java-copy
+facility_contact_mech	mantle-udm	0	facility_id,contact_mech_id,contact_mech_purpose_id,from_date	0	mapped	-	-	--set java-facility-links
+facility_content	mantle-udm	0	facility_content_id	0	mapped	-	-	--set java-content
+facility_gl_appl	mantle-udm	0	facility_id,gl_account_id	0	copy	-	-	--set java-copy
+facility_group	mantle-udm	0	facility_group_id	0	copy	-	-	--set java-copy
+facility_group_member	mantle-udm	0	facility_id,facility_group_id,from_date	0	mapped	-	-	--set java-facility-links
+facility_group_party	mantle-udm	0	facility_group_id,party_id,role_type_id	0	copy	-	-	--set java-copy
+facility_location	mantle-udm	0	facility_id,location_seq_id	0	copy	-	-	--set java-copy
+facility_location_type	mantle-udm	0	facility_id,location_type_enum_id	0	copy	-	-	--set java-copy
+facility_note	mantle-udm	0	facility_id,note_date	0	mapped	-	-	--set java-notes
+facility_party	mantle-udm	0	facility_id,party_id,role_type_id,from_date	0	mapped	-	-	--set java-facility-links
+facility_printer	mantle-udm	0	facility_id,printer_purpose_enum_id	0	copy	-	-	--set java-copy
+financial_account	mantle-udm	0	fin_account_id	0	copy	-	-	--set java-copy
+financial_account_auth	mantle-udm	0	fin_account_auth_id	0	copy	-	-	--set java-copy
+financial_account_party	mantle-udm	0	fin_account_id,party_id,role_type_id,from_date	0	exclude	-	-	K1 retired, empty source
+financial_account_reason_gl_account	mantle-udm	8	reason_enum_id,organization_party_id	0	copy	-	-	--set java-copy
+financial_account_trans	mantle-udm	0	fin_account_trans_id	0	copy	-	-	--set java-copy-late
+financial_account_type	mantle-udm	9	fin_account_type_id	0	copy	-	-	--set java-copy
+financial_account_type_gl_account	mantle-udm	6	fin_account_type_id,organization_party_id	0	copy	-	-	--set java-copy
+foo	framework	0	foo_id	0	exclude	-	-	no set reads it
+form_config	framework	7	form_config_id	0	copy	-	-	--set java-copy
+form_config_field	framework	69	form_config_id,field_name	0	copy	-	-	--set java-copy
+form_config_user	framework	0	form_location,user_id	0	copy	-	-	--set java-copy
+form_config_user_group	framework	0	form_config_id,user_group_id	0	copy	-	-	--set java-copy
+form_config_user_type	framework	0	form_location,user_id,config_type_enum_id	0	copy	-	-	--set java-copy
+form_list_find	framework	7	form_list_find_id	0	copy	-	-	--set java-copy
+form_list_find_field	framework	20	form_list_find_id,field_name	0	copy	-	-	--set java-copy
+form_list_find_user	framework	0	form_list_find_id,user_id	0	copy	-	-	--set java-copy
+form_list_find_user_default	framework	0	screen_location,user_id	0	copy	-	-	--set java-copy
+form_list_find_user_group	framework	7	form_list_find_id,user_group_id	0	copy	-	-	--set java-copy
+form_response	framework	0	form_response_id	0	copy	-	-	--set java-copy
+form_response_answer	framework	0	form_response_answer_id	0	copy	-	-	--set java-copy
+geo	framework	659	geo_id	0	copy	-	-	--set java-copy
+geo_assoc	framework	518	geo_id,to_geo_id	0	copy	-	-	--set java-copy
+geo_point	framework	0	geo_point_id	0	copy	-	-	--set java-copy
+gift_card	mantle-udm	0	payment_method_id	0	exclude	-	-	R2 retired, Unwritten-Legacy B, empty source
+gift_card_fulfillment	mantle-udm	0	fulfillment_id	0	exclude	-	-	R2 retired, Unwritten-Legacy C, empty source
+gl_account	mantle-udm	487	gl_account_id	0	copy	-	-	--set java-copy
+gl_account_category	mantle-udm	0	gl_account_category_id	0	copy	-	-	--set java-copy
+gl_account_category_member	mantle-udm	0	gl_account_id,gl_account_category_id,from_date	0	mapped	-	-	--set java-business-roles
+gl_account_enum_appl	mantle-udm	0	gl_account_id,enum_id	0	copy	-	-	--set java-copy
+gl_account_group	mantle-udm	0	gl_account_group_id	0	copy	-	-	--set java-copy
+gl_account_group_member	mantle-udm	0	gl_account_id,group_type_enum_id	0	copy	-	-	--set java-copy
+gl_account_org_time_period	mantle-udm	0	gl_account_id,organization_party_id,time_period_id	0	copy	-	-	--set java-copy
+gl_account_organization	mantle-udm	188	gl_account_id,organization_party_id	0	copy	-	-	--set java-copy
+gl_account_party	mantle-udm	0	gl_account_id,party_id,role_type_id,from_date	0	exclude	-	-	K1 retired, empty source
+gl_account_type_default	mantle-udm	36	gl_account_type_enum_id,organization_party_id	0	copy	-	-	--set java-copy
+gl_account_type_party_default	mantle-udm	0	organization_party_id,party_id,role_type_id,gl_account_type_enum_id	0	exclude	-	-	R2 retired, Unwritten-Legacy B2, empty source
+gl_budget_xref	mantle-udm	0	gl_account_id,budget_item_type_enum_id,from_date	0	exclude	-	-	K1 retired, empty source
+gl_journal	mantle-udm	1	gl_journal_id	0	copy	-	-	--set java-copy
+gl_reconciliation	mantle-udm	0	gl_reconciliation_id	0	exclude	-	-	R2 retired, Unwritten-Legacy C, empty source
+gl_reconciliation_entry	mantle-udm	0	gl_reconciliation_id,acctg_trans_id,acctg_trans_entry_seq_id	0	exclude	-	-	R2 retired, Unwritten-Legacy B, empty source
+instance_host	framework	1	instance_host_id	0	exclude	-	-	an instance entity, converted with AppInstance by its own set (Framework-Core.md 7)
+instance_host_type	framework	1	host_type_id	0	exclude	-	-	an instance entity, converted with AppInstance by its own set (Framework-Core.md 7)
+instance_image	framework	5	instance_image_id	0	exclude	-	-	an instance entity, converted with AppInstance by its own set (Framework-Core.md 7)
+instance_image_type	framework	1	image_type_id	0	exclude	-	-	an instance entity, converted with AppInstance by its own set (Framework-Core.md 7)
+instance_image_type_env	framework	11	image_type_id,env_name	0	exclude	-	-	an instance entity, converted with AppInstance by its own set (Framework-Core.md 7)
+instance_image_type_host_config	framework	0	image_type_id,host_config_name	0	exclude	-	-	an instance entity, converted with AppInstance by its own set (Framework-Core.md 7)
+instance_image_type_link	framework	1	image_type_id,instance_name	0	exclude	-	-	an instance entity, converted with AppInstance by its own set (Framework-Core.md 7)
+instance_image_type_volume	framework	5	image_type_id,mount_point	0	exclude	-	-	an instance entity, converted with AppInstance by its own set (Framework-Core.md 7)
+invoice	mantle-udm	0	invoice_id	0	mapped	-	-	--set java-invoices
+invoice_contact_mech	mantle-udm	0	invoice_id,contact_mech_purpose_id,contact_mech_id	0	copy	-	-	--set java-copy-late
+invoice_content	mantle-udm	0	invoice_content_id	0	mapped	-	-	--set java-content
+invoice_email_message	mantle-udm	0	invoice_id,email_message_id	0	copy	-	-	--set java-copy-late
+invoice_item	mantle-udm	0	invoice_id,invoice_item_seq_id	0	mapped	-	-	--set java-invoices
+invoice_item_assoc	mantle-udm	0	invoice_item_assoc_id	0	copy	-	-	--set java-copy
+invoice_item_detail	mantle-udm	0	invoice_item_detail_id	0	copy	-	-	--set java-copy-late
+invoice_party	mantle-udm	0	invoice_id,party_id,role_type_id	0	mapped	-	-	--set java-invoices
+invoice_system_message	mantle-udm	0	invoice_id,system_message_id	0	exclude	-	-	R2 retired, Unwritten-Legacy B, empty source
+invoice_term	mantle-udm	0	invoice_id,invoice_item_seq_id,settlement_term_id	0	exclude	-	-	R2 retired, Unwritten-Legacy B, empty source
+invoice_type_trans_type	mantle-udm	10	invoice_type_enum_id,organization_party_id,is_payable	0	mapped	-	-	--set java-ledger-config
+item_type_gl_account	mantle-udm	178	item_type_enum_id,organization_party_id,direction	0	mapped	-	-	--set java-ledger-config
+llm_call_log	framework	0	call_id	0	exclude	-	-	#52 left behind (Framework-Comms.md 7)
+llm_conversation	framework	0	conversation_id	0	exclude	-	-	#52 left behind (Framework-Comms.md 7)
+llm_lesson	framework	0	lesson_id	0	mapped	-	-	--set java-agents
+llm_message	framework	0	message_id	0	exclude	-	-	#52 left behind (Framework-Comms.md 7)
+llm_skill	framework	41	skill_id	0	mapped	-	-	--set java-agents
+llm_skill_use	framework	0	skill_use_id	0	exclude	-	-	#52 left behind (Framework-Comms.md 7)
+localized_entity_field	framework	12	entity_name,field_name,pk_value,locale	0	copy	-	-	--set java-copy
+localized_message	framework	107	original,locale	0	copy	-	-	--set java-copy
+lot	mantle-udm	0	lot_id	0	copy	-	-	--set java-copy
+market_interest	mantle-udm	0	product_category_id,market_segment_id,from_date	0	exclude	-	-	K1 retired, empty source
+market_segment	mantle-udm	0	market_segment_id	0	copy	-	-	--set java-copy
+market_segment_classification	mantle-udm	0	market_segment_id,party_classification_id	0	copy	-	-	--set java-copy
+market_segment_dimension	mantle-udm	0	market_segment_id,uom_dimension_type_id	0	copy	-	-	--set java-copy
+market_segment_geo	mantle-udm	0	market_segment_id,geo_id	0	copy	-	-	--set java-copy
+market_segment_party	mantle-udm	0	market_segment_id,party_id,role_type_id	0	mapped	-	-	--set java-marketing
+marketing_campaign	mantle-udm	0	marketing_campaign_id	0	mapped	-	-	--set java-marketing
+marketing_campaign_note	mantle-udm	0	marketing_campaign_id,note_date	0	mapped	-	-	--set java-notes
+marketing_campaign_party	mantle-udm	0	marketing_campaign_id,party_id,role_type_id,from_date	0	mapped	-	-	--set java-marketing
+measurement	mantle-udm	0	measurement_id	0	copy	-	-	--set java-copy
+measurement_type	mantle-udm	9	measurement_type_id	0	copy	-	-	--set java-copy
+network_printer	framework	0	network_printer_id	1	copy	-	-	--set java-copy
+notification_message	framework	0	notification_message_id	0	copy	-	-	--set java-copy
+notification_message_user	framework	0	notification_message_id,user_id	0	copy	-	-	--set java-copy
+notification_topic	framework	12	topic	0	copy	-	-	--set java-copy
+notification_topic_user	framework	0	topic,user_id	0	copy	-	-	--set java-copy
+oauth_flow	moqui-sso	0	auth_flow_id	0	exclude	-	-	no set reads it
+oidc_flow	moqui-sso	0	auth_flow_id	0	exclude	-	-	no set reads it
+order_communication_event	mantle-udm	0	order_id,communication_event_id	0	mapped	-	-	--set java-notes
+order_content	mantle-udm	0	order_content_id	0	mapped	-	-	--set java-orders
+order_decision	mantle-udm	0	order_id,decision_date	0	mapped	-	-	--set java-approvals
+order_decision_reason	mantle-udm	0	order_id,decision_date,decision_reason_enum_id	0	mapped	-	-	--set java-approvals
+order_email_message	mantle-udm	0	order_id,email_message_id	0	copy	-	-	--set java-copy-late
+order_header	mantle-udm	0	order_id	0	mapped	-	-	--set java-orders
+order_item	mantle-udm	0	order_id,order_item_seq_id	0	mapped	-	-	--set java-orders
+order_item_billing	mantle-udm	0	order_item_billing_id	0	mapped	-	-	--set java-orders
+order_item_form_response	mantle-udm	0	order_id,order_item_seq_id,form_response_id	0	copy	-	-	--set java-copy-late
+order_item_party	mantle-udm	0	order_id,order_item_seq_id,party_id,role_type_id	0	mapped	-	-	--set java-orders
+order_item_work_effort	mantle-udm	0	order_id,order_item_seq_id,work_effort_id	0	mapped	-	-	--set java-orders
+order_note	mantle-udm	0	order_id,note_date	0	mapped	-	-	--set java-notes
+order_part	mantle-udm	0	order_id,order_part_seq_id	0	mapped	-	-	--set java-orders
+order_part_contact_mech	mantle-udm	0	order_id,order_part_seq_id,contact_mech_purpose_id,contact_mech_id	0	mapped	-	-	--set java-orders
+order_part_party	mantle-udm	0	order_id,order_part_seq_id,party_id,role_type_id	0	mapped	-	-	--set java-orders
+order_part_term	mantle-udm	0	order_id,order_part_seq_id,settlement_term_id	0	mapped	-	-	--set java-orders
+order_promo_code	mantle-udm	0	order_id,promo_code_id	0	copy	-	-	--set java-copy-late
+order_service_job_run	mantle-udm	0	order_id,job_run_id	0	exclude	-	-	R2 retired, Unwritten-Legacy A, empty source
+order_system_message	mantle-udm	0	order_id,system_message_id	0	copy	-	-	--set java-copy-late
+organization	mantle-udm	8	party_id	0	copy	-	-	--set java-copy
+party	mantle-udm	9	party_id	0	copy	-	-	--set java-copy
+party_acctg_preference	mantle-udm	1	organization_party_id	0	mapped	-	-	--set java-acctg-preferences
+party_badge	mantle-udm	0	party_badge_id	0	copy	-	-	--set java-copy
+party_badge_scan	mantle-udm	0	party_badge_id,scan_date	0	mapped	-	-	--set java-party-facts
+party_carrier_account	mantle-udm	0	party_id,carrier_party_id,from_date	0	exclude	-	-	K1 retired, empty source
+party_classification	mantle-udm	14	party_classification_id	0	copy	-	-	--set java-copy
+party_classification_appl	mantle-udm	0	party_id,party_classification_id,from_date	0	mapped	-	-	--set java-classifications
+party_contact_mech	mantle-udm	5	party_id,contact_mech_id,contact_mech_purpose_id,from_date	0	mapped	-	-	--set java-contact-consent, --set java-party-contacts
+party_content	mantle-udm	0	party_content_id	0	mapped	-	-	--set java-content
+party_dimension	mantle-udm	0	party_id,uom_dimension_type_id,dimension_date	0	mapped	-	-	--set java-party-facts
+party_geo_point	mantle-udm	0	party_id,geo_point_id,from_date	0	mapped	-	-	--set java-party-points
+party_identification	mantle-udm	0	party_id,party_id_type_enum_id	0	mapped	-	-	--set java-identifications
+party_need	mantle-udm	0	party_need_id	0	exclude	-	-	R2 retired, Unwritten-Legacy C, empty source
+party_note	mantle-udm	0	party_id,note_date	0	mapped	-	-	--set java-notes
+party_relationship	mantle-udm	0	party_relationship_id	0	copy	-	-	--set java-copy
+party_relationship_setting	mantle-udm	0	party_relationship_id,party_setting_type_id	0	copy	-	-	--set java-copy
+party_role	mantle-udm	7	party_id,role_type_id	0	copy	-	-	--set java-copy
+party_setting	mantle-udm	0	party_id,party_setting_type_id	0	copy	-	-	--set java-copy
+party_setting_type	mantle-udm	40	party_setting_type_id	0	copy	-	-	--set java-copy
+party_setting_type_role	mantle-udm	40	party_setting_type_id,role_type_id	0	copy	-	-	--set java-copy
+party_skill	mantle-udm	0	party_id,skill_type_enum_id	0	copy	-	-	--set java-copy
+party_system_message	mantle-udm	0	party_id,system_message_id	0	exclude	-	-	R2 retired, Unwritten-Legacy C, empty source
+pay_grade	mantle-udm	0	pay_grade_id	0	copy	-	-	--set java-copy
+pay_grade_salary	mantle-udm	0	pay_grade_id,from_date	0	mapped	-	-	--set java-people
+pay_pal_account	mantle-udm	0	payment_method_id	0	exclude	-	-	R2 retired, Unwritten-Legacy A, empty source
+payment	mantle-udm	0	payment_id	0	mapped	-	-	--set java-payments
+payment_application	mantle-udm	0	payment_application_id	0	mapped	-	-	--set java-payments
+payment_budget_allocation	mantle-udm	0	payment_id,budget_id,budget_item_seq_id	0	exclude	-	-	R2 retired, Unwritten-Legacy B, empty source
+payment_content	mantle-udm	0	payment_content_id	0	mapped	-	-	--set java-content
+payment_fraud_evidence	mantle-udm	0	payment_fraud_evidence_id	0	exclude	-	-	R2 retired, Unwritten-Legacy C, empty source
+payment_gateway_authorize_net	AuthorizeDotNet	0	payment_gateway_config_id	0	mapped	-	-	--set java-gateways
+payment_gateway_config	mantle-udm	3	payment_gateway_config_id	0	mapped	-	-	--set java-gateways
+payment_gateway_pay_trace	mantle-paytrace	0	payment_gateway_config_id	0	mapped	-	-	--set java-gateways
+payment_gateway_response	mantle-udm	0	payment_gateway_response_id	0	mapped	-	-	--set java-payments
+payment_instrument_gl_account	mantle-udm	17	payment_instrument_enum_id,organization_party_id,is_payable	0	mapped	-	-	--set java-ledger-config
+payment_method	mantle-udm	0	payment_method_id	0	copy	-	-	--set java-copy
+payment_method_content	mantle-udm	0	payment_method_content_id	0	mapped	-	-	--set java-content
+payment_method_file	mantle-udm	0	payment_method_file_id	0	copy	-	-	--set java-copy
+payment_method_file_type	mantle-udm	0	payment_method_id,file_type_enum_id	0	copy	-	-	--set java-copy
+payment_method_trans	mantle-udm	0	payment_method_id,fit_id	0	mapped	-	-	--set java-payments, --set java-ledger
+payment_type_gl_account	mantle-udm	17	payment_type_enum_id,organization_party_id,is_payable,is_applied	0	mapped	-	-	--set java-ledger-config
+payroll_adj_calc_parameter	mantle-udm	0	adj_calc_service_id,parameter_name,from_date	0	mapped	-	-	--set java-people
+payroll_adj_calc_service	mantle-udm	0	adj_calc_service_id	0	copy	-	-	--set java-copy
+payroll_adjustment	mantle-udm	18	payroll_adjustment_id	0	copy	-	-	--set java-copy
+payroll_adjustment_detail	mantle-udm	100	payroll_adjustment_id,detail_seq_id	0	copy	-	-	--set java-copy
+payroll_adjustment_exempt	mantle-udm	34	payroll_adjustment_id,tax_exempt_enum_id	0	copy	-	-	--set java-copy
+payroll_adjustment_fed_stts	mantle-udm	4	payroll_adjustment_id	0	copy	-	-	--set java-copy
+payroll_adjustment_state_stts	mantle-udm	10	payroll_adjustment_id,tax_state_status_enum_id	0	copy	-	-	--set java-copy
+payroll_allowance	mantle-udm	21	payroll_allowance_id	0	copy	-	-	--set java-copy
+payroll_garnish_min_wage	mantle-udm	4	state_or_country_geo_id,time_period_type_id,from_date	0	mapped	-	-	--set java-people
+payroll_std_deduction	mantle-udm	12	payroll_std_deduction_id	0	copy	-	-	--set java-copy
+person	mantle-udm	1	party_id	0	copy	-	-	--set java-copy
+physical_inventory	mantle-udm	0	physical_inventory_id	0	mapped	-	-	--set java-owners
+physical_inventory_count	mantle-udm	0	physical_inventory_count_id	0	mapped	-	-	--set java-owners
+postal_address	mantle-udm	1	contact_mech_id	0	copy	-	-	--set java-copy
+print_job	framework	0	print_job_id	0	copy	-	-	--set java-copy
+product	mantle-udm	0	product_id	0	copy	-	-	--set java-copy
+product_assoc	mantle-udm	0	product_id,to_product_id,product_assoc_type_enum_id,from_date	0	mapped	-	-	--set java-merchandising, --set java-boms
+product_calculated_info	mantle-udm	0	product_id	0	exclude	-	-	R2 retired, Unwritten-Legacy B, empty source
+product_category	mantle-udm	0	product_category_id	0	copy	-	-	--set java-copy
+product_category_content	mantle-udm	0	product_category_content_id	0	copy	-	-	--set java-copy
+product_category_feat_grp_appl	mantle-udm	0	product_category_id,product_feature_group_id,from_date	0	mapped	-	-	--set java-catalog-links
+product_category_gl_account	mantle-udm	0	product_category_id,organization_party_id,gl_account_type_enum_id	0	copy	-	-	--set java-copy
+product_category_ident	mantle-udm	0	product_category_ident_id	0	copy	-	-	--set java-copy
+product_category_member	mantle-udm	0	product_category_id,product_id,from_date	0	mapped	-	-	--set java-catalog-links
+product_category_party	mantle-udm	0	product_category_id,party_id,role_type_id,from_date	0	exclude	-	-	K1 retired, empty source
+product_category_rollup	mantle-udm	0	product_category_id,parent_product_category_id,from_date	0	mapped	-	-	--set java-catalog-links
+product_class_content	mantle-udm	0	product_class_enum_id,product_content_type_enum_id	0	exclude	-	-	R2 retired, Unwritten-Legacy A, empty source
+product_class_dimension	mantle-udm	0	product_class_enum_id,dimension_type_id	0	exclude	-	-	R2 retired, Unwritten-Legacy A, empty source
+product_class_feature	mantle-udm	0	product_class_enum_id,product_feature_type_enum_id	0	exclude	-	-	R2 retired, Unwritten-Legacy A, empty source
+product_class_feature_group	mantle-udm	0	product_class_enum_id,product_feature_group_id	0	exclude	-	-	R2 retired, Unwritten-Legacy A, empty source
+product_class_uom_dimension	mantle-udm	0	product_class_enum_id,uom_dimension_type_id	0	exclude	-	-	R2 retired, Unwritten-Legacy A, empty source
+product_content	mantle-udm	0	product_content_id	0	copy	-	-	--set java-copy
+product_db_form	mantle-udm	0	product_db_form_id	0	exclude	-	-	R2 retired, Unwritten-Legacy B, empty source
+product_dimension	mantle-udm	0	product_id,dimension_type_id	0	mapped	-	-	--set java-product-dimensions
+product_dimension_type	mantle-udm	12	dimension_type_id	0	exclude	-	-	#43 retired, the target's UomDimensionType seed has the twelve types
+product_facility	mantle-udm	0	product_id,facility_id	0	copy	-	-	--set java-copy
+product_facility_location	mantle-udm	0	product_id,facility_id,location_seq_id	0	copy	-	-	--set java-copy
+product_feature	mantle-udm	0	product_feature_id	0	copy	-	-	--set java-copy
+product_feature_appl	mantle-udm	0	product_id,product_feature_id,from_date	0	mapped	-	-	--set java-store-links
+product_feature_group	mantle-udm	0	product_feature_group_id	0	copy	-	-	--set java-copy
+product_feature_group_appl	mantle-udm	0	product_feature_group_id,product_feature_id,from_date	0	mapped	-	-	--set java-catalog-links
+product_feature_iactn	mantle-udm	0	product_feature_id,to_product_feature_id	0	copy	-	-	--set java-copy
+product_geo	mantle-udm	0	product_id,geo_id	0	exclude	-	-	R2 retired, Unwritten-Legacy B, empty source
+product_gl_account	mantle-udm	0	product_id,organization_party_id,gl_account_type_enum_id	0	copy	-	-	--set java-copy
+product_gl_appl	mantle-udm	0	product_id,gl_account_id	0	copy	-	-	--set java-copy
+product_identification	mantle-udm	0	product_id,product_id_type_enum_id	0	mapped	-	-	--set java-identifications
+product_maintenance	mantle-udm	0	product_maintenance_id	0	copy	-	-	--set java-copy
+product_meter	mantle-udm	0	product_meter_id	0	copy	-	-	--set java-copy
+product_meter_type	mantle-udm	13	product_meter_type_id	0	copy	-	-	--set java-copy
+product_other_identification	mantle-udm	0	product_other_ident_id	0	mapped	-	-	--set java-identifications
+product_parameter	mantle-udm	0	product_parameter_id	0	exclude	-	-	R2 retired, Unwritten-Legacy B, empty source
+product_parameter_option	mantle-udm	0	product_parameter_option_id	0	exclude	-	-	R2 retired, Unwritten-Legacy A, empty source
+product_parameter_product	mantle-udm	0	product_parameter_id,product_id	0	exclude	-	-	R2 retired, Unwritten-Legacy A, empty source
+product_parameter_set	mantle-udm	0	product_parameter_set_id	0	exclude	-	-	R2 retired, Unwritten-Legacy C, empty source
+product_parameter_value	mantle-udm	0	product_parameter_value_id	0	exclude	-	-	R2 retired, Unwritten-Legacy B, empty source
+product_party	mantle-udm	0	product_id,party_id,role_type_id,from_date	0	mapped	-	-	--set java-store-links
+product_price	mantle-udm	0	product_price_id	0	mapped	-	-	--set java-prices
+product_price_modify	mantle-udm	1	price_modify_id	0	mapped	-	-	--set java-prices
+product_price_modify_parameter	mantle-udm	0	price_modify_id,parameter_name	0	mapped	-	-	--set java-prices
+product_review	mantle-udm	0	product_review_id	0	mapped	-	-	--set java-owners
+product_store	mantle-udm	0	product_store_id	1	copy	-	-	--set java-copy
+product_store_approve	mantle-udm	0	store_approve_id	0	copy	-	-	--set java-copy
+product_store_approve_param	mantle-udm	0	store_approve_id,parameter_name	0	copy	-	-	--set java-copy
+product_store_category	mantle-udm	0	product_store_id,product_category_id,store_category_type_enum_id,from_date	0	mapped	-	-	--set java-merchandising
+product_store_data_document	mantle-udm	0	product_store_id,type_enum_id	0	copy	-	-	--set java-copy
+product_store_email	mantle-udm	0	product_store_id,email_type_enum_id,from_date	0	mapped	-	-	--set java-store-policies
+product_store_facility	mantle-udm	0	product_store_id,facility_id,from_date	0	mapped	-	-	--set java-store-links
+product_store_group	mantle-udm	0	product_store_group_id	0	copy	-	-	--set java-copy
+product_store_group_member	mantle-udm	0	product_store_group_id,product_store_id,from_date	0	mapped	-	-	--set java-store-links
+product_store_group_party	mantle-udm	0	product_store_group_id,party_id,role_type_id,from_date	0	mapped	-	-	--set java-store-links
+product_store_party	mantle-udm	0	product_store_id,party_id,role_type_id,from_date	0	mapped	-	-	--set java-store-links
+product_store_payment_gateway	mantle-udm	0	product_store_id,payment_instrument_enum_id	0	copy	-	-	--set java-copy
+product_store_product	mantle-udm	0	product_store_id,product_id	0	mapped	-	-	--set java-merchandising
+product_store_promo_code	mantle-udm	0	promo_code_id	0	copy	-	-	--set java-copy
+product_store_promo_code_party	mantle-udm	0	promo_code_id,party_id	0	copy	-	-	--set java-copy
+product_store_promo_parameter	mantle-udm	0	store_promotion_id,parameter_name	0	copy	-	-	--set java-copy
+product_store_promo_product	mantle-udm	0	store_promotion_id,product_id	0	copy	-	-	--set java-copy
+product_store_promotion	mantle-udm	0	store_promotion_id	0	copy	-	-	--set java-copy
+product_store_setting	mantle-udm	0	product_store_id,setting_type_enum_id,from_date	0	mapped	-	-	--set java-store-policies
+product_store_ship_option	mantle-udm	0	product_store_id,carrier_party_id,shipment_method_enum_id	0	copy	-	-	--set java-copy
+product_store_shipping_gateway	mantle-udm	0	product_store_id,carrier_party_id	0	copy	-	-	--set java-copy
+product_store_wiki_content	mantle-udm	0	store_wiki_content_id	0	copy	-	-	--set java-copy
+product_store_wiki_space	mantle-udm	0	store_wiki_space_id	0	copy	-	-	--set java-copy
+product_subscription_resource	mantle-udm	0	product_id,subscription_resource_id,from_date	0	mapped	-	-	--set java-store-links
+product_uom_dimension	mantle-udm	0	product_uom_dimension_id	0	copy	-	-	--set java-copy
+product_work_effort	mantle-udm	0	product_id,work_effort_id,from_date	0	exclude	-	-	K1 retired, empty source
+production_estimate	mantle-udm	0	production_estimate_id	0	exclude	-	-	R2 retired, Unwritten-Legacy C, empty source
+production_estimate_asset	mantle-udm	0	production_estimate_id,asset_id	0	exclude	-	-	R2 retired, Unwritten-Legacy B, empty source
+production_estimate_work_eff	mantle-udm	0	production_estimate_id,work_effort_id	0	exclude	-	-	R2 retired, Unwritten-Legacy B, empty source
+rate_amount	mantle-udm	2	rate_amount_id	0	copy	-	-	--set java-copy
+request	mantle-udm	0	request_id	0	mapped	-	-	--set java-owners
+request_category	mantle-udm	0	request_category_id	0	copy	-	-	--set java-copy
+request_comm_event	mantle-udm	0	request_id,communication_event_id	0	mapped	-	-	--set java-notes
+request_content	mantle-udm	0	request_content_id	0	mapped	-	-	--set java-content
+request_email_message	mantle-udm	0	request_id,email_message_id	0	copy	-	-	--set java-copy-late
+request_item	mantle-udm	0	request_id,request_item_seq_id	0	copy	-	-	--set java-copy-late
+request_item_assoc	mantle-udm	0	request_id,request_item_seq_id,other_request_id,other_request_item_seq_id	0	copy	-	-	--set java-copy-late
+request_item_order	mantle-udm	0	request_item_order_id	0	copy	-	-	--set java-copy-late
+request_note	mantle-udm	0	request_id,note_date	0	mapped	-	-	--set java-notes
+request_party	mantle-udm	0	request_id,party_id,role_type_id,from_date	0	mapped	-	-	--set java-business-roles
+request_work_effort	mantle-udm	0	request_id,work_effort_id	0	copy	-	-	--set java-copy-late
+requirement	mantle-udm	0	requirement_id	0	mapped	-	-	--set java-owners
+requirement_budget_allocation	mantle-udm	0	requirement_id,budget_id,budget_item_seq_id	0	exclude	-	-	R2 retired, Unwritten-Legacy B, empty source
+requirement_order_item	mantle-udm	0	requirement_id,order_id,order_item_seq_id	0	copy	-	-	--set java-copy-late
+requirement_party	mantle-udm	0	requirement_id,party_id,role_type_id,from_date	0	mapped	-	-	--set java-business-roles
+requirement_request_item	mantle-udm	0	requirement_id,request_id,request_item_seq_id	0	copy	-	-	--set java-copy-late
+return_contact_mech	mantle-udm	0	return_id,contact_mech_purpose_id,contact_mech_id	0	exclude	-	-	R2 retired, Unwritten-Legacy B, empty source
+return_header	mantle-udm	0	return_id	0	mapped	-	-	--set java-owners
+return_item	mantle-udm	0	return_id,return_item_seq_id	0	mapped	-	-	--set java-owners
+return_item_billing	mantle-udm	0	return_id,return_item_seq_id,invoice_id,invoice_item_seq_id	0	mapped	-	-	--set java-owners
+return_system_message	mantle-udm	0	return_id,system_message_id	0	exclude	-	-	R2 retired, Unwritten-Legacy A, empty source
+role_group_member	mantle-udm	155	role_group_enum_id,role_type_id	0	copy	-	-	--set java-copy
+role_type	mantle-udm	100	role_type_id	0	copy	-	-	--set java-copy
+sales_forecast	mantle-udm	0	sales_forecast_id	0	copy	-	-	--set java-copy
+sales_forecast_detail	mantle-udm	0	sales_forecast_id,sales_forecast_detail_seq_id	0	copy	-	-	--set java-copy
+sales_opportunity	mantle-udm	0	sales_opportunity_id	0	copy	-	-	--set java-copy
+sales_opportunity_competitor	mantle-udm	0	sales_opportunity_id,competitor_party_id	0	copy	-	-	--set java-copy
+sales_opportunity_order	mantle-udm	0	sales_opportunity_id,order_id	0	copy	-	-	--set java-copy-late
+sales_opportunity_party	mantle-udm	0	sales_opportunity_id,party_id,role_type_id,from_date	0	mapped	-	-	--set java-business-roles
+sales_opportunity_stage	mantle-udm	0	opportunity_stage_id	0	copy	-	-	--set java-copy
+sales_opportunity_tracking	mantle-udm	0	sales_opportunity_id,tracking_code_id	0	copy	-	-	--set java-copy
+sales_opportunity_work_effort	mantle-udm	0	sales_opportunity_id,work_effort_id	0	copy	-	-	--set java-copy-late
+saml_flow	moqui-sso	0	auth_flow_id	0	exclude	-	-	no set reads it
+screen_document	framework	13	screen_location,doc_index	0	copy	-	-	--set java-copy
+screen_path_alias	framework	0	alias_path,from_date	0	mapped	-	-	--set java-aliases
+screen_scheduled	framework	0	screen_scheduled_id	0	copy	-	-	--set java-copy
+screen_scheduled_lock	framework	0	screen_scheduled_id	0	copy	-	-	--set java-copy
+screen_theme	framework	4	screen_theme_id	0	copy	-	-	--set java-copy
+screen_theme_icon	framework	0	screen_theme_id,text_pattern	0	copy	-	-	--set java-copy
+screen_theme_resource	framework	42	screen_theme_id,sequence_num	0	copy	-	-	--set java-copy
+sequence_value_item	framework	5	seq_name	0	mapped	-	-	--set java-sequences
+service_job	framework	21	job_name	0	copy	-	-	--set java-copy
+service_job_parameter	framework	16	job_name,parameter_name	0	copy	-	-	--set java-copy
+service_job_run	framework	0	job_run_id	0	copy	-	-	--set java-copy
+service_job_run_lock	framework	0	job_name	0	copy	-	-	--set java-copy
+service_job_user	framework	0	job_name,user_id	0	copy	-	-	--set java-copy
+service_parameter_semaphore	framework	0	service_name,parameter_value	0	exclude	-	-	running state, not migrated (Framework-Core.md 7)
+service_register	framework	6	service_register_id	0	copy	-	-	--set java-copy
+settlement_term	mantle-udm	14	settlement_term_id	0	copy	-	-	--set java-copy
+shipment	mantle-udm	0	shipment_id	0	mapped	-	-	--set java-shipment-work, --set java-shipments
+shipment_box_type	mantle-udm	0	shipment_box_type_id	0	copy	-	-	--set java-copy
+shipment_contact_mech	mantle-udm	0	shipment_id,contact_mech_purpose_id	0	mapped	-	-	--set java-shipments
+shipment_content	mantle-udm	0	shipment_content_id	0	copy	-	-	--set java-copy
+shipment_email_message	mantle-udm	0	shipment_id,email_message_id	0	copy	-	-	--set java-copy-late
+shipment_item	mantle-udm	0	shipment_id,product_id	0	mapped	-	-	--set java-shipments
+shipment_item_source	mantle-udm	0	shipment_item_source_id	0	mapped	-	-	--set java-orders
+shipment_package	mantle-udm	0	shipment_id,shipment_package_seq_id	0	mapped	-	-	--set java-shipments
+shipment_package_content	mantle-udm	0	shipment_id,shipment_package_seq_id,product_id	0	mapped	-	-	--set java-shipments
+shipment_package_route_seg	mantle-udm	0	shipment_id,shipment_package_seq_id,shipment_route_segment_seq_id	0	mapped	-	-	--set java-shipments
+shipment_party	mantle-udm	0	shipment_id,party_id,role_type_id	0	mapped	-	-	--set java-shipments
+shipment_route_segment	mantle-udm	0	shipment_id,shipment_route_segment_seq_id	0	mapped	-	-	--set java-shipments
+shipment_system_message	mantle-udm	0	shipment_id,system_message_id	0	exclude	-	-	R2 retired, Unwritten-Legacy A, empty source
+shipping_gateway_box_type	mantle-udm	0	shipping_gateway_config_id,shipment_box_type_id	0	copy	-	-	--set java-copy
+shipping_gateway_carrier	mantle-udm	0	shipping_gateway_config_id,carrier_party_id	0	copy	-	-	--set java-copy
+shipping_gateway_config	mantle-udm	1	shipping_gateway_config_id	0	copy	-	-	--set java-copy
+shipping_gateway_method	mantle-udm	0	shipping_gateway_config_id,carrier_party_id,shipment_method_enum_id	0	copy	-	-	--set java-copy
+shipping_gateway_option	mantle-udm	0	shipping_gateway_config_id,option_enum_id	0	copy	-	-	--set java-copy
+status_flow	framework	5	status_flow_id	0	copy	-	-	--set java-copy
+status_flow_item	framework	14	status_flow_id,status_id	0	copy	-	-	--set java-copy
+status_flow_transition	framework	460	status_flow_id,status_id,to_status_id	0	copy	-	-	--set java-copy
+status_item	framework	207	status_id	0	copy	-	-	--set java-copy
+status_type	framework	43	status_type_id	0	copy	-	-	--set java-copy
+subscreens_default	framework	0	screen_location,default_seq_id	0	copy	-	-	--set java-copy
+subscreens_item	framework	0	screen_location,subscreen_name,user_group_id	0	copy	-	-	--set java-copy
+subscription	mantle-udm	0	subscription_id	0	mapped	-	-	--set java-owners
+subscription_delivery	mantle-udm	0	subscription_id,date_sent	0	exclude	-	-	K1 retired, empty source
+subscription_resource	mantle-udm	0	subscription_resource_id	0	copy	-	-	--set java-copy
+system_message	framework	0	system_message_id	5	copy	-	-	--set java-copy
+system_message_enum_map	framework	0	system_message_remote_id,enum_id	0	copy	-	-	--set java-copy
+system_message_error	framework	0	system_message_id,error_date	0	mapped	-	-	--set java-events
+system_message_remote	framework	2	system_message_remote_id	1	copy	-	-	--set java-copy
+system_message_type	framework	2	system_message_type_id	0	copy	-	-	--set java-copy
+tax_authority	mantle-udm	2	tax_authority_id	0	copy	-	-	--set java-copy
+tax_authority_assoc	mantle-udm	0	tax_authority_id,to_tax_authority_id,from_date	0	exclude	-	-	K1 retired, empty source
+tax_authority_category	mantle-udm	0	tax_authority_id,product_category_id	0	copy	-	-	--set java-copy
+tax_authority_gl_account	mantle-udm	0	tax_authority_id,organization_party_id	0	mapped	-	-	--set java-ledger-config
+tax_authority_party	mantle-udm	0	party_id,tax_authority_id,from_date	0	mapped	-	-	--set java-business-roles
+tax_gateway_config	mantle-udm	1	tax_gateway_config_id	0	copy	-	-	--set java-copy
+tax_statement	mantle-udm	0	tax_statement_id	0	mapped	-	-	--set java-owners
+telecom_number	mantle-udm	2	contact_mech_id	0	copy	-	-	--set java-copy
+test_entity	framework	0	test_id	0	exclude	-	-	no set reads it
+test_fts	framework	0	test_fts_id	0	exclude	-	-	no set reads it
+test_int_pk	framework	0	int_id	0	exclude	-	-	no set reads it
+time_entry	mantle-udm	0	time_entry_id	0	copy	-	-	--set java-copy
+time_period	mantle-udm	0	time_period_id	0	copy	-	-	--set java-copy
+time_period_type	mantle-udm	18	time_period_type_id	0	copy	-	-	--set java-copy
+timesheet	mantle-udm	0	timesheet_id	0	copy	-	-	--set java-copy
+timesheet_party	mantle-udm	0	timesheet_id,party_id,role_type_id	0	exclude	-	-	R2 retired, Unwritten-Legacy C, empty source
+tracking_code	mantle-udm	0	tracking_code_id	0	copy	-	-	--set java-copy
+tracking_code_order	mantle-udm	0	order_id,tracking_code_type_enum_id	0	copy	-	-	--set java-copy-late
+tracking_code_order_return	mantle-udm	0	tracking_code_type_enum_id,return_id,order_id	0	exclude	-	-	R2 retired, Unwritten-Legacy B, empty source
+tracking_code_visit	mantle-udm	0	tracking_code_id,visit_id,from_date	0	mapped	-	-	--set java-marketing
+unemployment_claim	mantle-udm	0	unemployment_claim_id	0	exclude	-	-	R2 retired, Unwritten-Legacy B, empty source
+uom	framework	351	uom_id	0	copy	-	-	--set java-copy
+uom_conversion	framework	182	uom_conversion_id	0	mapped	-	-	--set java-rates
+uom_dim_type_group_member	framework	16	uom_dim_type_group_enum_id,uom_dimension_type_id	0	copy	-	-	--set java-copy
+uom_dimension_type	framework	13	uom_dimension_type_id	0	copy	-	-	--set java-copy
+uom_group_member	framework	0	uom_group_enum_id,uom_id	0	exclude	-	-	R2 retired, Unwritten-Legacy A, empty source
+user_account	framework	3	user_id	1	copy	-	-	--set java-copy
+user_authc_factor	framework	2	factor_id	0	copy	-	-	--set java-copy
+user_group	framework	22	user_group_id	0	copy	-	-	--set java-copy
+user_group_member	framework	4	user_group_id,user_id,from_date	0	convert	moqui.security.UserGroupMember	userGroupMemberId	ProofGroup / ProofExternal periods, referenced by entity_audit_log
+user_group_permission	framework	28	user_group_id,user_permission_id,from_date	0	convert	moqui.security.UserGroupPermission	userGroupPermissionId	ProofGroup / PROOF_READ and the ADMIN_PASSWORD seed override
+user_group_preference	framework	5	user_group_id,preference_key	0	copy	-	-	--set java-copy
+user_group_screen_theme	framework	0	user_group_id,screen_theme_type_enum_id	0	copy	-	-	--set java-copy
+user_login_history	framework	200017	user_id,from_date	0	convert	moqui.security.UserLoginHistory	userLoginHistoryId	--set java-logins, an id made from the Java key, passwordUsed never read
+user_login_key	framework	0	login_key	0	copy	-	-	--set java-copy
+user_password_history	framework	0	user_id,from_date	0	mapped	-	-	--set java-events
+user_permission	framework	15	user_permission_id	0	copy	-	-	--set java-copy
+user_preference	framework	0	user_id,preference_key	0	copy	-	-	--set java-copy
+user_screen_theme	framework	0	user_id,screen_theme_type_enum_id	0	copy	-	-	--set java-copy
+variance_reason_gl_account	mantle-udm	0	variance_reason_enum_id,organization_party_id	0	mapped	-	-	--set java-ledger-config
+visit	framework	1	visit_id	0	copy	-	-	--set java-copy
+visitor	framework	1	visitor_id	0	copy	-	-	--set java-copy
+wiki_blog	framework	0	wiki_blog_id	0	copy	-	-	--set java-copy
+wiki_blog_category	framework	0	wiki_page_category_id,wiki_blog_id	0	copy	-	-	--set java-copy
+wiki_page	framework	0	wiki_page_id	0	copy	-	-	--set java-copy
+wiki_page_alias	framework	0	wiki_space_id,alias_path	0	copy	-	-	--set java-copy
+wiki_page_category	framework	0	wiki_page_category_id	0	copy	-	-	--set java-copy
+wiki_page_category_member	framework	0	wiki_page_category_id,wiki_page_id	0	copy	-	-	--set java-copy
+wiki_page_communication_event	mantle-udm	0	wiki_page_id,communication_event_id	0	copy	-	-	--set java-copy-late
+wiki_page_history	framework	0	wiki_page_id,history_seq_id	0	copy	-	-	--set java-copy
+wiki_page_request	mantle-udm	0	wiki_page_id,request_id	0	copy	-	-	--set java-copy-late
+wiki_page_user	framework	0	wiki_page_id,user_id	0	copy	-	-	--set java-copy
+wiki_page_work_effort	mantle-udm	0	wiki_page_id,work_effort_id	0	copy	-	-	--set java-copy-late
+wiki_space	framework	0	wiki_space_id	0	copy	-	-	--set java-copy
+wiki_space_user	framework	0	wiki_space_id,user_id	0	copy	-	-	--set java-copy
+work_effort	mantle-udm	31	work_effort_id	0	mapped	-	-	--set java-owners
+work_effort_asset_assign	mantle-udm	0	work_effort_id,asset_id,from_date	0	mapped	-	-	--set java-work-assignments
+work_effort_asset_needed	mantle-udm	0	work_effort_id,asset_product_id	0	copy	-	-	--set java-copy-late
+work_effort_assoc	mantle-udm	0	work_effort_id,to_work_effort_id,work_effort_assoc_type_enum_id,from_date	0	mapped	-	-	--set java-work-links
+work_effort_billing	mantle-udm	0	work_effort_id,invoice_id,invoice_item_seq_id	0	copy	-	-	--set java-copy-late
+work_effort_category	mantle-udm	2	work_effort_category_id	0	copy	-	-	--set java-copy
+work_effort_category_appl	mantle-udm	61	work_effort_id,work_effort_category_id	0	copy	-	-	--set java-copy-late
+work_effort_comm_event	mantle-udm	0	work_effort_id,communication_event_id	0	mapped	-	-	--set java-notes
+work_effort_contact_mech	mantle-udm	0	work_effort_id,contact_mech_id,contact_mech_purpose_id,from_date	0	mapped	-	-	--set java-work-assignments
+work_effort_content	mantle-udm	0	work_effort_content_id	0	copy	-	-	--set java-copy
+work_effort_deliverable_prod	mantle-udm	0	work_effort_id,deliverable_id	0	copy	-	-	--set java-copy-late
+work_effort_empl_position	mantle-udm	0	work_effort_id,empl_position_id	0	exclude	-	-	R2 retired, Unwritten-Legacy B, empty source
+work_effort_facility	mantle-udm	0	work_effort_id,facility_id	0	copy	-	-	--set java-copy-late
+work_effort_invoice	mantle-udm	0	invoice_id,work_effort_id	0	copy	-	-	--set java-copy-late
+work_effort_note	mantle-udm	0	work_effort_id,note_date	0	mapped	-	-	--set java-notes
+work_effort_party	mantle-udm	0	work_effort_id,party_id,role_type_id,from_date	0	mapped	-	-	--set java-work-assignments
+work_effort_product	mantle-udm	0	work_effort_id,product_id,from_date	0	mapped	-	-	--set java-work-assignments
+work_effort_skill_standard	mantle-udm	0	work_effort_id,skill_type_enum_id	0	copy	-	-	--set java-copy-late
+work_requirement_fulfillment	mantle-udm	0	requirement_id,work_effort_id	0	exclude	-	-	R2 retired, Unwritten-Legacy E, empty source
+work_type_gl_override	mantle-udm	0	organization_party_id,work_type_enum_id,item_type_enum_id	0	copy	-	-	--set java-copy
+work_type_risk_class	mantle-udm	0	geo_id,work_type_enum_id	0	copy	-	-	--set java-copy
+yot_po_configuration	mantle-yotpo	0	yot_po_config_id	0	exclude	-	-	no set reads it

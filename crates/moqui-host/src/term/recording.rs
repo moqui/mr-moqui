@@ -59,7 +59,7 @@ pub(super) fn register(map: &mut BTreeMap<&'static str, moqui_core::extension::R
 }
 
 /// The directory of the recordings of the account `user_id` (by its id, never its username, which may change and be
-/// given to another account: plans/Data-Model-Review.md, fault S1).
+/// given to another account: plans/archive/Data-Model-Review.md, fault S1).
 fn dir_of(factory: &ExecutionContextFactory, user_id: &str) -> PathBuf {
     let safe: String = user_id
         .chars()
@@ -140,7 +140,7 @@ pub(crate) fn start(
             .entity()
             .ok_or_else(|| moqui_core::context::Error::new("no entity facade"))?;
         let mut row = facade.make_value(ENTITY)?;
-        row.set("recordingId", Value::string(&id));
+        row.set("terminalRecordingId", Value::string(&id));
         row.set("terminalSessionId", Value::string(&session.id));
         row.set("userId", Value::string(&owner_id));
         row.set("title", Value::string(&session.info().title));
@@ -261,7 +261,7 @@ pub(crate) fn reload(factory: Weak<ExecutionContextFactory>, session: Arc<Sessio
             Ok(row.map(|row| {
                 let text = |key: &str| row.get(key).map(to_plain_string).unwrap_or_default();
                 Recording {
-                    id: text("recordingId"),
+                    id: text("terminalRecordingId"),
                     location: text("location"),
                     forced: text("forced") == "Y",
                 }
@@ -284,7 +284,7 @@ pub(crate) fn reload(factory: Weak<ExecutionContextFactory>, session: Arc<Sessio
 fn listed(row: &moqui_core::entity::EntityValue, names: &BTreeMap<String, String>) -> serde_json::Value {
     let text = |key: &str| row.get(key).map(to_plain_string).unwrap_or_default();
     serde_json::json!({
-        "recordingId": text("recordingId"), "sessionId": text("terminalSessionId"),
+        "recordingId": text("terminalRecordingId"), "sessionId": text("terminalSessionId"),
         "username": names.get(&text("userId")).cloned().unwrap_or_default(),
         "title": text("title"), "fromDate": text("fromDate"), "thruDate": text("thruDate"),
         "bytes": row.get("bytes").map(to_plain_string).and_then(|bytes| bytes.parse::<i64>().ok()),
@@ -338,7 +338,7 @@ pub fn get_terminal_recording(parameters: &BTreeMap<String, Value>, facade: &Ent
     };
     let row = facade
         .find(ENTITY)?
-        .eq("recordingId", Value::string(text(parameters, "recordingId")))
+        .eq("terminalRecordingId", Value::string(text(parameters, "recordingId")))
         .disable_authz()
         .one()?
         .filter(|row| row.get("userId").map(to_plain_string).as_deref() == Some(user_id.as_str()));
@@ -393,7 +393,7 @@ pub fn delete_terminal_recording(parameters: &BTreeMap<String, Value>, facade: &
     let id = text(parameters, "recordingId");
     let Some(row) = facade
         .find(ENTITY)?
-        .eq("recordingId", Value::string(&id))
+        .eq("terminalRecordingId", Value::string(&id))
         .disable_authz()
         .one()?
     else {

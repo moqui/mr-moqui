@@ -33,7 +33,7 @@ use moqui_devkit::project::cache::{self as projects, ProjectIndex};
 use moqui_llm::run::context::TurnContext;
 use moqui_llm::tools::format::ToolError;
 use moqui_llm::tools::schema::{object, Property};
-use moqui_llm::tools::{caps, AgentTool, Classification, ToolOutcome, ToolSpec};
+use moqui_llm::tools::{caps, title, AgentTool, Classification, ToolOutcome, ToolSpec};
 use serde_json::{json, Value as Json};
 
 use super::{arg, list_arg, session_context};
@@ -144,9 +144,25 @@ impl AgentTool for ArtifactTool {
         &self.0
     }
 
+    fn title(&self, args: &Json) -> Option<String> {
+        let action = arg(args, "action")?;
+        let line = args.get("line").and_then(Json::as_u64);
+        let mut title = match (arg(args, "text"), arg(args, "id"), arg(args, "file"), line) {
+            (Some(text), ..) => format!("{action} \"{text}\""),
+            (_, Some(id), ..) => format!("{action} {}", title::artifact(id)),
+            (_, _, Some(file), Some(line)) => format!("{action} {}:{line}", title::path(file)),
+            (_, _, Some(file), None) => format!("{action} {}", title::path(file)),
+            _ => action.to_string(),
+        };
+        if let Some(project) = arg(args, "project") {
+            title.push_str(&format!(" in {}", title::file_name(project)));
+        }
+        Some(title)
+    }
+
     fn call(&self, ctx: &mut TurnContext<'_>, args: Json) -> ToolOutcome {
         match run(ctx, &args) {
-            Ok(answer) => super::json(&answer),
+            Ok(answer) => super::json(&answer).with_brief(brief_of(&answer)),
             Err(error) => error.outcome(),
         }
     }
@@ -310,6 +326,15 @@ pub(crate) fn project_file(project: &ProjectIndex, named: &str) -> Result<PathBu
             ),
         )
     })
+}
+
+/// How many artifacts a find found, or uses a refs has.
+fn brief_of(answer: &Json) -> Option<String> {
+    if let Some(count) = answer["count"].as_u64() {
+        return Some(title::counted(usize::try_from(count).ok()?, "reference"));
+    }
+    let found = answer["artifacts"].as_array()?;
+    Some(format!("{} found", found.len()))
 }
 
 fn run(ctx: &TurnContext<'_>, args: &Json) -> Result<Json, ToolError> {

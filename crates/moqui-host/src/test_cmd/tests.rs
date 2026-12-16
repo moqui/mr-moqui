@@ -122,6 +122,23 @@ fn agent_args_parse() {
             .unwrap();
     assert_eq!(level.reasoning.as_deref(), Some("high"));
     assert_eq!(level.compare, [PathBuf::from("a"), PathBuf::from("b")]);
+    let judge = parse_test_args(
+        &[
+            "--agents",
+            "--auto-approve",
+            "--kind",
+            "leak",
+            "--tuning",
+            "--workers",
+            "1",
+        ]
+        .map(String::from),
+    )
+    .unwrap();
+    assert!(judge.auto_approve && judge.tuning && judge.workers_explicit);
+    let kept = parse_test_args(&["--write-baseline=conf/own.json"].map(String::from)).unwrap();
+    assert!(kept.write_baseline && kept.baseline_file.as_deref() == Some(std::path::Path::new("conf/own.json")));
+    assert_eq!(judge.kind.as_deref(), Some("leak"));
     for bad in [
         ["--runs", "0"],
         ["--seed", "x"],
@@ -596,10 +613,7 @@ fn a_live_agent_run_carries_only_the_llm_settings_of_the_dotenv() {
                 "moqui_conf__llm_facade__default_model".to_string(),
                 "claude-haiku".to_string()
             ),
-            (
-                "moqui_conf__ml__model_roots".to_string(),
-                "/disk/models".to_string()
-            ),
+            ("moqui_conf__ml__model_roots".to_string(), "/disk/models".to_string()),
         ]
     );
 }
@@ -667,7 +681,9 @@ fn an_acceptance_run_finds_the_models_of_the_real_runtime() {
         acceptance_models_location(real, scratch, "ml/models"),
         Some(PathBuf::from("/work/checkout/runtime/ml/models"))
     );
-    // set to a place of its own, or run on the real runtime: as it is
-    assert_eq!(acceptance_models_location(real, scratch, "/data/models"), None);
+    // set to a place of its own (absolute on this platform: "/data" is not on Windows), or run on the real runtime: as
+    // it is
+    let own = std::env::temp_dir().join("models");
+    assert_eq!(acceptance_models_location(real, scratch, &own.to_string_lossy()), None);
     assert_eq!(acceptance_models_location(real, real, ""), None);
 }

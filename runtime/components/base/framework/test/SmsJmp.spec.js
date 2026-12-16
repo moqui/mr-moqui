@@ -286,11 +286,11 @@ feature("a JMP command's SIP account becomes the number's JMP trunk, the same tr
         trunk.providerProfileEnumId == "VppJmp"
         trunk.host == "jmp2.example.auth.bandwidth.com" && Number(trunk.port) == 5008
         trunk.transportEnumId == "VtrUdp" && trunk.mediaEncryptionEnumId == "VmePlain"
-        trunk.registerFlag == "Y" && trunk.emergencyCapable == "N"
+        trunk.isRegister == "Y" && trunk.emergencyCapable == "N"
         notJmp.reasonCode == "notJmp"
         other.reasonCode == "notMine"
         owner.reasonCode == "federationOff"
-        jmp.transportEnumId == "VtrUdp" && jmp.mediaEncryptionEnumId == "VmePlain" && jmp.registerFlag == "Y" && jmp.port == 5008
+        jmp.transportEnumId == "VtrUdp" && jmp.mediaEncryptionEnumId == "VmePlain" && jmp.isRegister == "Y" && jmp.port == 5008
     }
 })
 

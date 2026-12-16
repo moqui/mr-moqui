@@ -743,7 +743,7 @@ fn store_registering_trunk(factory: &Arc<ExecutionContextFactory>, trunk: &crate
                 ("providerProfileEnumId", Value::string("VppPlainLan")),
                 ("username", Value::string("acct")),
                 ("password", Value::string("pw-of-acct")),
-                ("registerFlag", Value::string("Y")),
+                ("isRegister", Value::string("Y")),
             ],
         ),
         "voiceTrunkId",

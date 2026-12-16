@@ -26,11 +26,12 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use crate::common::load_data;
 use moqui_core::context::ExecutionContextFactory;
 use moqui_core::driver::DbDriver;
 use moqui_core::transaction::PoolConfig;
 use moqui_host::db::embedded::{EmbeddedCluster, StartOptions, SuperuserPassword};
-use moqui_host::{load_data, LoadFlags};
+use moqui_host::LoadFlags;
 use moqui_lib::object::{to_plain_string, Value};
 
 /// The fixture: two customers (one wholesale), three orders from the retail org (one cancelled), two invoices, and a
@@ -65,7 +66,7 @@ fn fixture(day: &dyn Fn(i64) -> String) -> String {
     </mantle.order.OrderHeader>
 
     <mantle.account.invoice.Invoice invoiceId="SF_INV_1" invoiceTypeEnumId="InvoiceSales" fromPartyId="ORG_ZIZI_RETAIL" toPartyId="SF_CUST_A"
-            statusId="InvoicePmtRecvd" invoiceDate="{d8}" currencyUomId="USD" invoiceTotal="20.00" appliedPaymentsTotal="20.00" unpaidTotal="0">
+            statusId="InvoiceFinalized" invoiceDate="{d8}" currencyUomId="USD" invoiceTotal="20.00" appliedPaymentsTotal="20.00" unpaidTotal="0">
         <mantle.account.invoice.InvoiceItem invoiceItemSeqId="01" itemTypeEnumId="ItemProduct" productId="DEMO_1_1" quantity="2" amount="10.00"/>
     </mantle.account.invoice.Invoice>
     <mantle.account.invoice.Invoice invoiceId="SF_INV_2" invoiceTypeEnumId="InvoiceSales" fromPartyId="ORG_ZIZI_RETAIL" toPartyId="SF_CUST_B"
@@ -141,7 +142,7 @@ fn mantle_search_callers_on_the_search_facade() {
         data_types: Some(vec!["all".to_string()]),
         ..LoadFlags::default()
     };
-    load_data(&runtime, &framework, &cluster_dir, &flags).unwrap();
+    load_data(&runtime, &framework, &cluster_dir, &flags);
 
     // the cluster's superuser password is in the seal.json the load made, not a pgpass file (plans/archive/Sealed-Secrets.md S4)
     let mut options = StartOptions::new(30);

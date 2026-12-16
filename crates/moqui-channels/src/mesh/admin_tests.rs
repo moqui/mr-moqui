@@ -223,7 +223,7 @@ impl Bed {
 
     /// The wait after failures, over (as if its time passed).
     fn waited(&self) {
-        self.set_address(&[("nextTryDate", Value::Null)]);
+        self.set_address(&[("nextAttemptDate", Value::Null)]);
     }
 
     /// Ann's radio sends `line` with the sender timestamp `stamp`.
@@ -513,7 +513,7 @@ fn failures_double_the_wait_and_the_tenth_tells_the_administrators() {
             .one()
             .unwrap()
             .unwrap();
-        moqui_core::user::value_millis(row.get("nextTryDate").unwrap()).unwrap() - started
+        moqui_core::user::value_millis(row.get("nextAttemptDate").unwrap()).unwrap() - started
     };
     let first = wait(&bed);
     assert!((29_000..=32_000).contains(&first), "{first}");
@@ -529,7 +529,7 @@ fn failures_double_the_wait_and_the_tenth_tells_the_administrators() {
     assert!((59_000..=62_000).contains(&second), "{second}");
     // no lockout: at the tenth the administrators are told, and the wait stays at most an hour
     assert_eq!(bed.notices("MeshAdminFailures"), 0);
-    bed.set_address(&[("failureCount", Value::I64(9)), ("nextTryDate", Value::Null)]);
+    bed.set_address(&[("failureCount", Value::I64(9)), ("nextAttemptDate", Value::Null)]);
     assert_eq!(bed.command_at(t + 3, "unlock 33333333"), vec![REFUSED.to_string()]);
     assert_eq!(bed.address_field("failureCount"), "10");
     assert_eq!(bed.notices("MeshAdminFailures"), 1);

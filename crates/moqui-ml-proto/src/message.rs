@@ -31,7 +31,9 @@
 //! - **The helper's own.** [`Body::Status`] (asked or not), [`Body::Log`] records, [`Body::Error`] for a message it
 //!   could not read or serve (with the call, when the header named one).
 //! - **Samples.** A body's samples (a request's PCM, a speech frame, embeddings) are the frame's payload, described in
-//!   the header (`blob`: f32 or i16, how many, the vectors' lengths). Samples past [`MAX_PAYLOAD`] cross as a file in
+//!   the header (`blob`: f32 or i16, how many, the vectors' lengths). A chat request's images cross the same way, their
+//!   files one after another (`bytes`, with each one's length), within [`crate::image`]'s limits, which both the sender
+//!   and the receiver check. Samples past [`MAX_PAYLOAD`] cross as a file in
 //!   a directory under the runtime that the sender writes (a new file, never through a link) and the receiver reads,
 //!   held to that directory, and removes, whether it reads the message or refuses it; a sender that does not get the
 //!   frame written removes it too.
@@ -48,9 +50,9 @@ use serde_json::Value;
 use crate::frame::{read_frame, write_frame, Frame, MAX_PAYLOAD};
 use crate::types::{
     Chunk, DeviceName, EngineConfig, EngineName, Fit, FitReport, LoadedModel, Memory, Mode, ModelSpec, Need,
-    OpenBounds, Pcm, Request, Response, SessionError, TensorEngine,
+    OpenBounds, Pcm, Request, Response, SessionError,
 };
-use crate::{ProtoError, PROTOCOL};
+use crate::{image, ProtoError, PROTOCOL};
 
 /// The most bytes of samples a file may hold (a whole transcription's input is about 115 MB).
 pub const MAX_FILE_PAYLOAD: u64 = 4 * 1024 * 1024 * 1024;
@@ -139,7 +141,8 @@ pub struct Configure {
     pub lib_roots: Vec<PathBuf>,
     /// The directories of the components' model scripts: read.
     pub script_roots: Vec<PathBuf>,
-    /// Where Burn's GPU kernels are compiled to (the models location's `.kernels`): read and written.
+    /// Where the GPU backends keep what they compile (the models location's `.kernels`: Vulkan's pipeline cache, an
+    /// integrated GPU's probe): read and written.
     pub kernel_cache: Option<PathBuf>,
     /// The directory samples past the payload's limit cross through, both ways, and the helper's tmp: read and written.
     pub spill: Option<PathBuf>,
@@ -187,12 +190,12 @@ pub struct Hello {
 
 impl Hello {
     /// A hello of this side's [`PROTOCOL`].
-    pub fn new(version: &str, engine: TensorEngine) -> Hello {
+    pub fn new(version: &str) -> Hello {
         Hello {
             protocol: PROTOCOL,
             version: version.to_string(),
             revision: None,
-            engine: engine.into(),
+            engine: EngineName::Candle,
             built_with: Vec::new(),
             devices: Vec::new(),
             memory: Memory::default(),
@@ -213,7 +216,7 @@ pub struct DeviceInfo {
     /// a helper before it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bf16: Option<bool>,
-    /// Whether it is an integrated GPU (Vulkan tells, candle's and Burn's); absent is unknown, and from a helper before
+    /// Whether it is an integrated GPU (Vulkan tells); absent is unknown, and from a helper before
     /// it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub integrated: Option<bool>,
@@ -264,17 +267,15 @@ pub fn agree(hello: &Hello) -> Result<u32, ProtoError> {
     agree_range(hello.protocol)
 }
 
-/// Whether the helper of `hello` runs each session on its device's engine when the configure asks it (`per_device`,
-/// `ml@engine` `auto`): at the version agreed, [`crate::PER_DEVICE`] or later. One before it runs every session on the
-/// configure's engine, and the server takes it so.
-pub fn runs_per_device(hello: &Hello) -> bool {
-    agree(hello).is_ok_and(|version| version >= crate::PER_DEVICE)
-}
-
 /// Whether a helper that said `hello` reads the configure's `files_locations`: at the version agreed,
 /// [`crate::FILES_LOCATIONS`] or later. One before it ignores them, so it cannot read a model kept in one.
 pub fn reads_files_locations(hello: &Hello) -> bool {
     agree(hello).is_ok_and(|version| version >= crate::FILES_LOCATIONS)
+}
+
+/// Whether a helper welcomed to `protocol` takes the images of a chat request ([`crate::IMAGES`]).
+pub fn takes_images(protocol: u32) -> bool {
+    protocol >= crate::IMAGES
 }
 
 /// Whether a helper welcomed to `protocol` says its status, unasked, once its engine is ready after the configure
@@ -350,6 +351,8 @@ pub fn check_welcome(protocol: u32) -> Result<u32, ProtoError> {
 enum SampleKind {
     F32,
     I16,
+    /// Files as they are.
+    Bytes,
 }
 
 impl SampleKind {
@@ -357,6 +360,7 @@ impl SampleKind {
         match self {
             SampleKind::F32 => 4,
             SampleKind::I16 => 2,
+            SampleKind::Bytes => 1,
         }
     }
 }
@@ -380,6 +384,7 @@ enum Samples<'a> {
     F32(&'a [f32]),
     I16(&'a [i16]),
     Rows(&'a [Vec<f32>]),
+    Files(&'a [Vec<u8>]),
 }
 
 impl Body {
@@ -395,6 +400,10 @@ impl Body {
             }),
             Body::Chunk(Chunk::Frame { pcm, .. }) => Some(Samples::F32(pcm)),
             Body::Done(Response::Embeddings { vectors }) => Some(Samples::Rows(vectors)),
+            Body::Call {
+                request: Request::Generate { images, .. },
+                ..
+            } if !images.is_empty() => Some(Samples::Files(images)),
             _ => None,
         }
     }
@@ -410,11 +419,23 @@ impl Body {
                 *pcm = match samples {
                     Decoded::F32(samples) => Pcm::F32(samples),
                     Decoded::I16(samples) => Pcm::I16(samples),
+                    Decoded::Bytes(_) => return Err(wrong("speech")),
                 };
+            }
+            Body::Call {
+                request: Request::Generate { images, .. },
+                ..
+            } => {
+                let Decoded::Bytes(files) = samples else {
+                    return Err(wrong("a chat's images"));
+                };
+                let sizes = rows.ok_or("images without their lengths")?;
+                image::check(sizes.iter().map(|n| usize::try_from(*n).unwrap_or(usize::MAX)))?;
+                *images = split_rows(files, sizes)?;
             }
             Body::Chunk(Chunk::Frame { pcm, .. }) => match samples {
                 Decoded::F32(samples) => *pcm = samples,
-                Decoded::I16(_) => return Err(wrong("a speech frame")),
+                Decoded::I16(_) | Decoded::Bytes(_) => return Err(wrong("a speech frame")),
             },
             Body::Done(Response::Embeddings { vectors }) => {
                 let Decoded::F32(samples) = samples else {
@@ -432,15 +453,13 @@ impl Body {
 enum Decoded {
     F32(Vec<f32>),
     I16(Vec<i16>),
+    Bytes(Vec<u8>),
 }
 
-fn split_rows(samples: Vec<f32>, rows: &[u64]) -> Result<Vec<Vec<f32>>, String> {
+fn split_rows<T: Copy>(samples: Vec<T>, rows: &[u64]) -> Result<Vec<Vec<T>>, String> {
     let total = rows.iter().try_fold(0u64, |sum, n| sum.checked_add(*n));
     if total != Some(samples.len() as u64) {
-        return Err(format!(
-            "the vectors' lengths do not add up to the {} samples",
-            samples.len()
-        ));
+        return Err(format!("the lengths do not add up to the {} samples", samples.len()));
     }
     let mut rest = samples.as_slice();
     let mut vectors = Vec::with_capacity(rows.len());
@@ -468,6 +487,10 @@ fn encode_samples(samples: &Samples<'_>) -> (SampleKind, u64, Option<Vec<u64>>, 
             let rows: Vec<u64> = vectors.iter().map(|v| v.len() as u64).collect();
             let len = rows.iter().sum();
             (SampleKind::F32, len, Some(rows), f32_bytes(vectors.iter().flatten()))
+        }
+        Samples::Files(files) => {
+            let sizes: Vec<u64> = files.iter().map(|f| f.len() as u64).collect();
+            (SampleKind::Bytes, sizes.iter().sum(), Some(sizes), files.concat())
         }
     }
 }
@@ -498,6 +521,7 @@ fn decode_samples(kind: SampleKind, bytes: &[u8]) -> Decoded {
                 .map(|b| i16::from_le_bytes(*b))
                 .collect(),
         ),
+        SampleKind::Bytes => Decoded::Bytes(bytes.to_vec()),
     }
 }
 
@@ -577,6 +601,9 @@ impl Envelope {
         let (blob, payload) = match self.body.samples() {
             None => (None, Vec::new()),
             Some(samples) => {
+                if let Samples::Files(files) = &samples {
+                    image::check(files.iter().map(Vec::len)).map_err(refused)?;
+                }
                 let (kind, len, rows, bytes) = encode_samples(&samples);
                 if bytes.len() <= limit {
                     let blob = Blob {

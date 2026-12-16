@@ -36,6 +36,8 @@ along with this software (see the LICENSE.md file). If not, see
                  MANIFEST.json: it is the verify-js check, done once -->
             <step run="./moq build-js"/>
             <step run="./moq test-framework"/>
+            <!-- the framework's entity model against each frozen release's (docs/Build-Test.md, Entity compatibility) -->
+            <step run="./moq compat-check --set framework --nobuild"/>
         </job>
     </pipeline>
 
@@ -49,6 +51,8 @@ along with this software (see the LICENSE.md file). If not, see
             <cache key="npm-${hash:runtime/components/base/webroot/build/libs/package-lock.json}-${hash:runtime/components/base/webroot/build/whiteboard/package-lock.json}" path=".npm-cache"/>
             <step run="./moq build-js"/>
             <step run="./moq test-all"/>
+            <!-- the model with the add-ons against each frozen release's: the framework job does not load them -->
+            <step run="./moq compat-check --nobuild"/>
         </job>
     </pipeline>
 

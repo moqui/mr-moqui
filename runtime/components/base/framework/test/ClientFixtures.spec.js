@@ -507,12 +507,12 @@ feature("the shared device fixtures", {
                 { username: "sec.device.wall", userFullName: "Security test wall", displayAccount: "Y" })
             ensure("moqui.security.ArtifactGroup", { artifactGroupId: "SEC_DEV_SCREENS" }, { description: "Security test wall screens" })
             ensureMember("SEC_DEV_SCREENS", "component://webroot/screen/webroot/apps/AppList.xml", "AT_XML_SCREEN", "N")
-            ensure("moqui.security.DeviceRouteGroup", { routeGroupId: "SEC_DEV_WALLS" },
+            ensure("moqui.security.DeviceRouteGroup", { deviceRouteGroupId: "SEC_DEV_WALLS" },
                 { description: "Security test walls", artifactGroupId: "SEC_DEV_SCREENS", homePath: "/apps/AppList" })
             ec.entity.find("moqui.security.DeviceCredential").condition("displayUserId", "SEC_DEV_WALL").deleteAll()
             const now = Date.now()
-            const device = (deviceId, fields) => ensure("moqui.security.DeviceCredential", { deviceId }, Object.assign({
-                routeGroupId: "SEC_DEV_WALLS", displayUserId: "SEC_DEV_WALL", registeredDate: new Date(now).toISOString(),
+            const device = (deviceId, fields) => ensure("moqui.security.DeviceCredential", { deviceCredentialId: deviceId }, Object.assign({
+                deviceRouteGroupId: "SEC_DEV_WALLS", displayUserId: "SEC_DEV_WALL", registeredDate: new Date(now).toISOString(),
                 expireDate: new Date(now + 365 * day).toISOString(),
             }, fields))
             device("SEC_DEV_1", { deviceName: "Security test wall", registrationCodeHash: ec.user.singleUseCodeHash(DEVICE_CODE.replace(/-/g, "")),
@@ -525,8 +525,8 @@ feature("the shared device fixtures", {
                 redeemedDate: new Date(now).toISOString(), rotatedDate: new Date(now - day - 60000).toISOString(),
                 lastSeenDate: new Date(now).toISOString() })
             return {
-                pending: one("moqui.security.DeviceCredential", { deviceId: "SEC_DEV_1" }),
-                revoked: one("moqui.security.DeviceCredential", { deviceId: "SEC_DEV_REVOKED" }),
+                pending: one("moqui.security.DeviceCredential", { deviceCredentialId: "SEC_DEV_1" }),
+                revoked: one("moqui.security.DeviceCredential", { deviceCredentialId: "SEC_DEV_REVOKED" }),
             }
         } finally {
             ec.artifactExecution.enableAuthz()

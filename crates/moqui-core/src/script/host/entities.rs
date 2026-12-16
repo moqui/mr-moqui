@@ -47,6 +47,7 @@ pub(super) static PATHS: &[Path] = &[
     Path::function("ec.entity.find", &FIND_FN),
     Path::function("ec.entity.findOneXml", &FIND_ONE_XML),
     Path::function("ec.entity.makeValue", &MAKE_VALUE),
+    Path::function("ec.entity.lockGrantPeriods", &LOCK_GRANT_PERIODS),
     Path::function("ec.entity.startTxCacheDb", &START_TX_CACHE_DB),
     Path::function("ec.entity.stopTxCache", &STOP_TX_CACHE),
     Path::function("ec.entity.isTxCacheActive", &IS_TX_CACHE_ACTIVE),
@@ -72,6 +73,7 @@ static FIND_ONE_XML: Method = method!(
     find_one_xml
 );
 static MAKE_VALUE: Method = method!("ec.entity", "makeValue", [Text], make_value);
+static LOCK_GRANT_PERIODS: Method = method!("ec.entity", "lockGrantPeriods", [Text, Text, Text], lock_grant_periods);
 static START_TX_CACHE_DB: Method = method!("ec.entity", "startTxCacheDb", [Bool], start_tx_cache_db);
 static STOP_TX_CACHE: Method = method!("ec.entity", "stopTxCache", [], stop_tx_cache);
 static IS_TX_CACHE_ACTIVE: Method = method!("ec.entity", "isTxCacheActive", [], None, leaf, is_tx_cache_active);
@@ -554,6 +556,16 @@ fn make_value(call: &mut Call<'_>) -> Result<Ret, HostError> {
     let name = call.text_or_empty(0);
     let value = entity_facade()?.make_value(&name).map_err(lib)?;
     Ok(Ret::Value(value_of(value)))
+}
+
+/// `ec.entity.lockGrantPeriods(entityName, ownerId, subjectId)`: lock the pair before a service
+/// reads its current grant for update ([`EntityFacade::lock_grant_periods`]).
+fn lock_grant_periods(call: &mut Call<'_>) -> Result<Ret, HostError> {
+    let (entity, owner, subject) = (call.text_or_empty(0), call.text_or_empty(1), call.text_or_empty(2));
+    entity_facade()?
+        .lock_grant_periods(&entity, &owner, &subject)
+        .map_err(lib)?;
+    Ok(Ret::Undefined)
 }
 
 /// `ec.entity.startTxCacheDb(hold)`: enter sim on this thread, as Java's `TransactionCacheDb`. Only `hold=true` exists;
@@ -1958,6 +1970,7 @@ fn value_set_fields(call: &mut Call<'_>) -> Result<Ret, HostError> {
             Ok(entity
                 .fields
                 .iter()
+                .filter(|field| !field.is_creation_stamp())
                 .map(|field| (field.name.clone(), field.is_pk))
                 .collect::<Vec<_>>())
         })

@@ -248,7 +248,7 @@ along with this software (see the LICENSE.md file). If not, see
     <transition name="gridInfo" method="get" read-only="true" begin-transaction="false">
         <actions><script><![CDATA[
             const term = String(context.term || '').toLowerCase()
-            const names = term ? ec.entity.getAllEntityNames().filter((name) => String(name).toLowerCase().includes(term)).slice(0, 50) : []
+            const names = term ? ec.entity.getAllEntityNames(null, true).filter((name) => String(name).toLowerCase().includes(term)).slice(0, 50) : []
             let related = null
             const name = String(context.entityName || '')
             try {

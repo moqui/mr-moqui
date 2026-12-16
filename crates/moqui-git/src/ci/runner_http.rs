@@ -219,7 +219,7 @@ fn job_of(entity: &EntityFacade, bearer: &str, job_run_id: &str) -> Result<(Enti
         return Err(Refused::new(429, "too many requests of this job in a minute"));
     }
     let _rows = crate::rows_guard();
-    let job = super::one(entity, JOB_RUN, "jobRunId", &auth.job_run_id)?
+    let job = super::one(entity, JOB_RUN, "gitJobRunId", &auth.job_run_id)?
         .ok_or_else(|| Refused::new(410, "the job run is gone"))?;
     let run = super::one(entity, PIPELINE_RUN, "pipelineRunId", &auth.pipeline_run_id)?
         .ok_or_else(|| Refused::new(410, "the pipeline run is gone"))?;
@@ -227,7 +227,7 @@ fn job_of(entity: &EntityFacade, bearer: &str, job_run_id: &str) -> Result<(Enti
         super::set_fields(
             entity,
             JOB_RUN,
-            "jobRunId",
+            "gitJobRunId",
             &auth.job_run_id,
             Some("running"),
             vec![("lastContactDate", moqui_core::user::now_value())],
@@ -239,7 +239,7 @@ fn job_of(entity: &EntityFacade, bearer: &str, job_run_id: &str) -> Result<(Enti
 /// `GET jobs/<id>/job`: what the runner needs to run the job.
 fn get_job(entity: &EntityFacade, run: &EntityValue, job: &EntityValue) -> Result<serde_json::Value, Refused> {
     let _rows = crate::rows_guard();
-    let spec: serde_json::Value = serde_json::from_str(&field(job, "jobSpec").unwrap_or_default())
+    let spec: serde_json::Value = serde_json::from_str(&field(job, "jobSpecJson").unwrap_or_default())
         .map_err(|err| Refused::new(500, format!("the job's plan does not read: {err}")))?;
     let repository = field(run, "repositoryId").unwrap_or_default();
     let server = field(job, "runnerPoolId")
@@ -258,7 +258,7 @@ fn get_job(entity: &EntityFacade, run: &EntityValue, job: &EntityValue) -> Resul
     let commit = field(run, "commitId").unwrap_or_default();
     let ref_name = field(run, "refName").unwrap_or_default();
     Ok(json!({
-        "jobRunId": field(job, "jobRunId"),
+        "jobRunId": field(job, "gitJobRunId"),
         "pipelineRunId": field(run, "pipelineRunId"),
         "runNum": long(run, "runNum"),
         "repositoryId": repository,
@@ -310,7 +310,10 @@ fn post_step(
     };
     let Some(mut step) = entity
         .find(JOB_STEP)?
-        .eq("jobRunId", Value::string(field(job, "jobRunId").unwrap_or_default()))
+        .eq(
+            "gitJobRunId",
+            Value::string(field(job, "gitJobRunId").unwrap_or_default()),
+        )
         .eq("stepSeq", int(seq))
         .one()?
     else {
@@ -416,7 +419,7 @@ fn post_result(
         Some("error") => "error",
         _ => return Err(Refused::new(400, "status is success, failure or error")),
     };
-    let job_run_id = field(job, "jobRunId").unwrap_or_default();
+    let job_run_id = field(job, "gitJobRunId").unwrap_or_default();
     // the message is shown with the job as its log is, so the job's secrets are masked in it as in the log; when they
     // cannot be read it is left out, and the job still ends (SEC-GIT-08)
     let message: Option<String> = body["message"].as_str().and_then(|message| {

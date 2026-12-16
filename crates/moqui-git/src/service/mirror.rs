@@ -101,7 +101,7 @@ fn yes_no(parameters: &Parameters, key: &str) -> Result<Option<&'static str>, St
 /// of the URL, its path too, of `username` or of the host key) needs the credential again in the same call, or
 /// `clearCredential`: a user who may edit the mirror does not send the stored credential to a host, or a repository on
 /// the same host, of their own. Who
-/// gives a credential (or makes the mirror) is its `createdByUserId`, whose right its pushes are held to unless it was
+/// gives a credential (or makes the mirror) is its `credentialUserId`, whose right its pushes are held to unless it was
 /// given with authorization disabled (`storedAuthzDisabled`). A new or re-enabled mirror is pushed soon (its
 /// `nextAttemptDate` is now). Out: `mirrorId`.
 fn store_mirror(parameters: &Parameters, facade: &EntityFacade) -> Out {
@@ -138,7 +138,7 @@ fn store_mirror(parameters: &Parameters, facade: &EntityFacade) -> Out {
     };
     let fingerprint = text(parameters, "hostKeyFingerprint")
         .map(|value| value.trim().to_string())
-        .or_else(|| existing.as_ref().and_then(|row| field(row, "hostKeyFingerprint")));
+        .or_else(|| existing.as_ref().and_then(|row| field(row, "hostKeyHash")));
     if matches!(target, mirror::MirrorUrl::Ssh(_)) && fingerprint.is_none() {
         add_error("hostKeyFingerprint is required for an ssh URL (SHA256:...)");
         return none();
@@ -179,7 +179,7 @@ fn store_mirror(parameters: &Parameters, facade: &EntityFacade) -> Out {
         // any change of the URL: on one host the same token reaches other repositories, a user's own among them
         let moved = field(row, "url").unwrap_or_default().trim() != url
             || username_now != field(row, "username")
-            || fingerprint != field(row, "hostKeyFingerprint");
+            || fingerprint != field(row, "hostKeyHash");
         if moved && field(row, "credential").is_some() && credential.is_none() && !clear_credential {
             add_error(
                 "the mirror's credential goes only where it was given for: with a new URL, user or host key give the \
@@ -205,9 +205,10 @@ fn store_mirror(parameters: &Parameters, facade: &EntityFacade) -> Out {
             return none();
         }
     }
+    // the parameter is the interface's `enabled`; the row keeps `disabled` (empty is enabled)
     let was_enabled = existing
         .as_ref()
-        .is_none_or(|row| field(row, "enabled").as_deref() != Some("N"));
+        .is_none_or(|row| field(row, "disabled").as_deref() != Some("Y"));
     let creating = existing.is_none();
     let mut row = match existing {
         Some(row) => row,
@@ -228,13 +229,13 @@ fn store_mirror(parameters: &Parameters, facade: &EntityFacade) -> Out {
     } else if parameters.contains_key("username") {
         row.set("username", opt(text(parameters, "username")));
     }
-    row.set("hostKeyFingerprint", opt(fingerprint));
+    row.set("hostKeyHash", opt(fingerprint));
     row.set("refPattern", opt(pattern.filter(|pattern| !pattern.is_empty())));
     if let Some(value) = delete_refs.or(creating.then_some("N")) {
         row.set("deleteRefs", Value::string(value));
     }
-    if let Some(value) = enabled.or(creating.then_some("Y")) {
-        row.set("enabled", Value::string(value));
+    if let Some(value) = enabled {
+        row.set("disabled", if value == "N" { Value::string("Y") } else { Value::Null });
     }
     let given = credential.is_some() && !clear_credential;
     if let Some(credential) = credential.filter(|_| !clear_credential) {
@@ -243,7 +244,7 @@ fn store_mirror(parameters: &Parameters, facade: &EntityFacade) -> Out {
     // the credential rides on the right of who gave it: checked again at each push (crate::mirror)
     if creating || given {
         row.set(
-            "createdByUserId",
+            "credentialUserId",
             moqui_core::user::current_user_id()
                 .ok()
                 .flatten()
@@ -312,21 +313,28 @@ fn find_mirrors(parameters: &Parameters, facade: &EntityFacade) -> Out {
                 "repositoryId",
                 "url",
                 "username",
-                "hostKeyFingerprint",
                 "refPattern",
                 "deleteRefs",
-                "enabled",
                 "lastPushDate",
+                "lastAttemptDate",
                 "lastResult",
                 "lastError",
                 "nextAttemptDate",
                 "attemptCount",
                 "createdByUserId",
+                "credentialUserId",
                 "storedAuthzDisabled",
                 "createdDate",
             ] {
                 entry.insert(name.to_string(), row.get(name).cloned().unwrap_or(Value::Null));
             }
+            // the interface's names: the host key pinned and `enabled` (the row's `disabled` inverted)
+            entry.insert(
+                "hostKeyFingerprint".to_string(),
+                row.get("hostKeyHash").cloned().unwrap_or(Value::Null),
+            );
+            let disabled = field(row, "disabled").as_deref() == Some("Y");
+            entry.insert("enabled".to_string(), Value::string(if disabled { "N" } else { "Y" }));
             entry.insert(
                 "hasCredential".to_string(),
                 Value::Bool(field(row, "credential").is_some()),

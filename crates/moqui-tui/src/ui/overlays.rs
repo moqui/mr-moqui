@@ -150,23 +150,43 @@ pub fn draw(paint: &mut Painter, session: &Session, breakpoints: &Breakpoints, c
             Overlay::Confirm(confirm) => {
                 let (title, mut lines) = match &confirm.kind {
                     ConfirmKind::Leave => ("Confirm", vec!["Leave without saving the changes?".to_string()]),
-                    ConfirmKind::Ask(text) => ("Confirm", vec![text.clone()]),
+                    ConfirmKind::Ask(text) => {
+                        let width = usize::from(canvas.width).saturating_sub(6).min(76);
+                        ("Confirm", crate::layout::wrap(text, width))
+                    }
+                    ConfirmKind::Approval(card) if card.plan.is_some() => ("Review the plan", card.lines.clone()),
                     ConfirmKind::Approval(card) => ("Assist asks to", card.lines.clone()),
                 };
                 // The choices as buttons, the chosen one reversed as a focused button is everywhere else.
                 let choices: Vec<String> = confirm.choices().iter().map(|choice| format!("[ {choice} ]")).collect();
                 lines.push(String::new());
-                lines.push(choices.join("  "));
+                // one under the other where a row of them is wider than the screen
+                let row = choices.join("  ");
+                let stacked = display_width(&row) + 4 > usize::from(canvas.width);
+                if stacked {
+                    lines.extend(choices.iter().cloned());
+                } else {
+                    lines.push(row);
+                }
                 let rect = small_box(paint, canvas, title, &lines);
-                let y = rect.y + u16::try_from(lines.len()).unwrap_or(u16::MAX);
-                if y + 1 < rect.y + rect.height {
+                let last = rect.y + u16::try_from(lines.len()).unwrap_or(u16::MAX);
+                let mut y = if stacked {
+                    last - u16::try_from(choices.len() - 1).unwrap_or(0)
+                } else {
+                    last
+                };
+                if last + 1 < rect.y + rect.height {
                     let mut x = rect.x + 2;
                     let right = rect.x + rect.width.saturating_sub(2);
                     for (at, (choice, button)) in confirm.choices().iter().zip(&choices).enumerate() {
                         let room = usize::from(right.saturating_sub(x));
                         let look = Look::role(Role::Primary).focused(*choice == confirm.choice());
                         paint.target(Target::ConfirmChoice(at), |paint| paint.fixed(x, y, button, look, room));
-                        x = x.saturating_add(u16::try_from(display_width(button) + 2).unwrap_or(u16::MAX));
+                        if stacked {
+                            y += 1;
+                        } else {
+                            x = x.saturating_add(u16::try_from(display_width(button) + 2).unwrap_or(u16::MAX));
+                        }
                     }
                 }
             }

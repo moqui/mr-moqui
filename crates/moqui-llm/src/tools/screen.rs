@@ -80,6 +80,31 @@ impl AgentTool for ScreenTool {
         &self.0
     }
 
+    /// What it does, in the order it is done: the press on the page it opens, else the page; the fields it fills, by
+    /// name only.
+    fn title(&self, args: &Json) -> Option<String> {
+        let text = |key| super::title::text(args, key);
+        let mut did: Vec<String> = Vec::new();
+        if let Some(fields) = args
+            .get("set")
+            .and_then(Json::as_object)
+            .filter(|fields| !fields.is_empty())
+        {
+            let names: Vec<String> = fields.keys().cloned().collect();
+            did.push(format!("fill {}", super::title::names(&names, 3)));
+        }
+        did.extend(text("find").map(|words| format!("find \"{words}\"")));
+        did.extend(text("do").map(str::to_string));
+        did.extend(text("key").map(|keys| format!("keys {keys}")));
+        let did = did.join(", ");
+        Some(match (did.is_empty(), text("go")) {
+            (true, Some(path)) => path.to_string(),
+            (false, Some(path)) => format!("{did} on {path}"),
+            (true, None) => "read the screen".to_string(),
+            (false, None) => did,
+        })
+    }
+
     fn call(&self, ctx: &mut TurnContext<'_>, args: Json) -> ToolOutcome {
         let Some(sessions) = screen::sessions() else {
             return ToolOutcome::Failed("screens are not available on this server".to_string());
@@ -216,6 +241,7 @@ impl AgentTool for ScreenTool {
                     json!({"ok": answer.ok, "path": answer.path, "parameters": answer.parameters,
                     "title": answer.title}),
                 ),
+                ..ToolResult::default()
             }),
         }
     }
@@ -296,6 +322,7 @@ fn refused(answer: &ScreenAnswer, why: &str) -> ToolOutcome {
             json!({"ok": false, "path": answer.path, "parameters": answer.parameters, "title": answer.title,
             "approval": "refused"}),
         ),
+        ..ToolResult::default()
     })
 }
 
@@ -369,6 +396,7 @@ fn held_write(
     match approval::request(ctx, &request) {
         Requested::Pause(pause) => ToolOutcome::Pause(pause),
         Requested::Refused(why) => refused(answer, &why),
+        Requested::Denied(why) => ToolOutcome::Failed(why),
         Requested::Approved(grant) => {
             // a background agent's policy approved it: it runs now
             let view = factory
@@ -514,6 +542,10 @@ fn approval_request(answer: &ScreenAnswer, write: &PendingWrite) -> ApprovalRequ
         record_refs: json!({"path": write.path, "parameters": write.parameters}),
         preview: PreviewMode::OnDemand,
         handoff,
+        always_asks: false,
+        plan_allows: None,
+        asks: None,
+        facts: json!({"screen": write.path, "transition": transition, "service": write.held.get("service")}),
     }
 }
 
@@ -577,7 +609,10 @@ fn execute(ctx: &mut TurnContext<'_>, factory: &ExecutionContextFactory, view: &
         run_id: ctx.run.map(|run| run.run_id.clone()),
     };
     match sessions.execute_approved(&session_id, &owner, &write, &screen_grant) {
-        Ok(answer) => {
+        Ok(mut answer) => {
+            // a save may answer with a secret it made, in a message ("token: …"): the user reads it in their own page
+            let llm = crate::facade(factory);
+            answer.text = super::title::without_secrets(&answer.text, &llm.conf().content_log.redact_keys);
             approval::finish(
                 ctx,
                 &grant.approval_id,
@@ -602,6 +637,7 @@ fn execute(ctx: &mut TurnContext<'_>, factory: &ExecutionContextFactory, view: &
                     json!({"ok": answer.ok, "path": answer.path, "parameters": answer.parameters, "title": answer.title,
                     "approval": if answer.ok { "executed" } else { "failed" }, "approvalId": grant.approval_id}),
                 ),
+                ..ToolResult::default()
             })
         }
         Err(error) => {

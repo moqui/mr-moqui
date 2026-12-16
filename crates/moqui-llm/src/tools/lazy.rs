@@ -45,7 +45,7 @@ use moqui_core::service::call::ToolService;
 const FIND: &str = "find_tools";
 const TOOL_CALL: &str = "moqui.agent.AgentToolCall";
 const DESCRIBE: &str = "describe_tools";
-const RUN: &str = "run_tool";
+pub(super) const RUN: &str = "run_tool";
 
 /// The most names one `describe_tools` call describes.
 const DESCRIBE_MAX: usize = 8;
@@ -209,6 +209,14 @@ impl Default for DescribeTools {
 impl AgentTool for DescribeTools {
     fn spec(&self) -> &ToolSpec {
         &self.0
+    }
+
+    fn title(&self, args: &Json) -> Option<String> {
+        let names: Vec<String> = match args.get("names")? {
+            Json::Array(names) => names.iter().filter_map(Json::as_str).map(str::to_string).collect(),
+            other => vec![other.as_str()?.to_string()],
+        };
+        Some(super::title::names(&names, DESCRIBE_MAX))
     }
 
     fn call(&self, ctx: &mut TurnContext<'_>, args: Json) -> ToolOutcome {
@@ -444,6 +452,18 @@ impl AgentTool for RunTool {
         }
     }
 
+    /// As the tool it names says.
+    fn runs_again(&self, args: &Json) -> bool {
+        let (Some(name), Some(parameters)) = (args["name"].as_str().map(str::trim), parameters_of(args)) else {
+            return false;
+        };
+        // a service's write has its approval, which keeps it from running again
+        super::registered()
+            .iter()
+            .find(|tool| tool.spec().name == name)
+            .is_none_or(|tool| super::runs_again(tool.as_ref(), &parameters))
+    }
+
     fn resume(&self, ctx: &mut TurnContext<'_>, args: Json, input: &ToolInput) -> ToolOutcome {
         let facade = match facade() {
             Ok(facade) => facade,
@@ -459,7 +479,7 @@ impl AgentTool for RunTool {
                 // refused since the call paused (turned off by the user, or no longer this agent's): nothing runs
                 // only what would run is refused: an approved call or another pause's answer; a rejection, an expiry or
                 // a hand-off goes on to the tool's own answer
-                let view = if entry.allowed {
+                let view = if entry.allowed || input.kind == "wait" {
                     None
                 } else {
                     approval::for_call(ctx).ok().flatten()
@@ -559,7 +579,7 @@ fn claim(ctx: &TurnContext<'_>, entry: &Entry) -> Result<(), ToolError> {
             if let Some(limit) = limit {
                 let before = facade
                     .find(TOOL_CALL)?
-                    .eq("runId", Value::string(&run.run_id))
+                    .eq("agentRunId", Value::string(&run.run_id))
                     .eq("catalogToolName", Value::string(&entry.name))
                     .disable_authz()
                     .list()?
@@ -599,6 +619,22 @@ fn claim(ctx: &TurnContext<'_>, entry: &Entry) -> Result<(), ToolError> {
     }
 }
 
+/// The parameters of a call of run_tool: an object, given as one or as its JSON text; none for neither.
+fn parameters_of(args: &Json) -> Option<Json> {
+    match args.get("parameters") {
+        None | Some(Json::Null) => Some(json!({})),
+        Some(Json::Object(map)) => Some(Json::Object(map.clone())),
+        Some(Json::String(text)) => serde_json::from_str::<Json>(text).ok().filter(Json::is_object),
+        Some(_) => None,
+    }
+}
+
+/// The tool a call of `run_tool` names and its parameters; `None` for another tool's call.
+pub(super) fn named(tool: &str, args: &Json) -> Option<(String, Json)> {
+    let name = args["name"].as_str().filter(|_| tool == RUN)?;
+    Some((name.trim().to_string(), parameters_of(args)?))
+}
+
 /// The entry `args` name and its parameters as an object, or the error the model reads: no name, not in the catalog,
 /// not one this agent may run.
 fn prepare(ctx: &TurnContext<'_>, args: &Json) -> Result<(Entry, Json), ToolError> {
@@ -609,25 +645,12 @@ fn prepare(ctx: &TurnContext<'_>, args: &Json) -> Result<(Entry, Json), ToolErro
         .map(str::trim)
         .filter(|name| !name.is_empty())
         .ok_or_else(|| ToolError::new("no_name", "Call run_tool with name, a tool name from find_tools."))?;
-    let parameters = match args.get("parameters") {
-        None | Some(Json::Null) => json!({}),
-        Some(Json::Object(map)) => Json::Object(map.clone()),
-        Some(Json::String(text)) => match serde_json::from_str::<Json>(text) {
-            Ok(Json::Object(map)) => Json::Object(map),
-            _ => {
-                return Err(ToolError::new(
-                    "arguments",
-                    "parameters must be a JSON object of parameter names and values.",
-                ))
-            }
-        },
-        Some(_) => {
-            return Err(ToolError::new(
-                "arguments",
-                "parameters must be a JSON object of parameter names and values.",
-            ))
-        }
-    };
+    let parameters = parameters_of(args).ok_or_else(|| {
+        ToolError::new(
+            "arguments",
+            "parameters must be a JSON object of parameter names and values.",
+        )
+    })?;
     let catalog = catalog_of(ctx, &facade)?;
     let Some(entry) = catalog.get(name) else {
         return Err(unknown(name, &catalog));
@@ -646,6 +669,27 @@ fn prepare(ctx: &TurnContext<'_>, args: &Json) -> Result<(Entry, Json), ToolErro
         ));
     }
     Ok((entry.clone(), parameters))
+}
+
+/// The service tool `call` (`{name, parameters}`) would run, checked as `run_tool` checks it, for a sim run
+/// ([`super::plan_try`]): its name in the catalog, its service and the parameters the service gets.
+pub(super) fn sim_call(
+    ctx: &TurnContext<'_>,
+    call: &Json,
+) -> Result<(String, String, BTreeMap<String, Value>), ToolError> {
+    let (entry, parameters) = prepare(ctx, call)?;
+    let Target::Service(exposure) = &entry.target else {
+        return Err(ToolError::new(
+            "not_in_sim",
+            format!("{} is not a service tool, so it cannot be tried.", entry.name),
+        ));
+    };
+    let checked = check_call(ctx, &entry, exposure, &parameters)?;
+    // a record that is not there may be one an earlier call makes: the sim says
+    entity_target(&facade()?, &checked.service, &entry.name, &checked.cleaned)
+        .map(|_| ())
+        .or_else(|error| if error.code == "not_found" { Ok(()) } else { Err(error) })?;
+    Ok((entry.name.clone(), exposure.service_name.clone(), checked.cleaned))
 }
 
 /// Call an add-on tool of the catalog as itself: a READ under a fence of its own, a write with the fence lifted (it asks
@@ -669,6 +713,10 @@ fn run_add_on(
         .ignored(repaired.ignored)
         .outcome();
     }
+    if let Some(refused) = input.is_none().then(|| approval::mode::before(ctx, tool)).flatten() {
+        return refused;
+    }
+    ctx.approvals.inner_tool = Some(entry.name.clone());
     let call = |ctx: &mut TurnContext<'_>| match input {
         Some(input) => tool.resume(ctx, repaired.args.clone(), input),
         None => tool.call(ctx, repaired.args.clone()),
@@ -718,8 +766,22 @@ struct Checked {
 }
 
 /// The precheck of a service call: the parameters repaired against the tool's schema, date phrases resolved in the
-/// user's time zone, then validated and converted as the service does; the user's permission.
+/// user's time zone, then validated and converted as the service does; the user's permission; and the record an
+/// entity-auto write names.
 fn check_service(
+    ctx: &TurnContext<'_>,
+    entry: &Entry,
+    exposure: &catalog::Exposure,
+    parameters: &Json,
+) -> Result<Checked, ToolError> {
+    let mut checked = check_call(ctx, entry, exposure, parameters)?;
+    // Check permission before the row lookup, so a refused tool is not an existence oracle.
+    checked.record = entity_target(&facade()?, &checked.service, &entry.name, &checked.cleaned)?;
+    Ok(checked)
+}
+
+/// [`check_service`] but for the record.
+fn check_call(
     ctx: &TurnContext<'_>,
     entry: &Entry,
     exposure: &catalog::Exposure,
@@ -773,12 +835,10 @@ fn check_service(
             ));
         }
     }
-    // Check permission before the row lookup, so a refused tool is not an existence oracle.
-    let record = entity_target(&facade, &service, &entry.name, &cleaned)?;
     Ok(Checked {
         service,
         cleaned,
-        record,
+        record: None,
         ignored: repaired.ignored,
         resolved,
     })
@@ -908,6 +968,12 @@ fn run_service(
     exposure: &catalog::Exposure,
     parameters: &Json,
 ) -> ToolOutcome {
+    if let Some(refused) = (!entry.classification.is_read())
+        .then(|| approval::mode::refuse(ctx))
+        .flatten()
+    {
+        return refused;
+    }
     let checked = match check_service(ctx, entry, exposure, parameters) {
         Ok(checked) => checked,
         Err(error) => return error.outcome(),
@@ -954,6 +1020,7 @@ fn run_service(
     match approval::request(ctx, &request) {
         Requested::Pause(pause) => ToolOutcome::Pause(pause),
         Requested::Refused(why) => ToolError::new("not_allowed", why).outcome(),
+        Requested::Denied(why) => ToolOutcome::Failed(why),
         Requested::Approved(grant) => {
             // a background agent's policy approved it: it runs now
             match crate::run::quietly(|| approval::load(&facade, &grant.approval_id))
@@ -1048,6 +1115,7 @@ fn approval_request(
         .unwrap_or_else(|| json!({}));
     snapshot["lockVersion"] = json!(exposure.lock_version);
     snapshot["tool"] = json!(entry.name);
+    let facts = json!({"tool": entry.name, "entity": record.as_ref().map(|record| &record.entity), "recordIsThere": record.is_some()});
     ApprovalRequest {
         target_kind: TargetKind::Service,
         target_name: checked.service.name().to_string(),
@@ -1066,6 +1134,10 @@ fn approval_request(
         snapshot,
         preview: exposure.preview,
         handoff: None,
+        always_asks: false,
+        plan_allows: None,
+        asks: None,
+        facts,
     }
 }
 
@@ -1398,7 +1470,11 @@ fn answer(
     if ran.is_err() && !text.starts_with("The user") {
         return ToolOutcome::Failed(text);
     }
-    ToolOutcome::Done(ToolResult { text, data: Some(data) })
+    ToolOutcome::Done(ToolResult {
+        text,
+        data: Some(data),
+        ..ToolResult::default()
+    })
 }
 
 crate::submit_tool!(FindTools);

@@ -17,14 +17,14 @@ along with this software (see the LICENSE.md file). If not, see
     notification, and the maps.overture readiness provider. Nothing is imported until an administrator acknowledges a
     theme's license and starts a run. -->
 <entity-facade-xml type="seed">
-    <moqui.maps.OvertureTheme themeId="PLACES" themeName="Overture places" overtureTheme="places" overtureType="place"
+    <moqui.maps.OvertureTheme overtureThemeId="PLACES" themeName="Overture places" overtureTheme="places" overtureType="place"
             description="Named places with their categories (basic_category, taxonomy) for local search: businesses, landmarks and points of interest of a region. Not addresses, and not a record of any party or facility."
             licenseName="By source: CDLA Permissive 2.0 (Meta, Microsoft and others), Apache 2.0 (Foursquare), CC0 1.0 (AllThePlaces)"
             licenseUrl="https://docs.overturemaps.org/attribution/#places"
             attribution="Overture Maps Foundation (overturemaps.org): places from Meta, Microsoft, PinMeTo and others (CDLA Permissive 2.0), Foursquare (Apache 2.0; its NOTICE applies) and AllThePlaces (CC0 1.0)"
             licenses="CDLA-Permissive-2.0,Apache-2.0,CC0-1.0"
             obligations="Search results name each place's source datasets and licenses, and the search names Overture Maps Foundation. Apache 2.0 asks that Foursquare's NOTICE go with any copy of its data given to others."/>
-    <moqui.maps.OvertureTheme themeId="BUILDINGS" themeName="Overture buildings" overtureTheme="buildings" overtureType="building"
+    <moqui.maps.OvertureTheme overtureThemeId="BUILDINGS" themeName="Overture buildings" overtureTheme="buildings" overtureType="building"
             description="Building footprints of a region, drawn as a map layer of vector tiles made on this server. Footprints do not establish legal property boundaries."
             licenseName="ODbL 1.0 (OpenStreetMap, Microsoft ML Buildings), with CC BY 4.0 sources (Esri Community Maps, Google Open Buildings)"
             licenseUrl="https://docs.overturemaps.org/attribution/#buildings"
@@ -37,7 +37,7 @@ along with this software (see the LICENSE.md file). If not, see
         acknowledgement covers none of them at first (no licenses here, so a reload of this data keeps those acknowledged): a
         region's first run waits for review with the licenses its sources name, and each is acknowledged by an administrator
         who has read its terms. -->
-    <moqui.maps.OvertureTheme themeId="ADDRESSES" themeName="Overture addresses" overtureTheme="addresses" overtureType="address"
+    <moqui.maps.OvertureTheme overtureThemeId="ADDRESSES" themeName="Overture addresses" overtureTheme="addresses" overtureType="address"
             description="Address points of a region (street, number, unit, postal code, locality) for the local address search: a geocoder of this server that asks no outside service. Alpha data of partial coverage: a region may have none or some of its addresses, many without a postal code, and a point may be an entrance, a building or parcel centre or a position on the road, which the data does not say. Not a postal-code directory."
             licenseName="By source, varying by country and dataset (open data licenses such as CC0 1.0 and CC BY 4.0, national public domain, and sources Overture marks proprietary): each is reviewed when a run first finds it"
             licenseUrl="https://docs.overturemaps.org/attribution/#addresses"

@@ -138,3 +138,60 @@ feature("the owner opens a recurring board after early arrivals and revocation e
         r.reissued && r.clean
     }
 })
+
+feature("a leg of a call of one's own opens no board of another call: not its grant, its image, nor an upload", {
+    when() {
+        ec.user.internalLoginUser("john.doe")
+        const calls = "org.moqui.call.CallServices."
+        const wiki = "org.moqui.resource.WikiServices."
+        const boards = "org.moqui.call.MeetingBoardServices."
+        const service = (name, params) => {
+            const result = grantCall(name, params)
+            if (result.error) throw Error(name + ": " + result.error)
+            return result
+        }
+        const outsider = "BOARD_OUTSIDER"
+        service("create#moqui.security.UserAccount", {userId: outsider, username: "board.outsider", userFullName: "Board outsider"})
+        service(calls + "register#MediaNode", {instanceId:"board-other-spec", mediaAddress:"127.0.0.1:20104"})
+        // a link's meeting has no chat room, whose members alone would otherwise see its boards
+        const {callLinkId} = service(calls + "create#CallLink", {name:"Closed meeting", policy:"link"})
+        const theirs = service(calls + "open#CallLink", {callLinkId})
+        const {wikiPageId} = service(calls + "create#MeetingBoard", {callSessionId:theirs.callSessionId, pageName:"Closed doors"})
+        ec.artifactExecution.disableAuthz()
+        const row = ec.entity.makeValue("moqui.call.CallBoard")
+        row.setFields({callSessionId:theirs.callSessionId, wikiPageId, openedByUserId:ec.user.userId, openedDate:ec.user.nowTimestamp,
+            memberCanEdit:"Y", guestCanEdit:"Y"}, true, null, null)
+        row.create()
+        const file = name => uploadedFile(name, "pixels", "image/png")
+        const image = (keys, params) => grantCall(boards + "access#MeetingBoardImage", {wikiPageId, ...keys, ...params})
+        const own = {callSessionId:theirs.callSessionId, callLegId:theirs.callLegId}
+        const member = {upload: image(own, {attachmentFile:file("plan.png")}), read: image(own, {filename:"plan.png"})}
+
+        ec.user.internalLoginUser("board.outsider")
+        const {chatRoomId} = service("org.moqui.chat.ChatServices.create#Room", {roomName:"My own", roomTypeEnumId:"CrtPrivate"})
+        const mine = service(calls + "start#Call", {chatRoomId})
+        // the other call, with the leg the outsider has in their own
+        const mixed = {callSessionId:theirs.callSessionId, callLegId:mine.callLegId}
+        const asked = {
+            grant: grantCall(boards + "get#MeetingBoardGrant", {wikiPageId, ...mixed, userId:outsider}),
+            read: image(mixed, {filename:"plan.png"}),
+            location: image(mixed, {filename:"plan.png", locationOnly:true}),
+            upload: image(mixed, {attachmentFile:file("planted.png")}),
+            // and the other call's own leg, which is someone else's
+            theirLeg: grantCall(boards + "get#MeetingBoardGrant", {wikiPageId, ...own, userId:outsider})
+        }
+        ec.user.internalLoginUser("john.doe")
+        const planted = image(own, {filename:"planted.png"})
+        for (const callSessionId of [theirs.callSessionId, mine.callSessionId]) grantCall(calls + "end#Call", {callSessionId})
+        ec.artifactExecution.enableAuthz()
+        return {member, asked, planted}
+    },
+    then(r) {
+        r.member.upload.filename === "plan.png" && r.member.read.base64 === "cGl4ZWxz"
+        !r.asked.grant.canView && !r.asked.grant.canEdit
+        r.asked.read.denied === true && !r.asked.read.base64
+        r.asked.location.denied === true && !r.asked.location.imageLocation
+        r.asked.upload.denied === true && r.planted.denied === true
+        !r.asked.theirLeg.canView
+    }
+})

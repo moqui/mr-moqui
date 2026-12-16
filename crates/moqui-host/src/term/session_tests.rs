@@ -351,43 +351,9 @@ async fn another_users_viewer_keeps_no_session_alive() {
     assert!(apps.attach_as(None, 80, 24, joining("dev", true)).await.is_none());
 }
 
-/// The prompt marks it has seen.
-fn prompts(session: &super::Session) -> usize {
-    session
-        .events_after(0)
-        .iter()
-        .filter(|event| event.kind == "prompt")
-        .count()
-}
-
-async fn until_prompts(session: &super::Session, count: usize) {
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
-    while prompts(session) < count {
-        assert!(
-            tokio::time::Instant::now() < deadline,
-            "{} prompt marks of {count}",
-            prompts(session)
-        );
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
-}
-
-/// An agent sends a quick command, then waits for the prompt: the command has ended and the shell prompted again before
-/// the wait begins, so the wait counts the marks after the input, not only those after it began.
+/// What the program is sent, up to its Enter.
 #[cfg(feature = "devtools")]
-#[tokio::test]
-async fn a_prompt_wait_counts_the_prompt_of_a_command_that_ended_before_it() {
-    use crate::term::drive::{matched, Until};
-    let (_registry, session, mut fake) = session(Kind::Command, 4096, Duration::from_secs(60));
-    let until = Until::parse(Vec::new(), "", true, None, false).unwrap();
-    fake.program.write_all(b"\x1b]133;A\x07$ ").await.unwrap();
-    until_prompts(&session, 1).await;
-    // at the prompt with no input since: a wait waits for the next one
-    assert_eq!(matched(&session, &until, session.last_event(), None), None);
-    session
-        .send_keys("true".to_string(), vec!["Enter".to_string()])
-        .await
-        .unwrap();
+async fn typed_to(fake: &mut Fake) -> String {
     let mut typed = Vec::new();
     while !typed.contains(&b'\r') {
         let mut buf = [0u8; 64];
@@ -397,11 +363,181 @@ async fn a_prompt_wait_counts_the_prompt_of_a_command_that_ended_before_it() {
             .unwrap();
         typed.extend_from_slice(&buf[..read]);
     }
-    fake.program
-        .write_all(b"\x1b]133;C\x07\x1b]133;D;0\x07\x1b]133;A\x07$ ")
+    String::from_utf8(typed).unwrap()
+}
+
+/// `output` written, once the session has taken it.
+#[cfg(feature = "devtools")]
+async fn writes(session: &super::Session, fake: &mut Fake, output: &str) {
+    let count = session.marks(|marks| marks.count()) + output.len() as u64;
+    fake.program.write_all(output.as_bytes()).await.unwrap();
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    while session.marks(|marks| marks.count()) < count {
+        assert!(tokio::time::Instant::now() < deadline, "{output:?} was not read");
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+}
+
+/// One look of `watch`.
+#[cfg(feature = "devtools")]
+async fn looks(
+    session: &super::Session,
+    watch: &mut crate::term::drive::Watch,
+    until: &crate::term::drive::Until,
+) -> Option<&'static str> {
+    let seen = watch.reading(session, until).read(session).await;
+    watch.matched(session, until, seen)
+}
+
+/// An agent sends a quick command, then waits for the prompt: the command has ended and the shell prompted again before
+/// the wait begins, so the wait counts the marks after the input, not only those after it began.
+#[cfg(feature = "devtools")]
+#[tokio::test]
+async fn a_prompt_wait_counts_the_prompt_of_a_command_that_ended_before_it() {
+    use crate::term::drive::{Until, Watch};
+    let (_registry, session, mut fake) = session(Kind::Command, 4096, Duration::from_secs(60));
+    let until = Until::parse(Vec::new(), "", true, None, false).unwrap();
+    writes(&session, &mut fake, "\x1b]133;A\x07$ ").await;
+    // at the prompt with no input since: a wait waits for the next one
+    assert_eq!(looks(&session, &mut Watch::begin(&session, None), &until).await, None);
+    session
+        .send_keys("true".to_string(), vec!["Enter".to_string()])
         .await
         .unwrap();
-    until_prompts(&session, 2).await;
+    typed_to(&mut fake).await;
+    writes(&session, &mut fake, "\x1b]133;C\x07\x1b]133;D;0\x07\x1b]133;A\x07$ ").await;
     // the wait begins now, after the command's prompt
-    assert_eq!(matched(&session, &until, session.last_event(), None), Some("prompt"));
+    assert_eq!(
+        looks(&session, &mut Watch::begin(&session, None), &until).await,
+        Some("prompt")
+    );
+}
+
+/// Two commands with the same end marker: the second's wait is not ended by the first's, still on the screen, nor by
+/// the echo of its own line, and a later slice of the wait sees what came between.
+#[cfg(feature = "devtools")]
+#[tokio::test]
+async fn a_pattern_wait_matches_only_what_came_after_the_last_send() {
+    use crate::term::drive::{Until, Watch};
+    let (_registry, session, mut fake) = session(Kind::Command, 4096, Duration::from_secs(60));
+    let until = Until::parse(Vec::new(), "== EXIT", false, None, false).unwrap();
+    writes(&session, &mut fake, "\x1b]133;A\x07$ ").await;
+    let prompted = Until::parse(Vec::new(), "\\$\\s*$", false, None, false).unwrap();
+    // nothing was sent yet: what is on the screen counts
+    assert_eq!(
+        looks(&session, &mut Watch::begin(&session, None), &prompted).await,
+        Some("pattern")
+    );
+    let line = "make; echo == EXIT 0";
+    for round in 0..2 {
+        session
+            .send_keys(line.to_string(), vec!["Enter".to_string()])
+            .await
+            .unwrap();
+        assert_eq!(typed_to(&mut fake).await, format!("{line}\r"));
+        let mut watch = Watch::begin(&session, None);
+        assert_eq!(
+            looks(&session, &mut watch, &until).await,
+            None,
+            "round {round}: the marker before it"
+        );
+        writes(&session, &mut fake, &format!("{line}\r\n")).await;
+        assert_eq!(
+            looks(&session, &mut watch, &until).await,
+            None,
+            "round {round}: its echo"
+        );
+        writes(&session, &mut fake, "\x1b]133;C\x07built\r\n").await;
+        assert_eq!(looks(&session, &mut watch, &until).await, None);
+        // a caller that waits in slices goes on from where it began
+        let mut next = Watch::begin(&session, Some(watch.from()));
+        writes(&session, &mut fake, "== EXIT 0\r\n\x1b]133;D;0\x07\x1b]133;A\x07$ ").await;
+        assert_eq!(looks(&session, &mut watch, &until).await, Some("pattern"));
+        assert_eq!(looks(&session, &mut next, &until).await, Some("pattern"));
+    }
+}
+
+/// A wait for a status just after a send does not end on the one the command before left.
+#[cfg(feature = "devtools")]
+#[tokio::test]
+async fn a_status_wait_takes_only_a_status_said_after_the_last_send() {
+    use crate::term::drive::{Until, Watch};
+    let (_registry, session, mut fake) = session(Kind::Command, 4096, Duration::from_secs(60));
+    let done = Until::parse(vec!["done".to_string()], "", false, None, false).unwrap();
+    let ran = "\x1b]133;C\x07\x1b]133;D;0\x07\x1b]133;A\x07$ ";
+    writes(&session, &mut fake, ran).await;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    // nothing was sent: the status it has is the answer
+    while looks(&session, &mut Watch::begin(&session, None), &done).await != Some("status") {
+        assert!(tokio::time::Instant::now() < deadline);
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    session
+        .send_keys("make".to_string(), vec!["Enter".to_string()])
+        .await
+        .unwrap();
+    let mut watch = Watch::begin(&session, None);
+    assert_eq!(looks(&session, &mut watch, &done).await, None, "the last command's");
+    // another program's input takes nothing from this wait's
+    session
+        .send_keys(String::new(), vec!["Enter".to_string()])
+        .await
+        .unwrap();
+    let echo = Until::parse(Vec::new(), "make", false, None, false).unwrap();
+    let mut next = Watch::begin(&session, Some(watch.from()));
+    writes(&session, &mut fake, "make\r\n").await;
+    assert_eq!(looks(&session, &mut next, &echo).await, None, "its line's echo");
+    writes(&session, &mut fake, ran).await;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    while looks(&session, &mut watch, &done).await != Some("status") {
+        assert!(tokio::time::Instant::now() < deadline);
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+}
+
+/// A server that started again knows of no send: a wait given its count looks only at what came after it, and not at the
+/// echo of the line typed there.
+#[cfg(feature = "devtools")]
+#[tokio::test]
+async fn a_wait_given_its_count_looks_from_there_though_the_send_is_not_known() {
+    use crate::term::drive::{Until, Watch};
+    let (_registry, session, mut fake) = session(Kind::Command, 4096, Duration::from_secs(60));
+    let until = Until::parse(Vec::new(), "== EXIT", false, None, false).unwrap();
+    writes(&session, &mut fake, "== EXIT 1\r\n\x1b]133;A\x07$ ").await;
+    let from = session.marks(|marks| marks.count());
+    writes(&session, &mut fake, "make; echo == EXIT\r\n\x1b]133;C\x07building\r\n").await;
+    let mut watch = Watch::begin(&session, Some(from));
+    assert_eq!(looks(&session, &mut watch, &until).await, None);
+    writes(&session, &mut fake, "== EXIT 0\r\n").await;
+    assert_eq!(looks(&session, &mut watch, &until).await, Some("pattern"));
+}
+
+/// A run's line is typed only at the prompt, and what it wrote is read from its marks.
+#[cfg(feature = "devtools")]
+#[tokio::test]
+async fn a_line_for_the_prompt_is_not_typed_into_a_running_command() {
+    let (_registry, session, mut fake) = session(Kind::Command, 4096, Duration::from_secs(60));
+    assert!(session.send_line("ls".to_string()).await.is_err(), "no prompt yet");
+    writes(&session, &mut fake, "\x1b]133;A\x07$ ").await;
+    let from = session.send_line("ls".to_string()).await.unwrap();
+    assert!(
+        session.send_line("pwd".to_string()).await.is_err(),
+        "its end is not seen yet"
+    );
+    assert_eq!(typed_to(&mut fake).await, "ls\r");
+    writes(&session, &mut fake, "ls\r\n\x1b]133;C\x07a b\r\n").await;
+    assert!(
+        session.send_line("pwd".to_string()).await.is_err(),
+        "a command is running"
+    );
+    writes(&session, &mut fake, "\x1b]133;D;0\x07\x1b]133;A\x07$ ").await;
+    let (start, end) = session.marks(|marks| {
+        (
+            marks.first('C', from).unwrap().count,
+            marks.first('D', from).unwrap().count,
+        )
+    });
+    let span = session.span(start, Some(end)).await.unwrap();
+    assert_eq!(span.bytes, b"a b\r\n\x1b]133;D;0\x07");
+    assert!(session.send_line("pwd".to_string()).await.is_ok());
 }

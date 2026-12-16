@@ -283,6 +283,7 @@ pub fn write_documents_to_file(
     thru: Option<Timestamp>,
     pretty: bool,
 ) -> Result<usize, Error> {
+    super::fence::check_effect(super::fence::Effect::Resource, &path.display().to_string())?;
     let file = match std::fs::OpenOptions::new().write(true).create_new(true).open(path) {
         Ok(file) => file,
         Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => {
@@ -311,6 +312,7 @@ pub fn write_documents_to_directory(
     thru: Option<Timestamp>,
     pretty: bool,
 ) -> Result<usize, Error> {
+    super::fence::check_effect(super::fence::Effect::Resource, &dir.display().to_string())?;
     if !dir.exists() {
         std::fs::create_dir(dir)
             .map_err(|err| Error::new(format!("could not create {}", dir.display())).with_source(err))?;

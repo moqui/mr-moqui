@@ -26,10 +26,22 @@ use std::net::{SocketAddr, TcpStream};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use moqui_host::{load_data, start_server, LoadFlags};
+use moqui_host::{start_server, LoadFlags};
 
 #[cfg(feature = "test-client")]
 pub mod cdp;
+
+/// [`moqui_host::load_data`] with every data file in: a file that fails is rolled back and reported, and the load goes
+/// on without it, so a test on what is left would fail somewhere else or pass on less than it says.
+pub fn load_data(runtime: &Path, framework: &Path, cluster_dir: &Path, flags: &LoadFlags) -> moqui_host::LoadReport {
+    let report = moqui_host::load_data(runtime, framework, cluster_dir, flags).unwrap();
+    assert!(
+        report.failed_files.is_empty(),
+        "data files failed to load: {:#?}",
+        report.failed_files
+    );
+    report
+}
 
 /// The fixture screen under the plain `html` root.
 pub const FIXTURE: &str = "/System/Access/ArtifactGroupDetail";
@@ -341,9 +353,9 @@ pub fn start_token_route(label: &str) -> Gate {
             ownerUserId="EX_JOHN_DOE"/>
     <moqui.resource.DbResource resourceId="TKR1" filename="tokendrive" isFile="N"/>
     <moqui.resource.DbResource resourceId="TKR2" parentResourceId="TKR1" filename="docs" isFile="N"/>
-    <moqui.resource.ResourceShare shareId="TKS1" driveId="TKD" path="" isDirectory="Y" isLink="Y" linkTokenHash="{}"
+    <moqui.resource.ResourceShare resourceShareId="TKS1" driveId="TKD" path="" isDirectory="Y" isLink="Y" linkTokenHash="{}"
             permissionEnumId="RspView" note="For the gate" createdByUserId="EX_JOHN_DOE" openedCount="0"/>
-    <moqui.resource.ResourceShare shareId="TKS2" driveId="TKD" path="" isDirectory="Y" isLink="Y" linkTokenHash="{}"
+    <moqui.resource.ResourceShare resourceShareId="TKS2" driveId="TKD" path="" isDirectory="Y" isLink="Y" linkTokenHash="{}"
             permissionEnumId="RspView" note="Revoked" createdByUserId="EX_JOHN_DOE" revokedDate="2026-01-01 00:00:00"/>
 </entity-facade-xml>"#,
         hash(LINK_TOKEN),
@@ -485,11 +497,14 @@ pub fn start_with_conf_files_and_links(
 /// environment name and value: HTTPS, which the conf turns on at 8443, a port a running server holds, while a test
 /// binds HTTP on an address of its own; and SSH, which the conf turns on at 2222 on every address (§3.9), so parallel
 /// test servers would contend for it and each would open a port to the network.
-pub const TEST_LISTENERS_OFF: [(&str, &str); 2] = [
+pub const TEST_LISTENERS_OFF: [(&str, &str); 3] = [
     (
         "moqui_conf__webapp_list__webapp__WEBROOT__https_listen_enabled",
         "false",
     ),
+    // with no HTTPS listener, no link or redirect goes to https (the dev conf's https-enabled would send a plain request to
+    // an https port nobody serves)
+    ("moqui_conf__webapp_list__webapp__WEBROOT__https_enabled", "false"),
     ("moqui_conf__ssh_server__enabled", "false"),
 ];
 
@@ -778,7 +793,7 @@ fn seed(runtime: &Path, cluster_dir: &Path, fixtures: &Template, extra_conf: &st
     let base = std::fs::canonicalize(repo_root().join("runtime/components/base")).unwrap();
     // The seed load reads the data directory of each component too: the default themes, the pagination text, the access to the
     // applications list (webroot) and the System and Tools app groups (tools).
-    let seeded = load_data(runtime, &framework, cluster_dir, &LoadFlags::default()).unwrap();
+    let seeded = load_data(runtime, &framework, cluster_dir, &LoadFlags::default());
     assert!(seeded.enumeration > 0, "enumeration {}", seeded.enumeration);
     let demo = base.join("webroot/data/WebrootSecurityDemoData.xml");
     let demo_flags = LoadFlags {
@@ -786,7 +801,7 @@ fn seed(runtime: &Path, cluster_dir: &Path, fixtures: &Template, extra_conf: &st
         data_types: Some(vec!["demo".to_string()]),
         ..LoadFlags::default()
     };
-    load_data(runtime, &framework, cluster_dir, &demo_flags).unwrap();
+    load_data(runtime, &framework, cluster_dir, &demo_flags);
     // The artifact group the screen shows (SYSTEM_APP, from the tools component's own security data) gets a second
     // authorization and a tarpit to list, and its member says N for the pattern flag the tools data leaves empty.
     // The screens of the browser smoke read entities, so ADMIN gets them as an artifact group that passes its authorization on.
@@ -822,7 +837,7 @@ fn seed(runtime: &Path, cluster_dir: &Path, fixtures: &Template, extra_conf: &st
         location: Some(grant.display().to_string()),
         ..LoadFlags::default()
     };
-    load_data(runtime, &framework, cluster_dir, &grant_flags).unwrap();
+    load_data(runtime, &framework, cluster_dir, &grant_flags);
     drop_telemetry(cluster_dir);
 }
 
@@ -1104,7 +1119,7 @@ fn start_seeded_under(
             data_types: data_types.map(|types| types.iter().map(|kind| (*kind).to_string()).collect()),
             ..LoadFlags::default()
         };
-        load_data(&runtime, &framework, &cluster_dir, &extra_flags).unwrap();
+        load_data(&runtime, &framework, &cluster_dir, &extra_flags);
     }
 
     // 0 binds an ephemeral cluster port, so a test run beside another server does not need 8444 free; a gate whose
@@ -1253,13 +1268,16 @@ pub fn exchange(address: SocketAddr, request: &str) -> (u16, Vec<(String, String
     (status, headers, String::from_utf8_lossy(&body).into_owned())
 }
 
-/// [`exchange`] with the body as bytes, for a binary response such as an xlsx render.
+/// [`exchange`] with the bodies as bytes, for a binary upload or a response such as an xlsx render.
 #[allow(dead_code)]
-pub fn exchange_bytes(address: SocketAddr, request: &str) -> (u16, Vec<(String, String)>, Vec<u8>) {
+pub fn exchange_bytes(
+    address: SocketAddr,
+    request: &(impl AsRef<[u8]> + ?Sized),
+) -> (u16, Vec<(String, String)>, Vec<u8>) {
     let mut stream = TcpStream::connect(address).unwrap();
     stream.set_read_timeout(Some(Duration::from_secs(120))).unwrap();
     stream.set_write_timeout(Some(Duration::from_secs(30))).unwrap();
-    stream.write_all(request.as_bytes()).unwrap();
+    stream.write_all(request.as_ref()).unwrap();
     let mut buf = Vec::new();
     let mut tmp = [0_u8; 8192];
     loop {
@@ -1422,4 +1440,18 @@ impl Drop for DirGuard {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.0);
     }
+}
+
+/// The rows of the dev agent and of its tool policy rules, a data file of their own, to put in a test's data.
+#[allow(dead_code)]
+pub fn dev_agent_rows() -> String {
+    [
+        include_str!("../../../../runtime/components/dev/dev-aide/data/DevAideAgentData.xml"),
+        include_str!("../../../../runtime/components/dev/dev-aide/data/DevAideAgentPolicyData.xml"),
+    ]
+    .map(|file| {
+        let start = file.find("<moqui.agent.").unwrap();
+        &file[start..file.rfind("</entity-facade-xml>").unwrap()]
+    })
+    .concat()
 }

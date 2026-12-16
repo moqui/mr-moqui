@@ -84,7 +84,7 @@ pub(crate) fn adapters(entity: &EntityFacade) -> Result<Vec<Adapter>, Error> {
                 property if !property.is_empty() => match property_allowed(&property, true) {
                     Ok(()) => moqui_lib::env::get_property(&property).unwrap_or_default(),
                     Err(why) => {
-                        tracing::warn!(target: crate::incident::AUDIT, adapter = %field(row, "adapterId"), "{why}");
+                        tracing::warn!(target: crate::incident::AUDIT, adapter = %field(row, "recoveryAdapterId"), "{why}");
                         String::new()
                     }
                 },
@@ -98,7 +98,7 @@ pub(crate) fn adapters(entity: &EntityFacade) -> Result<Vec<Adapter>, Error> {
                 })
                 .unwrap_or_default();
             Some(Adapter {
-                id: field(row, "adapterId"),
+                id: field(row, "recoveryAdapterId"),
                 kind,
                 url,
                 status_url: field(row, "statusUrl"),
@@ -146,7 +146,7 @@ pub(crate) fn start(
     now: i64,
 ) -> Result<Option<EntityValue>, Error> {
     let _authz = ec.disable_authz();
-    let decision_id = field(decision, "decisionId");
+    let decision_id = field(decision, "recoveryDecisionId");
     let key = sha256(&format!("recovery-action\n{decision_id}"));
     if let Some(existing) = entity.find(ACTION)?.eq("idempotencyKey", Value::string(&key)).one()? {
         return Ok(Some(existing));
@@ -165,11 +165,18 @@ pub(crate) fn start(
     let token = moqui_core::user::random_string(32).map_err(fail)?;
     let tx = entity.transactions_for(ACTION)?;
     // the key is unique (MON_ACTION_IDEM_UQ): of two members persisting one decision's action at once (an escalation
-    // takes no lease), the second's insert fails and it answers the first's row (plans/Data-Model-Review.md, fault T5)
+    // takes no lease), the second's insert fails and it answers the first's row (plans/archive/Data-Model-Review.md, fault T5)
     let created = tx.run(TransactionAttribute::ForceNew, None, || {
         let mut row = entity.make_value(ACTION)?;
         row.set_sequenced_id_primary(entity)?;
-        for name in ["decisionId", "incidentId", "action", "target", "adapterId", "scopeKey"] {
+        for name in [
+            "recoveryDecisionId",
+            "monitorIncidentId",
+            "action",
+            "target",
+            "recoveryAdapterId",
+            "scopeKey",
+        ] {
             row.set(name, decision.get(name).cloned().unwrap_or(Value::Null));
         }
         row.set("idempotencyKey", Value::string(&key));
@@ -194,10 +201,10 @@ pub(crate) fn start(
     };
     incident::add_evidence(
         entity,
-        &field(&row, "incidentId"),
+        &field(&row, "monitorIncidentId"),
         now,
         "action",
-        &field(&row, "actionId"),
+        &field(&row, "recoveryActionId"),
         &format!("{action} {} started", field(&row, "target")),
         None,
     )?;
@@ -217,15 +224,19 @@ pub(crate) fn attempt(
 ) -> Result<(), Error> {
     let _authz = ec.disable_authz();
     let action = Action::parse(&field(row, "action")).ok_or_else(|| fail("unknown recovery action"))?;
-    let adapter_id = field(row, "adapterId");
+    let adapter_id = field(row, "recoveryAdapterId");
     let adapter = adapters(entity)?.into_iter().find(|adapter| adapter.id == adapter_id);
     let attempts = millis(row.get("attempts")).unwrap_or(0) + 1;
     row.set("attempts", Value::I64(attempts));
     let ran = match (action, adapter.as_ref().map(|adapter| adapter.kind)) {
         (Action::Escalate, _) => escalate(incident, contact, "Incident needs attention"),
-        (_, Some(AdapterKind::InProcess)) => {
-            in_process(ec, entity, action, &field(row, "target"), &field(row, "actionId"))
-        }
+        (_, Some(AdapterKind::InProcess)) => in_process(
+            ec,
+            entity,
+            action,
+            &field(row, "target"),
+            &field(row, "recoveryActionId"),
+        ),
         (_, Some(AdapterKind::Manual)) => {
             if let Some(adapter) = &adapter {
                 row.set(
@@ -254,8 +265,8 @@ fn apply(
     now: i64,
     attempts: i64,
 ) -> Result<(), Error> {
-    let incident_id = field(row, "incidentId");
-    let action_id = field(row, "actionId");
+    let incident_id = field(row, "monitorIncidentId");
+    let action_id = field(row, "recoveryActionId");
     let summary = match ran {
         Ran::Succeeded { undo, state } => {
             row.set("statusId", Value::string("Succeeded"));
@@ -309,7 +320,7 @@ fn finish(ec: &ExecutionContext, entity: &EntityFacade, row: &mut EntityValue, n
 }
 
 fn escalate(incident: &EntityValue, contact: &Json, title: &str) -> Ran {
-    let id = field(incident, "incidentId");
+    let id = field(incident, "monitorIncidentId");
     let payload = json!({
         "title": format!("{title}: {}", field(incident, "title")),
         "link": format!("{MONITOR_PATH}/IncidentDetail?incidentId={id}"),
@@ -330,7 +341,7 @@ fn escalate(incident: &EntityValue, contact: &Json, title: &str) -> Ran {
 /// Tell the policy's contact point about an incident, logging a failure: approval requests and timeouts.
 pub(crate) fn notify(incident: &EntityValue, contact: &Json, title: &str) {
     if let Ran::Failed(error) = escalate(incident, contact, title) {
-        tracing::error!(incident = %field(incident, "incidentId"), %error, "could not send a recovery notification");
+        tracing::error!(incident = %field(incident, "monitorIncidentId"), %error, "could not send a recovery notification");
     }
 }
 
@@ -354,7 +365,7 @@ fn in_process(ec: &ExecutionContext, entity: &EntityFacade, action: Action, targ
             }
             Action::PauseAlertRule => {
                 let mut rule = entity
-                    .find("moqui.report.Definition")?
+                    .find("moqui.report.ReportDefinition")?
                     .eq("definitionId", Value::string(target))
                     .one()?
                     .ok_or_else(|| fail(format!("no alert rule {target}")))?;
@@ -428,7 +439,7 @@ pub(crate) fn revert(ec: &ExecutionContext, entity: &EntityFacade, row: &EntityV
         Some(Action::PauseAlertRule) => {
             let id = undo["definitionId"].as_str().unwrap_or("");
             let mut rule = entity
-                .find("moqui.report.Definition")?
+                .find("moqui.report.ReportDefinition")?
                 .eq("definitionId", Value::string(id))
                 .one()?
                 .ok_or_else(|| fail(format!("no alert rule {id}")))?;
@@ -466,9 +477,9 @@ fn webhook(adapter: &Adapter, row: &EntityValue, incident: &EntityValue, token: 
         return Ran::Failed(format!("webhook adapter {} has no URL", adapter.id));
     }
     let mut body = json!({
-        "actionId": field(row, "actionId"),
+        "actionId": field(row, "recoveryActionId"),
         "idempotencyKey": field(row, "idempotencyKey"),
-        "incidentId": field(row, "incidentId"),
+        "incidentId": field(row, "monitorIncidentId"),
         "action": field(row, "action"),
         "target": field(row, "target"),
         "serviceName": field(incident, "serviceName"),
@@ -544,7 +555,7 @@ const INSTANCE_CANCEL: &str = "org.moqui.dev.InstanceServices.cancel#InstanceRec
 /// An `instance` adapter's action that ended here before the manager's (cancelled, timed out): the manager ends the
 /// instance action it waits on and that action's lease, so it does not run later. A failure is logged.
 fn cancel_on_manager(entity: &EntityFacade, row: &EntityValue, why: &str) {
-    let adapter_id = field(row, "adapterId");
+    let adapter_id = field(row, "recoveryAdapterId");
     let instance_kind = adapters(entity)
         .map(|adapters| {
             adapters
@@ -556,14 +567,14 @@ fn cancel_on_manager(entity: &EntityFacade, row: &EntityValue, why: &str) {
         return;
     }
     let parameters: std::collections::BTreeMap<String, Value> = [
-        ("recoveryActionId", field(row, "actionId")),
+        ("recoveryActionId", field(row, "recoveryActionId")),
         ("reason", why.to_string()),
     ]
     .into_iter()
     .map(|(name, value)| (name.to_string(), Value::String(value)))
     .collect();
     if let Err(error) = call_by_name(INSTANCE_CANCEL, &parameters) {
-        tracing::error!(action = %field(row, "actionId"), %error, "the manager's waiting instance action was not ended");
+        tracing::error!(action = %field(row, "recoveryActionId"), %error, "the manager's waiting instance action was not ended");
     }
 }
 /// The manager's record of an instance action, which a waiting `instance` action is followed on.
@@ -596,10 +607,12 @@ fn call_by_name(
 /// Running, with the `InstanceAction` as its external id and the lease named, until [`instance_status`] sees it end.
 /// Nothing here is reverted from Monitor: the manager's actions are its own.
 fn instance(row: &mut EntityValue, incident: &EntityValue) -> Ran {
-    let parameters: std::collections::BTreeMap<String, Value> =
-        [("recoveryActionId".to_string(), Value::string(field(row, "actionId")))]
-            .into_iter()
-            .collect();
+    let parameters: std::collections::BTreeMap<String, Value> = [(
+        "recoveryActionId".to_string(),
+        Value::string(field(row, "recoveryActionId")),
+    )]
+    .into_iter()
+    .collect();
     row.set(
         "requestJson",
         Value::String(
@@ -698,19 +711,19 @@ fn refused_by_decision(
     row: &EntityValue,
     action: Option<Action>,
 ) -> Result<Option<String>, Error> {
-    let decision_id = field(row, "decisionId");
+    let decision_id = field(row, "recoveryDecisionId");
     let decision = if decision_id.is_empty() {
         None
     } else {
         entity
             .find(super::DECISION)?
-            .eq("decisionId", Value::string(&decision_id))
+            .eq("recoveryDecisionId", Value::string(&decision_id))
             .one()?
     };
     let Some(decision) = decision else {
         return Ok(Some("the action names no recovery decision".to_string()));
     };
-    if ["incidentId", "action", "target", "adapterId"]
+    if ["monitorIncidentId", "action", "target", "recoveryAdapterId"]
         .iter()
         .any(|name| field(&decision, name) != field(row, name))
     {
@@ -742,10 +755,10 @@ pub(crate) fn advance(
         let summary = format!("{} {} timed out", field(row, "action"), field(row, "target"));
         incident::add_evidence(
             entity,
-            &field(row, "incidentId"),
+            &field(row, "monitorIncidentId"),
             now,
             "action",
-            &field(row, "actionId"),
+            &field(row, "recoveryActionId"),
             &summary,
             None,
         )?;
@@ -767,7 +780,7 @@ pub(crate) fn advance(
             attempt(ec, entity, row, incident, contact, None, now)
         }
         "Running" => {
-            let adapter_id = field(row, "adapterId");
+            let adapter_id = field(row, "recoveryAdapterId");
             let Some(adapter) = adapters(entity)?.into_iter().find(|adapter| adapter.id == adapter_id) else {
                 return Ok(());
             };
@@ -784,7 +797,7 @@ pub(crate) fn advance(
             let url = format!(
                 "{}{separator}actionId={}&idempotencyKey={}",
                 adapter.status_url,
-                field(row, "actionId"),
+                field(row, "recoveryActionId"),
                 field(row, "idempotencyKey")
             );
             let response = {
@@ -804,11 +817,11 @@ pub(crate) fn advance(
                     done => apply(ec, entity, row, done, now, attempts),
                 },
                 Ok(response) => {
-                    tracing::warn!(action = %field(row, "actionId"), status = response.status, "recovery status poll refused");
+                    tracing::warn!(action = %field(row, "recoveryActionId"), status = response.status, "recovery status poll refused");
                     Ok(())
                 }
                 Err(error) => {
-                    tracing::warn!(action = %field(row, "actionId"), %error, "recovery status poll failed");
+                    tracing::warn!(action = %field(row, "recoveryActionId"), %error, "recovery status poll failed");
                     Ok(())
                 }
             }
@@ -848,7 +861,10 @@ pub(crate) fn report(
         message,
     } = *report;
     let _authz = ec.disable_authz();
-    let found = entity.find(ACTION)?.eq("actionId", Value::string(action_id)).one()?;
+    let found = entity
+        .find(ACTION)?
+        .eq("recoveryActionId", Value::string(action_id))
+        .one()?;
     // a controller gets one refusal whether the action is unknown, its token wrong or the action no longer active, so
     // its answers tell nothing of the actions, and the hashes are compared in constant time (SEC-TLS-19)
     if let Some(token) = token {

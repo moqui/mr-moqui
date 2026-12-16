@@ -53,12 +53,16 @@ fn list_keys(ec: &ExecutionContext, _: &ServiceInfo<'_>, _: &Parameters) -> Resu
                     "source",
                     "userId",
                     "createdDate",
-                    "expiresDate",
+                    "expireDate",
                     "lastSeen",
                     "revoked",
                 ]
                 .into_iter()
-                .filter_map(|key| row.get(key).map(|v| (key.into(), v.clone())))
+                // keyId is the answer's name of the stored ingestKeyId (K3)
+                .filter_map(|key| {
+                    row.get(if key == "keyId" { "ingestKeyId" } else { key })
+                        .map(|v| (key.into(), v.clone()))
+                })
                 .collect(),
             )
         })
@@ -93,12 +97,12 @@ fn create_key(ec: &ExecutionContext, _: &ServiceInfo<'_>, parameters: &Parameter
     let _authz = ec.disable_authz();
     let mut row = entity(ec)?.make_value(KEYS)?;
     for (key, value) in [
-        ("keyId", Value::string(&key_id)),
+        ("ingestKeyId", Value::string(&key_id)),
         ("source", Value::string(source)),
         ("userId", Value::string(user)),
         ("createdDate", Value::I64(moqui_core::user::now_millis())),
         (
-            "expiresDate",
+            "expireDate",
             Value::I64(moqui_core::user::now_millis().saturating_add((days * 86_400_000.0) as i64)),
         ),
         ("revoked", Value::string("N")),
@@ -118,7 +122,7 @@ fn revoke_key(ec: &ExecutionContext, _: &ServiceInfo<'_>, parameters: &Parameter
     let mut row = entity(ec)?
         .find(KEYS)?
         .use_cache(false)
-        .eq("keyId", Value::string(key))
+        .eq("ingestKeyId", Value::string(key))
         .one()?
         .filter(|row| row.get("userId").and_then(Value::as_str) == Some(user.as_str()))
         .ok_or_else(|| Error::new("ingest key not found"))?;
@@ -221,7 +225,7 @@ pub fn authenticate(ec: &ExecutionContext, token: &str) -> Result<(String, Strin
         .find(KEYS)
         .map_err(auth_unavailable)?
         .use_cache(false)
-        .eq("keyId", Value::string(&key))
+        .eq("ingestKeyId", Value::string(&key))
         .one()
         .map_err(auth_unavailable)?
         // EntityFind::one narrows full-primary-key finds, so security predicates are
@@ -229,7 +233,7 @@ pub fn authenticate(ec: &ExecutionContext, token: &str) -> Result<(String, Strin
         .filter(|row| row.get("revoked").and_then(Value::as_str) == Some("N"))
         .ok_or_else(|| Error::new("ingest key is invalid or revoked"))?;
     if row
-        .get("expiresDate")
+        .get("expireDate")
         .and_then(moqui_core::user::value_millis)
         .is_none_or(|expires| expires <= moqui_core::user::now_millis())
     {

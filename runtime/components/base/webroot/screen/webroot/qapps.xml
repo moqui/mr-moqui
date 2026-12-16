@@ -501,6 +501,8 @@ along with this software (see the LICENSE.md file). If not, see
                     // the errors' status (MD5-5): a fault 500, tried again; 401 or 403 a sign-in; a refusal 400, passed over
                     answer = {statusCode: Number(out.statusCode) || ec.message.errorStatus(), reasonCode: out.reasonCode || null,
                         retryAfterSeconds: out.retryAfterSeconds == null ? null : Number(out.retryAfterSeconds),
+                        // the share's end, which an ongoing share's report moves forward: the phone's reporter keeps it
+                        thruDate: out.thruDate == null ? null : Number(out.thruDate),
                         reason: ec.message.hasError() ? ec.message.errorsString : null}
                 } catch (err) {
                     // the failure's text may hold what was posted: it is not logged or answered
@@ -615,6 +617,20 @@ along with this software (see the LICENSE.md file). If not, see
         footer_scripts.add('/js/WebrootSpeech.js')
         // Assist: the drawer, its store, transport and follow (moqui.assist), before the client, which registers its components
         footer_scripts.add('/js/WebrootAssist.js')
+        // its modes (Manual, Plan) and the plan's card (moqui.assist.modes)
+        footer_scripts.add('/js/WebrootAssistModes.js')
+        // and Auto-approve, what it did with a step and its first use (moqui.assist.auto)
+        footer_scripts.add('/js/WebrootAssistAuto.js')
+        // the page as the agent reads and points at it (moqui.assist.page)
+        footer_scripts.add('/js/WebrootAssistPage.js')
+        // what covers a page while a picture of it is taken (window.moquiPicture)
+        footer_scripts.add('/js/WebrootAssistCover.js')
+        // pictures of it: the Desktop app's window for the agent, and the tab the user shares (moqui.assist.share)
+        footer_scripts.add('/js/WebrootAssistPicture.js')
+        // what the agent may do in that page, and the marks that keep it from writing
+        footer_scripts.add('/js/WebrootAssistAct.js')
+        // the pictures of its conversations (moqui.assist.images)
+        footer_scripts.add('/js/WebrootAssistImages.js')
         // the Constitution's reading view, reference dialog and the drawer's Rules pane (moqui.constitution)
         footer_scripts.add('/js/WebrootConstitution.js')
         footer_scripts.add('/js/WebrootReport.js')

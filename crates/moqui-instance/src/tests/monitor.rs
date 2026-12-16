@@ -56,11 +56,7 @@ fn shipped_rule(id: &str) -> Json {
 
 /// Sets a date-time field of an instance's row to `millis`.
 fn set_time(facade: &EntityFacade, instance_id: &str, name: &str, millis: i64) {
-    sys(|| {
-        let mut row = crate::plan::instance(facade, instance_id).unwrap();
-        row.set(name, moqui_core::user::stamp_value(millis));
-        row.update(facade).unwrap();
-    });
+    super::set_instance(facade, instance_id, &[(name, moqui_core::user::stamp_value(millis))]);
 }
 
 #[test]
@@ -100,12 +96,12 @@ fn a_provision_sets_the_instance_id_and_an_ingest_key() {
     assert!(fleet.engine.secret_outside_files(key.as_bytes()).is_empty());
     let key_id = crate::monitor::ingest_key_id(&key);
     assert_eq!(
-        field_of(&facade, INGEST_KEY, "keyId", &key_id, "source"),
+        field_of(&facade, INGEST_KEY, "ingestKeyId", &key_id, "source"),
         format!("instance:{app}")
     );
-    assert_eq!(field_of(&facade, INGEST_KEY, "keyId", &key_id, "revoked"), "N");
+    assert_eq!(field_of(&facade, INGEST_KEY, "ingestKeyId", &key_id, "revoked"), "N");
     assert_eq!(
-        field_of(&facade, INGEST_KEY, "keyId", &key_id, "userId"),
+        field_of(&facade, INGEST_KEY, "ingestKeyId", &key_id, "userId"),
         fleet.vault.maker.user
     );
     assert!(
@@ -119,22 +115,22 @@ fn a_provision_sets_the_instance_id_and_an_ingest_key() {
     // the database's exporter is a scrape target whose metrics carry the instance's id
     let target = crate::monitor::scrape_target_id(&pg);
     assert_eq!(
-        field_of(&facade, SCRAPE_TARGET, "targetId", &target, "url"),
+        field_of(&facade, SCRAPE_TARGET, "scrapeTargetId", &target, "url"),
         "http://pg-mon-exporter:9187/metrics"
     );
     assert_eq!(
-        field_of(&facade, SCRAPE_TARGET, "targetId", &target, "serviceInstanceId"),
+        field_of(&facade, SCRAPE_TARGET, "scrapeTargetId", &target, "serviceInstanceId"),
         pg
     );
     assert_eq!(
-        field_of(&facade, SCRAPE_TARGET, "targetId", &target, "allowPrivateNetwork"),
+        field_of(&facade, SCRAPE_TARGET, "scrapeTargetId", &target, "allowPrivateNetwork"),
         "Y"
     );
     // removing an instance takes it out of Monitor
     sys(|| crate::lifecycle::act(&facade, &registry, &app, "remove", None, true)).unwrap();
-    assert_eq!(field_of(&facade, INGEST_KEY, "keyId", &key_id, "revoked"), "Y");
+    assert_eq!(field_of(&facade, INGEST_KEY, "ingestKeyId", &key_id, "revoked"), "Y");
     sys(|| crate::lifecycle::act(&facade, &registry, &pg, "remove", None, true)).unwrap();
-    assert!(field_of(&facade, SCRAPE_TARGET, "targetId", &target, "url").is_empty());
+    assert!(field_of(&facade, SCRAPE_TARGET, "scrapeTargetId", &target, "url").is_empty());
 }
 
 /// A user with INSTANCE_ADMIN (and MONITOR_RECOVER) through a group of their own, in no environment's approver group.
@@ -173,10 +169,10 @@ fn recovery_step(
     create(
         facade,
         "moqui.monitor.MonitorIncident",
-        json!({ "incidentId": format!("INC-{id}"), "instanceId": instance, "statusId": "Open", "severity": "major" }),
+        json!({ "monitorIncidentId": format!("INC-{id}"), "instanceId": instance, "statusId": "Open", "severity": "major" }),
     );
-    let mut decision = json!({ "decisionId": format!("D-{id}"), "incidentId": format!("INC-{id}"), "action": action,
-                               "target": target, "adapterId": "MANAGER", "statusId": "Approved" });
+    let mut decision = json!({ "recoveryDecisionId": format!("D-{id}"), "monitorIncidentId": format!("INC-{id}"), "action": action,
+                               "target": target, "recoveryAdapterId": "MANAGER", "statusId": "Approved" });
     if let Some(approver) = approver {
         decision["approvedByUserId"] = json!(approver);
     }
@@ -184,8 +180,8 @@ fn recovery_step(
     create(
         facade,
         "moqui.monitor.RecoveryAction",
-        json!({ "actionId": id, "decisionId": format!("D-{id}"), "incidentId": format!("INC-{id}"), "action": action,
-                "target": target, "adapterId": "MANAGER", "statusId": "Persisted" }),
+        json!({ "recoveryActionId": id, "recoveryDecisionId": format!("D-{id}"), "monitorIncidentId": format!("INC-{id}"), "action": action,
+                "target": target, "recoveryAdapterId": "MANAGER", "statusId": "Persisted" }),
     );
     id.to_string()
 }
@@ -343,7 +339,7 @@ fn a_cancelled_recovery_ends_the_waiting_action_and_its_lease() {
     set_row(
         &facade,
         "moqui.monitor.RecoveryAction",
-        "actionId",
+        "recoveryActionId",
         &step,
         &[("externalId", &action_id), ("statusId", "Running")],
     );
@@ -442,7 +438,7 @@ fn an_instance_admin_outside_the_environments_group_is_refused_everywhere() {
     set_row(
         &facade,
         "moqui.monitor.RecoveryDecision",
-        "decisionId",
+        "recoveryDecisionId",
         "D-RG13",
         &[("statusId", "AwaitingApproval")],
     );
@@ -559,13 +555,23 @@ fn a_sealed_instance_raises_its_alert_and_an_unseal_from_a_new_address_is_told_a
     );
     let mut row = sys(|| crate::plan::instance(&facade, &sealed)).unwrap();
     row.set("sealState", Value::string("sealed"));
-    let mut again = row.clone();
+    let mut again = crate::common::Parts::new(&sealed);
     assert_eq!(
-        crate::monitor::note_seal(&mut again, "unsealed", "10.0.0.1"),
+        crate::monitor::note_seal(&row, &mut again, "unsealed", "10.0.0.1"),
         Some(false)
     );
-    assert_eq!(crate::monitor::note_seal(&mut row, "unsealed", "10.0.0.2"), Some(true));
-    assert_eq!(crate::common::field(&row, "unsealAddresses"), "10.0.0.1,10.0.0.2");
+    let mut parts = crate::common::Parts::new(&sealed);
+    assert_eq!(
+        crate::monitor::note_seal(&row, &mut parts, "unsealed", "10.0.0.2"),
+        Some(true)
+    );
+    assert_eq!(
+        parts
+            .get("unsealAddresses")
+            .map(moqui_lib::object::to_plain_string)
+            .unwrap_or_default(),
+        "10.0.0.1,10.0.0.2"
+    );
     // the shipped rule of that tells the new address apart
     let rule = shipped_rule("instance-unseal-new-address");
     assert_eq!(

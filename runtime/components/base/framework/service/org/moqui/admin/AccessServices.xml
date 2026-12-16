@@ -120,7 +120,7 @@ along with this software (see the LICENSE.md file). If not, see
     </service>
     <service verb="store" noun="Membership" allow-remote="false">
         <description>A dated membership of a user in a registered bundle or a custom group, from fromDate (now when empty) to thruDate;
-            with the fromDate of an existing membership and its revision, a change of its end date. Refused for an unregistered
+            with the id of an existing membership and its revision, a change of its end date. Refused for an unregistered
             group (UNREGISTERED_BUNDLE), a bundle whose delegable permission the actor lacks, a privileged group the actor is not
             in (PRIVILEGED_GROUP, before the EECA would refuse it), the actor's own account in a privileged group, one that
             grants a sealed permission or a bundle with a sensitive capability (OWN_ACCOUNT, SEC-ADM-90: another access
@@ -128,6 +128,7 @@ along with this software (see the LICENSE.md file). If not, see
             membership, a stale revision or a change that would leave no administration path. The dates are audit-logged with
             the reason; ended memberships are kept. Needs ADMIN_ACCESS_MANAGE.</description>
         <in-parameters>
+            <parameter name="userGroupMemberId"/>
             <parameter name="userGroupId" required="true"/>
             <parameter name="userId" required="true"/>
             <parameter name="fromDate" type="Timestamp"/>
@@ -139,6 +140,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="applied" type="Boolean"/>
             <parameter name="reasonCode"/>
             <parameter name="reason"/>
+            <parameter name="userGroupMemberId"/>
             <parameter name="userGroupId"/>
             <parameter name="userId"/>
             <parameter name="fromDate"/>
@@ -151,9 +153,10 @@ along with this software (see the LICENSE.md file). If not, see
         <description>Ends a membership at thruDate (now when empty), keeping the row, in any group: a privileged group's only by a
             member, and never the last administration path. Needs ADMIN_ACCESS_MANAGE and the membership's revision.</description>
         <in-parameters>
+            <parameter name="userGroupMemberId"/>
             <parameter name="userGroupId" required="true"/>
             <parameter name="userId" required="true"/>
-            <parameter name="fromDate" type="Timestamp" required="true"/>
+            <parameter name="fromDate" type="Timestamp"/>
             <parameter name="expectedRevision" required="true"/>
             <parameter name="thruDate" type="Timestamp"/>
             <parameter name="reason"/>
@@ -162,6 +165,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="applied" type="Boolean"/>
             <parameter name="reasonCode"/>
             <parameter name="reason"/>
+            <parameter name="userGroupMemberId"/>
             <parameter name="userGroupId"/>
             <parameter name="userId"/>
             <parameter name="fromDate"/>
@@ -175,7 +179,9 @@ along with this software (see the LICENSE.md file). If not, see
             ended, before and after, the kind and bundle it comes from, whether the actor may make it and why not
             (UNREGISTERED_GRANT, SEALED_PERMISSION, OWN_GROUP: a permission or binding added to a group the actor is in, which
             another access administrator adds, SEC-ADM-90; a group refusal), the current members it reaches, and the grant revision
-            apply#Grants expects. A row rule (a filter set bound to a registered binding) is allowed only when a registered
+            apply#Grants expects. A permission starts at the requested date or now, whichever is later. It fills the gap
+            up to its requested end or the next scheduled grant, whichever comes first. Ending a permission shortens only
+            the current period. A row rule (a filter set bound to a registered binding) is allowed only when a registered
             bundle the actor may assign names the set for that artifact group (UNREGISTERED_SCOPE), the group has a binding of
             the registered type or the request adds it (SCOPE_UNBOUND) that carries no filter set of its own
             (SCOPE_CONFIGURED), and it is added: removing one widens what members read
@@ -264,7 +270,8 @@ along with this software (see the LICENSE.md file). If not, see
         <description>The memberships of a grant proposal for one account (a staff account Mantle creates, later an accepted
             invitation), each a dated row from fromDate (now when empty) written with authorization on, so the sealed and
             privileged EECAs decide it; refused whole, nothing written, when any bundle is refused (check#GrantProposal); a bundle
-            the account is already in is left. The dates are audit-logged with the reason. The framework knows no
+            the account already holds at the requested start is left unchanged. New memberships end when the next
+            scheduled membership starts. The dates are audit-logged with the reason. The framework knows no
             organization: the caller scopes the account. Needs ADMIN_ACCESS_MANAGE or ADMIN_IDENTITY_MANAGE; with only the
             latter the caller's own account is refused (reasonCode OWN_ACCOUNT), and with the former a privileged bundle for it
             (a privileged group or one that grants a sealed permission, as store#Membership).</description>

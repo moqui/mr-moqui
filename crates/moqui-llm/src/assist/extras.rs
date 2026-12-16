@@ -74,7 +74,22 @@ pub(super) fn queued(caller: &Caller, params: &Params) -> Answer {
                     )));
                 }
                 match &text {
-                    Some(text) => row.set("messageText", Value::string(text)),
+                    Some(text) => {
+                        row.set("messageText", Value::string(text));
+                        // the words are the edit's now; what had been pasted into the message is not known any more
+                        let said = crate::approval::auto::shown::SAID;
+                        let mut data: Json = text_of(&row, "dataJson")
+                            .and_then(|text| serde_json::from_str(&text).ok())
+                            .filter(Json::is_object)
+                            .unwrap_or_else(|| json!({}));
+                        let typed = (data[said] == true).then(|| super::write::said_of(params, text)).flatten();
+                        match (typed, data.as_object_mut()) {
+                            (Some(typed), Some(data)) => drop(data.insert(said.to_string(), typed)),
+                            (None, Some(data)) => drop(data.remove(said)),
+                            _ => {}
+                        }
+                        row.set("dataJson", Value::string(data.to_string()));
+                    }
                     None => {
                         // taken without being folded in: the run never sees it
                         row.set("consumedDate", run::stamp(run::now_millis()));

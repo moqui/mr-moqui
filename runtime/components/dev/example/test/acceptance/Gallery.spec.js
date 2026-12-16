@@ -60,7 +60,9 @@ feature("gallery screen #name renders in #mode without errors", {
             assert(str.output.includes('Example Wiki'), "an explicit empty path opens the root page")
             assert(str.output.includes('Comparison unavailable'), "an unavailable version is a local warning")
             assert(str.output.includes('Choose versions from History'), "the warning explains recovery")
-            assert(str.output.includes('id="EditPage"'), "the page remains editable after a comparison failure")
+            // a page that exists is edited together in qvt (m-coedit), with the EditPage form in the other modes
+            assert(str.output.includes(mode === "qvt" ? 'id="EditTogether_editor"' : 'id="EditPage"'),
+                "the page remains editable after a comparison failure")
             const close = Array.from(str.output.matchAll(/<m-link\b[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/m-link>/g))
                 .find(match => match[2].replace(/<[^>]*>/g, "").trim() === "Close")
             assert(close, "the unavailable comparison has a Close link")

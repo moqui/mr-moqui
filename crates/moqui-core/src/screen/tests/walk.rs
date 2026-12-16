@@ -400,6 +400,36 @@ fn a_screen_path_alias_rewrites_the_request_and_a_link() {
 
     let linked = crate::screen::resolve_screen_path(context.factory(), &fixture_root(), &["Sub".into()], "go").unwrap();
     assert_eq!(linked.names, ["Home"]);
+
+    // Correcting a start preserves the ID. The cached schedule follows the clock across a gap.
+    let mut old = facade
+        .find("moqui.screen.ScreenPathAlias")
+        .unwrap()
+        .eq("aliasPath", Value::string("/old"))
+        .one()
+        .unwrap()
+        .unwrap();
+    let id = old.get("screenPathAliasId").cloned().unwrap();
+    old.set("fromDate", at(1500));
+    old.update(&facade).unwrap();
+    assert_eq!(old.get("screenPathAliasId"), Some(&id));
+    alias_row(&facade, "/old", "/Sub", 3000, None);
+    alias_row(&facade, "/old", "", 3500, Some(4000));
+    for (ms, expected) in [
+        (1499, None),
+        (1500, Some("Home")),
+        (2000, None),
+        (3000, Some("Sub")),
+        (3500, None),
+        (4000, Some("Sub")),
+    ] {
+        context.set_effective_time(Some(ms));
+        let result = walk(context.factory(), "/old");
+        match expected {
+            Some(name) => assert_eq!(result.unwrap().full_path[0], name),
+            None => assert_eq!(result.unwrap_err().kind(), ErrorKind::NotFound),
+        }
+    }
 }
 
 #[test]

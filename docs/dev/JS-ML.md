@@ -52,7 +52,8 @@ at once (their callers join it rather than load another; past them a caller wait
 their calls together. It has `start(model, messages, opts, onToken)`, which takes a call's prompt (Qwen4's queues it,
 to run a piece a step) and gives back a job of its own, and `step(model, jobs)`, a step of every running call that
 streams each one's tokens through its own `onToken` and answers, aligned with the jobs, a finished call's result or
-`null` for one that goes on; calls start between steps. A call's stop or deadline reaches it alone (its `onToken`
+`null` for one that goes on; calls start between steps. A result of `{error: "..."}` alone fails that call and no other;
+a `step` that throws fails every running call, so a script catches what is one call's fault. A call's stop or deadline reaches it alone (its `onToken`
 answers `false`, the script ends it at the next step; past its deadline its answer is an interruption), and its tokens
 go to its caller without waiting on a slow one. `onToken()` with no token sends nothing and answers the same, so a
 call still in its prompt is ended there. The model's `reset` runs when the last session leaves. The session's
@@ -240,7 +241,7 @@ weight against f32's 4); `get` reads the dense tensor at the load's dtype and ke
 quantized gives a copy it does not keep; `nn.Embedding`'s `hold: 'file'` keeps a table at the file's bf16 (a tied
 output head keeps both, the table and the q8_0 head); a tensor nothing takes is never read. `is_quantized` answers true once a
 layer took the weight quantized. A quantizing load is its own in the cache: a session loading the same files dense
-does not share it. On a GPU, on Burn and for a GGUF the option changes nothing. Nothing is written: the publisher's
+does not share it. On a GPU and for a GGUF the option changes nothing. Nothing is written: the publisher's
 files are read as they are. Qwen3-ASR's step is about twice as fast with the same transcripts, in about a quarter of
 f32's memory; Qwen3-TTS keeps up in real time on a CPU but speaks less faithfully (plans/archive/Machine-Learning.md
 D35, D40); the catalog sets it for both.
@@ -287,17 +288,20 @@ A model whose forward pass, sampling and drafting run whole in Rust, the script 
 (plans/Qwen4-Local.md §5; `ml/qwen4.js`).
 
 - `new ec.ml.Qwen4(body, engram, {device, second_device, context, contexts, kv_cache, mtp, prefill_chunk,
-  cpu_expert_layers, engram_cache_mb, reserve_mb, reserve_others_mb, decode_threads})`: Qwen4 (`qwen4exp`) from its body's and its
+  cpu_expert_layers, engram_cache_mb, reserve_mb, reserve_others_mb, decode_threads, vision})`: Qwen4 (`qwen4exp`) from its body's and its
   engram's GGUF, placed by its own plan on `device` (the session's by default), `second_device` (`auto`, the default:
   another CUDA GPU, used only when the first lacks room; `none`; `cuda:N`) and the RAM, its attention cache sized for
   `context` tokens (8192) at `kv_cache` (`auto`, `f32`, `f16`, `fp8`) for each of `contexts` contexts on the device
   (with none given, as many as its plan finds room for beside the weights, 1 to 8, each GPU it uses keeping
   `reserve_others_mb` (8192) free for the other models), with the multi-token prediction
   block unless `mtp` is false. A plan that does not fit refuses the load. `plan`
-  (what went where), `context_length`, `contexts`, `mtp`, `meta(key)` (the body's GGUF metadata), `tokenizer()` (the
-  body's), `context({seed})`: a `Qwen4Context` for the context length, its caches allocated then, and `step(contexts,
-  options)`: a step of each of several contexts (as their own `step`, `options` one object for all or an array of
-  one each), the block drafting for all of them a round at a time and the model run once over all of their tokens,
+  (what went where), `context_length`, `contexts`, `mapped_bytes` (the bytes of its weights borrowed from a map of
+  the body, the experts left in RAM or on Metal all of them: file pages, which the engine's admission counts held),
+  `mtp`, `image_token`, `vision`, `encode(bytes)`, `image(embeds, {rows, cols, hash})` and `is_image(value)` (Images,
+  below), `meta(key)` (the body's GGUF
+  metadata), `tokenizer()` (the body's), `context({seed})`: a `Qwen4Context` for
+  the context length, its caches allocated then, and `step(contexts, options)`: a step of each of several contexts (as their own `step`,
+  `options` one object for all or an array of one each), the block drafting for all of them a round at a time and the model run once over all of their tokens,
   each one's tokens in order. The contexts must have caches of their own (not snapshots of one another). On two
   16 GB GPUs four contexts stepped together give about 1.6 times the tokens a second of one at a time, eight about 2
   times. A context with a prompt queued runs a piece of it in the same call and gives no tokens: the step's prompt
@@ -316,6 +320,24 @@ A model whose forward pass, sampling and drafting run whole in Rust, the script 
   (going on writes the caches past their shared length), so a script makes one context and a snapshot of it for each
   sequence, and keeps a snapshot to go back to (a turn's prompt where the messages end). The recurrent layers'
   state cannot be cut back to a shorter length, so a script goes back only to a snapshot.
+- Images: a `Qwen4Image` has its `hash` (its identity), `rows`, `cols` and `tokens`. With the option `vision`, the vision
+  tower's GGUF (`mmproj-*.gguf`), the model's `encode(bytes)` gives one of an image's file (a `Uint8Array`: PNG, JPEG, GIF
+  or WebP), named and sized at once and encoded when a prompt that has it is run or queued, or before that a turn at a
+  time: the image's `run(ms)` goes on for about that long (a part of the tower runs whole) and says whether it is done, so a
+  script steps its other calls in between. `vision_seconds(tokens)` is about how long one takes where the tower is on the
+  CPU, null on a GPU; `vision` says where the plan
+  put the tower, null without one (a tower that does not load is logged and left out). `image(embeds, {rows, cols,
+  hash})` gives one of embeddings made elsewhere, a row for each token. Messages are a caller's JSON, so ask
+  `is_image(value)`, never an object's shape. A prompt has `image_token` once for each of
+  its tokens, between the vision start and end tokens, and `prefill(ids, images)` and `queue(ids, images)` take where
+  each is, `[{start, image}]`; an image token that is no image's is refused, and `check(ids, images)`
+  refuses the same of a whole prompt before its first piece is queued. **Two images of a size have the same
+  tokens**, so never compare `tokens` to see whether a prompt goes on from a context: `common(ids, images)` says how many
+  of the context's tokens the prompt starts with, its images' hashes compared and never a part of one counted, and the
+  prompt goes on from it when that is all of them. `images` are those it holds (`[{start, rows, cols, hash}]`).
+  `inside_image` is true of a context whose prompt was dropped inside an image: nothing goes on from it. A
+  `Qwen4Parked` has `images` and `common` too. Past an image a token's position is less than its place (an image takes
+  as many positions as its longer side), which the model sees to.
 - `park(sharing)` copies a context to host memory, a `Qwen4Parked`: its recurrent states, pending pairs and logits,
   and its caches as far as it goes. `sharing`, a context of the same caches parked with it (the whole of a
   conversation, this its snapshot), lends its copy of the caches where that holds this context. A `Qwen4Parked` has
@@ -324,6 +346,8 @@ A model whose forward pass, sampling and drafting run whole in Rust, the script 
   and sharing them as a snapshot does. A script keeps conversations past its contexts on the device this way (a
   conversation past QSA's 2048 positions resumes to the token, its sampling's seed and all).
 
+**Dispose of each context you are done with** (`dispose()`): it holds about 66 MB of states on the GPUs, which the
+collector does not see, so contexts left to it fill a GPU within some twenty calls. Its snapshots are contexts of their own.
 The model and its contexts declare no bytes to the collector: the engine admits such a model by its catalog
 settings' `places_itself` (its working memory on the host, and its `parked_mb` for parked conversations; the GPUs its
 plan's to check). A `Qwen4Parked` declares its host bytes.
@@ -393,24 +417,16 @@ view of the model whose `embed.forward` gives them) ([Built-In-Models](../ai/Bui
 
 ## Devices
 
-`ec.ml.devices()` lists the devices this binary can compute on, each `{name, kind, engine, default, accelerate,
-compiles}` (`engine`: `candle` or `burn`);
-the session's is `default`, and `accelerate` is true for candle's CPU in an Accelerate build. `compiles` is true for a
-device that compiles its kernels at run time (Burn's GPUs: CubeCL compiles each new kernel on first use, and on Metal
-autotunes it, kept on disk under the models location's `.kernels`), where a model's load runs its common shapes once
-so its first call is not the slow one. The hardware detection may add to
-each entry.
+`ec.ml.devices()` lists the devices this binary can compute on, each `{name, kind, engine, default, accelerate}`
+(`engine`: `candle`); the session's is `default`, and `accelerate` is true for candle's CPU in an Accelerate build. The
+hardware detection may add to each entry.
 
-The devices are of the session's tensor engine, the engine its device needs (`ml@engine` `auto`: candle's on the
-CPU, Burn's on Vulkan; [Built-in models](../ai/Built-In-Models.md#sessions-on-their-devices-engine)):
-on candle `cpu`, `metal` and `cuda`; on Burn `cpu` (its Flex backend), `cuda`, `vulkan` (`vulkan:1` for the second
-discrete GPU) and `metal` (CubeCL's, through wgpu's Metal). A script reads the same on either: the dtypes (a comparison gives `uint8`), the results within each
-operation's tolerance (Burn's CUDA multiplies f32 matrices in TF32, about 7e-4 times the square root of the inner
-dim), and for a bad operation
-(shapes, dtypes, dims, an index past its dim) candle's error. A GPU that lacks a dtype (NVIDIA's Vulkan has no
-bfloat16, Metal and Vulkan no float64) refuses a tensor of it, where a load converts to float32. Tensors of
-two engines do not meet in one session, and `x.to('vulkan')` on candle (or `'metal'` on Burn without `burn-metal`) is
-an error.
+The devices are candle's, as the helper was built: `cpu`, `metal`, `cuda` and `vulkan` (`cuda:1` and `vulkan:1` for
+another GPU; [Built-in models, Devices and `auto`](../ai/Built-In-Models.md#devices-and-auto)). A script reads the same
+on each: the dtypes (a comparison gives `uint8`), the results within each operation's tolerance, and for a bad
+operation (shapes, dtypes, dims, an index past its dim) candle's error. A GPU that lacks a dtype (NVIDIA's Vulkan has
+no bfloat16, Metal and Vulkan no float64) refuses a tensor of it, where a load converts to float32. A device the
+helper was not built with (`x.to('vulkan')` in a build without Vulkan) is an error.
 
 ## Memory
 
@@ -447,6 +463,10 @@ Still, free what you are done with:
   and `native_ms` are the `ec.ml` calls the runtime made and the milliseconds spent in them, for measuring a script's
   overhead: they count only while a measurement has turned the count on (`moqui_ml::js::count_calls`, never on in a
   server), and stay 0 until it is. `scope` and `require` are counted but not timed, since they run script code.
+- **`ec.ml.synchronize(value?)`** waits until the devices of the tensors in `value` (the session's device without
+  any) have run the work queued on them. A GPU's operations return before they run, so a time taken after a model's
+  call can end before its work does; the framework's chat scripts call it at a prompt's end, so that `prefill_ms` is the
+  prompt's whole time. Nothing on the CPU.
 
 ## Errors
 

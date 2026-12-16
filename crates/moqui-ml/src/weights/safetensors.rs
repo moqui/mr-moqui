@@ -598,5 +598,5 @@ fn blocks_of<T: GgmlType + 'static>(
         T::from_float(&xs, &mut blocks[at * per_row..(at + n) * per_row]);
         at += n;
     }
-    QTensor::new(QStorage::Cpu(Box::new(blocks)), (rows, cols)).map_err(|e| Error::op(&op, &[], e))
+    QTensor::new(QStorage::from_blocks(blocks), (rows, cols)).map_err(|e| Error::op(&op, &[], e))
 }

@@ -97,7 +97,7 @@ function urlText(value, what) {
 }
 function enumValue(value, enumTypeId, what) {
     const found = text(value)
-    if (found && !one("moqui.basic.Enumeration", {enumId: found, enumTypeId}))
+    if (found && one("moqui.basic.Enumeration", {enumId: found})?.enumTypeId !== enumTypeId)
         throw new Error(what + " is not one of its options")
     return found
 }

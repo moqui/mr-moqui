@@ -66,7 +66,7 @@ along with this software (see the LICENSE.md file). If not, see
     <service verb="start" noun="Recording">
         <description>Start recording an active call (a host of it, with calls/recording@enabled on). kind: perTrack (each
             track and the mixed audio, the default) or mixed (the mixed audio only). Every current leg gets the notice, logged
-            in CallRecordingConsent; the starter's own leg counts as acknowledged. With calls/recording@ack-required it starts
+            in CallNoticeConsent; the starter's own leg counts as acknowledged. With calls/recording@ack-required it starts
             paused until every current leg acknowledged. A call already being recorded answers that recording (repeated).</description>
         <in-parameters>
             <parameter name="callSessionId" required="true"/>
@@ -173,7 +173,7 @@ along with this software (see the LICENSE.md file). If not, see
 
     <service verb="ack" noun="LegRecordingNotice" authenticate="false" allow-remote="false">
         <description>Internal (VoiceServices.note#PhoneLeg, when a phone leg presses 1): that leg acknowledges the
-            notice of the recording going in its call, logged in its CallRecordingConsent with the method dtmf (CamDtmf); a
+            notice of the recording going in its call, logged in its CallNoticeConsent with the method dtmf (CamDtmf); a
             recording held for acknowledgements resumes when every current leg has one. Only while a recording asks for
             acknowledgements and the leg has not given one; at any other time the key is the call's (acknowledged false).
             Withdrawing by phone is hanging up.</description>
@@ -443,7 +443,7 @@ along with this software (see the LICENSE.md file). If not, see
     </service>
 
     <service verb="store" noun="RecordingFile" type="rust" location="moqui_core::service::call_media::store_recording_file"
-            authenticate="false" allow-remote="false" transaction="ignore">
+            authenticate="false" allow-remote="false" transaction="ignore" outside-effect="resource">
         <description>Internal: moves a recorder's spooled file (tempPath, which must be under the runtime's
             tmp/call-recording) to contentLocation (under dbresource://moqui/call/recording/), and deletes the spooled file.
             byteSize is what was stored. A path outside the spool, or a location outside the recordings' root, is refused.
@@ -462,8 +462,8 @@ along with this software (see the LICENSE.md file). If not, see
 
     <service verb="note" noun="RecorderEnd" authenticate="false" allow-remote="false">
         <description>Internal (the media node's recorder): the recorder ended on its own. outcome failed (a full queue, a
-            file or store error: the recording fails with errorText as lastErrorText, its partial files already removed) or
-            limit (it reached calls/recording@max-mb: it stops, with that as lastErrorText). Either way the call goes on and
+            file or store error: the recording fails with errorText as lastError, its partial files already removed) or
+            limit (it reached calls/recording@max-mb: it stops, with that as lastError). Either way the call goes on and
             every leg is told the recording stopped.</description>
         <in-parameters>
             <parameter name="callRecordingId" required="true"/>

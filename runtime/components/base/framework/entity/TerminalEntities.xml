@@ -51,27 +51,34 @@ along with this software (see the LICENSE.md file). If not, see
         <index name="TERM_SESS_FROM"><index-field name="fromDate"/></index>
         <relationship type="one" related="moqui.security.UserAccount"/>
     </entity>
-    <!-- A session its owner shared with another user (plans/archive/Terminal-Fancy2.md §4.4): to watch it, or with writeAllowed Y
-        (only for a user who holds the kind's own permission) to type in it too. Revoked or ended, thruDate is set; shared
+    <!-- A session its owner shared with another user (plans/archive/Terminal-Fancy2.md §4.4): to watch it (permissionEnumId TspView), or with
+        TspWrite (only for a user who holds the kind's own permission) to type in it too. Revoked or ended, thruDate is set; shared
         again, the row is changed; a held session taken back after a restart reads its open rows again. By the user's id,
-        never the username, which an administrator may change and give to another account (plans/Data-Model-Review.md,
+        never the username, which an administrator may change and give to another account (plans/archive/Data-Model-Review.md,
         fault S1). -->
     <entity entity-name="TerminalSessionShare" package="moqui.terminal" use="transactional" cache="never">
         <field name="terminalSessionId" type="id" is-pk="true"/>
         <field name="userId" type="id" is-pk="true"/>
         <field name="fromDate" type="date-time"/>
         <field name="thruDate" type="date-time"/>
-        <field name="sharedByUserId" type="id"/>
-        <field name="writeAllowed" type="text-indicator"/>
+        <field name="createdByUserId" type="id"><description>Who shared it</description></field>
+        <field name="permissionEnumId" type="id"><description>TspView (watch) or TspWrite (type in it too)</description></field>
         <index name="TERM_SHARE_USER"><index-field name="userId"/></index>
         <relationship type="one" related="moqui.security.UserAccount"/>
-        <relationship type="one" title="SharedBy" related="moqui.security.UserAccount">
-            <key-map field-name="sharedByUserId" related="userId"/></relationship>
+        <relationship type="one" title="Creator" related="moqui.security.UserAccount">
+            <key-map field-name="createdByUserId" related="userId"/></relationship>
+        <relationship type="one" title="TerminalSharePermission" related="moqui.basic.Enumeration" short-alias="permission">
+            <key-map field-name="permissionEnumId"/></relationship>
+        <seed-data>
+            <moqui.basic.EnumerationType description="Terminal Share Permission" enumTypeId="TerminalSharePermission"/>
+            <moqui.basic.Enumeration enumId="TspView" enumTypeId="TerminalSharePermission" enumCode="view" sequenceNum="1" description="Watch"/>
+            <moqui.basic.Enumeration enumId="TspWrite" enumTypeId="TerminalSharePermission" enumCode="write" sequenceNum="2" description="Watch and type"/>
+        </seed-data>
     </entity>
     <!-- The OS account a user's host sessions run as where terminal@run-as is person (plans/archive/Terminal-Fancy2.md §4.6),
         kept by an administrator with TERMINAL_HOST. Whether the server may start programs as it is the root-owned
         /etc/moqui/run-as.conf's to say. One a user, by the user's id: a username can be changed and given to another
-        account, which must not inherit this one (plans/Data-Model-Review.md, fault S1). Named again, the row is changed;
+        account, which must not inherit this one (plans/archive/Data-Model-Review.md, fault S1). Named again, the row is changed;
         expired, thruDate is set; the earlier accounts are in the audit log. -->
     <entity entity-name="TerminalOsAccount" package="moqui.terminal" use="transactional" cache="never">
         <field name="userId" type="id" is-pk="true"/>
@@ -85,7 +92,7 @@ along with this software (see the LICENSE.md file). If not, see
         administrator lists and deletes recordings. forced Y when the conf's recording="always" made it. Removed, file and
         row, after terminal@recording-days. -->
     <entity entity-name="TerminalRecording" package="moqui.terminal" use="transactional" cache="never">
-        <field name="recordingId" type="id" is-pk="true"/>
+        <field name="terminalRecordingId" type="id" is-pk="true"/>
         <field name="terminalSessionId" type="id"/>
         <field name="userId" type="id"/>
         <field name="title" type="text-medium"/>

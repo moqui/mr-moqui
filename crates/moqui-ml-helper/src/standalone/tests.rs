@@ -24,7 +24,7 @@ use std::time::Duration;
 use moqui_ml_meta::store::download::Download;
 use moqui_ml_meta::store::sha256_file;
 use moqui_ml_proto::message::DeviceInfo;
-use moqui_ml_proto::types::{DeviceKind, TensorEngine};
+use moqui_ml_proto::types::DeviceKind;
 use serde_json::{json, Value as Json};
 use sha2::{Digest, Sha256};
 
@@ -56,10 +56,7 @@ fn settings_read_their_defaults_their_paths_in_the_files_directory_and_the_flags
     // nothing given: the models in ./models, every default the server's conf has
     let none = settings::parse("", Path::new("."), &flags()).unwrap();
     assert_eq!(none.engine.models_location, std::path::absolute("models").unwrap());
-    assert_eq!(
-        (none.engine.engine, none.engine.per_device, none.engine.device),
-        (TensorEngine::Candle, true, DeviceKind::Auto)
-    );
+    assert_eq!(none.engine.device, DeviceKind::Auto);
     assert_eq!(
         (
             none.engine.max_concurrent,
@@ -73,7 +70,6 @@ fn settings_read_their_defaults_their_paths_in_the_files_directory_and_the_flags
     let text = r#"
         models-location = "models"
         model-roots = ["/srv/more"]
-        engine = "burn"
         device = "cuda:1"
         threads = 6
         max-concurrent = "auto"
@@ -89,7 +85,7 @@ fn settings_read_their_defaults_their_paths_in_the_files_directory_and_the_flags
         [[model]]
         id = "qwen3-4b-q4_k_m"
         context-length = 8192
-        device = "burn-cpu"
+        device = "cpu"
         dtype = "bf16"
         files-location = "/mnt/big/qwen3-4b"
         settings = { temperature = 0.5, top_k = 20 }
@@ -101,10 +97,7 @@ fn settings_read_their_defaults_their_paths_in_the_files_directory_and_the_flags
     let read = settings::parse(text, base, &flags()).unwrap();
     assert_eq!(read.engine.models_location, PathBuf::from("/etc/helper/models"));
     assert_eq!(read.engine.model_roots, [PathBuf::from("/srv/more")]);
-    assert_eq!(
-        (read.engine.engine, read.engine.per_device, read.engine.device),
-        (TensorEngine::Burn, false, DeviceKind::Cuda(1))
-    );
+    assert_eq!(read.engine.device, DeviceKind::Cuda(1));
     assert_eq!(
         (
             read.engine.threads,
@@ -124,7 +117,7 @@ fn settings_read_their_defaults_their_paths_in_the_files_directory_and_the_flags
     assert_eq!(ids, ["qwen3-4b-q4_k_m", "qwen3-embedding-0.6b"]);
     let own = &read.models[0].own;
     assert_eq!(own.context_length, Some(8192));
-    assert_eq!(own.device(), Ok((Some(DeviceKind::Cpu), Some(TensorEngine::Burn))));
+    assert_eq!(own.device(), Ok(Some(DeviceKind::Cpu)));
     // merged over the entry's as the server merges a row's
     assert_eq!(
         own.merged(&json!({"temperature": 0.7, "top_p": 0.8})),
@@ -136,7 +129,6 @@ fn settings_read_their_defaults_their_paths_in_the_files_directory_and_the_flags
     let over = Flags {
         models: Some(PathBuf::from("/data/models")),
         model: vec!["qwen3-embedding-0.6b".to_string(), "qwen3-1.7b-q8_0".to_string()],
-        engine: Some("auto".to_string()),
         device: Some("cpu".to_string()),
         max_memory_mb: Some("1024".to_string()),
         max_concurrent: Some("2".to_string()),
@@ -144,10 +136,7 @@ fn settings_read_their_defaults_their_paths_in_the_files_directory_and_the_flags
     };
     let read = settings::parse(text, base, &over).unwrap();
     assert_eq!(read.engine.models_location, PathBuf::from("/data/models"));
-    assert_eq!(
-        (read.engine.engine, read.engine.per_device, read.engine.device),
-        (TensorEngine::Candle, true, DeviceKind::Cpu)
-    );
+    assert_eq!(read.engine.device, DeviceKind::Cpu);
     assert_eq!((read.engine.max_concurrent, read.engine.max_memory_mb), (2, 1024));
     assert_eq!(read.models.len(), 3);
 
@@ -240,7 +229,7 @@ fn the_sample_settings_of_a_download_read_as_they_are_and_with_every_setting_set
 fn a_setting_not_known_or_that_does_not_read_is_refused_naming_it() {
     for (text, why) in [
         ("modelslocation = \"m\"", "unknown field"),
-        ("engine = \"tpu\"", "engine"),
+        ("engine = \"burn\"", "unknown field"),
         ("device = \"gpu7\"", "device"),
         ("max-concurrent = 0", "max-concurrent"),
         ("max-concurrent = \"many\"", "max-concurrent"),
@@ -659,7 +648,7 @@ fn pull_downloads_hash_checked_resumes_and_refuses_a_mismatch() {
     std::fs::create_dir_all(models.join("tiny-embed")).unwrap();
     std::fs::write(models.join("tiny-embed/model.safetensors.part"), &weights[..10]).unwrap();
     let mut said = Vec::new();
-    let got = pull::pull(&standalone, "tiny-embed", &fetch, &mut said).unwrap();
+    let got = pull::pull(&standalone, "tiny-embed", false, &fetch, &mut said).unwrap();
     assert_eq!(got, models.join("tiny-embed"));
     let said = String::from_utf8(said).unwrap();
     assert!(
@@ -677,18 +666,18 @@ fn pull_downloads_hash_checked_resumes_and_refuses_a_mismatch() {
         ]
     );
     // once there, a pull again checks it and fetches nothing
-    pull::pull(&standalone, "tiny-embed", &fetch, &mut Vec::new()).unwrap();
+    pull::pull(&standalone, "tiny-embed", false, &fetch, &mut Vec::new()).unwrap();
     assert_eq!(server.seen.lock().unwrap().len(), 2);
     assert!(pull::line(&standalone, standalone.catalog.get("tiny-embed").unwrap(), true).contains("present, verified"));
 
     // bytes that are not the catalog's are refused and never put in place
-    let refused = pull::pull(&standalone, "tiny-bad", &fetch, &mut Vec::new()).unwrap_err();
+    let refused = pull::pull(&standalone, "tiny-bad", false, &fetch, &mut Vec::new()).unwrap_err();
     assert!(refused.contains("SHA-256"), "{refused}");
     assert!(!models.join("tiny-bad/model.safetensors").exists());
     assert!(!models.join("tiny-bad/model.safetensors.part").exists());
-    let gone = pull::pull(&standalone, "tiny-gone", &fetch, &mut Vec::new()).unwrap_err();
+    let gone = pull::pull(&standalone, "tiny-gone", false, &fetch, &mut Vec::new()).unwrap_err();
     assert!(gone.contains("answered 404 Not Found"), "{gone}");
-    let unknown = pull::pull(&standalone, "nothing-such", &fetch, &mut Vec::new()).unwrap_err();
+    let unknown = pull::pull(&standalone, "nothing-such", false, &fetch, &mut Vec::new()).unwrap_err();
     assert!(unknown.contains("in no catalog"), "{unknown}");
     assert!(pull::line(&standalone, standalone.catalog.get("tiny-bad").unwrap(), false).contains("missing"));
 }

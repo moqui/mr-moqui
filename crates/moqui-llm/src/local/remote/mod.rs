@@ -16,10 +16,10 @@
 //! [`RemoteEngine`] has the surface [`super::engine::BuiltIn`] used of moqui-ml's engine (open a session within its
 //! bounds, a session's calls streamed and stopped, a model's fit, what is loaded and waiting, unload, shut down), and
 //! runs the engine in `moqui-ml-helper`, over moqui-ml-proto's frames, supervised as the media helper is
-//! (moqui-helper's [`Supervisor`]). The server links no candle or Burn.
+//! (moqui-helper's [`Supervisor`]). The server links no candle.
 //!
-//! - **Which helper** (`ml@helper`, [`choose`]): `auto` takes the CUDA helper (`moqui-ml-helper-cuda`; with
-//!   `ml@engine` `candle` or `burn` only one of that engine) when it is installed (beside the server's binary, else on
+//! - **Which helper** (`ml@helper`, [`choose`]): `auto` takes the CUDA helper (`moqui-ml-helper-cuda`) when it
+//!   is installed (beside the server's binary, else on
 //!   the `PATH`) and its hello reports a working CUDA GPU, else `moqui-ml-helper`, the default helper (Metal on macOS,
 //!   candle's Vulkan where it was built with `glslc`); a name is looked for in the same places, a path used as it is. The choice is made once for the engine (a conf change makes
 //!   another engine), on a thread of its own, so its probes (a GPU driver starting) hold up nothing but the opens that
@@ -54,13 +54,12 @@ use std::time::{Duration, Instant};
 use moqui_helper::process::{Backoff, CommandSpawn, Spawn, Supervisor};
 use moqui_lib::sync::lock;
 use moqui_ml_meta::catalog::{extension, FileLoad};
-use moqui_ml_meta::device::BuiltWith;
 use moqui_ml_meta::hardware::{self, Gpu, GpuVendor, Hardware};
 use moqui_ml_meta::store::need::{device_class, need_of_files_on, HeldOn, LoadOn, Need};
-use moqui_ml_proto::message::{runs_per_device, Body, Configure, DeviceInfo, Envelope, Hello, Status};
+use moqui_ml_proto::message::{Body, Configure, DeviceInfo, Envelope, Hello, Status};
 use moqui_ml_proto::types::{
-    burn_gpu_note, runs_gpu, session_engine, Chunk, DeviceKind, EngineConfig, ErrorKind, Fit, FitReport, LoadedModel,
-    Mode, ModelSpec, Request, Response, SessionError, TensorEngine,
+    Chunk, DeviceKind, EngineConfig, ErrorKind, Fit, FitReport, LoadedModel, Mode, ModelSpec, Request, Response,
+    SessionError,
 };
 use serde_json::Value as Json;
 
@@ -140,8 +139,8 @@ impl std::fmt::Debug for RemoteEngine {
     }
 }
 
-/// Chooses the program for `ml@helper`'s value and `ml@engine` ([`choose`]; a test's).
-type Chooser = Arc<dyn Fn(&str, EngineChoice) -> Chosen + Send + Sync>;
+/// Chooses the program for `ml@helper`'s value ([`choose`]; a test's).
+type Chooser = Arc<dyn Fn(&str) -> Chosen + Send + Sync>;
 
 struct Inner {
     config: EngineConfig,
@@ -313,21 +312,10 @@ impl RemoteEngine {
         (program, running)
     }
 
-    /// Where the weights of a model are held on `device` (`None`: `ml@device`), its row asking for the engine `asked`,
-    /// as the helper's hello says its devices are ([`held_on`]). Before a helper said hello, on the CPU.
-    pub fn held_on(&self, device: Option<DeviceKind>, asked: Option<TensorEngine>) -> HeldOn {
-        let hello = self.hello();
-        held_on(
-            &self.inner.config,
-            asked,
-            device.unwrap_or(self.inner.config.device),
-            hello.as_ref(),
-        )
-    }
-
-    /// The engine a session on `kind` runs on in this helper (plans/archive/ML-Helper.md H7; [`engine_on`]).
-    pub fn engine_on(&self, asked: Option<TensorEngine>, kind: DeviceKind) -> TensorEngine {
-        engine_on(&self.inner.config, asked, kind, self.hello().as_ref())
+    /// Where the weights of a model are held on `device` (`None`: `ml@device`), as the helper's hello says its devices
+    /// are ([`held_on`]). Before a helper said hello, on the CPU.
+    pub fn held_on(&self, device: Option<DeviceKind>) -> HeldOn {
+        held_on(device.unwrap_or(self.inner.config.device), self.hello().as_ref())
     }
 
     /// Opens a session of `spec` for `caller`, as `moqui_ml::session::Engine::open_bounded` does, in the helper
@@ -521,14 +509,8 @@ impl RemoteEngine {
         }
         let hello = self.hello();
         let kind = spec.device.unwrap_or(self.inner.config.device);
-        match hello
-            .as_ref()
-            .and_then(|hello| gpu_of(hello, &self.inner.config, spec.engine, kind))
-        {
-            Some(gpu) => {
-                let engine = self.engine_on(spec.engine, gpu.kind.known().unwrap_or(kind));
-                fit_on_gpu(&self.inner.config, engine, spec, gpu, memory)
-            }
+        match hello.as_ref().and_then(|hello| gpu_of(hello, kind)) {
+            Some(gpu) => fit_on_gpu(&self.inner.config, spec, gpu, memory),
             None => FitReport {
                 fit: fit_unloaded(&self.inner.config, &spec.need, memory),
                 device: None,
@@ -545,13 +527,7 @@ impl RemoteEngine {
     /// before a hello, or on the CPU.
     pub fn gpu(&self, device: Option<DeviceKind>) -> Option<DeviceInfo> {
         let hello = self.hello()?;
-        gpu_of(
-            &hello,
-            &self.inner.config,
-            None,
-            device.unwrap_or(self.inner.config.device),
-        )
-        .cloned()
+        gpu_of(&hello, device.unwrap_or(self.inner.config.device)).cloned()
     }
 
     /// The helper's hello, starting it when none said one yet (within `wait`): what a family's resolution and the
@@ -947,18 +923,12 @@ fn checked_again(locations: &[PathBuf], runtime: &std::path::Path, models: &std:
 /// the CPU helper when no thread starts.
 fn choose_in_background(inner: &Arc<Inner>) -> Choice {
     let chooser = Arc::clone(&inner.chooser);
-    let (helper, engine) = (
-        inner.conf.helper.clone(),
-        EngineChoice {
-            engine: inner.config.engine,
-            per_device: inner.config.per_device,
-        },
-    );
+    let helper = inner.conf.helper.clone();
     let done = Arc::clone(inner);
     let started = std::thread::Builder::new()
         .name("ml-helper-choose".to_string())
         .spawn(move || {
-            let chosen = chooser(&helper, engine);
+            let chosen = chooser(&helper);
             *lock(&done.choice) = Choice::Chosen(chosen);
             done.chose.notify_all();
         });
@@ -1040,69 +1010,24 @@ fn unexpected(body: &Body) -> String {
     }
 }
 
-/// `ml@engine` as the helper's choice sees it: the engine, and whether each session takes its device's (`auto`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct EngineChoice {
-    pub engine: TensorEngine,
-    pub per_device: bool,
-}
-
-/// The engine a session on `kind` runs on, its model asking `asked` (a row's `burn-cpu`), with `config`'s `ml@engine`,
-/// in the helper whose hello is `hello` (none yet: as a build of no GPU): `moqui_ml_proto::types::session_engine`
-/// (plans/archive/ML-Helper.md H7).
-pub fn engine_on(
-    config: &EngineConfig,
-    asked: Option<TensorEngine>,
-    kind: DeviceKind,
-    hello: Option<&Hello>,
-) -> TensorEngine {
-    let built = hello.map_or_else(
-        || BuiltWith::from_names::<&str>(&[]),
-        |hello| BuiltWith::from_names(&hello.built_with),
-    );
-    session_engine(config.engine, per_device(config, hello), asked, kind, &built)
-}
-
-/// Whether sessions run each on its device's engine: `ml@engine` `auto`, in a helper that does (its protocol version
-/// [`moqui_ml_proto::PER_DEVICE`] or later; one from before runs every session on `config`'s engine). Before a hello,
-/// as `config` says.
-pub fn per_device(config: &EngineConfig, hello: Option<&Hello>) -> bool {
-    config.per_device && hello.is_none_or(runs_per_device)
-}
-
-/// Where a session on `kind` holds its weights (its model asking `asked`), as `config` runs sessions in the helper
-/// whose hello is `hello`: on a GPU it has and the session's engine runs, else the CPU of the engine a CPU session
-/// runs on (candle's quantizes; as a session then runs). Before a hello, on the CPU.
-pub fn held_on(config: &EngineConfig, asked: Option<TensorEngine>, kind: DeviceKind, hello: Option<&Hello>) -> HeldOn {
-    let on_gpu = kind != DeviceKind::Cpu && hello.is_some_and(|hello| gpu_of(hello, config, asked, kind).is_some());
-    if on_gpu {
-        return HeldOn::Gpu;
-    }
-    match engine_on(config, asked, DeviceKind::Cpu, hello) {
-        TensorEngine::Candle => HeldOn::CandleCpu,
-        TensorEngine::Burn => HeldOn::Cpu,
+/// Where a session on `kind` holds its weights in the helper whose hello is `hello`: on a GPU it has, else the CPU
+/// (which quantizes; as a session then runs). Before a hello, on the CPU.
+pub fn held_on(kind: DeviceKind, hello: Option<&Hello>) -> HeldOn {
+    if kind != DeviceKind::Cpu && hello.is_some_and(|hello| gpu_of(hello, kind).is_some()) {
+        HeldOn::Gpu
+    } else {
+        HeldOn::Cpu
     }
 }
 
-/// The GPU of `hello` a session on `kind` loads on (its model asking `asked`): the one named, or for `auto` the first
-/// GPU there whose session engine runs it ([`engine_on`]) as the helper's `auto` takes it (its hello lists CUDA's GPUs,
+/// The GPU of `hello` a session on `kind` loads on: the one named, or for `auto` the first GPU there as the helper's
+/// `auto` takes it (its hello lists CUDA's GPUs,
 /// then Vulkan's, discrete first, then Metal's): an integrated one only when it won its probe against the CPU
 /// (`DeviceInfo::beats_cpu`, plans/Candle-Vulkan.md VK4), as it can be slower than the CPU; none for the CPU or a GPU
 /// the hello does not name.
-fn gpu_of<'h>(
-    hello: &'h Hello,
-    config: &EngineConfig,
-    asked: Option<TensorEngine>,
-    kind: DeviceKind,
-) -> Option<&'h DeviceInfo> {
-    let built = BuiltWith::from_names(&hello.built_with);
-    // the GPU's kind and the engine its session runs on, where that engine runs it
-    let on = |info: &DeviceInfo| {
-        let known = info.kind.known()?;
-        let engine = engine_on(config, asked, known, Some(hello));
-        runs_gpu(engine, known, &built).then_some((known, engine))
-    };
-    let runs = |info: &&DeviceInfo| on(info).is_some();
+fn gpu_of(hello: &Hello, kind: DeviceKind) -> Option<&DeviceInfo> {
+    // a GPU of a kind this side knows (the hello lists only those that opened)
+    let runs = |info: &&DeviceInfo| info.kind.known().is_some_and(|known| known != DeviceKind::Cpu);
     match kind {
         DeviceKind::Cpu => None,
         DeviceKind::Auto => hello
@@ -1118,18 +1043,12 @@ fn gpu_of<'h>(
     }
 }
 
-/// How `spec` fits the GPU `gpu` (which `engine` runs) with nothing loaded: its files measured at the dtype each loads
+/// How `spec` fits the GPU `gpu` with nothing loaded: its files measured at the dtype each loads
 /// at there (the engine's own measure, `moqui_ml::session::Engine::fit_spec`), against the GPU's memory as the hello
 /// said it, and its working memory against the host's.
-fn fit_on_gpu(
-    config: &EngineConfig,
-    engine: TensorEngine,
-    spec: &ModelSpec,
-    gpu: &DeviceInfo,
-    memory: hardware::Memory,
-) -> FitReport {
+fn fit_on_gpu(config: &EngineConfig, spec: &ModelSpec, gpu: &DeviceInfo, memory: hardware::Memory) -> FitReport {
     let name = gpu.kind.name();
-    let need = gpu_need(engine, spec, gpu);
+    let need = gpu_need(spec, gpu);
     let on_gpu = if gpu.total_bytes.is_some_and(|total| need.total() > total) {
         Fit::TooLarge
     } else if gpu
@@ -1154,14 +1073,14 @@ fn fit_on_gpu(
         need,
         free: gpu.free_bytes,
         total: gpu.total_bytes,
-        note: (engine == TensorEngine::Burn).then(|| burn_gpu_note(gpu.free_bytes.is_some())),
+        note: None,
         plan: None,
     }
 }
 
 /// What `spec` needs on `gpu`: its weight files at the dtype each loads at there, when they are all here, else its
 /// own figure.
-pub fn gpu_need(engine: TensorEngine, spec: &ModelSpec, gpu: &DeviceInfo) -> Need {
+pub fn gpu_need(spec: &ModelSpec, gpu: &DeviceInfo) -> Need {
     let Some(kind) = gpu.kind.known() else {
         return spec.need;
     };
@@ -1179,7 +1098,7 @@ pub fn gpu_need(engine: TensorEngine, spec: &ModelSpec, gpu: &DeviceInfo) -> Nee
     }
     let on = LoadOn {
         held: HeldOn::Gpu,
-        class: device_class(engine.name(), kind, gpu.integrated == Some(true)),
+        class: device_class(kind, gpu.integrated == Some(true)),
         bf16: gpu.bf16.unwrap_or(true),
     };
     let quantize = spec.settings.get("quantize").is_some_and(Json::is_string);
@@ -1191,13 +1110,12 @@ pub fn gpu_need(engine: TensorEngine, spec: &ModelSpec, gpu: &DeviceInfo) -> Nee
 pub fn gpu_need_of(
     store: &moqui_ml_meta::store::Store,
     entry: &moqui_ml_meta::catalog::CatalogEntry,
-    engine: TensorEngine,
     gpu: &DeviceInfo,
 ) -> Need {
     let class = gpu
         .kind
         .known()
-        .and_then(|kind| device_class(engine.name(), kind, gpu.integrated == Some(true)));
+        .and_then(|kind| device_class(kind, gpu.integrated == Some(true)));
     store.need_on(
         entry,
         LoadOn {

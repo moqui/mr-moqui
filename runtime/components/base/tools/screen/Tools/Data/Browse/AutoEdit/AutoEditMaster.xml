@@ -127,7 +127,7 @@ along with this software (see the LICENSE.md file). If not, see
 
         <form-single name="UpdateMasterEntityValue" transition="update" dynamic="true">
             <auto-fields-entity entity-name="${aen}" include="pk" field-type="display"/>
-            <auto-fields-entity entity-name="${aen}" include="nonpk" field-type="edit"/>
+            <auto-fields-entity exclude-deprecated="true" entity-name="${aen}" include="nonpk" field-type="edit"/>
             <field name="aen"><default-field><hidden/></default-field></field>
             <!-- NOTE: lastUpdatedStamp hidden field added by auto-fields-entity include=nonpk so don't add another hidden field here -->
             <field name="lastUpdatedStamp"><default-field title="Last Updated">

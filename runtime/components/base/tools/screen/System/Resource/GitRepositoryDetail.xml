@@ -49,12 +49,14 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="."/></transition>
     <!-- run the gitECA post events of an update again -->
     <transition name="rerunGitUpdate">
-        <service-call name="update#moqui.resource.GitUpdate" in-map="{updateId:updateId, ecaStatus:'pending', ecaError:null}"/>
+        <service-call name="update#moqui.resource.GitUpdate" in-map="{updateId:updateId, ecaStatus:'pending', lastError:null}"/>
         <actions><service-call name="org.moqui.git.GitServices.process#GitUpdate" in-map="{updateId:updateId}"/></actions>
         <default-response url="."/></transition>
 
     <actions>
         <entity-find-one entity-name="moqui.resource.GitRepository" value-field="gitRepository"/>
+        <!-- what pushes, fetches and collections left: the repository's state row (GitRepositoryState) -->
+        <entity-find-one entity-name="moqui.resource.GitRepositoryState" value-field="repositoryState"/>
         <set field="rootLocation" value="git://${repositoryId}/"/>
         <set field="isRemote" from="gitRepository?.repositoryKind == 'remote'"/>
         <set field="isDb" from="gitRepository?.repositoryKind == 'db'"/>
@@ -62,7 +64,7 @@ along with this software (see the LICENSE.md file). If not, see
         <service-call name="org.moqui.git.GitServices.get#GitCloneUrls" in-map="{repositoryId:repositoryId}" out-map="cloneUrls"/>
         <!-- a mirror not fetched yet has no refs or commits to show -->
         <set field="refList" from="[]"/><set field="commitList" from="[]"/>
-        <if condition="!isRemote || gitRepository?.lastFetchDate">
+        <if condition="!isRemote || repositoryState?.lastFetchDate">
             <service-call name="org.moqui.git.GitServices.get#GitRefs" in-map="{repositoryId:repositoryId}" out-map="refsOut"/>
             <set field="refList" from="refsOut.refList ?? []"/>
             <service-call name="org.moqui.git.GitServices.get#GitLog" in-map="{repositoryId:repositoryId, limit:20}" out-map="logOut"/>
@@ -100,9 +102,9 @@ along with this software (see the LICENSE.md file). If not, see
                     <field name="fetchIntervalMinutes"><default-field title="Fetch Every (minutes)"
                             tooltip="For a remote repository: fetch#AllGitRepositories fetches it when this long has passed; never when empty">
                         <text-line size="6"/></default-field></field>
-                    <field name="headCommitId"><default-field title="Head"><display/></default-field></field>
-                    <field name="lastFetchDate"><default-field title="Last Fetch"><display/></default-field></field>
-                    <field name="lastFetchError"><default-field title="Fetch Error"><display/></default-field></field>
+                    <field name="headCommitId" from="repositoryState?.headCommitId"><default-field title="Head"><display/></default-field></field>
+                    <field name="lastFetchDate" from="repositoryState?.lastFetchDate"><default-field title="Last Fetch"><display/></default-field></field>
+                    <field name="lastFetchError" from="repositoryState?.lastFetchError"><default-field title="Fetch Error"><display/></default-field></field>
                     <field name="submitButton"><default-field title="Update"><submit/></default-field></field>
                 </form-single>
             </row-col>
@@ -132,7 +134,7 @@ along with this software (see the LICENSE.md file). If not, see
                                 <text-line size="40"/></default-field></field>
                             <field name="submitButton"><default-field title="Import"><submit confirmation="Replace the branch with the imported one?"/></default-field></field>
                         </form-single>
-                        <label text="Storage: ${gitRepository.objectCount ?? '?'} objects, ${gitRepository.storedBytes != null ? Math.round(gitRepository.storedBytes / 1024) + ' KiB' : '? bytes'} after the last collection${gitRepository.lastGcDate ? ' (' + ec.l10n.format(gitRepository.lastGcDate, 'yyyy-MM-dd HH:mm') + ': ' + (gitRepository.lastGcResult ?? '') + ')' : ''}"
+                        <label text="Storage: ${repositoryState?.objectCount ?? '?'} objects, ${repositoryState?.storedBytes != null ? Math.round(repositoryState?.storedBytes / 1024) + ' KiB' : '? bytes'} after the last collection${repositoryState?.lastGcDate ? ' (' + ec.l10n.format(repositoryState?.lastGcDate, 'yyyy-MM-dd HH:mm') + ': ' + (repositoryState?.lastGcResult ?? '') + ')' : ''}"
                                 type="p"/>
                         <form-single name="GcGitRepository" transition="gcGitRepository">
                             <field name="repositoryId"><default-field><hidden/></default-field></field>
@@ -194,7 +196,7 @@ along with this software (see the LICENSE.md file). If not, see
             <field name="userId"><default-field title="User"><display/></default-field></field>
             <field name="refsText"><default-field title="Refs"><display/></default-field></field>
             <field name="ecaStatus"><default-field title="Rules"><display/></default-field></field>
-            <field name="ecaError"><default-field title="Rule Errors"><display/></default-field></field>
+            <field name="lastError"><default-field title="Rule Errors"><display/></default-field></field>
             <field name="submitButton"><conditional-field condition="['done', 'failed'].includes(ecaStatus)" title="Run Rules Again">
                 <submit confirmation="Run the gitECA rules of this update again?"/></conditional-field>
                 <default-field><display text=""/></default-field></field>

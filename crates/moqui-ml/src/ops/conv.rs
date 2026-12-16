@@ -24,8 +24,7 @@
 //!   written into the one output as it is made, so the transient buffer stays bounded.
 //! - **Depthwise** (`groups` = in = out, one input channel per group): the sum over taps of a shifted view times the
 //!   tap's weight per channel.
-//! - Anything else (a stride, other groupings, half precision) is candle's own `conv1d`, and on Burn every convolution
-//!   is Burn's own (its kernels, not these row copies, which are for candle's CPU).
+//! - Anything else (a stride, other groupings, half precision, a GPU) is candle's own `conv1d`.
 //!
 //! The bias is the caller's, as for candle's.
 

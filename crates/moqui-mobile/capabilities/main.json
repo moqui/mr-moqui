@@ -84,6 +84,7 @@
     "allow-location-share-stop",
     "allow-location-share-status",
     "allow-web-request",
+    "allow-overture-read",
     "allow-media-session",
     "allow-fullscreen-orientation",
     "allow-site-sign-in",

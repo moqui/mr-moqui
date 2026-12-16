@@ -986,7 +986,7 @@ fn the_account_status_and_the_presence_dots_work_in_chromium() {
             <moqui.security.UserAccount userId="GATE_ADA" username="gate.ada" userFullName="Ada Lovelace"/>
             <moqui.security.UserPreference userId="EX_JOHN_DOE" preferenceKey="CHAT_STATUS_PRESETS"
                 preferenceValue="[{&quot;emoji&quot;:&quot;🚀&quot;,&quot;text&quot;:&quot;Shipping&quot;,&quot;clearAfter&quot;:&quot;60&quot;},{&quot;emoji&quot;:&quot;📅&quot;,&quot;text&quot;:&quot;In a meeting&quot;,&quot;clearAfter&quot;:&quot;0&quot;}]"/>
-            <moqui.chat.ChatRoom chatRoomId="GATE_DM" roomTypeEnumId="CrtDirect" visibilityEnumId="CrvMembers" directKey="EX_JOHN_DOE,GATE_ADA" lastEventSeq="0"/>
+            <moqui.chat.ChatRoom chatRoomId="GATE_DM" roomTypeEnumId="CrtDirect" visibilityEnumId="CrvMembers" directKeyHash="01d6a3d976a8b0f89ee3b67ee1279ec9b8a1cd05255f9150fbe1bb32a4f86d8d" lastEventSeq="0"/>
             <moqui.chat.ChatActor chatActorId="EX_JOHN_DOE" kindEnumId="CakLocal" userId="EX_JOHN_DOE"/>
             <moqui.chat.ChatActor chatActorId="GATE_ADA" kindEnumId="CakLocal" userId="GATE_ADA"/>
             <moqui.chat.ChatRoomMember chatRoomId="GATE_DM" chatActorId="EX_JOHN_DOE" userId="EX_JOHN_DOE" roleEnumId="CmrMember" lastReadEventSeq="0" notificationLevelEnumId="CnlAll"/>
@@ -3066,8 +3066,8 @@ mod assist {
 
     /// The fake endpoint for the assist feature, a record the fixture screen edits, and the fixture screens for ADMIN.
     const DATA: &str = r#"<entity-facade-xml type="seed">
-        <moqui.llm.LlmEndpoint endpointId="gate-assist" protocol="fake" description="Gate assist fake" isLocal="Y"/>
-        <moqui.llm.LlmModel modelId="gate-assist-fast" endpointId="gate-assist" providerModel="fake-fast" tier="fast" contextWindow="32768"/>
+        <moqui.llm.LlmEndpoint llmEndpointId="gate-assist" protocol="fake" description="Gate assist fake" isLocal="Y"/>
+        <moqui.llm.LlmModel modelId="gate-assist-fast" llmEndpointId="gate-assist" providerModel="fake-fast" tier="fast" contextWindow="32768"/>
         <moqui.llm.LlmFeatureBinding featureId="assist" modelId="gate-assist-fast" reasoningLevel="none"/>
         <moqui.basic.EnumerationType enumTypeId="AST_GATE" description="Before"/>
         <moqui.security.ArtifactGroup artifactGroupId="ASSIST_GATE" description="Assist gate screens"/>
@@ -3506,7 +3506,13 @@ mod assist {
             "{submitted}"
         );
         assert_eq!(
-            field_of(&gate, "moqui.agent.AgentHandoff", "handoffId", &handoff_id, "statusId"),
+            field_of(
+                &gate,
+                "moqui.agent.AgentHandoff",
+                "agentHandoffId",
+                &handoff_id,
+                "statusId"
+            ),
             "AghFailed"
         );
         shots(&mut browser, "handoff");
@@ -3521,7 +3527,13 @@ mod assist {
             WAIT,
         );
         assert_eq!(
-            field_of(&gate, "moqui.agent.AgentHandoff", "handoffId", &handoff_id, "statusId"),
+            field_of(
+                &gate,
+                "moqui.agent.AgentHandoff",
+                "agentHandoffId",
+                &handoff_id,
+                "statusId"
+            ),
             "AghSaved"
         );
         assert_eq!(
@@ -4036,11 +4048,11 @@ mod assist {
         let Some(canvas) = canvas else {
             return serde_json::Value::Null;
         };
-        let id = canvas.get("artifactId").map(to_plain_string).unwrap_or_default();
+        let id = canvas.get("agentArtifactId").map(to_plain_string).unwrap_or_default();
         facade
             .find("moqui.agent.AgentArtifactPart")
             .unwrap()
-            .eq("artifactId", Value::string(&id))
+            .eq("agentArtifactId", Value::string(&id))
             .eq("partSeq", Value::I64(2))
             .one()
             .unwrap()
@@ -6105,8 +6117,8 @@ fn a_dev_agent_change_set_is_previewed_reviewed_and_saved_in_chromium() {
     };
     let data = format!(
         r#"<entity-facade-xml type="seed">
-        <moqui.llm.LlmEndpoint endpointId="gate-dev" protocol="fake" description="Gate dev fake" isLocal="Y"/>
-        <moqui.llm.LlmModel modelId="gate-dev-fast" endpointId="gate-dev" providerModel="fake-fast" tier="fast" contextWindow="32768"/>
+        <moqui.llm.LlmEndpoint llmEndpointId="gate-dev" protocol="fake" description="Gate dev fake" isLocal="Y"/>
+        <moqui.llm.LlmModel modelId="gate-dev-fast" llmEndpointId="gate-dev" providerModel="fake-fast" tier="fast" contextWindow="32768"/>
         <moqui.llm.LlmFeatureBinding featureId="assist" modelId="gate-dev-fast" reasoningLevel="none"/>
         <moqui.basic.EnumerationType enumTypeId="UP_GATE" description="The gate type"/>
         <moqui.security.ArtifactGroup artifactGroupId="UP_GATE" description="Up app screens"/>
@@ -6118,9 +6130,7 @@ fn a_dev_agent_change_set_is_previewed_reviewed_and_saved_in_chromium() {
         records(include_str!(
             "../../../runtime/components/dev/dev-aide/data/DevAideSecurityData.xml"
         )),
-        records(include_str!(
-            "../../../runtime/components/dev/dev-aide/data/DevAideAgentData.xml"
-        )),
+        common::dev_agent_rows(),
     );
     let dev_aide = std::fs::canonicalize(concat!(
         env!("CARGO_MANIFEST_DIR"),
@@ -6851,16 +6861,14 @@ fn an_assist_session_worktree_is_made_saved_in_and_ends_with_its_conversation_in
     };
     let data = format!(
         r#"<entity-facade-xml type="seed">
-        <moqui.llm.LlmEndpoint endpointId="gate-session" protocol="fake" description="Gate session fake" isLocal="Y"/>
-        <moqui.llm.LlmModel modelId="gate-session-fast" endpointId="gate-session" providerModel="fake-fast" tier="fast" contextWindow="32768"/>
+        <moqui.llm.LlmEndpoint llmEndpointId="gate-session" protocol="fake" description="Gate session fake" isLocal="Y"/>
+        <moqui.llm.LlmModel modelId="gate-session-fast" llmEndpointId="gate-session" providerModel="fake-fast" tier="fast" contextWindow="32768"/>
         <moqui.llm.LlmFeatureBinding featureId="assist" modelId="gate-session-fast" reasoningLevel="none"/>
         {}{}</entity-facade-xml>"#,
         records(include_str!(
             "../../../runtime/components/dev/dev-aide/data/DevAideSecurityData.xml"
         )),
-        records(include_str!(
-            "../../../runtime/components/dev/dev-aide/data/DevAideAgentData.xml"
-        )),
+        common::dev_agent_rows(),
     );
     let dev_aide = dev_aide_link();
     let gate = common::start_with_files_and_links(

@@ -699,8 +699,9 @@ fn get_device_keys(
         .and_then(|key| crate::user::hash_login_key(&key).ok());
     let now = crate::user::now_millis();
     let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
+    // with each key's use (UserLoginKeyUse, D4)
     let mut rows: Vec<(i64, Value)> = facade
-        .find(USER_LOGIN_KEY)?
+        .find("moqui.security.UserLoginKeyAndUse")?
         .eq("userId", Value::string(&user_id))
         .condition(moqui_db::sql::Condition::is_not_null("deviceName"))
         .list()?
@@ -774,10 +775,10 @@ fn live_mcp_grants(facade: &EntityFacade, user_id: &str, now: i64) -> Result<Vec
         if millis("refreshExpireDate").is_none_or(|end| end <= now) {
             continue;
         }
-        let client_id = grant.get("clientId").map(to_plain_string).unwrap_or_default();
+        let client_id = grant.get("mcpOAuthClientId").map(to_plain_string).unwrap_or_default();
         let name = facade
             .find(MCP_OAUTH_CLIENT)?
-            .eq("clientId", Value::string(&client_id))
+            .eq("mcpOAuthClientId", Value::string(&client_id))
             .one()?
             .and_then(|client| client.get("clientName").map(to_plain_string))
             .filter(|name| !name.is_empty())
@@ -803,7 +804,7 @@ fn live_mcp_grants(facade: &EntityFacade, user_id: &str, now: i64) -> Result<Vec
         map.insert("current".to_string(), Value::Bool(false));
         map.insert(
             "grantId".to_string(),
-            grant.get("grantId").cloned().unwrap_or(Value::Null),
+            grant.get("mcpOAuthGrantId").cloned().unwrap_or(Value::Null),
         );
         let used = millis("lastUsedDate").or_else(|| millis("approvedDate")).unwrap_or(0);
         rows.push((used, Value::Map(map)));
@@ -841,7 +842,7 @@ fn revoke_mcp_grants(facade: &EntityFacade, user_id: &str, key: &str, grant_id: 
         .list()?
         .iter()
     {
-        grant_ids.extend(grant.get("grantId").map(to_plain_string));
+        grant_ids.extend(grant.get("mcpOAuthGrantId").map(to_plain_string));
     }
     grant_ids.sort();
     grant_ids.dedup();
@@ -850,7 +851,7 @@ fn revoke_mcp_grants(facade: &EntityFacade, user_id: &str, key: &str, grant_id: 
         // only the user's own grant
         ended += facade
             .find(MCP_OAUTH_GRANT)?
-            .eq("grantId", Value::string(grant_id))
+            .eq("mcpOAuthGrantId", Value::string(grant_id))
             .eq("userId", Value::string(user_id))
             .condition(moqui_db::sql::Condition::is_null("revokedDate"))
             .update_all([

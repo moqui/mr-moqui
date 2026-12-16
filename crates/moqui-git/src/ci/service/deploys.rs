@@ -49,7 +49,7 @@ fn environment_of(facade: &EntityFacade, parameters: &Parameters, repository: &s
     let owner = text(parameters, "ownerId").filter(|_| authz_disabled());
     let _rows = crate::rows_guard();
     let found = match (text(parameters, "environmentId"), text(parameters, "environment")) {
-        (Some(id), _) => one(facade, CI_ENVIRONMENT, "environmentId", &id)
+        (Some(id), _) => one(facade, CI_ENVIRONMENT, "gitCiEnvironmentId", &id)
             .ok()
             .flatten()
             .filter(|row| match field(row, "repositoryId") {
@@ -102,7 +102,7 @@ fn request_git_deployment(parameters: &Parameters, facade: &EntityFacade) -> Out
         add_error(format!(
             "environment {name} names no managed instances' environment, or no target URL, or no vault holding the \
              target's token (the item {})",
-            deploy::token_binding(&field(&environment, "environmentId").unwrap_or_default())
+            deploy::token_binding(&field(&environment, "gitCiEnvironmentId").unwrap_or_default())
         ));
         return none();
     }
@@ -264,7 +264,8 @@ fn deployment_of(
 
 fn environment_row(facade: &EntityFacade, deployment: &EntityValue) -> Option<EntityValue> {
     let _rows = crate::rows_guard();
-    field(deployment, "environmentId").and_then(|id| one(facade, CI_ENVIRONMENT, "environmentId", &id).ok().flatten())
+    field(deployment, "gitCiEnvironmentId")
+        .and_then(|id| one(facade, CI_ENVIRONMENT, "gitCiEnvironmentId", &id).ok().flatten())
 }
 
 /// Whether the caller approves `deployment`: an approver of its environment who did not ask for it, or the application
@@ -280,7 +281,7 @@ fn may_decide(facade: &EntityFacade, deployment: &EntityValue) -> Result<(), Str
     }
     // managed instances: their environment's approver group too, the decider checked as themselves
     deploy::instance_approver(facade, deployment)?;
-    let group = environment_row(facade, deployment).and_then(|environment| field(&environment, "approverGroupId"));
+    let group = environment_row(facade, deployment).and_then(|environment| field(&environment, "approverUserGroupId"));
     if deploy::approver_now(group.as_deref(), &repository) {
         Ok(())
     } else {
@@ -364,7 +365,7 @@ fn deployment_value(facade: &EntityFacade, row: &EntityValue, maintainer: bool) 
     map([
         copy("deploymentId"),
         copy("repositoryId"),
-        copy("environmentId"),
+        ("environmentId", field_value(row, "gitCiEnvironmentId")),
         ("environment", field_value(row, "environmentName")),
         copy("commitId"),
         copy("refName"),

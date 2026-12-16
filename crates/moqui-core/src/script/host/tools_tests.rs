@@ -36,8 +36,12 @@ fn a_script_writes_data_only_under_export_or_the_snapshot_directory() {
         script_write_place(root, &snapshot.display().to_string()).expect("snapshot"),
         snapshot
     );
+    // the Export screen's zip of a CSV export of more than one entity, in the user's temporary place
+    let zip = root.join("tmp/entity-export/EX_JOHN_DOE/EntityExport_1.zip");
+    assert_eq!(script_write_place(root, &zip.display().to_string()).expect("zip"), zip);
     // a path of its own, one that leaves a root, or a name that leaves export
     for path in [
+        root.join("tmp/other/x.zip").display().to_string(),
         "/etc/moqui/x.xml".to_string(),
         root.join("components/x/data/y.xml").display().to_string(),
         root.join("export/../components/y.xml").display().to_string(),

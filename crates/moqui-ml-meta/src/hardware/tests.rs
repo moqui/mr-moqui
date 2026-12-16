@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-use super::linux::{parse_cpuinfo, parse_meminfo};
+use super::linux::{parse_cpuinfo, parse_meminfo, rss_file, with_cgroup, Mapped};
 use super::macos::{parse_sysctl, parse_vm_stat};
 use super::*;
 
@@ -23,10 +23,6 @@ fn cpu_only() -> BuiltWith {
         cuda: false,
         vulkan: false,
         accelerate: false,
-        burn: false,
-        burn_cuda: false,
-        burn_vulkan: false,
-        burn_metal: false,
     }
 }
 
@@ -125,21 +121,6 @@ fn nvidia_smi_rows_and_the_hints() {
     assert!(lines[2].starts_with("AMD GPU (card1): not used"), "{lines:?}");
     let cuda = BuiltWith { cuda: true, ..cpu_only };
     assert_eq!(hints(&gpus, &cuda), Vec::<String>::new());
-    // a burn-vulkan build names what its engine could open, and marks nothing used: that is ml@engine's
-    let vulkan = BuiltWith {
-        burn: true,
-        burn_vulkan: true,
-        ..cpu_only
-    };
-    let lines = hints(&all, &vulkan);
-    assert!(
-        lines[0].contains("usable by the burn engine (ml@engine burn, ml@device vulkan"),
-        "{lines:?}"
-    );
-    assert!(
-        lines[2].starts_with("AMD GPU (card1): usable by the burn engine's Vulkan (ml@engine burn; ml@device auto"),
-        "{lines:?}"
-    );
     // a build with candle's Vulkan names it for every GPU CUDA does not take
     let candle_vulkan = BuiltWith {
         vulkan: true,
@@ -173,14 +154,54 @@ fn linux_proc_files_parse() {
     assert_eq!(memory.available_bytes, Some(8_192_000 * 1024));
 }
 
+/// Mapped file pages a loaded model holds come out of `MemAvailable`, which counts them free resident or not; under a
+/// cgroup limit only the part not resident comes out of its room, since `memory.current` counts the resident pages
+/// already: a model loaded but not yet called, or experts not yet routed, are not counted free.
+#[test]
+fn mapped_pages_come_out_of_meminfo_and_the_cgroup_counts_the_rest() {
+    const GIB: u64 = 1 << 30;
+    let meminfo = Memory {
+        total_bytes: Some(64 * GIB),
+        available_bytes: Some(40 * GIB),
+    };
+    let mapped = |bytes, resident| Mapped { bytes, resident };
+    let plain = with_cgroup(meminfo, mapped(4 * GIB, None), None, None);
+    assert_eq!(plain.available_bytes, Some(36 * GIB));
+    // a limit of 16 GiB with 10 in use: all 4 mapped GiB resident (in the 10) leave its 6
+    let resident = with_cgroup(meminfo, mapped(4 * GIB, Some(5 * GIB)), Some(16 * GIB), Some(10 * GIB));
+    assert_eq!(resident.available_bytes, Some(6 * GIB));
+    assert_eq!(resident.total_bytes, Some(16 * GIB));
+    // 1 GiB of them resident: the 3 to come are not free
+    let lazy = with_cgroup(meminfo, mapped(4 * GIB, Some(GIB)), Some(16 * GIB), Some(10 * GIB));
+    assert_eq!(lazy.available_bytes, Some(3 * GIB));
+    // no resident figure: none of them counted resident
+    let unknown = with_cgroup(meminfo, mapped(4 * GIB, None), Some(16 * GIB), Some(10 * GIB));
+    assert_eq!(unknown.available_bytes, Some(2 * GIB));
+    // a limit with more room than the host has: the host's figure, less the mapped pages
+    let roomy = with_cgroup(meminfo, mapped(4 * GIB, Some(4 * GIB)), Some(60 * GIB), Some(2 * GIB));
+    assert_eq!(roomy.available_bytes, Some(36 * GIB));
+    assert_eq!(
+        rss_file("Name:\tx\nRssAnon:\t  100 kB\nRssFile:\t  2048 kB\n"),
+        Some(2048 * 1024)
+    );
+}
+
 #[test]
 fn macos_command_output_parses() {
     let vm_stat =
         "Mach Virtual Memory Statistics: (page size of 16384 bytes)\nPages free:                               10.\n\
                    Pages active:                            500.\nPages inactive:                           20.\n\
                    Pages speculative:                         5.\n";
-    assert_eq!(parse_vm_stat(vm_stat), Some(35 * 16384));
-    assert_eq!(parse_vm_stat("no header\n"), None);
+    assert_eq!(parse_vm_stat(vm_stat, 0), Some(35 * 16384));
+    assert_eq!(parse_vm_stat("no header\n", 0), None);
+    // mapped weights: with no figure of file pages, all of them come out
+    assert_eq!(parse_vm_stat(vm_stat, 30 * 16384), Some(5 * 16384));
+    assert_eq!(parse_vm_stat(vm_stat, 40 * 16384), Some(0));
+    // 32 file pages, at most 25 of them inactive or speculative: 7 at least are active, not in the figure already
+    let with_files = format!("{vm_stat}File-backed pages:                        32.\n");
+    assert_eq!(parse_vm_stat(&with_files, 0), Some(35 * 16384));
+    assert_eq!(parse_vm_stat(&with_files, 6 * 16384), Some(35 * 16384));
+    assert_eq!(parse_vm_stat(&with_files, 30 * 16384), Some(12 * 16384));
     assert_eq!(
         parse_sysctl("Apple M1 Pro\n8\n34359738368\n"),
         (Some("Apple M1 Pro".to_string()), Some(8), Some(34_359_738_368))

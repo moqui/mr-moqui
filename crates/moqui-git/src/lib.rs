@@ -128,9 +128,9 @@ pub fn provider(factory: &ExecutionContextFactory) -> Option<GitProvider> {
     factory.extension(|_| Slot::default()).0.get().cloned()
 }
 
-/// A cluster-wide lock on a name: a `GitLease` ([`lease`]), renewed while held and let go when dropped (a member that
-/// stops lets it lapse). For another crate's work that one member at a time does: moqui-devkit's attested deploy of a
-/// component, from its replay check to its record (docs/tools/Component-Deploy.md "The gate").
+/// A cluster-wide lock in the `GitLease` scope of `moqui.server.NamedLock` ([`lease`]). The holder renews it until
+/// drop, and it lapses if that member stops. moqui-devkit uses it for the attested deployment of a component,
+/// from the replay check through the deployment record (docs/tools/Component-Deploy.md "The gate").
 pub struct NamedLock(#[allow(dead_code)] lease::Lease);
 
 /// Take the cluster-wide lock `name` ([`NamedLock`]), waiting up to `wait` for another holder to let it go.
@@ -305,6 +305,34 @@ use moqui_core::entity::{EntityFacade, EntityValue};
 use moqui_core::script::bounded::BoundedMap;
 
 pub(crate) const GIT_REPOSITORY: &str = "moqui.resource.GitRepository";
+/// What pushes, fetches and collections leave of a repository, apart from its row (plans/archive/Data-Model-Review.md D4).
+pub(crate) const GIT_REPOSITORY_STATE: &str = "moqui.resource.GitRepositoryState";
+
+/// The state rows (`GitRepositoryState`) of `ids`, by repository id: none for a repository nothing changed yet.
+pub(crate) fn repository_states(
+    entity: &EntityFacade,
+    ids: &[String],
+) -> Result<std::collections::HashMap<String, EntityValue>, Error> {
+    let mut states = std::collections::HashMap::new();
+    for chunk in ids.chunks(500) {
+        let _rows = rows_guard();
+        for row in entity
+            .find(GIT_REPOSITORY_STATE)?
+            .condition(moqui_core::entity::Condition::is_in(
+                "repositoryId",
+                chunk.iter().map(Value::string).collect(),
+            ))
+            .use_cache(false)
+            .list()?
+            .iter()
+        {
+            if let Some(id) = text(row.get("repositoryId")) {
+                states.insert(id, row.clone());
+            }
+        }
+    }
+    Ok(states)
+}
 
 /// The artifact type of repository access over git and the `get#Git*` services: `view` to clone, fetch and read;
 /// `create` and `update` to push new refs and fast-forwards; `delete` to force a push or delete a ref. The `git://`
@@ -590,7 +618,11 @@ impl GitProvider {
                 )
             })?;
         let kind = RepositoryKind::parse(repository_id, &text(row.get("repositoryKind")).unwrap_or_default())?;
-        if let Some(updated) = millis(row.get("lastUpdateDate")) {
+        let state = entity
+            .find(GIT_REPOSITORY_STATE)?
+            .eq("repositoryId", Value::string(repository_id))
+            .one()?;
+        if let Some(updated) = state.as_ref().and_then(|state| millis(state.get("lastUpdateDate"))) {
             self.note_update(repository_id, updated);
         }
         let local_path = text(row.get("localPath"));
@@ -922,8 +954,8 @@ impl GitProvider {
         moqui_lib::sync::lock(&self.inner.updated).get(repository_id).copied()
     }
 
-    /// Set `headCommitId` and `lastUpdateDate` (and the fetch outcome, when given) on a repository's row. A failure
-    /// is logged: the commit, push or fetch it describes already happened.
+    /// Set `headCommitId` and `lastUpdateDate` (and the fetch outcome, when given) on a repository's state
+    /// (`GitRepositoryState`). A failure is logged: the commit, push or fetch it describes already happened.
     fn remember_head(&self, repository_id: &str, head: Option<ObjectId>, fetch: Option<Option<&str>>) {
         self.write_row(repository_id, |row| {
             row.set(
@@ -942,9 +974,25 @@ impl GitProvider {
         self.write_row(repository_id, |_| {});
     }
 
-    /// Name the default branch of a repository whose row named none, after the first push to it.
+    /// Name the default branch of a repository whose row named none, after the first push to it: the branch on the
+    /// repository's row (its configuration), the change on its state.
     fn set_default_branch(&self, repository_id: &str, branch: &str) {
-        self.write_row(repository_id, |row| row.set("branch", Value::string(branch)));
+        let named = (|| -> Result<(), Error> {
+            let _rows = rows_guard();
+            let entity = self.entity()?;
+            let mut row = EntityValue::make(&entity, GIT_REPOSITORY)?;
+            row.set("repositoryId", Value::string(repository_id));
+            row.set("branch", Value::string(branch));
+            row.update(&entity)?;
+            Ok(())
+        })();
+        if let Err(err) = named {
+            tracing::error!(
+                repository = repository_id,
+                "cannot name the default branch {branch}: {err}"
+            );
+        }
+        self.write_row(repository_id, |_| {});
         if let Ok(definition) = self.definition(repository_id) {
             if definition.kind != RepositoryKind::Db {
                 if let Err(err) = fs::set_head(&definition.path, branch) {
@@ -983,17 +1031,19 @@ impl GitProvider {
         }
     }
 
+    /// Write `fields` and `lastUpdateDate` on a repository's state (`GitRepositoryState`, made when missing), never
+    /// its row: a push, fetch or collection does not change the configuration a person keeps (D4).
     fn write_row(&self, repository_id: &str, fields: impl FnOnce(&mut EntityValue)) {
         let now = jiff::Timestamp::now().as_millisecond();
         self.note_update(repository_id, now);
         let _rows = rows_guard();
         let outcome = (|| -> Result<(), Error> {
             let entity = self.entity()?;
-            let mut row = EntityValue::make(&entity, GIT_REPOSITORY)?;
+            let mut row = EntityValue::make(&entity, GIT_REPOSITORY_STATE)?;
             row.set("repositoryId", Value::string(repository_id));
             row.set("lastUpdateDate", moqui_core::user::now_value());
             fields(&mut row);
-            row.update(&entity)?;
+            row.create_or_update(&entity)?;
             Ok(())
         })();
         if let Err(err) = outcome {
@@ -1384,6 +1434,9 @@ impl GitProvider {
             .eq("repositoryKind", Value::string("remote"))
             .list()?;
         drop(rows_authz);
+        // when each was last fetched is its state's
+        let ids: Vec<String> = rows.iter().filter_map(|row| text(row.get("repositoryId"))).collect();
+        let states = repository_states(&entity, &ids)?;
         let now = jiff::Timestamp::now().as_millisecond();
         let (mut fetched, mut failed) = (Vec::new(), Vec::new());
         for row in rows.iter() {
@@ -1393,7 +1446,11 @@ impl GitProvider {
             let Some(interval) = long(row.get("fetchIntervalMinutes")).filter(|minutes| *minutes > 0) else {
                 continue;
             };
-            if millis(row.get("lastFetchDate")).is_some_and(|last| last + interval * 60_000 > now) {
+            if states
+                .get(&id)
+                .and_then(|state| millis(state.get("lastFetchDate")))
+                .is_some_and(|last| last + interval * 60_000 > now)
+            {
                 continue;
             }
             match self.fetch(&id) {

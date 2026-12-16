@@ -114,8 +114,7 @@ fn members_and_data_out() {
         ),
         "[[[0,0],[0]],[[0,0],[0]],[[0,0],[0]]]"
     );
-    // fills made on the device right after an operation over no elements read what they were filled with (Burn's
-    // fusion on a GPU would join them to the empty block and never write them)
+    // fills made on the device right after an operation over no elements read what they were filled with
     assert_eq!(
         js.text(
             "const m = ec.ml.ones(2, 4), e = () => m.narrow(0, 0, 0).mul(3);
@@ -343,10 +342,8 @@ fn a_quantizing_load_holds_linears_at_8_bits_and_tables_at_the_files_dtype() {
 #[test]
 fn a_gguf_table_stays_quantized_as_an_embedding_and_a_head() {
     use candle_core::quantized::{gguf_file, GgmlDType, QTensor};
-    if !matches!(test_load().device, crate::tensor::Device::Cpu)
-        || crate::testdata::test_engine() != crate::device::Engine::Candle
-    {
-        return; // a GGUF's quantized weights are candle's
+    if !matches!(test_load().device, crate::tensor::Device::Cpu) {
+        return; // a GGUF's quantized weights stay so on the CPU
     }
     let scratch = crate::store::scratch::Scratch::new("js-gguf-table");
     let values: Vec<f32> = (0..4 * 256).map(|i| ((i * 7 % 23) as f32 - 11.0) / 11.0).collect();
@@ -374,7 +371,7 @@ fn a_gguf_table_stays_quantized_as_an_embedding_and_a_head() {
     assert_eq!(r, r#"[true,null,[2,256],"float32",0,0,null,[1,2],0]"#);
 }
 
-/// `Linear.rows` on the test device (Burn's too): the rows selected where the weight is, with the bias's.
+/// `Linear.rows` on the test device: the rows selected where the weight is, with the bias's.
 #[test]
 fn linear_rows_select_on_the_test_device() {
     let js = js();
@@ -737,15 +734,10 @@ fn small_refusals() {
 #[test]
 fn an_unknown_device_is_a_catchable_error() {
     let js = runtime_with(64 * 1024 * 1024, None);
-    // on either engine: a name of no device, a GPU past the ones there are, and the other engine's GPU (Burn has
-    // Metal too in a burn-metal build)
+    // a name of no device, a GPU past the ones there are, and Vulkan in a build without it
     let mut names = vec!["opencl", "metal:99", "cuda:7", "vulkan:9", "cpu:x"];
-    match crate::testdata::test_engine() {
-        // candle has a Vulkan of its own in a build with its vulkan feature
-        crate::device::Engine::Candle if !crate::device::built_with().candle_vulkan() => names.push("vulkan"),
-        crate::device::Engine::Candle => {}
-        crate::device::Engine::Burn if !crate::device::built_with().burn_metal => names.push("metal"),
-        crate::device::Engine::Burn => {}
+    if !crate::device::built_with().vulkan {
+        names.push("vulkan");
     }
     for name in names {
         let message = js.text(&format!(
@@ -760,7 +752,7 @@ fn an_unknown_device_is_a_catchable_error() {
 #[test]
 #[ignore = "needs --features metal and a Metal GPU"]
 fn a_metal_tensors_device_name_round_trips() {
-    let Ok(gpu) = crate::device::device(crate::device::Engine::Candle, crate::device::DeviceKind::Metal(0)) else {
+    let Ok(gpu) = crate::device::device(crate::device::DeviceKind::Metal(0)) else {
         return;
     };
     let runtime = quickjs_oxide::engine::api::core::Runtime::with_host(

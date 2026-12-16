@@ -40,7 +40,10 @@ spec({
             const since = new Date(Date.now() - 60000)
             for (const [userId, username] of [["specTaskAppOwner", "spec.taskapp.owner"], ["specTaskAppOther", "spec.taskapp.other"]]) {
                 ec.entity.makeValue("moqui.security.UserAccount").setAll({userId, username, userFullName: username}).createOrUpdate()
-                ec.entity.makeValue("moqui.security.UserGroupMember").setAll({userGroupId: "DEV_AIDE_EXTENDERS", userId, fromDate: since}).createOrUpdate()
+                // a rerun on an existing database keeps the open period an earlier run made: a second would overlap it
+                const member = {userGroupId: "DEV_AIDE_EXTENDERS", userId}
+                if (!ec.entity.find("moqui.security.UserGroupMember").condition({...member, thruDate: null}).count())
+                    ec.entity.makeValue("moqui.security.UserGroupMember").setAll({...member, fromDate: since}).create()
             }
         })
         login("john.doe")

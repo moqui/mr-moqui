@@ -249,17 +249,17 @@ fn get_data_mapping(
         let found = context.facade.find("moqui.devtools.DevArtifact").and_then(|find| {
             find.disable_authz()
                 .condition(Condition::is_in(
-                    "artifactId",
+                    "devArtifactId",
                     asked_ids.iter().map(|id| Value::string(id.as_str())).collect(),
                 ))
-                .select_field("artifactId")
+                .select_field("devArtifactId")
                 .list()
         });
         match found {
             Ok(found) => {
                 let have: std::collections::HashSet<String> = found
                     .iter()
-                    .filter_map(|row| row.get("artifactId").map(moqui_lib::object::to_plain_string))
+                    .filter_map(|row| row.get("devArtifactId").map(moqui_lib::object::to_plain_string))
                     .collect();
                 let source = DbSource::new(std::sync::Arc::clone(&context.factory));
                 let mut loaded = HashMap::new();

@@ -310,6 +310,7 @@ fn a_rejection_is_the_feedback_and_runs_nothing() {
         &approval_id,
         &user(),
         &Decision::Reject {
+            pasted: Vec::new(),
             feedback: "Use reject-2 instead".to_string(),
         },
     )
@@ -338,7 +339,7 @@ fn a_rejection_with_feedback_on_a_service_is_a_proposed_lesson_of_the_requester(
     bed.facade
         .find(APPROVAL)
         .unwrap()
-        .eq("approvalId", Value::string(&approval_id))
+        .eq("agentApprovalId", Value::string(&approval_id))
         .update_all([
             ("targetKind".to_string(), Value::string("service")),
             (
@@ -352,6 +353,7 @@ fn a_rejection_with_feedback_on_a_service_is_a_proposed_lesson_of_the_requester(
         &approval_id,
         &user(),
         &Decision::Reject {
+            pasted: Vec::new(),
             feedback: "Close the thing instead of changing it".to_string(),
         },
     )
@@ -380,7 +382,7 @@ fn a_rejection_with_feedback_on_a_service_is_a_proposed_lesson_of_the_requester(
     bed.facade
         .find(APPROVAL)
         .unwrap()
-        .eq("approvalId", Value::string(&approval_id))
+        .eq("agentApprovalId", Value::string(&approval_id))
         .update_all([
             ("targetKind".to_string(), Value::string("service")),
             (
@@ -394,6 +396,7 @@ fn a_rejection_with_feedback_on_a_service_is_a_proposed_lesson_of_the_requester(
         &approval_id,
         &user(),
         &Decision::Reject {
+            pasted: Vec::new(),
             feedback: "Never touch it".to_string(),
         },
     )
@@ -415,7 +418,7 @@ fn arguments_that_do_not_hash_to_the_approved_ones_run_nothing() {
     bed.facade
         .find(APPROVAL)
         .unwrap()
-        .eq("approvalId", Value::string(&approval_id))
+        .eq("agentApprovalId", Value::string(&approval_id))
         .update_all([(
             "argumentsJson".to_string(),
             Value::string(json!({"key": "mismatch-2"}).to_string()),
@@ -476,7 +479,7 @@ fn an_approval_expires_and_its_run_fails() {
     bed.facade
         .find(APPROVAL)
         .unwrap()
-        .eq("approvalId", Value::string(&approval_id))
+        .eq("agentApprovalId", Value::string(&approval_id))
         .update_all([("expireDate".to_string(), past.clone())])
         .unwrap();
     // a decision after the expiry is refused and expires it
@@ -488,7 +491,7 @@ fn an_approval_expires_and_its_run_fails() {
     bed.facade
         .find(crate::run::RUN)
         .unwrap()
-        .eq("runId", Value::string(&run_id))
+        .eq("agentRunId", Value::string(&run_id))
         .update_all([("pauseExpireDate".to_string(), past)])
         .unwrap();
     assert_eq!(run::lease::expire_pauses(&bed.factory).unwrap(), 1);
@@ -657,7 +660,7 @@ fn a_hand_off_returned_to_assist_saves_what_it_proposed() {
     bed.facade
         .find(HANDOFF)
         .unwrap()
-        .eq("handoffId", Value::string(&expiring_id))
+        .eq("agentHandoffId", Value::string(&expiring_id))
         .update_all([("expireDate".to_string(), run::stamp(run::now_millis() - 1000))])
         .unwrap();
     assert!(matches!(
@@ -712,7 +715,7 @@ fn a_hand_off_that_expires_is_abandoned_and_the_run_goes_on() {
     bed.facade
         .find(crate::run::RUN)
         .unwrap()
-        .eq("runId", Value::string(&run_id))
+        .eq("agentRunId", Value::string(&run_id))
         .update_all([("pauseExpireDate".to_string(), run::stamp(run::now_millis() - 1000))])
         .unwrap();
     assert_eq!(run::lease::expire_pauses(&bed.factory).unwrap(), 1);
@@ -750,6 +753,7 @@ fn a_background_agent_writes_by_policy_and_a_read_capped_one_gets_no_approval() 
         &bed.facade,
         "moqui.agent.AgentToolPolicy",
         &[
+            ("agentToolPolicyId", "JOBBER_1"),
             ("agentId", "jobber"),
             ("sequenceNum", "1"),
             ("toolPattern", "test_*"),
@@ -784,7 +788,7 @@ fn a_background_agent_writes_by_policy_and_a_read_capped_one_gets_no_approval() 
         .facade
         .find(APPROVAL)
         .unwrap()
-        .eq("runId", Value::string(&started.run_id))
+        .eq("agentRunId", Value::string(&started.run_id))
         .one()
         .unwrap()
         .map(|row| ApprovalView::of(&row))
@@ -792,6 +796,13 @@ fn a_background_agent_writes_by_policy_and_a_read_capped_one_gets_no_approval() 
     assert_eq!(decided.status, ApprovalStatus::Executed);
     assert_eq!(decided.decision_channel.as_deref(), Some("policy"));
     assert_eq!(decided.policy.as_deref(), Some("AgentToolPolicy jobber#1"));
+    // it asked for no card, so its event says what was approved
+    let event = run::events::stored_after(&bed.facade, &started.run_id, 0, 10_000)
+        .unwrap()
+        .into_iter()
+        .find(|event| event.event_type == "approval.decided")
+        .unwrap();
+    assert_eq!(event.payload["targetName"], decided.target_name.as_str());
 
     // an agent capped at READ: its held write is no approval, and the model reads why
     row(
@@ -803,6 +814,7 @@ fn a_background_agent_writes_by_policy_and_a_read_capped_one_gets_no_approval() 
         &bed.facade,
         "moqui.agent.AgentToolPolicy",
         &[
+            ("agentToolPolicyId", "READER_1"),
             ("agentId", "reader"),
             ("sequenceNum", "1"),
             ("toolPattern", "*"),
@@ -840,7 +852,7 @@ fn a_background_agent_writes_by_policy_and_a_read_capped_one_gets_no_approval() 
         .facade
         .find(APPROVAL)
         .unwrap()
-        .eq("runId", Value::string(&reader.run_id))
+        .eq("agentRunId", Value::string(&reader.run_id))
         .list()
         .unwrap();
     assert!(none.is_empty());
@@ -895,6 +907,7 @@ fn a_job_run_without_the_policy_capability_gets_no_write_approved_by_policy() {
         &bed.facade,
         "moqui.agent.AgentToolPolicy",
         &[
+            ("agentToolPolicyId", "JOBBER_1"),
             ("agentId", "jobber"),
             ("sequenceNum", "1"),
             ("toolPattern", "test_*"),
@@ -946,7 +959,7 @@ fn call_status(bed: &Bed, run_id: &str) -> String {
         .facade
         .find(run::TOOL_CALL)
         .unwrap()
-        .eq("runId", Value::string(run_id))
+        .eq("agentRunId", Value::string(run_id))
         .list()
         .unwrap();
     text_of(&rows.values()[0], "statusId").unwrap()
@@ -982,7 +995,7 @@ fn stopped_mid_write(bed: &Bed, key: &str, attempt: i64, cancel: bool) -> (Strin
         .facade
         .find(run::RUN)
         .unwrap()
-        .eq("runId", Value::string(&run_id))
+        .eq("agentRunId", Value::string(&run_id))
         .one()
         .unwrap()
         .unwrap();

@@ -28,9 +28,10 @@ use serde_json::{json, Value};
 
 use crate::forms::{parameter_keys, FocusItem, FocusKind, Scope};
 use crate::keys::{Key, KeyPress, KeyScheme, ACTIONS};
+use crate::layout::{TreeMark, TreeRow};
 use crate::link::{RawBody, ScreenLink};
 use crate::model::{walk, Widget};
-use crate::session::{Overlay, Session};
+use crate::session::{Overlay, Session, TreeState};
 use crate::state::{Confirm, ConfirmKind};
 use crate::theme::Theme;
 
@@ -88,8 +89,9 @@ pub const AGENT_HELP: &str =
   focus <element>          move the focus to an element
   set <element> <value>    replace a field's value; a drop-down or radio takes a choice's value or label
   do <element>             focus an element and press Enter: a button, link, list row, menu (a check or radio is set)
+  do <path>                open a tree's row by its path or text (a folder opens or closes)
   do Find [list]           open a list's find fields (set them, then do Find again to filter)
-  find <text>              move to the text on the screen, a list row's included (as /)
+  find <text>              move to the text on the screen, a list row's or an editor's included (as /)
   elements                 the focusable elements: number, kind, id, label, value, its screen key
   size <cols>x<rows>       the drawing size (a tall one shows long lists whole)
   format text|json         how answers are written; --json on one command for that one
@@ -697,7 +699,10 @@ impl<L: ScreenLink> Agent<L> {
                     ));
                 }
                 self.view.session_mut().focus_key(&key);
-                self.press(KeyPress::plain(Key::Enter));
+                // Enter in an editor is a line break in its text, never what `do` means: the focus is enough
+                if !(kind == Some(FocusKind::Component) && self.session().enter_writes_in(&key)) {
+                    self.press(KeyPress::plain(Key::Enter));
+                }
                 Ok(())
             }
             Named::None if lower == "find" || lower.starts_with("find ") => {
@@ -706,8 +711,11 @@ impl<L: ScreenLink> Agent<L> {
             }
             // a subscreen tab is no element: its title opens it, as Alt+N does (a tab past the ninth has no key)
             Named::None if self.open_tab(text) => Ok(()),
+            // a tree's row by its path or its whole text, before a list's row that only holds the text
+            Named::None if self.open_tree_row(text, TreeMatch::Whole)? => Ok(()),
             // a row's text (its id, say) names the row: move to it as `find` does, then open it with Enter
             Named::None if self.open_row(text) => Ok(()),
+            Named::None if self.open_tree_row(text, TreeMatch::Part)? => Ok(()),
             _ => self.resolve_one(text).map(|_| ()),
         }
     }
@@ -746,6 +754,96 @@ impl<L: ScreenLink> Agent<L> {
         }
         self.press(KeyPress::plain(Key::Enter));
         true
+    }
+
+    /// The tree rows `text` names: the tree's id, the row's place and its key.
+    fn tree_rows_named(&self, text: &str, by: TreeMatch) -> Vec<(String, usize, String)> {
+        let wanted = tree_name(text);
+        let mut found = Vec::new();
+        if wanted.is_empty() {
+            return found;
+        }
+        let order = self.session().focus_order();
+        for item in order.iter().filter(|item| item.kind == FocusKind::Tree) {
+            let rows = self.session().tree(&item.key).map(TreeState::rows).unwrap_or_default();
+            let named = |test: &dyn Fn(&TreeRow) -> bool| -> Vec<(String, usize, String)> {
+                rows.iter()
+                    .enumerate()
+                    .filter(|(_, row)| test(row))
+                    .map(|(at, row)| (item.key.clone(), at, row.key.clone()))
+                    .collect()
+            };
+            match by {
+                // a path is one row; the same text may be in several folders
+                TreeMatch::Whole => {
+                    let mut whole = named(&|row| tree_name(&row.key) == wanted);
+                    if whole.is_empty() {
+                        whole = named(&|row| tree_name(&row.text) == wanted);
+                    }
+                    found.extend(whole);
+                }
+                TreeMatch::Part => found.extend(named(&|row| holds_words(&row.text.to_lowercase(), &wanted))),
+            }
+        }
+        found
+    }
+
+    /// A tree's row that `text` names, moved to and pressed: a leaf is followed, a folder opens or closes. A path whose
+    /// folders are closed opens them on the way. False when none is named, an error when several are.
+    fn open_tree_row(&mut self, text: &str, by: TreeMatch) -> Result<bool, String> {
+        if matches!(by, TreeMatch::Whole) && self.tree_rows_named(text, by).is_empty() {
+            self.open_folders_to(&tree_name(text));
+        }
+        let found = self.tree_rows_named(text, by);
+        let [(tree, at, _)] = found.as_slice() else {
+            if found.is_empty() {
+                return Ok(false);
+            }
+            let more = found.len().saturating_sub(5);
+            let keys: Vec<&str> = found.iter().take(5).map(|(_, _, key)| key.as_str()).collect();
+            let tail = if more > 0 {
+                format!(" and {more} more")
+            } else {
+                String::new()
+            };
+            return Err(format!(
+                "{text:?} names more than one row of a tree: {}{tail}; write the row's path",
+                keys.join(", ")
+            ));
+        };
+        if !self.view.session_mut().focus_tree_row(tree, *at) {
+            return Ok(false);
+        }
+        self.press(KeyPress::plain(Key::Enter));
+        Ok(true)
+    }
+
+    /// Open the closed folders on the way to the path `wanted` in a tree whose rows' keys are paths, as far as they go.
+    fn open_folders_to(&mut self, wanted: &str) {
+        for _ in 0..TREE_DEPTH {
+            let next = self
+                .session()
+                .focus_order()
+                .iter()
+                .filter(|item| item.kind == FocusKind::Tree)
+                .find_map(|item| {
+                    let rows = self.session().tree(&item.key)?.rows();
+                    let at = rows.iter().position(|row| {
+                        row.mark == TreeMark::Closed
+                            && wanted
+                                .strip_prefix(&tree_name(&row.key))
+                                .is_some_and(|rest| rest.starts_with('/'))
+                    })?;
+                    Some((item.key.clone(), at))
+                });
+            let Some((tree, at)) = next else {
+                return;
+            };
+            if !self.view.session_mut().focus_tree_row(&tree, at) {
+                return;
+            }
+            self.press(KeyPress::plain(Key::Right));
+        }
     }
 
     /// Open the find fields of the list `which` (its id or label), else of the first list that has them, as `f` on the
@@ -1091,6 +1189,31 @@ impl<L: ScreenLink> Agent<L> {
                 }
             }
         }
+        if let Some(tree) = session.tree(&item.key).filter(|_| item.kind == FocusKind::Tree) {
+            let rows = tree.rows();
+            // around the tree's cursor when there are more than a list of elements should hold
+            let from = tree
+                .at
+                .saturating_sub(TREE_ROWS_SHOWN / 2)
+                .min(rows.len().saturating_sub(TREE_ROWS_SHOWN));
+            element["rows"] = json!(rows.len());
+            element["treeRows"] = rows
+                .iter()
+                .skip(from)
+                .take(TREE_ROWS_SHOWN)
+                .map(|row| {
+                    let mark = match row.mark {
+                        TreeMark::Open => "▾",
+                        TreeMark::Closed | TreeMark::Loading => "▸",
+                        TreeMark::Leaf => "·",
+                    };
+                    json!({"path": row.key, "text": row.text, "depth": row.depth, "mark": mark})
+                })
+                .collect();
+            if rows.len() > TREE_ROWS_SHOWN {
+                element["moreTreeRows"] = json!(rows.len() - TREE_ROWS_SHOWN);
+            }
+        }
         if self.writes(item) {
             element["writes"] = json!(true);
         }
@@ -1186,6 +1309,25 @@ impl<L: ScreenLink> Agent<L> {
                 }
                 if element.get("find").is_some() {
                     line.push_str(" [find: do Find]");
+                }
+                for row in element["treeRows"].as_array().into_iter().flatten() {
+                    line.push_str(&format!(
+                        "\n       {}{} {}",
+                        "  ".repeat(
+                            row["depth"]
+                                .as_u64()
+                                .and_then(|depth| usize::try_from(depth).ok())
+                                .unwrap_or(0)
+                        ),
+                        row["mark"].as_str().unwrap_or(""),
+                        row["text"].as_str().unwrap_or("")
+                    ));
+                    if row["path"] != row["text"] {
+                        line.push_str(&format!(" ({})", row["path"].as_str().unwrap_or("")));
+                    }
+                }
+                if let Some(more) = element.get("moreTreeRows") {
+                    line.push_str(&format!("\n       ({more} more rows; do a row by its path)"));
                 }
                 line
             })
@@ -1735,6 +1877,30 @@ impl<L: ScreenLink> Agent<L> {
             text: out.join("\n"),
         }
     }
+}
+
+/// How a name names a tree's row.
+#[derive(Clone, Copy)]
+enum TreeMatch {
+    /// By its key (a file's path) or its whole text.
+    Whole,
+    /// By words its text holds.
+    Part,
+}
+
+/// The most folders opened on the way to a path named.
+const TREE_DEPTH: usize = 32;
+
+/// The rows of a tree the element list shows.
+const TREE_ROWS_SHOWN: usize = 50;
+
+/// A tree row's name as it is compared: lower case, without the mark it is drawn with and a folder's last `/`.
+fn tree_name(text: &str) -> String {
+    undecorated(text)
+        .trim_start_matches(['▸', '▾', '•', '·'])
+        .trim()
+        .trim_end_matches('/')
+        .to_lowercase()
 }
 
 /// The writing elements a text answer names on its `[needs approval]` line.

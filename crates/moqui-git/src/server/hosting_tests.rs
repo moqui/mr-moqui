@@ -1499,7 +1499,7 @@ fn webhooks_are_signed_logged_and_retried() {
     assert_eq!(field(&message, "failCount"), "1");
     assert_eq!(
         field(
-            &row(&fixture, "moqui.resource.GitWebhook", "webhookId", &webhook_id),
+            &row(&fixture, "moqui.resource.GitWebhookState", "webhookId", &webhook_id),
             "lastDeliveryStatus"
         ),
         "500"

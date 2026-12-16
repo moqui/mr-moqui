@@ -78,7 +78,7 @@ pub fn claim_generation(facade: &EntityFacade, run_id: &str, owner: &str, lease:
         .run(TransactionAttribute::ForceNew, None, || {
             let Some(mut row) = facade
                 .find(RUN)?
-                .eq("runId", Value::string(run_id))
+                .eq("agentRunId", Value::string(run_id))
                 .for_update(true)
                 .disable_authz()
                 .one()?
@@ -118,7 +118,7 @@ pub fn release(facade: &EntityFacade, run_id: &str, owner: &str) -> Result<(), E
         .run(TransactionAttribute::ForceNew, None, || {
             facade
                 .find(RUN)?
-                .eq("runId", Value::string(run_id))
+                .eq("agentRunId", Value::string(run_id))
                 .eq("leaseOwner", Value::string(owner))
                 .for_update(true)
                 .disable_authz()
@@ -156,7 +156,7 @@ pub fn renew(factory: &ExecutionContextFactory) -> Result<Renewal, Error> {
     let facade = facade_of(factory)?;
     let lease = lease_millis(factory);
     let node = engine.node().to_string();
-    let in_ids = || Condition::is_in("runId", ids.iter().map(Value::string).collect());
+    let in_ids = || Condition::is_in("agentRunId", ids.iter().map(Value::string).collect());
     let rows = quietly(|| -> Result<Vec<RunRow>, Error> {
         renewal.renewed = usize::try_from(facade.transactions_for(RUN)?.run(
             TransactionAttribute::ForceNew,
@@ -238,6 +238,7 @@ pub(crate) fn sweep_logged(factory: &Arc<ExecutionContextFactory>) {
         Ok(taken) => tracing::info!("the agent recovery sweep took over {taken} runs"),
         Err(error) => tracing::error!("the agent recovery sweep failed: {error}"),
     }
+    super::waits::sweep(factory);
 }
 
 /// Take over every Submitted or Working run whose lease lapsed (or that was never leased, a lease's time after it was
@@ -274,7 +275,7 @@ pub fn sweep(factory: &Arc<ExecutionContextFactory>) -> Result<usize, Error> {
             ]))
             // the longest lapsed first, a bounded number a pass; the rest the next pass (HL-020)
             .order_by("leaseExpireDate", false)
-            .order_by("runId", false)
+            .order_by("agentRunId", false)
             .limit(SWEEP_MAX)
             .disable_authz()
             .list()?
@@ -344,7 +345,7 @@ fn take_over(factory: &Arc<ExecutionContextFactory>, facade: &EntityFacade, run:
     super::in_tx(facade, || {
         facade
             .find(RUN)?
-            .eq("runId", Value::string(&run.run_id))
+            .eq("agentRunId", Value::string(&run.run_id))
             .for_update(true)
             .disable_authz()
             .update_all([("attempt".to_string(), Value::I64(attempt))])
@@ -370,7 +371,8 @@ fn take_over(factory: &Arc<ExecutionContextFactory>, facade: &EntityFacade, run:
 
 /// End every paused run whose `pauseExpireDate` has passed: Failed `pause_expired`, as the state table has it, the
 /// question it waited on expired, and its approval expired (in the transition, [`crate::approval::expire_for_run`]);
-/// a hand-off that expired is abandoned instead and the run resumes with that. At most [`SWEEP_MAX`] a call, the
+/// a hand-off that expired is abandoned instead and the run resumes with that, and a plan that was not decided is kept
+/// and its run Completed ([`crate::tools::plan::wait_ended`]). At most [`SWEEP_MAX`] a call, the
 /// longest expired first. Each run is handled on its own. Out: the runs handled.
 ///
 /// # Errors
@@ -390,7 +392,7 @@ pub fn expire_pauses(factory: &Arc<ExecutionContextFactory>) -> Result<usize, Er
             ))
             .condition(Condition::less("pauseExpireDate", stamp(now_millis())))
             .order_by("pauseExpireDate", false)
-            .order_by("runId", false)
+            .order_by("agentRunId", false)
             .limit(SWEEP_MAX)
             .disable_authz()
             .list()?
@@ -419,6 +421,21 @@ pub fn expire_pauses(factory: &Arc<ExecutionContextFactory>) -> Result<usize, Er
                 }
             }
         }
+        // a plan outlives its wait: it is kept, and the run ends by saying so
+        match quietly(|| crate::tools::plan::wait_ended(factory, &facade, &run)) {
+            Ok(true) => {
+                ended += 1;
+                continue;
+            }
+            Ok(false) => {}
+            Err(error) => {
+                tracing::error!(
+                    "the plan of agent run {} could not be kept at its expiry: {error}",
+                    run.run_id
+                );
+                continue;
+            }
+        }
         let expired = quietly(|| -> Result<(), Error> {
             let mut sink = EventSink::new(factory, &facade, &run.run_id, &run.user_id);
             super::in_tx(&facade, || {
@@ -426,7 +443,7 @@ pub fn expire_pauses(factory: &Arc<ExecutionContextFactory>) -> Result<usize, Er
                     facade
                         .find(super::QUESTION)?
                         .eq("questionId", Value::string(question_id))
-                        .eq("runId", Value::string(&run.run_id))
+                        .eq("agentRunId", Value::string(&run.run_id))
                         .eq("statusId", Value::string("AgqOpen"))
                         .for_update(true)
                         .disable_authz()

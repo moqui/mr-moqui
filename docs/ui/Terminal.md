@@ -26,16 +26,24 @@ changes it).
 ## The Terminal screen
 
 - **Tabs**, each a tree of splits. **New** opens a session in a new tab: the command line, the apps, and each host
-  profile. Each pane has Split right, Split down, Zoom, Float, Close pane (the session goes on) and End session.
+  profile. Each pane has Split right, Split down, Zoom, Terminal settings, Float, Close pane (the session goes on)
+  and End session.
 - **The session list** (the list button) has every session of yours, here, floating, shown nowhere or open in another
   window: Show here, the session's notifications (as in Settings, always, off), Rename and End.
 - **Settings**: colors (follow the app, or a named palette), the font and its size, scrollback (5000 lines for command
   and host sessions; the apps keep none), what opens first, the bell (a flash, a sound, nothing), copy on select, paste
-  protection, notifications, and your own programs (host profiles). They are your preferences (`TERMINAL_CONFIG`,
-  `TERMINAL_PROFILES`), so they follow you; the layout is this browser's.
+  protection, keeping output on a clear, notifications, and your own programs (host profiles). Opened by the gear of a
+  pane or a floating window it has that session's own too, which act at once: its notifications, its recording and Clear
+  scrollback. The rest are your preferences (`TERMINAL_CONFIG`, `TERMINAL_PROFILES`), so they follow you; the layout is
+  this browser's.
 - Find in the scrollback (Ctrl+Shift+F, or the context menu), copy (Ctrl+Shift+C, or select with copy on select),
   paste (Ctrl+Shift+V, Shift+Insert, the context menu). Several lines pasted into a shell whose program has not asked
   for bracketed paste ask first.
+- Scrolled up, a terminal keeps its place while output comes; **Jump to end**, over its last rows, goes back to the end,
+  where it follows the output.
+- A program's clear of the screen (`clear`, Ctrl+L) keeps what a command line or a shell showed: it scrolls off into the
+  scrollback, which the clear leaves alone too. **Keep output when a program clears the screen** in Settings turns that
+  off. Full-screen programs are not changed, and Clear scrollback in the menu still clears.
 - Links: OSC 8 links and plain URLs open in a new tab (web links and paths of this site only). In a shell's output a
   file with its line (`src/term/mod.rs:42`) opens in the Dev AIDE's Workspace.
 - Below 600 px one pane is shown at a time, with no splits; the tabs switch sessions.
@@ -54,6 +62,7 @@ the `KEYMAP` preference rebinds them; none is one a browser keeps):
 | Ctrl+Shift+Left, Right | The previous and next pane |
 | Ctrl+Shift+Up, Down | The previous and next prompt in the scrollback (with the shell integration) |
 | Ctrl+Shift+F | Find |
+| Ctrl+Shift+End | Jump to the end of the output |
 | Ctrl+Shift+C, V | Copy, paste |
 | Ctrl+Shift+G | Leave the terminal: the keys go back to the page |
 | Ctrl+\` | The quick terminal, anywhere |
@@ -66,7 +75,7 @@ Gather terminals, Tile and Cascade.
 Float on a pane moves its session into a window of the shell's float layer ([Qvt-Client](Qvt-Client.md#floats)) that
 stays while you go to other screens and comes back after a reload. Dock, or on the Terminal screen dragging the window
 onto its tab strip, puts it back in a pane; Close puts it back in
-the session list and ends nothing; End session and Pop out are on its title bar. Arrange › Gather terminals docks them
+the session list and ends nothing; Terminal settings, Pop out and End session are on its title bar. Arrange › Gather terminals docks them
 all. Ctrl+\` is the quick terminal: the last floating terminal shown or hidden, else one floated, else a new one. The
 header's terminal button, while you have sessions, lists them, with a count of those that want you. Pop out opens the
 session in a browser window of its own with no shell around it. A floating terminal is the whole view, as in a pane:
@@ -141,7 +150,9 @@ session can be set to always or off from the session list.
 
 **Shell integration.** A profile with `integration="true"` (the default shell, bash and zsh profiles) starts bash in
 POSIX mode with `ENV` naming a script of ours that leaves POSIX mode and reads your own startup files as the login shell
-would, or zsh with `ZDOTDIR` naming a `.zshenv` that puts your own `ZDOTDIR` back. The script writes OSC 133 around each
+would, or zsh with `ZDOTDIR` naming a `.zshenv` that puts your own `ZDOTDIR` back. In bash 4.4 and later the start of a
+command is written from `PS0`, put before your own; in an older bash a DEBUG trap does it, in place of your own, and the
+output of a line that is only a subshell comes before its mark. The script writes OSC 133 around each
 prompt and command and OSC 7 with the directory, which gives jump to prompt, the directory in the title, the last
 command's status on the dot and "command finished". macOS's own `/bin/bash` is left alone. A shell whose prompt already
 writes these (starship and the like) needs no script.
@@ -259,14 +270,28 @@ apps session cannot be driven.
 - **The services** (`org.moqui.terminal.TerminalServices`): `find#DrivableTerminalSessions`; `get#TerminalScreen`
   (scope visible, scrollback or last, as text or escape sequences); `send#TerminalInput` (text as typed, a line end
   is Enter, several lines one paste to a program that asked for bracketed paste; then named keys such as `Enter`,
-  `Up`, `C-c`, `M-x`, in the program's cursor mode; at most 64 KiB); `wait#TerminalSession` (until a status, a pattern
-  on the screen, a prompt mark since the wait began or since the last input a program sent, so a quick command
-  that ended before its wait still counts, quiet output or the end; 300 s at most, 4 at once for a user); `find#TerminalEvents`
+  `Up`, `C-c`, `M-x`, in the program's cursor mode; at most 64 KiB); `wait#TerminalSession` (until a status, a pattern,
+  a prompt mark, quiet output or the end; 300 s at most, 4 at once for a user, and 0 for one look, which counts as none); `run#TerminalCommand` (one line run at
+  the prompt, below); `find#TerminalEvents`
   (the last 256 events: title, directory, status, prompt, a command's end with its status, bell, notification,
   attach, detach, end). The checks are an attach's (above), and input from a program never renews your HTTP session.
   Over REST they are `/rest/s1/moqui/terminal` (`key-scope="terminal"`, so a key made for the terminal alone opens
   them and nothing else).
-- **`moqui term`** `list`, `capture`, `send`, `wait`, `events` (`moqui help term`). Inside one of your shells it uses
+- **What a wait matches.** Only what came after the last input a program sent: a pattern on the output since then, a
+  prompt marked since then, so a quick command that ended before its wait counts, and the end marker of the command
+  before does not. In a shell that marks where a command starts, the echo of the typed line does not match either. A
+  status counts when it was said after that input, or when none is said for 5 s. With no such input yet the whole screen
+  is matched, and in a full-screen program its screen. The answer's `from` is the count it looked from; given as
+  `fromCount`, another call goes on with the same wait and misses nothing between them.
+- **Running a command.** `run#TerminalCommand` types one line at the shell's prompt, waits for its end and answers its
+  exit status and its own output as text (`maxChars`, 20,000 by default, with the middle left out). It reads the
+  shell's marks (OSC 133), so it needs the shell integration or a shell that writes them, and it refuses a shell without
+  them (`noMarks`: send and wait instead), one that is not at its prompt (`busy`: a command or another shell is open in
+  it) or where you have typed since the prompt was shown (`busy` too: it would join your line), and several lines. When
+  its time runs out the command goes on; called again with no text it waits for the same line. A comment has no exit
+  status, nor may a line that does not parse. The marks are output like any other, so a program can write false ones:
+  take the status as what the terminal showed, not as proof.
+- **`moqui term`** `list`, `capture`, `send`, `run`, `wait`, `events` (`moqui help term`). Inside one of your shells it uses
   `MOQUI_TERMINAL_URL` and `MOQUI_TERMINAL_TOKEN`, which a host session's environment carries: the token, signed with
   `terminal@token-key` (generated into `runtime/.env`), reaches your command lines and shells, only from the server's
   own machine, only while its session runs, and holds through a restart of the server. Elsewhere `--server URL` uses
@@ -274,8 +299,11 @@ apps session cannot be driven.
 - **At the `moqui>` prompt**, `capture <id>`, `send <id> [--keys …] text` and `wait <id> --prompt` do the same for your
   other sessions.
 - **An agent** drives them with the dev tools' `terminal` tool ([Assist](../ai/Assist.md#development-tools)): its first
-  read of or keystroke into a session in a run is an approval that names the session, after which the run reads and
-  types there until it ends; ending a session asks every time. What a screen shows reaches the model as untrusted data.
+  use of a session in a run is an approval that names the session, after which the run reads and types there until it
+  ends; ending a session asks every time. What a screen shows reaches the model as untrusted data.
+  For a command it uses `run`, which needs no end markers and nothing cleared, so what you watch stays. A command
+  that takes long pauses the agent until it ends, 30 minutes at most ([long waits](../ai/Assist.md#long-waits)). Stop ends
+  its wait at once and leaves the command running; keystrokes of a call that a crash cut off are never typed again.
   It may ask to open a shell (a host profile, in a Dev AIDE root): the card's Approve opens it from your page, as New
   does here, so the checks below are yours, and the run then drives it with no second approval. The session is in
   your list like any other.

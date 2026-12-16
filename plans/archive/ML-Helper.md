@@ -6,7 +6,7 @@ written (2026-12-09): The user's decisions of 2026-12-09 (H1 to H6), from four i
 learning](../Future-Plans.md#machine-learning) looked at again: the built-in engine leaves the server for separate helper
 binaries, the live speech path runs on a GPU with the 1.7B variants, a cheaper end to a live turn's speech to text, and
 the gateway's cache key for built-in chat. What came before is [Machine-Learning](Machine-Learning.md)
-(archived; the engine, its models and its users, M0b to M11) and [ML-Burn-Engine](../ML-Burn-Engine.md) (open; the engine
+(archived; the engine, its models and its users, M0b to M11) and [ML-Burn-Engine](ML-Burn-Engine.md) (open; the engine
 on Burn). Desktop and Android keep the engine in their own process (`moqui_client::speech`); this plan is the server's.
 
 ## 1. What is there
@@ -135,4 +135,5 @@ The user's decision (H3): Qwen3-TTS keeps up on the CPU and CUDA alone (`keeps_u
 variants), so on a Mac `qwen3-tts` is the 0.6B on candle's CPU at q8_0 and `qwen3-asr` the 1.7B on Metal. M6 through
 the Mac's helper with the families bound: the turn heard word for word, `turn.final` 313 ms after the speech (the text
 254 ms after the gate closed), first audio 286 ms, RTF 0.56 with no stall. Not measured: more than one leg with the
-TTS on the CPU (M0b's legs put both models on one device), which Testing-Needed keeps.
+TTS on the CPU (M0b's legs put both models on one device); run on 2026-12-13, they do not keep up
+([Built-In-Models](../../docs/ai/Built-In-Models.md#the-built-in-speech-worker)).

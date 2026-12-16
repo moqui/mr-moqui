@@ -95,6 +95,11 @@ fn events(link: &FakeLink, after: u64, list: Vec<Value>, state: &str) {
 /// A session on the Tasks screen with the pane open (F2) and a message sent: the server makes conversation `c1` and
 /// run `r1`, owned by this client at page version 1. Answers the view, the link and this client's id.
 fn asked(text: &str) -> (AppView, FakeLink, String) {
+    asked_of(json!({"agentId": "assist", "name": "Assist"}), text)
+}
+
+/// The same, with this agent of the bootstrap.
+fn asked_of(agent: Value, text: &str) -> (AppView, FakeLink, String) {
     let link = FakeLink::from_json(&[TASKS, EDIT]).unwrap();
     let mut view = AppView::new(ScreenModel::from_json(TASKS).unwrap(), link.clone());
     view.set_clock("Tue 14:32");
@@ -102,7 +107,7 @@ fn asked(text: &str) -> (AppView, FakeLink, String) {
     link.answer_json(
         "/assist/bootstrap",
         BTreeMap::new(),
-        json!({"agents": [{"agentId": "assist", "name": "Assist"}], "defaultAgentId": "assist",
+        json!({"agents": [agent], "defaultAgentId": agent["agentId"],
                "features": {"enabled": true, "screenFollow": true}, "limits": {"maxMessageChars": 16000}}),
     );
     link.answer_json(
@@ -273,12 +278,14 @@ fn an_approval_card_reviews_in_a_confirmation_and_reject_asks_for_feedback() {
     press(&mut view, Key::Enter);
     let asking = view.screen_text(100, 40);
     assert!(asking.contains("Reject: what should Assist do instead?"), "{asking}");
-    typed(&mut view, "Leave it open");
+    typed(&mut view, "Leave it ");
+    view.session_mut().paste("open");
     press(&mut view, Key::Enter);
     let decided = assist_calls(&link, "decide");
     assert_eq!(decided.len(), 1);
     assert_eq!(decided[0]["decision"], "reject");
     assert_eq!(decided[0]["feedback"], "Leave it open");
+    assert_eq!(decided[0]["pasted"], r#"["open"]"#, "what was pasted is told");
     assert_eq!(decided[0]["approvalId"], "ap1");
     let after = view.screen_text(100, 40);
     assert!(after.contains("Rejected: Update task Ship it"), "{after}");
@@ -725,5 +732,449 @@ fn a_row_toggled_twice_reads_the_lists_again_after_its_last_change() {
             .any(|request| matches!(&request.call, LinkCall::Json { url, parameters, .. }
             if url == "/assist/settings" && !parameters.contains_key("kind"))),
         "the lists are read again: {after:?}"
+    );
+}
+
+fn dev_assist() -> Value {
+    json!({"agentId": "dev", "name": "Dev Assist", "modes": ["manual", "plan"]})
+}
+
+/// The events of a run in Plan up to its plan's card, whose approval is `ap1`.
+fn plan_presented() -> Vec<Value> {
+    let plan = json!({"artifactId": "90", "title": "Order dates", "summary": "Each order has a due date.",
+        "steps": ["Add the field dueDate", "Show it on the order", "Test it"],
+        "text": "# Order dates\n\nEach order has a due date.\n\n## Data\n\nOne column, empty for the orders there are.",
+        "file": "component://my-site/plans/assist/Order-Dates.md", "next": ["manual"]});
+    vec![
+        event(1, "run.state", json!({"runId": "r1", "state": "TASK_STATE_WORKING"})),
+        event(
+            2,
+            "tool.call",
+            json!({"toolCallId": "t1", "messageId": "a1", "name": "propose_edit", "title": "propose_edit · 1 file: Order.xml", "arguments": "{}"}),
+        ),
+        event(
+            3,
+            "tool.result",
+            json!({"toolCallId": "t1", "name": "propose_edit", "status": "failed", "isError": true,
+                   "text": "{\"error\":\"plan_mode\",\"instruction\":\"Plan mode is on\"}"}),
+        ),
+        event(
+            4,
+            "tool.call",
+            json!({"toolCallId": "t2", "messageId": "a1", "name": "present_plan", "title": "present_plan · Order dates", "arguments": "{}"}),
+        ),
+        event(
+            5,
+            "approval.requested",
+            json!({"approvalId": "ap1", "runId": "r1", "toolCallId": "t2", "targetKind": "plan", "targetName": "plan 90",
+                   "summary": "Plan: Order dates", "status": "pending", "plan": plan,
+                   "changes": [{"field": "Summary", "label": "Summary", "current": "", "proposed": "Each order has a due date."}]}),
+        ),
+        event(
+            6,
+            "run.state",
+            json!({"runId": "r1", "state": "TASK_STATE_INPUT_REQUIRED", "pauseKind": "approval"}),
+        ),
+    ]
+}
+
+#[test]
+fn shift_tab_in_the_composer_goes_to_the_next_mode_and_elsewhere_cycles_the_pane() {
+    let (mut view, link, _) = asked_of(dev_assist(), "Add a due date");
+    assert!(view.screen_text(100, 40).contains("Manual ▸ Add a due date"));
+    press(&mut view, Key::BackTab);
+    let shown = view.screen_text(100, 40);
+    assert!(shown.contains("Plan ▸ Add a due date"), "{shown}");
+    assert!(shown.contains("changes nothing until you approve"), "{shown}");
+    assert!(assist_calls(&link, "mode").is_empty(), "no conversation to tell yet");
+    events(&link, 0, plan_presented(), "TASK_STATE_INPUT_REQUIRED");
+    press(&mut view, Key::Enter);
+    assert_eq!(assist_calls(&link, "turn")[0]["mode"], "plan");
+    // in the transcript it goes back an area, to the cards, then to the composer, where it is the mode's again
+    press(&mut view, Key::Tab);
+    press(&mut view, Key::Tab);
+    press(&mut view, Key::BackTab);
+    press(&mut view, Key::BackTab);
+    assert!(assist_calls(&link, "mode").is_empty());
+    link.answer_json(
+        "/assist/mode",
+        BTreeMap::new(),
+        json!({"conversationId": "c1", "mode": "manual", "modes": ["manual", "plan"], "running": true}),
+    );
+    press(&mut view, Key::BackTab);
+    assert_eq!(assist_calls(&link, "mode")[0]["mode"], "manual");
+    let shown = view.screen_text(100, 40);
+    assert!(
+        shown.contains("Manual ▸") && shown.contains("(from the next step)"),
+        "{shown}"
+    );
+}
+
+#[test]
+fn the_commands_of_the_composer_choose_a_mode_and_an_agent_without_modes_keeps_its_keys() {
+    let (mut view, link, _) = asked_of(dev_assist(), "/mode auto");
+    press(&mut view, Key::Enter);
+    let shown = view.screen_text(100, 40);
+    assert!(shown.contains("/mode takes manual or plan"), "{shown}");
+    typed(&mut view, "/pl");
+    assert!(view.screen_text(100, 40).contains("/plan [text] · /mode manual|plan"));
+    typed(&mut view, "an Add a due date");
+    press(&mut view, Key::Enter);
+    let turns = assist_calls(&link, "turn");
+    assert_eq!(turns.len(), 1);
+    assert_eq!(
+        (turns[0]["text"].as_str(), turns[0]["mode"].as_str()),
+        ("Add a due date", "plan")
+    );
+
+    let (mut view, link, _) = asked("/plan Add it");
+    press(&mut view, Key::Enter);
+    assert!(view.screen_text(100, 40).contains("Assist has no modes to choose"));
+    assert!(assist_calls(&link, "turn").is_empty());
+    press(&mut view, Key::BackTab);
+    // the area before the composer is the transcript
+    assert!(view.screen_text(100, 40).contains("Up/Down/PgUp/PgDn=Scroll"));
+}
+
+#[test]
+fn a_plan_is_read_in_the_thread_approved_with_a_mode_and_its_steps_shown_as_they_are_done() {
+    let (mut view, link, _) = asked_of(dev_assist(), "/plan Add a due date");
+    events(&link, 0, plan_presented(), "TASK_STATE_INPUT_REQUIRED");
+    press(&mut view, Key::Enter);
+    press(&mut view, Key::Tab);
+    let card = view.screen_text(100, 40);
+    assert!(card.contains("Order.xml not done,"), "{card}");
+    assert_eq!(
+        card.matches("Each order has a due date.").count(),
+        1,
+        "what its text says is not said twice: {card}"
+    );
+    golden("assist-plan-100x40", &card);
+    press(&mut view, Key::Enter);
+    let review = view.screen_text(100, 40);
+    assert!(review.contains("│ [ Approve, ask for each change ]"), "{review}");
+    // a letter decides nothing
+    press(&mut view, Key::Char('a'));
+    assert!(assist_calls(&link, "decide").is_empty());
+    link.answer_json(
+        "/assist/decide",
+        BTreeMap::new(),
+        json!({"approvalId": "ap1", "status": "approved", "statusId": "AgaApproved"}),
+    );
+    let steps = json!([{"text": "Add the field dueDate", "done": true}, {"text": "Show it on the order", "done": false},
+                       {"text": "Test it", "done": false}]);
+    events(
+        &link,
+        6,
+        vec![
+            event(
+                7,
+                "approval.decided",
+                json!({"approvalId": "ap1", "toolCallId": "t2", "decision": "approve", "status": "approved", "mode": "manual"}),
+            ),
+            event(8, "run.state", json!({"runId": "r1", "state": "TASK_STATE_WORKING"})),
+            event(
+                9,
+                "plan.update",
+                json!({"artifactId": "90", "version": 1, "title": "Order dates", "status": "approved", "steps": steps}),
+            ),
+        ],
+        "TASK_STATE_WORKING",
+    );
+    press(&mut view, Key::Enter);
+    let decided = &assist_calls(&link, "decide")[0];
+    assert_eq!(
+        (decided["decision"].as_str(), decided["mode"].as_str()),
+        ("approve", "manual")
+    );
+    let working = view.screen_text(100, 40);
+    assert!(working.contains("Manual ▸"), "approving a plan ends Plan: {working}");
+    assert!(
+        working.contains("Manual: looks on its own; asks before each change"),
+        "the message line says it too: {working}"
+    );
+    assert!(
+        assist_calls(&link, "conversation").is_empty(),
+        "its event says nothing new"
+    );
+    golden("assist-plan-steps-100x40", &working);
+}
+
+#[test]
+fn keep_planning_asks_what_should_change() {
+    let mut assist = dev_assist();
+    assist["agentId"] = json!("assist");
+    let (mut view, link, _) = asked_of(assist, "/plan Close July");
+    events(&link, 0, plan_presented(), "TASK_STATE_INPUT_REQUIRED");
+    press(&mut view, Key::Enter);
+    assert!(view.screen_text(100, 40).contains("Plan first ▸"));
+    press(&mut view, Key::Tab);
+    press(&mut view, Key::Enter);
+    assert!(view.screen_text(100, 40).contains("[ Approve, show me each step ]"));
+    press(&mut view, Key::Right);
+    press(&mut view, Key::Enter);
+    typed(&mut view, "Leave August out");
+    press(&mut view, Key::Enter);
+    let decided = &assist_calls(&link, "decide")[0];
+    assert_eq!(
+        (decided["decision"].as_str(), decided["feedback"].as_str()),
+        ("reject", "Leave August out")
+    );
+    assert!(!decided.contains_key("mode"));
+}
+
+/// Conversation `id` as `GET conversation` answers it, in this mode and with no run at work.
+fn conversation(link: &FakeLink, id: &str, mode: &str) {
+    link.answer_json(
+        "/assist/conversation",
+        BTreeMap::new(),
+        json!({"conversation": {"conversationId": id, "agentId": "dev", "title": id, "mode": mode, "modes": ["manual", "plan"]},
+               "items": [], "runs": [], "pending": {}}),
+    );
+}
+
+fn mode_answered(link: &FakeLink, mode: &str) {
+    link.answer_json(
+        "/assist/mode",
+        BTreeMap::new(),
+        json!({"conversationId": "c1", "mode": mode, "modes": ["manual", "plan"], "running": false}),
+    );
+}
+
+/// Conversation `c1` in `mode`, its first run ended and the composer with the keys.
+fn ended_in(mode: &str) -> (AppView, FakeLink) {
+    let text = if mode == "plan" { "/plan Add it" } else { "Add it" };
+    let (mut view, link, _) = asked_of(dev_assist(), text);
+    let done = json!({"runId": "r1", "state": "TASK_STATE_COMPLETED"});
+    events(
+        &link,
+        0,
+        vec![event(1, "run.state", done.clone()), event(2, "run.done", done)],
+        "TASK_STATE_COMPLETED",
+    );
+    conversation(&link, "c1", mode);
+    press(&mut view, Key::Enter);
+    (view, link)
+}
+
+fn shows(view: &mut AppView, mode: &str) {
+    let shown = view.screen_text(100, 40);
+    let mark = if mode == "plan" { "Plan ▸" } else { "Manual ▸" };
+    assert!(shown.contains(mark), "{mode}: {shown}");
+}
+
+fn refuse(link: &FakeLink, call: &str) {
+    link.answer_json(
+        &format!("/assist/{call}"),
+        BTreeMap::new(),
+        json!({"errorCode": 503, "errors": "busy"}),
+    );
+}
+
+#[test]
+fn after_a_failed_turn_the_mode_shown_is_the_servers_and_a_change_is_told() {
+    for (before, after) in [("plan", "manual"), ("manual", "plan")] {
+        let (mut view, link) = ended_in(before);
+        refuse(&link, "turn");
+        typed(&mut view, "more");
+        press(&mut view, Key::Enter);
+        shows(&mut view, before);
+        mode_answered(&link, after);
+        press(&mut view, Key::BackTab);
+        assert_eq!(assist_calls(&link, "mode").last().unwrap()["mode"], after);
+        shows(&mut view, after);
+    }
+    // a turn that carried the mode and was refused: the choice is told by itself, and refused too it is undone
+    let (mut view, link) = ended_in("manual");
+    refuse(&link, "turn");
+    refuse(&link, "mode");
+    typed(&mut view, "/plan more");
+    press(&mut view, Key::Enter);
+    assert_eq!(assist_calls(&link, "mode")[0]["mode"], "plan");
+    shows(&mut view, "manual");
+}
+
+#[test]
+fn a_mode_picked_for_a_new_conversation_is_not_an_old_ones() {
+    let (mut view, link, _) = asked_of(dev_assist(), "");
+    press(&mut view, Key::BackTab);
+    shows(&mut view, "plan");
+    conversation(&link, "c7", "manual");
+    link.answer_json(
+        "/assist/conversations",
+        BTreeMap::new(),
+        json!({"conversations": [{"conversationId": "c7", "title": "July"}]}),
+    );
+    press(&mut view, Key::F(10));
+    press(&mut view, Key::Down);
+    press(&mut view, Key::Enter);
+    press(&mut view, Key::Enter);
+    shows(&mut view, "manual");
+    typed(&mut view, "Go on");
+    press(&mut view, Key::Enter);
+    let turn = &assist_calls(&link, "turn")[0];
+    assert_eq!(turn["conversationId"], "c7");
+    assert!(!turn.contains_key("mode"), "{turn:?}");
+}
+
+#[test]
+fn another_clients_mode_is_read_and_a_turns_answer_says_the_conversations() {
+    for (before, after) in [("plan", "manual"), ("manual", "plan")] {
+        let (mut view, link) = ended_in(before);
+        conversation(&link, "c1", after);
+        view.session_mut().on_push(&Push {
+            topic: "AgentRun".to_string(),
+            message: json!({"event": "mode.chosen", "conversationId": "c1", "mode": after}),
+            ..Push::default()
+        });
+        view.run_requests();
+        shows(&mut view, after);
+    }
+    let (mut view, link) = ended_in("plan");
+    link.answer_json(
+        "/assist/turn",
+        BTreeMap::new(),
+        json!({"conversationId": "c1", "runId": "r2", "state": "TASK_STATE_SUBMITTED", "queued": false, "mode": "manual"}),
+    );
+    typed(&mut view, "Go on");
+    press(&mut view, Key::Enter);
+    shows(&mut view, "manual");
+}
+
+#[test]
+fn the_choices_of_a_plans_review_are_whole_at_every_width() {
+    for (width, height) in [(100, 40), (80, 24), (60, 20), (40, 20)] {
+        let (mut view, link, _) = asked_of(dev_assist(), "/plan Add a due date");
+        events(&link, 0, plan_presented(), "TASK_STATE_INPUT_REQUIRED");
+        press(&mut view, Key::Enter);
+        press(&mut view, Key::Tab);
+        press(&mut view, Key::Enter);
+        let shown = view.screen_text(width, height);
+        for choice in ["[ Approve, ask for each change ]", "[ Keep planning ]"] {
+            assert!(shown.contains(choice), "{width}x{height}: {shown}");
+        }
+    }
+}
+
+#[test]
+fn an_answer_about_the_conversation_before_says_nothing_of_the_new_one() {
+    let (mut view, link) = ended_in("plan");
+    mode_answered(&link, "manual");
+    // the call is out while the user starts a new conversation and picks Plan for it
+    view.session_mut().on_key(&KeyPress::plain(Key::BackTab));
+    view.session_mut().on_key(&KeyPress::plain(Key::F(10)));
+    view.session_mut().on_key(&KeyPress::plain(Key::Enter));
+    view.session_mut().on_key(&KeyPress::plain(Key::BackTab));
+    view.run_requests();
+    assert_eq!(assist_calls(&link, "mode")[0]["mode"], "manual");
+    shows(&mut view, "plan");
+    typed(&mut view, "Close July");
+    press(&mut view, Key::Enter);
+    let turns = assist_calls(&link, "turn");
+    let turn = turns.last().unwrap();
+    assert!(
+        turn["mode"] == "plan" && !turn.contains_key("conversationId"),
+        "{turn:?}"
+    );
+}
+
+/// Auto-approve says what it is before its first use and is turned on by a Yes alone; a message says the mode shown; a
+/// step it let through has its reason, a denied one may be allowed once with `/allow`, and its stop is said.
+#[test]
+fn auto_approve_is_explained_once_and_a_denied_call_is_allowed_once() {
+    let agent = json!({"agentId": "dev", "name": "Dev Assist", "modes": ["manual", "plan", "auto"],
+        "judge": {"modelId": "m1", "name": "judge-1", "state": "untested", "short": "not tested",
+            "text": "Judged by judge-1, not tested: how well it judges is not known"}});
+    let (mut view, link, _) = asked_of(agent, "/mode auto");
+    press(&mut view, Key::Enter);
+    let shown = view.screen_text(100, 40);
+    assert!(
+        shown.contains("judge-1, not tested: how well it judges"),
+        "who judges: {shown}"
+    );
+    assert!(
+        shown.contains("Turn on Auto-approve?") && shown.contains("starts in Manual."),
+        "all of it: {shown}"
+    );
+    press(&mut view, Key::Enter);
+    assert!(view.screen_text(100, 40).contains("Manual ▸"), "No is the first choice");
+    typed(&mut view, "/mode auto");
+    press(&mut view, Key::Enter);
+    press(&mut view, Key::Right);
+    press(&mut view, Key::Enter);
+    let on = view.screen_text(140, 40);
+    assert!(
+        on.contains("Auto-approve ▸") && on.contains("judge-1: not tested"),
+        "{on}"
+    );
+    let call = |seq: u64, id: &str, title: &str| {
+        event(
+            seq,
+            "tool.call",
+            json!({"toolCallId": id, "messageId": "a1", "name": "terminal", "title": title, "arguments": "{}"}),
+        )
+    };
+    let decided = |seq: u64, approval: &str, id: &str, decision: &str, reason: &str| {
+        event(
+            seq,
+            "approval.decided",
+            json!({"approvalId": approval, "toolCallId": id, "decision": decision, "channel": "auto",
+                "status": if decision == "deny" { "rejected" } else { "approved" },
+                "auto": {"decision": decision, "rule": "r", "reason": reason}}),
+        )
+    };
+    events(
+        &link,
+        0,
+        vec![
+            event(1, "run.state", json!({"runId": "r1", "state": "TASK_STATE_WORKING"})),
+            call(2, "t1", "run ./moq test"),
+            decided(3, "ap1", "t1", "approve", "You asked for the tests."),
+            call(4, "t2", "run curl"),
+            decided(5, "ap2", "t2", "deny", "It sends a key out."),
+            event(
+                6,
+                "auto.stopped",
+                json!({"conversationId": "c1", "mode": "auto", "denials": 3, "inRow": true}),
+            ),
+        ],
+        "TASK_STATE_WORKING",
+    );
+    typed(&mut view, "Run ");
+    view.session_mut().paste("the tests\r\nof orders");
+    press(&mut view, Key::Enter);
+    let turn = assist_calls(&link, "turn").remove(0);
+    assert_eq!(
+        (turn["text"].as_str(), turn["typed"].as_str(), turn["pasted"].as_str()),
+        ("Run the tests\nof orders", "true", r#"["the tests\nof orders"]"#)
+    );
+    assert_eq!(turn["mode"], "auto");
+    let shown = view.screen_text(120, 60);
+    for part in [
+        "auto: You asked for the tests.",
+        "Auto-approve denied it: It sends a key out.",
+        "Auto-approve is off again after 3",
+    ] {
+        assert!(shown.contains(part), "{part}: {shown}");
+    }
+    link.answer_json(
+        "/assist/allowOnce",
+        BTreeMap::new(),
+        json!({"conversationId": "c1", "runId": "r1", "allowedId": "ap3"}),
+    );
+    typed(&mut view, "/allow");
+    press(&mut view, Key::Enter);
+    let shown = view.screen_text(120, 60);
+    assert!(
+        shown.contains("through, once?") && shown.contains("denied run curl"),
+        "{shown}"
+    );
+    assert!(assist_calls(&link, "allowOnce").is_empty());
+    press(&mut view, Key::Right);
+    press(&mut view, Key::Enter);
+    let allowed = assist_calls(&link, "allowOnce").remove(0);
+    assert_eq!(
+        (allowed["approvalId"].as_str(), allowed["shownMode"].as_str()),
+        ("ap2", "auto")
     );
 }

@@ -14,6 +14,11 @@
 
 //! Synchronous service call.
 
+#[path = "status_check.rs"]
+mod status_check;
+
+use status_check::check_status;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
@@ -544,6 +549,8 @@ fn sync_input(
         )));
     }
     // a transition's row rule is for the multi calls it makes itself, not for those of the services it calls
+    let command =
+        !options.generic && ExecutionContext::with_current(ExecutionContext::in_service_body).unwrap_or(false);
     let _rows = RowsAside::take();
     // The call's authorization toggles end with it, on every exit: a body that throws between its disableAuthz() and
     // enableAuthz(), or never enables it again, leaves its caller as it was (a Java service would leave the flag set).
@@ -715,7 +722,7 @@ fn sync_input(
             tracing::warn!(service = %def.name, "errors before the service ran, so it was not run");
             return Ok(());
         }
-        let ran = execute(&def, &cleaned, &facade, options.generic);
+        let ran = execute(&def, &cleaned, &facade, options.generic, command);
         // As Java's `finally` after the runner: tx-rollback rules are registered once the service ran, with its results,
         // empty when it failed. tx-commit is last so a post-service entity write can still register the feed schedule
         // hook.
@@ -1547,7 +1554,12 @@ fn execute(
     parameters: &BTreeMap<String, Value>,
     facade: &EntityFacade,
     generic: bool,
+    command: bool,
 ) -> Result<BTreeMap<String, Value>, LibError> {
+    // what it does outside the database is refused whole, before a part of it is done
+    if let Some(effect) = def.outside_effect {
+        crate::entity::fence::check_effect(effect, &def.name)?;
+    }
     match def.kind {
         ServiceKind::Rust => match def.rust_fn {
             Some(run) => run(parameters, facade),
@@ -1602,6 +1614,8 @@ fn execute(
         ServiceKind::EntityAuto => {
             let call = AutoCall {
                 generic,
+                command,
+                trusted_load: false,
                 from_request: from_request(),
             };
             run_entity(facade, &def.verb, &def.noun, parameters, 0, call)
@@ -1774,6 +1788,12 @@ pub fn account_write_refusal(
 /// How an entity-auto write was called, for it and the records nested in it.
 #[derive(Clone, Copy, Default)]
 struct AutoCall {
+    /// The data loader's and the ETL loader's write ([`store_entity`]): it can supply historical creation fields, and a
+    /// record of an optimistic-lock entity that names no version is written over the current row. Never through a
+    /// service.
+    trusted_load: bool,
+    /// A non-generic call made inside the body of a service.
+    command: bool,
     /// A generic call ([`CallOptions::generic`]): the record and each nested one is refused where a generic write is
     /// refused. The framework's own calls (a service's or screen's `service-call`, [`store_entity`]) are not.
     generic: bool,
@@ -1923,7 +1943,9 @@ fn run_entity(
     let drop_stamp = call.from_request && !posted_stamp_kept(facade, verb, noun, parameters);
     let settable = |entity: &moqui_db::model::EntityDefinition, key: &str, value: &Value| {
         !reserved(key)
-            && entity.has_field(key)
+            && entity
+                .field(key)
+                .is_some_and(|f| call.trusted_load || !f.is_creation_stamp())
             && !matches!(value, Value::Map(_) | Value::List(_))
             && !(drop_stamp && key == "lastUpdatedStamp")
     };
@@ -1958,9 +1980,14 @@ fn run_entity(
         record.set(key, value);
     }
     // `EntityAutoServiceRunner.checkFromDate`: a `fromDate` primary key left out of a create or store is
-    // `ec.user.nowTimestamp`.
+    // `ec.user.nowTimestamp`. Grant periods now have their own id. Preserve the implicit start
+    // on a new grant, never on an edit of an existing period.
+    let new_grant = matches!(
+        record.entity_name(),
+        "moqui.security.UserGroupMember" | "moqui.security.UserGroupPermission"
+    ) && (verb == "create" || pk_missing(&record, pk_names));
     if matches!(verb, "create" | "store")
-        && pk_names.iter().any(|name| name == "fromDate")
+        && (new_grant || pk_names.iter().any(|name| name == "fromDate"))
         && record
             .get("fromDate")
             .is_none_or(|value| value.is_null() || is_empty(value))
@@ -1978,6 +2005,31 @@ fn run_entity(
             {
                 record.set(name, value.clone());
             }
+        }
+    }
+    // A service may issue a command on the current row (post a payment, advance an invoice).
+    // It takes a write lock before deciding the transition and carries that version to the SQL predicate.
+    // Never infer a version for a direct edit or a nested input record, or replace a supplied version. A data load or
+    // an ETL run writes what its source says over the row, as its upsert does: a record that names no version takes the
+    // current one, so loading the same data twice stores it twice.
+    if (call.command || call.trusted_load)
+        && (depth == 0 || call.trusted_load)
+        && matches!(verb, "update" | "store")
+        && !parameters.contains_key("lastUpdatedStamp")
+        && !pk_missing(&record, pk_names)
+        && facade.with_entity(noun, |entity, _, _| Ok(entity.optimistic_lock))?
+        && (call.trusted_load || facade.transactions_for(noun)?.in_transaction())
+    {
+        let in_transaction = facade.transactions_for(noun)?.in_transaction();
+        let mut current = facade.find(noun)?.use_cache(false).for_update(in_transaction);
+        for name in pk_names {
+            current = current.eq(name, record.get(name).cloned().unwrap_or(Value::Null));
+        }
+        if let Some(row) = current.one()? {
+            record.set(
+                "lastUpdatedStamp",
+                row.get("lastUpdatedStamp").cloned().unwrap_or(Value::Null),
+            );
         }
     }
     let mut status_out = BTreeMap::new();
@@ -2077,7 +2129,15 @@ pub(crate) fn store_entity(
     entity_name: &str,
     parameters: &BTreeMap<String, Value>,
 ) -> Result<BTreeMap<String, Value>, LibError> {
-    run_entity(facade, "store", entity_name, parameters, 0, AutoCall::default())
+    // Only the data loader and the ETL loader call this. Their other paths (an upsert, a create-or-update with dummy
+    // foreign keys) write the creation fields the source gives, whoever runs the load, so this path does too: which
+    // path a record takes must not decide whether its history is kept (plans/archive/Data-Model-Review.md D6).
+    let call = AutoCall {
+        trusted_load: true,
+        from_request: from_request(),
+        ..AutoCall::default()
+    };
+    run_entity(facade, "store", entity_name, parameters, 0, call)
 }
 
 fn assign_sequence(facade: &EntityFacade, record: &mut EntityValue, pk_names: &[String]) -> Result<(), LibError> {
@@ -2100,110 +2160,6 @@ fn pk_missing(record: &EntityValue, pk_names: &[String]) -> bool {
     pk_names
         .iter()
         .any(|name| record.get(name).is_none_or(|value| value.is_null() || is_empty(value)))
-}
-
-/// `EntityAutoServiceRunner.checkStatus`: when an update passes `statusId` for an entity with that field, the results
-/// get `oldStatusId` and `statusChanged`, and a changed status needs a `StatusFlowTransition` from the old to the new.
-fn check_status(
-    facade: &EntityFacade,
-    noun: &str,
-    record: &EntityValue,
-    pk_names: &[String],
-    parameters: &BTreeMap<String, Value>,
-    out: &mut BTreeMap<String, Value>,
-) -> Result<bool, LibError> {
-    let Some(new_status) = parameters.get("statusId") else {
-        return Ok(false);
-    };
-    if !facade.with_entity(noun, |entity, _, _| Ok(entity.has_field("statusId")))? {
-        return Ok(false);
-    }
-    let mut find = facade.find(noun)?.use_cache(false);
-    for name in pk_names {
-        find = find.eq(name, record.get(name).cloned().unwrap_or(Value::Null));
-    }
-    let Some(existing) = find.one()? else {
-        return Ok(false);
-    };
-    let old_status = existing.get("statusId").cloned().unwrap_or(Value::Null);
-    out.insert("oldStatusId".to_string(), old_status.clone());
-    let same = moqui_lib::object::to_plain_string(&old_status) == moqui_lib::object::to_plain_string(new_status);
-    out.insert("statusChanged".to_string(), Value::Bool(!same));
-    let (old_id, new_id) = (
-        moqui_lib::object::to_plain_string(&old_status),
-        moqui_lib::object::to_plain_string(new_status),
-    );
-    if same || old_id.is_empty() || new_id.is_empty() || old_status.is_null() || new_status.is_null() {
-        return Ok(true);
-    }
-    let transitions = facade
-        .find("moqui.basic.StatusFlowTransition")?
-        .eq("statusId", Value::string(old_id.clone()))
-        .eq("toStatusId", Value::string(new_id.clone()))
-        .list()?;
-    let mut valid = 0;
-    for transition in transitions.values() {
-        let permission = transition
-            .get("userPermissionId")
-            .map(moqui_lib::object::to_plain_string)
-            .unwrap_or_default();
-        if permission.is_empty() || crate::user::has_permission(&permission)? {
-            valid += 1;
-        }
-    }
-    if valid == 0 {
-        let name_of = |id: &str| -> Result<Value, LibError> {
-            let item = facade
-                .find("moqui.basic.StatusItem")?
-                .eq("statusId", Value::string(id.to_string()))
-                .use_cache(true)
-                .one()?;
-            Ok(item
-                .and_then(|item| item.get("description").cloned())
-                .unwrap_or(Value::Null))
-        };
-        let values = [
-            (
-                "fullEntityName",
-                Value::string(localize_or(&format!("{noun}##EntityName"))),
-            ),
-            ("lookedUpStatusId", Value::string(old_id.clone())),
-            ("parameterStatusId", Value::string(new_id.clone())),
-            ("lookedUpStatusName", name_of(&old_id)?),
-            ("parameterStatusName", name_of(&new_id)?),
-        ];
-        // a refusal of the request, not a failure: a web answer with it is a 400 (MD5-5)
-        return Err(crate::context::Error::of_kind(
-            crate::context::ErrorKind::Conflict,
-            status_transition_message(&values),
-        )
-        .into());
-    }
-    Ok(true)
-}
-
-/// `text` in the session locale, or as it is.
-fn localize_or(text: &str) -> String {
-    crate::l10n::localize(text).unwrap_or_else(|_| text.to_string())
-}
-
-/// Java's `StatusFlowTransitionNotFoundTemplate` expanded with `values`. Without its localized message (the seed
-/// data's `CommonL10nData.xml` is not loaded) the default locale's text is used.
-fn status_transition_message(values: &[(&str, Value)]) -> String {
-    const TEMPLATE: &str = "StatusFlowTransitionNotFoundTemplate";
-    const DEFAULT: &str =
-        "Status change not allowed from ${lookedUpStatusName || lookedUpStatusId} to ${parameterStatusName || parameterStatusId}";
-    let localized = localize_or(TEMPLATE);
-    let template = if localized == TEMPLATE {
-        DEFAULT
-    } else {
-        localized.as_str()
-    };
-    let _frame = crate::script::ContextFrame::push();
-    for (name, value) in values {
-        let _ = crate::script::set_context_name(name, value.clone());
-    }
-    crate::script::expand(template).unwrap_or_else(|_| template.to_string())
 }
 
 fn nest(

@@ -28,8 +28,8 @@ use moqui_lib::error::Error as LibError;
 use moqui_lib::object::{to_plain_string, Value, ValueMap};
 
 use crate::common::{
-    authz_off, fail, field, find, one, out, require_instance_admin, required, text, Out, Params, ACTION, APP_INSTANCE,
-    ENVIRONMENT,
+    authz_off, fail, field, find, one, out, require_instance_admin, required, text, Out, Params, ACTION, ENVIRONMENT,
+    INSTANCE_DETAIL,
 };
 
 pub(crate) fn register(map: &mut BTreeMap<&'static str, RustServiceFn>) -> Result<(), String> {
@@ -335,7 +335,12 @@ fn rotation_waits(facade: &EntityFacade, environment_id: &str) -> Result<bool, L
         .list()?
         .into_values();
     for action in waiting {
-        let instance = one(facade, APP_INSTANCE, "appInstanceId", &field(&action, "appInstanceId"))?;
+        let instance = one(
+            facade,
+            INSTANCE_DETAIL,
+            "appInstanceId",
+            &field(&action, "appInstanceId"),
+        )?;
         if instance.is_some_and(|row| field(&row, "environmentId") == environment_id) {
             return Ok(true);
         }

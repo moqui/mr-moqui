@@ -27,14 +27,14 @@
 //! any bias; anything else (half precision, a quantized weight, a GPU) goes to candle as before. The sums are in
 //! another order than gemm's, so the results agree to f32 rounding, not bit for bit.
 //!
-//! Two candle escapes (plans/ML-Burn-Engine.md §2): the row path reads candle's CPU storage, and a quantized weight is
-//! candle's `QMatMul` ([`LinearWeight::Quantized`]).
+//! Two candle escapes (plans/archive/ML-Burn-Engine.md §2): the row path reads candle's CPU storage, and a quantized
+//! weight is candle's `QMatMul` ([`LinearWeight::Quantized`]).
 
 use candle_core::quantized::QMatMul;
 use candle_core::{CpuStorage, Module as _, Storage};
 use rayon::prelude::*;
 
-use crate::error::{Error, Result};
+use crate::error::{Error, OpContext, Result};
 use crate::tensor::{self, DType, Device, Tensor};
 
 const OP: &str = "linear";
@@ -52,8 +52,8 @@ const PARALLEL_FROM: usize = 1 << 16;
 #[derive(Debug, Clone)]
 pub enum LinearWeight {
     Dense(Tensor),
-    /// A GGUF's block-quantized weight as candle multiplies it (the candle escape: another engine dequantizes it at
-    /// load, plans/ML-Burn-Engine.md §2, Weights, and has only `Dense`).
+    /// A GGUF's block-quantized weight as candle multiplies it (the candle escape: another engine would dequantize it
+    /// at load, plans/archive/ML-Burn-Engine.md §2, Weights, and have only `Dense`).
     Quantized(QuantizedWeight),
 }
 
@@ -141,7 +141,7 @@ impl Linear {
             return Err(Error::invalid(op, format!("row {bad} of a layer of {out} outputs")));
         }
         let select = |t: &Tensor| -> Result<Tensor> {
-            // the index made where the weight is (a Burn weight's device is Burn's)
+            // the index made where the weight is
             let index = Tensor::from_slice(ids, ids.len(), &t.device()).map_err(|e| Error::op(op, &[], e))?;
             t.index_select(&index, 0)
                 .map_err(|e| Error::op(op, &[("weight", t)], e))
@@ -176,6 +176,25 @@ impl Linear {
     /// `x @ w.T + b` over the last dim of `x`.
     pub fn forward(&self, x: &Tensor) -> Result<Tensor> {
         Ok(linear_many(x, &[self])?.remove(0))
+    }
+
+    /// `residual + (x @ w.T + b)`, `residual` of the result's shape: on a Vulkan GPU, a quantized weight with no bias
+    /// over a few rows of f32 (a decode step) adds the residual as its product is stored (candle's
+    /// `QMatMul::forward_add`, one dispatch where two take it otherwise); else the product, then the sum.
+    pub fn forward_add(&self, x: &Tensor, residual: &Tensor) -> Result<Tensor> {
+        if let (LinearWeight::Quantized(QuantizedWeight(q)), None) = (&self.weight, &self.bias) {
+            if let (Some(xc), Some(rc)) = (x.as_candle(), residual.as_candle()) {
+                if xc.device().is_vulkan() && xc.rank() >= 2 && xc.is_contiguous() {
+                    let operands = [("input", x), ("residual", residual)];
+                    let y = q.forward_add(xc, rc).map_err(|err| Error::op(OP, &operands, err))?;
+                    return Tensor::from_candle(y).op(OP, &operands);
+                }
+            }
+        }
+        let y = self.forward(x)?;
+        residual
+            .add(&y)
+            .map_err(|err| Error::op(OP, &[("input", x), ("residual", residual)], err))
     }
 }
 
@@ -230,13 +249,12 @@ fn with_candle(x: &Tensor, l: &Linear) -> Result<Tensor> {
             };
             dense_product(&xin, w).map_err(e)?
         }
-        // the candle escape: candle's quantized multiply (a Burn input meets none: Burn's loads are dense)
+        // the candle escape: candle's quantized multiply
         LinearWeight::Quantized(QuantizedWeight(q)) => {
             let Some(xc) = x.as_candle() else {
-                return Err(e(tensor::Error::msg(format!(
-                    "a quantized weight is candle's, and a {} tensor does not meet it",
-                    x.engine()
-                ))));
+                return Err(e(tensor::Error::msg(
+                    "a quantized weight is candle's, and a tensor of another engine does not meet it",
+                )));
             };
             // candle's quantized kernels read their input contiguous (a transposed one is refused) and of rank 2 or
             // more (a vector is a row of one)
@@ -312,8 +330,8 @@ pub fn few_rows(x: &Tensor, layers: &[&Linear]) -> Result<Option<Vec<Tensor>>> {
     }
     let mut weights = Vec::with_capacity(layers.len());
     for l in layers {
-        match l.dense_weight() {
-            Some(Tensor::Candle(w))
+        match l.dense_weight().and_then(Tensor::as_candle) {
+            Some(w)
                 if w.dtype() == candle_core::DType::F32
                     && w.device().is_cpu()
                     && w.is_contiguous()

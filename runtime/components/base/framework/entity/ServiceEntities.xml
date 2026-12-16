@@ -14,6 +14,26 @@ along with this software (see the LICENSE.md file). If not, see
 -->
 <entities xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-entity-definition.xsd">
 
+    <entity entity-name="OperationReceipt" package="moqui.service" use="transactional" cache="never">
+        <description>One claim and its safe result, written in the same transaction as the work. A caller
+            may replay its own result under the same scope. An absent expiry retains the receipt.</description>
+        <field name="operationKey" type="id-long" is-pk="true"/>
+        <field name="receiptKind" type="text-short" create-only="true" not-null="true"/>
+        <field name="operationType" type="text-medium" create-only="true" not-null="true"/>
+        <field name="callerKey" type="text-medium" create-only="true" not-null="true"/>
+        <field name="scopeKey" type="text-medium" create-only="true"/>
+        <field name="userId" type="id" create-only="true" not-null="true"/>
+        <field name="requestHash" type="text-medium" create-only="true"/>
+        <field name="resultRecordEntityName" type="text-medium"/>
+        <field name="resultRecordId" type="id"/>
+        <field name="resultJson" type="text-very-long"/>
+        <field name="createdDate" type="date-time" create-only="true"/>
+        <field name="completedDate" type="date-time"/>
+        <field name="expireDate" type="date-time"/>
+        <relationship type="one-nofk" related="moqui.security.UserAccount" short-alias="user"/>
+        <index name="OP_RECEIPT_EXPIRE"><index-field name="expireDate"/></index>
+    </entity>
+
     <entity entity-name="ServiceRegister" package="moqui.service" use="configuration" cache="true">
         <field name="serviceRegisterId" type="id" is-pk="true"/>
         <field name="serviceTypeEnumId" type="id"/>
@@ -133,7 +153,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="jobName" type="text-short" is-pk="true"/>
         <field name="jobRunId" type="id"><description>If not null this is the currently running job instance.</description></field>
         <field name="lastRunTime" type="date-time"/>
-        <field name="instanceId" type="text-short"><description>The server instance (cluster member) holding the lock.
+        <field name="leaseOwner" type="text-medium"><description>The server instance (cluster member) holding the lock.
             A lock whose instance is not a live cluster member, or is this instance but not running the job here, is
             taken over before expireLockTime.</description></field>
         <field name="leaseExpireDate" type="date-time"><description>While a run holds the lock, when its lease lapses
@@ -151,35 +171,28 @@ along with this software (see the LICENSE.md file). If not, see
         <description>The tx-commit service ECA rules of a call, written in the transaction that commits, so they run
             after it even when the process stops first (plans/archive/High-Level-Review.md HL-025). The run after the commit
             deletes the row in its own transaction, so its effects and the delete commit together; a row still here
-            after availableDate (its run was lost to a crash, a stop or a full service queue, or failed) is run by the
+            after nextAttemptDate (its run was lost to a crash, a stop or a full service queue, or failed) is run by the
             scheduler on a job worker, claimed with a conditional update of attemptCount, up to five attempts, later
             ones waiting longer. Delivery is at least once: a rule with an effect outside the database (an email)
             de-duplicates. Only for a call in the default entity group's transaction; a sim session writes none.</description>
-        <field name="outboxId" type="id" is-pk="true"/>
+        <field name="serviceOutboxId" type="id" is-pk="true"/>
         <field name="serviceName" type="text-medium"><description>The service whose rules these are.</description></field>
         <field name="phase" type="text-short"><description>The rules' when: tx-commit.</description></field>
         <field name="queuedCall" type="text-very-long"><description>The call as JSON, as ServiceJob.queuedCall: the
             parameters and results keeping their lists and maps, the user and agent run that made it, and the
             authorization the rules run under.</description></field>
-        <field name="availableDate" type="date-time"><description>When the scheduler may run it: a minute after the
+        <field name="nextAttemptDate" type="date-time"><description>When the scheduler may run it: a minute after the
             commit, then later after each attempt.</description></field>
         <field name="attemptCount" type="number-integer"><description>Runs tried that did not commit.</description></field>
         <field name="lastAttemptDate" type="date-time"/>
         <field name="lastError" type="text-very-long"><description>The error of the last attempt that failed.</description></field>
-        <index name="SVC_OUTBOX_AVAIL" unique="false"><index-field name="availableDate"/></index>
+        <index name="SVC_OUTBOX_AVAIL" unique="false"><index-field name="nextAttemptDate"/></index>
     </entity>
 
     <!-- ========================================================= -->
     <!-- moqui.service.semaphore -->
     <!-- ========================================================= -->
 
-    <entity entity-name="ServiceParameterSemaphore" package="moqui.service.semaphore" use="transactional" cache="never">
-        <field name="serviceName" type="text-medium" is-pk="true">
-            <description>May be semaphore-name if that attribute is used, otherwise is service name</description></field>
-        <field name="parameterValue" type="text-medium" is-pk="true"/>
-        <field name="lockThread" type="text-medium"/>
-        <field name="lockTime" type="date-time"/>
-    </entity>
 
     <!-- ========================================================= -->
     <!-- moqui.service.message -->
@@ -400,7 +413,7 @@ along with this software (see the LICENSE.md file). If not, see
             <description>Public Key for key based authentication, generally RSA PEM format</description></field>
         <field name="privateKey" type="text-long" encrypt="true" enable-audit-log="update">
             <description>Private Key for key based authentication, generally RSA PEM PKCS #8 format like OpenSSH</description></field>
-        <field name="sshHostKeyFingerprint" type="text-medium" enable-audit-log="update">
+        <field name="sshHostKeyHash" type="text-medium" enable-audit-log="update">
             <description>SFTP: the SHA-256 fingerprint of the server's host key (SHA256:base64, as ssh-keygen -l prints it). When
                 empty the key is trusted on first use and recorded in runtime/conf/ssh_known_hosts, and a key that changes
                 is refused.</description></field>
@@ -492,12 +505,15 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one" related="moqui.basic.Enumeration" short-alias="remote"/>
     </entity>
     <entity entity-name="SystemMessageError" package="moqui.service.message" use="transactional" cache="never">
-        <field name="systemMessageId" type="id" is-pk="true"/>
-        <field name="errorDate" type="date-time" is-pk="true"/>
+        <field name="systemMessageErrorId" type="id" is-pk="true"
+                default="ec.entity.sequencedIdPrimary('moqui.service.message.SystemMessageError')"/>
+        <field name="systemMessageId" type="id" not-null="true" create-only="true"/>
+        <field name="errorDate" type="date-time" not-null="true" create-only="true"/>
         <field name="attemptedStatusId" type="id"/>
         <!-- maybe for future use: <field name="reasonCode" type="text-short"/> -->
         <field name="errorText" type="text-very-long"/>
         <relationship type="one" related="moqui.service.message.SystemMessage"/>
+        <index name="SYS_MSG_ERROR_MSG"><index-field name="systemMessageId"/><index-field name="errorDate"/></index>
     </entity>
     <!--
         one possible approach for web/etc hooks: trigger send to potentially multiple SystemMessageRemote based on change to status for a certain message type

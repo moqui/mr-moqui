@@ -58,6 +58,7 @@ pub mod patterns;
 pub mod recovery;
 pub mod regression;
 pub mod repeat;
+mod report_schedule;
 pub mod schedule;
 pub mod semantics;
 pub mod settings;

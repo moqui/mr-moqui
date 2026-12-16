@@ -665,16 +665,10 @@ fn gguf_keeps_quantized_weights_quantized_with_its_metadata() {
     let on_candle = load(std::slice::from_ref(&path), &LoadOptions::default()).unwrap();
     let sd = load(&[path], &test_opts()).unwrap();
     assert_eq!(sd.format(), Format::Gguf);
-    // quantized on candle, dequantized at load on Burn (BE2), every tensor at the load's dtype
-    if crate::testdata::test_engine() == crate::device::Engine::Burn {
-        assert_eq!(sd.get("blk.0.ffn_up.weight").unwrap().dtype(), sd.dtype());
-        assert_eq!(sd.get("output_norm.weight").unwrap().dtype(), sd.dtype());
-    }
-    let quantized_here = matches!(sd.weight("blk.0.ffn_up.weight").unwrap(), Weight::Quantized(_));
-    assert_eq!(
-        quantized_here,
-        crate::testdata::test_engine() == crate::device::Engine::Candle
-    );
+    assert!(matches!(
+        sd.weight("blk.0.ffn_up.weight").unwrap(),
+        Weight::Quantized(_)
+    ));
     assert!(matches!(sd.weight("output_norm.weight").unwrap(), Weight::Dense(_)));
     assert_eq!(sd.weight("blk.0.ffn_up.weight").unwrap().dims(), [4, 256]);
     assert_eq!(values(&sd.get("output_norm.weight").unwrap()), [1.0, 2.0, 3.0, 4.0]);
@@ -683,7 +677,7 @@ fn gguf_keeps_quantized_weights_quantized_with_its_metadata() {
     assert_eq!(sd.meta()["general.architecture"], "qwen3");
 
     // x @ w.T through the quantized weight on candle's CPU, against the same with the dequantized weight, and against
-    // the test device's weight (Burn's dequantized one)
+    // the test device's weight
     let x = Tensor::from_vec(
         (0..2 * 256).map(|i| (i % 7) as f32 / 7.0).collect(),
         (2, 256),
@@ -702,6 +696,95 @@ fn gguf_keeps_quantized_weights_quantized_with_its_metadata() {
         .forward(&crate::testdata::on_test_device(&x))
         .unwrap();
     assert_close(&here, &quantized, 0.5, 0.02, "q4k matmul on the test device");
+}
+
+/// With `ml@map-weights` off a GGUF is read, never mapped, and its load is not the mapped one's (the weight cache keeps
+/// them apart).
+#[test]
+fn a_gguf_with_mapping_off_is_read() {
+    let scratch = Scratch::new("gguf-read");
+    let path = scratch.0.join("read.gguf");
+    let w = Tensor::from_vec(vec![0.5f32; 4 * 256], (4, 256), &Device::Cpu).unwrap();
+    let q = QTensor::quantize(candle(&w), GgmlDType::Q8_0).unwrap();
+    let mut file = std::fs::File::create(&path).unwrap();
+    gguf_file::write(&mut file, &[], &[("w", &q)]).unwrap();
+    drop(file);
+    let off = LoadOptions {
+        map_weights: false,
+        ..LoadOptions::default()
+    };
+    let sd = load(std::slice::from_ref(&path), &off).unwrap();
+    #[cfg(target_os = "linux")]
+    {
+        let maps = std::fs::read_to_string("/proc/self/maps").unwrap();
+        let real = path.canonicalize().unwrap();
+        assert!(!maps.contains(&*real.to_string_lossy()), "{} is mapped", real.display());
+    }
+    let mapped = load(std::slice::from_ref(&path), &LoadOptions::default()).unwrap();
+    assert!(!mapped.same_load(&sd));
+    assert_eq!(values(&sd.get("w").unwrap()), values(&mapped.get("w").unwrap()));
+}
+
+/// What a CPU load leaves mapped is the quantized tensors alone: an f32 one is dequantized into memory of its own.
+#[test]
+fn a_ggufs_mapped_bytes_are_its_quantized_tensors() {
+    let scratch = Scratch::new("gguf-quantized-bytes");
+    let path = scratch.0.join("mixed.gguf");
+    let w = Tensor::from_vec(vec![0.25f32; 4 * 256], (4, 256), &Device::Cpu).unwrap();
+    let q = QTensor::quantize(candle(&w), GgmlDType::Q8_0).unwrap();
+    let norm = QTensor::quantize(
+        candle(&Tensor::new(&[1f32, 2.0, 3.0, 4.0], &Device::Cpu).unwrap()),
+        GgmlDType::F32,
+    )
+    .unwrap();
+    let mut file = std::fs::File::create(&path).unwrap();
+    gguf_file::write(&mut file, &[], &[("w", &q), ("norm", &norm)]).unwrap();
+    drop(file);
+    assert_eq!(super::gguf::quantized_bytes(&path), Some(4 * 8 * 34));
+    assert_eq!(super::gguf::quantized_bytes(&scratch.0.join("absent.gguf")), None);
+}
+
+/// A GGUF's quantized weights on the CPU are mapped from the file (weights/gguf.rs): they outlive its name, as the
+/// store's Remove (an unlink) and a download renamed over it leave a loaded model reading the file it mapped.
+// Unix only: on Windows a GGUF is read, not mapped (a mapped file there is neither replaced nor removed).
+#[cfg(unix)]
+#[test]
+fn a_loaded_ggufs_weights_outlive_its_file_name() {
+    let scratch = Scratch::new("gguf-mapped");
+    let path = scratch.0.join("mapped.gguf");
+    let write = |path: &std::path::Path, scale: f32| {
+        let dense: Vec<f32> = (0..4 * 256)
+            .map(|i| scale * ((i * 37 % 101) as f32 - 50.0) / 25.0)
+            .collect();
+        let w = Tensor::from_vec(dense, (4, 256), &Device::Cpu).unwrap();
+        let q = QTensor::quantize(candle(&w), GgmlDType::Q8_0).unwrap();
+        let mut file = std::fs::File::create(path).unwrap();
+        gguf_file::write(&mut file, &[], &[("blk.0.ffn_up.weight", &q)]).unwrap();
+    };
+    write(&path, 1.0);
+    let sd = load(std::slice::from_ref(&path), &LoadOptions::default()).unwrap();
+    // mapped indeed, not read by a fallback: the file is among the process's maps (Linux's view of them)
+    #[cfg(target_os = "linux")]
+    {
+        let maps = std::fs::read_to_string("/proc/self/maps").unwrap();
+        let real = path.canonicalize().unwrap();
+        assert!(
+            maps.contains(&*real.to_string_lossy()),
+            "{} is not mapped",
+            real.display()
+        );
+    }
+    let before = values(&sd.get("blk.0.ffn_up.weight").unwrap());
+    let other = scratch.0.join("other.gguf");
+    write(&other, -2.0);
+    std::fs::rename(&other, &path).unwrap();
+    std::fs::remove_file(&path).unwrap();
+    assert_eq!(values(&sd.get("blk.0.ffn_up.weight").unwrap()), before);
+    let x = Tensor::from_vec(vec![0.5f32; 256], (1, 256), &Device::Cpu).unwrap();
+    let y = Linear::new(sd.matmul("blk.0.ffn_up.weight").unwrap(), None)
+        .forward(&x)
+        .unwrap();
+    assert_eq!(y.dims(), [1, 4]);
 }
 
 #[test]
@@ -797,31 +880,4 @@ fn no_dtype_on_the_cpu_is_the_f32_load_and_sha256_is_a_check() {
     )
     .unwrap();
     assert!(again.same_load(&plain) && again.sha256().unwrap()[0] == hash);
-}
-
-/// candle's CPU and Burn's Flex are both `cpu`: the cache keys a load by its engine too, so a Flex load is its own,
-/// of Burn tensors, never candle's cached one.
-#[cfg(feature = "burn")]
-#[test]
-fn a_load_on_another_engine_is_its_own() {
-    let on_candle = load(&[tiny()], &LoadOptions::default()).unwrap();
-    let flex = LoadOptions {
-        device: Device::Burn(crate::tensor::burn_arm::BurnDevice::flex()),
-        ..Default::default()
-    };
-    let on_flex = load(&[tiny()], &flex).unwrap();
-    assert!(!on_flex.same_load(&on_candle) && !on_flex.same_files(&on_candle));
-    let w = on_flex.get("model.norm.weight").unwrap();
-    assert_eq!(w.engine(), crate::tensor::Engine::Burn);
-    assert_eq!(values(&w), values(&on_candle.get("model.norm.weight").unwrap()));
-    assert!(
-        load(&[tiny()], &flex).unwrap().same_load(&on_flex),
-        "a second Flex load is the first one's"
-    );
-    assert_eq!(
-        crate::device::device_key(&Device::Cpu),
-        "cpu",
-        "candle's keys are as they were"
-    );
-    assert_eq!(crate::device::device_key(&flex.device), "burn cpu");
 }

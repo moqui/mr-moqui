@@ -22,13 +22,13 @@ along with this software (see the LICENSE.md file). If not, see
     <moqui.security.UserGroup userGroupId="AGENT_CODE_USERS" description="Agent Code Users"/>
     <moqui.security.UserGroup userGroupId="AGENT_CODE_HOSTS" description="Agent Code Hosts"/>
     <moqui.security.UserGroup userGroupId="AGENT_CODE_ADMINS" description="Agent Code Administrators"/>
-    <moqui.security.UserGroupPermission userGroupId="AGENT_CODE_USERS" userPermissionId="AgentCodeUse" fromDate="0"/>
-    <moqui.security.UserGroupPermission userGroupId="AGENT_CODE_HOSTS" userPermissionId="AgentCodeUse" fromDate="0"/>
-    <moqui.security.UserGroupPermission userGroupId="AGENT_CODE_HOSTS" userPermissionId="AgentCodeHost" fromDate="0"/>
-    <moqui.security.UserGroupPermission userGroupId="AGENT_CODE_ADMINS" userPermissionId="AgentCodeUse" fromDate="0"/>
-    <moqui.security.UserGroupPermission userGroupId="AGENT_CODE_ADMINS" userPermissionId="AgentCodeAdmin" fromDate="0"/>
-    <moqui.security.UserGroupPermission userGroupId="ADMIN" userPermissionId="AgentCodeUse" fromDate="0"/>
-    <moqui.security.UserGroupPermission userGroupId="ADMIN" userPermissionId="AgentCodeAdmin" fromDate="0"/>
+    <moqui.security.UserGroupPermission userGroupPermissionId="SEED_UGP_0260" userGroupId="AGENT_CODE_USERS" userPermissionId="AgentCodeUse" fromDate="0"/>
+    <moqui.security.UserGroupPermission userGroupPermissionId="SEED_UGP_0259" userGroupId="AGENT_CODE_HOSTS" userPermissionId="AgentCodeUse" fromDate="0"/>
+    <moqui.security.UserGroupPermission userGroupPermissionId="SEED_UGP_0258" userGroupId="AGENT_CODE_HOSTS" userPermissionId="AgentCodeHost" fromDate="0"/>
+    <moqui.security.UserGroupPermission userGroupPermissionId="SEED_UGP_0257" userGroupId="AGENT_CODE_ADMINS" userPermissionId="AgentCodeUse" fromDate="0"/>
+    <moqui.security.UserGroupPermission userGroupPermissionId="SEED_UGP_0256" userGroupId="AGENT_CODE_ADMINS" userPermissionId="AgentCodeAdmin" fromDate="0"/>
+    <moqui.security.UserGroupPermission userGroupPermissionId="SEED_UGP_0029" userGroupId="ADMIN" userPermissionId="AgentCodeUse" fromDate="0"/>
+    <moqui.security.UserGroupPermission userGroupPermissionId="SEED_UGP_0028" userGroupId="ADMIN" userPermissionId="AgentCodeAdmin" fromDate="0"/>
 
     <!-- The services of org.moqui.code, and the screens of /qapps/code when they come (phase P1). Each service checks
         the AgentCode* permission itself; the artifact group lets a member of a group reach them. -->

@@ -35,7 +35,8 @@ const CONTENT_ENTITIES: &[&str] = &[
 
 /// The Rust sources that may use the content entities, or the `dbresource://` implementation's methods: that
 /// implementation, the resource facade that calls it, the blob store, the maintenance services, and the git storage and
-/// hosting. A path ending in `/` covers the directory.
+/// hosting; and the offline import of another system's files, which writes their rows with the ids and versions it maps.
+/// A path ending in `/` covers the directory.
 const RUST_ALLOWED: &[&str] = &[
     "crates/moqui-entity/src/entity/dbresource.rs",
     "crates/moqui-entity/src/entity/dbresource/",
@@ -49,6 +50,7 @@ const RUST_ALLOWED: &[&str] = &[
     "crates/moqui-git/src/gc.rs",
     "crates/moqui-git/src/gc/",
     "crates/moqui-git/src/server/",
+    "crates/moqui-tools/src/etl/snapshot/files.rs",
 ];
 
 fn root() -> PathBuf {

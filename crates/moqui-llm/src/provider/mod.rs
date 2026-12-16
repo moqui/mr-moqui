@@ -42,6 +42,10 @@ pub mod responses;
 pub mod sse;
 
 #[cfg(test)]
+mod declined_tests;
+#[cfg(test)]
+mod note_tests;
+#[cfg(test)]
 mod tests;
 
 #[cfg(test)]
@@ -59,6 +63,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value as Json};
 
 use super::conf::{ProtocolId, ReasoningLevel, ReasoningReplay};
+use super::images::send::{self, Picture, Pictures, Sight};
+use super::images::tokens::ImageRule;
+use super::images::ImageRef;
 use super::registry::Target;
 use super::usage::{self, CallRecord, CallSource, Usage};
 use super::LlmFacade;
@@ -144,6 +151,13 @@ pub struct Message {
     /// that mode, so its next request starts with the bytes it wrote.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub raw: Option<String>,
+    /// A user message of the server's, not the user's (the conversation's mode, [`crate::run::mode_note`]): it starts no
+    /// turn and takes no tail.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub note: bool,
+    /// A user message's or a tool result's images ([`crate::images`]): where they are stored, never their bytes.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub images: Vec<ImageRef>,
 }
 
 impl Message {
@@ -157,6 +171,8 @@ impl Message {
             is_error: false,
             replay: None,
             raw: None,
+            note: false,
+            images: Vec::new(),
         }
     }
 
@@ -175,6 +191,20 @@ impl Message {
             ..Self::new(Role::Tool, text)
         }
     }
+}
+
+/// Put a note ([`Message::note`]) at the end of the user message before it, when there is one: many a chat template
+/// refuses two user messages in a row. After a tool result it is a message of its own. `messages` are a chat's, as sent.
+pub(crate) fn join_note(messages: &mut [Json], note: &str) -> bool {
+    let Some(last) = messages.last_mut().filter(|last| last["role"] == "user") else {
+        return false;
+    };
+    match &mut last["content"] {
+        Json::String(text) => text.push_str(&format!("\n\n{note}")),
+        Json::Array(parts) => parts.push(json!({"type": "text", "text": note})),
+        _ => return false,
+    }
+    true
 }
 
 /// What a model gave back with an assistant message to be sent back on later requests, tied to the endpoint and model
@@ -265,6 +295,9 @@ pub struct ModelRequest {
     pub max_output: Option<u32>,
     pub response_schema: Option<ResponseSchema>,
     pub cache_key: Option<String>,
+    /// The bytes of the history's images as this request's target gets them ([`send::resolve`]); [`call`] reads them.
+    /// Without them no image is sent, and each message's text says so.
+    pub pictures: Option<Pictures>,
 }
 
 impl ModelRequest {
@@ -294,8 +327,45 @@ impl ModelRequest {
         self.max_output.or(target.model.max_output)
     }
 
-    /// The text of message `index`, with the tail when it is the newest user message.
+    /// The text of message `index` as sent: a line naming each of its images, its text, and the tail when it is the
+    /// newest user message. The images themselves ([`Self::pictures_of`]) go before it.
     pub fn text_of(&self, index: usize) -> Cow<'_, str> {
+        let text = self.text_without_images(index);
+        let images = &self.history[index].images;
+        if images.is_empty() {
+            return text;
+        }
+        let mut lines: Vec<String> = images
+            .iter()
+            .map(|image| send::line(image, self.sight(image)))
+            .collect();
+        if !text.is_empty() {
+            lines.push(String::new());
+            lines.push(text.into_owned());
+        }
+        Cow::Owned(lines.join("\n"))
+    }
+
+    fn sight(&self, image: &ImageRef) -> Sight<'_> {
+        self.pictures
+            .as_ref()
+            .map_or(Sight::Blind { may_turn_on: true }, |pictures| pictures.sight(image))
+    }
+
+    /// The images of message `index` the target is shown, in order.
+    pub fn pictures_of(&self, index: usize) -> Vec<(&ImageRef, &Picture)> {
+        self.history[index]
+            .images
+            .iter()
+            .filter_map(|image| match self.sight(image) {
+                Sight::Shown(picture) => Some((image, picture.as_ref())),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The text of message `index`, with the tail when it is the newest user message, and no line of its images.
+    pub fn text_without_images(&self, index: usize) -> Cow<'_, str> {
         let message = &self.history[index];
         match &self.tail {
             Some(tail) if message.role == Role::User && Some(index) == self.newest_user() && !tail.is_empty() => {
@@ -310,7 +380,9 @@ impl ModelRequest {
     }
 
     fn newest_user(&self) -> Option<usize> {
-        self.history.iter().rposition(|message| message.role == Role::User)
+        self.history
+            .iter()
+            .rposition(|message| message.role == Role::User && !message.note)
     }
 
     /// The replay bag each message sends to `target`: only an assistant message's, only one made by the same endpoint
@@ -366,7 +438,16 @@ pub enum ProviderEvent {
     /// The usage reported is an estimate (the built-in engine's chat that its caller stopped and its script did not
     /// answer).
     UsageEstimated,
+    /// Why the model declined, where its provider says so (Claude's `stop_details`).
+    Declined(Declined),
     Finish(Finish),
+}
+
+/// Why a model declined: the provider's category (`cyber`, `bio` ...) and its words, each when given.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Declined {
+    pub category: Option<String>,
+    pub explanation: Option<String>,
 }
 
 impl ProviderEvent {
@@ -391,6 +472,9 @@ impl ProviderEvent {
                 "reasoning": usage.reasoning,
             }),
             ProviderEvent::UsageEstimated => json!({"type": "usage_estimated"}),
+            ProviderEvent::Declined(why) => {
+                json!({"type": "declined", "category": why.category, "explanation": why.explanation})
+            }
             ProviderEvent::Finish(finish) => match finish.error() {
                 Some(error) => json!({
                     "type": "finish",
@@ -722,6 +806,8 @@ pub struct Reply {
     /// The cost of all attempts, when the model has prices.
     pub cost: Option<Decimal>,
     pub finish: Finish,
+    /// Why it declined ([`Finish::Refusal`]), where its provider says so.
+    pub declined: Option<Declined>,
     /// HTTP attempts made, retries, nudges and re-asks included.
     pub attempts: u32,
     pub http_status: Option<u16>,
@@ -749,6 +835,7 @@ impl Reply {
             usage_estimated: false,
             cost: None,
             finish: Finish::Empty,
+            declined: None,
             attempts: 0,
             http_status: None,
             call_ids: Vec::new(),
@@ -779,6 +866,7 @@ pub struct Assembler {
     replay: Vec<ReplayItem>,
     usage: Usage,
     usage_estimated: bool,
+    declined: Option<Declined>,
     finish: Option<Finish>,
     text_deltas: u32,
 }
@@ -817,6 +905,7 @@ impl Assembler {
             ProviderEvent::ToolEnd { .. } => {}
             ProviderEvent::Usage(usage) => self.usage = *usage,
             ProviderEvent::UsageEstimated => self.usage_estimated = true,
+            ProviderEvent::Declined(why) => self.declined = Some(why.clone()),
             ProviderEvent::Finish(finish) => self.finish = Some(finish.clone()),
         }
     }
@@ -873,6 +962,7 @@ impl Assembler {
         reply.reasoning = self.reasoning;
         reply.usage = self.usage;
         reply.usage_estimated = self.usage_estimated;
+        reply.declined = self.declined;
         reply.text_deltas = self.text_deltas;
         if !self.replay.is_empty() {
             reply.replay = Some(ReplayBag {
@@ -938,6 +1028,8 @@ pub struct CallOptions<'a> {
     /// attempt (a retry, the larger-output re-ask, a nudge) is checked with what it may use at most and reserves that
     /// until its `LlmCall` row is written ([`usage::admit`]); one refused ends the call with a `quota` error.
     pub quota: Option<&'static str>,
+    /// What the provider's cache should still hold of the prompt, which the quota's reserve counts at the cache's price.
+    pub cached: Option<CachedPrompt>,
     /// Make the call though a transaction is open on this thread (the caller's explicit choice, `allowInTransaction`):
     /// it is suspended for the call and the call's deadline is cut to the time the transaction has left. Without it a
     /// call with a transaction open is refused ([`call`]).
@@ -962,6 +1054,7 @@ impl<'a> CallOptions<'a> {
             idle: None,
             max_attempts: classify::MAX_ATTEMPTS,
             quota: None,
+            cached: None,
             allow_in_transaction: false,
         }
     }
@@ -991,6 +1084,17 @@ impl<'a> CallOptions<'a> {
         self.lend = Some(lend);
         out
     }
+}
+
+/// How long after a call a provider's prompt cache is counted on: Anthropic's 5 minutes, less a margin.
+pub const CACHE_HELD: Duration = Duration::from_secs(240);
+
+/// The prompt tokens an earlier call of the same conversation and model left in the provider's cache, and until when
+/// they are counted on.
+#[derive(Clone, Copy, Debug)]
+pub struct CachedPrompt {
+    pub tokens: u64,
+    pub until: Instant,
 }
 
 /// The default nudge of an empty reply.
@@ -1161,7 +1265,28 @@ fn call_unsuspended(target: &Target, request: &ModelRequest, options: &mut CallO
     let (mut length_retried, mut nudged, mut compacted) = (false, false, false);
     loop {
         attempts += 1;
-        let mut reply = exchange(protocol, target, &request, options, attempts);
+        // the images are read for this target, when the caller did not; one that cannot be read for now is a failure
+        // of this attempt, never a request without it
+        let mut unread = None;
+        if send::unresolved(&request) {
+            let read = options.nested(|options| {
+                let facade = options.recorder.as_ref().map(|recorder| recorder.facade);
+                send::resolve(&request, target, facade)
+            });
+            match read.unwrap_or_else(|| Err(Error::new("the script engine was not lent"))) {
+                Ok((pictures, _)) => request.to_mut().pictures = Some(pictures),
+                Err(error) => unread = Some(error),
+            }
+        }
+        let mut reply = match unread {
+            Some(error) => {
+                let mut reply = Reply::empty();
+                let message = format!("an image of the request could not be read: {error}");
+                reply.finish = Finish::Error(ProviderError::new(ErrorClass::Server, message));
+                reply
+            }
+            None => exchange(protocol, target, &request, options, attempts),
+        };
         usage.add(&reply.usage);
         call_ids.append(&mut reply.call_ids);
         let out_of_time = options.deadline.is_some_and(|deadline| Instant::now() >= deadline);
@@ -1217,6 +1342,8 @@ fn call_unsuspended(target: &Target, request: &ModelRequest, options: &mut CallO
                 match options.compact.as_mut().and_then(|compact| compact(&request)) {
                     Some(smaller) => {
                         request = Cow::Owned(smaller);
+                        // the compaction rewrote what the cache holds
+                        options.cached = None;
                         Some("the prompt was over the context window; compacted".to_string())
                     }
                     None => None,
@@ -1302,7 +1429,7 @@ fn exchange(
             .encode(request, target)
             .map_err(|error| ProviderError::new(ErrorClass::BadRequest, error.to_string()))?;
         if log_content {
-            record.request_json = Some(call.body.to_string());
+            record.request_json = Some(send::logged(&call.body).to_string());
         }
         check_address(target).map_err(|message| ProviderError::new(ErrorClass::BadRequest, message))?;
         let Some(slot) = Slot::acquire(target, &options.cancel, options.deadline)? else {
@@ -1327,7 +1454,6 @@ fn exchange(
         // the request goes out on the reader thread, which keeps the endpoint's slot until it ends: once the call is
         // canceled the request's connection is closed, so the server stops and the slot is given back
         let opener: pump::Opener = {
-            let call = call.clone();
             let target = target.clone();
             Box::new(move |abort| {
                 protocol
@@ -1584,11 +1710,12 @@ fn exchange(
 /// server's, not the provider's.
 pub const QUOTA_REFUSED: &str = "the LLM quota does not allow the call: ";
 
-/// Whether `finish` is an attempt the quota refused.
-pub fn quota_refused(finish: &Finish) -> bool {
+/// Why the quota refused the attempt, when `finish` is one it refused.
+pub fn quota_refused(finish: &Finish) -> Option<&str> {
     finish
         .error()
-        .is_some_and(|error| error.class == ErrorClass::Quota && error.message.starts_with(QUOTA_REFUSED))
+        .filter(|error| error.class == ErrorClass::Quota)
+        .and_then(|error| error.message.strip_prefix(QUOTA_REFUSED))
 }
 
 /// The most of a streamed reply the content log keeps, as the gateway's: past it, the events are left out and the log
@@ -1627,7 +1754,8 @@ impl EventsLog {
 }
 
 /// Admit one attempt in `options.quota`'s scope, for the user and with the recorder's facade: what it may use at most
-/// is its prompt (estimated from the request's characters) and its output limit. With no scope, user or recorder, no
+/// is its prompt (estimated from the request's characters; the part `options.cached` expects from the provider's cache
+/// as a cache read) and its output limit. With no scope, user or recorder, no
 /// quota applies. A refusal is the attempt's `quota` error; a check that fails is logged and lets the attempt go, as
 /// the quota check before the run has passed.
 fn admit_attempt(
@@ -1640,10 +1768,16 @@ fn admit_attempt(
         return Ok(None);
     };
     let chars = crate::tokens::RequestChars::sent(request, target).total();
-    let input = crate::tokens::Estimator::for_model(&target.model).tokens_of_chars(chars);
+    let input = crate::tokens::Estimator::for_model(&target.model).tokens_of_chars(chars)
+        + ImageRule::of(target).of_request(request);
     let output = u64::from(request.max_output(target).unwrap_or(crate::tokens::DEFAULT_MAX_OUTPUT));
+    let cached_input = options
+        .cached
+        .filter(|cached| Instant::now() < cached.until)
+        .map_or(0, |cached| cached.tokens.min(input));
     let most = Usage {
         input,
+        cached_input,
         output,
         ..Usage::default()
     };
@@ -1655,7 +1789,7 @@ fn admit_attempt(
         scope,
         client: None,
         reserve: usage::Reserve {
-            tokens: most.total(),
+            tokens: most.quota_tokens(),
             cost: usage::cost(&target.model.prices, &most).unwrap_or_default(),
         },
         ttl,

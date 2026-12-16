@@ -17,7 +17,7 @@ feature("a required drop-down refuses an empty choice and submits a chosen one",
             <script src="/js/MoquiLib.js"></script><script src="/js/WebrootVue.qvt.js"></script><script>
             window.requests=[];
             const realFetch=window.fetch;window.fetch=async(url,init)=>{
-                if(String(url)==='/staff'){requests.push(Object.fromEntries(init.body.entries()));return new Response(JSON.stringify({messageInfos:['Requested']}),{status:200});}
+                if(String(url)==='/staff'){requests.push(Object.fromEntries(init.body.entries()));return new Response(JSON.stringify({messageInfos:['Requested']}),{status:200,headers:{'Content-Type':'application/json'}});}
                 return realFetch(url,init);
             };
             const app=Vue.createApp({data(){return {appRootPath:'',moquiSessionToken:'fixture-token',loading:0};},

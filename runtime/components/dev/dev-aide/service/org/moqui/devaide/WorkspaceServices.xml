@@ -17,9 +17,13 @@ along with this software (see the LICENSE.md file). If not, see
     DEV_AIDE_EXTEND writes in site components, DEV_AIDE does everything; paths are confined to their root. -->
 <services xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-service-definition.xsd">
     <service verb="get" noun="Roots" type="rust" location="dev_aide::workspace::get_roots" allow-remote="false" read-only="true">
-        <description>The roots (repositories and plain directories) with their components and whether each is upstream; whether git runs; the user's tier; the site components.</description>
+        <description>The roots (repositories and plain directories) with their components and whether each is upstream; whether git runs; the user's tier; the site
+            components. With file, also where it is: its root and its path there, when it is in one.</description>
+        <in-parameters><parameter name="file"><description>component://..., a full path, or root:path</description></parameter></in-parameters>
         <out-parameters>
             <parameter name="roots" type="List"/>
+            <parameter name="fileRootId"/>
+            <parameter name="filePath"/>
             <parameter name="gitAvailable" type="Boolean"/>
             <parameter name="tier"/>
             <parameter name="siteComponents" type="List"/>

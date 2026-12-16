@@ -876,7 +876,7 @@ fn direct(ctx: &Ctx<'_>, tool: &dyn AgentTool, args: &Json, structure: Option<&s
     };
     match outcome {
         ToolOutcome::Done(result) => {
-            let mut answer = tool_result(&fit(&result.text), false);
+            let mut answer = tool_result(&(fit(&result.text) + &unsent(&result.images)), false);
             if let Some(structured) = structure.and_then(|name| structured(ctx, name, &result, &fit(&result.text))) {
                 answer["structuredContent"] = structured;
             }
@@ -888,6 +888,19 @@ fn direct(ctx: &Ctx<'_>, tool: &dyn AgentTool, args: &Json, structure: Option<&s
             true,
         ),
     }
+}
+
+/// The line that names the images of a result, which this server does not send yet.
+fn unsent(images: &[crate::images::ToolImage]) -> String {
+    use crate::images::ToolImage::{Stored, Taken};
+    images
+        .iter()
+        .map(|image| match image {
+            Stored(image) => &image.name,
+            Taken { name, .. } => name,
+        })
+        .map(|name| format!("\n[image {name}, not shown]"))
+        .collect()
 }
 
 /// How the writes of a call of `tool` are approved: by link (`can_ask`), its policy rule for a write of it (a READ
@@ -1015,7 +1028,7 @@ impl CallRun {
                     };
                     let mut row = facade.make_value(run::RUN)?;
                     row.set_sequenced_id_primary(facade)?;
-                    let run_id = text_of(&row, "runId").unwrap_or_default();
+                    let run_id = text_of(&row, "agentRunId").unwrap_or_default();
                     for (field, value) in [
                         ("conversationId", Value::string(&conversation_id)),
                         ("agentId", Value::string(&ctx.agent.agent_id)),
@@ -1044,7 +1057,7 @@ impl CallRun {
                     let args = listed.tool_args(arguments);
                     for (field, value) in [
                         ("providerCallId", Value::string(format!("mcp-{tool_call_id}"))),
-                        ("runId", Value::string(&run_id)),
+                        ("agentRunId", Value::string(&run_id)),
                         ("stepSeq", Value::I64(1)),
                         ("toolName", Value::string(&spec.name)),
                         ("classificationEnumId", Value::string(spec.classification.enum_id())),
@@ -1204,7 +1217,7 @@ impl CallRun {
         };
         match outcome {
             ToolOutcome::Done(result) => {
-                let text = session_note(fit(&result.text));
+                let text = session_note(fit(&result.text)) + &unsent(&result.images);
                 let mut answer = tool_result(&text, false);
                 if meta.mcp_apps() && listed.ui_resource.is_some() {
                     if let Some(structured) = structured(ctx, &listed.name, &result, &fit(&result.text)) {
@@ -1432,7 +1445,7 @@ fn turn_room(ctx: &Ctx<'_>, conversation_id: &str, run_id: &str, retried: bool) 
         let began = ctx
             .facade
             .find(run::RUN)?
-            .eq("runId", Value::string(run_id))
+            .eq("agentRunId", Value::string(run_id))
             .disable_authz()
             .one()?
             .and_then(|row| row.get("submittedDate").and_then(crate::millis_of));
@@ -1671,7 +1684,7 @@ fn replay(facade: &EntityFacade, run_id: &str) -> Json {
     let row = quietly(|| {
         facade
             .find(run::RUN)?
-            .eq("runId", Value::string(run_id))
+            .eq("agentRunId", Value::string(run_id))
             .disable_authz()
             .one()
     })

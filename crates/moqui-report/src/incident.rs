@@ -60,7 +60,7 @@ pub(crate) fn add_evidence(
     detail: Option<&Json>,
 ) -> Result<(), Error> {
     let mut row = entity.make_value(EVIDENCE)?;
-    row.set("incidentId", Value::string(incident));
+    row.set("monitorIncidentId", Value::string(incident));
     row.set_sequenced_id_secondary(entity)?;
     row.set("evidenceDate", stamp(at));
     row.set("kind", Value::string(kind));
@@ -114,7 +114,7 @@ pub(crate) fn open_for_regression(
 ) -> Result<bool, Error> {
     let _authz = ec.disable_authz();
     let service = &scope.service;
-    let regression_id = field(regression, "regressionId");
+    let regression_id = field(regression, "monitorRegressionId");
     let baseline = field(regression, "baselineVersion");
     let summary = describe(service, &scope.candidate_version, &baseline, verdict);
     let severity = verdict.severity.map_or("major", compare::Severity::as_str);
@@ -155,9 +155,9 @@ pub(crate) fn open_for_regression(
             (incident, true)
         }
     };
-    let incident_id = field(&incident, "incidentId");
+    let incident_id = field(&incident, "monitorIncidentId");
     let mut regression = regression.clone();
-    regression.set("incidentId", Value::string(&incident_id));
+    regression.set("monitorIncidentId", Value::string(&incident_id));
     regression.update(entity)?;
     if !opened {
         // A worse regression raises the incident's severity; one while it was being watched reopens it.
@@ -230,7 +230,7 @@ pub(crate) fn open_for_regression(
 fn has_evidence(entity: &EntityFacade, incident: &str, kind: &str, reference: &str) -> Result<bool, Error> {
     Ok(entity
         .find(EVIDENCE)?
-        .eq("incidentId", Value::string(incident))
+        .eq("monitorIncidentId", Value::string(incident))
         .eq("kind", Value::string(kind))
         .eq("refId", Value::string(reference))
         .limit(1)
@@ -286,7 +286,10 @@ fn failing_traces(search: &SearchFacade, scope: &causes::Scope) -> Result<Vec<(S
 
 /// Replace an incident's hypotheses with `ranked`, keeping the causes an operator confirmed or rejected.
 fn save_causes(entity: &EntityFacade, incident: &str, ranked: &[causes::Ranked]) -> Result<(), Error> {
-    let existing = entity.find(CAUSE)?.eq("incidentId", Value::string(incident)).list()?;
+    let existing = entity
+        .find(CAUSE)?
+        .eq("monitorIncidentId", Value::string(incident))
+        .list()?;
     let mut decided = Vec::new();
     for row in existing.values() {
         if field(row, "statusId") == "hypothesis" {
@@ -305,7 +308,7 @@ fn save_causes(entity: &EntityFacade, incident: &str, ranked: &[causes::Ranked])
         }
         rank += 1;
         let mut row = entity.make_value(CAUSE)?;
-        row.set("incidentId", Value::string(incident));
+        row.set("monitorIncidentId", Value::string(incident));
         row.set_sequenced_id_secondary(entity)?;
         row.set("causeRank", Value::I64(rank));
         row.set("kind", Value::string(cause.kind));
@@ -374,7 +377,7 @@ pub(crate) fn open_from_alert(ec: &ExecutionContext, rule: &str, title: &str, se
                     }
                     incident.set("lastUpdated", stamp(now));
                     incident.update(&entity)?;
-                    field(&incident, "incidentId")
+                    field(&incident, "monitorIncidentId")
                 }
                 None => {
                     let mut incident = entity.make_value(INCIDENT)?;
@@ -389,7 +392,7 @@ pub(crate) fn open_from_alert(ec: &ExecutionContext, rule: &str, title: &str, se
                     incident.set("causeStatus", Value::string("unknown"));
                     incident.set("lastUpdated", stamp(now));
                     incident.create(&entity)?;
-                    field(&incident, "incidentId")
+                    field(&incident, "monitorIncidentId")
                 }
             };
             add_evidence(
@@ -424,10 +427,10 @@ pub(crate) fn settle(
     let Some(mut incident) = open_incident(entity, service)? else {
         return Ok(());
     };
-    let id = field(&incident, "incidentId");
+    let id = field(&incident, "monitorIncidentId");
     let regressions = entity
         .find(regression::REGRESSION)?
-        .eq("incidentId", Value::string(&id))
+        .eq("monitorIncidentId", Value::string(&id))
         .list()?;
     let open = regressions.values().iter().any(|row| field(row, "statusId") == "Open");
     let status = field(&incident, "statusId");
@@ -502,24 +505,24 @@ fn get_incident(ec: &ExecutionContext, _: &ServiceInfo<'_>, p: &Parameters) -> R
     let _authz = ec.disable_authz();
     let incident = entity
         .find(INCIDENT)?
-        .eq("incidentId", Value::string(id))
+        .eq("monitorIncidentId", Value::string(id))
         .one()?
         .ok_or_else(|| fail(format!("no incident {id}")))?;
     tracing::info!(target: AUDIT, incident = id, viewer, "incident viewed");
     let evidence = entity
         .find(EVIDENCE)?
-        .eq("incidentId", Value::string(id))
+        .eq("monitorIncidentId", Value::string(id))
         .order_by("evidenceDate", false)
         .limit(1000)
         .list()?;
     let causes = entity
         .find(CAUSE)?
-        .eq("incidentId", Value::string(id))
+        .eq("monitorIncidentId", Value::string(id))
         .order_by("causeRank", false)
         .list()?;
     let regressions = entity
         .find(regression::REGRESSION)?
-        .eq("incidentId", Value::string(id))
+        .eq("monitorIncidentId", Value::string(id))
         .list()?;
     let causes: Vec<Json> = causes
         .values()
@@ -579,7 +582,7 @@ fn create_incident(ec: &ExecutionContext, _: &ServiceInfo<'_>, p: &Parameters) -
     incident.set("causeStatus", Value::string("unknown"));
     incident.set("lastUpdated", stamp(now));
     incident.create(&entity)?;
-    let id = field(&incident, "incidentId");
+    let id = field(&incident, "monitorIncidentId");
     add_evidence(&entity, &id, now, "note", "", &format!("Opened by {user}"), None)?;
     tracing::info!(target: AUDIT, incident = %id, user, "incident opened by hand");
     Ok(output(json!({"incidentId": id, "incident": row_json(&incident)})))
@@ -595,7 +598,7 @@ fn update_incident(ec: &ExecutionContext, _: &ServiceInfo<'_>, p: &Parameters) -
     let _authz = ec.disable_authz();
     let mut incident = entity
         .find(INCIDENT)?
-        .eq("incidentId", Value::string(id))
+        .eq("monitorIncidentId", Value::string(id))
         .one()?
         .ok_or_else(|| fail(format!("no incident {id}")))?;
     let mut notes = Vec::new();
@@ -629,7 +632,7 @@ fn update_incident(ec: &ExecutionContext, _: &ServiceInfo<'_>, p: &Parameters) -
         };
         let mut cause = entity
             .find(CAUSE)?
-            .eq("incidentId", Value::string(id))
+            .eq("monitorIncidentId", Value::string(id))
             .eq("causeSeqId", Value::string(seq))
             .one()?
             .ok_or_else(|| fail(format!("no cause {seq} of incident {id}")))?;
@@ -663,7 +666,7 @@ fn add_note(ec: &ExecutionContext, _: &ServiceInfo<'_>, p: &Parameters) -> Resul
     let _authz = ec.disable_authz();
     if entity
         .find(INCIDENT)?
-        .eq("incidentId", Value::string(id))
+        .eq("monitorIncidentId", Value::string(id))
         .one()?
         .is_none()
     {

@@ -245,7 +245,7 @@ fn recipient_map(facade: &EntityFacade) -> RecipientMap {
         .filter(|row| !field(row, "storeHost").is_empty())
         .map(|row| field(row, "emailServerId"))
         .collect();
-    let accounts: Vec<RecipientAccount> = list(ACCOUNT)
+    let accounts: Vec<RecipientAccount> = list("moqui.basic.email.EmailAccountAndSync")
         .iter()
         .map(|row| RecipientAccount {
             email_account_id: field(row, "emailAccountId"),
@@ -699,7 +699,18 @@ fn a_full_mark_whose_notice_fails_is_rolled_back_and_told_at_the_next_check() {
         ("emailAccountId", &sales),
         &[("quotaBytes", Value::I64(1))],
     );
-    let marked = || !field(&one(&facade, ACCOUNT, "emailAccountId", &sales), "quotaFullDate").is_empty();
+    let marked = || {
+        !field(
+            &one(
+                &facade,
+                "moqui.basic.email.EmailAccountAndSync",
+                "emailAccountId",
+                &sales,
+            ),
+            "quotaFullDate",
+        )
+        .is_empty()
+    };
     let notices = || {
         facade
             .find("moqui.security.user.NotificationMessage")
@@ -750,7 +761,18 @@ fn a_full_account_takes_no_more_mail_until_it_has_room() {
         topic.set("persistOnSend", Value::string("Y"));
         topic.create(&facade).unwrap();
     }
-    let marked = |account: &str| !field(&one(&facade, ACCOUNT, "emailAccountId", account), "quotaFullDate").is_empty();
+    let marked = |account: &str| {
+        !field(
+            &one(
+                &facade,
+                "moqui.basic.email.EmailAccountAndSync",
+                "emailAccountId",
+                account,
+            ),
+            "quotaFullDate",
+        )
+        .is_empty()
+    };
     let notices = || {
         let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
         facade

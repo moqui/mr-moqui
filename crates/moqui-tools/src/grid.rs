@@ -385,7 +385,9 @@ fn definition(facade: &EntityFacade, entity_name: &str) -> Result<EntityDefiniti
                 blind_index: alias.blind_index,
                 audit: moqui_db::model::FieldAudit::default(),
                 audit_hmac: false,
+                deprecated: alias.deprecated,
                 ai_opt_out: alias.ai_opt_out,
+                audit_identity: false,
                 enable_audit_log: None,
                 enable_localization: alias.enable_localization,
                 create_only: false,
@@ -429,7 +431,9 @@ fn document_expression_fields(entity: &mut EntityDefinition) {
             blind_index: false,
             audit: moqui_db::model::FieldAudit::default(),
             audit_hmac: false,
+            deprecated: false,
             ai_opt_out: false,
+            audit_identity: false,
             enable_audit_log: None,
             enable_localization: false,
             create_only: false,
@@ -444,7 +448,20 @@ fn is_expression(entity: &EntityDefinition, field: &str) -> bool {
     entity.pq_aliases.iter().any(|alias| alias.name == field)
 }
 
-/// The columns of the grid: the source's fields or result columns, of `requested` (all when empty), in that order.
+/// Existing saved views can still ask for a deprecated field explicitly.
+fn grid_fields<'a>(entity: &'a EntityDefinition, requested: &[String]) -> Vec<&'a FieldDefinition> {
+    if requested.is_empty() {
+        entity
+            .fields
+            .iter()
+            .filter(|field| field.is_pk || !field.deprecated)
+            .collect()
+    } else {
+        requested.iter().filter_map(|name| entity.field(name)).collect()
+    }
+}
+
+/// The columns requested, in order. With no request, show the current fields.
 ///
 /// # Errors
 ///
@@ -461,11 +478,7 @@ pub fn columns(
             refuse_restricted(facade, entity_name)?;
             let entity = definition(facade, entity_name)?;
             let reason = read_only_reason(&entity);
-            let fields: Vec<&FieldDefinition> = if requested.is_empty() {
-                entity.fields.iter().collect()
-            } else {
-                requested.iter().filter_map(|name| entity.field(name)).collect()
-            };
+            let fields = grid_fields(&entity, requested);
             Ok(ColumnsOutcome {
                 columns: fields
                     .into_iter()
@@ -1086,13 +1099,8 @@ fn entity_find(
 
 fn row_value(facade: &EntityFacade, entity: &EntityDefinition, value: &EntityValue, columns: &[String]) -> Value {
     let mut map = IndexMap::default();
-    let names: Vec<&str> = if columns.is_empty() {
-        entity.fields.iter().map(|field| field.name.as_str()).collect()
-    } else {
-        columns.iter().map(String::as_str).collect()
-    };
-    for name in names {
-        let Some(field) = entity.field(name) else { continue };
+    for field in grid_fields(entity, columns) {
+        let name = field.name.as_str();
         if is_secret(name) {
             continue;
         }
@@ -1541,16 +1549,11 @@ pub fn export(
         } => {
             refuse_restricted(facade, entity_name)?;
             let entity = definition(facade, entity_name)?;
-            let names: Vec<String> = if columns.is_empty() {
-                entity.fields.iter().map(|field| field.name.clone()).collect()
-            } else {
-                columns
-                    .iter()
-                    .filter(|name| entity.field(name).is_some())
-                    .cloned()
-                    .collect()
-            };
-            let names: Vec<String> = names.into_iter().filter(|name| !is_secret(name)).collect();
+            let names: Vec<String> = grid_fields(&entity, columns)
+                .into_iter()
+                .filter(|field| !is_secret(&field.name))
+                .map(|field| field.name.clone())
+                .collect();
             let mut iterator = entity_find(facade, &entity, conditions, sort, filter)?
                 .iterator()
                 .map_err(|err| find_refusal(&err))?;

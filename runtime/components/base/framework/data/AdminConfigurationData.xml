@@ -523,7 +523,7 @@ along with this software (see the LICENSE.md file). If not, see
         check ADMIN_SETTINGS_MANAGE themselves; the registration asks for the transfer permission besides. -->
     <moqui.security.ArtifactGroupMember artifactGroupId="AdminConfigurationServices" artifactTypeEnumId="AT_SERVICE" inheritAuthz="Y" nameIsPattern="Y"
             artifactName="org\.moqui\.admin\.ConfigurationServices\.(validate|apply)#MessageTranslationRow"/>
-    <moqui.server.TransferTarget targetId="messageTranslations" direction="import" targetMode="rows" title="Message translations"
+    <moqui.server.TransferTarget transferTargetId="messageTranslations" direction="import" targetMode="rows" title="Message translations"
             description="Translations of the messages people see, by original text and locale"
             effectsNote="Each row saves one translation, replacing the one there; none is removed. The audit log keeps the text before and after."
             ownerApp="Framework" targetVersion="1" fieldLabel="Translation field"
@@ -554,7 +554,7 @@ along with this software (see the LICENSE.md file). If not, see
         registration asks for the transfer permission besides. No field is restricted: a translation is what people see. -->
     <moqui.security.ArtifactGroupMember artifactGroupId="AdminConfigurationServices" artifactTypeEnumId="AT_SERVICE" inheritAuthz="Y" nameIsPattern="N"
             artifactName="org.moqui.admin.ConfigurationServices.export#MessageTranslationRows"/>
-    <moqui.server.TransferTarget targetId="messageTranslationsExport" direction="export" targetMode="rows" title="Message translations"
+    <moqui.server.TransferTarget transferTargetId="messageTranslationsExport" direction="export" targetMode="rows" title="Message translations"
             description="The translations of the messages people see, by original text and locale, as a file the import of translations reads"
             ownerApp="Framework" targetVersion="1"
             columnsJson="[{&quot;name&quot;:&quot;original&quot;,&quot;label&quot;:&quot;Original&quot;,&quot;required&quot;:true},{&quot;name&quot;:&quot;locale&quot;,&quot;label&quot;:&quot;Locale&quot;,&quot;required&quot;:true},{&quot;name&quot;:&quot;localized&quot;,&quot;label&quot;:&quot;Translation&quot;}]"

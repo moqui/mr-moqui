@@ -36,7 +36,7 @@
 //! - A pickle (`.pth`, `.pt`, `.bin`, `.ckpt`, `.pkl`) is refused by its extension: unpickling runs code.
 
 mod cache;
-mod gguf;
+pub(crate) mod gguf;
 pub mod hf;
 mod safetensors;
 
@@ -50,6 +50,7 @@ use crate::error::{Error, OpContext, Result};
 use crate::ops::linear::LinearWeight;
 use crate::tensor::{DType, Device, Tensor};
 
+pub(crate) use cache::file_sha256;
 pub use cache::{cached_count, Verify};
 #[cfg(test)]
 pub(crate) use cache::{is_cached, reads};
@@ -60,7 +61,7 @@ pub(crate) use gguf::value_to_json as gguf_value_to_json;
 pub enum Weight {
     Dense(Tensor),
     /// A GGUF k-quant or other block-quantized tensor, kept as it is for matrix multiplies (a candle escape: candle's
-    /// `QTensor`; another engine dequantizes at load, plans/ML-Burn-Engine.md §2, Weights).
+    /// `QTensor`; another engine would dequantize at load, plans/archive/ML-Burn-Engine.md §2, Weights).
     Quantized(Arc<QTensor>),
 }
 
@@ -96,6 +97,8 @@ pub struct LoadOptions {
     pub quantize: Option<Quantize>,
     /// Only the tensors whose names start with this (named in full, as in the file).
     pub only: Option<String>,
+    /// A GGUF's CPU tensors mapped from the file rather than copied (on Unix; gguf.rs): its engine's `ml@map-weights`.
+    pub map_weights: bool,
 }
 
 /// A block quantization for linear weights, quantized in memory from the publisher's files (nothing is written).
@@ -137,6 +140,7 @@ impl Default for LoadOptions {
             root: None,
             quantize: None,
             only: None,
+            map_weights: true,
         }
     }
 }
@@ -229,7 +233,7 @@ pub fn load(files: &[PathBuf], options: &LoadOptions) -> Result<StateDict> {
 }
 
 /// The quantization a load of `files` makes: the one asked for, of a safetensors checkpoint on candle's CPU (a GGUF's
-/// weights are as its publisher quantized them, and a GPU or Burn multiplies them as loaded).
+/// weights are as its publisher quantized them, and a GPU multiplies them as loaded).
 fn quantizes(files: &[PathBuf], options: &LoadOptions) -> Option<Quantize> {
     let gguf = files.iter().any(|f| has_ext(f, "gguf"));
     options
@@ -406,7 +410,7 @@ impl StateDict {
     }
 
     fn dequantize(&self, name: &str, q: &QTensor) -> Result<Tensor> {
-        // a quantized weight is candle's, on a candle device (a GGUF on Burn loads dense)
+        // a quantized weight is candle's, on a candle device
         let device = self.loaded.device.as_candle().unwrap_or(&candle_core::Device::Cpu);
         let t = q
             .dequantize(device)
@@ -551,7 +555,7 @@ impl StateDict {
         self.loaded.format
     }
 
-    /// The quantization this load makes of its linear weights (none on a GPU, on Burn and for a GGUF).
+    /// The quantization this load makes of its linear weights (none on a GPU and for a GGUF).
     pub fn quantize(&self) -> Option<Quantize> {
         self.loaded.quantize
     }

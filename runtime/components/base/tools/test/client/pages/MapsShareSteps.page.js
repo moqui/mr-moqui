@@ -1,0 +1,68 @@
+// Render the real sharing controls without mounting GPS, network listeners or an account.
+for (const dark of [false,true]) test("Review before sharing in "+(dark?"dark":"light")+" mode",async()=>{
+    const raw=await (await fetch("/files/component/tools/screen/Maps/Browse.qvue")).text()
+    const component=Function("module",raw.split("<script>")[1].split("</script>")[0]+";return module.exports")({})
+    const dialog=raw.slice(raw.indexOf('<div id="MapsShareDialog">'),raw.lastIndexOf('</m-dialog>'))
+    const bar=raw.slice(raw.indexOf('<div class="row items-center q-mx-sm q-mb-xs" id="MapsLocationStatus">'),raw.indexOf('<div v-if="geoError'))
+    const root=document.createElement("div")
+    root.style.cssText="width:360px;padding:10px;background:"+(dark?"#121212;color:white":"white;color:#202124")
+    document.body.append(root)
+    let posts=0,permissions=0,opened=null
+    const external=[]
+    const app=Vue.createApp({data:component.data,computed:component.computed,template:bar+dialog,
+        methods:{...component.methods,sentHere:()=>true,sentFromText:()=>"This device",request:async name=>{assert.equal(name,"shareTargets");return {rooms:[],groups:[]}},
+            nativeLocation(){return {allow(){permissions++;return false}}},postShare(){posts++},
+            // sending itself (the fixes, the tab's storage) is Browse's other spec's
+            storeSending(){},noteSending(){},watchFixes(){},freshFix(){}}})
+    app.use(Quasar,{config:{dark}})
+    app.component("m-text-line",{template:"<div></div>"})
+    const vm=app.mount(root),get=s=>root.querySelector(s)
+    try{
+        await vm.openShare()
+        vm.shareForm.users=[{value:"demo",label:"Sample person"}]
+        await Vue.nextTick()
+        assert.ok(!get("#MapsShareCreate") && !get("#MapsSharePrecision"))
+        await vm.createShare()
+        assert.equal(permissions,0)
+        get("#MapsShareNext").click();await Vue.nextTick()
+        vm.shareForm.precision="LspApproximate"
+        assert.ok(get("#MapsShareUntil") && !get("#MapsShareCreate"))
+        get("#MapsShareNext").click();await Vue.nextTick()
+        assert.ok(get("#MapsShareReview").textContent.includes("Sample person"))
+        assert.ok(get("#MapsShareReview").textContent.includes("Approximate"))
+        assert.ok(vm.shareEnd>Date.now())
+        vm.sending=["example"]
+        vm.sendInfo={example:{approximate:true,whomText:"Sample person",thruDate:vm.shareEnd}}
+        await Vue.nextTick()
+        const luminance=color=>{
+            const channels=color.match(/\d+/g).slice(0,3).map(n=>n/255).map(c=>c<=.04045?c/12.92:((c+.055)/1.055)**2.4)
+            return channels[0]*.2126+channels[1]*.7152+channels[2]*.0722
+        }
+        assert.ok(get("[data-maps-sharing]").textContent.includes("Approximate"))
+        for(const id of ["MapsShareCreate","MapsShareLocation","MapsShareBack","stop"]){
+            const el=id==="stop"?get("[data-maps-stop]"):get("#"+id),rect=el.getBoundingClientRect()
+            assert.ok(rect.width>=44 && rect.height>=44,id)
+            const style=getComputedStyle(el),fg=luminance(style.color)
+            const bg=luminance(getComputedStyle(id==="MapsShareBack"?root:el).backgroundColor)
+            assert.ok((Math.max(fg,bg)+.05)/(Math.min(fg,bg)+.05)>=4.5,id+" contrast")
+        }
+        assert.ok(root.scrollWidth<=root.clientWidth+1,String(root.scrollWidth))
+        get("#MapsShareBack").click();await Vue.nextTick()
+        assert.equal(vm.shareStep,2)
+        assert.equal(permissions,0)
+        assert.equal(posts,0)
+        // a share until stopped says so in its banner before the shares are read again
+        vm.startSending("example",{approximate:true,ongoing:true,whomText:"Sample person"})
+        await Vue.nextTick()
+        assert.ok(get("[data-maps-sharing]").textContent.includes("until you stop"),get("[data-maps-sharing]").textContent)
+        // Directions: the Android app's maps app by geo:, or the build's own walking directions when it has them
+        const point={position:{lat:1,lon:2},label:"Test"}
+        window.moquiDesktop={openExternal:url=>{external.push(url);return Promise.resolve()},location:{}}
+        vm.directions(point)
+        assert.equal(external.join(),"geo:1.000000,2.000000?q=1.000000,2.000000(Test)")
+        window.walkToSharedPoint=given=>{opened=given}
+        vm.directions(point)
+        assert.equal(opened.label,"Test")
+        assert.equal(external.length,1)
+    }finally{app.unmount();root.remove();delete window.walkToSharedPoint;delete window.moquiDesktop}
+})

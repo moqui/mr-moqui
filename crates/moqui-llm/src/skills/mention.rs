@@ -105,7 +105,7 @@ pub(crate) fn append(
         let tool_call_id = text_of(&row, "toolCallId").unwrap_or_default();
         let provider_id = format!("mention-{tool_call_id}-{}", number + 1);
         row.set("providerCallId", Value::string(&provider_id));
-        row.set("runId", Value::string(run_id));
+        row.set("agentRunId", Value::string(run_id));
         row.set("stepSeq", Value::I64(0));
         row.set("toolName", Value::string("skill"));
         row.set("classificationEnumId", Value::string("AgclRead"));

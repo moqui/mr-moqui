@@ -103,6 +103,7 @@ fn directory_bytes(dir: &Path) -> u64 {
 /// Delete the rows of `entity_name` that match, in one statement: these tables are not cached, and a repository's
 /// objects are far too many to read and delete one by one.
 fn delete_where(entity: &EntityFacade, entity_name: &str, condition: &Condition) -> Result<u64, Error> {
+    moqui_core::entity::fence::check_write(entity_name, "delete")?;
     if !entity.table_ready(entity_name) {
         return Ok(0);
     }
@@ -159,9 +160,17 @@ fn delete_rows_of(entity: &EntityFacade, repository_id: &str) -> Result<(), Erro
             delete_where(entity, child, &Condition::is_in(key, chunk.to_vec()))?;
         }
     }
+    // the webhooks' last attempts (GitWebhookState), keyed by the webhook
+    let hooks = ids_of(entity, GIT_WEBHOOK, repository_id, "webhookId")?;
+    for chunk in hooks.chunks(ID_BATCH) {
+        delete_where(
+            entity,
+            crate::service::hosting::GIT_WEBHOOK_STATE,
+            &Condition::is_in("webhookId", chunk.to_vec()),
+        )?;
+    }
     // the queued deliveries of its webhooks go with them, as delete#GitWebhook cancels a webhook's
     if entity.table_ready(SYSTEM_MESSAGE) {
-        let hooks = ids_of(entity, GIT_WEBHOOK, repository_id, "webhookId")?;
         for chunk in hooks.chunks(ID_BATCH) {
             let _rows = rows_guard();
             entity
@@ -182,6 +191,8 @@ fn delete_rows_of(entity: &EntityFacade, repository_id: &str) -> Result<(), Erro
         GIT_BRANCH_RULE,
         GIT_LFS_LOCK,
         GIT_COMMIT_PUSH,
+        // what its pushes, fetches and collections left (D4)
+        super::GIT_REPOSITORY_STATE,
     ] {
         delete_where(entity, name, &of_repository)?;
     }

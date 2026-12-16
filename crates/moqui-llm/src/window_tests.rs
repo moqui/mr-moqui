@@ -19,6 +19,7 @@
 use serde_json::json;
 
 use super::*;
+use crate::images::Gone;
 use crate::provider::{ReplayItem, ToolCall};
 
 fn window(budget: u64) -> Window {
@@ -35,6 +36,7 @@ fn budget(tokens: u64) -> Budget {
         fixed_chars: 1000,
         chars_per_token: 4.0,
         window: window(tokens),
+        images: ImageRule::default(),
     }
 }
 
@@ -429,4 +431,175 @@ fn a_screen_digest_keeps_the_users_rejection_feedback() {
     let line = digest("screen", Some(&json!({"do": "Update"})), &text, false);
     assert!(line.contains(feedback), "{line}");
     assert!(line.contains("--- ok"), "{line}");
+}
+
+/// A stored image of 1568 by 1568 px, 2,401 tokens of 32 px patches.
+fn image(id: usize) -> ImageRef {
+    ImageRef {
+        artifact_id: id.to_string(),
+        part_seq: 1,
+        name: format!("screen {id}"),
+        media_type: "image/png".to_string(),
+        width: 1568,
+        height: 1568,
+        size: 300_000,
+        sha256: String::new(),
+        gone: None,
+    }
+}
+
+/// A budget of `tokens` on a chat model that sees.
+fn seeing(tokens: u64) -> Budget {
+    use crate::conf::{EndpointConf, ModelConf, ProtocolId, ReasoningLevel};
+    let mut target = crate::registry::Target {
+        endpoint: EndpointConf::new("chat", ProtocolId::ChatCompletions, "http://127.0.0.1:1234"),
+        model: ModelConf::new("chat", "chat", "sees"),
+        reasoning: ReasoningLevel::None,
+        feature: None,
+        fell_back_from: None,
+    };
+    target.model.behavior.vision = Some(true);
+    Budget {
+        images: ImageRule::of(&target),
+        ..budget(tokens)
+    }
+}
+
+/// Which of the conversation's images are still shown.
+fn shown(history: &History) -> Vec<&str> {
+    let images = history.images().filter(|image| image.gone.is_none());
+    images.map(|image| image.artifact_id.as_str()).collect()
+}
+
+/// The images before the newest two go first, and alone when that is enough: their messages stay whole, and the
+/// reasoning after the first of them goes, since it was made with the picture in sight.
+#[test]
+fn a_compaction_leaves_the_older_images_out_first() {
+    let mut history = history(6, 100);
+    for turn in 0..5 {
+        history.entries[turn * 4 + 2].message.images = vec![image(turn)];
+    }
+    history.entries[20].message.images = vec![image(5)];
+    let budget = seeing(16_000);
+    let before = budget.tokens(&history);
+    assert!(
+        before > 6 * 2401 && needs_compaction(before, &budget.window),
+        "{before}"
+    );
+    let texts = |history: &History| -> Vec<String> {
+        let (messages, _) = history.messages();
+        messages.into_iter().map(|message| message.text).collect()
+    };
+    let whole = texts(&history);
+    let outcome = compact(&mut history, &budget, false, &mut no_summary);
+    assert_eq!(
+        (outcome.stages.as_slice(), outcome.images),
+        (["images"].as_slice(), 4),
+        "{outcome:?}"
+    );
+    assert!(outcome.after <= budget.window.low && !outcome.full, "{outcome:?}");
+    assert_eq!(shown(&history), ["4", "5"]);
+    assert_eq!(texts(&history), whole, "the text of every message stays");
+    assert!(
+        !history.entries[1].reasoning_stripped,
+        "before the first image left out"
+    );
+    assert!(history.entries[5].reasoning_stripped && history.entries[17].reasoning_stripped);
+
+    // a model that does not see was shown none, so its history keeps them for one that does
+    let mut unseen = super::tests::history(12, 3000);
+    unseen.entries[2].message.images = vec![image(0)];
+    unseen.entries[6].message.images = vec![image(1)];
+    unseen.entries[10].message.images = vec![image(2)];
+    let outcome = compact(&mut unseen, &super::tests::budget(9000), false, &mut no_summary);
+    assert_eq!((outcome.stages.as_slice(), outcome.images), (["digests"].as_slice(), 0));
+    assert_eq!(shown(&unseen).len(), 3);
+}
+
+/// The newest two go only when the request does not fit without it.
+#[test]
+fn the_newest_images_go_last() {
+    let mut history = history(2, 100);
+    history.entries[4].message.images = vec![image(0), image(1)];
+    let outcome = compact(&mut history, &seeing(4000), false, &mut no_summary);
+    assert_eq!(outcome.stages.last(), Some(&"newest-images"), "{outcome:?}");
+    assert_eq!((outcome.images, outcome.full), (1, false));
+    assert_eq!(shown(&history), ["1"]);
+}
+
+/// What the model has not seen yet (here the pages a read just gave) stays while anything else can go, then the images of
+/// the newest user message go before it; one that goes unseen says that there was no room, not that it is an older one.
+#[test]
+fn what_the_model_has_not_seen_goes_last_of_all() {
+    let fresh = || {
+        let mut history = history(3, 100);
+        history.entries[0].message.images = vec![image(0), image(1)];
+        history.entries[8].message.images = vec![image(2), image(3)];
+        let mut call = history.entries[1].clone();
+        let mut result = history.entries[2].clone();
+        result.message.images = (4..9).map(image).collect();
+        call.message.images.clear();
+        history.entries.extend([call, result]);
+        history
+    };
+    let mut roomy = fresh();
+    let outcome = compact(&mut roomy, &seeing(24_000), false, &mut no_summary);
+    assert!(!outcome.full, "{outcome:?}");
+    assert_eq!(shown(&roomy), ["2", "3", "4", "5", "6", "7", "8"], "{outcome:?}");
+    let mut tight = fresh();
+    let outcome = compact(&mut tight, &seeing(10_500), false, &mut no_summary);
+    assert!(!outcome.full, "{outcome:?}");
+    let left = shown(&tight);
+    assert!(
+        left.len() > 1 && left.len() < 5 && left == ["4", "5", "6", "7", "8"][5 - left.len()..],
+        "{left:?}"
+    );
+    let gone = |history: &History, id: &str| history.images().find(|image| image.artifact_id == id).unwrap().gone;
+    assert_eq!(
+        (gone(&tight, "2"), gone(&tight, "4")),
+        (Some(Gone::LeftOut), Some(Gone::NoRoom))
+    );
+
+    // over the provider's limits the same order: only what is seen goes down to half of them
+    let mut heavy = fresh();
+    for entry in &mut heavy.entries {
+        for image in &mut entry.message.images {
+            (image.size, image.width, image.height) = (3_000_000, 32, 32);
+        }
+    }
+    let outcome = compact(&mut heavy, &seeing(1_000_000), false, &mut no_summary);
+    assert_eq!((outcome.stages.as_slice(), outcome.images), (["images"].as_slice(), 3));
+    assert_eq!(shown(&heavy), ["3", "4", "5", "6", "7", "8"]);
+
+    // and when the user asks for a summary
+    let mut asked = fresh();
+    super::summarize_now(&mut asked, &seeing(1_000_000), &mut no_summary);
+    assert!(
+        shown(&asked).ends_with(&["2", "3", "4", "5", "6", "7", "8"]),
+        "{:?}",
+        shown(&asked)
+    );
+}
+
+/// More images than the provider takes: the older go, down to half its limit, though the window has room.
+#[test]
+fn too_many_images_for_the_provider_leave_the_older_out() {
+    let mut history = history(2, 100);
+    history.entries[0].message.images = (0..501)
+        .map(|id| ImageRef {
+            width: 32,
+            height: 32,
+            size: 100,
+            ..image(id)
+        })
+        .collect();
+    let budget = seeing(1_000_000);
+    let outcome = compact(&mut history, &budget, false, &mut no_summary);
+    assert_eq!(
+        (outcome.stages.as_slice(), outcome.images),
+        (["images"].as_slice(), 251)
+    );
+    assert_eq!((shown(&history).len(), shown(&history)[0]), (250, "251"));
+    let again = compact(&mut history, &budget, false, &mut no_summary);
+    assert!(!again.changed(), "not again for the next image");
 }

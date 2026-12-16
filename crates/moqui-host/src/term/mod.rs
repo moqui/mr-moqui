@@ -54,13 +54,19 @@ pub(crate) mod host;
 #[cfg(feature = "devtools")]
 mod keys;
 #[cfg(feature = "devtools")]
+mod marks;
+#[cfg(feature = "devtools")]
 mod notice;
+#[cfg(feature = "devtools")]
+mod output;
 #[cfg(all(feature = "devtools", unix))]
 pub(crate) mod record;
 #[cfg(all(feature = "devtools", unix))]
 mod recording;
 pub(crate) mod registry;
 mod ring;
+#[cfg(feature = "devtools")]
+mod run;
 #[cfg(all(feature = "devtools", unix))]
 pub(crate) mod runas;
 #[cfg(feature = "devtools")]
@@ -74,6 +80,8 @@ pub(crate) mod thread;
 #[cfg(feature = "devtools")]
 pub(crate) mod token;
 mod track;
+#[cfg(feature = "devtools")]
+pub(crate) mod waiting;
 
 pub(crate) use apps::serve;
 

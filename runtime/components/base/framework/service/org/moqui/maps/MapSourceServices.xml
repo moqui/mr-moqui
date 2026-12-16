@@ -146,7 +146,7 @@ along with this software (see the LICENSE.md file). If not, see
             to one a pixel, written as one MVT layer overlay with each feature's label and description, until a zoom keeps
             everything (from zoom 12), maxZoom (14), or before a zoom that would pass maxTiles (50,000) or maxArchiveBytes
             (64 MiB); answered as a PMTiles archive (bytes; tiles and directories gzipped). Each zoom made is written to
-            overlayId's row as tilesProgress (in its own transaction) and its tilesCancel read, so a cancel stops it
+            overlayId's MapOverlayTiles row as tilesProgress (in its own transaction) and its tilesCancel read, so a cancel stops it
             (CANCELLED, cancelled true). Refusals: the overlay reader's reasons, NOT_FOUND, NOT_READ, NOT_TEXT,
             TOO_LARGE_TO_TILE (zoom 0 alone passes the limits), NO_TILES. Writes nothing but the progress. It reads whatever
             location it is given, so no group is granted it: build#OverlayTiles calls it after its own check.</description>
@@ -182,7 +182,7 @@ along with this software (see the LICENSE.md file). If not, see
             own overlay overlayId, pending or running, simplified into vector tiles (generalize#Overlay) and the archive
             written beside its file in its drive as "name.tiles.pmtiles" (FileServices upload#Resource, replacing an earlier
             one: the drive's own write check, quota and versions), its version and content address recorded on the row
-            (tilesStatus ready, tilesPath, tilesRevision, tilesTag, tilesSize, tilesMaxZoom), so LocalMap's tile transition
+            (on its MapOverlayTiles row: MotReady, tilesPath, tilesRevision, tilesTag, tilesSize, tilesMaxZoom), so LocalMap's tile transition
             draws it with the file's own access. A file no longer readable, a refusal, a write refused, an archive the drive
             keeps in git outside LFS and a cancel end it failed or cancelled with tilesNote, written in a transaction of its
             own; the overlay removed or its run ended meanwhile writes nothing. An earlier archive is replaced only when it
@@ -446,7 +446,7 @@ along with this software (see the LICENSE.md file). If not, see
         </out-parameters>
     </service>
 
-    <service verb="build" noun="PackageExtract" type="rust" location="moqui_tools::maps_extract::build_package_extract" allow-remote="false">
+    <service verb="build" noun="PackageExtract" type="rust" location="moqui_tools::maps_extract::build_package_extract" allow-remote="false" outside-effect="resource">
         <description>The region and zooms of estimate#PackageExtract cut from the archive at location into a new PMTiles
             archive at target (a .pmtiles location under runtime://tmp/map-packages/, TARGET_INVALID otherwise), for an
             offline map package (moqui-tools maps_extract.rs over moqui-lib pmtiles.rs ArchiveWriter): the tiles of the box

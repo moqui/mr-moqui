@@ -301,7 +301,7 @@ feature("Postgres and MR Moqui are provisioned on the Podman host, and the insta
             throw new Error(`not linked, unsealed and running after 600s: sealState ${last?.sealState}, linkState ${last?.linkState}, ` +
                 `observedState ${last?.observedState}`)
         }
-        state.firstDigest = up.imageDigest
+        state.firstDigest = up.imageHash
         return { provisioned, up, pg: instance(state.pg) }
     },
     then({ provisioned, up, pg }) {
@@ -309,7 +309,7 @@ feature("Postgres and MR Moqui are provisioned on the Podman host, and the insta
         pg.observedState == "running"
         up.observedState == "running"
         up.sealState == "unsealed"
-        !!up.imageDigest
+        !!up.imageHash
     },
 })
 
@@ -349,7 +349,7 @@ feature("a new image replaces the container, keeping its volume and its seal, an
     then({ done, row }) {
         done.statusEnumId == "IasDone"
         done.versionBefore == state.firstDigest
-        row.imageDigest != state.firstDigest
+        row.imageHash != state.firstDigest
         row.sealState == "unsealed"
         // the data volume, with its seal and database settings, stayed: the component deployed before is still there
         row.componentCommits.includes(state.commit)
@@ -368,7 +368,7 @@ feature("rolling the image deploy back returns to the recorded digest, unless it
     then({ done, schemaChanged, row }) {
         // a schema change is not rolled back; else the digest recorded before the deploy is the instance's again
         schemaChanged || done.statusEnumId == "IasDone"
-        schemaChanged || row.imageDigest == state.firstDigest
+        schemaChanged || row.imageHash == state.firstDigest
         row.sealState == "unsealed"
     },
 })

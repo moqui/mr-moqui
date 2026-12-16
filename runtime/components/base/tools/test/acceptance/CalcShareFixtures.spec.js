@@ -23,7 +23,7 @@ spec({
         member("CALC_SHARE_WALK", "CALC_SHARE_WALK")
         member("CALC_SHARE_WALK", "EX_JOHN_DOE")
         ec.artifactExecution.enableAuthz()
-        if (!one("moqui.report.Definition", {definitionId: "walk-calc-share-board"})) {
+        if (!one("moqui.report.ReportDefinition", {definitionId: "walk-calc-share-board"})) {
             ec.user.internalLoginUser("calc.share.walk")
             call("org.moqui.report.ReportServices.save#Definition",
                 {definition: {id: "walk-calc-share-board", type: "dashboard", title: "Calc share walk board", body: {panels: {}}}})
@@ -36,6 +36,6 @@ feature("the CalcGrid share walk's user and group are there", {
     expect() {
         one("moqui.security.UserAccount", {username: "calc.share.walk"}) != null
         one("moqui.security.UserGroupMember", {userGroupId: "CALC_SHARE_WALK", userId: "EX_JOHN_DOE"}) != null
-        one("moqui.report.Definition", {definitionId: "walk-calc-share-board"}) != null
+        one("moqui.report.ReportDefinition", {definitionId: "walk-calc-share-board"}) != null
     },
 })

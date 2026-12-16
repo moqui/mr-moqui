@@ -24,7 +24,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="."/>
     </transition>
     <transition name="revokeCallerId">
-        <service-call name="org.moqui.call.VoiceServices.revoke#CallerId" in-map="{phoneNumber:phoneNumber, userId:userId}"/>
+        <service-call name="org.moqui.call.VoiceServices.revoke#CallerId" in-map="{phoneNumber:phoneNumber, userId:userId, phoneNumberUserId:phoneNumberUserId}"/>
         <actions><if condition="!ec.message.hasError()"><message type="success">Caller ID revoked</message></if></actions>
         <default-response url="."/>
     </transition>
@@ -55,7 +55,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <field name="phoneNumber"><default-field title="Calls from"><display/></default-field></field>
                 <field name="tools" align="right"><default-field title="">
                     <link url="revokeCallerId" link-type="hidden-form-link" icon="sym_o_block" text="Revoke" style="m-btn-flat" btn-type="danger"
-                            confirmation="Stop ${userName} calling from ${phoneNumber}?" parameter-map="{phoneNumber:phoneNumber, userId:userId}"/>
+                            confirmation="Stop ${userName} calling from ${phoneNumber}?" parameter-map="{phoneNumber:phoneNumber, userId:userId, phoneNumberUserId:phoneNumberUserId}"/>
                 </default-field></field>
                 <columns type="mobile">
                     <column><field-ref name="userName"/><field-ref name="phoneNumber"/></column>

@@ -83,7 +83,7 @@ fn require(permission: &str) -> Result<String, Error> {
 fn stopped(entity: &EntityFacade) -> Result<bool, Error> {
     Ok(entity
         .find(CONTROL)?
-        .eq("controlId", Value::string("RECOVERY"))
+        .eq("recoveryControlId", Value::string("RECOVERY"))
         .one()?
         .is_some_and(|row| field(&row, "stopped") == "Y"))
 }
@@ -109,12 +109,12 @@ fn policy_for(entity: &EntityFacade, incident: &EntityValue) -> Result<Option<(E
     let rows = entity
         .find(POLICY)?
         .order_by("sequenceNum", false)
-        .order_by("policyId", false)
+        .order_by("recoveryPolicyId", false)
         .list()?;
     let service = field(incident, "serviceName");
     let severity = severity_rank(&field(incident, "severity"));
     for row in rows.values() {
-        if field(row, "enabled") == "N" {
+        if field(row, "disabled") == "Y" {
             continue;
         }
         let pattern = field(row, "serviceName");
@@ -123,7 +123,7 @@ fn policy_for(entity: &EntityFacade, incident: &EntityValue) -> Result<Option<(E
                 Ok(pattern) if pattern.is_match(&service) => {}
                 Ok(_) => continue,
                 Err(error) => {
-                    tracing::error!(policy = %field(row, "policyId"), %error, "recovery policy service pattern is invalid");
+                    tracing::error!(policy = %field(row, "recoveryPolicyId"), %error, "recovery policy service pattern is invalid");
                     continue;
                 }
             }
@@ -149,11 +149,11 @@ fn policy_for(entity: &EntityFacade, incident: &EntityValue) -> Result<Option<(E
                 })
             })
             .collect();
-        let adapter = field(row, "adapterId");
+        let adapter = field(row, "recoveryAdapterId");
         return Ok(Some((
             row.clone(),
             Policy {
-                id: field(row, "policyId"),
+                id: field(row, "recoveryPolicyId"),
                 mode: Mode::parse(&field(row, "mode")),
                 steps,
                 adapter: (!adapter.is_empty()).then_some(adapter),
@@ -186,10 +186,10 @@ fn facts(
     settings: &Settings,
     now: i64,
 ) -> Result<Facts, Error> {
-    let id = field(incident, "incidentId");
+    let id = field(incident, "monitorIncidentId");
     let regressions = entity
         .find(regression::REGRESSION)?
-        .eq("incidentId", Value::string(&id))
+        .eq("monitorIncidentId", Value::string(&id))
         .list()?;
     let open: Vec<&EntityValue> = regressions
         .values()
@@ -224,7 +224,7 @@ fn facts(
     };
     let causes = entity
         .find("moqui.monitor.MonitorIncidentCause")?
-        .eq("incidentId", Value::string(&id))
+        .eq("monitorIncidentId", Value::string(&id))
         .order_by("causeRank", false)
         .list()?;
     let top_cause = causes
@@ -268,7 +268,7 @@ fn facts(
             (now - at < 2 * DAY && status != "Cancelled").then(|| Past {
                 action: Action::parse(&field(row, "action")).unwrap_or(Action::Observe),
                 target: Some(field(row, "target")).filter(|target| !target.is_empty()),
-                incident: field(row, "incidentId"),
+                incident: field(row, "monitorIncidentId"),
                 at,
                 active: execute::ACTIVE.contains(&status.as_str()),
             })
@@ -299,7 +299,7 @@ fn facts(
 /// A decision's identity: an approval is bound to it, and the same facts make no new decision.
 fn decision_hash(incident: &EntityValue, outcome: &policy::Outcome, facts: &Facts) -> String {
     let identity = json!({
-        "incident": field(incident, "incidentId"),
+        "incident": field(incident, "monitorIncidentId"),
         "action": outcome.step.action.as_str(),
         "target": outcome.step.target,
         "adapter": outcome.step.adapter,
@@ -330,10 +330,10 @@ fn decide_for(
     let facts = facts(entity, search, incident, settings, now)?;
     let outcome = policy::decide(policy, &facts);
     let hash = decision_hash(incident, &outcome, &facts);
-    let id = field(incident, "incidentId");
+    let id = field(incident, "monitorIncidentId");
     let decisions = entity
         .find(DECISION)?
-        .eq("incidentId", Value::string(&id))
+        .eq("monitorIncidentId", Value::string(&id))
         .order_by("decidedDate", true)
         .limit(20)
         .list()?;
@@ -358,12 +358,12 @@ fn decide_for(
         .collect();
     let mut row = entity.make_value(DECISION)?;
     row.set_sequenced_id_primary(entity)?;
-    row.set("incidentId", Value::string(&id));
-    row.set("policyId", Value::string(&policy.id));
+    row.set("monitorIncidentId", Value::string(&id));
+    row.set("recoveryPolicyId", Value::string(&policy.id));
     row.set("action", Value::string(outcome.step.action.as_str()));
     row.set("target", outcome.step.target.clone().map_or(Value::Null, Value::String));
     row.set(
-        "adapterId",
+        "recoveryAdapterId",
         outcome.step.adapter.clone().map_or(Value::Null, Value::String),
     );
     row.set("scopeKey", Value::String(scope_of(incident)));
@@ -397,8 +397,16 @@ fn decide_for(
             .map(|why| format!(" ({why})"))
             .unwrap_or_default()
     );
-    incident::add_evidence(entity, &id, now, "decision", &field(&row, "decisionId"), &summary, None)?;
-    tracing::info!(target: AUDIT, incident = %id, decision = %field(&row, "decisionId"), action = outcome.step.action.as_str(), status = outcome.status.as_str(), "recovery decision");
+    incident::add_evidence(
+        entity,
+        &id,
+        now,
+        "decision",
+        &field(&row, "recoveryDecisionId"),
+        &summary,
+        None,
+    )?;
+    tracing::info!(target: AUDIT, incident = %id, decision = %field(&row, "recoveryDecisionId"), action = outcome.step.action.as_str(), status = outcome.status.as_str(), "recovery decision");
     let contact = contact_of(Some(policy_row));
     match (outcome.status, outcome.step.action) {
         (_, Action::Observe) => {}
@@ -434,7 +442,7 @@ fn run_decision(
         now,
     )?;
     if started.is_none() {
-        tracing::info!(decision = %field(decision, "decisionId"), "another action holds the scope; the decision waits");
+        tracing::info!(decision = %field(decision, "recoveryDecisionId"), "another action holds the scope; the decision waits");
         return Ok(());
     }
     if Action::parse(&field(decision, "action")).is_some_and(Action::changes_system)
@@ -451,7 +459,7 @@ fn run_decision(
 fn incident_row(entity: &EntityFacade, id: &str) -> Result<EntityValue, Error> {
     entity
         .find(INCIDENT)?
-        .eq("incidentId", Value::string(id))
+        .eq("monitorIncidentId", Value::string(id))
         .one()?
         .ok_or_else(|| fail(format!("no incident {id}")))
 }
@@ -483,9 +491,9 @@ fn run(ec: &ExecutionContext, _: &ServiceInfo<'_>, _: &Parameters) -> Result<Par
         .list()?;
     for row in actions.values() {
         let status = field(row, "statusId");
-        let id = field(row, "actionId");
+        let id = field(row, "recoveryActionId");
         let step = (|| -> Result<bool, Error> {
-            let incident = incident_row(&entity, &field(row, "incidentId"))?;
+            let incident = incident_row(&entity, &field(row, "monitorIncidentId"))?;
             let contact = contact_of(policy_for(&entity, &incident)?.map(|(row, _)| row).as_ref());
             let mut row = row.clone();
             if execute::ACTIVE.contains(&status.as_str()) {
@@ -520,7 +528,7 @@ fn run(ec: &ExecutionContext, _: &ServiceInfo<'_>, _: &Parameters) -> Result<Par
         if !matches!(field(incident, "statusId").as_str(), "Open" | "Reopened" | "Mitigating") {
             continue;
         }
-        let id = field(incident, "incidentId");
+        let id = field(incident, "monitorIncidentId");
         let decided = (|| -> Result<bool, Error> {
             let Some((policy_row, policy)) = policy_for(&entity, incident)? else {
                 return Ok(false);
@@ -568,7 +576,7 @@ fn verify_action(
     let settings = regression::Settings::read(ec);
     let checked = verify::verify(entity, search, &settings, row, incident, max_rate, now)?;
     let mut record = entity.make_value(VERIFICATION)?;
-    record.set("actionId", Value::string(field(row, "actionId")));
+    record.set("recoveryActionId", Value::string(field(row, "recoveryActionId")));
     record.set_sequenced_id_secondary(entity)?;
     record.set("verifiedDate", stamp(now));
     record.set("result", Value::string(checked.result.as_str()));
@@ -589,14 +597,14 @@ fn verify_action(
     };
     row.set("verificationStatus", Value::string(result.as_str()));
     row.update(entity)?;
-    let id = field(incident, "incidentId");
+    let id = field(incident, "monitorIncidentId");
     let summary = format!("{} {}: {}", field(row, "action"), field(row, "target"), result.as_str());
     incident::add_evidence(
         entity,
         &id,
         now,
         "verification",
-        &field(row, "actionId"),
+        &field(row, "recoveryActionId"),
         &summary,
         Some(&Json::Array(checked.checks)),
     )?;
@@ -613,7 +621,7 @@ fn verify_action(
         verify::Outcome::Failed => execute::notify(incident, contact, "Recovery did not work"),
         verify::Outcome::Inconclusive => execute::notify(incident, contact, "Recovery could not be verified"),
     }
-    tracing::info!(target: AUDIT, incident = %id, action = %field(row, "actionId"), result = result.as_str(), "recovery verified");
+    tracing::info!(target: AUDIT, incident = %id, action = %field(row, "recoveryActionId"), result = result.as_str(), "recovery verified");
     Ok(())
 }
 
@@ -622,13 +630,13 @@ fn verify_action(
 pub(crate) fn incident_recovery(_ec: &ExecutionContext, entity: &EntityFacade, incident: &str) -> Result<Json, Error> {
     let decisions = entity
         .find(DECISION)?
-        .eq("incidentId", Value::string(incident))
+        .eq("monitorIncidentId", Value::string(incident))
         .order_by("decidedDate", true)
         .limit(50)
         .list()?;
     let actions = entity
         .find(execute::ACTION)?
-        .eq("incidentId", Value::string(incident))
+        .eq("monitorIncidentId", Value::string(incident))
         .order_by("createdDate", true)
         .limit(50)
         .list()?;
@@ -641,7 +649,7 @@ pub(crate) fn incident_recovery(_ec: &ExecutionContext, entity: &EntityFacade, i
         }
         let checks = entity
             .find(VERIFICATION)?
-            .eq("actionId", Value::string(field(row, "actionId")))
+            .eq("recoveryActionId", Value::string(field(row, "recoveryActionId")))
             .order_by("verifiedDate", true)
             .limit(10)
             .list()?;
@@ -672,7 +680,7 @@ fn approve(ec: &ExecutionContext, _: &ServiceInfo<'_>, p: &Parameters) -> Result
     let _authz = ec.disable_authz();
     let mut decision = entity
         .find(DECISION)?
-        .eq("decisionId", Value::string(id))
+        .eq("recoveryDecisionId", Value::string(id))
         .one()?
         .ok_or_else(|| fail(format!("no decision {id}")))?;
     if !matches!(field(&decision, "statusId").as_str(), "Proposed" | "AwaitingApproval") {
@@ -681,7 +689,7 @@ fn approve(ec: &ExecutionContext, _: &ServiceInfo<'_>, p: &Parameters) -> Result
             field(&decision, "statusId")
         )));
     }
-    let incident = incident_row(&entity, &field(&decision, "incidentId"))?;
+    let incident = incident_row(&entity, &field(&decision, "monitorIncidentId"))?;
     let Some((policy_row, policy)) = policy_for(&entity, &incident)? else {
         return Err(fail("no recovery policy applies to the incident any more"));
     };
@@ -713,7 +721,7 @@ fn approve(ec: &ExecutionContext, _: &ServiceInfo<'_>, p: &Parameters) -> Result
     decision.update(&entity)?;
     incident::add_evidence(
         &entity,
-        &field(&incident, "incidentId"),
+        &field(&incident, "monitorIncidentId"),
         now,
         "decision",
         id,
@@ -734,7 +742,7 @@ fn refuse(ec: &ExecutionContext, _: &ServiceInfo<'_>, p: &Parameters) -> Result<
     let _authz = ec.disable_authz();
     let mut decision = entity
         .find(DECISION)?
-        .eq("decisionId", Value::string(id))
+        .eq("recoveryDecisionId", Value::string(id))
         .one()?
         .ok_or_else(|| fail(format!("no decision {id}")))?;
     if !matches!(field(&decision, "statusId").as_str(), "Proposed" | "AwaitingApproval") {
@@ -748,7 +756,7 @@ fn refuse(ec: &ExecutionContext, _: &ServiceInfo<'_>, p: &Parameters) -> Result<
     let reason = options["reason"].as_str().unwrap_or("");
     incident::add_evidence(
         &entity,
-        &field(&decision, "incidentId"),
+        &field(&decision, "monitorIncidentId"),
         now(ec),
         "decision",
         id,
@@ -769,7 +777,7 @@ fn refuse(ec: &ExecutionContext, _: &ServiceInfo<'_>, p: &Parameters) -> Result<
 fn action_row(entity: &EntityFacade, id: &str) -> Result<EntityValue, Error> {
     entity
         .find(execute::ACTION)?
-        .eq("actionId", Value::string(id))
+        .eq("recoveryActionId", Value::string(id))
         .one()?
         .ok_or_else(|| fail(format!("no recovery action {id}")))
 }
@@ -837,7 +845,7 @@ fn cancel(ec: &ExecutionContext, _: &ServiceInfo<'_>, p: &Parameters) -> Result<
     execute::cancel(ec, &entity, &mut row, now)?;
     incident::add_evidence(
         &entity,
-        &field(&row, "incidentId"),
+        &field(&row, "monitorIncidentId"),
         now,
         "action",
         id,
@@ -864,7 +872,7 @@ fn revert(ec: &ExecutionContext, _: &ServiceInfo<'_>, p: &Parameters) -> Result<
     row.update(&entity)?;
     incident::add_evidence(
         &entity,
-        &field(&row, "incidentId"),
+        &field(&row, "monitorIncidentId"),
         now(ec),
         "action",
         id,
@@ -883,7 +891,7 @@ fn set_stop(ec: &ExecutionContext, _: &ServiceInfo<'_>, p: &Parameters) -> Resul
     let entity = entity_of(ec)?;
     let _authz = ec.disable_authz();
     let mut row = entity.make_value(CONTROL)?;
-    row.set("controlId", Value::string("RECOVERY"));
+    row.set("recoveryControlId", Value::string("RECOVERY"));
     row.set("stopped", Value::string(if on { "Y" } else { "N" }));
     row.set(
         "reason",
@@ -949,7 +957,7 @@ fn store_policy(ec: &ExecutionContext, _: &ServiceInfo<'_>, p: &Parameters) -> R
     let _authz = ec.disable_authz();
     let id = options["policyId"].as_str().filter(|id| !id.is_empty());
     let mut row = match id {
-        Some(id) => entity.find(POLICY)?.eq("policyId", Value::string(id)).one()?,
+        Some(id) => entity.find(POLICY)?.eq("recoveryPolicyId", Value::string(id)).one()?,
         None => None,
     };
     let fresh = row.is_none();
@@ -958,7 +966,7 @@ fn store_policy(ec: &ExecutionContext, _: &ServiceInfo<'_>, p: &Parameters) -> R
         None => {
             let mut row = entity.make_value(POLICY)?;
             match id {
-                Some(id) => row.set("policyId", Value::string(id)),
+                Some(id) => row.set("recoveryPolicyId", Value::string(id)),
                 None => row.set_sequenced_id_primary(&entity)?,
             }
             row
@@ -966,13 +974,12 @@ fn store_policy(ec: &ExecutionContext, _: &ServiceInfo<'_>, p: &Parameters) -> R
     };
     for name in [
         "description",
-        "enabled",
+        "disabled",
         "sequenceNum",
         "serviceName",
         "minSeverity",
         "mode",
         "ladderJson",
-        "adapterId",
         "contactJson",
         "minConfidence",
         "cooldownMinutes",
@@ -985,13 +992,17 @@ fn store_policy(ec: &ExecutionContext, _: &ServiceInfo<'_>, p: &Parameters) -> R
             value.set(name, given.clone());
         }
     }
+    // the parameter keeps its name; the field is named for its entity (K3)
+    if let Some(given) = p.get("adapterId") {
+        value.set("recoveryAdapterId", given.clone());
+    }
     if fresh {
         value.create(&entity)?;
     } else {
         value.update(&entity)?;
     }
-    tracing::info!(target: AUDIT, policy = %field(&value, "policyId"), user, "recovery policy stored");
-    Ok(output(json!({"policyId": field(&value, "policyId")})))
+    tracing::info!(target: AUDIT, policy = %field(&value, "recoveryPolicyId"), user, "recovery policy stored");
+    Ok(output(json!({"policyId": field(&value, "recoveryPolicyId")})))
 }
 
 /// `store#RecoveryAdapter`: create or update an adapter. A webhook's URL is literal or a property, and its secret and
@@ -1040,14 +1051,14 @@ fn store_adapter(ec: &ExecutionContext, _: &ServiceInfo<'_>, p: &Parameters) -> 
     let _authz = ec.disable_authz();
     let existing = entity
         .find(execute::ADAPTER)?
-        .eq("adapterId", Value::string(id))
+        .eq("recoveryAdapterId", Value::string(id))
         .one()?;
     let fresh = existing.is_none();
     let mut row = match existing {
         Some(row) => row,
         None => {
             let mut row = entity.make_value(execute::ADAPTER)?;
-            row.set("adapterId", Value::string(id));
+            row.set("recoveryAdapterId", Value::string(id));
             row
         }
     };

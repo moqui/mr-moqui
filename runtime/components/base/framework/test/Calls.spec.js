@@ -606,7 +606,7 @@ feature("a non-host cannot take the stage from a host; a leg that rebinds, relea
         const host = binding(A), b = binding(B), c = binding(C)
         const act = (who, leg, action, extra = {}) => as(who, "org.moqui.call.StageServices.change#CallStage",
                 {callSessionId, ...leg, action, ...extra})
-        const setStage = value => sys(() => { const row = session(callSessionId); row.set("stageState", value); row.update() })
+        const setStage = value => sys(() => { const row = session(callSessionId); row.set("stageStateJson", value); row.update() })
         const stageOf = () => as(A, "get#Call", {callSessionId}).call.stage
         act(A, host, "ask")
         const fromHost = act(B, b, "take", {previousLegId: host.callLegId})
@@ -701,10 +701,10 @@ feature("the app's screen leg shares for its page leg, ends with its Stop or tha
         seen.participants.find(p => p.userId == A).legs.some(l => l.callLegId == second.callLegId && l.type == "screen" && l.screenOfLegId == aLeg)
         stopped.call.status == "active"
         all.find(l => l.callLegId == second.callLegId).statusId == "ClsLeft"
-        afterStop.stageState == null
+        afterStop.stageStateJson == null
         left.call.status == "ended"
         all.find(l => l.callLegId == third.callLegId).statusId == "ClsLeft"
-        row.stageState == null
+        row.stageStateJson == null
     }
 })
 
@@ -870,13 +870,12 @@ feature("a link's places are held by guests with an open leg, and a link takes o
         const linkId = open.callLinkId
         // 50 guests who joined two minutes ago and left: admitted, their legs closed
         const seeded = sys(() => {
-            const guestIds = []
             const legIds = []
             for (let i = 0; i < 50; i++) {
                 const g = ec.entity.makeValue("moqui.call.CallGuest")
                 g.setSequencedIdPrimary()
-                g.setFields({callLinkId: linkId, callSessionId: first.callSessionId, displayName: "Gone " + i,
-                    createdDate: new Date(Date.now() - 120000)}, true, null, null)
+                g.setFields({callLinkId: linkId, callSessionId: first.callSessionId, displayName: "Gone " + i}, true, null, null)
+                g.set("createdDate", new Date(Date.now() - 120000))
                 g.create()
                 const p = ec.entity.makeValue("moqui.call.CallParticipant")
                 p.setSequencedIdPrimary()
@@ -888,10 +887,9 @@ feature("a link's places are held by guests with an open leg, and a link takes o
                 l.setFields({callSessionId: first.callSessionId, callParticipantId: p.callParticipantId, legTypeEnumId: "CltGuest",
                     statusId: "ClsLeft", offeredDate: new Date(Date.now() - 120000)}, true, null, null)
                 l.create()
-                guestIds.push(g.callGuestId)
                 legIds.push(l.callLegId)
             }
-            return {guestIds, legIds}
+            return {legIds}
         })
         const freed = anon("join#AsGuest", {token: open.token, displayName: "Next"})
         const setLegs = status => sys(() => {
@@ -901,9 +899,12 @@ feature("a link's places are held by guests with an open leg, and a link takes o
         const full = anon("join#AsGuest", {token: open.token, displayName: "Too many"})
         setLegs("ClsLeft")
         sys(() => {
-            for (const g of ec.entity.find("moqui.call.CallGuest").condition("callGuestId", "in", seeded.guestIds).list()) {
-                g.set("createdDate", new Date())
-                g.update()
+            // Twenty new arrivals in this minute, distinct from the closed legs above.
+            for (let i = 0; i < 20; i++) {
+                const guest = ec.entity.makeValue("moqui.call.CallGuest")
+                guest.setSequencedIdPrimary()
+                guest.setAll({callLinkId: linkId, callSessionId: first.callSessionId, displayName: "Recent " + i})
+                guest.create()
             }
         })
         const rushed = anon("join#AsGuest", {token: open.token, displayName: "Rushed"})

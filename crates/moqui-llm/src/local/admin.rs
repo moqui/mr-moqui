@@ -228,11 +228,10 @@ fn valid_hand_id(id: &str) -> bool {
             .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '.' | '_' | '-'))
 }
 
-/// A device name as a row gives it, read as the engine reads it (`DeviceKind::parse_with_engine`): `cpu`,
-/// `metal`, `metal:1`, `cuda`, `cuda:1`, `vulkan`, `vulkan:1`, `auto`, and Burn's named with its engine (`burn-cpu`,
-/// Flex; `burn-cuda`, `burn-metal`; plans/archive/ML-Helper.md H7).
+/// A device name as a row gives it, read as the engine reads it (`DeviceKind::parse`): `cpu`, `metal`, `metal:1`,
+/// `cuda`, `cuda:1`, `vulkan`, `vulkan:1`, `auto`.
 fn valid_device(text: &str) -> bool {
-    !text.trim().is_empty() && moqui_ml_meta::device::DeviceKind::parse_with_engine(text).is_ok()
+    !text.trim().is_empty() && moqui_ml_meta::device::DeviceKind::parse(text).is_ok()
 }
 
 fn disable_authz() -> Option<moqui_core::context::AuthzGuard> {
@@ -427,6 +426,7 @@ pub fn try_model(
             let request = super::ChatRequest {
                 messages: serde_json::json!([{"role": "user", "content": message}]),
                 options: serde_json::json!({"max_tokens": TRY_CHAT_TOKENS, "enable_thinking": false}),
+                images: Vec::new(),
                 affinity: None,
                 caller: None,
             };
@@ -788,7 +788,7 @@ fn ensure_model(
     };
     let mut row = facade.make_value("moqui.llm.LlmModel")?;
     row.set("modelId", Value::string(&model_id));
-    row.set("endpointId", Value::string(endpoint));
+    row.set("llmEndpointId", Value::string(endpoint));
     row.set("providerModel", Value::string(name));
     row.set(
         "description",
@@ -835,9 +835,7 @@ pub(crate) fn store_local_model_settings(parameters: &Parameters, facade: &Entit
     let idle = whole("idleUnloadMinutes", 7 * 24 * 60, &mut problems);
     let device = text(parameters, "device").map(|device| device.to_ascii_lowercase());
     if let Some(device) = device.as_deref().filter(|device| !valid_device(device)) {
-        problems.push(format!(
-            "device {device} is not cpu, metal, cuda, vulkan, auto or burn-cpu"
-        ));
+        problems.push(format!("device {device} is not cpu, metal, cuda, vulkan or auto"));
     }
     let dtype = text(parameters, "dtype").map(|dtype| dtype.to_ascii_lowercase());
     if let Some(dtype) = dtype
@@ -965,9 +963,9 @@ pub(crate) fn get_built_in_models(parameters: &Parameters, facade: &EntityFacade
 
 /// `add#LocalModel`: a model added from disk (AgentAdmin and ML_MODEL_ADMIN): `localModelId`, `location` (a directory
 /// or weight file under ml@models-location or ml@model-roots), `mode`, `scriptLocation` (a component's model script, or
-/// a `.js` file in the model's directory) and, to confirm that file at once, the `scriptSha256` shown. Makes its
+/// a `.js` file in the model's directory) and, to confirm that file at once, the `scriptHash` shown. Makes its
 /// `LlmLocalModel` and an `LlmModel` of the same id on the local endpoint. Out: `localModelId`, `modelId`,
-/// `scriptSha256` (the file's now), `confirmed`.
+/// `scriptHash` (the file's now), `confirmed`.
 pub(crate) fn add_local_model(parameters: &Parameters, facade: &EntityFacade) -> Out {
     if !manager() {
         return Ok(BTreeMap::new());
@@ -983,7 +981,7 @@ pub(crate) fn add_local_model(parameters: &Parameters, facade: &EntityFacade) ->
 }
 
 /// `confirm#LocalModelScript`: confirms the script of a model added from disk (AgentAdmin and ML_MODEL_ADMIN) with the
-/// `scriptSha256` shown; refused when the file's hash is not that one now. The model runs that file until it changes.
+/// `scriptHash` shown; refused when the file's hash is not that one now. The model runs that file until it changes.
 pub(crate) fn confirm_local_model_script(parameters: &Parameters, facade: &EntityFacade) -> Out {
     if !manager() {
         return Ok(BTreeMap::new());
@@ -999,7 +997,8 @@ pub(crate) fn confirm_local_model_script(parameters: &Parameters, facade: &Entit
 }
 
 /// `download#LocalModel`: starts the download of catalog model `localModelId` in the background (AgentAdmin and
-/// ML_MODEL_ADMIN); refused for a model in no catalog and with `ml@download` `never`. Out: `stateText`.
+/// ML_MODEL_ADMIN), or with `vision` its vision file alone; refused for a model in no catalog and with `ml@download`
+/// `never`. Out: `stateText`.
 pub(crate) fn download_local_model(parameters: &Parameters, facade: &EntityFacade) -> Out {
     if !manager() {
         return Ok(BTreeMap::new());

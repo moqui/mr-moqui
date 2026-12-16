@@ -37,7 +37,7 @@ fn paired(facade: &EntityFacade, node: &str, setup: &str) {
         EDGE_CLIENT,
         &[
             ("pairedNodeId", node),
-            ("keyFingerprint", "ab"),
+            ("keyHash", "ab"),
             ("statusId", "EdgeClientActive"),
             ("setupJson", setup),
         ],
@@ -207,7 +207,7 @@ fn a_paired_node_holds_what_its_copies_and_configure_name() {
         vec![change(
             FALLBACK,
             serde_json::json!({"phoneNumber": "+15551239999"}),
-            serde_json::json!({"voicemailFlag": "Y"}),
+            serde_json::json!({"isVoicemail": "Y"}),
         )],
     );
     let held = |kind, key| replica_claim(&facade, kind, key).unwrap();

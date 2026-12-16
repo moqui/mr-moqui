@@ -1394,7 +1394,7 @@
         const headerFieldCell = (f, cfg) => {
             {
                 const align = f.align && f.align !== "left" ? f.align : null;
-                let out = '<div><div class="' + cls("form-title", f.headerStyle || null, align === "center" ? "text-center" : align === "right" ? "text-right" : null) + '">' +
+                let out = "<div" + (f.aiOff ? ' data-ai-name="' + e(f.name) + '"' : "") + '><div class="' + cls("form-title", f.headerStyle || null, align === "center" ? "text-center" : align === "right" ? "text-right" : null) + '">' +
                     (f.submit ? "" : '<span v-text="' + e(f.title) + '"></span>');
                 if (f.orderBy) {
                     const insensitive = f.orderBy === "case-insensitive";
@@ -1412,7 +1412,7 @@
                 out += "</div>";
                 w(out);
                 if (f.find && !cfg.headerDialog) {
-                    w('<div class="' + cls("form-header-field", f.headerStyle || null) + '">');
+                    w('<div class="' + cls("form-header-field", f.headerStyle || null) + '"' + (f.aiOff ? ' data-ai-opt-out="field" data-ai-field="' + e(f.name) + '"' : "") + ">");
                     f.find();
                     w("</div>");
                 }
@@ -1779,6 +1779,7 @@
             return {
                 name: at(field, "name"), align: at(field, "align"), headerStyle: headerField ? at(headerField, "container-style") : "", orderBy,
                 submit: !!(header && kids(header, "submit").length), findField, title: titleExpr(header), field,
+                aiOff: at(field, "ai-opt-out") === "true",
                 find: finds ? () => { fieldBoxHeader(headerField); } : null
             };
         });

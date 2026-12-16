@@ -20,6 +20,7 @@ use std::path::PathBuf;
 use crate::error::Error;
 
 pub mod blob;
+pub mod protected;
 pub mod source;
 pub mod textdiff;
 pub mod version;

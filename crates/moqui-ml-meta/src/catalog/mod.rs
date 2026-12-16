@@ -53,6 +53,9 @@
 //!   tokenizer's, the configs, `merges.txt`, a chat template): a pickle is refused (it is code). A weight file may say
 //!   how its script loads it, for the memory need: `only` (the tensors under a name prefix) and `quantize: false`
 //!   (dense, without the entry's `quantize`).
+//! - **`vision`**: a chat model's vision tower, one more file as those of `files` and optional: the model answers text
+//!   without it and sees images with it. It is never fetched with the model, but by a request of its own
+//!   ([`CatalogEntry::of_vision`]).
 //! - **`licence`** (`code`, `weights`), **`attribution`** (the credit the licence asks for) and an optional
 //!   **`notice`** (a publisher's request shown with the model) are required reading before a download.
 //! - **`languages`**, **`voices`** (`id`, optional `name`, `language`, `gender`), and for an embedder **`embedding`**
@@ -61,15 +64,15 @@
 //!   **`working_memory_mb`**: the working memory a session needs beyond its weights at the default context. A weight
 //!   file may say what its script loads it at where that is not `ec.ml.load`'s own rule (the dtype asked, else f32 on
 //!   a CPU and the file's on a GPU): `dtype` (always), `dtype_instead` (a dtype asked to the one loaded) and
-//!   `dtype_on` (with none asked, on a device class: `burn-cuda`), for the memory need on a GPU
+//!   `dtype_on` (with none asked, on a device class: `vulkan-integrated`), for the memory need on a GPU
 //!   (plans/archive/ML-Helper.md H-6).
 //! - **`family`** and **`devices`** (plans/archive/ML-Helper.md §2.2, H-6): the models of one family (`qwen3-asr`) are
 //!   variants of one model a binding may name by the family, resolved when a session opens: a variant for the GPU
 //!   (`devices` `["gpu"]` before one that also runs on a CPU) when the helper has one and it fits, else one for the
 //!   CPU. `devices` absent is both. A family is not a model's id, and its variants share a mode. **`keeps_up_on`**
 //!   (device classes as `dtype_on` names them; absent is every one): where a variant keeps up live
-//!   (plans/archive/ML-Helper.md H3, H7): a family passes over it on a device of another class (Qwen3-TTS on Burn's
-//!   Vulkan, `burn-vulkan`, is slower than real time), unless that leaves the family nothing. A binding of the model's own id runs it
+//!   (plans/archive/ML-Helper.md H3, H7): a family passes over it on a device of another class (one slower than real
+//!   time there), unless that leaves the family nothing. A binding of the model's own id runs it
 //!   anywhere.
 //! - **`settings_offered`** ([`offered`]): the settings of its `settings` an administrator may set on the Built-in
 //!   page, each with its type, range or choices and what it does, checked there before they reach the script.
@@ -157,8 +160,7 @@ pub struct FileLoad {
     /// A dtype asked for and the one the script loads at instead (Qwen3-TTS: f16 at f32, its code predictor overflows).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub dtype_instead: BTreeMap<String, String>,
-    /// With no dtype asked, the dtype the script loads at on a device class ([`DEVICE_CLASSES`]; Qwen3-TTS: f32 on
-    /// `burn-cuda`, where bf16 drifts its speech).
+    /// With no dtype asked, the dtype the script loads at on a device class ([`DEVICE_CLASSES`]).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub dtype_on: BTreeMap<String, String>,
 }
@@ -175,20 +177,9 @@ impl Default for FileLoad {
     }
 }
 
-/// The device classes a file's `dtype_on` and an entry's `keeps_up_on` name: candle's `cpu`, `cuda`, `metal`, `vulkan`
-/// (a discrete GPU) and `vulkan-integrated` (an integrated one, or any not discrete); Burn's `burn-cpu` (Flex),
-/// `burn-cuda` (CubeCL's CUDA, compiled at run time), `burn-vulkan` and `burn-metal`.
-pub const DEVICE_CLASSES: [&str; 9] = [
-    "cpu",
-    "cuda",
-    "metal",
-    "vulkan",
-    "vulkan-integrated",
-    "burn-cpu",
-    "burn-cuda",
-    "burn-vulkan",
-    "burn-metal",
-];
+/// The device classes a file's `dtype_on` and an entry's `keeps_up_on` name: `cpu`, `cuda`, `metal`, `vulkan` (a
+/// discrete GPU) and `vulkan-integrated` (an integrated one, or any not discrete).
+pub const DEVICE_CLASSES: [&str; 5] = ["cpu", "cuda", "metal", "vulkan", "vulkan-integrated"];
 
 /// A dtype as the catalog writes it (`f32`, `f16`, `bf16`), from any of the names scripts take (`float16`, `half`).
 pub fn dtype_name(dtype: &str) -> Option<&'static str> {
@@ -328,6 +319,8 @@ pub struct CatalogEntry {
     pub repository: Option<String>,
     pub revision: Option<String>,
     pub files: Vec<ModelFile>,
+    /// Its vision tower, which is optional.
+    pub vision: Option<ModelFile>,
     pub licence: Licence,
     pub attribution: String,
     pub notice: Option<String>,
@@ -362,7 +355,19 @@ impl CatalogEntry {
             .filter(|f| matches!(extension(&f.path).as_str(), "safetensors" | "gguf"))
     }
 
-    /// The bytes of all its files.
+    /// The entry with its vision tower for its only file: the store fetches, checks and measures it as a model of its
+    /// own in the same directory. `None` for a model that has none.
+    pub fn of_vision(&self) -> Option<CatalogEntry> {
+        let vision = self.vision.clone()?;
+        Some(CatalogEntry {
+            name: format!("{}, vision", self.name),
+            files: vec![vision],
+            vision: None,
+            ..self.clone()
+        })
+    }
+
+    /// The bytes of all its files, its vision tower not among them.
     pub fn download_bytes(&self) -> u64 {
         self.files.iter().map(|f| f.size).sum()
     }
@@ -550,6 +555,8 @@ struct RawEntry {
     #[serde(default)]
     revision: Option<String>,
     files: Vec<RawFile>,
+    #[serde(default)]
+    vision: Option<RawFile>,
     licence: Licence,
     attribution: String,
     #[serde(default)]
@@ -619,9 +626,14 @@ fn parse_entry(raw: &serde_json::Value, source: &str) -> Result<CatalogEntry, St
     if raw.files.is_empty() {
         return Err("no files".to_string());
     }
-    let mut files = Vec::with_capacity(raw.files.len());
+    if raw.vision.is_some() && mode != Mode::Chat {
+        return Err(format!("\"vision\" on a {mode} model: it is a chat model's"));
+    }
+    let mut files = Vec::with_capacity(raw.files.len() + 1);
     let mut paths = BTreeSet::new();
-    for file in raw.files {
+    // the tower is checked as the files are, and taken off them after
+    let has_vision = raw.vision.is_some();
+    for file in raw.files.into_iter().chain(raw.vision) {
         check_relative_path(&file.path).map_err(|e| format!("file '{}': {e}", file.path))?;
         check_file_kind(&file.path, file.size).map_err(|e| format!("file '{}': {e}", file.path))?;
         check_dtype_rules(&file).map_err(|e| format!("file '{}': {e}", file.path))?;
@@ -677,6 +689,10 @@ fn parse_entry(raw: &serde_json::Value, source: &str) -> Result<CatalogEntry, St
             },
         });
     }
+    let vision = if has_vision { files.pop() } else { None };
+    if let Some(file) = vision.as_ref().filter(|f| extension(&f.path) != "gguf") {
+        return Err(format!("vision '{}': it is a GGUF", file.path));
+    }
     if raw.licence.code.trim().is_empty() || raw.licence.weights.trim().is_empty() {
         return Err("licence needs both code and weights".to_string());
     }
@@ -723,6 +739,7 @@ fn parse_entry(raw: &serde_json::Value, source: &str) -> Result<CatalogEntry, St
         repository: raw.repository,
         revision: raw.revision,
         files,
+        vision,
         licence: raw.licence,
         attribution: raw.attribution,
         notice: raw.notice,

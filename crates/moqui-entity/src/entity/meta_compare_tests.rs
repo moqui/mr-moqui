@@ -35,7 +35,11 @@ fn made_catalog(entity: &EntityDefinition, model: &EntityModel, dialect: &Dialec
     }
     table.indexes.push(CatalogIndex {
         name: format!("{}_pkey", table.name),
-        columns: vec!["enum_id".to_string()],
+        columns: entity
+            .pk_field_names()
+            .iter()
+            .map(|f| super::column_of(entity, dialect, f))
+            .collect(),
         unique: true,
         primary: true,
         valid: true,
@@ -225,4 +229,57 @@ fn the_diff_is_a_map_of_camel_case_lists() {
         table["missingColumns"],
         moqui_lib::object::Value::List(vec![moqui_lib::object::Value::string("enum_code")])
     );
+}
+
+#[test]
+fn existing_index_names_do_not_hide_a_changed_key_or_uniqueness() {
+    let diff = compared(
+        |catalog, entity, _| {
+            let table = table(catalog, entity);
+            table.indexes.retain(|index| !index.primary);
+            let index = table.indexes.first_mut().unwrap();
+            index.unique = !index.unique;
+        },
+        |dialect| dialect.use_foreign_key_indexes = true,
+    );
+    assert!(!diff.is_empty());
+    assert!(diff.missing_indexes.is_empty());
+    assert_eq!(diff.changed_indexes.len(), 2, "{diff:#?}");
+    let pk = &diff.changed_indexes[0];
+    assert!(pk.primary);
+    assert_eq!(pk.expected_columns, ["enum_id"]);
+    assert!(pk.actual_columns.is_empty());
+    let index = &diff.changed_indexes[1];
+    assert_ne!(index.expected_unique, index.actual_unique);
+    assert_eq!(index.expected_columns, index.actual_columns);
+}
+
+#[test]
+fn a_reordered_key_and_a_reordered_index_keep_their_names() {
+    let facade = testing::open();
+    facade
+        .with_entity("moqui.basic.LocalizedEntityField", |entity, dialect, model| {
+            let mut entity = entity.clone();
+            entity.indexes.push(moqui_db::model::IndexDefinition {
+                name: "ByField".into(),
+                unique: false,
+                fields: vec!["fieldName".into(), "entityName".into()],
+            });
+            let mut catalog = made_catalog(&entity, model, dialect);
+            let table = table(&mut catalog, &entity);
+            for index in &mut table.indexes {
+                if index.primary || index.name == "byfield" {
+                    index.columns.reverse();
+                }
+            }
+            let mut diff = TableDiff::default();
+            super::diff_indexes(&entity, dialect, table, &mut diff);
+            assert!(diff.missing_indexes.is_empty());
+            assert_eq!(diff.changed_indexes.len(), 2, "{diff:#?}");
+            assert!(diff.changed_indexes[0].primary);
+            assert_eq!(diff.changed_indexes[1].actual_columns, ["entity_name", "field_name"]);
+            assert_eq!(diff.changed_indexes[1].expected_columns, ["field_name", "entity_name"]);
+            Ok(())
+        })
+        .unwrap();
 }

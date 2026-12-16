@@ -49,7 +49,7 @@ fn bed() -> Bed {
 fn task(bed: &Bed, run_id: &str, status_id: &str) {
     let mut row = bed.facade.make_value("moqui.agent.AgentRun").unwrap();
     for (field, text) in [
-        ("runId", run_id),
+        ("agentRunId", run_id),
         ("conversationId", "conv-follow"),
         ("userId", "follower"),
         ("surfaceEnumId", "AgsfA2a"),
@@ -62,7 +62,7 @@ fn task(bed: &Bed, run_id: &str, status_id: &str) {
 
 fn stored(bed: &Bed, run_id: &str, seq: i64, event_type: &str, payload: &Json) {
     let mut event = bed.facade.make_value(run::events::RUN_EVENT).unwrap();
-    event.set("runId", Value::string(run_id));
+    event.set("agentRunId", Value::string(run_id));
     event.set("eventSeq", Value::I64(seq));
     event.set("eventType", Value::string(event_type));
     event.set("payloadJson", Value::string(payload.to_string()));
@@ -137,7 +137,7 @@ fn a_gap_the_hub_missed_is_filled_from_the_database_in_order() {
                 (4, "run.done", json!({})),
             ] {
                 let mut event = facade.make_value(run::events::RUN_EVENT).unwrap();
-                event.set("runId", Value::string("follow-gap"));
+                event.set("agentRunId", Value::string("follow-gap"));
                 event.set("eventSeq", Value::I64(seq));
                 event.set("eventType", Value::string(event_type));
                 event.set("payloadJson", Value::string(payload.to_string()));

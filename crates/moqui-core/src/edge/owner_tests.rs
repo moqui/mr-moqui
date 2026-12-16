@@ -61,7 +61,7 @@ fn a_dedicated_edge_node_s_items_are_its_only_paired_node_s() {
     assert!(err.message().contains("no local node is paired"), "{}", err.message());
     let mut client = facade.make_value("moqui.edge.EdgeClient").unwrap();
     client.set("pairedNodeId", Value::string("local-e"));
-    client.set("keyFingerprint", Value::string("ab"));
+    client.set("keyHash", Value::string("ab"));
     client.set("statusId", Value::string("EdgeClientActive"));
     client.create(&facade).unwrap();
     assert_eq!(current(ctx.factory()).unwrap(), Owner::paired("local-e"));
@@ -79,7 +79,7 @@ fn several_pairings_need_the_items_scope() {
     for node in ["local-a", "local-b"] {
         let mut client = facade.make_value("moqui.edge.EdgeClient").unwrap();
         client.set("pairedNodeId", Value::string(node));
-        client.set("keyFingerprint", Value::string("ab"));
+        client.set("keyHash", Value::string("ab"));
         client.set("statusId", Value::string("EdgeClientActive"));
         client.create(&facade).unwrap();
     }

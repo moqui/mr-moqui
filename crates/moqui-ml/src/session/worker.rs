@@ -33,7 +33,7 @@ use quickjs_oxide::engine::api::core::{
 };
 
 use super::convert::{
-    exception_text, f32s_to_js, get, i16s_to_js, js_array, js_f32s, js_to_json, json_to_js, kind_of, string,
+    exception_text, f32s_to_js, get, i16s_to_js, js_array, js_f32s, js_to_json, json_to_js, kind_of, set_files, string,
     texts_to_js, type_error, Scale,
 };
 use super::reply::{Reply, Sent};
@@ -232,6 +232,8 @@ pub(super) struct Start {
     /// session's calls one at a time.
     pub batch: usize,
     pub logger: ScriptLogger,
+    /// Its engine's `ml@map-weights` ([`MlEnv::map_weights`]).
+    pub map_weights: bool,
     /// Called after a release with whether the session can serve again.
     pub released: Released,
 }
@@ -248,6 +250,8 @@ struct Loaded {
     script: ObjectRef,
     model: Value,
     stream: Option<ObjectRef>,
+    /// The files its load left out ([`checked_source`]).
+    left_out: Vec<String>,
     runtime: Runtime,
 }
 
@@ -257,7 +261,7 @@ struct Loaded {
 pub(super) fn run(
     mut start: Start,
     control: Arc<Control>,
-    loaded: Sender<Result<usize, SessionError>>,
+    loaded: Sender<Result<LoadedAs, SessionError>>,
     inbox: Receiver<ToWorker>,
 ) {
     quickjs_oxide::engine::api::core::declare_thread_stack(STACK);
@@ -273,7 +277,10 @@ pub(super) fn run(
             if start.batch > 0 {
                 start.batch = places_of(&session, start.batch);
             }
-            let _ = loaded.send(Ok(start.batch));
+            let _ = loaded.send(Ok(LoadedAs {
+                places: start.batch,
+                mapped_bytes: mapped_of(&session),
+            }));
             session
         }
         Ok(Ok(_)) => {
@@ -398,15 +405,26 @@ pub(super) fn sha256_hex(bytes: &[u8]) -> String {
 
 /// The checks before anything runs: the catalog's hashes of the model's files (memoized by file identity, so a file
 /// copied in by hand is checked once before its first use), and the script's confirmed hash.
-fn checked_source(start: &Start) -> Result<String, ErrorKind> {
+///
+/// A vision tower that is not the catalog's is logged and named, for the load to leave out: the model answers text
+/// without it.
+fn checked_source(start: &Start) -> Result<(String, Vec<String>), ErrorKind> {
+    let mut left_out = Vec::new();
     for (file, expected) in &start.file_sha256 {
         let path = start.dir.join(file);
-        let actual = crate::store::sha256_memo(&path).map_err(|e| ErrorKind::Load(e.to_string()))?;
-        if !actual.eq_ignore_ascii_case(expected) {
-            return Err(ErrorKind::Load(format!(
-                "{file}: SHA-256 {actual} is not the catalog's {expected}; verify the model"
-            )));
+        let why = match crate::store::sha256_memo(&path) {
+            Ok(actual) if actual.eq_ignore_ascii_case(expected) => continue,
+            Ok(actual) => format!("{file}: SHA-256 {actual} is not the catalog's {expected}; verify the model"),
+            Err(error) => error.to_string(),
+        };
+        if !moqui_ml_proto::types::is_tower(file) {
+            return Err(ErrorKind::Load(why));
         }
+        (start.logger)(
+            LogLevel::Error,
+            &format!("the vision tower is left out, so the model sees no images: {why}"),
+        );
+        left_out.push(file.clone());
     }
     let shown = start.script.display();
     let bytes = std::fs::read(&start.script).map_err(|e| ErrorKind::Load(format!("{shown}: {e}")))?;
@@ -419,11 +437,12 @@ fn checked_source(start: &Start) -> Result<String, ErrorKind> {
             )));
         }
     }
-    String::from_utf8(bytes).map_err(|e| ErrorKind::Load(format!("{shown}: {e}")))
+    let source = String::from_utf8(bytes).map_err(|e| ErrorKind::Load(format!("{shown}: {e}")))?;
+    Ok((source, left_out))
 }
 
 fn load(start: &Start, control: &Arc<Control>) -> Result<Loaded, ErrorKind> {
-    let source = checked_source(start)?;
+    let (source, left_out) = checked_source(start)?;
     let options = RuntimeOptions {
         heap: HeapLimits {
             max_bytes: start.heap_bytes,
@@ -437,6 +456,7 @@ fn load(start: &Start, control: &Arc<Control>) -> Result<Loaded, ErrorKind> {
         device: start.device.clone(),
         logger: Arc::clone(&start.logger),
         lib_roots: start.lib_roots.clone(),
+        map_weights: start.map_weights,
     };
     js::install(&mut context, env).map_err(|e| ErrorKind::Load(format!("installing ec: {e}")))?;
     let filename = start.script.display().to_string();
@@ -449,12 +469,13 @@ fn load(start: &Start, control: &Arc<Control>) -> Result<Loaded, ErrorKind> {
             kind_of(&mut context.clone(), &value)
         )));
     };
-    let model = call_load(&runtime, &context, &script, start, control)?;
+    let model = call_load(&runtime, &context, &script, start, &left_out, control)?;
     Ok(Loaded {
         context,
         script,
         model,
         stream: None,
+        left_out,
         runtime,
     })
 }
@@ -465,12 +486,13 @@ fn call_load(
     context: &Context,
     script: &ObjectRef,
     start: &Start,
+    left_out: &[String],
     control: &Control,
 ) -> Result<Value, ErrorKind> {
     let filename = start.script.display().to_string();
     let mut cx = context.clone();
     let load = function(&mut cx, script, "load").map_err(|e| ErrorKind::Load(format!("{filename}: {e}")))?;
-    let weights = weights_value(&mut cx, start).map_err(ErrorKind::Load)?;
+    let weights = weights_value(&mut cx, start, left_out).map_err(ErrorKind::Load)?;
     let conf = json_to_js(&mut cx, &start.settings).map_err(ErrorKind::Load)?;
     let model = cx
         .call(&load, Value::Object(script.clone()), &[weights, conf])
@@ -493,6 +515,29 @@ fn places_of(session: &Loaded, asked: usize) -> usize {
         .map_or(asked, |n| n as usize)
 }
 
+/// What a loaded model says of itself to the engine ([`run`]'s first answer).
+pub(super) struct LoadedAs {
+    /// The sessions it holds at once ([`places_of`]).
+    pub places: usize,
+    /// What its load mapped from its files, when its model says (`mapped_bytes`: Qwen4's, from the plan it loaded
+    /// with); `None` keeps the engine's figure from the files' headers.
+    pub mapped_bytes: Option<u64>,
+}
+
+/// The loaded model's `mapped_bytes`, when it gives a number.
+fn mapped_of(session: &Loaded) -> Option<u64> {
+    let mut cx = session.context.clone();
+    get(&mut cx, &session.model, "mapped_bytes")
+        .ok()
+        .and_then(|value| match value {
+            Value::Int(n) => Some(f64::from(n)),
+            Value::Float(f) => Some(f),
+            _ => None,
+        })
+        .filter(|n| n.is_finite() && *n >= 0.0)
+        .map(|n| n as u64)
+}
+
 /// A fresh model state for the next caller: `reset(model)` when the script has it, else `load` again (cheap by the
 /// contract: the weights are the process's already).
 fn reset(session: &mut Loaded, start: &Start, control: &Control) -> Result<(), ErrorKind> {
@@ -512,7 +557,14 @@ fn reset(session: &mut Loaded, start: &Start, control: &Control) -> Result<(), E
         }
         return Ok(());
     }
-    session.model = call_load(&session.runtime, &session.context, &session.script, start, control)?;
+    session.model = call_load(
+        &session.runtime,
+        &session.context,
+        &session.script,
+        start,
+        &session.left_out,
+        control,
+    )?;
     Ok(())
 }
 
@@ -526,9 +578,9 @@ fn error_text(js: &mut impl Js, control: &Control, err: RuntimeError) -> String 
 /// `{dir, files: {"<relative path>": "<absolute path>"}, working_bytes}`: the model's directory and its files by the
 /// catalog's names, which `ec.ml.load` and `ec.ml.tokenizer` open (only inside `dir`), and the working memory its
 /// admission counted (what a chat script keeps its conversations' caches within).
-fn weights_value(js: &mut impl Js, start: &Start) -> Result<Value, String> {
+fn weights_value(js: &mut impl Js, start: &Start, left_out: &[String]) -> Result<Value, String> {
     let mut files = serde_json::Map::new();
-    for file in &start.files {
+    for file in start.files.iter().filter(|file| !left_out.contains(file)) {
         files.insert(
             file.clone(),
             serde_json::Value::String(start.dir.join(file).display().to_string()),
@@ -634,7 +686,7 @@ fn call(
         }
         _ => {
             let callable = function(&mut cx, &script, request.function()).map_err(contract)?;
-            let args = arguments(&mut cx, &request, options, model).map_err(contract)?;
+            let args = arguments(&mut cx, &request, options, model, None).map_err(contract)?;
             (callable, Value::Object(script), args)
         }
     };
@@ -729,6 +781,7 @@ fn arguments(
     request: &Request,
     options: &serde_json::Value,
     model: Value,
+    time: Option<Duration>,
 ) -> Result<Vec<Value>, String> {
     let opts = |cx: &mut Context, own: serde_json::Value| json_to_js(cx, &merged(options, own));
     Ok(match request {
@@ -760,8 +813,28 @@ fn arguments(
             string(cx, text)?,
             opts(cx, serde_json::json!({"voice": voice, "rate": rate}))?,
         ],
-        Request::Generate { messages, options: own } => {
-            vec![model, json_to_js(cx, messages)?, opts(cx, own.clone())?]
+        Request::Generate {
+            messages,
+            options: own,
+            images,
+        } => {
+            // checked here for every caller: the helper's API, the protocol and this process
+            moqui_ml_proto::image::check(images.iter().map(Vec::len))?;
+            moqui_ml_proto::image::check_parts(messages, images.len())?;
+            let mut own = merged(options, own.clone());
+            if let Some(own) = own.as_object_mut() {
+                // the images are the request's files alone, never what its options say, and the time it has the worker's
+                own.remove("images");
+                own.remove("time_ms");
+                if let Some(time) = time {
+                    own.insert("time_ms".to_string(), serde_json::json!(time.as_millis() as u64));
+                }
+            }
+            let options = json_to_js(cx, &own)?;
+            if !images.is_empty() {
+                set_files(cx, &options, "images", images)?;
+            }
+            vec![model, json_to_js(cx, messages)?, options]
         }
         Request::Labels | Request::Voices | Request::Info => vec![model],
         Request::Push { .. } | Request::Finish => Vec::new(),

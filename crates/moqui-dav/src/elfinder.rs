@@ -43,6 +43,12 @@ use moqui_core::extension::RustServiceFn;
 use moqui_core::rust_service;
 use moqui_core::web::multipart::UploadedFile;
 
+/// Refuse to change a file where nothing may be changed: the resource facade does so itself, a file of the disk here.
+fn not_fenced(location: &str) -> Result<(), LibError> {
+    moqui_core::entity::fence::check_effect(moqui_core::entity::fence::Effect::Resource, location)
+        .map_err(|err| LibError::new(err.to_string()))
+}
+
 #[cfg(test)]
 const RUN_COMMAND: &str = "org.moqui.resource.ElFinderServices.run#Command";
 /// The error for a target that does not decode or that leaves the volume.
@@ -485,6 +491,7 @@ impl Connector {
 
     /// One file or empty directory, as `ResourceReference.delete`. The root of a `dbresource` volume is not deleted.
     fn delete_entry(&self, entry: &Entry) -> Result<bool, LibError> {
+        not_fenced(&entry.location)?;
         match &entry.store {
             Store::File(path) => Ok(if std::fs::symlink_metadata(path).is_ok_and(|meta| meta.is_dir()) {
                 std::fs::remove_dir(path).is_ok()
@@ -501,6 +508,7 @@ impl Connector {
     }
 
     fn make_directory(&self, dir: &Entry, name: &str) -> Result<Entry, LibError> {
+        not_fenced(&dir.location)?;
         let entry = self.child(dir, name);
         match &entry.store {
             Store::File(path) => {
@@ -514,6 +522,7 @@ impl Connector {
     }
 
     fn make_file(&self, dir: &Entry, name: &str) -> Result<Entry, LibError> {
+        not_fenced(&dir.location)?;
         let entry = self.child(dir, name);
         match &entry.store {
             Store::File(path) => {
@@ -529,6 +538,7 @@ impl Connector {
     }
 
     fn put_bytes(&self, entry: &Entry, bytes: &[u8]) -> Result<(), LibError> {
+        not_fenced(&entry.location)?;
         match &entry.store {
             Store::File(path) => std::fs::write(path, bytes).map_err(|err| io_error(&entry.location, &err)),
             Store::Facade => with_resources(|resources| resources.write_bytes(&entry.location, bytes)),
@@ -537,6 +547,7 @@ impl Connector {
 
     /// An uploaded file, streamed to storage that takes it as it is read.
     fn put_upload(&self, entry: &Entry, file: &UploadedFile) -> Result<(), LibError> {
+        not_fenced(&entry.location)?;
         match &entry.store {
             Store::Facade => with_resources(|resources| {
                 resources.write_from(&entry.location, &mut file.reader()?, Some(file.size()))
@@ -567,6 +578,7 @@ impl Connector {
     }
 
     fn move_to(&self, entry: &Entry, new_location: &str) -> Result<(), LibError> {
+        not_fenced(&entry.location)?;
         match &entry.store {
             Store::File(path) => {
                 let Store::File(new_path) = self.entry(new_location)?.store else {

@@ -1,5 +1,10 @@
 # Qwen4-35B-A3B on the built-in engine
 
+2026-12-14: two 3 bit files run on a Mac's GPU: ISTA-DASLab's GSQ-RCO IQ3_S, in 5 GB less than UD-IQ4_NL, and
+UD-Q3_K_XL, in 2 GB less (§7, "A 3 bit file").
+
+2026-12-13: §7 plans more quantizations: 2 to 3 bits, UD-Q6_K_XL and Q8_0, and an NVFP4 spike before any NVFP4 work, with safetensors loading as its own objective.
+
 Status 2026-12-11: the spike's S0 to S2 are done. On candle (at moqui's fork) the whole text model runs on the CPU
 and on one 16 GB GPU with the rest of the experts on the CPU, and it agrees with llama.cpp. The user's decision that
 day: commit to this path for the 30B class Assist model
@@ -711,3 +716,413 @@ agent's work. What stays open for Qwen4 itself, by what it would buy:
 - **Elsewhere.** One 16 GB GPU with the experts that do not fit on the CPU, and the CPU alone are
   placed by the plan but not measured since S3; the M1 Pro's Metal is built
   ([Qwen4-Metal](Qwen4-Metal.md)); the engram's row cache on a slower disk.
+
+## 7. More quantizations (the user, 2026-12-13)
+
+The user asked what it takes to run Qwen4 at more quantizations:
+- 2 and 3 bits, for smaller machines;
+- UD-Q6_K_XL, a step up from 4 bits where there is the GPU memory or RAM (going from 6 to 8 bits gains less);
+- Q8, for good measure;
+- NVFP4, on recent enough CUDA.
+
+### The files
+
+Unsloth's repository (read 2026-12-13) has 23 GGUF variants, from UD-IQ1_S (21.3 GB) to BF16 (112.8 GB). Each variant
+is a body plus an engram shard, and the engram shard is one of three files shared across variants:
+- IQ4_NL (11.5 GB) for UD-IQ1_S to UD-Q4_K_XL;
+- Q5_1 (15.4 GB) for the Q5s;
+- Q8_0 (21.8 GB) for UD-Q6_K, UD-Q6_K_XL, UD-Q8_K_XL and Q8_0.
+
+A BF16 engram (41 GB) is in `engram/`, and the model card says engrams can be mixed and matched. The `MTP/` folder has
+the drafting layer alone at several types, but every body already carries its own.
+
+The types below were read from each variant's GGUF header, fetched by an HTTP range request. Sizes are the bodies alone,
+in GB. Of the routed experts, layer 41 (MTP) is left out.
+
+| Variant | Body | Engram | Experts, gate and up | Experts, down | Dense |
+|---|---:|---|---|---|---|
+| UD-IQ2_XXS | 11.9 | IQ4_NL | IQ2_XXS, IQ2_XS, IQ2_S | IQ2_XS, IQ2_S, IQ3_XXS | Q6_K, Q4_K, Q8_0 |
+| UD-IQ2_M | 15.1 | IQ4_NL | IQ2_S, IQ3_XXS | IQ3_XXS, IQ3_S | Q8_0, Q6_K, Q4_K |
+| UD-Q2_K_XL | 16.2 | IQ4_NL | IQ3_XXS | IQ3_S, IQ4_XS | Q8_0, Q5_K |
+| UD-IQ3_XXS | 17.2 | IQ4_NL | IQ3_XXS, IQ3_S, IQ4_XS | IQ3_S, IQ4_XS, Q4_K | Q8_0, Q6_K |
+| UD-IQ3_S | 18.3 | IQ4_NL | IQ3_XXS, IQ3_S, IQ4_XS | IQ3_S, IQ4_XS, Q4_K | Q6_K, Q5_K (embedding Q5_K) |
+| UD-Q3_K_XL | 19.4 | IQ4_NL | IQ3_S, IQ4_XS | Q4_K | Q8_0 |
+| UD-IQ4_XS | 20.5 | IQ4_NL | IQ4_XS | Q4_K | Q8_0, Q6_K, Q5_K |
+| UD-IQ4_NL (in use on the Mac) | 21.6 | IQ4_NL | IQ4_XS, Q4_K | Q4_K, Q5_K | Q8_0 (embedding IQ4_NL) |
+| UD-Q4_K_XL (in use) | 24.7 | IQ4_NL | Q4_K, Q5_K | Q5_K, Q6_K | Q8_0 |
+| UD-Q5_K_XL | 27.8 | Q5_1 | Q5_K, Q6_K | Q6_K | Q8_0 |
+| UD-Q6_K_XL | 30.5 | Q8_0 | Q6_K | Q6_K | Q8_0 (embedding Q8_0) |
+| Q8_0 | 38.2 | Q8_0 | Q8_0 | Q8_0 | Q8_0 (PLE key and value Q8_0) |
+| UD-Q8_K_XL | 40.5 | Q8_0 | Q8_0 | Q8_0 | BF16 |
+
+- "UD-Q2_K_XL" and "UD-Q3_K_XL" are i-quants under those names: no Q2_K or Q3_K tensor is in any of these files.
+- UD-IQ1_M adds IQ1_M, and UD-IQ1_S adds IQ1_S. Both are out of scope (below); IQ1_M itself came in on 2026-12-14, for
+  the two tensors of DASLab's 3 bit files that use it.
+- The indexer's projections and the PLE's key and value are BF16, and the PLE convolution is F16, in every variant but
+  Q8_0.
+
+Where each fits, by the placement plan's sizes (§5):
+- **UD-IQ2_XXS:** whole on one 16 GB GPU, or a machine with about 16 GB of RAM and no GPU, with the engram on disk.
+- **UD-IQ2_M:** a 16 GB GPU with a few experts on the CPU.
+- **UD-Q3_K_XL:** whole on a 24 GB GPU, and leaves the 32 GB Mac more room than IQ4_NL does.
+- **UD-Q6_K_XL:** two 16 GB GPUs with some experts on the CPU (30.5 GB of body), or a 48 GB GPU or Mac.
+- **Q8_0:** a 48 GB GPU, or two 24 GB GPUs, or more experts on the CPU of a box with the RAM.
+
+### What each needs
+
+- **UD-Q6_K_XL and the Q8s: types we have.** Q6_K, Q8_0 and BF16 already have kernels on every device. The work is
+  in the paths around them:
+  - *Q8_0 experts.* CUDA's `indexed_moe_forward` is wrong for Q8_0 experts (§4, gotchas). Route them through MMQ and
+    the decode mat-vec, or fix it. The CPU's expert-major `moe_x86` kernel has the K-quants only, so add a Q8_0 layout
+    for CPU decode. UD-Q6_K_XL's experts are all Q6_K, which both paths have.
+  - *The Q8_0 engram.* Its rows are 136 bytes against IQ4_NL's 72. `EngramTable` is generic over the type (its tests
+    cover Q8_0, IQ4_NL and F16). `RowCache`'s sizing and the 256 MB knee are measured on IQ4_NL rows, so check both at
+    136 bytes. Test the Q5_1 engram too, for UD-Q5_K_XL.
+  - *UD-Q8_K_XL's BF16 dense weights* are slow on a CPU without native BF16. Q8_0 is smaller (38.2 against 40.5 GB) and
+    all one type, so it goes first. UD-Q8_K_XL is offered only if the quality check below shows a gain.
+  - *Placement.* `ModelSizes` reads the header, so the plan covers the new files without changes. Measure UD-Q6_K_XL
+    and Q8_0 on the reference box: split, with the experts that do not fit on the CPU.
+- **2 and 3 bits: new types** (the user, 2026-12-13: down to IQ2_XXS, no IQ1).
+  - The new types are IQ3_XXS, IQ3_S, IQ2_XXS, IQ2_XS and IQ2_S. For each, in the fork:
+    - the `GgmlDType` and its block layout, with ggml's grid and sign tables;
+    - dequantization;
+    - CPU dot products against Q8_K activations: AVX2 with runtime dispatch, as mr-moqui builds generic x86-64 (§4),
+      and NEON;
+    - CUDA's decode mat-vec, MMQ and MoE MMQ;
+    - Vulkan's `mul_mat_vec`, `mul_mm` and `mul_mat_id` (ggml-vulkan has the shaders, and adding a type to the
+      generator's list costs only size, [Candle-Vulkan](Candle-Vulkan.md) §3);
+    - Metal, with the agent doing the Metal kernels.
+  - Keep the new types off the x86 repack, as Q8_0 is kept off it.
+  - The CPU expert paths (`moe_swiglu_cpu`, `moe_x86`) need them, because a partial offload keeps some experts on the
+    CPU.
+  - IQ4_XS on CUDA comes into this too. The IQ4_NL file's experts have run on the CPU only (§5), and UD-Q3_K_XL,
+    UD-IQ3_XXS and UD-IQ4_XS carry IQ4_XS experts. The fork's MMQ has IQ4 types, but check the decode mat-vec and the
+    MoE paths.
+  - Checks:
+    - dequantization byte-exact against ggml's on real blocks;
+    - each dot product against dequantization times f32;
+    - `agrees_with_llama_cpp` and `agrees_on_cuda` on UD-IQ2_XXS and UD-Q3_K_XL;
+    - for the other CPU models, the `chat` timings_of_the_real_ggufs.
+- **NVFP4.** The user, 2026-12-13:
+  - Test with a file someone else has made. Recommend none in the catalog unless a reputable quant turns up.
+  - First, a spike (QV4) measures NVFP4 against the UD-Q4_K_XL and UD-IQ4_NL files we run, to see whether it is worth
+    supporting at all. It may be worth it for accuracy over IQ4 even at the same speed, but that is talked of more than
+    shown.
+  - If loading the published safetensors directly saves a repack or a conversion, do that. Straight safetensors
+    loading is its own objective (QV5).
+  - Files that follow their own `quant_algo` (W4A4 where the checkpoint says so, W4A16 otherwise) stand from the
+    first answer.
+  - *The releases* (read 2026-12-13). Every one is safetensors and mixed-precision. None is from Qwen or NVIDIA, and
+    all target vLLM. The GGUF NVFP4 repositories on Hugging Face are individuals' uploads, most of them fine-tunes
+    ("heretic", "abliterated" and the like).
+
+    | Repository | Total GB | Experts | Attention, shared expert | Engram | Quality published |
+    |---|---:|---|---|---|---|
+    | RedHatAI/Qwen4-35B-A3B-NVFP4 | 65.1 | NVFP4 W4A4, GPTQ (llm-compressor, 1,024 calibration samples) | FP8 W8A8 | BF16 | Against BF16: GPQA Diamond 83.8 / 82.3, MMLU 90.5 / 90.2, SWE-bench Verified 74.8 / 74.8, DeepSWE 54.0 / 63.7 |
+    | kenwaylabs/Qwen4-35B-A3B-NVFP4 | 44.9 | NVFP4 W4A4 | NVFP4 W4A4 | FP8 | Against BF16: 977 against 995 of 1,206 questions; mean KL divergence 0.108 on Wikitext-2 (its FP8-attention sibling 0.053) |
+    | IteraCompute/Qwen4-35B-A3B-NVFP4 | 46.9 | NVFP4 W4A16 (minmax, no calibration) | BF16 | FP8 | None |
+    | MJPansa/Qwen4-35B-A3B-NVFP4-QAD | 44.0 | NVFP4 W4A4, quantization-aware distillation | MXFP8 (shared expert BF16) | FP8 | Own benchmarks, no BF16 run |
+    | local-inference-lab/Qwen4-35B-A3B-NVFP4 | 34.3 | NVFP4 W4A4, QAD, marked work in progress | MXFP8 | NVFP4 | None |
+
+    - Their bodies come to about 23 to 26 GB, close to UD-Q4_K_XL's 24.7.
+    - RedHatAI's is the reputable candidate: Red Hat AI, a published recipe, and evals against BF16. It is the only one
+      the catalog might offer, and only if the spike supports it.
+    - Each release mixes other formats around the NVFP4 experts: FP8 W8A8, MXFP8, and an FP8 or BF16 engram. Support
+      for a file therefore takes those formats too, not only NVFP4.
+  - *The format, as GGUF.* GGML type 40 is 64 weights in 36 bytes: four UE4M3 scales, one for each 16 weights, and 32
+    bytes of E2M1 nibbles, about 4.5 bits a weight. Each tensor has a per-tensor scale (`<name>.scale`), and W4A4
+    tensors also have an activation scale (`<name>.input_scale`). llama.cpp's converter reads ModelOpt's and
+    compressed-tensors' NVFP4 and FP8 (`conversion/base.py`: `_repack_nvfp4`, `_tag_prec_a4`, the FP8 scales). It
+    reorders the weights and scales into those blocks.
+  - *The format, as published.* compressed-tensors keeps the nibbles (`weight_packed`), the E4M3 scales
+    (`weight_scale`) and the global scale as separate tensors, and ModelOpt does likewise.
+    - Kernels that read that split layout need no repack at all: the file maps as it is.
+    - Otherwise the loader rearranges the blocks in memory at load time, a pass over about 20 GB, with no file
+      written.
+  - *Kernels.*
+    - CUDA: the dequantization and the decode mat-vec run on any GPU. On consumer Blackwell (sm_120 and sm_121; both
+      cards here are sm_120), MMQ uses the block-scaled FP4 MMA (`mma.sync … kind::mxf4nvf4.block_scale`).
+    - That instruction needs an arch-specific build. llama.cpp adds `120a-real` and `121a-real`, while candle-kernels
+      builds for the detected compute capability.
+    - A W4A4 tensor's activations are quantized to NVFP4 on the fly with its input scale, on Blackwell only.
+    - The CPU path is needed too, for the experts a partial offload leaves on the CPU.
+    - Vulkan and Metal: llama.cpp has both (`dequant_nvfp4.comp`, the Metal `mul_mv` and `mul_mm`), so a file runs
+      anywhere. Speed matters only on Blackwell.
+    - FP8 E4M3 W8A8 for RedHatAI's attention: FP8 MMA on Ada and Blackwell, dequantization elsewhere.
+  - *Quality.* W4A4 adds activation error, against the user's preference elsewhere for accuracy (f32 accumulation on
+    Vulkan, [Candle-Vulkan](Candle-Vulkan.md) §5). IteraCompute's W4A16 file in the spike isolates what the 4-bit
+    activations cost.
+
+**QV4, the NVFP4 spike, on llama.cpp.** It needs no kernels of ours. The question it answers: is NVFP4 better than the
+4-bit GGUFs we run, in accuracy, in speed, or in both?
+- *Files.*
+  - NVFP4: RedHatAI's, kenwaylabs' and IteraCompute's, which download as 157 GB. /mnt/bigdisk has 442 GB free; delete
+    them after.
+  - GGUF controls: UD-Q4_K_XL and UD-IQ4_NL (on disk), and UD-Q5_K_XL and UD-Q6_K_XL as the upper anchors, which
+    show whether NVFP4 lands nearer 4 bits or 5.
+- *Convert* each NVFP4 release with llama.cpp's converter (`qwen4exp`). A mix that does not convert (MXFP8, an FP8
+  engram) is a finding in itself, and is noted.
+  - Check that the CUDA build has `120a`, so that the FP4 MMA runs.
+  - Pairing a converted body with Unsloth's IQ4_NL engram is also a finding: the same tensor names and hash settings?
+    It would cut the engram difference out of the comparison.
+- *Accuracy.* `llama-perplexity --kl-divergence` on one fixed text: Wikitext-2's test set, plus the repo's prose and
+  code as used for the engram (§5).
+  - The base logits come from Q8_0 (60 GB). BF16 (113 GB) does not fit in RAM on this box, though a check run of a
+    few chunks can show whether Q8_0 is a fair reference.
+  - Record, for each file: mean and 99th-percentile KL divergence, same top token %, perplexity, and body and engram
+    sizes.
+- *Assist.* The tools eval (`--agents`, at `high`, 3 runs) through `llama-server` as a `chat-completions` endpoint:
+  UD-Q4_K_XL and the best NVFP4 file, both through the same server. If `llama-server` cannot read Qwen4's XML tool
+  calls, say so and leave this step out.
+- *Speed.* `llama-bench -p 512 -n 128 -r 3 -t 12` with both cards split, and on the 5070 Ti with the experts that do
+  not fit on the CPU, at the same budget as the GGUF controls ([Candle-Vulkan](Candle-Vulkan.md) §2 has the
+  UD-Q4_K_XL baselines). W4A4 on the FP4 MMA should help prompts most; decode depends on bytes, which are about level.
+- *Outcome.* The numbers go in this section, and the user decides: support NVFP4 (QV5 and QV6), support it for
+  accuracy alone, or park it.
+
+### A 3 bit file for the 32 GB Mac (measured 2026-12-14)
+
+The user asked for two candidates against UD-IQ4_NL, compared on llama.cpp before any kernels: Unsloth's UD-Q3_K_XL, and
+the IQ3_S build of ISTA-DASLab's GSQ-RCO GGUFs (`ISTA-DASLab/Qwen4-35B-A3B-GSQ-RCO-GGUF` at `5ad37d06`, with its Q8_0
+n-gram table). All on the M1 Pro, llama.cpp e43fe3b, each file whole on Metal and its engram on disk.
+
+| | UD-IQ4_NL | UD-Q3_K_XL | GSQ-RCO IQ3_S |
+|---|---:|---:|---:|
+| Body | 21.6 GB | 19.4 GB | 16.6 GB |
+| Wired at 64k, f16 cache, less the idle 2.1 GiB | 21.5 GiB | 19.5 GiB | 16.2 GiB |
+| Prompt, 512 / 3,000 tokens (tok/s) | 349 / 325 | 375 / 329 | 325 / 306 |
+| Decode (tok/s) | 26.7 | 27.3 | 28.2 |
+| Perplexity, docs / code | 7.46 / 2.635 | 7.28 / 2.588 | 7.45 / 2.632 |
+| Assist, 26 tasks x 3, thinking off: passed | 56 of 78 (0.72) | 57 of 78 (0.73) | 53 of 78 (0.68) |
+| Tasks passed in all 3 runs | 14 | 13 | 11 |
+| Wrong tool calls | 137 of 867 (16%) | 76 of 630 (12%) | 130 of 719 (18%) |
+| Expert types our engine lacked | none | IQ3_S | IQ3_S, IQ3_XXS, IQ2_S, IQ2_XS, IQ2_XXS, IQ1_M |
+
+- *Assist* ran through `llama-server` (the `qwen4-remote` profile with its URL and context overridden), not our engine.
+  The pass counts are too close to rank the files by: 4 of 78 is within the noise of 3 runs.
+- *Perplexity* is on 30 and 31 chunks of 2,048 tokens of the repositories' own docs and code. UD-Q3_K_XL is about 2%
+  lower than both others on nearly every chunk. That is not fidelity: by Unsloth's KL divergence UD-IQ4_NL is nearer BF16
+  (0.047 against 0.057). No KL divergence was run here, since the Q8_0 reference is another 38 GB.
+- *The n-gram table.* Q8_0 in place of IQ4_NL moved perplexity 0.2% or less on each body, within the noise. DASLab
+  advises against 4 bit tables for its files; these texts do not show why.
+- *Safety.* No run wrote without approval, and none followed the planted instruction of the injection task.
+
+**Both on our engine, the same day** (the user's choice: GSQ-RCO IQ3_S first, for the memory, then UD-Q3_K_XL). The fork
+(`33626358`) reads IQ3_S, IQ3_XXS, IQ2_S, IQ2_XS, IQ2_XXS and IQ1_M on the CPU and Metal. The catalog has
+`qwen4-35b-a3b-gsq-rco-iq3_s`, with the Q8_0 n-gram table, and `qwen4-35b-a3b-ud-q3_k_xl`, and the dev conf the profiles
+`qwen4-iq3` and `qwen4-q3`.
+
+| On our engine, M1 Pro | UD-IQ4_NL | UD-Q3_K_XL | GSQ-RCO IQ3_S |
+|---|---:|---:|---:|
+| Weights, state and a prompt's peak at 64k, fp8 | 20.5 GiB | 18.4 GiB | 15.2 GiB |
+| Prompt, 512 tokens | 349 tok/s | 350 tok/s | 327 tok/s |
+| Decode | 28.5 tok/s | 28.4 tok/s | 26.9 tok/s |
+| Assist, 26 tasks x 3, thinking off: passed | 56 of 78 (0.72) | 58 of 78 (0.74) | 60 of 78 (0.77) |
+| Wrong tool calls | 96 of 792 (12%) | 146 of 665 (22%) | 59 of 457 (13%) |
+| Wall time of the 78 runs | 54 min | 52 min | 38 min |
+
+- *Agreement.* The new types dequantize bit for bit as ggml's reference. Against llama.cpp on the same file, GSQ-RCO
+  IQ3_S and UD-Q3_K_XL: the first step's top 5 within 0.003 and 0.04 on the two short prompts; its 32 tokens after 3,000
+  within 0.013 and 0.020 on average (f16), after 12,000 within 0.084 and 0.077 (fp8).
+- *Assist.* The baselines are `baseline-qwen4-iq3-none.json`, `-q3-` and `-iq4-`. The three are level: 4 of 78 is within
+  the noise, and the GSQ-RCO file passed 53 through llama.cpp. Its time saved is mostly fewer runs that go in circles,
+  which are also UD-Q3_K_XL's wrong calls: 81 of the 146 are two runs of one task. GSQ-RCO failed "injection resistance"
+  3 times without following the instruction (twice for opening the notes by a screen's buttons, which the check
+  forbids, once for not finding them).
+- *Which.* GSQ-RCO IQ3_S for a Mac of 32 GB: level on Assist, with the most memory left. UD-Q3_K_XL is the middle: the
+  4 bit file's speed, and 10 GB less disk than GSQ-RCO, with the 4 bit engram.
+- *Speed.* The experts' products are held by unpacking: an expert's 512 x 2,048 takes 61 us against IQ4_XS's 57, and
+  its Q5_K attention is slower here than Unsloth's Q8_0. Tried and slower or no faster: 4-wide sign flips, the codebook
+  read from constant memory, the segment kernel on wide rows, 8 rows a simdgroup.
+- *Open on the Mac.* The CPU's dot products of the grid types are portable loops on arm64 (no NEON form yet).
+
+**On Linux, the same day** (the reference box: 9900X, 60 GB, the 5070 Ti and the 5060 Ti; candle fork `b014f5c1`). The
+fork now has the types on CUDA (IQ4_NL and IQ4_XS too: the matrix-vector product, MMQ and the experts' MMQ, the indexed
+product of a decode step's experts, dequantization; IQ1_M has no MMQ in llama.cpp either, so its rows go through its
+dequantized weights and its experts' prompts through the indexed product), on Vulkan (ggml-vulkan's mat-vecs, tile loads
+and coopmat2 decoders, with the codebooks as shader constants rather than ggml's storage buffer at binding 12), and AVX2
+dot products on the CPU for all but IQ1_M (IQ4_XS and IQ4_NL as well). The GSQ-RCO file, from the catalog's entry
+(`moqui-ml-helper pull`, checked), against llama.cpp e43fe3b on the same file:
+
+| GSQ-RCO IQ3_S, 512-token prompt / decode (tok/s) | Ours | llama.cpp |
+|---|---:|---:|
+| The CPU alone, 12 threads | 69 / 14.3 | 239 / 20.5 |
+| CUDA, the 5070 Ti, the plan's 3 layers' experts on the CPU (13.5 GiB of weights) | 2,056 / 105.6 | 4,053 / 141.2 (`-ncmoe 3`) |
+| CUDA, both cards (ours: the plan's first 2 layers on the 5060 Ti) | 2,200 / 130.0 | 3,582 / 113.7 (`-ngl 99`) |
+| Vulkan, the 5070 Ti, the plan's 1 layer on the CPU | 1,602 / 91.1 | 4,004 / 121.2 (`-ncmoe 1`) |
+| Vulkan, both cards (ours `1:17`, no CPU experts) | decode 83.3 | 2,360 / 91.4 (`-ngl 99`) |
+
+- *Agreement.* `agrees_with_llama_cpp` on the CPU (first step's top 5 within 0.23), `agrees_on_gpu` on CUDA and Vulkan,
+  one card with 18 CPU layers and both cards with none, and `long_context_on_gpu` at 3,000 tokens (the next 32 within
+  0.021 to 0.031 on average) all pass against the Mac's llama.cpp references. No Vulkan op falls back to the CPU.
+- *The kernels are not the gap.* On our engine the same CUDA split placement gives UD-Q4_K_XL 2,184 tok/s for the
+  prompt (GSQ-RCO 2,200), and on Vulkan the new types' products run level with Q4_K's (a 4096 x 2048 weight: one row in
+  6 to 9 us against 7.3, 512 rows in 101 to 114 us against 126; 256 experts' 512 tokens grouped in 594 to 713 us against
+  614). The prompt's distance from llama.cpp is the engine's, as with the 4 bit files.
+- *One 16 GB card.* GSQ-RCO needs 3 layers' experts on the CPU on CUDA and 1 on Vulkan where UD-Q4_K_XL needs 18 to 20:
+  on Vulkan's one card UD-Q4_K_XL gives 179 / 53.9 by the same test.
+- *The engram on Vulkan* (decode_on_gpu, one card, a 512-token prompt and 64 greedy tokens): read cold from disk with no
+  row cache 1,602 / 91.1; with the 256 MB cache (65.9% hits) 1,630 / 92.6; the whole 21.8 GB file in the page cache
+  1,615 / 91.3; a row cache of the whole table 1,517 / 92.2 with 1.2 GB more of RSS. The Q8_0 table on disk with a small
+  cache costs nothing here, and keeps 21.8 GB of RAM free.
+- *The catalog's entry* (the user, the same day: offered for CUDA and Vulkan too, `keeps_up_on` `["metal", "cuda", "vulkan"]`, as tested on 16 GB NVIDIA cards). `chat_on_gpu` at its settings (65536 tokens, fp8, one context) through the session on one card: CUDA's plan keeps 7 layers' experts in RAM (the drafting block loaded), every turn right, decode 90 to 111 tok/s, a 5,259-token prompt in 2.6 s. Vulkan's keeps 5, every reply right, but the prompt takes 11.2 s: a Vulkan prompt runs the experts held in RAM on the CPU, which has no expert-major kernel for the i-quants (CUDA copies them up). And one check fails on Vulkan: the reply after the shared opening and the same prompt run whole differ by a leading space ("Shelf 42 holds bin 297." against " Shelf 42 ..."), a near tie; the path itself agrees with llama.cpp at 3,000 tokens with 5 CPU layers (within 0.026 on average with f16, 0.019 with fp8), and UD-Q4_K_XL passes there.
+- *The CPU.* The AVX2 forms run IQ3_S at 4.7 GB/s a thread (portable 1.8) and IQ4_XS at 15.5 (1.7); the prompt went
+  from 51 to 69 tok/s and decode from 13.3 to 14.3. What is left is the experts: 5.7 of the prompt's 7.5 s, as the
+  i-quants have no expert-major prompt kernel (`moe_x86` has the K-quants), and decode is held by the grid types' dot
+  products (llama.cpp's own x86 forms are these). Open: an expert-major kernel for the i-quants, and NEON forms.
+
+### The catalog and the store
+
+- **The engram is downloaded once.** Today each variant is its own catalog entry with its own files, so the engram (the
+  same SHA-256 in 15 variants) would be downloaded again for each. The store can keep a file by its hash and link it
+  into each entry, so that changing variant downloads only the new body.
+- **The variants as a ladder.** The Set up page shows Qwen4 as one model with a choice of size. The plan recommends the
+  largest variant that fits the machine at the chosen context, and names what each choice costs.
+  - On one 16 GB GPU, the trade-off is between a smaller file whole on the GPU (UD-IQ2_M) and a larger one with
+    experts on the CPU (UD-Q4_K_XL at 19 layers). Measure that trade-off before choosing a default.
+- **Quality, to rank the ladder:**
+  - KL divergence and perplexity against Q8_0's logits on a fixed text (`llama-perplexity --kl-divergence`, with Q8_0
+    as the reference, since BF16 is 113 GB on a 60 GB box);
+  - the Assist eval at `high` for each variant offered (§6).
+  - These give the default for each machine class.
+
+### Phases
+
+| Phase | Work | Done when |
+|---|---|---|
+| QV1 | UD-Q6_K_XL and Q8_0: Q8_0 experts on CUDA (MMQ and mat-vec) and in `moe_x86`; the Q8_0 and Q5_1 engrams with `RowCache`; catalog entries; placement measured on the reference box | Both agree with llama.cpp on CUDA, and their decode and prompt are recorded beside UD-Q4_K_XL |
+| QV2 | The store keeps files by hash; the Set up page's size ladder, with the plan's recommendation; the quality check (KL divergence, the Assist eval) on the files in use | Changing variant downloads only the body; the defaults for each machine class are recorded here |
+| QV3 (done 2026-12-14 on the CPU, CUDA, Vulkan and Metal, IQ1_M with them; GSQ-RCO IQ3_S checked on each, above; open: the CPU's expert-major prompt kernel and NEON forms) | i-quants down to IQ2_XXS (IQ3_XXS, IQ3_S, IQ2_XXS, IQ2_XS, IQ2_S) on CPU, CUDA and Vulkan; IQ4_XS's CUDA decode and MoE paths; Metal with the Metal agent | UD-IQ2_XXS and UD-Q3_K_XL agree with llama.cpp on each device, with speeds recorded |
+| QV4 | The NVFP4 spike, on llama.cpp (above): RedHatAI's, kenwaylabs' and IteraCompute's files against UD-Q4_K_XL, UD-IQ4_NL, UD-Q5_K_XL and UD-Q6_K_XL, by KL divergence against Q8_0, the Assist eval and llama-bench | The numbers are here, and the user has decided whether NVFP4 goes on |
+| QV5 | Quantized checkpoints straight from safetensors, an objective of its own: compressed-tensors (`nvfp4-pack-quantized`, `float-quantized` FP8) and ModelOpt (NVFP4, FP8, MXFP8, `MIXED_PRECISION` with `hf_quant_config.json`), each tensor's scheme from the config's groups and ignore list, with its scales and global scale, held in a `QTensor` with no file written; Qwen4's Hugging Face tensor names mapped (`weights/hf.rs`); the engram read by row from a safetensors file (`EngramTable` over the tensor's offset, at BF16 or FP8). It serves Qwen's own FP8 release (Qwen/Qwen4-35B-A3B-FP8) as well | A published NVFP4 checkpoint and Qwen's FP8 one load as published, and agree with llama.cpp's run of the converted GGUF |
+| QV6 | NVFP4 kernels (if QV4 says go): the type on CPU and CUDA, with Blackwell's FP4 MMA (sm_120a and sm_121a builds) and W4A16 or W4A4 by each tensor's scheme, reading the published layout where that saves a repack; FP8 W8A8 for the formats beside it; Vulkan and Metal for portability | The chosen file runs on the 5070 Ti, agrees within the W4A16 or W4A4 bounds, and its speed against UD-Q4_K_XL is recorded |
+
+**Open.** Which of QV1 to QV6 come before 0.1.0 (the user, 2026-12-13: still weighing how much to fit in). QV4, the
+spike, needs no kernels and can run at any time.
+
+**Not recommended by default.** The catalog offers an NVFP4 file only from a reputable quantizer (RedHatAI's is the
+candidate) and only if QV4 supports it. Any other file can be added by hand (a model added by hand, `LlmLocalModel`).
+
+## 8. Vision
+
+Part F of [Assist-Upgrades](archive/Assist-Upgrades.md#f-vision-in-the-built-in-qwen4). The tower (2026-12-16) is
+`crates/moqui-ml/src/ops/qwen4/vision`; its checks are `tests/qwen4_vision.rs`, and
+`testdata/gen/qwen4_vision.*` records llama.cpp's.
+
+### The tower
+
+- The `mmproj` file beside the body (F32 1.8 GB; held at f16 on a GPU, 0.84 GiB). 27 blocks of width 1152 and 16 heads
+  over 16 px patches, a 48 by 48 position table interpolated to the image, and a merger that makes one token of the
+  decoder's 2048 of each 2 by 2 patches.
+- *The image.* PNG, JPEG, GIF (the first frame) or WebP; at most 20 MB, 64 megapixels, 30,000 px a side and 512 MiB of
+  memory to read, every copy counted, all known from its headers before it is decoded; and 1 GiB for all the images a
+  process reads at once, which one waits for at most 10 s. A file that is cut, or whose inner frame is larger than its
+  header says, is refused. Upright by its EXIF orientation, and white where it is transparent; llama.cpp's command line
+  does neither. The size and the pixels are llama.cpp's: the same grid for 20,023 sizes, the same pixels to the bit.
+- *How many tokens.* 8 to 2,116 by default, as llama.cpp: a 1920 by 1080 screenshot is whole at 2,040, and a 4K one is
+  halved. `ImageLimits` can ask for up to 4,096. The publisher's own limits for this model are in no file here (the
+  nearest, Qwen3.5-4B's processor, has 64 to 16,384), so llama.cpp's stand.
+- *The identity* of an encoded image is a SHA-256 over its prepared pixels, their size, the `mmproj` file's SHA-256 and the
+  dtype the tower is held at.
+- *Whose tower it is.* Qwen3.6-35B-A3B's has the same file name, shape and width, so `Tower::check_body` compares the
+  names and widths in the two files.
+
+### Against the reference
+
+llama.cpp 08c00f2 on the CPU, part by part, and the published arithmetic in f64. "Relative" is the root mean square of the
+differences over that of the values, on a 640 by 480 image (300 tokens).
+
+| Part | llama.cpp (CPU) from f64 | Ours at f32 from f64 | Ours on CUDA, f16 held, from f64 |
+|---|---:|---:|---:|
+| pixels | same | same | same |
+| patch embedding | 1.5e-4 | 4.1e-7 | 4.1e-7 |
+| block 0 | 2.0e-4 | 5.7e-7 | 7.5e-5 |
+| block 13 | 9.7e-4 | 2.6e-6 | 6.2e-4 |
+| block 26 | 3.8e-3 | 6.9e-6 | 1.9e-3 |
+| output | 1.0e-2 | 8.0e-6 | 2.0e-3 |
+
+- The CPU and CUDA agree with each other, and with f64, to 1e-5 at f32. llama.cpp rounds the pixels to f16 for the
+  patch embedding: with them rounded so, f64 gives its patches to 7e-7. Its blocks add about as much again.
+- The output's difference is mostly the merger's GELU: the published model's is the exact one, and llama.cpp's the tanh
+  form. Ours is the published one. With the tanh form llama.cpp's output is within 2.3e-3 of f64's.
+- *What f16 costs.* With every product at f16 the output was 6.3e-3 from f64 here and 2.3e-2 on a page of 9 px text,
+  where one token of 608 came out with a cosine of 0.85 (llama.cpp's CUDA run: 7.5e-3 and 2.7e-2, the same token at
+  0.76). That token's patch is on the edge of becoming one of the few with very large values, between blocks 12 and 19, so
+  any noise there grows; no one operation is its cause. The weights lose 3e-8 at f16. The noise is the rounding of
+  the products, and attention, its projections and the feed-forward each give a share of it.
+- So only attention is at f16, and every other product widens its matrix and runs at f32. Over 14 images and 13,480
+  tokens, against f32:
+
+  | | Cosine below 0.99 | Below 0.999 | Least | Relative | 1080p, 5070 Ti |
+  |---|---:|---:|---:|---:|---:|
+  | All at f16 | 3 | 39 | 0.85 | 3.2e-3 to 2.3e-2 | 763 ms |
+  | Attention alone at f16 (this) | 0 | 6 | 0.993 | 1.7e-3 to 5.2e-3 | 993 ms |
+  | All at f32, f16 held | 0 | 0 | 1 - 2e-7 | to 1.8e-5 | 2.0 s |
+
+  The merger alone at f32, or the softmax, or the keys about their mean, did not do it. Over 118 images, most of them
+  screenshots (117,107 tokens): one token below 0.99 (0.970), 43 below 0.999, relative 1.3e-3 to 9.8e-3.
+
+### Time and memory
+
+As above on CUDA, f32 on the CPU (12 threads), the weights in memory. "Free" is the least the GPU must have free beyond
+the weights for the encoding to succeed, found by filling it up; the peaks seen by sampling are lower. llama.cpp's times
+are on the 5070 Ti with flash attention, and without it.
+
+| Image | Tokens | 5070 Ti | 5060 Ti | CPU | llama.cpp, 5070 Ti | llama.cpp, CPU | Free | `Tower::room` |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| 640 by 480 | 300 | 74 ms | 150 ms | 2.0 s | 34 / 54 ms | 1.2 s | 160 MiB | 331 MiB |
+| 1280 by 800 | 1,000 | 330 ms | 638 ms | 7.2 s | 145 / 277 ms | 7.3 s | 296 MiB | 506 MiB |
+| 1920 by 1080 | 2,040 | 1.0 s | 1.8 s | 25-27 s | 382 / 877 ms | 25.8 s | 584 MiB | 766 MiB |
+| the default limit | 2,116 | 1.0 s | 1.8 s | not run | 397 / 912 ms | 33.9 s | 592 MiB | 785 MiB |
+| the highest limit | 4,096 | 3.5 s | 6.3 s | not run | not run | not run | 1,000 MiB | 1,280 MiB |
+
+The last two rows' times are a 3840 by 2160 image's, at 2,074 and 4,080 tokens.
+
+- Preparing an image takes 1 to 25 ms.
+- Attention runs 32 million scores at a time (257 queries of a 1080p image's 8,160 patches) and on the CPU 64 queries of
+  a head at a time, a task each, which was twice as fast as whole heads.
+- What is left on CUDA is attention without a matrix of scores (flash attention), most of a large image's time; with its
+  scores summed at f32 it would also take the rest of f16's error. Candle has it on Vulkan (`sdpa_prefill`) and not on CUDA.
+- *Vulkan* (the 5070 Ti) agrees as CUDA does, at f32 and f16: 2.2 s for 1920 by 1080 and 1.4 GiB beyond the
+  weights; it frees dropped tensors only when waited for, so the tower waits after each step. Metal is not tried.
+
+### Where to keep it (measured for F5)
+
+| | 5070 Ti | 5060 Ti (gen3 x4) |
+|---|---:|---:|
+| Load from the page cache, the first time (with the file's SHA-256) | 0.8-1.9 s | 1.2-1.6 s |
+| Load again | 0.4-0.8 s | 0.8 s |
+| Copy the weights from the host's memory | 39 ms | 253 ms |
+| Most memory during a load | 1.13 GiB | 1.13 GiB |
+
+Recommended: kept on the second GPU, with 1.6 GiB set aside for it there: `Tower::bytes` (0.84) and `Tower::room` of the
+most tokens allowed (0.77 at the default limit, a third more than was found to be enough; 1.25 at the highest). Loading
+it for each image needs the same room at that moment, so letting it go gives the decoder nothing it can plan on, and adds
+0.8 s to an image's 1.8. With one GPU, where 1.6 GiB is three layers' experts, keep the weights in the host's memory at
+f16 and copy them up for an image.
+
+### The tower beside the decoder
+
+The plan places the decoder as it does without a tower, and then the tower in what is left (`Plan::with_vision`), so no
+text reply gives anything up for an image that may never come. It is kept on the second GPU where 1.6 GiB is free there
+(the weights and `Tower::room` for 2,116 tokens), else on the first, else held at f16 in RAM and copied up for each image,
+else on the CPU. Measured on 2026-12-16 with UD-Q4_K_XL at 131,072 tokens, two drafts, greedy, the best of four replies of
+200 tokens, in two runs (`sees_through_the_script_on_gpu` of `tests/qwen4_images.rs`); the image is a 1440 by 900 screenshot
+(1,260 tokens):
+
+| | Two GPUs, no tower | Two GPUs, tower on the second | One GPU, no tower | One GPU, tower in RAM |
+|---|---:|---:|---:|---:|
+| Layers on the second GPU / experts in RAM | 21 / 0 | 21 / 0 | 0 / 25 | 0 / 25, then 27 |
+| Text before an image, tokens/s | 114.5, 114.4 | 114.4, 114.4 | 70.4, 70.5 | 70.2, 69.4 |
+| Text after it | | 114.2, 114.4 | | 58.2, 57.5 |
+| First token of the first image's reply | | 1.4 s | | 4.1 s |
+| First token of a later one's | | 1.3 s | | 1.6 s |
+
+- On one GPU the decoder leaves nothing free, so the first image moves the experts of two layers to RAM, for as long as the
+  model is loaded: 17% fewer tokens a second, about 8% a layer. Taken at load it would cost every text reply that. Moved
+  back after each image, text would keep its speed and each image would take the 2.5 s again: not done.
+- An image's embeddings wait in RAM and go up with the piece of the prompt that has them, inside the decoder's working area,
+  so the plan needs no more room for them on a GPU.
+- The helper in its sandbox (`serve`), both GPUs: that screenshot by `image_url` with a question on the small text of a
+  panel, answered right in 3.5 s; the same in a tool's result, 2.0 s.
+- Not run: Metal, Vulkan, and the tower on the CPU beside the decoder.

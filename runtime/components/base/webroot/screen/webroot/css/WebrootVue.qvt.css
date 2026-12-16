@@ -1344,6 +1344,8 @@ body.m-radius-round :is(.q-btn:not(.q-btn--round), .q-field--outlined .q-field__
 .m-assist-actions { opacity:0.6; }
 .m-assist-answer:hover .m-assist-actions { opacity:1; }
 .m-assist-step, .m-assist-thought { color:var(--m-text-muted); }
+.m-assist-step-brief { flex:none; white-space:nowrap; }
+.m-assist-step-output { padding-left:18px; font-family:var(--m-font-mono); font-size:0.8em; }
 .m-assist-step-detail { font-family:var(--m-font-mono); font-size:0.8em; max-height:240px; overflow:auto; }
 .m-assist-note { padding:6px 8px; border-radius:6px; background:rgba(127,127,127,0.1); }
 .m-assist-changes { border-collapse:collapse; width:100%; font-size:0.9em; }
@@ -1352,6 +1354,30 @@ body.m-radius-round :is(.q-btn:not(.q-btn--round), .q-field--outlined .q-field__
 .m-assist-proposed { font-weight:500; }
 .m-assist-composer .m-assist-textarea { max-height:200px; }
 .m-assist-mentions { max-height:220px; overflow-y:auto; }
+/* the mode under the composer and the plan's card (js/WebrootAssistModes.js): a color for each mode, beside its name and icon */
+.m-assist-mode { display:inline-flex; align-items:center; border:1px solid currentColor; border-radius:12px; overflow:hidden; }
+.m-assist-mode-line .q-btn { font-size:.75rem; min-height:2em; }
+.m-assist-mode--manual { color:var(--m-text-muted); }
+.m-assist-mode--plan { color:var(--m-blue-text); }
+.m-assist-mode--auto { color:var(--m-warning-text); }
+.m-assist-mode.m-assist-mode--plan, .m-assist-mode.m-assist-mode--auto { background:color-mix(in srgb, currentColor 10%, transparent); }
+.m-assist-mode-active { color:inherit; background:color-mix(in srgb, var(--q-primary) 10%, transparent); }
+.m-assist-plan, .m-assist-plan-text { overflow-wrap:anywhere; }
+.m-assist-plan-text { max-height:40vh; overflow-y:auto; overscroll-behavior:contain; padding:6px 8px; border:1px solid var(--m-border); border-radius:6px; }
+.m-assist-plan-text--all { max-height:none; }
+.m-assist-plan-text :is(h1,h2,h3) { font-size:1.05em; line-height:1.4; margin:.6em 0 .3em; font-weight:600; }
+.m-assist-plan-text .m-markdown-body > :first-child { margin-top:0; }
+.m-assist-plan-steps { list-style:none; margin:4px 0; padding:0; }
+.m-assist-plan-steps li { display:flex; gap:6px; align-items:baseline; padding:1px 0; }
+.m-assist-plan-steps li > :first-child { flex:none; white-space:nowrap; }
+.m-assist-plan-steps li > .q-icon { align-self:flex-start; margin-top:3px; }
+.m-assist-plan-done { color:var(--m-positive-text); }
+.m-assist-plan-file { color:inherit; overflow-wrap:anywhere; }
+a.m-assist-plan-file { color:var(--m-link); }
+.m-assist-plan-file .q-icon, .m-assist-plan-try .q-icon { margin-right:4px; }
+.m-assist-plan-edit { font-family:var(--m-font-mono); font-size:12px; }
+.m-assist-step-mode { padding-left:18px; color:var(--m-text); }
+.m-assist-auto-mark { padding:0 4px; border:1px solid currentColor; border-radius:4px; font-size:.85em; color:var(--m-warning-text); }
 .m-assist-image { display:inline-block; padding:2px 6px; border:1px dashed rgba(127,127,127,0.6); border-radius:4px; font-size:0.85em; }
 .m-markdown-body a.m-assist-external::after { content:" (" attr(title) ")"; font-size:0.85em; opacity:0.7; }
 .m-markdown-body a.m-assist-chip { display:inline-block; padding:0 6px; border-radius:4px; background:color-mix(in srgb, var(--q-primary) 12%, transparent); }
@@ -1363,6 +1389,11 @@ body.m-radius-round :is(.q-btn:not(.q-btn--round), .q-field--outlined .q-field__
 .m-assist-file { display:inline-flex; align-items:center; gap:4px; padding:1px 8px; border-radius:4px; font-size:0.85em; text-decoration:none; color:inherit;
     border:1px solid rgba(127,127,127,0.35); }
 .m-assist-file:hover { background:rgba(127,127,127,0.12); }
+.m-assist-thumb { padding:0; border:1px solid rgba(127,127,127,0.35); border-radius:4px; background:none; cursor:zoom-in; line-height:0; overflow:hidden; }
+.m-assist-thumb:focus-visible { outline:2px solid var(--q-primary); outline-offset:1px; }
+.m-assist-thumb img { height:72px; width:auto; max-width:200px; object-fit:cover; background:#fff; }
+.q-dialog__inner > .m-assist-image-dialog { max-width:95vw; max-height:95vh; }
+.m-assist-image-dialog img { max-width:100%; height:auto; }
 .m-assist-queued-edit { width:88%; }
 .m-assist-days { width:96px; }
 .m-assist-skill-input { min-height:320px; font-family:var(--m-font-mono); font-size:12px; }
@@ -1375,6 +1406,19 @@ body.m-radius-round :is(.q-btn:not(.q-btn--round), .q-field--outlined .q-field__
 [data-assist-touched]::after { content:"Assist"; position:absolute; top:-9px; right:6px; padding:0 4px; font-size:10px; line-height:14px; border-radius:3px;
     color:#fff; background:var(--q-primary); pointer-events:none; z-index:1; }
 [data-assist-save] { box-shadow:0 0 0 3px color-mix(in srgb, var(--q-primary) 55%, transparent); }
+/* what the agent points at (js/WebrootAssistPage.js): a layer over the page that takes no clicks, with a ring and its words for
+   each element and one pointer, which moves */
+.m-assist-point { position:fixed; inset:0; overflow:hidden; pointer-events:none; z-index:7000; contain:strict; }
+.m-assist-point-ring { position:absolute; border:2px solid var(--q-primary); border-radius:6px; background:color-mix(in srgb, var(--q-primary) 12%, transparent);
+    box-shadow:0 0 0 2px var(--m-panel-bg, #fff); }
+.m-assist-point-tag { position:absolute; max-width:min(320px, calc(100vw - 8px)); padding:2px 8px; border-radius:4px; font-size:12px; line-height:18px; color:#fff;
+    background:var(--q-primary); box-shadow:0 1px 4px rgba(0,0,0,0.35); overflow-wrap:anywhere; }
+.m-assist-point-agent { font-weight:600; }
+.m-assist-point-agent:not(:last-child)::after { content:":"; margin-right:4px; }
+.m-assist-point-arrow { position:absolute; left:0; top:0; width:28px; height:28px; transition:transform 0.4s cubic-bezier(0.2, 0.7, 0.3, 1); }
+.m-assist-point-arrow svg { display:block; fill:var(--q-primary); stroke:#fff; stroke-width:1.5; stroke-linejoin:round; filter:drop-shadow(0 1px 2px rgba(0,0,0,0.5)); }
+@media (prefers-reduced-motion: reduce) { .m-assist-point-arrow { transition:none; } }
+@media print { .m-assist-point { display:none; } }
 
 /* The Assist canvas (js/WebrootAssistCanvas.js) over the page while the drawer stays docked */
 .m-assist-canvas { min-height:100%; }
@@ -1493,6 +1537,8 @@ body.m-terminal-solo .q-page-container { padding:0 !important; }
 .m-terminal-preview { margin:0; font-family:ui-monospace, monospace; font-size:12px; white-space:pre; overflow:hidden; }
 /* a long press is the terminal's own (its menu at the finger, Terminal-Fancy2 §4.1): no callout of iOS's */
 .m-terminal-screen, .m-terminal-screen textarea { -webkit-touch-callout:none; }
+/* Jump to end, over the last rows of a terminal scrolled up, clear of its scrollbar */
+.m-terminal-end { position:absolute; right:20px; bottom:8px; z-index:5; }
 .m-terminal-bell { outline:2px solid color-mix(in srgb, var(--q-warning) 70%, transparent); outline-offset:-2px; }
 /* the phone's key bar of the terminal (Terminal-Fancy §12) */
 .m-terminal-keys { overflow-x:auto; gap:2px; padding:2px 0; border-top:1px solid var(--m-border, rgba(0,0,0,.12)); }

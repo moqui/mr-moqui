@@ -43,19 +43,19 @@ const DATA: &str = r#"<entity-facade-xml type="seed">
     <moqui.security.sso.AuthFlow authFlowId="GATE_FLOW" authFlowTypeEnumId="AftOauth" description="Gate sign-in" disabled="Y"/>
     <moqui.basic.email.EmailServer emailServerId="GATE_RELAY" smtpHost="smtp.gate.example.test" smtpPort="465" smtpSsl="Y"/>
     <moqui.entity.sync.EntitySync entitySyncId="GATE_SYNC" description="Gate sync" statusId="EsNotStarted" forPull="N"/>
-    <moqui.server.TransferBatch transferId="GATE_IMPORT" targetId="messageTranslations" userId="EX_JOHN_DOE" state="partial"
+    <moqui.server.TransferBatch transferBatchId="GATE_IMPORT" transferTargetId="messageTranslations" userId="EX_JOHN_DOE" state="partial"
         filename="gate-translations.csv" fileHash="0000" rowCount="1" stagedDate="2026-01-02 03:04:05"
         requestJson="{&quot;headers&quot;:[&quot;original&quot;,&quot;locale&quot;,&quot;localized&quot;]}"/>
-    <moqui.server.TransferItem transferId="GATE_IMPORT" itemSeqId="1" rowNumber="2" result="failed" errorMessage="Gate row reason"
+    <moqui.server.TransferItem transferBatchId="GATE_IMPORT" itemSeqId="1" rowNumber="2" result="failed" lastError="Gate row reason"
         sourceJson="{&quot;sourceValues&quot;:{&quot;original&quot;:&quot;Gate original&quot;}}"/>
     <moqui.resource.GitRepository repositoryId="GATE_GIT" description="Gate git" repositoryKind="db"/>
     <moqui.server.Visit visitId="GATE_VISIT" userId="EX_JOHN_DOE" clientIpAddress="127.0.0.1" fromDate="2026-01-02 03:04:05"/>
     <moqui.server.instance.AppInstance appInstanceId="GATE_AI" instanceName="gate" hostName="gate.example"/>
-    <moqui.llm.LlmCall callId="GATE_CALL" modelId="default" endpointId="default" source="test" startDate="2999-01-02 03:04:05"
+    <moqui.llm.LlmCall callId="GATE_CALL" modelId="default" llmEndpointId="default" source="test" startDate="2999-01-02 03:04:05"
         inputTokens="10" outputTokens="2"/>
     <moqui.agent.AgentTrigger triggerId="GATE_TRIGGER" agentId="assist" triggerTypeEnumId="AgttCron" cronExpression="0 0 * * * ?"
-        description="Gate trigger" paused="Y" breakerState="closed" failureCount="0"/>
-    <moqui.llm.LlmApiClient clientId="GATE_CLIENT" userId="EX_JOHN_DOE" description="Gate client" scopes="gateway"
+        description="Gate trigger" paused="Y"/>
+    <moqui.llm.LlmApiClient llmApiClientId="GATE_CLIENT" userId="EX_JOHN_DOE" description="Gate client" scopes="gateway"
         loginKey="0000000000000000000000000000000000000000000000000000000000000000" allowedAliases="fast"/>
     <moqui.llm.LlmModelAlias alias="gate-fast" modelId="default" description="Gate alias"/>
     <moqui.basic.EnumerationType enumTypeId="GateEnumType" description="Gate enum type"/>
@@ -79,39 +79,42 @@ const DATA: &str = r#"<entity-facade-xml type="seed">
     <moqui.entity.feed.DataFeed dataFeedId="GateFeed" dataFeedTypeEnumId="DTFDTP_MAN_PULL" feedName="Gate feed"/>
     <moqui.entity.feed.DataFeedDocument dataFeedId="GateFeed" dataDocumentId="GateDoc"/>
     <moqui.entity.document.DataDocumentUserGroup dataDocumentId="GateDoc" userGroupId="ADMIN"/>
-    <moqui.report.Definition definitionId="gate-business" definitionType="dataset" title="Gate business dataset" ownerId="EX_JOHN_DOE"
+    <moqui.report.ReportDefinition definitionId="gate-business" definitionType="dataset" title="Gate business dataset" ownerUserId="EX_JOHN_DOE"
         readOnly="N" versionNumber="1"
         bodyJson='{"documentType":"GateDoc","timeField":"_timestamp","signal":"business","rowFilterService":"org.moqui.report.ReportServices.get#UserGroupRowFilter","rowFilterParameters":{"groupField":"enumTypeId"}}'/>
     <!-- the delivery screens of Dashboards: a schedule that goes to its owner alone with one run and its delivery, a
         schedule made in owner mode, and a screen schedule its user set up for themselves -->
-    <moqui.screen.ScreenScheduled screenScheduledId="GATE_SCHEDULE" screenPath="/apps/dashboards/Reports" reportDefinitionId="monitor-overview"
-        reportOwnerId="EX_JOHN_DOE" userId="EX_JOHN_DOE" cronExpression="0 0 6 ? * MON" renderMode="csv" deliveryMode="personal"
-        emailSubject="Gate weekly overview" paused="Y" noResultsAbort="Y" versionNumber="1"/>
+    <moqui.screen.ScreenScheduled screenScheduledId="GATE_SCHEDULE" screenPath="/apps/dashboards/Reports"
+        userId="EX_JOHN_DOE" cronExpression="0 0 6 ? * MON" renderMode="csv"
+        emailSubject="Gate weekly overview" paused="Y" noResultsAbort="Y"/>
+    <moqui.report.ReportSchedule screenScheduledId="GATE_SCHEDULE" reportDefinitionId="monitor-overview" reportOwnerUserId="EX_JOHN_DOE"
+        deliveryMode="personal" versionNumber="1"/>
     <moqui.screen.ScreenScheduledLock screenScheduledId="GATE_SCHEDULE"/>
-    <moqui.screen.ScreenScheduled screenScheduledId="GATE_OWNER_MODE" screenPath="/apps/dashboards/Reports" reportDefinitionId="monitor-overview"
-        reportOwnerId="EX_JOHN_DOE" cronExpression="0 0 7 ? * *" renderMode="pdf" saveToLocation="dbresource://gate/reports"
+    <moqui.screen.ScreenScheduled screenScheduledId="GATE_OWNER_MODE" screenPath="/apps/dashboards/Reports"
+        cronExpression="0 0 7 ? * *" renderMode="pdf" saveToLocation="dbresource://gate/reports"
         emailSubject="Gate owner mode" paused="Y" noResultsAbort="Y"/>
+    <moqui.report.ReportSchedule screenScheduledId="GATE_OWNER_MODE" reportDefinitionId="monitor-overview" reportOwnerUserId="EX_JOHN_DOE"/>
     <moqui.screen.ScreenScheduledLock screenScheduledId="GATE_OWNER_MODE"/>
     <moqui.screen.ScreenScheduled screenScheduledId="GATE_SCREEN_SCHEDULE" screenPath="/apps/system/Operations/Jobs" userId="EX_JOHN_DOE"
         cronExpression="0 0 8 ? * *" renderMode="csv" emailSubject="Gate saved list" paused="Y"/>
-    <moqui.report.ReportOccurrence occurrenceId="GATE_OCCURRENCE" screenScheduledId="GATE_SCHEDULE" occurrenceKey="GATE_OCCURRENCE"
+    <moqui.report.ReportOccurrence reportOccurrenceId="GATE_OCCURRENCE" screenScheduledId="GATE_SCHEDULE" occurrenceKey="GATE_OCCURRENCE"
         occurrenceKind="manual" occurrenceDate="2026-01-02 03:04:05" completedDate="2026-01-02 03:04:06" ownerUserId="EX_JOHN_DOE"
         scheduleRevision="1" definitionId="monitor-overview" definitionVersion="1" renderMode="csv" deliveryMode="personal"
         statusId="RptOccComplete" recipientCount="1" sentCount="1" skippedCount="0" failedCount="0" uncertainCount="0" renderCount="1"
         versionNumber="1"/>
-    <moqui.report.ReportRecipientDelivery deliveryId="GATE_DELIVERY" occurrenceId="GATE_OCCURRENCE" userId="EX_JOHN_DOE" channel="email"
-        statusId="RptDlvSent" attemptCount="1" attemptDate="2026-01-02 03:04:06"/>
+    <moqui.report.ReportRecipientDelivery reportRecipientDeliveryId="GATE_DELIVERY" reportOccurrenceId="GATE_OCCURRENCE" userId="EX_JOHN_DOE" channel="email"
+        statusId="RptDlvSent" attemptCount="1" lastAttemptDate="2026-01-02 03:04:06"/>
     <!-- the alert screens of Dashboards: an operational rule of the viewer's with a contact point, a shared one and the
         state of one series; a rule over the business dataset, which tells an audience; and the shared contact point -->
-    <moqui.report.Definition definitionId="gate-alert" definitionType="alert" title="Gate memory alert" ownerId="EX_JOHN_DOE"
+    <moqui.report.ReportDefinition definitionId="gate-alert" definitionType="alert" title="Gate memory alert" ownerUserId="EX_JOHN_DOE"
         readOnly="N" versionNumber="1"
         bodyJson='{"query":{"datasetId":"otel_metrics","from":"now-5m","thru":"now","aggregations":[]},"field":"share","reduce":"last","condition":{"type":"above","threshold":90},"intervalSeconds":60,"paused":true,"contactPoints":[{"id":"gate-ops","type":"notification","topic":"ReportAlert","userId":"EX_JOHN_DOE"}],"contactPointRefs":["gate-contact"]}'/>
-    <moqui.report.AlertInstance definitionId="gate-alert" seriesId="gate-series" state="Firing" stateSince="2026-01-02 03:04:05"
-        lastEvaluated="2026-01-02 03:05:05" labelsJson='{"instance":"gate-node"}' lastValue="97.5"/>
-    <moqui.report.Definition definitionId="gate-business-alert" definitionType="alert" title="Gate business alert" ownerId="EX_JOHN_DOE"
+    <moqui.report.AlertInstance definitionId="gate-alert" seriesId="gate-series" stateCode="Firing" stateDate="2026-01-02 03:04:05"
+        lastEvaluatedDate="2026-01-02 03:05:05" labelsJson='{"instance":"gate-node"}' lastValue="97.5"/>
+    <moqui.report.ReportDefinition definitionId="gate-business-alert" definitionType="alert" title="Gate business alert" ownerUserId="EX_JOHN_DOE"
         readOnly="N" versionNumber="1"
         bodyJson='{"query":{"datasetId":"gate-business","from":"now-1d","thru":"now","aggregations":[{"id":"rows","type":"count","role":"metric"}]},"field":"rows","reduce":"last","condition":{"type":"above","threshold":0},"intervalSeconds":3600,"paused":true,"audience":{"recipientUserIds":[],"recipientGroupIds":[],"channels":["notification"],"topic":"ReportAlert","deliveryMode":"personal"}}'/>
-    <moqui.report.Definition definitionId="gate-contact" definitionType="contactPoint" title="Gate contact" ownerId="EX_JOHN_DOE"
+    <moqui.report.ReportDefinition definitionId="gate-contact" definitionType="contactPoint" title="Gate contact" ownerUserId="EX_JOHN_DOE"
         readOnly="N" versionNumber="1" bodyJson='{"type":"notification","topic":"ReportAlert","userId":"EX_JOHN_DOE"}'/>
 </entity-facade-xml>"#;
 
@@ -1200,13 +1203,10 @@ fn the_groovy_specs_text_is_on_the_screens_and_the_rest_api(gate: &crate::common
         "{path} of two entities as CSV is not a zip: {}",
         page.chars().take(200).collect::<String>()
     );
+    // a file export takes a name, written under runtime/export (a path of its own is refused, Sealed-Secrets §3.7)
     for file_type in ["JSON", "XML"] {
-        let export_path = std::env::temp_dir().join(format!(
-            "moqui-export-{}-{}.{}",
-            std::process::id(),
-            file_type,
-            file_type.to_ascii_lowercase()
-        ));
+        let name = format!("tools-screens/export-{}.{}", file_type, file_type.to_ascii_lowercase());
+        let export_path = gate.runtime.join("export").join(&name);
         let _ = std::fs::remove_file(&export_path);
         let (status, page) = post(
             address,
@@ -1217,7 +1217,7 @@ fn the_groovy_specs_text_is_on_the_screens_and_the_rest_api(gate: &crate::common
                 ("dependentLevels", "1"),
                 ("fileType", file_type),
                 ("output", "file"),
-                ("path", export_path.to_str().unwrap()),
+                ("path", name.as_str()),
             ],
         );
         ran(path, status, &page);

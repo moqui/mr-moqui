@@ -364,8 +364,8 @@ pub struct HeldPermission {
 }
 
 /// The permissions `user_id` holds at the effective time (`ec.user.nowTimestamp`): open `UserGroupMember` → open
-/// `UserGroupPermission` → `UserPermission`, in id order, read as [`super::user_has_permission`] reads them (both ends
-/// of a date range inclusive, a grant to `ALL_USERS` only with a membership row), so everything it counts is listed.
+/// `UserGroupPermission` → `UserPermission`, in id order, read as [`super::user_has_permission`] reads them (exclusive
+/// end, a grant to `ALL_USERS` only with a membership row), so everything it counts is listed.
 /// [`NEVER_WITHHELD`] is left out, and for an external user the permissions an external user never holds. Read with
 /// authorization disabled; a group whose grants cannot be read is logged and left out.
 ///
@@ -393,7 +393,7 @@ pub fn held_permissions(user_id: &str) -> Result<Vec<HeldPermission>, Error> {
                     continue;
                 }
             };
-            let open = |row: &&EntityValue| super::preference::date_open_inclusive(row, &now);
+            let open = |row: &&EntityValue| super::authz::membership_open(row, &now);
             for grant in grants.values().iter().filter(open) {
                 let id = text(grant, "userPermissionId");
                 if id.is_empty() || NEVER_WITHHELD.contains(&id.as_str()) {
@@ -621,7 +621,7 @@ pub fn granting_groups(artifact_type: &str, name: &str, action: &str) -> Result<
     })
 }
 
-/// The groups `user_id` has a membership in at `now`, both ends inclusive as [`super::user_has_permission`] reads them,
+/// The groups `user_id` has a membership in at `now`, with an exclusive end as [`super::user_has_permission`] reads them,
 /// in id order.
 fn member_groups(facade: &EntityFacade, user_id: &str, now: &Value) -> Result<BTreeSet<String>, Error> {
     let rows = facade
@@ -632,7 +632,7 @@ fn member_groups(facade: &EntityFacade, user_id: &str, now: &Value) -> Result<BT
     Ok(rows
         .values()
         .iter()
-        .filter(|row| super::preference::date_open_inclusive(row, now))
+        .filter(|row| super::authz::membership_open(row, now))
         .map(|row| text(row, "userGroupId"))
         .filter(|group| !group.is_empty())
         .collect())

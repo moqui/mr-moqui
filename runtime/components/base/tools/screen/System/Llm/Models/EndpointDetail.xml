@@ -23,9 +23,9 @@ along with this software (see the LICENSE.md file). If not, see
     <transition name="modelDetail"><default-response url="../ModelDetail"/></transition>
     <transition name="storeEndpoint"><service-call name="store#moqui.llm.LlmEndpoint"/>
         <default-response url="."/></transition>
-    <transition name="setApiKey"><service-call name="store#moqui.llm.LlmEndpoint" in-map="{endpointId:endpointId, apiKey:apiKey}"/>
+    <transition name="setApiKey"><service-call name="store#moqui.llm.LlmEndpoint" in-map="{llmEndpointId:endpointId, apiKey:apiKey}"/>
         <default-response url="."/></transition>
-    <transition name="deleteEndpointRow"><service-call name="delete#moqui.llm.LlmEndpoint"/>
+    <transition name="deleteEndpointRow"><service-call name="delete#moqui.llm.LlmEndpoint" in-map="{llmEndpointId: endpointId}"/>
         <default-response url="../ModelList"/></transition>
     <transition name="testEndpoint" begin-transaction="false"><service-call name="org.moqui.agent.AgentAdminServices.test#Endpoint" in-map="{endpointId:endpointId}"/>
         <default-response url="."/></transition>
@@ -34,8 +34,8 @@ along with this software (see the LICENSE.md file). If not, see
         <service-call name="org.moqui.agent.AgentAdminServices.get#EffectiveConfig" out-map="effectiveConfig"/>
         <set field="effective" from="(effectiveConfig.endpointList || []).find(endpoint => endpoint.endpointId == endpointId) || {}"/>
         <set field="endpointModels" from="(effectiveConfig.modelList || []).filter(model => model.endpointId == endpointId)"/>
-        <entity-find-one entity-name="moqui.llm.LlmEndpoint" value-field="endpointRow"/>
-        <set field="endpointRowMap" from="endpointRow ?? {endpointId: endpointId}"/>
+        <entity-find-one entity-name="moqui.llm.LlmEndpoint" value-field="endpointRow"><field-map field-name="llmEndpointId" from="endpointId"/></entity-find-one>
+        <set field="endpointRowMap" from="endpointRow ?? {llmEndpointId: endpointId}"/>
     </actions>
     <widgets>
         <container-box><box-header title="Endpoint ${endpointId}"/><box-toolbar>
@@ -72,7 +72,8 @@ along with this software (see the LICENSE.md file). If not, see
             </box-toolbar><box-body>
                 <label text="Each field set here replaces the conf's value of this endpoint; an empty one keeps it." type="p"/>
                 <form-single name="EndpointRow" map="endpointRowMap" transition="storeEndpoint">
-                    <field name="endpointId"><default-field><hidden/></default-field></field>
+                    <field name="endpointId" from="endpointId"><default-field><hidden/></default-field></field>
+                    <field name="llmEndpointId" from="endpointId"><default-field><hidden/></default-field></field>
                     <auto-fields-entity entity-name="moqui.llm.LlmEndpoint" field-type="edit" include="nonpk"/>
                     <field name="apiKey"><default-field><ignored/></default-field></field>
                     <field name="lastUpdatedByUserId"><default-field><ignored/></default-field></field>

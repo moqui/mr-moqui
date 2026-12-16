@@ -204,3 +204,25 @@ runs of the same specs, one with the cache everywhere and one without, give per 
 run before and after marking services gives what it did. Each transaction's
 counts (held writes, reads from memory and from the database, early flushes by cause, the batch's statements and waited
 round trips) are a debug event at its end, and `entity::cache::tx_cache_stats()` sums them for the thread.
+
+## Entity-auto provenance and status
+
+On insert the engine fills a declared `createdDate` of type `date-time` from the transaction clock and a
+`createdByUserId` of type `id` from the current user, if known. These non-key fields are immutable. Entity-auto
+input and `setFields` omit them. Trusted code can set either directly on a new value, including an explicit null
+when importing unknown history. The data loader and the ETL loader are trusted: a record keeps the creation fields
+its source gives, whichever write path it takes. A loaded record of an optimistic-lock entity that names no
+`lastUpdatedStamp` is written over the current row, so the same data loads twice.
+
+An entity with `statusId` can opt in to a particular status flow with `status-flow-field="flowId"`, naming
+a separate text field. Entity-auto update and store check the transition in the stored row's flow, using
+`Default` when that field is empty. The field must be `create-only`: the flow is set when the row is made, so
+neither the same edit nor an earlier one can move the row into a flow that allows the transition.
+Without this attribute the existing check accepts a permitted transition from any flow.
+
+An edit of an `optimistic-lock="true"` entity must include the original `lastUpdatedStamp`. The update
+compares that value in SQL and advances the stamp by at least one tick. A service body can issue an
+internal, non-generic command on the current row, for example to advance an invoice after posting.
+If it omits the version, the entity-auto call first locks the row in its transaction and takes the
+version from that read. This does not apply to direct edits, generic calls or nested input rows.
+A supplied version is always checked.

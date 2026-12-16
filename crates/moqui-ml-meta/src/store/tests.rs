@@ -163,29 +163,42 @@ fn a_fetch_lays_out_files_reports_progress_and_verifies() {
     store.fetch(&model, &fake, &mut |_| true).expect("again");
     assert!(fake.requests.borrow().is_empty());
     // The memory need: the bf16 weights at f32 on a CPU, at bf16 when asked, plus the working memory.
-    let need = store.need(&model, HeldOn::CandleCpu);
+    let need = store.need(&model, HeldOn::Cpu);
     assert_eq!(need.weights_bytes, 4 * 8 * 4);
     assert_eq!(need.working_bytes, 1024 * 1024);
     assert!(need.exact);
     // with `quantize`, a matrix of 8 features is not whole blocks of 32: at f32 still; nothing changes on a GPU
     let mut quantized = model.clone();
     quantized.settings = serde_json::json!({"quantize": "q8_0"});
-    assert_eq!(store.need(&quantized, HeldOn::CandleCpu).weights_bytes, 4 * 8 * 4);
+    assert_eq!(store.need(&quantized, HeldOn::Cpu).weights_bytes, 4 * 8 * 4);
     assert_eq!(
         store.need(&quantized, HeldOn::Gpu).weights_bytes,
         store.need(&model, HeldOn::Gpu).weights_bytes
     );
     let path = store.file_path("tiny", "model.safetensors").expect("path");
+    // read-only once checked (Unix), so a copy over a loaded model's mapped file fails rather than faulting it; the
+    // store still removes it (an unlink)
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(&path).expect("meta").permissions().mode();
+        assert_eq!(mode & 0o777, 0o444);
+        // a file fetched before the store did this is made read-only when it verifies
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).expect("writable");
+        store.verify(&model).expect("verifies");
+        let mode = std::fs::metadata(&path).expect("meta").permissions().mode();
+        assert_eq!(mode & 0o777, 0o444);
+    }
     assert_eq!(weight_bytes(&path, Some("bf16"), true).expect("bf16"), 4 * 8 * 2);
     assert_eq!(weight_bytes(&path, None, false).expect("own"), 4 * 8 * 2);
     store.remove("tiny").expect("removes");
     assert!(store.list().is_empty());
-    assert!(!store.need(&model, HeldOn::CandleCpu).exact);
+    assert!(!store.need(&model, HeldOn::Cpu).exact);
 }
 
 /// With `quantize` on candle's CPU a linear weight is held only at q8_0 (34 bytes a block of 32), a token or codec
 /// table at the file's dtype, a table that is also the output head (no `lm_head` beside it) at both, and the rest at
-/// the load's; on Burn's CPU everything is f32 and on a GPU nothing changes. A file's `only` and `quantize: false`
+/// the load's; on a GPU nothing changes. A file's `only` and `quantize: false`
 /// count it as its script loads it.
 #[test]
 fn a_quantized_need_counts_what_the_scripts_hold() {
@@ -197,8 +210,8 @@ fn a_quantized_need_counts_what_the_scripts_hold() {
         weight_bytes_with(&path, None, on, quantize, load).expect("measures")
     };
     let all = FileLoad::default();
-    // only candle's CPU quantizes; Burn's CPU holds f32 (which device is which: moqui-ml's store tests)
-    assert!(HeldOn::CandleCpu.quantizes() && !HeldOn::Cpu.quantizes() && HeldOn::Cpu.is_cpu());
+    // only the CPU quantizes
+    assert!(HeldOn::Cpu.quantizes() && !HeldOn::Gpu.quantizes() && HeldOn::Cpu.is_cpu());
     // a head of its own: the table at bf16, the head and the linear at q8_0, the norm at f32
     let headed: &[(&str, &str, &[u64])] = &[
         ("model.layers.0.mlp.up_proj.weight", "BF16", &[4, 64]),
@@ -206,18 +219,13 @@ fn a_quantized_need_counts_what_the_scripts_hold() {
         ("lm_head.weight", "BF16", &[8, 64]),
         ("model.norm.weight", "BF16", &[64]),
     ];
-    let candle = measure("headed.safetensors", headed, HeldOn::CandleCpu, true, &all);
+    let candle = measure("headed.safetensors", headed, HeldOn::Cpu, true, &all);
     assert_eq!(candle, q8(256) + 512 * 2 + q8(512) + 64 * 4);
     let f32 = (256 + 512 + 512 + 64) * 4;
     assert_eq!(
-        measure("headed.safetensors", headed, HeldOn::CandleCpu, false, &all),
+        measure("headed.safetensors", headed, HeldOn::Cpu, false, &all),
         f32,
         "not asked"
-    );
-    assert_eq!(
-        measure("headed.safetensors", headed, HeldOn::Cpu, true, &all),
-        f32,
-        "Burn's CPU holds f32"
     );
     assert_eq!(
         measure("headed.safetensors", headed, HeldOn::Gpu, true, &all),
@@ -230,13 +238,8 @@ fn a_quantized_need_counts_what_the_scripts_hold() {
         ("thinker.model.norm.weight", "BF16", &[64]),
     ];
     assert_eq!(
-        measure("tied.safetensors", tied, HeldOn::CandleCpu, true, &all),
-        512 * 2 + q8(512) + 64 * 4
-    );
-    assert_eq!(
         measure("tied.safetensors", tied, HeldOn::Cpu, true, &all),
-        (512 + 64) * 4,
-        "once on Burn"
+        512 * 2 + q8(512) + 64 * 4
     );
     // the TTS's tables, held at bf16; an "embed" that is no table (a codebook) is a matrix as any other
     let tables: &[(&str, &str, &[u64])] = &[
@@ -246,7 +249,7 @@ fn a_quantized_need_counts_what_the_scripts_hold() {
         ("talker.codec_head.weight", "BF16", &[4, 64]),
     ];
     assert_eq!(
-        measure("tables.safetensors", tables, HeldOn::CandleCpu, true, &all),
+        measure("tables.safetensors", tables, HeldOn::Cpu, true, &all),
         256 * 2 * 2 + q8(256) * 2
     );
     // a codec loaded dense and only its decoder
@@ -261,19 +264,19 @@ fn a_quantized_need_counts_what_the_scripts_hold() {
         ..FileLoad::default()
     };
     assert_eq!(
-        measure("codec.safetensors", codec, HeldOn::CandleCpu, true, &decoder),
+        measure("codec.safetensors", codec, HeldOn::Cpu, true, &decoder),
         512 * 4
     );
     assert_eq!(
-        measure("codec.safetensors", codec, HeldOn::CandleCpu, true, &all),
+        measure("codec.safetensors", codec, HeldOn::Cpu, true, &all),
         q8(256) * 3,
         "as a quantizing load of it all would hold it"
     );
 }
 
 /// On a GPU a file counts at the dtype its script loads it at there (plans/archive/ML-Helper.md H-6): the file's own,
-/// its rules' (an f16 asked loaded at f32, f32 on Burn's CUDA with none asked, a codec always at f32), and f32 for bf16
-/// on a GPU without it.
+/// its rules' (an f16 asked loaded at f32, f32 on a device class with none asked, a codec always at f32), and f32 for
+/// bf16 on a GPU without it.
 #[test]
 fn a_gpu_need_counts_the_dtype_the_script_loads_at() {
     let scratch = Scratch::new("need-gpu");
@@ -286,7 +289,7 @@ fn a_gpu_need_counts_the_dtype_the_script_loads_at() {
     let numel = 256 + 64;
     let rules = FileLoad {
         dtype_instead: [("f16".to_string(), "f32".to_string())].into(),
-        dtype_on: [("burn-cuda".to_string(), "f32".to_string())].into(),
+        dtype_on: [("vulkan-integrated".to_string(), "f32".to_string())].into(),
         ..FileLoad::default()
     };
     let gpu = |class: &'static str, bf16: bool| LoadOn {
@@ -299,9 +302,9 @@ fn a_gpu_need_counts_the_dtype_the_script_loads_at() {
     };
     assert_eq!(measure(None, gpu("cuda", true), &rules), numel * 2, "the file's bf16");
     assert_eq!(
-        measure(None, gpu("burn-cuda", true), &rules),
+        measure(None, gpu("vulkan-integrated", true), &rules),
         numel * 4,
-        "f32 on Burn's CUDA"
+        "f32 on the class's rule"
     );
     assert_eq!(
         measure(Some("f16"), gpu("cuda", true), &rules),
@@ -310,7 +313,7 @@ fn a_gpu_need_counts_the_dtype_the_script_loads_at() {
     );
     assert_eq!(measure(Some("f16"), gpu("cuda", true), &FileLoad::default()), numel * 2);
     assert_eq!(
-        measure(Some("bf16"), gpu("burn-cuda", true), &rules),
+        measure(Some("bf16"), gpu("vulkan-integrated", true), &rules),
         numel * 2,
         "asked wins"
     );
@@ -330,35 +333,20 @@ fn a_gpu_need_counts_the_dtype_the_script_loads_at() {
         "always f32"
     );
     assert_eq!(
-        measure(None, HeldOn::CandleCpu.into(), &rules),
+        measure(None, HeldOn::Cpu.into(), &rules),
         numel * 4,
         "the CPU at f32 as before"
     );
+    assert_eq!(device_class(crate::device::DeviceKind::Cuda(1), false), Some("cuda"));
     assert_eq!(
-        device_class("burn", crate::device::DeviceKind::Cuda(0), false),
-        Some("burn-cuda")
-    );
-    assert_eq!(
-        device_class("candle", crate::device::DeviceKind::Cuda(1), false),
-        Some("cuda")
-    );
-    assert_eq!(
-        device_class("burn", crate::device::DeviceKind::Vulkan(0), false),
-        Some("burn-vulkan")
-    );
-    assert_eq!(
-        device_class("candle", crate::device::DeviceKind::Vulkan(0), false),
+        device_class(crate::device::DeviceKind::Vulkan(0), false),
         Some("vulkan")
     );
     assert_eq!(
-        device_class("candle", crate::device::DeviceKind::Vulkan(1), true),
+        device_class(crate::device::DeviceKind::Vulkan(1), true),
         Some("vulkan-integrated")
     );
-    assert_eq!(
-        device_class("burn", crate::device::DeviceKind::Vulkan(1), true),
-        Some("burn-vulkan")
-    );
-    assert_eq!(device_class("candle", crate::device::DeviceKind::Auto, false), None);
+    assert_eq!(device_class(crate::device::DeviceKind::Auto, false), None);
 }
 
 #[test]
@@ -507,6 +495,8 @@ fn a_files_location_of_its_own_takes_the_place_of_the_store() {
         "the catalog's files alone"
     );
     // a file there that is not the catalog's is the admin's: reported by verify, never removed or replaced
+    // replaced, as an admin replaces a file the store made read-only
+    std::fs::remove_file(own.join("tok/vocab.txt")).expect("replace");
     std::fs::write(own.join("tok/vocab.txt"), b"a\nc\n").expect("changed");
     let Err(StoreError::Verify { kept, removed, .. }) = store.verify(&model) else {
         panic!("not the catalog's");
@@ -784,7 +774,7 @@ fn the_hf_layout_verifies_against_a_catalog_entry() {
         mine.files
     );
     // bf16 on disk, f32 on a CPU: twice the file.
-    let need = store.need(model, HeldOn::CandleCpu);
+    let need = store.need(model, HeldOn::Cpu);
     assert!(need.exact);
     let file = model.weight_files().next().expect("weights").size;
     assert!(
@@ -892,6 +882,11 @@ fn a_part_that_is_a_link_is_replaced_and_one_model_fetches_once_at_a_time() {
     let path = store.file_path("linked-part", "merges.txt").expect("path");
     assert_eq!(sha256_memo(&path).expect("memo"), sha(&body));
     std::thread::sleep(std::time::Duration::from_millis(5));
+    // written in place (the store left it read-only)
+    let mut writable = std::fs::metadata(&path).expect("meta").permissions();
+    #[allow(clippy::permissions_set_readonly_false)]
+    writable.set_readonly(false);
+    std::fs::set_permissions(&path, writable).expect("writable");
     std::fs::write(&path, b"MERGES").expect("changed");
     assert_eq!(sha256_memo(&path).expect("memo"), sha(b"MERGES"));
 }
@@ -924,4 +919,30 @@ fn a_fetch_another_process_holds_is_busy_and_the_lock_is_left_out_of_the_listing
         [("config.json".to_string(), bytes.len() as u64)],
         "the lock file is hidden"
     );
+}
+
+#[test]
+fn a_vision_tower_is_fetched_only_when_asked_for_and_goes_with_the_model() {
+    let scratch = Scratch::new("vision");
+    let store = store(&scratch);
+    let body = b"GGUF, as far as the store looks";
+    let mut model = entry("sees", &[("m.gguf", body), ("mmproj-F16.gguf", body)]);
+    assert!(model.of_vision().is_none());
+    model.vision = model.files.pop();
+    let fetch = FakeFetch::new(&[("m.gguf", body), ("mmproj-F16.gguf", body)]);
+    store.fetch(&model, &fetch, &mut |_| true).unwrap();
+    // the model is whole without it, and it is not here
+    assert_eq!(store.status(&model), Status::Present);
+    assert!(!store.has_vision(&model));
+    assert_eq!(fetch.requests.borrow().len(), 1);
+    store.verify(&model).unwrap();
+    let tower = model.of_vision().unwrap();
+    store.fetch(&tower, &fetch, &mut |_| true).unwrap();
+    assert!(store.has_vision(&model));
+    // what is wrong with it is found with the model's files, and it is removed with them
+    let path = store.file_path("sees", "mmproj-F16.gguf").unwrap();
+    fs::remove_file(&path).unwrap();
+    fs::write(&path, vec![1; body.len()]).unwrap();
+    assert!(store.verify(&model).is_err());
+    assert!(!store.has_vision(&model));
 }

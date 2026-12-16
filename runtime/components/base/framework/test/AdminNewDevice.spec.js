@@ -17,7 +17,7 @@ const find = (entityName, conditions = {}) => ec.entity.find(entityName).conditi
 const make = (entityName, fields) => {
     const row = ec.entity.makeValue(entityName)
     row.setFields(fields, true, null, null)
-    // a history row's key is an id of its own (plans/Data-Model-Review.md, fault B10)
+    // a history row's key is an id of its own (plans/archive/Data-Model-Review.md, fault B10)
     if (entityName === HISTORY) row.setSequencedIdPrimary()
     row.create()
 }

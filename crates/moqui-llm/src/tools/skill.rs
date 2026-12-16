@@ -71,6 +71,13 @@ impl AgentTool for SkillTool {
         &self.0
     }
 
+    fn title(&self, args: &Json) -> Option<String> {
+        let text = |key| super::title::text(args, key);
+        text("name")
+            .map(str::to_string)
+            .or_else(|| text("find").map(|words| format!("find \"{words}\"")))
+    }
+
     fn call(&self, ctx: &mut TurnContext<'_>, args: Json) -> ToolOutcome {
         let index = index_for(ctx);
         let text = |key: &str| {

@@ -65,10 +65,16 @@ pub fn entity_full_name(facade: &EntityFacade, name: &str) -> Option<String> {
 
 /// `getAllEntityNames(filterRegexp)`: every full entity name, sorted.
 pub fn all_entity_names(facade: &EntityFacade, filter: &str) -> Vec<String> {
+    entity_names(facade, filter, false)
+}
+
+/// Limit the names offered for new references, keeping old references and full exports valid.
+pub fn entity_names(facade: &EntityFacade, filter: &str, exclude_deprecated: bool) -> Vec<String> {
     facade.with_model(|model| {
         let names: BTreeSet<String> = model
             .entities()
             .iter()
+            .filter(|entity| !exclude_deprecated || !entity.deprecated)
             .map(|entity| entity.full_name.clone())
             .filter(|name| name.contains('.') && name_matches(name, filter))
             .collect();
@@ -108,6 +114,9 @@ pub fn all_entities_info(
                 let mut row = IndexMap::default();
                 row.insert("entityName".to_string(), text(&entity.entity_name));
                 row.insert("package".to_string(), text(&entity.package_name));
+                row.insert("deprecated".to_string(), Value::Bool(entity.deprecated));
+                row.insert("runtime".to_string(), Value::Bool(entity.runtime));
+                row.insert("rebuilt".to_string(), Value::Bool(entity.rebuilt));
                 row.insert(
                     "isView".to_string(),
                     text(if entity.is_view { "true" } else { "false" }),
@@ -413,6 +422,7 @@ pub fn definition_info(facade: &EntityFacade, name: &str) -> Option<moqui_lib::o
                 );
                 row.insert("encrypt".to_string(), Value::Bool(field.encrypt));
                 row.insert("aiOptOut".to_string(), Value::Bool(field.ai_opt_out));
+                row.insert("deprecated".to_string(), Value::Bool(field.deprecated));
                 row.insert("enableLocalization".to_string(), Value::Bool(field.enable_localization));
                 row.insert(
                     "defaultStr".to_string(),
@@ -461,6 +471,16 @@ pub fn definition_info(facade: &EntityFacade, name: &str) -> Option<moqui_lib::o
         }
         attributes.insert("cache".to_string(), text(&entity.cache));
         attributes.insert("use".to_string(), text(&entity.entity_use));
+        for (name, marked) in [
+            ("deprecated", entity.deprecated),
+            ("rebuilt", entity.rebuilt),
+            ("runtime", entity.runtime),
+        ] {
+            map.insert(name.to_string(), Value::Bool(marked));
+            if marked {
+                attributes.insert(name.to_string(), text("true"));
+            }
+        }
         if entity.has_dependents {
             attributes.insert("has-dependents".to_string(), text("true"));
         }

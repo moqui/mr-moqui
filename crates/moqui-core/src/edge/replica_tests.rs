@@ -261,7 +261,7 @@ fn the_edge_node_applies_batches_that_follow_its_cursor_and_asks_for_the_rest_wh
     let (_ctx, facade) = open();
     let mut client = facade.make_value("moqui.edge.EdgeClient").unwrap();
     client.set("pairedNodeId", Value::string("local-r"));
-    client.set("keyFingerprint", Value::string("ab"));
+    client.set("keyHash", Value::string("ab"));
     client.create(&facade).unwrap();
     let node = "local-r";
     // no cursor: only a full send is taken
@@ -308,7 +308,7 @@ fn the_edge_node_refuses_a_batch_from_an_earlier_sender() {
     let (_ctx, facade) = open();
     let mut client = facade.make_value("moqui.edge.EdgeClient").unwrap();
     client.set("pairedNodeId", Value::string("local-f"));
-    client.set("keyFingerprint", Value::string("ab"));
+    client.set("keyHash", Value::string("ab"));
     client.create(&facade).unwrap();
     let node = "local-f";
     let token = |token: u64, batch: Batch| Batch {

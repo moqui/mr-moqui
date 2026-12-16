@@ -356,7 +356,7 @@ mod tests {
             <blockquote><p>quoted</p></blockquote><pre>  keep
   this</pre><script>alert("<p>x</p>")</script><style>p{}</style>
             <table><tr><th>A</th><th>B</th></tr><tr><td>1</td><td>2</td></tr></table>
-            <p>esc&amp;ape &lt;b&gt;<br>bad&#x1b;]52;x</p><a href="#top">top</a><img alt="logo">"##;
+            <p>esc&amp;ape &lt;b&gt; &#123;x}<br>bad&#x1b;]52;x</p><a href="#top">top</a><img alt="logo">"##;
         let out = html_text(html);
         let kinds: Vec<(&str, &str, u8, &str)> = out
             .blocks
@@ -375,7 +375,7 @@ mod tests {
                 ("pre", "  keep\n  this", 0, ""),
                 ("row", "A | B", 0, ""),
                 ("row", "1 | 2", 0, ""),
-                ("p", "esc&ape <b>\nbad]52;x", 0, ""),
+                ("p", "esc&ape <b> {x}\nbad]52;x", 0, ""),
                 ("p", "top[logo]", 0, ""),
             ]
         );

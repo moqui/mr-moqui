@@ -56,8 +56,9 @@ agentSpec({
         },
         {
             name: "Two turns",
+            mode: "plan",
             turns: [
-                { say: "first", expect: { called: ["skill"] } },
+                { say: "first", attach: "component://c/test/agent/images/a.png", expect: { called: ["skill"] } },
                 { say: "second", expect: { notCalled: ["skill"], held: { transition: "updateThing" } } },
             ],
         },
@@ -107,14 +108,17 @@ fn a_spec_plans_its_tasks_and_turns() {
             second.turns.iter().map(|turn| turn.say.as_str()).collect::<Vec<_>>(),
             ["first", "second"]
         );
+        assert_eq!(second.turns[0].attach, ["component://c/test/agent/images/a.png"]);
+        assert!(second.turns[1].attach.is_empty() && first.turns[0].attach.is_empty());
         assert_eq!(second.expect_held, None);
+        assert_eq!((first.mode.as_deref(), second.mode.as_deref()), (None, Some("plan")));
     });
 }
 
 #[test]
 fn a_spec_with_mistakes_does_not_load() {
     with_spec(
-        r#"agentSpec({ tasks: [{ name: "a", say: "x", expect: { pathh: "/" } }, { name: "a", turns: [{}] }, { say: "y", judge: true }] })"#,
+        r#"agentSpec({ tasks: [{ name: "a", say: "x", expect: { pathh: "/" } }, { name: "a", turns: [{}] }, { say: "y", judge: true, mode: "auto" }] })"#,
         |plan| {
             let error = plan.unwrap_err();
             assert!(error.contains("expect has an unknown field pathh"), "{error}");
@@ -122,6 +126,7 @@ fn a_spec_with_mistakes_does_not_load() {
             assert!(error.contains("turn 1 needs say"), "{error}");
             assert!(error.contains("needs a name"), "{error}");
             assert!(error.contains("the LLM judge is not built"), "{error}");
+            assert!(error.contains("mode auto is not one of manual, plan"), "{error}");
         },
     );
     with_spec("const x = 1", |plan| {

@@ -645,8 +645,8 @@ fn the_entity_members_keep_their_names_and_lengths() {
          getAllEntityNames/0 getAllEntityNamesWithMaster/0 getAllEntityRelatedFields/3 getConditionFactory/0 \
          getDataDocuments/1 getDatabaseConfName/1 getDatabaseTimeZone/0 getDatasourceGroupNames/0 getEecaRuleCount/0 \
          getEecaRulesByEntityName/0 getEntityDataDocument/0 getEntityDefinition/1 getEntityGroupName/1 \
-         getQueryStatsList/0 getValueListFromPlainMap/2 isEntityDefined/0 isTxCacheActive/0 makeDataLoader/0 \
-         makeDataWriter/0 makeValue/1 runSqlCountConf/3 runSqlStatement/2 runSqlUpdateConf/2 sequencedIdPrimary/1 \
+         getQueryStatsList/0 getValueListFromPlainMap/2 isEntityDefined/0 isTxCacheActive/0 lockGrantPeriods/3 \
+         makeDataLoader/0 makeDataWriter/0 makeValue/1 runSqlCountConf/3 runSqlStatement/2 runSqlUpdateConf/2 sequencedIdPrimary/1 \
          startTxCacheDb/1 stopTxCache/0 tempResetSequencedIdPrimary/1 tempSetSequencedIdPrimary/3 \
          testConfConnection/1",
         "condition/1 conditionDate/2 conditionToField/3 copy/0 count/0 deleteAll/0 disableAuthz/0 distinct/1 \
@@ -673,4 +673,40 @@ fn the_entity_members_keep_their_names_and_lengths() {
     ]
     .join(" | ");
     assert_eq!(moqui_lib::object::to_plain_string(&got), expected);
+}
+
+#[test]
+fn deprecated_metadata_remains_available_to_existing_scripts() {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let dir = std::env::temp_dir().join(format!("moqui-deprecated-{}-{nanos}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("Archived.xml"),
+        r#"<entities>
+            <entity entity-name="Archived" package="moqui.test" deprecated="true">
+                <field name="archiveId" type="id" is-pk="true"/>
+                <field name="oldLabel" type="text-medium" deprecated="true"/>
+            </entity>
+        </entities>"#,
+    )
+    .unwrap();
+    clear_context_stack();
+    let context = ExecutionContextFactory::test_context();
+    let facade = crate::testing::open_groups_with_components("content", std::slice::from_ref(&dir));
+    let _ = std::fs::remove_dir_all(&dir);
+    context.factory().set_entity(facade);
+    let _entered = context.enter();
+    let _authz = context.disable_authz();
+    holds("ec.entity.getAllEntityNames('moqui.test.Archived').includes('moqui.test.Archived')");
+    holds("!ec.entity.getAllEntityNames(null, true).includes('moqui.test.Archived')");
+    holds("ec.entity.getAllEntitiesInfo(null, 'moqui.test.Archived', false, false)[0].deprecated");
+    holds("ec.entity.getEntityDefinition('moqui.test.Archived').entityInfo.deprecated");
+    holds("ec.entity.getEntityDefinition('moqui.test.Archived').getFieldInfo('oldLabel').deprecated");
+    holds("!ec.entity.getEntityDefinition('moqui.test.Archived').getFieldInfo('archiveId').deprecated");
+    holds("ec.entity.getAllEntityRelatedFields('moqui.test.Archived').every(field => field.deprecated)");
+    holds("ec.entity.getEntityDefinition('moqui.server.HttpSession').entityInfo.runtime");
+    holds("ec.entity.getEntityDefinition('moqui.devtools.DevArtifact').entityInfo.rebuilt");
 }

@@ -55,7 +55,7 @@ along with this software (see the LICENSE.md file). If not, see
             server's XMPP federation is on, which a JMP number needs), xmppDomain, gateway, and numberList, the numbers routed
             to the user: [{phoneNumber, jmp (texts through JMP), available (may be connected), chatBridgeId, statusId, jid
             (the address to give JMP by "change jabber id"), elsewhere (its JID is on another server: an sms-jmp-client
-            bridge), accountJid (that JID), lastErrorText (why it is not connected)}]; never a password.</description>
+            bridge), accountJid (that JID), lastError (why it is not connected)}]; never a password.</description>
         <out-parameters>
             <parameter name="enabled" type="Boolean"/>
             <parameter name="federation" type="Boolean"/>
@@ -127,7 +127,7 @@ along with this software (see the LICENSE.md file). If not, see
         </out-parameters>
     </service>
 
-    <service verb="run" noun="Command" type="rust" location="moqui_channels::jmp_commands::run_jmp_command" allow-remote="false">
+    <service verb="run" noun="Command" type="rust" location="moqui_channels::jmp_commands::run_jmp_command" allow-remote="false" outside-effect="remote-call">
         <description>Run a JMP account command (XEP-0050) for the number of JMP bridge chatBridgeId: action (execute, next,
             prev, complete, cancel) of command node in session sessionId (none to start), with the form's fieldMap (var to
             value, or a list of values). Its answer: status (executing, completed, canceled), sessionId, actionList, noteList

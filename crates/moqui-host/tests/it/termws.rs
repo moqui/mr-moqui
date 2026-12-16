@@ -1062,7 +1062,7 @@ fn a_forced_recording_cannot_be_stopped_and_plays_for_its_owner_alone() {
 }
 
 /// A service of the terminal as `username`, in the server's process: its answer as JSON, and its errors.
-fn terminal_service(
+pub(crate) fn terminal_service(
     gate: &crate::common::Gate,
     username: &str,
     service: &str,
@@ -1149,7 +1149,7 @@ fn run_as_person_refuses_a_user_with_no_os_account_and_an_administrator_names_on
     let (listed, _) = terminal_service(&gate, "john.doe", "find#TerminalOsAccounts", &[]);
     assert!(listed["accounts"].as_array().unwrap().is_empty(), "{listed}");
 
-    // the mapping is the account's, by its id (plans/Data-Model-Review.md, fault S1): an administrator renames the
+    // the mapping is the account's, by its id (plans/archive/Data-Model-Review.md, fault S1): an administrator renames the
     // account, which keeps its OS account, and gives the old username to a new account, which does not get it
     let (_, errors) = terminal_service(
         &gate,
@@ -1202,6 +1202,7 @@ fn run_as_person_refuses_a_user_with_no_os_account_and_an_administrator_names_on
         for group in groups.values() {
             let mut member = group.clone();
             member.set("userId", moqui_lib::object::Value::string("TERM_NAME_TAKER"));
+            member.set_sequenced_id_primary(&facade).unwrap();
             member.create(&facade).unwrap();
         }
     }
@@ -1693,7 +1694,7 @@ fn a_session_says_its_status_and_notifies_when_nobody_looks() {
 
 /// Whether the first `bash` on the `PATH` is one the server integrates: any but macOS's own `/bin/bash`, as
 /// `term::host` decides on the resolved program.
-fn integrated_bash_on_path() -> bool {
+pub(crate) fn integrated_bash_on_path() -> bool {
     let Some(path) = std::env::var_os("PATH") else {
         return false;
     };
@@ -1881,11 +1882,11 @@ fn an_administrator_lists_and_ends_another_users_session() {
 
 /// The fake model and Assist bound to it, with the Dev AIDE's security, for a run of the dev tools' `terminal` tool.
 #[cfg(feature = "devtools")]
-const TOOL_ENDPOINT: &str = "termws-tool-fake";
+pub(crate) const TOOL_ENDPOINT: &str = "termws-tool-fake";
 
 /// A run of `john.doe`'s dev agent on the fake model, waited on until it pauses or ends.
 #[cfg(feature = "devtools")]
-fn tool_run(
+pub(crate) fn tool_run(
     factory: &std::sync::Arc<moqui_core::context::ExecutionContextFactory>,
     replies: Vec<moqui_llm::provider::fake::Reply>,
 ) -> (String, moqui_llm::run::state::RunState) {
@@ -1906,7 +1907,7 @@ fn tool_run(
 
 /// The `terminal` tool called with `parameters`, as the model's reply.
 #[cfg(feature = "devtools")]
-fn terminal_call(id: &str, parameters: serde_json::Value) -> moqui_llm::provider::fake::Reply {
+pub(crate) fn terminal_call(id: &str, parameters: serde_json::Value) -> moqui_llm::provider::fake::Reply {
     moqui_llm::provider::fake::Reply::steps(vec![
         moqui_llm::provider::fake::Step::Tool {
             id: id.to_string(),
@@ -1920,7 +1921,7 @@ fn terminal_call(id: &str, parameters: serde_json::Value) -> moqui_llm::provider
 
 /// What the model read back from its tool calls, for a failure's message.
 #[cfg(feature = "devtools")]
-fn tool_results() -> Vec<String> {
+pub(crate) fn tool_results() -> Vec<String> {
     moqui_llm::provider::fake::requests(TOOL_ENDPOINT)
         .last()
         .and_then(|sent| sent["messages"].as_array().cloned())
@@ -1933,7 +1934,7 @@ fn tool_results() -> Vec<String> {
 
 /// The approval a paused run waits on.
 #[cfg(feature = "devtools")]
-fn waiting_on(
+pub(crate) fn waiting_on(
     factory: &moqui_core::context::ExecutionContextFactory,
     run_id: &str,
 ) -> moqui_llm::approval::ApprovalView {
@@ -1951,7 +1952,7 @@ fn approvals_of(factory: &moqui_core::context::ExecutionContextFactory, run_id: 
         .unwrap()
         .find("moqui.agent.AgentApproval")
         .unwrap()
-        .eq("runId", moqui_lib::object::Value::string(run_id))
+        .eq("agentRunId", moqui_lib::object::Value::string(run_id))
         .disable_authz()
         .list()
         .unwrap()
@@ -1962,13 +1963,20 @@ fn approvals_of(factory: &moqui_core::context::ExecutionContextFactory, run_id: 
 #[cfg(feature = "devtools")]
 impl Page {
     /// A decision on an approval card from this page, as the drawer posts it.
-    fn decide(&self, approval_id: &str, decision: &str) {
-        let body = serde_json::json!({"approvalId": approval_id, "decision": decision, "feedback": "not that one"});
+    pub(crate) fn decide(&self, approval_id: &str, decision: &str) {
+        self.assist(
+            "decide",
+            &serde_json::json!({"approvalId": approval_id, "decision": decision, "feedback": "not that one"}),
+        );
+    }
+
+    /// A call of the drawer's from this page.
+    fn assist(&self, call: &str, body: &serde_json::Value) {
         let (status, _, text) = crate::common::exchange(
             self.address,
             &crate::common::http_request(
                 "POST",
-                "/assist/decide",
+                &format!("/assist/{call}"),
                 &[
                     ("Cookie", self.cookie.as_str()),
                     ("Accept", "application/json"),
@@ -1978,8 +1986,103 @@ impl Page {
                 &body.to_string(),
             ),
         );
-        assert_eq!(status, 200, "{decision} {approval_id}: {text}");
+        assert_eq!(status, 200, "{call} {body}: {text}");
     }
+}
+
+/// A server with the Dev AIDE, its agent and tool policy, and the fake model, with a plain sh and an integrated bash.
+#[cfg(feature = "devtools")]
+pub(crate) fn tool_gate(name: &str) -> crate::common::Gate {
+    let helper = helper_property();
+    // the dev agent and its tool policy, from the component's seed
+    let agent = crate::common::dev_agent_rows();
+    let security = include_str!("../../../../runtime/components/dev/dev-aide/data/DevAideSecurityData.xml").replace(
+        "</entity-facade-xml>",
+        &format!(
+            r#"{agent}    <moqui.llm.LlmEndpoint llmEndpointId="{TOOL_ENDPOINT}" protocol="fake" description="Terminal tool fake" isLocal="Y"/>
+    <moqui.llm.LlmModel modelId="{TOOL_ENDPOINT}" llmEndpointId="{TOOL_ENDPOINT}" providerModel="fake-1" tier="fast" contextWindow="32768"/>
+    <moqui.llm.LlmFeatureBinding featureId="assist" modelId="{TOOL_ENDPOINT}" reasoningLevel="none"/>
+</entity-facade-xml>"#
+        ),
+    );
+    let dev_aide = std::fs::canonicalize(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../runtime/components/dev/dev-aide"
+    ))
+    .unwrap();
+    crate::common::start_with_conf_files_and_links(
+        name,
+        Some(&security),
+        r#"<terminal><host-profile name="plain" title="Plain sh" command="sh"/>
+            <host-profile name="ib" command="bash" integration="true"/></terminal>"#,
+        &[
+            ("moqui_conf__instance__purpose", "dev"),
+            ("moqui_conf__llm_facade__auto_approve__enabled", "true"),
+            (helper.0, &helper.1),
+        ],
+        &[],
+        &[(dev_aide.to_str().unwrap(), "components/dev/dev-aide")],
+    )
+}
+
+/// In Auto-approve a session's first read is judged and covers its later reads, and each line typed is judged by itself:
+/// one let through covers no other, keys that only move need no judging, and a push asks whatever was approved.
+#[cfg(feature = "devtools")]
+fn each_line_is_judged_in_auto(factory: &std::sync::Arc<moqui_core::context::ExecutionContextFactory>, session: &str) {
+    use serde_json::json;
+    // with no model bound to judge, the agent's own does: its replies are the same script's
+    let judged = |decision: &str| {
+        let answer =
+            json!({"effect": "e", "rule": "none", "consent": "implied", "decision": decision, "reason": "So."});
+        moqui_llm::provider::fake::Reply::text(&answer.to_string())
+    };
+    let send = |id: &str, text: &str, keys: &str| {
+        terminal_call(
+            id,
+            json!({"action": "send", "sessionId": session, "text": text, "keys": keys}),
+        )
+    };
+    moqui_llm::provider::fake::clear(TOOL_ENDPOINT);
+    moqui_llm::provider::fake::script(
+        TOOL_ENDPOINT,
+        vec![
+            terminal_call("a1", json!({"action": "read", "sessionId": session})),
+            judged("approve"),
+            terminal_call("a2", json!({"action": "read", "sessionId": session})),
+            send("a3", "echo first", "Enter"),
+            judged("approve"),
+            send("a4", "echo second", "Enter"),
+            judged("deny"),
+            send("a5", "", "Up"),
+            send("a6", "git pu", ""),
+            judged("approve"),
+            send("a7", "sh origin", "Enter"),
+        ],
+    );
+    let started = moqui_llm::run::start_run(
+        factory,
+        &moqui_llm::run::StartRequest {
+            user_id: "EX_JOHN_DOE".to_string(),
+            agent_id: "dev".to_string(),
+            text: "Echo it in my terminal".to_string(),
+            mode: Some(moqui_llm::approval::mode::Mode::Auto),
+            said: Some(json!(true)),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let state = moqui_llm::run::wait_for(factory, &started.run_id, Duration::from_secs(30)).unwrap();
+    let results = tool_results();
+    assert_eq!(state, moqui_llm::run::RunState::InputRequired, "{results:?}");
+    assert_eq!(results.len(), 6, "{results:?}");
+    for (at, denied) in [false, false, false, true, false, false].into_iter().enumerate() {
+        assert_eq!(results[at].contains("auto_denied"), denied, "{at}: {results:?}");
+    }
+    // the push, typed in two pieces: nothing was judged for it, and its own card waits
+    let card = waiting_on(factory, &started.run_id);
+    assert_eq!(card.target_name, format!("terminal-type:{session}"));
+    assert_eq!(card.verdict.unwrap()["rule"], "always asks");
+    assert_eq!(approvals_of(factory, &started.run_id), 6, "each but the second read");
 }
 
 /// The dev tools' `terminal` tool (plans/archive/Terminal-Fancy2.md §4.3, D4): a run's first read of a session asks once, with
@@ -1993,47 +2096,21 @@ fn the_terminal_tool_asks_once_per_session_in_a_run() {
     if !crate::common::own_process() {
         return;
     }
-    let helper = helper_property();
-    // the dev agent and its tool policy, from the component's seed
-    let agent = include_str!("../../../../runtime/components/dev/dev-aide/data/DevAideAgentData.xml");
-    let agent =
-        &agent[agent.find("<moqui.agent.AgentDefinition").unwrap()..agent.rfind("</entity-facade-xml>").unwrap()];
-    let security = include_str!("../../../../runtime/components/dev/dev-aide/data/DevAideSecurityData.xml").replace(
-        "</entity-facade-xml>",
-        &format!(
-            r#"{agent}    <moqui.llm.LlmEndpoint endpointId="{TOOL_ENDPOINT}" protocol="fake" description="Terminal tool fake" isLocal="Y"/>
-    <moqui.llm.LlmModel modelId="{TOOL_ENDPOINT}" endpointId="{TOOL_ENDPOINT}" providerModel="fake-1" tier="fast" contextWindow="32768"/>
-    <moqui.llm.LlmFeatureBinding featureId="assist" modelId="{TOOL_ENDPOINT}" reasoningLevel="none"/>
-</entity-facade-xml>"#
-        ),
-    );
-    let dev_aide = std::fs::canonicalize(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../runtime/components/dev/dev-aide"
-    ))
-    .unwrap();
-    let gate = crate::common::start_with_conf_files_and_links(
-        "termws-tool",
-        Some(&security),
-        r#"<terminal><host-profile name="plain" title="Plain sh" command="sh"/></terminal>"#,
-        &[("moqui_conf__instance__purpose", "dev"), (helper.0, &helper.1)],
-        &[],
-        &[(dev_aide.to_str().unwrap(), "components/dev/dev-aide")],
-    );
+    let gate = tool_gate("termws-tool");
     let factory = std::sync::Arc::clone(gate.server.factory());
     let page = Page::signed_in(gate.server.address(), "john.doe");
     factory.flush_sessions().unwrap();
-    let open = || {
+    let open = |profile: &str| {
         let opened = page.call(
             "open",
-            Some(json!({"kind": "host", "profileName": "plain", "cols": 80, "rows": 24})),
+            Some(json!({"kind": "host", "profileName": profile, "cols": 80, "rows": 24})),
         );
         opened["sessionId"]
             .as_str()
             .unwrap_or_else(|| panic!("{opened}"))
             .to_string()
     };
-    let (first, second) = (open(), open());
+    let (first, second) = (open("plain"), open("plain"));
     let context = factory.new_context();
     let _entered = context.enter();
     moqui_llm::provider::fake::clear(TOOL_ENDPOINT);
@@ -2121,6 +2198,13 @@ fn the_terminal_tool_asks_once_per_session_in_a_run() {
         &factory,
         vec![
             terminal_call("n1", json!({"action": "read", "sessionId": second})),
+            terminal_call(
+                "n2",
+                json!({"action": "send", "sessionId": second, "text": "echo typed-$((6+7))"}),
+            ),
+            terminal_call("n3", json!({"action": "end", "sessionId": second})),
+            terminal_call("n4", json!({"action": "open", "profileName": "plain"})),
+            terminal_call("n5", json!({"action": "read", "sessionId": second})),
             moqui_llm::provider::fake::Reply::text("Read it."),
         ],
     );
@@ -2129,5 +2213,86 @@ fn the_terminal_tool_asks_once_per_session_in_a_run() {
         waiting_on(&factory, &next_run).target_name,
         format!("terminal:{second}")
     );
+
+    // Plan turned on meanwhile: the card that waited is still the user's to approve, then the approved session is only
+    // read, with no typing, end or open though its approval covered typing
+    let conversation_id = moqui_llm::run::load_run(&factory.entity().unwrap(), &next_run)
+        .unwrap()
+        .unwrap()
+        .conversation_id;
+    page.assist("mode", &json!({"conversationId": conversation_id, "mode": "plan"}));
+    page.decide(&waiting_on(&factory, &next_run).approval_id, "approve");
+    assert_eq!(
+        moqui_llm::run::wait_for(&factory, &next_run, Duration::from_secs(30)).unwrap(),
+        RunState::Completed
+    );
+    let results = tool_results();
+    assert_eq!(results.len(), 5, "{results:?}");
+    for (at, refused) in [(0, false), (1, true), (2, true), (3, true), (4, false)] {
+        assert_eq!(results[at].contains("plan_mode"), refused, "{at}: {results:?}");
+    }
+    assert!(!results[4].contains("typed-13"), "{results:?}");
+    assert_eq!(approvals_of(&factory, &next_run), 1, "nothing more was asked");
+    // begun in Plan, a first read asks for reading alone
+    moqui_llm::provider::fake::script(
+        TOOL_ENDPOINT,
+        vec![terminal_call("p1", json!({"action": "read", "sessionId": second}))],
+    );
+    let planned = moqui_llm::run::start_run(
+        &factory,
+        &moqui_llm::run::StartRequest {
+            user_id: "EX_JOHN_DOE".to_string(),
+            agent_id: "dev".to_string(),
+            text: "Look at my terminal".to_string(),
+            mode: Some(moqui_llm::approval::mode::Mode::Plan),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        moqui_llm::run::wait_for(&factory, &planned.run_id, Duration::from_secs(30)).unwrap(),
+        RunState::InputRequired
+    );
+    assert_eq!(
+        waiting_on(&factory, &planned.run_id).target_name,
+        format!("terminal-read:{second}")
+    );
+    each_line_is_judged_in_auto(&factory, &second);
     page.call("close", Some(json!({"sessionId": second})));
+
+    // a command in one call: its status and its output, waited on past the first slice of the wait
+    if integrated_bash_on_path() {
+        let marked = open("ib");
+        // the run above waits on, and its reply with it
+        moqui_llm::provider::fake::clear(TOOL_ENDPOINT);
+        let (run_id, state) = tool_run(
+            &factory,
+            vec![
+                terminal_call(
+                    "r1",
+                    json!({"action": "run", "sessionId": marked, "text": "sleep 2; (echo late-$((2+3)); exit 5)"}),
+                ),
+                // what does not end by itself is left running, and the run goes on
+                terminal_call(
+                    "r2",
+                    json!({"action": "run", "sessionId": marked, "text": "echo up; sleep 60", "timeoutSeconds": 1, "leaveRunning": true}),
+                ),
+                moqui_llm::provider::fake::Reply::text("It failed."),
+            ],
+        );
+        assert_eq!(state, RunState::InputRequired, "the first use asks");
+        page.decide(&waiting_on(&factory, &run_id).approval_id, "approve");
+        assert_eq!(
+            moqui_llm::run::wait_for(&factory, &run_id, Duration::from_secs(30)).unwrap(),
+            RunState::Completed
+        );
+        let results = tool_results();
+        let (said, left) = (results[0].as_str(), results[1].as_str());
+        assert!(left.contains("still running") && left.contains(">up<"), "{results:?}");
+        assert!(
+            said.contains("exit status 5") && said.contains(">late-5<"),
+            "{results:?}"
+        );
+        page.call("close", Some(json!({"sessionId": marked})));
+    }
 }

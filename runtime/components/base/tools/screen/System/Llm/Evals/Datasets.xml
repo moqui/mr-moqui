@@ -4,7 +4,7 @@
     <transition name="createDataset" method="post">
         <actions><script><![CDATA[
             if (!ec.user.hasPermission('MONITOR_EVAL')) { ec.message.addError(ec.l10n.localize('This needs the MONITOR_EVAL permission')); return }
-            datasetId = ec.service.sync().name('create#moqui.agent.AgentDataset').parameters({datasetId: datasetId || null, datasetName, description, agentId: agentId || null, versionNum: 0, createdDate: ec.user.nowTimestamp}).disableAuthz().call()?.datasetId
+            datasetId = ec.service.sync().name('create#moqui.agent.AgentDataset').parameters({agentDatasetId: datasetId || null, datasetName, description, agentId: agentId || null, versionNum: 0, createdDate: ec.user.nowTimestamp}).disableAuthz().call()?.agentDatasetId
         ]]></script></actions>
         <default-response url="../DatasetDetail"><parameter name="datasetId"/></default-response>
         <error-response url="."/>
@@ -16,15 +16,15 @@
             canEdit = ec.user.hasPermission('MONITOR_EVAL')
             const count = (n, c) => ec.entity.find(n).condition(c).disableAuthz().count()
             datasetRows = Array.from(datasetList).map(d => Object.assign(d.getMap(), {
-                itemCount: Array.from(ec.entity.find('moqui.agent.AgentDatasetItem').condition({datasetId: d.datasetId}).disableAuthz().list()).filter(i => i.thruVersion == null).length,
-                experimentCount: count('moqui.agent.AgentExperiment', {datasetId: d.datasetId})}))
+                itemCount: Array.from(ec.entity.find('moqui.agent.AgentDatasetItem').condition({agentDatasetId: d.agentDatasetId}).disableAuthz().list()).filter(i => i.thruVersion == null).length,
+                experimentCount: count('moqui.agent.AgentExperiment', {agentDatasetId: d.agentDatasetId})}))
             agentOptions = Array.from(ec.entity.find('moqui.agent.AgentDefinition').disableAuthz().list()).map(a => ({value: a.agentId, label: a.agentName || a.agentId}))
         ]]></script>
     </actions>
     <widgets>
         <label text="A dataset is the test cases for an agent: an input, and what a good answer has (expected output). Each change makes a new version, and an experiment keeps the version it ran. Add cases here, or save a real run as a case from Runs." type="p"/>
         <form-list name="Datasets" list="datasetRows" skip-form="true">
-            <field name="datasetId"><default-field title="Dataset"><link url="datasetDetail" text="${datasetName || datasetId}" link-type="anchor"><parameter name="datasetId"/></link></default-field></field>
+            <field name="agentDatasetId"><default-field title="Dataset"><link url="datasetDetail" text="${datasetName || agentDatasetId}" link-type="anchor"><parameter name="datasetId" from="agentDatasetId"/></link></default-field></field>
             <field name="description"><default-field><display/></default-field></field>
             <field name="agentId"><default-field title="Agent"><display/></default-field></field>
             <field name="versionNum"><default-field title="Version"><display/></default-field></field>

@@ -28,6 +28,8 @@ spec({
 feature("gallery #name", {
     where: screens.map((name) => ({ name })),
     expect({ name }) {
+        // each screen starts at the desktop width, whatever width a screen before it failed at
+        page.setViewport(1920, 1080)
         page.goto("/qapps/gallery/" + name).status == 200
         // the shell fetches the screen after the document loads
         page.waitFor(() => {
@@ -206,6 +208,9 @@ const activities = {
     Wizard() {
         page.waitFor(() => !!document.querySelector("#WizardCustomer_customerName"))
         page.setViewport(390, 844)
+        // the narrow layout renders the step again: wait for its field before reading the step
+        page.settle()
+        page.waitFor(() => !!document.querySelector("#WizardCustomer_customerName"))
         const titles = page.evaluate(() => Array.from(document.querySelectorAll(".q-stepper__title")).map(title => ({
             text: title.textContent.trim(), visible: !!title.getClientRects().length && getComputedStyle(title).display !== "none"
         })))
@@ -258,11 +263,12 @@ const activities = {
         page.getByRole("heading", { name: "Example Wiki", exact: true }).waitFor()
         assert(page.evaluate(() => new URL(location.href).searchParams.get("pagePath")) === "\u00a0", "Reload retains Home")
         page.getByRole("button", { name: "Edit", exact: true }).click()
-        page.locator(".q-dialog #EditPage_pageText").waitFor()
-        assert(page.locator(".q-dialog").getByRole("textbox", { name: "Content", exact: true }).count() === 1, "The Markdown editor has an accessible Content name")
-        assert(page.locator("#EditPage_pageText").value().startsWith("# Example Wiki"), "Edit opens the root page's Markdown")
+        // an existing page is edited together (m-coedit, deb7504e1): the shared document in the rich text editor
+        page.locator(".q-dialog #EditTogether_editor").waitFor()
+        page.waitFor(() => (document.querySelector(".q-dialog #EditTogether_editor") || {}).innerText?.startsWith("Example Wiki"))
+        assert(page.locator(".q-dialog").getByRole("textbox", { name: "Content", exact: true }).count() === 1, "The editor has an accessible Content name")
         page.getByRole("button", { name: "Save as a new version", exact: true }).click()
-        page.waitFor(() => !document.querySelector(".q-dialog #EditPage_pageText"))
+        page.waitFor(() => !document.querySelector(".q-dialog #EditTogether_editor"))
         page.getByRole("heading", { name: "Example Wiki", exact: true }).waitFor()
         assert(page.evaluate(() => new URL(location.href).searchParams.get("pagePath")) === "\u00a0", "Saving unchanged Home returns to Home")
         const unavailableComparison = page.evaluate(() => {
@@ -282,12 +288,18 @@ const activities = {
         page.getByRole("heading", { name: "Example Wiki", exact: true }).waitFor()
         page.getByRole("link", { name: "Welcome", exact: true }).click()
         page.getByRole("button", { name: "Edit", exact: true }).click()
-        page.locator(".q-dialog #EditPage_pageText").waitFor()
+        page.locator(".q-dialog #EditTogether_editor").waitFor()
+        page.waitFor(() => (document.querySelector(".q-dialog #EditTogether_editor") || {}).innerText?.includes("Welcome"))
         const marker = "Gallery acceptance review " + Date.now()
-        page.locator("#EditPage_pageText").fill(page.locator("#EditPage_pageText").value() + "\n" + marker + "\n")
-        page.locator("#EditPage_versionNote").fill(marker)
+        // a new paragraph at the end of the shared document, typed as a person does
+        page.locator("#EditTogether_editor").click()
+        page.keyboard.press("Control+End")
+        page.keyboard.press("Enter")
+        page.keyboard.type(marker)
+        page.waitFor(text => document.querySelector("#EditTogether_editor").innerText.includes(text), { arg: marker })
+        page.locator("#SaveTogether_versionNote").fill(marker)
         page.getByRole("button", { name: "Save as a new version", exact: true }).click()
-        page.waitFor(() => !document.querySelector(".q-dialog #EditPage_pageText"))
+        page.waitFor(() => !document.querySelector(".q-dialog #EditTogether_editor"))
         page.waitFor(text => document.querySelector(".q-page").innerText.includes(text), { arg: marker })
         page.getByRole("button", { name: "History", exact: true }).click()
         page.locator(".q-dialog").getByRole("button", { name: "Publish", exact: true }).first().waitFor()
@@ -346,7 +358,8 @@ const activities = {
         }), "History marks the published version and no longer offers Publish on that row")
         page.locator(".q-dialog").getByRole("link", { name: "prev", exact: true }).first().click()
         page.waitFor(() => !!new URL(location.href).searchParams.get("versionNameLhs"))
-        assert(page.text().includes("2 added, 0 removed"), "Appending a paragraph does not replace lines because of browser CRLF endings")
+        // the typed line continues the page's closing list; the editor's Markdown keeps every other line as it was
+        assert(page.text().includes("1 added, 0 removed"), "Appending a line in the editor does not rewrite the page's other lines")
         page.getByRole("link", { name: "Close", exact: true }).click()
         assert(cleanVersionUrl(), "Closing comparison clears its version parameters")
         assert(page.getByRole("link", { name: "Close", exact: true }).count() === 0, "Closing removes the comparison")

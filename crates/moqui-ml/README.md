@@ -6,23 +6,18 @@ dependency, so the server's engine helper ([moqui-ml-helper](../moqui-ml-helper/
 H1), the desktop app and the Android app link it; the server itself does not. Functions take and give `tensor::Tensor`s
 with PyTorch's layouts and meaning; an `Error` names the operation, its operands' shapes and dtypes, and why.
 
-- `src/tensor`: the one tensor type the crate uses ([ML-Burn-Engine](../../plans/ML-Burn-Engine.md) §2): `Tensor`,
-  `DType`, `Device` and the shape vocabulary with candle's names and semantics, an engine enum of candle's arm and,
-  with the `burn` feature, Burn's (`src/tensor/burn_arm`: the dispatch backend's tensor with candle's checks, dtypes
-  and errors). A device carries its engine; two engines in one operation are an error. What reaches past the facade
-  into candle (the CPU fast paths' storage reads, `snake`'s `CustomOp1`, quantized weights, the GGUF reader) goes
-  through `Tensor::as_candle`, `Tensor::from_candle` and the `Tensor::Candle` arm. On Burn the fused blocks take
-  their general paths (Burn's own convolution and, where it gives the same answer, its attention), `slice_assign`
-  writes a key/value cache's buffer in place, and a GGUF is dequantized at load.
+- `src/tensor`: the one tensor type the crate uses: `Tensor`, `DType`, `Device` and the shape vocabulary with
+  candle's names and semantics, `Tensor` wrapping candle's. What reaches past the facade into candle (the CPU fast
+  paths' storage reads, `snake`'s `CustomOp1`, quantized weights, the GGUF reader) goes through `Tensor::as_candle` and
+  `Tensor::from_candle`, each with a general path beside it. A second engine under it, Burn's, was removed once candle
+  had Vulkan; [ML-Burn-Engine](../../plans/archive/ML-Burn-Engine.md) records the design and the commit that last had
+  it.
 
-- `src/device.rs`: the engines (candle, burn) and their devices as built, and `session_device`, the device a session
-  opens on its device's engine (`ml@engine` `auto`, plans/archive/ML-Helper.md H7: the CPU on candle's in any build) or
-  on one engine (`candle`, `burn`): on candle the CPU, Metal, CUDA and Vulkan (features `metal`, `cuda`, `vulkan`,
-  `accelerate`; never `mkl`; plans/Candle-Vulkan.md), on Burn Flex, CUDA, Vulkan and Metal (features `burn`,
-  `burn-cuda`, `burn-vulkan`, `burn-metal`); and `auto`: on candle CUDA, Metal, a discrete Vulkan GPU, then an
-  integrated one that won its probe against the CPU (`src/device_probe.rs`, kept in the kernel cache), else the CPU. `gpu_memory`: a GPU's free and total memory for
-  admission (candle's CUDA and Metal by their own reading, Burn's GPUs and candle's Vulkan estimated;
-  plans/archive/ML-Helper.md H-6).
+- `src/device.rs`: the devices as built: the CPU, Metal, CUDA and Vulkan (features `metal`, `cuda`, `vulkan`,
+  `accelerate`; never `mkl`; plans/Candle-Vulkan.md); and `auto`: CUDA, Metal, a discrete Vulkan GPU, then an
+  integrated one that won its probe against the CPU (`src/device_probe.rs`, kept in the kernel cache), else the CPU.
+  `gpu_memory`: a GPU's free and total memory for admission (CUDA and Metal by their own reading, Vulkan by its budget
+  or estimated; plans/archive/ML-Helper.md H-6).
 - `src/weights`: safetensors (single, or sharded through `model.safetensors.index.json`) and GGUF into a `StateDict`
   (`get`, `prefix`, `has`, `keys`, `meta`, `matmul`). Floating point tensors load at f32 on the CPU unless a dtype is
   asked for; GGUF's quantized tensors stay quantized for `QMatMul`. A quantizing load (`quantize`, candle's CPU) reads
@@ -61,8 +56,14 @@ with PyTorch's layouts and meaning; an `Error` names the operation, its operands
   Slaney), `mel_spectrogram` and `whisper_log_mel` (Qwen3-ASR's features).
 - `src/ops/qwen4`: Qwen4 (`qwen4exp`, Qwen4-35B-A3B) from a GGUF: the n-gram hash and its engram table read a row
   at a time, hyper-connections, the per-layer n-gram embedding, Gated DeltaNet, gated attention and the experts
-  (stacked, on a GPU or the CPU per layer: `Placement`; whole on a Mac's GPU), and the whole text model (`model.rs`). It needs candle at
-  moqui's fork ([Build-Test, Forks](../../docs/Build-Test.md#forks)).
+  (stacked, on a GPU or the CPU per layer: `Placement`; whole on a Mac's GPU), and the whole text model (`model.rs`).
+  Images in a prompt (`positions.rs`): their tokens' three-part positions, their embeddings, and what a context holds,
+  its tokens and its images' hashes. It needs candle at moqui's fork ([Build-Test,
+  Forks](../../docs/Build-Test.md#forks)).
+- `src/ops/qwen4/vision`: the images of a Qwen4 prompt: one decoded, sized and resampled as llama.cpp does
+  (`prepare`, within `ImageLimits` and one budget of memory for the process), the vision tower of the `mmproj` GGUF
+  (`Tower`, held at f16 on a GPU; `check_body` says whether it is the model's own), and the encoded image
+  and its place in a prompt, which the decoder takes ([Qwen4-Local](../../plans/Qwen4-Local.md#8-vision)).
 - `src/ops` also has what candle lacks that `ec.ml` needs: `einsum`, `topk`, `sort` and `cumsum` along any dim,
   `tril`/`triu`, `pad`'s modes, `interpolate`, an LSTM, batch norm, weight norm, seeded `randn` and `multinomial`.
   For the speech codecs' vocoders: a `conv1d` without candle's im2col (dense and depthwise, stride 1) and
@@ -78,9 +79,7 @@ The crate builds at opt-level 3 in dev and test (`.cargo/config.toml`), as its a
 cargo test -p moqui-ml                                  # the regression tests, on fixtures in testdata/
 cargo test -p moqui-ml -- --ignored                     # opt-in: the real Qwen3 vocabularies, weights and audio
 cargo test -p moqui-ml --features metal -- --ignored    # and the fused blocks on Metal
-MOQUI_ML_TEST_ENGINE=burn cargo test -p moqui-ml --features burn --lib      # the lib tests on Burn's Flex
-MOQUI_ML_TEST_ENGINE=burn MOQUI_ML_TEST_DEVICE=vulkan cargo test -p moqui-ml --features burn-vulkan --lib
-MOQUI_ML_TEST_ENGINE=burn MOQUI_ML_TEST_DEVICE=metal cargo test -p moqui-ml --features burn-metal --lib   # on a Mac
+MOQUI_ML_TEST_DEVICE=vulkan cargo test -p moqui-ml --features vulkan --lib     # the lib tests on a Vulkan GPU
 MOQUI_ML_TEST_DEVICE=vulkan:0 cargo test -p moqui-ml --release --features vulkan --test qwen3_text -- --ignored --nocapture
                                                         # the real embedder and reranker on candle's Vulkan GPU 0
 cargo test -p moqui-ml --test qwen3_text                # the framework's Qwen3 text scripts (tests/qwen3_text.rs)
@@ -88,11 +87,12 @@ cargo test -p moqui-ml --test qwen3_asr                 # the speech to text scr
 cargo test -p moqui-ml --test qwen3_tts                 # the framework's text to speech script (tests/qwen3_tts.rs)
 cargo test -p moqui-ml --test chat                      # GGUFs on lib/transformer.js and ml/chat.js (tests/chat.rs)
 cargo test -p moqui-ml --release --test chat -- --ignored --nocapture   # the real Qwen3 GGUFs, and their timings
-MOQUI_ML_TEST_ENGINE=burn cargo test -p moqui-ml --features burn-metal --test qwen3_text -- --ignored --nocapture
-cargo test -p moqui-ml --features burn-metal --test kernel_cache   # Burn's kernels kept under the models location
 cargo test -p moqui-ml --release --test candle_bench -- --ignored --nocapture   # timings of candle's CPU matmul
 cargo test -p moqui-ml --release --test decoder_bench -- --ignored --nocapture  # a decoder step's projections and layer
+cargo test -p moqui-ml --test qwen4_tiny                # Qwen4's contexts and script with images, on made-up weights
 MOQUI_QWEN4_GGUF=<dir> cargo test -p moqui-ml --release --test qwen4 -- --ignored --nocapture # Qwen4 against llama.cpp
+MOQUI_QWEN4_GGUF=<dir> cargo test -p moqui-ml --release --test qwen4_images -- --ignored --nocapture # and with an image
+MOQUI_QWEN4_MMPROJ=<file> cargo test -p moqui-ml --release --test qwen4_vision agrees -- --ignored --nocapture # its tower
 ```
 
 The catalog, store, session and engine design and settings, and the framework's model scripts
@@ -102,16 +102,13 @@ The catalog, store, session and engine design and settings, and the framework's 
 [JS-ML, Libraries](../../docs/dev/JS-ML.md#libraries)) on tiny random weights, and with `--ignored` on the real ones
 against `testdata/qwen3_audio`, printing timings (`MOQUI_ML_TEST_DEVICE=metal` with `--features metal` for the GPU).
 
-The model tests (`tests/qwen3_*.rs`, `tests/m0b.rs`) share `tests/common`: the engine from `MOQUI_ML_TEST_ENGINE`,
-the tiny-weight tests on `MOQUI_ML_TEST_DEVICE`, and the real models on every device of that engine this build has
-(on Burn Flex, and Metal, Vulkan and CUDA in their features' builds), or on `MOQUI_ML_TEST_DEVICE`'s alone when it
-names a GPU.
+The model tests (`tests/qwen3_*.rs`, `tests/m0b.rs`) share `tests/common`: the tiny-weight tests on
+`MOQUI_ML_TEST_DEVICE`, and the real models on every device this build has, or on `MOQUI_ML_TEST_DEVICE`'s alone when
+it names a GPU.
 
-`MOQUI_ML_TEST_ENGINE` (`candle`, the default, or `burn`) and `MOQUI_ML_TEST_DEVICE` (`cpu`, the default, `cuda`,
-`vulkan`, `metal`) choose the device of the lib tests (`ec.ml`'s, the fused blocks', the weights' and the Burn arm's own:
-fixtures and inputs made there, references on candle's CPU); a check of candle's own CPU path runs on candle alone.
-Burn's CUDA needs `PATH` to hold the CUDA toolkit's `bin`
-to build, and compiles its kernels at run time.
+`MOQUI_ML_TEST_DEVICE` (`cpu`, the default, `cuda`, `vulkan`, `metal`) chooses the device of the lib tests (`ec.ml`'s,
+the fused blocks' and the weights': fixtures and inputs made there, references on candle's CPU); a check of candle's own
+CPU path runs on the CPU alone.
 
 The opt-in tests need `runtime/models/qwen3-asr-0.6b`, `runtime/models/qwen3-embedding-0.6b`,
 `runtime/models/qwen3-reranker-0.6b` and `runtime/models/qwen3-tts-0.6b-customvoice`. The speech they hear is committed

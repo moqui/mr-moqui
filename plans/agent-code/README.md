@@ -13,6 +13,8 @@ The port is not a wrapper and not a second store:
 - **One data model.** A T3 thread is an `AgentConversation`. A T3 run is an `AgentRun`. A T3 turn item is an
   `AgentMessage`, an `AgentMessagePart`, an `AgentToolCall`, an `AgentApproval`, an `AgentQuestion` or an
   `AgentRunEvent`. New entities hold only what has no home today. See [01-Data-Mapping](01-Data-Mapping.md).
+  The definitions not yet built are in [AgentCodeEntities.design.xml](AgentCodeEntities.design.xml), not loaded:
+  each returns to the component with its code (Data-Model-Review M11).
 - **One engine seam.** Each conversation names its engine. The native `moqui-llm` loop is one engine. Codex, Claude,
   Cursor, OpenCode, Pi, ACP agents and the other T3 drivers are harness engines, run by Rust adapters.
 - **Full mirror.** The adapter writes every harness event to the entities as it happens: messages, reasoning, tool

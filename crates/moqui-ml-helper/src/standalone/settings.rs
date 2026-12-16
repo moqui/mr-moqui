@@ -20,12 +20,12 @@
 //! ```toml
 //! models-location = "/srv/models"   # where models are kept and pull writes; relative paths are the file's directory's
 //! model-roots = []                  # other directories the models' files may be in (ml@model-roots)
-//! engine = "auto"                   # auto, candle or burn (ml@engine)
 //! device = "auto"                   # cpu, cuda, cuda:1, metal, vulkan or auto (ml@device)
 //! threads = 0                       # compute threads; 0 is candle's own count
 //! max-concurrent = 4                # session threads, or "auto" (from the device)
 //! max-memory-mb = 0                 # what loaded models may hold in the host's memory; 0 is no limit but the free
 //! idle-unload-minutes = 30
+//! map-weights = true                # a GGUF's CPU tensors mapped from the file (ml@map-weights); false on a network fs
 //! listen = "127.0.0.1:8090"         # serve's --listen
 //! keys = "keys.txt"                 # serve's --keys
 //! tls-cert = "cert.pem"             # serve's --tls-cert and --tls-key
@@ -36,7 +36,7 @@
 //! [[model]]                         # the models offered; none: every catalog model whose files are here
 //! id = "qwen3-4b-q4_k_m"
 //! context-length = 8192             # the script's max_tokens
-//! device = "cuda:1"                 # the model's own device (burn-cpu: Burn's CPU)
+//! device = "cuda:1"                 # the model's own device
 //! dtype = "bf16"
 //! files-location = "/mnt/big/qwen3-4b"   # its files' own directory in place of <models-location>/<id>
 //! settings = { temperature = 0.6 }       # merged over the catalog entry's settings
@@ -48,7 +48,7 @@
 use std::path::{Path, PathBuf};
 
 use moqui_ml_meta::device::DeviceKind;
-use moqui_ml_proto::types::{DownloadPolicy, EngineConfig, OwnSettings, TensorEngine};
+use moqui_ml_proto::types::{DownloadPolicy, EngineConfig, OwnSettings};
 use serde::Deserialize;
 
 /// The default of `max-concurrent` (the server's `ml@max-concurrent`).
@@ -69,7 +69,6 @@ pub struct Flags {
     pub model: Vec<String>,
     /// `--scripts`: a script directory in place of the binary's.
     pub scripts: Option<PathBuf>,
-    pub engine: Option<String>,
     pub device: Option<String>,
     pub max_memory_mb: Option<String>,
     pub max_concurrent: Option<String>,
@@ -87,7 +86,6 @@ impl Flags {
             "--models" => self.models = Some(PathBuf::from(value()?)),
             "--model" => self.model.push(value()?),
             "--scripts" => self.scripts = Some(PathBuf::from(value()?)),
-            "--engine" => self.engine = Some(value()?),
             "--device" => self.device = Some(value()?),
             "--max-memory-mb" => self.max_memory_mb = Some(value()?),
             "--max-concurrent" => self.max_concurrent = Some(value()?),
@@ -120,12 +118,12 @@ struct File {
     models_location: Option<PathBuf>,
     #[serde(default)]
     model_roots: Vec<PathBuf>,
-    engine: Option<String>,
     device: Option<String>,
     threads: Option<u64>,
     max_concurrent: Option<Count>,
     max_memory_mb: Option<u64>,
     idle_unload_minutes: Option<u64>,
+    map_weights: Option<bool>,
     listen: Option<String>,
     keys: Option<PathBuf>,
     tls_cert: Option<PathBuf>,
@@ -232,8 +230,6 @@ fn resolve(file: File, base: &Path, flags: &Flags) -> Result<Settings, String> {
         (None, Some(path)) => within(base, path),
         (None, None) => base.join(DEFAULT_MODELS_LOCATION),
     };
-    let engine_text = flags.engine.clone().or(file.engine).unwrap_or_default();
-    let (engine, per_device) = engine_of(&engine_text)?;
     let device_text = flags.device.clone().or(file.device).unwrap_or_default();
     let device = if device_text.trim().is_empty() {
         DeviceKind::Auto
@@ -268,9 +264,8 @@ fn resolve(file: File, base: &Path, flags: &Flags) -> Result<Settings, String> {
         max_concurrent,
         max_memory_mb,
         idle_unload_minutes: file.idle_unload_minutes.unwrap_or(DEFAULT_IDLE_UNLOAD_MINUTES),
-        engine,
-        per_device,
         device,
+        map_weights: file.map_weights.unwrap_or(true),
         ..EngineConfig::default()
     };
     let mut models: Vec<Model> = Vec::new();
@@ -330,18 +325,6 @@ fn resolve(file: File, base: &Path, flags: &Flags) -> Result<Settings, String> {
 /// paths).
 fn absolute(path: PathBuf) -> PathBuf {
     std::path::absolute(&path).unwrap_or(path)
-}
-
-/// `engine` as the server's `ml@engine` reads it: `auto` (or nothing) each session on its device's engine, else
-/// `candle` or `burn` for every session.
-fn engine_of(text: &str) -> Result<(TensorEngine, bool), String> {
-    let text = text.trim();
-    if text.is_empty() || text.eq_ignore_ascii_case("auto") {
-        return Ok((TensorEngine::Candle, true));
-    }
-    TensorEngine::parse(text)
-        .map(|engine| (engine, false))
-        .map_err(|error| format!("engine: {error} (or auto)"))
 }
 
 /// `max-concurrent`: at least 1, or `auto` (0, the engine's to compute from its device).

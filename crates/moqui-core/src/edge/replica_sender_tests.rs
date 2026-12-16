@@ -63,11 +63,20 @@ fn one_member_holds_the_sender_lock_and_another_takes_it_over() {
     // let go: the next claim takes it
     assert!(release(&facade, REPLICATE, "m-1").unwrap());
     assert!(!release(&facade, REPLICATE, "m-1").unwrap());
-    std::thread::sleep(Duration::from_millis(5));
+    // Force the retained fence ahead of the database clock to simulate a clock adjustment.
+    let retained = crate::cluster::db_now(&facade) / 1000 * 1000 + 60_000;
+    let mut row = facade.make_value(LOCK).unwrap();
+    row.set("lockScope", Value::string(SCOPE));
+    row.set("lockKey", Value::string(REPLICATE));
+    row.set("claimedDate", stamp_value(retained));
+    row.update(&facade).unwrap();
     let Claim::Taken(second) = claim(&facade, REPLICATE, "m-2", lease).unwrap() else {
         panic!("taken by m-2")
     };
-    assert!(second > first, "a later sender's token is greater");
+    assert!(
+        second > first && second > retained as u64,
+        "a later sender's token is greater"
+    );
     // a lease that lapsed (the holder stopped without letting go) is taken over
     assert!(claim(&facade, REPLICATE, "m-2", Duration::from_millis(1))
         .unwrap()

@@ -65,6 +65,12 @@ impl EngramTable {
         };
         let mut file = File::open(path).map_err(io)?;
         let content = Content::read(&mut file).map_err(|e| Error::format(path, e))?;
+        Self::from_content(path, file, &content, name)
+    }
+
+    /// The tensor `name` of the GGUF open as `file`, whose header `content` is, read as a table of rows: the body's
+    /// token embedding from the file the rest of the model was read from.
+    pub fn from_content(path: &Path, file: File, content: &Content, name: &str) -> Result<Self> {
         let Some(info) = content.tensor_infos.get(name) else {
             return Err(Error::NotFound {
                 what: "tensor",
@@ -78,14 +84,14 @@ impl EngramTable {
                 format!("{name} has shape {:?}, not two dims", info.shape),
             ));
         };
-        Self::from_parts(
-            path,
-            file,
-            content.tensor_data_offset + info.offset,
-            info.ggml_dtype,
-            *row_elems,
-            *rows as u64,
-        )
+        // checked: the offset is the file's (candle's reader refuses one past the file's end, upstream #3583)
+        let Some(data_offset) = content.tensor_data_offset.checked_add(info.offset) else {
+            return Err(Error::format(
+                path,
+                format!("{name}'s offset {} overflows", info.offset),
+            ));
+        };
+        Self::from_parts(path, file, data_offset, info.ggml_dtype, *row_elems, *rows as u64)
     }
 
     /// A table whose rows start at `data_offset` in `file`.

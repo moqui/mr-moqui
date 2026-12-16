@@ -29,7 +29,7 @@ use moqui_llm::approval::{self, ApprovalRequest, ChangeRow, Requested, Resumed, 
 use moqui_llm::run::context::TurnContext;
 use moqui_llm::tools::format::ToolError;
 use moqui_llm::tools::schema::{object, Property};
-use moqui_llm::tools::{caps, AgentTool, Classification, ToolInput, ToolOutcome, ToolSpec};
+use moqui_llm::tools::{caps, title, AgentTool, Classification, ToolInput, ToolOutcome, ToolSpec};
 use serde_json::{json, Value as Json};
 
 use super::{arg, session_context};
@@ -130,9 +130,31 @@ impl AgentTool for HostingTool {
         &self.0
     }
 
+    fn title(&self, args: &Json) -> Option<String> {
+        let action = arg(args, "action")?;
+        let root = arg(args, "root").unwrap_or_default();
+        let number = number(args).map(|number| format!(" !{number}")).unwrap_or_default();
+        let detail = match action {
+            "merge_requests" => arg(args, "filter").map(str::to_string),
+            "checks" => arg(args, "commit").map(str::to_string),
+            "job" => arg(args, "jobRunId").map(str::to_string),
+            "issue" => arg(args, "issue").map(str::to_string),
+            "open_merge_request" => arg(args, "title").map(|title| format!("\"{title}\"")),
+            _ => arg(args, "path").map(|path| match args.get("line").and_then(Json::as_u64) {
+                Some(line) => format!("{}:{line}", title::path(path)),
+                None => title::path(path),
+            }),
+        };
+        let detail = detail.map(|detail| format!(" {detail}")).unwrap_or_default();
+        Some(format!("{}{number}{detail} in {root}", action.replace('_', " ")))
+    }
+
     fn call(&self, ctx: &mut TurnContext<'_>, args: Json) -> ToolOutcome {
         let action = arg(&args, "action").unwrap_or("").to_string();
         if WRITES.contains(&action.as_str()) {
+            if let Some(refused) = approval::mode::refuse(ctx) {
+                return refused;
+            }
             let outcome = session_context(ctx, Tier::View)
                 .and_then(|context| super::session_root(&context, arg(&args, "root").unwrap_or("")))
                 .and_then(|root| {
@@ -572,7 +594,7 @@ fn ask(ctx: &mut TurnContext<'_>, request: &ApprovalRequest) -> ToolOutcome {
     match approval::request(ctx, request) {
         Requested::Pause(pause) => ToolOutcome::Pause(pause),
         Requested::Approved(grant) => approved(ctx, &grant.approval_id, &request.args),
-        Requested::Refused(why) => ToolOutcome::Failed(why),
+        Requested::Refused(why) | Requested::Denied(why) => ToolOutcome::Failed(why),
     }
 }
 

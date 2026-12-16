@@ -18,7 +18,8 @@ along with this software (see the LICENSE.md file). If not, see
     it. Its media encryption (W8): an end-to-end encrypted call shows so, and each person's encryption device (the roster
     the browsers send their keys to); the terminal does not answer one, as it cannot encrypt media. Live captions (W6): whether
     they are on, who turned them on and who transcribes them (CallCaptionServices get#CaptionState), with Turn on and Turn
-    off for a person in the call; the lines themselves are the browser's, as they come with the call's media. A kept
+    off for a person in the call; the lines themselves are the browser's, as they come with the call's media. Whose shared
+    screen Assist looked at, for whom and when (assistLooks) is listed with them. A kept
     transcript (plans/archive/Machine-Learning.md §2.9): its notice for everyone in the call, with Acknowledge (or Consent again)
     and Withdraw consent (CallCaptionServices ack#TranscriptNotice, withdraw#TranscriptConsent), and for a host the
     Transcript menu: Keep a transcript or Stop keeping it (start#CallTranscript, stop#CallTranscript) and Save the
@@ -153,6 +154,9 @@ along with this software (see the LICENSE.md file). If not, see
                 + '. ' + L('The lines show in the browser.')
             : L('Captions are off')
         canCaptions = captionsShown && canLeave
+        // the pictures Assist took of shared screens in the call (docs/ai/Assist.md, A shared screen), as the browser says them
+        looksText = Array.from(captionOut.assistLooks || []).map((one) => L('{time}: Assist looked at the screen of {name}, {by} asked')
+            .replace('{time}', ec.l10n.format(new Date(Number(one.at)), 'h:mm a')).replace('{name}', one.of || '').replace('{by}', one.by || '')).join('\n')
         // a kept transcript (plans/archive/Machine-Learning.md §2.9): its notice, as the browser's banner words it, and this leg's answer
         const transcript = captions && captions.on ? captions.transcript || null : null
         const mine = captionOut.myTranscriptConsent || {}
@@ -207,6 +211,7 @@ along with this software (see the LICENSE.md file). If not, see
             <section name="UseBrowser" condition="mustUseBrowser"><widgets>
                 <label type="p" text="This call is end-to-end encrypted: answer it in a browser that can encrypt call media." style="text-warning"/>
             </widgets></section>
+            <label type="p" text="${looksText}" condition="looksText"/>
             <section name="Captions" condition="captionsShown"><widgets>
                 <label type="p" text="${captionsText}"/>
                 <section name="CaptionsToggle" condition="canCaptions"><widgets>

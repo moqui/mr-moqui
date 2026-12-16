@@ -21,7 +21,7 @@ along with this software (see the LICENSE.md file). If not, see
     <transition name="modelDetail"><default-response url="../ModelDetail"/></transition>
     <transition name="endpointDetail"><default-response url="../EndpointDetail"/></transition>
     <transition name="createEndpoint"><service-call name="store#moqui.llm.LlmEndpoint"/>
-        <default-response url="../EndpointDetail" parameter-map="{endpointId:endpointId}"/></transition>
+        <default-response url="../EndpointDetail" parameter-map="{endpointId:llmEndpointId}"/></transition>
     <transition name="createModel"><service-call name="store#moqui.llm.LlmModel"/>
         <default-response url="../ModelDetail" parameter-map="{modelId:modelId}"/></transition>
     <transition name="storeBinding"><service-call name="store#moqui.llm.LlmFeatureBinding"/>
@@ -45,10 +45,14 @@ along with this software (see the LICENSE.md file). If not, see
             </box-body></container-box>
         </widgets></section>
 
+        <section name="JudgeSection" condition="judgeNotice"><widgets>
+            <label text="${judgeNotice}" type="p" style="text-info"/>
+        </widgets></section>
+
         <container-box><box-header title="Endpoints"/><box-toolbar>
             <container-dialog id="CreateEndpointDialog" button-text="Add Endpoint">
                 <form-single name="CreateEndpoint" transition="createEndpoint">
-                    <field name="endpointId"><default-field title="ID"><text-line size="20"/></default-field></field>
+                    <field name="llmEndpointId"><default-field title="ID"><text-line size="20"/></default-field></field>
                     <field name="protocol"><default-field><drop-down>
                         <option key="chat-completions"/><option key="responses"/><option key="anthropic-messages"/><option key="fake"/><option key="local"/>
                     </drop-down></default-field></field>
@@ -74,7 +78,7 @@ along with this software (see the LICENSE.md file). If not, see
             <container-dialog id="CreateModelDialog" button-text="Add Model">
                 <form-single name="CreateModel" transition="createModel">
                     <field name="modelId"><default-field title="ID"><text-line size="20"/></default-field></field>
-                    <field name="endpointId"><default-field title="Endpoint"><drop-down>
+                    <field name="llmEndpointId"><default-field title="Endpoint"><drop-down>
                         <list-options list="endpointList" key="${endpointId}" text="${endpointId}"/></drop-down></default-field></field>
                     <field name="providerModel"><default-field title="Provider Model" tooltip="The provider's name of the model">
                         <text-line size="40"/></default-field></field>
@@ -93,6 +97,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <field name="priceInput"><default-field title="In /M"><display/></default-field></field>
                 <field name="priceOutput"><default-field title="Out /M"><display/></default-field></field>
                 <field name="usable"><default-field><display/></default-field></field>
+                <field name="autoApprove"><default-field title="Auto-approve" tooltip="How it did in our test as the judge of Auto-approve. Any model may judge; a result only tells how well"><display/></default-field></field>
                 <field name="source"><default-field><display/></default-field></field>
             </form-list>
         </box-body></container-box>
@@ -100,7 +105,7 @@ along with this software (see the LICENSE.md file). If not, see
         <container-box><box-header title="Feature Bindings"/><box-toolbar>
             <container-dialog id="CreateBindingDialog" button-text="Bind Feature">
                 <form-single name="CreateBinding" transition="storeBinding">
-                    <field name="featureId"><default-field title="Feature" tooltip="assist, title, summarize, classify, ai-field, embed, transcribe, transcribe-live, speak, text-action, or a component's own">
+                    <field name="featureId"><default-field title="Feature" tooltip="assist, title, summarize, classify, ai-field, embed, transcribe, transcribe-live, speak, text-action, auto-approve, or a component's own">
                         <text-line size="20"/></default-field></field>
                     <field name="modelId"><default-field title="Model"><drop-down>
                         <list-options list="modelList" key="${modelId}" text="${modelId}"/></drop-down></default-field></field>
@@ -108,6 +113,8 @@ along with this software (see the LICENSE.md file). If not, see
                         <list-options list="modelList" key="${modelId}" text="${modelId}"/></drop-down></default-field></field>
                     <field name="reasoningLevel"><default-field title="Reasoning"><drop-down allow-empty="true">
                         <option key="none"/><option key="low"/><option key="medium"/><option key="high"/><option key="max"/></drop-down></default-field></field>
+                    <field name="localOnly"><default-field title="Local Only" tooltip="Only endpoints marked local take this feature's calls, fallbacks included">
+                        <drop-down allow-empty="true"><option key="N" text="No"/><option key="Y" text="Yes"/></drop-down></default-field></field>
                     <field name="submitButton"><default-field title="Save"><submit/></default-field></field>
                 </form-single>
             </container-dialog>
@@ -120,6 +127,8 @@ along with this software (see the LICENSE.md file). If not, see
                     <list-options list="modelList" key="${modelId}" text="${modelId}"/></drop-down></default-field></field>
                 <field name="reasoningLevel"><default-field title="Reasoning"><drop-down>
                     <option key="none"/><option key="low"/><option key="medium"/><option key="high"/><option key="max"/></drop-down></default-field></field>
+                <field name="localOnly"><default-field title="Local Only" tooltip="Only endpoints marked local take this feature's calls, fallbacks included">
+                    <drop-down><option key="N" text="No"/><option key="Y" text="Yes"/></drop-down></default-field></field>
                 <field name="resolvedModelId"><default-field title="Resolves To"><display text="${resolvedModelId ?? resolveError ?? ''}"/></default-field></field>
                 <field name="source"><default-field><display/></default-field></field>
                 <field name="submitButton"><default-field title="Save"><submit/></default-field></field>

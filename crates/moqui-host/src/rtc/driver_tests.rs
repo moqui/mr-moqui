@@ -105,6 +105,24 @@ fn to(sent: &[(u64, Json)], socket: u64, rtc: &str) -> Vec<Json> {
         .collect()
 }
 
+/// Only the page whose screen is shared is asked for a picture of it, and every leg, a guest's too, is told of one taken.
+#[test]
+fn a_picture_is_asked_of_the_sharers_page_and_told_to_every_leg() {
+    let ctx = ExecutionContextFactory::test_context();
+    let mut d = driver(ctx.factory());
+    for (leg, socket, guest) in [("P", 1, false), ("M", 2, false), ("G", 3, true)] {
+        add_leg(&mut d, leg, socket, !guest, guest);
+    }
+    let gets = |action: &str| -> Vec<u64> {
+        d.to_room(ROOM, None, json!({"rtc":"assistLook","action":action,"leg":"P"}));
+        let mut sockets: Vec<u64> = take_sent().into_iter().map(|(socket, _)| socket).collect();
+        sockets.sort_unstable();
+        sockets
+    };
+    assert_eq!(gets("ask"), [1]);
+    assert_eq!(gets("looked"), [1, 2, 3]);
+}
+
 /// The presenter's screen goes to the other member pages only; anyone else's navigate is refused, a guest's page
 /// may not even catch up, and a presenter past its frame budget gets its own code.
 #[test]

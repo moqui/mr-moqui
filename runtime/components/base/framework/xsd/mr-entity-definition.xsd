@@ -47,6 +47,7 @@ along with this software (see the LICENSE.md file). If not, see
             <xs:enumeration value="date-time"/>
             <xs:enumeration value="number-integer"/>
             <xs:enumeration value="number-decimal"/>
+            <xs:enumeration value="number-rate"/>
             <xs:enumeration value="number-float"/>
             <xs:enumeration value="currency-amount"/>
             <xs:enumeration value="currency-precise"/>
@@ -88,6 +89,17 @@ along with this software (see the LICENSE.md file). If not, see
                 <xs:element minOccurs="0" maxOccurs="unbounded" ref="master"/>
             </xs:sequence>
             <xs:attribute name="entity-name" type="name-upper" use="required"/>
+            <xs:attribute name="deprecated" type="boolean">
+                <xs:annotation><xs:documentation>Keep for existing callers. Hide by default in the data tools.</xs:documentation></xs:annotation>
+            </xs:attribute>
+            <xs:attribute name="rebuilt" type="boolean">
+                <xs:annotation><xs:documentation>Reproducible from a separate source. May be replaced under a new name.
+                    Excludes runtime.</xs:documentation></xs:annotation>
+            </xs:attribute>
+            <xs:attribute name="runtime" type="boolean">
+                <xs:annotation><xs:documentation>Running state shared across versions. Skip migration but keep keys compatible.
+                    Excludes rebuilt.</xs:documentation></xs:annotation>
+            </xs:attribute>
             <xs:attribute name="package" type="name-package" use="required"/>
             <xs:attribute name="table-name" type="xs:string"/>
             <xs:attribute name="group" type="name-plain" use="optional"/>
@@ -126,6 +138,11 @@ along with this software (see the LICENSE.md file). If not, see
             <xs:attribute name="sequence-secondary-padded-length" type="xs:nonNegativeInteger" default="2">
                 <xs:annotation><xs:documentation>If specified front-pads the secondary sequenced value with zeroes
                     until it is this length. Defaults to 2.</xs:documentation></xs:annotation>
+            </xs:attribute>
+            <xs:attribute name="status-flow-field" type="name-field">
+                <xs:annotation><xs:documentation>Check entity-auto status changes against this field on the stored row.
+                    Empty values select Default. Without this attribute any flow can match. The field must be
+                    create-only: the flow is set when the row is made.</xs:documentation></xs:annotation>
             </xs:attribute>
             <xs:attribute name="optimistic-lock" type="boolean" default="false"/>
             <xs:attribute name="no-update-stamp" type="boolean" default="false">
@@ -168,6 +185,17 @@ along with this software (see the LICENSE.md file). If not, see
                 <xs:element minOccurs="0" maxOccurs="unbounded" ref="master"/>
             </xs:sequence>
             <xs:attribute name="entity-name" type="name-upper" use="required"/>
+            <xs:attribute name="deprecated" type="boolean">
+                <xs:annotation><xs:documentation>Keep for existing callers. Hide by default in the data tools.</xs:documentation></xs:annotation>
+            </xs:attribute>
+            <xs:attribute name="rebuilt" type="boolean">
+                <xs:annotation><xs:documentation>Reproducible from a separate source. May be replaced under a new name.
+                    Excludes runtime.</xs:documentation></xs:annotation>
+            </xs:attribute>
+            <xs:attribute name="runtime" type="boolean">
+                <xs:annotation><xs:documentation>Running state shared across versions. Skip migration but keep keys compatible.
+                    Excludes rebuilt.</xs:documentation></xs:annotation>
+            </xs:attribute>
             <xs:attribute name="package" type="name-package" use="required"/>
             <xs:attribute name="package-name" use="prohibited"><xs:annotation><xs:documentation>
                 Deprecated, use package attribute</xs:documentation></xs:annotation></xs:attribute>
@@ -177,6 +205,11 @@ along with this software (see the LICENSE.md file). If not, see
                 Deprecated, use group attribute</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="sequence-bank-size" type="xs:string"/>
             <xs:attribute name="sequence-primary-prefix" type="xs:string"/>
+            <xs:attribute name="status-flow-field" type="name-field">
+                <xs:annotation><xs:documentation>Check entity-auto status changes against this field on the stored row.
+                    Empty values select Default. Without this attribute any flow can match. The field must be
+                    create-only: the flow is set when the row is made.</xs:documentation></xs:annotation>
+            </xs:attribute>
             <xs:attribute name="optimistic-lock" default="false" type="boolean"/>
             <xs:attribute name="no-update-stamp" default="false" type="boolean"/>
             <xs:attribute name="cache" default="false" type="cache-options"/>
@@ -189,11 +222,21 @@ along with this software (see the LICENSE.md file). If not, see
         <xs:complexType>
             <xs:sequence><xs:element minOccurs="0" ref="description"/></xs:sequence>
             <xs:attribute name="name" type="name-field" use="required"/>
+            <xs:attribute name="deprecated" type="boolean">
+                <xs:annotation><xs:documentation>Keep for existing callers. Hide by default in the data tools.</xs:documentation></xs:annotation>
+            </xs:attribute>
             <xs:attribute name="column-name" type="xs:string"/>
             <xs:attribute name="type" type="field-type-options" use="required"/>
             <xs:attribute name="is-pk" default="false" type="boolean"/>
             <xs:attribute name="not-null" default="false" type="boolean"/>
             <xs:attribute name="encrypt" default="false" type="boolean"/>
+            <xs:attribute name="audit-identity" default="false" type="boolean">
+                <xs:annotation><xs:documentation>
+                    Copy this business identifier by name to businessIdentityJson on the audit rows of a write.
+                    Use only for non-sensitive identifiers. Encrypted fields are refused. This flag alone does
+                    not log a write. Use enable-audit-log on the fields whose changes must be recorded.
+                </xs:documentation></xs:annotation>
+            </xs:attribute>
             <xs:attribute name="index">
                 <xs:annotation><xs:documentation>
                     blind: an encrypted field that is found by value (equals or in). Like any encrypted field it is
@@ -427,6 +470,9 @@ along with this software (see the LICENSE.md file). If not, see
                 <xs:element minOccurs="0" ref="entity-condition"/>
             </xs:sequence>
             <xs:attribute name="entity-name" type="name-upper" use="required"/>
+            <xs:attribute name="deprecated" type="boolean">
+                <xs:annotation><xs:documentation>Keep for existing callers. Hide by default in the data tools.</xs:documentation></xs:annotation>
+            </xs:attribute>
             <xs:attribute name="package" type="name-package" use="required"/>
             <xs:attribute name="cache" default="false" type="cache-options"/>
             <xs:attribute name="auto-clear-cache" default="true" type="boolean"/>
@@ -444,6 +490,16 @@ along with this software (see the LICENSE.md file). If not, see
             <xs:attribute name="entity-name" type="name-full" use="required"/>
             <xs:attribute name="join-from-alias" type="name-plain" use="optional"/>
             <xs:attribute name="join-optional" type="boolean" default="false"/>
+            <xs:attribute name="filter-through" type="name-plain" use="optional">
+                <xs:annotation><xs:documentation>
+                    The alias of another member of this view whose entity filters stand for this member's: on a find of
+                    the view, an EntityFilter on this member's entity is left out when a filter of the same find applies
+                    to the named member's entity. The named member is required (not join-optional), so every row of
+                    the view passes its filter. For a shared header listed through its organization records (an
+                    organization's book of a shared payment), where the header's own filter names only some of the
+                    organizations whose records join it. A direct find of this member's entity keeps its filters.
+                </xs:documentation></xs:annotation>
+            </xs:attribute>
             <xs:attribute name="sub-select" default="false">
                 <xs:simpleType><xs:restriction base="xs:token">
                     <xs:enumeration value="true"><xs:annotation><xs:documentation>
@@ -515,6 +571,12 @@ along with this software (see the LICENSE.md file). If not, see
             <xs:attribute name="name" type="name-field" use="required"/>
             <xs:attribute name="field" type="name-field"/>
             <xs:attribute name="function" type="aggregate-function"/>
+            <xs:attribute name="default-select" type="boolean" default="true">
+                <xs:annotation><xs:documentation>False for an alias only compared, in a find's conditions or an entity
+                    filter: a find that names no fields does not select it, so on a view with an aggregate alias it does
+                    not split the groups. A find that names it selects it.
+                </xs:documentation></xs:annotation>
+            </xs:attribute>
             <xs:attribute name="is-aggregate" type="boolean">
                 <xs:annotation><xs:documentation>Specify if the function is an aggregate function.
                     If unspecified determined automatically from function attribute.

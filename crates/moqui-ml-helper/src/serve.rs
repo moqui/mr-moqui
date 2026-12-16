@@ -43,7 +43,6 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use moqui_ml::catalog::Mode;
-use moqui_ml::hardware;
 use moqui_ml::session::{Engine, EngineHooks, Event, Session};
 use moqui_ml::wire;
 use moqui_ml_proto::message::{
@@ -166,8 +165,6 @@ pub fn serve(input: impl Read, output: impl Write + Send + 'static, options: Opt
     moqui_ml::device::set_build_revision(&options.revision);
     let engine = Engine::new(configure.engine.clone().into(), hooks);
     tracing::info!(
-        engine = %configure.engine.engine,
-        per_device = configure.engine.per_device,
         device = %configure.engine.device.name(),
         "the engine is ready"
     );
@@ -737,7 +734,8 @@ impl Served {
                     (waiting > 0).then_some(Queued { mode, waiting })
                 })
                 .collect(),
-            memory: hardware::memory(),
+            // as admission reads it: less the mapped weights of loaded models
+            memory: self.engine.host_memory(),
             devices: self.devices(),
         }
     }

@@ -305,7 +305,7 @@ along with this software (see the LICENSE.md file). If not, see
 
     <service verb="find" noun="Radios">
         <description>The radios (ChatBridgeAdmin): radioList [{meshRadioId, chatBridgeId, name, connectionText, publicKey,
-            fingerprint, radioName, presetText, strangersEnabled, statusId, statusText, lastErrorText, lastErrorDate,
+            fingerprint, radioName, presetText, strangersEnabled, statusId, statusText, lastError, lastErrorDate,
             lastFrameDate, batteryMv, contactList, messageList (what it hears, as the adapter last wrote it), heardDate,
             testResultText, testPending, trustNetwork, linkTrusted (its registered addresses' lines are verified senders:
             serial, a loopback TCP address, or a network an administrator trusts), and its airtime (CM4): the settings

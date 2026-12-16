@@ -19,6 +19,7 @@
 //! factory: a binary without the dev tools still boots with the component's screens.
 
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -94,7 +95,7 @@ fn send_to_users(facade: &moqui_core::entity::EntityFacade, topic: &str, json: S
 
 /// The report as a notification to the dev-aide's users, on its own context.
 fn send(factory: &Arc<ExecutionContextFactory>, report: &ReloadReport) {
-    if report.files.is_empty() {
+    if report.files.is_empty() && report.changed.is_empty() {
         return;
     }
     let ctx = factory.new_context();
@@ -170,6 +171,32 @@ pub(crate) fn set_presence(
     if changed {
         send_to_users(facade, PRESENCE_TOPIC, editors(root, "").to_string(), Some(user));
     }
+}
+
+/// Each user's open files in the Workspace, with when their page last said so.
+type OpenFiles = HashMap<String, (Vec<PathBuf>, Instant)>;
+
+/// The files each user has open in the Workspace (each page tells them with its presence, on a shared server or not).
+fn open_files() -> &'static Mutex<OpenFiles> {
+    static OPEN: OnceLock<Mutex<OpenFiles>> = OnceLock::new();
+    OPEN.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// `user`'s open files (none when the page closes); the file watcher watches the directories of every user's open files
+/// that no component holds, so an edit from outside reaches their tabs as a `DevReload`. A user not heard from in
+/// [`PRESENCE_TTL`] counts as gone.
+pub(crate) fn set_open(factory: &ExecutionContextFactory, user: &str, files: Vec<PathBuf>) {
+    let all: Vec<PathBuf> = {
+        let mut open = lock(open_files());
+        if files.is_empty() {
+            open.remove(user);
+        } else {
+            open.insert(user.to_string(), (files, Instant::now()));
+        }
+        open.retain(|_, (_, at)| at.elapsed() < PRESENCE_TTL);
+        open.values().flat_map(|(files, _)| files.iter().cloned()).collect()
+    };
+    moqui_devkit::watch_open_files(factory, &all);
 }
 
 /// A save told to the other users, whose clean tabs of the file take the new text through the reload report; `hash` is

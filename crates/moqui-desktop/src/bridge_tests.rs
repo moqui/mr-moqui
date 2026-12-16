@@ -49,6 +49,7 @@ fn the_permissions_name_the_commands_of_the_app_manifest() {
         "capture_overlay",
         "capture_ink",
         "capture_overlay_close",
+        "capture_page",
         "call_state",
         "call_status",
     ] {
@@ -211,6 +212,7 @@ fn the_capability_resolves_against_the_built_acl_to_the_bridge_commands_only() {
             "capture_ink",
             "capture_overlay",
             "capture_overlay_close",
+            "capture_page",
             "capture_sources",
             "node_setup_secret",
             "notify",
@@ -384,4 +386,23 @@ fn the_screen_protection_is_held_while_any_reason_holds_it() {
     assert!(hold(&mut reasons, "viewOnce", false), "the room still holds it");
     assert!(!hold(&mut reasons, "room:R1", false));
     assert!(!hold(&mut reasons, "room:R1", false), "letting go twice is no error");
+}
+
+/// A picture of the page for Assist is of a place in it, or of all that shows: what is no such place is refused, not sent on.
+#[test]
+fn a_picture_of_the_page_takes_a_place_in_it() {
+    use serde_json::json;
+    assert_eq!(
+        super::page_clip(&json!({ "x": 10.5, "y": 0, "width": 300, "height": 200, "scale": 9 })),
+        Some(json!({ "x": 10.5, "y": 0.0, "width": 300.0, "height": 200.0, "scale": 1 }))
+    );
+    for bad in [
+        json!({ "x": 0, "y": 0, "width": 0, "height": 10 }),
+        json!({ "x": -1, "y": 0, "width": 10, "height": 10 }),
+        json!({ "x": 0, "y": 0, "width": 99999, "height": 10 }),
+        json!({ "x": "0", "y": 0, "width": 10, "height": 10 }),
+        json!([]),
+    ] {
+        assert_eq!(super::page_clip(&bad), None, "{bad}");
+    }
 }

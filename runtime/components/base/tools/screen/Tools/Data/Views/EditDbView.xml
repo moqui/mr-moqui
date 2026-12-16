@@ -147,9 +147,9 @@ along with this software (see the LICENSE.md file). If not, see
                     <field-map field-name="dbViewEntityName"/>
                     <field-map field-name="entityAlias" value="MASTER"/>
                 </entity-find-one>
-                <set field="masterEntityList" from="ec.entity.getAllEntitiesInfo('entityName', null, false, true)"/>
+                <set field="masterEntityList" from="ec.entity.getAllEntitiesInfo('entityName', null, false, true).filter(info => !info.deprecated)"/>
                 <set field="masterFieldList"
-                    from="ec.entity.getAllEntityRelatedFields(fieldValues?.entityName, orderByField || '+entityName', dbViewEntityName)"/>
+                    from="ec.entity.getAllEntityRelatedFields(fieldValues?.entityName, orderByField || '+entityName', dbViewEntityName).filter(field => field.inDbView || !field.deprecated)"/>
             </actions>
             <widgets>
                 <form-single name="SetMasterEntity" transition="setMasterEntity">

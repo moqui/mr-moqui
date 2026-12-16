@@ -361,7 +361,7 @@ const SIM_SEQ_START: i64 = 0;
 /// (a preview runs inside a run: its conversation, run, steps, events, messages, tool calls and approvals, and the
 /// provider calls and their usage, plans/archive/LLM-A2A-Assist.md section 5), the Constitution snapshot a run names by its
 /// hash (stored once per hash, never changed), and the sequence banks.
-const SIM_PRODUCTION_ENTITIES: &[&str] = &[
+pub const SIM_PRODUCTION_ENTITIES: &[&str] = &[
     "moqui.agent.AgentConversation",
     "moqui.agent.AgentRun",
     "moqui.agent.AgentConstitutionSnapshot",
@@ -374,9 +374,13 @@ const SIM_PRODUCTION_ENTITIES: &[&str] = &[
     "moqui.llm.LlmCall",
     "moqui.llm.LlmUsageDaily",
     "moqui.llm.LlmQuotaReservation",
-    "moqui.llm.LlmQuotaLock",
     "moqui.entity.SequenceValueItem",
 ];
+
+/// The scopes of `moqui.server.NamedLock` whose transaction row locks a sim takes on the real database: the quota lock
+/// of a provider call (`LlmQuota`), since the reservation it serializes is written there
+/// (`moqui.llm.LlmQuotaReservation` above). A lock of any other scope is not taken in a sim, whose overlay is its own.
+pub const SIM_PRODUCTION_LOCK_SCOPES: &[&str] = &["LlmQuota"];
 
 /// The next id of `seq_name` from the sim's own bank, when a sim session is open on this thread: -1, then -2, and so
 /// on, below every production id. See [`SIM_SEQ_START`]. An entity the sim leaves on production
@@ -1379,6 +1383,15 @@ pub fn gate_write(
     let tx = facade.transactions_for(entity_name)?;
     if !sim && !tx.transaction_cache_active() {
         forget_read_through(facade, entity_name, &tx)?;
+        return Ok(WriteGate::Proceed);
+    }
+    // A guarded update must see the affected row count now. Flush older writes in this frame
+    // before its conditional SQL and keep holding unrelated subsequent writes.
+    let guarded = facade.with_entity(entity_name, |entity, _, _| {
+        Ok(entity.optimistic_lock.then(|| entity.full_name.clone()))
+    })?;
+    if let Some(full_name) = guarded.filter(|_| !sim && op == Op::Update) {
+        tx::flush_before_guarded_update(facade, &tx, &full_name)?;
         return Ok(WriteGate::Proceed);
     }
     let prepared = prepare_handled(facade, entity_name, operation, values, stored)?;

@@ -68,8 +68,7 @@ fn config() -> EngineConfig {
         max_concurrent: 4,
         max_memory_mb: 16_384,
         idle_unload_minutes: 15,
-        engine: TensorEngine::Burn,
-        per_device: true,
+        engine: EngineName::Candle,
         device: DeviceKind::Vulkan(1),
         isolation: Isolation::InProcess,
         queue_depth: 32,
@@ -80,6 +79,7 @@ fn config() -> EngineConfig {
         load_timeout: Duration::from_secs(600),
         stop_grace: Duration::from_nanos(2_000_000_123),
         heap_floor_mb: 256,
+        map_weights: false,
     }
 }
 
@@ -107,7 +107,6 @@ fn spec() -> ModelSpec {
         need: need(),
         dtype: Some("bf16".to_string()),
         device: Some(DeviceKind::Cuda(0)),
-        engine: Some(TensorEngine::Burn),
         lib_roots: vec![PathBuf::from("/srv/moqui/runtime/components/base/framework/ml")],
     }
 }
@@ -176,9 +175,15 @@ fn calls() -> Vec<Body> {
             request: Request::Generate {
                 messages: json!([{"role": "user", "content": "hi"}]),
                 options: json!({"max_tokens": 64, "temperature": 0.7}),
+                images: Vec::new(),
             },
             timeout: None,
         },
+        call(Request::Generate {
+            messages: json!([{"role": "user", "content": [crate::image::part(0), crate::image::part(1)]}]),
+            options: json!({}),
+            images: vec![vec![0x89, b'P', 0, 255], vec![7; 3]],
+        }),
         Body::Chunk(Chunk::Frame {
             pcm: (0..1920).map(|n| (n as f32 * 0.01).sin()).collect(),
             timings: json!({"words": [{"text": "Good", "start": 0.0}]}),
@@ -520,7 +525,7 @@ fn large_samples_cross_as_a_file_under_the_spill_directory() {
 /// only a welcome within its own.
 #[test]
 fn the_handshake_refuses_versions_that_do_not_meet() {
-    let hello = Hello::new("0.0.1", TensorEngine::Candle);
+    let hello = Hello::new("0.0.1");
     assert_eq!(agree(&hello), Ok(PROTOCOL.1));
     let newer = Hello {
         protocol: (PROTOCOL.1 + 1, PROTOCOL.1 + 2),
@@ -537,35 +542,36 @@ fn the_handshake_refuses_versions_that_do_not_meet() {
     assert!(check_welcome(PROTOCOL.1 + 1).is_err());
 }
 
-/// plans/archive/ML-Helper.md H7: a helper of version 2 runs each session on its device's engine; one of version 1
-/// (from before it) still speaks, at version 1, and is taken to run every session on the configure's engine.
+/// A helper of each version this side speaks is agreed with at its own, and what it does is told by the version.
 #[test]
-fn a_helper_before_version_2_runs_every_session_on_one_engine() {
-    assert_eq!(PROTOCOL, (1, 4));
-    let current = Hello::new("0.0.1", TensorEngine::Burn);
-    assert_eq!(agree(&current), Ok(crate::READY_STATUS));
-    assert!(runs_per_device(&current) && reads_files_locations(&current));
+fn a_helper_of_an_older_version_is_agreed_with_at_its_own() {
+    assert_eq!(PROTOCOL, (1, 5));
+    let current = Hello::new("0.0.1");
+    assert_eq!(current.engine, EngineName::Candle);
+    assert_eq!(agree(&current), Ok(crate::IMAGES));
+    assert!(reads_files_locations(&current));
     // a helper of version 4 says its status once ready (plans/Candle-Vulkan.md V6); one welcomed before it does not
     assert!(says_ready_status(crate::READY_STATUS) && !says_ready_status(crate::FILES_LOCATIONS));
-    // a helper of version 2 runs per device, but does not read the files locations
+    // one of version 4 takes no images
+    assert!(takes_images(crate::IMAGES) && !takes_images(crate::READY_STATUS));
+    // a helper of version 2 does not read the files locations
     let two = Hello {
         protocol: (1, 2),
         ..current.clone()
     };
-    assert!(runs_per_device(&two) && !reads_files_locations(&two));
+    assert!(!reads_files_locations(&two));
     let older = Hello {
         protocol: (1, 1),
         ..current.clone()
     };
     assert_eq!(agree(&older), Ok(1));
-    assert!(!runs_per_device(&older));
-    // a helper this side refuses runs nothing
+    // a helper this side refuses reads nothing
     let newer = Hello {
         protocol: (PROTOCOL.1 + 1, PROTOCOL.1 + 2),
         ..current
     };
-    assert!(!runs_per_device(&newer));
-    // the helper takes a version 1 server's welcome, whose configure has no per_device
+    assert!(!reads_files_locations(&newer));
+    // the helper takes a version 1 server's welcome
     assert_eq!(check_welcome(1), Ok(1));
 }
 
@@ -608,10 +614,9 @@ fn a_hello_is_agreed_on_its_versions_before_the_rest_of_it_reads() {
     let (hello, agreed) = read_hello(&frame_of(current.clone())).expect("reads");
     assert_eq!(agreed, PROTOCOL.1);
     assert_eq!(hello.engine, EngineName::Other("onnx".to_string()));
-    assert_eq!(hello.engine.known(), None);
+    assert!(!hello.engine.known() && EngineName::Candle.known());
     // a helper from before the hello carried its revision: unknown, and written back without one
     assert_eq!(hello.revision, None);
-    assert_eq!(EngineName::from(TensorEngine::Burn).known(), Some(TensorEngine::Burn));
     assert_eq!(hello.devices[0].kind.known(), Some(DeviceKind::Cpu));
     assert_eq!(hello.devices[1].kind, DeviceName::Other("rocm:0".to_string()));
     assert_eq!(hello.devices[1].kind.known(), None);
@@ -819,88 +824,44 @@ fn a_spill_does_not_follow_a_link_at_its_name() {
     assert_eq!(std::fs::read(&target).expect("reads"), b"keep");
 }
 
-/// plans/archive/ML-Helper.md H7: with `per_device` each session runs on the engine its device needs, the CPU on
-/// candle's; without, on `ml@engine`'s; a model's own engine first.
+/// The configure names the engine, candle, which a helper from before Burn's removal (plans/archive/ML-Burn-Engine.md)
+/// reads; a server's configure and spec from before it (`per_device`, a spec's `engine`) read, the fields passed over.
 #[test]
-fn a_session_runs_on_the_engine_its_device_needs() {
-    use moqui_ml_meta::device::BuiltWith;
-
-    use crate::types::session_engine;
-    let vulkan = BuiltWith::from_names(&["cpu", "burn", "burn-vulkan"]);
-    let cuda = BuiltWith::from_names(&["cpu", "cuda"]);
-    let both = BuiltWith::from_names(&["cpu", "cuda", "burn", "burn-cuda"]);
-    let (candle, burn) = (TensorEngine::Candle, TensorEngine::Burn);
-    // auto: the CPU on candle's in a Burn build too, Vulkan on Burn's, CUDA on the engine this build runs it on
-    assert_eq!(session_engine(candle, true, None, DeviceKind::Cpu, &vulkan), candle);
-    assert_eq!(session_engine(burn, true, None, DeviceKind::Cpu, &vulkan), candle);
-    assert_eq!(session_engine(candle, true, None, DeviceKind::Vulkan(0), &vulkan), burn);
-    assert_eq!(session_engine(burn, true, None, DeviceKind::Cuda(0), &cuda), candle);
-    let burn_cuda = BuiltWith::from_names(&["cpu", "burn-cuda"]);
-    assert_eq!(
-        session_engine(candle, true, None, DeviceKind::Cuda(0), &burn_cuda),
-        burn
-    );
-    // a GPU both engines run here: ml@engine's
-    assert_eq!(session_engine(candle, true, None, DeviceKind::Cuda(0), &both), candle);
-    assert_eq!(session_engine(burn, true, None, DeviceKind::Cuda(0), &both), burn);
-    // ml@engine candle or burn: every session on it, Burn's CPU (Flex) included
-    assert_eq!(session_engine(burn, false, None, DeviceKind::Cpu, &vulkan), burn);
-    assert_eq!(
-        session_engine(candle, false, None, DeviceKind::Vulkan(0), &vulkan),
-        candle
-    );
-    // a row's burn-cpu
-    assert_eq!(session_engine(candle, true, Some(burn), DeviceKind::Cpu, &vulkan), burn);
-    // candle's Vulkan: Vulkan on candle's in a build with it alone; on Burn's in a build with both, whose hello lists
-    // Burn's GPUs
-    let candle_vulkan = BuiltWith::from_names(&["cpu", "vulkan"]);
-    assert_eq!(
-        session_engine(burn, true, None, DeviceKind::Vulkan(1), &candle_vulkan),
-        candle
-    );
-    let both_vulkan = BuiltWith::from_names(&["cpu", "vulkan", "burn", "burn-vulkan"]);
-    assert_eq!(
-        session_engine(candle, true, None, DeviceKind::Vulkan(0), &both_vulkan),
-        burn
-    );
-    assert_eq!(
-        session_engine(burn, true, None, DeviceKind::Vulkan(0), &both_vulkan),
-        burn
-    );
-}
-
-#[test]
-fn a_rows_device_may_name_burns_engine() {
-    use crate::types::parse_device;
-    assert_eq!(parse_device("cpu"), Ok((DeviceKind::Cpu, None)));
-    assert_eq!(parse_device(" vulkan:1 "), Ok((DeviceKind::Vulkan(1), None)));
-    assert_eq!(
-        parse_device("burn-cpu"),
-        Ok((DeviceKind::Cpu, Some(TensorEngine::Burn)))
-    );
-    assert_eq!(parse_device("Flex"), Ok((DeviceKind::Cpu, Some(TensorEngine::Burn))));
-    assert_eq!(
-        parse_device("burn-cuda:1"),
-        Ok((DeviceKind::Cuda(1), Some(TensorEngine::Burn)))
-    );
-    assert!(parse_device("burn-auto").is_err());
-    assert!(parse_device("burn-tpu").is_err());
-    assert!(parse_device("tpu").is_err());
-}
-
-/// A server's configure and spec from before the per-session engines (no `per_device`, no `engine`) read as every
-/// session on `ml@engine` and on the device's engine.
-#[test]
-fn a_configure_and_a_spec_from_before_the_session_engines_read() {
-    let mut old = serde_json::to_value(config()).expect("JSON");
-    old.as_object_mut().expect("an object").remove("per_device");
-    let read: EngineConfig = serde_json::from_value(old).expect("reads");
-    assert!(!read.per_device);
-    let mut old = serde_json::to_value(spec()).expect("JSON");
+fn a_configure_names_candle_and_one_from_before_the_engine_choice_reads() {
+    let sent = serde_json::to_value(config()).expect("JSON");
+    assert_eq!(sent.get("engine"), Some(&json!("candle")));
+    assert!(sent.get("per_device").is_none());
+    let mut old = sent.clone();
     old.as_object_mut().expect("an object").remove("engine");
+    let read: EngineConfig = serde_json::from_value(old).expect("reads");
+    assert_eq!(read.engine, EngineName::Candle);
+    let mut old = sent;
+    old["per_device"] = json!(true);
+    old["engine"] = json!("burn");
+    let read: EngineConfig = serde_json::from_value(old).expect("reads");
+    assert_eq!(read.engine, EngineName::Other("burn".to_string()));
+    let mut old = serde_json::to_value(spec()).expect("JSON");
+    old["engine"] = json!("burn");
     let read: ModelSpec = serde_json::from_value(old).expect("reads");
-    assert_eq!(read.engine, None);
-    let mut none = spec();
-    none.engine = None;
-    assert!(serde_json::to_value(&none).expect("JSON").get("engine").is_none());
+    assert_eq!(read, spec());
+    assert!(serde_json::to_value(spec()).expect("JSON").get("engine").is_none());
+}
+
+/// A request's images are held to their limits before they are sent, and as they are read.
+#[test]
+fn a_chats_images_past_the_limits_are_not_sent() {
+    let request = |images| {
+        Envelope::new(Body::Call {
+            request: Request::Generate {
+                messages: json!([]),
+                options: json!({}),
+                images,
+            },
+            timeout: None,
+        })
+    };
+    let mut sent = Vec::new();
+    let many = vec![vec![1]; crate::image::MAX_IMAGES + 1];
+    assert!(write_message(&mut sent, &request(many), None).is_err() && sent.is_empty());
+    assert!(write_message(&mut sent, &request(vec![vec![1], Vec::new()]), None).is_err());
 }

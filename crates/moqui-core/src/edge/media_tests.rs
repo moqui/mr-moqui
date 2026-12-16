@@ -88,7 +88,7 @@ fn each_pairings_call_audio_is_kept_apart_and_capped() {
     ctx.factory().extension(|_| settings.clone());
     let mut client = facade.make_value("moqui.edge.EdgeClient").unwrap();
     client.set("pairedNodeId", Value::string("local-a"));
-    client.set("keyFingerprint", Value::string("ab"));
+    client.set("keyHash", Value::string("ab"));
     client.set("statusId", Value::string("EdgeClientActive"));
     client.create(&facade).unwrap();
     super::check_kept_audio(ctx.factory(), "local-a", 60).unwrap();

@@ -1213,7 +1213,7 @@ const VIEW_TITLES = { chat: 'Chat', mail: 'Mail', compose: 'New message', call: 
 const MAPS_OFFLINE = 'Shell/MapsOffline';
 const MAPS_OFFLINE_PATH = 'maps/Offline';
 const MAPS_BROWSE = '/qapps/maps/Browse';
-const isMapsApp = (app) => /^\/(?:qapps|apps)\/maps(?:\/|$)/.test(String((app && app.path) || ''));
+const isMapsApp = (app) => /^\/(?:qapps|apps)\/maps?(?:\/|$)/i.test(String((app && app.path) || ''));
 // The palette's Recent and Saved finds (as m-qapps-root's from its history and menu data): the server's screens this
 // account opened in app windows, newest first, each {url, title, finds: [{title, subtitle, url}]}, at most RECENT_MAX,
 // kept in this account's browser storage (moqui.scopedKey, cleared with the account's data). A screen's title and saved
@@ -1584,7 +1584,9 @@ module.exports = {
         // server's Maps app (its shellData's apps, which the store keeps for offline use): one without it sees no Maps
         // entry, and the offline screen saves no place for it
         mapsOn() { return !!(host() && host().packages && this.componentOf('maps') && this.mapsApp); },
-        mapsApp() { return this.apps.find(isMapsApp) || null; },
+        mapsApp() { return this.apps.find((app) => /^\/(?:qapps|apps)\/map(?:\/|$)/i.test(app.path)) || this.apps.find(isMapsApp) || null; },
+        mapStart() { return isMapsApp({ path: this.startPath }); },
+        drawerApps() { return this.mapsOn ? this.apps.filter((app) => !isMapsApp(app)) : this.apps; },
         // the comms screens this shell shows itself, in the drawer
         commsItems() {
             return [{ key: 'chat', view: 'chat', icon: 'sym_o_chat', label: t('Chat'), link: this.commsLink + '/Chat' },
@@ -1902,7 +1904,7 @@ module.exports = {
         openMaps() {
             if (!this.mapsApp) return;
             if (this.isOffline) { this.setUrl('/qapps/maps/Offline'); return; }
-            this.openWindow(MAPS_BROWSE);
+            this.openWindow(/^\/(?:qapps|apps)\/maps\/?$/i.test(this.mapsApp.path) ? MAPS_BROWSE : this.mapsApp.path);
         },
         // an app of the drawer: its page in an app window; Maps offline is the offline screen
         openApp(app) {
@@ -1993,6 +1995,11 @@ module.exports = {
         goHome() {
             this.view = null; this.currentPathList = []; this.currentParameters = {}; this.backStack = []; this.activeContainers = {};
             this.startReplaced = null;
+            if (this.isOffline && this.mapsOn && isMapsApp({ path: this.startPath })) {
+                this.startWaiting = false;
+                this.setUrl('/qapps/maps/Offline', null, null, false);
+                return;
+            }
             this.startWaiting = !!this.startPath && !this.route(this.startPath) && this.isOffline;
             if (this.startPath && !this.startWaiting) this.setUrl(this.startPath, null, null, false);
         },
@@ -3253,78 +3260,83 @@ module.exports = {
                                     _createVNode(_component_q_separator, { spaced: "" })
                                   ], 64))
                                 : _createCommentVNode("", true),
-                              (!_ctx.startPath)
+                              (_ctx.mapsOn && (!_ctx.startPath || _ctx.mapStart))
                                 ? (_openBlock(), _createElementBlock(_Fragment, { key: 1 }, [
-                                    (_ctx.mapsOn)
-                                      ? (_openBlock(), _createElementBlock(_Fragment, { key: 0 }, [
-                                          _createVNode(_component_q_item_label, { header: "" }, {
-                                            default: _withCtx(() => [
-                                              _createTextVNode(_toDisplayString(_ctx.t('Maps')), 1)
-                                            ]),
-                                            _: 1
-                                          }),
-                                          _createVNode(_component_q_item, {
-                                            clickable: "",
-                                            class: "m-shell-maps",
-                                            onClick: _ctx.openMaps
-                                          }, {
-                                            default: _withCtx(() => [
-                                              _createVNode(_component_q_item_section, { avatar: "" }, {
-                                                default: _withCtx(() => [
-                                                  _createVNode(_component_q_icon, { name: "sym_o_map" })
-                                                ]),
-                                                _: 1
-                                              }),
-                                              _createVNode(_component_q_item_section, null, {
-                                                default: _withCtx(() => [
-                                                  _createTextVNode(_toDisplayString(_ctx.t('Maps')), 1)
-                                                ]),
-                                                _: 1
-                                              }),
-                                              _createVNode(_component_q_item_section, { side: "" }, {
-                                                default: _withCtx(() => [
-                                                  _createVNode(_component_q_icon, {
-                                                    name: _ctx.isOffline ? 'sym_o_cloud_off' : 'sym_o_open_in_new',
-                                                    size: "xs"
-                                                  }, null, 8, ["name"])
-                                                ]),
-                                                _: 1
-                                              })
-                                            ]),
-                                            _: 1
-                                          }, 8, ["onClick"]),
-                                          _createVNode(_component_q_item, {
-                                            clickable: "",
-                                            active: _ctx.view === 'maps',
-                                            class: "m-shell-maps-offline",
-                                            onClick: $event => (_ctx.setUrl('/qapps/maps/Offline'))
-                                          }, {
-                                            default: _withCtx(() => [
-                                              _createVNode(_component_q_item_section, { avatar: "" }, {
-                                                default: _withCtx(() => [
-                                                  _createVNode(_component_q_icon, { name: "sym_o_offline_pin" })
-                                                ]),
-                                                _: 1
-                                              }),
-                                              _createVNode(_component_q_item_section, null, {
-                                                default: _withCtx(() => [
-                                                  _createTextVNode(_toDisplayString(_ctx.t('Offline maps')), 1)
-                                                ]),
-                                                _: 1
-                                              })
-                                            ]),
-                                            _: 1
-                                          }, 8, ["active", "onClick"]),
-                                          _createVNode(_component_q_separator, { spaced: "" })
-                                        ], 64))
-                                      : _createCommentVNode("", true),
                                     _createVNode(_component_q_item_label, { header: "" }, {
                                       default: _withCtx(() => [
-                                        _createTextVNode(_toDisplayString(_ctx.t('Applications')), 1)
+                                        _createTextVNode(_toDisplayString(_ctx.t('Maps')), 1)
                                       ]),
                                       _: 1
                                     }),
-                                    (_openBlock(true), _createElementBlock(_Fragment, null, _renderList(_ctx.apps, (app) => {
+                                    _createVNode(_component_q_item, {
+                                      clickable: "",
+                                      class: "m-shell-maps",
+                                      onClick: _ctx.openMaps
+                                    }, {
+                                      default: _withCtx(() => [
+                                        _createVNode(_component_q_item_section, { avatar: "" }, {
+                                          default: _withCtx(() => [
+                                            _createVNode(_component_q_icon, { name: "sym_o_map" })
+                                          ]),
+                                          _: 1
+                                        }),
+                                        _createVNode(_component_q_item_section, null, {
+                                          default: _withCtx(() => [
+                                            _createTextVNode(_toDisplayString(_ctx.t('Maps')), 1)
+                                          ]),
+                                          _: 1
+                                        }),
+                                        _createVNode(_component_q_item_section, { side: "" }, {
+                                          default: _withCtx(() => [
+                                            _createVNode(_component_q_icon, {
+                                              name: _ctx.isOffline ? 'sym_o_cloud_off' : 'sym_o_open_in_new',
+                                              size: "xs"
+                                            }, null, 8, ["name"])
+                                          ]),
+                                          _: 1
+                                        })
+                                      ]),
+                                      _: 1
+                                    }, 8, ["onClick"]),
+                                    _createVNode(_component_q_item, {
+                                      clickable: "",
+                                      active: _ctx.view === 'maps',
+                                      class: "m-shell-maps-offline",
+                                      onClick: $event => (_ctx.setUrl('/qapps/maps/Offline'))
+                                    }, {
+                                      default: _withCtx(() => [
+                                        _createVNode(_component_q_item_section, { avatar: "" }, {
+                                          default: _withCtx(() => [
+                                            _createVNode(_component_q_icon, { name: "sym_o_offline_pin" })
+                                          ]),
+                                          _: 1
+                                        }),
+                                        _createVNode(_component_q_item_section, null, {
+                                          default: _withCtx(() => [
+                                            _createTextVNode(_toDisplayString(_ctx.t('Offline maps')), 1)
+                                          ]),
+                                          _: 1
+                                        })
+                                      ]),
+                                      _: 1
+                                    }, 8, ["active", "onClick"]),
+                                    _createVNode(_component_q_separator, { spaced: "" })
+                                  ], 64))
+                                : _createCommentVNode("", true),
+                              (!_ctx.startPath)
+                                ? (_openBlock(), _createElementBlock(_Fragment, { key: 2 }, [
+                                    (_ctx.drawerApps.length || !_ctx.apps.length)
+                                      ? (_openBlock(), _createBlock(_component_q_item_label, {
+                                          key: 0,
+                                          header: ""
+                                        }, {
+                                          default: _withCtx(() => [
+                                            _createTextVNode(_toDisplayString(_ctx.t('Applications')), 1)
+                                          ]),
+                                          _: 1
+                                        }))
+                                      : _createCommentVNode("", true),
+                                    (_openBlock(true), _createElementBlock(_Fragment, null, _renderList(_ctx.drawerApps, (app) => {
                                       return (_openBlock(), _createBlock(_component_q_item, {
                                         key: app.name,
                                         clickable: "",
@@ -5305,7 +5317,8 @@ module.exports = {
     name: 'ShellMapsOffline',
     data() {
         return {
-            serverList: null, serverError: '', device: [], loaded: false, error: '', wifiOnly: false,
+            regionQuery: '', listening: false, voiceId: 0, voiceNote: '',
+            opening: 0, searchId: 0, serverList: null, serverError: '', device: [], loaded: false, error: '', wifiOnly: false,
             // the package opened: its row, its manifest and what was read of its files (account, id and revision)
             opened: null, manifest: null, mapConfig: null, kept: null,
             query: '', results: [], searched: false, searching: false, addressNote: '',
@@ -5313,6 +5326,7 @@ module.exports = {
         };
     },
     computed: {
+        voiceAvailable() { return !!(host() && host().speech && moqui.speech && moqui.speech.hear && moqui.speech.transcribeSamples); },
         supported() { return !!(host() && host().packages && typeof host().packages.status === 'function'); },
         // the phone (its notifications are its pushes, pushDelivers): a download may wait for Wi-Fi
         phone() { return !!(host() && host().pushDelivers === true); },
@@ -5354,7 +5368,25 @@ module.exports = {
                     builtDate: installed ? device.builtDate : server && server.builtDate };
             }).sort((a, b) => (a.name || a.packageId).localeCompare(b.name || b.packageId));
         },
+        visibleRegions() {
+            const words = fold(this.regionQuery).split(/\s+/).filter(Boolean);
+            return this.rows.filter((row) => matches(words, row.name, row.packageId));
+        },
+        storageText() {
+            const local = this.device.filter((entry) => entry.installed);
+            const bytes = local.reduce((total, entry) => total + (Number(entry.size) || 0), 0);
+            return fill(t('{count} downloaded · {size}'), { count: local.length, size: bytes ? bytesText(bytes) : '0 B' });
+        },
         downloading() { return this.rows.some((row) => row.busy); },
+        coverage() {
+            const paths = (this.manifest && this.manifest.members || []).map((member) => member.path);
+            const files = [paths.some((path) => /^basemap\/.+\.pmtiles$/.test(path)) ? t('Map tiles') : t('No offline map tiles')];
+            files.push(paths.includes('overture-addresses.json') ? t('Address data') : t('No address data'));
+            if (paths.includes('overture-places.json')) files.push(t('Places'));
+            if (paths.includes('postal.json')) files.push(t('Postal codes'));
+            if (paths.includes('places.geojson')) files.push(t('Saved places'));
+            return files.join(' · ');
+        },
         builtText() {
             const pkg = (this.manifest && this.manifest.package) || {};
             const built = dateText(pkg.builtDate);
@@ -5388,6 +5420,7 @@ module.exports = {
         }
     },
     watch: {
+        offline() { if (this.supported) this.readList(); },
         // a new revision installed while a package is open: opened again once (not at every poll, nor again after a
         // failed open), what was read of the old one dropped
         rows(rows) {
@@ -5401,20 +5434,26 @@ module.exports = {
     methods: {
         t,
         readList() {
+            if (this.offline) this.serverList = null;
             const packages = host().packages;
-            return Promise.resolve(packages.list()).then((answer) => {
+            const localOnly = this.offline;
+            // Installed regions remain usable even if the catalog hangs during a network change.
+            const deviceReady = this.readStatus().then(() => { this.loaded = this.offline || this.device.length > 0; });
+            return deviceReady.then(() => localOnly || this.offline ? null : packages.list()).then((answer) => {
+                if (localOnly || this.offline) return;
                 this.serverList = answer && Array.isArray(answer.server) ? answer.server : null;
                 this.serverError = answer && answer.server == null ? String(answer.error || '') : '';
-                this.device = answer && Array.isArray(answer.device) ? answer.device : [];
+                if (answer && Array.isArray(answer.device)) this.device = answer.device;
                 this.loaded = true;
-            }, (err) => { this.loaded = true; this.error = message(err); });
+            }, (err) => { this.loaded = true; this.serverError = message(err); });
         },
         readStatus() {
-            return Promise.resolve(host().packages.status()).then((device) => { this.device = Array.isArray(device) ? device : []; }, () => null);
+            return Promise.resolve(host().packages.status()).then((device) => { this.device = Array.isArray(device) ? device : []; }, (err) => { this.error = message(err); });
         },
         // the states while a download runs, else now and then: the host's download is a task or Android's worker
         poll() {
             clearTimeout(this.pollTimer);
+            if (this.disposed) return;
             this.pollTimer = setTimeout(() => {
                 const before = this.downloading;
                 this.readStatus().then(() => {
@@ -5435,30 +5474,90 @@ module.exports = {
                 .onOk(() => this.act(() => host().packages.remove(row.packageId)));
         },
         // Maps' Browse, the server's page (an app window; on the phone the same webview)
-        openBrowse() { host().openRemote('/qapps/maps/Browse').catch((err) => { this.error = message(err); }); },
+        chooseArea() { host().openRemote('/qapps/maps/Offline').catch((err) => { this.error = message(err); }); },
+        openBrowse() {
+            if (this.$root && this.$root.openMaps) { this.$root.openMaps(); return; }
+            host().openRemote('/qapps/maps/Browse').catch((err) => { this.error = message(err); });
+        },
         // ---- a package opened ----
         open(row) {
             const base = baseOf(row.packageId);
             if (!base) return;
             this.error = '';
+            const opening = ++this.opening;
             const account = moqui.storageScope || '';
             // the map's code (moqui.map's helpers, the sources' text) loads as m-map loads it
             const mapCode = moqui.loadScript('/js/WebrootMap.js', null, () => !!(moqui.map && moqui.map.components)).catch(() => null);
             Promise.all([readMember(base + 'manifest.json').then((text) => JSON.parse(text)), mapCode]).then(([manifest]) => {
+                if (opening !== this.opening || account !== (moqui.storageScope || '')) return;
+                this.resetSearch();
                 this.opened = row;
                 this.manifest = manifest;
                 // what is read of its files is this account's and this revision's only
                 this.kept = { account, packageId: row.packageId, revision: row.revision, base, members: {} };
                 this.mapConfig = { packageBase: base, manifest };
-                this.results = [];
-                this.searched = false;
-                this.picked = null;
-                this.center = null;
-                this.addressNote = '';
                 this.readOutbox();
-            }, (err) => { this.error = t('This offline map could not be opened') + ': ' + message(err); });
+            }, (err) => { if (opening === this.opening) this.error = t('This offline map could not be opened') + ': ' + message(err); });
         },
-        close() { this.opened = null; this.manifest = null; this.mapConfig = null; this.kept = null; this.readList(); },
+        stopVoice() {
+            this.voiceId++;
+            clearTimeout(this.voiceTimer);
+            if (this.recorder) this.recorder.stop();
+            this.recorder = null;
+            this.listening = false;
+            this.voiceNote = '';
+        },
+        // One utterance, using the host model only. The general dictation path may fall back to a server.
+        async voiceSearch() {
+            if (this.listening) { this.stopVoice(); return; }
+            if (!this.opened || !this.voiceAvailable) return;
+            const id = ++this.voiceId;
+            const current = () => id === this.voiceId && this.kept && this.kept.account === (moqui.storageScope || '');
+            this.listening = true;
+            this.error = '';
+            this.voiceNote = t('Checking on-device dictation…');
+            const fail = (err) => {
+                if (id !== this.voiceId) return;
+                this.stopVoice();
+                this.error = message(err);
+            };
+            try {
+                const local = await host().speech.models();
+                if (!current()) return;
+                if (!local.built || !local.models.some((model) => model.mode === 'stt' && model.state === 'present')) {
+                    fail(t('Download a dictation model in Speech settings before using voice search.'));
+                    return;
+                }
+                this.voiceNote = t('Listening for a place…');
+                this.voiceTimer = setTimeout(() => fail(t('Voice search timed out. Try again.')), 20000);
+                const recorder = await moqui.speech.hear({ onTurn: async (samples) => {
+                    if (!current() || !this.recorder) return;
+                    this.recorder.stop();
+                    this.recorder = null;
+                    this.voiceNote = t('Recognizing on this device…');
+                    try {
+                        const text = await moqui.speech.transcribeSamples(samples);
+                        if (!current()) return;
+                        this.stopVoice();
+                        this.query = text.trim().replace(/^(?:find|search for)\s+/i, '').replace(/[.?!]$/, '');
+                        if (this.query) await this.search();
+                        else this.error = t('No place heard. Try again.');
+                    } catch (err) { fail(err); }
+                } });
+                if (!current()) recorder.stop();
+                else this.recorder = recorder;
+            } catch (err) { fail(err); }
+        },
+        resetSearch() {
+            this.stopVoice();
+            this.searchId++;
+            this.query = this.placeName = this.addressNote = '';
+            this.results = [];
+            this.outboxOps = [];
+            this.searching = this.searched = false;
+            this.picked = this.center = null;
+        },
+        close() { this.opening++; this.resetSearch(); this.opened = null; this.manifest = null; this.mapConfig = null; this.kept = null; this.readList(); },
         // a JSON member of the opened package, read once for its account and revision; null when it has none
         member(path) {
             const kept = this.kept;
@@ -5473,16 +5572,36 @@ module.exports = {
             return kept.members[path];
         },
         search() {
+            this.stopVoice();
+            const id = ++this.searchId;
+            this.searching = this.searched = false;
+            this.results = [];
+            this.addressNote = this.error = '';
             const words = fold(this.query).split(/\s+/).filter((word) => word);
-            if (!words.length || !this.opened) { this.results = []; this.searched = false; return; }
+            if (!words.length || !this.opened || !this.kept || this.kept.account !== (moqui.storageScope || '')) return;
             const bbox = this.manifest && this.manifest.package && this.manifest.package.bbox;
+            const pair = /^([+-]?(?:\d+(?:\.\d*)?|\.\d+))\s*,\s*([+-]?(?:\d+(?:\.\d*)?|\.\d+))$/.exec(this.query.trim());
+            if (pair) {
+                const lat = Number(pair[1]), lon = Number(pair[2]);
+                if (Math.abs(lat) > 90 || Math.abs(lon) > 180) this.error = t('Check latitude and longitude.');
+                else if (!inBox(bbox, lon, lat)) this.error = t('Outside this downloaded region.');
+                else this.results = [{ key: 'point:0', icon: 'sym_o_pin_drop', lat, lon,
+                    label: lat.toFixed(5) + ', ' + lon.toFixed(5), caption: t('Coordinates') }];
+                return;
+            }
+            const current = () => id === this.searchId && this.kept && this.kept.account === (moqui.storageScope || '');
             this.searching = true;
-            this.error = '';
-            const found = { address: [], place: [], postal: [], overture: [] };
+            const found = { pending: [], address: [], place: [], postal: [], overture: [] };
             const add = (item) => {
                 const list = found[item.key.split(':')[0]];
                 if (list && list.length < PER_SOURCE && inBox(bbox, item.lon, item.lat)) list.push(item);
             };
+            this.outboxOps.forEach((op) => {
+                const p = op.payload;
+                if (op.kind !== 'map-place' || op.state === 'acked' || !matches(words, p.label)) return;
+                add({ key: 'pending:' + op.id, label: p.label, icon: 'sym_o_bookmark',
+                    caption: t('On this device'), lon: Number(p.longitude), lat: Number(p.latitude) });
+            });
             const places = this.member('places.geojson').then((json) => {
                 (json && Array.isArray(json.features) ? json.features : []).forEach((feature, index) => {
                     const props = feature && feature.properties || {};
@@ -5508,22 +5627,34 @@ module.exports = {
             // the package's Overture addresses: the server's address matching, in the host (packages.addresses)
             const hasAddresses = this.manifest && Array.isArray(this.manifest.members) && this.manifest.members.some((member) => member && member.path === 'overture-addresses.json');
             const addresses = !hasAddresses ? Promise.resolve() : typeof host().packages.addresses !== 'function'
-                ? Promise.resolve().then(() => { this.addressNote = t('Addresses are not searched by this version of the app.'); })
-                : Promise.resolve(host().packages.addresses(this.opened.packageId, this.query, { near: this.center ? [this.center.lon, this.center.lat] : null, limit: 10 }))
+                ? Promise.resolve().then(() => { if (current()) this.addressNote = t('Addresses are not searched by this version of the app.'); })
+                : Promise.resolve().then(() => current() ? host().packages.addresses(this.opened.packageId, this.query, { near: this.center ? [this.center.lon, this.center.lat] : null, limit: 10 }) : null)
                     .then((answer) => {
-                        this.addressNote = '';
+                        if (!current()) return;
                         ((answer && answer.candidates) || []).forEach((candidate, index) => add({ key: 'address:' + index, icon: 'sym_o_home_pin', label: String(candidate.label || ''),
                             caption: (candidate.precisionEnumId === 'GPP_ADDRESS_MATCH' ? t('Address') : t('Estimate')) + (candidate.sourceLicenses ? ' · ' + candidate.sourceLicenses : ''),
                             lon: Number(candidate.lon), lat: Number(candidate.lat) }));
                     });
-            const each = [addresses, places, postal, overture].map((work) => work.catch((err) => { console.warn('MapsOffline: a search did not finish', err); this.error = message(err); }));
+            const each = [addresses, places, postal, overture].map((work) => work.catch((err) => { console.warn('MapsOffline: a search did not finish', err); if (current()) this.error = message(err); }));
             return Promise.all(each).then(() => {
-                this.results = found.address.concat(found.place, found.postal, found.overture);
+                if (!current()) return;
+                const seen = new Set();
+                this.results = found.address.concat(found.pending, found.place, found.postal, found.overture).filter((item) => {
+                    const key = JSON.stringify([fold(item.label).trim(), item.lat.toFixed(5), item.lon.toFixed(5)]);
+                    if (seen.has(key)) return false;
+                    seen.add(key);
+                    return true;
+                });
                 this.searched = true;
                 this.searching = false;
             });
         },
         show(result) {
+            this.stopVoice();
+            this.searchId++;
+            this.searched = this.searching = false;
+            this.results = [];
+            if (this.picked && this.placeName === this.picked.label) this.placeName = '';
             this.picked = { lon: result.lon, lat: result.lat, label: result.label };
             if (!this.placeName) this.placeName = result.label;
             if (this.$refs.map && this.$refs.map.showPlace) this.$refs.map.showPlace(result);
@@ -5532,10 +5663,12 @@ module.exports = {
         selected(event) { if (event && Number.isFinite(event.lon)) this.picked = { lon: event.lon, lat: event.lat, label: event.label || '' }; },
         // ---- saving a place: an outbox item the host sends when the server answers ----
         readOutbox() {
+            const opening = this.opening;
             const outbox = host() && host().outbox;
             if (!outbox || typeof outbox.list !== 'function') return Promise.resolve();
             const kinds = typeof outbox.kinds === 'function' ? Promise.resolve(outbox.kinds()).catch(() => null) : Promise.resolve(null);
             return Promise.all([Promise.resolve(outbox.list()).catch(() => []), kinds]).then(([ops, taken]) => {
+                if (opening !== this.opening) return;
                 this.outboxOps = (Array.isArray(ops) ? ops : []).map((op) => {
                     let payload = op.payload;
                     if (typeof payload === 'string') { try { payload = JSON.parse(payload); } catch (err) { payload = {}; } }
@@ -5575,6 +5708,10 @@ module.exports = {
         if (outbox && typeof outbox.on === 'function') this.outboxOff = outbox.on(() => { if (this.opened) this.readOutbox(); });
     },
     unmounted() {
+        this.disposed = true;
+        this.stopVoice();
+        this.opening++;
+        this.searchId++;
         clearTimeout(this.pollTimer);
         if (this.outboxOff) this.outboxOff();
     }
@@ -5589,6 +5726,7 @@ module.exports = {
                 return function render(_ctx, _cache) {
                   const _component_q_chip = _resolveComponent("q-chip")
                   const _component_q_btn = _resolveComponent("q-btn")
+                  const _component_q_input = _resolveComponent("q-input")
                   const _component_q_checkbox = _resolveComponent("q-checkbox")
                   const _component_q_icon = _resolveComponent("q-icon")
                   const _component_q_item_section = _resolveComponent("q-item-section")
@@ -5596,7 +5734,6 @@ module.exports = {
                   const _component_q_linear_progress = _resolveComponent("q-linear-progress")
                   const _component_q_item = _resolveComponent("q-item")
                   const _component_q_list = _resolveComponent("q-list")
-                  const _component_q_input = _resolveComponent("q-input")
                   const _component_q_form = _resolveComponent("q-form")
                   const _component_m_map = _resolveComponent("m-map")
 
@@ -5638,17 +5775,45 @@ module.exports = {
                                       onClick: _ctx.openBrowse
                                     }, null, 8, ["label", "onClick"]))
                               ]),
-                              _createElementVNode("div", { class: "text-body2 m-muted" }, _toDisplayString(_ctx.t('A package holds what you could read when it was built, and stays readable on this device until you delete it here. Record layers are not included.')), 1),
+                              _createElementVNode("div", { class: "row items-center justify-between" }, [
+                                _createElementVNode("div", { class: "text-weight-medium m-maps-storage" }, _toDisplayString(_ctx.storageText), 1),
+                                (!_ctx.offline)
+                                  ? (_openBlock(), _createBlock(_component_q_btn, {
+                                      key: 0,
+                                      rounded: "",
+                                      "no-caps": "",
+                                      unelevated: "",
+                                      color: "primary",
+                                      icon: "sym_o_add",
+                                      label: _ctx.t('Choose area'),
+                                      onClick: _ctx.chooseArea
+                                    }, null, 8, ["label", "onClick"]))
+                                  : _createCommentVNode("", true)
+                              ]),
+                              (_ctx.rows.length > 1 || _ctx.regionQuery)
+                                ? (_openBlock(), _createBlock(_component_q_input, {
+                                    key: 0,
+                                    modelValue: _ctx.regionQuery,
+                                    "onUpdate:modelValue": $event => ((_ctx.regionQuery) = $event),
+                                    dense: "",
+                                    rounded: "",
+                                    outlined: "",
+                                    clearable: "",
+                                    label: _ctx.t('Find a region'),
+                                    autocomplete: "off"
+                                  }, null, 8, ["modelValue", "onUpdate:modelValue", "label"]))
+                                : _createCommentVNode("", true),
+                              _createElementVNode("div", { class: "text-caption m-muted" }, _toDisplayString(_ctx.t('Downloaded copies stay readable until deleted. Record layers are excluded.')), 1),
                               (_ctx.serverError && !_ctx.offline)
                                 ? (_openBlock(), _createElementBlock("div", {
-                                    key: 0,
+                                    key: 1,
                                     role: "status",
                                     class: "text-body2 text-warning m-maps-offline-server"
                                   }, _toDisplayString(_ctx.t('The server\'s list did not load: only the maps on this device are listed.')), 1))
                                 : _createCommentVNode("", true),
-                              (_ctx.phone)
+                              (_ctx.phone && !_ctx.offline)
                                 ? (_openBlock(), _createBlock(_component_q_checkbox, {
-                                    key: 1,
+                                    key: 2,
                                     modelValue: _ctx.wifiOnly,
                                     "onUpdate:modelValue": $event => ((_ctx.wifiOnly) = $event),
                                     dense: "",
@@ -5658,7 +5823,7 @@ module.exports = {
                                 : _createCommentVNode("", true),
                               (_ctx.error)
                                 ? (_openBlock(), _createElementBlock("div", {
-                                    key: 2,
+                                    key: 3,
                                     role: "alert",
                                     class: "text-negative"
                                   }, _toDisplayString(_ctx.error), 1))
@@ -5669,7 +5834,7 @@ module.exports = {
                               class: "m-maps-offline-list"
                             }, {
                               default: _withCtx(() => [
-                                (_openBlock(true), _createElementBlock(_Fragment, null, _renderList(_ctx.rows, (row) => {
+                                (_openBlock(true), _createElementBlock(_Fragment, null, _renderList(_ctx.visibleRegions, (row) => {
                                   return (_openBlock(), _createBlock(_component_q_item, {
                                     key: row.packageId,
                                     class: "m-maps-offline-row",
@@ -5782,8 +5947,21 @@ module.exports = {
                                     _: 2
                                   }, 1032, ["data-package"]))
                                 }), 128)),
-                                (_ctx.loaded && !_ctx.rows.length)
+                                (_ctx.rows.length && !_ctx.visibleRegions.length)
                                   ? (_openBlock(), _createBlock(_component_q_item, { key: 0 }, {
+                                      default: _withCtx(() => [
+                                        _createVNode(_component_q_item_section, null, {
+                                          default: _withCtx(() => [
+                                            _createTextVNode(_toDisplayString(_ctx.t('No matching regions')), 1)
+                                          ]),
+                                          _: 1
+                                        })
+                                      ]),
+                                      _: 1
+                                    }))
+                                  : _createCommentVNode("", true),
+                                (_ctx.loaded && !_ctx.rows.length)
+                                  ? (_openBlock(), _createBlock(_component_q_item, { key: 1 }, {
                                       default: _withCtx(() => [
                                         _createVNode(_component_q_item_section, { class: "m-muted" }, {
                                           default: _withCtx(() => [
@@ -5827,6 +6005,13 @@ module.exports = {
                               }, 8, ["color", "icon"])
                             ]),
                             _createElementVNode("div", { class: "q-px-md text-caption m-muted m-maps-offline-built" }, _toDisplayString(_ctx.builtText), 1),
+                            _createElementVNode("div", {
+                              class: "q-px-md text-caption m-maps-offline-coverage",
+                              role: "status"
+                            }, [
+                              _createElementVNode("span", null, _toDisplayString(_ctx.coverage), 1),
+                              _createElementVNode("span", { class: "m-muted" }, " · " + _toDisplayString(_ctx.t('Directions unavailable')), 1)
+                            ]),
                             (_ctx.error)
                               ? (_openBlock(), _createElementBlock("div", {
                                   key: 0,
@@ -5835,45 +6020,66 @@ module.exports = {
                                 }, _toDisplayString(_ctx.error), 1))
                               : _createCommentVNode("", true),
                             _createVNode(_component_q_form, {
-                              class: "q-px-md q-pt-sm row items-center q-gutter-sm m-maps-offline-search",
+                              class: "q-mx-sm q-my-sm q-px-sm q-py-xs row no-wrap items-center shadow-2 m-maps-offline-search",
+                              style: {"border-radius":"28px"},
                               onSubmit: _ctx.search
                             }, {
                               default: _withCtx(() => [
                                 _createVNode(_component_q_input, {
                                   modelValue: _ctx.query,
-                                  "onUpdate:modelValue": $event => ((_ctx.query) = $event),
+                                  "onUpdate:modelValue": [$event => ((_ctx.query) = $event), _ctx.stopVoice],
                                   dense: "",
-                                  outlined: "",
+                                  borderless: "",
                                   clearable: "",
-                                  class: "col",
-                                  label: _ctx.t('Search this map'),
+                                  class: "col q-pl-md",
+                                  label: _ctx.t('Place, address or coordinates'),
                                   autocomplete: "off"
                                 }, null, 8, ["modelValue", "onUpdate:modelValue", "label"]),
+                                (_ctx.voiceAvailable)
+                                  ? (_openBlock(), _createBlock(_component_q_btn, {
+                                      key: 0,
+                                      type: "button",
+                                      round: "",
+                                      flat: "",
+                                      class: "m-maps-voice",
+                                      color: _ctx.listening ? 'negative' : 'primary',
+                                      icon: _ctx.listening ? 'sym_o_stop_circle' : 'sym_o_mic',
+                                      "aria-label": _ctx.listening ? _ctx.t('Cancel voice search') : _ctx.t('Search by voice on this device'),
+                                      onClick: _ctx.voiceSearch
+                                    }, null, 8, ["color", "icon", "aria-label", "onClick"]))
+                                  : _createCommentVNode("", true),
                                 _createVNode(_component_q_btn, {
                                   type: "submit",
-                                  flat: "",
-                                  dense: "",
-                                  "no-caps": "",
+                                  round: "",
+                                  unelevated: "",
                                   color: "primary",
                                   icon: "sym_o_search",
-                                  label: _ctx.t('Search'),
+                                  "aria-label": _ctx.t('Search'),
                                   loading: _ctx.searching
-                                }, null, 8, ["label", "loading"])
+                                }, null, 8, ["aria-label", "loading"])
                               ]),
                               _: 1
                             }, 8, ["onSubmit"]),
-                            (_ctx.addressNote)
+                            (_ctx.voiceNote)
                               ? (_openBlock(), _createElementBlock("div", {
                                   key: 1,
+                                  role: "status",
+                                  class: "q-px-md text-caption"
+                                }, _toDisplayString(_ctx.voiceNote), 1))
+                              : _createCommentVNode("", true),
+                            (_ctx.addressNote)
+                              ? (_openBlock(), _createElementBlock("div", {
+                                  key: 2,
                                   class: "q-px-md text-caption m-muted m-maps-offline-address-note"
                                 }, _toDisplayString(_ctx.addressNote), 1))
                               : _createCommentVNode("", true),
                             (_ctx.results.length || _ctx.searched)
                               ? (_openBlock(), _createBlock(_component_q_list, {
-                                  key: 2,
+                                  key: 3,
                                   dense: "",
                                   separator: "",
-                                  class: "q-mx-md q-mt-xs m-maps-offline-results"
+                                  class: "q-mx-md q-mt-xs scroll m-maps-offline-results",
+                                  style: {"max-height":"32vh"}
                                 }, {
                                   default: _withCtx(() => [
                                     (_openBlock(true), _createElementBlock(_Fragment, null, _renderList(_ctx.results, (result) => {
@@ -5931,7 +6137,7 @@ module.exports = {
                                   _: 1
                                 }))
                               : _createCommentVNode("", true),
-                            _createElementVNode("div", { class: "q-pa-md" }, [
+                            _createElementVNode("div", { class: "q-mb-sm" }, [
                               (_ctx.mapConfig)
                                 ? (_openBlock(), _createBlock(_component_m_map, {
                                     key: 0,
@@ -5946,8 +6152,9 @@ module.exports = {
                             ]),
                             (_ctx.mapsAccess)
                               ? (_openBlock(), _createBlock(_component_q_form, {
-                                  key: 3,
-                                  class: "q-px-md row items-center q-gutter-sm m-maps-offline-save",
+                                  key: 4,
+                                  class: "q-pa-sm row items-center q-gutter-sm shadow-2 m-maps-offline-save",
+                                  style: {"border-radius":"22px 22px 0 0"},
                                   onSubmit: _ctx.savePlace
                                 }, {
                                   default: _withCtx(() => [
@@ -5977,7 +6184,7 @@ module.exports = {
                               : _createCommentVNode("", true),
                             (_ctx.queuedPlaces.length)
                               ? (_openBlock(), _createBlock(_component_q_list, {
-                                  key: 4,
+                                  key: 5,
                                   dense: "",
                                   class: "q-mx-md m-maps-offline-queued"
                                 }, {
@@ -7897,7 +8104,7 @@ const chatMessage = {
 // ---- the room view: header, timeline, composer and the side pane (thread, members, pinned, search, record); the Chat screen
 // and the tray's Chat tab (compact) both show it ----
 const roomTemplate = `
-<div class="column no-wrap relative-position" :class="useBubbles ? 'm-chat-phone' : ''" style="height:100%;min-height:0" @dragover.prevent="onDragOver" @dragleave.self="dragOver = false" @drop.prevent="onDrop">
+<div class="column no-wrap relative-position" :class="useBubbles ? 'm-chat-phone' : ''" :data-ai-opt-out="sealed ? 'section' : null" style="height:100%;min-height:0" @dragover.prevent="onDragOver" @dragleave.self="dragOver = false" @drop.prevent="onDrop">
     <div class="row items-center no-wrap q-px-sm q-py-xs" style="min-height:52px">
         <q-btn v-if="canGoBack" flat round dense icon="sym_o_arrow_back" :aria-label="t('Back to chats')" class="q-mr-xs m-chat-back" @click="$emit('back')"><q-tooltip>{{t('Back to chats')}}</q-tooltip></q-btn>
         <template v-if="room">
@@ -8104,6 +8311,8 @@ const roomTemplate = `
             <template v-else>
                 <div class="col relative-position" style="min-height:0">
                     <div ref="scroller" class="absolute-full scroll q-pb-xs" @scroll="onScroll" @wheel.passive="anchor = null" @touchstart.passive="anchor = null">
+                        <!-- the list itself, in one element so one observer sees its height change (watchList) -->
+                        <div ref="scrollList" style="display:flow-root">
                         <div v-if="hasMoreBefore" class="text-center q-py-sm">
                             <q-btn flat dense no-caps size="sm" color="primary" :loading="loadingOlder" :label="t('Earlier messages')" @click="loadOlder"></q-btn></div>
                         <div v-else-if="gapBefore" class="text-center text-caption m-muted q-py-sm m-chat-gap" data-gap="before">
@@ -8145,6 +8354,7 @@ const roomTemplate = `
                             <q-icon name="sym_o_cloud_off" size="14px" class="q-mr-xs"></q-icon>{{t('Newer messages load when the server can be reached')}}</div>
                         <chat-pending v-for="pending in pendingMain" :key="pending.clientRef" :item="pending" :room="self"></chat-pending>
                         <chat-mesh-in v-for="line in meshMain" :key="'mesh-' + line.id" :item="line" :room="self"></chat-mesh-in>
+                        </div>
                     </div>
                     <q-btn v-if="!atBottom || hasMoreAfter" round unelevated size="sm" color="primary" icon="sym_o_arrow_downward" class="absolute"
                             style="right:16px;bottom:10px" :aria-label="t('Jump to the latest')" @click="jumpToLatest">
@@ -8576,7 +8786,7 @@ const roomTemplate = `
     </m-dialog>
 
     <!-- a view-once photo or video, open (phase 16): no download, forward or save; the Android app blocks screenshots meanwhile -->
-    <q-dialog :model-value="onceView.open" maximized transition-show="fade" transition-hide="fade" @hide="closeViewOnce" @update:model-value="(open) => { if (!open) closeViewOnce(); }">
+    <q-dialog :model-value="onceView.open" data-ai-opt-out="section" maximized transition-show="fade" transition-hide="fade" @hide="closeViewOnce" @update:model-value="(open) => { if (!open) closeViewOnce(); }">
         <div class="column no-wrap bg-black text-white m-chat-view-once-viewer" style="width:100%;height:100%;user-select:none" tabindex="0" @contextmenu.prevent @keydown.esc="closeViewOnce">
             <div class="row items-center no-wrap q-pa-sm">
                 <q-btn flat round dense icon="sym_o_close" :aria-label="t('Close')" @click="closeViewOnce"></q-btn>
@@ -9783,7 +9993,10 @@ const chatRoom = {
             this.get('timeline', { chatRoomId: this.roomId, afterSeq: this.events[this.events.length - 1].eventSeq, limit: 50 }).then((page) => {
                 this.mergeNames(page.userNames);
                 const have = new Set(this.events.map((event) => Number(event.eventSeq)));
-                this.events = this.events.concat((page.eventList || []).filter((event) => !have.has(Number(event.eventSeq))));
+                const newer = (page.eventList || []).filter((event) => !have.has(Number(event.eventSeq)));
+                // the end of what was there is not the end now: he reads on from where he is, not from the newest (keepAtBottom)
+                if (newer.length) this.atBottom = false;
+                this.events = this.events.concat(newer);
                 this.hasMoreAfter = !!page.hasMoreAfter;
                 this.gapsOf(page, false, true);
                 this.loadingNewer = false;
@@ -9822,28 +10035,27 @@ const chatRoom = {
             el.scrollTop = el.scrollHeight;
             this.atBottom = true;
         },
-        // at the bottom, the newest message stays in view when the list gets shorter (the keyboard opens, a bar shows) or
-        // its content grows (a new bubble, a streamed edit, a picture); scrolled up to read, it stays where it is
+        // at the bottom, the newest message stays in view when the list gets shorter (the keyboard opens, the composer grows,
+        // a bar shows) or its content taller (an edit, a reaction, a preview, a picture); scrolled up to read, it stays
+        // where it is
         keepAtBottom() {
-            if (this.atBottom && !this.hasMoreAfter && !this.anchor) this.scrollToBottom();
-        },
-        watchScroller() {
-            const el = this.$refs.scroller || null;
-            if (el === this.pinEl) return;
-            this.unwatchScroller();
-            this.pinEl = el;
+            const el = this.$refs.scroller;
             if (!el) return;
             this.pinHeight = el.clientHeight;
-            if (window.ResizeObserver) { this.pinResize = new window.ResizeObserver(() => this.keepAtBottom()); this.pinResize.observe(el); }
-            if (window.MutationObserver) {
-                this.pinMutate = new window.MutationObserver(() => this.keepAtBottom());
-                this.pinMutate.observe(el, { childList: true, subtree: true, characterData: true });
-            }
+            if (!this.atBottom || this.hasMoreAfter || this.anchor) return;
+            if (el.scrollHeight - el.scrollTop - el.clientHeight > 1) el.scrollTop = el.scrollHeight;
         },
-        unwatchScroller() {
+        // one observer of two heights, the scroller's and its content's: at most one call a frame, after the layout, and no
+        // work a message (an observer of the subtree made a long room lay out at each change)
+        watchList() {
+            const el = this.$refs.scroller || null;
+            if (el === this.pinEl || !window.ResizeObserver) return;
             if (this.pinResize) this.pinResize.disconnect();
-            if (this.pinMutate) this.pinMutate.disconnect();
-            this.pinResize = this.pinMutate = this.pinEl = null;
+            this.pinEl = el;
+            if (!el) return;
+            this.pinResize = new window.ResizeObserver(() => this.keepAtBottom());
+            this.pinResize.observe(el);
+            this.pinResize.observe(this.$refs.scrollList);
         },
         scrollToDivider(again) {
             if (!again) this.holdAnchor({ kind: 'divider' });
@@ -11918,10 +12130,10 @@ const chatRoom = {
         }
         this.width = this.$el.clientWidth || 0;
         // the on-screen keyboard: the visual viewport shrinks (with or without the window resizing)
-        this.onViewport = () => this.$nextTick(() => this.keepAtBottom());
+        this.onViewport = () => this.keepAtBottom();
         if (window.visualViewport) window.visualViewport.addEventListener('resize', this.onViewport);
         window.addEventListener('resize', this.onViewport);
-        this.watchScroller();
+        this.watchList();
         // the page's live location sender, held while a room shows (its banner here)
         if (moqui.chat && moqui.chat.live) {
             this.unsubscribe.push(moqui.chat.live.sender.hold());
@@ -11944,12 +12156,13 @@ const chatRoom = {
         if (this.resizer) this.resizer.disconnect();
         if (window.visualViewport) window.visualViewport.removeEventListener('resize', this.onViewport);
         window.removeEventListener('resize', this.onViewport);
-        this.unwatchScroller();
+        if (this.pinResize) this.pinResize.disconnect();
         if (this.opened && moqui.chat) moqui.chat.closeRoom(this.roomId);
         if (moqui.chat && moqui.chat.showsVerify) moqui.chat.showsVerify('room:' + this.$.uid, false);
         this.typingStop();
     },
-    updated() { this.watchScroller(); },
+    // the list is there only once the room is read
+    updated() { this.watchList(); },
     template: roomTemplate
 };
 
@@ -14748,6 +14961,7 @@ module.exports = {
 
                   return (_openBlock(), _createElementBlock("div", {
                     class: _normalizeClass(["column no-wrap relative-position", _ctx.useBubbles ? 'm-chat-phone' : '']),
+                    "data-ai-opt-out": _ctx.sealed ? 'section' : null,
                     style: {"height":"100%","min-height":"0"},
                     onDragover: _withModifiers(_ctx.onDragOver, ["prevent"]),
                     onDragleave: _withModifiers($event => (_ctx.dragOver = false), ["self"]),
@@ -16217,238 +16431,243 @@ module.exports = {
                                         onWheelPassive: $event => (_ctx.anchor = null),
                                         onTouchstartPassive: $event => (_ctx.anchor = null)
                                       }, [
-                                        (_ctx.hasMoreBefore)
-                                          ? (_openBlock(), _createElementBlock("div", {
-                                              key: 0,
-                                              class: "text-center q-py-sm"
-                                            }, [
-                                              _createVNode(_component_q_btn, {
-                                                flat: "",
-                                                dense: "",
-                                                "no-caps": "",
-                                                size: "sm",
-                                                color: "primary",
-                                                loading: _ctx.loadingOlder,
-                                                label: _ctx.t('Earlier messages'),
-                                                onClick: _ctx.loadOlder
-                                              }, null, 8, ["loading", "label", "onClick"])
-                                            ]))
-                                          : (_ctx.gapBefore)
+                                        _createElementVNode("div", {
+                                          ref: "scrollList",
+                                          style: {"display":"flow-root"}
+                                        }, [
+                                          (_ctx.hasMoreBefore)
                                             ? (_openBlock(), _createElementBlock("div", {
-                                                key: 1,
+                                                key: 0,
+                                                class: "text-center q-py-sm"
+                                              }, [
+                                                _createVNode(_component_q_btn, {
+                                                  flat: "",
+                                                  dense: "",
+                                                  "no-caps": "",
+                                                  size: "sm",
+                                                  color: "primary",
+                                                  loading: _ctx.loadingOlder,
+                                                  label: _ctx.t('Earlier messages'),
+                                                  onClick: _ctx.loadOlder
+                                                }, null, 8, ["loading", "label", "onClick"])
+                                              ]))
+                                            : (_ctx.gapBefore)
+                                              ? (_openBlock(), _createElementBlock("div", {
+                                                  key: 1,
+                                                  class: "text-center text-caption m-muted q-py-sm m-chat-gap",
+                                                  "data-gap": "before"
+                                                }, [
+                                                  _createVNode(_component_q_icon, {
+                                                    name: "sym_o_cloud_off",
+                                                    size: "14px",
+                                                    class: "q-mr-xs"
+                                                  }),
+                                                  _createTextVNode(_toDisplayString(_ctx.t('Older messages load when the server can be reached')), 1)
+                                                ]))
+                                              : (_openBlock(), _createElementBlock("div", {
+                                                  key: 2,
+                                                  class: "q-px-md q-pt-lg q-pb-sm"
+                                                }, [
+                                                  (_ctx.roomImage)
+                                                    ? (_openBlock(), _createBlock(_component_m_avatar, {
+                                                        key: 0,
+                                                        name: _ctx.displayName,
+                                                        image: _ctx.roomImage,
+                                                        size: "48px"
+                                                      }, null, 8, ["name", "image"]))
+                                                    : (_ctx.isDirect && _ctx.room.otherUserId)
+                                                      ? (_openBlock(), _createBlock(_component_m_avatar, {
+                                                          key: 1,
+                                                          name: _ctx.displayName,
+                                                          "user-id": _ctx.room.otherUserId,
+                                                          size: "48px"
+                                                        }, null, 8, ["name", "user-id"]))
+                                                      : (_openBlock(), _createBlock(_component_q_avatar, {
+                                                          key: 2,
+                                                          size: "48px",
+                                                          rounded: "",
+                                                          class: "m-tonal text-primary",
+                                                          icon: _ctx.roomIcon
+                                                        }, null, 8, ["icon"])),
+                                                  _createElementVNode("div", { class: "text-subtitle1 text-weight-medium q-mt-sm" }, _toDisplayString(_ctx.displayName), 1),
+                                                  _createElementVNode("div", { class: "text-caption m-muted" }, _toDisplayString(_ctx.startText), 1),
+                                                  (_ctx.label.banner)
+                                                    ? (_openBlock(), _createElementBlock("div", {
+                                                        key: 3,
+                                                        class: "text-caption m-muted q-mt-xs m-chat-e2ee-intro"
+                                                      }, [
+                                                        _createVNode(_component_q_icon, {
+                                                          name: _ctx.label.icon,
+                                                          size: "14px",
+                                                          class: "q-mr-xs"
+                                                        }, null, 8, ["name"]),
+                                                        _createElementVNode("span", { class: "m-chat-e2ee-intro-text" }, _toDisplayString(_ctx.label.banner), 1)
+                                                      ]))
+                                                    : _createCommentVNode("", true),
+                                                  (_ctx.encryptOffered)
+                                                    ? (_openBlock(), _createBlock(_component_q_btn, {
+                                                        key: 4,
+                                                        flat: "",
+                                                        dense: "",
+                                                        "no-caps": "",
+                                                        color: "primary",
+                                                        icon: "sym_o_lock",
+                                                        class: "q-mt-xs m-chat-start-encrypted",
+                                                        loading: _ctx.encryptBusy,
+                                                        label: _ctx.encryptedSibling ? _ctx.t('Open the encrypted chat') : _ctx.t('Start an encrypted chat'),
+                                                        onClick: _ctx.startEncrypted
+                                                      }, null, 8, ["loading", "label", "onClick"]))
+                                                    : _createCommentVNode("", true),
+                                                  (_ctx.plainSibling)
+                                                    ? (_openBlock(), _createElementBlock("div", {
+                                                        key: 5,
+                                                        class: "text-caption m-muted q-mt-xs m-chat-earlier-plain"
+                                                      }, [
+                                                        _createTextVNode(_toDisplayString(_ctx.earlierText) + " ", 1),
+                                                        _createVNode(_component_q_btn, {
+                                                          flat: "",
+                                                          dense: "",
+                                                          "no-caps": "",
+                                                          size: "sm",
+                                                          color: "primary",
+                                                          label: _ctx.t('Open'),
+                                                          onClick: $event => (_ctx.go(_ctx.linkBase + '?chatRoomId=' + encodeURIComponent(_ctx.plainSibling)))
+                                                        }, null, 8, ["label", "onClick"])
+                                                      ]))
+                                                    : _createCommentVNode("", true)
+                                                ])),
+                                          (_openBlock(true), _createElementBlock(_Fragment, null, _renderList(_ctx.items, (item) => {
+                                            return (_openBlock(), _createElementBlock(_Fragment, {
+                                              key: item.key
+                                            }, [
+                                              (item.kind === 'day')
+                                                ? (_openBlock(), _createElementBlock("div", {
+                                                    key: 0,
+                                                    class: _normalizeClass(["row items-center no-wrap q-my-sm q-px-sm m-chat-day", item.time ? 'm-chat-day-time' : ''])
+                                                  }, [
+                                                    _createVNode(_component_q_separator, { class: "col" }),
+                                                    _createElementVNode("span", { class: "text-caption text-weight-medium m-muted q-px-sm" }, _toDisplayString(item.label), 1),
+                                                    _createVNode(_component_q_separator, { class: "col" })
+                                                  ], 2))
+                                                : (item.kind === 'unread')
+                                                  ? (_openBlock(), _createElementBlock("div", {
+                                                      key: 1,
+                                                      id: _ctx.domId('unread', false),
+                                                      class: "row items-center no-wrap q-my-xs q-px-sm text-negative"
+                                                    }, [
+                                                      _createVNode(_component_q_separator, {
+                                                        class: "col",
+                                                        color: "negative"
+                                                      }),
+                                                      _createElementVNode("span", { class: "text-caption text-weight-medium q-px-sm" }, _toDisplayString(_ctx.t('New messages')), 1)
+                                                    ], 8, ["id"]))
+                                                  : (item.kind === 'board')
+                                                    ? (_openBlock(), _createElementBlock("div", {
+                                                        key: 2,
+                                                        class: "q-px-md q-py-xs"
+                                                      }, [
+                                                        _createVNode(_component_q_card, {
+                                                          flat: "",
+                                                          bordered: "",
+                                                          style: {"max-width":"22rem"},
+                                                          class: "m-chat-board-card"
+                                                        }, {
+                                                          default: _withCtx(() => [
+                                                            (item.hasPreview)
+                                                              ? (_openBlock(), _createElementBlock("img", {
+                                                                  key: 0,
+                                                                  src: _ctx.boardPreview(item.wikiPageId),
+                                                                  alt: "",
+                                                                  style: {"width":"100%","height":"8rem","object-fit":"contain"}
+                                                                }, null, 8, ["src"]))
+                                                              : _createCommentVNode("", true),
+                                                            _createVNode(_component_q_card_section, { class: "q-py-sm" }, {
+                                                              default: _withCtx(() => [
+                                                                _createElementVNode("div", { class: "text-subtitle2" }, _toDisplayString(item.title), 1),
+                                                                (_ctx.sealed)
+                                                                  ? (_openBlock(), _createElementBlock("small", { key: 0 }, _toDisplayString(_ctx.t('Not end-to-end encrypted: the server stores this board')), 1))
+                                                                  : _createCommentVNode("", true)
+                                                              ]),
+                                                              _: 2
+                                                            }, 1024),
+                                                            _createVNode(_component_q_card_actions, null, {
+                                                              default: _withCtx(() => [
+                                                                _createVNode(_component_q_btn, {
+                                                                  flat: "",
+                                                                  dense: "",
+                                                                  icon: "sym_o_draw",
+                                                                  label: _ctx.t('Open board'),
+                                                                  onClick: $event => (_ctx.openBoard(item.wikiPageId))
+                                                                }, null, 8, ["label", "onClick"])
+                                                              ]),
+                                                              _: 2
+                                                            }, 1024)
+                                                          ]),
+                                                          _: 2
+                                                        }, 1024)
+                                                      ]))
+                                                    : (item.kind === 'system')
+                                                      ? (_openBlock(), _createElementBlock("div", {
+                                                          key: 3,
+                                                          class: _normalizeClass(["text-center text-caption m-muted q-py-xs q-px-md", item.target ? 'cursor-pointer' : '']),
+                                                          id: _ctx.domId(item.eventSeq, false),
+                                                          onClick: $event => (item.target ? _ctx.jumpTo(item.target) : null)
+                                                        }, [
+                                                          _createVNode(_component_q_icon, {
+                                                            name: item.icon,
+                                                            size: "14px",
+                                                            class: "q-mr-xs"
+                                                          }, null, 8, ["name"]),
+                                                          _createTextVNode(_toDisplayString(item.text) + " · " + _toDisplayString(item.time), 1)
+                                                        ], 10, ["id", "onClick"]))
+                                                      : (item.kind === 'hidden')
+                                                        ? (_openBlock(), _createElementBlock("div", {
+                                                            key: 4,
+                                                            class: "text-center text-caption m-muted q-py-xs q-px-md m-chat-hidden"
+                                                          }, [
+                                                            _createVNode(_component_q_icon, {
+                                                              name: "sym_o_block",
+                                                              size: "14px",
+                                                              class: "q-mr-xs"
+                                                            }),
+                                                            _createTextVNode(_toDisplayString(_ctx.t('Hidden: a message from someone you blocked')), 1)
+                                                          ]))
+                                                        : (_openBlock(), _createBlock(_component_chat_message, {
+                                                            key: 5,
+                                                            item: item,
+                                                            room: _ctx.self
+                                                          }, null, 8, ["item", "room"]))
+                                            ], 64))
+                                          }), 128)),
+                                          (_ctx.gapAfter && !_ctx.hasMoreAfter)
+                                            ? (_openBlock(), _createElementBlock("div", {
+                                                key: 3,
                                                 class: "text-center text-caption m-muted q-py-sm m-chat-gap",
-                                                "data-gap": "before"
+                                                "data-gap": "after"
                                               }, [
                                                 _createVNode(_component_q_icon, {
                                                   name: "sym_o_cloud_off",
                                                   size: "14px",
                                                   class: "q-mr-xs"
                                                 }),
-                                                _createTextVNode(_toDisplayString(_ctx.t('Older messages load when the server can be reached')), 1)
+                                                _createTextVNode(_toDisplayString(_ctx.t('Newer messages load when the server can be reached')), 1)
                                               ]))
-                                            : (_openBlock(), _createElementBlock("div", {
-                                                key: 2,
-                                                class: "q-px-md q-pt-lg q-pb-sm"
-                                              }, [
-                                                (_ctx.roomImage)
-                                                  ? (_openBlock(), _createBlock(_component_m_avatar, {
-                                                      key: 0,
-                                                      name: _ctx.displayName,
-                                                      image: _ctx.roomImage,
-                                                      size: "48px"
-                                                    }, null, 8, ["name", "image"]))
-                                                  : (_ctx.isDirect && _ctx.room.otherUserId)
-                                                    ? (_openBlock(), _createBlock(_component_m_avatar, {
-                                                        key: 1,
-                                                        name: _ctx.displayName,
-                                                        "user-id": _ctx.room.otherUserId,
-                                                        size: "48px"
-                                                      }, null, 8, ["name", "user-id"]))
-                                                    : (_openBlock(), _createBlock(_component_q_avatar, {
-                                                        key: 2,
-                                                        size: "48px",
-                                                        rounded: "",
-                                                        class: "m-tonal text-primary",
-                                                        icon: _ctx.roomIcon
-                                                      }, null, 8, ["icon"])),
-                                                _createElementVNode("div", { class: "text-subtitle1 text-weight-medium q-mt-sm" }, _toDisplayString(_ctx.displayName), 1),
-                                                _createElementVNode("div", { class: "text-caption m-muted" }, _toDisplayString(_ctx.startText), 1),
-                                                (_ctx.label.banner)
-                                                  ? (_openBlock(), _createElementBlock("div", {
-                                                      key: 3,
-                                                      class: "text-caption m-muted q-mt-xs m-chat-e2ee-intro"
-                                                    }, [
-                                                      _createVNode(_component_q_icon, {
-                                                        name: _ctx.label.icon,
-                                                        size: "14px",
-                                                        class: "q-mr-xs"
-                                                      }, null, 8, ["name"]),
-                                                      _createElementVNode("span", { class: "m-chat-e2ee-intro-text" }, _toDisplayString(_ctx.label.banner), 1)
-                                                    ]))
-                                                  : _createCommentVNode("", true),
-                                                (_ctx.encryptOffered)
-                                                  ? (_openBlock(), _createBlock(_component_q_btn, {
-                                                      key: 4,
-                                                      flat: "",
-                                                      dense: "",
-                                                      "no-caps": "",
-                                                      color: "primary",
-                                                      icon: "sym_o_lock",
-                                                      class: "q-mt-xs m-chat-start-encrypted",
-                                                      loading: _ctx.encryptBusy,
-                                                      label: _ctx.encryptedSibling ? _ctx.t('Open the encrypted chat') : _ctx.t('Start an encrypted chat'),
-                                                      onClick: _ctx.startEncrypted
-                                                    }, null, 8, ["loading", "label", "onClick"]))
-                                                  : _createCommentVNode("", true),
-                                                (_ctx.plainSibling)
-                                                  ? (_openBlock(), _createElementBlock("div", {
-                                                      key: 5,
-                                                      class: "text-caption m-muted q-mt-xs m-chat-earlier-plain"
-                                                    }, [
-                                                      _createTextVNode(_toDisplayString(_ctx.earlierText) + " ", 1),
-                                                      _createVNode(_component_q_btn, {
-                                                        flat: "",
-                                                        dense: "",
-                                                        "no-caps": "",
-                                                        size: "sm",
-                                                        color: "primary",
-                                                        label: _ctx.t('Open'),
-                                                        onClick: $event => (_ctx.go(_ctx.linkBase + '?chatRoomId=' + encodeURIComponent(_ctx.plainSibling)))
-                                                      }, null, 8, ["label", "onClick"])
-                                                    ]))
-                                                  : _createCommentVNode("", true)
-                                              ])),
-                                        (_openBlock(true), _createElementBlock(_Fragment, null, _renderList(_ctx.items, (item) => {
-                                          return (_openBlock(), _createElementBlock(_Fragment, {
-                                            key: item.key
-                                          }, [
-                                            (item.kind === 'day')
-                                              ? (_openBlock(), _createElementBlock("div", {
-                                                  key: 0,
-                                                  class: _normalizeClass(["row items-center no-wrap q-my-sm q-px-sm m-chat-day", item.time ? 'm-chat-day-time' : ''])
-                                                }, [
-                                                  _createVNode(_component_q_separator, { class: "col" }),
-                                                  _createElementVNode("span", { class: "text-caption text-weight-medium m-muted q-px-sm" }, _toDisplayString(item.label), 1),
-                                                  _createVNode(_component_q_separator, { class: "col" })
-                                                ], 2))
-                                              : (item.kind === 'unread')
-                                                ? (_openBlock(), _createElementBlock("div", {
-                                                    key: 1,
-                                                    id: _ctx.domId('unread', false),
-                                                    class: "row items-center no-wrap q-my-xs q-px-sm text-negative"
-                                                  }, [
-                                                    _createVNode(_component_q_separator, {
-                                                      class: "col",
-                                                      color: "negative"
-                                                    }),
-                                                    _createElementVNode("span", { class: "text-caption text-weight-medium q-px-sm" }, _toDisplayString(_ctx.t('New messages')), 1)
-                                                  ], 8, ["id"]))
-                                                : (item.kind === 'board')
-                                                  ? (_openBlock(), _createElementBlock("div", {
-                                                      key: 2,
-                                                      class: "q-px-md q-py-xs"
-                                                    }, [
-                                                      _createVNode(_component_q_card, {
-                                                        flat: "",
-                                                        bordered: "",
-                                                        style: {"max-width":"22rem"},
-                                                        class: "m-chat-board-card"
-                                                      }, {
-                                                        default: _withCtx(() => [
-                                                          (item.hasPreview)
-                                                            ? (_openBlock(), _createElementBlock("img", {
-                                                                key: 0,
-                                                                src: _ctx.boardPreview(item.wikiPageId),
-                                                                alt: "",
-                                                                style: {"width":"100%","height":"8rem","object-fit":"contain"}
-                                                              }, null, 8, ["src"]))
-                                                            : _createCommentVNode("", true),
-                                                          _createVNode(_component_q_card_section, { class: "q-py-sm" }, {
-                                                            default: _withCtx(() => [
-                                                              _createElementVNode("div", { class: "text-subtitle2" }, _toDisplayString(item.title), 1),
-                                                              (_ctx.sealed)
-                                                                ? (_openBlock(), _createElementBlock("small", { key: 0 }, _toDisplayString(_ctx.t('Not end-to-end encrypted: the server stores this board')), 1))
-                                                                : _createCommentVNode("", true)
-                                                            ]),
-                                                            _: 2
-                                                          }, 1024),
-                                                          _createVNode(_component_q_card_actions, null, {
-                                                            default: _withCtx(() => [
-                                                              _createVNode(_component_q_btn, {
-                                                                flat: "",
-                                                                dense: "",
-                                                                icon: "sym_o_draw",
-                                                                label: _ctx.t('Open board'),
-                                                                onClick: $event => (_ctx.openBoard(item.wikiPageId))
-                                                              }, null, 8, ["label", "onClick"])
-                                                            ]),
-                                                            _: 2
-                                                          }, 1024)
-                                                        ]),
-                                                        _: 2
-                                                      }, 1024)
-                                                    ]))
-                                                  : (item.kind === 'system')
-                                                    ? (_openBlock(), _createElementBlock("div", {
-                                                        key: 3,
-                                                        class: _normalizeClass(["text-center text-caption m-muted q-py-xs q-px-md", item.target ? 'cursor-pointer' : '']),
-                                                        id: _ctx.domId(item.eventSeq, false),
-                                                        onClick: $event => (item.target ? _ctx.jumpTo(item.target) : null)
-                                                      }, [
-                                                        _createVNode(_component_q_icon, {
-                                                          name: item.icon,
-                                                          size: "14px",
-                                                          class: "q-mr-xs"
-                                                        }, null, 8, ["name"]),
-                                                        _createTextVNode(_toDisplayString(item.text) + " · " + _toDisplayString(item.time), 1)
-                                                      ], 10, ["id", "onClick"]))
-                                                    : (item.kind === 'hidden')
-                                                      ? (_openBlock(), _createElementBlock("div", {
-                                                          key: 4,
-                                                          class: "text-center text-caption m-muted q-py-xs q-px-md m-chat-hidden"
-                                                        }, [
-                                                          _createVNode(_component_q_icon, {
-                                                            name: "sym_o_block",
-                                                            size: "14px",
-                                                            class: "q-mr-xs"
-                                                          }),
-                                                          _createTextVNode(_toDisplayString(_ctx.t('Hidden: a message from someone you blocked')), 1)
-                                                        ]))
-                                                      : (_openBlock(), _createBlock(_component_chat_message, {
-                                                          key: 5,
-                                                          item: item,
-                                                          room: _ctx.self
-                                                        }, null, 8, ["item", "room"]))
-                                          ], 64))
-                                        }), 128)),
-                                        (_ctx.gapAfter && !_ctx.hasMoreAfter)
-                                          ? (_openBlock(), _createElementBlock("div", {
-                                              key: 3,
-                                              class: "text-center text-caption m-muted q-py-sm m-chat-gap",
-                                              "data-gap": "after"
-                                            }, [
-                                              _createVNode(_component_q_icon, {
-                                                name: "sym_o_cloud_off",
-                                                size: "14px",
-                                                class: "q-mr-xs"
-                                              }),
-                                              _createTextVNode(_toDisplayString(_ctx.t('Newer messages load when the server can be reached')), 1)
-                                            ]))
-                                          : _createCommentVNode("", true),
-                                        (_openBlock(true), _createElementBlock(_Fragment, null, _renderList(_ctx.pendingMain, (pending) => {
-                                          return (_openBlock(), _createBlock(_component_chat_pending, {
-                                            key: pending.clientRef,
-                                            item: pending,
-                                            room: _ctx.self
-                                          }, null, 8, ["item", "room"]))
-                                        }), 128)),
-                                        (_openBlock(true), _createElementBlock(_Fragment, null, _renderList(_ctx.meshMain, (line) => {
-                                          return (_openBlock(), _createBlock(_component_chat_mesh_in, {
-                                            key: 'mesh-' + line.id,
-                                            item: line,
-                                            room: _ctx.self
-                                          }, null, 8, ["item", "room"]))
-                                        }), 128))
+                                            : _createCommentVNode("", true),
+                                          (_openBlock(true), _createElementBlock(_Fragment, null, _renderList(_ctx.pendingMain, (pending) => {
+                                            return (_openBlock(), _createBlock(_component_chat_pending, {
+                                              key: pending.clientRef,
+                                              item: pending,
+                                              room: _ctx.self
+                                            }, null, 8, ["item", "room"]))
+                                          }), 128)),
+                                          (_openBlock(true), _createElementBlock(_Fragment, null, _renderList(_ctx.meshMain, (line) => {
+                                            return (_openBlock(), _createBlock(_component_chat_mesh_in, {
+                                              key: 'mesh-' + line.id,
+                                              item: line,
+                                              room: _ctx.self
+                                            }, null, 8, ["item", "room"]))
+                                          }), 128))
+                                        ], 512)
                                       ], 40, ["onScroll", "onWheelPassive", "onTouchstartPassive"]),
                                       (!_ctx.atBottom || _ctx.hasMoreAfter)
                                         ? (_openBlock(), _createBlock(_component_q_btn, {
@@ -18836,6 +19055,7 @@ module.exports = {
                     }, 8, ["modelValue", "onUpdate:modelValue", "title"]),
                     _createVNode(_component_q_dialog, {
                       "model-value": _ctx.onceView.open,
+                      "data-ai-opt-out": "section",
                       maximized: "",
                       "transition-show": "fade",
                       "transition-hide": "fade",
@@ -19707,7 +19927,7 @@ module.exports = {
                       "onUpdate:modelValue": $event => ((_ctx.scheduledBox.open) = $event),
                       room: _ctx.self
                     }, null, 8, ["modelValue", "onUpdate:modelValue", "room"])
-                  ], 42, ["onDragover", "onDragleave", "onDrop"]))
+                  ], 42, ["data-ai-opt-out", "onDragover", "onDragleave", "onDrop"]))
                 }
             })();
             delete target.template;
@@ -26173,22 +26393,23 @@ module.exports = {
             this.post('mailboxJoin', { contactListId: this.params.mailbox }).then(() => { this.loadMailbox(); this.loadData(); this.loadList(true); }, () => {});
         },
         mailboxLeave() {
+            const selected = { contactListId: this.params.mailbox, contactListPartyId: this.mailbox.contactListPartyId };
             this.confirm(t('Leave'), t('Leave this mailbox? Its posts stop coming to you.'), t('Leave'), true).then(() => {
-                this.post('mailboxLeave', { contactListId: this.params.mailbox }).then(() => { this.loadMailbox(); this.loadData(); }, () => {});
+                this.post('mailboxLeave', selected).then(() => { this.loadMailbox(); this.loadData(); }, () => {});
             });
         },
         mailboxDelivery(value) {
-            this.post('mailboxDelivery', { contactListId: this.params.mailbox, deliveryEnumId: value }).then(() => { this.loadMailbox(); this.loadData(); }, () => {});
+            this.post('mailboxDelivery', { contactListId: this.params.mailbox, contactListPartyId: this.mailbox.contactListPartyId, deliveryEnumId: value }).then(() => { this.loadMailbox(); this.loadData(); }, () => {});
         },
-        mailboxAccept(member) { this.post('mailboxAddMember', { contactListId: this.params.mailbox, partyId: member.partyId }).then(() => this.loadMailbox(), () => {}); },
-        mailboxDecline(member) { this.post('mailboxDecline', { contactListId: this.params.mailbox, partyId: member.partyId }).then(() => this.loadMailbox(), () => {}); },
+        mailboxAccept(member) { this.post('mailboxAddMember', { contactListId: this.params.mailbox, contactListPartyId: member.contactListPartyId, partyId: member.partyId }).then(() => this.loadMailbox(), () => {}); },
+        mailboxDecline(member) { this.post('mailboxDecline', { contactListId: this.params.mailbox, contactListPartyId: member.contactListPartyId, partyId: member.partyId }).then(() => this.loadMailbox(), () => {}); },
         mailboxRemove(member) {
             this.confirm(t('Remove'), t('Remove from this mailbox') + ': ' + member.name, t('Remove'), true).then(() => {
-                this.post('mailboxRemoveMember', { contactListId: this.params.mailbox, partyId: member.partyId }).then(() => this.loadMailbox(), () => {});
+                this.post('mailboxRemoveMember', { contactListId: this.params.mailbox, contactListPartyId: member.contactListPartyId, partyId: member.partyId }).then(() => this.loadMailbox(), () => {});
             });
         },
         mailboxSetRole(member, roleTypeId) {
-            this.post('mailboxAddMember', { contactListId: this.params.mailbox, partyId: member.partyId, roleTypeId }).then(() => this.loadMailbox(), () => {});
+            this.post('mailboxAddMember', { contactListId: this.params.mailbox, contactListPartyId: member.contactListPartyId, partyId: member.partyId, roleTypeId }).then(() => this.loadMailbox(), () => {});
         },
         mailboxAddMember() {
             const partyId = this.mailboxDialog.addPartyId;
@@ -35415,6 +35636,7 @@ module.exports = {
                             }, [
                               _createElementVNode("div", { class: "text-body2" }, _toDisplayString(_ctx.t('Your recovery key. Keep it somewhere safe, apart from this browser: it is shown once, and without it a new device cannot read older encrypted messages.')), 1),
                               _createElementVNode("div", {
+                                "data-ai-opt-out": "section",
                                 class: "text-mono text-weight-medium q-mt-xs m-chat-recovery-key",
                                 style: {"word-break":"break-all"}
                               }, _toDisplayString(_ctx.recoveryKey), 1),

@@ -22,7 +22,7 @@ feature("recovery editors load configuration, keep rejected blanks and separate 
     expect() {
         const source = ec.resource.getLocationText("component://tools/screen/System/Monitor/Recovery.xml")
         const actions = /^    <actions><script><!\[CDATA\[([\s\S]*?)\]\]><\/script><\/actions>/m.exec(source)[1]
-        const policy = {policyId: "UI_RECOVERY_EDIT", description: "Loaded recovery policy", enabled: "N", sequenceNum: 1000000,
+        const policy = {policyId: "UI_RECOVERY_EDIT", description: "Loaded recovery policy", disabled: "Y", sequenceNum: 1000000,
             serviceName: "example.*", minSeverity: "critical", mode: "advisory", ladderJson: '[{"action":"escalate"}]',
             adapterId: "UI_RECOVERY_ADAPTER", contactJson: '{"type":"notification"}', minConfidence: 0.999999,
             cooldownMinutes: 0, maxActionsPerDay: 10, deadlineMinutes: 20, verifyMinutes: 30, maxRollbackRate: 0.01234567}
@@ -87,7 +87,11 @@ feature("recovery editors load configuration, keep rejected blanks and separate 
         sys(() => {
             for (const [entityName, fields] of [["moqui.monitor.RecoveryAdapter", adapter], ["moqui.monitor.RecoveryPolicy", policy]]) {
                 const value = ec.entity.makeValue(entityName)
-                value.setFields(fields, true, null, null)
+                // the answers' names (policyId, adapterId) are the stored fields' named for their entity (K3)
+                const {policyId, adapterId, ...rest} = fields
+                const stored = entityName.endsWith("Policy") ? {...rest, recoveryPolicyId: policyId, recoveryAdapterId: adapterId}
+                    : {...rest, recoveryAdapterId: adapterId}
+                value.setFields(stored, true, null, null)
                 value.create()
             }
         })
@@ -115,7 +119,7 @@ feature("recovery editors load configuration, keep rejected blanks and separate 
         for (const [kind, id, entityName] of [["Policy", policy.policyId, "moqui.monitor.RecoveryPolicy"]]) {
             const idName = kind === "Policy" ? "policyId" : "adapterId"
             const submitted = {moquiFormName: "Store" + kind, [idName]: id, ["recovery" + kind + "Mode"]: "create",
-                description: "", enabled: "N", ladderJson: "[]", adapterType: "manual", instructions: "Rejected instructions"}
+                description: "", disabled: "Y", ladderJson: "[]", adapterType: "manual", instructions: "Rejected instructions"}
             const rejected = test.render("Monitor/Recovery/store" + kind, submitted, "post")
             assert.equal(rejected.status, 302, kind + " duplicate uses its error response")
             assert(rejected.errorMessages.join(" | ").includes("ID already exists"))
@@ -124,7 +128,7 @@ feature("recovery editors load configuration, keep rejected blanks and separate 
             assert.equal(kept.moquiFormName, "Store" + kind)
             assert.equal(kept.description, "", kind + " intentionally cleared description survives the error redirect")
             assert.equal(kept[idName], id)
-            const unchanged = sys(() => ec.entity.find(entityName).condition(idName, id).one())
+            const unchanged = sys(() => ec.entity.find(entityName).condition("recovery" + kind + "Id", id).one())
             assert.equal(unchanged.description, kind === "Policy" ? policy.description : adapter.description)
             if (kind === "Adapter") assert.equal(unchanged.instructions, adapter.instructions)
         }
@@ -143,7 +147,7 @@ feature("recovery editors load configuration, keep rejected blanks and separate 
             const stored = test.render("Monitor/Recovery/store" + kind, {moquiFormName: "Store" + kind, ...submitted}, "post")
             assert.equal(stored.errorMessages.join(" | "), "", kind + " edit")
             ec.message.clearErrors()
-            const row = sys(() => ec.entity.find(entityName).condition(idName, id).one())
+            const row = sys(() => ec.entity.find(entityName).condition("recovery" + kind + "Id", id).one())
             assert.equal(row.description, submitted.description)
             if (kind === "Policy") assert.equal(row.mode, "approval")
             else assert.equal(row.instructions, "Edited instructions.")
@@ -152,8 +156,8 @@ feature("recovery editors load configuration, keep rejected blanks and separate 
     },
     cleanup() {
         sys(() => {
-            ec.entity.find("moqui.monitor.RecoveryPolicy").condition("policyId", "UI_RECOVERY_EDIT").deleteAll()
-            ec.entity.find("moqui.monitor.RecoveryAdapter").condition("adapterId", "UI_RECOVERY_ADAPTER").deleteAll()
+            ec.entity.find("moqui.monitor.RecoveryPolicy").condition("recoveryPolicyId", "UI_RECOVERY_EDIT").deleteAll()
+            ec.entity.find("moqui.monitor.RecoveryAdapter").condition("recoveryAdapterId", "UI_RECOVERY_ADAPTER").deleteAll()
         })
     }
 })
@@ -690,8 +694,8 @@ feature("incident display dates preserve raw values and missing records retain t
             const fake = {logger:{error:message => logged.push(message)}, l10n:ec.l10n, user:{userId:signedIn ? "EX_JOHN_DOE" : null, timeZone:ec.user.timeZone, hasPermission:permission => allowed && permission === "MONITOR_INCIDENT"},
                 entity:{find(entityName) {
                     assert.equal(entityName,"moqui.monitor.MonitorIncident");reads++
-                    return {condition(field,value) {assert.equal(field,"incidentId");assert.equal(value,"000123");return this},
-                        useCache() {return this}, disableAuthz() {return this}, one() {return exists ? {incidentId:"000123"} : null}}
+                    return {condition(field,value) {assert.equal(field,"monitorIncidentId");assert.equal(value,"000123");return this},
+                        useCache() {return this}, disableAuthz() {return this}, one() {return exists ? {monitorIncidentId:"000123"} : null}}
                 }},
                 service:{sync() {return {name(value) {this.serviceName=value;return this}, parameters() {return this},
                     call() {calls++;if (failure) throw new Error(failure);return services[this.serviceName]}}}}

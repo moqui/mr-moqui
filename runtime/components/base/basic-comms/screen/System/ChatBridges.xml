@@ -146,7 +146,7 @@ along with this software (see the LICENSE.md file). If not, see
             networkText: (b.networkName || b.typeEnumId || '') + (b.adapter ? '' : ' · ' + L('no adapter in this build')),
             statusLine: (b.statusText || L('Not started yet')) + (b.lastStatusDate ? ' · ' + when(b.lastStatusDate) : ''),
             statusColor: b.statusId === 'CbsConnected' ? 'positive' : b.statusId === 'CbsDisabled' ? 'grey' : 'warning',
-            errorText: [b.lastErrorText ? b.lastErrorText + (b.lastErrorDate ? ' (' + when(b.lastErrorDate) + ')' : '') : '',
+            errorText: [b.lastError ? b.lastError + (b.lastErrorDate ? ' (' + when(b.lastErrorDate) + ')' : '') : '',
                 // queued webhooks whose signature was not the network's: a wrong secret or webhookUrl, or forged
                 b.refusedWebhookCount ? ec.resource.expand('${count} webhooks refused since ${since}', '', {count: b.refusedWebhookCount,
                     since: when(b.refusedWebhookSince)}) : ''].filter((part) => part).join(' · '),
@@ -173,7 +173,7 @@ along with this software (see the LICENSE.md file). If not, see
             utilLine: r.channelUtilPct == null && r.airUtilTxPct == null ? '' : ec.resource.expand('Channel in use ${channel}% · it sent ${sent}% of the last hour', '', {
                 channel: r.channelUtilPct ?? '?', sent: r.airUtilTxPct ?? '?'}),
             presetLine: r.presetText ? L('Region preset') + ': ' + r.presetText + ' ' + L('(set on the radio; never changed from here)') : '',
-            errorLine: r.lastErrorText ? r.lastErrorText + (r.lastErrorDate ? ' (' + when(r.lastErrorDate) + ')' : '') : '',
+            errorLine: r.lastError ? r.lastError + (r.lastErrorDate ? ' (' + when(r.lastErrorDate) + ')' : '') : '',
             tcpWarning: r.connectionKind === 'tcp',
             strangerText: r.strangersEnabled ? L('Answers strangers once a day') : L('Silent to strangers'),
             strangerFlag: r.strangersEnabled ? 'N' : 'Y', strangerToggle: r.strangersEnabled ? L('Stay silent to strangers') : L('Answer strangers'),

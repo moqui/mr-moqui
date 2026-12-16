@@ -692,6 +692,7 @@ fn a_destructive_call_asks_and_an_approval_of_an_older_exposure_runs_nothing() {
         &bed.facade,
         "moqui.agent.AgentToolPolicy",
         &[
+            ("agentToolPolicyId", "ASSIST_1"),
             ("agentId", "assist"),
             ("sequenceNum", "1"),
             ("toolPattern", "enum_delete"),
@@ -925,7 +926,12 @@ fn a_user_facts_provider_adds_its_facts_to_the_prefix() {
 }
 
 fn policy(bed: &Bed, sequence: &str, fields: &[(&str, &str)]) {
-    let mut all = vec![("agentId", "assist"), ("sequenceNum", sequence)];
+    let id = format!("ASSIST_{sequence}");
+    let mut all = vec![
+        ("agentToolPolicyId", id.as_str()),
+        ("agentId", "assist"),
+        ("sequenceNum", sequence),
+    ];
     all.extend_from_slice(fields);
     row(&bed.facade, "moqui.agent.AgentToolPolicy", &all);
 }
@@ -977,7 +983,7 @@ fn a_catalog_entrys_calls_per_run_limit_counts_its_run_tool_calls() {
         .facade
         .find("moqui.agent.AgentToolCall")
         .unwrap()
-        .eq("runId", Value::string(&run_id))
+        .eq("agentRunId", Value::string(&run_id))
         .order_by("toolCallId", false)
         .disable_authz()
         .list()
@@ -1383,7 +1389,7 @@ fn a_user_with_too_many_open_runs_is_refused_a_new_one() {
                 &bed.facade,
                 "moqui.agent.AgentRun",
                 &[
-                    ("runId", &format!("OPEN_{at}")),
+                    ("agentRunId", &format!("OPEN_{at}")),
                     ("conversationId", "OPEN_C"),
                     ("agentId", "assist"),
                     ("userId", USER),
@@ -1411,7 +1417,7 @@ fn a_user_with_too_many_open_runs_is_refused_a_new_one() {
             .facade
             .find("moqui.agent.AgentRun")
             .unwrap()
-            .eq("runId", Value::string("OPEN_0"))
+            .eq("agentRunId", Value::string("OPEN_0"))
             .one()
             .unwrap()
             .unwrap();

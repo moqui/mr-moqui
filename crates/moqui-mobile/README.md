@@ -85,6 +85,7 @@ name and icon, installs beside the main app. Set these when you build:
 | `MOQUI_ANDROID_APP_ID` | the Android `applicationId` (default `org.moqui.mobile`) |
 | `MOQUI_ANDROID_APP_LABEL` | the name under the icon and in the task list (default the `app_name` string) |
 | `MOQUI_ANDROID_RES` | an Android `res` directory that overrides the main one, for the launcher icon (`mipmap-*/ic_launcher*`) |
+| `MOQUI_ANDROID_EXTENSION` | a directory of native code and assets built into the app, absolute path (none by default; [A native extension](#a-native-extension)) |
 | `MOQUI_ANDROID_LINK_HOSTS` | web hosts whose links the app opens, apart by commas (none by default; [Links to the app](#links-to-the-app)) |
 
 ```sh
@@ -100,6 +101,22 @@ Do not change the Tauri `identifier`: the Kotlin package and the Rust glue use `
 - Both apps take the `org.moqui.mobile:` links (SSO, rooms, calls), so Android can ask which app opens one.
 - Native push needs the new package id in `google-services.json`. Push registration still names `org.moqui.mobile`.
 - `./moq android dev` starts `org.moqui.mobile`, so use `build` and `adb install` for the other app.
+
+### A native extension
+
+A build with `MOQUI_ANDROID_EXTENSION` adds features of its own to the app, beside an entry page of its own
+(`MOQUI_ANDROID_SHELL`, a directory with an `index.html`). The directory holds:
+
+| Path | What |
+|---|---|
+| `java/` | Kotlin or Java sources, with `org.moqui.mobile.ShellExtension(activity: MainActivity)` and its `attach(view: WebView)`, called once as the app's WebView is made |
+| `assets/` | files for the APK's assets (`.onnx` ones are stored uncompressed) |
+| `rules.pro` | R8 rules for the release build (an empty file when there are none) |
+| `*.aar` | libraries it uses |
+
+Without it the build takes `src/noExtension/java`, whose `ShellExtension` does nothing. The extension runs as the app:
+it has the app's permissions and data, and the WebView that shows the shell and every server's pages. A bridge it adds
+to that WebView can be called from all of them unless it checks the page. Build in only code you trust.
 
 ### Links to the app
 

@@ -1197,7 +1197,26 @@
     // X-Moqui-Qvt, so a .qvue screen loads as qvue wherever it is loaded, as the router picks it. A path ending in .qvt, .qvue or
     // .qjs is that mode.
     moqui.clientModesHeader = "qvue,qjs";
-    moqui.loadComponent = (urlInfo, callback, divId) => {
+    // The act of Assist's that a request of vm is made for, or null: the one whose event runs, else that of the screen vm is in (the
+    // nearest place a screen is loaded in keeps it as load_) while what it drew comes up, and until the page is quiet after it or the
+    // user works on the page. So what a screen asks to fill itself goes with the load, and what the user asks of it never does.
+    moqui.loadFor = (vm) => {
+        if (moqui.actLoad) return moqui.actLoad;
+        for (let at = vm && vm.$ && vm.$.parent; at; at = at.parent) {
+            const load = at.proxy && at.proxy.load_;
+            if (load !== undefined) return load && (load.mounting > 0 || load.open) ? load : null;
+        }
+        return null;
+    };
+    // set(), which draws a part of such a load in vm: what comes up of it is the load's
+    moqui.drawFor = (load, vm, set) => {
+        if (!load) { set(); return; }
+        load.mounting++;
+        set();
+        vm.$nextTick(() => { load.mounting--; });
+    };
+    // load: the act of Assist's that this is loaded for (moqui.actLoad), with which all its requests go.
+    moqui.loadComponent = (urlInfo, callback, divId, load) => {
         const jsExt = moqui.urlExtensions.js;
         const vueExt = moqui.urlExtensions.vue;
         const qvtExt = moqui.urlExtensions.qvt;
@@ -1225,7 +1244,7 @@
         const mobile = root.innerWidth <= 600 || (root.Quasar && root.Quasar.Platform.is.mobile);
         if (mobile && (!search || search.indexOf("_uiType") === -1)) search = (search ? search + "&" : "") + "_uiType=mobile";
 
-        const use = { path, extraPath, search, divId };
+        const use = { path, extraPath, search, divId, load };
         // A server-static template is cached as the means to make a component, since each use fetches its own data.
         const give = (comp) => callback(comp && comp.mqStatic ? comp.mqStatic(use) : comp);
         // a screen the client has bundled is not fetched
@@ -1281,7 +1300,7 @@
 
         const controller = new root.AbortController();
         const hasBody = bodyParameters && !moqui.isEmptyObject(bodyParameters);
-        const options = { signal: controller.signal, accept: "text/html,application/javascript,*/*" };
+        const options = { signal: controller.signal, accept: "text/html,application/javascript,*/*", load };
         if (negotiate) options.headers = { "X-Moqui-Client-Modes": moqui.clientModesHeader };
         // a parent level names the page it is loaded for, so a level the user may not open alone answers as that page's frame
         if (pagePath) options.headers = Object.assign(options.headers || {}, { "X-Moqui-Page-Path": encodeURI(pagePath) });
@@ -1321,22 +1340,28 @@
                 } else callback(null);
                 return;
             }
-            if (result.json && moqui.isPlainObject(result.json) && kind === qvtExt) {
+            // a JSON answer that names where to go, only when the server says it is JSON: a merged render's text may be all of
+            // it what the request sent, and is a template whatever it looks like. A redirect goes only to a followable link.
+            if (result.json && moqui.isPlainObject(result.json) && kind === qvtExt && moqui.isJsonAnswer(result.headers)) {
+                const redirect = moqui.followableLink(result.json.redirectUrl);
                 if (result.json.screenUrl) rootVm().setUrl(result.json.screenUrl);
-                else if (result.json.redirectUrl) root.location.replace(result.json.redirectUrl);
+                else if (redirect) root.location.replace(redirect);
                 else callback(moqui.NotFound);
                 return;
             }
             if (kind === vueExt) {
                 done(markRaw(moqui.parseVue(text, addStyle)), cacheable || staticComponent);
-            } else if (kind === jsExt || text.slice(0, 7) === "define(") {
+            } else if (kind === jsExt) {
+                // a script only when it was asked for as .qjs or the server answered a .qvt request as qjs (X-Moqui-Qvt):
+                // never by its text, since a merged render may begin with what the request sent, and one sent as it was
+                // written has no X-Moqui-Qvt
                 const comp = markRaw(moqui.evalComponentJs(text));
                 // a companion without its template takes the screen's qvt, which may be a merge for this request
                 if (comp.template) done(comp, cacheable || staticComponent);
                 else {
                     // the companion has the script and the template is the qvt of the same screen
                     const qvtUrl = (path.slice(-jsExt.length - 1) === "." + jsExt ? path.slice(0, -jsExt.length - 1) : path) + "." + qvtExt;
-                    moqui.request(qvtUrl + (search ? "?" + search : ""), { signal: controller.signal, accept: "text/html" }).then((htmlResult) => {
+                    moqui.request(qvtUrl + (search ? "?" + search : ""), { signal: controller.signal, accept: "text/html", load }).then((htmlResult) => {
                         comp.template = htmlResult.text;
                         done(comp, cacheable);
                     }, moqui.handleLoadError);
@@ -1358,7 +1383,8 @@
     };
 
     moqui.handleLoadError = (err) => {
-        if (err && err.aborted) { console.warn("load aborted"); return; }
+        // a load a newer one replaced: expected, so not a warning (a walk's clean console counts warnings)
+        if (err && err.aborted) { console.debug("load aborted"); return; }
         if (rootVm()) rootVm().loading = 0;
         moqui.handleAjaxError(err);
     };
@@ -1753,7 +1779,8 @@
             created() { this.mqCache = []; this.loadPackage(); },
             methods: {
                 loadPackage() {
-                    moqui.request(key + "/actions", { params: parameters }).then((result) => { this.pkg = result.json && moqui.isPlainObject(result.json) ? result.json : {}; }, (err) => {
+                    const load = moqui.loadFor(this);
+                    moqui.request(key + "/actions", { params: parameters, load }).then((result) => { moqui.drawFor(load, this, () => { this.pkg = result.json && moqui.isPlainObject(result.json) ? result.json : {}; }); }, (err) => {
                         // a refused package (the screen's guard: its errors, plans/archive/MR-Upgrade-Framework.md, Always-actions errors) shows
                         // the errors in place, as the merged render writes them, not a spinner that never ends
                         this.failure = qvt.packageFailure(err);
@@ -1853,7 +1880,7 @@
                 const screen = this.mqScreen || { path: this.$root.currentPath, parameters: {} };
                 this.loading = true;
                 const params = Object.assign({}, screen.parameters, this.searchObj);
-                moqui.request(screen.path + "/actions/" + encodeURIComponent(this.name), { params }).then((result) => {
+                moqui.request(screen.path + "/actions/" + encodeURIComponent(this.name), { params, load: moqui.loadFor(this) }).then((result) => {
                     this.loading = false;
                     this.pkg = result.json && moqui.isPlainObject(result.json) ? result.json : {};
                     // the rows of another page or order are new: an m-form copies its fields-initial once, so a row is not patched in place
@@ -2550,7 +2577,8 @@
     component("m-dynamic-container", {
         name: "mDynamicContainer",
         props: { id: { type: String, required: true }, url: String },
-        data() { return { curComponent: moqui.EmptyComponent, curUrl: "" }; },
+        // shownUrl is the URL of the screen that is shown, curUrl that of the one asked for, which may still load
+        data() { return { curComponent: moqui.EmptyComponent, curUrl: "", shownUrl: "" }; },
         provide() { return { mScreen: moqui.urlScreen(() => this.curUrl, this.id) }; },
         template: '<component :is="curComponent" ref="screen"></component>',
         methods: {
@@ -2570,12 +2598,14 @@
             reload() {
                 const url = this.curUrl;
                 if (!url) return;
+                const load = moqui.actLoad;
                 moqui.loadComponent(url, (comp) => {
                     if (this.curUrl !== url) return;
-                    if (comp !== this.curComponent) { this.curComponent = comp; return; }
+                    this.load_ = load;
+                    if (comp !== this.curComponent) { moqui.drawFor(load, this, () => { this.curComponent = comp; }); return; }
                     this.curComponent = moqui.EmptyComponent;
-                    this.$nextTick(() => { this.curComponent = comp; });
-                }, this.id);
+                    this.$nextTick(() => moqui.drawFor(load, this, () => { this.curComponent = comp; }));
+                }, this.id, load);
             },
             // method "post": url names a transition that changes data, sent as a POST with the session token and its query as the body
             // (a GET of it is refused); then its messages are shown and the container's own screen loads again
@@ -2591,10 +2621,15 @@
         },
         watch: {
             curUrl(newUrl) {
-                if (!newUrl || newUrl.length === 0) { this.curComponent = moqui.EmptyComponent; return; }
-                moqui.loadComponent(newUrl, (comp) => { this.curComponent = comp; }, this.id);
+                if (!newUrl || newUrl.length === 0) { this.curComponent = moqui.EmptyComponent; this.shownUrl = ""; return; }
+                const load = moqui.loadFor(this);
+                moqui.loadComponent(newUrl, (comp) => {
+                    this.load_ = load;
+                    moqui.drawFor(load, this, () => { this.curComponent = comp; this.shownUrl = newUrl; });
+                }, this.id, load);
             }
         },
+        created() { this.load_ = moqui.loadFor(this); },
         mounted() { this.$root.addContainer(this.id, this); this.curUrl = this.url; },
         beforeUnmount() { this.$root.removeContainer(this.id, this); }
     });
@@ -2605,7 +2640,7 @@
         props: { id: String, url: { type: String, required: true }, color: String, buttonText: String, buttonClass: String, title: String, width: String,
             openDialog: { type: Boolean, default: false }, dynamicParams: { type: Object, default: null }, buttonIcon: { type: String, default: "open_in_new" },
             shortcut: String, keepOpen: Boolean, keepValues: String },
-        data() { return { curComponent: moqui.EmptyComponent, curUrl: "", loadedUrl: "", isShown: false, reopened: false }; },
+        data() { return { curComponent: moqui.EmptyComponent, curUrl: "", loadedUrl: "", shownUrl: "", isShown: false, reopened: false }; },
         provide() { return { mScreen: moqui.urlScreen(() => this.loadedUrl, this.id), mKeepOpen: this.keepOpen ? this : null }; },
         template:
             '<span>' +
@@ -2620,7 +2655,7 @@
         },
         watch: {
             curUrl(newUrl) {
-                if (!newUrl || newUrl.length === 0) { this.curComponent = moqui.EmptyComponent; this.loadedUrl = ""; return; }
+                if (!newUrl || newUrl.length === 0) { this.curComponent = moqui.EmptyComponent; this.loadedUrl = ""; this.shownUrl = ""; return; }
                 // values of other fields on the page, by element id, are added to the URL
                 if (moqui.isPlainObject(this.dynamicParams)) {
                     const parts = [];
@@ -2632,17 +2667,19 @@
                     if (parts.length) newUrl = newUrl + (newUrl.indexOf("?") > 0 ? "&" : "?") + parts.join("&");
                 }
                 this.loadedUrl = newUrl;
+                const load = moqui.loadFor(this);
                 moqui.loadComponent(newUrl, (comp) => {
-                    this.curComponent = comp;
+                    this.load_ = load;
+                    moqui.drawFor(load, this, () => { this.curComponent = comp; this.shownUrl = newUrl; });
                     this.$nextTick(() => { if (this.$refs.dialog) this.$refs.dialog.focusFirst(); });
-                }, this.id);
+                }, this.id, load);
             },
             isShown(newShown) {
                 this.curUrl = newShown ? this.url : "";
                 if (!newShown) keepOpen.close(this);
             }
         },
-        created() { this.keptValues = null; this.keptTyped = null; this.keptForm = null; },
+        created() { this.keptValues = null; this.keptTyped = null; this.keptForm = null; this.load_ = null; },
         mounted() {
             this.$root.addContainer(this.id, this);
             if (this.keepOpen && keepOpen.reopen(this)) return;
@@ -2669,7 +2706,7 @@
             if (!moqui.isString(this.items)) return;
             this.currentPath = this.openPath;
             const params = Object.assign({ treeNodeId: "#", treeOpenPath: this.openPath }, this.parameters);
-            moqui.request(this.items, { method: "POST", params }).then((result) => { this.urlItems = result.json; }, moqui.handleAjaxError);
+            moqui.request(this.items, { method: "POST", params, load: moqui.loadFor(this) }).then((result) => { this.urlItems = result.json; }, moqui.handleAjaxError);
         }
     });
 
@@ -2704,7 +2741,7 @@
                     const liAttr = this.model.li_attr;
                     const params = Object.assign({ treeNodeId: this.model.id, treeNodeName: liAttr && liAttr.treeNodeName ? liAttr.treeNodeName : "", treeOpenPath: this.top.currentPath }, this.top.parameters);
                     // an answer that is not a list leaves the node a folder that fetches again on the next open
-                    moqui.request(url, { method: "POST", params }).then((result) => { if (Array.isArray(result.json)) this.loadedChildren = result.json; }, moqui.handleAjaxError);
+                    moqui.request(url, { method: "POST", params, load: moqui.loadFor(this) }).then((result) => { if (Array.isArray(result.json)) this.loadedChildren = result.json; }, moqui.handleAjaxError);
                 }
             }
         },
@@ -3285,8 +3322,12 @@
                         });
                     }
                     return response.text().then((text) => {
+                        // the answer is read as JSON only when the server says it is (a transition's JSON answers are
+                        // application/json): another text, a rendered screen, may be all of it what the request sent
                         let json;
-                        try { json = JSON.parse(text); } catch (err) { json = undefined; }
+                        if (moqui.isJsonAnswer(response.headers)) {
+                            try { json = JSON.parse(text); } catch (err) { json = undefined; }
+                        }
                         if (!response.ok) throw { status: response.status, statusText: response.statusText, text, json,
                             reauth: response.headers.get("X-Moqui-Reauth") === "required" };
                         const answer = json !== undefined ? json : text;
@@ -3323,7 +3364,7 @@
                     // the screen the answer names: when it is this one again, this form's focus-field takes the cursor (formFocus)
                     if (!wizard && !keep && resp.screenUrl && resp.screenUrl.length > 0 && !moqui.responseHasErrors(resp)) formFocus.submit(this, resp.screenAgain === true);
                     if (!wizard && !keep && resp.screenUrl && resp.screenUrl.length > 0) this.$root.setUrl(resp.screenUrl);
-                    else if (!wizard && !keep && resp.redirectUrl && resp.redirectUrl.length > 0) root.location.href = resp.redirectUrl;
+                    else if (!wizard && !keep && moqui.followableLink(resp.redirectUrl)) root.location.href = moqui.followableLink(resp.redirectUrl);
                 // an empty answer is a transition's type="none" response; other text that is not JSON is worth a warning
                 } else if (resp) console.warn("m-form non-JSON response");
                 let hidden;
@@ -3704,7 +3745,7 @@
                 let url = this.rows;
                 if (url.indexOf("/") === -1) url = this.$root.currentPath + "/actions/" + url;
                 this.loading = true;
-                moqui.request(url, { params: this.searchObj }).then((result) => {
+                moqui.request(url, { params: this.searchObj, load: moqui.loadFor(this) }).then((result) => {
                     this.loading = false;
                     const json = result.json;
                     this.takeRows(json);
@@ -4191,7 +4232,7 @@
                     return;
                 }
                 this.loading = true;
-                moqui.request(this.valueUrl, { method: "POST", params: reqData, accept: "application/json,text/plain" }).then((result) => {
+                moqui.request(this.valueUrl, { method: "POST", params: reqData, accept: "application/json,text/plain", load: moqui.loadFor(this) }).then((result) => {
                     this.loading = false;
                     let newLabel = "";
                     let newValue = "";
@@ -4351,7 +4392,7 @@
                 }
                 this.loading = true;
                 const method = String(this.optionsMethod || "").toUpperCase() === "GET" ? "GET" : "POST";
-                moqui.request(this.optionsUrl, { method, params: reqData }).then((result) => {
+                moqui.request(this.optionsUrl, { method, params: reqData, load: moqui.loadFor(this) }).then((result) => {
                     this.loading = false;
                     const data = result.json;
                     const list = Array.isArray(data) ? data : data && data.options;
@@ -4458,7 +4499,7 @@
                 const { reqData, hasAllParms } = dependsValues(this, this.dependsOn, this.defaultParameters);
                 if (!hasAllParms && !this.dependsOptional) return;
                 this.loading = true;
-                moqui.request(this.defaultUrl, { method: "POST", params: reqData, accept: "text/plain,application/json" }).then((result) => {
+                moqui.request(this.defaultUrl, { method: "POST", params: reqData, accept: "text/plain,application/json", load: moqui.loadFor(this) }).then((result) => {
                     this.loading = false;
                     if (result.text && result.text.length) this.onInput(result.text);
                 }, (err) => { this.loading = false; moqui.handleAjaxError(err); });
@@ -6586,15 +6627,21 @@
                 // a parent of the page: the server answers a level the user may not open alone as the frame of the page below
                 if (!isTarget) urlInfo.pagePath = rootVm_.basePath + "/" + curPathList.join("/");
                 rootVm_.loading++;
-                rootVm_.currentLoadRequest = moqui.loadComponent(urlInfo, (comp) => {
+                // a cached or bundled component is given at once, before there is a request to keep: then none is
+                let given = false;
+                const load = rootVm_.navLoad && rootVm_.navLoad.live ? rootVm_.navLoad : null;
+                const request = moqui.loadComponent(urlInfo, (comp) => {
+                    given = true;
                     rootVm_.currentLoadRequest = null;
-                    this.activeComponent = comp;
-                    this.useKey++;
+                    this.load_ = load;
+                    moqui.drawFor(load, this, () => { this.activeComponent = comp; this.useKey++; });
                     rootVm_.loading--;
-                });
+                }, undefined, load);
+                if (!given) rootVm_.currentLoadRequest = request;
                 return true;
             }
         },
+        created() { this.load_ = null; },
         mounted() { this.$root.addSubscreen(this); }
     });
 
@@ -6622,12 +6669,13 @@
         return search ? path + "?" + search : path;
     };
     // Where a wizard goes when its step form's answer comes, from the answer, the current path, the steps and the active one:
-    // {kind: "stay"} (errors, or a last step that names no screen), {kind: "redirect", url} (a URL off the screens), {kind: "url", url}
-    // (a screen other than this step: the transition chose where to go), or {kind: "step", index, parameters} (the next step).
+    // {kind: "stay"} (errors, a last step that names no screen, a redirect that is not a followable link), {kind: "redirect", url}
+    // (a URL off the screens), {kind: "url", url} (a screen other than this step: the transition chose where to go), or
+    // {kind: "step", index, parameters} (the next step).
     moqui.wizardAfterAnswer = (answer, currentPathList, stepCount, activeIndex) => {
         if (moqui.responseHasErrors(answer)) return { kind: "stay" };
         const resp = answer && moqui.isPlainObject(answer) ? answer : {};
-        if (resp.redirectUrl) return { kind: "redirect", url: resp.redirectUrl };
+        if (resp.redirectUrl) return moqui.followableLink(resp.redirectUrl) ? { kind: "redirect", url: moqui.followableLink(resp.redirectUrl) } : { kind: "stay" };
         const answerPath = Array.isArray(resp.screenPathList) ? resp.screenPathList : null;
         const current = currentPathList || [];
         const sameStep = !answerPath || (answerPath.length >= current.length &&
@@ -7274,7 +7322,7 @@
                 if (this.readOnly) params.readOnly = "true";
                 else if (this.allowedStatusIds !== undefined && this.allowedStatusIds !== null) params.allowedStatusIds = list(this.allowedStatusIds);
                 const base = this.$root && this.$root.appRootPath ? this.$root.appRootPath : "";
-                moqui.request(base + this.barUrl, { params }).then((result) => { this.loaded = result.json || null; }, moqui.handleAjaxError);
+                moqui.request(base + this.barUrl, { params, load: moqui.loadFor(this) }).then((result) => { this.loaded = result.json || null; }, moqui.handleAjaxError);
             }
         },
         mounted() { this.load(); }
@@ -8101,7 +8149,7 @@
             // a GET of a path of the app (a form request, a transition) answering rows: the list's (listName), else the first list in it
             askRows(path, params, listName) {
                 const prefix = this.$root && this.$root.appRootPath ? this.$root.appRootPath : "";
-                return moqui.request(prefix + path, { params }).then((result) => moqui.listViews.answerRows(result.json, listName));
+                return moqui.request(prefix + path, { params, load: moqui.loadFor(this) }).then((result) => moqui.listViews.answerRows(result.json, listName));
             },
             // range-find: the rows of the dates shown, asked of the screen's form request (the list's find with the start and end field range
             // added, no paging, with the list's other parameters) when other dates show or the list changed; the last answer asked for wins,
@@ -8173,7 +8221,7 @@
                 if (key === this.infoKey) return;
                 this.infoKey = key;
                 const base = this.$root && this.$root.appRootPath ? this.$root.appRootPath : "";
-                moqui.request(base + this.infoUrl, { params }).then((result) => { this.info = result.json || null; }, moqui.handleAjaxError);
+                moqui.request(base + this.infoUrl, { params, load: moqui.loadFor(this) }).then((result) => { this.info = result.json || null; }, moqui.handleAjaxError);
             },
             // POST a transition with parameters; true when the answer has no errors (its messages shown), false after showing what was wrong
             post(action, params) {
@@ -8887,7 +8935,7 @@
             },
             ask(path, params) {
                 const prefix = this.$root && this.$root.appRootPath ? this.$root.appRootPath : "";
-                return moqui.request(prefix + path, { params }).then((result) => moqui.listViews.answerRows(result.json, this.tree.listName));
+                return moqui.request(prefix + path, { params, load: moqui.loadFor(this) }).then((result) => moqui.listViews.answerRows(result.json, this.tree.listName));
             },
             // One level: the children of key, with the list's find without the parent field's own find, no paging (a pageSize would be kept
             // as the user's page size); the rows of the answer in its order.
@@ -9691,8 +9739,8 @@
                 return { recordEntity: text(this.recordEntity), recordId: text(this.recordId), title: text(this.title), selectionForm: text(this.selectionForm) };
             }
         },
-        watch: { value(newValue) { if (this.$root.setScreenContext) this.$root.setScreenContext(this.contextKey, newValue); } },
-        mounted() { if (this.$root.setScreenContext) this.$root.setScreenContext(this.contextKey, this.value); },
+        watch: { value(newValue) { if (this.$root.setScreenContext) this.$root.setScreenContext(this.contextKey, newValue, moqui.loadFor(this)); } },
+        mounted() { if (this.$root.setScreenContext) this.$root.setScreenContext(this.contextKey, this.value, moqui.loadFor(this)); },
         unmounted() { if (this.$root.removeScreenContext) this.$root.removeScreenContext(this.contextKey); }
     });
 
@@ -11436,7 +11484,7 @@
             open(row, event) {
                 if (row && row.ask) {
                     this.$root.paletteOpen = false;
-                    if (moqui.assist) moqui.assist.ask(row.text);
+                    if (moqui.assist) moqui.assist.ask(row.text, true);
                     return;
                 }
                 // a client action: its function (a copy of the row keeps it)
@@ -12029,7 +12077,7 @@
             return {
                 basePath: config.basePath || "", linkBasePath: config.linkBasePath || "", currentPathList: [], extraPathList: [], currentParameters: {}, bodyParameters: null,
                 activeSubscreens: [], navMenuList: [], navHistoryList: [], navPlugins: [], accountPlugins: [], notifyHistoryList: [],
-                lastNavTime: Date.now(), loading: 0, currentLoadRequest: null, menuLoadGeneration: 0, historyUrl: null, activeContainers: {}, urlListeners: [],
+                lastNavTime: Date.now(), loading: 0, currentLoadRequest: null, menuLoadGeneration: 0, menuAnswered: 0, historyUrl: null, activeContainers: {}, urlListeners: [],
                 moquiSessionToken: config.sessionToken || "", appHost: config.appHost || "", appRootPath: config.appRootPath || "", userId: config.userId || "",
                 username: config.username || "", locale: config.locale || "en", userFullName: config.userFullName || "",
                 terminalUrl: config.terminalUrl || "", pushOn: !!(config.userId && moqui.push && !root.moquiDesktop),
@@ -12066,7 +12114,10 @@
             },
             // the address bar as it is now, after a push or replace of history or a load from it (see historyKey)
             rememberHistory() { this.historyUrl = historyKey(); },
-            setUrl(url, bodyParameters, onComplete, pushState = true) {
+            // load: the act of Assist's that goes there (moqui.actLoad while its event runs): the menu data, the screens and what they ask
+            // to fill themselves go with it. Any other navigation, the user's, has none.
+            setUrl(url, bodyParameters, onComplete, pushState = true, load = moqui.actLoad) {
+                this.navLoad = load;
                 // a dialog asked by the next URL opens again (moqui.openedDialogs)
                 moqui.openedDialogs.clear();
                 // cancel the load that is going on
@@ -12129,7 +12180,7 @@
                     this.appRootPath + "/menuData" + screenUrl.slice(this.appRootPath.length) : "/menuData" + screenUrl;
                 // Menu requests outlive a screen-template abort. Only the latest request may choose the visible route.
                 const menuGeneration = ++this.menuLoadGeneration;
-                moqui.request(menuDataUrl).then((result) => {
+                moqui.request(menuDataUrl, { load }).then((result) => {
                     if (menuGeneration !== this.menuLoadGeneration) return;
                     if (Array.isArray(result.json)) {
                         const last = result.json[result.json.length - 1];
@@ -12139,6 +12190,8 @@
                             return;
                         }
                         this.navMenuList = result.json;
+                        // the path below is this answer's now, and its screens load (Assist reads the page only then)
+                        this.menuAnswered = menuGeneration;
                         if (onComplete) this.callOnComplete(onComplete, redirectedFrom);
                     }
                 }, (err) => {
@@ -12179,6 +12232,7 @@
                     params: this.bodyParameters || {}, fullPath: this.currentLinkUrl, matched: [{ path: this.currentPath }] };
             },
             setParameters(parmObj) {
+                this.navLoad = moqui.actLoad;
                 if (parmObj) {
                     this.currentParameters = Object.assign({}, this.currentParameters, parmObj);
                     // no change of path, so the parameters of the latest history item change
@@ -12229,7 +12283,9 @@
             hideContainer(contId) { const comp = this.activeContainers[contId]; if (comp && comp.hide) comp.hide(); else console.error("Container with ID " + contId + " not found, not hiding"); },
 
             // The context of a screen, from its m-screen-context: a new key is the latest registration, a known one keeps its place.
-            setScreenContext(key, value) {
+            // load: the act of Assist's that drew the screen, whose record is not noted as the user's latest
+            setScreenContext(key, value, load) {
+                this.contextLoad = load || null;
                 const entry = { key, value: Object.assign({}, value) };
                 const index = this.screenContexts.findIndex((item) => item.key === key);
                 if (index >= 0) this.screenContexts.splice(index, 1, entry); else this.screenContexts.push(entry);
@@ -12523,7 +12579,7 @@
             // keeps it for an app home's recent-records); the screen's path under the apps root and its parameters, a peek or
             // tree level left out. Its answer is not waited for, and a failure is only logged.
             noteRecentRecord(record) {
-                if (!record || !record.entity || !record.id || !this.userId) return null;
+                if (!record || !record.entity || !record.id || !this.userId || (this.contextLoad && this.contextLoad.live)) return null;
                 const link = this.linkBasePath || "";
                 const path = String(this.currentLinkPath || "");
                 const under = link && path.indexOf(link + "/") === 0 ? path.slice(link.length + 1) : path.replace(/^\/+/, "");

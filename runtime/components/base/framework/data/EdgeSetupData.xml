@@ -49,7 +49,7 @@ along with this software (see the LICENSE.md file). If not, see
         org.moqui.edge.EdgeServices.echo#Delegate, which has no effect beyond its answer; the comms phases add theirs. -->
     <moqui.security.UserAccount userId="_EDGE_" username="_edge_" userFullName="Edge Node"/>
     <moqui.security.UserGroup userGroupId="EDGE_DELEGATE" description="Edge Node Delegates" groupTypeEnumId="UgtRemoteSystems"/>
-    <moqui.security.UserGroupMember userGroupId="EDGE_DELEGATE" userId="_EDGE_" fromDate="1265184000000"/>
+    <moqui.security.UserGroupMember userGroupMemberId="SEED_UGM_0520" userGroupId="EDGE_DELEGATE" userId="_EDGE_" fromDate="1265184000000"/>
     <moqui.security.ArtifactGroup artifactGroupId="EDGE_DELEGATE" description="Edge Node Delegated Services"/>
     <moqui.security.ArtifactGroupMember artifactGroupId="EDGE_DELEGATE" artifactName="org.moqui.edge.EdgeServices.echo#Delegate"
             nameIsPattern="N" artifactTypeEnumId="AT_SERVICE" inheritAuthz="Y"/>

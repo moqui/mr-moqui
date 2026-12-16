@@ -24,7 +24,7 @@ along with this software (see the LICENSE.md file). If not, see
         <out-parameters><parameter name="report" type="Map"/></out-parameters>
     </service>
     <service verb="reload" noun="Conf" type="rust" location="moqui_devkit::deploy::services::reload_conf"
-            allow-remote="false">
+            allow-remote="false" outside-effect="process">
         <description>Reload the conf files: what can be live is put in the running conf and its state built again
             (screen mounts, token routes, web protection rules, new caches, new properties); what needs a restart is
             kept out of the running conf and listed as pending. The server does the same on SIGHUP.</description>
@@ -74,7 +74,7 @@ along with this software (see the LICENSE.md file). If not, see
         </out-parameters>
     </service>
     <service verb="save" noun="ConfFile" type="rust" location="moqui_devkit::deploy::conf_edit::save_conf_file"
-            allow-remote="false">
+            allow-remote="false" outside-effect="resource">
         <description>Write a conf file and reload the conf: what can be live is in effect at once, the rest waits for a
             restart. Refused for the default conf, a file the server cannot write, a file changed since it was read
             (expectedHash), and a text that does not parse, is not a moqui-conf, or does not merge. Needs CONF_EDIT.</description>
@@ -104,7 +104,7 @@ along with this software (see the LICENSE.md file). If not, see
         <out-parameters><parameter name="preview" type="Map"/></out-parameters>
     </service>
     <service verb="load" noun="Component" type="rust" location="moqui_devkit::deploy::services::load_component"
-            allow-remote="false">
+            allow-remote="false" outside-effect="process">
         <description>Load a component on the running server: its tables made, then the component registered, the conf
             merged again and what can be live applied, its services, ECA rules, REST APIs, screens and skills reloaded,
             and its data loaded, each file on its own. With mode restart it is recorded and the next start loads it and
@@ -129,7 +129,7 @@ along with this software (see the LICENSE.md file). If not, see
         <out-parameters><parameter name="report" type="Map"/></out-parameters>
     </service>
     <service verb="remove" noun="Component" type="rust" location="moqui_devkit::deploy::services::remove_component"
-            allow-remote="false">
+            allow-remote="false" outside-effect="resource">
         <description>Leave out at the next start a component a deploy loaded: its directory is moved to .removed/
             beside it. What it loaded stays until the restart; its tables and data stay after. A working clone with
             changes not committed or not pushed is left as it is unless confirmDirty, with the changes in dirty.</description>
@@ -140,7 +140,7 @@ along with this software (see the LICENSE.md file). If not, see
         <out-parameters><parameter name="movedTo"/><parameter name="dirty" type="List"/></out-parameters>
     </service>
     <service verb="preview" noun="ComponentDeploy" type="rust"
-            location="moqui_devkit::deploy::services::preview_component_deploy" allow-remote="false">
+            location="moqui_devkit::deploy::services::preview_component_deploy" allow-remote="false" outside-effect="resource">
         <description>Fetch a branch of a git URL (https or ssh) into a repository kept as storage (database: a db
             GitRepository; bare: a remote GitRepository mirror on disk; clone: a working clone, by the git command, in a
             component directory), write its files to .staging-name beside where they go, and answer what deploying
@@ -157,7 +157,7 @@ along with this software (see the LICENSE.md file). If not, see
         <out-parameters><parameter name="preview" type="Map"/></out-parameters>
     </service>
     <service verb="deploy" noun="Component" type="rust" location="moqui_devkit::deploy::services::deploy_component"
-            allow-remote="false">
+            allow-remote="false" outside-effect="resource">
         <description>Move the files preview#ComponentDeploy staged into place and load the component, as
             load#Component does. A load that fails puts the files back where they were staged.</description>
         <in-parameters>
@@ -169,7 +169,7 @@ along with this software (see the LICENSE.md file). If not, see
     </service>
     <service verb="deploy" noun="AttestedComponent" type="rust"
             location="moqui_devkit::deploy::services::deploy_attested_component" authenticate="false"
-            allow-remote="true">
+            allow-remote="true" outside-effect="resource">
         <description>A source server's deploy step (docs/tools/Component-Deploy.md "The gate"; REST POST
             /rest/s1/moqui/components/deploy): the attestation, signed with the secret this server issued
             (component-deploy attestation-secret), at most max-age-seconds old, addressed to this server (its audience
@@ -196,12 +196,12 @@ along with this software (see the LICENSE.md file). If not, see
         </out-parameters>
     </service>
     <service verb="discard" noun="ComponentDeploy" type="rust"
-            location="moqui_devkit::deploy::services::discard_component_deploy" allow-remote="false">
+            location="moqui_devkit::deploy::services::discard_component_deploy" allow-remote="false" outside-effect="resource">
         <description>Drop what preview#ComponentDeploy staged: its files and its row.</description>
         <in-parameters><parameter name="componentName" required="true"/></in-parameters>
     </service>
     <service verb="preview" noun="ComponentUpdate" type="rust"
-            location="moqui_devkit::deploy::services::preview_component_update" allow-remote="false">
+            location="moqui_devkit::deploy::services::preview_component_update" allow-remote="false" outside-effect="resource">
         <description>Fetch the branch of a component deployed from git and answer what updating it would do: the commits,
             the paths that changed, its conf changes, and why it cannot be updated now (a clone with changes of its own,
             or diverged from the branch).</description>
@@ -209,7 +209,7 @@ along with this software (see the LICENSE.md file). If not, see
         <out-parameters><parameter name="preview" type="Map"/></out-parameters>
     </service>
     <service verb="update" noun="Component" type="rust" location="moqui_devkit::deploy::services::update_component"
-            allow-remote="false">
+            allow-remote="false" outside-effect="resource">
         <description>Update a component deployed from git to its branch's head: the new files in place (the old ones kept
             in .previous/) or the clone fast-forwarded, its entities relinked when an entity file changed, the conf
             applied when its MoquiConf.xml changed, the changed files reloaded, and its changed data files of dataTypes

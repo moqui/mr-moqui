@@ -233,6 +233,10 @@ impl Protocol for Fake {
                 if let Some(bag) = replays[index] {
                     item["replay"] = json!(bag.items);
                 }
+                let pictures = request.pictures_of(index);
+                if !pictures.is_empty() {
+                    item["images"] = pictures.iter().map(|(_, picture)| json!(picture.data_url())).collect();
+                }
                 item
             })
             .collect();

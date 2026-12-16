@@ -123,7 +123,10 @@ impl Client {
             .unwrap_or_default();
         let url = text_of(row, "clientIdUrl");
         Self {
-            client_id: url.clone().or_else(|| text_of(row, "clientId")).unwrap_or_default(),
+            client_id: url
+                .clone()
+                .or_else(|| text_of(row, "mcpOAuthClientId"))
+                .unwrap_or_default(),
             name: text_of(row, "clientName").unwrap_or_default(),
             redirect_uris,
             cimd: url.is_some(),
@@ -288,7 +291,7 @@ pub(super) fn client_of_with(
         }
         let row = facade
             .find(CLIENT)
-            .and_then(|find| find.eq("clientId", Value::string(client_id)).one())
+            .and_then(|find| find.eq("mcpOAuthClientId", Value::string(client_id)).one())
             .map_err(|error| format!("the client could not be read: {error}"))?;
         return match row.filter(|row| text_of(row, "clientIdUrl").is_none()) {
             Some(row) => Ok(Client::of_row(&row)),
@@ -349,7 +352,7 @@ pub(super) fn keep_cimd(
         Some(row) => row,
         None => {
             let mut value = facade.make_value(CLIENT)?;
-            value.set("clientId", Value::string(new_id()?));
+            value.set("mcpOAuthClientId", Value::string(new_id()?));
             value.set("clientIdUrl", Value::string(&client.client_id));
             value.set("clientKeyHash", Value::string(&key_hash));
             value.set("createdDate", stamp(now()));
@@ -477,7 +480,7 @@ fn create_client(
     let _authz = authz_off();
     let client_id = new_id()?;
     let mut row = facade.make_value(CLIENT)?;
-    row.set("clientId", Value::string(&client_id));
+    row.set("mcpOAuthClientId", Value::string(&client_id));
     row.set("clientKeyHash", Value::string(client_key_hash(&client_id, false)));
     row.set("clientName", Value::string(name));
     row.set("redirectUrisJson", Value::string(json!(redirect_uris).to_string()));

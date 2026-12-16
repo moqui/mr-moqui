@@ -41,7 +41,7 @@ along with this software (see the LICENSE.md file). If not, see
     <actions>
         <entity-find-one entity-name="moqui.entity.document.DataDocument" value-field="dataDocument"/>
 
-        <set field="entityInfoList" from="ec.entity.getAllEntitiesInfo('entityName', null, false, true)"/>
+        <set field="entityInfoList" from="ec.entity.getAllEntitiesInfo('entityName', null, false, true).filter(info => !info.deprecated)"/>
         <if condition="excludeFilter"><set field="entityInfoList" from="entityInfoList.filter(info => !info.fullEntityName.match(new RegExp('^(?:' + excludeFilter + ')$')))"/></if>
     </actions>
     <widgets>

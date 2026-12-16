@@ -88,6 +88,16 @@ impl AgentTool for WriteUi {
         &self.0
     }
 
+    fn title(&self, args: &Json) -> Option<String> {
+        let text = |key| super::title::text(args, key);
+        match (text("title"), text("run"), text("patch")) {
+            (_, Some(run), _) => Some(format!("run {run}")),
+            (Some(title), ..) => Some(title.to_string()),
+            (None, None, Some(_)) => Some("change the view".to_string()),
+            _ => None,
+        }
+    }
+
     fn call(&self, ctx: &mut TurnContext<'_>, args: Json) -> ToolOutcome {
         let text = |key: &str| {
             args.get(key)
@@ -95,6 +105,9 @@ impl AgentTool for WriteUi {
                 .map(str::to_string)
                 .filter(|text| !text.trim().is_empty())
         };
+        if let Some(refused) = text("run").and_then(|_| approval::mode::refuse(ctx)) {
+            return refused;
+        }
         let kind = text("kind").unwrap_or_else(|| "openui".to_string());
         let Some(dialect) = ui::dialect(&kind) else {
             return ToolError::new(
@@ -350,11 +363,20 @@ fn propose_run(
         record_refs: Json::Null,
         preview: PreviewMode::None,
         handoff: None,
+        always_asks: false,
+        plan_allows: None,
+        asks: None,
+        facts: json!({"method": held.method, "path": held.path, "transition": held.held["transition"],
+            "service": held.held["service"]}),
     };
     match approval::request(ctx, &request) {
         Requested::Pause(pause) => ToolOutcome::Pause(pause),
-        Requested::Refused(text) => ToolOutcome::Failed(text),
+        Requested::Refused(text) | Requested::Denied(text) => ToolOutcome::Failed(text),
         Requested::Approved(grant) => {
+            let grant = match approval::begin(ctx, &grant.approval_id, &request.args) {
+                Ok(grant) => grant,
+                Err(text) => return ToolOutcome::Failed(text),
+            };
             let executed = ui::write::execute(
                 factory,
                 &ctx.agent.agent_id,

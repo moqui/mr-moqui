@@ -13,6 +13,7 @@ along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
 <entities xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-entity-definition.xsd">
+    <!-- Retired under Data-Model-Review R2 (Unwritten-Legacy group B), all of moqui.olap: nothing fills or reads it. Keep the Java table in the source snapshot.
     <entity entity-name="DateDayDimension" package="moqui.olap" use="analytical">
         <description>Date Day Dimension. The natural key is [dateValue]</description>
         <field name="dimensionId" type="id" is-pk="true"/>
@@ -30,10 +31,13 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="yearAndMonth" type="text-medium"><description>Format: YYYY-MM</description></field>
         <field name="isWeekEnd" type="text-indicator"/>
     </entity>
+    -->
+    <!-- Retired under Data-Model-Review R2 (Unwritten-Legacy group B), all of moqui.olap: nothing fills or reads it. Keep the Java table in the source snapshot.
     <entity entity-name="CurrencyDimension" package="moqui.olap" use="analytical">
         <description>Currency Dimension. The natural key is [currencyId]</description>
         <field name="dimensionId" type="id" is-pk="true"/>
         <field name="currencyId" type="id"/>
         <field name="description" type="text-medium"/>
     </entity>
+    -->
 </entities>

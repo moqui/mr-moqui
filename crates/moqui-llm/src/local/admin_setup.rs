@@ -26,7 +26,7 @@ use moqui_ml_meta::catalog::{CatalogEntry, Mode, OfferedSetting, SettingKind};
 use moqui_ml_meta::device::DeviceKind;
 use moqui_ml_meta::store::need::device_class;
 use moqui_ml_meta::store::Status;
-use moqui_ml_proto::types::{self as ml, PlanReport};
+use moqui_ml_proto::types::PlanReport;
 use serde_json::Value as Json;
 
 use super::engine_side::Here;
@@ -171,16 +171,18 @@ pub fn plan_lines(plan: &PlanReport) -> Vec<String> {
         size_text(plan.cache),
         plan.kv_cache
     ));
+    if let Some(vision) = &plan.vision {
+        lines.push(format!("Images: {vision}"));
+    }
     lines
 }
 
 /// The helper build a model wants and how to get it, when the helper here has no GPU of its kind: a model meant for a
 /// GPU alone (`devices` `["gpu"]`) wants one of the classes it keeps up on (`keeps_up_on`; CUDA when it names none).
-/// `gpus` are the device classes of the GPUs the helper's hello named, as `keeps_up_on` names them, each on the engine
-/// the helper runs it on (a Burn Vulkan GPU is `burn-vulkan`, not candle's `vulkan`; an integrated one
-/// `vulkan-integrated`; `None` before any hello); `installed` says whether a helper program
-/// is beside the server or on its `PATH`. Not installed, it is named with how to build it; installed, with where it
-/// is and, when the helper running has no such GPU, why that may be. `None` when nothing is wanted or it is here.
+/// `gpus` are the device classes of the GPUs the helper's hello named, as `keeps_up_on` names them (an integrated
+/// Vulkan GPU is `vulkan-integrated`; `None` before any hello); `installed` says whether a helper program is beside the
+/// server or on its `PATH`. Not installed, it is named with how to build it; installed, with where it is and, when the
+/// helper running has no such GPU, why that may be. `None` when nothing is wanted or it is here.
 pub fn helper_note(entry: &CatalogEntry, gpus: Option<&[&str]>, installed: &dyn Fn(&str) -> bool) -> Option<String> {
     if !entry.gpu_only() {
         return None;
@@ -197,14 +199,14 @@ pub fn helper_note(entry: &CatalogEntry, gpus: Option<&[&str]>, installed: &dyn 
     let mut said = Vec::new();
     for class in &wanted {
         let (what, program, build) = match *class {
-            "cuda" | "burn-cuda" => (
+            "cuda" => (
                 "a CUDA GPU",
                 remote::CUDA_HELPER,
                 "./moq build --ml-helper cuda, with a CUDA toolkit no newer than the driver's CUDA (nvidia-smi says \
                  the driver's; docs/Build-Test.md, A CUDA build)",
             ),
             "vulkan" => {
-                // candle's Vulkan is the default helper's, built where glslc is (plans/Candle-Vulkan.md V6)
+                // Vulkan is the default helper's, built where glslc is (plans/Candle-Vulkan.md V6)
                 said.push(format!(
                     "{} runs on a GPU through Vulkan, which the default model helper ({}) has when it was built where \
                      glslc is (./moq build says so when it is not; docs/Build-Test.md, The ML helpers) and the \
@@ -219,7 +221,7 @@ pub fn helper_note(entry: &CatalogEntry, gpus: Option<&[&str]>, installed: &dyn 
                 ));
                 continue;
             }
-            "metal" | "burn-metal" => {
+            "metal" => {
                 said.push(format!(
                     "{} runs on a Mac's GPU (Metal), which the macOS build of the model helper has",
                     entry.name
@@ -337,17 +339,14 @@ pub(super) fn get(parameters: &Parameters, facade: &EntityFacade) -> Out {
         )
     });
     let hello = engine.and_then(|engine| engine.engine().hello());
-    // each GPU's class on the engine the helper runs it on, as family_order takes it
+    // each GPU's class, as family_order takes it
     let gpus: Option<Vec<&str>> = hello.map(|hello| {
         hello
             .devices
             .iter()
             .filter_map(|device| device.kind.known().map(|kind| (kind, device.integrated == Some(true))))
             .filter(|(kind, _)| *kind != DeviceKind::Cpu)
-            .filter_map(|(kind, integrated)| {
-                let on = engine.map_or(ml::TensorEngine::Candle, |engine| engine.engine().engine_on(None, kind));
-                device_class(on.name(), kind, integrated)
-            })
+            .filter_map(|(kind, integrated)| device_class(kind, integrated))
             .collect()
     });
     let helper = helper_note(entry, gpus.as_deref(), &remote::installed);
@@ -539,7 +538,7 @@ pub(super) fn create_agent_model(parameters: &Parameters, facade: &EntityFacade)
     let _authz = disable_authz();
     let mut row = facade.make_value("moqui.llm.LlmModel")?;
     row.set("modelId", Value::string(&model_id));
-    row.set("endpointId", Value::string(&endpoint));
+    row.set("llmEndpointId", Value::string(&endpoint));
     row.set("providerModel", Value::string(&entry.id));
     row.set("description", Value::string(format!("Built-in model {}", entry.name)));
     row.set("tier", Value::string(defaults.tier.as_deref().unwrap_or("fast")));

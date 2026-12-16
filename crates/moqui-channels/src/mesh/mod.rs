@@ -25,7 +25,7 @@
 //!   [`MeshAdapter::new`].
 //!
 //! - **The connection** ([`coordinator`], [`radio`]): one coordinator thread a node claims the leases of the mesh
-//!   bridges (`moqui.edge.EdgeSenderLock` rows `mesh:<bridge>`, [`crate::lease`]) and runs a worker for each it holds,
+//!   bridges (`moqui.server.NamedLock (EdgeSender)` rows `mesh:<bridge>`, [`crate::lease`]) and runs a worker for each it holds,
 //!   so one node of a cluster holds each radio. A radio that does not connect is logged on its row and tried again; the
 //!   others go on. The adapter keeps the bridge's status itself.
 //! - **In** ([`inbound`]): a channel message to the room mapped to the channel (`ch:<name>`) as the unverified name

@@ -150,7 +150,7 @@ spec({
             if (!t) {
                 const made = ec.entity.makeValue("moqui.call.VoiceTrunk")
                 made.setFields({voiceTrunkId: TRUNK, name: "Xfer spec trunk", host: "sip.example.invalid", transportEnumId: "VtrTls",
-                    mediaEncryptionEnumId: "VmeSrtp", providerProfileEnumId: "VppGeneric", statusId: "VtsOk", disabled: "N"}, true, null, null)
+                    mediaEncryptionEnumId: "VmeSrtp", providerProfileEnumId: "VppGeneric", disabled: "N"}, true, null, null)
                 made.create()
             }
         })
@@ -311,7 +311,7 @@ feature("a number transferred to hears the recording notice and acknowledges it 
         const consult = transfer(call, "number", "+15550199977", "attended")
         const targetLegId = transferRow(consult.callTransferId).targetLegId
         note(call.callSessionId, targetLegId, "answered")
-        const consent = () => sys(() => ec.entity.find("moqui.call.CallRecordingConsent").condition({callRecordingId: started.callRecordingId,
+        const consent = () => sys(() => ec.entity.find("moqui.call.CallNoticeConsent").condition({callRecordingId: started.callRecordingId,
             callLegId: targetLegId}).one())
         const noticed = consent()
         note(call.callSessionId, targetLegId, "dtmf", {digits: "1"})

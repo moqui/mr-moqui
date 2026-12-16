@@ -667,7 +667,6 @@ fn a_location_is_checked_in_every_segment_and_a_change_set_in_every_change() {
         "moqui.chat.ChatBridge",
         "moqui.agent.AgentMcpOAuthGrant",
         "moqui.agent.AgentMcpOAuthClient",
-        "moqui.agent.code.AgentGuestShare",
         "moqui.chat.ChatInviteLink",
         "moqui.call.CallLink",
         "moqui.basic.DataSource",

@@ -21,10 +21,10 @@ The design is [plans/archive/Comms-Messaging.md](../../plans/archive/Comms-Messa
   push session), `events.rs` (what comes in, and the catch-up).
 - **Entities** (`ChatEntities.xml`):
   - the bridge type `CbtGroupMe` (GroupMe);
-  - `ChatBridge.ownerUserId` (the owner, kept plain) and `ChatBridge.retryDate` (when the connection tries again);
+  - `ChatBridge.ownerUserId` (the owner, kept plain) and `ChatBridge.nextAttemptDate` (when the connection tries again);
   - `ChatRoomBridge.syncCursor` (each room's catch-up mark).
 
-  The lease of a bridge's connection is a `moqui.edge.EdgeSenderLock` row, `groupme:<chatBridgeId>`.
+  The lease of a bridge's connection is a `moqui.server.NamedLock` row with scope `EdgeSender` and key `groupme:<chatBridgeId>`.
 - **Services:** `org.moqui.chat.GroupMeServices` (`GroupMe.js`): `ensure#Room`, `receive#Likes` and `check#Bridge`
   are internal; `get#MyGroupMe`, `connect#MyGroupMe` and `disconnect#MyGroupMe` are the user's own bridge.
 - **Screens:** Settings, Chat, GroupMe (the user's own), and System, Chat Bridges (an administrator's).
@@ -95,8 +95,8 @@ the others go to other nodes.
   `push.groupme.com/faye`), subscribed to the user's channel. GroupMe calls nothing on this server: there is no
   webhook, and an edge node takes no part.
   - **One node** holds each bridge's connection. Each node runs one coordinator thread for all GroupMe bridges. Every
-    15 seconds it lists them in one query and claims or renews their leases in one pass (`moqui.edge.EdgeSenderLock`
-    `groupme:<bridge>`, 120 seconds). It runs a session, a thread, only for each bridge it holds, up to
+    15 seconds it lists them in one query and claims or renews their leases in one pass (`moqui.server.NamedLock`, scope `EdgeSender`,
+    key `groupme:<bridge>`, 120 seconds). It runs a session, a thread, only for each bridge it holds, up to
     `chat@groupme-node-max`.
     - When that node stops, its leases go, and another node takes the connections over at its next pass.
     - A node whose claims fail stops its sessions before the lease can lapse.
@@ -109,7 +109,7 @@ the others go to other nodes.
       within a minute.
     - A pushed message moves the mark only in a room that is caught up, so a gap is never skipped.
     - A message seen twice is kept once.
-  - A wait of 30 seconds or more (a refused token, failures in a row) is kept as the bridge's `retryDate`, so a node that
+  - A wait of 30 seconds or more (a refused token, failures in a row) is kept as the bridge's `nextAttemptDate`, so a node that
     takes the connection over waits it out.
   - **Redirects.** A call that carries the token follows no redirect. A picture or video fetched from GroupMe follows at
     most three, each only to GroupMe's file hosts.

@@ -203,6 +203,7 @@ pub fn run() {
             commands::location_share_stop,
             commands::location_share_status,
             commands::web_request,
+            commands::overture_read,
             commands::media_session,
             commands::fullscreen_orientation,
             commands::call_status,

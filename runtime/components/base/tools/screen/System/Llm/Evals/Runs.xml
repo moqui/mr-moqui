@@ -21,32 +21,32 @@
         const clip = (t, n) => { t = String(t || ''); return t.length > n ? t.slice(0, n) + '…' : t }
         const scorers = {}; for (const s of find('moqui.agent.AgentScorer', {}).list()) scorers[s.scorerId] = s
         scorerOptions = Object.values(scorers).filter(s => s.scorerTypeEnumId !== 'AgstHuman').map(s => ({value: s.scorerId, label: s.scorerName || s.scorerId}))
-        datasetOptions = Array.from(find('moqui.agent.AgentDataset', {}).list()).map(d => ({value: d.datasetId, label: d.datasetName || d.datasetId}))
+        datasetOptions = Array.from(find('moqui.agent.AgentDataset', {}).list()).map(d => ({value: d.agentDatasetId, label: d.datasetName || d.agentDatasetId}))
         agentOptions = Array.from(find('moqui.agent.AgentDefinition', {}).list()).map(a => ({value: a.agentId, label: a.agentName || a.agentId}))
         let runs
         if (scoredOnly === 'Y') {
-            const ids = [...new Set(Array.from(find('moqui.agent.AgentScore', {}).orderBy('-scoredDate').limit(300).list()).map(s => s.runId).filter(Boolean))].slice(0, 100)
-            runs = ids.map(id => find('moqui.agent.AgentRun', {runId: id}).one()).filter(r => r && (!agentId || r.agentId === agentId))
+            const ids = [...new Set(Array.from(find('moqui.agent.AgentScore', {}).orderBy('-scoredDate').limit(300).list()).map(s => s.agentRunId).filter(Boolean))].slice(0, 100)
+            runs = ids.map(id => find('moqui.agent.AgentRun', {agentRunId: id}).one()).filter(r => r && (!agentId || r.agentId === agentId))
         } else {
-            const c = {}; if (runId) c.runId = runId; if (agentId) c.agentId = agentId
+            const c = {}; if (runId) c.agentRunId = runId; if (agentId) c.agentId = agentId
             runs = Array.from(find('moqui.agent.AgentRun', c).orderBy('-submittedDate').limit(50).list())
         }
         // a run's content (its message, its reply, a judge's reasons) only for the viewer's own run, or another user's
         // with AgentAudit, each such read written to AgentAuditLog (check#RunReadable, SEC-AI-83)
         const reads = r => ec.service.sync().name('org.moqui.agent.AgentEvalServices.check#RunReadable')
-                .parameters({runId: r.runId, reason: 'listed in Evals, Runs'}).call().readable === true
+                .parameters({runId: r.agentRunId, reason: 'listed in Evals, Runs'}).call().readable === true
         const hidden = ec.l10n.localize("Another user's run: its content needs the AgentAudit permission")
         runRows = runs.map(r => {
             // nor its scores: a judge's rubric or a Contains scorer's terms make a score tell what the run said
-            if (!reads(r)) return {runId: r.runId, agentId: r.agentId || (r.externalHarnessId ? 'external ' + r.externalHarnessId : ''), statusId: r.statusId, endedDate: r.endedDate == null ? '' : ec.l10n.format(r.endedDate, 'yyyy-MM-dd HH:mm'), cost: r.cost, input: hidden, output: '', readable: false, scores: ''}
+            if (!reads(r)) return {runId: r.agentRunId, agentId: r.agentId || (r.externalHarnessId ? 'external ' + r.externalHarnessId : ''), statusId: r.statusId, endedDate: r.endedDate == null ? '' : ec.l10n.format(r.endedDate, 'yyyy-MM-dd HH:mm'), cost: r.cost, input: hidden, output: '', readable: false, scores: ''}
             // the run's user message, else the conversation's last one sent by the time the run was submitted (external runs)
             const at = r.submittedDate == null ? Infinity : Date.parse(String(r.submittedDate)) || Number(String(r.submittedDate))
-            const msg = Array.from(find('moqui.agent.AgentMessage', {runId: r.runId, role: 'user'}).orderBy('messageSeq').limit(1).list())[0]
+            const msg = Array.from(find('moqui.agent.AgentMessage', {agentRunId: r.agentRunId, role: 'user'}).orderBy('messageSeq').limit(1).list())[0]
                 || (r.conversationId ? Array.from(find('moqui.agent.AgentMessage', {conversationId: r.conversationId, role: 'user'}).orderBy('-messageSeq').limit(20).list()).find(m => (Date.parse(String(m.createdDate)) || Number(String(m.createdDate)) || 0) <= at + 1000) : null)
-            const input = msg ? Array.from(find('moqui.agent.AgentMessagePart', {messageId: msg.messageId}).orderBy('partSeq').list()).filter(p => p.partKindEnumId === 'AgpkText').map(p => p.textValue).join('\n') : ''
+            const input = msg ? Array.from(find('moqui.agent.AgentMessagePart', {agentMessageId: msg.agentMessageId}).orderBy('partSeq').list()).filter(p => p.partKindEnumId === 'AgpkText').map(p => p.textValue).join('\n') : ''
             const result = json(r.resultJson), output = result?.text ?? result?.output ?? (result && typeof result == 'object' ? JSON.stringify(result) : r.resultJson) ?? r.errorText
-            const scores = Array.from(find('moqui.agent.AgentScore', {runId: r.runId}).orderBy('-scoredDate').list())
-            return {runId: r.runId, agentId: r.agentId || (r.externalHarnessId ? 'external ' + r.externalHarnessId : ''), statusId: r.statusId, endedDate: r.endedDate == null ? '' : ec.l10n.format(r.endedDate, 'yyyy-MM-dd HH:mm'), cost: r.cost, input: clip(input, 300), output: clip(output, 500), readable: true,
+            const scores = Array.from(find('moqui.agent.AgentScore', {agentRunId: r.agentRunId}).orderBy('-scoredDate').list())
+            return {runId: r.agentRunId, agentId: r.agentId || (r.externalHarnessId ? 'external ' + r.externalHarnessId : ''), statusId: r.statusId, endedDate: r.endedDate == null ? '' : ec.l10n.format(r.endedDate, 'yyyy-MM-dd HH:mm'), cost: r.cost, input: clip(input, 300), output: clip(output, 500), readable: true,
                 scores: scores.map(s => (scorers[s.scorerId]?.scorerName || s.scorerId) + ' (' + String(s.sourceEnumId || '').replace('Agss', '').toLowerCase() + '): ' + (s.score == null ? 'error' : num(s.score).toFixed(2)) + (s.reason ? ' — ' + clip(s.reason, 140) : '')).join('\n')}
         })
         readableRows = runRows.filter(row => row.readable)

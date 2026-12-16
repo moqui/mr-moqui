@@ -24,6 +24,7 @@ use crate::link::LinkError;
 
 #[cfg(feature = "ui")]
 pub(crate) mod draw;
+pub mod plan;
 pub mod settings;
 pub mod state;
 
@@ -57,6 +58,9 @@ pub enum Act {
     Tasks,
     Agent,
     Follow,
+    /// The modes to choose from, and one chosen.
+    Modes,
+    Mode(String),
     /// Assist settings: what the user turns off for agents ([`settings`]).
     Settings,
     /// Open a conversation of the user's.
@@ -76,6 +80,32 @@ pub enum Act {
     },
 }
 
+/// The model that judges in Auto-approve, in the server's words: its name, how it did in our test in a few words
+/// (`short`) and as a sentence with the numbers (`text`).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Judge {
+    pub id: String,
+    pub text: String,
+    /// `<name>: <short>`, for a line.
+    pub line: String,
+}
+
+impl Judge {
+    fn of(judge: &serde_json::Value) -> Self {
+        let text = state::text;
+        let (name, short) = (text(judge, "name"), text(judge, "short"));
+        Self {
+            id: text(judge, "modelId"),
+            text: text(judge, "text"),
+            line: if name.is_empty() {
+                short
+            } else {
+                format!("{name}: {short}")
+            },
+        }
+    }
+}
+
 /// What `GET bootstrap` said.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Bootstrap {
@@ -84,6 +114,10 @@ pub struct Bootstrap {
     pub agent_id: String,
     /// Each agent the user may use: its id and name.
     pub agents: Vec<(String, String)>,
+    /// The modes of the agents that have them, by agent id.
+    pub modes: BTreeMap<String, Vec<String>>,
+    /// Who judges in Auto-approve, for each agent that has it.
+    pub judges: BTreeMap<String, Judge>,
     pub screen_follow: bool,
     pub max_chars: usize,
 }
@@ -107,6 +141,19 @@ impl Bootstrap {
             .map(|agent| (text(agent, "agentId"), text(agent, "name")))
             .filter(|(id, _)| !id.is_empty())
             .collect();
+        let modes = state::list(value, "agents")
+            .map(|agent| {
+                let modes = state::list(agent, "modes").filter_map(serde_json::Value::as_str);
+                (text(agent, "agentId"), modes.map(str::to_string).collect::<Vec<_>>())
+            })
+            .filter(|(_, modes)| !modes.is_empty())
+            .collect();
+        let judges = state::list(value, "agents")
+            .filter_map(|agent| {
+                let judge = agent.get("judge").filter(|judge| judge.is_object())?;
+                Some((text(agent, "agentId"), Judge::of(judge)))
+            })
+            .collect();
         let agent_id = Some(text(value, "defaultAgentId"))
             .filter(|id| !id.is_empty())
             .or_else(|| agents.first().map(|(id, _)| id.clone()))
@@ -127,10 +174,21 @@ impl Bootstrap {
             },
             agent_id,
             agents,
+            modes,
+            judges,
             screen_follow: flag("screenFollow").unwrap_or(true),
             max_chars,
         }
     }
+}
+
+/// When a call was made: in which conversation ([`Assist::serial`]), after which choice ([`Assist::mode_clock`]), and for
+/// a turn that carries a mode what the server had been told before.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Asked {
+    pub serial: u64,
+    pub clock: u64,
+    pub told: Option<String>,
 }
 
 /// The pane's state in the session.
@@ -145,6 +203,21 @@ pub struct Assist {
     /// The card the Cards area is on, and the option of a question card.
     pub card_at: usize,
     pub option_at: usize,
+    /// Counts the conversations the pane has shown, so an answer for one before is known.
+    pub serial: u64,
+    /// Counts the choices of a mode and the server's answers to them: a read asked for before the last one is older.
+    pub mode_clock: u64,
+    /// What each call that says a mode was made with, by its lane.
+    pub asked: BTreeMap<String, Asked>,
+    /// What was pasted into the message being written.
+    pub pasted: Vec<String>,
+    /// What was pasted into the answer or the rejection being written.
+    pub card_pasted: Vec<String>,
+    /// The user was told what Auto-approve is, in this session.
+    /// For which judges.
+    pub auto_explained: Vec<String>,
+    /// Another client chose a mode while this one's choice was on its way: the conversation is read after it.
+    pub mode_heard: bool,
     /// Rows the transcript is scrolled up from its end.
     pub scroll: usize,
     pub thread: Thread,
@@ -213,6 +286,51 @@ impl Assist {
             .map(|(_, name)| name.as_str())
             .filter(|name| !name.is_empty())
             .unwrap_or("Assist")
+    }
+
+    /// Who judges in Auto-approve here.
+    pub fn judge(&self) -> Option<&Judge> {
+        let agent = if self.thread.agent_id.is_empty() {
+            &self.agent_id
+        } else {
+            &self.thread.agent_id
+        };
+        self.bootstrap.as_ref()?.judges.get(agent)
+    }
+
+    /// Auto-approve was explained, with the model that judges here.
+    pub fn explained(&mut self) {
+        let judge = self.judge().map_or_else(String::new, |judge| judge.id.clone());
+        self.auto_explained.push(judge);
+    }
+
+    pub fn is_explained(&self) -> bool {
+        let judge = self.judge().map_or("", |judge| judge.id.as_str());
+        self.auto_explained.iter().any(|id| id == judge)
+    }
+
+    /// The modes the user may choose: the conversation's, else the next one's agent's; empty when there is no choice.
+    pub fn modes(&self) -> &[String] {
+        let of_agent = || {
+            let boot = self.bootstrap.as_ref()?;
+            boot.modes.get(&self.agent_id).map(Vec::as_slice)
+        };
+        let modes = self.thread.modes.as_deref().or_else(of_agent).unwrap_or_default();
+        if modes.len() > 1 {
+            modes
+        } else {
+            &[]
+        }
+    }
+
+    /// The conversation is with Assist, whose Plan is in plainer words.
+    pub fn for_assist(&self) -> bool {
+        let agent = if self.thread.agent_id.is_empty() {
+            &self.agent_id
+        } else {
+            &self.thread.agent_id
+        };
+        agent.is_empty() || agent == "assist"
     }
 
     pub fn client_id_now(&self) -> &str {

@@ -192,7 +192,7 @@ fn the_paired_nodes_copy_is_read_for_the_owner() {
 fn pair(facade: &EntityFacade, node: &str) {
     let mut client = facade.make_value("moqui.edge.EdgeClient").unwrap();
     client.set("pairedNodeId", Value::string(node));
-    client.set("keyFingerprint", Value::string("ab"));
+    client.set("keyHash", Value::string("ab"));
     client.set("statusId", Value::string("EdgeClientActive"));
     client.create(facade).unwrap();
 }
