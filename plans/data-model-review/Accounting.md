@@ -456,6 +456,29 @@ Route the 33 service files through the existing library. Keep posting scope and 
 extension. Preserve user and result lookups and the changed-input refusal. Replaying an operation must
 never create a second application, reversal or bank leg.
 
+Built (December 16, 4E): every `operationKey` on a domain row is `text-medium` (the caller's key, a back reference to
+its receipt); `PaymentDeposit.requestHash` is `text-medium`. `create#DepositSlip` claims a scoped `OperationReceipt`
+(kind `payment`, `DepositSlipCreate`, scoped by the organization, with the request hash) under the bank account's lock
+through `mantle/ledger/KeyedCreates.js`, the deposit's unique key still refusing another user's key; a replay answers the
+first deposit from its completed receipt, a deposit under the key that has none completes the claim before it answers,
+and a changed request is `OPERATION_KEY_CONFLICT` (`AccountingBankReconciliation.spec.js`). `PaymentReview`
+already claims its receipt (`PaymentSettlement.js` `receipt`), T3's index kept. `PaymentGatewayResponse` is not routed:
+it is the gateway attempt, replayed per payment by its latest response and run again with the same idempotency key
+after an unknown outcome is resolved as not done, which a completed receipt would forbid; the operations that call the
+gateway hold their own receipts (M6: the operation and its attempts stay distinct).
+
+Built (December 16, 4E, `PostingOperation`): `PostingOperation.operationKey` is `id-long` and `requestHash`
+`text-medium`. Every posting through `EntityLib.operation`/`complete`, `confirmPosting` (journal post, revaluation) and
+now the journal reversal (`Journals.js` `reverse`, which wrote the row itself) claims its `@posting:` receipt first; a
+retry of a reversal answers the first and a changed one is `OPERATION_KEY_CONFLICT` (`AccountingControls.spec.js`). The
+row keeps its fields, not trimmed to the posting's own facts, because each duplicate is the only copy for a writer the
+receipt cannot hold: a bearer or guest flow with no user (shop cart, checkout and reorder, the capability postings),
+a record keyed by its source and written by whoever changes it (`wec:` project costs, whose `resultJson` is the running
+list of posted lines; `ia:`/`ra:` issuance and receipt adjustments, which also run from jobs), and the rows whose `status`
+carries a posting's progress (journal `pending`, revaluation `posting`, quote award `pending`/`approved`, adjustment
+`error`); the Boss lists read `userId` and the award reads `submittedDate`. Trimming waits for a receipt principal other
+than a user (a capability, the system).
+
 ### 3.7 Queues, mechanisms and reuse (M7, M8, M9)
 
 - A `DunningNotice` holds reminder facts. Link it to delivery attempts. Keep its reasoned settlement of
@@ -763,6 +786,12 @@ double's shortest decimal rounded to 12 places (`invalid-rate` when it is lost t
 - `PaymentGatewayAccessToken [accessTokenKey]`: a hash of the connection as the key, the token encrypted, `expiresAt`
   an integer of milliseconds compared in script (`service/mantle/ext/account/gateway/PayTrace.js:190-199`, `:244`).
   Under Q9: `expireDate`, a date-time. It is a cache row; `PayTrace.js` is its only user.
+
+- Built (December 16, 4E): `AcctgTransTemplateEntry.debitCreditFlag`, the port's, is `debitCredit` (D or C, Q9); the
+  journal services take and answer it as `debitCreditFlag`, the journal line's name, so the template screen and its
+  messages are unchanged. `AcctgTransEntry.debitCreditFlag`, `InvoiceItem.taxableFlag` and `Payment.presentFlag`,
+  `swipedFlag` are Java's and keep their names, as does `CreditCard.expireDate` (Java's `MM/yyyy` text).
+  `StatementImport.warningsJson` and `AccountingPeriodRun.sourceSelectionJson` are `text-very-long` (type only).
 
 ## 7. The migration map
 

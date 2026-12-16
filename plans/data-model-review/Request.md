@@ -462,6 +462,11 @@ Mapping to the one model:
 
 One name and type for the first six: `operationKey`, `text-medium`.
 
+Built (December 16, 4E): `CaseRelation`, `WarrantyDecision` and `InventoryRequestAllocation` keys are `text-medium`; each
+operation already claims its receipt (`CaseRelations.js:360`, `:512`; `Warranty.js:639`, `:789`, `:1025`; the allocation
+through `StockPosting.begin`, `WarehouseTaskServices.xml` allocate#InventoryRequest). Replay evidence:
+`SupportRelations.spec.js` (a merge retried answers the first).
+
 ### Queues and deliveries (M7), tags, working hours (M9)
 
 - **Deliveries.** The order change code is a `MessageDelivery` source (`SupEnt:785-786`). Feedback invitations are
@@ -561,10 +566,10 @@ The rule for `Request.organizationPartyId`:
 
 | Field | Type | Read by | Proposed |
 |---|---|---|---|
-| `SupportAppSetting.queueIds`, `wikiSpaceIds` | `text-medium` | `req/SupportPortal.js:237`, `:432`, split in code | `SupportAppQueue [supportAppSettingId, requestCategoryId]`, `SupportAppWikiSpace [supportAppSettingId, wikiSpaceId]` |
-| `SupportAppSetting.typeEnumIds`, `ServiceQueue.offeredTypeEnumIds`, `FeedbackDeliveryPolicy.requestTypeEnumIds` | `text-medium` | `req/SupportPortal.js:239`; `Cases:522`, `req/CaseRelations.js:532`, `:646`, `req/Channels.js:211`; `req/CaseFeedback.js:370` | Enumeration values read as a whole: stay, as `text-long` |
-| `FeedbackDeliveryPolicy.requestCategoryIds` | `text-medium` | `req/CaseFeedback.js:371` | `FeedbackDeliveryPolicyQueue [feedbackDeliveryPolicyId, requestCategoryId]` |
-| `ServiceAssignmentRule.eligiblePartyIds` | `text-medium` | `req/Assignment.js:259` | `ServiceAssignmentRuleParty [assignmentRuleId, partyId]`, copied with the rule's row as its conditions are. A party merge does not find the ids today. |
+| `SupportAppSetting.queueIds`, `wikiSpaceIds` | `text-medium` | `req/SupportPortal.js:237`, `:432`, split in code | `SupportAppQueue [supportAppSettingId, requestCategoryId]`, `SupportAppWikiSpace [supportAppSettingId, wikiSpaceId]`. Built (December 16): the queues with a `sequenceNum` (the mount's order); written with the setting's new row by `save#SupportAppSetting`, whose `queueIds` and `wikiSpaceIds` parameters, and `get#SupportAppSetting`'s comma separated lists, are unchanged. |
+| `SupportAppSetting.typeEnumIds`, `ServiceQueue.offeredTypeEnumIds`, `FeedbackDeliveryPolicy.requestTypeEnumIds` | `text-medium` | `req/SupportPortal.js:239`; `Cases:522`, `req/CaseRelations.js:532`, `:646`, `req/Channels.js:211`; `req/CaseFeedback.js:370` | Enumeration values read as a whole: stay, as `text-long`. Built (December 16). |
+| `FeedbackDeliveryPolicy.requestCategoryIds` | `text-medium` | `req/CaseFeedback.js:371` | `FeedbackDeliveryPolicyQueue [feedbackDeliveryPolicyId, requestCategoryId]`. Built (December 16): written with the policy's new row by `save#InvitationPolicy` (parameter `requestCategoryIds` unchanged), read by `create#Invitation`'s eligibility and BOSS's policy view (`CaseFeedback.js` `policyQueueIds`). |
+| `ServiceAssignmentRule.eligiblePartyIds` | `text-medium` | `req/Assignment.js:259` | `ServiceAssignmentRuleParty [assignmentRuleId, partyId]`, copied with the rule's row as its conditions are. A party merge does not find the ids today. Built (December 16): with a `sequenceNum`; `save#AssignmentRule` writes them (a draft's replaced in place), copies the row's onto a published rule's new row unless `eligiblePartyIds` is given, and the evaluator and BOSS's rule list read them (`Assignment.js` `eligibleOf`). `merge#Parties` moves them to the kept party at their place (a rule naming both keeps one), with the rule's `fallbackPartyId` (`PartyMergePeriods.spec.js`). |
 | `PlanSchedule.facilityIds` | was `text-medium` | `SupplyPlanning.js` | Done: `PlanScheduleFacility [planScheduleId, facilityId]`, as `PlanningRunFacility` is |
 | `PlanningRun.facilitySetKey` | `text-medium` | The identity of a run's facility set: the sorted ids joined, found by equality (`SupplyPlanning.js:718-723`, `:1258`) | A lookup key cut at 255 characters makes two sets equal. A hash of the sorted ids (`facilitySetHash`), the set itself in `PlanningRunFacility`. |
 | `PlanningRun.productScope` | `text-long` | written `SupplyPlanning.js:724`; readers not read | A snapshot of a run's input: stays |

@@ -176,7 +176,7 @@ pub static SETS: [SetDef; 45] = [
     ),
     set(
         "java-copy",
-        "java-copy-4",
+        "java-copy-5",
         "the tables that kept their shape (parties, products, accounts, facilities, users, types and the rest) under \
          their Java keys, before every set that names them",
         |i| Ok(copy::early(i.target, i.target, i.crypt).into()),

@@ -430,6 +430,19 @@ cannot meet or probe another's key; there is no organization, only a site; and n
 besides the two above). If the receipts merge (R8), the forum's key becomes one value derived from the four, and the
 general record gains a scope other than `organizationPartyId`.
 
+Built (December 16, 4E, #45): the forum's receipt is an `OperationReceipt` of kind `forum`: the action is its type, the
+`operationId` its caller key, the site and actor its scope (with the user, so a member never meets another's id) and the
+payload's hash its request hash; it is claimed under the actor's lock before the work and completed with the answer
+(without `token` and `credential`). `ForumOperationReceipt` is its extension, keyed by the receipt's key, with `siteId`
+and `actorPartyId`. Every caller has a user (`requireUser` answers a party only for a signed-in account), so there is no
+userless path. Smithy's deploy request claims inside its own transaction as before. Evidence: `SmithyMirrors.spec.js`
+(a retry answers the first, another input is a Conflict), `SmithyDeployments`, mr-pass Forum specs.
+
+Built (December 16, 4E): `CampaignCost` and `MarketingLeadCapture` keys are `text-medium`. `store#CampaignCost` already claims
+its receipt through `lib.operation` when given a key (`MarketingCosts.js:131`); a changed request under the key is refused
+(`Campaigns.spec.js`). `MarketingLeadCapture.operationKey` is the key the capture sends to Sales' intake
+(`mkt-lead:` and its id), unique, not a caller's key: left as it is.
+
 ### Queues and deliveries (M7)
 
 **Marketing uses the ledger.** A `CampaignRecipient` is the selection of a prepared send and the claim of a
@@ -600,7 +613,7 @@ data (nine data files, 208 rows) and read by `mr-boss/service/ironstone/insights
 
 | Field | Holds | Read how | Proposed |
 |---|---|---|---|
-| `ReportCatalogEntry.metricIds`, `MetricRegistration.datasetIds` (`text-medium`) | ids of registered metrics and of report datasets | Split for display (`mr-boss/service/ironstone/insights/Registry.js:214`, `:364`, `:504`) | Seed data read as a whole: `text-long`. A join only if a metric is to be found by its dataset. |
+| `ReportCatalogEntry.metricIds`, `MetricRegistration.datasetIds` (`text-medium`) | ids of registered metrics and of report datasets | Split for display (`mr-boss/service/ironstone/insights/Registry.js:214`, `:364`, `:504`) | Seed data read as a whole: `text-long`. A join only if a metric is to be found by its dataset. Built (December 16): `text-long`. |
 | `ForumTag.allowedCategories` (`text-long`) | category ids | Not read | A join `ForumTagCategory [forumTagId, contactListId]`: record ids. |
 | `ContactListToken.unsubscribedListIds` (`text-long`) | lists this link unsubscribed, for a day (`ContactEnt:406-408`) | As a whole | Stays: a short memory of one link. A list merge does not rewrite it; a day is the limit of the harm. |
 | `ForumCategory.qualifyingSources` (`text-medium`) | codes: `manual`, `subscription` | As a whole | Stays, as codes. |
@@ -739,6 +752,10 @@ Three notes on the table:
 - 78 relationships in `ForumEnt` point at five entities (`PublicSite`, `Party`, `ContactList`, `CommunicationEvent`,
   and the forum's own); none of the fields above has one. Most forum fields have no description, so the code is the
   only definition of their values.
+
+- Built (December 16, 4E): `PublicSitePage`, `PublicTheme` and `PublicThemeRelease.createdByUserId` are `id` (they were
+  `id-long`; each holds `ec.user.userId`); `SmithyGroupParty`'s index on site and party is `SMITHY_GROUP_PARTY_SITE`, as
+  `SMITHY_GROUP_PARTY` was also the table's name on PostgreSQL. The JSON fields of 6.3 are `text-very-long` (type only).
 
 ## 7. The migration map
 

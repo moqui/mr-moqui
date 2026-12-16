@@ -2046,6 +2046,7 @@ along with this software (see the LICENSE.md file). If not, see
                 blog.delete()
             }
             // a board's co-editing and meetings: an open room of it closes at its server's next tick (the row gone)
+            find('moqui.resource.CollabDocumentEditor', {documentKey:'WikiPage:'+wikiPageId}).deleteAll()
             find('moqui.resource.CollabDocument', {documentKey:'WikiPage:'+wikiPageId}).deleteAll()
             find('moqui.call.CallBoard', {wikiPageId}).deleteAll()
             find('moqui.call.CallLink', {wikiPageId}).updateAll({wikiPageId:null})

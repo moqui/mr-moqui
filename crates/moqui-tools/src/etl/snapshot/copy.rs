@@ -78,6 +78,9 @@ use super::{
 #[path = "copy_tables.rs"]
 pub(super) mod tables;
 
+/// The length of MR's `LocalizedEntityField.pkValue` (`text-short`).
+const LOCALIZED_PK_VALUE_LEN: usize = 63;
+
 /// The role of a pass that fills references in rows already written, which the writer compares on its fields alone.
 pub(super) const LINKS: &str = "links";
 
@@ -830,6 +833,10 @@ impl Mapper for Copy<'_> {
                     "{n} entity sync artifacts name an artifact group the target does not have: Java's artifact \
                      groups and their members are reviewed by hand (the copy leaves them out)"
                 ),
+                "pk-value-too-long" => format!(
+                    "{n} localized entity fields name a record key over {LOCALIZED_PK_VALUE_LEN} characters, MR's \
+                     pkValue, and are left out"
+                ),
                 "username-form-shared" => format!(
                     "{n} accounts share a username's canonical form with another and keep none: they sign in by their \
                      exact username until an administrator renames one (IdentityServices.find#UsernameCollisions)"
@@ -913,6 +920,14 @@ impl Copy<'_> {
         if m.name == "entity_sync_artifact" && !self.artifact_group(source)? {
             self.count("artifact-group-for-review", &m.name);
             return Ok(Outcome::Failed("artifact-group-for-review"));
+        }
+        // MR's LocalizedEntityField.pkValue is text-short (63 characters), Java's text-medium (plans/data-model-review/
+        // Framework-Core.md, K2): a longer record key is reported, never cut to another record's
+        if m.name == "localized_entity_field"
+            && text(source, "pk_value").is_some_and(|value| value.chars().count() > LOCALIZED_PK_VALUE_LEN)
+        {
+            self.count("pk-value-too-long", &m.name);
+            return Ok(Outcome::Failed("pk-value-too-long"));
         }
         if m.name == ACCOUNT {
             self.account(&mut row);

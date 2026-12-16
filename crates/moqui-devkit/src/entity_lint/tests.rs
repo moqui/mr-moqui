@@ -562,3 +562,22 @@ fn a_dialect_option_change_is_reported() {
         "{errors:?}"
     );
 }
+
+/// LocalizedEntityField's key fits a MySQL utf8mb4 index (768 characters): with `pkValue` `text-short` it is 636, where
+/// three `text-medium` parts and the locale were 828 and the table was refused (Data-Model-Review, Mechanical).
+#[test]
+fn localized_entity_field_key_fits_a_mysql_index() {
+    let framework = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../runtime/components/base/framework");
+    let conf = MNode::parse_file(framework.join("conf/MoquiDefaultConf.xml")).unwrap();
+    let document = MNode::parse_file(framework.join("entity/BasicEntities.xml")).unwrap();
+    let model = EntityModel::load(&conf, &[document]).unwrap();
+    assert!(model.entity_full("moqui.basic.LocalizedEntityField").is_some());
+    let mut report = Report::default();
+    rules::storage_rules(&model, &Dialects::load(&conf).unwrap(), &mut report);
+    let oversize: Vec<_> = report
+        .errors
+        .iter()
+        .filter(|e| e.starts_with("oversize-key") && e.contains("LocalizedEntityField"))
+        .collect();
+    assert!(oversize.is_empty(), "{oversize:?}");
+}

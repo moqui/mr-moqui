@@ -201,6 +201,12 @@ const LINEAGE: &[(&str, &str)] = &[
     ("moqui.maps.MapLayer", "MapLayerSource"),
     ("moqui.maps.MapOverlay", "MapOverlayTiles"),
     ("moqui.maps.GeoDataSet", "GeoDataSetState"),
+    // D2: a list of ids in a text field made a join entity
+    (
+        "moqui.security.CapabilityBundleArtifact",
+        "CapabilityBundleArtifactFilter",
+    ),
+    ("moqui.resource.CollabDocument", "CollabDocumentEditor"),
     ("mantle.work.effort.WorkEffort", "WorkEffortMethod"),
     ("mantle.work.effort.WorkEffort", "ProductionRun"),
     ("mantle.work.effort.WorkEffort", "ProductionOperation"),

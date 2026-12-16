@@ -774,7 +774,8 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="statusId" type="id"/>
         <field name="enteredDate" type="date-time"/>
         <field name="offeredDate" type="date-time"/>
-        <field name="offerUserIds" type="text-medium"/>
+        <field name="offerUserIds" type="text-long"><description>The users the ringing offer went to, comma separated: running
+            state rewritten per offer and read whole (Data-Model-Review D2: no join)</description></field>
         <field name="answeredUserId" type="id"/>
         <field name="answeredDate" type="date-time"/>
         <field name="endedDate" type="date-time"/>

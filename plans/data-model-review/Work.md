@@ -340,6 +340,11 @@ None of these forms had a Java source table, so no Java import set changed.
 T4 already added five unique indexes. Keep those guards during the F7 conversion and retain distinct
 business keys such as `obligationKey` after receipts expire.
 
+Built (December 16, 4E): `EventRegistrationAction` and `EventAttendance` keys are `text-medium` and stay as they are: the
+check-in's guard is the registration's row lock with `ALREADY_CHECKED_IN` (an attendance is keyed by its registration), and
+the action's key is a guard of the public ticket page and the door tablet, callers with no user, kept by its unique index
+`[registrationId, operationKey]`; a receipt needs a user.
+
 ### Queues, small mechanisms and reuse (M7, M8, M9)
 
 - **Deliveries.** Registration notices go through `MessageDelivery` (`work/EventRegistrationNotices.js:5`, `:84`,

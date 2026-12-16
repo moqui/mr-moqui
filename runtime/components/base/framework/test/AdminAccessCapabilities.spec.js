@@ -105,8 +105,12 @@ spec({
             artifactGroupId: appGroupId,
             description: "Spec capability launcher",
             authzTypeEnumId: "AUTHZT_ALLOW",
-            authzActionEnumId: "AUTHZA_ALL",
-            entityFilterSetIds: setId
+            authzActionEnumId: "AUTHZA_ALL"
+        })
+        make("moqui.security.CapabilityBundleArtifactFilter", {
+            userGroupId: bundleId,
+            artifactGroupId: appGroupId,
+            entityFilterSetId: setId
         })
         // a custom group with nothing yet; and one as Tools left it: the launcher bound with no row rule, a rule and a
         // permission no bundle describes, a sealed grant, and a grant that ended ten days ago
@@ -163,6 +167,7 @@ spec({
             find("moqui.security.ArtifactAuthzFilter", {artifactAuthzId: authz.artifactAuthzId}).deleteAll()
         for (const entityName of [
             "moqui.security.ArtifactAuthz",
+            "moqui.security.CapabilityBundleArtifactFilter",
             "moqui.security.CapabilityBundleArtifact",
             "moqui.security.CapabilityBundlePermission",
             "moqui.security.CapabilityBundle",
@@ -229,6 +234,8 @@ feature(
             matrix.capabilityList.map(row => row.kind).join() == "launcher,view,edit"
             cellOf(matrix, "a:" + appGroupId, teamId).state == "granted"
             cellOf(matrix, "a:" + appGroupId, teamId).filterSetIds.join() == setId
+            // the binding's registered filter sets, read from its CapabilityBundleArtifactFilter rows
+            matrix.capabilityList.find(row => row.capabilityKey === "a:" + appGroupId).registeredFilterSetIds.join() == setId
             cellOf(matrix, "p:" + viewPermission, teamId).state == "none"
             cellOf(matrix, "p:" + editPermission, teamId).state == "none"
             teamPermissions.length == 0

@@ -291,6 +291,13 @@ None found that can race. To settle: one name and one type (`id` fits forty char
 sixty); the field always holds the receipt's key or always the client's; and whether the optional key on the two
 approval decisions becomes required.
 
+Built (December 16, 4E): the domain rows' `operationKey` is `text-medium`, the caller's key (a back reference);
+`ShipmentPickException.operationKey` holds the posting's stored key and is `id-long`. Every keyed create here already
+claims a receipt through `lib.operation` or the stock posting's `beginPosting` (`ReturnSettlement.js:742`,
+`SalesQuoteIssues.js:682`, `:942`, `Picking.js` through `StockPosting.js:66`). `SalesLeadIntake` keeps its own key and
+`SALES_LINT_OPKEY`: it answers alike whoever runs it (Marketing's capture job has no user, an operator reprocesses it), and a
+receipt is a user's. Changed-input refusals of the receipt path: `SalesQuoteDrafts.spec.js`, `SalesOrderApproval.spec.js`.
+
 ### Queues, tokens and the Mantle reuse items (M7, M8, M9)
 
 - **Queue fields.** `ShippingGatewayRequest` is a retried row: `attemptCount`, `sentDate`, `firstSentDate`,
@@ -464,7 +471,7 @@ for purchase approvals. See [People](People.md) for step identity.
 
 | Field | Read | Replacement |
 |---|---|---|
-| `ReturnPolicy.allowedReasonEnumIds`, `allowedResponseEnumIds` (`text-medium`) | Split and read whole (`order/ReturnPolicies.js:225-226`, `:311-312`, `:511-516`) | Enumeration values read as a whole: may stay, as `text-long`. At 255 characters about twenty reason ids fit, and an organization can add reasons. |
+| `ReturnPolicy.allowedReasonEnumIds`, `allowedResponseEnumIds` (`text-medium`) | Split and read whole (`order/ReturnPolicies.js:225-226`, `:311-312`, `:511-516`) | Enumeration values read as a whole: may stay, as `text-long`. At 255 characters about twenty reason ids fit, and an organization can add reasons. Built (December 16): `text-long`. |
 | `OrderHoldReason.changedByUserIds` (`text-long`) | Split (`order/PurchaseApprovals.js:277-279`), appended (`order/PurchaseRevisions.js:672-679`) | The author join of M5. |
 
 ### JSON holding record ids (D3)

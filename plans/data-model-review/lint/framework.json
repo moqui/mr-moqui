@@ -122,6 +122,7 @@
     "moqui.security.AuthzHistory",
     "moqui.security.CapabilityBundle",
     "moqui.security.CapabilityBundleArtifact",
+    "moqui.security.CapabilityBundleArtifactFilter",
     "moqui.security.CapabilityBundlePermission",
     "moqui.security.ClientPairingCode",
     "moqui.security.DeviceCredential",
@@ -206,12 +207,6 @@
     "moqui.xmpp.XmppFastToken"
   ],
   "violations": [
-    "boolean-suffix moqui.basic.Enumeration.optionIndicator",
-    "bounded-id-list moqui.call.CallQueueEntry.offerUserIds",
-    "bounded-id-list moqui.maps.MapPackage.basemapLayerIds",
-    "bounded-id-list moqui.resource.CollabDocument.editorUserIds",
-    "bounded-id-list moqui.security.CapabilityBundleArtifact.entityFilterSetIds",
-    "oversize-key mysql moqui.basic.LocalizedEntityField 828 utf8mb4 characters",
-    "oversize-key mysql8 moqui.basic.LocalizedEntityField 828 utf8mb4 characters"
+    "boolean-suffix moqui.basic.Enumeration.optionIndicator"
   ]
 }
