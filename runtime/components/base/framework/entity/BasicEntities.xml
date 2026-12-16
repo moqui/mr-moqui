@@ -677,12 +677,8 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="emailFolderId" type="id"><description>The EmailFolder of its account; empty for a message in the
             Outbox (scheduled, held for undo, or failed to send)</description></field>
         <field name="emailIdentityId" type="id"><description>The identity a draft is sent from</description></field>
-        <field name="remoteUid" type="number-integer"><description>The IMAP UID in remoteFolderId, under that folder's
-            remoteUidValidity</description></field>
-        <field name="remoteFolderId" type="id"><description>The folder the message is in on the server, which remoteUid
-            belongs to: emailFolderId once the sync has made a local move there too (push#RemoteChanges), the folder it
-            left until then; empty for a message kept only here</description></field>
-        <field name="remoteUidl" type="text-medium"><description>The POP3 UIDL of a message fetched from a POP3 server</description></field>
+        <!-- Where the message is on the mail server (the IMAP UID and folder, the POP3 UIDL) is EmailMessageRemote's
+            (plans/Data-Model-Review.md K5): only the sync reads and writes it. -->
         <field name="messageDate" type="date-time"><description>The date the mail client sorts by: received for received
             mail, sent for sent mail, the last save of a draft, the time a scheduled message goes out</description></field>
         <field name="isRead" type="text-indicator"/>
@@ -740,8 +736,7 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one" related="moqui.basic.email.EmailServer" short-alias="server"/>
         <relationship type="one" related="moqui.basic.email.EmailAccount" short-alias="account"/>
         <relationship type="one" related="moqui.basic.email.EmailFolder" short-alias="folder"/>
-        <relationship type="one" title="Remote" related="moqui.basic.email.EmailFolder" short-alias="remoteFolder">
-            <key-map field-name="remoteFolderId" related="emailFolderId"/></relationship>
+        <relationship type="one-nofk" related="moqui.basic.email.EmailMessageRemote" short-alias="remote"/>
         <relationship type="one" related="moqui.basic.email.EmailIdentity" short-alias="identity"/>
         <relationship type="many" related="moqui.basic.email.EmailMessageLabel" short-alias="labels">
             <key-map field-name="emailMessageId"/></relationship>
@@ -755,7 +750,6 @@ along with this software (see the LICENSE.md file). If not, see
         <index name="EMAIL_MSG_ROOT"><index-field name="rootEmailMessageId"/></index>
         <index name="EMAIL_MSG_SCHED"><index-field name="statusId"/><index-field name="scheduledSendDate"/></index>
         <index name="EMAIL_MSG_SNOOZE"><index-field name="snoozedThruDate"/></index>
-        <index name="EMAIL_MSG_REMOTE"><index-field name="remoteFolderId"/><index-field name="remoteUid"/></index>
         <index name="EMAIL_MSG_REPLY"><index-field name="inReplyTo"/></index>
         <index name="EMAIL_MSG_CLIENT_REF"><index-field name="fromUserId"/><index-field name="clientRef"/></index>
 
@@ -1269,6 +1263,37 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one" related="moqui.basic.email.EmailAccount" short-alias="account"/>
         <index name="EMAIL_LABEL_ACCT"><index-field name="emailAccountId"/></index>
     </entity>
+    <entity entity-name="EmailMessageRemote" package="moqui.basic.email" use="transactional" cache="never">
+        <description>Where a mail client message is on its account's server, kept by the IMAP and POP3 sync
+            (crates/moqui-mail): the IMAP UID and the folder it belongs to, or the POP3 UIDL. No row, or a row with no
+            UID, is a message the server does not have under a known UID (kept only here, or a local copy waiting for
+            its UID). delete#LocalMessages and detach#LocalMessages remove the row with the message's place. A Java
+            message has none.</description>
+        <field name="emailMessageId" type="id" is-pk="true"/>
+        <field name="remoteFolderId" type="id"><description>The folder the message is in on the server, which remoteUid
+            belongs to: the message's emailFolderId once the sync has made a local move there too (push#RemoteChanges), the
+            folder it left until then; empty for a message kept only here</description></field>
+        <field name="remoteUid" type="number-integer"><description>The IMAP UID in remoteFolderId, under that folder's
+            remoteUidValidity</description></field>
+        <field name="remoteUidl" type="text-medium"><description>The POP3 UIDL of a message fetched from a POP3 server</description></field>
+        <!-- no foreign key: a message is deleted by a clean-up or an older member that does not know this row -->
+        <relationship type="one-nofk" related="moqui.basic.email.EmailMessage" short-alias="message"/>
+        <relationship type="one-nofk" title="Remote" related="moqui.basic.email.EmailFolder" short-alias="remoteFolder">
+            <key-map field-name="remoteFolderId" related="emailFolderId"/></relationship>
+        <index name="EMAIL_MSG_REMOTE"><index-field name="remoteFolderId"/><index-field name="remoteUid"/></index>
+    </entity>
+    <view-entity entity-name="EmailMessageAndRemote" package="moqui.basic.email">
+        <description>A message with where it is on the server (EmailMessageRemote), for the sync's reads: the remote fields
+            are empty for a message with no remote row.</description>
+        <member-entity entity-alias="EMSG" entity-name="moqui.basic.email.EmailMessage"/>
+        <member-entity entity-alias="EMR" entity-name="moqui.basic.email.EmailMessageRemote" join-from-alias="EMSG" join-optional="true">
+            <key-map field-name="emailMessageId"/>
+        </member-entity>
+        <alias-all entity-alias="EMSG"/>
+        <alias name="remoteFolderId" entity-alias="EMR"/>
+        <alias name="remoteUid" entity-alias="EMR"/>
+        <alias name="remoteUidl" entity-alias="EMR"/>
+    </view-entity>
     <entity entity-name="EmailMessageLabel" package="moqui.basic.email" use="transactional" cache="never">
         <field name="emailMessageId" type="id" is-pk="true"/>
         <field name="emailLabelId" type="id" is-pk="true"/>
@@ -1293,14 +1318,10 @@ along with this software (see the LICENSE.md file). If not, see
         <index name="EMAIL_MSG_ATTACH"><index-field name="emailMessageId"/></index>
     </entity>
     <entity entity-name="EmailRule" package="moqui.basic.email" use="transactional" cache="never">
-        <description>A user's rule for received mail: conditionsJson is a list of {field, operator, value} (field from, to,
-            cc, subject, body, hasAttachment, listId, size, or header with a header name; operator contains, is, matches
-            (a regular expression) or startsWith, and greater or less for the size), matched all or any by
-            matchAllEnumId; actionsJson a list of {action, value} (moveToFolder, addLabel, markRead, flag, forwardTo,
-            delete, markSpam, stopProcessing; or an app's action: an EmailRuleAction enumeration whose enumCode is the
-            action and whose optionValue names the service that does it, as Mantle's createRequest). Rules run in sequenceNum
-            order on the account they name, or on all of the owner's when emailAccountId is empty, when the sync stores
-            new Inbox mail and on demand (EmailClientServices.run#EmailRules); stopProcessing ends the run.</description>
+        <description>A user's rule for received mail: its conditions are EmailRuleCondition rows, matched all or any by
+            matchAllEnumId, and its actions EmailRuleAction rows, each in order. Rules run in sequenceNum order on the
+            account they name, or on all of the owner's when emailAccountId is empty, when the sync stores new Inbox mail and
+            on demand (EmailClientServices.run#EmailRules); stopProcessing ends the run.</description>
         <field name="emailRuleId" type="id" is-pk="true"/>
         <field name="ownerUserId" type="id"/>
         <field name="emailAccountId" type="id"><description>Empty for all of the owner's accounts</description></field>
@@ -1308,8 +1329,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="sequenceNum" type="number-integer"/>
         <field name="enabled" type="text-indicator"/>
         <field name="matchAllEnumId" type="id"/>
-        <field name="conditionsJson" type="text-very-long"/>
-        <field name="actionsJson" type="text-very-long"/>
+        <!-- the conditions and actions are EmailRuleCondition and EmailRuleAction rows (plans/Data-Model-Review.md #33) -->
         <!-- matchedCount is EmailRuleUse's: a run of the rules writes the count, the owner the rule (plans/Data-Model-Review.md
             D4, fault T7)
         <field name="matchedCount" type="number-integer"/> -->
@@ -1324,13 +1344,50 @@ along with this software (see the LICENSE.md file). If not, see
             <moqui.basic.EnumerationType description="Email Rule Match" enumTypeId="EmailRuleMatch"/>
             <moqui.basic.Enumeration description="All conditions" enumId="ErmAll" enumTypeId="EmailRuleMatch" sequenceNum="1"/>
             <moqui.basic.Enumeration description="Any condition" enumId="ErmAny" enumTypeId="EmailRuleMatch" sequenceNum="2"/>
-            <!-- the actions an app adds to the rules (EmailClientServices.run#EmailRules): enumCode the action's name in
-                actionsJson, optionValue the service that does it, description its label; none in the framework -->
+            <!-- the actions an app adds to the rules (EmailClientServices.run#EmailRules): enumCode the action's name
+                (EmailRuleAction.actionCode), optionValue the service that does it, description its label; none in the
+                framework -->
             <moqui.basic.EnumerationType description="Email Rule Action (an app's)" enumTypeId="EmailRuleAction"/>
         </seed-data>
     </entity>
     <!-- How often a rule matched, apart from the rule: each run of the rules writes it, under a lock of the rule's row so two
         runs at once count both, and the rule row is written only by its owner (plans/Data-Model-Review.md D4, fault T7). -->
+    <entity entity-name="EmailRuleCondition" package="moqui.basic.email" use="transactional" cache="never">
+        <description>A condition of a rule (EmailRule), in conditionSeq order, written by
+            EmailClientServices.store#EmailRuleLines: fieldCode from, to, cc, subject, body, hasAttachment, listId, size, or
+            header with headerName; operatorCode contains, is, matches (a regular expression) or startsWith, all ignoring
+            case, and greater or less for the size; conditionValue the text compared (Y or N for hasAttachment, bytes or
+            with K or M for the size).</description>
+        <field name="emailRuleId" type="id" is-pk="true"/>
+        <field name="conditionSeq" type="number-integer" is-pk="true"/>
+        <field name="fieldCode" type="text-short"/>
+        <field name="headerName" type="text-medium"/>
+        <field name="operatorCode" type="text-short"/>
+        <field name="conditionValue" type="text-long"/>
+        <!-- no foreign key: a rule is deleted by its account's delete, a merge or a clean-up without it -->
+        <relationship type="one-nofk" related="moqui.basic.email.EmailRule" short-alias="rule"/>
+    </entity>
+    <entity entity-name="EmailRuleAction" package="moqui.basic.email" use="transactional" cache="never">
+        <description>An action of a rule (EmailRule), in actionSeq order, written by
+            EmailClientServices.store#EmailRuleLines: actionCode moveToFolder, addLabel, markRead, flag, forwardTo, delete,
+            markSpam, stopProcessing, or an app's action (an EmailRuleAction enumeration whose enumCode is the code). The
+            folder of a moveToFolder and the label of an addLabel are emailFolderId and emailLabelId when the rule's account
+            has them when it is stored, so a folder or label removed later is found in the rules; else actionValue keeps
+            the name the rule runs by (a rule on all of an owner's accounts, a label made when missing). actionValue is
+            also a forwardTo's addresses and an app action's value.</description>
+        <field name="emailRuleId" type="id" is-pk="true"/>
+        <field name="actionSeq" type="number-integer" is-pk="true"/>
+        <field name="actionCode" type="text-medium"/>
+        <field name="emailFolderId" type="id"/>
+        <field name="emailLabelId" type="id"/>
+        <field name="actionValue" type="text-long"/>
+        <!-- no foreign keys: a rule, a folder or a label is deleted by its account's delete or a clean-up without it -->
+        <relationship type="one-nofk" related="moqui.basic.email.EmailRule" short-alias="rule"/>
+        <relationship type="one-nofk" related="moqui.basic.email.EmailFolder" short-alias="folder"/>
+        <relationship type="one-nofk" related="moqui.basic.email.EmailLabel" short-alias="label"/>
+        <index name="EMAIL_RULE_ACT_FLDR"><index-field name="emailFolderId"/></index>
+        <index name="EMAIL_RULE_ACT_LABEL"><index-field name="emailLabelId"/></index>
+    </entity>
     <entity entity-name="EmailRuleUse" package="moqui.basic.email" use="transactional" cache="never">
         <field name="emailRuleId" type="id" is-pk="true"/>
         <field name="matchedCount" type="number-integer"/>

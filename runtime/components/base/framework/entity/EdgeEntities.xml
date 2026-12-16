@@ -37,6 +37,27 @@ along with this software (see the LICENSE.md file). If not, see
         <index name="EDGE_PAIR_CODE_HASH" unique="true"><index-field name="codeHash"/></index>
     </entity>
 
+    <entity entity-name="ClientPairingCode" package="moqui.security" use="transactional" cache="never">
+        <description>A one-use code that pairs a client with a user (Agent Code's device, link and approval pairing,
+            plans/agent-code/14-Security.md): the shape of EdgePairingCode above, kept here with it since it is the
+            framework's security entity, not the optional component's (plans/Data-Model-Review.md M11). Only its hash is
+            kept; a used or expired code pairs nothing. No code writes it yet.</description>
+        <field name="pairingCodeId" type="id" is-pk="true"/>
+        <field name="codeHash" type="text-medium"/>
+        <field name="kindEnumId" type="id"><description>CpcDevice, CpcLink, CpcApproval</description></field>
+        <field name="userId" type="id"/>
+        <field name="scopeText" type="text-long"/>
+        <field name="accessEnumId" type="id"/>
+        <field name="label" type="text-long"/>
+        <field name="createdDate" type="date-time"/>
+        <field name="expireDate" type="date-time"/>
+        <field name="usedDate" type="date-time"/>
+        <field name="usedByLoginKey" type="text-medium"/>
+        <field name="attempts" type="number-integer"/>
+        <relationship type="one-nofk" related="moqui.security.UserAccount"/>
+        <index name="CLIENT_PAIR_CODE_HASH" unique="true"><index-field name="codeHash"/></index>
+    </entity>
+
     <entity entity-name="EdgeClient" package="moqui.edge" use="transactional" cache="never">
         <description>A local node paired with this edge node, by its instance id. keyFingerprint is the SHA-256 of the
             public key of the client certificate it paired with (hex): a link is taken only from that key, while statusId

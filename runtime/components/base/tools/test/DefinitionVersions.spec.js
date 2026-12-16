@@ -8,9 +8,9 @@ function removeDefinition() {
     const wasDisabled = ec.artifactExecution.disableAuthz()
     try {
         for (const entityName of [
-            "moqui.report.DefinitionReference",
-            "moqui.report.DefinitionVersion",
-            "moqui.report.Definition"
+            "moqui.report.ReportDefinitionReference",
+            "moqui.report.ReportDefinitionVersion",
+            "moqui.report.ReportDefinition"
         ])
             ec.entity.find(entityName).condition("definitionId", ID).deleteAll()
     } finally {

@@ -568,6 +568,7 @@ fn policy_rows_read_from_the_database_and_a_bad_one_is_a_never_rule() {
         ("-1", "", "", "AgamNever"),
     ] {
         let mut row = facade.make_value("moqui.agent.AgentToolPolicy").unwrap();
+        row.set("agentToolPolicyId", Value::string(format!("POL{sequence}")));
         row.set("agentId", Value::string("pol"));
         row.set("sequenceNum", Value::string(sequence));
         if !pattern.is_empty() {
@@ -596,6 +597,53 @@ fn policy_rows_read_from_the_database_and_a_bad_one_is_a_never_rule() {
     assert!(!policy.rule_for(write.spec()).offered);
     let read = TestRead::default();
     assert_eq!(policy.rule_for(read.spec()).mode, ApprovalMode::Policy);
+}
+
+#[test]
+fn a_swap_of_two_rules_changes_which_decides() {
+    let facade = moqui_core::testing::open();
+    let place = |id: &str, sequence: i64| {
+        let mut row = facade
+            .find("moqui.agent.AgentToolPolicy")
+            .unwrap()
+            .eq("agentToolPolicyId", Value::string(id))
+            .disable_authz()
+            .one()
+            .unwrap()
+            .unwrap();
+        row.set("sequenceNum", Value::I64(sequence));
+        row.update(&facade).unwrap();
+    };
+    for (id, sequence, pattern, mode) in [
+        ("SWAP_A", 1, "test_*", "AgamNever"),
+        ("SWAP_B", 2, "test_read", "AgamPolicy"),
+    ] {
+        let mut row = facade.make_value("moqui.agent.AgentToolPolicy").unwrap();
+        row.set("agentToolPolicyId", Value::string(id));
+        row.set("agentId", Value::string("swap"));
+        row.set("sequenceNum", Value::I64(sequence));
+        row.set("toolPattern", Value::string(pattern));
+        row.set("approvalModeEnumId", Value::string(mode));
+        row.create(&facade).unwrap();
+    }
+    let read = TestRead::default();
+    let before = ToolPolicy::load(&facade, "swap").unwrap().rule_for(read.spec());
+    assert_eq!(
+        (before.offered, before.sequence),
+        (false, Some(1)),
+        "the pattern first in order decides"
+    );
+    // the reorder's way (the unique place is the database's, AgentToolPolicies.spec.js): past the last place first,
+    // then into the places traded
+    place("SWAP_A", 3);
+    place("SWAP_B", 1);
+    place("SWAP_A", 2);
+    let after = ToolPolicy::load(&facade, "swap").unwrap().rule_for(read.spec());
+    assert_eq!(
+        (after.offered, after.mode, after.sequence),
+        (true, ApprovalMode::Policy, Some(1)),
+        "the exact rule now first decides"
+    );
 }
 
 #[test]

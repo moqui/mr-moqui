@@ -297,10 +297,13 @@ feature("an import, rules, the remote change queue and a sync whose server is no
         const remoteInbox = ec.entity.find("moqui.basic.email.EmailFolder").condition("emailAccountId", remote)
             .condition("folderKindEnumId", "EfkInbox").one().emailFolderId
         const kept = ec.entity.makeValue("moqui.basic.email.EmailMessage")
-        kept.setFields({ emailMessageId: "MCR1", emailAccountId: remote, emailFolderId: remoteInbox, remoteFolderId: remoteInbox,
-            remoteUid: 7, statusId: "ES_RECEIVED", subject: "Remote", messageId: "<mcr1@example.com>", isRead: "N",
-            messageDate: new Date() }, true, null, null)
+        kept.setFields({ emailMessageId: "MCR1", emailAccountId: remote, emailFolderId: remoteInbox, statusId: "ES_RECEIVED",
+            subject: "Remote", messageId: "<mcr1@example.com>", isRead: "N", messageDate: new Date() }, true, null, null)
         kept.create()
+        // where the server has it (EmailMessageRemote)
+        const keptRemote = ec.entity.makeValue("moqui.basic.email.EmailMessageRemote")
+        keptRemote.setFields({ emailMessageId: "MCR1", remoteFolderId: remoteInbox, remoteUid: 7 }, true, null, null)
+        keptRemote.create()
         mail("set#MessageFlags", { emailMessageId: "MCR1", read: true })
         const queued = ec.entity.find("moqui.basic.email.EmailRemoteChange").condition("emailAccountId", remote).list()
         // the push the change started after its commit may hold the account's sync lock for a moment
@@ -338,6 +341,70 @@ feature("an import, rules, the remote change queue and a sync whose server is no
         liveSyncs == 0
         due.failedCount >= 0
         stillQueued == 1
+    },
+})
+
+// A rule's conditions and actions are rows (EmailRuleCondition, EmailRuleAction; plans/Data-Model-Review.md #33): stored in
+// order in the normal form the services give, matched as the rule's JSON was (a header named as the field, sizes, any of), and
+// read back as lists; a folder or label kept by id is found in the rules once it is gone. A message's place on the server
+// (EmailMessageRemote) goes with a delete forever.
+feature("a rule's conditions and actions as rows, matched as they were, and a removed label found in its rule", {
+    when() {
+        user("mailRuleOwner")
+        ec.user.internalLoginUser("mailRuleOwner")
+        const local = mail("create#EmailAccount", { emailAddress: "rules@example.com", accountName: "Rules" }).emailAccountId
+        const folderOf = (kind) => ec.entity.find("moqui.basic.email.EmailFolder").condition("emailAccountId", local)
+            .condition("folderKindEnumId", kind).one().emailFolderId
+        const inbox = folderOf("EfkInbox"), archive = folderOf("EfkArchive")
+        const label = mail("create#EmailLabel", { emailAccountId: local, labelName: "Billing" }).emailLabelId
+        const put = (id, offset, fields) => {
+            const row = ec.entity.makeValue("moqui.basic.email.EmailMessage")
+            row.setFields(Object.assign({ emailMessageId: id, emailAccountId: local, emailFolderId: inbox, statusId: "ES_RECEIVED",
+                messageDate: new Date(base + offset * 1000), isRead: "N", hasAttachment: "N", messageSize: 100 }, fields), true, null, null)
+            row.create()
+        }
+        put("MCRR1", 1, { subject: "Invoice 9 is due", fromAddress: "billing@acme.example" })
+        put("MCRR2", 2, { subject: "Lunch", fromAddress: "ada@friends.example", headersString: "X-Tag: Yes\r\nSubject: Lunch" })
+        put("MCRR3", 3, { subject: "Pictures", fromAddress: "bob@friends.example", messageSize: 3 * 1048576 })
+        put("MCRR4", 4, { subject: "Hello", fromAddress: "carol@friends.example" })
+        const ruleId = mail("create#EmailRule", { ruleName: "Any of three", emailAccountId: local, matchAllEnumId: "ErmAny",
+            conditionList: [{ field: "subject", operator: "startsWith", value: "invoice" }, { field: "X-Tag", operator: "is", value: "yes" },
+                { field: "size", operator: "greater", value: "2M" }],
+            actionList: [{ action: "moveToFolder", value: "Archive" }, { action: "addLabel", value: "billing" }, { action: "forwardTo", value: "x@example.com" }] }).emailRuleId
+        const conditionRows = Array.from(ec.entity.find("moqui.basic.email.EmailRuleCondition").condition("emailRuleId", ruleId).orderBy("conditionSeq").list())
+        const actionRows = Array.from(ec.entity.find("moqui.basic.email.EmailRuleAction").condition("emailRuleId", ruleId).orderBy("actionSeq").list())
+        const tested = mail("test#EmailRule", { emailRuleId: ruleId, emailFolderId: inbox })
+        const found = mail("find#EmailRules").ruleList.find((rule) => rule.emailRuleId == ruleId)
+        // the label goes: its rule still names it, and says it is gone
+        mail("delete#EmailLabel", { emailLabelId: label })
+        const naming = ec.entity.find("moqui.basic.email.EmailRuleAction").condition("emailLabelId", label).count()
+        const after = mail("find#EmailRules").ruleList.find((rule) => rule.emailRuleId == ruleId)
+        // a message the server has, deleted forever: its remote row goes with it
+        const remote = ec.entity.makeValue("moqui.basic.email.EmailMessageRemote")
+        remote.setFields({ emailMessageId: "MCRR4", remoteFolderId: inbox, remoteUid: 4 }, true, null, null)
+        remote.create()
+        call("org.moqui.mail.EmailClientServices.delete#LocalMessages", { emailMessageIdList: ["MCRR4"] })
+        const remoteLeft = ec.entity.find("moqui.basic.email.EmailMessageRemote").condition("emailMessageId", "MCRR4").count()
+        mail("delete#EmailRule", { emailRuleId: ruleId })
+        const linesLeft = ec.entity.find("moqui.basic.email.EmailRuleCondition").condition("emailRuleId", ruleId).count() +
+            ec.entity.find("moqui.basic.email.EmailRuleAction").condition("emailRuleId", ruleId).count()
+        return { archive, label, conditionRows, actionRows, tested, found, naming, after, remoteLeft, linesLeft }
+    },
+    then({ archive, label, conditionRows, actionRows, tested, found, naming, after, remoteLeft, linesLeft }) {
+        conditionRows.map((row) => [row.conditionSeq, row.fieldCode, row.headerName ?? null, row.operatorCode, row.conditionValue]).join("|") ==
+            "1,subject,,startsWith,invoice|2,header,X-Tag,is,yes|3,size,,greater,2M"
+        actionRows.map((row) => [row.actionCode, row.emailFolderId ?? "", row.emailLabelId ?? "", row.actionValue ?? ""]).join("|") ==
+            `moveToFolder,${archive},,|addLabel,,${label},|forwardTo,,,x@example.com`
+        tested.matchList.map((match) => match.emailMessageId).join(",") == "MCRR3,MCRR2,MCRR1"
+        found.conditionList[1].field == "header"
+        found.conditionList[1].header == "X-Tag"
+        found.actionList.map((action) => action.value).join(",") == `${archive},${label},x@example.com`
+        !found.actionList.some((action) => action.missing)
+        naming == 1
+        after.actionList[1].missing == true
+        !after.actionList[0].missing
+        remoteLeft == 0
+        linesLeft == 0
     },
 })
 

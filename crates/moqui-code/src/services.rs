@@ -143,12 +143,12 @@ fn update_settings(parameters: &Parameters, facade: &EntityFacade) -> Out {
     };
     let written = match kind.as_str() {
         "client" => settings::set_client(patch),
-        "server" | "policy" => crate::support::in_tx(facade, settings::SETTING, || {
+        "server" | "policy" => crate::support::in_tx(facade, settings::PREFERENCE, || {
             for (name, value) in patch {
                 if kind == "server" {
                     settings::set_server(facade, name, value, &user_id)?;
                 } else {
-                    settings::set_policy(facade, name, value)?;
+                    settings::set_policy(facade, name, value, &user_id)?;
                 }
             }
             Ok(())

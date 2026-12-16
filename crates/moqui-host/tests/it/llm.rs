@@ -42,7 +42,7 @@ const DATA: &str = r#"<entity-facade-xml type="seed">
     <moqui.llm.LlmFeatureBinding featureId="transcribe" modelId="gate-local-stt" reasoningLevel="none"/>
     <moqui.agent.AgentToolExposure toolName="gate_find_enums" serviceName="org.moqui.impl.BasicServices.find#Enumeration"
         title="Find enumerations" lockVersion="1"/>
-    <moqui.agent.AgentToolPolicy agentId="assist" sequenceNum="90" toolPattern="gate_*" classificationEnumId="AgclRead"/>
+    <moqui.agent.AgentToolPolicy agentToolPolicyId="ASSIST_90" agentId="assist" sequenceNum="90" toolPattern="gate_*" classificationEnumId="AgclRead"/>
 </entity-facade-xml>"#;
 
 fn get(address: std::net::SocketAddr, auth: &str, path: &str) -> (u16, String) {

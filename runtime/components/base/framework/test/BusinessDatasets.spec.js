@@ -515,13 +515,13 @@ feature("an alias of a log index or of a business document needs the source's ow
                 ],
                 ["bds-own-closed", "BDS_CLOSED_USER", Object.assign({indexName: "otel_logs", timeField: "timestamp"}, everyLine)]
             ])
-                make("moqui.report.Definition", {
+                make("moqui.report.ReportDefinition", {
                     definitionId,
                     definitionType: "dataset",
                     title: definitionId,
                     userGroupId: "BDS_STEWARD",
                     bodyJson: JSON.stringify(body),
-                    ownerId,
+                    ownerUserId: ownerId,
                     readOnly: "N",
                     versionNumber: 1
                 })
@@ -630,7 +630,7 @@ feature(
             const expression = create({datasetId: "bds-own-expression", rowFilterParameters: {groupField: "enumCode OR 1=1"}})
             const kept = sys(() =>
                 ec.entity
-                    .find("moqui.report.Definition")
+                    .find("moqui.report.ReportDefinition")
                     .condition("definitionId", "in", ["bds-other-sales", "bds-own-expression"])
                     .count()
             )

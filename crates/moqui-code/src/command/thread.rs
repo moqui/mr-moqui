@@ -177,7 +177,8 @@ fn max_runtime_mode(call: &Call<'_>) -> String {
     crate::settings::policy_value(call.facade, "limits.maxRuntimeMode")
         .as_str()
         .and_then(runtime_mode_enum)
-        .unwrap_or("AgrmFull")
+        // a policy that names no mode allows the least, never the most
+        .unwrap_or("AgrmReadOnly")
         .to_string()
 }
 
@@ -254,15 +255,10 @@ fn create(call: &mut Call<'_>) -> Result<Outcome, CommandError> {
         None => row.set_sequenced_id_primary(facade).map_err(|err| failed(&err))?,
     }
     let thread_id = text_of(&row, "conversationId").unwrap_or_default();
+    // projects come with their code (AgentProject is in plans/agent-code/AgentCodeEntities.design.xml until then), so a
+    // thread names none
     if let Some(project_id) = call.text("projectId") {
-        let exists = facade
-            .find("moqui.agent.code.AgentProject")
-            .and_then(|find| find.eq("projectId", Value::string(&project_id)).disable_authz().count())
-            .map_err(|err| failed(&err))?;
-        if exists == 0 {
-            return Err(CommandError::not_found(format!("there is no project {project_id}")));
-        }
-        row.set("projectId", Value::string(project_id));
+        return Err(CommandError::not_found(format!("there is no project {project_id}")));
     }
     let title = call.text("title");
     if let Some(title) = &title {

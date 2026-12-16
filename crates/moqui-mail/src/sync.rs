@@ -66,7 +66,7 @@ use super::inbound::{
     connect_tcp, folder_kind, is_loopback, name_attribute, plain_allowed, plain_refused, run_stored_ecas, stamp_millis,
     use_tls, wrap_tls, Net, Pop3, StoreSettings, StoredMessage,
 };
-use super::store::{self, parse_message, update_fields, Placement, MESSAGE};
+use super::store::{self, parse_message, update_fields, Placement, MESSAGE, MESSAGE_REMOTE, REMOTE};
 use moqui_core::context::ExecutionContext;
 use moqui_core::entity::{Condition, EntityFacade, EntityValue};
 use moqui_core::service::util::{field_text, now_millis, param_text, take_errors_string};
@@ -2079,7 +2079,7 @@ fn local_rows_into(
     out: &mut HashMap<u32, LocalRow>,
 ) -> Result<(), LibError> {
     let mut find = facade
-        .find(MESSAGE)?
+        .find(MESSAGE_REMOTE)?
         .eq("remoteFolderId", Value::string(folder_id))
         .condition(Condition::is_not_null("remoteUid"));
     if let Some(condition) = condition {
@@ -2153,7 +2153,7 @@ fn local_rows_in(
 /// The lowest UID kept in a folder, where the server's state of the kept messages is read from.
 fn lowest_uid(facade: &EntityFacade, folder_id: &str) -> Result<Option<u32>, LibError> {
     let rows = facade
-        .find(MESSAGE)?
+        .find(MESSAGE_REMOTE)?
         .eq("remoteFolderId", Value::string(folder_id))
         .condition(Condition::is_not_null("remoteUid"))
         .select_field("remoteUid")
@@ -2208,7 +2208,7 @@ fn decide(session: &mut Session<'_>, folder: &FolderInfo, message_id: &str) -> R
     }
     let rows = session
         .facade
-        .find(MESSAGE)?
+        .find(MESSAGE_REMOTE)?
         .eq("emailAccountId", Value::string(&session.account.id))
         .eq("messageId", Value::string(message_id))
         .select_field("emailMessageId")
@@ -2349,7 +2349,7 @@ fn sync_folder(
         force_new(session.facade, || {
             session
                 .facade
-                .find(MESSAGE)?
+                .find(REMOTE)?
                 .eq("remoteFolderId", Value::string(&folder.id))
                 .condition(Condition::is_not_null("remoteUid"))
                 .update_all([("remoteUid".to_string(), Value::Null)])
@@ -3349,7 +3349,7 @@ fn pop_sync(
         .uidl()
         .map_err(|err| SyncFailure::Connect(format!("POP3 UIDL on {}: {}", server.host, err.message())))?;
     let known: HashSet<String> = facade
-        .find(MESSAGE)
+        .find(MESSAGE_REMOTE)
         .and_then(|find| {
             find.eq("emailAccountId", Value::string(&account.id))
                 .condition(Condition::is_not_null("remoteUidl"))

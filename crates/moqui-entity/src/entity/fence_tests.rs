@@ -223,3 +223,27 @@ fn a_cleared_thread_is_not_fenced_and_a_late_guard_drop_is_harmless() {
     drop(again);
     assert!(!active());
 }
+
+#[test]
+fn a_named_lock_row_lock_is_allowed_by_its_scope_not_by_the_entity() {
+    // the read fence lets a provider call's quota lock through (LlmQuota) and no other scope; a preview refuses it, as
+    // it refuses the agent's own records, and takes any other
+    assert!(check_lock("LlmQuota").is_ok());
+    let read = enter("tool data");
+    assert!(check_lock("LlmQuota").is_ok());
+    let refused = check_lock("CallLimit").unwrap_err();
+    assert!(
+        refused.message().contains("lock CallLimit of moqui.server.NamedLock"),
+        "{refused}"
+    );
+    assert!(
+        check_write("moqui.server.NamedLock", "create").is_err(),
+        "the entity itself is not allowed"
+    );
+    drop(read);
+    let sim = enter_sim("the preview of approval A1");
+    assert!(check_lock("LlmQuota").is_err());
+    assert!(check_lock("CallLimit").is_ok());
+    drop(sim);
+    assert!(!active());
+}

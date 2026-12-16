@@ -360,7 +360,7 @@ fn postgres_report_authorization_cursor_counters_and_definitions() {
         "grand average must come from all observations, not group averages"
     );
 
-    let tx = entity.transactions_for("moqui.report.Definition").unwrap();
+    let tx = entity.transactions_for("moqui.report.ReportDefinition").unwrap();
     let dataset = parameters(
         json!({"definition":{"id":"report-fixture-dataset","type":"dataset","title":"Fixture","userGroupId":"REPORT_VIEW","body":{"documentType":"ReportFixture","timeField":"_timestamp","contextFilters":[{"field":"enumTypeId","contextKey":"userId"}],"fieldDefaults":{"enumId":{"lookup":{"entityName":"moqui.basic.Enumeration","keyField":"enumId","displayField":"description"}},"sequenceNum":{"unit":"count","decimals":0}}}}}),
     );
@@ -607,7 +607,7 @@ fn postgres_report_authorization_cursor_counters_and_definitions() {
             .iter()
             .next()
             .unwrap()
-            .get("state")
+            .get("stateCode")
             .and_then(Value::as_str)
             .unwrap()
             .to_owned();
@@ -642,12 +642,12 @@ fn postgres_report_authorization_cursor_counters_and_definitions() {
         let _fixture = context.disable_authz();
         row(
             &entity,
-            "moqui.report.Definition",
-            json!({"definitionId":"legacy-shared-alert","definitionType":"alert","title":"Legacy shared alert","bodyJson":legacy_body.to_string(),"ownerId":"EX_JOHN_DOE","userGroupId":"REPORT_VIEW","versionNumber":1,"readOnly":"N"}),
+            "moqui.report.ReportDefinition",
+            json!({"definitionId":"legacy-shared-alert","definitionType":"alert","title":"Legacy shared alert","bodyJson":legacy_body.to_string(),"ownerUserId":"EX_JOHN_DOE","userGroupId":"REPORT_VIEW","versionNumber":1,"readOnly":"N"}),
         );
         row(
             &entity,
-            "moqui.report.DefinitionVersion",
+            "moqui.report.ReportDefinitionVersion",
             json!({"definitionId":"legacy-shared-alert","versionNumber":1,"bodyJson":json!({"type":"alert","title":"Legacy shared alert","body":legacy_body}).to_string()}),
         );
     }
@@ -895,7 +895,7 @@ fn verify_saved_runtime_pills_and_csv(
         "alias":{"title":"Scoped telemetry alias","visualization":"stat","time":{"from":"2026-01-01T00:00:00Z","thru":"2027-01-01T00:00:00Z"},"queries":[{"datasetId":"scoped-telemetry-fixture","queryString":"body:\"scope fixture\"","aggs":{"rows":{"value_count":{"field":"body"}}}}]}
     },"layout":{"type":"autoGrid"}}});
     let saved = entity
-        .transactions_for("moqui.report.Definition")
+        .transactions_for("moqui.report.ReportDefinition")
         .unwrap()
         .run(TransactionAttribute::UseOrBegin, None, || {
             report::save_definition(context, &service(), &parameters(json!({"definition":definition})))
@@ -1086,7 +1086,7 @@ fn verify_git_sync(context: &moqui_core::context::ExecutionContext, entity: &Ent
     let file = "git://report-sync/dash/synced-dash.json";
     let save = |definition: Json| {
         entity
-            .transactions_for("moqui.report.Definition")
+            .transactions_for("moqui.report.ReportDefinition")
             .unwrap()
             .run(TransactionAttribute::UseOrBegin, None, || {
                 report::save_definition(context, &service(), &parameters(json!({"definition":definition})))
@@ -1143,7 +1143,7 @@ fn verify_git_sync(context: &moqui_core::context::ExecutionContext, entity: &Ent
     let second = "git://report-sync/dash/synced-two.json";
     assert!(resource.location_bytes(second).unwrap().is_some());
     entity
-        .transactions_for("moqui.report.Definition")
+        .transactions_for("moqui.report.ReportDefinition")
         .unwrap()
         .run(TransactionAttribute::UseOrBegin, None, || {
             report::delete_definition(context, &service(), &parameters(json!({"definitionId":"synced-two"})))
@@ -1158,13 +1158,13 @@ fn verify_git_sync(context: &moqui_core::context::ExecutionContext, entity: &Ent
     // A definition this sync wrote is deleted when its file is removed in git; an untracked one is only listed.
     {
         let _storage = context.disable_authz();
-        let mut untracked = entity.make_value("moqui.report.Definition").unwrap();
+        let mut untracked = entity.make_value("moqui.report.ReportDefinition").unwrap();
         for (name, value) in [
             ("definitionId", "untracked-dash"),
             ("definitionType", "dashboard"),
             ("title", "Untracked"),
             ("bodyJson", r#"{"folder":"Synced","panels":{}}"#),
-            ("ownerId", "EX_JOHN_DOE"),
+            ("ownerUserId", "EX_JOHN_DOE"),
             ("readOnly", "N"),
         ] {
             untracked.set(name, moqui_lib::object::Value::string(value));

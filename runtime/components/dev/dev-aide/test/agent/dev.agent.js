@@ -29,8 +29,8 @@ const restore = (location) => {
     else file.putText(kept[location])
 }
 const setting = (name, value) => {
-    const row = ec.entity.makeValue("moqui.dev.DevAideSetting")
-    row.setFields({ settingName: name, settingValue: value }, true, null, null)
+    const row = ec.entity.makeValue("moqui.server.InstancePreference")
+    row.setFields({ settingKey: "devaide." + name, preferenceValue: value }, true, null, null)
     row.createOrUpdate()
 }
 const make = (entityName, fields) => {
@@ -165,7 +165,7 @@ agentSpec({
         setting("siteComponents", SITE)
     },
     cleanup() {
-        ec.entity.find("moqui.dev.DevAideSetting").condition("settingName", "siteComponents").deleteAll()
+        ec.entity.find("moqui.server.InstancePreference").condition("settingKey", "devaide.siteComponents").deleteAll()
         ec.artifactExecution.enableAuthz()
     },
     tasks: [

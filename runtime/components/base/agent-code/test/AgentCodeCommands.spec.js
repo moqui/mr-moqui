@@ -2,14 +2,21 @@
 // a command writes its thread, a change and a receipt in one transaction, and the same commandId answers the stored
 // receipt again and writes nothing; another user's thread is not found to them, and a user with no AgentCodeUse is
 // refused. A client setting is checked against the schema before it is stored, and a server setting needs
-// AgentCodeAdmin.
+// AgentCodeAdmin. Server settings and policies are instance preferences (plans/Data-Model-Review.md M4, #23): rows
+// code.server.<name> and code.policy.<name>, with who changed them, checked against the schema again when read.
 // Run: ./moq test agent-code --spec AgentCodeCommands
 const CMD = "org.moqui.code.CommandServices.dispatch#Command"
 const SET = "org.moqui.code.SettingsServices."
 const OWNER = "AGENT_CODE_SPEC_OWNER"
 const OTHER = "AGENT_CODE_SPEC_OTHER"
 const STRANGER = "AGENT_CODE_SPEC_STRANGER"
+const ADMIN = "AGENT_CODE_SPEC_ADMIN"
+const ADMIN_GROUP = "AGENT_CODE_SPEC_ADMINS"
+const PREFERENCE = "moqui.server.InstancePreference"
+const FETCH_KEY = "code.server.automaticGitFetchInterval"
+const POLICY_KEY = "code.policy.limits.maxRuntimeMode"
 const THREAD = "agcspec-thread-1"
+const THREAD2 = "agcspec-thread-2"
 
 function sys(run) {
     const wasDisabled = ec.artifactExecution.disableAuthz()
@@ -49,10 +56,11 @@ function as(userId, name, parameters) {
 function clean() {
     sys(() => {
         for (const entity of ["moqui.agent.code.AgentCodeChange", "moqui.agent.code.AgentConversationUser"])
-            ec.entity.find(entity).condition("conversationId", THREAD).deleteAll()
+            ec.entity.find(entity).condition("conversationId", "in", [THREAD, THREAD2]).deleteAll()
         ec.entity.find("moqui.agent.code.AgentCodeCommand").condition("commandId", "like", "agcspec-%").deleteAll()
-        ec.entity.find("moqui.agent.AgentConversation").condition("conversationId", THREAD).deleteAll()
+        ec.entity.find("moqui.agent.AgentConversation").condition("conversationId", "in", [THREAD, THREAD2]).deleteAll()
         ec.entity.find("moqui.security.UserPreference").condition("userId", OWNER).condition("preferenceKey", "like", "code.%").deleteAll()
+        ec.entity.find(PREFERENCE).condition("settingKey", "in", [FETCH_KEY, POLICY_KEY]).deleteAll()
     })
 }
 
@@ -61,6 +69,22 @@ spec({
         makeUser(OWNER, "AGENT_CODE_USERS")
         makeUser(OTHER, "AGENT_CODE_USERS")
         makeUser(STRANGER, null)
+        sys(() => {
+            if (ec.entity.find("moqui.security.UserGroup").condition("userGroupId", ADMIN_GROUP).count() == 0) {
+                const group = ec.entity.makeValue("moqui.security.UserGroup")
+                group.setFields({userGroupId: ADMIN_GROUP, description: "Spec Agent Code and settings administrators"}, true, null, null)
+                group.create()
+                for (const userPermissionId of ["AgentCodeUse", "AgentCodeAdmin", "ADMIN_SETTINGS_MANAGE"]) {
+                    const grant = ec.entity.makeValue("moqui.security.UserGroupPermission")
+                    grant.setFields({userGroupId: ADMIN_GROUP, userPermissionId, fromDate: ec.user.nowTimestamp}, true, null, null)
+                    grant.setSequencedIdPrimary()
+                    grant.create()
+                }
+            }
+        })
+        // the users group gives the services, the spec group the permissions
+        makeUser(ADMIN, "AGENT_CODE_USERS")
+        makeUser(ADMIN, ADMIN_GROUP)
         clean()
     },
     cleanupSpec() {
@@ -110,6 +134,69 @@ feature("a client setting is checked against the schema, and a server setting ne
         server.errors != ""
         read.result.settings.boringSidebarEnabled == true
         read.result.settings.appearanceContrast == 100
+    }
+})
+
+feature("a server setting and a policy are instance preference rows, and a stored value the schema does not take is passed over", {
+    when() {
+        const pref = settingKey => sys(() => ec.entity.find(PREFERENCE).condition("settingKey", settingKey).useCache(false).one())
+        const stored = as(ADMIN, SET + "update#Settings", {kind: "server", patch: {automaticGitFetchInterval: 60}})
+        const policy = as(ADMIN, SET + "update#Settings", {kind: "policy", patch: {"limits.maxRuntimeMode": "read-only"}})
+        const fetchRow = pref(FETCH_KEY)?.getMap()
+        const policyRow = pref(POLICY_KEY)?.getMap()
+        const read = as(OWNER, SET + "get#Settings", {kind: "server"})
+        // the instance settings take any JSON in a registered preference: Agent Code checks it again when it reads it
+        const cleared = as(ADMIN, SET + "update#Settings", {kind: "server", patch: {automaticGitFetchInterval: null}})
+        const gone = pref(FETCH_KEY) == null
+        const generic = "org.moqui.admin.ConfigurationServices.store#InstancePreference"
+        const notJson = as(ADMIN, generic, {settingKey: FETCH_KEY, value: "sixty", expectedRevision: "", reason: "spec"})
+        const wrongType = as(ADMIN, generic, {settingKey: FETCH_KEY, value: '"wide"', expectedRevision: "", reason: "spec"})
+        const passedOver = as(OWNER, SET + "get#Settings", {kind: "server"})
+        return {stored, policy, fetchRow, policyRow, read, cleared, gone, notJson, wrongType, passedOver}
+    },
+    then({stored, policy, fetchRow, policyRow, read, cleared, gone, notJson, wrongType, passedOver}) {
+        stored.errors == ""
+        policy.errors == ""
+        fetchRow.preferenceValue == "60"
+        fetchRow.changedByUserId == ADMIN
+        fetchRow.changedDate != null
+        policyRow.preferenceValue == '"read-only"'
+        read.result.settings.automaticGitFetchInterval == 60
+        cleared.errors == ""
+        gone
+        notJson.result.reasonCode == "VALUE_INVALID"
+        wrongType.errors == ""
+        wrongType.result.applied == true
+        passedOver.result.settings.automaticGitFetchInterval == 30
+    }
+})
+
+feature("a policy is written through Agent Code alone, and a stored one the schema does not take allows the least", {
+    when() {
+        const generic = as(ADMIN, "org.moqui.admin.ConfigurationServices.store#InstancePreference", {
+            settingKey: POLICY_KEY,
+            value: '"auto"',
+            expectedRevision: "",
+            reason: "spec"
+        })
+        // a row the schema does not take, as a direct write or an older member could leave it
+        sys(() => {
+            const row = ec.entity.makeValue(PREFERENCE)
+            row.setFields({settingKey: POLICY_KEY, preferenceValue: '"wide"'}, true, null, null)
+            row.createOrUpdate()
+        })
+        const above = as(OWNER, CMD, {
+            command: {type: "thread.create", commandId: "agcspec-create-3", threadId: THREAD2, runtimeMode: "approval-required"}
+        })
+        const lowest = as(OWNER, CMD, {
+            command: {type: "thread.create", commandId: "agcspec-create-4", threadId: THREAD2, runtimeMode: "read-only"}
+        })
+        return {generic, above, lowest}
+    },
+    then({generic, above, lowest}) {
+        generic.result.reasonCode == "NOT_REGISTERED"
+        above.errors.includes("above the limit")
+        lowest.errors == ""
     }
 })
 

@@ -672,7 +672,7 @@ along with this software (see the LICENSE.md file). If not, see
         registered by seed data of the component that reads it: a preference (editable Y, its value an InstancePreference row
         when one is set, else the conf attribute it names, else its default) or a deployment configuration value shown read
         only (editable N, a conf attribute). The registration fixes the type, allowed values, limits and
-        default; there is no unregistered key, JSON or code value, and a secret is never a preference: a setting marked
+        default; there is no unregistered key or code value, JSON only where the registration says so, and a secret is never a preference: a setting marked
         secret, or whose property name reads as one, is never returned, only whether it is set. -->
     <entity entity-name="InstanceSetting" package="moqui.server" use="configuration" cache="true">
         <field name="settingKey" type="id-long" is-pk="true"><description>Stable, dotted: the area and the setting
@@ -686,7 +686,8 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="allowedValues" type="text-long"><description>Comma separated, for a choice</description></field>
         <field name="minValue" type="number-integer"><description>The least whole number</description></field>
         <field name="maxValue" type="number-integer"><description>The greatest whole number</description></field>
-        <field name="maxLength" type="number-integer"><description>The longest text (255 when empty, never more)</description></field>
+        <field name="maxLength" type="number-integer"><description>The longest text or JSON (255 when empty; text never more than
+            4,000, JSON never more than 100,000)</description></field>
         <field name="defaultValue" type="text-medium"><description>The value with no preference and no conf property</description></field>
         <field name="propertyName" type="text-medium"><description>The conf attribute by its selector
             (webapp-list/webapp[webroot]@http-host), or a process property or environment variable, that holds the value of a
@@ -718,14 +719,20 @@ along with this software (see the LICENSE.md file). If not, see
             <moqui.basic.Enumeration description="Choice" enumId="IsvChoice" enumTypeId="InstanceSettingValueType" sequenceNum="4"/>
             <moqui.basic.Enumeration description="Locale" enumId="IsvLocale" enumTypeId="InstanceSettingValueType" sequenceNum="5"/>
             <moqui.basic.Enumeration description="Time zone" enumId="IsvTimeZone" enumTypeId="InstanceSettingValueType" sequenceNum="6"/>
+            <moqui.basic.Enumeration description="JSON" enumId="IsvJson" enumTypeId="InstanceSettingValueType" sequenceNum="7"/>
         </seed-data>
     </entity>
     <entity entity-name="InstancePreference" package="moqui.server" use="configuration" cache="true">
         <description>The value of a registered instance preference (InstanceSetting, editable Y): text as its type reads it,
             with who changed it, when and why. Its revision is lastUpdatedStamp; the audit log keeps each value, and a
-            removal is recorded there by the service. No row means the conf property or the registered default.</description>
+            removal is recorded there by the service. No row means the conf property or the registered default. A component
+            that owns its settings (Agent Code's code.server.* and code.policy.*, Dev AIDE's devaide.*) writes its own rows
+            through its own services, which check the value against its own schema, and reads them back the same way; its
+            registrations are JSON or text preferences an administrator also sees in the instance settings. A registration
+            marked disabled holds state a component made for itself (code.environment.id), which no settings service lists
+            or changes.</description>
         <field name="settingKey" type="id-long" is-pk="true"/>
-        <field name="preferenceValue" type="text-medium" enable-audit-log="true"/>
+        <field name="preferenceValue" type="text-very-long" enable-audit-log="true"/>
         <field name="changeReason" type="text-medium"/>
         <field name="changedByUserId" type="id"/>
         <field name="changedDate" type="date-time"/>

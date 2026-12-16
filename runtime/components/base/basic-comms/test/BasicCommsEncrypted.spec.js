@@ -353,10 +353,10 @@ function prepareDefault() {
             ec.entity.find(entity).condition("userId", "in", [A, C, D, E, X]).deleteAll()
         }
         // the direct rooms of an earlier run are not found again: each run starts with none of C, D or E
-        for (const who of [C, D, E]) {
-            ec.entity.find("moqui.chat.ChatRoom").condition("roomTypeEnumId", "CrtDirect")
-                .condition(ec.entity.conditionFactory.makeCondition("directKey", "like", "%" + who + "%")).updateAll({directKey: null})
-        }
+        const earlier = Array.from(ec.entity.find("moqui.chat.ChatRoomMember").condition("userId", "in", [C, D, E])
+            .selectField("chatRoomId").list()).map((row) => row.chatRoomId)
+        if (earlier.length) ec.entity.find("moqui.chat.ChatRoom").condition("roomTypeEnumId", "CrtDirect")
+            .condition("chatRoomId", "in", earlier).updateAll({directKeyHash: null})
     })
     for (const u of [A, D, E, X]) cryptoDevice(u)
 }
@@ -379,19 +379,24 @@ feature("a new direct or private room is encrypted when everyone in it has a dev
         ec.user.internalLoginUser(username(A))
         const switched = json("createDirect", {userIds: E, encrypted: "true"})
         const afterSwitch = json("createDirect", {userIds: E})
-        // a second encrypted room of the same people (two makes at once on two servers): the oldest is answered
+        // a second encrypted room of the same people (a writer that did not wait for the lock): the unique index refuses
+        // it, and the open answers the first
         const twin = sys(() => {
             const first = ec.entity.find("moqui.chat.ChatRoom").condition("chatRoomId", switched.chatRoomId).one()
             const row = ec.entity.makeValue("moqui.chat.ChatRoom")
             row.setSequencedIdPrimary()
-            row.setFields({roomTypeEnumId: "CrtDirect", visibilityEnumId: "CrvMembers", directKey: first.directKey, encrypted: "Y",
+            row.setFields({roomTypeEnumId: "CrtDirect", visibilityEnumId: "CrvMembers", directKeyHash: first.directKeyHash, encrypted: "Y",
                 createdByUserId: A, createdDate: new Date(Date.now() + 1000), lastEventSeq: 0, lastEventDate: ec.user.nowTimestamp}, true, null, null)
-            row.create()
-            return row.chatRoomId
+            try {
+                ec.transaction.runRequireNew(10, "spec twin direct room", () => row.create())
+                return "made"
+            } catch (e) {
+                ec.message.clearErrors()
+                return "refused"
+            }
         })
         ec.user.internalLoginUser(username(A))
         const withTwin = json("createDirect", {userIds: E})
-        sys(() => ec.entity.find("moqui.chat.ChatRoom").condition("chatRoomId", twin).updateAll({directKey: null}))
         // the encrypted direct room is answered after a device of theirs went
         sys(() => ec.entity.find("moqui.chat.ChatDevice").condition("userId", D).updateAll({revokedDate: ec.user.nowTimestamp}))
         const afterRevoke = as(A, SCREEN, {roomTypeEnumId: "direct", memberUserIdList: [D]})
@@ -425,7 +430,7 @@ feature("a new direct or private room is encrypted when everyone in it has a dev
         plainAgain.chatRoomId == plainFirst.chatRoomId && plainAgain.encrypted == false
         switched.encrypted == true && switched.created == true && switched.chatRoomId != plainFirst.chatRoomId && stored.switched == true
         afterSwitch.chatRoomId == switched.chatRoomId && afterSwitch.encrypted == true
-        twin != switched.chatRoomId && withTwin.chatRoomId == switched.chatRoomId
+        twin == "refused" && withTwin.chatRoomId == switched.chatRoomId
         afterRevoke.chatRoomId == direct.chatRoomId && afterRevoke.encrypted == true
         bitE.encrypted == true
         bitD.encrypted == false

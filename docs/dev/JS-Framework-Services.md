@@ -320,6 +320,7 @@ The files directly under `org/moqui` hold the interfaces that have kept their Ja
 | `EmailClientServices.count#UnreadEmail` | `userId` → `unreadCount`, `unreadThreadCount`, `accountCountMap` |
 | `EmailClientServices.import#EmailMessages` | `emailFolderId*`, `file`, `fileList`, `location` or `messageText` → `importedCount`, `duplicateCount`, `failedCount` (`.eml` and `.mbox`) |
 | `EmailClientServices.run#EmailRules` | `emailAccountId`, `emailFolderId`, `emailRuleId`, `dryRun` → `matchedCount`, `actionCount`, `matchList` |
+| `EmailClientServices.create#EmailRule`, `update#EmailRule`, `find#EmailRules` | `ruleName`, `emailAccountId`, `matchAllEnumId`, `conditionList` of `{field, operator, value, header}`, `actionList` of `{action, value}` (or `conditionsJson`, `actionsJson` text) → `emailRuleId`; `ruleList`. The lists are kept as `EmailRuleCondition` and `EmailRuleAction` rows; a component's own rules (demo data) write them with `store#EmailRuleLines`, authorization disabled |
 
 `EmailClientServices` has about ninety services: folders and labels, identities, rules, out of office, text blocks, saved searches, OAuth sign-in of accounts ([Mail-OAuth](../interfaces/Mail-OAuth.md)), scheduled send and snooze jobs, and the change log the clients sync from. Read `runtime/components/base/framework/service/org/moqui/mail/EmailClientServices.xml`.
 

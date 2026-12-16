@@ -23,7 +23,7 @@ const D = P + "D"
 const NODE = "transcript-spec-node"
 const SESSION = "moqui.call.CallSession"
 const LEG = "moqui.call.CallLeg"
-const CONSENT = "moqui.call.CallTranscriptConsent"
+const CONSENT = "moqui.call.CallNoticeConsent"
 const ENDPOINT = "transcript-spec-away"
 const STT = "transcript-spec-stt"
 const TTS = "transcript-spec-tts"
@@ -234,12 +234,12 @@ feature("a host keeps a transcript: every leg told who keeps it, held for an ack
         return on(() => withConf("calls/transcript@ack-required", "true", () => {
             const byMember = captions(B, "start#CallTranscript", theCall)
             const started = captions(A, "start#CallTranscript", theCall)
-            const consents = rows(CONSENT, {callSessionId: theCall.callSessionId})
+            const consents = rows(CONSENT, {noticeKindEnumId: "CnkTranscript", callSessionId: theCall.callSessionId})
             const seenByB = captions(B, "get#CaptionState", theCall)
             const acked = captions(B, "ack#TranscriptNotice", theCall)
             const withdrawn = captions(B, "withdraw#TranscriptConsent", theCall)
             const again = captions(B, "ack#TranscriptNotice", theCall)
-            const history = rows("moqui.call.CallTranscriptConsentHistory", {callSessionId: theCall.callSessionId})
+            const history = rows("moqui.call.CallNoticeConsentHistory", {noticeKindEnumId: "CnkTranscript", callSessionId: theCall.callSessionId})
             const stranger = captions(C, "ack#TranscriptNotice", theCall)
             const kept = sys(() => ec.entity.find("moqui.call.CallCaptions").condition("callSessionId", theCall.callSessionId).one())
             return {byMember, started, consents, seenByB, acked, withdrawn, again, history, stranger, kept}
@@ -266,6 +266,11 @@ feature("a host keeps a transcript: every leg told who keeps it, held for an ack
         again.myConsent.withdrawn == false
         history.length == 1
         history[0].withdrawnDate != null
+        history[0].callNoticeConsentId == consents.find(c => c.callLegId == history[0].callLegId).callNoticeConsentId
+        history[0].callRecordingId == null
+        consents.every(c => c.callRecordingId == null && c.transcriptStartedDate != null)
+        // the transcript's key: the session, the leg and the turning on
+        consents.every(c => c.noticeKey.startsWith("transcript:" + c.callSessionId + ":" + c.callLegId + ":") && /:\d+$/.test(c.noticeKey))
         stranger.reasonCode == "notFound"
         kept.transcriptOn == "Y"
         kept.transcriptUserId == A
@@ -287,7 +292,7 @@ feature("a phone leg hears the transcript's tone and acknowledges with 1", {
                 callLegId: leg.callLegId}))
             const again = sys(() => call("org.moqui.call.CallCaptionServices.ack#LegTranscriptNotice", {callSessionId: theCall.callSessionId,
                 callLegId: leg.callLegId}))
-            const consent = rows(CONSENT, {callSessionId: theCall.callSessionId, callLegId: leg.callLegId})[0]
+            const consent = rows(CONSENT, {noticeKindEnumId: "CnkTranscript", callSessionId: theCall.callSessionId, callLegId: leg.callLegId})[0]
             const kept = captions(A, "get#CaptionState", theCall)
             // the phone hangs up: it no longer holds the transcript
             sys(() => {
@@ -330,7 +335,7 @@ feature("a caption is the transcript's only while its leg allows it, and a withd
                 legTypeEnumId: "CltWeb", statusId: "ClsAnswered", answeredDate: ec.user.nowTimestamp})
             sys(() => call("org.moqui.call.CallCaptionServices.note#TranscriptChange", {callSessionId: theCall.callSessionId,
                 change: "legBound", callLegId: rejoined.callLegId}))
-            const carried = rows(CONSENT, {callSessionId: theCall.callSessionId, callLegId: rejoined.callLegId})[0]
+            const carried = rows(CONSENT, {noticeKindEnumId: "CnkTranscript", callSessionId: theCall.callSessionId, callLegId: rejoined.callLegId})[0]
             const heldState = captions(A, "get#CaptionState", theCall)
             const afterRejoin = store(rejoined.callLegId, false)
             const again = captions(B, "ack#TranscriptNotice", theCall)
@@ -369,8 +374,8 @@ feature("one key 1 answers the notice the phone heard last; a recording's withdr
                 change: "legBound", callLegId: leg.callLegId}))
             const recording = as(A, "org.moqui.call.CallRecordingServices.start#Recording", theCall)
             const callRecordingId = recording.callRecordingId
-            const recordingConsent = () => rows("moqui.call.CallRecordingConsent", {callRecordingId, callLegId: leg.callLegId})[0]
-            const transcriptConsent = () => rows(CONSENT, {callSessionId: theCall.callSessionId, callLegId: leg.callLegId})[0]
+            const recordingConsent = () => rows("moqui.call.CallNoticeConsent", {callRecordingId, callLegId: leg.callLegId})[0]
+            const transcriptConsent = () => rows(CONSENT, {noticeKindEnumId: "CnkTranscript", callSessionId: theCall.callSessionId, callLegId: leg.callLegId})[0]
             // the transcript's tone first, the recording's after it
             sys(() => {
                 for (const [row, secondsAgo] of [[transcriptConsent(), 20], [recordingConsent(), 10]]) {
@@ -402,11 +407,11 @@ feature("one key 1 answers the notice the phone heard last; a recording's withdr
                 legTypeEnumId: "CltWeb", statusId: "ClsAnswered", answeredDate: ec.user.nowTimestamp})
             sys(() => call("org.moqui.call.CallRecordingServices.note#CallChange", {callSessionId: theCall.callSessionId,
                 change: "legBound", callLegId: rejoined.callLegId}))
-            const carried = rows("moqui.call.CallRecordingConsent", {callRecordingId, callLegId: rejoined.callLegId})[0]
+            const carried = rows("moqui.call.CallNoticeConsent", {callRecordingId, callLegId: rejoined.callLegId})[0]
             const held = sys(() => ec.entity.find("moqui.call.CallRecording").condition("callRecordingId", callRecordingId).one())
             as(A, "org.moqui.call.CallRecordingServices.stop#Recording", {callRecordingId})
             sys(() => {
-                for (const entity of ["moqui.call.CallRecordingConsentHistory", "moqui.call.CallRecordingConsent"])
+                for (const entity of ["moqui.call.CallNoticeConsentHistory", "moqui.call.CallNoticeConsent"])
                     ec.entity.find(entity).condition("callRecordingId", callRecordingId).deleteAll()
                 ec.entity.find("moqui.call.CallRecording").condition("callRecordingId", callRecordingId).deleteAll()
             })
@@ -419,6 +424,7 @@ feature("one key 1 answers the notice the phone heard last; a recording's withdr
         first.transcript.ackDate == null
         second.transcript.ackMethodEnumId == "CamDtmf"
         carried.withdrawnDate != null
+        carried.noticeKindEnumId == "CnkRecording"
         held.pauseReason == "withdrawn"
     }
 })

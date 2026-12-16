@@ -365,14 +365,28 @@ const millis = value =>
 // screen path, org.moqui.impl.ScreenServices). Another user's schedule is not answered, whatever id is asked.
 function findScreenSchedules(p) {
     signedIn()
+    // a report schedule (one with a moqui.report.ReportSchedule) is list#Schedules', not one of these
+    const ownIds = Array.from(
+        ec.entity.find(SCHEDULE).condition("userId", ec.user.userId).selectField("screenScheduledId").disableAuthz().list()
+    ).map(row => row.screenScheduledId)
+    const reportIds = ownIds.length
+        ? Array.from(
+              ec.entity
+                  .find("moqui.report.ReportSchedule")
+                  .condition("screenScheduledId", "in", ownIds)
+                  .selectField("screenScheduledId")
+                  .disableAuthz()
+                  .list()
+          ).map(row => row.screenScheduledId)
+        : []
     let find = ec.entity
         .find(SCHEDULE)
         .condition("userId", ec.user.userId)
-        .condition("reportDefinitionId", "is-null", null)
         .orderBy("screenPath,screenScheduledId")
         .limit(SCREEN_SCHEDULE_MAX)
         .disableAuthz()
     if (text(p.screenScheduledId)) find = find.condition("screenScheduledId", text(p.screenScheduledId))
+    if (reportIds.length) find = find.condition("screenScheduledId", "not-in", reportIds)
     const schedules = Array.from(find.list())
     const findIds = Array.from(new Set(schedules.map(row => row.formListFindId).filter(Boolean)))
     const descriptions = {}

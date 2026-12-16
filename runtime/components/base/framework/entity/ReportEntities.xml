@@ -1,31 +1,35 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <entities xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-entity-definition.xsd">
-    <entity entity-name="Definition" package="moqui.report" use="configuration" cache="never">
+    <!-- The report definitions (plans/data-model-review/Framework-Content.md 6.5, #14): Definition, DefinitionVersion and
+        DefinitionReference until December 2026, renamed for their domain so the bare name stays free. -->
+    <entity entity-name="ReportDefinition" package="moqui.report" use="configuration" cache="never">
         <field name="definitionId" type="id-long" is-pk="true"/>
         <field name="definitionType" type="text-short"/>
         <field name="title" type="text-medium"/>
         <field name="bodyJson" type="text-very-long"/>
-        <field name="ownerId" type="id"/>
+        <field name="ownerUserId" type="id"/>
         <field name="userGroupId" type="id"/>
         <field name="component" type="text-medium"/>
         <field name="readOnly" type="text-indicator"/>
         <field name="versionNumber" type="number-integer"/>
-        <relationship type="one" related="moqui.security.UserAccount"><key-map field-name="ownerId" related="userId"/></relationship>
+        <relationship type="one" related="moqui.security.UserAccount"><key-map field-name="ownerUserId" related="userId"/></relationship>
         <relationship type="one" related="moqui.security.UserGroup"/>
     </entity>
-    <entity entity-name="DefinitionVersion" package="moqui.report" use="transactional" cache="never">
+    <entity entity-name="ReportDefinitionVersion" package="moqui.report" use="transactional" cache="never">
         <field name="definitionId" type="id-long" is-pk="true"/>
         <field name="versionNumber" type="number-integer" is-pk="true"/>
         <field name="bodyJson" type="text-very-long"/>
         <field name="note" type="text-long"/>
-        <field name="changedBy" type="id"/>
-        <field name="changedDate" type="date-time"/>
-        <relationship type="one" related="moqui.report.Definition"/>
+        <field name="createdByUserId" type="id"><description>The version's author</description></field>
+        <field name="createdDate" type="date-time"/>
+        <relationship type="one" related="moqui.report.ReportDefinition"/>
+        <relationship type="one-nofk" title="CreatedBy" related="moqui.security.UserAccount">
+            <key-map field-name="createdByUserId" related="userId"/></relationship>
     </entity>
-    <entity entity-name="DefinitionReference" package="moqui.report" use="configuration" cache="never">
+    <entity entity-name="ReportDefinitionReference" package="moqui.report" use="configuration" cache="never">
         <field name="definitionId" type="id-long" is-pk="true"/>
         <field name="referencedId" type="id-long" is-pk="true"/>
-        <relationship type="one" related="moqui.report.Definition"/>
+        <relationship type="one" related="moqui.report.ReportDefinition"/>
         <index name="REPORT_REF_TARGET"><index-field name="referencedId"/></index>
     </entity>
     <!-- A business dataset's admission (BOSS impl-insights P3, INS-03; crates/moqui-report/src/business.rs): a dataset
@@ -82,13 +86,44 @@
         "Report delivery"): the recipients of a business schedule, each run of it and each recipient's own outcome. No row
         holds a report's content: an occurrence and a delivery are evidence (who, when, which version, what state and safe
         reason), and a recipient's report is rendered again as that recipient when they ask for it. -->
+    <!-- A business report schedule's own facts (plans/data-model-review/Framework-Content.md 2.7, K5): an extension of
+        the legacy ScreenScheduled, which keeps the timing, output and the paused switch its runner reads for every
+        schedule. A screen schedule with no row here is a plain one (a saved list's delivery). -->
+    <entity entity-name="ReportSchedule" package="moqui.report" use="configuration" cache="never">
+        <description>The report facts of a ScreenScheduled that delivers a report definition (crates/moqui-report:
+            schedule.rs, delivery.rs).</description>
+        <field name="screenScheduledId" type="id" is-pk="true"/>
+        <field name="reportDefinitionId" type="id-long"/>
+        <field name="reportOwnerUserId" type="id"><description>The owner the report is rendered as</description></field>
+        <field name="deliveryMode" type="text-short"><description>Empty for an owner-mode schedule (create#Schedule),
+            personal (the owner alone) or group (owner-equivalent recipients, each sent their own message), set by
+            store#Schedule and never by its caller</description></field>
+        <field name="recipientCap" type="number-integer"><description>The most recipients a group schedule delivers to, at
+            most the instance preference report.groupRecipientCeiling</description></field>
+        <field name="pausedReason" type="text-short"><description>Why the schedule is paused other than by its owner:
+            owner-disabled (pause#OwnedSchedules, or a run that found its owner inactive) or transfer-pending
+            (transfer#DefinitionOwner, until the new owner resumes it)</description></field>
+        <field name="versionNumber" type="number-integer"><description>The revision store#Schedule, pause#Schedule and a
+            transfer advance; a stale expectedRevision is refused</description></field>
+        <!-- one-nofk: the legacy saved-find services delete a ScreenScheduled without knowing this row -->
+        <relationship type="one-nofk" related="moqui.screen.ScreenScheduled"/>
+        <relationship type="one-nofk" title="ReportOwner" related="moqui.security.UserAccount">
+            <key-map field-name="reportOwnerUserId" related="userId"/></relationship>
+        <index name="REPORT_SCHEDULE_OWNER"><index-field name="reportOwnerUserId"/></index>
+        <index name="REPORT_SCHEDULE_DEF"><index-field name="reportDefinitionId"/></index>
+    </entity>
     <entity entity-name="ReportScheduleRecipient" package="moqui.report" use="configuration" cache="never">
         <description>A recipient of a business report schedule (store#Schedule): a user, or a user group whose members in
-            date are expanded at each run. Each must pass check#ReportAudience at save and again at each run.</description>
-        <field name="screenScheduledId" type="id" is-pk="true"/>
-        <field name="recipientKind" type="text-short" is-pk="true"><description>user or group</description></field>
-        <field name="recipientId" type="id" is-pk="true"/>
+            date are expanded at each run; exactly one of userId and userGroupId. Each must pass check#ReportAudience at
+            save and again at each run.</description>
+        <field name="reportScheduleRecipientId" type="id" is-pk="true"/>
+        <field name="screenScheduledId" type="id" not-null="true"/>
+        <field name="userId" type="id"/>
+        <field name="userGroupId" type="id"/>
         <relationship type="one" related="moqui.screen.ScreenScheduled"/>
+        <relationship type="one-nofk" related="moqui.security.UserAccount"/>
+        <relationship type="one-nofk" related="moqui.security.UserGroup"/>
+        <index name="REPORT_RCPT_SCHEDULE"><index-field name="screenScheduledId"/></index>
     </entity>
     <entity entity-name="ReportOccurrence" package="moqui.report" use="transactional" cache="never">
         <description>One run of a business report schedule: a cron occurrence (its key the schedule and the cron instant, so
@@ -151,35 +186,39 @@
     <entity entity-name="AlertInstance" package="moqui.report" use="transactional" cache="never">
         <field name="definitionId" type="id-long" is-pk="true"/>
         <field name="seriesId" type="id-long" is-pk="true"/>
-        <field name="state" type="text-short"/>
-        <field name="stateSince" type="date-time"/>
-        <field name="lastEvaluated" type="date-time"/>
+        <field name="stateCode" type="text-short"><description>The engine's: Normal, Pending, Firing</description></field>
+        <field name="stateDate" type="date-time"/>
+        <field name="lastEvaluatedDate" type="date-time"/>
         <field name="previouslyFiring" type="text-indicator"/>
         <field name="labelsJson" type="text-long"/>
         <!-- Consecutive successful evaluations without this series; at the rule's pruneAfterMissing (default 10) it is removed.
-            Repeat delivery is per notification group, in AlertNotification.lastSent. -->
+            Repeat delivery is per notification group, in AlertNotification.lastSentDate. -->
         <field name="missingCount" type="number-integer"/>
         <!-- The reading the state came from at the last evaluation, read through get#AlertState by the rule's owner and, for a
             business rule, a recipient whose scope is the owner's. -->
         <field name="lastValue" type="number-float"/>
-        <relationship type="one" related="moqui.report.Definition"/>
+        <relationship type="one" related="moqui.report.ReportDefinition"/>
     </entity>
     <entity entity-name="AlertRuleLock" package="moqui.report" use="transactional" cache="never">
-        <field name="definitionId" type="id-long" is-pk="true"/><field name="lastEvaluated" type="date-time"/>
+        <field name="definitionId" type="id-long" is-pk="true"/><field name="lastEvaluatedDate" type="date-time"/>
         <!-- An evaluator claims the rule briefly, runs its query and deliveries outside any lock, and writes state back
             only while it still holds this claim. The database clock determines when the lease expires. -->
         <field name="leaseToken" type="text-medium"/><field name="leaseExpireDate" type="date-time"/>
-        <relationship type="one" related="moqui.report.Definition"/>
+        <relationship type="one" related="moqui.report.ReportDefinition"/>
     </entity>
     <entity entity-name="AlertNotification" package="moqui.report" use="transactional" cache="never">
-        <field name="definitionId" type="id-long" is-pk="true"/><field name="contactId" type="id-long" is-pk="true"/><field name="groupId" type="id-long" is-pk="true"/>
-        <field name="firstPending" type="date-time"/><field name="lastSent" type="date-time"/>
+        <description>The evaluator's state of one notification group of an alert rule for one contact point: at most one
+            row for a rule, contact and group (the unique index).</description>
+        <field name="alertNotificationId" type="id" is-pk="true"/>
+        <field name="definitionId" type="id-long" not-null="true"/><field name="contactId" type="id-long" not-null="true"/><field name="groupId" type="id-long" not-null="true"/>
+        <field name="firstPendingDate" type="date-time"/><field name="lastSentDate" type="date-time"/>
         <field name="stateHash" type="id-long"/><field name="lastSentHash" type="id-long"/><field name="payloadJson" type="text-very-long"/>
-        <!-- The send under way (crates/moqui-report/src/alert.rs notify): when it was claimed on the wall clock,
-            committed before the send and cleared after it. A claim older than the send bound was left by an evaluator
-            that stopped mid-send, and the group is sent again. -->
-        <field name="sendingSince" type="date-time"/>
-        <relationship type="one" related="moqui.report.Definition"/>
+        <!-- The send under way (crates/moqui-report/src/alert.rs notify): until when it is claimed, the claim's wall clock
+            time plus the send bound, committed before the send and cleared after it. A claim past it was left by an
+            evaluator that stopped mid-send, and the group is sent again. -->
+        <field name="leaseExpireDate" type="date-time"/>
+        <relationship type="one" related="moqui.report.ReportDefinition"/>
+        <index name="ALERT_NOTIFY_UNIQUE" unique="true"><index-field name="definitionId"/><index-field name="contactId"/><index-field name="groupId"/></index>
     </entity>
     <entity entity-name="AlertRecipientDelivery" package="moqui.report" use="transactional" cache="never">
         <description>One recipient's last outcome for one notification group of a business alert rule on one channel
@@ -194,13 +233,13 @@
         <field name="groupId" type="id-long"/>
         <field name="userId" type="id"/>
         <field name="stateHash" type="id-long"/>
-        <field name="alertState" type="text-short"/>
+        <field name="stateCode" type="text-short"><description>The alert state told</description></field>
         <field name="statusId" type="id"/>
         <field name="reasonCode" type="text-short"/>
         <field name="scopeHash" type="text-medium"/>
         <field name="attemptCount" type="number-integer"/>
         <field name="attemptDate" type="date-time"/>
-        <relationship type="one" related="moqui.report.Definition"/>
+        <relationship type="one" related="moqui.report.ReportDefinition"/>
         <relationship type="one" related="moqui.security.UserAccount"/>
         <relationship type="one" title="ReportDelivery" related="moqui.basic.StatusItem"/>
         <index name="ALERT_DLV_UNIQUE" unique="true"><index-field name="definitionId"/><index-field name="channel"/><index-field name="groupId"/><index-field name="userId"/></index>

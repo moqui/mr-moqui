@@ -469,7 +469,7 @@ feature("a saved document is scheduled as its workbook: an Excel file with its d
         ec.artifactExecution.disableAuthz()
         for (const occurrence of ec.entity.find("moqui.report.ReportOccurrence").condition("screenScheduledId", asDefault.id).list())
             ec.entity.find("moqui.report.ReportRecipientDelivery").condition("occurrenceId", occurrence.occurrenceId).deleteAll()
-        for (const entity of ["moqui.report.ReportOccurrence", "moqui.screen.ScreenScheduledLock", "moqui.screen.ScreenScheduled"])
+        for (const entity of ["moqui.report.ReportOccurrence", "moqui.screen.ScreenScheduledLock", "moqui.report.ReportSchedule", "moqui.screen.ScreenScheduled"])
             ec.entity.find(entity).condition("screenScheduledId", asDefault.id).deleteAll()
         ec.resource.getLocationReference(location).delete()
         ec.artifactExecution.enableAuthz()

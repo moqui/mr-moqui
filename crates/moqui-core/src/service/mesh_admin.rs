@@ -1637,8 +1637,8 @@ pub fn guarded_write(entity_name: &str) -> bool {
 ///   message (refused, so none starts a run unmarked) (the framework's own queueing writes the job rows with the mark
 ///   kept, [`FrameworkWrites`]);
 /// - what holds code or scripts: a wiki space (`allowScriptPages`), the database resources (files written only through
-///   the resource facade, which checks their names), agent code policies, project scripts and webhooks, git branch
-///   rules, pipeline schedules and webhooks, report definition versions, email rules and system message hooks;
+///   the resource facade, which checks their names), instance preferences (Agent Code's policies among them), git
+///   branch rules, pipeline schedules and webhooks, report definition versions, email rules and system message hooks;
 /// - the nontransactional entities that grant access or run later: drives, their members and shares, wiki space users,
 ///   git repositories and their mirrors and leases, CI environments, runner pools, runners and secrets, deployments,
 ///   external data sources (credentials), a managed instance's actions and its recovery and sealed shares, and a
@@ -1677,8 +1677,8 @@ pub const GUARDED_ENTITIES: &[&str] = &[
     "LlmApiClient",
     "AgentMcpOAuthClient",
     "AgentMcpOAuthGrant",
-    // links and shares that let someone in, and the bridges that carry chat out
-    "AgentGuestShare",
+    // links and shares that let someone in, and the bridges that carry chat out (agent-code's AgentGuestShare returns
+    // here from plans/agent-code/AgentCodeEntities.design.xml with its code)
     "ChatInviteLink",
     "CallLink",
     "ChatBridge",
@@ -1741,14 +1741,15 @@ pub const GUARDED_ENTITIES: &[&str] = &[
     "WikiSpace",
     "DbResource",
     "DbResourceFile",
-    "AgentCodePolicy",
-    "AgentProjectScript",
-    "AgentWebhook",
+    // instance preferences, Agent Code's policies among them (M4, #23)
+    "InstancePreference",
     "GitBranchRule",
     "GitPipelineSchedule",
     "GitWebhook",
-    "DefinitionVersion",
+    "ReportDefinitionVersion",
     "EmailRule",
+    "EmailRuleCondition",
+    "EmailRuleAction",
     "SystemMessageHook",
 ];
 

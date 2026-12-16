@@ -692,6 +692,7 @@ fn a_destructive_call_asks_and_an_approval_of_an_older_exposure_runs_nothing() {
         &bed.facade,
         "moqui.agent.AgentToolPolicy",
         &[
+            ("agentToolPolicyId", "ASSIST_1"),
             ("agentId", "assist"),
             ("sequenceNum", "1"),
             ("toolPattern", "enum_delete"),
@@ -925,7 +926,12 @@ fn a_user_facts_provider_adds_its_facts_to_the_prefix() {
 }
 
 fn policy(bed: &Bed, sequence: &str, fields: &[(&str, &str)]) {
-    let mut all = vec![("agentId", "assist"), ("sequenceNum", sequence)];
+    let id = format!("ASSIST_{sequence}");
+    let mut all = vec![
+        ("agentToolPolicyId", id.as_str()),
+        ("agentId", "assist"),
+        ("sequenceNum", sequence),
+    ];
     all.extend_from_slice(fields);
     row(&bed.facade, "moqui.agent.AgentToolPolicy", &all);
 }
