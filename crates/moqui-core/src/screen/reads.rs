@@ -24,7 +24,8 @@
 //! - **Actions** read when they find, set and loop, and call services whose verb or definition only reads. A script
 //!   reads when it uses `ec` for nothing else and calls nothing that writes by its name.
 //!
-//! The parents of a screen above its app are not looked at: their actions run with every page the user opens.
+//! The root of a screen's app and the screens above it are not looked at: their actions run with every page of the app that the
+//! user opens, the one in front of them too, whatever its parameters.
 
 use std::sync::LazyLock;
 
@@ -38,8 +39,8 @@ use crate::context::ExecutionContextFactory;
 
 /// How deep a screen is followed into what it loads.
 const DEPTH: u32 = 4;
-/// The screens of a path above the app: the webroot and the apps root.
-const ABOVE_APP: usize = 2;
+/// The screens of a path whose actions every page of an app runs: the webroot, the apps root and the app's own.
+const OF_EVERY_PAGE: usize = 3;
 
 /// Children of a screen that a render of it does not run.
 const NOT_RENDERED: [&str; 8] = [
@@ -162,7 +163,7 @@ impl Reads<'_> {
         if !info.extra_path.is_empty() || info.file_resource.is_some() {
             return Ok(false);
         }
-        for above in info.path_defs.iter().skip(ABOVE_APP) {
+        for above in info.path_defs.iter().skip(OF_EVERY_PAGE) {
             for actions in [&above.always_actions, &above.pre_actions].into_iter().flatten() {
                 if !self.node(&MNode::parse_text(&above.location, &actions.xml)?, path, depth)? {
                     return Ok(false);
@@ -239,8 +240,14 @@ impl Reads<'_> {
             "dynamic-container" | "dynamic-options" => self.path(&join(path, &attribute("transition")), depth - 1)?,
             _ => true,
         };
+        // why a screen does not count, for its author
+        let not = |why: &str| {
+            let at = node.source().map(|source| format!("{source:?}")).unwrap_or_default();
+            tracing::debug!("{path} does not only read: {name} {} {why} {at}", attribute("name"));
+            Ok(false)
+        };
         if !only {
-            return Ok(false);
+            return not("");
         }
         // the scripts of other files that it takes functions of
         let mut libraries = Vec::new();
@@ -253,11 +260,11 @@ impl Reads<'_> {
             scripts = scripts && reading_script(value, &mut libraries);
         });
         if !scripts || !node.with_text(|text| reading_script(text.unwrap_or_default(), &mut libraries)) {
-            return Ok(false);
+            return not("calls what may write");
         }
         for library in libraries {
             if !self.library(&library, depth)? {
-                return Ok(false);
+                return not(&library);
             }
         }
         for ask in asks {
