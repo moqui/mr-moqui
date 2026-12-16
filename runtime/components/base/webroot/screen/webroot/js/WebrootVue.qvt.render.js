@@ -4823,7 +4823,7 @@
               ], 4))
             }
         } },
-        "m-chat-assist-card": { hash: "f13c1945", make: function (Vue) {
+        "m-chat-assist-card": { hash: "8cfeaaa9", make: function (Vue) {
             const { toDisplayString: _toDisplayString, createElementVNode: _createElementVNode, createTextVNode: _createTextVNode, openBlock: _openBlock, createElementBlock: _createElementBlock, createCommentVNode: _createCommentVNode, renderList: _renderList, Fragment: _Fragment, resolveComponent: _resolveComponent, createBlock: _createBlock, createVNode: _createVNode, normalizeClass: _normalizeClass } = Vue
 
             return function render(_ctx, _cache) {
@@ -5026,20 +5026,29 @@
                         }, _toDisplayString(_ctx.error), 1))
                       : _createCommentVNode("", true)
                   ], 2))
-                : (_ctx.card && _ctx.card.canViewRun)
+                : (_ctx.card && (_ctx.card.canViewRun || _ctx.card.pictures))
                   ? (_openBlock(), _createElementBlock("div", {
                       key: 1,
                       class: "m-assist-card-run"
                     }, [
-                      _createVNode(_component_q_btn, {
-                        flat: "",
-                        "no-caps": "",
-                        dense: "",
-                        size: "sm",
-                        label: _ctx.labels.assistViewRun,
-                        class: "m-assist-view-run",
-                        onClick: _ctx.viewRun
-                      }, null, 8, ["label", "onClick"])
+                      (_ctx.card.pictures)
+                        ? (_openBlock(), _createElementBlock("div", {
+                            key: 0,
+                            class: "m-assist-card-pictures text-caption"
+                          }, _toDisplayString(_ctx.card.pictures), 1))
+                        : _createCommentVNode("", true),
+                      (_ctx.card.canViewRun)
+                        ? (_openBlock(), _createBlock(_component_q_btn, {
+                            key: 1,
+                            flat: "",
+                            "no-caps": "",
+                            dense: "",
+                            size: "sm",
+                            label: _ctx.labels.assistViewRun,
+                            class: "m-assist-view-run",
+                            onClick: _ctx.viewRun
+                          }, null, 8, ["label", "onClick"]))
+                        : _createCommentVNode("", true)
                     ]))
                   : _createCommentVNode("", true)
             }

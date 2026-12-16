@@ -4296,7 +4296,7 @@ along with this software (see the LICENSE.md file). If not, see
             put over XMPP, under the upload root (xmpp-server/upload@root, attach#Upload), is deleted when no other chat file is on
             it, with the XmppUpload rows of its location (SEC-COM-14). The text of a voice note (CallTranscript) goes too. The XmppUpload rows made to serve this chat file to
             XMPP clients (get#AttachmentUrls) go either way, so no upload URL outlives it. Its JPEG rendition, poster and playable variant, under the
-            chat root, goes too.</description>
+            chat root, goes too, and so do the pictures of it an agent was given (AgentArtifact.chatAttachmentId).</description>
         <in-parameters><parameter name="chatAttachmentId" required="true"/></in-parameters>
         <actions><script><![CDATA[
             const file = ec.entity.find('moqui.chat.ChatAttachment').condition('chatAttachmentId', chatAttachmentId).disableAuthz().one()
@@ -4307,6 +4307,14 @@ along with this software (see the LICENSE.md file). If not, see
             ec.entity.find('moqui.xmpp.XmppUpload').condition('chatAttachmentId', chatAttachmentId).disableAuthz().deleteAll()
             // the text of a voice note (transcribe#VoiceNote) goes with it
             ec.entity.find('moqui.call.CallTranscript').condition('chatAttachmentId', chatAttachmentId).disableAuthz().deleteAll()
+            // the pictures of it an agent was given with a message (moqui-llm chat_pictures.rs): the conversation's line says
+            // that the picture is gone
+            for (const artifact of ec.entity.find('moqui.agent.AgentArtifact').condition('chatAttachmentId', chatAttachmentId).disableAuthz().list()) {
+                const parts = ec.entity.find('moqui.agent.AgentArtifactPart').condition('artifactId', artifact.artifactId).disableAuthz()
+                for (const part of parts.list()) if (part.fileLocation) ec.resource.getLocationReference(part.fileLocation).delete()
+                parts.deleteAll()
+                artifact.delete()
+            }
             // what the media helper kept of it under media@variant-location, named by its version, so while it is there (a
             // host with chat media: moqui-host)
             if (ec.factory.hasFeature('chat-media')) {
@@ -5267,7 +5275,8 @@ along with this software (see the LICENSE.md file). If not, see
             content.assist {kind (approval, question or reply), runId, conversationId, itemId (the approval or question),
             requesterUserId, requesterName, title, summary, rows (an approval's changes: field, label, current, proposed)
             or options (a question's), state (pending, then the decision: approved, rejected, executed, expired, answered;
-            done for a reply)}, the pattern of content.poll. body is the text a client without cards shows. Sent as
+            done for a reply), pictures (a reply's: the names of the room's pictures the agent was given)}, the pattern of
+            content.poll. body is the text a client without cards shows. Sent as
             senderUserId (the agent's chat user), only with authorization disabled; threadRootEventSeq as send#Message.
             The card is pushed as an update after the message (push#Update, fields {assist}). Out: eventSeq.</description>
         <in-parameters>

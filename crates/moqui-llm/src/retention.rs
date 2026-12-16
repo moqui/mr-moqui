@@ -431,7 +431,7 @@ fn delete_messages(facade: &EntityFacade, conversation_id: &str, files: &mut Vec
 }
 
 /// Remove the files of what was deleted, each once; one that fails is logged.
-fn remove_files(resources: Option<&ResourceFacade>, mut files: Vec<String>) {
+pub(crate) fn remove_files(resources: Option<&ResourceFacade>, mut files: Vec<String>) {
     let Some(resources) = resources else {
         return;
     };

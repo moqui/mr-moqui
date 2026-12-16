@@ -34,6 +34,7 @@ pub mod browser;
 pub mod call_assist;
 pub mod chat;
 pub mod chat_command;
+mod chat_pictures;
 pub mod conf;
 pub mod constitution;
 pub mod conversation;

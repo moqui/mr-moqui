@@ -2210,6 +2210,19 @@ tasks, `ec.llm.summarize`/`classify`/`extract`/`startRun`, `propose#AiFieldValue
   message's thread, or a new thread on the message, and a direct room's timeline. The first message of a conversation in
   a thread brings up to ten earlier messages as `<untrusted from="chat">`. The chat addendum names the room
   (`${roomName}`). The same message again starts no second run (`clientRequestId` `chat:<room>:<seq>:<agent>`).
+- **Pictures** (`chat_pictures.rs`). The pictures attached to a message the agent answers go to the model with it, as an
+  attached image of the drawer does ([On the server](#on-the-server), Images). So do those of the one message it refers
+  to: the one it quotes, or, with the sender's first message to the agent in a thread, the one the thread is on. No other
+  picture of the room is ever taken; to ask about one, reply to it. The room's rules hold. None is taken of an encrypted,
+  a disappearing or a view-once message, of a removed one, of one past the room's `retentionDays`, or of one from
+  outside (unless the room has `agentsReadExternal`). An agent answers nobody in a room with a guest or another outside
+  member, so it takes no picture there either. A message brings at most `assist@max-attachments` pictures of
+  `@max-attachment-bytes` each. What is left out is said to the model with the reason. A picture's text, its file's name
+  and who sent it are other people's words, and the model gets them as untrusted. The copy is the sender's, in their
+  conversation with the agent, and goes with the chat file it was made of (`AgentArtifact.chatAttachmentId`): when the
+  message is deleted or the room's retention takes it. The answer's card names the pictures (`content.assist.pictures`),
+  which the room shows to everyone, in the terminal client too. A model that reads no images is given none. The agent
+  says so in a room once, and the model is told each time, so it does not guess.
 - **In the room.** While the run works the agent types every 3 seconds (`signal#Typing` with `userId` and `statusText`,
   as "Searching…", from the tool it calls). An approval or a question is a card message, `content.assist`
   `{kind, runId, conversationId, itemId, requesterUserId, requesterName, title, summary, rows | options, state}`

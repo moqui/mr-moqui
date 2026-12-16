@@ -36,7 +36,7 @@ use moqui_core::context::{ExecutionContext, ExecutionContextFactory};
 use moqui_core::entity::EntityFacade;
 
 const WAIT: Duration = Duration::from_secs(20);
-const AGENT_USER: &str = "_AGENT_ASSIST_";
+pub(crate) const AGENT_USER: &str = "_AGENT_ASSIST_";
 /// The capability of [`TestTouch`].
 const TOUCH_CAP: &str = "test.touch";
 
@@ -89,14 +89,14 @@ impl AgentTool for TestTouch {
 
 crate::submit_tool!(TestTouch);
 
-struct Bed {
-    ctx: ExecutionContext,
-    factory: Arc<ExecutionContextFactory>,
-    facade: EntityFacade,
-    endpoint: String,
+pub(crate) struct Bed {
+    pub(crate) ctx: ExecutionContext,
+    pub(crate) factory: Arc<ExecutionContextFactory>,
+    pub(crate) facade: EntityFacade,
+    pub(crate) endpoint: String,
 }
 
-fn bed(name: &str, extra_conf: &str) -> Bed {
+pub(crate) fn bed(name: &str, extra_conf: &str) -> Bed {
     let endpoint = format!("members-{name}");
     let conf = format!(
         r#"<moqui-conf><llm-facade>
@@ -122,7 +122,7 @@ fn bed(name: &str, extra_conf: &str) -> Bed {
     }
 }
 
-fn row(facade: &EntityFacade, entity: &str, fields: &[(&str, &str)]) {
+pub(crate) fn row(facade: &EntityFacade, entity: &str, fields: &[(&str, &str)]) {
     let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
     let mut value = facade.make_value(entity).unwrap();
     for (field, text) in fields {
@@ -138,7 +138,7 @@ fn row(facade: &EntityFacade, entity: &str, fields: &[(&str, &str)]) {
 }
 
 /// The framework's service files the tests call, and a stub of a component's AI task.
-fn install(name: &str) -> std::path::PathBuf {
+pub(crate) fn install(name: &str) -> std::path::PathBuf {
     let dir = std::env::temp_dir().join(format!("moqui-members-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(dir.join("service/test")).unwrap();
@@ -172,7 +172,7 @@ fn install(name: &str) -> std::path::PathBuf {
 }
 
 /// Users in a group with AgentUse and AgentAdmin, every entity and service allowed to the group.
-fn users(facade: &EntityFacade, ids: &[&str]) {
+pub(crate) fn users(facade: &EntityFacade, ids: &[&str]) {
     row(facade, "moqui.security.UserGroup", &[("userGroupId", "MEMBERS")]);
     for permission in ["AgentUse", "AgentAdmin"] {
         row(
@@ -236,12 +236,12 @@ fn users(facade: &EntityFacade, ids: &[&str]) {
     );
 }
 
-fn login(user_id: &str) {
+pub(crate) fn login(user_id: &str) {
     let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
     moqui_core::user::internal_login_user(user_id).unwrap();
 }
 
-fn call(name: &str, parameters: &[(&str, Value)]) -> BTreeMap<String, Value> {
+pub(crate) fn call(name: &str, parameters: &[(&str, Value)]) -> BTreeMap<String, Value> {
     let parameters: BTreeMap<String, Value> = parameters
         .iter()
         .map(|(key, value)| ((*key).to_string(), value.clone()))
@@ -276,16 +276,16 @@ fn refused(name: &str, parameters: &[(&str, Value)], expected: &str) {
     );
 }
 
-fn text(value: &str) -> Value {
+pub(crate) fn text(value: &str) -> Value {
     Value::string(value)
 }
 
-fn field(out: &BTreeMap<String, Value>, key: &str) -> String {
+pub(crate) fn field(out: &BTreeMap<String, Value>, key: &str) -> String {
     out.get(key).map(to_plain_string).unwrap_or_default()
 }
 
 /// Run the queued async service calls until none is left (the agent's delivery, the data feed, a trigger's firing).
-fn drain(bed: &Bed) {
+pub(crate) fn drain(bed: &Bed) {
     for _ in 0..20 {
         if bed.factory.service_pools().run_pending() == 0 {
             return;
@@ -306,7 +306,7 @@ fn tool_step(id: &str, name: &str, arguments: Json) -> fake::Reply {
 }
 
 /// The agent's messages in a room, oldest first: (eventSeq, thread root, content).
-fn agent_messages(facade: &EntityFacade, room: &str) -> Vec<(i64, Option<i64>, Json)> {
+pub(crate) fn agent_messages(facade: &EntityFacade, room: &str) -> Vec<(i64, Option<i64>, Json)> {
     let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
     facade
         .find("moqui.chat.ChatEvent")

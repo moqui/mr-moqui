@@ -22,7 +22,8 @@
 //! conversation and starts a run of the agent **as the sender** on the chat surface (a sender without `AgentUse` gets a
 //! short reply instead, and so does a message in a room an external user, `EXTERNAL_USER`, is in; nor does an external
 //! user decide a card); the thread's earlier messages go with the first message, as untrusted text. Messages of other
-//! agent members never start a run, so two agents do not talk to each other.
+//! agent members never start a run, so two agents do not talk to each other. The message's pictures go with it
+//! ([`crate::chat_pictures`]).
 //!
 //! The run's events come back through the observer worker ([`observe`], [`crate::run::observe`]): while it works
 //! the agent shows as typing every 3 seconds, with what it does as the status ("Using search…"); an approval or a
@@ -57,7 +58,7 @@ use crate::approval::{self, ApprovalView, Channel, Decider, Decision};
 use crate::prompt::Surface;
 use crate::run::observe::RunEvents;
 use crate::run::{self, quietly, RunRow, RunState};
-use crate::{int_of, text_of};
+use crate::{chat_pictures, int_of, text_of};
 use moqui_core::context::{ExecutionContext, ExecutionContextFactory};
 use moqui_core::entity::EntityFacade;
 use moqui_core::llm_hooks::RustServiceFn;
@@ -597,12 +598,32 @@ fn handle_chat_message(parameters: &Parameters, facade: &EntityFacade) -> Out {
         );
         return Ok(BTreeMap::new());
     }
+    // its pictures, under the room's rules ([`crate::chat_pictures`])
+    let given = chat_pictures::of_message(
+        &factory,
+        facade,
+        &chat_pictures::Asked {
+            room_id: &room_id,
+            seq,
+            sender: &prepared.sender,
+            agent_id: &prepared.agent_id,
+            conversation_id: prepared.conversation_id.as_deref(),
+        },
+    );
+    if given.blind {
+        chat_pictures::tell_blind(&room_id, &agent_user_id, prepared.thread_root);
+    }
+    let mut text = prepared.text.clone();
+    if !given.note.is_empty() {
+        text = format!("{text}\n\n{}", given.note);
+    }
     let request = run::StartRequest {
         user_id: prepared.sender.clone(),
         agent_id: prepared.agent_id.clone(),
         conversation_id: prepared.conversation_id.clone(),
         surface: Surface::Chat,
-        text: prepared.text.clone(),
+        text,
+        attachments: given.parts.clone(),
         client_request_id: Some(format!("chat:{room_id}:{seq}:{agent_user_id}")),
         client_message_id: Some(format!("chat:{room_id}:{seq}:{agent_user_id}")),
         #[cfg(test)]
@@ -617,6 +638,7 @@ fn handle_chat_message(parameters: &Parameters, facade: &EntityFacade) -> Out {
                 "agent {} could not answer chat message {room_id}::{seq}: {error}",
                 prepared.agent_id
             );
+            chat_pictures::forget(&factory, facade, &given.parts);
             post_reply(
                 &room_id,
                 &agent_user_id,
@@ -630,6 +652,11 @@ fn handle_chat_message(parameters: &Parameters, facade: &EntityFacade) -> Out {
             return Ok(BTreeMap::new());
         }
     };
+    if started.existing {
+        chat_pictures::forget(&factory, facade, &given.parts);
+    } else {
+        chat_pictures::bind(facade, &given.parts, &started);
+    }
     if prepared.conversation_id.is_none() && !started.existing && !started.queued {
         tie_conversation(facade, &started, &room_id, prepared.thread_root, &prepared.body_text);
     }
@@ -1295,8 +1322,13 @@ fn post_answer(facade: &EntityFacade, run: &RunRow, room: &Room, payload: &Json)
     if text.trim().is_empty() {
         return;
     }
-    let assist = json!({"kind": "reply", "runId": run.run_id, "conversationId": run.conversation_id,
+    let mut assist = json!({"kind": "reply", "runId": run.run_id, "conversationId": run.conversation_id,
         "requesterUserId": run.user_id, "state": state.map_or("done", RunState::wire)});
+    // the room's pictures it was given, named under the answer for everyone there
+    let pictures = chat_pictures::names_of_run(facade, &run.run_id);
+    if !pictures.is_empty() {
+        assist["pictures"] = json!(pictures);
+    }
     post_reply(
         &room.room_id,
         &room.agent_user_id,
