@@ -1237,7 +1237,9 @@ impl CallRun {
         };
         match outcome {
             ToolOutcome::Done(result) => {
-                let text = session_note(fit(&result.text)) + &unsent(&result.images);
+                // a client keeps a context of its own, so each go to a screen with tools has them whole
+                let told = result.told.as_ref().map(|told| format!("\n{}", told.text));
+                let text = session_note(fit(&result.text)) + &unsent(&result.images) + &told.unwrap_or_default();
                 let mut answer = tool_result(&text, false);
                 if meta.mcp_apps() && listed.ui_resource.is_some() {
                     if let Some(structured) = structured(ctx, &listed.name, &result, &fit(&result.text)) {

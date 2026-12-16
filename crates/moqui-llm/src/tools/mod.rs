@@ -376,6 +376,8 @@ pub struct ToolResult {
     pub data: Option<Json>,
     pub brief: Option<String>,
     pub images: Vec<super::images::ToolImage>,
+    /// The tools of the screen it came to, told after the text, which the result cap does not cut.
+    pub told: Option<super::run::screen_note::Told>,
 }
 
 /// What a run pauses for (the `AgentPauseKind` enumeration).

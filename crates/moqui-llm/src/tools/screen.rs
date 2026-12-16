@@ -35,10 +35,12 @@ use std::sync::Arc;
 use serde_json::{json, Value as Json};
 
 use super::schema::{object, Property};
+use super::screen_tool::ScreenBinding;
 use super::{caps, AgentTool, Classification, ToolInput, ToolOutcome, ToolResult, ToolSpec};
 use crate::approval::{self, ApprovalRequest, ChangeRow, HandoffTarget, PreviewMode, Requested, Resumed, TargetKind};
 use crate::assist::FollowStamp;
 use crate::run::context::{ScreenHandle, TurnContext};
+use crate::run::screen_note;
 use crate::screen::{
     self, ApprovalGrant, OpenSpec, PendingWrite, ScreenAnswer, ScreenCommand, ScreenError, ScreenSessions, ScreenState,
     StateWriter,
@@ -225,7 +227,13 @@ impl AgentTool for ScreenTool {
         } else {
             Some(None)
         };
+        let came_from = path_before(&factory, &conversation_id);
         keep_state(ctx, &factory, &conversation_id, &answer.state);
+        // the tools of the screen it came to, by a go or by a press that led there
+        let told = (answer.held.is_none() && (command.go.is_some() || came_from.as_deref() != Some(&answer.path)))
+            .then(|| ScreenBinding::new(&answer.path, &answer.parameters))
+            .flatten()
+            .and_then(|page| screen_note::on_go(ctx, &page));
         // the lessons of the screen it went to (plan 7.5): the approved ones and the user's own, wrapped as untrusted
         if command.go.is_some() && answer.held.is_none() {
             add_lessons(ctx, &mut answer.text, &answer.path);
@@ -241,6 +249,7 @@ impl AgentTool for ScreenTool {
                     json!({"ok": answer.ok, "path": answer.path, "parameters": answer.parameters,
                     "title": answer.title}),
                 ),
+                told,
                 ..ToolResult::default()
             }),
         }
@@ -270,6 +279,15 @@ impl AgentTool for ScreenTool {
             Err(error) => ToolOutcome::Failed(format!("the approval could not be read: {error}")),
         }
     }
+}
+
+/// The path the conversation's screen was on before this call.
+fn path_before(factory: &ExecutionContextFactory, conversation_id: &str) -> Option<String> {
+    let facade = factory.entity()?;
+    crate::run::quietly(|| screen::load_state(&facade, conversation_id))
+        .ok()
+        .flatten()
+        .map(|state| state.path)
 }
 
 /// Keep the session's state for the conversation: a step writes it only while its node holds the run's lease, a

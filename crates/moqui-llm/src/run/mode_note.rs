@@ -85,6 +85,63 @@ fn mode_of(metadata: &Map<String, Json>) -> Option<Mode> {
     metadata.get(MODE).and_then(Json::as_str).and_then(Mode::parse)
 }
 
+/// Store a note with `metadata`, while `holder` holds the run's lease. Out: its message.
+///
+/// # Errors
+///
+/// Returns an error when it cannot be stored.
+fn store(
+    facade: &EntityFacade,
+    run: &RunRow,
+    holder: &Holder,
+    text: &str,
+    metadata: &Map<String, Json>,
+) -> Result<String, Error> {
+    quietly(|| {
+        in_tx(facade, || {
+            held(facade, &run.run_id, holder, Hold::Lease)?;
+            append_message(
+                facade,
+                &run.conversation_id,
+                Some(&run.run_id),
+                ROLE,
+                None,
+                None,
+                &[Part::text(text)],
+                Some(&Json::Object(metadata.clone())),
+                None,
+            )
+        })
+    })
+}
+
+/// [`store`] a note and put it at the end of `history`, which has every message before it.
+///
+/// # Errors
+///
+/// As [`store`].
+pub(crate) fn append(
+    facade: &EntityFacade,
+    run: &RunRow,
+    holder: &Holder,
+    history: &mut History,
+    text: String,
+    metadata: Map<String, Json>,
+) -> Result<(), Error> {
+    let message_id = store(facade, run, holder, &text, &metadata)?;
+    let seq = quietly(|| {
+        facade
+            .find(MESSAGE)?
+            .eq("agentMessageId", Value::string(&message_id))
+            .disable_authz()
+            .one()
+    })?
+    .and_then(|row| int_of(&row, "messageSeq"))
+    .unwrap_or_else(|| history.entries.last().map_or(0, |entry| entry.seq) + 1);
+    history.entries.push(entry(text, metadata, &message_id, seq));
+    Ok(())
+}
+
 /// The entry of a stored note, as [`window::load`] makes it.
 pub(crate) fn entry(text: String, metadata: Map<String, Json>, message_id: &str, seq: i64) -> Entry {
     let mut message = Message::user(text);
@@ -109,27 +166,28 @@ impl ModeNotes<'_> {
         if !needed(told, self.mode) {
             return Ok(false);
         }
-        self.append(told)?;
+        store(self.facade, self.run, self.holder, &self.text(told), &self.metadata())?;
         Ok(true)
     }
 
-    /// The mode the newest note still sent says.
+    /// The mode the newest note of a mode still sent says; a note of another kind ([`super::screen_note`]) says none.
     fn told(&self) -> Result<Option<Mode>, Error> {
         let rows = self
             .facade
             .find(MESSAGE)?
             .condition(window::active_messages(&self.run.conversation_id, None))
             .eq("role", Value::string(ROLE))
+            .select_field("messageSeq")
+            .select_field("metadataJson")
             .order_by("messageSeq", true)
-            .limit(1)
             .disable_authz()
             .list()?;
         Ok(rows
             .values()
-            .first()
-            .and_then(|row| text_of(row, "metadataJson"))
-            .and_then(|text| serde_json::from_str::<Map<String, Json>>(&text).ok())
-            .and_then(|metadata| mode_of(&metadata)))
+            .iter()
+            .filter_map(|row| text_of(row, "metadataJson"))
+            .filter_map(|text| serde_json::from_str::<Map<String, Json>>(&text).ok())
+            .find_map(|metadata| mode_of(&metadata)))
     }
 
     /// A compaction summarized the turn with the note: the mode the step works in is said again at the end of
@@ -150,28 +208,17 @@ impl ModeNotes<'_> {
         if !needed(told, self.mode) && !lost() {
             return Ok(());
         }
-        let (message_id, text) = self.append(told)?;
-        let seq = history.entries.last().map_or(0, |entry| entry.seq);
-        let seq = quietly(|| {
-            self.facade
-                .find(MESSAGE)?
-                .eq("agentMessageId", Value::string(&message_id))
-                .disable_authz()
-                .one()
-        })?
-        .and_then(|row| int_of(&row, "messageSeq"))
-        .unwrap_or(seq + 1);
-        history.entries.push(entry(text, self.metadata(), &message_id, seq));
-        Ok(())
+        let text = self.text(told);
+        append(self.facade, self.run, self.holder, history, text, self.metadata())
     }
 
     fn metadata(&self) -> Map<String, Json> {
         Map::from_iter([(MODE.to_string(), json!(self.mode.as_str()))])
     }
 
-    /// Store the note of the mode, whose last note still sent said `told`.
-    fn append(&self, told: Option<Mode>) -> Result<(String, String), Error> {
-        let text = format!(
+    /// The note of the mode, whose last note still sent said `told`.
+    fn text(&self, told: Option<Mode>) -> String {
+        format!(
             "<mode name=\"{}\">\n{}\n</mode>",
             self.mode.as_str(),
             match self.mode {
@@ -189,24 +236,7 @@ impl ModeNotes<'_> {
                     }
                 }
             }
-        );
-        let message_id = quietly(|| {
-            in_tx(self.facade, || {
-                held(self.facade, &self.run.run_id, self.holder, Hold::Lease)?;
-                append_message(
-                    self.facade,
-                    &self.run.conversation_id,
-                    Some(&self.run.run_id),
-                    ROLE,
-                    None,
-                    None,
-                    &[Part::text(&text)],
-                    Some(&Json::Object(self.metadata())),
-                    None,
-                )
-            })
-        })?;
-        Ok((message_id, text))
+        )
     }
 
     /// What is left to do with the file of the plan the user approved ([`crate::tools::plan::closing`]).

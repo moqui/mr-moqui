@@ -46,7 +46,7 @@ use moqui_core::service::call::ToolService;
 const FIND: &str = "find_tools";
 const TOOL_CALL: &str = "moqui.agent.AgentToolCall";
 const DESCRIBE: &str = "describe_tools";
-pub(super) const RUN: &str = "run_tool";
+pub(crate) const RUN: &str = "run_tool";
 
 /// The most names one `describe_tools` call describes.
 const DESCRIBE_MAX: usize = 8;

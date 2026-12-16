@@ -450,6 +450,12 @@ A screen whose content is a component of its own (`.qvue`, a `tui` template) sho
   ([Assist](../ai/Assist.md#screen-tools)).
 - **A change of a document can be taken back**: return the `inverse` and write the `take-back`, which leaves out what
   someone changed since.
+- **Say how to work here in `agent-skill`**, in a few sentences: the agent reads them with the tools when it comes to the
+  screen, each time a conversation does ([Assist, Screen tools](../ai/Assist.md#screen-tools)). What is longer goes in a
+  skill file that it names. All of it, with the tools' descriptions and parameters, is held to 8 tools and 4,000 characters.
+- **Say what is shown now** with `<m-screen-context :state="{selected: ids.length, range, unsaved}"></m-screen-context>` in
+  the component: up to 20 short values by name, which an agent has with each message. Never a secret or a content that is
+  opted out of AI.
 - **Screens on one contract share the tools** by `agent-tool-include`, each only those it can serve.
 - **Test** what each answers and refuses with `agentTool` ([JS-Testkit](JS-Testkit.md#agenttool)), in the component of
   the screen.

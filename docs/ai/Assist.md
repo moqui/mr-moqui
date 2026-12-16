@@ -494,7 +494,49 @@ Assist draws, in a sheet it writes cells. They work on the data on the server, a
   with the user's next message. Assist's changes of an open document have an author of their own (`assist:<userId>`), so
   the user's undo never takes them back, nor the reverse.
 
-The tests are in `tools/screen_tool_tests.rs`, and of MCP in `tests/mcp_present.rs` of `moqui-llm`.
+### How the agent learns of them
+
+It is told when it comes to the screen (`crates/moqui-llm/src/run/screen_note.rs`), in a block with the screen's
+`agent-skill` text, and each tool's name, class, title, description and parameters. So it needs neither `find_tools` nor
+`describe_tools`:
+
+```
+<screen-tools screen="/apps/comms/Board?wikiPageId=100" title="Board">
+This screen has tools for you. Run one with run_tool, with its name and the parameters as they are here; ...
+
+Read the board before you change it. ...
+
+board_draw (write): Draw on the board. Add shapes, text and arrows, or a flow that the server lays out.
+- items: array, required: What to add
+  - kind: string
+</screen-tools>
+```
+
+- **The user is on the screen.** The first message sent from it is followed by the block, a note stored as a
+  [mode's](#modes) is and apart from the message's `<context>` tail. Each later message from there is followed by one line
+  with the names and the page. `turn` and `retry` keep the page with the message (`page` in its metadata).
+- **The agent goes there.** The answer of `screen` `go`, or of a press that leads to another screen, ends with the same
+  block, and so does that of `page` `go`, outside the text of the page, which is untrusted. It is not cut with a long
+  answer. Going there again gives the line.
+- **Once for a screen in a conversation.** Each message that told has a mark in its metadata (`screenTools`: the path and a
+  hash of the block), so the messages still sent say what was told. The block is told again when it changed (other tools,
+  or other parameters since the page has a value for one), and at the end of the history after a compaction that took it
+  out, when the user's page or the agent's own screen is still there. Nothing sent before is changed, so the provider's
+  cache holds.
+- **An MCP client** keeps a context of its own, so each `screen` `go` there has the whole block, which says to name the page
+  in `run_tool`'s `screen`.
+- **What it names** is what the user may run, the agent's policy and role offer, and the user did not
+  [turn off for agents](#turning-things-off-for-agents). A screen in an `ai-opt-out` place, a proposed screen and a preview
+  have none. A screen with nothing to tell adds nothing to the prompt.
+- **The skill** that `agent-skill` names is mentioned with how to load it, when the agent may load it.
+- **Budget**: 8 tools and 4,000 characters for a screen, which `moqui check` holds a screen to. One past it at run time (an
+  extension of another component) has its words cut to 2,000 characters, then its last tools left out by name, for
+  `describe_tools`.
+- **What the page shows now** (the shapes selected, a sheet's range) is the `state` line of the tail
+  ([The page state](#the-page-state)).
+
+The tests are in `tools/screen_tool_tests.rs` and `run/screen_note_tests.rs`, and of MCP in `tests/mcp_present.rs` of
+`moqui-llm`.
 
 ## Choosing a model
 

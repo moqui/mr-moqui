@@ -441,6 +441,7 @@ pub(super) fn turn(caller: &Caller, params: &Params) -> Answer {
         surface,
         text: text.clone(),
         tail: Some(tail),
+        page: state.as_ref().and_then(DrawerState::binding),
         client_message_id: Some(client_message_id),
         tier,
         screen_state: state.as_ref().and_then(DrawerState::screen_state),
@@ -667,6 +668,10 @@ pub(super) fn retry(caller: &Caller, params: &Params) -> Answer {
         )),
         None => stored["tail"].as_str().map(str::to_string),
     };
+    let page = match &state {
+        Some(state) => state.binding(),
+        None => serde_json::from_value(stored[run::screen_note::PAGE].clone()).ok(),
+    };
     let tier = params.text("tier").and_then(|name| Tier::parse(&name));
     let request = StartRequest {
         user_id: caller.user_id.clone(),
@@ -675,6 +680,7 @@ pub(super) fn retry(caller: &Caller, params: &Params) -> Answer {
         surface,
         text,
         tail,
+        page,
         client_message_id: Some(client_message_id),
         tier,
         defer_submit: true,

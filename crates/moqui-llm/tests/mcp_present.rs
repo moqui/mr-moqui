@@ -706,6 +706,24 @@ fn a_screens_tools_run_on_the_page_named_and_each_write_asks() {
     };
     let (_, read) = run("board_read", url_caps());
     assert!(text(&read).contains(r#""result":{"shapes":2}"#), "{read}");
+    // the answer of a go to the screen ends with them, whole each time: the client keeps a context of its own
+    let mut session = Json::Null;
+    for _ in 0..2 {
+        let mut arguments = json!({"go": "/Board?wikiPageId=P1"});
+        if !session.is_null() {
+            arguments["session"] = session.clone();
+        }
+        let call = json!({"name": "screen", "arguments": arguments, "_meta": meta(url_caps())});
+        let (_, went) = rpc(&bed, &key, "tools/call", call);
+        session = went["result"]["_meta"]["org.moqui/session"].clone();
+        let told = text(&went);
+        assert!(
+            told.contains("\n<screen-tools screen=\"/Board?wikiPageId=P1\"")
+                && told.contains("and this page in screen.")
+                && told.ends_with("board_draw (write): board draw\n</screen-tools>"),
+            "{told}"
+        );
+    }
     let (status, _) = run("board_draw", json!({}));
     assert_eq!(status, 400);
     let facade = bed.factory.entity().unwrap();

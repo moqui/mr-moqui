@@ -304,6 +304,11 @@ impl DrawerState {
         })
     }
 
+    /// The page as the tools of its screen are bound to it; `None` without a path.
+    pub fn binding(&self) -> Option<crate::tools::screen_tool::ScreenBinding> {
+        crate::tools::screen_tool::ScreenBinding::new(&self.path, &self.parameters)
+    }
+
     /// The state a new conversation keeps, so its first screen session opens on the user's page.
     pub fn screen_state(&self) -> Option<ScreenState> {
         let state = self.browser_state()?;
