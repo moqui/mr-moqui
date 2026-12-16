@@ -1395,8 +1395,8 @@ What a control does is told from what drew it, in Vue's own tree, and never from
 - **What it opens** is looked at before it opens: plain content and such components only. A part with a component of the screen's
   own, a picture with a handler or a frame is not opened.
 - **What it loads** (this screen again, a dialog's screen, a field's options) only reads. The server tells that from the definition
-  (`POST page` with `reads`, `moqui_core::screen::reads`): an XML screen with no script and no text of its own for the browser,
-  whose actions, and those of all it includes, only find and call services that read. A screen that names its record (`context`)
+  (`POST page` with `reads`, `moqui_core::screen::reads`): an XML screen with no script and no text of its own for the browser
+  but plain markup, whose actions, and those of all it includes, only find and call services that read. A screen that names its record (`context`)
   does not count, as the shell notes it as the user's latest.
 - **A field** is one of a form that holds it until its submit. One that saves when it is left, that submits as it is chosen, or
   that another field asks the server about is refused.

@@ -57,8 +57,8 @@ spec({
         page = browser.newPage({ user: "john.doe", password: "moqui", viewport: { width: 1280, height: 900 }, reducedMotion: "reduce", timeout: 30 })
         // what may only read is refused with an error answer
         page.allowProblems(/userPhoto\?userId=|setPreference|read fence|nothing\.png/)
-        page.goto("/qapps/gallery/List")
-        page.waitFor(() => !!(window.moqui && moqui.assist && moqui.assist.vm && moqui.assist.state.bootstrap) && document.querySelectorAll("#m-canvas .tbody .tr").length > 5)
+        page.goto("/qapps/gallery/List?pageSize=6")
+        page.waitFor(() => !!(window.moqui && moqui.assist && moqui.assist.vm && moqui.assist.state.bootstrap) && document.querySelectorAll("#m-canvas .tbody .tr").length > 4)
         page.settle()
         page.evaluate(({ declared, scripted }) => {
             const assist = moqui.assist

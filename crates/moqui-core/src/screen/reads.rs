@@ -53,9 +53,7 @@ const NOT_RENDERED: [&str; 8] = [
     "client-library",
 ];
 /// Elements that write, run what is not known, or put something in the page that is not the framework's.
-const WRITES: [&str; 14] = [
-    // the shell notes the record of a screen as the user's latest, by a POST
-    "context",
+const WRITES: [&str; 13] = [
     "entity-create",
     "entity-update",
     "entity-delete",
@@ -81,6 +79,20 @@ static EC: LazyLock<Regex> = LazyLock::new(|| regex(r"\bec\s*(\.\s*(\w+))?"));
 static SERVICE: LazyLock<Regex> = LazyLock::new(|| {
     regex(r#"\bec\s*\.\s*service\s*\.\s*sync\(\)\s*\.\s*name\(\s*["']([\w.#]+)["']\s*(,\s*["'](\w+)["']\s*)?\)"#)
 });
+/// A script of another file by a literal location, and any other way to one.
+static LIBRARY: LazyLock<Regex> =
+    LazyLock::new(|| regex(r#"\bec\s*\.\s*resource\s*\.\s*script\(\s*["'](component://[\w./-]+\.js)["']\s*\)"#));
+static ANY_LIBRARY: LazyLock<Regex> = LazyLock::new(|| regex(r"\bresource\s*\.\s*script\w*\s*\("));
+static ANSWER: LazyLock<Regex> = LazyLock::new(|| regex(r"\.\s*send(Json|Text)(Response|Error)\s*\("));
+static TAG: LazyLock<Regex> = LazyLock::new(|| regex(r"<([a-zA-Z][\w-]*)"));
+/// What makes markup more than that: a handler, a component by an expression, HTML from a value.
+static HANDLER: LazyLock<Regex> =
+    LazyLock::new(|| regex(r#"(?i)[\s"'](@|v-on|v-html|v-bind\s*=|:is\b|:?on[a-z]+\s*=)|\$root"#));
+/// The elements of plain markup, beside Quasar's.
+const PLAIN_TAGS: [&str; 20] = [
+    "span", "div", "b", "i", "strong", "em", "small", "br", "p", "ul", "ol", "li", "code", "sup", "sub", "dl", "dt",
+    "dd", "m-link", "template",
+];
 static ANY_SERVICE: LazyLock<Regex> = LazyLock::new(|| regex(r"\bec\s*\.\s*service\b"));
 /// Names of what changes something, whatever it is called on.
 static WRITING: LazyLock<Regex> = LazyLock::new(|| {
@@ -209,16 +221,16 @@ impl Reads<'_> {
         let attribute = |key: &str| node.attribute(key).unwrap_or_default();
         let only = match name.as_str() {
             _ if WRITES.contains(&name.as_str()) => false,
-            "service-call" => {
-                reading_service(&attribute("name"))
-                    && !node.has_attribute("async")
-                    && !node.has_attribute("transaction")
-            }
+            "service-call" => reading_service(&attribute("name")) && !node.has_attribute("async"),
             // the text between the tags is looked at below; one in a file is not
             "script" => attribute("location").is_empty() && attribute("src").is_empty(),
+            // the shell notes the record of a screen as the user's latest, by a POST
+            "context" => attribute("record-entity").is_empty() && attribute("record-id").is_empty(),
             "render-mode" => node.children().iter().all(|text| {
                 let modes = text.attribute("type").unwrap_or_default();
-                !modes.is_empty() && modes.split(',').all(|mode| OTHER_MODES.contains(&mode.trim()))
+                let elsewhere = !modes.is_empty() && modes.split(',').all(|mode| OTHER_MODES.contains(&mode.trim()));
+                elsewhere
+                    || (!text.has_attribute("location") && text.with_text(|text| only_markup(text.unwrap_or_default())))
             }),
             "include-screen" | "section-include" | "widget-template-include" => {
                 // a section is named beside its file, the others after its #
@@ -230,16 +242,23 @@ impl Reads<'_> {
         if !only {
             return Ok(false);
         }
+        // the scripts of other files that it takes functions of
+        let mut libraries = Vec::new();
         let mut asks = Vec::new();
         let mut scripts = true;
         node.for_each_attribute(|key, value| {
             if FIELD_ASKS.contains(&key) && !value.is_empty() {
                 asks.push(value.to_string());
             }
-            scripts = scripts && reading_script(value);
+            scripts = scripts && reading_script(value, &mut libraries);
         });
-        if !scripts || !node.with_text(|text| reading_script(text.unwrap_or_default())) {
+        if !scripts || !node.with_text(|text| reading_script(text.unwrap_or_default(), &mut libraries)) {
             return Ok(false);
+        }
+        for library in libraries {
+            if !self.library(&library, depth)? {
+                return Ok(false);
+            }
         }
         for ask in asks {
             if !self.path(&join(path, &ask), depth - 1)? {
@@ -247,6 +266,23 @@ impl Reads<'_> {
             }
         }
         self.children(node, path, depth)
+    }
+
+    /// A script that another takes functions of, and those it takes its own of.
+    fn library(&self, location: &str, depth: u32) -> Result<bool, Error> {
+        if depth <= 1 {
+            return Ok(false);
+        }
+        let mut more = Vec::new();
+        if !reading_script(&self.factory.resource().location_text(location)?, &mut more) {
+            return Ok(false);
+        }
+        for location in more {
+            if !self.library(&location, depth - 1)? {
+                return Ok(false);
+            }
+        }
+        Ok(true)
     }
 
     /// A part of another file: a screen, or the element named after the `#` of a location.
@@ -291,19 +327,39 @@ fn reading_service(name: &str) -> bool {
     ["get", "find", "search"].contains(&verb) || crate::service::define::find(name).is_some_and(|def| def.read_only)
 }
 
-/// Whether a script or an expression only reads, by the names it uses.
-fn reading_script(text: &str) -> bool {
+/// Whether a text for the browser is only markup: plain elements and Quasar's, with no handler and nothing of its own.
+fn only_markup(text: &str) -> bool {
+    !HANDLER.is_match(text)
+        && TAG.captures_iter(text).all(|tag| {
+            let tag = tag.get(1).map_or("", |tag| tag.as_str());
+            tag.starts_with("q-") || PLAIN_TAGS.contains(&tag)
+        })
+}
+
+/// Whether a script or an expression only reads, by the names it uses. The other scripts it takes functions of are put in
+/// `libraries`, to be looked at too.
+fn reading_script(text: &str, libraries: &mut Vec<String>) -> bool {
     if text.is_empty() || !(text.contains("ec") || text.contains('(')) {
         return true;
     }
     let parts = EC
         .captures_iter(text)
         .all(|found| found.get(2).is_some_and(|part| EC_PARTS.contains(&part.as_str())));
-    let services = SERVICE.captures_iter(text).filter(|call| {
-        let noun = call.get(3).map(|noun| noun.as_str());
-        reading_service(call.get(1).map_or("", |name| name.as_str())) && noun.is_none()
-    });
-    parts && services.count() == ANY_SERVICE.find_iter(text).count() && !WRITING.is_match(text)
+    let services = SERVICE
+        .captures_iter(text)
+        .filter(|call| reading_service(call.get(1).map_or("", |name| name.as_str())) && call.get(3).is_none());
+    let named: Vec<String> = (LIBRARY.captures_iter(text).filter_map(|call| call.get(1)))
+        .map(|location| location.as_str().to_string())
+        .collect();
+    if !parts
+        || services.count() != ANY_SERVICE.find_iter(text).count()
+        || named.len() != ANY_LIBRARY.find_iter(text).count()
+    {
+        return false;
+    }
+    libraries.extend(named);
+    // an answer to the request is no write
+    !WRITING.is_match(&ANSWER.replace_all(text, "("))
 }
 
 #[cfg(test)]
@@ -317,9 +373,10 @@ mod tests {
             "",
             "list = ec.entity.find('x.Y').condition('a', b).useCache(true).list()",
             "const out = ec.service.sync().name('x.YServices.get#Z').parameter('a', 1).call()",
+            "ec.web.sendJsonResponse(found.options)",
             "ec.message.addError('no'); rows.forEach((row) => names.push(row.name))",
         ] {
-            assert!(reading_script(reads), "{reads}");
+            assert!(reading_script(reads, &mut Vec::new()), "{reads}");
         }
         for writes in [
             "ec.entity.makeValue('x.Y').setAll(a).create()",
@@ -328,12 +385,31 @@ mod tests {
             "ec.service.async().name('x.YServices.get#Z').call()",
             "ec.service.sync().name('create', 'x.Y').call()",
             "ec.user.setPreference('a', 'b')",
+            "ec.resource.script(which).make()",
             "ec.llm.generate('x')",
             "const all = ec; all.entity",
             "ec['entity']",
             "ec.web.sessionAttributes.put('a', 1)",
         ] {
-            assert!(!reading_script(writes), "{writes}");
+            assert!(!reading_script(writes, &mut Vec::new()), "{writes}");
+        }
+        let mut libraries = Vec::new();
+        assert!(reading_script(
+            "ec.resource.script('component://a/B.js').range(x)",
+            &mut libraries
+        ));
+        assert_eq!(libraries, ["component://a/B.js"]);
+        assert!(only_markup(
+            r#"<q-chip dense class="text-${color}">${WebUtilities.encodeHtml(text)}</q-chip>"#
+        ));
+        for own in [
+            r#"<q-btn @click="go"></q-btn>"#,
+            r#"<span onclick="x()">a</span>"#,
+            "<m-board></m-board>",
+            "<script>x()</script>",
+            r#"<div v-html="x"></div>"#,
+        ] {
+            assert!(!only_markup(own), "{own}");
         }
         assert_eq!(join("/apps/a/B", "../C?x=1"), "/apps/a/B/../C");
     }
