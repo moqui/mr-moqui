@@ -93,6 +93,10 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="."/></transition>
     <transition name="deleteRoot"><service-call name="org.moqui.devaide.WorkspaceServices.delete#Root"/>
         <default-response url="."/></transition>
+    <!-- whether agents' specs and commands run in a container here: the image asked now -->
+    <transition name="checkAgentContainer"><service-call name="org.moqui.devaide.LocalRunServices.get#AgentContainer"
+            in-map="{check: true}"/>
+        <default-response url="."/></transition>
     <transition name="initRepository"><service-call name="org.moqui.devaide.VcsServices.init#Repository"/>
         <actions><message type="success">Initialized a git repository</message></actions>
         <default-response url="."/></transition>
@@ -121,6 +125,7 @@ along with this software (see the LICENSE.md file). If not, see
         <set field="signInProviders" from="planServer &amp;&amp; (chooseSignIn == 'true' || planServer.statusText != 'connected') &amp;&amp; planServer.offer &amp;&amp; planServer.offer.signIn &amp;&amp; planServer.offer.signIn.providers
             ? planServer.offer.signIn.providers.map((provider) => Object.assign({baseUrl: planServer.baseUrl, label: planServer.label}, provider)) : []"/>
         <set field="plan" from="planServer ? planServer.plan : null"/>
+        <service-call name="org.moqui.devaide.LocalRunServices.get#AgentContainer" out-map="agentContainer"/>
         <service-call name="org.moqui.devaide.TaskServices.get#TaskApps" out-map="taskApps"/>
         <set field="taskAppList" from="taskApps.apps || []"/>
         <set field="mayAddTaskApp" from="!!taskApps.mayAdd" type="Boolean"/>
@@ -203,6 +208,14 @@ along with this software (see the LICENSE.md file). If not, see
                 <link url="/qapps/system/Llm/Agents/AgentDetail?agentId=dev" url-type="plain" text="Dev Assist" icon="sym_o_smart_toy"/>
             </box-body></container-box>
         </widgets></section>
+
+        <container-box id="DevAideAgentContainerBox"><box-header title="Container for agents"/><box-body>
+            <label type="p" text="An agent's specs and commands run in a container on this machine, on a copy of the checkout with its session's worktree in it and with no network."/>
+            <label type="p" text="${agentContainer.available
+                ? 'On, with ' + agentContainer.engine + ': ' + agentContainer.image + (agentContainer.browser ? ', browser specs too' : ', without a Chromium for browser specs')
+                : 'Not now. ' + (agentContainer.reason || '')}"/>
+            <link url="checkAgentContainer" text="Check the image" link-type="hidden-form"/>
+        </box-body></container-box>
 
         <container-box id="DevAideTaskAppsBox"><box-header title="Task apps"/><box-body>
             <label type="p" text="The apps a task opens in (Tasks › Open in), beside IronStone Projects and MarbleERP and those a group server offers. Each path is a page on this server, from one /, with {projectId} or {taskId} where the task's goes."/>

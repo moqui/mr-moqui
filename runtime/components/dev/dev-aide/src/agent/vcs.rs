@@ -176,6 +176,7 @@ fn run(ctx: &mut TurnContext<'_>, args: &Json) -> Result<ToolOutcome, ToolError>
                         label: file.clone(),
                         current: String::new(),
                         proposed: "commit".into(),
+                        ..ChangeRow::default()
                     })
                     .collect(),
                 ..ApprovalRequest::default()

@@ -113,6 +113,8 @@ impl Session {
                 self.assist_decide(&id, crate::assist::plan::APPROVE_AUTO);
             }
             Then::AssistAllow(id) => self.allow_once(&id),
+            Then::AssistBack(id) => self.take_back(&id),
+            Then::AssistGrants => self.end_grants(),
             Then::Nothing => {}
         }
     }

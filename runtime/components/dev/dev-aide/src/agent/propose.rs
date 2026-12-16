@@ -402,6 +402,7 @@ fn propose(ctx: &mut TurnContext<'_>, args: &Json) -> Result<ToolOutcome, ToolEr
             label: row["artifact"].as_str().unwrap_or_default().to_string(),
             current: String::new(),
             proposed: row["change"].as_str().unwrap_or_default().to_string(),
+            ..ChangeRow::default()
         })
         .collect();
     let sites: Vec<&str> = prepared
@@ -467,6 +468,7 @@ fn propose(ctx: &mut TurnContext<'_>, args: &Json) -> Result<ToolOutcome, ToolEr
         } else {
             Json::Null
         },
+        document: None,
     };
     Ok(match approval::request(ctx, &request) {
         Requested::Pause(pause) => ToolOutcome::Pause(pause),

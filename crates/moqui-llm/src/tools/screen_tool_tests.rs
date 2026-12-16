@@ -135,11 +135,14 @@ fn bed(name: &str) -> Bed {
     write("boards/screen/Board.xml", BOARD);
     write("boards/service/boards/Boards.xml", SERVICES);
     let endpoint = format!("screen-tool-{name}");
+    let judge = format!("{endpoint}-judge");
     let conf = format!(
         r#"<moqui-conf>
             <webapp-list><webapp name="webroot"><root-screen host=".*" location="component://boards/screen/Root.xml"/></webapp></webapp-list>
             <llm-facade>
-                <endpoint id="{endpoint}" protocol="fake"/>
+                <endpoint id="{endpoint}" protocol="fake"/><endpoint id="{judge}" protocol="fake"/>
+                <model id="{judge}" endpoint="{judge}" name="fake-judge" context-window="32768"/>
+                <bind feature="auto-approve" model="{judge}" reasoning="low"/>
                 <model id="{endpoint}" endpoint="{endpoint}" name="fake-1" context-window="32768"/>
                 <bind feature="assist" model="{endpoint}" reasoning="none"/>
                 <auto-approve enabled="true"/>
@@ -206,6 +209,7 @@ fn bed(name: &str) -> Bed {
         })
         .unwrap();
     fake::clear(&endpoint);
+    fake::clear(&judge);
     let bed = Bed {
         factory,
         ctx,
@@ -627,19 +631,42 @@ fn the_mode_comes_before_what_was_allowed() {
     mode(Mode::Plan, "board_draw", json!({"shape": "line"}));
     assert!(bed.result().contains("plan_mode"), "{}", bed.result());
     assert_eq!(bed.drawn().len(), drawn);
-    let before = fake::requests(&bed.endpoint).len();
+    let judge = format!("{}-judge", bed.endpoint);
     let (allowed, state) = mode(Mode::Auto, "board_draw", json!({"shape": "line"}));
     assert_eq!((state, bed.drawn().len()), (RunState::Completed, drawn + 1));
     let view = bed.approval(&allowed.run_id);
     assert_eq!((view.decision_channel.as_deref(), view.verdict), (Some("grant"), None));
+    assert!(fake::requests(&judge).is_empty(), "no classifier was asked");
+    // another document is judged; one denied runs when the user allows it once, as it was checked then
+    let says = |decision: &str| {
+        let verdict = json!({"effect": "e", "rule": "r", "consent": "explicit", "decision": decision, "reason": "It is not what you asked."});
+        fake::script(&judge, vec![fake::Reply::text(&verdict.to_string())]);
+    };
+    says("deny");
+    let on_p2 = || call("board_draw", json!({"shape": "box"}), Some("/apps/board?wikiPageId=P2"));
+    let (denied, _) = bed.start(Some(&conversation), Some(Mode::Auto), on_p2());
+    assert!(bed.result().contains("auto_denied"), "{}", bed.result());
+    let denied = bed.approval(&denied.run_id);
+    let user = Decider::scripted(USER, Channel::Drawer);
+    approval::auto::denied::allow_once(&bed.factory, &denied.approval_id, &user).unwrap();
+    let (once, _) = bed.start(Some(&conversation), None, on_p2());
     assert_eq!(
-        fake::requests(&bed.endpoint).len(),
-        before + 2,
-        "no classifier was asked"
+        bed.approval(&once.run_id).status,
+        ApprovalStatus::Executed,
+        "{}",
+        bed.result()
     );
-    // no model answers as the classifier here, so the act it was asked of is the user's
+    assert_eq!(bed.drawn().last().unwrap(), &format!("P2 black box by assist:{USER}"));
+    // approved by the classifier it runs, and allows nothing more
+    for drawn in [4, 5] {
+        says("approve");
+        bed.start(Some(&conversation), None, on_p2());
+        assert_eq!(bed.drawn().len(), drawn, "{}", bed.result());
+    }
+    // an answer that does not read leaves the act to the user
+    fake::script(&judge, vec![fake::Reply::text("?")]);
     let (other, state) = mode(Mode::Auto, "board_name", json!({"enumId": "B1", "description": "New"}));
-    assert_eq!(state, RunState::InputRequired);
+    assert_eq!(state, RunState::InputRequired, "{}", bed.result());
     let verdict = bed.approval(&other.run_id).verdict.unwrap();
     assert_eq!(
         (&verdict["decision"], &verdict["rule"]),

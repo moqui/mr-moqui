@@ -6,7 +6,8 @@
 // A client is a browser family and system with a network: the summary Sessions shows (never the user agent) and the
 // address's network, an IPv4 /24 or an IPv6 /48, which is all of the address the notice shows. It is known when a visit of
 // the account in the window had the same one: the visits its login history names (UserLoginHistory has no device of its
-// own, F15) and the account's other visits. The window is the instance preference signin.newDeviceWindowDays (90 days,
+// own, F15) and the account's other visits, but not those of a sign-in the server made for itself as the user
+// (madeForEnumId: a screenshot, the presenter), which is no client of the owner's. The window is the instance preference signin.newDeviceWindowDays (90 days,
 // ConfigurationServices). An account with no earlier sign-in at all gets no notice: its first sign-in is its owner
 // setting it up.
 //
@@ -75,17 +76,23 @@ function notifyNewDeviceSignIn(p) {
     const since = new Date(at - windowDays() * DAY).toISOString()
     // the visits of the window: those the login history names, and the account's own
     const visitIds = new Set()
-    const history = Array.from(
+    // the visits of sign-ins the server made are left out everywhere
+    const made = Array.from(
         find(HISTORY, {userId, successfulLogin: "Y"})
-            .condition("fromDate", ">=", since)
+            .condition("madeForEnumId", "is-not-null", null)
+            .condition("visitId", "is-not-null", null)
             .orderBy("-fromDate")
             .limit(VISIT_LIMIT)
             .list()
-    )
+    ).map(row => row.visitId)
+    const ownSignIns = () => find(HISTORY, {userId, successfulLogin: "Y"}).condition("madeForEnumId", "is-null", null)
+    const ownVisits = () => {
+        const visits = find(VISIT, {userId})
+        return made.length ? visits.condition("visitId", "not-in", made) : visits
+    }
+    const history = Array.from(ownSignIns().condition("fromDate", ">=", since).orderBy("-fromDate").limit(VISIT_LIMIT).list())
     for (const row of history) if (row.visitId && row.visitId !== visitId) visitIds.add(row.visitId)
-    const earlier = Array.from(
-        find(VISIT, {userId}).condition("fromDate", ">=", since).orderBy("-fromDate").limit(VISIT_LIMIT).list()
-    )
+    const earlier = Array.from(ownVisits().condition("fromDate", ">=", since).orderBy("-fromDate").limit(VISIT_LIMIT).list())
     const known = new Set()
     for (const row of earlier) {
         if (row.visitId === visitId) continue
@@ -100,8 +107,7 @@ function notifyNewDeviceSignIn(p) {
     if (!known.size) {
         // nothing in the window: a first sign-in ever is the owner setting the account up, not a new device
         const before =
-            find(HISTORY, {userId, successfulLogin: "Y"}).condition("fromDate", "<", since).count() +
-            find(VISIT, {userId}).condition("fromDate", "<", since).count()
+            ownSignIns().condition("fromDate", "<", since).count() + ownVisits().condition("fromDate", "<", since).count()
         if (!before) return none("FIRST_SIGN_IN")
     }
     const clientSummary = identity.clientSummary(visit.initialUserAgent)

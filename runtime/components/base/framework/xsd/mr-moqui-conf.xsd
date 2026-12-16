@@ -4079,6 +4079,25 @@ along with this software (see the LICENSE.md file). If not, see
             <xs:attribute name="local-run-copy-mb" type="xs:string" default="1024"><xs:annotation><xs:documentation>A run
                 in a job's image works on a copy of the working tree's files: a tree whose files come to more than this many
                 MB is refused.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="agent-container" type="xs:string" default=""><xs:annotation><xs:documentation>Whether an
+                agent's specs and commands run in a container on this machine: true, false, or empty, which is true but on a
+                shared dev server. It needs Podman or Docker and the agent-image.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="agent-image" type="xs:string" default="localhost/moqui-agent:latest"><xs:annotation><xs:documentation>The
+                image they run in, made on this machine by podman/build.sh --agent-image; it is never pulled. A server on macOS
+                or Windows uses localhost/moqui-build:latest, which has a moqui of its own, when that is its version.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="agent-run-memory-mb" type="xs:string" default="4096"><xs:annotation><xs:documentation>The memory of
+                an agent's run, in MB; its /tmp, where a spec run's database is, is in it and may take half.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="agent-run-cpus" type="xs:string" default="4"><xs:annotation><xs:documentation>The CPUs an agent's
+                run may use, as a number or a fraction; 0 for no limit.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="agent-run-pids" type="xs:string" default="1024"><xs:annotation><xs:documentation>The processes an
+                agent's run may have.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="agent-run-timeout-minutes" type="xs:string" default="10"><xs:annotation><xs:documentation>An agent's
+                run is stopped after this many minutes, by the Dev AIDE and by its own watchdog.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="agent-run-disk-mb" type="xs:string" default="4096"><xs:annotation><xs:documentation>The most the tree
+                of an agent's run may take on the disk with what the run writes in it; one that grows past it is stopped, and so is
+                one that runs while the disk has less free than this.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="agent-run-limit" type="xs:string" default="4"><xs:annotation><xs:documentation>The agents' runs that
+                go at once on the server; the others wait in line.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="coedit-max-rooms" type="xs:string" default="20"><xs:annotation><xs:documentation>In
                 shared mode, the most files one user co-edits at once (plans/archive/design-dev-aide.md F15); a join past it is
                 refused.</xs:documentation></xs:annotation></xs:attribute>

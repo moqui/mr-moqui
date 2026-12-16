@@ -493,6 +493,8 @@ Assist draws, in a sheet it writes cells. They work on the data on the server, a
   own `take-back` with what the call kept for it, leaves out what someone changed since, and says so. The agent is told
   with the user's next message. Assist's changes of an open document have an author of their own (`assist:<userId>`), so
   the user's undo never takes them back, nor the reverse.
+- **In the terminal client** the card says the same. `/back` takes the last such call back, and `/grants` lists the documents
+  that change without asking and ends that.
 
 ### How the agent learns of them
 
