@@ -133,7 +133,7 @@ along with this software (see the LICENSE.md file). If not, see
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/call/CallCaptions.js').execute('setAssistLook', context))</script></actions>
     </service>
     <service verb="answer" noun="AssistLook" type="rust" location="moqui_llm::call_look::answer_assist_look"
-            transaction="ignore">
+            transaction="ignore" outside-effect="resource">
         <description>The sharer's page answers what Assist asked of it (the rtc frame assistLook, ask): one picture of what it
             shares (frameFile), or why there is none (problem: off, gone, hidden or failed). Taken once, while run runId waits on
             requestId, from the user whose share was asked for, and only while that share is on the stage, a host lets
