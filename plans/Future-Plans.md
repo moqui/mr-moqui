@@ -526,9 +526,23 @@ the interrupt of a blocked upstream call, and the `a2a` and `mcp` scopes of `Llm
   server and JWTs from an external identity provider through the general JWT tooling SSO will need; cluster-wide
   gateway limits need a shared store, and the first plan chose none.
 
+## Assist after the upgrades
+
+Left by [Assist-Upgrades](archive/Assist-Upgrades.md), archived 2026-12-16; a revision of these is planned, the drawing
+tools first. Its next work is in [Assist-Upgrades2](Assist-Upgrades2.md). Guide [Assist](../docs/ai/Assist.md).
+- **Tools that draw** (its D13): whiteboards, boards and calendars each with tools of their own, which work on their data on
+  the server with the usual approvals, and not by clicks in the page. An act in the page stays an allow list of the
+  framework's own controls.
+- **Writes from the user's own page** (its D5): today Assist never sends one. A button that would is shown to the user, or
+  the change is made with `screen`.
+- **A picture already read** answers the next question on it at once: on Qwen4 each new conversation encodes its pictures
+  again (1.0 s for 1080p on the RTX 5070 Ti). Kept by the image's hash, and only for who may see it.
+- **Screenshots for an account with `ipAllowed`**: the server signs in from loopback for a picture, so an account that does
+  not allow it gets none, and is told so.
+
 ## Assist: images in Files and Knowledge
 
-Left out of [Assist-Upgrades](Assist-Upgrades.md) (H, item 5) by the user, 2026-12-16, since it adds to the file entities
+Left out of [Assist-Upgrades](archive/Assist-Upgrades.md) (H, item 5) by the user, 2026-12-16, since it adds to the file entities
 the [data model review](archive/Data-Model-Review.md) is changing. Assist describes a picture, for search and as its alternative
 text. What was found, read at a339aea8a:
 
@@ -564,7 +578,7 @@ archived plan:
   cannot reach the content tab's WebRTC. It waits for [Release-Checks](Release-Checks.md) RC1's watch of the server's
   Chromium and a Stable or distribution Chromium (a snapshot misses Stable's security merges).
 - **AP6, vision** (§2.7, D7): image input and the `browser` tool's `screenshot` are built
-  ([Assist-Upgrades](Assist-Upgrades.md) E and H). Left: a provider's computer-use tool, acts by coordinates, and a
+  ([Assist-Upgrades](archive/Assist-Upgrades.md) E and H). Left: a provider's computer-use tool, acts by coordinates, and a
   screenshot of each act kept with the run (`@act-screenshots` again).
 - **AP7, voice** (§2.13, D14): requests from directors' captions, the `speak` binding and the speech worker. Taken
   over and widened by [Machine-Learning §2.8](archive/Machine-Learning.md#28-assist-in-calls).

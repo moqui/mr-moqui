@@ -11,7 +11,7 @@
  * along with this software (see the LICENSE.md file). If not, see
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
-//! An image made fit to send to a model (`plans/Assist-Upgrades.md`, part E): upright, its long side at most a limit,
+//! An image made fit to send to a model (`plans/archive/Assist-Upgrades.md`, part E): upright, its long side at most a limit,
 //! encoded again with none of its metadata (a phone's GPS position and time), through the bounded decoder and the image
 //! slots of the image services. A screenshot's text must stay legible, so an image that came lossless stays lossless
 //! (PNG) while that is small, and is a JPEG of a good quality otherwise. The same bytes and limit give the same image,

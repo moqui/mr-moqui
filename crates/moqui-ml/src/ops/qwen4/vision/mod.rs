@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Qwen4's vision tower (plans/Assist-Upgrades.md part F): an image prepared as llama.cpp prepares it, encoded by
+//! Qwen4's vision tower (plans/archive/Assist-Upgrades.md part F): an image prepared as llama.cpp prepares it, encoded by
 //! the `mmproj` file beside the model's GGUF, and given to the decoder in place of its image tokens.
 //!
 //! [`mod@prepare`] makes an image's pixels ready, and [`tower`] encodes them; [`held`] is a model's tower where the plan

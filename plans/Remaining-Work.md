@@ -100,6 +100,7 @@ left open and its next phases are under [Edge node and deployment topologies](#e
 
 | Item | Source |
 |---|---|
+| XMPP: once, in a full test run (2026-12-16), the answer to an archive query named a message (`first` and `last` 2) that was never sent before it; alone the test passes (`xmpp.rs`, `mam2`) | `crates/moqui-host/tests/it/xmpp.rs` |
 | A link preview's picture, through an image proxy so no reader's address leaks (previews are text only, `service/chat_link.rs`) | mr-boss `plan/impl-drawers-commons.md` §5 M10 |
 
 ## Edge node and deployment topologies

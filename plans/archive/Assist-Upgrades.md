@@ -1,11 +1,13 @@
 # Assist upgrades: modes, auto-approve, tool lines, the terminal, the page view and vision
 
-Status 2026-12-16: built, all seven batches of [Build order](#build-order); what they do is in the guides, and F's
-measurements are in [Qwen4-Local](Qwen4-Local.md) §8. The user's decisions are in [Decisions](#decisions). Where a part below differs from [Corrections](#corrections), the corrections hold. From the
+Status 2026-12-16: built, all seven batches of [Build order](#build-order), and archived. What it does is in the guides
+below; F's measurements are in [Qwen4-Local](../Qwen4-Local.md) §8. What is left is in
+[Assist-Upgrades2](../Assist-Upgrades2.md#left-from-the-first-plan), [Future-Plans](../Future-Plans.md#assist-after-the-upgrades)
+and [Testing-Needed](../Testing-Needed.md). The user's decisions are in [Decisions](#decisions). Where a part below differs from [Corrections](#corrections), the corrections hold. From the
 user's notes of that day, read against the code at 125d05abd, PR #287 (Agent Code, head 42d53db6a), and the Dev Assist
 session of that morning that the notes came from (the database of the `mr-moqui-base` checkout, read from a copy).
-Guides: [Assist](../docs/ai/Assist.md), [Dev-AIDE, Dev Assist](../docs/tools/Dev-AIDE.md#dev-assist),
-[Terminal](../docs/ui/Terminal.md), [Ml-Helper](../docs/interfaces/Ml-Helper.md).
+Guides: [Assist](../../docs/ai/Assist.md), [Dev-AIDE, Dev Assist](../../docs/tools/Dev-AIDE.md#dev-assist),
+[Terminal](../../docs/ui/Terminal.md), [Ml-Helper](../../docs/interfaces/Ml-Helper.md).
 
 | Part | What | Size | Needs |
 | --- | --- | --- | --- |
@@ -30,24 +32,24 @@ crates. `git merge-tree` of the PR with master has no conflict today. What touch
 | Area | In the PR, or already on master for Agent Code | What we do |
 | --- | --- | --- |
 | Modes | Master has the enumerations `AgentRuntimeMode` (read-only, approval-required, auto-accept-edits, auto, full-access) and `AgentInteractionMode` (default, plan), and `runtimeModeEnumId` and `interactionModeEnumId` on `AgentConversation` and `AgentRun`, all in the `agent-code` component. The PR maps them to each harness's own modes (`driver/mod.rs` `RuntimeMode`, `run/supervisor.rs` `runtime_mode`) | **The real overlap.** Use the same two fields and ids, never a third mode field. They move to the framework (C1) |
-| Plan mode | Passed to the harness (`--permission-mode plan`, Codex `read-only`), or its writes denied (ACP). No plan files, no plan card | Ours is new. The plan card and its record should serve Agent Code later (`AgentRun.sourcePlanArtifactId` is in [its design](agent-code/AgentCodeEntities.design.xml) until code uses it) |
+| Plan mode | Passed to the harness (`--permission-mode plan`, Codex `read-only`), or its writes denied (ACP). No plan files, no plan card | Ours is new. The plan card and its record should serve Agent Code later (`AgentRun.sourcePlanArtifactId` is in [its design](../agent-code/AgentCodeEntities.design.xml) until code uses it) |
 | Auto-approve | Nothing. `AgrmAuto` runs as auto-accept-edits. `AgentApproval` rows are answered by a person (`runtime-request.respond`: allow, allowForSession, deny) | Ours is new. Built on `AgentApproval`, so a harness's request could be sent to it later |
 | Facts about risk | `taint.rs` keeps sticky flags (private read, untrusted read, external communication) on a conversation; `egress/intake.rs` scans for secrets | D does not wait for them. When they land, a flag is one more fact for the classifier |
 | Run events | `run/events.rs` hash-chains every `AgentRunEvent` | New event types of C and D are chained with no work. Payloads must be plain JSON that reads back the same |
 | Tool lines | The Workbench shows a tool's name and status only | A's server-made title can serve it too |
-| Screenshots | `preview.rs` checks the arguments of preview acts; no browser is driven yet. The designs (`preview_snapshot` with `includeImage`, `device_screenshot`, `html_render`, [08](agent-code/08-MCP-Tools.md)) return images | They need E. Build it once, in the framework |
-| Keys | The design gives the Agent Code composer `mod+shift+a` for its mode ([10](agent-code/10-Web-UI.md)) | Add Shift+Tab there too, so both composers work alike |
+| Screenshots | `preview.rs` checks the arguments of preview acts; no browser is driven yet. The designs (`preview_snapshot` with `includeImage`, `device_screenshot`, `html_render`, [08](../agent-code/08-MCP-Tools.md)) return images | They need E. Build it once, in the framework |
+| Keys | The design gives the Agent Code composer `mod+shift+a` for its mode ([10](../agent-code/10-Web-UI.md)) | Add Shift+Tab there too, so both composers work alike |
 
 - The files both touch are `AgentEntities.xml`, `AgentCodeExtensions.xml`, `AgentCodeTypeData.xml` and `run/events.rs`.
   Tell acetousk about C1 before it is committed, so the PR rebases once (told 2026-12-15).
-- The [data model review](archive/Data-Model-Review.md) (batch 1A, 2026-12-15) moved agent-code's unbuilt entities and fields to
+- The [data model review](Data-Model-Review.md) (batch 1A, 2026-12-15) moved agent-code's unbuilt entities and fields to
   its design file and took nine unused fields off `AgentApproval`. An entity or field enters the model with the code that
   writes it (M11), so what D and H store is added with them. `AgentToolPolicy` rows have an id of their own now, and the
   quota's lock is a `NamedLock` row of scope `LlmQuota`.
 - The PR's plan 17 now proposes a soft fork of T3 Code (`mr-code`) for the UI, which makes a shared composer less likely.
   The shared part is the data: modes, approvals, plans, images.
 - Before any merge of the PR: acetousk has signed, and the bot that opened it is mapped to them in `AUTHORS.md`, but
-  [Contributions](../docs/dev/Contributions.md#bots-and-ai-tools) also asks that the operator says so on the pull
+  [Contributions](../../docs/dev/Contributions.md#bots-and-ai-tools) also asks that the operator says so on the pull
   request, which has no comments yet.
 
 ## Corrections
@@ -211,7 +213,7 @@ and, when it just changed, its rules.
   `read` run (the first read still asks).
 - Allowed: every read, `try_service` in the sim, `run_specs` (its own scratch database), the canvas, questions.
 - A worker or delegate started in Plan is in Plan. A child may be narrower than its parent, never wider (the same rule as
-  [agent-code 08](agent-code/08-MCP-Tools.md)).
+  [agent-code 08](../agent-code/08-MCP-Tools.md)).
 
 ### C4. Plan files (Dev Assist)
 
@@ -407,7 +409,7 @@ as to any other.
   may judge (D12).
 - Rust tests on the scripted provider: each row of D4's table, the always-ask list, that no tool result or assistant text
   is in the request, and the stops.
-- [Attack-Surface-AI](../docs/security/Attack-Surface-AI.md) gets a section, and the statement in `approval/mod.rs` that
+- [Attack-Surface-AI](../../docs/security/Attack-Surface-AI.md) gets a section, and the statement in `approval/mod.rs` that
   only the user decides is corrected.
 
 ## E. Image input
@@ -445,7 +447,7 @@ no deepstack layers, projected to the decoder's 2048. An image costs about one t
 
 1. **F1, the tower**: in `moqui-ml` on candle: the patch embedding (two kernels, for a pair of frames), positions
    interpolated to the image's grid, the blocks, the merger. Checked layer by layer against a recorded reference run, as
-   the decoder was. [Candle-Upstream](Candle-Upstream.md#later-vision-and-image-generation) lists the Qwen3-VL fixes to
+   the decoder was. [Candle-Upstream](../Candle-Upstream.md#later-vision-and-image-generation) lists the Qwen3-VL fixes to
    read first.
 2. **F2, the decoder**: image embeddings in place of the image tokens, and real three-part rotary positions.
    `ops/qwen4/attention.rs` now takes the three as equal, which holds for text only; the model's sections are 11, 11 and
@@ -532,7 +534,7 @@ A page cannot photograph itself. The ways to get a picture of "the current brows
 
 **In a room or a meeting**
 - **The presenter** gets `screenshot` in its `browser` tool: the plan's old AP6
-  ([Future-Plans](Future-Plans.md#assist-presenter)), small once E is built.
+  ([Future-Plans](../Future-Plans.md#assist-presenter)), small once E is built.
 - **Assist in a call** sees a shared screen when asked ("Pip, what is the error here?"): one frame of the share's track at
   the request, from the media node, never a running watch. The call shows that Assist looked, a host turns it on as for
   listening, and encrypted calls have none.
@@ -567,7 +569,7 @@ The user's, 2026-12-15:
 - **D6** Live model checks run on Claude Sonnet; local vision is tested on llama.cpp with Qwen4 first, then on our engine.
 - **D7** A frame of a shared screen in a call comes from the sharer's own page, not from a decoder in the media node.
 - **D8** H's other uses of vision are built, but for descriptions of images in Files and Knowledge (item 5), which wait in
-  [Future-Plans](Future-Plans.md#assist-images-in-files-and-knowledge) (2026-12-16).
+  [Future-Plans](../Future-Plans.md#assist-images-in-files-and-knowledge) (2026-12-16).
 - **D9** A plan's approval waits 4 hours by default (a setting of its own), enough for a meeting. The plan outlives it:
   Dev Assist keeps every plan it presents as a file in the plan folder where there is one, so it shows in the git diff,
   and the next message's agent knows of a plan that was not decided. This replaces "a short plan needs no file" in C4.

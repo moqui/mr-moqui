@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Qwen4's decoder with images against llama.cpp's, on the real files (opt-in, 36 GB; plans/Assist-Upgrades.md part F):
+//! Qwen4's decoder with images against llama.cpp's, on the real files (opt-in, 36 GB; plans/archive/Assist-Upgrades.md part F):
 //! `MOQUI_QWEN4_GGUF=<dir> cargo test -p moqui-ml --release --features cuda --test qwen4_images -- --ignored --nocapture`.
 //! The image's embeddings are llama.cpp's, so this checks the decoder alone.
 //!

@@ -1,6 +1,6 @@
 # Assist upgrades 2: worktrees, containers and concurrent workers for Dev Assist
 
-Status 2026-12-15: a plan, nothing built. It starts when [Assist-Upgrades](Assist-Upgrades.md) is complete: it changes
+Status 2026-12-16: a plan, nothing built. [Assist-Upgrades](archive/Assist-Upgrades.md) is complete and archived; this changes
 that plan's auto-approve (D), modes (C) and tool lines (A). The user's decisions are in [Decisions](#decisions). Read
 against the code at 91528a6bf and PR #287 at 42d53db6a. Read the code again before building: the first plan changes many
 of the same files.
@@ -18,6 +18,9 @@ container, and the user is asked when something leaves the worktree or the conta
 | [F](#f-concurrent-workers) | Workers at the same time: the engine | large | - |
 | [G](#g-read-only-workers) | Explore and review workers | small | F; B and C for their runs |
 | [H](#h-writing-workers) | Workers that write, each in a worktree of its own | large | D, G |
+| [I](#i-room-for-other-models-on-the-gpu) | A large local model makes room for others: unloaded, or partly moved to the CPU | medium | - |
+
+Small items of the first plan go with these parts: [Left from the first plan](#left-from-the-first-plan).
 
 ## What there is
 
@@ -319,6 +322,46 @@ Seed data of `dev-aide`, with a prompt each:
 - A skill, `dev-delegate`, has the practice: small tasks, what to put in a task, a fresh reviewer for each batch, the
   latest head merged before landing.
 
+## I. Room for other models on the GPU
+
+The user, 2026-12-16 (E10): an idle Qwen4, or another large model, makes room when another model is needed. As an option
+it moves partly to the CPU instead, where it is slower and still works.
+
+Today a model that places itself (`places_itself`) is charged nothing on a GPU. So admission does not see what it
+holds: Qwen3-8B beside an idle Qwen4 is refused, where any other idle model is unloaded for room. What is there to build
+on: `Qwen4::make_room` (`ops/qwen4/model.rs`) moves layers' experts from a GPU to RAM until so much is free, for an image.
+A layer moved stays in RAM until the model is loaded again.
+
+1. **It says what it holds.** A model that places itself gives its bytes on each GPU, and what it could free there by
+   moving experts. Admission, the Built-in page and the fit use these.
+2. **An idle one is unloaded for room**, as others are, the longest idle first. Parked conversations go with the model
+   unless they are kept past its unload; decide by what that costs.
+3. **Or it steps aside**: it frees what the new model needs and no more, between two steps, so a running one can too. For
+   the small models (speech, embedding, reranking) this comes first, and an unload only when it is not enough. RAM for the
+   moved experts is checked before.
+4. **It moves back** when the others are unloaded and the room has been free for a while, so that two models in turn do
+   not move it each time.
+5. **A setting for each model**: `unload`, `step-aside` or `stay`. The Built-in page shows which layers were moved, for which
+   model, and what it costs now.
+
+**Measure first**, on two GPUs and on one: the time to move a layer each way, tokens a second for each layer moved (two
+layers on one GPU took it from 70 to 58), and the time from an unload to the next answer (over a minute in a test, with the
+engine's start in it; the load alone about 15 s). Then the case it is for: a call with ASR and TTS on the GPU while Qwen4
+answers as Assist. If stepping aside does not keep speech live and Qwen4 usable, say so here and leave the unload alone.
+
+## Left from the first plan
+
+From [Assist-Upgrades](archive/Assist-Upgrades.md), checked against the code on 2026-12-16.
+
+| Item | With |
+| --- | --- |
+| The sign-in the server makes for a screenshot counts as a person's last sign-in: `lastLogin` and the access events of mr-mantle's `party/Identity.js` read `UserLoginHistory` and not its `madeForEnumId` | Batch 1 |
+| A client test run that is killed leaves its headless Chromium (seven were found after one night) | B |
+| Auto-approve's two known misses: demo rows put in a seed file, and "commit when it is green" taken for later edits too | D |
+| An answer to a question of the agent's is not shown to the classifier, only that there was one, so a "yes" is no consent it can see and it asks again | D |
+| Unbound, Dev Assist's classifier is its own tier's model (thorough), which the evaluation has not run on; Sonnet 5.5 and Qwen4 passed | D |
+| On a local server with one slot each judgment takes the conversation's cached prompt. A context of its own, or parked and resumed | F |
+
 ## Later
 
 - **Another machine**: the worker's branch is committed and run as a CI job there (`start#InstanceRun`, the job's clone,
@@ -335,13 +378,15 @@ A batch is reviewed by a fresh agent before the next starts.
 
 | Batch | Parts | Usable then |
 | --- | --- | --- |
-| 1 | The time zone fault; A; B | Dev Assist tests its own worktree |
+| 1 | The time zone fault; the last sign-in; A; B | Dev Assist tests its own worktree |
 | 2 | C; D | Auto-approve works freely in a worktree, and asks to land |
 | 3 | F; G | Several explorers and reviewers at once, each on its own model |
 | 4 | E | Rust work in a container |
 | 5 | H | Several writers at once |
+| 6 | I | Speech, search and Qwen4 share the GPUs |
 
-Batch 4 may come later than 5 if the first writers work on components with no Rust.
+Batch 4 may come later than 5 if the first writers work on components with no Rust. Batch 6 needs none of the others and
+may come at any time.
 
 ## Commits and checks
 
@@ -416,3 +461,5 @@ The user's, 2026-12-15:
 - **E8** Three workers for a run at first, tried on the local model too.
 - **E9** Each type of worker may have a model of its own (F4). The main test has Sonnet as Dev Assist's model, Qwen4 for
   `dev-explore` and `dev-implement`, and Opus for `dev-review`.
+- **E10** (2026-12-16) An idle large local model makes room for another. Moving it partly to the CPU is tried as an option,
+  for the small models first (I).

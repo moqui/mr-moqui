@@ -11,7 +11,7 @@
  * along with this software (see the LICENSE.md file). If not, see
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
-//! Images to a model (`plans/Assist-Upgrades.md`, part E; docs/ai/Assist.md, Images).
+//! Images to a model (`plans/archive/Assist-Upgrades.md`, part E; docs/ai/Assist.md, Images).
 //!
 //! A message or a tool's result never holds a picture: it names a stored one ([`ImageRef`]), a part of an
 //! `AgentArtifact` with its media type, size in pixels and hash. [`store`] makes and keeps it: once, upright and

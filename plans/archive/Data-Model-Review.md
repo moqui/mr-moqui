@@ -581,7 +581,7 @@ extensions add to framework entities (all 23 on `AgentRun`, all 19 on `AgentTrig
 and return with the code. `ClientPairingCode`, a framework security entity defined by that optional component,
 returns in the framework's own file.
 
-The other way about, [Assist-Upgrades](../Assist-Upgrades.md) moved two of agent-code's fields, `runtimeModeEnumId` and
+The other way about, [Assist-Upgrades](Assist-Upgrades.md) moved two of agent-code's fields, `runtimeModeEnumId` and
 `interactionModeEnumId`, to the framework's `AgentConversation`, `AgentRun` and `AgentTrigger` with their enumerations
 (2026-12-15): Assist's code uses them on the first two, and on a trigger only Agent Code's threads do. It also added
 `AgentDefinition.modes` and `planInstructionsLocation`, and `LlmModel.imageMaxSide`. An image and a plan are kinds of

@@ -1005,7 +1005,7 @@ candidate) and only if QV4 supports it. Any other file can be added by hand (a m
 
 ## 8. Vision
 
-Part F of [Assist-Upgrades](Assist-Upgrades.md#f-vision-in-the-built-in-qwen4). The tower (2026-12-16) is
+Part F of [Assist-Upgrades](archive/Assist-Upgrades.md#f-vision-in-the-built-in-qwen4). The tower (2026-12-16) is
 `crates/moqui-ml/src/ops/qwen4/vision`; its checks are `tests/qwen4_vision.rs`, and
 `testdata/gen/qwen4_vision.*` records llama.cpp's.
 
