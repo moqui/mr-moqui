@@ -51,3 +51,12 @@ fn a_grid_value_is_a_typed_cell_and_a_source_names_its_sheet() {
     );
     assert_eq!(name(json!({})), "Data");
 }
+
+/// A report read in a sim is answered from the room's old data, where reading it again would be refused.
+#[test]
+fn a_frame_in_a_sim_is_of_the_room_as_it_is() {
+    let old = super::FRAME_DATA_AGE * 2;
+    assert!(super::frame_reads_again(old, false));
+    assert!(!super::frame_reads_again(old, true));
+    assert!(!super::frame_reads_again(std::time::Duration::ZERO, false));
+}

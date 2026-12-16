@@ -576,6 +576,8 @@ fn save_definition_as(ec: &ExecutionContext, definition: &Json, note: &str, owne
         .filter(|previous| {
             matches!(kind, "dashboard" | "panel")
                 && text(previous, "userGroupId", "") == text(definition, "userGroupId", "")
+                // the git syncs of a folder write its definitions where others read them
+                && text(&previous["body"], "folder", "") == text(&definition["body"], "folder", "")
         })
         .and_then(|_| moqui_core::entity::fence::own_save(&[("definitionId", id)]));
     let mut body = definition.get("body").cloned().unwrap_or_else(|| json!({}));

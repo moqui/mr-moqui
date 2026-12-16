@@ -201,22 +201,24 @@ none: the `screen` tool works those. `agent-skill`, `agent-tool` and `agent-tool
 - **Check first, change an open document last.** A change of a document people have open (a co-edited page or board, a
   sheet) is made at once in what they see, and no rollback takes it back. So read, work out and check everything, then
   make the one change, and do nothing after it that can fail. A call that fails after such a change is told that the
-  document was changed. Give a sheet its edits in one `edit#CalcDocument` with `allOrNone`, which keeps none of them when one is
-  refused.
+  document was changed, and one whose failure came after the commit (a commit hook) that its change was saved. Give a
+  sheet its edits in one `edit#CalcDocument` with `allOrNone`, which keeps none of them when one is refused.
 - **The answer** is what a script of the actions returns (the last line of actions written in XML is then
   `<script>return out</script>`), or the results of the service. Return plain data: the agent reads it as JSON.
 - **The parameters** are a service's `in-parameters`: the same types, defaults, checks and nesting. A List's nested
-  `parameter` describes its items, so say there what an item holds. With a `service-call` and no `in-parameters` they are
-  the service's. What the call gives is converted, what the tool does not declare is dropped, and each is a bare name in
-  the script, null when nothing gives it. A `service-call` gets these parameters and no others, or those of its `in-map` or
-  `field-map`s.
+  `parameter` describes its items, so say there what an item holds. With a `service-call` and no `in-parameters` they
+  are the service's. What the call gives is converted, what the tool does not declare is dropped, and each is a bare
+  name in the script, null when nothing gives it. An empty value that is given stays, so a call can clear a field. A
+  parameter of one value (a String, a number, a date) takes no list or map; give it `type="Object"` when it may be
+  either. A `service-call` gets these parameters and no others, or those of its `in-map` or `field-map`s.
 - **What the page and the screen have is not asked for.** A parameter the page has a value for (in its URL, whether a
   screen `parameter` declares it or not) takes that value, and one whose name the always-actions `set`, or whose screen
   `parameter` has a `from` or `value`, takes the screen's. The agent does not see these in the schema, and a call that names
   another record than the page's is refused.
-- **The always-actions see what the call gives**, as they see a request's parameters, so a record guard there holds for a
-  tool as it is. They may not change it: a call whose parameter they set to another value is refused, since the user was
-  asked about the one given. A name they set in a `<script>` is better set with `<set>`, which keeps it from being asked for.
+- **The always-actions see what the call gives**, as they see a request's parameters, so a record guard there holds for
+  a tool as it is. They may not change it, nor the page's value of a parameter: a call is refused when they do, since
+  the user was asked about the one shown. A `default-value` they may replace. A name they set in a `<script>` is better
+  set with `<set>`, which keeps it from being asked for.
 - **`authz-action`** is the service's for a `service-call`, else `update`. The tool is authorized as a transition of its
   name is: an `AT_XML_SCREEN_TRANS` record for `<screen location>/<tool name>`, or the screen's inheritable grant for
   that action. An included tool is the including screen's.

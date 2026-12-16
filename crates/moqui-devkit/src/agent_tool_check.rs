@@ -137,7 +137,17 @@ pub(crate) fn problems(factory: &Arc<ExecutionContextFactory>, root: &MNode, bas
                 }
             },
             "agent-tool-include" => match included(factory, &node) {
-                Ok(tool) => tool,
+                Ok(tool) => {
+                    // the rest of its document is checked where it is defined
+                    if let Some(document) = tool.document.as_deref().filter(|name| set_by_screen.contains(*name)) {
+                        found.push(Found::new(
+                            &node,
+                            DOCUMENT,
+                            format!("agent-tool-include {}: {}", tool.name, set_document(document)),
+                        ));
+                    }
+                    tool
+                }
                 Err(message) => {
                     found.push(Found::new(&node, INCLUDE, message));
                     continue;
@@ -214,6 +224,13 @@ fn names_set(screen: &MNode) -> BTreeSet<String> {
     names
 }
 
+fn set_document(document: &str) -> String {
+    format!(
+        "its document {document} is set by the screen as it runs, so nobody could be asked about it: take it from the page \
+         or from the call"
+    )
+}
+
 /// What is wrong with a `document` tool, or may be.
 enum Fault {
     Is(String),
@@ -234,10 +251,7 @@ fn document_fault(
         ));
     }
     if set_by_screen.contains(document) {
-        return Some(Fault::Is(format!(
-            "its document {document} is set by the screen as it runs, so nobody could be asked about it: take it from the \
-             page or from the call"
-        )));
+        return Some(Fault::Is(set_document(document)));
     }
     // a service that is not there is the reference check's
     if tool

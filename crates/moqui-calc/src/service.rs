@@ -328,6 +328,12 @@ pub const PROFILE_PREFERENCE: &str = "calc.profile";
 pub const TOOLS_ACCESS: &str = "tools";
 /// How old a room's data may be for a report to read it without reading the sources again.
 const FRAME_DATA_AGE: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// Whether a report's frame of a room with data of `age` reads the sources again. In a sim the room as it is answers: the
+/// rows read there are the sim's, which do not come into a room others have open ([`Room::refresh`]).
+fn frame_reads_again(age: std::time::Duration, in_sim: bool) -> bool {
+    age > FRAME_DATA_AGE && !in_sim
+}
 /// The most rows of a range a report takes (the report engine's own limit for a service's rows).
 const MAX_FRAME_ROWS: usize = 10_000;
 
@@ -1551,7 +1557,10 @@ fn get_calc_frame(parameters: &BTreeMap<String, Value>, facade: &EntityFacade) -
         Some(room) => {
             let (stale, sheets) = {
                 let room = moqui_lib::sync::lock(&room);
-                (room.data_age() > FRAME_DATA_AGE, room.data_sheets.clone())
+                (
+                    frame_reads_again(room.data_age(), facade.sim_active()),
+                    room.data_sheets.clone(),
+                )
             };
             if stale {
                 let rows = match read_sheets(facade, &sheets, &access, true) {

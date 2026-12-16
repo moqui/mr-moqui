@@ -60,6 +60,9 @@ fn a_tool_of_one_document_saves_that_document_only() {
     };
     refused(&dashboard("fence-two"));
     refused(&dashboard("fence-new"));
+    let mut moved = dashboard("fence-one");
+    moved["body"]["folder"] = json!("Published");
+    refused(&moved);
     drop(tool);
     // a sheet is saved by its room, under its edit log, and each time with a question
     let sheet = json!({"id": "fence-sheet", "type": "calcgrid", "title": "Sheet", "body": {}});

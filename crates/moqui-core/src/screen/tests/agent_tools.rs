@@ -130,11 +130,26 @@ fn fixture(name: &str) -> Fixture {
             <widgets><label text="guarded"/></widgets></screen>"#,
     );
     write(
+        "screen/Root/Fields.xml",
+        r#"<screen><always-actions><script>
+                if (ec.context.get('pageId')) pageId = '101'
+                mode = 'screen'
+                if (ec.context.get('filled') === '') filled = 'by the screen'
+            </script><set field="orgId" value="OURS"/></always-actions>
+            <agent-tool name="fields" authz-action="view"><in-parameters><parameter name="note"/><parameter name="rows" type="List">
+                    <parameter name="row" type="Map"><parameter name="id"/></parameter></parameter>
+                <parameter name="pageId"/><parameter name="mode" default-value="standard"/><parameter name="orgId"/><parameter name="filled"/>
+                <parameter name="any" type="Object"/></in-parameters>
+                <actions><script>return {note, rows, mode, orgId}</script></actions></agent-tool>
+            <widgets><label text="fields"/></widgets></screen>"#,
+    );
+    write(
         "screen/Root/Reaches.xml",
         r#"<screen>
             <agent-tool name="read_later" authz-action="view"><service-call name="agenttools.Later.run#Later"/></agent-tool>
             <agent-tool name="change_later" document="wikiPageId"><in-parameters><parameter name="wikiPageId"/></in-parameters>
                 <service-call name="agenttools.Later.run#Later"/></agent-tool>
+            <agent-tool name="save_later"><service-call name="agenttools.Later.save#Later"/></agent-tool>
             <agent-tool name="read_push" authz-action="view"><actions><script>
                 ec.service.sync().name('org.moqui.chat.ChatServices.push#Signal').parameters({topic: 'chatRoom:R1', userIdList: ['plain'],
                     message: {kind: 'typing', statusText: 'told'}}).call()</script></actions></agent-tool>
@@ -146,6 +161,7 @@ fn fixture(name: &str) -> Fixture {
     write(
         "service/agenttools/Later.xml",
         r#"<services><service verb="run" noun="Later" type="rust" location="agenttools::later"/>
+            <service verb="save" noun="Later" type="rust" location="agenttools::saved"/>
             <service verb="change" noun="Live" type="rust" location="agenttools::live"/></services>"#,
     );
     write(
@@ -599,6 +615,21 @@ fn a_commit_hook_is_held_too_and_a_live_change_is_said_with_the_error() {
             Ok(BTreeMap::new())
         })
         .unwrap();
+    fixture
+        .world
+        .factory
+        .register_service("agenttools::saved", |ec, _, _| {
+            let facade = ec.factory().entity().unwrap();
+            let _authz = ec.disable_authz();
+            let mut row = facade.make_value("moqui.basic.EnumerationType")?;
+            row.set("enumTypeId", Value::string("SavedFirst"));
+            row.create(&facade)?;
+            facade.default_transactions()?.on_commit(|| {
+                ExecutionContext::with_current(|ec| ec.message().add_error("The notice failed"));
+            })?;
+            Ok(BTreeMap::new())
+        })
+        .unwrap();
     fixture.grant("DRAW", "drawer", "component://agenttools/.*", "AUTHZA_ALL");
     fixture.as_user("drawer", |fixture| {
         let page = json!({"wikiPageId": "P1"});
@@ -617,6 +648,27 @@ fn a_commit_hook_is_held_too_and_a_live_change_is_said_with_the_error() {
         );
     });
     assert_eq!(sent.load(Ordering::SeqCst), 0);
+    // what failed after the commit is told apart from a refusal: the row is there
+    let late = fixture.as_user("drawer", |fixture| {
+        fixture
+            .run("/Reaches", "save_later", &json!({}), &json!({}))
+            .unwrap_err()
+    });
+    assert!(
+        late.message().starts_with("The notice failed") && late.message().contains("was saved before this"),
+        "{late:?}"
+    );
+    assert!(fixture.type_made("SavedFirst"));
+    // inside a transaction in place its commit, and the hooks, would come after its fence
+    fixture.as_user("drawer", |fixture| {
+        let tx = fixture.world.facade.default_transactions().unwrap();
+        tx.run(crate::transaction::TransactionAttribute::ForceNew, None, || {
+            let refused = fixture.run("/Board", "old_tool", &json!({}), &json!({})).unwrap_err();
+            assert!(refused.message().contains("inside an open transaction"), "{refused:?}");
+            Ok(())
+        })
+        .unwrap();
+    });
 }
 
 /// An include takes a tool its screen defines, not one that screen includes, so screens may take from each other; with an
@@ -679,5 +731,53 @@ fn includes_take_from_each_other_and_are_read_again_once_fixed() {
         assert!(def.proposed, "what it includes is proposed text");
         assert_eq!(names(&def), ["t_A"]);
         assert!(def.agent_tool_errors.is_empty());
+    });
+}
+
+/// What is checked is what runs, an empty value too; a value of the page or the call that the screen changes is refused; a
+/// default is the screen's to replace; and a parameter of one value takes no list.
+#[test]
+fn what_is_checked_is_what_runs() {
+    let fixture = fixture("fields");
+    fixture.grant("DRAW", "drawer", "component://agenttools/.*", "AUTHZA_ALL");
+    fixture.as_user("drawer", |fixture| {
+        let run = |page: Json, arguments: Json| fixture.run("/Fields", "fields", &page, &arguments);
+        let check = |page: Json, arguments: Json| {
+            fixture.with_call("/Fields", "fields", &page, &arguments, |call| {
+                agent_tools::check(&fixture.world.factory, call)
+            })
+        };
+        let cleared = run(json!({}), json!({"note": "", "rows": []})).unwrap();
+        assert_eq!(
+            cleared,
+            json!({"note": "", "rows": [], "mode": "screen", "orgId": "OURS"})
+        );
+        let checked = check(json!({}), json!({"note": "", "rows": []})).unwrap();
+        assert_eq!(checked.arguments["note"], Value::string(""));
+        assert!(checked.arguments["rows"] == Value::List(Vec::new()));
+        assert_eq!(run(json!({}), json!({"note": null})).unwrap()["note"], Json::Null);
+        // the screen's own name is neither the page's nor the call's, whatever either has
+        let ours = check(json!({"orgId": "THEIRS", "note": "N"}), json!({"orgId": "MINE"})).unwrap();
+        assert_eq!(ours.page_values, map(&json!({"note": "N"})));
+        assert!(!ours.arguments.contains_key("orgId"));
+        assert_eq!(run(json!({"orgId": "THEIRS"}), json!({})).unwrap()["orgId"], "OURS");
+        for (page, arguments, part) in [
+            (json!({"note": "N"}), json!({"note": ""}), "cannot be emptied here"),
+            (json!({"note": "N"}), json!({"note": null}), "cannot be emptied here"),
+            (json!({}), json!({"filled": ""}), "the screen sets filled itself"),
+            (json!({"pageId": "100"}), json!({}), "the screen sets pageId itself"),
+            (json!({}), json!({"mode": "standard"}), "the screen sets mode itself"),
+            (json!({}), json!({"note": ["SECRET"]}), "note takes one value"),
+            (json!({}), json!({"note": {"a": 1}}), "note takes one value"),
+            (
+                json!({}),
+                json!({"rows": [{"id": ["X"]}]}),
+                "an item of rows.id takes one value",
+            ),
+        ] {
+            let refused = run(page.clone(), arguments.clone()).unwrap_err();
+            assert!(refused.message().contains(part), "{page} {arguments}: {refused:?}");
+        }
+        assert!(run(json!({}), json!({"any": ["X"], "rows": [{"id": "X"}]})).is_ok());
     });
 }

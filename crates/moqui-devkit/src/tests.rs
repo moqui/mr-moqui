@@ -483,7 +483,15 @@ fn a_screens_agent_tools_are_checked() {
     let on_page = |body: &str| tool("t", r#"document="wikiPageId""#, &format!("{parameters}{body}"));
     bed.write(
         "screen/Shared.xml",
-        &format!("<screen>{}<widgets/></screen>", tool("shared_tool", "", actions)),
+        &format!(
+            "<screen>{}{}<widgets/></screen>",
+            tool("shared_tool", "", actions),
+            tool(
+                "shared_document",
+                r#"document="wikiPageId""#,
+                &format!("{parameters}{actions}")
+            )
+        ),
     );
     bed.write(
         "service/Board.js",
@@ -511,6 +519,7 @@ fn a_screens_agent_tools_are_checked() {
             r#"<service-call name="devtest.Acts.draw#Board"/>"#,
         ),
         include("shared_tool", "Shared"),
+        include("shared_document", "Shared"),
         // what asks each time may delete and send
         tool("t", "", r#"<service-call name="devtest.Acts.tidy#Board"/>"#),
     ] {
@@ -581,6 +590,14 @@ fn a_screens_agent_tools_are_checked() {
             on_page("<actions><script>return ec.resource.script('component://devtest/service/Board.js').draw(context)</script></actions>"),
             "agent-tool.document",
             "where it calls devtest.Acts.send#Note",
+        ),
+        (
+            format!(
+                r#"<always-actions><set field="wikiPageId" value="P1"/></always-actions>{}"#,
+                include("shared_document", "Shared")
+            ),
+            "agent-tool.document",
+            "agent-tool-include shared_document: its document wikiPageId is set by the screen",
         ),
         (tool("formSaveFind", "", actions), "agent-tool.definition", "a transition is named formSaveFind"),
         (

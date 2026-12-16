@@ -28,7 +28,7 @@
 //! What the page and the screen have is theirs. A tool's parameter that the page has a value for takes it, and one the
 //! path's always-actions set takes theirs; neither is in the schema a model is given ([`screen_tools`]). What a call gives
 //! is on the page before the always-actions run, as a request's parameters are, so a guard there sees it; a value that they
-//! then change is refused, so what was checked is what runs.
+//! then change is refused, and so is a page's, so what was checked is what runs.
 //!
 //! A rollback takes back what a tool wrote to the database. It does not take back a change of an open document, so the
 //! error of a call that made one says so ([`fence::live_changes`]).
@@ -49,7 +49,7 @@ use crate::context::{Authz, Error, ErrorKind, ExecutionContext, ExecutionContext
 use crate::entity::fence::{self, Document};
 use crate::script::{self, IsolatedContext};
 use crate::service::call::{CallOptions, ToolService};
-use crate::service::define::ServiceDef;
+use crate::service::define::{ParamDef, ServiceDef};
 
 /// The elements of a tool, its own or another screen's.
 const TOOL: &str = "agent-tool";
@@ -565,7 +565,8 @@ pub fn check(factory: &Arc<ExecutionContextFactory>, call: &ToolCall<'_>) -> Res
     Checked::of(&info, call).map(|checked| checked.call)
 }
 
-/// Run a call as the current user. Its errors roll it back and are the error.
+/// Run a call as the current user, in a transaction of its own: not inside another. Its errors roll it back and are the
+/// error, which says so when the change was saved, or an open document changed, before it.
 ///
 /// # Errors
 ///
@@ -658,17 +659,24 @@ struct Shape {
     /// The same without the screen's: what a call may give.
     given: ToolService,
     given_names: BTreeSet<String>,
+    /// The names the path's screens set themselves, whatever the page or the call has under them.
+    pinned: BTreeSet<String>,
+}
+
+/// The names the always-actions and the parameters of the path's screens set.
+fn pinned_names(info: &ScreenUrlInfo) -> BTreeSet<String> {
+    info.path_defs
+        .iter()
+        .flat_map(|def| def.pinned_names.iter().cloned())
+        .collect()
 }
 
 impl Shape {
     fn of(info: &ScreenUrlInfo, tool: &AgentTool, page: &BTreeMap<String, Value>) -> Result<Self, Error> {
         let facade = ExecutionContext::with_current(|ec| ec.factory().entity()).flatten();
         // the screen's to set, or with a value on the page
-        let mut screen_names: BTreeSet<String> = info
-            .path_defs
-            .iter()
-            .flat_map(|def| def.pinned_names.iter().cloned())
-            .collect();
+        let pinned = pinned_names(info);
+        let mut screen_names = pinned.clone();
         screen_names.extend(
             page.iter()
                 .filter(|(_, value)| !is_empty(value))
@@ -708,8 +716,81 @@ impl Shape {
             declared_names,
             given,
             given_names,
+            pinned,
         })
     }
+}
+
+impl Shape {
+    /// What is wrong with the shape of a given value: a list or a map where the parameter is one value. A service's check
+    /// lets it through, and a guard that compares text would take `["X"]` for `X`.
+    fn misshapen(&self, given: &BTreeMap<String, Value>) -> Option<String> {
+        let params = &self.given.def.in_params;
+        given.iter().find_map(|(name, value)| {
+            match params.iter().find(|param| param.name == *name) {
+                Some(param) => misshapen(param, value, name),
+                // an entity-auto service declares none: a field of its entity is one value, a related record a map or a list
+                None => {
+                    let Value::Map(schema) = &self.offered.input_schema else {
+                        return None;
+                    };
+                    let Some(Value::Map(properties)) = schema.get("properties") else {
+                        return None;
+                    };
+                    let kind = match properties.get(name) {
+                        Some(Value::Map(property)) => property.get("type").map(to_plain_string),
+                        _ => None,
+                    };
+                    let one = matches!(kind.as_deref(), Some("string" | "integer" | "number" | "boolean"));
+                    (one && many(value)).then(|| one_value(name))
+                }
+            }
+        })
+    }
+}
+
+/// [`Shape::misshapen`] of one parameter, at `path`, and of those nested in it.
+fn misshapen(param: &ParamDef, value: &Value, path: &str) -> Option<String> {
+    const ONE: [&str; 13] = [
+        "String",
+        "Integer",
+        "Long",
+        "Short",
+        "BigInteger",
+        "Float",
+        "Double",
+        "BigDecimal",
+        "Boolean",
+        "Date",
+        "Time",
+        "Timestamp",
+        "Character",
+    ];
+    if ONE.contains(&param.java_type.rsplit('.').next().unwrap_or_default()) {
+        return many(value).then(|| one_value(path));
+    }
+    match value {
+        // a List's first nested parameter is its item
+        Value::List(items) => {
+            let item = param.children.first()?;
+            items
+                .iter()
+                .find_map(|value| misshapen(item, value, &format!("an item of {path}")))
+        }
+        Value::Map(map) => param
+            .children
+            .iter()
+            .find_map(|child| misshapen(child, map.get(&child.name)?, &format!("{path}.{}", child.name))),
+        _ => None,
+    }
+}
+
+fn many(value: &Value) -> bool {
+    matches!(value, Value::List(_) | Value::Map(_))
+}
+
+fn one_value(path: &str) -> String {
+    format!("{path} takes one value, not a list or a map")
 }
 
 /// A call ready to run.
@@ -717,7 +798,9 @@ struct Checked {
     tool: AgentTool,
     call: CheckedCall,
     shape: Shape,
-    /// The page's parameters, with those the call gave.
+    /// The names of the arguments that the call did not give: the parameters' defaults.
+    defaulted: BTreeSet<String>,
+    /// The page's parameters, with the arguments.
     page: BTreeMap<String, Value>,
 }
 
@@ -743,16 +826,20 @@ impl Checked {
         let mut page = page_parameters(info, call.page);
         let shape = Shape::of(info, tool, &page)?;
         for (name, value) in call.arguments {
-            let shown = page.get(name).filter(|shown| !is_empty(shown) && !is_empty(value));
+            let shown = page
+                .get(name)
+                .filter(|shown| !is_empty(shown) && !shape.pinned.contains(name));
             if let Some(shown) = shown.filter(|shown| !same(shown, value)) {
-                return Err(Error::of_kind(
-                    ErrorKind::Validation,
+                let shown = to_plain_string(shown);
+                let message = if is_empty(value) {
+                    format!("{name} is the page's, {shown}, and cannot be emptied here: leave it out")
+                } else {
                     format!(
-                        "{name} is the page's, {}: open the page of {} to work there",
-                        to_plain_string(shown),
+                        "{name} is the page's, {shown}: open the page of {} to work there",
                         to_plain_string(value)
-                    ),
-                ));
+                    )
+                };
+                return Err(Error::of_kind(ErrorKind::Validation, message));
             }
         }
         let given: BTreeMap<String, Value> = call
@@ -761,21 +848,27 @@ impl Checked {
             .filter(|(name, _)| shape.given_names.contains(*name))
             .map(|(name, value)| (name.clone(), value.clone()))
             .collect();
+        if let Some(fault) = shape.misshapen(&given) {
+            return Err(Error::of_kind(ErrorKind::Validation, fault));
+        }
         let arguments = shape.given.clean(&given)?;
-        let page_values = shape
-            .declared_names
+        let defaulted = arguments
             .iter()
+            .filter(|(name, value)| !is_empty(value) && given.get(*name).is_none_or(is_empty))
+            .map(|(name, _)| name.clone())
+            .collect();
+        let page_values: BTreeMap<String, Value> = shape
+            .declared_names
+            .difference(&shape.pinned)
             .filter_map(|name| page.get(name).map(|value| (name.clone(), value.clone())))
             .filter(|(_, value)| !is_empty(value))
             .collect();
-        for (name, value) in arguments.iter().filter(|(_, value)| !is_empty(value)) {
-            page.insert(name.clone(), value.clone());
-        }
+        page.extend(arguments.iter().map(|(name, value)| (name.clone(), value.clone())));
         let document = match &tool.document {
             Some(field) if !tool.read_only() => {
                 let id = arguments
                     .get(field)
-                    .or_else(|| page.get(field))
+                    .or_else(|| page_values.get(field))
                     .map(to_plain_string)
                     .unwrap_or_default();
                 if id.is_empty() {
@@ -797,6 +890,7 @@ impl Checked {
                 document,
             },
             shape,
+            defaulted,
             page,
         })
     }
@@ -848,6 +942,7 @@ fn perform(
         tool,
         call: checked,
         shape,
+        defaulted,
         page,
     } = checked;
     let label = format!(
@@ -856,6 +951,7 @@ fn perform(
         tool.name,
         call.path
     );
+    refuse_in_transaction(&label)?;
     let _origin = OriginGuard::install(call.origin.clone(), true);
     let errors = OwnErrors::begin();
     let messages_before = ExecutionContext::with_current(|ec| ec.message().messages().len()).unwrap_or(0);
@@ -878,6 +974,8 @@ fn perform(
     let _active = ActiveGuard::install(Rc::clone(&state));
     let only_reads = preview || tool.read_only();
     let live_before = fence::live_changes();
+    // set when the transaction has nothing left against its commit
+    let to_commit = std::cell::Cell::new(false);
     // held past the commit, whose hooks run on this thread
     let body = if only_reads {
         Some(fence::enter(label.clone()))
@@ -918,7 +1016,7 @@ fn perform(
                 script::set_context_name(&parameter.name, value)?;
             }
         }
-        let parameters = tool_parameters(shape, checked)?;
+        let parameters = tool_parameters(shape, checked, defaulted)?;
         if let Some(document) = &checked.document {
             let now = parameters.get(&document.field).map(to_plain_string).unwrap_or_default();
             if now != document.id {
@@ -938,19 +1036,25 @@ fn perform(
             (None, None) => Value::Null,
         };
         // what the fence refused is the answer, though the script caught it, and rolls the rest back
-        match refused() {
-            Some(error) => Err(error),
-            None => Ok(value),
+        if let Some(error) = refused() {
+            return Err(error);
         }
+        to_commit.set(!render::screen_has_error());
+        Ok(value)
     });
+    let saved = ran.is_ok() && to_commit.get() && !only_reads;
     // and what a hook of the commit tried
     let value = ran.and_then(|value| errors.left().or_else(refused).map_or(Ok(value), Err));
     let value = value.map_err(|error| {
-        if fence::live_changes() == live_before {
+        let stays = if saved {
+            "What the call changed was saved before this"
+        } else if fence::live_changes() != live_before {
+            "The open document was changed before this"
+        } else {
             return error;
-        }
+        };
         let message = format!(
-            "{}\nThe open document was changed before this, and that stays: read it before you try again.",
+            "{}\n{stays}, and that stays: read it before you try again.",
             error.message()
         );
         error.with_message(message)
@@ -966,23 +1070,47 @@ fn perform(
     Ok(ToolAnswer { value, messages })
 }
 
-/// The tool's parameters as it runs, read after the always-actions: what was given, which they may not have changed, and
-/// the page's and the screen's values of the others. One with neither is empty.
-fn tool_parameters(shape: &Shape, checked: &CheckedCall) -> Result<BTreeMap<String, Value>, Error> {
+/// Refuse a run inside a transaction in place: it would not commit at the run's end, and its hooks, which the run's
+/// fence must hold, would run after that fence is gone.
+fn refuse_in_transaction(label: &str) -> Result<(), Error> {
+    let open = ExecutionContext::with_current(|ec| ec.factory().entity())
+        .flatten()
+        .and_then(|facade| facade.transactions_for(crate::service::semaphore_entity_name()).ok())
+        .is_some_and(|tx| tx.in_transaction());
+    if open {
+        return Err(Error::new(format!(
+            "{label} is not run inside an open transaction: it has one of its own, whose commit it waits for"
+        )));
+    }
+    Ok(())
+}
+
+/// The tool's parameters as it runs, read after the always-actions: what was given, an empty value too, and the page's
+/// values, neither of which they may have changed; and the screen's own values of the others, which also win over a
+/// default. One with none of these is not there.
+fn tool_parameters(
+    shape: &Shape,
+    checked: &CheckedCall,
+    defaulted: &BTreeSet<String>,
+) -> Result<BTreeMap<String, Value>, Error> {
     let mut parameters = BTreeMap::new();
     for name in &shape.declared_names {
         let now = script::context_value(name).filter(|value| !is_empty(value));
-        let given = checked.arguments.get(name).filter(|value| !is_empty(value));
-        match (given, now) {
-            (Some(given), Some(now)) if same(given, &now) => {
-                parameters.insert(name.clone(), given.clone());
+        let shown = checked.arguments.get(name).filter(|_| !defaulted.contains(name));
+        let value = match shown.or_else(|| checked.page_values.get(name)) {
+            Some(shown) => {
+                let kept = match &now {
+                    Some(now) => same(shown, now),
+                    None => is_empty(shown),
+                };
+                if !kept {
+                    return Err(changed_by_screen(name));
+                }
+                Some(shown.clone())
             }
-            (Some(_), _) => return Err(changed_by_screen(name)),
-            (None, Some(now)) => {
-                parameters.insert(name.clone(), now);
-            }
-            (None, None) => {}
-        }
+            None => now.or_else(|| checked.arguments.get(name).cloned()),
+        };
+        parameters.extend(value.map(|value| (name.clone(), value)));
     }
     shape.declared.clean(&parameters)
 }
@@ -991,7 +1119,7 @@ fn tool_parameters(shape: &Shape, checked: &CheckedCall) -> Result<BTreeMap<Stri
 fn changed_by_screen(name: &str) -> Error {
     Error::of_kind(
         ErrorKind::Validation,
-        format!("the screen sets {name} itself: leave it out"),
+        format!("the screen sets {name} itself, to another value than this call was checked with"),
     )
 }
 
