@@ -203,6 +203,13 @@ and inclusion of one's own posts from the selected mail group. Save or clear eit
 Automatic topic tracking must preserve a mail-only row. Test a watched topic inheriting a weekly category
 digest, a topic opt-out, a reset and a site-wide stop. Keep consent and suppression independent under R11.
 
+Built (December 15): `ForumDeliveryPreference` is merged into `ForumPreference` on the same key, the watch group
+(`watchLevel`) and the email group (`emailMode`, `digestPeriod`, `includeOwn`) each empty until set, resolved on its own
+(`DeliveryWorker.js` `effective`). `setPreferences` saves either group and clears either with `clearWatch` or `clearEmail`;
+a row with both empty stays and inherits both, so its revision never goes back. Automatic tracking adds the level to a
+mail-only topic row. `suppressed` and `optOutAt` are gone: the stop is consent and the block is suppression (§3). The
+forum has no Java source, so there is no import set.
+
 ## 3. Merges
 
 ### Content (M1, Q2)
@@ -387,10 +394,35 @@ the ledger lacks for this: the threading headers (a reply's `In-Reply-To` is the
 (`toAddress` is text, so it fits). Cost: 12 service files, 21 tests. The forum's two other direct sends
 (`forum/Forum.js:5168`, `:5785`; `forum/ForumLists.js:973`) were not read.
 
+Built (December 15, R11): the fan-out (`DeliveryWorker.js` `prepare`, `prepareDigest`) writes the in-app notice as
+`ForumDelivery` (now the in-app rows only, `providerId` gone) and queues each member's email on the ledger in the page's
+transaction: sources `MdsrcForumNotice` and `MdsrcForumDigest`, event key `forum:` or `forumDigest:` and the outbox,
+`recordEntityName` `mantle.forum.ForumOutbox`, the site's notice template, the site and no organization, promotional
+with the purpose `PcpForumNotice` sent unless withdrawn (`consentOptOut`). `build#ForumNotice` and `build#ForumDigest` make
+the message at each attempt: the audience again (suppressed when it no longer holds), the verified address (suppressed),
+the settings, host and mounts (an error fails the delivery), a fresh `ForumOptOut` token, the `List-*` headers and the
+thread from the member's earlier delivery of the root and parent post (`providerMessageId`). The ledger records the
+attempt before the hand-off, checks the site stop and every organization's blocks (the forum's own S5 check is gone),
+retries refusals with backoff and keeps an uncertain send for review; the forum's `dispatch` attempts its due mail a site
+at a time in turn, and `run#Deliveries` takes what a missed run left. A site's staff reconcile its mail on the Mail page
+(`resolveDelivery`: a failed one queued again, an uncertain one settled by the provider's evidence). Bounces: a hard bounce
+of a forum mail is the delivery's `MdrHardBounce` receipt; the third to the same address writes a `MessageSuppression` of
+every organization. This is fault S5's accepted rule (SEC-PFS-106: a report is no authenticated sender's word, so one report
+marks its delivery alone), counted by the address the deliveries went to, so a member's old address that bounced never
+blocks the new one. The forum no longer registers a
+mail outcome owner: the ledger owns its attempts. Not built: the `in-app` rows as `NotificationMessage` (they stay
+`ForumDelivery`); retention of the forum's mail rows (the ledger keeps them, as it keeps every source's).
+
 **The legacy list send.** `send#ContactListEmail` (`marketing/ContactListServices.xml:693-910`) mails each member
 through `send#EmailTemplate` outside the ledger and writes a `ContactListCommStatus` row; mr-boss's demo and one spec
 call it (`mr-boss/service/ironstone/comms/ConsentDemoServices.xml:163`, `test/marketing/ContactListSend.spec.js`).
 Section 4.
+
+Built (December 15, #47): nothing writes `ContactListCommStatus`: Marketing's dispatch and its sweep, and the legacy
+`send#ContactListEmail`, whose token per message already holds the list, party, address, event and Message-ID. An
+unsubscribe by Message-ID (`create#UnsubscribeToken`) finds them in the ledger's delivery that went out with it (its
+consent's list and address, its send's event), else in a list send's token (indexed by `messageId`), else in a
+`ContactListCommStatus` row of the Java history, which the entity stays for.
 
 ### Consent and suppression (M9)
 
@@ -413,6 +445,13 @@ A hard bounce writes `MessageSuppression` by destination. An unsubscribe records
 `None` preference and `PartyConsent` withdrawal for forum notifications (R11). Support site and purpose
 as well as narrower scope where applicable. A watch change, reset or narrower preference cannot clear a
 broader withdrawal or a delivery block. Check current authority and suppression immediately before handoff.
+
+Built (December 15): `PartyConsent.siteId` and the purpose `PcpForumNotice`; `get#PartyConsentState` with `siteId` answers a
+site's row for that site only, a global withdrawal winning. A stop of the whole site (the unsubscribe link at or widened to
+the site, the site's email mode None, an erasure) records the member's withdrawal for the site with the scope's `None`; a
+category or topic unsubscribe is the scoped `None` preference alone (the consent row is the site's scope; a narrower stop
+stays a preference). Choosing a mode for the site again records a grant; a narrower mode never lifts the site's stop, and
+nothing in the forum ends a block.
 
 ### The framework's small mechanisms (M8) and other reuse (M9)
 

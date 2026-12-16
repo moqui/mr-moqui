@@ -43,7 +43,6 @@ owner_packages = {
     "budget_item": "mantle.other.budget",
     "budget_item_detail": "mantle.other.budget",
     "budget_party": "mantle.other.budget",
-    "budget_review": "mantle.other.budget",
     "budget_revision": "mantle.other.budget",
     "budget_revision_impact": "mantle.other.budget",
     "budget_scenario_application": "mantle.other.budget",

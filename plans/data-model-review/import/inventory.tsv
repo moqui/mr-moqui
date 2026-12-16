@@ -71,7 +71,7 @@ budget	mantle-udm	0	budget_id	0	mapped	-	-	--set java-owners
 budget_item	mantle-udm	0	budget_id,budget_item_seq_id	0	mapped	-	-	--set java-owners
 budget_item_detail	mantle-udm	0	budget_item_detail_id	0	mapped	-	-	--set java-owners
 budget_party	mantle-udm	0	budget_id,party_id,role_type_id	0	mapped	-	-	--set java-owners
-budget_review	mantle-udm	0	budget_review_id	0	mapped	-	-	--set java-owners
+budget_review	mantle-udm	0	budget_review_id	0	mapped	-	-	--set java-approvals
 budget_revision	mantle-udm	0	budget_id,revision_seq_id	0	mapped	-	-	--set java-owners
 budget_revision_impact	mantle-udm	0	budget_id,budget_item_seq_id,revision_seq_id	0	mapped	-	-	--set java-owners
 budget_scenario	mantle-udm	0	budget_scenario_id	0	exclude	-	-	outside java-proof-1
@@ -265,8 +265,8 @@ oauth_flow	moqui-sso	0	auth_flow_id	0	exclude	-	-	outside java-proof-1
 oidc_flow	moqui-sso	0	auth_flow_id	0	exclude	-	-	outside java-proof-1
 order_communication_event	mantle-udm	0	order_id,communication_event_id	0	exclude	-	-	outside java-proof-1
 order_content	mantle-udm	0	order_content_id	0	mapped	-	-	--set java-orders
-order_decision	mantle-udm	0	order_id,decision_date	0	exclude	-	-	outside java-proof-1
-order_decision_reason	mantle-udm	0	order_id,decision_date,decision_reason_enum_id	0	exclude	-	-	outside java-proof-1
+order_decision	mantle-udm	0	order_id,decision_date	0	mapped	-	-	--set java-approvals
+order_decision_reason	mantle-udm	0	order_id,decision_date,decision_reason_enum_id	0	mapped	-	-	--set java-approvals
 order_email_message	mantle-udm	0	order_id,email_message_id	0	exclude	-	-	outside java-proof-1
 order_header	mantle-udm	0	order_id	0	mapped	-	-	--set java-orders
 order_item	mantle-udm	0	order_id,order_item_seq_id	0	mapped	-	-	--set java-orders

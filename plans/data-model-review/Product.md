@@ -198,6 +198,9 @@ As built (December 14): the organization is a field, the author is `createdByUse
 
 The standard cost approval is the one that belongs in `Approval` and `ApprovalDecision`: it already has the policy
 switch and the separation rule. The count review is a step of the count's own workflow and can stay as columns.
+**Built (December 15, R43):** the kind `AakStandardCost` on `ProductStandardCost`, its authors contributors,
+`ProductCatalogSetting.allowCostSelfApproval` its self-approval policy; `approvedByUserId` left the entity
+([Accounting 3.5](Accounting.md#35-approvals-and-decisions-m5-q4)).
 
 ### Operation keys (M6)
 

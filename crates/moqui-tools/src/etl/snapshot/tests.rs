@@ -508,6 +508,9 @@ mod events_tests;
 #[path = "classifications_tests.rs"]
 mod classifications_tests;
 
+#[path = "contact_consent_tests.rs"]
+mod contact_consent_tests;
+
 #[path = "party_points_tests.rs"]
 mod party_points_tests;
 
@@ -548,3 +551,6 @@ mod payments_tests;
 mod ledger_config_tests;
 #[path = "rates_tests.rs"]
 mod rates_tests;
+
+#[path = "approvals_tests.rs"]
+mod approvals_tests;

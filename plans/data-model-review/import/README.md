@@ -63,6 +63,16 @@ row that is exactly the source's as the same one, and so do the party contacts: 
 tax authorities'. One with other dates or other text is reported. Review these with the other failures: a seed or a row loaded by hand
 has to give way, or the source row does.
 
+### Solicitation as consent
+
+`--set java-contact-consent` writes the consent a Java address's `allowSolicitation` stands for (12 #26: in MR the flag is
+derived from `PartyConsent`), run after `java-party-contacts`: an address refused (`N`) under any of its purposes is one
+global withdrawal from the import (`PcsImport`) of its marketing purpose, `PcpMarketingEmail` for an email address and
+`PcpPhone` for a phone number, dated by its first contact row's last change. A `Y` is held for review
+(`review-contact-consent`), never a grant for every organization; an address of another kind has no marketing purpose and
+is left out. The [fixture](contact-consent-v1.sql) has an email address refused under two purposes, a refused phone, a
+postal address and a granted email; the importer's own test covers a resume.
+
 ### Ledger configuration
 
 `--set java-ledger-config` gives each row of the six posting match tables (K2) an id made from its Java key and keeps the
@@ -80,6 +90,20 @@ to 12 places, and a factor lost at that precision fails as `invalid-rate`. The f
 are taken as the installed rows when they convert the same (`installed-rate-differs` when not). The
 [fixture](rates-v1.sql) has an installed unit conversion, a rate whose double prints more than 12 places and one lost at
 12 places.
+
+### Order decisions and budget reviews
+
+`--set java-approvals` writes Java's `OrderDecision` and `BudgetReview` rows, which no Java service wrote, as approvals
+of the one model (M5), run after `java-orders` and `java-owners`. An order's decisions are one approval of the order:
+the seller's sales approval (`SapOrder`), or the buyer's purchase approval (`PasOrder`) when only the buyer is an
+internal organization, in the state of its latest decision (voided when Java invalidated that approval), with one
+imported step and a decision of each row (`AdsImport`, the decider's party, the reasons in words, an invalidation as its
+`expireDate`). A budget review is an approval of the budget (`AakBudget`) of the organization of its period, with its one
+decision. Neither has a revision, so none holds at an action or waits for anyone. A decision meant for another order
+status than approved, rejected or cancelled (`decision-status-unmapped`), a review result other than `BrrApproved`
+(`review-result-unmapped`), and an order or budget of no internal organization, or of two sellers (`owner_unknown`,
+`owner_conflict`), are held for review with what depends on them. The [fixture](approvals-v1.sql) has an order refused
+and then approved, an approval Java invalidated, a decision of an order with two sellers, and an approved budget review.
 
 ### Prices
 

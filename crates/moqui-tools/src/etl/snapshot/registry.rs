@@ -19,9 +19,9 @@ use moqui_lib::error::Error;
 use std::path::Path;
 
 use super::{
-    audit, classifications, content, events, files, grants, invoices, ledger_config, marketing, notes, orders, owners,
-    party_points, payments, people, periods, prices, proof, rates, sequences, source::SnapshotSource, Mapper, Mapping,
-    Set,
+    approvals, audit, classifications, contact_consent, content, events, files, grants, invoices, ledger_config,
+    marketing, notes, orders, owners, party_points, payments, people, periods, prices, proof, rates, sequences,
+    source::SnapshotSource, Mapper, Mapping, Set,
 };
 
 /// An option of the command that only some sets take.
@@ -153,7 +153,7 @@ const fn set(name: &'static str, revision: &'static str, covers: &'static str, p
 }
 
 /// In the order to run them: each refers to what the target or a set above it holds.
-pub static SETS: [SetDef; 31] = [
+pub static SETS: [SetDef; 33] = [
     SetDef {
         verify: Some(proof::verify),
         ..set(
@@ -208,6 +208,12 @@ pub static SETS: [SetDef; 31] = [
         "java-party-contacts-3",
         "party contact mechanisms",
         |i| Ok(periods::party_contacts(i.target).into()),
+    ),
+    set(
+        "java-contact-consent",
+        "java-contact-consent-1",
+        "the consent an address's solicitation flag stands for, after party contact mechanisms",
+        |_| Ok(contact_consent::prepare().into()),
     ),
     set(
         "java-facility-links",
@@ -309,7 +315,7 @@ pub static SETS: [SetDef; 31] = [
         options: &[SetOption::OwnerAsOf],
         ..set(
             "java-owners",
-            "java-owners-1-seller-4",
+            "java-owners-2-seller-4",
             "the organization of work, requests, returns, budgets, stock and other records",
             |i| {
                 let as_of = i.owner_as_of.ok_or_else(|| Error::new("Missing owner cutoff"))?;
@@ -321,6 +327,12 @@ pub static SETS: [SetDef; 31] = [
             },
         )
     },
+    set(
+        "java-approvals",
+        "java-approvals-1",
+        "order decisions and budget reviews, each an approval with its decisions",
+        |_| Ok(approvals::prepare().into()),
+    ),
     set(
         "java-payments",
         "java-payments-1-seller-5",

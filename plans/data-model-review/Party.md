@@ -481,6 +481,27 @@ the event's record beside `eventKey`: `recordEntityName` and `recordId`, optiona
 order" is a find and a party merge or the migration can see the id that is inside the key today.
 `consentJson` is `text-medium` and holds record ids (section 6).
 
+Built (December 15): `attempts` is `attemptCount` (`MessageDelivery`, `MessageDeliveryReport`), and `MessageDelivery` has the
+rest of M7's set (`lastAttemptDate`, `leaseOwner`, `leaseExpireDate`) and `recordEntityName` with `recordId`. An attempt is
+three steps (`MessageDeliveries.js`): the checks and the build under the delivery's lock, ending in the claim (state
+`MdsSending`, the lease, the attempt's row `pending` with its random `attemptKey`, committed); the hand-off in no transaction
+of the ledger's, the key in the message's `X-Mantle-Delivery` header; the answer in another transaction. `run#Deliveries`
+first settles a delivery left sending past its lease by the stored `EmailMessage` of the key: sent with its Message-ID, sent;
+refused, tried again; no message at all, the stalled attempt is abandoned (fenced: the hand-off checks the claim, renewing
+its lease, immediately before it, and refuses an abandoned one) and a new claim tries it; a draft or a ready message with no
+outcome, `MdsUncertain` with that message, for `resolve#Delivery` (`MESSAGE_DELIVERY_REVIEW`). The mail queue knows a
+message as the ledger's by its attempt or by the key in its header (`find#MailOutcomeOwners`), so it never sends it again; a
+source whose message keeps a secret it must not store (an invitation's link, `storeMessage` false) leaves no evidence and
+goes to review. The due deliveries go an organization or site at a time in turn. `queue#Delivery` takes `inTransaction`
+(the caller's commit) and `consentOptOut` (a notice sent unless its purpose is withdrawn for its site, the forum's).
+`stateEnumId` stays (its rename to `statusId` is not built). `UserInvitation` and the case `FormInvitation` send through
+it (#41): one delivery a send (`MdsrcUserInvitation`, `MdsrcFormInvitation`, the case feedback's first send and each
+reminder), queued with the invitation and attempted after the commit. The build makes the link at each attempt (a staff
+invitation's token, a feedback invitation's capability, which ends the invitation's earlier ones, so one link is in force),
+keeps it out of the stored messages (`storeMessage` false: an attempt left by a stopped worker goes to review), and
+suppresses a send a later one replaced (the send number). The invitation keeps its schedule, reminders and response
+(`FormInvitation.emailMessageId` is no longer written).
+
 ### Consent and suppression (M9)
 
 The first pass's proposal is largely how it already works here:
@@ -492,9 +513,16 @@ The first pass's proposal is largely how it already works here:
 | `PartyContactMech.allowSolicitation` | A derived copy: `Y` while any marketing purpose is granted on the address | kept in step by `store#PartyConsent` (`ConsentServices.xml:195-206`); also settable directly through the contact services |
 | `ContactListParty.statusId` | The state of one list's subscription | the Marketing read's |
 
-What is left to do in this domain: `allowSolicitation` is still read as a third answer
-(`MessageDeliveries.js:238-241`) and can be set without a consent row; see section 4. `ForumOptOut`,
-`ForumDeliveryPreference` and `SubscriptionRequest` are for the Marketing and forum read.
+Built (December 15, #26): `allowSolicitation` is derived from `PartyConsent`. A contact service that sets it
+(`follow#SolicitationChoice`, from the `SolicitationChoiceConsent` entity rule): `N` records the address's withdrawal of its
+granted marketing purposes (all of them with no row); `Y` grants nothing, as Java's did not and the import refuses, and the
+flag is set back to what the rows give; a grant is `store#PartyConsent`'s, with its permission and evidence. The flag is
+always the rows'. The ledger's topic consent, Marketing's eligibility (`SOLICITATION_REFUSED` is the
+address's own withdrawal) and `get#PartyConsentState` (the Consent screens) read the rows. `PartyConsent.siteId` (R11)
+scopes a row to a public site: it answers only for that site (`get#PartyConsentState` with `siteId`), never for another
+site, an organization or the party as a whole, and a global withdrawal wins over it; purpose `PcpForumNotice`. The import
+writes a withdrawal for each refused Java address (`java-contact-consent`). `SubscriptionRequest` is for the Marketing
+read.
 
 Other M8 and M9 items: `ContactBookShare` already has the share field set (`userId`, `userGroupId`,
 `permissionEnumId`, `fromDate`, `thruDate`, a sequenced id). `ExternalAccessCapability.failedTries` is an attempt
