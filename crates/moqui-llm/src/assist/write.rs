@@ -1011,6 +1011,10 @@ pub(super) fn grants(caller: &Caller, params: &Params) -> Answer {
     caller.conversation(&conversation_id)?;
     let facade = &caller.facade;
     if let Some(which) = params.text("end") {
+        // a GET only reads, and carries no session token
+        if moqui_core::web::current_request().is_some_and(|request| !request.method.eq_ignore_ascii_case("POST")) {
+            return Err(DrawerError::invalid("a grant is ended by a POST"));
+        }
         let one = (which != "all").then_some(which.as_str());
         let ended = quietly(|| {
             in_tx(facade, || {

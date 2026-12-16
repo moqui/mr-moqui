@@ -129,6 +129,20 @@ fn fixture(name: &str) -> Fixture {
                 <actions><script>return {partyId, storeId, kind}</script></actions></agent-tool>
             <widgets><label text="guarded"/></widgets></screen>"#,
     );
+    // a parent that refuses a record, over a screen whose own always-actions clear the errors
+    write(
+        "screen/Root/Guard.xml",
+        r#"<screen><always-actions><if condition="ec.context.get('partyId') == 'SECRET'">
+                <return error="true" message="PARENT_REFUSES"/></if></always-actions>
+            <widgets><subscreens-active/></widgets></screen>"#,
+    );
+    write(
+        "screen/Root/Guard/Child.xml",
+        r#"<screen><always-actions><script>ec.message.clearErrors()</script></always-actions>
+            <agent-tool name="under" authz-action="view"><in-parameters><parameter name="partyId"/></in-parameters>
+                <actions><script>return {ran: partyId}</script></actions></agent-tool>
+            <widgets><label text="child"/></widgets></screen>"#,
+    );
     write(
         "screen/Root/Fields.xml",
         r#"<screen><always-actions><script>
@@ -754,6 +768,19 @@ fn includes_take_from_each_other_and_are_read_again_once_fixed() {
         assert!(def.proposed, "what it includes is proposed text");
         assert_eq!(names(&def), ["t_A"]);
         assert!(def.agent_tool_errors.is_empty());
+    });
+}
+
+/// The refusal of a screen above stands, though the tool's own screen clears the errors.
+#[test]
+fn a_lower_screen_does_not_take_back_a_refusal() {
+    let fixture = fixture("above");
+    fixture.grant("DRAW", "drawer", "component://agenttools/.*", "AUTHZA_ALL");
+    fixture.as_user("drawer", |fixture| {
+        let run = |party: &str| fixture.run("/Guard/Child", "under", &json!({"partyId": party}), &json!({}));
+        assert_eq!(run("PLAIN").unwrap(), json!({"ran": "PLAIN"}));
+        let refused = run("SECRET").unwrap_err();
+        assert!(refused.message().contains("PARENT_REFUSES"), "{refused:?}");
     });
 }
 
