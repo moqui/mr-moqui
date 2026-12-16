@@ -580,9 +580,11 @@ on the field, the `section` or the `screen` ([Assist, AI opt-out](../ai/Assist.m
   an agent that makes the request reads its messages.
 - A secret the user types goes in a `password` widget, or its field has the mark.
 
-Assist does no act in a `.qvue` that runs the screen's script, as it cannot tell a toggle from a save. `data-ai-act="view"`
-on an element says that the controls in it only change what is shown (a tab, a filter, a fold) and never send anything
-([Assist, Acts in the page](../ai/Assist.md#acts-in-the-page)). XML screens need no mark.
+Assist acts on the lists and forms of XML screens by itself. In a `.qvue` it does no act on a control with a handler of the
+screen's, as it cannot tell a toggle from a save. `data-ai-act="view"` on the element around a control says that it only changes what
+is shown and never sends anything, `data-ai-act="view opens"` that so does all it opens
+([Assist, Acts in the page](../ai/Assist.md#acts-in-the-page)). A dialog or a find is one it may use only when the screen it
+loads reads alone: put what writes in a transition, not in the actions of a screen.
 
 ### Hygiene
 

@@ -169,11 +169,14 @@ pub fn on_own_context<T: Send>(
     withheld: Option<Arc<Withheld>>,
     body: impl FnOnce() -> T + Send,
 ) -> Result<T, Error> {
+    // what may only read goes on only reading on its own thread
+    let firm = moqui_core::entity::fence::firm_label();
     std::thread::scope(|scope| {
         scope
             .spawn(framework_thread(|| {
                 let context = factory.new_context();
                 let _entered = context.enter();
+                let _firm = firm.map(moqui_core::entity::fence::enter_firm);
                 {
                     let _authz = context.disable_authz();
                     moqui_core::user::internal_login_user(username).map_err(Error::from)?;

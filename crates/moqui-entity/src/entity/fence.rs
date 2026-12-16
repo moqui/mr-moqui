@@ -44,6 +44,11 @@
 //! it runs under the read fence with a permit for its own server's origin ([`enter_remote`], [`check_remote`]), so its
 //! one call goes out while every write and every other effect is still refused. A permit is no lift: it lets through
 //! nothing but a remote call to that origin, and a sim preview refuses that too.
+//!
+//! A firm fence ([`enter_firm`]: a request marked as an act of Assist's in the user's page) is one that no lift or permit
+//! under it lets anything through, for what must write nothing whatever it calls: the lifts are there for an agent's own
+//! run, which keeps its records, and such a request is no run. Work it hands to a context of its own on another thread
+//! takes it along ([`firm_label`]).
 
 use std::cell::RefCell;
 use std::marker::PhantomData;
@@ -145,6 +150,8 @@ impl Violation {
 enum Kind {
     /// The read fence: no write, no side effect.
     Read,
+    /// A read fence that nothing above it lifts.
+    Firm,
     /// A lifted stretch of the read fence.
     Lifted,
     /// A sim preview: writes go to the overlay, no side effect; never lifted.
@@ -239,6 +246,24 @@ pub fn enter(label: impl Into<String>) -> FenceGuard {
     }
 }
 
+/// Fence this thread until the guard drops, as [`enter`] does, but with no lift, no remote permit and none of the agent
+/// runtime's records let through.
+pub fn enter_firm(label: impl Into<String>) -> FenceGuard {
+    FenceGuard {
+        depth: push(Kind::Firm, Some(label.into())),
+        _thread: PhantomData,
+    }
+}
+
+/// The label of the firm fence of this thread, for a thread that goes on with its work to enter.
+pub fn firm_label() -> Option<String> {
+    FENCE.with(|stack| {
+        let stack = stack.borrow();
+        let firm = stack.iter().find(|frame| frame.kind == Kind::Firm)?;
+        Some(firm.label.clone().unwrap_or_default())
+    })
+}
+
 /// Fence this thread for a sim preview until the guard drops: entity writes go on (into the sim overlay the caller
 /// entered), the agent's own records and every side effect but an async call (which sim skips) are refused, and no
 /// [`lift`] lifts it.
@@ -266,11 +291,14 @@ pub fn enter_remote(label: impl Into<String>, origin: &str) -> LiftGuard {
     }
 }
 
-/// The frame that decides now: the read fence on top (a remote permit above it aside), else a sim preview anywhere
+/// The frame that decides now: a firm fence anywhere, else the read fence on top (a remote permit above it aside), else a sim preview anywhere
 /// below, with its index.
 fn in_force() -> Option<(usize, Kind)> {
     FENCE.with(|stack| {
         let stack = stack.borrow();
+        if let Some(firm) = stack.iter().position(|frame| frame.kind == Kind::Firm) {
+            return Some((firm, Kind::Firm));
+        }
         let last = stack.iter().rposition(|frame| frame.kind != Kind::Remote)?;
         if stack[last].kind == Kind::Read {
             return Some((last, Kind::Read));
@@ -320,6 +348,7 @@ pub fn check_lock(scope: &str) -> Result<(), Error> {
     let allowed = match in_force() {
         None => true,
         Some((_, Kind::Read)) => allows_lock_scope(scope),
+        Some((_, Kind::Firm)) => false,
         Some((_, _)) => !super::cache::SIM_PRODUCTION_LOCK_SCOPES.contains(&scope),
     };
     if allowed {
@@ -345,6 +374,9 @@ pub fn check_write(full_name: &str, operation: &str) -> Result<(), Error> {
     let allowed = match in_force() {
         None => true,
         Some((_, Kind::Read)) => allows_entity(full_name),
+        Some((_, Kind::Firm)) => {
+            allows_entity(full_name) && !full_name.starts_with("moqui.agent.") && !full_name.starts_with("moqui.llm.")
+        }
         // the overlay takes the write, but the agent's records and the sequence banks stay on production in a sim: a
         // preview leaves them (a bank refill is not an entity write, so it is not refused here)
         Some((_, _)) => {

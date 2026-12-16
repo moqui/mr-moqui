@@ -39,6 +39,7 @@ pub mod overlay;
 mod pdf;
 mod public_site;
 mod qvue_bundle;
+pub mod reads;
 pub use public_site::hosts as public_site_hosts;
 pub use public_site::is_site_host as is_public_site_host;
 pub use public_site::screen_path_names;
@@ -113,8 +114,8 @@ pub use urls::{PathDecision, PathRefusal};
 pub const ROOT_SCREEN: &str = "component://webroot/screen/webroot.xml";
 
 /// What marks a request the page makes because of an act of Assist's in it (js/WebrootAssistAct.js; docs/ai/Assist.md
-/// "The user's page"): it runs in the read fence. The answer carries it too, as `read`, or `refused` when the request
-/// tried to write; the page does no act until it has seen that its marks arrive.
+/// "The user's page"): it runs in a read fence that nothing it calls lifts. The answer carries it too, as `read`, or
+/// `refused` when the request tried to write.
 pub const ASSIST_ACT_HEADER: &str = "X-Moqui-Assist-Act";
 
 /// Where a path landed.
@@ -438,7 +439,7 @@ fn handle(
     let assist_act = request
         .header(ASSIST_ACT_HEADER)
         .is_some_and(|mark| !mark.is_empty())
-        .then(|| crate::entity::fence::enter("an act of Assist in the user's page"));
+        .then(|| crate::entity::fence::enter_firm("an act of Assist in the user's page"));
     // A session that did not come with the request was made for it, and its token was never sent to the client.
     let new_session = presented.as_deref() != Some(guard.session_id().as_str());
     let scripts = factory.webapp_scripts();

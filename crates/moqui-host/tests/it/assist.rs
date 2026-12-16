@@ -2620,6 +2620,20 @@ fn the_drawer_settings_over_http_on_postgres() {
     let (_, set) = ann.post("settings", &json!({"kind": "screens", "value": ""}));
     assert_eq!(set["general"]["screens"]["value"], "text", "{set}");
 
+    // what an act in her page may load: what its definition shows to only read, and no more
+    let (status, told) = ann.post(
+        "page",
+        &json!({"reads": ["/apps/gallery/List", "/apps/tools/Database/SpeedTest", "/apps/BasicComms/Chat", "/apps/nowhere/At"]}),
+    );
+    assert_eq!(status, 200, "{told}");
+    for (path, reads) in [
+        ("/apps/tools/Database/SpeedTest", false),
+        ("/apps/BasicComms/Chat", false),
+        ("/apps/nowhere/At", false),
+    ] {
+        assert_eq!(told["reads"][path], reads, "{path}: {told}");
+    }
+
     // summarize answers over its transition
     let (status, summarize) = ann.post("summarize", &json!({"conversationId": "AST_SET_CONV"}));
     assert_eq!(status, 200, "{summarize}");

@@ -1,6 +1,6 @@
-// What Assist may do in the user's own page (webroot js/WebrootAssistAct.js, docs/ai/Assist.md "The user's page"): acts that only
-// change what the page shows or what its fields hold, each refusal for what would send, leave or cannot be told, and the net:
-// a page that writes all the same on a click, a change, after a debounce, by a socket, a beacon or a native form saves nothing.
+// What Assist may do in the user's own page (webroot js/WebrootAssistAct.js, docs/ai/Assist.md "Acts in the page"): each kind of act
+// once on a real XML screen, all that is refused with why (a submit, a link away, what runs or opens a part of a .qvue screen's own), and
+// that nothing of the user's own is touched by an act, however close to it.
 // Run: moqui test-client tools --serve --spec AssistAct
 let page
 
@@ -11,13 +11,16 @@ const DECLARED = `<div id="aa">
         <m-form id="aa-inner" name="Inner" action="/apps/setPreference" :fields-initial="{note: ''}" v-slot:default="formProps">
             <m-text-line name="note" label="Inner note" v-model="formProps.fields.note" :fields="formProps.fields"></m-text-line></m-form>
     </m-container-dialog>
-    <m-form id="aa-form" name="EditThing" action="/apps/setPreference" :fields-initial="{preferenceKey: 'AA_FORM', preferenceValue: '', color: 'R', done: 'N', mine: '', auto: 'A'}" v-slot:default="formProps">
+    <m-dynamic-dialog id="aa-writes" button-text="Opens what writes" title="It" url="/apps/tools/Database/SpeedTest"></m-dynamic-dialog>
+    <m-form id="aa-form" name="EditThing" action="/apps/setPreference" :fields-initial="{preferenceKey: 'AA_FORM', preferenceValue: '', done: 'N', mine: '', auto: 'A', color: 'R', asked: '', asks: ''}" v-slot:default="formProps">
         <m-text-line name="preferenceValue" label="Thing name" v-model="formProps.fields.preferenceValue" :fields="formProps.fields"></m-text-line>
         <m-text-line name="mine" label="The user's" v-model="formProps.fields.mine" :fields="formProps.fields"></m-text-line>
         <m-text-line name="onBlur" label="Saved on leaving" v-model="formProps.fields.onBlur" :fields="formProps.fields" @blur="formProps.blurSubmitForm"></m-text-line>
         <m-drop-down name="color" label="Color" v-model="formProps.fields.color" :options="[{value: 'R', label: 'Red'}, {value: 'G', label: 'Green'}]" :fields="formProps.fields"></m-drop-down>
         <m-drop-down name="auto" label="Sends itself" submit-on-select v-model="formProps.fields.auto" :options="[{value: 'A', label: 'One'}]" :fields="formProps.fields"></m-drop-down>
         <m-check name="done" single-label="Is done" v-model="formProps.fields.done" true-value="Y" false-value="N"></m-check>
+        <m-text-line name="asked" label="Asked by another" v-model="formProps.fields.asked" :fields="formProps.fields"></m-text-line>
+        <m-text-line name="asks" label="Asks" v-model="formProps.fields.asks" :fields="formProps.fields" default-url="/apps/setPreference" :depends-on="{term: 'asked'}"></m-text-line>
         <q-input name="userPassword" type="password" label="Sign-in" v-model="formProps.fields.secret"><template v-slot:append><q-btn icon="visibility" aria-label="Show it"></q-btn></template></q-input>
         <q-btn type="submit" label="Save thing"></q-btn>
         <q-btn type="button" label="Upload one" onclick="window.ran = true"></q-btn>
@@ -29,191 +32,163 @@ const DECLARED = `<div id="aa">
     <q-btn label="Kept from AI" data-ai-opt-out="field"></q-btn>
 </div>`
 
-// A .qvue screen: what its script does is not known, and here each control of the last part writes though the part says it does not
+// A .qvue screen. What it opens posts by itself as it comes, each in a way that no mark on a request could follow; the user's
+// draft saves itself a moment after their last key.
 const SCRIPTED = `<div id="ab">
+    <q-expansion-item label="Plain fold"><p>Under the plain fold</p></q-expansion-item>
+    <q-btn label="Plain menu"><q-menu><q-list><q-item clickable v-close-popup @click="save('item')"><q-item-section>Posts from a menu</q-item-section></q-item></q-list></q-menu></q-btn>
+    <q-btn label="Menu of its own"><q-menu><kid kind="timer"></kid></q-menu></q-btn>
+    <q-btn label="Menu that loads"><q-menu><img src="/nothing.png" @error="save('image')"></q-menu></q-btn>
+    <q-btn label="Opens a dialog" @click="open = 'timer'"></q-btn>
     <q-tabs v-model="tab"><q-tab name="one" label="Tab one"></q-tab><q-tab name="two" label="Tab two"></q-tab></q-tabs>
-    <p v-if="tab === 'two'">The second part</p>
     <q-btn label="Runs a script" @click="save('click')"></q-btn>
-    <q-btn label="Menu"><q-menu><q-list><q-item clickable v-close-popup @click="save('item')"><q-item-section>Posts from a menu</q-item-section></q-item></q-list></q-menu></q-btn>
+    <q-btn label="Sets the shell" @click="$root.x = true"></q-btn>
     <q-input label="Saves itself" name="free" v-model="free"></q-input>
-    <q-toggle label="Toggles itself" v-model="flag"></q-toggle>
-    <div @drop="save('drop')"><q-btn label="In a drop area" @click="open = true"></q-btn></div>
-    <canvas role="button" aria-label="Chart" @click="save('chart')" width="20" height="20"></canvas>
-    <div data-ai-act="view">
-        <q-btn label="Says it only shows" @click="shown = !shown"></q-btn><span v-if="shown">Now shown</span>
-        <q-btn label="Writes on click" @click="save('click')"></q-btn>
-        <q-btn label="Writes after a while" @click="later"></q-btn>
-        <q-btn label="Writes after a read" @click="afterRead"></q-btn>
-        <q-btn label="Writes by a socket" @click="bySocket"></q-btn>
-        <q-btn label="Writes by a beacon" @click="byBeacon"></q-btn>
-        <q-btn label="Writes by a form" @click="byForm"></q-btn>
-        <q-btn label="Opens a window" @click="away"></q-btn>
-        <q-input label="Writes on change" name="lying" v-model="lying"></q-input>
-    </div>
+    <div id="roller" style="height:60px;overflow:auto"><q-infinite-scroll @load="more" :offset="10" scroll-target="#roller"><button v-for="n in 9" :key="n" style="display:block;height:30px">Row {{n}}</button></q-infinite-scroll></div>
+    <div data-ai-act="view"><q-btn label="Only shows" @click="shown = !shown"></q-btn></div>
+    <div data-ai-act="view opens"><q-btn label="Shows all" @click="shown = !shown"></q-btn></div><span v-if="shown">Now shown</span>
+    <q-input label="User draft" name="draft" v-model="draft" @update:model-value="soon"></q-input>
+    <q-dialog :model-value="!!open" @update:model-value="open = ''"><q-card><kid v-if="open" :kind="open"></kid></q-card></q-dialog>
 </div>`
 
 spec({
     setupSpec() {
         login("john.doe", "moqui")
         page = browser.newPage({ user: "john.doe", password: "moqui", viewport: { width: 1280, height: 900 }, reducedMotion: "reduce", timeout: 30 })
-        // what the fence refuses is an error answer, and the fixture posts on purpose
-        page.allowProblems(/userPhoto\?userId=|setPreference|read fence/)
+        // what may only read is refused with an error answer
+        page.allowProblems(/userPhoto\?userId=|setPreference|read fence|nothing\.png/)
         page.goto("/qapps/gallery/List")
         page.waitFor(() => !!(window.moqui && moqui.assist && moqui.assist.vm && moqui.assist.state.bootstrap) && document.querySelectorAll("#m-canvas .tbody .tr").length > 5)
         page.settle()
         page.evaluate(({ declared, scripted }) => {
-            const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
-            const post = (value) => moqui.request("/apps/setPreference", { method: "POST", params: { preferenceKey: "AA_NET", preferenceValue: value } }).then(() => { window.wrote.push(value) }, () => { window.stopped.push(value) })
+            const assist = moqui.assist
+            window.wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
             window.wrote = []
             window.stopped = []
-            window.sockets = []
-            window.fixture = {
-                declared: Vue.markRaw({ template: declared }),
-                scripted: Vue.markRaw({ template: scripted,
-                    data: () => ({ tab: "one", open: false, shown: false, flag: false, free: "", lying: "" }),
-                    methods: {
-                        save(value) { return post(value) },
-                        later() { clearTimeout(this.timer); this.timer = setTimeout(() => setTimeout(() => post("debounce"), 120), 120) },
-                        afterRead() { moqui.request("/apps/gallery/List.qvt").then(() => wait(50)).then(() => post("read")) },
-                        bySocket() { Promise.resolve().then(() => window.socket.send("AA")) },
-                        byBeacon() { window.beacon = navigator.sendBeacon("/apps/setPreference", new URLSearchParams({ preferenceKey: "AA_NET", preferenceValue: "beacon" })) },
-                        byForm() { const form = document.createElement("form"); form.method = "post"; form.action = "/apps/setPreference"; document.body.appendChild(form); form.submit(); form.remove() },
-                        away() { window.opened = window.open("/qapps/gallery/Detail") }
-                    } }),
-                // a screen of the page, in the place of the one that shows
-                show: (name) => {
-                    const path = moqui.assist.vm.currentPath
-                    moqui.componentCache.put(path, window.fixture[name])
-                    moqui.assist.vm.setUrl("/qapps/gallery/List?fixture=" + name)
-                    const until = (left) => (document.getElementById(name === "declared" ? "aa" : "ab") ? moqui.assist.page.ready(4000) : left ? wait(50).then(() => until(left - 1)) : Promise.reject(new Error("not shown"))) 
-                    return until(100)
-                }
-            }
-            window.socket = Object.create(WebSocket.prototype)
-            const send = WebSocket.prototype.send
-            WebSocket.prototype.send = function (data) { if (this === window.socket) { window.sockets.push(data); return undefined } return send.call(this, data) }
-            window.refOf = (words) => (moqui.assist.page.outline({ maxChars: 60000 }).text.split("\n").find((line) => line.includes('"' + words)) || "").replace(/^.*\[(e\d+)\].*$/, "$1")
+            window.post = (value) => moqui.request("/apps/setPreference", { method: "POST", params: { preferenceKey: "AA_NET", preferenceValue: value } }).then(() => { wrote.push(value) }, () => { stopped.push(value) })
             // no one watches here: no ripples, and no time to see an act
-            moqui.assist.vm.$q.config.ripple = false
-            Object.assign(moqui.assist.page.net, { quiet: 80, shown: 20 })
-            window.act = (words, kind, value) => moqui.assist.page.act({ action: "act", kind: kind || "click", ref: refOf(words), value, label: "", maxChars: 3000 })
+            assist.vm.$q.config.ripple = false
+            Object.assign(assist.page.pace, { shown: 10, drawn: 120 })
+            const kid = { props: { kind: String }, template: "<div>A part of its own</div>", mounted() { setTimeout(() => post("kid"), 50) } }
+            const fixtures = {
+                declared: Vue.markRaw({ template: declared }),
+                scripted: Vue.markRaw({ template: scripted, components: { kid }, data: () => ({ tab: "one", open: "", shown: false, free: "", draft: "" }),
+                    methods: { save: (value) => post(value), more(index, done) { post("more"); done(true) }, soon() { clearTimeout(this.timer); this.timer = setTimeout(() => post("draft " + this.draft), 300) } } })
+            }
+            // a screen of the page, in the place of the one that shows
+            window.show = (name) => {
+                moqui.componentCache.put(assist.vm.currentPath, fixtures[name])
+                assist.vm.setUrl("/qapps/gallery/List?fixture=" + name)
+                const until = (left) => (document.getElementById(name === "declared" ? "aa" : "ab") ? assist.page.ready(4000) : left ? wait(50).then(() => until(left - 1)) : Promise.reject(new Error("not shown")))
+                return until(100)
+            }
+            window.lineOf = (words, marked) => assist.page.outline({ maxChars: 60000, marked }).text.split("\n").find((line) => line.includes('"' + words)) || ""
+            window.act = (words, kind, value) => assist.page.act({ action: "act", kind: kind || "click", ref: lineOf(words).replace(/^.*\[(e\d+)\].*$/, "$1"), value, label: "", maxChars: 3000 })
             // each act in turn: what came of it, in a word
             window.acts = (list) => list.reduce((before, one) => before.then((out) => act(...one).then((found) => { out[one[0]] = found.ok ? "ok" : found.problem; return out })), Promise.resolve({}))
-            window.closeAll = () => { document.querySelectorAll(".q-dialog [aria-label='Close dialog']").forEach((one) => one.click()); return wait(400) }
-            return fixture.show("declared")
+            window.form = (name) => moqui.screenForms.find((one) => one.$attrs.name === name)
+            return true
         }, { declared: DECLARED, scripted: SCRIPTED })
     },
 })
 
-feature("an act that stays in the page is done and answers with what it shows then", {
+feature("each kind of act is done on an XML screen and answers with what it shows then", {
     expect() {
-        const found = page.evaluate(() => act("Expand Folded").then((fold) => act("Open dialog").then((dialog) => act("Inner note", "type", "From Assist").then((typed) => {
-            const form = () => moqui.screenForms.find((one) => one.$attrs.name === "EditThing")
-            const inner = moqui.screenForms.find((one) => one.$attrs.name === "Inner").fields.note
-            return closeAll().then(() => acts([["Thing name", "type", "Blue box"], ["Color", "select", "green"], ["Is done", "check"]])).then((form1) => Object.assign({
-                fold: fold.text, dialog: dialog.text, typed: typed.ok, inner, form1, fields: Object.assign({}, form().fields), unsaved: moqui.assist.page.unsaved()
-            }, { choice: null })).then((out) => act("Color", "select", "Mauve").then((none) => Object.assign(out, { choice: none })))
-        }))))
-        /clicked \[e\d+\] button "Expand Folded"[\s\S]*Under the fold/.test(found.fold)
-        /clicked [\s\S]*dialog[\s\S]*textbox "Inner note"/.test(found.dialog)
-        found.typed
-        found.inner == "From Assist"
-        Object.values(found.form1) == ["ok", "ok", "ok"]
-        found.fields.preferenceValue == "Blue box"
-        found.fields.color == "G"
-        JSON.stringify(found.fields.done).includes("Y")
+        const found = page.evaluate(() => {
+            const out = {}, rows = () => document.querySelectorAll("#m-canvas .tbody .tr").length
+            const note = (name, test) => (one) => { out[name] = one.ok ? test(one.text) : one.problem + " " + one.detail }
+            return act('2"').then(note("page", () => String(moqui.assist.vm.currentParameters.pageIndex)))
+                .then(() => act("Sort Description descending")).then(note("sort", () => moqui.assist.vm.currentParameters.orderByField))
+                .then(() => act("View: list")).then(note("menu", (text) => /clicked \[e\d+\] button "View: list"[\s\S]*link "Board"/.test(text)))
+                .then(() => act("New enumeration")).then(note("dialog", (text) => /button "Close dialog"/.test(text)))
+                .then(() => { document.querySelector(".q-dialog [aria-label='Close dialog']").click(); return wait(150) })
+                .then(() => act("Type", "select", "agent surface")).then(note("select", (text) => /chose in [^\n]*"Type" value="Agent Surface"/.test(text)))
+                .then(() => act("Description", "type", "drawer")).then(note("type", (text) => /typed in [^\n]*value="drawer"/.test(text)))
+                .then(() => act('Find"')).then(note("find", () => [moqui.assist.vm.currentParameters.description, rows() < 5].join()))
+                .then(() => out)
+        })
+        found == { menu: true, dialog: true, select: true, type: true, find: "drawer,true", sort: "-description", page: "1" }
+        // a form of the same kind holds what is put in it until its submit, which is the user's
+        const form = page.evaluate(() => show("declared").then(() => acts([["Expand Folded"], ["Thing name", "type", "Blue box"], ["Color", "select", "green"], ["Is done", "check"], ["Thing name", "scroll", "down"]]))
+            .then((out) => act("Color", "select", "Mauve").then((none) => ({ out, none, fields: Object.assign({}, form("EditThing").fields), unsaved: moqui.assist.page.unsaved(), wrote }))))
+        Object.values(form.out) == ["ok", "ok", "ok", "ok"]
+        [form.fields.preferenceValue, form.fields.color] == ["Blue box", "G"]
+        JSON.stringify(form.fields.done).includes("Y")
         // what Assist filled is not the user's to lose
-        found.unsaved == []
-        found.choice.problem == "choice"
-        found.choice.detail == "Red; Green"
-        page.evaluate(() => window.wrote.length) == 0
+        form.unsaved == []
+        form.none.problem == "choice"
+        form.none.detail == "Red; Green"
+        form.wrote == []
     },
 })
 
-feature("what would send, leave, or is kept from Assist is refused, with why", {
+feature("what would send, leave, or is kept from Assist is refused with why, and the outline says what is the user's", {
     expect() {
         const found = page.evaluate(() => {
             const kept = Array.from(document.querySelectorAll("#aa button")).find((one) => one.textContent.includes("Kept from AI"))
-            return acts([["Save thing"], ["Posts and loads"], ["Another screen"], ["Another site"], ["Upload one"], ["Saved on leaving", "type", "x"], ["Sends itself", "select", "One"],
-                ["Thing name"], ["Save thing", "type", "x"]]).then((out) => act("Save thing").then((save) => act("Another screen").then((link) => {
-                // the user's own text, not saved: it stays, and the page does too
-                moqui.screenForms.find((one) => one.$attrs.name === "EditThing").fields.mine = "Mine"
+            const why = (el, kind) => moqui.assist.page.tell(el, kind).problem
+            return acts([["Save thing"], ["Posts and loads"], ["Another screen"], ["Another site"], ["Upload one"], ["Saved on leaving", "type", "x"], ["Sends itself", "select", "One"], ["Asked by another", "type", "x"],
+                ["Thing name"], ["Opens what writes"]]).then((out) => act("Save thing").then((save) => act("Another screen").then((link) => {
+                form("EditThing").fields.mine = "Mine"
                 return acts([["The user's", "type", "Not mine"], ["This list, page 2"]]).then((mine) => {
-                    moqui.screenForms.find((one) => one.$attrs.name === "EditThing").fields.mine = ""
-                    const why = (el, kind) => moqui.assist.page.tell(el, kind).problem
+                    form("EditThing").fields.mine = ""
                     return { out, save, link, mine, kept: moqui.assist.page.reader().why(kept), pointed: document.querySelector(".m-assist-point-tag") !== null, ran: !!window.ran,
-                        password: why(document.querySelector("#aa input[type=password]"), "type"), eye: why(document.querySelector("#aa [aria-label='Show it']"), "click") }
+                        marks: ["Save thing", "Upload one", "Opens what writes", "Thing name", "Another screen"].filter((one) => / user-only$/.test(lineOf(one, true))),
+                        password: why(document.querySelector("#aa input[type=password]"), "type"), eye: why(document.querySelector("#aa [aria-label='Show it']"), "click"), wrote }
                 })
             })))
         })
-        found.out == { "Save thing": "kind", "Posts and loads": "write", "Another screen": "link", "Another site": "leave", "Upload one": "unknown",
-            "Saved on leaving": "unknown", "Sends itself": "write", "Thing name": "kind" }
+        found.out == { "Save thing": "write", "Posts and loads": "write", "Another screen": "link", "Another site": "leave", "Upload one": "unknown",
+            "Saved on leaving": "unknown", "Sends itself": "write", "Asked by another": "unknown", "Thing name": "kind", "Opens what writes": "unknown" }
         // the Save is shown to the user, with the transition it would send
-        found.save.problem == "write"
         found.save.detail == "/apps/setPreference"
         found.save.pointed
         found.link.path == "/apps/gallery/Detail?enumId=A"
+        // the user's own text, not saved: it stays, and the page does too
         found.mine == { "The user's": "unsaved", "This list, page 2": "unsaved" }
+        found.marks == ["Save thing", "Upload one", "Opens what writes"]
         found.kept.includes("kept from AI")
-        found.password == "secret"
-        found.eye == "secret"
+        [found.password, found.eye] == ["secret", "secret"]
         !found.ran
-        // the same screen with other parameters, as a sort or a page of a list is
-        page.evaluate(() => act("This list, page 2").then((found) => [found.problem || "ok", moqui.assist.vm.currentParameters.pageIndex])) == ["ok", "1"]
+        found.wrote == []
     },
 })
 
-feature("the script of a screen is not known, so what runs it is refused, and a plain setting is not", {
+feature("in a .qvue screen only what is Quasar's own is worked, and nothing it opens of its own is ever opened", {
     expect() {
-        const found = page.evaluate(() => fixture.show("scripted").then(() => acts([["Tab two"], ["Runs a script"], ["Saves itself", "type", "x"], ["Toggles itself", "check"], ["In a drop area"], ["Chart"],
-            ["Says it only shows"], ["Menu"]])).then((out) => {
-            const menu = refOf("Posts from a menu")
-            return { out, menu, second: document.getElementById("ab").textContent.includes("The second part"), shown: document.getElementById("ab").textContent.includes("Now shown"), wrote: window.wrote.slice() }
-        }))
-        found.out == { "Tab two": "ok", "Runs a script": "unknown", "Saves itself": "unknown", "Toggles itself": "unknown", "In a drop area": "ok", "Chart": "unknown", "Says it only shows": "ok", "Menu": "ok" }
-        // the menu opens, and what is in it is refused
-        page.evaluate(() => act("Posts from a menu").then((found) => found.problem)) == "unknown"
-        found.second
+        const found = page.evaluate(() => show("scripted").then(() => acts([["Expand \\\"Plain fold"], ["Plain menu"], ["Posts from a menu"], ["Menu of its own"], ["Menu that loads"], ["Opens a dialog"], ["Tab two"], ["Runs a script"],
+            ["Sets the shell"], ["Saves itself", "type", "x"], ["Row 3", "scroll", "bottom"], ["Only shows"], ["Shows all"]])).then((out) => wait(150).then(() => ({ out, wrote, stopped, shown: document.getElementById("ab").textContent.includes("Now shown") }))))
+        // a plain menu opens, and what is in it is refused; "view" is the word for a control, "view opens" for what it opens too
+        found.out == { "Expand \\\"Plain fold": "ok", "Plain menu": "ok", "Posts from a menu": "unknown", "Menu of its own": "unknown", "Menu that loads": "unknown", "Opens a dialog": "unknown", "Tab two": "unknown",
+            "Runs a script": "unknown", "Sets the shell": "unknown", "Saves itself": "unknown", "Row 3": "unknown", "Only shows": "unknown", "Shows all": "ok" }
         found.shown
-        found.wrote == []
+        [found.wrote, found.stopped] == [[], []]
     },
 })
 
-// The part says its controls only change what is shown, and each of them writes: nothing is saved.
-feature("a page that writes because of an act saves nothing, whenever and however it sends", {
+feature("the user's own save goes through in the middle of an act, and their key stops one", {
     expect() {
-        const found = page.evaluate(() => {
-            const out = {}
-            const each = [["Writes on click"], ["Writes after a while"], ["Writes after a read"], ["Writes by a socket"], ["Writes by a beacon"], ["Writes by a form"], ["Opens a window"]]
-            return each.reduce((before, one) => before.then(() => act(...one).then((found) => { out[one[0]] = found.ok ? found.text.split("\n")[1] : found.problem + " " + (found.detail || "") })), Promise.resolve())
-                .then(() => new Promise((resolve) => setTimeout(resolve, 400)))
-                .then(() => ({ out, wrote: window.wrote.slice(), stopped: window.stopped.slice(), sockets: window.sockets.slice(), beacon: window.beacon, opened: window.opened === null, at: location.pathname }))
-        })
-        found.wrote == []
-        found.stopped == ["click", "debounce", "read"]
-        found.sockets == []
-        found.beacon === false
-        found.opened
-        found.at == "/qapps/gallery/List"
-        ["Writes on click", "Writes after a while", "Writes after a read"].every((name) => /the server refused it: nothing was saved/.test(found.out[name]))
-        ["Writes by a socket", "Writes by a beacon", "Writes by a form", "Opens a window"].every((name) => /^held back, not sent: /.test(found.out[name]))
-        // the same press by the user writes
         page.press("Escape")
-        page.getByRole("button", { name: "Writes on click" }).click()
-        page.waitFor(() => window.wrote.length + window.stopped.length === 4)
-        page.evaluate(() => window.wrote) == ["click"]
-    },
-})
-
-feature("the user's own key or click comes first, and no act is done where the marks do not arrive", {
-    expect() {
-        page.evaluate(() => { document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "a", bubbles: true })); return act("Tab one").then((found) => found.problem) }) == "busy"
+        page.getByLabel("User draft").click()
+        page.press("a")
+        page.press("b")
+        // the act comes within the moment before the draft's save
         page.evaluate(() => {
-            const page = moqui.assist.page, fetch = page.net.fetch
+            const page = moqui.assist.page, own = page.workedAt
             page.workedAt = () => 0
-            page.net.proved = null
-            page.net.fetch = () => Promise.resolve(new Response("{}"))
-            return act("Tab one").then((found) => { page.net.fetch = fetch; page.net.proved = null; return found.problem })
-        }) == "net"
+            moqui.assist.lastInputAt = 0
+            return acts([["Shows all"], ["Plain menu"]]).then((out) => wait(300).then(() => { page.workedAt = own; return [Object.values(out), wrote, stopped] }))
+        }) == [["ok", "ok"], ["draft ab"], []]
+        // what the act's own event asks at once may only read, and what comes a task later is the page's own
+        page.evaluate(() => {
+            const fetch = window.fetch
+            setTimeout(() => post("later"), 0)
+            const act = moqui.assist.page.belt(() => { post("at once"); Promise.resolve().then(() => 1).then(() => post("a promise later")) })
+            return wait(250).then(() => [stopped.sort(), wrote.slice(1), act.refused, window.fetch === fetch])
+        }) == [["a promise later", "at once"], ["later"], true, true]
+        page.evaluate(() => { window.held = show("declared").then(() => { moqui.assist.lastInputAt = 0; const own = moqui.assist.page.workedAt, at = Date.now(); moqui.assist.page.workedAt = () => (own() > at ? own() : 0); moqui.assist.page.pace.drawn = 900 }).then(() => act("Color", "select", "green")); return true })
+        page.waitFor(() => Array.from(document.querySelectorAll(".q-menu .q-item")).some((one) => /Red/.test(one.textContent)))
+        page.press("Escape")
+        page.evaluate(() => held.then((found) => [found.problem, form("EditThing").fields.color])) == ["busy", "R"]
     },
 })

@@ -187,7 +187,8 @@ feature("a request is answered while the run waits on it and for the page it was
             const convo = assist.state.convo
             const call = assist.call
             const made = []
-            assist.call = (name, params) => { made.push(Object.assign({ name }, params)); return Promise.resolve({}) }
+            // (the answers alone: an outline asks first what the controls would load)
+            assist.call = (name, params) => { if (params.answer) made.push(Object.assign({ name }, params)); return Promise.resolve({}) }
             const request = (id, payload, change) => {
                 const event = { seq: 5, type: "page.request", payload: Object.assign({ requestId: id, clientId: assist.clientId, contextVersion: convo.contextVersion }, payload) }
                 convo.runs.R1 = Object.assign({ state: "TASK_STATE_INPUT_REQUIRED", pauseKind: "AgpsPage", pauseRef: id }, change)

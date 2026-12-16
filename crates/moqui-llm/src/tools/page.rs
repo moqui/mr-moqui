@@ -17,8 +17,8 @@
 //! (`js/WebrootAssistPage.js` makes it, in the format of the presenter's `browser`), points at an element of it, and goes
 //! to another screen, and it takes a picture of the page ([`super::page_picture`]). With `act` it clicks, types, chooses,
 //! checks and scrolls there (`js/WebrootAssistAct.js`), only where that stays in the page: it never sends a write. The tab
-//! tells what an act would do before it does it and refuses what writes or cannot be told, and what the page asks because of
-//! an act runs in the read fence ([`moqui_core::screen::ASSIST_ACT_HEADER`]).
+//! does an act only on the framework's own controls, whose whole effect is known, and refuses all else
+//! ([`moqui_core::screen::reads`] tells it what a screen or a transition does).
 //!
 //! The tool only asks: the run pauses ([`PauseKind::Page`](super::PauseKind::Page), `run/waits.rs`), so no worker is held
 //! and any node takes the answer, and the request goes out as a [`REQUEST`] event when the pause commits. The tab that
@@ -69,11 +69,12 @@ impl Default for PageTool {
              own). action: read (the page as text, each element with a ref; what is in the window now is marked with a *; \
              ref: only that part), point (ref, label: show the user an element, with a few words by it), go (path: take \
              the user's page to a screen; answers with its text; refused while they have unsaved input there, until they agree \
-             to lose it), act (ref, do, value: work the page where it only changes what is shown or typed: open a menu, tab, \
-             dialog or section, fill a field, sort, page or find; answers with the page after it), screenshot (a picture of \
-             what is in the window, or of a ref; text first: take one for layout, charts, maps, colors, or a page whose text \
-             does not explain it, not at each step). It never saves or sends: a press that would is refused and is the \
-             user's, or use screen, where it waits for approval. Parts kept from agents are named as left out.",
+             to lose it), act (ref, do, value: work the lists and forms of ordinary screens: open a menu, dialog or section, \
+             fill a field, sort, page, find; answers with the page after it), screenshot (a picture of what is in the window, \
+             or of a ref; text first: take one for layout, charts, maps, colors, or a page whose text does not explain it, not \
+             at each step). Read and point work everywhere; act never saves or sends. A control marked user-only is not yours \
+             to press: point at it and let the user, or use screen, where a write waits for approval. Parts kept from agents \
+             are named as left out.",
             object(&[
                 Property::required("action", "string", "read, point, act, go or screenshot"),
                 Property::optional(
@@ -449,7 +450,6 @@ fn problem_text(problem: &str, found: &Json) -> String {
         "withheld" => "Not done: the user turned this screen off for agents. Do not work around it; tell the user, who can turn \
                        it back on in Assist settings."
             .to_string(),
-        "net" => format!("Not done: this client cannot keep an act from writing, so none is done in it. {USE_SCREEN}"),
         "changed" => "The user went to another page meanwhile, so this was not done. Read the page again.".to_string(),
         "elsewhere" => format!("The user went on in another tab meanwhile, so this was not done. {USE_SCREEN}"),
         "gone" => {

@@ -1236,7 +1236,7 @@ prompt tokens, only on the drawer, and only for a client that answers (`pageView
 | --- | --- |
 | `read` (`ref`, `max_chars`) | The page as text, or the part at `ref` |
 | `point` (`ref`, `label`) | Shows the user an element, with a few words by it |
-| `act` (`ref`, `do`, `value`, `label`) | Works the page where that only changes what it shows or what its fields hold: `click`, `type`, `select`, `check`, `scroll` ([below](#acts-in-the-page)). Answers with the page after it, what opened first |
+| `act` (`ref`, `do`, `value`, `label`) | Works the lists and forms of ordinary screens, where that only changes what the page shows or its fields hold: `click`, `type`, `select`, `check`, `scroll` ([below](#acts-in-the-page)). Answers with the page after it, what opened first |
 | `go` (`path`, `max_chars`, `discard`) | Takes the user's page to a screen and answers with its text. It stays where it is while a form there has input the user has not saved, until they agree to lose it (`discard`) |
 
 | `screenshot` (`ref`) | Gives a picture of what is in the window, or of the part at `ref` ([Screenshots](#screenshots)) |
@@ -1375,16 +1375,30 @@ client has no such page, and its settings do not show it.
 
 ### Acts in the page
 
-`js/WebrootAssistAct.js` does an act. It opens a menu, an in-page tab, a dialog or a section, types, chooses and checks in a
-field, pages, sorts and finds on the same screen, and scrolls. Each act is shown first as `point` shows an element. The user's own
-click, key or scroll before it is done stops it (`busy`). What Assist typed is marked as its fills are, and does not count as the
-user's unsaved input. A field that holds the user's own text is not written over, and a find, a sort or a Close that would lose
-such text is not done (`unsaved`).
+`js/WebrootAssistAct.js` does an act, on the lists and forms of ordinary screens: it opens a menu, a dialog or a section, types,
+chooses and checks in a form's field, pages, sorts and finds on the same screen, and scrolls. Each act is shown first as `point`
+shows an element. The user's own click, key or scroll stops it, also between opening a field's choices and taking one (`busy`).
+What Assist typed is marked as its fills are, and does not count as the user's unsaved input. A field that holds the user's own
+text is not written over, and a find, a sort or a Close that would lose such text is not done (`unsaved`).
 
-**Assist never sends a write from the user's own page.** A press that would is refused, the button is marked for the user, and
-the model is told to leave it to them or to make the change with `screen`. Two things hold that, for where either may fail.
+**Assist never sends a write from the user's own page.** That rests on an allow list: an act runs only on a control whose whole
+effect is the framework's own and known. All else is refused. A button that would send is marked for the user, and the
+model is told to leave it to them or to make the change with `screen`. The outline says so before: a control that an act may not
+press has `user-only` at the end of its line.
 
-**What an act does is told before it**, from what the page declares and never from its words:
+What a control does is told from what drew it, in Vue's own tree, and never from its words:
+
+- **The way to it.** Each component around it is Quasar's, a form or layout component of the framework, or the template of an XML
+  screen, whose few expressions are known. In a `.qvue` screen only what has no handler of the screen's counts (a fold, a menu), as
+  long as the script listens to nothing by itself.
+- **What it opens** is looked at before it opens: plain content and such components only. A part with a component of the screen's
+  own, a picture with a handler or a frame is not opened.
+- **What it loads** (this screen again, a dialog's screen, a field's options) only reads. The server tells that from the definition
+  (`POST page` with `reads`, `moqui_core::screen::reads`): an XML screen with no script and no text of its own for the browser,
+  whose actions, and those of all it includes, only find and call services that read. A screen that names its record (`context`)
+  does not count, as the shell notes it as the user's latest.
+- **A field** is one of a form that holds it until its submit. One that saves when it is left, that submits as it is chosen, or
+  that another field asks the server about is refused.
 
 | Refused | What it is |
 | --- | --- |
@@ -1392,20 +1406,16 @@ the model is told to leave it to them or to make the change with `screen`. Two t
 | `link` | A link or a subscreen tab to another screen: the answer has its path, for `go` |
 | `leave` | Another site, window or file |
 | `secret` | A password, a code, a card, and what stands in such a field (the eye that shows it) |
-| `unknown` | All that cannot be told: what runs the script of a `.qvue` screen, an inline script, a field in no form (it may save as it changes), a field that saves when it is left, an editor (it saves by itself), a component whose acts are not known here (a board, a chart, a map, a call) |
+| `unknown` | All that cannot be told: a screen's own script, an editor, a board, a chart, a map, a call |
 
-The components around the element are found in Vue's own tree: Quasar's and the form and layout components of the framework are
-known, and so are the few expressions that the screen macros write. Of a screen's own script only a plain assignment
-(`open = true`) passes, and not when the script watches what it sets. There are no key acts, no double click and no drag. A
-`.qvue` screen says that the controls of a part only change what is shown with `data-ai-act="view"` on the element around them. Put
-it only where that is so.
+There are no key acts, no double click and no drag. A `.qvue` screen says of a control that it only changes what is shown with
+`data-ai-act="view"` on the element around it. That is taken when the screen's template has only known parts; `data-ai-act="view
+opens"` says the same of all that the control may open. Put either only where it is so.
 
-**The net.** What the page asks because of an act carries the header `X-Moqui-Assist-Act`, and the server runs such a request in the
-read fence: a write in it fails, and so do a notification, mail, a remote call and a sign-out. The mark follows the act through its
-timers (a debounce) and the answers of its requests, and for a short time every request of the page has it. The user's next key or
-press ends that at once for what is theirs. A message of a socket, a beacon, a native form, another window or site and a desktop
-client's outbox cannot carry the mark, so they are held back while the act's own code runs. The model reads what was refused or held
-back. No act is done (`net`) before the server has answered one marked request, as an old client app may drop the header.
+**A belt, not the promise.** The requests that the act's own event makes at once, in its handlers and the microtasks after them, carry
+the header `X-Moqui-Assist-Act`. The server runs such a request in a read fence that nothing it calls lifts: a write in it
+fails, and so do a notification, mail, a remote call and a sign-out, and the model reads so. What comes a task later (a timer, a
+promise of a request, a socket) has no mark, and nothing of the user's ever has one.
 
 With something turned off for agents the tab asks the server first whether the screens around the element may be worked
 (`POST page` with `may`), as the answer is checked only after the act.

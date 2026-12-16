@@ -508,6 +508,8 @@
 
     // ---- the text ----
 
+    // while an outline is written: its controls that an act may not press are said to be the user's (js/WebrootAssistAct.js)
+    let marking = false;
     const lineOf = (node, long) => {
         if (node.left) return "(left out: " + node.left + ")";
         if (node.note) return "(" + node.note + ")";
@@ -515,7 +517,7 @@
         const name = clip(node.name, long && !node.long ? MAX_LONG : node.long ? MAX_ROW : MAX_NAME);
         const value = clip(node.value, long ? MAX_LONG : MAX_NAME);
         return "[" + refOf(node.el) + "] " + node.role + (name ? ' "' + name + '"' : "") + (value && value !== name ? ' value="' + value + '"' : "") +
-            (node.states.length ? " " + node.states.join(" ") : "");
+            (node.states.length ? " " + node.states.join(" ") : "") + (marking && CONTROLS.indexOf(node.role) >= 0 && page.userOnly(node.el, node.role) ? " user-only" : "");
     };
     // the line of each node and the characters it takes with all it has
     const measure = (node, depth, long) => {
@@ -713,7 +715,7 @@
         });
     };
 
-    // The outline: {ok, text, elements, screens}, or {ok: false, problem}. options: ref (only that part), maxChars. screens are
+    // The outline: {ok, text, elements, screens}, or {ok: false, problem}. options: ref (only that part), maxChars, marked (say user-only). screens are
     // the paths of the screens loaded in what was read, beside the page's own.
     page.outline = (options) => {
         const opts = options || {};
@@ -742,7 +744,9 @@
                 nodes = nodes.concat(area.el.classList.contains("q-menu") ? menu(area.el) : tree(area.el, { area: start }));
             });
         }
-        nodes.forEach((node) => measure(node, 0, long));
+        const lines = () => nodes.forEach((node) => measure(node, 0, long));
+        marking = !!page.userOnly && !!opts.marked;
+        try { if (marking) page.looking(lines); else lines(); } finally { marking = false; }
         const out = [];
         write(nodes, budget, 0, out, "");
         keepLast();
@@ -985,9 +989,10 @@
     const about = (found) => Object.assign({ path: screenPath(pagePath()), title: (assist.vm && assist.vm.ScreenTitle) || docOf().title }, found, { parts: found.screens || [], screens: undefined });
     // how long a screen may take to load, within the server's 10 seconds
     const READ_WAIT = 6000, GO_WAIT = 8000, ACT_WAIT = 2000;
-    const read = (p) => {
+    const read = page.read = (p) => {
         if (assist.canvasShown()) return { ok: true, text: "(the canvas that Assist shows is over the page, so the user does not see it)", elements: 0 };
-        return page.outline({ ref: p.ref, maxChars: p.maxChars });
+        // what the controls would load is asked of the server first, to say which are the user's alone
+        return Promise.resolve(page.learn ? page.learn() : null).then(() => page.outline({ ref: p.ref, maxChars: p.maxChars, marked: true }));
     };
     // what a request comes to: {ok: true, text, elements, screens} or {ok: false, problem, forms}. Nothing is read while the
     // screen shown is not the address's: an old one would pass for the new.

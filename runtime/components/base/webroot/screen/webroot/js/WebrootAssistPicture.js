@@ -24,7 +24,8 @@
     const MARKED = '[data-ai-opt-out], [data-ai-field], [data-assist-self="terminal"], iframe, frame, object, embed, portal, fencedframe';
     const SECRET_TEXT = /\b(pass(word|wd|code)|token|secret|api.?key|access.?key|private.?key)\b\s*[:=]\s*\S+|\b(sk-|gh[pousr]_|xox[abprs]-|AKIA|eyJ)[\w.-]{12,}/i;
     const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-    const drawnAgain = () => new Promise((resolve) => root.requestAnimationFrame(() => root.requestAnimationFrame(resolve)));
+    // the page drawn again, or a moment: a tab out of sight draws nothing
+    const drawnAgain = () => Promise.race([new Promise((resolve) => root.requestAnimationFrame(() => root.requestAnimationFrame(resolve))), wait(400)]);
 
     // ---- covering ----
 
@@ -43,6 +44,11 @@
         // and text that names a secret, or has the shape of a token, which the server takes out of what is read as text
         const texts = doc.createTreeWalker(doc.body, root.NodeFilter.SHOW_TEXT);
         for (let node = texts.nextNode(); node; node = texts.nextNode()) if (SECRET_TEXT.test(node.data) && node.parentElement) out.add(node.parentElement);
+        // and the same in a field, whatever its name
+        doc.querySelectorAll("input, textarea, select").forEach((el) => {
+            const value = el.tagName === "SELECT" ? Array.from(el.selectedOptions || []).map((one) => one.textContent).join(" ") : el.value;
+            if (SECRET_TEXT.test(value || "")) out.add(el.closest(".q-field") || el);
+        });
         // a wrapper with no box of its own is covered by what is in it, or by what it is in when it holds text itself
         const boxes = new Set();
         const add = (el) => {
@@ -139,10 +145,13 @@
             return new Promise((resolve, reject) => canvas.toBlob((blob) => (blob ? resolve(new root.File([blob], "shared-tab.png", { type: "image/png" })) : reject(new Error("the picture was not made"))), "image/png"));
         });
     };
+    // the longest a share goes on, whatever becomes of its one frame
+    const SHARED_FOR = 6000;
     const shared = () => media().getDisplayMedia({ video: { displaySurface: "browser" }, audio: false, preferCurrentTab: true, selfBrowserSurface: "include", surfaceSwitching: "exclude" }).then((stream) => {
         const stop = () => stream.getTracks().forEach((track) => track.stop());
+        const limit = new Promise((resolve, reject) => setTimeout(() => { stop(); reject(new Error("the share gave no picture in time")); }, SHARED_FOR));
         // the browser's own bar for a shared tab moves the page as it comes
-        return wait(300).then(() => page.covered(() => wait(150).then(() => frameOf(stream)))).then((file) => { stop(); return file; }, (err) => { stop(); throw err; });
+        return Promise.race([wait(300).then(() => page.covered(() => wait(150).then(() => frameOf(stream)))), limit]).finally(stop);
     });
     // From the user's click: take the picture and show it. A prompt they cancelled says nothing.
     share.start = () => {

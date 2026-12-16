@@ -31,9 +31,9 @@ use crate::tools::page::{Asked, MAX_CHARS};
 use crate::tools::{caps, PauseKind};
 
 /// What a tab says it could not do ([`crate::tools::page`] has the words the model reads).
-const PROBLEMS: [&str; 19] = [
+const PROBLEMS: [&str; 18] = [
     "gone", "hidden", "closed", "off", "path", "loading", "unsaved", "busy", "failed", "write", "unknown", "link",
-    "leave", "secret", "disabled", "kind", "choice", "withheld", "net",
+    "leave", "secret", "disabled", "kind", "choice", "withheld",
 ];
 /// The forms with unsaved changes that are named, and the longest name.
 const MAX_FORMS: usize = 10;
@@ -43,6 +43,8 @@ const PAST_CUT: usize = 500;
 const MAX_TITLE: usize = 300;
 /// Why an act was not done, in the tab's words.
 const MAX_DETAIL: usize = 1500;
+/// The paths one call may ask of, whether they only read.
+const MAX_READS: usize = 200;
 /// The screens loaded in parts of the page that are named.
 const MAX_PARTS: usize = 50;
 
@@ -55,9 +57,24 @@ pub(crate) fn turn_caps(params: &Params, surface: Surface) -> Vec<String> {
 
 /// `POST page`: `{runId, requestId, clientId, contextVersion, answer: {ok, path, title, text, elements, parts} | {ok: false,
 /// problem, detail, path}, state}`, `state` the page a `go` came to; `forms` names those with unsaved changes. 409 when the request is over or answered, 403 from another tab.
+/// With `reads` (paths of screens and transitions, at most [`MAX_READS`]) it answers, of no run, which of them only read and draw
+/// nothing but the framework's own ([`moqui_core::screen::reads`]): `{reads: {path: bool}}`, what an act's telling goes by.
 /// With `may` (screen paths) in place of `answer` it asks before an act whether the user lets agents work those screens, and
 /// answers `{may}`; the request goes on.
 pub(super) fn page(caller: &Caller, params: &Params) -> Answer {
+    if let Some(paths) = params.json("reads").filter(Json::is_array) {
+        let root = crate::screen::root_screen(&caller.factory);
+        let told: serde_json::Map<String, Json> = (paths.as_array().into_iter().flatten().filter_map(Json::as_str))
+            .take(MAX_READS)
+            .map(|path| {
+                (
+                    path.to_string(),
+                    json!(moqui_core::screen::reads::only(&caller.factory, &root, path)),
+                )
+            })
+            .collect();
+        return Ok(json!({"reads": told}));
+    }
     let run_id = params.required("runId")?;
     let request_id = params.required("requestId")?;
     let client_id = params.client_id("clientId")?;
