@@ -463,3 +463,53 @@ fn a_go_of_the_users_page_ends_with_the_screens_tools() {
          with run_tool, on this page</screen-tools>"
     ));
 }
+
+/// From another screen `find_tools` and `discover` name the tools with the path to go to: those that the user may run and did
+/// not turn off, and none to an agent that cannot go there.
+#[test]
+fn the_tools_of_other_screens_are_found_by_words_with_where_to_go() {
+    let boards = boards("note-find");
+    let _entered = boards.bed.ctx.enter();
+    let ask = |name: &str, args: Json, can: &[&str]| {
+        fake::script(
+            &boards.bed.endpoint,
+            vec![tools(vec![tool("f1", name, args)]), fake::Reply::text("Found.")],
+        );
+        let request = StartRequest {
+            extra_caps: can.iter().map(|cap| cap.to_string()).collect(),
+            ..request("Find it")
+        };
+        let started = start_run(&boards.bed.factory, &request).unwrap();
+        wait_for(&boards.bed.factory, &started.run_id, WAIT).unwrap();
+        boards.sent().pop().unwrap()
+    };
+    let found = ask("find_tools", json!({"text": "draw shapes"}), &[caps::SCREEN]);
+    assert!(
+        found.ends_with(
+            "\nTools of screens, each used on its screen: screen go=<path> tells you its parameters.\n\
+             /apps/Board has board_draw (write): Add shapes."
+        ),
+        "{found}"
+    );
+    for hidden in ["wipe", "turned off"] {
+        let none = ask("find_tools", json!({"text": hidden}), &[caps::SCREEN]);
+        assert!(!none.contains("Tools of screens"), "{none}");
+    }
+    let none = ask("find_tools", json!({"text": "draw shapes"}), &[]);
+    assert!(!none.contains("Tools of screens"), "{none}");
+
+    let screens = ask("discover", json!({"text": "draw shapes"}), &[caps::SCREEN]);
+    assert!(
+        screens.contains("[ready] /apps/Board — Board; tools: board_draw, board_read"),
+        "{screens}"
+    );
+    let services = ask(
+        "discover",
+        json!({"what": "services", "text": "draw shapes"}),
+        &[caps::SCREEN],
+    );
+    assert!(
+        services.contains("[approval] board_draw — Add shapes.; a tool of /apps/Board: screen go there first"),
+        "{services}"
+    );
+}

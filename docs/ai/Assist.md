@@ -525,6 +525,9 @@ board_draw (write): Draw on the board. Add shapes, text and arrows, or a flow th
   cache holds.
 - **An MCP client** keeps a context of its own, so each `screen` `go` there has the whole block, which says to name the page
   in `run_tool`'s `screen`.
+- **From elsewhere** `find_tools` and `discover` (`screens` and `services`) name the tools of screens that match the words,
+  with the paths to go to. They are matched in the screen index, which is in memory; at most 12 screens of a search are then
+  asked what the user may run there.
 - **What it names** is what the user may run, the agent's policy and role offer, and the user did not
   [turn off for agents](#turning-things-off-for-agents). A screen in an `ai-opt-out` place, a proposed screen and a preview
   have none. A screen with nothing to tell adds nothing to the prompt.

@@ -163,8 +163,49 @@ impl AgentTool for FindTools {
             Ok(catalog) => catalog,
             Err(error) => return error.outcome(),
         };
-        ToolOutcome::text(find_text(&catalog, &text))
+        let mut answer = find_text(&catalog, &text);
+        answer.push_str(&screens_text(ctx, &facade, &catalog, &text));
+        ToolOutcome::text(answer)
     }
+}
+
+/// The most tools of screens `find_tools` names.
+const SCREEN_TOOLS: usize = 4;
+
+/// What `find_tools` adds of the tools of screens that match `text`, those of the catalog left out: each with the screens
+/// to go to, where the agent is told its parameters. Empty when there are none.
+fn screens_text(ctx: &TurnContext<'_>, facade: &EntityFacade, catalog: &Catalog, text: &str) -> String {
+    let (Ok(factory), Ok(policy)) = (super::apps::factory(), policy_of(ctx, facade)) else {
+        return String::new();
+    };
+    let role_groups = ctx.agent.role_groups();
+    if text.is_empty() || !super::discover::Judge::of(ctx, &policy, &role_groups).searches_screens() {
+        return String::new();
+    }
+    let root = crate::screen::root_screen(&factory);
+    let search = super::screen_find::Search {
+        factory: &factory,
+        place: super::discover::Place {
+            root: &root,
+            top: super::discover::APPS,
+            under: "",
+        },
+        policy: &policy,
+        role_groups: &role_groups,
+    };
+    let lines: Vec<String> = search
+        .matching(text, SCREEN_TOOLS)
+        .iter()
+        .filter(|found| catalog.get(&found.entry.name).is_none())
+        .map(|found| format!("{} has {}", found.places(), found.entry.line()))
+        .collect();
+    if lines.is_empty() {
+        return String::new();
+    }
+    format!(
+        "\nTools of screens, each used on its screen: screen go=<path> tells you its parameters.\n{}",
+        lines.join("\n")
+    )
 }
 
 /// The answer of `find_tools`: the matches the user may run, one line each, and what to do next; and how many more
