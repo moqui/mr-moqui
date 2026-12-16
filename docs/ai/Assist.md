@@ -1345,7 +1345,7 @@ name (`Token:` on the line above) is covered as well.
 **The sign-in.** A key good once and for a minute signs in a web session of its own kind
 (`moqui_core::user::picture_mark`). Each of its requests runs in the read fence, so it writes nothing, and with what the
 user turned off for agents withheld, so such a screen does not open in it. It has no notification socket and no service
-worker. It ends with the picture, or by itself a minute after it was made when the server stopped meanwhile. The user's
+worker. It ends with the picture, or by itself a minute and a half after it was made when the server stopped meanwhile. The user's
 login history names it (`madeFor`), and it sends no notice of a new device. A run that does not work with the user's own
 sign-in (an agent with its own account, a narrow credential) takes no pictures.
 
@@ -2577,7 +2577,7 @@ the requests of the call's hosts. Turned on by `calls/presenter@enabled` ([Run-D
   URL left to the worker's policy), `read` (the page's accessibility tree as text with a ref per element), `act` on a
   ref of the last read (`click`, `type`, `select`, `check`, `scroll`, `press`; never a password, code or card field),
   `point`, `back`, `forward`, `find`, `size` (only when the host allowed it) and `screenshot` (the visible part, a `ref`, or
-  with `full` the whole page up to three times its width). In a picture of this server's pages what may not go to AI is
+  with `full` the whole page up to three times its width, in a window made as high for that moment). In a picture of this server's pages what may not go to AI is
   covered as in [the user's](#screenshots), for the moment of the capture only and only when there is something to cover,
   since people watch the tab. Its page text comes back as
   `<untrusted from="record">` for this server's pages and `from="web"` for others. Writes go through the `screen` tool

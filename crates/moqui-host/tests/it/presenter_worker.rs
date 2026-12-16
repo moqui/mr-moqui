@@ -309,6 +309,24 @@ fn a_session_signs_in_reads_types_clicks_and_refuses_secrets_and_the_web() {
         .await;
         assert_eq!(after["ok"], true, "{after}");
 
+        // and of one that draws what is kept from agents for a moment after its window changed its size, which a capture of
+        // what is below the window does: not in any of them, and the window is as it was
+        for late in [0, 5, 10, 20, 40, 80] {
+            let url = format!("/qapps/x?resized={late}");
+            let open = command(json!({ "action": "open", "url": url }));
+            assert_eq!(ask(&mut socket, &mut id, open).await["ok"], true);
+            let whole = pixels(&ask(&mut socket, &mut id, shot(true)).await);
+            assert_eq!((whole.width(), whole.height()), (1024, 1440));
+            let red = |x: u32, y: u32| whole.get_pixel(x, y)[0] > 200 && whole.get_pixel(x, y)[1] < 80;
+            let shown = (325..465).any(|x| (705..745).any(|y| red(x, y)));
+            assert!(
+                !shown,
+                "what is kept from agents shows, drawn {late} ms after the resize"
+            );
+        }
+        let part = pixels(&ask(&mut socket, &mut id, shot(false)).await);
+        assert_eq!((part.width(), part.height()), (1024, 768));
+
         // a picture that is stopped ends then, not when its page has loaded or its time is over
         let picture = json!({
             "type": "picture", "picture": "P1", "id": 900, "size": {"width": 800, "height": 600, "scale": 1},

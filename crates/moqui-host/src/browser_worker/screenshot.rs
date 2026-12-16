@@ -135,6 +135,7 @@ impl Session {
     /// The `browser` tool's `screenshot`: people in the call watch the tab, so it is changed only where something on it
     /// must be covered, for as long as the capture takes.
     pub(super) async fn screenshot(&self, reference: Option<&str>, full: bool, side: u32) -> Answer {
+        let full = full && reference.is_none();
         let clip = match reference {
             Some(reference) => {
                 let object = self.element(reference).await?;
@@ -203,12 +204,61 @@ impl Session {
         full: bool,
         side: u32,
     ) -> Result<(Value, Value), (&'static str, String)> {
+        // a capture of what is below the window makes the window small and large again for a moment: the page draws itself
+        // for it, after it was looked at. So the window is made as high as the page first, and is captured as it is then
+        let was = *lock(&self.size);
+        let cut = match full {
+            false => None,
+            true => match self.as_high_as_the_page().await {
+                Ok(cut) => Some(cut),
+                Err(why) => {
+                    let _ = self.resize(was).await;
+                    return Err(why);
+                }
+            },
+        };
         let result = self.covered_once(loose, clip, full, side).await;
         // a presenter's tab goes on being watched, however this ended
         if loose {
             let _ = self.run("window.moquiPicture && moquiPicture.uncover()").await;
         }
-        result
+        if full {
+            self.resize(was).await?;
+            if let Some((_, top)) = cut {
+                let _ = self
+                    .run(&format!("window.scrollTo({{ top: {top}, behavior: 'instant' }})"))
+                    .await;
+            }
+        }
+        result.map(|(mut shot, covered)| {
+            if let Some(cut) = cut.and_then(|(cut, _)| cut) {
+                shot["cut"] = json!(cut);
+            }
+            (shot, covered)
+        })
+    }
+
+    /// The window made as high as its page, up to a bound, with what is drawn for it waited for: the height it was cut
+    /// at, if it was, and how far the page was scrolled.
+    async fn as_high_as_the_page(&self) -> Result<(Option<f64>, f64), (&'static str, String)> {
+        self.prepare().await?;
+        let size = *lock(&self.size);
+        let page = self
+            .run("({ height: document.documentElement.scrollHeight, top: window.scrollY })")
+            .await?;
+        let number = |name: &str| page[name].as_f64().unwrap_or(0.0);
+        let most = (f64::from(size.width) * FULL_TIMES).max(f64::from(size.height)).round();
+        let height = number("height").clamp(f64::from(size.height), most);
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // clamped
+        self.resize(BrowserSize {
+            height: height as u32,
+            ..size
+        })
+        .await?;
+        self.run("window.scrollTo({ top: 0, behavior: 'instant' })").await?;
+        // a page that cannot say when it is drawn is told of by the covers
+        let _ = self.run("moquiPicture.ready(4000)").await;
+        Ok(((number("height") > most).then_some(most), number("top")))
     }
 
     async fn covered_once(
@@ -235,7 +285,7 @@ impl Session {
         while tries < TRIES && rounds < ROUNDS {
             rounds += 1;
             let covered = self
-                .run(&format!("moquiPicture.cover({loose})"))
+                .run(&format!("moquiPicture.cover({loose}, {full})"))
                 .await
                 .map_err(|(_, why)| untold(why))?;
             if let Some(kept) = kept(&covered) {
@@ -259,7 +309,7 @@ impl Session {
                 wrong = covered["wrong"].clone();
                 continue;
             }
-            let shot = self.capture(clip, full, side).await?;
+            let shot = self.capture(clip, false, side).await?;
             let after = self
                 .run(&format!("moquiPicture.check({loose})"))
                 .await

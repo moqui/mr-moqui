@@ -286,11 +286,12 @@
     });
     // Everything hidden but what may be seen, and {left, screens, none, path, text}. With loose and nothing to hide the page is left as
     // it is, since people watch it.
-    const cover = (loose) => {
+    // With all it has its covers even so: for a page that may draw more than was looked at while its picture is taken.
+    const cover = (loose, all) => {
         bare();
         const found = plan(loose);
         if (found.none) return summary(found);
-        if (!(loose && !found.closed.length)) {
+        if (all || !(loose && !found.closed.length)) {
             found.shown.forEach((el) => {
                 el.setAttribute(SHOWN, "");
                 for (let at = el.parentElement; at && !found.shown.has(at) && !at.hasAttribute(WAY); at = at.parentElement) at.setAttribute(WAY, "");

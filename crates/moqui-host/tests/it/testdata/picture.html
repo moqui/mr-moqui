@@ -54,8 +54,16 @@
   inRoot("root3", "<div data-ai-opt-out='section' style='background: #f00; height: 44px'>SEEN-NOT-10</div>", "closed");
   inRoot("root4", "<div id='in'></div>").getElementById("in").attachShadow({ mode: "closed" }).innerHTML = "<div data-ai-opt-out='section' style='background: #f00; height: 44px'>SEEN-NOT-11</div>";
   const paint = el("chart").getContext("2d"); paint.fillStyle = "#00f"; paint.fillRect(0, 0, 150, 50);
+  // one that draws a part to be kept, for a moment, as many milliseconds after its window changed its size as the query says
+  const resized = /^\?resized=(\d+)/.exec(location.search);
+  if (resized) window.addEventListener("resize", () => setTimeout(() => {
+    const part = document.createElement("div");
+    part.innerHTML = '<div class="at red" style="left:320px;top:700px" data-ai-opt-out="section">drawn late</div>';
+    el("m-canvas").appendChild(part);
+    setTimeout(() => part.remove(), 30);
+  }, Number(resized[1])));
   // the page goes on changing: something to be kept comes and goes all the time, as does a part no one looked at
-  setInterval(() => { el("late").innerHTML = '<div class="at red" style="left:170px;top:110px" data-ai-opt-out="section">late</div><div class="at" style="left:170px;top:170px;background:#f00" data-ai-opt-out="field">' + Date.now() + "</div>"; }, 7);
+  if (!resized) setInterval(() => { el("late").innerHTML = '<div class="at red" style="left:170px;top:110px" data-ai-opt-out="section">late</div><div class="at" style="left:170px;top:170px;background:#f00" data-ai-opt-out="field">' + Date.now() + "</div>"; }, 7);
 </script>
 <script>
   // what js/WebrootAssistPage.js asks of js/WebrootAssist.js, which needs the whole client
@@ -79,5 +87,10 @@
   // what an agent reads of this same page
   if (!location.search) fetch("/outline", { method: "POST", body: moqui.assist.page.outline({ maxChars: 60000 }).text });
   if (location.search === "?broken") moqui.assist.page = null;
+  // nothing of it is kept but what comes later
+  if (resized) {
+    moqui.assist.vm.$.subTree = { shapeFlag: 0, children: [] };
+    document.querySelectorAll(".red, .right, [data-ai-opt-out], iframe, .q-menu, .q-dialog, .q-notification, #host, [data-assist-self]").forEach((one) => one.remove());
+  }
 </script>
 </body></html>

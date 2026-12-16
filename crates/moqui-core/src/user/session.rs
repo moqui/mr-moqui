@@ -1340,9 +1340,10 @@ pub fn set_session_attribute_json(name: &str, value: Option<Json>) {
 /// [`set_presenter_mark`] sets it: the attribute setters app code reaches leave it alone.
 pub const PRESENTER_MARK: &str = "moqui.presenter";
 
-/// How long the web session of a picture may be used, from when its key was made: a picture takes seconds, and one whose
-/// browser or server crashed leaves a session that ends by itself.
-const PICTURE_MILLIS: i64 = 60_000;
+/// How long the web session of a picture may be used, from when its key was made: a turn to wait for and the page
+/// in several looks take over a minute at the most (`moqui-host`'s `browser_worker/picture.rs`), and one whose browser or
+/// server crashed leaves a session that ends by itself.
+const PICTURE_MILLIS: i64 = 90_000;
 
 /// The mark of the web session that takes the picture `id` of a page as its user (docs/ai/Assist.md, "Screenshots"): its
 /// requests run in the read fence, with what the user turned off for agents withheld, and are refused past the time in it.

@@ -29,7 +29,7 @@ use tokio::sync::Semaphore;
 use crate::browser_worker::picture as worker;
 
 /// How long a worker may take to answer: a turn, and the picture.
-const WORKER_WAIT: Duration = Duration::from_secs(60);
+const WORKER_WAIT: Duration = Duration::from_secs(80);
 
 /// The pictures this node takes at once with its own Chromium.
 static TURNS: Semaphore = Semaphore::const_new(worker::AT_ONCE);

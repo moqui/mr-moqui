@@ -66,6 +66,8 @@ pub fn take(ctx: &mut TurnContext<'_>, path: &str, preview: Option<&str>, shows:
         return ToolOutcome::Failed(why);
     }
     let side = sight(ctx, &factory, &facade).unwrap_or(crate::images::DEFAULT_SIDE);
+    // a fragment is the browser's own, and would take what is added to the query with it
+    let path = path.split('#').next().unwrap_or(path);
     let query = path.split_once('?').map(|(_, query)| query).unwrap_or_default();
     let Some(screen) = session_path(path).filter(|path| path.starts_with("/apps/")) else {
         return ToolOutcome::Failed(
