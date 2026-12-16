@@ -5,6 +5,7 @@ In a development runtime the framework's demo data makes this folder the Knowled
 component's `plan/` folder a space of its own ([Folder spaces](../docs/data/Revision-Management.md#folder-spaces)).
 
 **Start here**
+- [Durable services](Durable-Services.md) proposes an opt-in service contract for recoverable jobs and workflows.
 - [Remaining-Work.md](Remaining-Work.md): what is still open, in one place, grouped by domain (agents, mail, git, screens, apps, tests and the rest), each item linking to its detail.
 - [Testing-Needed.md](Testing-Needed.md): testing still open: live, platform, device and real-service checks anyone with that platform can run, and missing tests that open items name.
 - [Future-Plans.md](Future-Plans.md): the plans for after v0.1.0 (Comms' next steps first), and a digest of the unbuilt proposals.
