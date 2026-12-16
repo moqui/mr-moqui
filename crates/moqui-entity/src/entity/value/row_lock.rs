@@ -26,9 +26,11 @@ impl EntityFacade {
         if !tx.in_transaction() {
             return Err(Error::new("Named row locking requires an active transaction"));
         }
-        crate::entity::fence::check_write(LOCK, "lock")?;
-        // A simulation owns a private overlay. Never acquire or create locks on the live database.
-        if self.sim_active() {
+        crate::entity::fence::check_lock(scope)?;
+        // A simulation owns a private overlay: it takes no lock on the live database, except of a scope whose rows the
+        // sim leaves on production (the quota lock of a provider call, whose reservation is written there), and the
+        // NamedLock table is never written in the overlay, so the find below reads the real row.
+        if self.sim_active() && !crate::entity::cache::SIM_PRODUCTION_LOCK_SCOPES.contains(&scope) {
             return Ok(());
         }
         // Materialize even a missing row on this connection now. A deferred or pipeline insert cannot

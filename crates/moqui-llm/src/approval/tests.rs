@@ -750,6 +750,7 @@ fn a_background_agent_writes_by_policy_and_a_read_capped_one_gets_no_approval() 
         &bed.facade,
         "moqui.agent.AgentToolPolicy",
         &[
+            ("agentToolPolicyId", "JOBBER_1"),
             ("agentId", "jobber"),
             ("sequenceNum", "1"),
             ("toolPattern", "test_*"),
@@ -803,6 +804,7 @@ fn a_background_agent_writes_by_policy_and_a_read_capped_one_gets_no_approval() 
         &bed.facade,
         "moqui.agent.AgentToolPolicy",
         &[
+            ("agentToolPolicyId", "READER_1"),
             ("agentId", "reader"),
             ("sequenceNum", "1"),
             ("toolPattern", "*"),
@@ -895,6 +897,7 @@ fn a_job_run_without_the_policy_capability_gets_no_write_approved_by_policy() {
         &bed.facade,
         "moqui.agent.AgentToolPolicy",
         &[
+            ("agentToolPolicyId", "JOBBER_1"),
             ("agentId", "jobber"),
             ("sequenceNum", "1"),
             ("toolPattern", "test_*"),

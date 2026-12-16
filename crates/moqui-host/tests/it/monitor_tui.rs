@@ -242,7 +242,8 @@ fn every_monitoring_screen_has_a_working_native_view_and_interactions() {
       <moqui.entity.document.DataDocumentField dataDocumentId="TuiBusinessDoc" fieldSeqId="02" fieldPath="enumTypeId"/>
       <moqui.entity.feed.DataFeed dataFeedId="TuiBusinessFeed" dataFeedTypeEnumId="DTFDTP_MAN_PULL" feedName="TUI business feed"/>
       <moqui.entity.feed.DataFeedDocument dataFeedId="TuiBusinessFeed" dataDocumentId="TuiBusinessDoc"/>
-      <moqui.screen.ScreenScheduled screenScheduledId="TUI_SCHEDULE" screenPath="/apps/dashboards/Reports" reportDefinitionId="tui-dashboard" reportOwnerId="EX_JOHN_DOE" userId="EX_JOHN_DOE" cronExpression="0 0 6 ? * MON" renderMode="csv" deliveryMode="personal" emailSubject="TUI weekly schedule" paused="Y" noResultsAbort="Y" versionNumber="1"/>
+      <moqui.screen.ScreenScheduled screenScheduledId="TUI_SCHEDULE" screenPath="/apps/dashboards/Reports" userId="EX_JOHN_DOE" cronExpression="0 0 6 ? * MON" renderMode="csv" emailSubject="TUI weekly schedule" paused="Y" noResultsAbort="Y"/>
+      <moqui.report.ReportSchedule screenScheduledId="TUI_SCHEDULE" reportDefinitionId="tui-dashboard" reportOwnerUserId="EX_JOHN_DOE" deliveryMode="personal" versionNumber="1"/>
       <moqui.screen.ScreenScheduledLock screenScheduledId="TUI_SCHEDULE"/>
       <moqui.report.ReportOccurrence occurrenceId="TUI_OCCURRENCE" screenScheduledId="TUI_SCHEDULE" occurrenceKey="TUI_OCCURRENCE" occurrenceKind="manual" occurrenceDate="2026-10-30 12:00:00" ownerUserId="EX_JOHN_DOE" scheduleRevision="1" definitionId="tui-dashboard" definitionVersion="1" renderMode="csv" deliveryMode="personal" statusId="RptOccComplete" recipientCount="1" sentCount="1" skippedCount="0" failedCount="0" uncertainCount="0" renderCount="1" versionNumber="1"/>
       <moqui.report.ReportRecipientDelivery deliveryId="TUI_DELIVERY" occurrenceId="TUI_OCCURRENCE" userId="EX_JOHN_DOE" channel="email" statusId="RptDlvSent" attemptCount="1" attemptDate="2026-10-30 12:00:01"/>
@@ -273,7 +274,7 @@ fn every_monitoring_screen_has_a_working_native_view_and_interactions() {
         let tx = factory
             .entity()
             .unwrap()
-            .transactions_for("moqui.report.Definition")
+            .transactions_for("moqui.report.ReportDefinition")
             .unwrap();
         let aggregate = json!({"datasetId":"tui-dataset","aggregations":[{"id":"severity_total","type":"sum","role":"metric","params":{"field":"severity_number"}}]});
         for definition in [

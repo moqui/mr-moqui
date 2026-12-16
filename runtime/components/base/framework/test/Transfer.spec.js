@@ -311,7 +311,7 @@ feature("a number transferred to hears the recording notice and acknowledges it 
         const consult = transfer(call, "number", "+15550199977", "attended")
         const targetLegId = transferRow(consult.callTransferId).targetLegId
         note(call.callSessionId, targetLegId, "answered")
-        const consent = () => sys(() => ec.entity.find("moqui.call.CallRecordingConsent").condition({callRecordingId: started.callRecordingId,
+        const consent = () => sys(() => ec.entity.find("moqui.call.CallNoticeConsent").condition({callRecordingId: started.callRecordingId,
             callLegId: targetLegId}).one())
         const noticed = consent()
         note(call.callSessionId, targetLegId, "dtmf", {digits: "1"})

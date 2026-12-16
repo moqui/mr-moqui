@@ -38,7 +38,7 @@ use super::implementation::{
     Letter,
 };
 use super::inbound::stamp_millis;
-use super::store::{update_fields, MESSAGE};
+use super::store::{update_fields, MESSAGE_REMOTE};
 use super::sync::{
     connection_lost, encode_mutf7, label_keyword, load_account, load_folders, quoted, run_sync, search_message_id,
     select, update_folder, value_millis, value_number, FolderInfo, ImapConn, Lease, SyncFailure, SyncOptions, CHANGE,
@@ -138,7 +138,7 @@ pub(super) fn push_changes(
                 _ => None,
             };
             for id in &ids {
-                let Some(message) = find_one(facade, MESSAGE, "emailMessageId", id)? else {
+                let Some(message) = find_one(facade, MESSAGE_REMOTE, "emailMessageId", id)? else {
                     continue;
                 };
                 let remote_folder = field_text(&message, "remoteFolderId");
@@ -617,7 +617,12 @@ fn store_flags(conn: &mut ImapConn, uid: u32, add: &[String], remove: &[String])
 }
 
 fn load_message(facade: &EntityFacade, change: &EntityValue) -> Result<Option<EntityValue>, LibError> {
-    find_one(facade, MESSAGE, "emailMessageId", &field_text(change, "emailMessageId"))
+    find_one(
+        facade,
+        MESSAGE_REMOTE,
+        "emailMessageId",
+        &field_text(change, "emailMessageId"),
+    )
 }
 
 fn apply_flags(

@@ -256,7 +256,7 @@ fn verify_documents(opensearch_url: Option<&str>, vector: bool) {
                 );
             }
         }
-        let tx = entity.transactions_for("moqui.report.Definition").unwrap();
+        let tx = entity.transactions_for("moqui.report.ReportDefinition").unwrap();
         tx.run(TransactionAttribute::UseOrBegin,None,||report::save_definition(ec,&service(),&parameters(json!({"definition":{"id":"scoped-mixed","type":"dataset","title":"Mixed scoped records","userGroupId":"DOC_SHARED","body":{"indexName":"report_mixed","timeField":"time","rowFilter":{"field":{"name":"amount","op":"range","lt":100}},"contextFilters":[{"field":"enumTypeId","contextKey":"userId"}]}}})))).unwrap();
         let raw = report::documents(
             ec,

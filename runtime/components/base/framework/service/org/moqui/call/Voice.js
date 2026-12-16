@@ -634,11 +634,11 @@ function waitingNotices(callSessionId, callLegId) {
   const recording = Array.from(find('moqui.call.CallRecording').condition('callSessionId', callSessionId)
     .condition('statusId', 'in', ['CrsRecording', 'CrsPaused']).orderBy('-startedDate').limit(1).list())[0]
   const recordingConsent = recording && recording.ackRequired === 'Y'
-    ? one('moqui.call.CallRecordingConsent', { callRecordingId: recording.callRecordingId, callLegId }) : null
+    ? one('moqui.call.CallNoticeConsent', { callRecordingId: recording.callRecordingId, callLegId }) : null
   if (waits(recordingConsent)) waiting.push({ kind: 'recording', noticeMs: ms(recordingConsent.noticeDate) || 0 })
   const captions = one('moqui.call.CallCaptions', { callSessionId })
   const transcriptConsent = captions && captions.transcriptOn === 'Y' && captions.transcriptAckRequired === 'Y'
-    ? Array.from(find('moqui.call.CallTranscriptConsent').condition({ callSessionId, callLegId,
+    ? Array.from(find('moqui.call.CallNoticeConsent').condition({ noticeKindEnumId: 'CnkTranscript', callSessionId, callLegId,
       transcriptStartedDate: captions.transcriptStartedDate }).limit(1).list())[0] : null
   if (waits(transcriptConsent)) waiting.push({ kind: 'transcript', noticeMs: ms(transcriptConsent.noticeDate) || 0 })
   return waiting

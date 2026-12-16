@@ -656,7 +656,7 @@ fn record(
         // the state's name is part of the owner's reading: kept for one it was sent to (or would have been, but for the
         // transport), never for one skipped, who reads their own row (find#AlertDeliveries received)
         row.set(
-            "alertState",
+            "stateCode",
             Value::string(if status == delivery::SKIPPED { "" } else { key.state }),
         );
         row.set("statusId", Value::string(status));
@@ -683,7 +683,7 @@ fn delivery_json(row: &EntityValue) -> Json {
         "deliveryId": delivery::field(row, "deliveryId"), "definitionId": delivery::field(row, "definitionId"),
         "channel": delivery::field(row, "channel"), "seriesGroupId": delivery::field(row, "groupId"),
         "userId": delivery::field(row, "userId"), "statusId": delivery::field(row, "statusId"),
-        "alertState": delivery::field(row, "alertState"), "reasonCode": reason,
+        "alertState": delivery::field(row, "stateCode"), "reasonCode": reason,
         "reason": delivery::reason_text(reason), "attemptDate": delivery::millis(row, "attemptDate"),
         "attemptCount": delivery::number(row.get("attemptCount")).unwrap_or(0),
     })
@@ -697,7 +697,7 @@ fn rules(ec: &ExecutionContext, facade: &EntityFacade, owner: Option<&str>) -> R
         .use_cache(false)
         .eq("definitionType", Value::string("alert"));
     if let Some(owner) = owner {
-        find = find.eq("ownerId", Value::string(owner));
+        find = find.eq("ownerUserId", Value::string(owner));
     }
     let mut out = Vec::new();
     for row in find.order_by("definitionId", false).list()?.iter() {
@@ -762,7 +762,7 @@ fn find_alert_deliveries(ec: &ExecutionContext, _: &ServiceInfo<'_>, p: &Paramet
                 "deliveryMode": jtext(&rule["body"]["audience"], "deliveryMode", "personal"),
                 "sentCount": count(delivery::SENT)?, "skippedCount": count(delivery::SKIPPED)?,
                 "failedCount": count(delivery::FAILED)?,
-                "lastEvaluated": lock.as_ref().map_or(Json::Null, |lock| delivery::millis(lock, "lastEvaluated")),
+                "lastEvaluated": lock.as_ref().map_or(Json::Null, |lock| delivery::millis(lock, "lastEvaluatedDate")),
             }));
         }
         return Ok(page(listed.len(), rows));
@@ -881,9 +881,9 @@ fn get_alert_state(ec: &ExecutionContext, _: &ServiceInfo<'_>, p: &Parameters) -
             .iter()
         {
             instances.push(json!({
-                "seriesId": delivery::field(row, "seriesId"), "state": delivery::field(row, "state"),
+                "seriesId": delivery::field(row, "seriesId"), "state": delivery::field(row, "stateCode"),
                 "labels": serde_json::from_str::<Json>(delivery::field(row, "labelsJson")).unwrap_or_else(|_| json!({})),
-                "stateSince": delivery::millis(row, "stateSince"), "lastEvaluated": delivery::millis(row, "lastEvaluated"),
+                "stateSince": delivery::millis(row, "stateDate"), "lastEvaluated": delivery::millis(row, "lastEvaluatedDate"),
                 "value": row.get("lastValue").map_or(Json::Null, moqui_lib::json::to_json),
             }));
         }
@@ -916,7 +916,7 @@ fn get_alert_state(ec: &ExecutionContext, _: &ServiceInfo<'_>, p: &Parameters) -
         "available": reason.is_empty(), "reasonCode": reason,
         "reason": words,
         "instances": instances,
-        "lastEvaluated": lock.as_ref().map_or(Json::Null, |lock| delivery::millis(lock, "lastEvaluated")),
+        "lastEvaluated": lock.as_ref().map_or(Json::Null, |lock| delivery::millis(lock, "lastEvaluatedDate")),
     })))
 }
 

@@ -259,7 +259,7 @@ BasicComms Calls `Recordings` screen's `recordingFile` transition: the one who r
 file, anyone else "not found" (an empty JSON answer) for the same id. No route serves those `dbresource://` locations
 to users, and an app's record links (BOSS) go through the same services. The guest page's `ackRecording` and
 `withdrawRecording` take the guest's credential and act on its own leg only. Every leg gets the notice, and each is
-logged (`CallRecordingConsent`, with every earlier acknowledgement and withdrawal in `CallRecordingConsentHistory`).
+logged (`CallNoticeConsent`, with every earlier acknowledgement and withdrawal in `CallNoticeConsentHistory`).
 The files count toward the owner's personal drive quota only when the owner has a personal drive with `quotaBytes`
 (`CallRecordings.js:162`): then a full drive refuses a start, and a recording that fills it stops, so recording cannot
 fill the database past the quota by more than a segment. With no personal drive or no `quotaBytes` the bounds are

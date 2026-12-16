@@ -749,12 +749,20 @@ along with this software (see the LICENSE.md file). If not, see
         <index name="RES_SHARE_TOKEN"><index-field name="linkTokenHash"/></index>
     </entity>
     <entity entity-name="ResourceFavorite" package="moqui.resource" use="nontransactional">
-        <field name="userId" type="id" is-pk="true"/>
-        <field name="driveId" type="id" is-pk="true"/>
-        <field name="path" type="text-medium" is-pk="true"/>
+        <description>A file or folder a user starred, by its path in the drive. A path is no key (it changes with a rename
+            or a move, and is longer than an index takes): FileServices.move#DriveMetadata updates path and pathHash in
+            place, and remove#DriveMetadata deletes the rows of a path deleted for good.</description>
+        <field name="resourceFavoriteId" type="id" is-pk="true"/>
+        <field name="userId" type="id"/>
+        <field name="driveId" type="id"/>
+        <field name="path" type="text-long"><description>Relative to the drive's root, cleaned (no empty or . part)</description></field>
+        <field name="pathHash" type="text-medium"><description>The SHA-256 of path in lower-case hex (ec.resource.digestText):
+            what the unique index and a file's lookup use</description></field>
         <field name="createdDate" type="date-time"/>
         <relationship type="one" related="moqui.resource.ResourceDrive" short-alias="drive"/>
         <relationship type="one-nofk" related="moqui.security.UserAccount" short-alias="user"/>
+        <index name="RES_FAV_USER_PATH" unique="true"><index-field name="userId"/><index-field name="driveId"/><index-field name="pathHash"/></index>
+        <index name="RES_FAV_PATH"><index-field name="driveId"/><index-field name="pathHash"/></index>
     </entity>
     <entity entity-name="ResourceTag" package="moqui.resource" use="nontransactional">
         <description>A tag for files: a user's own (ownerUserId), or one for everyone when ownerUserId is empty</description>
@@ -767,12 +775,17 @@ along with this software (see the LICENSE.md file). If not, see
         <index name="RES_TAG_OWNER"><index-field name="ownerUserId"/></index>
     </entity>
     <entity entity-name="ResourceTagMember" package="moqui.resource" use="nontransactional">
-        <field name="tagId" type="id" is-pk="true"/>
-        <field name="driveId" type="id" is-pk="true"/>
-        <field name="path" type="text-medium" is-pk="true"/>
+        <description>A tag on a file or folder, by its path in the drive; kept right on a rename, a move and a delete for
+            good as ResourceFavorite is.</description>
+        <field name="resourceTagMemberId" type="id" is-pk="true"/>
+        <field name="tagId" type="id"/>
+        <field name="driveId" type="id"/>
+        <field name="path" type="text-long"><description>Relative to the drive's root, cleaned (no empty or . part)</description></field>
+        <field name="pathHash" type="text-medium"><description>The SHA-256 of path in lower-case hex (ec.resource.digestText)</description></field>
         <relationship type="one" related="moqui.resource.ResourceTag" short-alias="tag"/>
         <relationship type="one" related="moqui.resource.ResourceDrive" short-alias="drive"/>
-        <index name="RES_TAGMEM_PATH"><index-field name="driveId"/><index-field name="path"/></index>
+        <index name="RES_TAGMEM_TAG_PATH" unique="true"><index-field name="tagId"/><index-field name="driveId"/><index-field name="pathHash"/></index>
+        <index name="RES_TAGMEM_PATH"><index-field name="driveId"/><index-field name="pathHash"/></index>
     </entity>
     <entity entity-name="ResourceTrash" package="moqui.resource" use="nontransactional">
         <description>A file or folder moved to a trash. In a drive (driveId), on the database tree it moved, with its

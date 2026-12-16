@@ -89,6 +89,72 @@ feature("trash and restore on the database tree and on git", {
     },
 })
 
+feature("a favorite and a tag follow a rename, outlast a trash and go with a delete for good; one per user and path", {
+    when() {
+        ec.user.internalLoginUser("filesOwner")
+        files("upload#Resource", { driveId: folderDriveId, path: "starred", file: uploadedFile("x.md", "x\n") })
+        files("set#Favorite", { driveId: folderDriveId, path: "starred/x.md" })
+        files("set#Favorite", { driveId: folderDriveId, path: "starred/x.md" })
+        files("set#Tags", { driveId: folderDriveId, path: "starred/x.md", tagNameList: ["specKept"] })
+        files("rename#Resource", { driveId: folderDriveId, path: "starred", newName: "kept" })
+        const rows = (entityName) => Array.from(ec.entity.find(entityName).condition("driveId", folderDriveId)
+            .condition("path", "like", "%x.md").list())
+        const out = { renamed: rows("moqui.resource.ResourceFavorite"), tagged: rows("moqui.resource.ResourceTagMember"),
+            starred: files("get#Favorites").favoriteList.filter((row) => row.driveId === folderDriveId).map((row) => row.path) }
+        // the unique index: a second star of the same path by the same user
+        const twin = ec.entity.makeValue("moqui.resource.ResourceFavorite")
+        twin.setSequencedIdPrimary()
+        twin.setFields({ userId: "filesOwner", driveId: folderDriveId, path: "kept/x.md", pathHash: out.renamed[0].pathHash }, true, null, null)
+        out.twinRefused = (() => { try { ec.transaction.runRequireNew(10, "spec twin favorite", () => twin.create()); return false } catch (e) { return true } })()
+        ec.message.clearErrors()
+        const trashed = files("trash#Resource", { driveId: folderDriveId, path: "kept/x.md" }).trashList
+        out.whileTrashed = rows("moqui.resource.ResourceFavorite").length
+        files("restore#Resource", { trashId: trashed[0].trashId })
+        out.restored = files("get#Favorites").favoriteList.filter((row) => row.driveId === folderDriveId).length
+        const again = files("trash#Resource", { driveId: folderDriveId, path: "kept" }).trashList
+        files("delete#TrashForever", { trashId: again[0].trashId })
+        out.afterDelete = rows("moqui.resource.ResourceFavorite").length + rows("moqui.resource.ResourceTagMember").length
+        return out
+    },
+    then({ renamed, tagged, starred, twinRefused, whileTrashed, restored, afterDelete }) {
+        renamed.length == 1
+        renamed[0].path == "kept/x.md"
+        renamed[0].pathHash == ec.resource.digestText("kept/x.md")
+        tagged.map((row) => row.path) == ["kept/x.md"]
+        starred == ["kept/x.md"]
+        twinRefused == true
+        whileTrashed == 1
+        restored == 1
+        afterDelete == 0
+    },
+})
+
+feature("a rename onto the path of a trashed file keeps the trashed file's favorite for its restore", {
+    when() {
+        ec.user.internalLoginUser("filesOwner")
+        files("upload#Resource", { driveId: folderDriveId, path: "onto", file: uploadedFile("old.md", "old\n") })
+        files("set#Favorite", { driveId: folderDriveId, path: "onto/old.md" })
+        const rows = () => Array.from(ec.entity.find("moqui.resource.ResourceFavorite").condition("driveId", folderDriveId)
+            .condition("path", "like", "onto/%").list())
+        const kept = rows()[0].resourceFavoriteId
+        const trashed = files("trash#Resource", { driveId: folderDriveId, path: "onto/old.md" }).trashList
+        files("upload#Resource", { driveId: folderDriveId, path: "onto", file: uploadedFile("new.md", "new\n") })
+        files("set#Favorite", { driveId: folderDriveId, path: "onto/new.md" })
+        files("rename#Resource", { driveId: folderDriveId, path: "onto/new.md", newName: "old.md" })
+        const after = rows().map((row) => ({ id: row.resourceFavoriteId, path: row.path }))
+        files("delete#TrashForever", { trashId: trashed[0].trashId })
+        const folder = files("trash#Resource", { driveId: folderDriveId, path: "onto" }).trashList
+        files("delete#TrashForever", { trashId: folder[0].trashId })
+        ec.message.clearErrors()
+        return { kept, after }
+    },
+    then({ kept, after }) {
+        after.length == 1
+        after[0].id == kept
+        after[0].path == "onto/old.md"
+    },
+})
+
 feature("a link with a password: the token check, the grant, the listing, and a limit on its tries", {
     when() {
         ec.user.internalLoginUser("filesOwner")

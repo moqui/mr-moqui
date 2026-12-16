@@ -596,6 +596,7 @@ fn a_press_is_refused_when_the_policy_does_not_offer_screen() {
         &bed.factory.entity().unwrap(),
         "moqui.agent.AgentToolPolicy",
         &[
+            ("agentToolPolicyId", "MCP_1"),
             ("agentId", "mcp"),
             ("sequenceNum", "1"),
             ("toolPattern", "screen"),

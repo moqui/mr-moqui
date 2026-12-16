@@ -23,7 +23,7 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 
 const ENTITY: &str = "moqui.report.DefinitionGitSync";
-const DEFINITION: &str = "moqui.report.Definition";
+const DEFINITION: &str = "moqui.report.ReportDefinition";
 const FILE: &str = "moqui.report.DefinitionGitFile";
 /// The artifact a viewer needs (update) to create, push or pull a sync.
 const ADMIN: &str = "org.moqui.report.gitSync";

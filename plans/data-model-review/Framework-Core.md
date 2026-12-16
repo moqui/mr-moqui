@@ -257,7 +257,26 @@ Confirmed with a condition: the three become `InstancePreference` rows only if `
 `text-very-long` now (a type cannot change later) and `InstanceSetting` gains a value type for free JSON, or their
 long values stay out. The gain is real: a registry row for each, validation, the audit of each change, one settings
 screen. `AgentCodeSetting` also holds state the server made for itself (the environment id), which is not a
-preference: that row belongs with the cluster's state, not in the registry.
+preference.
+
+**Built (December 15).** `preferenceValue` is `text-very-long`; `InstanceSetting` has the value type `IsvJson` (parsed
+and stored compact, up to 100,000 characters) and a text preference may be up to 4,000. The three entities are gone:
+
+- Agent Code's 79 server settings and its policy are rows `code.server.<name>` and `code.policy.<name>`, each registered
+  by an `InstanceSetting` of `agent-code/data/AgentCodeSettingsData.xml` (JSON, `managePermission` `AgentCodeAdmin`,
+  the schema's default); a test keeps the file and `settings-schema.json` in step. Agent Code writes them with who and
+  when, and checks each stored value against the schema when it reads it: a server setting the schema does not take is
+  logged and its default used. A policy is registered `disabled`, so only Agent Code's validating path writes it, and a
+  stored policy the schema does not take is read as its `failClosed` value (`read-only` for `limits.maxRuntimeMode`),
+  never its default; a policy that names no mode allows the least.
+- The environment id is the row `code.environment.id`, registered `disabled` so no settings service lists or changes
+  it: no framework entity holds a cluster's own state, and a new one for one row was not made. Its label is the
+  preference `code.environment.label`.
+- Dev AIDE's are `devaide.siteComponents` (text) and `devaide.networkGit` (a choice, Y or N), registered `disabled` by
+  `dev-aide/data/DevAideSettingsData.xml`, so `set#Setting`'s checks (the DEV_AIDE full tier, the ADMIN group for
+  network git) stay the only way in.
+- `InstancePreference` is on the mesh guard list in place of `AgentCodePolicy` (it is `use="configuration"` too); the
+  lint's lineage has the three edges.
 
 ### Operation keys (M6, R8)
 
@@ -350,7 +369,7 @@ What each does, from the code that takes and releases it:
 | `CallLimitLock [lockKey]`, one row `all` | `find ... forUpdate`, held to the end of the caller's transaction (`fw/call/Voice.js:338-345`) | None | `lastLockedDate`, set once at creation | **Transaction lock** |
 | `LocationShareOwner [ownerUserId]` (the comms read's) | The owner's row read for update while the owner's shares and audiences change (`fw/maps/LocationShares.js`, `OWNER_LOCK`) | None | `createdDate` | **Transaction lock** |
 | `GitRepository.gcLeaseOwner`, `gcLeaseUntil`; `EmailAccount.syncLockedBy`, `syncLockedUntil` (the content read's) | A lease kept on a configuration row; the mail one by a conditional update in its own transaction (`crates/moqui-mail/src/sync.rs:1002-1020`). The git one was not read. | A date-time, the member's clock for mail | Nothing: the rest of the row is configuration | **Lease** |
-| `LlmQuotaLock [lockKey]`: `user:{id}`, `client:{id}` | Created when missing, then read for update in a short transaction (`crates/moqui-llm/src/usage.rs:1161-1172`) | None | Nothing. On the read fence's allowed list and the sim's production list (`crates/moqui-entity/src/entity/fence.rs:79`, `cache.rs:377`). | **Transaction lock** |
+| `LlmQuotaLock [lockKey]`: `user:{id}`, `client:{id}` (built: now `NamedLock` scope `LlmQuota`) | Created when missing, then read for update in a short transaction (`crates/moqui-llm/src/usage.rs`, `lock_named_row`) | None | Nothing. The read fence and the sim name the scope, not the entity: `fence::ALLOWED_LOCK_SCOPES` and `cache::SIM_PRODUCTION_LOCK_SCOPES`, read by `lock_named_row` (`fence::check_lock`); the lint checks them by scope (`SCOPED_LINEAGE`). | **Transaction lock** |
 | `ServiceJobRunLock [jobName]` (legacy; three fields added) | One conditional statement sets `jobRunId`, `lastRunTime`, `instanceId` and `leaseExpireDate` where the lock is absent, free or held by a named run (`crates/moqui-core/src/service/jobs.rs:2137-2202`); the leases of a process's runs renewed in one update (`service/job_lease.rs:202-253`) | `leaseExpireDate`, date-time, the database's clock; the job's `expireLockTime` an upper bound (`jobs.rs:600-607`) | **`lastRunTime`**, which is what says the job ran and when it is next due (`jobs.rs:517-520`, `:1644`); **`runCount`**, the count `repeatCount` is checked against when success rows are not kept (`jobs.rs:2030-2074`); `jobRunId`, a foreign key | **State with a lease** |
 | `ScreenScheduledLock [screenScheduledId]` (legacy; two fields added) | Read for update with the schedule; refused when not due by `lastRunTime` or still running (`crates/moqui-report/src/schedule.rs:1296-1331`) | `reportRunningUntil`, **an integer of milliseconds**, ten minutes (`:1329`) | **`lastRunTime`** (the cron check, `:1312-1318`; Java's only field, still read by `fw/impl/ScreenServices.xml:31-33`, `:78-86`); `reportRunId` the token | **State with a lease** |
 | `AlertRuleLock [definitionId]` | Read for update in a new transaction; refused inside the rule's interval (`crates/moqui-report/src/alert.rs:1221-1257`) | `claimedUntil`, an integer of milliseconds, five minutes (`:1212`, `:1253`) | **`lastEvaluated`**; `claimToken`. The evaluation's results are saved under the same row lock, only by the claim's holder (`:1271-1307`). | **State with a lease** |
@@ -387,7 +406,7 @@ caller's transaction), and `lock_in_transaction` for the three that only need th
 | `moqui-core/src/service/semaphore.rs` | `claim("ServiceSemaphore", name and value, owner, semaphore-ignore)`: the expiry is stored where it is worked out today. |
 | `fw/resource/FileServices.xml:3322-3345` | A lock, out of `AccountAttempt`; it needs a script member for a named lock (`ec.service` or `ec.factory`, to be added to the JS reference). |
 | The repository collection lease in `moqui-git`; `moqui-mail/src/sync.rs:1002-1082` | `claim("GitCollect", repositoryId, ...)`, `claim("MailSync", emailAccountId, ...)`: the two leases leave the configuration rows, which they rewrite today (D4, R33). |
-| `fw/call/Voice.js:338-345`; `moqui-llm/src/usage.rs:1161-1172`; `fw/maps/LocationShares.js` | `lock_in_transaction`. The fence and sim lists name `LlmQuotaLock` today. In its place they name `NamedLock` with the scope `LlmQuota`, not the whole entity, or a read tool under the fence could take any lock. If the lists cannot name a scope, `LlmQuotaLock` stays an entity. |
+| `fw/call/Voice.js:338-345`; `moqui-llm/src/usage.rs:1161-1172`; `fw/maps/LocationShares.js` | `lock_in_transaction`. The fence and sim lists name `LlmQuotaLock` today. In its place they name `NamedLock` with the scope `LlmQuota`, not the whole entity, or a read tool under the fence could take any lock. Built: the lists name the scope through `lock_named_row`, the one path that takes a transaction lock, so a read tool under the fence takes no other lock and writes no `NamedLock` row through the entity facade; a sim takes an `LlmQuota` lock on the real database, where the reservation is written, and refuses it under a preview as it refused the entity. |
 | Name lists in Rust | `fence.rs:79`, `cache.rs:377`, `sensitive.rs` (`AcmeOrderLock`), `mesh_admin.rs:1692` (`GitLease`). |
 
 **Cleaning.** A released lease's row stays with no owner and is reused, except where the key is one of many short-lived
@@ -442,7 +461,7 @@ they become one `[blockScope, sourceKey]` entity is the comms read's.
 |---|---|---|---|---|
 | `UserAppCode` | `codeHash`, the key | `expireDate` | `usedDate` | The form to copy. |
 | `EdgePairingCode` | `codeHash`, unique | `expireDate` | `usedDate` | |
-| `ClientPairingCode` | `codeHash`, **no unique index** | `expireDate` | `usedDate` | `attempts` for `attemptCount`. Package `moqui.security`, defined in agent-code, named in no code but a guard list (`mesh_admin.rs`): out with Q6. |
+| `ClientPairingCode` | `codeHash`, **no unique index** | `expireDate` | `usedDate` | `attempts` for `attemptCount`. Package `moqui.security`, defined in agent-code, named in no code but a guard list (`mesh_admin.rs`): out with Q6. Moved instead into the framework's `EdgeEntities.xml` (M11, as decided), now with a unique index on `codeHash`. |
 | `RegistrationChallenge` | `tokenHash`, unique | `expiresAt` | `consumedAt` | `expireDate`, `usedDate`. |
 | `SsoHandoff` | `codeHash` and `verifierHash`, **no index** | `expiresAt`, `codeExpiresAt` | `consumedAt` | `expireDate`, `codeExpireDate`, `usedDate`. `state` is OAuth's parameter, not a lifecycle: `oauthState`. Found by `handoffId`. |
 | `DelegatedSession` | `tokenHash`, unique | `expiresAt` | `revokedAt` | `issuedAt` to `createdDate`, `expireDate`, `revokedDate`. |
@@ -518,7 +537,7 @@ by the entity's short name as a word.
 | `CurrencyDimension`, `DateDayDimension` (`moqui.olap`, legacy) | **Unused**, not on the first pass's list: only their definitions (`entity/OlapEntities.xml:16`, `:33`). The whole package can be commented out. |
 | `UomDimTypeGroupMember` (legacy) | Seed data only (16 rows, `data/UnitData.xml`); no reader. Keep under R2. |
 | `TestIntPk`, `TestNoSqlEntity` (`moqui.test`) | Used by tests and a Tools speed screen. Stay; `moqui.test` should be outside what the compatibility check binds. |
-| `ClientPairingCode` | Named only by a guard list; with agent-code's unbuilt entities (Q6). |
+| `ClientPairingCode` | Named only by a guard list. Moved from agent-code into the framework's `EdgeEntities.xml` beside `EdgePairingCode`, whose shape it repeats (M11). |
 | `MonitorBaseline`, `RecoveryVerification`, `RecoveryControl`, `EdgeReplicaConflict`, `StatusFlowItem`, `SystemMessageEnumMap`, `DataDocumentRelAlias`, `EntitySyncArtifact`, the `AppInstance*` and `InstanceKind*` children | Each is read or written by at least one Rust module, service or screen (`crates/moqui-report/src/regression/mod.rs`, `recovery/mod.rs`; `crates/moqui-instance/src/common.rs`; `fw/ui/StatusServices.xml`; `tools/screen/System/Integrations/ConnectionDetail.xml`; `crates/moqui-entity/src/entity/document.rs`). In use. |
 | `ArtifactTarpit`, `ArtifactTarpitLock` | In use: locks are made and read by `crates/moqui-core/src/user/authz.rs:951`, `:989`. |
 | `ServiceParameterSemaphore` | In use (`service/semaphore.rs`; seven service files declare a semaphore). |
@@ -663,7 +682,8 @@ The original file counts below measure references and include paths already fixe
 - **F6.** S8 delivered delete logging and grouping. Named identities and readers remain.
 - **Missed.** `AuthzHistory`, a second change history. The `moqui.olap` entities as unused. `moqui.security.public`'s
   entities carry no `use`, `cache` or description. `ClientPairingCode` sits in `moqui.security` but is agent-code's.
-- **M4.** The three name-and-value tables do not fit `InstancePreference` as it is: its value is 255 characters.
+- **M4.** The three name-and-value tables do not fit `InstancePreference` as it is: its value is 255 characters (widened
+  since, and the three merged: [M4](#policies-and-settings-m4)).
 
 ## 10. Framework support
 

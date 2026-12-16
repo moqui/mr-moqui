@@ -303,11 +303,8 @@ along with this software (see the LICENSE.md file). If not, see
         <index name="LLM_QRES_USER"><index-field name="userId"/><index-field name="expiresDate"/></index>
         <index name="LLM_QRES_CLIENT"><index-field name="clientId"/><index-field name="expiresDate"/></index>
     </entity>
-    <entity entity-name="LlmQuotaLock" package="moqui.llm" runtime="true" use="transactional" cache="never">
-        <description>The row an admission locks (user:userId, client:clientId), so admissions of one user or client on
-            any node check and reserve one at a time.</description>
-        <field name="lockKey" type="text-medium" is-pk="true"/>
-    </entity>
+    <!-- An admission locks a moqui.server.NamedLock row of scope LlmQuota (user:userId, client:clientId), so admissions
+        of one user or client on any node check and reserve one at a time (crates/moqui-llm/src/usage.rs). -->
 
     <entity entity-name="LlmUsageDaily" package="moqui.llm" use="transactional" cache="never">
         <description>One day of server calls or native harness usage. Only server rows (no driver)

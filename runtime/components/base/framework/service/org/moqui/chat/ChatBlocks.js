@@ -139,9 +139,9 @@ function setFilters(p) {
 
 /** The one-to-one direct rooms (plain and encrypted) of userId and otherUserId. */
 function directRoomsOf(userId, otherUserId) {
-  const keys = [[userId, otherUserId].sort().join(',')]
-  keys.push('e2ee:' + keys[0])
-  return Array.from(find(ROOM).condition('roomTypeEnumId', 'CrtDirect').condition('directKey', 'in', keys).selectField('chatRoomId').list())
+  const people = [userId, otherUserId].sort().join(',')
+  const hashes = [people, 'e2ee:' + people].map((key) => ec.resource.digestText(key))
+  return Array.from(find(ROOM).condition('roomTypeEnumId', 'CrtDirect').condition('directKeyHash', 'in', hashes).selectField('chatRoomId').list())
     .map((row) => row.chatRoomId)
 }
 

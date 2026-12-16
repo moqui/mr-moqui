@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+
+<!-- Dev AIDE's instance-wide settings over the conf (plans/archive/design-dev-aide.md 16) as instance preferences
+    (plans/Data-Model-Review.md M4, #23): each an InstancePreference row devaide.<name>, written by
+    WorkspaceServices.set#Setting (the full tier; networkGit an admin's) and read by src/settings.rs. Both are registered
+    disabled, so the instance settings neither list nor store them: set#Setting's checks (the DEV_AIDE full tier, the
+    ADMIN group for networkGit) are the only way in. -->
+<entity-facade-xml type="seed">
+    <moqui.server.InstanceSetting settingKey="devaide.siteComponents" title="Dev AIDE site components" settingGroup="Dev AIDE"
+            description="The components the site owns, comma separated, the first the default target of an extension; over the conf's dev-aide@site-component"
+            valueTypeEnumId="IsvText" maxLength="4000" defaultValue="" editable="Y" disabled="Y" sequenceNum="6010"/>
+    <moqui.server.InstanceSetting settingKey="devaide.networkGit" title="Dev AIDE network git commands" settingGroup="Dev AIDE"
+            description="Y on a shared dev server whose admin enabled the network git commands (fetch, pull, push)"
+            valueTypeEnumId="IsvChoice" allowedValues="Y,N" defaultValue="N" editable="Y" disabled="Y" sequenceNum="6020"/>
+</entity-facade-xml>

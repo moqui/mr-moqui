@@ -79,18 +79,21 @@ const DATA: &str = r#"<entity-facade-xml type="seed">
     <moqui.entity.feed.DataFeed dataFeedId="GateFeed" dataFeedTypeEnumId="DTFDTP_MAN_PULL" feedName="Gate feed"/>
     <moqui.entity.feed.DataFeedDocument dataFeedId="GateFeed" dataDocumentId="GateDoc"/>
     <moqui.entity.document.DataDocumentUserGroup dataDocumentId="GateDoc" userGroupId="ADMIN"/>
-    <moqui.report.Definition definitionId="gate-business" definitionType="dataset" title="Gate business dataset" ownerId="EX_JOHN_DOE"
+    <moqui.report.ReportDefinition definitionId="gate-business" definitionType="dataset" title="Gate business dataset" ownerUserId="EX_JOHN_DOE"
         readOnly="N" versionNumber="1"
         bodyJson='{"documentType":"GateDoc","timeField":"_timestamp","signal":"business","rowFilterService":"org.moqui.report.ReportServices.get#UserGroupRowFilter","rowFilterParameters":{"groupField":"enumTypeId"}}'/>
     <!-- the delivery screens of Dashboards: a schedule that goes to its owner alone with one run and its delivery, a
         schedule made in owner mode, and a screen schedule its user set up for themselves -->
-    <moqui.screen.ScreenScheduled screenScheduledId="GATE_SCHEDULE" screenPath="/apps/dashboards/Reports" reportDefinitionId="monitor-overview"
-        reportOwnerId="EX_JOHN_DOE" userId="EX_JOHN_DOE" cronExpression="0 0 6 ? * MON" renderMode="csv" deliveryMode="personal"
-        emailSubject="Gate weekly overview" paused="Y" noResultsAbort="Y" versionNumber="1"/>
+    <moqui.screen.ScreenScheduled screenScheduledId="GATE_SCHEDULE" screenPath="/apps/dashboards/Reports"
+        userId="EX_JOHN_DOE" cronExpression="0 0 6 ? * MON" renderMode="csv"
+        emailSubject="Gate weekly overview" paused="Y" noResultsAbort="Y"/>
+    <moqui.report.ReportSchedule screenScheduledId="GATE_SCHEDULE" reportDefinitionId="monitor-overview" reportOwnerUserId="EX_JOHN_DOE"
+        deliveryMode="personal" versionNumber="1"/>
     <moqui.screen.ScreenScheduledLock screenScheduledId="GATE_SCHEDULE"/>
-    <moqui.screen.ScreenScheduled screenScheduledId="GATE_OWNER_MODE" screenPath="/apps/dashboards/Reports" reportDefinitionId="monitor-overview"
-        reportOwnerId="EX_JOHN_DOE" cronExpression="0 0 7 ? * *" renderMode="pdf" saveToLocation="dbresource://gate/reports"
+    <moqui.screen.ScreenScheduled screenScheduledId="GATE_OWNER_MODE" screenPath="/apps/dashboards/Reports"
+        cronExpression="0 0 7 ? * *" renderMode="pdf" saveToLocation="dbresource://gate/reports"
         emailSubject="Gate owner mode" paused="Y" noResultsAbort="Y"/>
+    <moqui.report.ReportSchedule screenScheduledId="GATE_OWNER_MODE" reportDefinitionId="monitor-overview" reportOwnerUserId="EX_JOHN_DOE"/>
     <moqui.screen.ScreenScheduledLock screenScheduledId="GATE_OWNER_MODE"/>
     <moqui.screen.ScreenScheduled screenScheduledId="GATE_SCREEN_SCHEDULE" screenPath="/apps/system/Operations/Jobs" userId="EX_JOHN_DOE"
         cronExpression="0 0 8 ? * *" renderMode="csv" emailSubject="Gate saved list" paused="Y"/>
@@ -103,15 +106,15 @@ const DATA: &str = r#"<entity-facade-xml type="seed">
         statusId="RptDlvSent" attemptCount="1" attemptDate="2026-01-02 03:04:06"/>
     <!-- the alert screens of Dashboards: an operational rule of the viewer's with a contact point, a shared one and the
         state of one series; a rule over the business dataset, which tells an audience; and the shared contact point -->
-    <moqui.report.Definition definitionId="gate-alert" definitionType="alert" title="Gate memory alert" ownerId="EX_JOHN_DOE"
+    <moqui.report.ReportDefinition definitionId="gate-alert" definitionType="alert" title="Gate memory alert" ownerUserId="EX_JOHN_DOE"
         readOnly="N" versionNumber="1"
         bodyJson='{"query":{"datasetId":"otel_metrics","from":"now-5m","thru":"now","aggregations":[]},"field":"share","reduce":"last","condition":{"type":"above","threshold":90},"intervalSeconds":60,"paused":true,"contactPoints":[{"id":"gate-ops","type":"notification","topic":"ReportAlert","userId":"EX_JOHN_DOE"}],"contactPointRefs":["gate-contact"]}'/>
-    <moqui.report.AlertInstance definitionId="gate-alert" seriesId="gate-series" state="Firing" stateSince="2026-01-02 03:04:05"
-        lastEvaluated="2026-01-02 03:05:05" labelsJson='{"instance":"gate-node"}' lastValue="97.5"/>
-    <moqui.report.Definition definitionId="gate-business-alert" definitionType="alert" title="Gate business alert" ownerId="EX_JOHN_DOE"
+    <moqui.report.AlertInstance definitionId="gate-alert" seriesId="gate-series" stateCode="Firing" stateDate="2026-01-02 03:04:05"
+        lastEvaluatedDate="2026-01-02 03:05:05" labelsJson='{"instance":"gate-node"}' lastValue="97.5"/>
+    <moqui.report.ReportDefinition definitionId="gate-business-alert" definitionType="alert" title="Gate business alert" ownerUserId="EX_JOHN_DOE"
         readOnly="N" versionNumber="1"
         bodyJson='{"query":{"datasetId":"gate-business","from":"now-1d","thru":"now","aggregations":[{"id":"rows","type":"count","role":"metric"}]},"field":"rows","reduce":"last","condition":{"type":"above","threshold":0},"intervalSeconds":3600,"paused":true,"audience":{"recipientUserIds":[],"recipientGroupIds":[],"channels":["notification"],"topic":"ReportAlert","deliveryMode":"personal"}}'/>
-    <moqui.report.Definition definitionId="gate-contact" definitionType="contactPoint" title="Gate contact" ownerId="EX_JOHN_DOE"
+    <moqui.report.ReportDefinition definitionId="gate-contact" definitionType="contactPoint" title="Gate contact" ownerUserId="EX_JOHN_DOE"
         readOnly="N" versionNumber="1" bodyJson='{"type":"notification","topic":"ReportAlert","userId":"EX_JOHN_DOE"}'/>
 </entity-facade-xml>"#;
 

@@ -308,7 +308,7 @@ impl Session {
                         .or_else(|err| if value.is_null() { Ok(()) } else { Err(err) })
                         .map_err(|err| refused(err.0))?;
                 }
-                crate::support::in_tx(env.facade, settings::SETTING, || {
+                crate::support::in_tx(env.facade, settings::PREFERENCE, || {
                     for (name, value) in patch {
                         settings::set_server(env.facade, name, value, &self.user_id)?;
                     }

@@ -1684,8 +1684,25 @@ along with this software (see the LICENSE.md file). If not, see
                 const next = moved(share.path)
                 if (next != null) { share.path = next; share.update() }
             }
-            // the path is part of these keys: a new row, and the old one removed
-            for (const entityName of ['moqui.resource.ResourceFavorite', 'moqui.resource.ResourceTagMember', 'moqui.resource.ResourceRecent']) {
+            // a favorite and a tag are updated in place. A row of the same user or tag already at the new path (a file
+            // trashed there, whose rows remove#DriveMetadata keeps for its restore) is kept, and the moved row, which says
+            // the same of the same path, goes in its place: one row a user or tag and path (the unique index)
+            for (const [entityName, owner, idField] of [['moqui.resource.ResourceFavorite', 'userId', 'resourceFavoriteId'],
+                    ['moqui.resource.ResourceTagMember', 'tagId', 'resourceTagMemberId']]) {
+                for (const row of ec.entity.find(entityName).condition('driveId', driveId).list()) {
+                    const next = moved(row.path)
+                    if (next == null) continue
+                    const pathHash = ec.resource.digestText(next)
+                    const kept = ec.entity.find(entityName).condition('driveId', driveId).condition(owner, row[owner])
+                            .condition('pathHash', pathHash).list().some(other => other[idField] !== row[idField])
+                    if (kept) { row.delete(); continue }
+                    row.path = next
+                    row.pathHash = pathHash
+                    row.update()
+                }
+            }
+            // the path is part of the recent list's key: a new row, and the old one removed
+            for (const entityName of ['moqui.resource.ResourceRecent']) {
                 for (const row of ec.entity.find(entityName).condition('driveId', driveId).list()) {
                     const next = moved(row.path)
                     if (next == null) continue
@@ -1694,6 +1711,35 @@ along with this software (see the LICENSE.md file). If not, see
                     copy.path = next
                     copy.createOrUpdate()
                     row.delete()
+                }
+            }
+        ]]></script></actions>
+    </service>
+
+    <service verb="remove" noun="DriveMetadata" authenticate="false">
+        <description>Internal: after a file or folder of a drive is deleted for good (its trash item deleted or purged), the
+            favorites and tags of the path and everything under it go, unless something is at the path again (whose rows
+            they then are). A trash leaves them, so a restore brings them back; a move to another drive is a copy and a
+            trash, and the copy starts with none. Authorization must be disabled.</description>
+        <in-parameters>
+            <parameter name="driveId" required="true"/>
+            <parameter name="path" required="true"/>
+        </in-parameters>
+        <out-parameters><parameter name="removedCount" type="Integer"/></out-parameters>
+        <actions><script><![CDATA[
+            removedCount = 0
+            if (!ec.artifactExecution.authzDisabled()) { ec.message.addError(ec.l10n.localize('remove#DriveMetadata is internal')); return }
+            const clean = (text) => String(text == null ? '' : text).split('/').filter((part) => part && part !== '.').join('/')
+            const gone = clean(path)
+            if (!gone) return
+            const drive = ec.entity.find('moqui.resource.ResourceDrive').condition('driveId', driveId).one()
+            if (drive != null && ec.resource.getLastChange(`${String(drive.rootLocation).replace(/\/+$/, '')}/${gone}`) != null) return
+            for (const entityName of ['moqui.resource.ResourceFavorite', 'moqui.resource.ResourceTagMember']) {
+                for (const row of ec.entity.find(entityName).condition('driveId', driveId).list()) {
+                    const text = String(row.path == null ? '' : row.path)
+                    if (text !== gone && !text.startsWith(gone + '/')) continue
+                    row.delete()
+                    removedCount++
                 }
             }
         ]]></script></actions>
@@ -2046,6 +2092,7 @@ along with this software (see the LICENSE.md file). If not, see
                 if (result.failures.length) { ec.message.addError(result.failures[0].error); return }
             }
             trash.delete()
+            ec.service.sync().name('org.moqui.resource.FileServices.remove#DriveMetadata').parameters({driveId: trash.driveId, path: trash.path}).disableAuthz().call()
         ]]></script></actions>
     </service>
 
@@ -2387,16 +2434,18 @@ along with this software (see the LICENSE.md file). If not, see
             path = clean(path)
             const access = ec.service.sync().name('org.moqui.resource.FileServices.get#DriveAccess').parameters({driveId: driveId, path: path}).call()
             if (!access.drive || access.level < 1 || !ec.user.userId) { ec.message.addError(ec.l10n.localize('File not found')); return }
-            let existing = ec.entity.find('moqui.resource.ResourceFavorite').condition('userId', ec.user.userId).condition('driveId', driveId).condition('path', path).one()
+            const pathHash = ec.resource.digestText(path)
+            let existing = ec.entity.find('moqui.resource.ResourceFavorite').condition('userId', ec.user.userId).condition('driveId', driveId).condition('pathHash', pathHash).one()
             // not starred yet: a lock on a missing row locks nothing, so two stars at once (a double click) would both
             // create it. Lock the UserAccount row and look again: the second waits for the first, then finds its row.
             if (favorite && existing == null) {
                 ec.entity.find('moqui.security.UserAccount').condition('userId', ec.user.userId).selectField('userId').forUpdate(true).disableAuthz().one()
-                existing = ec.entity.find('moqui.resource.ResourceFavorite').condition('userId', ec.user.userId).condition('driveId', driveId).condition('path', path).forUpdate(true).one()
+                existing = ec.entity.find('moqui.resource.ResourceFavorite').condition('userId', ec.user.userId).condition('driveId', driveId).condition('pathHash', pathHash).forUpdate(true).one()
             }
             if (favorite && existing == null) {
                 const row = ec.entity.makeValue('moqui.resource.ResourceFavorite')
-                row.setFields({userId: ec.user.userId, driveId: driveId, path: path, createdDate: ec.user.nowTimestamp}, true, null, null)
+                row.setSequencedIdPrimary()
+                row.setFields({userId: ec.user.userId, driveId: driveId, path: path, pathHash: pathHash, createdDate: ec.user.nowTimestamp}, true, null, null)
                 row.create()
             } else if (!favorite && existing != null) existing.delete()
         ]]></script></actions>
@@ -2461,14 +2510,16 @@ along with this software (see the LICENSE.md file). If not, see
             }
             const visibleIds = new Set(visible.map((tag) => tag.tagId))
             const present = new Set()
-            for (const member of ec.entity.find('moqui.resource.ResourceTagMember').condition('driveId', driveId).condition('path', path).list()) {
+            const pathHash = ec.resource.digestText(path)
+            for (const member of ec.entity.find('moqui.resource.ResourceTagMember').condition('driveId', driveId).condition('pathHash', pathHash).list()) {
                 if (keepIds.has(member.tagId)) present.add(member.tagId)
                 else if (visibleIds.has(member.tagId)) member.delete()
             }
             for (const tagId of keepIds) {
                 if (present.has(tagId)) continue
                 const member = ec.entity.makeValue('moqui.resource.ResourceTagMember')
-                member.setFields({tagId: tagId, driveId: driveId, path: path}, true, null, null)
+                member.setSequencedIdPrimary()
+                member.setFields({tagId: tagId, driveId: driveId, path: path, pathHash: pathHash}, true, null, null)
                 member.create()
             }
             ec.service.sync().name('org.moqui.resource.FileServices.index#DriveFiles').parameters({driveId: driveId, pathList: [path]}).disableAuthz().call()

@@ -156,6 +156,8 @@ const LINEAGE: &[(&str, &str)] = &[
     ("moqui.server.instance.AppInstance", "AppInstancePairing"),
     ("moqui.server.instance.AppInstance", "AppInstanceSeal"),
     ("moqui.basic.email.EmailMessage", "EmailMessageRemote"),
+    ("moqui.basic.email.EmailRule", "EmailRuleCondition"),
+    ("moqui.basic.email.EmailRule", "EmailRuleAction"),
     ("moqui.edge.EdgeSenderLock", "NamedLock"),
     ("moqui.server.AcmeOrderLock", "NamedLock"),
     ("moqui.resource.GitLease", "NamedLock"),
@@ -163,6 +165,9 @@ const LINEAGE: &[(&str, &str)] = &[
     ("moqui.service.semaphore.ServiceParameterSemaphore", "NamedLock"),
     ("moqui.maps.LocationShareOwner", "NamedLock"),
     ("moqui.call.CallLimitLock", "NamedLock"),
+    ("moqui.agent.code.AgentCodeSetting", "InstancePreference"),
+    ("moqui.agent.code.AgentCodePolicy", "InstancePreference"),
+    ("moqui.dev.DevAideSetting", "InstancePreference"),
     ("moqui.security.public.AccountAttempt", "NamedLock"),
     ("moqui.server.OperationResult", "OperationReceipt"),
     ("moqui.server.OperationResult", "BackupRequestLedger"),
@@ -173,6 +178,13 @@ const LINEAGE: &[(&str, &str)] = &[
     ("moqui.chat.ChatBridgeMediaDay", "BucketCounter"),
     ("moqui.resource.GitReviewRefusal", "BucketCounter"),
     ("moqui.screen.ScreenScheduled", "ReportSchedule"),
+    ("moqui.call.CallRecordingConsent", "CallNoticeConsent"),
+    ("moqui.call.CallTranscriptConsent", "CallNoticeConsent"),
+    ("moqui.call.CallRecordingConsentHistory", "CallNoticeConsentHistory"),
+    ("moqui.call.CallTranscriptConsentHistory", "CallNoticeConsentHistory"),
+    ("moqui.report.Definition", "ReportDefinition"),
+    ("moqui.report.DefinitionVersion", "ReportDefinitionVersion"),
+    ("moqui.report.DefinitionReference", "ReportDefinitionReference"),
     ("moqui.agent.AgentTrigger", "AgentTriggerState"),
     ("moqui.chat.MeshRadio", "MeshRadioState"),
     ("moqui.maps.MapLayer", "MapLayerSource"),
@@ -193,6 +205,25 @@ const LINEAGE: &[(&str, &str)] = &[
         "MarketingCampaignSummary",
     ),
 ];
+
+// K5 for a lock merged into one scope of `NamedLock`: the guard lists name the scope, not the entity, so the source's
+// fence and sim protections are checked against the scope lists the runtime reads.
+const SCOPED_LINEAGE: &[(&str, &str)] = &[("moqui.llm.LlmQuotaLock", "LlmQuota")];
+
+pub(super) fn check_scoped_inheritance(report: &mut Report, source: &str, scope: &str) {
+    let mut target = protections("moqui.server.NamedLock");
+    if fence::allows_lock_scope(scope) {
+        target.insert("fence");
+    }
+    if cache::SIM_PRODUCTION_LOCK_SCOPES.contains(&scope) {
+        target.insert("sim");
+    }
+    for missing in protections(source).difference(&target) {
+        report
+            .errors
+            .insert(format!("missing-{missing}-protection NamedLock:{scope} from {source}"));
+    }
+}
 
 fn protections(name: &str) -> BTreeSet<&'static str> {
     let short = name.rsplit('.').next().unwrap_or(name);
@@ -342,6 +373,9 @@ pub(super) fn lint(model: &EntityModel, index: &MemoryIndex) -> Report {
                 report.review.insert(format!("shared-key-name {name}.{key}"));
             }
         }
+    }
+    for &(source, scope) in SCOPED_LINEAGE {
+        check_scoped_inheritance(&mut report, source, scope);
     }
     for &(source, destination) in LINEAGE {
         if let Ok(target) = model.entity(destination) {

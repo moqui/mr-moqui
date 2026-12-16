@@ -83,12 +83,6 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one-nofk" title="LoadedBy" related="moqui.security.UserAccount">
             <key-map field-name="loadedByUserId" related="userId"/></relationship>
     </entity>
-    <entity entity-name="DevAideSetting" package="moqui.dev" use="configuration">
-        <description>An instance-wide setting Settings stores over the conf: siteComponents (a comma list), networkGit
-            (Y on a shared server whose admin enabled the network commands).</description>
-        <field name="settingName" type="id" is-pk="true"/>
-        <field name="settingValue" type="text-long"/>
-    </entity>
     <entity entity-name="DevAideServer" package="moqui.dev" use="configuration">
         <description>A connection to a group server (plans/archive/design-dev-aide.md 21.2, D20): its address, what it offers (asked
             of it: /rest/s1/moqui/hosting/offer), the user's account there, and what Connect set from it, so Remove takes

@@ -374,9 +374,13 @@ pub const SIM_PRODUCTION_ENTITIES: &[&str] = &[
     "moqui.llm.LlmCall",
     "moqui.llm.LlmUsageDaily",
     "moqui.llm.LlmQuotaReservation",
-    "moqui.llm.LlmQuotaLock",
     "moqui.entity.SequenceValueItem",
 ];
+
+/// The scopes of `moqui.server.NamedLock` whose transaction row locks a sim takes on the real database: the quota lock
+/// of a provider call (`LlmQuota`), since the reservation it serializes is written there
+/// (`moqui.llm.LlmQuotaReservation` above). A lock of any other scope is not taken in a sim, whose overlay is its own.
+pub const SIM_PRODUCTION_LOCK_SCOPES: &[&str] = &["LlmQuota"];
 
 /// The next id of `seq_name` from the sim's own bank, when a sim session is open on this thread: -1, then -2, and so
 /// on, below every production id. See [`SIM_SEQ_START`]. An entity the sim leaves on production

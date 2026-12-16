@@ -47,8 +47,11 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="visibilityEnumId" type="id"/>
         <field name="recordEntityName" type="text-medium"/>
         <field name="recordId" type="text-medium"/>
-        <field name="directKey" type="text-medium"><description>For a direct room, its members' userIds sorted and joined
-            with commas, so the room of a set of users is found and reused</description></field>
+        <field name="directKeyHash" type="text-medium"><description>For a direct room, the SHA-256 (lower-case hex,
+            ec.resource.digestText) of its members' userIds sorted and joined with commas, with e2ee: in front for an
+            encrypted one: so the room of a set of users is found and reused, and unique (CHAT_ROOM_DIRECT), so there is
+            never a second. The members themselves are the ChatRoomMember rows; a list of ids is no key, since any number
+            of them do not fit an index.</description></field>
         <field name="retentionDays" type="number-integer"><description>How many days the room keeps its events; empty for
             always. The daily job clean#ChatRetention deletes the older ones.</description></field>
         <field name="messageTimerSeconds" type="number-integer"><description>Disappearing messages (plans/archive/Comms-Messaging.md
@@ -97,7 +100,7 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="many" related="moqui.chat.ChatEvent" short-alias="events">
             <key-map field-name="chatRoomId"/></relationship>
         <index name="CHAT_ROOM_RECORD"><index-field name="recordEntityName"/><index-field name="recordId"/></index>
-        <index name="CHAT_ROOM_DIRECT"><index-field name="directKey"/></index>
+        <index name="CHAT_ROOM_DIRECT" unique="true"><index-field name="directKeyHash"/></index>
         <index name="CHAT_ROOM_VISIBLE"><index-field name="visibilityEnumId"/><index-field name="archivedDate"/></index>
         <seed-data>
             <moqui.basic.EnumerationType description="Chat Room Type" enumTypeId="ChatRoomType"/>
@@ -299,6 +302,20 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one" related="moqui.chat.ChatActor" short-alias="actor"/>
         <relationship type="one-nofk" related="moqui.security.UserAccount" short-alias="user"/>
         <index name="CHAT_MENTION_USER"><index-field name="userId"/><index-field name="chatRoomId"/><index-field name="eventSeq"/></index>
+    </entity>
+
+    <entity entity-name="ChatEventRecord" package="moqui.chat" use="transactional" cache="never">
+        <description>A record a message names (its record cards, contentJson's records), so which messages name a record is a
+            query, and a merge or an import that changes the record's id reaches it: the JSON copy is for display. Written
+            with the message by send#Message, in order (recordSeq from 1); none for an encrypted message, whose content is
+            the members' only. clear#MessageContent removes them with the message's content.</description>
+        <field name="chatRoomId" type="id" is-pk="true"/>
+        <field name="eventSeq" type="number-integer" is-pk="true"/>
+        <field name="recordSeq" type="number-integer" is-pk="true"/>
+        <field name="recordEntityName" type="text-medium"/>
+        <field name="recordId" type="text-medium"/>
+        <relationship type="one-nofk" related="moqui.chat.ChatEvent" short-alias="event"/>
+        <index name="CHAT_EVENT_REC_RECORD"><index-field name="recordEntityName"/><index-field name="recordId"/></index>
     </entity>
 
     <view-entity entity-name="ChatMemberUnread" package="moqui.chat">

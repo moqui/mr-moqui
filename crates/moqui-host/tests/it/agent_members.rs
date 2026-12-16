@@ -41,10 +41,10 @@ const DATA: &str = r#"<entity-facade-xml type="seed">
             runAsUserId="EX_JOHN_DOE"/>
     <moqui.agent.AgentToolExposure toolName="touch_enum" serviceName="update#moqui.basic.Enumeration" title="Change an enumeration"
             lockVersion="1"/>
-    <moqui.agent.AgentToolPolicy agentId="loopwatch" sequenceNum="1" toolPattern="touch_enum" approvalModeEnumId="AgamPolicy"/>
+    <moqui.agent.AgentToolPolicy agentToolPolicyId="LOOPWATCH_1" agentId="loopwatch" sequenceNum="1" toolPattern="touch_enum" approvalModeEnumId="AgamPolicy"/>
     <moqui.agent.AgentToolExposure toolName="touch_later" serviceName="agentmembers.MembersServices.touch#Later"
             title="Change an enumeration later" lockVersion="1"/>
-    <moqui.agent.AgentToolPolicy agentId="loopwatch" sequenceNum="2" toolPattern="touch_later" approvalModeEnumId="AgamPolicy"/>
+    <moqui.agent.AgentToolPolicy agentToolPolicyId="LOOPWATCH_2" agentId="loopwatch" sequenceNum="2" toolPattern="touch_later" approvalModeEnumId="AgamPolicy"/>
     <moqui.basic.EnumerationType enumTypeId="AGT_LOOP" description="Loop guard"/>
     <moqui.security.UserAccount userId="AGM_OTHER" username="agm.other" userFullName="Another User"/>
     <moqui.entity.document.DataDocument dataDocumentId="AgtLoopEnum" primaryEntityName="moqui.basic.Enumeration" documentName="Loop Enum"/>

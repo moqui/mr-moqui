@@ -2,7 +2,7 @@
 // P8): the effective instance settings and the instance preferences.
 //
 // A setting is a row of moqui.server.InstanceSetting, seed data of the component that reads it; nothing else is read or
-// written, so there is no unregistered key, JSON or code value. Two kinds:
+// written, so there is no unregistered key or code value, and JSON only where a registration says so (IsvJson). Two kinds:
 // - a preference (editable Y): its value is the moqui.server.InstancePreference row when one is set (source preference), else
 //   the conf attribute it names when that has a value (source configuration), else its registered default (source default). It
 //   is changed at runtime by store#InstancePreference, typed and within its allowed values or limits, at the revision read,
@@ -43,7 +43,8 @@ const valueTypes = {
     IsvBoolean: "boolean",
     IsvChoice: "choice",
     IsvLocale: "locale",
-    IsvTimeZone: "timeZone"
+    IsvTimeZone: "timeZone",
+    IsvJson: "json"
 }
 const sourceTexts = {
     preference: "Instance preference",
@@ -110,6 +111,20 @@ function registeredOne(settingKey) {
 function typed(setting, given) {
     const raw = text(given)
     const type = valueTypes[setting.valueTypeEnumId]
+    if (type === "json") {
+        // stored as its compact form, which escapes any control character; the component that owns the setting checks its
+        // shape when it reads it
+        const maxLength = Math.min(Number(setting.maxLength) || 255, 100000)
+        let parsed
+        try {
+            parsed = JSON.parse(raw)
+        } catch (error) {
+            return {problem: "is not JSON"}
+        }
+        const value = JSON.stringify(parsed)
+        if (value.length > maxLength) return {problem: "is longer than " + maxLength + " characters"}
+        return {value}
+    }
     if (/[\u0000-\u001f\u007f]/.test(raw)) return {problem: "has a control character"}
     if (type === "integer") {
         if (!/^-?\d{1,9}$/.test(raw)) return {problem: "is not a whole number"}
@@ -137,7 +152,7 @@ function typed(setting, given) {
     }
     // text is shown, never run: no expression for a screen that shows it to expand
     if (raw.includes("${")) return {problem: "may not hold ${"}
-    const maxLength = Math.min(Number(setting.maxLength) || 255, 255)
+    const maxLength = Math.min(Number(setting.maxLength) || 255, 4000)
     if (raw.length > maxLength) return {problem: "is longer than " + maxLength + " characters"}
     return {value: raw}
 }

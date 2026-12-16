@@ -14,7 +14,7 @@ const AGENT = "REC_SPEC_AGENT"
 const NODE = "rec-spec-node"
 const EDGE_NODE = "rec-spec-edge-node"
 const RECORDING = "moqui.call.CallRecording"
-const CONSENT = "moqui.call.CallRecordingConsent"
+const CONSENT = "moqui.call.CallNoticeConsent"
 const SEGMENT = "moqui.call.CallRecordingSegment"
 const TRANSCRIPT = "moqui.call.CallTranscript"
 
@@ -78,7 +78,7 @@ function endAll() {
             for (const seg of ec.entity.find(SEGMENT).condition("callRecordingId", r.callRecordingId).list()) {
                 if (seg.contentLocation) ec.resource.getLocationReference(seg.contentLocation).delete()
             }
-            for (const entity of [SEGMENT, "moqui.call.CallRecordingTrack", "moqui.call.CallRecordingConsentHistory", CONSENT, TRANSCRIPT]) {
+            for (const entity of [SEGMENT, "moqui.call.CallRecordingTrack", "moqui.call.CallNoticeConsentHistory", CONSENT, TRANSCRIPT]) {
                 ec.entity.find(entity).condition("callRecordingId", r.callRecordingId).deleteAll()
             }
             r.delete()
@@ -293,7 +293,7 @@ feature("a withdrawal pauses the recording; acknowledging again resumes it in a 
     when() {
         const bLeg = legOf(callId, B).callLegId
         const current = () => consents(recId).find(r => r.callLegId == bLeg)
-        const history = () => sys(() => Array.from(ec.entity.find("moqui.call.CallRecordingConsentHistory")
+        const history = () => sys(() => Array.from(ec.entity.find("moqui.call.CallNoticeConsentHistory")
             .condition({callRecordingId: recId, callLegId: bLeg}).orderBy("withdrawnDate").orderBy("callRecordingConsentHistoryId").list()))
         const firstAck = current().ackDate
         const withdrawn = as(B, "withdraw#RecordingConsent", {callSessionId: callId})
@@ -301,10 +301,25 @@ feature("a withdrawal pauses the recording; acknowledging again resumes it in a 
         const again = as(B, "ack#RecordingNotice", {callSessionId: callId})
         const withdrawnAgain = as(B, "withdraw#RecordingConsent", {callSessionId: callId})
         const ackedAgain = as(B, "ack#RecordingNotice", {callSessionId: callId})
-        return {firstAck, withdrawn, row, again, withdrawnAgain, ackedAgain, now: current(), earlier: history(),
+        // one notice a leg and recording, held by a key with no empty part: a second row of the same key is refused
+        const twin = sys(() => {
+            const copy = ec.entity.makeValue(CONSENT)
+            copy.setFields(current().getMap(), true, null, null)
+            copy.setSequencedIdPrimary()
+            try {
+                ec.transaction.runRequireNew(10, "spec twin consent", () => copy.create())
+                return false
+            } catch (error) {
+                return true
+            }
+        })
+        ec.message.clearErrors()
+        return {firstAck, withdrawn, row, again, withdrawnAgain, ackedAgain, now: current(), earlier: history(), twin, bLeg,
             seenByB: as(B, "get#RecordingState", {callSessionId: callId})}
     },
-    then({firstAck, withdrawn, row, again, withdrawnAgain, ackedAgain, now, earlier, seenByB}) {
+    then({firstAck, withdrawn, row, again, withdrawnAgain, ackedAgain, now, earlier, twin, bLeg, seenByB}) {
+        now.noticeKey == "recording:" + recId + ":" + bLeg
+        twin == true
         withdrawn.recording.state == "paused"
         withdrawn.recording.pauseReason == "withdrawn"
         row.withdrawnDate != null
@@ -318,7 +333,7 @@ feature("a withdrawal pauses the recording; acknowledging again resumes it in a 
         earlier.length == 2
         String(earlier[0].ackDate) == String(firstAck)
         earlier.every(r => r.ackDate != null && r.withdrawnDate != null && r.ackMethodEnumId == "CamClick")
-        earlier[0].callRecordingConsentId == now.callRecordingConsentId
+        earlier[0].callNoticeConsentId == now.callNoticeConsentId
         now.ackDate != null
         now.withdrawnDate == null
         seenByB.myConsent.acknowledged == true

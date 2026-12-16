@@ -12,8 +12,9 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The dev-aide settings (plans/archive/design-dev-aide.md 16): the conf's `dev-aide` element, with what Settings stores over it in
-//! `moqui.dev.DevAideSetting` rows (the site components, network git in shared mode).
+//! The dev-aide settings (plans/archive/design-dev-aide.md 16): the conf's `dev-aide` element, with what Settings stores over it as
+//! instance preferences (plans/Data-Model-Review.md M4, #23): the `moqui.server.InstancePreference` rows
+//! `devaide.siteComponents` and `devaide.networkGit`, registered by the component's `data/DevAideSettingsData.xml`.
 
 use std::path::PathBuf;
 use std::time::Duration;
@@ -23,7 +24,10 @@ use moqui_core::entity::EntityFacade;
 use moqui_lib::node::MNode;
 use moqui_lib::object::Value;
 
-pub const SETTING: &str = "moqui.dev.DevAideSetting";
+pub const PREFERENCE: &str = "moqui.server.InstancePreference";
+
+/// The `settingKey` prefix of a Dev AIDE preference.
+pub const PREFIX: &str = "devaide.";
 
 #[derive(Clone, Debug)]
 pub struct Settings {
@@ -117,16 +121,36 @@ impl Settings {
     }
 }
 
-/// A `DevAideSetting` row's value.
+/// A stored Dev AIDE preference (`siteComponents`, `networkGit`): its value, `None` when unset or empty.
 #[must_use]
 pub fn stored(facade: &EntityFacade, name: &str) -> Option<String> {
     let row = facade
-        .find(SETTING)
+        .find(PREFERENCE)
         .ok()?
-        .eq("settingName", Value::string(name))
+        .eq("settingKey", Value::string(format!("{PREFIX}{name}")))
+        .disable_authz()
         .one()
         .ok()??;
-    row.get("settingValue")
+    row.get("preferenceValue")
         .map(moqui_lib::object::to_plain_string)
         .filter(|value| !value.is_empty())
+}
+
+/// Store a Dev AIDE preference with who changed it and when (the audit log keeps each value).
+///
+/// # Errors
+///
+/// The write failing.
+pub fn store(facade: &EntityFacade, name: &str, value: &str) -> Result<(), moqui_lib::error::Error> {
+    let mut row = facade.make_value(PREFERENCE)?;
+    row.set("settingKey", Value::string(format!("{PREFIX}{name}")));
+    row.set("preferenceValue", Value::string(value));
+    if let Some(user_id) = moqui_core::user::current_user_id().ok().flatten() {
+        row.set("changedByUserId", Value::string(user_id));
+    }
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |elapsed| i64::try_from(elapsed.as_millis()).unwrap_or(i64::MAX));
+    row.set("changedDate", moqui_core::user::stamp_value(now));
+    row.create_or_update(facade)
 }

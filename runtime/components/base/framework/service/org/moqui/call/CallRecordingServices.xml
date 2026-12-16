@@ -66,7 +66,7 @@ along with this software (see the LICENSE.md file). If not, see
     <service verb="start" noun="Recording">
         <description>Start recording an active call (a host of it, with calls/recording@enabled on). kind: perTrack (each
             track and the mixed audio, the default) or mixed (the mixed audio only). Every current leg gets the notice, logged
-            in CallRecordingConsent; the starter's own leg counts as acknowledged. With calls/recording@ack-required it starts
+            in CallNoticeConsent; the starter's own leg counts as acknowledged. With calls/recording@ack-required it starts
             paused until every current leg acknowledged. A call already being recorded answers that recording (repeated).</description>
         <in-parameters>
             <parameter name="callSessionId" required="true"/>
@@ -173,7 +173,7 @@ along with this software (see the LICENSE.md file). If not, see
 
     <service verb="ack" noun="LegRecordingNotice" authenticate="false" allow-remote="false">
         <description>Internal (VoiceServices.note#PhoneLeg, when a phone leg presses 1): that leg acknowledges the
-            notice of the recording going in its call, logged in its CallRecordingConsent with the method dtmf (CamDtmf); a
+            notice of the recording going in its call, logged in its CallNoticeConsent with the method dtmf (CamDtmf); a
             recording held for acknowledgements resumes when every current leg has one. Only while a recording asks for
             acknowledgements and the leg has not given one; at any other time the key is the call's (acknowledged false).
             Withdrawing by phone is hanging up.</description>

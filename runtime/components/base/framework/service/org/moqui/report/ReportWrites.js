@@ -5,6 +5,7 @@
 //     store#ScreenSchedule  the timing, format, active interval, subject and pause of a screen schedule the caller set up
 //                           for themselves (find#ScreenSchedules, ReportReads.js); a report schedule is store#Schedule's
 const SCHEDULE = "moqui.screen.ScreenScheduled"
+const REPORT_SCHEDULE = "moqui.report.ReportSchedule"
 // what a screen schedule renders as (org.moqui.impl.ScreenServices render#ScheduledScreen)
 const FORMATS = ["csv", "xlsx", "xsl-fo", "html-print"]
 const CLEARABLE = ["emailSubject", "fromDate", "thruDate"]
@@ -28,15 +29,17 @@ const flag = value => value === true || value === "true" || value === "Y"
 function storeScreenSchedule(p) {
     if (!ec.user.userId) throw new Error(ec.l10n.localize("A screen schedule is changed by a signed-in user"))
     const screenScheduledId = text(p.screenScheduledId)
-    const row = screenScheduledId
+    let row = screenScheduledId
         ? ec.entity
               .find(SCHEDULE)
               .condition("screenScheduledId", screenScheduledId)
               .condition("userId", ec.user.userId)
-              .condition("reportDefinitionId", "is-null", null)
               .disableAuthz()
               .one()
         : null
+    // a report schedule (one with a moqui.report.ReportSchedule) is store#Schedule's
+    if (row && ec.entity.find(REPORT_SCHEDULE).condition("screenScheduledId", screenScheduledId).disableAuthz().count() > 0)
+        row = null
     if (!row) throw new Error("SCHEDULE_UNAVAILABLE: screen schedule " + screenScheduledId + " is not available")
     const clear = idList(p.clearFields).filter(name => CLEARABLE.includes(name))
     if (sent(p.cronExpression)) {
