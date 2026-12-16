@@ -971,6 +971,7 @@ fn a_local_run_has_its_mounts_and_limits_and_a_chromium_alone_its_profile() {
         cpus: 1.5,
         pids_limit: 512,
         log_mb: 8,
+        file_mb: 2,
         network_mode: "none".into(),
         chromium_seccomp: Some(profile.clone()),
         ..super::LocalRun::default()
@@ -991,6 +992,13 @@ fn a_local_run_has_its_mounts_and_limits_and_a_chromium_alone_its_profile() {
     assert_eq!(host["NanoCpus"], 1_500_000_000_i64);
     assert_eq!(host["NetworkMode"], "none");
     assert_eq!(host["LogConfig"]["Config"]["max-size"], "8m");
+    assert_eq!(
+        host["Ulimits"],
+        serde_json::json!([
+            {"Name": "core", "Soft": 1, "Hard": 1},
+            {"Name": "fsize", "Soft": 2 * 1024 * 1024, "Hard": 2 * 1024 * 1024}
+        ])
+    );
     assert_eq!(host["CapDrop"], serde_json::json!(["ALL"]));
     assert_eq!(host["CapAdd"], serde_json::json!(["SYS_CHROOT"]));
     assert_eq!(
@@ -1015,4 +1023,29 @@ fn a_local_run_has_its_mounts_and_limits_and_a_chromium_alone_its_profile() {
         super::local_body(&run, &hardening, super::Engine::Docker).is_err(),
         "no profile, no run"
     );
+}
+
+/// Podman's starts go one at a time and one that fails is tried once more, with nothing left of the first; Docker's is not.
+#[test]
+fn a_podman_start_that_fails_is_tried_once_more() {
+    let run = super::LocalRun {
+        name: "moqui-agent-x-2".into(),
+        image: "moqui-agent".into(),
+        network_mode: "none".into(),
+        ..super::LocalRun::default()
+    };
+    let podman = moqui_lib::docker::fake::FakeEngine::podman();
+    podman.starts_fail(1);
+    let id = super::start_local(&podman.host(), &run, &Hardening::default()).unwrap();
+    assert_eq!(podman.containers().into_keys().collect::<Vec<_>>(), [id]);
+    podman.starts_fail(2);
+    let again = super::LocalRun {
+        name: "moqui-agent-x-3".into(),
+        ..run.clone()
+    };
+    assert!(super::start_local(&podman.host(), &again, &Hardening::default()).is_err());
+    let docker = moqui_lib::docker::fake::FakeEngine::docker();
+    docker.starts_fail(1);
+    assert!(super::start_local(&docker.host(), &run, &Hardening::default()).is_err());
+    assert!(docker.containers().is_empty());
 }

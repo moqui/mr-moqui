@@ -635,6 +635,8 @@ pub struct LocalRun {
     pub pids_limit: i64,
     /// The most the engine keeps of the output on the host's disk, the oldest going first; its own rule when 0.
     pub log_mb: u32,
+    /// The largest file a process of it may write, in MB; none when 0.
+    pub file_mb: u64,
     /// `bridge`, or `none` ([`egress_mode`] holds it to a mode a pool may have).
     pub network_mode: String,
     /// For a run that starts a Chromium: the file of its seccomp profile (`podman/chromium-seccomp.json`), which lets it
@@ -705,6 +707,14 @@ pub fn local_body(run: &LocalRun, hardening: &Hardening, engine: Engine) -> Resu
             })
         })
         .collect();
+    // a core dump goes where the host's core_pattern says, outside every limit of the run: the kernel starts no helper of
+    // the host's for a limit of 1 (for 0 it does), and a file that small is never written
+    let mut ulimits = vec![json!({ "Name": "core", "Soft": 1, "Hard": 1 })];
+    if run.file_mb > 0 {
+        let bytes = run.file_mb.saturating_mul(1024 * 1024);
+        ulimits.push(json!({ "Name": "fsize", "Soft": bytes, "Hard": bytes }));
+    }
+    host["Ulimits"] = json!(ulimits);
     if run.log_mb > 0 {
         host["LogConfig"] = json!({
             "Type": match engine { Engine::Docker => "json-file", Engine::Podman => "k8s-file" },
@@ -736,8 +746,34 @@ pub fn local_body(run: &LocalRun, hardening: &Hardening, engine: Engine) -> Resu
 ///
 /// When the host refuses a call, does not have the image, or its `VOLUME` cannot be covered.
 pub fn start_local(host: &DockerHost, run: &LocalRun, hardening: &Hardening) -> Result<String, Error> {
-    let body = local_body(run, hardening, host.engine()?)?;
-    let id = create(host, &run.name, body, run.pull, hardening)?;
+    /// Podman's starts, one at a time: rootless, two at once fail in their user namespaces ("no mapping found for uid 0",
+    /// "can't get final child's PID from pipe").
+    static PODMAN: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let engine = host.engine()?;
+    let body = local_body(run, hardening, engine)?;
+    if run.pull && host.image(&run.image)?.is_none() {
+        // before the turn: it may take minutes
+        host.pull(&run.image)?;
+    }
+    if engine == Engine::Docker {
+        return create_and_start(host, run, &body, hardening);
+    }
+    let _turn = moqui_lib::sync::lock(&PODMAN);
+    create_and_start(host, run, &body, hardening).or_else(|err| {
+        // the user's own Podman, or another server's, may have been starting one
+        tracing::warn!("the container {} did not start, tried once more: {err}", run.name);
+        create_and_start(host, run, &body, hardening)
+    })
+}
+
+/// Make and start a local run's container of `body`: its id. One made that does not start is removed.
+fn create_and_start(
+    host: &DockerHost,
+    run: &LocalRun,
+    body: &serde_json::Value,
+    hardening: &Hardening,
+) -> Result<String, Error> {
+    let id = create(host, &run.name, body.clone(), false, hardening)?;
     let started = check_made(host, &id, &run.name, false).and_then(|()| Ok(host.start(&id)?));
     if let Err(err) = started {
         if let Err(removed) = host.remove(&id) {

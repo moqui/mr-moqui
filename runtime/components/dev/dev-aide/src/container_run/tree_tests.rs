@@ -16,7 +16,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use super::{fill, folder_bytes, Checkout, Entry, Loaded, Swap, TreeCopy, What};
+use super::{fill, folder_bytes, remove_folder, secret_name, Checkout, Entry, Loaded, Swap, TreeCopy, What};
 use crate::git::Git;
 
 /// git in `dir`, isolated from the desktop's config and credential helpers.
@@ -188,7 +188,7 @@ fn a_runs_tree_has_what_git_lists_and_never_a_secret() {
     }
     assert_eq!(made.components, ["stock", "shop"]);
     // what is on the disk is what it says it put there
-    assert_eq!(tree.changes(), []);
+    assert_eq!(tree.changes().unwrap(), []);
     let dir = tree.dir.clone();
     drop(tree);
     assert!(!dir.exists());
@@ -295,7 +295,7 @@ fn a_copy_follows_no_link_out_of_the_tree() {
     let names: Vec<&str> = copy.entries().keys().map(String::as_str).collect();
     assert_eq!(names, ["a.txt", "rootlink", "sub/b.txt"]);
     assert_eq!(copy.entries()["rootlink"], Entry::Link("/".into()));
-    assert_eq!(copy.changes(), []);
+    assert_eq!(copy.changes().unwrap(), []);
     let mut small = TreeCopy::new(scratch.0.join("small"), 2, "local-run-copy-mb").unwrap();
     let refused = small.add(&tree, listed, "").unwrap_err();
     assert!(refused.contains("local-run-copy-mb"), "{refused}");
@@ -329,8 +329,11 @@ fn what_a_run_changed_is_found_with_no_link_followed() {
     std::fs::write(at("new"), "12345").unwrap();
     std::fs::create_dir(at("shut")).unwrap();
     std::fs::set_permissions(at("shut"), std::fs::Permissions::from_mode(0o000)).unwrap();
+    std::fs::write(at("runs-as"), "x").unwrap();
+    std::fs::set_permissions(at("runs-as"), std::fs::Permissions::from_mode(0o4755)).unwrap();
     let found: Vec<(String, What)> = copy
         .changes()
+        .unwrap()
         .into_iter()
         .map(|change| (change.path, change.what))
         .collect();
@@ -344,6 +347,7 @@ fn what_a_run_changed_is_found_with_no_link_followed() {
             ("linked", What::Link),
             ("mode", What::Mode),
             ("new", What::Added),
+            ("runs-as", What::Special),
             ("shut", What::Special),
         ]
     );
@@ -369,6 +373,79 @@ fn a_folders_size_counts_what_is_in_it() {
     }
     scratch.write("huge", &"x".repeat(1_000_000));
     std::os::unix::fs::symlink(scratch.0.join("huge"), scratch.0.join("run/link")).unwrap();
-    let bytes = folder_bytes(&scratch.0.join("run"), u64::MAX);
+    let run = scratch.0.join("run");
+    let bytes = folder_bytes(&run, u64::MAX).unwrap();
     assert!((100_000 + 20 * 512..500_000).contains(&bytes), "{bytes}");
+    // one that cannot be listed hides what is in it
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(run.join("empty"), std::fs::Permissions::from_mode(0o311)).unwrap();
+    assert_eq!(folder_bytes(&run, u64::MAX), None);
+}
+
+/// Folders nested as deep as a run can make them in a moment take no stack and no more descriptors than one does: they are
+/// deleted, with the folders on the way shut, and a tree that has them is neither measured nor looked through past where a
+/// path may lead.
+#[test]
+fn fifty_thousand_nested_folders_are_deleted() {
+    use rustix::fs::{fchmod, mkdirat, open, openat, Mode, OFlags};
+    let scratch = Scratch::new("deep");
+    let mut copy = TreeCopy::new(scratch.0.join("copy"), 1024, "agent-run-disk-mb").unwrap();
+    copy.put("a.txt", b"a").unwrap();
+    std::os::unix::fs::symlink(&scratch.0, copy.dir.join("out")).unwrap();
+    scratch.write("kept.txt", "kept");
+    let folder = OFlags::RDONLY | OFlags::DIRECTORY;
+    let mut at = open(&copy.dir, folder, Mode::empty()).unwrap();
+    for level in 0..50_000 {
+        mkdirat(&at, "d", Mode::RWXU).unwrap();
+        let below = openat(&at, "d", folder, Mode::empty()).unwrap();
+        if level % 1000 == 999 {
+            rustix::fs::symlinkat(&scratch.0, &below, "link").unwrap();
+            fchmod(&at, Mode::empty()).unwrap();
+        }
+        at = below;
+    }
+    drop(at);
+    assert_eq!(folder_bytes(&copy.dir, u64::MAX), None, "its size cannot be known");
+    let changes = copy.changes().unwrap();
+    assert!(
+        changes.iter().any(|change| change.what == What::Special),
+        "{}",
+        changes.len()
+    );
+    let dir = copy.dir.clone();
+    // on a thread's small stack, as the server's are
+    std::thread::Builder::new()
+        .stack_size(256 * 1024)
+        .spawn(move || drop(copy))
+        .unwrap()
+        .join()
+        .unwrap();
+    assert!(!dir.exists());
+    assert!(scratch.0.join("kept.txt").exists(), "nothing a link leads to");
+    remove_folder(&dir);
+}
+
+/// The names that usually hold a secret.
+#[test]
+fn a_secrets_name_is_known() {
+    for name in [
+        ".env",
+        "a/.env.local",
+        "id_rsa",
+        "id_ecdsa.bak",
+        ".netrc",
+        ".pgpass",
+        "b/.npmrc",
+        "x.keystore",
+        "k.ppk",
+        "v.KDBX",
+        "secrets.json",
+        "credentials.toml",
+        "tls/server.key",
+    ] {
+        assert!(secret_name(name), "{name}");
+    }
+    for name in ["env.js", "keyboard.js", "netrc.md", "environment/a.js"] {
+        assert!(!secret_name(name), "{name}");
+    }
 }

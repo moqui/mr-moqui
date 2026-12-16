@@ -26,6 +26,7 @@ use std::time::SystemTime;
 
 use sha2::{Digest, Sha256};
 
+use super::folder::{self, Met};
 use crate::git::{Git, Mode};
 use crate::roots::git_top;
 
@@ -52,7 +53,8 @@ pub enum What {
     Mode,
     /// A link, new or leading elsewhere than before.
     Link,
-    /// Neither a file, a folder nor a link; or a folder the server cannot read; or a name that is not text.
+    /// What never comes back: neither a file, a folder nor a link; a folder the server cannot list; a file that runs as
+    /// another user (setuid, setgid); a name that is not text, or a path longer than the system opens.
     Special,
 }
 
@@ -68,6 +70,10 @@ pub struct Change {
     /// The bytes of an added or modified file.
     pub size: u64,
 }
+
+/// The most changes of a run the server holds, and the most bytes of their paths.
+const MOST_CHANGES: usize = 200_000;
+const MOST_CHANGES_BYTES: usize = 64 * 1024 * 1024;
 
 /// A folder of copied files, deleted when it is dropped: a run's, from before its start to after its end.
 #[derive(Debug)]
@@ -306,77 +312,108 @@ impl TreeCopy {
     /// What became of the tree, path by path, as the server finds it: no link followed, and no list of the run's read. For
     /// after the container has ended, when nothing writes here any more. A run that hides a change behind the old size and
     /// time of a file only loses that change.
-    #[must_use]
-    pub fn changes(&self) -> Vec<Change> {
-        let mut found = BTreeMap::new();
-        let mut pending = vec![self.dir.clone()];
-        let mut changes = Vec::new();
-        let mut note = |path: String, what: What, mode_changed: bool, size: u64| {
-            changes.push(Change {
-                path,
+    ///
+    /// # Errors
+    ///
+    /// When the run left more than the server looks through.
+    pub fn changes(&self) -> Result<Vec<Change>, String> {
+        let mut seen: HashSet<&str> = HashSet::new();
+        let mut shut: Vec<String> = Vec::new();
+        let mut changes: Vec<Change> = Vec::new();
+        let (mut held, mut whole) = (0usize, true);
+        let walked = folder::walk(&self.dir, &mut |met| {
+            let change = match met {
+                Met::Entry(entry) => self.change_of(entry, &mut seen),
+                Met::Shut(path) => {
+                    let path = String::from_utf8_lossy(path).into_owned();
+                    shut.push(format!("{path}/"));
+                    Some(Change {
+                        path,
+                        what: What::Special,
+                        mode_changed: false,
+                        size: 0,
+                    })
+                }
+                Met::TooMany => {
+                    whole = false;
+                    None
+                }
+            };
+            if let Some(change) = change {
+                held += change.path.len();
+                whole &= changes.len() < MOST_CHANGES && held < MOST_CHANGES_BYTES;
+                changes.push(change);
+            }
+            whole
+        });
+        walked.map_err(|err| format!("the run's folder: {err}"))?;
+        if !whole {
+            return Err(format!("the run left more than {MOST_CHANGES} changed files"));
+        }
+        for path in self.entries.keys() {
+            // what is in a folder that cannot be listed is not known to be gone
+            if !seen.contains(path.as_str()) && !shut.iter().any(|dir| dir == "/" || path.starts_with(dir)) {
+                changes.push(Change {
+                    path: path.clone(),
+                    what: What::Deleted,
+                    mode_changed: false,
+                    size: 0,
+                });
+            }
+        }
+        changes.sort_by(|one, other| one.path.cmp(&other.path));
+        Ok(changes)
+    }
+
+    /// What became of `entry`, when it is not as the server put it there; an entry of the server's is put in `seen`.
+    fn change_of<'a>(&'a self, entry: &folder::Entry<'_>, seen: &mut HashSet<&'a str>) -> Option<Change> {
+        if entry.is_dir() {
+            return None;
+        }
+        let changed = |what, mode_changed, size| {
+            Some(Change {
+                path: String::from_utf8_lossy(entry.path).into_owned(),
                 what,
                 mode_changed,
                 size,
-            });
+            })
         };
-        while let Some(dir) = pending.pop() {
-            let name = |path: &Path| {
-                let relative = path.strip_prefix(&self.dir).unwrap_or(path);
-                relative.to_string_lossy().replace('\\', "/")
-            };
-            let Ok(entries) = std::fs::read_dir(&dir) else {
-                note(name(&dir), What::Special, false, 0);
-                continue;
-            };
-            for entry in entries.flatten() {
-                let path = entry.path();
-                let Ok(meta) = std::fs::symlink_metadata(&path) else {
-                    continue;
-                };
-                if meta.is_dir() {
-                    pending.push(path);
-                } else if entry.file_name().to_str().is_none() {
-                    note(name(&path), What::Special, false, 0);
-                } else {
-                    found.insert(name(&path), (path, meta));
-                }
-            }
+        let known = std::str::from_utf8(entry.path).ok();
+        let before = known.and_then(|path| self.entries.get_key_value(path));
+        if let Some((path, _)) = before {
+            seen.insert(path);
         }
-        for (path, (at, meta)) in &found {
-            let before = self.entries.get(path);
-            if meta.file_type().is_symlink() {
-                let same =
-                    matches!(before, Some(Entry::Link(link)) if std::fs::read_link(at).is_ok_and(|now| now == *link));
-                if !same {
-                    note(path.clone(), What::Link, false, 0);
-                }
-            } else if !meta.is_file() {
-                note(path.clone(), What::Special, false, 0);
-            } else if let Some(Entry::File {
+        if let Some(link) = entry.link() {
+            let same = matches!(before, Some((_, Entry::Link(to))) if *to == link);
+            return if same { None } else { changed(What::Link, false, 0) };
+        }
+        if !entry.is_file() || entry.mode() & 0o6000 != 0 || !known.is_some_and(|path| path.len() <= folder::PATH_BYTES)
+        {
+            return changed(What::Special, false, 0);
+        }
+        let Some((
+            _,
+            Entry::File {
                 size,
                 modified,
                 mode,
                 sha256,
-            }) = before
-            {
-                let mode_changed = cfg!(unix) && mode_of(meta) != *mode;
-                let same = meta.len() == *size
-                    && ((modified.is_some() && meta.modified().ok() == *modified)
-                        || file_hash(at).is_some_and(|now| now == *sha256));
-                if !same {
-                    note(path.clone(), What::Modified, mode_changed, meta.len());
-                } else if mode_changed {
-                    note(path.clone(), What::Mode, true, 0);
-                }
-            } else {
-                note(path.clone(), What::Added, false, meta.len());
-            }
+            },
+        )) = before
+        else {
+            return changed(What::Added, false, entry.size());
+        };
+        let mode_changed = cfg!(unix) && entry.mode() & 0o777 != *mode;
+        let same = entry.size() == *size
+            && ((modified.is_some() && entry.modified() == *modified)
+                || entry.open().and_then(file_hash).is_some_and(|now| now == *sha256));
+        if !same {
+            changed(What::Modified, mode_changed, entry.size())
+        } else if mode_changed {
+            changed(What::Mode, true, 0)
+        } else {
+            None
         }
-        for path in self.entries.keys().filter(|path| !found.contains_key(*path)) {
-            note(path.clone(), What::Deleted, false, 0);
-        }
-        changes.sort_by(|one, other| one.path.cmp(&other.path));
-        changes
     }
 
     /// The text of a file the run left at `path`, at most `max_bytes`: a plain file reached by plain folders, no link on the
@@ -386,30 +423,24 @@ impl TreeCopy {
     ///
     /// Why it is not read.
     pub fn read(&self, path: &str, max_bytes: u64) -> Result<Vec<u8>, String> {
-        let relative = plain(path).ok_or_else(|| format!("{path} is not a path of the tree"))?;
-        let mut at = self.dir.clone();
-        let mut parts = relative.components().peekable();
-        while let Some(part) = parts.next() {
-            at.push(part);
-            let meta = std::fs::symlink_metadata(&at).map_err(|err| format!("{path}: {err}"))?;
-            let right = if parts.peek().is_some() {
-                meta.is_dir()
-            } else {
-                meta.is_file()
-            };
-            if !right {
-                return Err(format!("{path} is not a plain file"));
-            }
-            if meta.is_file() && meta.len() > max_bytes {
-                return Err(format!("{path} has {} bytes, more than {max_bytes}", meta.len()));
-            }
+        use std::io::Read;
+        if plain(path).is_none() {
+            return Err(format!("{path} is not a path of the tree"));
         }
-        std::fs::read(&at).map_err(|err| format!("{path}: {err}"))
+        let file = folder::open_file(&self.dir, path).map_err(|err| format!("{path}: {err}"))?;
+        let mut bytes = Vec::new();
+        file.take(max_bytes.saturating_add(1))
+            .read_to_end(&mut bytes)
+            .map_err(|err| format!("{path}: {err}"))?;
+        if bytes.len() as u64 > max_bytes {
+            return Err(format!("{path} has more than {max_bytes} bytes"));
+        }
+        Ok(bytes)
     }
 }
 
-fn file_hash(path: &Path) -> Option<[u8; 32]> {
-    let mut file = std::fs::File::open(path).ok()?;
+/// The hash of what is in `file`.
+fn file_hash(mut file: std::fs::File) -> Option<[u8; 32]> {
     let mut hash = Sha256::new();
     let mut part = vec![0u8; 64 * 1024];
     loop {
@@ -421,57 +452,27 @@ fn file_hash(path: &Path) -> Option<[u8; 32]> {
     Some(hash.finalize().into())
 }
 
-/// Delete `dir` with what is in it. A run may have left folders its owner, this server, cannot list: they are opened first.
+/// Delete `dir` with what is in it, whatever a run made of it.
 pub(crate) fn remove_folder(dir: &Path) {
-    let gone = |result: &std::io::Result<()>| match result {
-        Ok(()) => true,
-        Err(err) => err.kind() == std::io::ErrorKind::NotFound,
-    };
-    if gone(&std::fs::remove_dir_all(dir)) {
-        return;
-    }
-    let mut pending = vec![dir.to_path_buf()];
-    while let Some(at) = pending.pop() {
-        let _ = set_mode(&at, 0o700);
-        for entry in std::fs::read_dir(&at).into_iter().flatten().flatten() {
-            if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
-                pending.push(entry.path());
-            }
-        }
-    }
-    let again = std::fs::remove_dir_all(dir);
-    if !gone(&again) {
-        if let Err(err) = again {
-            tracing::warn!("Dev AIDE: a run's folder {} was not deleted: {err}", dir.display());
-        }
+    match folder::remove(dir) {
+        Ok(()) => {}
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+        Err(err) => tracing::warn!("Dev AIDE: a run's folder {} was not deleted: {err}", dir.display()),
     }
 }
 
-/// The bytes the files under `dir` take on the disk, no link followed; each entry counts for at least half a kilobyte, so
-/// files with nothing in them count too. Stops once it is past `enough`.
-#[must_use]
-pub(crate) fn folder_bytes(dir: &Path, enough: u64) -> u64 {
-    let mut total = 0u64;
-    let mut pending = vec![dir.to_path_buf()];
-    while let Some(at) = pending.pop() {
-        for entry in std::fs::read_dir(&at).into_iter().flatten().flatten() {
-            let Ok(meta) = entry.metadata() else {
-                continue;
-            };
-            #[cfg(unix)]
-            let bytes = std::os::unix::fs::MetadataExt::blocks(&meta).saturating_mul(512);
-            #[cfg(not(unix))]
-            let bytes = meta.len();
-            total = total.saturating_add(bytes.max(512));
-            if meta.is_dir() {
-                pending.push(entry.path());
-            }
+/// The bytes the files under `dir` take on the disk, no link followed, or at least that it is more than `enough`; `None` when
+/// that cannot be known: a folder in it cannot be listed, or a path is too long.
+pub(crate) fn folder_bytes(dir: &Path, enough: u64) -> Option<u64> {
+    let (mut total, mut known) = (0u64, true);
+    let walked = folder::walk(dir, &mut |met| {
+        match met {
+            Met::Entry(entry) => total = total.saturating_add(entry.bytes()),
+            Met::Shut(_) | Met::TooMany => known = false,
         }
-        if total > enough {
-            break;
-        }
-    }
-    total
+        known && total <= enough
+    });
+    (walked.is_ok() && known).then_some(total)
 }
 
 // ---- the checkout ----
@@ -597,11 +598,17 @@ fn swapped(dir: &Path, swaps: &[Swap]) -> PathBuf {
 fn secret_name(path: &str) -> bool {
     let name = path.rsplit('/').next().unwrap_or(path).to_ascii_lowercase();
     let extension = name.rsplit_once('.').map_or("", |(_, extension)| extension);
+    let starts = ["id_rsa", "id_dsa", "id_ecdsa", "id_ed25519", "credentials", "secrets."];
     name.starts_with(crate::confine::ENV_PREFIX)
-        || name.starts_with("id_rsa")
-        || name.starts_with("id_ed25519")
-        || name.starts_with("credentials")
-        || matches!(extension, "pem" | "key" | "p12" | "pfx" | "jks")
+        || starts.iter().any(|start| name.starts_with(start))
+        || matches!(
+            name.as_str(),
+            ".netrc" | "_netrc" | ".pgpass" | ".npmrc" | ".git-credentials"
+        )
+        || matches!(
+            extension,
+            "pem" | "key" | "p12" | "pfx" | "jks" | "keystore" | "ppk" | "kdbx"
+        )
 }
 
 /// What git lists in `dir`, relative to it: its tracked files, and its untracked ones that nothing ignores, less those
@@ -635,7 +642,8 @@ fn generated(component: &Loaded) -> Vec<String> {
         .ok()
         .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok());
     if let Some(output) = build.as_ref().and_then(|build| build["output"].as_str()) {
-        if plain(output).is_some() {
+        // the folder the builds write is named so; a declaration that names another does not bring that one
+        if plain(output).is_some_and(|output| output.ends_with("libs")) {
             paths.push(output.to_string());
             paths.push("script/libs".to_string());
         }
@@ -728,7 +736,8 @@ pub(crate) fn fill(
             made.components.retain(|name| *name != component.name);
         }
         for path in generated(component) {
-            let files = files_under(&component.dir, &path);
+            let mut files = files_under(&component.dir, &path);
+            files.retain(|file| !secret_name(file));
             copy.add(&component.dir, files.iter().map(String::as_str), &place)?;
         }
     }

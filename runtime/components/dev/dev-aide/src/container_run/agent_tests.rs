@@ -24,7 +24,7 @@ use super::{
 use crate::container_run::tests::local;
 use crate::container_run::tree::tests::Scratch;
 use crate::container_run::tree::{fill, Checkout};
-use crate::container_run::{LABEL_CONVERSATION, LABEL_RUN, LABEL_USER};
+use crate::container_run::{NoRoom, LABEL_CONVERSATION, LABEL_RUN, LABEL_USER};
 
 const LIMITS: Limits = Limits {
     memory_mb: 2048,
@@ -241,13 +241,15 @@ fn stop_removes_the_container_and_the_tree() {
 fn the_image_is_asked_whether_the_servers_moqui_runs_in_it() {
     let scratch = Scratch::new("agent-check");
     let engine = FakeEngine::docker();
+    let moqui = scratch.0.join("moqui");
+    std::fs::write(&moqui, "").unwrap();
     let check = |name: &str, ask: Ask| {
         check_on(
             vec![local(&engine, Engine::Docker)],
             name,
             &LIMITS,
             ask,
-            &|| Ok(Some(PathBuf::from("/srv/bin/moqui-1"))),
+            Some(moqui.clone()),
             &scratch.0,
         )
     };
@@ -257,12 +259,17 @@ fn the_image_is_asked_whether_the_servers_moqui_runs_in_it() {
     assert!(missing.contains("podman/build.sh --agent-image"), "{missing}");
     assert!(engine.containers_ever().is_empty());
     assert_eq!(why(check(IMAGE, Ask::Never)), NOT_ASKED);
+    // an engine that fails says nothing of the image: what is told is not remembered
+    engine.starts_fail(1);
+    let failed = why(check(IMAGE, Ask::Once));
+    assert!(failed.contains("child's PID"), "{failed}");
+    assert_eq!(why(check(IMAGE, Ask::Never)), NOT_ASKED);
     engine.every_run_ends(1, "moqui: /lib/libc.so.6: version `GLIBC_2.43' not found\n");
     let old = why(check(IMAGE, Ask::Once));
     assert!(old.contains("GLIBC_2.43") && old.contains("--agent-image"), "{old}");
     engine.every_run_ends(0, &format!("{version}\n"));
     assert_eq!(why(check(IMAGE, Ask::Once)), old, "known, so not asked again");
-    assert_eq!(engine.containers_ever().len(), 1);
+    assert_eq!(engine.containers_ever().len(), 2);
     engine.label_image(IMAGE, "moqui.agent.chromium", "/opt/chromium/chrome");
     assert_eq!(
         check(IMAGE, Ask::Again).unwrap().chromium.as_deref(),
@@ -270,20 +277,14 @@ fn the_image_is_asked_whether_the_servers_moqui_runs_in_it() {
     );
     assert!(check(IMAGE, Ask::Never).is_ok());
     let made = engine.containers_ever();
-    assert_eq!(made.len(), 2);
+    assert_eq!(made.len(), 3);
     assert!(made.values().all(|one| one.body["HostConfig"]["NetworkMode"] == "none"));
     engine.every_run_ends(0, "moqui 0.0.9 (maximal)\n");
     let other = why(check(IMAGE, Ask::Again));
     assert!(other.contains("moqui 0.0.9"), "{other}");
-    assert!(why(check_on(
-        Vec::new(),
-        IMAGE,
-        &LIMITS,
-        Ask::Once,
-        &|| Ok(None),
-        &scratch.0
-    ))
-    .contains("Neither Podman nor Docker"));
+    assert!(
+        why(check_on(Vec::new(), IMAGE, &LIMITS, Ask::Once, None, &scratch.0)).contains("Neither Podman nor Docker")
+    );
 }
 
 /// The trial's kind of run on a real engine (opt-in, as `in_a_real_engine_a_job_runs_on_a_copy_of_the_tree` is): the limits
@@ -362,14 +363,62 @@ fn in_a_real_engine_an_agents_run_is_kept_in() {
         .output
         .lines()
         .any(|line| line == "0" || line.starts_with("eth")));
-    let changed: Vec<String> = run.tree.changes().into_iter().map(|change| change.path).collect();
+    let changed: Vec<String> = run
+        .tree
+        .changes()
+        .unwrap()
+        .into_iter()
+        .map(|change| change.path)
+        .collect();
     assert_eq!(changed, ["a.txt", "link", "made.txt"]);
     assert_eq!(run.tree.read("made.txt", 100).unwrap(), b"made\n");
     assert!(run.tree.read("link", 10_000).is_err());
     assert_eq!(sh("sleep 60", false, 2).ended, Ended::TimedOut);
-    let large = sh("head -c 200M /dev/zero > big; sleep 60", false, 50);
-    assert_eq!(large.ended, Ended::TooLarge);
-    std::fs::remove_file(run.tree.dir.join("folder/big")).unwrap();
+    let large = sh(
+        "head -c 20M /dev/zero > big; head -c 20M /dev/zero > big2; sleep 60",
+        false,
+        50,
+    );
+    assert_eq!(large.ended, Ended::NoRoom(NoRoom::Past));
+    let one = sh(
+        "rm big big2; head -c 200M /dev/zero > big; ls -l big; rm big",
+        false,
+        50,
+    );
+    assert!(
+        one.output.contains(" 33554432 "),
+        "a file no larger than the run may take: {}",
+        one.output
+    );
+    // where no walk meets it: in a folder it shut, in files it took out of their folder, past the longest path
+    let shut = sh(
+        "mkdir shut; chmod 311 shut; head -c 20M /dev/zero > shut/a; sleep 60",
+        false,
+        50,
+    );
+    assert_eq!(shut.ended, Ended::NoRoom(NoRoom::Unmeasured));
+    let held = sh(
+        "chmod 700 shut; rm -r shut; exec 3>x 4>y; rm x y; head -c 20M /dev/zero >&3; head -c 20M /dev/zero >&4; sleep 60",
+        false,
+        50,
+    );
+    assert_eq!(held.ended, Ended::NoRoom(NoRoom::Past));
+    let deep = sh(
+        "perl -e 'for (1..20000) { mkdir \"d\"; chdir \"d\" } open F, \">f\"; print F \"x\" x 1000; close F; sleep 60'",
+        false,
+        50,
+    );
+    assert_eq!(deep.ended, Ended::NoRoom(NoRoom::Unmeasured));
+    crate::container_run::tree::remove_folder(&run.tree.dir.join("folder/d"));
+    assert!(!run.tree.dir.join("folder/d").exists());
+    // a crash leaves nothing on the host: not the dump, and no helper of the host's is started for it
+    let crash = sh("perl -e 'kill SEGV => $$'; ulimit -c", false, 50);
+    assert!(
+        crash.output.lines().any(|line| line == "0" || line == "1"),
+        "{}",
+        crash.output
+    );
+    assert!(!crash.output.contains("core dumped"), "{}", crash.output);
     let hungry = sh(
         "node -e 'const held = []; for (;;) held.push(Buffer.alloc(50000000, 1))'; echo ended $?; exit 7",
         false,
@@ -390,6 +439,59 @@ fn in_a_real_engine_an_agents_run_is_kept_in() {
     let dir = run.tree.dir.clone();
     drop(run);
     assert!(!dir.exists());
+}
+
+/// Runs started together all start, on a real engine (opt-in, as above): a rootless Podman fails some that do.
+#[test]
+#[ignore = "opt-in: a real Docker or Podman socket"]
+fn in_a_real_engine_runs_started_together_all_start() {
+    let Some(socket) = std::env::var("MOQUI_CI_DOCKER_SOCKET")
+        .ok()
+        .filter(|socket| !socket.is_empty())
+    else {
+        eprintln!("MOQUI_CI_DOCKER_SOCKET is not set: nothing run");
+        return;
+    };
+    let scratch = Scratch::new("agent-together");
+    let limits = Limits { at_once: 4, ..LIMITS };
+    let name = std::env::var("MOQUI_AGENT_IMAGE").unwrap_or_else(|_| IMAGE.into());
+    std::thread::scope(|scope| {
+        for _ in 0..4 {
+            scope.spawn(|| {
+                for _ in 0..10 {
+                    let host = moqui_git::ci::driver::docker::DockerHost::unix(&socket);
+                    let engine = host.engine().unwrap();
+                    let image = Image {
+                        engine: crate::container_run::LocalEngine {
+                            host,
+                            socket: PathBuf::from(&socket),
+                            engine,
+                        },
+                        name: name.clone(),
+                        executable: None,
+                        chromium: None,
+                    };
+                    let run =
+                        AgentRun::prepare_on(image, &limits, &scratch.0, ANN, &|| false, &mut |_| {}, &mut |tree| {
+                            tree.put("a.txt", b"a").map(|()| Made::default())
+                        })
+                        .unwrap_or_else(|why| panic!("{why:?}"));
+                    let words = argv(&["cat", "a.txt"]);
+                    let outcome = run
+                        .run(
+                            &Command {
+                                argv: &words,
+                                ..Command::default()
+                            },
+                            &|| false,
+                            &mut |_| {},
+                        )
+                        .unwrap();
+                    assert_eq!((outcome.ended, outcome.output.as_str()), (Ended::Exited(0), "a"));
+                }
+            });
+        }
+    });
 }
 
 /// This checkout with its components, as a server that runs from it has them.
@@ -461,13 +563,13 @@ fn in_a_real_engine_specs_run_on_their_own_trees() {
             &setting("MOQUI_AGENT_IMAGE").unwrap_or_else(|| IMAGE.into()),
             &limits,
             Ask::Once,
-            &|| Ok(Some(PathBuf::from(&moqui))),
+            Some(PathBuf::from(&moqui)),
             &scratch.0,
         )
         .unwrap_or_else(|why| panic!("{why}"))
     };
     let browser = checked().chromium.is_some();
-    let specs = |component: &str, words: &[&str], prints: bool, changed: Option<(&str, &str, &str)>| {
+    let specs = |component: &str, words: &[&str], changed: Option<(&str, &str, &str)>| {
         let started = std::time::Instant::now();
         let run = AgentRun::prepare_on(
             checked(),
@@ -495,7 +597,7 @@ fn in_a_real_engine_specs_run_on_their_own_trees() {
             run.made.components,
             started.elapsed()
         );
-        let starts_one = prints || words[0] == "test-client";
+        let client = words[0] == "test-client";
         let words: Vec<&str> = ["moqui", words[0], component]
             .into_iter()
             .chain(words[1..].iter().copied())
@@ -504,7 +606,7 @@ fn in_a_real_engine_specs_run_on_their_own_trees() {
             .run(
                 &Command {
                     argv: &argv(&words),
-                    browser: starts_one,
+                    browser: client,
                     ..Command::default()
                 },
                 &|| false,
@@ -518,15 +620,14 @@ fn in_a_real_engine_specs_run_on_their_own_trees() {
             outcome.took,
             end.into_iter().rev().collect::<Vec<_>>().join("\n")
         );
-        (outcome, run.tree.changes().len())
+        (outcome, run.tree.changes().unwrap().len())
     };
     let example = "runtime/components/dev/example/test/Example.spec.js";
     std::thread::scope(|scope| {
-        let plain = scope.spawn(|| specs("example", &["test", "--spec", "Example"], false, None));
+        let plain = scope.spawn(|| specs("example", &["test", "--spec", "Example"], None));
         let changed = specs(
             "example",
             &["test", "--spec", "Example"],
-            false,
             Some((example, "then(", "thenNot(")),
         );
         let (plain, left) = plain.join().unwrap();
@@ -535,15 +636,14 @@ fn in_a_real_engine_specs_run_on_their_own_trees() {
         assert_ne!(changed.0.ended, Ended::Exited(0), "{}", changed.0.output);
     });
     if checkout.place_of("mr-mantle").is_some() {
-        // every add-on is in its tree, and the demo data of mr-boss prints checks, with a Chromium
-        let (mantle, _) = specs("mr-mantle", &["test", "--spec", "RestApiTests"], browser, None);
-        assert!(mantle.output.contains(" 0 failed"), "{}", mantle.output);
-        assert!(!browser || mantle.ended == Ended::Exited(0), "{}", mantle.output);
+        // every add-on is in its tree; the demo data of mr-boss prints checks, which needs no Chromium to load
+        let (mantle, _) = specs("mr-mantle", &["test", "--spec", "RestApiTests"], None);
+        assert_eq!(mantle.ended, Ended::Exited(0), "{}", mantle.output);
     }
     if browser {
-        let (pages, _) = specs("dev-aide", &["test-client", "--offline"], true, None);
+        let (pages, _) = specs("dev-aide", &["test-client", "--offline"], None);
         assert_eq!(pages.ended, Ended::Exited(0), "{}", pages.output);
-        let (served, _) = specs("example", &["test-client", "--serve"], true, None);
+        let (served, _) = specs("example", &["test-client", "--serve"], None);
         assert_eq!(served.ended, Ended::Exited(0), "{}", served.output);
     }
 }

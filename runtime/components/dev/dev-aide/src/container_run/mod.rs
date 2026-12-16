@@ -36,6 +36,7 @@ use crate::workspace::{flag, json_value, Context};
 // the agent's tools that run on these two take more of them than the Dev AIDE's own services do
 #[allow(dead_code)]
 pub(crate) mod agent;
+mod folder;
 #[allow(dead_code)]
 pub(crate) mod tree;
 
@@ -147,23 +148,57 @@ pub(crate) fn owner_of(path: &Path) -> Option<(u32, u32)> {
 }
 
 /// Every container engine that answers on this machine, in the order of [`engine_sockets`]; `runtime` is the server's, whose
-/// owner is its OS user.
+/// owner is its OS user. Which engine a socket is, is asked once, since Podman takes a second to say; after that a socket that
+/// takes a connection answers.
 pub(crate) fn engines(runtime: &Path) -> Vec<LocalEngine> {
     let docker_host = std::env::var("DOCKER_HOST").ok();
     let runtime_dir = std::env::var("XDG_RUNTIME_DIR").ok();
     let uid = owner_of(runtime).map(|(uid, _)| uid);
-    let mut found = Vec::new();
-    for socket in engine_sockets(docker_host.as_deref(), runtime_dir.as_deref(), uid) {
-        if !socket.exists() {
-            continue;
-        }
-        let host = DockerHost::unix(&socket);
-        match host.engine() {
-            Ok(engine) => found.push(LocalEngine { host, socket, engine }),
-            Err(err) => tracing::debug!("Dev AIDE: no container engine at {}: {err}", socket.display()),
-        }
+    engine_sockets(docker_host.as_deref(), runtime_dir.as_deref(), uid)
+        .into_iter()
+        .filter_map(engine_at)
+        .collect()
+}
+
+/// The engine at `socket`, when one answers there.
+fn engine_at(socket: PathBuf) -> Option<LocalEngine> {
+    static KNOWN: Mutex<BTreeMap<PathBuf, Engine>> = Mutex::new(BTreeMap::new());
+    if !answers(&socket) {
+        // another may come in its place
+        lock(&KNOWN).remove(&socket);
+        return None;
     }
-    found
+    let known = lock(&KNOWN).get(&socket).copied();
+    let engine = match known {
+        Some(engine) => engine,
+        None => match DockerHost::unix(&socket).engine() {
+            Ok(engine) => {
+                lock(&KNOWN).insert(socket.clone(), engine);
+                engine
+            }
+            Err(err) => {
+                tracing::debug!("Dev AIDE: no container engine at {}: {err}", socket.display());
+                return None;
+            }
+        },
+    };
+    Some(LocalEngine {
+        host: DockerHost::unix_of(&socket, engine),
+        socket,
+        engine,
+    })
+}
+
+/// Whether something listens at `socket`.
+fn answers(socket: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        std::os::unix::net::UnixStream::connect(socket).is_ok()
+    }
+    #[cfg(not(unix))]
+    {
+        socket.exists()
+    }
 }
 
 /// The engine that runs `image`: the first that holds it, else the first that answers, which may pull it.
@@ -174,17 +209,20 @@ pub(crate) fn engine_for(engines: Vec<LocalEngine>, image: &str) -> Option<Local
     engines.into_iter().nth(holds.unwrap_or(0))
 }
 
-/// The run `name`'s container on whichever engine has it.
+/// The run `name`'s container on whichever engine has it. An engine that does not say is an error only when no other has it.
 pub(crate) fn find_container(
     engines: Vec<LocalEngine>,
     name: &str,
 ) -> Result<Option<(LocalEngine, ContainerInfo)>, LibError> {
+    let mut failed = None;
     for engine in engines {
-        if let Some(info) = engine.host.inspect(name)? {
-            return Ok(Some((engine, info)));
+        match engine.host.inspect(name) {
+            Ok(Some(info)) => return Ok(Some((engine, info))),
+            Ok(None) => {}
+            Err(err) => failed = Some(err),
         }
     }
-    Ok(None)
+    failed.map_or(Ok(None), Err)
 }
 
 // ---- the runs this server follows ----
@@ -248,10 +286,46 @@ pub(crate) enum End {
     OutOfMemory(Option<i64>),
     /// Stopped past its time.
     TimedOut,
-    /// Stopped: its folder grew past what it may hold.
-    TooLarge,
+    /// Stopped for what it writes.
+    NoRoom(NoRoom),
     /// Asked to stop: its container still runs, for the caller to remove.
     Cancelled,
+}
+
+/// Why a run was stopped for what it writes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum NoRoom {
+    /// Its folder, with the files it holds open there and took out of it, takes more than it may.
+    Past,
+    /// Its folder cannot be measured: it shut a folder in it, or made paths or files past what is looked through.
+    Unmeasured,
+    /// The disk has less free than one run may take, whoever wrote it.
+    DiskFull,
+}
+
+impl std::fmt::Display for NoRoom {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            NoRoom::Past => "it wrote more than a run may (dev-aide agent-run-disk-mb)",
+            NoRoom::Unmeasured => {
+                "what it wrote cannot be measured: a folder it made cannot be listed, or a path is too long"
+            }
+            NoRoom::DiskFull => "this machine's disk has less free than one run may take (dev-aide agent-run-disk-mb)",
+        })
+    }
+}
+
+/// Whether what container `id` writes in `folder` is within `most` bytes.
+fn room(folder: &Path, most: u64, id: &str) -> Result<(), NoRoom> {
+    let seen = tree::folder_bytes(folder, most).ok_or(NoRoom::Unmeasured)?;
+    if seen.saturating_add(folder::unlinked_bytes(folder, id)) > most {
+        return Err(NoRoom::Past);
+    }
+    // what neither shows (a file that is only mapped) ends here at the latest
+    if folder::free_bytes(folder).is_some_and(|free| free < most) {
+        return Err(NoRoom::DiskFull);
+    }
+    Ok(())
 }
 
 /// What a run is held to while it is followed, besides its container's own limits.
@@ -297,9 +371,9 @@ pub(crate) fn follow(
         if let Some((folder, most)) = bounds.folder {
             if measured.elapsed() >= MEASURED {
                 measured = Instant::now();
-                if tree::folder_bytes(folder, most) > most {
-                    stop("past its disk space");
-                    return End::TooLarge;
+                if let Err(why) = room(folder, most, id) {
+                    stop("with no room left");
+                    return End::NoRoom(why);
                 }
             }
         }
@@ -363,48 +437,58 @@ impl Line {
     }
 
     /// Wait for a turn, with at most `limit` going at once: `None` when `canceled` says so first. `waits` hears how many are
-    /// before this one, at first and each time that changes; not at all when the turn is there at once.
+    /// before this one, at first and each time that changes; not at all when the turn is there at once. Both are called with
+    /// the line free, so they may take their time, and one that panics leaves it.
     pub(crate) fn turn(
         &'static self,
         limit: usize,
         canceled: &dyn Fn() -> bool,
         waits: &mut dyn FnMut(usize),
     ) -> Option<Turn> {
-        let mut state = lock(&self.state);
+        let mine = Ticket::take(self);
+        let mut told = None;
+        loop {
+            if canceled() {
+                return None;
+            }
+            let before = {
+                let mut state = lock(&self.state);
+                let before = state.waiting.iter().position(|ticket| *ticket == mine.1).unwrap_or(0);
+                if before == 0 && state.running < limit.max(1) {
+                    // the ticket leaves the line as it is dropped
+                    state.running += 1;
+                    return Some(Turn(self));
+                }
+                if told == Some(before) {
+                    let waited = self.changed.wait_timeout(state, Duration::from_millis(250));
+                    drop(waited.unwrap_or_else(std::sync::PoisonError::into_inner));
+                    continue;
+                }
+                before
+            };
+            told = Some(before);
+            waits(before);
+        }
+    }
+}
+
+/// A place in the line, left when it is dropped.
+struct Ticket(&'static Line, u64);
+
+impl Ticket {
+    fn take(line: &'static Line) -> Self {
+        let mut state = lock(&line.state);
         let mine = state.next;
         state.next += 1;
         state.waiting.push_back(mine);
-        let mut told = None;
-        loop {
-            let before = state.waiting.iter().position(|ticket| *ticket == mine).unwrap_or(0);
-            if before == 0 && state.running < limit.max(1) {
-                state.waiting.pop_front();
-                state.running += 1;
-                drop(state);
-                // the next in line may have its turn too
-                self.changed.notify_all();
-                return Some(Turn(self));
-            }
-            if canceled() {
-                state.waiting.retain(|ticket| *ticket != mine);
-                drop(state);
-                self.changed.notify_all();
-                return None;
-            }
-            if told != Some(before) {
-                told = Some(before);
-                // said with the line free: what hears it may take its time
-                drop(state);
-                waits(before);
-                state = lock(&self.state);
-                continue;
-            }
-            state = self
-                .changed
-                .wait_timeout(state, Duration::from_millis(250))
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .0;
-        }
+        Self(line, mine)
+    }
+}
+
+impl Drop for Ticket {
+    fn drop(&mut self) {
+        lock(&self.0.state).waiting.retain(|ticket| *ticket != self.1);
+        self.0.changed.notify_all();
     }
 }
 
@@ -472,6 +556,19 @@ pub(crate) fn sweep_folders(dir: &Path) {
             tree::remove_folder(&entry.path());
         }
     }
+}
+
+/// Why no container of this server can write a folder the server made: it runs as root, and a container never does.
+pub(crate) fn root_refusal() -> Option<String> {
+    #[cfg(unix)]
+    if rustix::process::geteuid().is_root() {
+        return Some(
+            "This server runs as root, and a container's user, which never is root, cannot write the folders it makes: \
+             run the server as a user of its own"
+                .into(),
+        );
+    }
+    None
 }
 
 /// A directory under the runtime's `tmp` for the server's OS user alone.

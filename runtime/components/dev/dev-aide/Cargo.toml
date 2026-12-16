@@ -29,6 +29,11 @@ regex = { workspace = true }
 # The URLs a group server hands back (a fork's remote, the addons template, the gateway): parsed, not split by hand.
 url = { workspace = true }
 
+[target.'cfg(unix)'.dependencies]
+# The folder a container run wrote, walked and deleted by descriptors (src/container_run/folder.rs), and the server's own
+# user. A workspace dependency already.
+rustix = { workspace = true, features = ["fs", "process"] }
+
 [dev-dependencies]
 # The fake container engine (src/container_run).
 moqui-lib = { workspace = true, features = ["docker", "docker-fake"] }

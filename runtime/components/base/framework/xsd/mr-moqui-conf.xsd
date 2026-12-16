@@ -4094,7 +4094,8 @@ along with this software (see the LICENSE.md file). If not, see
             <xs:attribute name="agent-run-timeout-minutes" type="xs:string" default="10"><xs:annotation><xs:documentation>An agent's
                 run is stopped after this many minutes, by the Dev AIDE and by its own watchdog.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="agent-run-disk-mb" type="xs:string" default="4096"><xs:annotation><xs:documentation>The most the tree
-                of an agent's run may take on the disk with what the run writes in it; one that grows past it is stopped.</xs:documentation></xs:annotation></xs:attribute>
+                of an agent's run may take on the disk with what the run writes in it; one that grows past it is stopped, and so is
+                one that runs while the disk has less free than this.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="agent-run-limit" type="xs:string" default="4"><xs:annotation><xs:documentation>The agents' runs that
                 go at once on the server; the others wait in line.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="coedit-max-rooms" type="xs:string" default="20"><xs:annotation><xs:documentation>In

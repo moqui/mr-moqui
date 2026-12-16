@@ -207,6 +207,13 @@ impl DockerHost {
         }
     }
 
+    /// [`Self::unix`] for a socket whose engine is known, which is not asked then.
+    pub fn unix_of(socket: impl Into<std::path::PathBuf>, engine: Engine) -> Self {
+        let host = Self::unix(socket);
+        let _ = host.engine.set(engine);
+        host
+    }
+
     /// Which engine serves this host: Podman when `GET /version` names the component "Podman Engine", else Docker.
     /// Asked once.
     ///

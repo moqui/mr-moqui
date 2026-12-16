@@ -30,7 +30,7 @@ use moqui_lib::sync::lock;
 use serde::Serialize;
 
 use super::tree::{self, Checkout, Made, Swap, TreeCopy};
-use super::{Bounds, End, Followed, Line, LocalEngine, Phase, Turn, LABEL_CONVERSATION};
+use super::{Bounds, End, Followed, Line, LocalEngine, NoRoom, Phase, Turn, LABEL_CONVERSATION};
 use crate::settings::Settings;
 use crate::workspace::Context;
 
@@ -137,21 +137,20 @@ fn turned_off(settings: &Settings) -> Option<String> {
 ///
 /// Why they do not, with what to do about it.
 pub(crate) fn check(settings: &Settings, runtime: &Path, ask: Ask) -> Result<Image, String> {
-    if let Some(why) = turned_off(settings) {
+    if let Some(why) = turned_off(settings).or_else(super::root_refusal) {
         return Err(why);
     }
+    let executable = if cfg!(target_os = "linux") {
+        Some(own_executable(runtime)?)
+    } else {
+        None
+    };
     check_on(
         super::engines(runtime),
         &image_name(settings),
         &Limits::of(settings),
         ask,
-        &|| {
-            if cfg!(target_os = "linux") {
-                own_executable(runtime).map(Some)
-            } else {
-                Ok(None)
-            }
-        },
+        executable,
         runtime,
     )
 }
@@ -170,16 +169,16 @@ pub(crate) enum Ask {
 /// What [`check`] answers with [`Ask::Never`] when nothing is known yet.
 pub(crate) const NOT_ASKED: &str = "Not checked yet: the first run asks it";
 
-/// [`check`] on `engines`, with the executable to mount as `executable` gives it.
+/// [`check`] on `engines`, with the `executable` to mount.
 fn check_on(
     engines: Vec<LocalEngine>,
     name: &str,
     limits: &Limits,
     ask: Ask,
-    executable: &dyn Fn() -> Result<Option<PathBuf>, String>,
+    executable: Option<PathBuf>,
     runtime: &Path,
 ) -> Result<Image, String> {
-    /// The last image and executable asked, and what came of it.
+    /// The last image and executable asked, and what `moqui version` made of it.
     static ASKED: Mutex<Option<(String, Result<(), String>)>> = Mutex::new(None);
     if engines.is_empty() {
         return Err("Neither Podman nor Docker answers on this machine".into());
@@ -196,7 +195,7 @@ fn check_on(
         .map_err(|err| err.to_string())?
         .ok_or_else(|| format!("No image {name} on {}: make it with {to_make}", engine.name()))?;
     let image = Image {
-        executable: executable()?,
+        executable,
         chromium: found
             .labels
             .get(CHROMIUM_LABEL)
@@ -217,23 +216,32 @@ fn check_on(
     if before.is_none() && ask == Ask::Never {
         return Err(NOT_ASKED.into());
     }
-    let answer = before.map_or_else(
-        || {
-            let answer = runs_moqui(&image, limits, runtime).map_err(|why| {
+    if let Some(copy) = image.executable.as_deref().filter(|_| ask != Ask::Never) {
+        copy_executable(copy)?;
+    }
+    let answer = match before {
+        Some((_, answer)) => answer,
+        None => {
+            // an engine that failed, or a start that took too long, says nothing of the image: it is asked again
+            let answer = runs_moqui(&image, limits, runtime)?.map_err(|why| {
                 format!(
                     "This server's moqui does not run in {name} ({why}): make the image again on this machine, {to_make}"
                 )
             });
             *lock(&ASKED) = Some((key, answer.clone()));
             answer
-        },
-        |(_, answer)| answer,
-    );
+        }
+    };
     answer.map(|()| image)
 }
 
-/// Whether the server's `moqui` starts in the image: `moqui version` ends well and says this server's version.
-fn runs_moqui(image: &Image, limits: &Limits, runtime: &Path) -> Result<(), String> {
+/// Whether the server's `moqui` starts in the image: `moqui version` ends well and says this server's version, or what it
+/// says in place of that.
+///
+/// # Errors
+///
+/// When it was not asked to its end.
+fn runs_moqui(image: &Image, limits: &Limits, runtime: &Path) -> Result<Result<(), String>, String> {
     let name = super::run_name(NAME_PREFIX).map_err(|err| err.to_string())?;
     let followed = Registered::new(&name, "", "");
     let command = Command {
@@ -264,42 +272,50 @@ fn runs_moqui(image: &Image, limits: &Limits, runtime: &Path) -> Result<(), Stri
     drop(followed);
     let said = outcome.output.lines().next().unwrap_or_default().trim().to_string();
     let version = concat!("moqui ", env!("CARGO_PKG_VERSION"));
-    if outcome.ended != Ended::Exited(0) {
-        return Err(if said.is_empty() {
-            format!("{:?}", outcome.ended)
-        } else {
-            said
-        });
+    match outcome.ended {
+        Ended::Exited(0) => {}
+        Ended::Exited(code) if said.is_empty() => return Ok(Err(format!("it ended with {code}"))),
+        Ended::Exited(_) => return Ok(Err(said)),
+        ended => {
+            return Err(format!(
+                "Whether moqui runs in {} was not learned: {ended:?}",
+                image.name
+            ))
+        }
     }
     let rest = said.strip_prefix(version);
     if !rest.is_some_and(|rest| !rest.starts_with(|next: char| next.is_ascii_digit() || next == '.')) {
-        return Err(format!("it says {said}, and this server is {version}"));
+        return Ok(Err(format!("it says {said}, and this server is {version}")));
     }
-    Ok(())
+    Ok(Ok(()))
 }
 
-/// A copy of this server's executable for its runs to mount. A build replaces the file on the disk while the server runs, so
-/// the copy is made from the running process's own (`/proc/self/exe`), once for each executable.
+/// Where the copy of this server's executable is that its runs mount ([`copy_executable`]).
 fn own_executable(runtime: &Path) -> Result<PathBuf, String> {
+    let name = executable_name().map_err(|err| format!("this server's executable: {err}"))?;
+    Ok(bin_dir(runtime).join(name))
+}
+
+/// Make the copy of this server's executable at `copy`, unless it is there. A build replaces the file on the disk while the
+/// server runs, so it is made from the running process's own (`/proc/self/exe`), once for each executable.
+fn copy_executable(copy: &Path) -> Result<(), String> {
     static COPYING: Mutex<()> = Mutex::new(());
     let _one = lock(&COPYING);
-    let own = Path::new("/proc/self/exe");
-    let dir = bin_dir(runtime);
-    let copy = dir.join(executable_name().map_err(|err| format!("this server's executable: {err}"))?);
     if copy.is_file() {
-        return Ok(copy);
+        return Ok(());
     }
-    super::private_dir(&dir)?;
-    let part = copy.with_extension("part");
     let fault = |err: std::io::Error| format!("{}: {err}", copy.display());
-    std::fs::copy(own, &part).map_err(fault)?;
+    if let Some(dir) = copy.parent() {
+        super::private_dir(dir)?;
+    }
+    let part = copy.with_extension("part");
+    std::fs::copy("/proc/self/exe", &part).map_err(fault)?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(&part, std::fs::Permissions::from_mode(0o555)).map_err(fault)?;
     }
-    std::fs::rename(&part, &copy).map_err(fault)?;
-    Ok(copy)
+    std::fs::rename(&part, copy).map_err(fault)
 }
 
 /// A name for the running executable that another one does not have.
@@ -363,8 +379,8 @@ pub(crate) struct Command<'a> {
     /// Where it starts: a folder of the tree, "" for its top.
     pub folder: &'a str,
     pub env: &'a [(String, String)],
-    /// It starts a Chromium, as browser specs do (`moqui test-client`) and data that prints a PDF: only then has its
-    /// container Chromium's seccomp profile and the one capability its sandbox needs, and the image's Chromium by name.
+    /// It starts a Chromium, as browser specs do (`moqui test-client`): only then has its container Chromium's seccomp profile
+    /// and the one capability its sandbox needs, and the image's Chromium by name.
     pub browser: bool,
     /// Less time than the limit gives, when given.
     pub timeout: Option<Duration>,
@@ -422,6 +438,7 @@ fn container(
         cpus: limits.cpus,
         pids_limit: limits.pids,
         log_mb: LOG_MB,
+        file_mb: limits.disk_mb,
         network_mode: "none".to_string(),
         chromium_seccomp: seccomp,
     }
@@ -432,8 +449,8 @@ fn container(
 pub(crate) enum Ended {
     Exited(i64),
     TimedOut,
-    /// Stopped: the tree grew past `agent-run-disk-mb`.
-    TooLarge,
+    /// Stopped for what it wrote, with why.
+    NoRoom(NoRoom),
     /// It, or something in it, was killed at `agent-run-memory-mb`.
     OutOfMemory,
     /// Stopped by the user, or with the agent's run.
@@ -509,7 +526,7 @@ fn to_its_end(
         End::Exited(None) => return Err(format!("the container of {} was removed while it ran", run.name)),
         End::OutOfMemory(_) => Ended::OutOfMemory,
         End::TimedOut => Ended::TimedOut,
-        End::TooLarge => Ended::TooLarge,
+        End::NoRoom(why) => Ended::NoRoom(why),
         End::Cancelled => Ended::Canceled,
     };
     let output = host.logs(&made.id, LOG_LINES).unwrap_or_else(|err| {

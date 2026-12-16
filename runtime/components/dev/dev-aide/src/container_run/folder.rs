@@ -1,0 +1,528 @@
+/*
+ * This software is in the public domain under CC0 1.0 Universal plus a
+ * Grant of Patent License.
+ *
+ * To the extent possible under law, the author(s) have dedicated all
+ * copyright and related and neighboring rights to this software to the
+ * public domain worldwide. This software is distributed without any
+ * warranty.
+ *
+ * You should have received a copy of the CC0 Public Domain Dedication
+ * along with this software (see the LICENSE.md file). If not, see
+ * <http://creativecommons.org/publicdomain/zero/1.0/>.
+ */
+
+//! A folder that a container wrote, walked, read and deleted by this server. What is in it is the run's doing: a hundred
+//! thousand nested folders, paths longer than any the system takes, folders nobody may list, links that lead out. So
+//! nothing here recurses or holds more than a few descriptors, every folder is opened from the top with no link followed on
+//! the way, and what cannot be looked at is said, never passed over.
+
+use std::io::{Error, ErrorKind, Result};
+use std::path::Path;
+
+/// The longest path under the top that is walked: what the system takes in one call.
+pub(super) const PATH_BYTES: usize = 4095;
+/// The most entries a walk looks at, and the most it holds of the paths of folders it has yet to open.
+const ENTRIES: usize = 1_000_000;
+const PENDING_BYTES: usize = 64 * 1024 * 1024;
+
+/// What a walk meets.
+pub(super) enum Met<'a> {
+    /// A file, folder, link or anything else, by its path under the top and its name in the folder it is in.
+    Entry(&'a Entry<'a>),
+    /// A folder that cannot be listed: no right to, or its path is too long.
+    Shut(&'a [u8]),
+    /// More entries than a walk looks at: it ends here.
+    TooMany,
+}
+
+#[cfg(unix)]
+pub(super) use unix::*;
+
+#[cfg(unix)]
+mod unix {
+    use std::ffi::{CStr, CString};
+    use std::fs::File;
+    use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
+    use std::os::unix::ffi::OsStrExt;
+
+    use rustix::fs::{
+        fchmod, fstat, openat, renameat, statat, unlinkat, AtFlags, Dir, FileType, Mode, OFlags, Stat, CWD,
+    };
+    use rustix::io::Errno;
+
+    use super::{Error, ErrorKind, Met, Path, Result, ENTRIES, PATH_BYTES, PENDING_BYTES};
+
+    /// An entry of a walk.
+    pub(in super::super) struct Entry<'a> {
+        pub path: &'a [u8],
+        name: &'a CStr,
+        dir: BorrowedFd<'a>,
+        stat: Stat,
+    }
+
+    impl Entry<'_> {
+        fn kind(&self) -> FileType {
+            FileType::from_raw_mode(self.stat.st_mode)
+        }
+
+        pub(in super::super) fn is_dir(&self) -> bool {
+            self.kind() == FileType::Directory
+        }
+
+        pub(in super::super) fn is_file(&self) -> bool {
+            self.kind() == FileType::RegularFile
+        }
+
+        /// Where a link leads; `None` for anything else.
+        pub(in super::super) fn link(&self) -> Option<std::path::PathBuf> {
+            if self.kind() != FileType::Symlink {
+                return None;
+            }
+            let to = rustix::fs::readlinkat(self.dir, self.name, Vec::new()).ok()?;
+            Some(std::ffi::OsStr::from_bytes(to.to_bytes()).into())
+        }
+
+        /// Its permissions, with the bits that run it as another user.
+        #[allow(clippy::unnecessary_cast)] // another width on another system
+        pub(in super::super) fn mode(&self) -> u32 {
+            self.stat.st_mode as u32 & 0o7777
+        }
+
+        pub(in super::super) fn size(&self) -> u64 {
+            u64::try_from(self.stat.st_size).unwrap_or(0)
+        }
+
+        /// What it takes on the disk: at least half a kilobyte, so files with nothing in them count.
+        pub(in super::super) fn bytes(&self) -> u64 {
+            u64::try_from(self.stat.st_blocks)
+                .unwrap_or(0)
+                .saturating_mul(512)
+                .max(512)
+        }
+
+        /// The file itself, when it still is one.
+        pub(in super::super) fn open(&self) -> Option<File> {
+            plain_file(openat(self.dir, self.name, FILE, Mode::empty()).ok()?).ok()
+        }
+
+        pub(in super::super) fn modified(&self) -> Option<std::time::SystemTime> {
+            self.open()?.metadata().ok()?.modified().ok()
+        }
+    }
+
+    const FOLDER: OFlags = OFlags::RDONLY
+        .union(OFlags::DIRECTORY)
+        .union(OFlags::NOFOLLOW)
+        .union(OFlags::CLOEXEC);
+    /// Not blocking, so a pipe with no writer is not waited for.
+    const FILE: OFlags = OFlags::RDONLY
+        .union(OFlags::NOFOLLOW)
+        .union(OFlags::NONBLOCK)
+        .union(OFlags::CLOEXEC);
+
+    fn plain_file(fd: OwnedFd) -> Result<File> {
+        let file = File::from(fd);
+        if file.metadata()?.is_file() {
+            Ok(file)
+        } else {
+            Err(Error::new(ErrorKind::InvalidInput, "not a plain file"))
+        }
+    }
+
+    /// Open `path` under `top` with no link followed on the way ("" is the top itself).
+    fn open_under(top: BorrowedFd<'_>, path: &[u8], flags: OFlags) -> std::result::Result<OwnedFd, Errno> {
+        let path = if path.is_empty() { b".".as_slice() } else { path };
+        #[cfg(target_os = "linux")]
+        {
+            use rustix::fs::{openat2, ResolveFlags};
+            let within = ResolveFlags::BENEATH | ResolveFlags::NO_SYMLINKS;
+            match openat2(top, path, flags, Mode::empty(), within) {
+                // a kernel or a sandbox without it: a folder at a time below
+                Err(Errno::NOSYS | Errno::PERM) => {}
+                answer => return answer,
+            }
+        }
+        if path.len() > PATH_BYTES {
+            return Err(Errno::NAMETOOLONG);
+        }
+        let mut parts = path.split(|byte| *byte == b'/').peekable();
+        let mut at: Option<OwnedFd> = None;
+        while let Some(part) = parts.next() {
+            if part == b".." {
+                return Err(Errno::INVAL);
+            }
+            let from = at.as_ref().map_or(top, AsFd::as_fd);
+            let flags = if parts.peek().is_some() { FOLDER } else { flags };
+            at = Some(openat(from, part, flags, Mode::empty())?);
+        }
+        at.ok_or(Errno::NOENT)
+    }
+
+    fn open_top(dir: &Path) -> std::result::Result<OwnedFd, Errno> {
+        openat(CWD, dir, FOLDER, Mode::empty())
+    }
+
+    /// Meet everything under `dir`, until `meets` answers false. What goes away meanwhile is no matter.
+    ///
+    /// # Errors
+    ///
+    /// When `dir` itself is not there.
+    pub(in super::super) fn walk(dir: &Path, meets: &mut dyn FnMut(Met<'_>) -> bool) -> Result<()> {
+        let top = match open_top(dir) {
+            Ok(top) => top,
+            Err(Errno::ACCESS) => {
+                meets(Met::Shut(b""));
+                return Ok(());
+            }
+            Err(err) => return Err(err.into()),
+        };
+        let mut pending: Vec<Vec<u8>> = vec![Vec::new()];
+        let (mut held, mut seen) = (0usize, 0usize);
+        while let Some(path) = pending.pop() {
+            held -= path.len();
+            let listing = open_under(top.as_fd(), &path, FOLDER).and_then(|fd| Ok((Dir::read_from(&fd)?, fd)));
+            let (mut entries, folder) = match listing {
+                Ok(listing) => listing,
+                Err(Errno::NOENT | Errno::NOTDIR | Errno::LOOP) => continue,
+                Err(_) => {
+                    if meets(Met::Shut(&path)) {
+                        continue;
+                    }
+                    return Ok(());
+                }
+            };
+            while let Some(entry) = entries.read() {
+                let Ok(entry) = entry else {
+                    if !meets(Met::Shut(&path)) {
+                        return Ok(());
+                    }
+                    break;
+                };
+                let name = entry.file_name();
+                if matches!(name.to_bytes(), b"." | b"..") {
+                    continue;
+                }
+                let Ok(stat) = statat(&folder, name, AtFlags::SYMLINK_NOFOLLOW) else {
+                    continue;
+                };
+                seen += 1;
+                if seen > ENTRIES || held > PENDING_BYTES {
+                    meets(Met::TooMany);
+                    return Ok(());
+                }
+                let mut below = path.clone();
+                if !below.is_empty() {
+                    below.push(b'/');
+                }
+                below.extend_from_slice(name.to_bytes());
+                let entry = Entry {
+                    path: &below,
+                    name,
+                    dir: folder.as_fd(),
+                    stat,
+                };
+                if !meets(Met::Entry(&entry)) {
+                    return Ok(());
+                }
+                if entry.is_dir() {
+                    held += below.len();
+                    pending.push(below);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// The plain file at `path` under `dir`, no link followed on the way.
+    ///
+    /// # Errors
+    ///
+    /// When it is not there, is something else, or cannot be read.
+    pub(in super::super) fn open_file(dir: &Path, path: &str) -> Result<File> {
+        plain_file(open_under(open_top(dir)?.as_fd(), path.as_bytes(), FILE)?)
+    }
+
+    /// The bytes free to this user where `dir` is.
+    pub(in super::super) fn free_bytes(dir: &Path) -> Option<u64> {
+        let room = rustix::fs::statvfs(dir).ok()?;
+        Some(room.f_bavail.saturating_mul(room.f_frsize))
+    }
+
+    /// The bytes of the files on `dir`'s disk that the processes of container `id` hold open and have taken out of their
+    /// folders, so that no walk meets them. 0 where the system does not say (only Linux does, of processes this user may
+    /// look at).
+    pub(in super::super) fn unlinked_bytes(dir: &Path, id: &str) -> u64 {
+        use std::os::unix::fs::MetadataExt;
+        let Ok(disk) = std::fs::metadata(dir).map(|meta| meta.dev()) else {
+            return 0;
+        };
+        let mut files = std::collections::BTreeMap::new();
+        for process in std::fs::read_dir("/proc").into_iter().flatten().flatten() {
+            let number = process.file_name();
+            if !number.to_string_lossy().bytes().all(|byte| byte.is_ascii_digit()) {
+                continue;
+            }
+            let process = process.path();
+            if !std::fs::read_to_string(process.join("cgroup")).is_ok_and(|groups| groups.contains(id)) {
+                continue;
+            }
+            for open in std::fs::read_dir(process.join("fd")).into_iter().flatten().flatten() {
+                if let Ok(meta) = std::fs::metadata(open.path()) {
+                    if meta.is_file() && meta.nlink() == 0 && meta.dev() == disk {
+                        files.insert(meta.ino(), meta.blocks().saturating_mul(512));
+                    }
+                }
+            }
+        }
+        files.values().sum()
+    }
+
+    /// Open folder `name` of `dir`, which a run may have shut to its owner: it is opened to this user first.
+    fn open_own(dir: BorrowedFd<'_>, name: &CStr) -> std::result::Result<OwnedFd, Errno> {
+        let all = Mode::RWXU;
+        let folder = match openat(dir, name, FOLDER, Mode::empty()) {
+            Err(Errno::ACCESS) => {
+                let_in(dir, name)?;
+                openat(dir, name, FOLDER, Mode::empty())?
+            }
+            opened => opened?,
+        };
+        if !Mode::from_raw_mode(fstat(&folder)?.st_mode).contains(all) {
+            fchmod(&folder, all)?;
+        }
+        Ok(folder)
+    }
+
+    /// Give this user every right to folder `name` of `dir`, never to what a link there leads to.
+    fn let_in(dir: BorrowedFd<'_>, name: &CStr) -> std::result::Result<(), Errno> {
+        #[cfg(target_os = "linux")]
+        {
+            use std::os::fd::AsRawFd;
+            use std::os::unix::fs::PermissionsExt;
+            let folder = openat(
+                dir,
+                name,
+                OFlags::PATH | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+                Mode::empty(),
+            )?;
+            let itself = format!("/proc/self/fd/{}", folder.as_raw_fd());
+            std::fs::set_permissions(itself, std::fs::Permissions::from_mode(0o700))
+                .map_err(|err| Errno::from_io_error(&err).unwrap_or(Errno::ACCESS))
+        }
+        #[cfg(not(target_os = "linux"))]
+        rustix::fs::chmodat(dir, name, Mode::RWXU, AtFlags::SYMLINK_NOFOLLOW)
+    }
+
+    /// Delete `dir` with everything in it. The folders in a folder are moved up to the top before it goes, so no depth takes
+    /// more of the stack, of the descriptors or of a path's length than one level does.
+    ///
+    /// # Errors
+    ///
+    /// When something in it stays.
+    pub(in super::super) fn remove(dir: &Path) -> Result<()> {
+        let name = CString::new(dir.as_os_str().as_bytes())?;
+        let top = open_own(CWD, &name)?;
+        let mut moved = 0u64;
+        loop {
+            let (mut left, mut gone) = (0usize, 0usize);
+            let mut why = None;
+            let mut entries = Dir::read_from(&top)?;
+            while let Some(entry) = entries.read() {
+                let entry = entry?;
+                if matches!(entry.file_name().to_bytes(), b"." | b"..") {
+                    continue;
+                }
+                left += 1;
+                match remove_level(top.as_fd(), entry.file_name(), &mut moved) {
+                    Ok(()) | Err(Errno::NOENT) => gone += 1,
+                    // a listing may miss what is added or taken while it is read: the next look at it finds that
+                    Err(Errno::NOTEMPTY | Errno::EXIST) => gone += 1,
+                    Err(err) => why = Some(err),
+                }
+            }
+            if left == 0 {
+                return std::fs::remove_dir(dir);
+            }
+            if gone == 0 {
+                return Err(why.unwrap_or(Errno::NOTEMPTY).into());
+            }
+        }
+    }
+
+    fn is_folder(dir: BorrowedFd<'_>, name: &CStr) -> std::result::Result<bool, Errno> {
+        let stat = statat(dir, name, AtFlags::SYMLINK_NOFOLLOW)?;
+        Ok(FileType::from_raw_mode(stat.st_mode) == FileType::Directory)
+    }
+
+    /// Delete `name` of `top`: when it is a folder, its files with it, and its folders moved to `top`.
+    fn remove_level(top: BorrowedFd<'_>, name: &CStr, moved: &mut u64) -> std::result::Result<(), Errno> {
+        if !is_folder(top, name)? {
+            return unlinkat(top, name, AtFlags::empty());
+        }
+        let folder = open_own(top, name)?;
+        let mut entries = Dir::read_from(&folder)?;
+        while let Some(entry) = entries.read() {
+            let entry = entry?;
+            let inner = entry.file_name();
+            if matches!(inner.to_bytes(), b"." | b"..") {
+                continue;
+            }
+            if !is_folder(folder.as_fd(), inner)? {
+                unlinkat(&folder, inner, AtFlags::empty())?;
+            } else if unlinkat(&folder, inner, AtFlags::REMOVEDIR).is_err() {
+                move_up(folder.as_fd(), inner, top, moved)?;
+            }
+        }
+        drop(entries);
+        unlinkat(top, name, AtFlags::REMOVEDIR)
+    }
+
+    /// Move folder `name` of `from` to `top`, under a name nothing there has.
+    fn move_up(
+        from: BorrowedFd<'_>,
+        name: &CStr,
+        top: BorrowedFd<'_>,
+        moved: &mut u64,
+    ) -> std::result::Result<(), Errno> {
+        let mut opened = false;
+        loop {
+            *moved += 1;
+            match renameat(from, name, top, format!(".moqui-removed-{moved}")) {
+                Err(Errno::EXIST | Errno::NOTEMPTY | Errno::NOTDIR) => {}
+                // a folder that is moved is written, for its `..`
+                Err(Errno::ACCESS) if !opened => {
+                    opened = true;
+                    let_in(from, name)?;
+                }
+                answer => return answer,
+            }
+        }
+    }
+}
+
+// No container writes the server's disk where these are asked, but the copies are made and deleted there too.
+#[cfg(not(unix))]
+pub(super) use other::*;
+
+#[cfg(not(unix))]
+mod other {
+    use std::fs::{File, Metadata};
+
+    use super::{Error, ErrorKind, Met, Path, Result, ENTRIES, PATH_BYTES, PENDING_BYTES};
+
+    pub(in super::super) struct Entry<'a> {
+        pub path: &'a [u8],
+        at: &'a Path,
+        meta: Metadata,
+    }
+
+    impl Entry<'_> {
+        pub(in super::super) fn is_dir(&self) -> bool {
+            self.meta.is_dir()
+        }
+
+        pub(in super::super) fn is_file(&self) -> bool {
+            self.meta.is_file()
+        }
+
+        pub(in super::super) fn link(&self) -> Option<std::path::PathBuf> {
+            std::fs::read_link(self.at).ok()
+        }
+
+        pub(in super::super) fn mode(&self) -> u32 {
+            0o644
+        }
+
+        pub(in super::super) fn size(&self) -> u64 {
+            self.meta.len()
+        }
+
+        pub(in super::super) fn bytes(&self) -> u64 {
+            self.meta.len().max(512)
+        }
+
+        pub(in super::super) fn open(&self) -> Option<File> {
+            File::open(self.at).ok()
+        }
+
+        pub(in super::super) fn modified(&self) -> Option<std::time::SystemTime> {
+            self.meta.modified().ok()
+        }
+    }
+
+    pub(in super::super) fn walk(dir: &Path, meets: &mut dyn FnMut(Met<'_>) -> bool) -> Result<()> {
+        std::fs::symlink_metadata(dir)?;
+        let mut pending = vec![dir.to_path_buf()];
+        let (mut held, mut seen) = (0usize, 0usize);
+        while let Some(at) = pending.pop() {
+            let name = |path: &Path| {
+                let relative = path.strip_prefix(dir).unwrap_or(path);
+                relative.to_string_lossy().replace('\\', "/")
+            };
+            held = held.saturating_sub(at.as_os_str().len());
+            let Ok(entries) = std::fs::read_dir(&at) else {
+                if meets(Met::Shut(name(&at).as_bytes())) {
+                    continue;
+                }
+                return Ok(());
+            };
+            for entry in entries.flatten() {
+                let Ok(meta) = entry.metadata() else {
+                    continue;
+                };
+                let path = entry.path();
+                seen += 1;
+                if seen > ENTRIES || held > PENDING_BYTES {
+                    meets(Met::TooMany);
+                    return Ok(());
+                }
+                let folder = meta.is_dir();
+                let relative = name(&path);
+                let entry = Entry {
+                    path: relative.as_bytes(),
+                    at: &path,
+                    meta,
+                };
+                if !meets(Met::Entry(&entry)) {
+                    return Ok(());
+                }
+                if folder {
+                    held += path.as_os_str().len();
+                    pending.push(path);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    pub(in super::super) fn open_file(dir: &Path, path: &str) -> Result<File> {
+        if path.len() > PATH_BYTES {
+            return Err(Error::new(ErrorKind::InvalidInput, "its path is too long"));
+        }
+        let mut at = dir.to_path_buf();
+        for part in path.split('/') {
+            at.push(part);
+            if std::fs::symlink_metadata(&at)?.file_type().is_symlink() {
+                return Err(Error::new(ErrorKind::InvalidInput, "not a plain file"));
+            }
+        }
+        if std::fs::metadata(&at)?.is_file() {
+            File::open(at)
+        } else {
+            Err(Error::new(ErrorKind::InvalidInput, "not a plain file"))
+        }
+    }
+
+    pub(in super::super) fn free_bytes(_dir: &Path) -> Option<u64> {
+        None
+    }
+
+    pub(in super::super) fn unlinked_bytes(_dir: &Path, _id: &str) -> u64 {
+        0
+    }
+
+    pub(in super::super) fn remove(dir: &Path) -> Result<()> {
+        std::fs::remove_dir_all(dir)
+    }
+}

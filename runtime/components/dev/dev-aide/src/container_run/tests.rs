@@ -21,7 +21,7 @@ use moqui_lib::docker::fake::FakeEngine;
 
 use super::{
     copies_dir, engine_for, engine_sockets, find_container, follow, followed, labels, lock, set_phase, sweep, Bounds,
-    End, Engine, Followed, Line, LocalEngine, Phase, LABEL_CONVERSATION,
+    End, Engine, Followed, Line, LocalEngine, NoRoom, Phase, LABEL_CONVERSATION,
 };
 
 /// A fake engine as one of this machine's.
@@ -126,7 +126,10 @@ fn a_followed_run_is_held_to_its_time_and_its_folder() {
         timeout: hour,
         folder: Some((&scratch.0, 10_000)),
     };
-    assert_eq!(follow(&host, &id, "follow-2", &bounds, &mut || false), End::TooLarge);
+    assert_eq!(
+        follow(&host, &id, "follow-2", &bounds, &mut || false),
+        End::NoRoom(NoRoom::Past)
+    );
     assert_eq!(host.inspect(&id).unwrap().unwrap().status, "exited");
     let id = start("follow-3");
     let bounds = Bounds {
@@ -181,6 +184,9 @@ fn runs_wait_in_line_in_the_order_they_came() {
     let fourth = wait("fourth", &|| false);
     STOP.store(true, Ordering::SeqCst);
     assert_eq!(stopped.join().unwrap(), (false, vec![1]));
+    // one that panics while it is told leaves the line as well
+    let panicked = std::thread::spawn(|| LINE.turn(2, &|| false, &mut |_| panic!("told")).is_some());
+    assert!(panicked.join().is_err());
     drop(first);
     let (had, told) = third.join().unwrap();
     assert!(had);
@@ -249,4 +255,28 @@ fn a_conversations_runs_are_stopped_together() {
     let (engine, info) = find_container(both(), "found").unwrap().unwrap();
     assert_eq!((engine.engine, info.name.as_str()), (Engine::Docker, "found"));
     assert!(find_container(both(), "not-there").unwrap().is_none());
+}
+
+/// What a run writes where no walk meets it still stops it: a folder it shut, and here a disk with less free than a run may
+/// take.
+#[test]
+fn a_run_that_hides_what_it_writes_is_stopped() {
+    use std::os::unix::fs::PermissionsExt;
+    let scratch = crate::container_run::tree::tests::Scratch::new("hides");
+    let dir = scratch.0.join("run");
+    std::fs::create_dir_all(dir.join("shut")).unwrap();
+    assert_eq!(super::room(&dir, 1 << 20, "no-container"), Ok(()));
+    assert_eq!(super::room(&dir, u64::MAX, "no-container"), Err(NoRoom::DiskFull));
+    std::fs::set_permissions(dir.join("shut"), std::fs::Permissions::from_mode(0o311)).unwrap();
+    assert_eq!(super::room(&dir, 1 << 20, "no-container"), Err(NoRoom::Unmeasured));
+    // a file taken out of its folder while it is open, by this very process
+    let groups = std::fs::read_to_string("/proc/self/cgroup").unwrap_or_default();
+    if let Some(id) = groups.trim().rsplit('/').next().filter(|id| id.len() > 8) {
+        let file = std::fs::File::create(dir.join("gone")).unwrap();
+        std::io::Write::write_all(&mut &file, &[1; 3 << 20]).unwrap();
+        file.sync_all().unwrap();
+        std::fs::remove_file(dir.join("gone")).unwrap();
+        std::fs::set_permissions(dir.join("shut"), std::fs::Permissions::from_mode(0o700)).unwrap();
+        assert_eq!(super::room(&dir, 1 << 20, id), Err(NoRoom::Past));
+    }
 }

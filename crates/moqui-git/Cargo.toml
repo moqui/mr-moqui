@@ -44,6 +44,8 @@ zip = { workspace = true }
 rustix = { workspace = true, features = ["fs", "process"] }
 
 [dev-dependencies]
+# The fake container engine (src/ci/driver/docker_tests.rs).
+moqui-lib = { workspace = true, features = ["docker", "docker-fake"] }
 # moqui_core::testing, the in-memory entity facade the tests open; image (with heic) and xlsx for the file services' previews.
 moqui-core = { workspace = true, features = ["http", "test-support", "image", "heic", "xlsx"] }
 # The elFinder connector, whose git volume a test runs (run#ElFinderCommand).

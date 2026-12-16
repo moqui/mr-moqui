@@ -675,6 +675,9 @@ fn start_in_image(
     ) {
         return Err(LibError::new(why));
     }
+    if let Some(why) = container_run::root_refusal() {
+        return Err(LibError::new(why));
+    }
     if job.image.trim().is_empty() {
         return Err(LibError::new(format!("{}/{} names no image", job.pipeline, job.job)));
     }
@@ -799,7 +802,7 @@ fn follow(
         End::TimedOut => {
             set_phase(name, Phase::TimedOut);
         }
-        End::Exited(_) | End::OutOfMemory(_) | End::TooLarge => {
+        End::Exited(_) | End::OutOfMemory(_) | End::NoRoom(_) => {
             set_phase(name, Phase::Ended);
         }
     }
@@ -933,13 +936,18 @@ fn stop_local_run(
     if phase != Some(Phase::Starting) {
         lock(followed()).remove(&name);
         if let Some((engine, _)) = &found {
-            engine.host.remove(&name)?;
+            match engine.host.remove(&name) {
+                // the thread that follows it removes it too, and an engine refuses the second at once
+                Err(err) if phase == Some(Phase::Running) => tracing::debug!("Dev AIDE: {name}: {err}"),
+                removed => removed?,
+            }
         }
     }
     let mut out = Parameters::new();
     out.insert(
         "removed".into(),
-        Value::Bool(found.is_some() || phase == Some(Phase::Starting)),
+        // its thread may have removed the container first
+        Value::Bool(found.is_some() || phase.is_some_and(|phase| !matches!(phase, Phase::Failed(_)))),
     );
     Ok(out)
 }

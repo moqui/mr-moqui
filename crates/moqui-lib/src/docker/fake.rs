@@ -101,6 +101,8 @@ struct State {
     all_one_shot: bool,
     /// What the images say of their labels, by name.
     image_labels: BTreeMap<String, BTreeMap<String, String>>,
+    /// How many starts fail from now on.
+    failing_starts: usize,
     /// The containers removed, as they were.
     gone: BTreeMap<String, FakeContainer>,
     /// Every Podman secret made, deleted or not.
@@ -151,6 +153,11 @@ impl FakeEngine {
         let mut state = lock(&self.state);
         state.one_shot = (exit_code, log.to_string());
         state.all_one_shot = true;
+    }
+
+    /// The next `count` starts of a container fail, as a rootless Podman's do when two run at once.
+    pub fn starts_fail(&self, count: usize) {
+        lock(&self.state).failing_starts = count;
     }
 
     /// The label `name` of image `image`.
@@ -564,6 +571,10 @@ fn answer(state: &mut State, request: &FakeRequest) -> Answer {
         }
         ("POST", ["containers", reference, action]) => {
             let (one_shot, all_one_shot) = (state.one_shot.clone(), state.all_one_shot);
+            if *action == "start" && state.failing_starts > 0 {
+                state.failing_starts -= 1;
+                return message(500, "crun: can't get final child's PID from pipe: EOF");
+            }
             let Some(container) = find(state, reference) else {
                 return message(404, "No such container");
             };

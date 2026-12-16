@@ -796,9 +796,10 @@ What an agent's specs and commands run in, where Podman or Docker answers on thi
   podman/build.sh --agent-image --chromium --engine docker    # for Docker, where Podman is installed too
   ```
 
-  It is on this system's own release (Debian or Ubuntu), since the server's own `moqui` is mounted in it, read only, and
-  needs a glibc as new as the one it was built with: make it again after an upgrade of the system. On macOS and Windows the
-  server's `moqui` does not run there, so the image is `moqui-build`, when its `moqui` is of the server's version.
+  It is on this system's own release (on an older one than Debian 13 or Ubuntu 24.04, on those), since the server's own
+  `moqui` is mounted in it, read only, and needs a glibc as new as the one it was built with: make it again after an upgrade
+  of the system. On macOS and Windows the server's `moqui` does not run there, so the image is `moqui-build`, when its
+  `moqui` is of the server's version. A server that runs as root has none of this: a container never does.
 - **Settings** shows whether it is on, or what to do; **Check the image** starts the server's `moqui` in it, as the first run
   does.
 
@@ -1028,7 +1029,7 @@ The `dev-aide` conf element (the component's `MoquiConf.xml`; Settings stores so
 | `agent-image` | localhost/moqui-agent:latest | Its image |
 | `agent-run-memory-mb`, `agent-run-cpus`, `agent-run-pids` | 4096, 4, 1024 | Each agent's run; `/tmp` is in the memory and may take half of it |
 | `agent-run-timeout-minutes` | 10 | After which it is stopped |
-| `agent-run-disk-mb` | 4096 | The most its tree may take on the disk with what it writes there; one that grows past it is stopped |
+| `agent-run-disk-mb` | 4096 | The most its tree may take on the disk with what it writes there, and the least that must stay free there: past either it is stopped |
 | `agent-run-limit` | 4 | Agents' runs at once on the server; the others wait in line |
 | `hosted-max-deleted` | 2000 | The most files a delete of a hosted root's folder removes in its one commit; a folder with more is refused |
 

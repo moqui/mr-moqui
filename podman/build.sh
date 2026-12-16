@@ -73,6 +73,17 @@ if [ "$agent_image" -eq 1 ]; then
     # a release of its own for the base: the host's moqui runs in the image, so its glibc may not be older
     os_id=$(. /etc/os-release && printf %s "${ID:-}")
     os_version=$(. /etc/os-release && printf %s "${VERSION_ID:-}")
+    # an older release has other package names and no tzdata-legacy: the first that has these is the base there, whose glibc
+    # is newer than the host's, which the host's moqui runs on
+    case "$os_id" in
+        ubuntu) least=24.04 ;;
+        debian) least=13 ;;
+        *) least=$os_version ;;
+    esac
+    if [ -n "$os_version" ] && [ "$(printf '%s\n' "$least" "$os_version" | sort -V | head -1)" != "$least" ]; then
+        echo "The image's packages are of $os_id $least or newer: that is the base here, on $os_version." >&2
+        os_version=$least
+    fi
     case "$os_id:$os_version" in
         ubuntu:?*) base=docker.io/library/ubuntu:$os_version ;;
         debian:?*) base=docker.io/library/debian:$os_version-slim ;;
