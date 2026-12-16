@@ -414,9 +414,20 @@ fn handle(
     };
     // a presenter's content tab (plans/archive/Assist-Presenter.md §2.3, D22): every request of its web session runs in
     // the read fence, so whatever its account's groups allow, it writes nothing and reaches nothing outside
-    let _presenter_fence = user::session::presenter_mark()
-        .filter(|mark| mark.starts_with("content:"))
-        .map(|mark| crate::entity::fence::enter(format!("presenter {mark}")));
+    let mark = user::session::presenter_mark().filter(|mark| user::mark_only_reads(mark));
+    // a picture of a page as its user (docs/ai/Assist.md, "Screenshots") shows what their agents may see, and only now
+    let _picture = match mark.as_deref().filter(|mark| user::session::is_picture(mark)) {
+        Some(mark) => match picture_narrowing(mark) {
+            Ok(narrowed) => Some(narrowed),
+            Err(err) => {
+                let mut response = web::json_error(401, err.message());
+                stamp_http_log(&mut response);
+                return Ok(response);
+            }
+        },
+        None => None,
+    };
+    let _presenter_fence = mark.map(|mark| crate::entity::fence::enter(format!("presenter {mark}")));
     // A session that did not come with the request was made for it, and its token was never sent to the client.
     let new_session = presented.as_deref() != Some(guard.session_id().as_str());
     let scripts = factory.webapp_scripts();
@@ -1161,6 +1172,20 @@ fn attach_session(
 
 fn peek_token() -> Option<String> {
     user::session::peek_csrf_token()
+}
+
+/// The narrowing of a request of the web session that takes a picture, marked `mark`: what its user turned off for agents.
+/// Refused past the mark's time, when the session is signed out too.
+fn picture_narrowing(mark: &str) -> Result<user::withhold::WithheldGuard, Error> {
+    if user::session::picture_over(mark) {
+        user::logout_local()?;
+        return Err(Error::new("The time of this picture is over"));
+    }
+    let user_id = user::current_user_id()?
+        .filter(|id| !id.is_empty())
+        .ok_or_else(|| Error::new("This picture has no user"))?;
+    let withheld = user::withhold::load_withheld(&user_id)?;
+    Ok(user::withhold::scoped_withheld(Some(Arc::new(withheld))))
 }
 
 /// The login error, if any, and whether this request logged a user in from its own credentials

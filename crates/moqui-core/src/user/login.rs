@@ -495,6 +495,11 @@ fn authenticate(
 /// stored. The one row a minute also bounds what automation logging in with a key on every request writes; if those
 /// volumes grow, key logins may be recorded differently.
 fn save_history(user_id: &str, successful: bool) {
+    save_history_as(user_id, successful, None);
+}
+
+/// [`save_history`] of a sign-in that was not the person's own: `made_for` says what it was.
+fn save_history_as(user_id: &str, successful: bool, made_for: Option<&str>) {
     if user_id.is_empty() || !policy::login_history_store() {
         return;
     }
@@ -512,6 +517,9 @@ fn save_history(user_id: &str, successful: bool) {
         .filter(|id| !id.is_empty());
     if let Some(visit_id) = &visit_id {
         fields.insert("visitId".to_string(), Value::string(visit_id));
+    }
+    if let Some(made_for) = made_for {
+        fields.insert("madeFor".to_string(), Value::string(made_for));
     }
     let Some(factory) = ExecutionContext::with_current(|ctx| Arc::clone(ctx.factory())) else {
         tracing::warn!("UserLoginHistory create failed: no execution context");
@@ -1997,8 +2005,8 @@ pub const PRESENTER_KEY_SCOPE: &str = "presenter";
 /// How long a presenter's sign-in key may wait to be taken.
 const PRESENTER_KEY_MILLIS: i64 = 60_000;
 
-/// A one-time key that signs the presenter's browser in as `user_id` (a presenter profile's run-as or chat user), good
-/// for a minute: [`sign_in_presenter_key`] takes it once and marks the web session with `mark`
+/// A one-time key that signs a browser of the server's in as `user_id` (a presenter profile's run-as or chat user, or
+/// the user a page is pictured for, [`super::picture_mark`]), good for a minute: [`sign_in_presenter_key`] takes it once and marks the web session with `mark`
 /// ([`super::session::set_presenter_mark`]). The key itself is returned once and stored hashed.
 ///
 /// # Errors
@@ -2064,7 +2072,18 @@ pub fn sign_in_presenter_key(key: &str) -> Result<String, Error> {
     let Some(account) = find_user_id(&facade, &user_id)? else {
         return Err(refused_credential());
     };
-    recorded_login(&text_field(&account, "username"), false, Credential::Key)?;
+    // the server signs itself in here, so the history says what for
+    let made_for = if session::is_picture(&mark) {
+        "A screenshot for Assist"
+    } else {
+        "The Assist presenter"
+    };
+    let username = text_field(&account, "username");
+    let (known, result) = internal_login(&username, false, false, Address::Required, Credential::Key);
+    if let Some(user_id) = known {
+        save_history_as(&user_id, result.is_ok(), Some(made_for));
+    }
+    result?;
     session::set_presenter_mark(&mark);
     Ok(mark)
 }
