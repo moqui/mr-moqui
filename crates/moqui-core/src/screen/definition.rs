@@ -465,7 +465,9 @@ impl TransitionDef {
             Some(condition) => Condition::from_element(&condition, &format!("{label} condition"))?,
             None => None,
         };
-        let read_only = !has_actions || node.attribute_is("read-only", "true");
+        // A GET transition is a read: its parameters are on the URL and a link or another site may start it, so it is
+        // read-only whatever its attribute says (Big-Reviews1 A2-4).
+        let read_only = !has_actions || node.attribute_is("read-only", "true") || method == "get";
         let authz_explicit = node.attribute("authz-action").is_some_and(|text| !text.is_empty());
         let authz_action = match node.attribute("authz-action").filter(|text| !text.is_empty()) {
             Some(action) => action,

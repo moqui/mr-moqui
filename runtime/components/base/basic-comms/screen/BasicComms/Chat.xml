@@ -968,7 +968,7 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
         <default-response type="none"/>
     </transition>
-    <transition name="viewOnceFile" method="get">
+    <transition name="viewOnceFile" method="get" read-only="true">
         <actions><script><![CDATA[
             const out = ec.service.sync().name('org.moqui.chat.ChatExpiryServices.get#ViewOnceFile').parameter('chatAttachmentId', chatAttachmentId || '')
                     .requireNewTransaction(true).call() || {}

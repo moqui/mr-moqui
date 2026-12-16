@@ -415,8 +415,11 @@ along with this software (see the LICENSE.md file). If not, see
                 not one already in place.</xs:documentation></xs:annotation>
         </xs:attribute>
         <xs:attribute name="read-only" type="boolean" default="false">
-            <xs:annotation><xs:documentation>Declare that this transition does only read operations to skip the
-                check for insecure parameters.</xs:documentation></xs:annotation>
+            <xs:annotation><xs:documentation>Declare that this transition does only read operations. A read-only
+                transition is answered with its parameters on the URL and over http (the check for insecure
+                parameters is skipped), is not held for approval when an agent starts it, may be opened by Assist,
+                a link to it is an anchor, and its authz-action defaults to view. A transition with method="get"
+                is read-only whatever this says, and so is one with no actions.</xs:documentation></xs:annotation>
         </xs:attribute>
         <xs:attribute name="require-session-token" default="true" type="boolean"><xs:annotation><xs:documentation>
             If not false (default true) moquiSessionToken (from ec.web.sessionToken) must be passed to this

@@ -594,3 +594,41 @@ fn a_field_priority_is_a_form_list_fields_positive_integer() {
         file.unknown_attributes
     );
 }
+
+/// Big-Reviews1 A2-4: a read-only transition (`read-only="true"`, or `method="get"`, which implies it) whose single
+/// service writes by its verb is a failure, and so is an anchor link to a transition of the file with actions that is
+/// not read-only (answered 400 with its parameters on the URL); a read-only read, a hidden-form-link to a write, an
+/// anchor to a read-only or redirect-only transition, and a transition with two calls are not.
+#[test]
+fn a_read_only_write_and_an_anchor_to_a_write_are_failures() {
+    let text = r#"<screen>
+<transition name="getWrite" method="get"><service-call name="a.b.Services.update#Thing"/><default-response type="none"/></transition>
+<transition name="markedWrite" read-only="true"><actions><service-call name="create#a.b.Thing"/></actions><default-response type="none"/></transition>
+<transition name="read" read-only="true"><service-call name="a.b.Services.get#Thing"/><default-response type="none"/></transition>
+<transition name="two" read-only="true"><actions><service-call name="a.b.Services.get#Thing"/><service-call name="a.b.Services.send#Thing"/></actions><default-response type="none"/></transition>
+<transition name="write"><actions><service-call name="a.b.Services.check#Thing"/></actions><default-response url="."/></transition>
+<transition name="go"><default-response url="."/></transition>
+<widgets>
+    <link url="write" link-type="anchor-button" text="Check"/>
+    <link url="write" link-type="hidden-form-link" text="Check"/>
+    <link url="read" link-type="anchor" text="Read"/>
+    <link url="go" link-type="anchor" text="Go"/>
+    <link url="write" text="Auto"/>
+</widgets>
+</screen>"#;
+    let file = super::lint_screen_text(std::path::Path::new("Reads.xml"), text)
+        .unwrap()
+        .unwrap();
+    let lines: Vec<u32> = file.transition_reads.iter().map(|(line, _)| *line).collect();
+    assert_eq!(lines, [2, 3, 9], "{:?}", file.transition_reads);
+    assert!(
+        file.transition_reads[0].1.contains("update#Thing writes"),
+        "{:?}",
+        file.transition_reads
+    );
+    assert!(
+        file.transition_reads[2].1.contains("hidden-form-link"),
+        "{:?}",
+        file.transition_reads
+    );
+}

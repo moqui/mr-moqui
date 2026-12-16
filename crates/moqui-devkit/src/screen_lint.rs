@@ -280,6 +280,11 @@ pub struct FileReport {
     /// named control replaces the property on the form element, and the form does not render ([`scan_form_field_names`],
     /// BOSS PR-UI-041). A failure.
     pub shadowing_fields: Vec<(u32, String)>,
+    /// Transitions read as reads that are not, and links that make a write a GET ([`scan_transition_reads`],
+    /// Big-Reviews1 A2-4): a read-only transition (`read-only="true"` or `method="get"`) whose single service writes by
+    /// its verb, and an `anchor` or `anchor-button` link to a transition of the file with actions that is not read-only,
+    /// which the server answers 400 with its parameters on the URL. A failure.
+    pub transition_reads: Vec<(u32, String)>,
     /// Attributes the XSD does not define on their element (`<container condition>`), which the renderers ignore: the
     /// schema.unknown-attribute warning of `moqui check`. A warning, not a failure, as every schema finding is: the XSD
     /// may lag what the framework reads.
@@ -400,6 +405,9 @@ impl ScreenLintReport {
                      which the browser client reads, so the form does not render; rename the field",
                     file.path.display()
                 ));
+            }
+            for (line, detail) in &file.transition_reads {
+                out.push(format!("{}:{line} {detail}", file.path.display()));
             }
             for (line, error) in file.generated_errors.iter().chain(&file.template_errors) {
                 out.push(format!("{}:{line} {error}", file.path.display()));
@@ -772,6 +780,7 @@ fn scan_screen_text(
     crate::lint_hazards::refine(&root, &mut file);
     scan_client_context(&root, &mut file);
     scan_plain_screen_links(&root, &mut file);
+    scan_transition_reads(&root, &mut file);
     scan_form_field_names(&root, &mut file);
     scan_list_priorities(&root, &mut file);
     crate::shortcut_lint::scan(&root, &mut file.shortcut_findings);
@@ -943,6 +952,87 @@ fn scan_plain_screen_links(node: &MNode, file: &mut FileReport) {
             }
         }
         scan_plain_screen_links(&child, file);
+    }
+}
+
+/// The verbs of a service that writes by its name (Big-Reviews1 A2-4).
+const WRITING_VERBS: &[&str] = &["create", "update", "store", "delete", "send"];
+
+/// The verb of a service name: `a.b.Services.create#Thing` and `create#a.b.Thing` are `create`.
+fn service_verb(name: &str) -> &str {
+    let head = name.split_once('#').map_or(name, |(head, _)| head);
+    head.rsplit('.').next().unwrap_or(head)
+}
+
+/// [`FileReport::transition_reads`]: a read-only transition (`read-only="true"`, or `method="get"`, which implies it)
+/// whose single service (its `service-call`, or the one `service-call` of its actions) writes by its verb; and an
+/// `anchor` or `anchor-button` link whose url is a transition of this file with actions that is not read-only.
+fn scan_transition_reads(root: &MNode, file: &mut FileReport) {
+    let mut writes = BTreeSet::new();
+    for transition in root.children_named("transition") {
+        let name = transition.attribute("name").unwrap_or_default();
+        let mut calls = Vec::new();
+        collect_named(&transition, "service-call", &mut calls);
+        let has_actions = !calls.is_empty() || transition.first_named("actions").is_some();
+        let read_only = transition.attribute_is("read-only", "true")
+            || transition
+                .attribute("method")
+                .is_some_and(|method| method.eq_ignore_ascii_case("get"));
+        if has_actions && !read_only {
+            writes.insert(name.to_string());
+        }
+        if let [call] = calls.as_slice() {
+            let service = call.attribute("name").unwrap_or_default();
+            let verb = service_verb(&service);
+            if read_only && WRITING_VERBS.contains(&verb) {
+                file.transition_reads.push((
+                    transition.line(),
+                    format!(
+                        "transition {name} is read-only (read-only=\"true\" or method=\"get\") but its service {service} \
+                         writes: a GET with its parameters on the URL, which a link or another site may start, runs it"
+                    ),
+                ));
+            }
+        }
+    }
+    if !writes.is_empty() {
+        scan_write_anchors(root, &writes, file);
+    }
+}
+
+/// Each `link` under `node` of link-type `anchor` or `anchor-button` to one of `writes`, this file's transitions with
+/// actions that are not read-only.
+fn scan_write_anchors(node: &MNode, writes: &BTreeSet<String>, file: &mut FileReport) {
+    for child in node.child_iter() {
+        if child.has_name("link") {
+            let link_type = child.attribute("link-type").unwrap_or_default();
+            let url = child.attribute("url").unwrap_or_default();
+            let url_type = child.attribute("url-type").unwrap_or_default();
+            if matches!(link_type.as_str(), "anchor" | "anchor-button")
+                && matches!(url_type.as_str(), "" | "transition")
+                && writes.contains(url.as_str())
+            {
+                file.transition_reads.push((
+                    child.line(),
+                    format!(
+                        "<link url=\"{url}\" link-type=\"{link_type}\"> is a GET to a transition with actions that is not \
+                         read-only, which the server refuses with URL parameters: use link-type=\"hidden-form-link\" (a \
+                         POST), or mark the transition read-only if it only reads"
+                    ),
+                ));
+            }
+        }
+        scan_write_anchors(&child, writes, file);
+    }
+}
+
+/// The elements named `name` under `node`, at any depth.
+fn collect_named(node: &MNode, name: &str, out: &mut Vec<MNode>) {
+    for child in node.child_iter() {
+        if child.has_name(name) {
+            out.push(child.clone());
+        }
+        collect_named(&child, name, out);
     }
 }
 

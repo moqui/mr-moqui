@@ -226,7 +226,7 @@ impl Reads<'_> {
         let attribute = |key: &str| node.attribute(key).unwrap_or_default();
         let only = match name.as_str() {
             _ if WRITES.contains(&name.as_str()) => false,
-            "service-call" => reading_service(&attribute("name")) && !node.has_attribute("async"),
+            "service-call" => crate::service::define::reads_only(&attribute("name")) && !node.has_attribute("async"),
             // the text between the tags is looked at below; one in a file is not
             "script" => attribute("location").is_empty() && attribute("src").is_empty(),
             "render-mode" => node.children().iter().all(|text| {
@@ -334,13 +334,6 @@ fn join(path: &str, relative: &str) -> String {
     }
 }
 
-/// A service whose verb, or whose definition, only reads.
-fn reading_service(name: &str) -> bool {
-    let tail = name.rsplit('.').next().unwrap_or(name);
-    let verb = tail.split('#').next().unwrap_or(tail);
-    ["get", "find", "search"].contains(&verb) || crate::service::define::find(name).is_some_and(|def| def.read_only)
-}
-
 /// Whether a text for the browser is only markup: plain elements and Quasar's, with no handler and nothing of its own.
 fn only_markup(text: &str) -> bool {
     !HANDLER.is_match(text)
@@ -359,9 +352,9 @@ fn reading_script(text: &str, libraries: &mut Vec<String>) -> bool {
     let parts = EC
         .captures_iter(text)
         .all(|found| found.get(2).is_some_and(|part| EC_PARTS.contains(&part.as_str())));
-    let services = SERVICE
-        .captures_iter(text)
-        .filter(|call| reading_service(call.get(1).map_or("", |name| name.as_str())) && call.get(3).is_none());
+    let services = SERVICE.captures_iter(text).filter(|call| {
+        crate::service::define::reads_only(call.get(1).map_or("", |name| name.as_str())) && call.get(3).is_none()
+    });
     let named: Vec<String> = (LIBRARY.captures_iter(text).filter_map(|call| call.get(1)))
         .map(|location| location.as_str().to_string())
         .collect();
