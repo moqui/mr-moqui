@@ -196,7 +196,8 @@ impl Vision {
         let encoded = tower.go_on(encoding, turn.map(|turn| started + turn), watch)?;
         work.spent += started.elapsed();
         let Some(encoded) = encoded else { return Ok(None) };
-        if self.place == VisionPlace::Cpu {
+        // a small image's time is mostly not the tower's blocks, and says nothing of a large one's
+        if self.place == VisionPlace::Cpu && work.tokens >= PACE_TOKENS {
             let pace = work.spent.as_secs_f64() / cpu_seconds(work.tokens);
             *self.pace.lock().unwrap_or_else(PoisonError::into_inner) = pace;
         }
@@ -210,6 +211,9 @@ impl Vision {
         (self.place == VisionPlace::Cpu).then(|| cpu_seconds(tokens) * pace)
     }
 }
+
+/// The least image (of 640 by 480) whose time tells how long others take.
+const PACE_TOKENS: usize = 300;
 
 /// The seconds an image of `tokens` took on the reference box's CPU (plans/Qwen4-Local.md §8: 2 for 300 tokens, 7 for
 /// 1,000, 26 for 2,040).

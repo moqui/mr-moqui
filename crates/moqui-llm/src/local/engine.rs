@@ -2464,10 +2464,12 @@ fn run(
             });
         }
         let mut result = None;
+        let mut asked = false;
         for event in session.send(request) {
             match event {
                 Event::Chunk(chunk) => {
-                    if !on_chunk(chunk) {
+                    // said once: one for each piece still coming would fill the queue to the helper
+                    if !on_chunk(chunk) && !std::mem::replace(&mut asked, true) {
                         if ask {
                             session.ask_stop();
                         } else {
