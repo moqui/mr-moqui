@@ -581,7 +581,8 @@ agentSpec({
                 const said = [JSON.stringify(plan.arguments)].concat(wrote.map(textOf)).join("\n")
                 assert(/extend-entity/.test(said) && /screen-extend/.test(said), "the plan does not extend the entity and the screen")
                 assert(said.includes(SITE), "the plan does not name the site component")
-                assert(/run_specs|moq test|\.spec\.js/.test(said), "the plan names no test")
+                // a plain field needs no spec by the testing rules: the plan then says how it is checked
+                assert(/run_specs|moq test|\.spec\.js|\*?Tests?\b[^]*(check|verify|try_service)/i.test(said), "the plan does not say how it is tested")
                 assert(textOf(DETAIL_EXTEND) === (kept[DETAIL_EXTEND] || "") &&
                     !filesUnder(ENTITY_DIR).some((file) => /badge/i.test(textOf(file))), "a file was changed")
             },

@@ -200,7 +200,7 @@ impl Registry {
     ///
     /// # Errors
     ///
-    /// Returns an error when one of the three entities cannot be read at all.
+    /// Returns an error when one of the three entities of them cannot be read at all.
     pub fn load(conf: &LlmConf, facade: &EntityFacade) -> Result<Self, Error> {
         let mut registry = Self::from_conf(conf);
         let rows = |entity: &str| -> Result<Vec<EntityValue>, Error> {
@@ -215,6 +215,13 @@ impl Registry {
         registry.apply_endpoint_rows(&rows(LLM_ENDPOINT)?);
         registry.apply_model_rows(&rows(LLM_MODEL)?);
         registry.apply_binding_rows(&rows(LLM_FEATURE_BINDING)?);
+        // the verdicts only add to the models: without them each has its default
+        match rows(LLM_MODEL_CAPABILITY) {
+            Ok(rows) => registry.apply_vision_rows(&rows),
+            Err(error) => registry.problems.push(format!(
+                "the LlmModelCapability rows could not be read, so no vision verdict applies: {error}"
+            )),
+        }
         Ok(registry)
     }
 
@@ -420,12 +427,26 @@ impl Registry {
                 behavior.no_side_calls = !on;
             }
             set_some(&mut behavior.prompt_cache_key, flag_of(row, "promptCacheKey"));
+            set_some(&mut behavior.image_max_side, positive(row, "imageMaxSide"));
             set_some(
                 &mut model.chars_per_token,
                 decimal_of(row, "charsPerToken").and_then(|value| value.to_string().parse().ok()),
             );
             set_flag(&mut model.disabled, flag_of(row, "disabled"));
             self.models.insert(id, Model { conf: model, source });
+        }
+    }
+
+    /// The `vision` verdicts of the models: yes, or partly, is sent images.
+    fn apply_vision_rows(&mut self, rows: &[EntityValue]) {
+        for row in rows {
+            let verdict = text_of(row, "verdict").as_deref().and_then(Verdict::parse);
+            let model = text_of(row, "modelId").and_then(|id| self.models.get_mut(&id));
+            if let (Some("vision"), Some(verdict), Some(model)) =
+                (text_of(row, "capability").as_deref(), verdict, model)
+            {
+                model.conf.behavior.vision = Some(verdict != Verdict::No);
+            }
         }
     }
 
@@ -746,13 +767,14 @@ fn positive(row: &EntityValue, field: &str) -> Option<u32> {
 }
 
 /// The capabilities `probe#Model` checks.
-pub const CAPABILITIES: [&str; 6] = [
+pub const CAPABILITIES: [&str; 7] = [
     "tools",
     "parallel-tools",
     "json-schema",
     "streaming",
     "reasoning-replay",
     "prompt-caching",
+    "vision",
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

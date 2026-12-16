@@ -380,13 +380,20 @@ fn a_worker_is_never_wider_than_its_manager() {
         Some(Mode::Plan),
         vec![fake::Reply::text("The plan.")],
     );
-    fake::script(&bed.endpoint, vec![fake::Reply::text("I looked.")]);
+    fake::script(
+        &bed.endpoint,
+        vec![
+            tool_step("w1", "test_write", json!({"key": "plan-worker"})),
+            fake::Reply::text("I looked."),
+        ],
+    );
     let started = run::start_run(
         &bed.factory,
         &StartRequest {
             user_id: USER.to_string(),
             agent_id: "helper".to_string(),
             text: "Look at it".to_string(),
+            extra_caps: vec![TEST_CAP.to_string()],
             parent_run_id: Some(manager),
             ..StartRequest::default()
         },
@@ -395,8 +402,10 @@ fn a_worker_is_never_wider_than_its_manager() {
     run::wait_for(&bed.factory, &started.run_id, WAIT).unwrap();
     let child = run::load_run(&bed.facade, &started.run_id).unwrap().unwrap();
     assert_eq!(child.mode, Mode::Plan, "it starts in its manager's mode");
+    assert!(calls("plan-worker").is_empty(), "nor does it write");
+    assert!(sent(&bed).last().unwrap().1.contains("plan_mode"));
     assert!(
-        sent(&bed).last().unwrap().1.contains("is planning"),
+        sent(&bed).iter().any(|(_, text)| text.contains("is planning")),
         "a worker is told to answer, not to present a plan: {:?}",
         sent(&bed)
     );

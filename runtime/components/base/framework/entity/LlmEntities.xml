@@ -93,6 +93,8 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="promptCacheKey" type="text-indicator"><description>Y: a call sends its conversation's id as
             prompt_cache_key (a moqui-ml-helper serve, OpenAI); N: never; empty: the protocol's own (Responses sends
             it, Chat Completions does not)</description></field>
+        <field name="imageMaxSide" type="number-integer"><description>The long side of an image sent to the model, in
+            pixels; empty is 1568, and 2576 is the most (Claude 4.7 and later)</description></field>
         <field name="charsPerToken" type="number-decimal"/>
         <field name="disabled" type="text-indicator"/>
         <field name="lastUpdatedByUserId" type="id"/>
@@ -105,7 +107,7 @@ along with this software (see the LICENSE.md file). If not, see
 
     <entity entity-name="LlmModelCapability" package="moqui.llm" use="configuration" cache="true">
         <description>What a model can do: tools, parallel-tools, json-schema, streaming, reasoning-replay, prompt-caching,
-            vision (an administrator's verdict only: no request carries an image yet, so no probe asks).
+            vision (whether it is sent images; with no verdict a Claude model is and another is not).
             verdict is yes, no or partial; source is probe (probe#Model, with the request and answer as evidence), registry
             or admin. An admin's verdict is never replaced by a probe.</description>
         <field name="modelId" type="id" is-pk="true"/>

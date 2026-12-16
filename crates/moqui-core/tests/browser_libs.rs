@@ -124,7 +124,9 @@ fn the_manifest_licenses_are_the_reviewed_set() {
             // the map label fonts (Noto Sans from @fontsource/noto-sans)
             "mapfonts" => "OFL-1.1",
             // the TypeScript compiler of the dev-aide's type checker (plans/archive/design-dev-aide.md 5.4)
-            "tom-select" | "material-icons" | "material-symbols" | "pdfjs" | "typescript" => "Apache-2.0",
+            "tom-select" | "material-icons" | "material-symbols" | "typescript" => "Apache-2.0",
+            // with the OpenJPEG and PDFium JBIG2 decoders of scans (plans/archive/License-Review.md)
+            "pdfjs" => "Apache-2.0 AND BSD-2-Clause AND BSD-3-Clause",
             // Mermaid 12 bundles elkjs (EPL-2.0 OR GPL-3.0-or-later, taken as EPL-2.0; plans/archive/License-Review.md)
             "mermaid" => "MIT AND ISC AND BSD-3-Clause AND Apache-2.0 AND EPL-2.0",
             "dompurify" => "MPL-2.0 OR Apache-2.0",

@@ -44,7 +44,7 @@ const QUOTA: &str = "moqui.llm.LlmQuota";
 const EVAL_QUOTA: &str = "AGENT_EVAL_NO_LIMIT";
 
 /// The `LlmModel` fields a recording's model settings may set on the replay model.
-const SETTINGS: [&str; 14] = [
+const SETTINGS: [&str; 15] = [
     "tier",
     "contextWindow",
     "maxOutput",
@@ -59,6 +59,7 @@ const SETTINGS: [&str; 14] = [
     "reasoningReplay",
     "intentPrefilter",
     "compactHighPercent",
+    "imageMaxSide",
 ];
 
 /// How long the endpoint's host has to take a connection.
@@ -72,6 +73,8 @@ pub struct Target {
     pub settings: Json,
     /// The conf's `api-config` patch, when the protocol takes a seed (Chat Completions).
     pub seed_base: Option<Json>,
+    /// Whether it is sent images ([`crate::registry::Target::sees_images`]): a task that attaches one needs it.
+    pub sees: bool,
 }
 
 /// What [`live`] found.
@@ -122,6 +125,9 @@ pub fn live(factory: &ExecutionContextFactory, profile: &str) -> Result<Live, Er
         settings: settings(&model),
         seed_base: (endpoint.protocol == ProtocolId::ChatCompletions)
             .then(|| model.api_config.clone().unwrap_or_else(|| json!({}))),
+        sees: registry
+            .resolve_model(&model.id, ReasoningLevel::None)
+            .is_ok_and(|target| target.sees_images()),
     }))
 }
 
@@ -398,6 +404,7 @@ pub fn settings(model: &ModelConf) -> Json {
         },
         "intentPrefilter": if behavior.intent_hint { "hint" } else { "none" },
         "compactHighPercent": behavior.compact_high_percent,
+        "imageMaxSide": behavior.image_max_side,
     })
 }
 

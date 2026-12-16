@@ -369,6 +369,12 @@ pub struct ModelBehavior {
     /// prompt cache by (a `moqui-ml-helper serve`, OpenAI); `None` is the protocol's own: Responses sends it, Chat
     /// Completions does not (some servers of it refuse a field they do not know).
     pub prompt_cache_key: Option<bool>,
+    /// `image-max-side`: the long side of an image as sent, in pixels; `None` is 1568 ([`crate::images::DEFAULT_SIDE`]),
+    /// and 2576 the most ([`crate::images::STORED_SIDE`]).
+    pub image_max_side: Option<u32>,
+    /// The verdict on the model's `vision` capability (`LlmModelCapability`), an administrator's or a probe's; `None`
+    /// is none yet ([`crate::registry::Target::sees_images`]). The conf gives none.
+    pub vision: Option<bool>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -1232,6 +1238,7 @@ fn model_from(element: &MNode, problems: &mut Vec<String>) -> Result<ModelConf, 
             None
         }
     };
+    behavior.image_max_side = number(element, "image-max-side");
     model.chars_per_token = number(element, "chars-per-token");
     model.disabled = flag(element, "disabled", false);
     Ok(model)

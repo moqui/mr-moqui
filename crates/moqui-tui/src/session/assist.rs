@@ -23,6 +23,7 @@ use std::time::{Duration, Instant};
 use serde_json::Value;
 
 use super::{encode, shell, Intent, MenuAct, MenuEntry, Overlay, Prompt, PromptThen, Session, Timer};
+use crate::assist::plan;
 use crate::assist::settings::Settings;
 use crate::assist::state::{is_ended, is_paused, Effect, Follow};
 use crate::assist::{answered_error, error_text, Act, Area, Assist, Bootstrap, Card, Thread};
@@ -105,6 +106,11 @@ impl Session {
             }
             Key::Tab => {
                 self.assist.cycle(true);
+                return true;
+            }
+            // in the composer it is the mode's, for an agent that has modes; Tab goes on as before
+            Key::BackTab if area == Area::Composer && !self.assist.modes().is_empty() => {
+                self.next_mode();
                 return true;
             }
             Key::BackTab => {
@@ -196,7 +202,15 @@ impl Session {
             Some(Card::Approval(at)) => {
                 let card = self.assist.thread.approvals[at].clone();
                 let mut lines = vec![card.summary.clone()];
-                lines.extend(card.changes.iter().map(|change| {
+                let plan = card.plan.as_ref().map(|plan| {
+                    lines.push(plan.count());
+                    plan::choices(
+                        self.assist.for_assist(),
+                        plan.next.iter().any(|mode| mode == plan::AUTO),
+                    )
+                });
+                let changes = if plan.is_some() { &[][..] } else { &card.changes[..] };
+                lines.extend(changes.iter().map(|change| {
                     format!(
                         "{}: {} → {}",
                         change.label,
@@ -209,6 +223,7 @@ impl Session {
                         approval_id: card.approval_id,
                         lines,
                         can_edit: card.can_edit,
+                        plan,
                     }),
                     then: Then::Nothing,
                     at: 0,
@@ -287,9 +302,11 @@ impl Session {
             ("Tasks", Act::Tasks),
             ("Agent", Act::Agent),
             (follow, Act::Follow),
+            ("Mode", Act::Modes),
             ("Settings", Act::Settings),
         ]
         .into_iter()
+        .filter(|(_, act)| *act != Act::Modes || !self.assist.modes().is_empty())
         .map(|(label, act)| MenuEntry {
             label: label.to_string(),
             act: MenuAct::Assist(act),
@@ -355,6 +372,8 @@ impl Session {
                 };
                 self.set_message(text, false);
             }
+            Act::Modes => self.modes_menu(),
+            Act::Mode(mode) => self.choose_mode(&mode),
             Act::Settings => {
                 self.overlays
                     .push(Overlay::AssistSettings(Box::new(Settings::loading())));
@@ -474,10 +493,15 @@ impl Session {
     pub(super) fn assist_decide(&mut self, approval_id: &str, choice: &str) {
         let decision = match choice {
             "Approve" => "approve",
+            _ if plan::approves_with(choice).is_some() => "approve",
             "Edit in screen" => "edit",
-            "Reject" => {
+            "Reject" | plan::KEEP_PLANNING => {
                 self.overlays.push(Overlay::Prompt(Prompt {
-                    title: format!("Reject: what should {} do instead?", self.assist.agent_name()),
+                    title: if choice == plan::KEEP_PLANNING {
+                        "Keep planning: what should change in the plan?".to_string()
+                    } else {
+                        format!("Reject: what should {} do instead?", self.assist.agent_name())
+                    },
                     text: String::new(),
                     then: PromptThen::AssistReject(approval_id.to_string()),
                 }));
@@ -488,6 +512,9 @@ impl Session {
         let mut params = self.assist_ids();
         params.insert("approvalId".to_string(), approval_id.to_string());
         params.insert("decision".to_string(), decision.to_string());
+        if let Some(mode) = plan::approves_with(choice) {
+            params.insert("mode".to_string(), mode.to_string());
+        }
         self.assist_call(&format!("decide:{approval_id}"), "decide", "post", params);
     }
 
@@ -627,7 +654,13 @@ impl Session {
 
     // ---- the calls ----
 
-    fn assist_call(&mut self, lane: &str, call: &str, method: &str, mut parameters: BTreeMap<String, String>) {
+    pub(super) fn assist_call(
+        &mut self,
+        lane: &str,
+        call: &str,
+        method: &str,
+        mut parameters: BTreeMap<String, String>,
+    ) {
         // a decision carries the decider ticket while one holds, and is kept to send again should it be refused for
         // want of one (over `moqui tui --server`, plans/archive/LLM-A2A-Assist2.md AS18)
         if matches!(call, "decide" | "submitted" | "returnHandoff") {
@@ -704,9 +737,13 @@ impl Session {
     }
 
     /// Send a message: a new conversation's first, or the next of this one (queued while its run works).
-    fn assist_send(&mut self, text: &str) {
+    pub(super) fn assist_send(&mut self, text: &str) {
         let text = text.trim();
         if text.is_empty() {
+            return;
+        }
+        if let Some(command) = plan::Command::of(text) {
+            self.run_command(command);
             return;
         }
         let max = self.assist.bootstrap.as_ref().map_or(64000, |boot| boot.max_chars);
@@ -725,6 +762,12 @@ impl Session {
             ("surface".to_string(), "tui".to_string()),
             ("state".to_string(), self.page_state()),
         ]);
+        // a mode chosen before the first message goes with it, and /plan's with its text
+        if self.assist.thread.mode_untold() {
+            let mode = self.assist.thread.mode().to_string();
+            params.insert("mode".to_string(), mode.clone());
+            self.assist.thread.mode_told = mode;
+        }
         let conversation = self.assist.thread.conversation_id.clone();
         if conversation.is_empty() {
             let agent = if self.assist.agent_id.is_empty() {
@@ -805,6 +848,10 @@ impl Session {
                 }
                 if let Some(message_id) = lane.strip_prefix("turn:") {
                     self.assist.thread.turn_failed(message_id, &error);
+                    self.assist.thread.mode_told.clear();
+                }
+                if lane == "mode" {
+                    self.mode_refused();
                 }
                 if lane == "bootstrap" {
                     self.assist.bootstrap = Some(Bootstrap {
@@ -848,10 +895,15 @@ impl Session {
             "turn" => {
                 let message_id = lane.strip_prefix("turn:").unwrap_or_default();
                 self.assist.thread.turn_answered(message_id, &value, &client);
+                self.tell_mode();
                 self.assist_poll(true);
             }
             "conversation" => {
+                let chosen = self.mode_on_its_way();
                 self.assist.thread.snapshot(&value, &client);
+                if let Some(mode) = chosen {
+                    self.assist.thread.mode = mode;
+                }
                 self.assist.card_at = 0;
                 self.assist.scroll = 0;
                 self.assist_poll(false);
@@ -882,6 +934,10 @@ impl Session {
                     self.set_message("Stopped.".to_string(), false);
                 }
                 self.assist_poll(true);
+            }
+            "mode" => {
+                let mode = shell::json_text(&value, "mode");
+                self.assist.thread.mode_is(&mode);
             }
             "follow" | "context" => {
                 if let Some(follow) = value.get("follow").filter(|follow| follow.is_object()) {
@@ -988,6 +1044,12 @@ impl Session {
         let run = shell::json_text(&push.message, "runId");
         let known = !run.is_empty() && self.assist.thread.runs.contains_key(&run);
         if conversation != id && !known {
+            return;
+        }
+        if shell::json_text(&push.message, "event") == "mode.chosen" {
+            if self.mode_on_its_way().is_none() {
+                self.assist.thread.mode_is(&shell::json_text(&push.message, "mode"));
+            }
             return;
         }
         if self.assist.thread.active_run.is_some() && (known || run.is_empty()) {

@@ -40,6 +40,7 @@ mod extras;
 pub mod files;
 mod history;
 mod mode;
+pub(crate) mod pictures;
 pub mod prompts;
 pub(crate) mod read;
 pub(crate) use read::surface_agents;

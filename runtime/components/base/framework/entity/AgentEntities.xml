@@ -575,7 +575,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="artifactId" type="id" is-pk="true"/>
         <field name="runId" type="id"/>
         <field name="conversationId" type="id"/>
-        <field name="artifactKind" type="text-short"><description>response, canvas, file, report or plan (an
+        <field name="artifactKind" type="text-short"><description>response, canvas, file, image, report or plan (an
             agent's plan: its text, then {summary, steps, status, file}; docs/ai/Assist.md, Plans)</description></field>
         <field name="artifactName" type="text-medium"/>
         <field name="description" type="text-long"/>
@@ -769,9 +769,9 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="maxRunsPerDay" type="number-integer"/>
         <field name="maxConcurrent" type="number-integer"/>
         <field name="approvalHold" type="text-indicator"/>
-        <field name="runtimeModeEnumId" type="id"><description>The runtime mode of the runs it starts</description></field>
-        <field name="interactionModeEnumId" type="id"><description>The interaction mode of the runs it
-            starts</description></field>
+        <field name="runtimeModeEnumId" type="id"><description>For the threads of Agent Code's
+            triggers; a run of an agent of this runtime does not read it and works in Manual</description></field>
+        <field name="interactionModeEnumId" type="id"><description>As runtimeModeEnumId</description></field>
         <field name="failureLimit" type="number-integer"/>
         <field name="failureCount" type="number-integer"/>
         <field name="breakerState" type="text-short"/>

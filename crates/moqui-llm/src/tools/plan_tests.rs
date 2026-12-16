@@ -16,7 +16,7 @@
 
 use serde_json::{json, Value as Json};
 
-use super::{of_conversation, undecided, Presented, NAME};
+use super::{context_lines, of_conversation, Presented, NAME};
 use crate::approval::mode::{self, Mode};
 use crate::approval::plan_tests::{bed, choose, say, sent, tool_step, Bed, USER, WAIT};
 use crate::approval::{self, Channel, DecideError, Decider, Decision, TargetKind};
@@ -157,6 +157,111 @@ fn an_approved_plan_ends_planning_and_approves_no_write() {
     );
 }
 
+/// A plan of something else is a plan of its own: the undecided one before it stays undecided and can be read and
+/// presented by its title, until one that says so takes its place.
+#[test]
+fn a_second_plan_leaves_an_undecided_one() {
+    let bed = bed("second-plan");
+    let _entered = bed.ctx.enter();
+    let mut conversation: Option<String> = None;
+    let mut present = |arguments: Json| {
+        let (run_id, id, _) = say(
+            &bed,
+            conversation.as_deref(),
+            "Plan it",
+            Some(Mode::Plan),
+            vec![tool_step("p1", NAME, arguments)],
+        );
+        let card = waiting(&bed, &run_id);
+        run::cancel_run(&bed.factory, &run_id, Some(USER)).unwrap();
+        run::wait_for(&bed.factory, &run_id, WAIT).unwrap();
+        conversation = Some(id.clone());
+        (id, card)
+    };
+    let (conversation_id, _) = present(plan("Dates"));
+    present(plan("Prices"));
+    let lines = context_lines(&bed.facade, &conversation_id);
+    assert!(
+        lines.len() == 2 && lines[0].contains("\"Prices\"") && lines[1].contains("\"Dates\""),
+        "{lines:?}"
+    );
+    let (_, card) = present(json!({"action": "again", "plan": "dates"}));
+    assert_eq!(card.args["title"], "Dates");
+    let mut other = plan("Other prices");
+    other["replaces"] = json!("Prices");
+    present(other);
+    let lines = context_lines(&bed.facade, &conversation_id);
+    assert!(
+        lines.len() == 2 && lines[0].contains("\"Other prices\"") && lines[1].contains("\"Dates\""),
+        "{lines:?}"
+    );
+}
+
+/// An edit of the card that is no plan, or moves it to another file, is refused while the card still waits: Plan stays on.
+/// Sent back once the user turned Plan off, the plan is not asked for again. Approved, it is read in every mode.
+#[test]
+fn a_plan_is_decided_as_it_reads() {
+    let bed = bed("decided-plan");
+    let _entered = bed.ctx.enter();
+    let (run_id, conversation_id, _) = say(
+        &bed,
+        None,
+        "Move the dates",
+        Some(Mode::Plan),
+        vec![
+            tool_step("p1", NAME, plan("Dates")),
+            tool_step("d1", NAME, json!({"action": "done", "step": 1})),
+            tool_step("r1", NAME, json!({"action": "read"})),
+            fake::Reply::text("Going on."),
+        ],
+    );
+    let card = waiting(&bed, &run_id);
+    let mut moved = card.args.clone();
+    moved["file"] = json!("component://other/plan/X.md");
+    for edited in [json!({"title": "x", "steps": []}), moved] {
+        let refused = decide(
+            &bed,
+            &card.approval_id,
+            Decision::Approve {
+                arguments: Some(edited),
+            },
+        );
+        assert!(
+            matches!(&refused, Err(DecideError::Refused(why)) if why.contains("was not approved")),
+            "{refused:?}"
+        );
+        assert_eq!(mode_now(&bed, &run_id), Mode::Plan);
+    }
+    decide(&bed, &card.approval_id, Decision::Approve { arguments: None }).unwrap();
+    assert_eq!(run::wait_for(&bed.factory, &run_id, WAIT).unwrap(), RunState::Completed);
+    let read = sent(&bed).last().unwrap().1.clone();
+    assert!(
+        read.contains("1. Change order 1 (done)\n2. Change order 2") && read.contains("Orders 1 and 2."),
+        "{read}"
+    );
+    let lines = context_lines(&bed.facade, &conversation_id);
+    assert!(
+        lines[0].starts_with("plan approved: \"Dates\"") && lines[0].contains("1 of 2"),
+        "{lines:?}"
+    );
+
+    let (next, _, _) = say(
+        &bed,
+        Some(&conversation_id),
+        "Plan the prices",
+        Some(Mode::Plan),
+        vec![tool_step("p2", NAME, plan("Prices")), fake::Reply::text("As you say.")],
+    );
+    let card = waiting(&bed, &next);
+    choose(&bed, &conversation_id, Mode::Manual);
+    let feedback = "Just change order 1".to_string();
+    decide(&bed, &card.approval_id, Decision::Reject { feedback }).unwrap();
+    assert_eq!(run::wait_for(&bed.factory, &next, WAIT).unwrap(), RunState::Completed);
+    assert!(sent(&bed)
+        .iter()
+        .any(|(_, text)| text.contains("turned Plan off") && text.contains("order 1")));
+}
+
 /// The user's edits of the plan are what is approved, and the model reads them.
 #[test]
 fn an_edited_plan_is_the_one_approved() {
@@ -259,8 +364,11 @@ fn a_plan_outlives_its_approval() {
     assert_eq!(expired.status, approval::ApprovalStatus::Expired);
     assert_eq!(of_conversation(&bed.facade, &conversation_id)["status"], "expired");
     assert_eq!(mode_now(&bed, &run_id), Mode::Plan);
-    let line = undecided(&bed.facade, &conversation_id).unwrap();
-    assert!(line.contains("\"Dates\"") && line.contains("again"), "{line}");
+    let lines = context_lines(&bed.facade, &conversation_id);
+    assert!(
+        lines.len() == 1 && lines[0].starts_with("plan not decided: \"Dates\"") && lines[0].contains("again"),
+        "{lines:?}"
+    );
 
     // the next turn reads what was said, and presents the same plan with nothing written anew
     let (next, _, _) = say(
@@ -297,7 +405,7 @@ fn a_plan_outlives_its_approval() {
             .any(|(_, text)| text.starts_with("Keep it for tomorrow")),
         "{messages:?}"
     );
-    assert!(undecided(&bed.facade, &conversation_id).is_some());
+    assert_eq!(context_lines(&bed.facade, &conversation_id).len(), 1);
 }
 
 /// A plan given as text has in its file what the text leaves out, once, and is the same when it is written again.

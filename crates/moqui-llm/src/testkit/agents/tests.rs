@@ -58,7 +58,7 @@ agentSpec({
             name: "Two turns",
             mode: "plan",
             turns: [
-                { say: "first", expect: { called: ["skill"] } },
+                { say: "first", attach: "component://c/test/agent/images/a.png", expect: { called: ["skill"] } },
                 { say: "second", expect: { notCalled: ["skill"], held: { transition: "updateThing" } } },
             ],
         },
@@ -108,6 +108,8 @@ fn a_spec_plans_its_tasks_and_turns() {
             second.turns.iter().map(|turn| turn.say.as_str()).collect::<Vec<_>>(),
             ["first", "second"]
         );
+        assert_eq!(second.turns[0].attach, ["component://c/test/agent/images/a.png"]);
+        assert!(second.turns[1].attach.is_empty() && first.turns[0].attach.is_empty());
         assert_eq!(second.expect_held, None);
         assert_eq!((first.mode.as_deref(), second.mode.as_deref()), (None, Some("plan")));
     });

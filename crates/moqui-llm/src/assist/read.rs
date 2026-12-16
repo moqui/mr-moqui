@@ -130,10 +130,15 @@ pub(super) fn bootstrap(caller: &Caller) -> Answer {
     let agent_list: Vec<Json> = agents
         .iter()
         .map(|(agent, row)| {
-            let tiers: Vec<&str> = registry
-                .usable_tiers(crate::run::step::keeps_local(&registry, agent))
-                .into_iter()
-                .map(|tier| tier.as_str())
+            let usable = registry.usable_tiers(crate::run::step::keeps_local(&registry, agent));
+            let tiers: Vec<&str> = usable.iter().map(|tier| tier.as_str()).collect();
+            // whether the agent's model is sent images, so the composer says so before one is sent to a model that is not
+            let sees = |tier| {
+                crate::run::step::target_of_agent(&registry, agent, tier).map_or(true, |target| target.sees_images())
+            };
+            let sees_by_tier: serde_json::Map<String, Json> = usable
+                .iter()
+                .map(|tier| (tier.as_str().to_string(), json!(sees(Some(*tier)))))
                 .collect();
             // the user's own name for Assist (crate::name), else the agent's
             let user_name = (agent.agent_id == crate::name::AGENT_ID)
@@ -151,6 +156,8 @@ pub(super) fn bootstrap(caller: &Caller) -> Answer {
                 "tier": agent.tier.map(|tier| tier.as_str()),
                 "tierFixed": agent.tier.is_some(),
                 "tiers": tiers,
+                "sees": sees(None),
+                "seesByTier": sees_by_tier,
                 // the canvas dialects the drawer offers this agent (built here, with the drawer's capability, and the agent's)
                 "dialects": dialects_of(agent),
                 "startPath": agent.start_path,
@@ -544,6 +551,14 @@ fn json_field(row: &EntityValue, field: &str) -> Json {
         .unwrap_or(Json::Null)
 }
 
+/// The images a part's data names, as `of` reads them.
+fn data_images(
+    part: &EntityValue,
+    of: impl Fn(&serde_json::Map<String, Json>) -> Vec<crate::images::ImageRef>,
+) -> Vec<crate::images::ImageRef> {
+    json_field(part, "dataJson").as_object().map(of).unwrap_or_default()
+}
+
 /// The part of a message as the thread shows it. A tool call with an approval carries the approval as it stands
 /// (`decided`: id, status, summary), so a decided card is drawn collapsed after a reload or in another tab.
 pub(crate) fn part_json(
@@ -598,6 +613,7 @@ pub(crate) fn part_json(
                 "isError": meta.get("isError").and_then(Json::as_bool).unwrap_or(false),
                 "brief": meta.get("brief"),
                 "text": cut(&crate::usage::redact(&text, extra_keys), STEP_TEXT_CHARS),
+                "images": super::pictures::shown(&data_images(part, crate::images::of_result)),
             })
         }
         "AgpkFile" => {
@@ -611,6 +627,8 @@ pub(crate) fn part_json(
                 "mediaType": text_of(part, "mediaType"),
                 "size": data.get("size"),
                 "fileUrl": text_of(part, "fileUrl"),
+                "image": super::pictures::shown(&data_images(part, |data| crate::images::of_file(data).into_iter().collect()))
+                    .get(0),
             })
         }
         _ => json!({"part": seq, "kind": "data", "data": json_field(part, "dataJson")}),
@@ -750,7 +768,8 @@ pub(super) fn conversation(caller: &Caller, params: &Params) -> Answer {
                 approvals.push(card);
             } else if let Some(id) = text_of(approval_row, "approvalId") {
                 let compact = json!({"approvalId": card["approvalId"], "runId": card["runId"], "toolCallId": card["toolCallId"],
-                    "classification": card["classification"], "targetName": card["targetName"], "summary": card["summary"],
+                    "classification": card["classification"], "targetKind": card["targetKind"], "targetName": card["targetName"],
+                    "summary": card["summary"],
                     "status": card["status"], "decisionChannel": card["decisionChannel"]});
                 decided.insert(id, compact);
             }

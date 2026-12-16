@@ -86,6 +86,9 @@ pub struct StartPlan {
 #[derive(Clone, Debug, Default, Deserialize)]
 pub struct TurnPlan {
     pub say: String,
+    /// The resource locations of the files attached to the message.
+    #[serde(default)]
+    pub attach: Vec<String>,
 }
 
 /// A scripted answer to an approval: approve, edit (new values), or reject (feedback).

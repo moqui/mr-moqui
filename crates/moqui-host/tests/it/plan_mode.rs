@@ -11,9 +11,11 @@
  * along with this software (see the LICENSE.md file). If not, see
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
-//! Plan mode (docs/ai/Assist.md, Modes) with every tool of the server registered: each way an agent has to write is
-//! called in Plan and refused with `plan_mode`, and nothing is written or asked. The table names every registered tool, so
-//! one added later fails the test until it says what it does.
+//! Plan mode (docs/ai/Assist.md, Modes) with every tool of the server registered: each write of the table is called in
+//! Plan and refused with `plan_mode`, and nothing is written or asked; each read of it is called and not refused. The
+//! table names every registered tool, so one added later fails the test until it says what it does; what it cannot call
+//! here it says where it is tested. The tools made from rows, remote agents' and MCP servers', are in moqui-llm's
+//! `tools/remote_tests.rs`, and a worker's writes in `approval/plan_tests.rs`.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -30,13 +32,12 @@ const WAIT: Duration = Duration::from_secs(60);
 
 /// What a registered tool does in Plan.
 enum Does {
-    /// It only reads, or makes what is the conversation's own (a question, a canvas).
-    Reads,
+    /// It reads: this call of it runs.
+    Reads(Json),
     /// Each of these calls writes: refused.
     Writes(Vec<Json>),
-    /// It writes only through `approval::request`, which refuses in Plan, but a call of it needs more than this test has
-    /// (a screen, a canvas, a record's AI field). The place that tests it is named.
-    Asks(#[allow(dead_code)] &'static str),
+    /// It is not called here, for this reason.
+    Elsewhere(#[allow(dead_code)] &'static str),
 }
 
 /// A call of `run_tool`.
@@ -50,14 +51,23 @@ const SKILL: &str = "---\nname: close-the-office\ndescription: Use when the offi
 fn table() -> Vec<(&'static str, Does)> {
     let terminal = |action: &str| json!({"action": action, "sessionId": "s1", "text": "touch x"});
     vec![
-        ("artifact", Does::Reads),
-        ("ask", Does::Reads),
-        ("browser", Does::Reads),
-        ("check", Does::Reads),
-        ("data", Does::Reads),
-        ("describe_tools", Does::Reads),
-        ("discover", Does::Reads),
-        ("find_tools", Does::Reads),
+        (
+            "artifact",
+            Does::Reads(json!({"action": "find", "text": "UserAccount"})),
+        ),
+        (
+            "ask",
+            Does::Elsewhere("it pauses for the user: the answer is a message"),
+        ),
+        ("browser", Does::Elsewhere("a presenter's own, in a call")),
+        (
+            "check",
+            Does::Reads(json!({"file": "component://my-site/component.xml"})),
+        ),
+        ("data", Does::Reads(json!({"path": "/apps/system/Visit/VisitList"}))),
+        ("describe_tools", Does::Reads(json!({"names": ["plan_enum_update"]}))),
+        ("discover", Does::Reads(json!({}))),
+        ("find_tools", Does::Reads(json!({"text": "enumeration"}))),
         (
             "hosting",
             Does::Writes(vec![lazy(
@@ -73,8 +83,10 @@ fn table() -> Vec<(&'static str, Does)> {
                 json!({"action": "do", "press": "Save"}),
             ]),
         ),
-        // the plan and its steps are the conversation's
-        ("present_plan", Does::Reads),
+        (
+            "present_plan",
+            Does::Elsewhere("the conversation's own: the other parts of this test"),
+        ),
         (
             "propose_edit",
             Does::Writes(vec![json!({"summary": "a screen", "files": [
@@ -84,9 +96,11 @@ fn table() -> Vec<(&'static str, Does)> {
             "remember",
             Does::Writes(vec![json!({"fact": "The office closes at five"})]),
         ),
-        ("rule", Does::Reads),
-        // its own database, thrown away
-        ("run_specs", Does::Reads),
+        ("rule", Does::Reads(json!({"id": "C01"}))),
+        (
+            "run_specs",
+            Does::Elsewhere("a process of its own with a database thrown away"),
+        ),
         (
             "run_tool",
             Does::Writes(vec![
@@ -101,11 +115,17 @@ fn table() -> Vec<(&'static str, Does)> {
             "save_skill",
             Does::Writes(vec![lazy("save_skill", json!({"markdown": SKILL}))]),
         ),
-        ("screen", Does::Asks("agent_screens.rs")),
-        ("search", Does::Reads),
-        ("set_field", Does::Asks("moqui-llm approval/plan_tests.rs, request")),
-        ("skill", Does::Reads),
-        ("source", Does::Reads),
+        ("screen", Does::Elsewhere("agent_screens.rs, a_save_is_refused_in_plan")),
+        ("search", Does::Reads(json!({"text": "john"}))),
+        (
+            "set_field",
+            Does::Writes(vec![
+                json!({"entityName": "moqui.basic.Enumeration", "pk": {"enumId": "PLAN_E1"},
+                "fieldName": "description", "value": "Changed"}),
+            ]),
+        ),
+        ("skill", Does::Reads(json!({"name": "moqui-dev"}))),
+        ("source", Does::Reads(json!({"action": "roots"}))),
         (
             "terminal",
             Does::Writes(vec![
@@ -130,7 +150,7 @@ fn table() -> Vec<(&'static str, Does)> {
                 lazy("vcs", json!({"action": "push", "root": "my-site"})),
             ]),
         ),
-        ("write_ui", Does::Asks("moqui-llm approval/plan_tests.rs, request")),
+        ("write_ui", Does::Writes(vec![json!({"run": "saveIt"})])),
     ]
 }
 
@@ -218,7 +238,9 @@ fn running(factory: &Arc<ExecutionContextFactory>, mode: Mode, replies: Vec<Repl
             user_id: "EX_JOHN_DOE".to_string(),
             agent_id: "dev".to_string(),
             text: "Change it all".to_string(),
-            extra_caps: vec![moqui_llm::tools::caps::PRESENT.to_string()],
+            extra_caps: [moqui_llm::tools::caps::PRESENT, moqui_llm::ai_task::AI_FIELD_CAP]
+                .map(str::to_string)
+                .to_vec(),
             mode: Some(mode),
             ..StartRequest::default()
         },
@@ -428,9 +450,14 @@ fn a_plan_is_kept_in_a_file(factory: &Arc<ExecutionContextFactory>, site: &std::
     .unwrap();
     let conversation_id = run::load_run(&facade, &run_id).unwrap().unwrap().conversation_id;
     fake::clear(ENDPOINT);
+    let said = json!({"title": "Order dates", "summary": "Two dates for each order", "steps": ["Add both fields"],
+        "file": kept_at});
     fake::script(
         ENDPOINT,
-        vec![calls(&[("present_plan".to_string(), json!({"action": "again"}))])],
+        vec![
+            calls(&[("present_plan".to_string(), json!({"action": "again"}))]),
+            calls(&[("present_plan".to_string(), said)]),
+        ],
     );
     let next = run::start_run(
         factory,
@@ -449,6 +476,12 @@ fn a_plan_is_kept_in_a_file(factory: &Arc<ExecutionContextFactory>, site: &std::
     );
     let again = card(&next.run_id);
     assert_eq!(again.args["file"], kept_at);
+    assert_eq!(again.args["steps"], json!(["Add both fields"]));
+    let sent = fake::requests(ENDPOINT).last().unwrap().to_string();
+    assert!(
+        sent.contains("plan_edited"),
+        "the old steps are not shown beside it: {sent}"
+    );
     assert!(
         again.args["text"]
             .as_str()
@@ -505,6 +538,62 @@ fn a_plan_is_kept_in_a_file(factory: &Arc<ExecutionContextFactory>, site: &std::
         run::wait_for(factory, &run.run_id, WAIT).unwrap();
     }
     assert!(closes(&note()), "{}", note());
+}
+
+/// A plan's file the user had before stays theirs once they approve a change of it: Plan neither deletes nor rewrites it
+/// with no card after, whether the change was proposed in Plan or approved after Plan was turned on.
+fn an_approved_change_makes_no_file_plans_own(factory: &Arc<ExecutionContextFactory>, site: &std::path::Path) {
+    let file = "component://my-site/plan/Theirs.md";
+    let path = site.join("plan/Theirs.md");
+    let propose = |change: Json| {
+        let mut change = change;
+        change["file"] = json!(file);
+        (
+            "propose_edit".to_string(),
+            json!({"summary": "the plan", "files": [change]}),
+        )
+    };
+    for proposed_in in [Mode::Plan, Mode::Manual] {
+        std::fs::write(&path, "# Theirs\n").unwrap();
+        let (run_id, state, _) = running(
+            factory,
+            proposed_in,
+            vec![
+                calls(&[("skill".to_string(), json!({"name": "moqui-dev"}))]),
+                calls(&[propose(json!({"edits": [{"old": "Theirs", "new": "Ours"}]}))]),
+                calls(&[propose(json!({"delete": true}))]),
+                calls(&[propose(json!({"text": "# Mine alone\n"}))]),
+            ],
+        );
+        assert_eq!(state, RunState::InputRequired);
+        let facade = factory.entity().unwrap();
+        let conversation_id = run::load_run(&facade, &run_id).unwrap().unwrap().conversation_id;
+        let (runtime, interaction) = Mode::Plan.enum_ids();
+        facade
+            .find("moqui.agent.AgentConversation")
+            .unwrap()
+            .eq("conversationId", Value::string(&conversation_id))
+            .disable_authz()
+            .update_all([
+                ("runtimeModeEnumId".to_string(), Value::string(runtime)),
+                ("interactionModeEnumId".to_string(), Value::string(interaction)),
+            ])
+            .unwrap();
+        let answer = moqui_llm::testkit::agents::spec::ScriptedApproval {
+            kind: "approve".to_string(),
+            ..Default::default()
+        };
+        moqui_llm::testkit::agents::answer_approval(factory, &run_id, "EX_JOHN_DOE", &answer);
+        // the deletion is refused, and the rewrite asks
+        assert_eq!(
+            run::wait_for(factory, &run_id, WAIT).unwrap(),
+            RunState::InputRequired,
+            "{proposed_in:?}"
+        );
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "# Ours\n", "{proposed_in:?}");
+        let sent = fake::requests(ENDPOINT).last().unwrap().to_string();
+        assert!(sent.contains("Plan deletes only a plan's file"), "{sent}");
+    }
 }
 
 /// A change set deletes a file once its user approved, beside an edit of another, and only when it is as it was
@@ -692,6 +781,23 @@ fn an_agent_in_plan_writes_nothing_but_its_plan() {
     let context = factory.new_context();
     let _entered = context.enter();
 
+    let reads: Vec<(String, Json)> = table
+        .iter()
+        .filter_map(|(name, does)| match does {
+            Does::Reads(arguments) => Some(((*name).to_string(), arguments.clone())),
+            _ => None,
+        })
+        .collect();
+    let (_, state, results) = planning(&factory, vec![calls(&reads), Reply::text("I looked.")]);
+    assert_eq!(
+        (state, results.len()),
+        (RunState::Completed, reads.len()),
+        "{results:?}"
+    );
+    for ((tool, _), result) in reads.iter().zip(&results) {
+        assert!(!result.contains("plan_mode"), "{tool} was refused: {result}");
+    }
+
     let mut made: Vec<(String, Json)> = Vec::new();
     for (name, does) in &table {
         if let Does::Writes(writes) = does {
@@ -725,6 +831,7 @@ fn an_agent_in_plan_writes_nothing_but_its_plan() {
 
     plan_files(&factory, &site);
     a_plan_is_kept_in_a_file(&factory, &site);
+    an_approved_change_makes_no_file_plans_own(&factory, &site);
     a_change_set_deletes_files(&factory, &site);
     tried_steps(&factory);
 }

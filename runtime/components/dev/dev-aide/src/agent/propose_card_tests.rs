@@ -95,6 +95,7 @@ fn the_change_card_vectors_hold() {
                     stale: None,
                     new_text,
                     deleted: change.delete,
+                    deleted_hash: String::new(),
                     kind: kind(file["kind"].as_str().unwrap()),
                     location: change.file.clone(),
                 }
@@ -110,4 +111,33 @@ fn the_change_card_vectors_hold() {
     if regenerate {
         std::fs::write(&path, format!("{}\n", serde_json::to_string_pretty(&vectors).unwrap())).unwrap();
     }
+}
+
+/// A deleted file that is no text is deleted, not new, and has no lines to show.
+#[test]
+fn a_deleted_file_that_is_no_text_is_not_new() {
+    let root = root(&serde_json::json!([{"name": "my-site", "path": "my-site", "site": true}]));
+    let relative = "my-site/screen/logo.png".to_string();
+    let prepared = [Prepared {
+        named: NamedFile {
+            root: &root,
+            path: root.path.join(&relative),
+            relative,
+            shown: "component://my-site/screen/logo.png".into(),
+        },
+        current: None,
+        stale: None,
+        new_text: String::new(),
+        deleted: true,
+        deleted_hash: "h".into(),
+        kind: moqui_devkit::ArtifactKind::Other,
+        location: String::new(),
+    }];
+    let card = change_card(&prepared);
+    let file = &card["files"][0];
+    assert_eq!(
+        (&file["new"], &file["deleted"]),
+        (&Json::Bool(false), &Json::Bool(true))
+    );
+    assert_eq!(card["rows"][0]["change"], "deleted (not a text file)");
 }

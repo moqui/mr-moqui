@@ -18,12 +18,14 @@
 //! service calls where nothing is kept ([`super::plan_try`]).
 //!
 //! A plan outlives its approval. The wait is `limits@plan-ttl-minutes`; when it runs out the run ends by saying where the
-//! plan is ([`wait_ended`]), the conversation stays in Plan, and the context of the user's next message names it
-//! ([`undecided`]): `read` gives it and `again` presents it as it is then. The development tools keep it in a file of the
-//! user's plan folder ([`PlanKeeper`]), which the user may edit meanwhile: what is in the file is what is presented.
+//! plan is ([`wait_ended`]), and the context of the user's next message names it ([`context_lines`]): `read` gives it and
+//! `again` presents it. A plan of something else has an artifact and a file of its own, and takes the place of one that
+//! was not decided only when the agent says so (`replaces`). The development tools keep a plan in a file of the user's
+//! plan folder ([`PlanKeeper`]), which the user may edit meanwhile: what is in the file is what is presented, with a
+//! summary and steps that say the same. An approved plan is read again in every mode, so its steps outlast a compaction.
 //!
 //! The plan is kept as an artifact of the conversation, of kind `plan`: its text in the first part, and in the second
-//! `{summary, steps: [{text, done}], status, file, hash}`. One that was not approved is changed in place when it is presented
+//! `{summary, steps: [{text, done}], status, file, hash}`. One sent back is changed in place when its run presents it
 //! again. The clients read it in `GET conversation` (`plan`) and from the events `plan.update`.
 //!
 //! An agent has the tool when it has Plan (`caps::PLAN`), in every mode, so its tool list does not change with the mode.
@@ -31,7 +33,7 @@
 use std::sync::Arc;
 
 use moqui_core::context::ExecutionContextFactory;
-use moqui_core::entity::{fence, EntityFacade};
+use moqui_core::entity::{fence, EntityFacade, EntityValue};
 use moqui_lib::error::Error;
 use moqui_lib::object::Value;
 use serde_json::{json, Map, Value as Json};
@@ -40,7 +42,9 @@ use super::format::ToolError;
 use super::schema::{object, Property};
 use super::{caps, AgentTool, Classification, PauseKind, ToolInput, ToolOutcome, ToolSpec};
 use crate::approval::mode::{self, PlanAllows};
-use crate::approval::{self, ApprovalRequest, ApprovalView, ChangeRow, PreviewMode, Requested, Resumed, TargetKind};
+use crate::approval::{
+    self, ApprovalRequest, ApprovalStatus, ApprovalView, ChangeRow, PreviewMode, Requested, Resumed, TargetKind,
+};
 use crate::run::context::TurnContext;
 use crate::run::{self, held, in_tx, quietly, Change, EventSink, Hold, RunRow, RunState};
 use crate::{int_of, text_of};
@@ -56,6 +60,8 @@ const SUMMARY_CHARS: usize = 2_000;
 const STEP_CHARS: usize = 300;
 const STEPS: usize = 40;
 const TEXT_CHARS: usize = 40_000;
+/// The plans named in a message's context.
+const CONTEXT_PLANS: usize = 3;
 
 /// Where a plan stands (`status` of its data).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -64,6 +70,8 @@ pub enum Status {
     Presented,
     /// Its wait for the user ran out.
     Expired,
+    /// Another plan took its place before the user decided it.
+    Superseded,
     Approved,
     /// Each of its steps is done.
     Done,
@@ -74,6 +82,7 @@ impl Status {
         match self {
             Status::Presented => "presented",
             Status::Expired => "expired",
+            Status::Superseded => "superseded",
             Status::Approved => "approved",
             Status::Done => "done",
         }
@@ -148,8 +157,8 @@ pub(crate) fn closing(
     facade: &EntityFacade,
     conversation_id: &str,
 ) -> Option<String> {
-    let plan = match quietly(|| Stored::newest(facade, conversation_id)) {
-        Ok(plan) => plan.filter(|plan| !plan.is_open())?,
+    let plan = match quietly(|| Stored::find(facade, conversation_id, Stored::is_approved)) {
+        Ok(plan) => plan?,
         Err(error) => {
             tracing::error!("the plan of agent conversation {conversation_id} could not be read: {error}");
             return None;
@@ -161,8 +170,9 @@ pub(crate) fn closing(
 }
 
 /// What the model reads of a plan whose wait ran out.
-pub(crate) const EXPIRED: &str = "The user did not decide on the plan in time. It is kept, and Plan is still on. When \
-they ask to go on with it, read it with present_plan action read and present it as it is with action again.";
+pub(crate) const EXPIRED: &str =
+    "The user did not decide on the plan in time. It is kept. When they ask to go on with \
+it, read it with present_plan action read and, in Plan mode, present it as it is with action again.";
 
 pub struct PresentPlan(ToolSpec);
 
@@ -172,8 +182,10 @@ impl Default for PresentPlan {
             NAME,
             "Plan mode: show the user your plan to approve, which ends planning (title, summary, steps, and text, the \
              plan in Markdown, or file, where you wrote it). After they approve, action done with step marks a step done. \
-             Action try runs service tools in order where nothing is kept, and answers what each would change. A plan the \
-             user has not decided is kept: action read gives it, again presents it as it is now.",
+             Action try runs service tools in order where nothing is kept, and answers what each would change. Plans are \
+             kept: action read gives one, approved or not; again presents one that is not decided as it is now. Before a \
+             change to many records, steps that depend on each other, or one that cannot be undone, you may suggest that \
+             the user turn on Plan first; only they can.",
             object(&[
                 Property::optional("action", "string", "present (default), done, try, read or again"),
                 Property::optional("title", "string", ""),
@@ -182,6 +194,8 @@ impl Default for PresentPlan {
                 Property::optional("text", "string", "The whole plan, in Markdown"),
                 Property::optional("file", "string", "The plan's file, in place of text"),
                 Property::optional("step", "integer", "done: the step's number"),
+                Property::optional("plan", "string", "read, again: which plan, its id or title (the newest by default)"),
+                Property::optional("replaces", "string", "present: the undecided plan, its id or title, that this one replaces"),
                 Property::optional("calls", "array", "try: [{name: a tool of find_tools, parameters}]"),
             ]),
             Classification::Read,
@@ -377,20 +391,44 @@ struct Stored {
 }
 
 impl Stored {
-    /// The conversation's newest plan.
-    fn newest(facade: &EntityFacade, conversation_id: &str) -> Result<Option<Self>, Error> {
+    /// The conversation's plans that `wanted` takes, the last changed first, at most `limit`.
+    fn list(
+        facade: &EntityFacade,
+        conversation_id: &str,
+        limit: usize,
+        wanted: impl Fn(&Self) -> bool,
+    ) -> Result<Vec<Self>, Error> {
         let found = facade
             .find(ARTIFACT)?
             .eq("conversationId", Value::string(conversation_id))
             .eq("artifactKind", Value::string(KIND))
-            .order_by("createdDate", true)
+            .order_by("lastUpdatedDate", true)
             .order_by("artifactId", true)
-            .limit(1)
             .disable_authz()
             .list()?;
-        let Some(row) = found.values().first() else {
-            return Ok(None);
-        };
+        let mut plans = Vec::new();
+        for row in found.values() {
+            if plans.len() == limit {
+                break;
+            }
+            let plan = Self::of(facade, row)?;
+            if wanted(&plan) {
+                plans.push(plan);
+            }
+        }
+        Ok(plans)
+    }
+
+    /// The plan last changed of those `wanted` takes.
+    fn find(
+        facade: &EntityFacade,
+        conversation_id: &str,
+        wanted: impl Fn(&Self) -> bool,
+    ) -> Result<Option<Self>, Error> {
+        Ok(Self::list(facade, conversation_id, 1, wanted)?.pop())
+    }
+
+    fn of(facade: &EntityFacade, row: &EntityValue) -> Result<Self, Error> {
         let artifact_id = text_of(row, "artifactId").unwrap_or_default();
         let part = |seq: i64, field: &str| -> Result<Option<String>, Error> {
             Ok(facade
@@ -401,7 +439,7 @@ impl Stored {
                 .one()?
                 .and_then(|row| text_of(&row, field)))
         };
-        Ok(Some(Self {
+        Ok(Self {
             title: text_of(row, "artifactName").unwrap_or_default(),
             run_id: text_of(row, "runId").unwrap_or_default(),
             version: int_of(row, "versionNum").unwrap_or(1),
@@ -411,7 +449,27 @@ impl Stored {
                 .unwrap_or_default(),
             updated: row.get("lastUpdatedDate").and_then(crate::millis_of),
             artifact_id,
-        }))
+        })
+    }
+
+    /// Whether `name` names it: its id, its title, or its file.
+    fn is_named(&self, name: &str) -> bool {
+        self.artifact_id == name || self.title.eq_ignore_ascii_case(name) || self.file() == Some(name)
+    }
+
+    /// Approved, its steps done or not.
+    fn is_approved(&self) -> bool {
+        [Status::Approved, Status::Done]
+            .iter()
+            .any(|status| self.status() == status.as_str())
+    }
+
+    fn steps(&self) -> Vec<Json> {
+        self.data
+            .get("steps")
+            .and_then(Json::as_array)
+            .cloned()
+            .unwrap_or_default()
     }
 
     fn status(&self) -> &str {
@@ -505,7 +563,8 @@ impl Stored {
 
 /// The conversation's newest plan as `GET conversation` answers it; null when it has none.
 pub(crate) fn of_conversation(facade: &EntityFacade, conversation_id: &str) -> Json {
-    match quietly(|| Stored::newest(facade, conversation_id)) {
+    let current = |plan: &Stored| plan.status() != Status::Superseded.as_str();
+    match quietly(|| Stored::find(facade, conversation_id, current)) {
         Ok(plan) => plan.map_or(Json::Null, |plan| plan.to_json()),
         Err(error) => {
             tracing::error!("the plan of agent conversation {conversation_id} could not be read: {error}");
@@ -514,24 +573,38 @@ pub(crate) fn of_conversation(facade: &EntityFacade, conversation_id: &str) -> J
     }
 }
 
-/// The conversation's plan that the user has not decided, as the line of the next message's context: its title, where it
-/// is and how to go on with it. `None` when it has none.
-pub(crate) fn undecided(facade: &EntityFacade, conversation_id: &str) -> Option<String> {
-    let plan = match quietly(|| Stored::newest(facade, conversation_id)) {
-        Ok(plan) => plan.filter(Stored::is_open)?,
-        Err(error) => {
-            tracing::error!("the plan of agent conversation {conversation_id} could not be read: {error}");
-            return None;
+/// The plans of the conversation there is something left to do with, as lines of the next message's context: those the
+/// user has not decided, and the approved one whose steps are not all done.
+pub(crate) fn context_lines(facade: &EntityFacade, conversation_id: &str) -> Vec<String> {
+    let left = |plan: &Stored| plan.is_open() || plan.status() == Status::Approved.as_str();
+    let plans = quietly(|| Stored::list(facade, conversation_id, CONTEXT_PLANS, left)).unwrap_or_else(|error| {
+        tracing::error!("the plans of agent conversation {conversation_id} could not be read: {error}");
+        Vec::new()
+    });
+    let line = |plan: Stored| {
+        let place = plan.file().map(|file| format!(" in {file}")).unwrap_or_default();
+        let named = format!("\"{}\" ({}){place}", plan.title, plan.artifact_id);
+        if plan.is_open() {
+            return format!(
+                "plan not decided: {named}; present_plan action read gives it, and in Plan mode again presents it"
+            );
         }
+        let steps = plan.steps();
+        let done = steps.iter().filter(|step| step["done"] == json!(true)).count();
+        format!(
+            "plan approved: {named}, {done} of {} steps done; present_plan action read gives it",
+            steps.len()
+        )
     };
-    let place = plan.file().map(|file| format!(" in {file}")).unwrap_or_default();
-    Some(format!(
-        "\"{}\"{place}; present_plan action read gives it as it is now, again presents it",
-        plan.title
-    ))
+    plans.into_iter().map(line).collect()
 }
 
-/// The wait of `run` for its plan ran out: the plan is kept as expired, the conversation stays in Plan, and the run is
+/// The artifact of the plan an approval is of.
+fn artifact_of(view: &ApprovalView) -> Option<&str> {
+    view.snapshot["plan"]["artifactId"].as_str()
+}
+
+/// The wait of `run` for its plan ran out: the plan is kept as expired, the conversation keeps its mode, and the run is
 /// Completed with a message of the agent's that says where the plan is, with no model call. With a message of the user's
 /// waiting for the run it goes on instead, to answer it. Out: whether it waited for a plan.
 ///
@@ -559,7 +632,9 @@ pub(crate) fn wait_ended(
         held(facade, &run.run_id, sink.holder(), Hold::LeaseOrNone)?;
         approval::expire_plan(facade, &mut sink, &view)?;
         let mut place = "It is in this conversation.".to_string();
-        if let Some(mut plan) = Stored::newest(facade, &run.conversation_id)?.filter(Stored::is_open) {
+        let waited = artifact_of(&view);
+        let its = |plan: &Stored| plan.is_open() && Some(plan.artifact_id.as_str()) == waited;
+        if let Some(mut plan) = Stored::find(facade, &run.conversation_id, its)? {
             plan.data.insert("status".to_string(), json!(Status::Expired.as_str()));
             plan.store(facade, &run.conversation_id)?;
             if let Some(file) = plan.file() {
@@ -634,10 +709,11 @@ fn unavailable() -> ToolError {
     )
 }
 
-/// Change the conversation's newest plan with `change` (given `None` when there is none, it may make one) while this
-/// node holds the run, and tell the clients (`plan.update`).
+/// Change the conversation's plan that `wanted` takes with `change` (given `None` when there is none, it may make one)
+/// while this node holds the run, and tell the clients (`plan.update`).
 fn change(
     ctx: &mut TurnContext<'_>,
+    wanted: impl Fn(&Stored) -> bool,
     change: impl FnOnce(Option<Stored>) -> Result<Stored, ToolError>,
 ) -> Result<Stored, ToolError> {
     let (Some(run), Some(facade)) = (ctx.run, crate::skills::facade()) else {
@@ -649,7 +725,7 @@ fn change(
     let stored = quietly(|| {
         in_tx(&facade, || {
             held(&facade, &run.run_id, &holder, Hold::Lease)?;
-            let mut plan = match change(Stored::newest(&facade, &run.conversation_id)?) {
+            let mut plan = match change(Stored::find(&facade, &run.conversation_id, wanted)?) {
                 Ok(plan) => plan,
                 Err(refused) => return Ok(Err(refused)),
             };
@@ -694,104 +770,183 @@ fn planning(ctx: &TurnContext<'_>) -> Result<(), ToolError> {
     }
 }
 
-/// `again`: the plan that waits is presented as it is now.
-fn again(ctx: &mut TurnContext<'_>) -> Result<ToolOutcome, ToolError> {
-    planning(ctx)?;
-    let plan = as_it_is(ctx, &waiting(ctx)?);
-    show(ctx, plan)
-}
-
-/// `present`: a plan as the call gives it.
-fn present(ctx: &mut TurnContext<'_>, args: &Json) -> Result<ToolOutcome, ToolError> {
-    planning(ctx)?;
-    show(ctx, Presented::of(args)?)
-}
-
-/// The newest plan of the run's conversation the user has not decided.
-fn waiting(ctx: &TurnContext<'_>) -> Result<Stored, ToolError> {
+/// The plan of the run's conversation that `name` names, else the one last changed, of those `wanted` takes.
+fn pick(
+    ctx: &TurnContext<'_>,
+    name: Option<&str>,
+    wanted: impl Fn(&Stored) -> bool,
+    none: &str,
+) -> Result<Stored, ToolError> {
     let (Some(run), Some(facade)) = (ctx.run, crate::skills::facade()) else {
         return Err(unavailable());
     };
-    quietly(|| Stored::newest(&facade, &run.conversation_id))
+    let named = |plan: &Stored| wanted(plan) && name.is_none_or(|name| plan.is_named(name));
+    quietly(|| Stored::find(&facade, &run.conversation_id, named))
         .map_err(|error| {
             tracing::error!("the plan of agent run {} could not be read: {error}", run.run_id);
             unavailable()
         })?
-        .filter(Stored::is_open)
-        .ok_or_else(|| ToolError::new("no_plan", "No plan waits for the user in this conversation."))
+        .ok_or_else(|| match name {
+            Some(name) => ToolError::new("no_plan", format!("{none} named {name}.")),
+            None => ToolError::new("no_plan", format!("{none}.")),
+        })
 }
 
-/// `stored` as it is presented again: its file's text as it is now, when it has one that is still there.
-fn as_it_is(ctx: &TurnContext<'_>, stored: &Stored) -> Presented {
-    let list = stored
-        .data
-        .get("steps")
-        .and_then(Json::as_array)
-        .cloned()
-        .unwrap_or_default();
-    let mut plan = Presented {
+const NONE_WAITS: &str = "No plan waits for the user in this conversation";
+
+/// The text of `stored`'s file as it is now, when it has one that is still there.
+fn text_now(ctx: &TurnContext<'_>, stored: &Stored) -> Option<String> {
+    stored.file().and_then(|file| file_text(ctx, file).ok())
+}
+
+/// Whether `stored`'s file says something else than it did when it was presented: its summary and steps are the old ones.
+fn was_edited(stored: &Stored, now: &str) -> bool {
+    let plain = |text: &str| text.replace("\r\n", "\n").trim().to_string();
+    plain(now) != plain(&stored.text)
+}
+
+/// `again`: a plan that waits is presented as it is now. One whose file was edited needs a summary and steps that say
+/// what it says now, which only `present` gives.
+fn again(ctx: &mut TurnContext<'_>, args: &Json) -> Result<ToolOutcome, ToolError> {
+    planning(ctx)?;
+    let stored = pick(ctx, super::title::text(args, "plan"), Stored::is_open, NONE_WAITS)?;
+    let now = text_now(ctx, &stored);
+    if let (Some(file), Some(_)) = (stored.file(), now.as_deref().filter(|now| was_edited(&stored, now))) {
+        return Err(ToolError::new(
+            "plan_edited",
+            format!(
+                "Nothing was shown: {file} was edited since the plan was presented. Read it (action read), then present \
+                 it with file {file} and a title, a summary and steps that say what it says now."
+            ),
+        ));
+    }
+    let plan = Presented {
         title: stored.title.clone(),
-        summary: stored
-            .data
-            .get("summary")
-            .and_then(Json::as_str)
-            .unwrap_or_default()
-            .to_string(),
-        steps: list
+        summary: stored.data["summary"].as_str().unwrap_or_default().to_string(),
+        steps: stored
+            .steps()
             .iter()
             .filter_map(|step| step["text"].as_str())
             .map(str::to_string)
             .collect(),
+        // a file that is gone is written again from the plan as it was
+        file: now.is_some().then(|| stored.file().map(str::to_string)).flatten(),
         text: stored.text.clone(),
-        file: None,
     };
-    if let Some(now) = stored.file().and_then(|file| file_now(ctx, file).ok()) {
-        plan.text = now.text;
-        plan.file = Some(now.file);
-    }
-    plan
+    show(ctx, plan, Some(stored), None)
 }
 
-/// `read`: the plan that waits, as it is now.
-fn read(ctx: &TurnContext<'_>) -> Result<ToolOutcome, ToolError> {
-    let stored = waiting(ctx)?;
-    let plan = as_it_is(ctx, &stored);
-    let mut text = format!("# {}\n\n{}\n\n{}", plan.title, plan.summary, plan.numbered());
-    match (&plan.file, stored.file()) {
-        (Some(file), _) => text.push_str(&format!("\n\nIts file, {file}, as it is now:\n{}", plan.text)),
-        (None, Some(gone)) => {
-            text.push_str(&format!(
-                "\n\nIts file {gone} is not there any more; it said:\n{}",
-                plan.text
-            ));
+/// `present`: a plan as the call gives it. It is the one before, changed, when that was sent back in this run or is in the
+/// file it names; any other is a plan of its own, and the undecided one it `replaces`, if any, is superseded.
+fn present(ctx: &mut TurnContext<'_>, args: &Json) -> Result<ToolOutcome, ToolError> {
+    planning(ctx)?;
+    let mut plan = Presented::of(args)?;
+    if let Some(file) = &plan.file {
+        // by its file name alone too
+        plan.file = mode::file_named(&mode::files_written(ctx), file).or_else(|| plan.file.clone());
+    }
+    let replaces = super::title::text(args, "replaces")
+        .map(|name| pick(ctx, Some(name), Stored::is_open, NONE_WAITS))
+        .transpose()?;
+    let run_id = ctx.run.map(|run| run.run_id.clone()).unwrap_or_default();
+    let same = |stored: &Stored| {
+        let sent_back = stored.run_id == run_id && stored.status() == Status::Presented.as_str();
+        let its_file = plan.file.is_some() && stored.file() == plan.file.as_deref();
+        stored.is_open() && (its_file || sent_back)
+    };
+    let target = pick(ctx, None, same, NONE_WAITS).ok();
+    let replaces = replaces.filter(|old| {
+        target
+            .as_ref()
+            .is_none_or(|target| target.artifact_id != old.artifact_id)
+    });
+    show(ctx, plan, target, replaces)
+}
+
+/// `read`: a plan as it is now, approved or not, in every mode.
+fn read(ctx: &TurnContext<'_>, args: &Json) -> Result<ToolOutcome, ToolError> {
+    let name = super::title::text(args, "plan");
+    // by default the one there is something left to do with
+    let wanted = |plan: &Stored| name.is_some() || plan.is_open() || plan.status() == Status::Approved.as_str();
+    let stored = pick(ctx, name, wanted, "There is no plan to go on with in this conversation")?;
+    let now = text_now(ctx, &stored);
+    let mut text = format!("# {} ({}, {})\n\n", stored.title, stored.artifact_id, stored.status());
+    let edited = now.as_deref().filter(|now| was_edited(&stored, now));
+    if let (Some(file), Some(now)) = (stored.file(), edited) {
+        text.push_str(&format!(
+            "{file} was edited since the plan was presented. It says now:\n{now}"
+        ));
+        if stored.is_open() {
+            text.push_str(
+                "\n\nTo present it, give present_plan its file with a title, a summary and steps that say what it says now.",
+            );
         }
-        (None, None) if !plan.text.is_empty() => text.push_str(&format!("\n\n{}", plan.text)),
-        (None, None) => {}
+        return Ok(ToolOutcome::text(text));
+    }
+    let steps: Vec<String> = stored
+        .steps()
+        .iter()
+        .enumerate()
+        .map(|(at, step)| {
+            let done = if step["done"] == json!(true) { " (done)" } else { "" };
+            format!("{}. {}{done}", at + 1, step["text"].as_str().unwrap_or_default())
+        })
+        .collect();
+    text.push_str(&format!(
+        "{}\n\n{}",
+        stored.data["summary"].as_str().unwrap_or_default(),
+        steps.join("\n")
+    ));
+    match (stored.file(), now.is_some()) {
+        (Some(file), true) => text.push_str(&format!("\n\nIn {file}:\n{}", stored.text)),
+        (Some(gone), false) => text.push_str(&format!(
+            "\n\nIts file {gone} is not there any more; it said:\n{}",
+            stored.text
+        )),
+        (None, _) if !stored.text.is_empty() => text.push_str(&format!("\n\n{}", stored.text)),
+        (None, _) => {}
     }
     Ok(ToolOutcome::text(text))
 }
 
-/// The plan is kept, in its file where there is a place for one, and its approval asked.
-fn show(ctx: &mut TurnContext<'_>, mut plan: Presented) -> Result<ToolOutcome, ToolError> {
+/// The plan is kept, as `target` changed or as one of its own, in its file where there is a place for one, and its
+/// approval asked. `replaces` is superseded by it.
+fn show(
+    ctx: &mut TurnContext<'_>,
+    mut plan: Presented,
+    target: Option<Stored>,
+    replaces: Option<Stored>,
+) -> Result<ToolOutcome, ToolError> {
     let mut hash = None;
     if let Some(file) = &plan.file {
-        // by its file name alone too
-        let file = mode::file_named(&mode::files_written(ctx), file).unwrap_or_else(|| file.clone());
-        let now = file_now(ctx, &file)?;
+        let now = file_now(ctx, file)?;
         hash = now.hash;
-        plan.file = Some(now.file);
         plan = Presented::of(&Presented { text: now.text, ..plan }.args())?;
     } else {
-        let earlier = waiting(ctx).ok().and_then(|stored| stored.file().map(str::to_string));
-        if let Some(kept) = keep(ctx, &plan.title, &plan.document(), earlier.as_deref())? {
+        let earlier = target.as_ref().and_then(Stored::file);
+        if let Some(kept) = keep(ctx, &plan.title, &plan.document(), earlier)? {
             plan.text = kept.text;
             plan.file = Some(kept.file);
             hash = kept.hash;
         }
     }
     let run_id = ctx.run.map(|run| run.run_id.clone()).unwrap_or_default();
-    let stored = change(ctx, |earlier| {
-        let open = earlier.filter(Stored::is_open);
+    if let Some(old) = &replaces {
+        let its = |plan: &Stored| plan.artifact_id == old.artifact_id;
+        change(ctx, its, |stored| {
+            let mut stored = stored.ok_or_else(unavailable)?;
+            stored
+                .data
+                .insert("status".to_string(), json!(Status::Superseded.as_str()));
+            Ok(stored)
+        })?;
+    }
+    let its = |plan: &Stored| {
+        target
+            .as_ref()
+            .is_some_and(|target| target.artifact_id == plan.artifact_id)
+    };
+    let stored = change(ctx, its, |open| {
         Ok(Stored {
             version: open.as_ref().map_or(1, |open| open.version + 1),
             artifact_id: open.map(|open| open.artifact_id).unwrap_or_default(),
@@ -839,7 +994,8 @@ fn approved(ctx: &mut TurnContext<'_>, view: &ApprovalView) -> ToolOutcome {
         // the user's edits of the card go to its file too, unless the file was changed as well
         let file = plan.file.as_deref().filter(|_| edited);
         let hash = file.and_then(|file| keep(ctx, &plan.title, &plan.text, Some(file)).ok().flatten()?.hash);
-        change(ctx, |stored| {
+        let its = |stored: &Stored| Some(stored.artifact_id.as_str()) == artifact_of(view);
+        change(ctx, its, |stored| {
             let mut stored = stored.ok_or_else(unavailable)?;
             stored.title.clone_from(&plan.title);
             stored.text.clone_from(&plan.text);
@@ -885,16 +1041,10 @@ fn done(ctx: &mut TurnContext<'_>, args: &Json) -> Result<ToolOutcome, ToolError
         .and_then(Json::as_u64)
         .and_then(|step| usize::try_from(step).ok());
     let mut said = String::new();
-    change(ctx, |stored| {
+    change(ctx, Stored::is_approved, |stored| {
         let mut stored = stored
-            .filter(|stored| !stored.is_open())
             .ok_or_else(|| ToolError::new("no_plan", "No plan is approved here, so there is no step to mark."))?;
-        let mut steps = stored
-            .data
-            .get("steps")
-            .and_then(Json::as_array)
-            .cloned()
-            .unwrap_or_default();
+        let mut steps = stored.steps();
         let count = steps.len();
         let at = number
             .filter(|number| (1..=count).contains(number))
@@ -917,15 +1067,41 @@ fn done(ctx: &mut TurnContext<'_>, args: &Json) -> Result<ToolOutcome, ToolError
     Ok(ToolOutcome::text(said))
 }
 
-/// What the model reads when the user sent the plan back.
-pub(crate) fn sent_back_text(feedback: Option<&str>) -> String {
-    match feedback.map(str::trim).filter(|text| !text.is_empty()) {
-        Some(feedback) => format!(
+/// Whether the user's edits of a plan on its card read as a plan, of the same file: checked before the decision, which
+/// would end Plan.
+///
+/// # Errors
+///
+/// Why they do not, for the user.
+pub(crate) fn check_edit(presented: &Json, edited: &Json) -> Result<(), String> {
+    Presented::of(edited).map_err(|error| {
+        error
+            .instruction
+            .replace("Nothing was shown", "The plan was not approved")
+    })?;
+    if super::title::text(presented, "file") != super::title::text(edited, "file") {
+        return Err("The plan was not approved: its file cannot be changed here.".to_string());
+    }
+    Ok(())
+}
+
+/// What the model reads when the user sent the plan back, with Plan on or turned off meanwhile.
+fn sent_back_text(feedback: Option<&str>, planning: bool) -> String {
+    match (feedback.map(str::trim).filter(|text| !text.is_empty()), planning) {
+        (Some(feedback), true) => format!(
             "The user did not approve the plan yet and Plan is still on. Change the plan as they say, look again where \
              you need to, and present it again: {feedback}"
         ),
-        None => {
+        (Some(feedback), false) => format!(
+            "The user did not approve the plan and turned Plan off, so do not present it again. Do as they say, each \
+             write asking them: {feedback}"
+        ),
+        (None, true) => {
             "The user did not approve the plan and said nothing more. Ask what they want changed; Plan is still on."
+                .to_string()
+        }
+        (None, false) => {
+            "The user did not approve the plan, said nothing more and turned Plan off. Ask what they want instead."
                 .to_string()
         }
     }
@@ -952,8 +1128,8 @@ impl AgentTool for PresentPlan {
             "present" => present(ctx, &args),
             "done" => done(ctx, &args),
             "try" => super::plan_try::run(ctx, &args),
-            "read" => read(ctx),
-            "again" => again(ctx),
+            "read" => read(ctx, &args),
+            "again" => again(ctx, &args),
             other => Err(ToolError::new(
                 "bad_action",
                 format!("{other} is not an action: present, done, try, read or again."),
@@ -968,6 +1144,9 @@ impl AgentTool for PresentPlan {
             Ok(None) => return ToolOutcome::Failed("the plan has no approval to go on with".to_string()),
             Err(error) => return ToolOutcome::Failed(format!("the plan's approval could not be read: {error}")),
         };
+        if view.status == ApprovalStatus::Rejected {
+            return ToolOutcome::text(sent_back_text(view.feedback.as_deref(), mode::planning(ctx)));
+        }
         match approval::resumed(&view) {
             Ok(Resumed::Approved) => approved(ctx, &view),
             Ok(Resumed::Waiting(pause)) => ToolOutcome::Pause(pause),

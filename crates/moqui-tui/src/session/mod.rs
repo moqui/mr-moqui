@@ -35,6 +35,7 @@ use crate::nav::{level_path, Kept, Location, Nav};
 use crate::state::{Confirm, Edits, Finished, Lanes, Purpose, Request, Then};
 
 mod assist;
+mod assist_modes;
 mod dynamic;
 mod lists;
 mod mouse;

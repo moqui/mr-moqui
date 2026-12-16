@@ -84,6 +84,11 @@ client.chat.completions.create(model='fast', messages=[{'role': 'user', 'content
   cannot change the base URL, reach another API, or use stored responses (`previous_response_id`). `n` must be 1 (more
   choices are more calls), and `max_tokens`, `max_completion_tokens` and `max_output_tokens` are clamped to the model's
   `max-output`. The caller's headers are not sent on.
+- **Images**: a content part is inline (a `data:` URL) on every endpoint: an `http` address or a provider's `file_id` is
+  400 `unsupported_content`, since nothing is fetched for a caller. An image is refused with the same
+  code for a model whose `vision` verdict is no ([Models](Assist.md#models)); with no verdict it goes, and the model's
+  server answers for it. The links and files an earlier answer cites (`annotations`) go back as they were. The quota's reserve counts an image by its width and height as the model's rule does, not by its base64, and
+  the content log keeps its type, size and hash.
 - **The upstream body** is those fields with the model's `api-config` merged over them and, for a reasoning level the
   request asks for (`reasoning_effort`, `reasoning.effort`; `minimal` is low, `xhigh` max) or the alias's feature binds,
   the model's patch for that level (`provider::apply_model_patches`, the agents' own, which cannot change the messages,

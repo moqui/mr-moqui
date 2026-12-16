@@ -216,7 +216,7 @@ impl AgentTool for ProposeEditTool {
             Err(error) => return ToolOutcome::Failed(error.to_string()),
         };
         match approval::resumed(&view) {
-            Ok(Resumed::Approved) => write(ctx, &view.approval_id, &view.args),
+            Ok(Resumed::Approved) => write(ctx, &view.approval_id, &view.args, false),
             Ok(Resumed::Done(text) | Resumed::HandedOff(text)) => ToolOutcome::text(text),
             Ok(Resumed::Waiting(pause)) => ToolOutcome::Pause(pause),
             Err(error) => ToolOutcome::Failed(error.to_string()),
@@ -234,6 +234,8 @@ pub(crate) struct Prepared<'a> {
     pub new_text: String,
     /// The file is deleted; its new text is empty.
     pub deleted: bool,
+    /// The hash of a deleted file as it was read, which the removal checks again; empty for any other.
+    pub deleted_hash: String,
     pub kind: moqui_devkit::ArtifactKind,
     pub location: String,
 }
@@ -244,8 +246,11 @@ pub(crate) fn prepare<'a>(context: &'a Context, set: &ChangeSet) -> Result<Vec<P
     for change in &set.files {
         let named = file(context, &change.file)?;
         let current = std::fs::read_to_string(&named.path).ok();
+        let mut deleted_hash = String::new();
         let (stale, new_text) = if change.delete {
-            (deletion(context, change, &named)?, String::new())
+            let stale;
+            (deleted_hash, stale) = deletion(context, change, &named)?;
+            (stale, String::new())
         } else {
             let new_text = change
                 .apply(current.as_deref())
@@ -263,6 +268,7 @@ pub(crate) fn prepare<'a>(context: &'a Context, set: &ChangeSet) -> Result<Vec<P
             stale,
             new_text,
             deleted: change.delete,
+            deleted_hash,
             kind,
             location,
         });
@@ -282,8 +288,13 @@ pub(crate) fn prepare<'a>(context: &'a Context, set: &ChangeSet) -> Result<Vec<P
 }
 
 /// Whether `change` may delete the file `named`: one file that is there, with no other change of it, where it says (a
-/// link would take what it leads to). Out: why it may not be deleted as it is now, changed since the proposal.
-fn deletion(context: &Context, change: &FileChange, named: &NamedFile<'_>) -> Result<Option<String>, ToolError> {
+/// link would take what it leads to). Out: its hash now, and why it may not be deleted as it is now, changed since the
+/// proposal.
+fn deletion(
+    context: &Context,
+    change: &FileChange,
+    named: &NamedFile<'_>,
+) -> Result<(String, Option<String>), ToolError> {
     let refused = |why: &str| ToolError::new("does_not_apply", format!("{} {why}", named.shown));
     if !change.ops.is_empty() || !change.edits.is_empty() || change.text.is_some() {
         return Err(refused("is deleted or changed, not both: give delete alone"));
@@ -297,8 +308,10 @@ fn deletion(context: &Context, change: &FileChange, named: &NamedFile<'_>) -> Re
     let Some(bytes) = std::fs::read(&named.path).ok().filter(|_| straight) else {
         return Err(refused("is not a file here, so there is nothing to delete"));
     };
-    Ok((!change.base_hash.is_empty() && sha256(&bytes) != change.base_hash)
-        .then(|| format!("{} changed since the proposal, which deletes it", named.shown)))
+    let now = sha256(&bytes);
+    let stale = (!change.base_hash.is_empty() && now != change.base_hash)
+        .then(|| format!("{} changed since the proposal, which deletes it", named.shown));
+    Ok((now, stale))
 }
 
 fn order_of(kind: moqui_devkit::ArtifactKind) -> u8 {
@@ -428,14 +441,17 @@ fn propose(ctx: &mut TurnContext<'_>, args: &Json) -> Result<ToolOutcome, ToolEr
     };
     Ok(match approval::request(ctx, &request) {
         Requested::Pause(pause) => ToolOutcome::Pause(pause),
-        Requested::Approved(grant) => write(ctx, &grant.approval_id, &request.args),
+        Requested::Approved(grant) => {
+            let by_plan = request.plan_allows == Some(mode::PlanAllows::OwnPlanFile);
+            write(ctx, &grant.approval_id, &request.args, by_plan)
+        }
         Requested::Refused(why) => ToolOutcome::Failed(why),
     })
 }
 
 /// Accept: each file still at its base, or the change still applying to it now, is written through the save pipeline;
-/// nothing is written when one does not.
-fn write(ctx: &mut TurnContext<'_>, approval_id: &str, args: &Json) -> ToolOutcome {
+/// nothing is written when one does not. `by_plan`: Plan approved its own file, with no card.
+fn write(ctx: &mut TurnContext<'_>, approval_id: &str, args: &Json, by_plan: bool) -> ToolOutcome {
     let set = match ChangeSet::deserialize(args) {
         Ok(set) => set,
         Err(err) => return ToolOutcome::Failed(format!("the approved change set does not read: {err}")),
@@ -489,7 +505,13 @@ fn write(ctx: &mut TurnContext<'_>, approval_id: &str, args: &Json) -> ToolOutco
             }
         };
         if file.deleted {
-            match remove_path(&context, file.named.root, &resolved, Some(detail.clone())) {
+            match remove_path(
+                &context,
+                file.named.root,
+                &resolved,
+                Some(&file.deleted_hash),
+                Some(detail.clone()),
+            ) {
                 Ok(reload) => {
                     written.push(
                         json!({"file": file.named.shown, "deleted": true, "reload": moqui_lib::json::to_json(&reload)}),
@@ -532,15 +554,19 @@ fn write(ctx: &mut TurnContext<'_>, approval_id: &str, args: &Json) -> ToolOutco
         }
     }
     let ok = failed.is_none();
-    // in Plan what it wrote is its own to write again ([`plan_files`])
-    let planning = mode::planning(ctx);
-    let result = json!({"written": written, "failed": failed, "plan": planning});
+    // in Plan its files are a plan's, its own to write again only when no user decided them ([`plan_files`])
+    let result = json!({"written": written, "failed": failed, "plan": mode::planning(ctx)});
     approval::finish(ctx, approval_id, ok, &result);
-    if planning && ok {
+    if by_plan && ok {
         return ToolOutcome::text(plan_files::written_text(&written));
     }
     let mut text = format!(
-        "The user accepted the change set: {} of {} files written.",
+        "{} {} of {} files written.",
+        if by_plan {
+            "The plan's files, which need no approval:"
+        } else {
+            "The user accepted the change set:"
+        },
         written.len(),
         prepared.len()
     );
@@ -580,13 +606,16 @@ pub(crate) fn change_card(prepared: &[Prepared<'_>]) -> Json {
         if file.deleted {
             if let Some(entry) = files.last_mut() {
                 entry["deleted"] = json!(true);
-                // what goes with it, read on the card as removed lines
-                entry["removedText"] = json!(moqui_llm::tools::format::cut(&old, REMOVED_CHARS));
+                entry["new"] = json!(false);
+                // what goes with it, read on the card as removed lines; a file that is no text has none
+                let text = file.current.as_ref();
+                entry["removedText"] = json!(text.map(|text| moqui_llm::tools::format::cut(text, REMOVED_CHARS)));
             }
-            rows.push(
-                json!({"file": file.named.shown, "artifact": short_file(&file.named.shown),
-                "change": format!("deleted, −{}", diff.stats.deletions)}),
-            );
+            let change = match &file.current {
+                Some(_) => format!("deleted, −{}", diff.stats.deletions),
+                None => "deleted (not a text file)".to_string(),
+            };
+            rows.push(json!({"file": file.named.shown, "artifact": short_file(&file.named.shown), "change": change}));
             continue;
         }
         let described = describe(file);

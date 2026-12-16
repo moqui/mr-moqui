@@ -2380,6 +2380,7 @@ impl moqui_core::screen::PdfEngine for FakePdf {
             height: 40,
             pages: 3,
             text: format!("fake pdf text {}", request.pdf.len()),
+            ..Default::default()
         })
     }
 }

@@ -104,7 +104,7 @@ fn get_change_set(
                     files.push(json!({
                         "file": file.named.shown, "rootId": file.named.root.id, "path": file.named.relative,
                         "diskText": file.current, "proposedText": file.new_text, "baseHash": change.base_hash,
-                        "diskHash": disk, "changedOnDisk": disk != change.base_hash, "new": file.current.is_none(),
+                        "diskHash": disk, "changedOnDisk": disk != change.base_hash, "new": file.current.is_none() && !file.deleted,
                         "deleted": file.deleted,
                     }));
                 }

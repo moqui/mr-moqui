@@ -193,7 +193,8 @@ pub struct Request {
     pub effort: Option<Effort>,
     /// The fields kept, without `model`, `stream` and `stream_options`.
     pub fields: Map<String, Json>,
-    /// The characters of the prompt's text (the strings of its messages or input, its instructions, and its tools).
+    /// The characters of the prompt's text (the strings of its messages or input, its instructions, and its tools), with
+    /// no inline image ([`string_chars`]).
     pub prompt_chars: usize,
     /// A transcription's audio.
     pub audio: Option<Audio>,
@@ -207,14 +208,31 @@ pub fn asked_output(fields: &Map<String, Json>) -> Option<u64> {
         .max()
 }
 
-/// The characters of the strings in `value`.
+/// The characters of the strings in `value`, but those of an inline image (an `image_url` of a content part): its
+/// tokens go by its size, which the caller counts.
 pub fn string_chars(value: &Json) -> usize {
     match value {
         Json::String(text) => text.chars().count(),
         Json::Array(items) => items.iter().map(string_chars).sum(),
-        Json::Object(map) => map.values().map(string_chars).sum(),
+        Json::Object(map) => map
+            .iter()
+            .filter(|(key, value)| !(key.as_str() == "image_url" && inline_image(value).is_some()))
+            .map(|(_, value)| string_chars(value))
+            .sum(),
         _ => 0,
     }
+}
+
+/// The `data:` URL of an inline image, the value of an `image_url`: a string (Responses) or an object's `url` (Chat
+/// Completions).
+pub fn inline_image(image_url: &Json) -> Option<&str> {
+    image_url
+        .as_str()
+        .or_else(|| image_url.get("url")?.as_str())
+        .filter(|url| {
+            let start = url.trim_start().get(.."data:image/".len());
+            start.is_some_and(|start| start.eq_ignore_ascii_case("data:image/"))
+        })
 }
 
 fn invalid(param: Option<&str>, code: &str, message: &str) -> ApiError {

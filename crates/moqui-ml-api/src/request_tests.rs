@@ -42,6 +42,12 @@ fn only_the_allowlisted_fields_pass_and_tools_are_functions() {
         ok.prompt_chars
     );
 
+    // an inline image is not text: its base64 is not counted, and text that only looks like one is
+    let image = json!({"type": "image_url", "image_url": {"url": "data:image/png;base64,AAAAAAAA"}});
+    let text = json!({"type": "text", "text": "data:image/png;base64,AAAAAAAA"});
+    let chars = |part: &Json| string_chars(&json!([part]));
+    assert_eq!((chars(&image), chars(&text)), ("image_url".len(), "text".len() + 30));
+
     let (status, body) = refused(
         Kind::Chat,
         json!({"model": "fast", "messages": [{"role": "user"}], "base_url": "http://x"}),

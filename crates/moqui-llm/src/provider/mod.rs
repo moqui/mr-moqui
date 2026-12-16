@@ -42,6 +42,8 @@ pub mod responses;
 pub mod sse;
 
 #[cfg(test)]
+mod declined_tests;
+#[cfg(test)]
 mod note_tests;
 #[cfg(test)]
 mod tests;
@@ -61,6 +63,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value as Json};
 
 use super::conf::{ProtocolId, ReasoningLevel, ReasoningReplay};
+use super::images::send::{self, Picture, Pictures, Sight};
+use super::images::tokens::ImageRule;
+use super::images::ImageRef;
 use super::registry::Target;
 use super::usage::{self, CallRecord, CallSource, Usage};
 use super::LlmFacade;
@@ -150,6 +155,9 @@ pub struct Message {
     /// turn and takes no tail.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub note: bool,
+    /// A user message's or a tool result's images ([`crate::images`]): where they are stored, never their bytes.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub images: Vec<ImageRef>,
 }
 
 impl Message {
@@ -164,6 +172,7 @@ impl Message {
             replay: None,
             raw: None,
             note: false,
+            images: Vec::new(),
         }
     }
 
@@ -286,6 +295,9 @@ pub struct ModelRequest {
     pub max_output: Option<u32>,
     pub response_schema: Option<ResponseSchema>,
     pub cache_key: Option<String>,
+    /// The bytes of the history's images as this request's target gets them ([`send::resolve`]); [`call`] reads them.
+    /// Without them no image is sent, and each message's text says so.
+    pub pictures: Option<Pictures>,
 }
 
 impl ModelRequest {
@@ -315,8 +327,45 @@ impl ModelRequest {
         self.max_output.or(target.model.max_output)
     }
 
-    /// The text of message `index`, with the tail when it is the newest user message.
+    /// The text of message `index` as sent: a line naming each of its images, its text, and the tail when it is the
+    /// newest user message. The images themselves ([`Self::pictures_of`]) go before it.
     pub fn text_of(&self, index: usize) -> Cow<'_, str> {
+        let text = self.text_without_images(index);
+        let images = &self.history[index].images;
+        if images.is_empty() {
+            return text;
+        }
+        let mut lines: Vec<String> = images
+            .iter()
+            .map(|image| send::line(image, self.sight(image)))
+            .collect();
+        if !text.is_empty() {
+            lines.push(String::new());
+            lines.push(text.into_owned());
+        }
+        Cow::Owned(lines.join("\n"))
+    }
+
+    fn sight(&self, image: &ImageRef) -> Sight<'_> {
+        self.pictures
+            .as_ref()
+            .map_or(Sight::Blind { may_turn_on: true }, |pictures| pictures.sight(image))
+    }
+
+    /// The images of message `index` the target is shown, in order.
+    pub fn pictures_of(&self, index: usize) -> Vec<(&ImageRef, &Picture)> {
+        self.history[index]
+            .images
+            .iter()
+            .filter_map(|image| match self.sight(image) {
+                Sight::Shown(picture) => Some((image, picture.as_ref())),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The text of message `index`, with the tail when it is the newest user message, and no line of its images.
+    pub fn text_without_images(&self, index: usize) -> Cow<'_, str> {
         let message = &self.history[index];
         match &self.tail {
             Some(tail) if message.role == Role::User && Some(index) == self.newest_user() && !tail.is_empty() => {
@@ -389,7 +438,16 @@ pub enum ProviderEvent {
     /// The usage reported is an estimate (the built-in engine's chat that its caller stopped and its script did not
     /// answer).
     UsageEstimated,
+    /// Why the model declined, where its provider says so (Claude's `stop_details`).
+    Declined(Declined),
     Finish(Finish),
+}
+
+/// Why a model declined: the provider's category (`cyber`, `bio` ...) and its words, each when given.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Declined {
+    pub category: Option<String>,
+    pub explanation: Option<String>,
 }
 
 impl ProviderEvent {
@@ -414,6 +472,9 @@ impl ProviderEvent {
                 "reasoning": usage.reasoning,
             }),
             ProviderEvent::UsageEstimated => json!({"type": "usage_estimated"}),
+            ProviderEvent::Declined(why) => {
+                json!({"type": "declined", "category": why.category, "explanation": why.explanation})
+            }
             ProviderEvent::Finish(finish) => match finish.error() {
                 Some(error) => json!({
                     "type": "finish",
@@ -745,6 +806,8 @@ pub struct Reply {
     /// The cost of all attempts, when the model has prices.
     pub cost: Option<Decimal>,
     pub finish: Finish,
+    /// Why it declined ([`Finish::Refusal`]), where its provider says so.
+    pub declined: Option<Declined>,
     /// HTTP attempts made, retries, nudges and re-asks included.
     pub attempts: u32,
     pub http_status: Option<u16>,
@@ -772,6 +835,7 @@ impl Reply {
             usage_estimated: false,
             cost: None,
             finish: Finish::Empty,
+            declined: None,
             attempts: 0,
             http_status: None,
             call_ids: Vec::new(),
@@ -802,6 +866,7 @@ pub struct Assembler {
     replay: Vec<ReplayItem>,
     usage: Usage,
     usage_estimated: bool,
+    declined: Option<Declined>,
     finish: Option<Finish>,
     text_deltas: u32,
 }
@@ -840,6 +905,7 @@ impl Assembler {
             ProviderEvent::ToolEnd { .. } => {}
             ProviderEvent::Usage(usage) => self.usage = *usage,
             ProviderEvent::UsageEstimated => self.usage_estimated = true,
+            ProviderEvent::Declined(why) => self.declined = Some(why.clone()),
             ProviderEvent::Finish(finish) => self.finish = Some(finish.clone()),
         }
     }
@@ -896,6 +962,7 @@ impl Assembler {
         reply.reasoning = self.reasoning;
         reply.usage = self.usage;
         reply.usage_estimated = self.usage_estimated;
+        reply.declined = self.declined;
         reply.text_deltas = self.text_deltas;
         if !self.replay.is_empty() {
             reply.replay = Some(ReplayBag {
@@ -1198,7 +1265,28 @@ fn call_unsuspended(target: &Target, request: &ModelRequest, options: &mut CallO
     let (mut length_retried, mut nudged, mut compacted) = (false, false, false);
     loop {
         attempts += 1;
-        let mut reply = exchange(protocol, target, &request, options, attempts);
+        // the images are read for this target, when the caller did not; one that cannot be read for now is a failure
+        // of this attempt, never a request without it
+        let mut unread = None;
+        if send::unresolved(&request) {
+            let read = options.nested(|options| {
+                let facade = options.recorder.as_ref().map(|recorder| recorder.facade);
+                send::resolve(&request, target, facade)
+            });
+            match read.unwrap_or_else(|| Err(Error::new("the script engine was not lent"))) {
+                Ok((pictures, _)) => request.to_mut().pictures = Some(pictures),
+                Err(error) => unread = Some(error),
+            }
+        }
+        let mut reply = match unread {
+            Some(error) => {
+                let mut reply = Reply::empty();
+                let message = format!("an image of the request could not be read: {error}");
+                reply.finish = Finish::Error(ProviderError::new(ErrorClass::Server, message));
+                reply
+            }
+            None => exchange(protocol, target, &request, options, attempts),
+        };
         usage.add(&reply.usage);
         call_ids.append(&mut reply.call_ids);
         let out_of_time = options.deadline.is_some_and(|deadline| Instant::now() >= deadline);
@@ -1341,7 +1429,7 @@ fn exchange(
             .encode(request, target)
             .map_err(|error| ProviderError::new(ErrorClass::BadRequest, error.to_string()))?;
         if log_content {
-            record.request_json = Some(call.body.to_string());
+            record.request_json = Some(send::logged(&call.body).to_string());
         }
         check_address(target).map_err(|message| ProviderError::new(ErrorClass::BadRequest, message))?;
         let Some(slot) = Slot::acquire(target, &options.cancel, options.deadline)? else {
@@ -1366,7 +1454,6 @@ fn exchange(
         // the request goes out on the reader thread, which keeps the endpoint's slot until it ends: once the call is
         // canceled the request's connection is closed, so the server stops and the slot is given back
         let opener: pump::Opener = {
-            let call = call.clone();
             let target = target.clone();
             Box::new(move |abort| {
                 protocol
@@ -1681,7 +1768,8 @@ fn admit_attempt(
         return Ok(None);
     };
     let chars = crate::tokens::RequestChars::sent(request, target).total();
-    let input = crate::tokens::Estimator::for_model(&target.model).tokens_of_chars(chars);
+    let input = crate::tokens::Estimator::for_model(&target.model).tokens_of_chars(chars)
+        + ImageRule::of(target).of_request(request);
     let output = u64::from(request.max_output(target).unwrap_or(crate::tokens::DEFAULT_MAX_OUTPUT));
     let cached_input = options
         .cached

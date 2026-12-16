@@ -147,6 +147,8 @@ impl TurnSeen {
         });
         json!({
             "say": self.say,
+            "runId": self.run_id,
+            "compactions": self.compactions,
             "state": self.state,
             "answer": self.answer,
             "invented": self.invented,

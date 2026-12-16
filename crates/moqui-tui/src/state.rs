@@ -339,6 +339,8 @@ pub struct AssistApproval {
     pub approval_id: String,
     pub lines: Vec<String>,
     pub can_edit: bool,
+    /// A plan's choices ([`crate::assist::plan::choices`]), in place of the usual ones.
+    pub plan: Option<&'static [&'static str]>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -369,6 +371,7 @@ impl Confirm {
         match &self.kind {
             ConfirmKind::Leave => &["Stay", "Discard", "Save"],
             ConfirmKind::Ask(_) => &["No", "Yes"],
+            ConfirmKind::Approval(card) if card.plan.is_some() => card.plan.unwrap_or_default(),
             ConfirmKind::Approval(card) if card.can_edit => &["Approve", "Edit in screen", "Reject"],
             ConfirmKind::Approval(_) => &["Approve", "Reject"],
         }

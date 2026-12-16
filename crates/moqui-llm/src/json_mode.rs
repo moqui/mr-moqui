@@ -120,7 +120,11 @@ pub fn to_json_mode(request: &ModelRequest) -> ModelRequest {
                     last.text.push_str(&format!("\n\n{}", message.text));
                 }
             }
-            Role::User => out.history.push(Message::user(request.text_of(index).into_owned())),
+            // the images stay with the message, and their lines are added when it is sent
+            Role::User => out.history.push(Message {
+                images: message.images.clone(),
+                ..Message::user(request.text_without_images(index).into_owned())
+            }),
             Role::Assistant => {
                 let text = match &message.raw {
                     Some(raw) => raw.clone(),
@@ -141,8 +145,12 @@ pub fn to_json_mode(request: &ModelRequest) -> ModelRequest {
                     {
                         last.text.push('\n');
                         last.text.push_str(&block);
+                        last.images.extend(message.images.iter().cloned());
                     }
-                    _ => out.history.push(Message::user(block)),
+                    _ => out.history.push(Message {
+                        images: message.images.clone(),
+                        ..Message::user(block)
+                    }),
                 }
             }
         }
