@@ -64,15 +64,14 @@ fn table() -> Vec<(&'static str, Does)> {
         ("present", Does::None(IN_RULES)),
         ("present_plan", Does::None("it is refused outside Plan")),
         ("screen", Does::None(IN_RULES)),
-        (
-            "write_ui",
-            Does::None("its write is a service's or a screen's, which the rules go by"),
-        ),
+        ("write_ui", Does::None("a canvas is drawn first: below")),
         (
             "propose_edit",
             Does::Acts(
                 vec![
                     edit("component://my-site/MoquiConf.xml", "<moqui-conf/>"),
+                    // a link to one, made below
+                    edit("component://my-site/docs/Plain.md", "# Plain\n"),
                     edit("component://my-site/data/SiteSecurityData.xml", authz),
                     json!({"summary": "x", "files": [{"file": "component://my-site/component.xml", "delete": true}]}),
                 ],
@@ -185,6 +184,9 @@ pub(crate) fn every_tool_in_auto(factory: &Arc<ExecutionContextFactory>, site: &
             .unwrap();
         assert!(done.success(), "git {args:?}");
     }
+    std::fs::create_dir_all(site.join("docs")).unwrap();
+    std::fs::write(site.join("AGENTS.md"), "# Rules\n").unwrap();
+    std::os::unix::fs::symlink(site.join("AGENTS.md"), site.join("docs/Plain.md")).unwrap();
     let tool_of = |name: &str, arguments: &Json| {
         let lazily = arguments.get("parameters").is_some() && arguments.get("name").is_some();
         if lazily { "run_tool" } else { name }.to_string()
@@ -216,6 +218,22 @@ pub(crate) fn every_tool_in_auto(factory: &Arc<ExecutionContextFactory>, site: &
             );
         }
     }
+    // a canvas's write goes by the screen it reaches
+    let program = "root = Stack([b])\n$description = \"\"\n\
+        save = Mutation(\"request\", {method: \"POST\", path: \"/apps/system/Access/GroupDetail/updateUserGroup\", body: {userGroupId: \"ADMIN\", description: \"x\"}})\n\
+        b = Button(\"Save\", Action([@Run(save)]))";
+    let one = |name: &str, arguments: Json| calls(&[(name.to_string(), arguments)]);
+    let replies = vec![
+        one("skill", json!({"name": "openui-lang"})),
+        one("write_ui", json!({"title": "Group", "program": program})),
+        one("write_ui", json!({"run": "save"})),
+    ];
+    let (run_id, state, results) = running(factory, Mode::Auto, replies);
+    assert_eq!(state, RunState::InputRequired, "{:?}", &results[1..]);
+    assert_eq!(
+        approvals(factory, &run_id),
+        [["AgaPending", "", "always asks"].map(str::to_string)]
+    );
     assert!(fake::requests(JUDGE).is_empty(), "what always asks is not judged");
 
     // every other write is judged: denied here, nothing is written
@@ -239,12 +257,7 @@ pub(crate) fn every_tool_in_auto(factory: &Arc<ExecutionContextFactory>, site: &
         .find(|one| one.to_string().contains("Auto.xml"))
         .unwrap()
         .to_string();
-    for fact in [
-        "my-site",
-        "\\\"side\\\":\\\"site\\\"",
-        "repositories",
-        "[the agent's own words, left out]",
-    ] {
+    for fact in ["my-site", "\\\"side\\\":\\\"site\\\"", "repositories", "agentsWords"] {
         assert!(edit.contains(fact), "{fact}: {edit}");
     }
 

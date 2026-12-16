@@ -416,12 +416,27 @@ pub(crate) fn before(ctx: &TurnContext<'_>, tool: &dyn AgentTool) -> Option<Tool
     refuse(ctx)
 }
 
-/// What a call came to, in Plan's own words when [`super::request`] refused its write for Plan.
+/// What a call came to, in Plan's own words when [`super::request`] refused its write for Plan, and not as the user's
+/// doing when Auto-approve let it through.
 pub(crate) fn settle(ctx: &mut TurnContext<'_>, outcome: ToolOutcome) -> ToolOutcome {
     if std::mem::take(&mut ctx.approvals.plan_refused) && !matches!(outcome, ToolOutcome::Pause(_)) {
         return refusal(ctx).outcome();
     }
-    outcome
+    if !std::mem::take(&mut ctx.approvals.by_auto) {
+        return outcome;
+    }
+    let told = |text: &str| match text.strip_prefix("The user approved") {
+        Some(rest) => format!("Auto-approve let through{rest}"),
+        None => text.to_string(),
+    };
+    match outcome {
+        ToolOutcome::Done(mut result) => {
+            result.text = told(&result.text);
+            ToolOutcome::Done(result)
+        }
+        ToolOutcome::Failed(text) => ToolOutcome::Failed(told(&text)),
+        pause => pause,
+    }
 }
 
 #[cfg(test)]

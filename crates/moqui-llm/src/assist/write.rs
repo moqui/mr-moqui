@@ -55,7 +55,7 @@ fn decide_error(error: DecideError, what: &str, id: &str) -> DrawerError {
 /// The deciding user of a drawer call: the browser session with its token, the terminal, or a client signed in by its
 /// key with a decider ticket (`deciderTicket`, AS18). A key login without a valid one is refused with `decider_ticket`,
 /// so the terminal pane asks the user to confirm who they are.
-fn drawer_decider(params: &Params) -> Result<Decider, DrawerError> {
+pub(super) fn drawer_decider(params: &Params) -> Result<Decider, DrawerError> {
     Decider::from_request_or_ticket(Some(Channel::Drawer), params.text("deciderTicket").as_deref()).map_err(|text| {
         if approval::key_login_hash().is_some() {
             DrawerError::new(
@@ -500,10 +500,11 @@ pub(super) fn cancel(caller: &Caller, params: &Params) -> Answer {
     Ok(json!({"runId": run_id, "state": state.wire(), "statusId": state.status_id()}))
 }
 
-/// The mark that the user wrote the text of a turn: each client's composer sends what was pasted into it (`pasted`), and
-/// a button that makes the message says so (`notTyped`).
-fn said_of(params: &Params, text: &str) -> Option<Json> {
-    if params.flag("notTyped") == Some(true) {
+/// The mark that the user wrote `text` themselves: a client's composer says so (`typed`), with what was pasted into it
+/// (`pasted`), from a sign-in of the user's own as a decision needs. Anything else is not taken for their words: a button's
+/// message, a client that does not say, a program signed in by a key.
+pub(super) fn said_of(params: &Params, text: &str) -> Option<Json> {
+    if params.flag("typed") != Some(true) || drawer_decider(params).is_err() {
         return None;
     }
     let pasted: Vec<String> = match params.json("pasted") {
@@ -898,11 +899,11 @@ pub(super) fn allow_once(caller: &Caller, params: &Params) -> Answer {
     for (name, value) in [
         ("text", Value::string(text)),
         ("conversationId", Value::string(&run.conversation_id)),
-        ("notTyped", Value::Bool(true)),
     ] {
         map.insert(name.to_string(), value);
     }
     map.remove("mode");
+    map.remove("typed");
     let mut answer = turn(caller, &Params::new(map))?;
     answer["allowedId"] = json!(allowed);
     Ok(answer)
@@ -947,17 +948,21 @@ pub(super) fn answer(caller: &Caller, params: &Params) -> Answer {
     if let Some(choice) = params.text("choice") {
         data.insert("choice".to_string(), json!(choice));
     }
-    let data = (!data.is_empty()).then_some(Json::Object(data));
     let text = params.text("text").unwrap_or_default();
-    if data.is_none() && text.is_empty() {
+    if data.is_empty() && text.is_empty() {
         return Err(DrawerError::invalid("an answer needs choices, values or text"));
     }
     if run.pause_kind == Some(PauseKind::Question) {
         if let Some(question_id) = &run.pause_ref {
-            crate::tools::ask::check_answer(&caller.facade, question_id, data.as_ref())
+            let given = (!data.is_empty()).then(|| Json::Object(data.clone()));
+            crate::tools::ask::check_answer(&caller.facade, question_id, given.as_ref())
                 .map_err(DrawerError::invalid)?;
         }
+        if drawer_decider(params).is_ok() {
+            data.insert(approval::auto::shown::SAID.to_string(), json!(true));
+        }
     }
+    let data = (!data.is_empty()).then_some(Json::Object(data));
     let state = run::submit_input(
         &caller.factory,
         &run_id,

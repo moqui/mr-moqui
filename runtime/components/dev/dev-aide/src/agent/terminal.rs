@@ -40,6 +40,8 @@ use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
 use moqui_lib::object::Value;
+use moqui_llm::approval::auto::shown::line_before;
+use moqui_llm::approval::auto::typed::Line;
 use moqui_llm::approval::{self, mode, ApprovalRequest, ChangeRow, Requested, Resumed, TargetKind};
 use moqui_llm::provider::pump::CancelToken;
 use moqui_llm::run::context::TurnContext;
@@ -171,7 +173,10 @@ impl AgentTool for TerminalTool {
         let judged = mode::judging(ctx);
         if judged && !reads {
             return match card(&args, &session_id, false) {
-                Ok(request) => ask(ctx, &typed(request, &args, &session_id)),
+                Ok(request) => {
+                    let line = line_before(ctx, &session_id);
+                    ask(ctx, &typed(request, &args, &session_id, &line))
+                }
                 Err(error) => error.outcome(),
             };
         }
@@ -264,8 +269,18 @@ fn read_only(request: ApprovalRequest, session_id: &str) -> ApprovalRequest {
     }
 }
 
-/// The card of one line typed in Auto-approve: it covers that line alone.
-fn typed(request: ApprovalRequest, args: &Json, session_id: &str) -> ApprovalRequest {
+/// The card of one line typed in Auto-approve: it covers that line alone, with `before`, what the line had already, so
+/// the approval of an Enter is for what it runs.
+fn typed(mut request: ApprovalRequest, args: &Json, session_id: &str, before: &Line) -> ApprovalRequest {
+    request.args["line"] = before.json();
+    if !before.is_empty() {
+        request.changes.push(ChangeRow {
+            field: "line".to_string(),
+            label: "After".to_string(),
+            current: String::new(),
+            proposed: before.shown.clone(),
+        });
+    }
     let title = request
         .changes
         .first()

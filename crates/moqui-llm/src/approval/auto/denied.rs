@@ -23,6 +23,7 @@ use moqui_core::entity::{EntityFacade, EntityValue};
 use moqui_db::sql::Condition;
 use moqui_lib::error::Error;
 use moqui_lib::object::Value;
+use serde_json::Value as Json;
 
 use super::judge::Decision;
 use crate::approval::mode::{self, Mode};
@@ -40,7 +41,8 @@ pub(crate) struct Stop {
     pub in_row: bool,
 }
 
-/// The rows of the conversation Auto-approve judged, newest first.
+/// The rows of the conversation the classifier judged, newest first: a rule in code (a key that only moves, an act that
+/// always asks) is no answer of it, and breaks no row of denials.
 fn judged(facade: &EntityFacade, conversation_id: &str) -> Result<Vec<EntityValue>, Error> {
     let runs: Vec<Value> = facade
         .find(RUN)?
@@ -55,7 +57,7 @@ fn judged(facade: &EntityFacade, conversation_id: &str) -> Result<Vec<EntityValu
     Ok(facade
         .find(APPROVAL)?
         .condition(Condition::is_in("runId", runs))
-        .condition(Condition::is_not_null("verdict"))
+        .condition(Condition::is_not_null("verdictModelId"))
         .order_by("createdDate", true)
         .disable_authz()
         .list()?
@@ -72,11 +74,15 @@ pub(crate) fn after_denial(
     most: u32,
 ) -> Result<Option<Stop>, Error> {
     let denied = |row: &EntityValue| text_of(row, "verdict").as_deref() == Some(Decision::Deny.as_str());
+    // a denial's own result says it ended the mode; what a write that ran answered is anyone's text
+    let stopped = |row: &EntityValue| {
+        denied(row)
+            && text_of(row, "resultJson")
+                .and_then(|result| serde_json::from_str::<Json>(&result).ok())
+                .is_some_and(|result| result[STOPPED].is_u64())
+    };
     let rows = judged(facade, conversation_id)?;
-    let since: Vec<&EntityValue> = rows
-        .iter()
-        .take_while(|row| text_of(row, "resultJson").is_none_or(|result| !result.contains(STOPPED)))
-        .collect();
+    let since: Vec<&EntityValue> = rows.iter().take_while(|row| !stopped(row)).collect();
     let count = |many: usize| u32::try_from(many).unwrap_or(u32::MAX);
     let in_row = count(since.iter().take_while(|row| denied(row)).count());
     let all = count(since.iter().filter(|row| denied(row)).count());
@@ -97,8 +103,8 @@ pub(crate) fn after_denial(
     Ok(Some(stop))
 }
 
-/// In the result of the denial that ended the mode.
-pub(crate) const STOPPED: &str = "\"stopped\"";
+/// In the result of the denial that ended the mode: after how many.
+pub(crate) const STOPPED: &str = "stopped";
 
 /// Let the denied call `approval_id` through once, as `decider`, who is its user: the id of the approval made for it. One
 /// that is there and not taken yet is given again, so a second click makes no second one.

@@ -641,6 +641,7 @@ pub fn request(ctx: &mut TurnContext<'_>, request: &ApprovalRequest) -> Requeste
         judged = Some(verdict);
     }
     let by_auto = judged.as_ref().is_some_and(|verdict| verdict.decision == Judged::Approve);
+    ctx.approvals.by_auto = by_auto;
     let policy = by_mode || by_auto || (by_policy && !request.always_asks);
     // a change set's snapshot is what its card shows: the artifacts, the files and their counts
     let mut snapshot = if request.target_kind == TargetKind::File {
@@ -875,7 +876,7 @@ fn deny(
                 if let Some(stop) = stop {
                     row.set(
                         "resultJson",
-                        Value::string(json!({"stopped": stop.denials}).to_string()),
+                        Value::string(json!({auto::denied::STOPPED: stop.denials}).to_string()),
                     );
                     row.update(facade)?;
                 }

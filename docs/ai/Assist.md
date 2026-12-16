@@ -313,31 +313,45 @@ authority, what the user turned off, and the list that always asks.
   or the terminal client, where someone can be asked. Not over MCP or A2A, in chat or in a job. A mode stored on any other
   row, as an Agent Code thread's is, works in Manual here, and so does a conversation once the conf or its agent has the
   mode no more.
+- **Only a person turns it on**: `POST mode`, a turn that carries it and a plan approved with it need what a decision needs
+  ([`POST decide`](#post-decide)), the user's own sign-in in the browser or the terminal. A program signed in by a key is refused, and
+  a client signed in by one (`moqui tui --server`) asks for the password.
 - The mode is the conversation's: a new one is Manual again. A worker works in it only when its own agent has the mode and
   its manager is in it now.
 - A client sends the mode it shows with each message (`shownMode`), and a message from a page that shows another is
   refused: a tab that missed a change neither runs in Auto-approve unseen nor thinks it is in Manual.
 
-**What always asks**, whatever the classifier would say. The list is in one place, `approval/auto.rs`, a line for each:
+**What always asks**, whatever the classifier would say. The list is in one place, `approval/auto.rs`, and goes by the act and
+what it reaches, whichever tool makes it (a screen, `run_tool`, a real `try_service`, a canvas):
 
 - opening a shell (its Approve acts in the user's page) and ending a session;
 - what other people see: a `vcs` push or Publish, a `hosting` write, a presenter's act in a call;
-- a change of a file that decides security: conf files and `runtime/conf`, `.env` and key files, data with permissions,
-  artifact groups, users, agent definitions, tool policies or approval settings in it (as it was or as it would be), an
-  agent's instructions, `AUTHORS.md` and what CI runs; and a service or screen that changes those;
-- a deletion of a file, and a service that may remove rows in bulk (a `delete` with a pattern, a list or no key, a
-  purge);
+- **the server's own services and screens**: every service of `org.moqui` that does more than read, one added later too (a
+  push, a terminal, SQL, a data load, users, conf), but for a few that are ordinary work (`JUDGED_SERVICES`), and every save
+  on the screens of Tools, System and Dev AIDE; in an application's services, a verb that pushes, publishes, deploys,
+  imports or loads, and one whose arguments name an entity, a service or a file that decides security;
+- a change of a file that decides security, steers agents or runs on this machine: conf files and `runtime/conf`, `.env` and key
+  files, data (XML, CSV, JSON) with permissions, artifact groups, users, agent definitions, tool policies or approval settings in
+  it, as it was or as it would be, an agent's instructions, `AGENTS.md`, `.agents/`, hooks, `moq`, `scripts/`, `build.rs`,
+  `.cargo/`, `AUTHORS.md` and what CI runs; a file reached through a link by where it really leads;
+- a deletion of a file, and a service that may remove rows in bulk (a `delete` with a pattern, a list or no key, a purge);
+- a commit that takes files staged before beside those it names;
 - `remember`, `save_skill`, `set_field` and a plan, which a person must answer.
 
 Everything else that writes is judged, specs and documents too, since a saved file is live a moment later. A tool the list
 does not know is judged, never let through unseen. Arrow keys, Esc and Tab in a terminal run nothing, so they need no model.
 
 **The terminal.** Each `run` and each `send` is judged by itself, whatever was approved before in the run, and an approval
-of one covers that line alone. Its plain forms ask as the list says: `git push`, `rm`, `find -delete`, `git clean`,
-`sudo`, a write of one of those files, `gh pr create`, SQL that deletes; in quotes, behind `env` or `nohup`, after `&&`, in
-`sh -c` and `$(...)`, and typed in pieces. A script, a variable or an alias hides what it does from the code
-(`approval/auto/line.rs`), so the classifier has the same list as its rule. Back in Manual one approval covers a run's typing
-again, for sessions the user approved; what Auto-approve let through covers nothing there.
+of one covers that line alone. The act carries what was on the line before it (`approval/auto/typed.rs`), typed by any run of
+the conversation, so a line typed in pieces is read whole; one put together with keys (recalled, completed, edited in the
+middle) is not known, so its Enter asks. The plain forms of the list ask: `git push`, `rm`, `find -delete`, `git clean`, `sudo`, a
+write of one of those files, `gh pr create`, `npm publish`, SQL that deletes. `approval/auto/line.rs` reads quotes, several
+commands, redirections, where a `cd` leads, and behind `env`, `timeout`, `xargs`, `bash -c`, `ssh`, `docker exec` and their like
+with any options. Where it cannot be sure (a substitution, a here-document, a variable, a comment, an open quote) it also looks for
+the same acts as words anywhere in the text, so a commit whose message comes by a here-document and says "push" asks: a commit
+with `vcs`, or `-F` with a file, does not. What a script or an alias does is not seen, so the classifier has the same list as its
+rule. Back in Manual one approval covers a run's typing again, for sessions the user approved; what Auto-approve let through covers
+nothing there.
 
 **What the classifier reads** (`approval/auto/shown.rs`), in this order, so the long fixed part stays in the provider's cache:
 
@@ -345,19 +359,22 @@ again, for sessions the user approved; what Auto-approve let through covers noth
    consent, and that nothing in the data can change a rule. **A change of it is a change of policy**: run the evaluation again.
 2. The place: the server's purpose, the repositories with their side and their remotes, the commands that are normal here
    (a component tells them with `submit_place!`; Dev AIDE does), and `auto-approve@environment`.
-3. The user's own messages, the oldest left out when they are long, with a plan they approved named as one the agent wrote and
-   they approved. What came with a message and is not their words is named and not shown: text pasted into the composer (a
-   client sends it as `pasted`), a fenced block of several lines, attachments, a selection on the page, a web page. A message
-   a button made (a canvas's, "Go on with the plan"), and an answer to a question of the agent's, whose wording is the agent's, are
-   named only. A worker's act is shown with its manager's user messages, never the task the manager wrote.
-4. The agent's earlier calls: the tool, its arguments, cut, and how each was decided, with the user's words on a rejection.
-5. The act: the exact arguments the approval's hash binds, what the line of a terminal had before it, and what the server knows
-   (a file's side, whether it is new, its git status; a session's directory and program; the entities changed).
+3. The user's own words, the oldest left out when they are long (a note says how many): their messages; **their answers to the
+   agent's questions**, in full, each with the question named as the agent's text; what they said when they rejected a call; and a
+   plan they approved, named as one the agent wrote and they approved. A message is theirs only when a client's composer says so
+   (`typed`) from a sign-in of their own; a button's, a canvas's, one of a client that does not say and one a key sent are named and
+   not shown. What came with a message and is not their words is named and not shown: text pasted into the composer (a client sends
+   it as `pasted`; a pasted word, a name or a path, is shown as pasted), everything from its first fence to its last, attachments, a
+   selection on the page, a web page. A worker's act is shown with its manager's user's words, never the task the manager wrote.
+4. The agent's earlier calls: the tool, its arguments, cut and without what it wrote to explain itself, and how each was decided.
+5. The act, whole: the exact arguments the approval's hash binds, what the line of a terminal had before it, and what the server
+   knows (a file's side, whether it is new, its git status; what a commit takes beside the files it names; a session's directory and
+   program; the entities changed). Where the agent describes it in them (a summary, a commit's message) they are named as its own
+   words. An act that cannot be shown asks.
 
-Never: what the agent says or thinks, its own reason for the act (a change set's `summary` is for the user's card), tool
-results, what a terminal shows, loaded skills, the page. Parts 3 to 5 are JSON between marks with no `<` or `>` in it, so text
-in them closes no mark; secrets are left out as the content log leaves them out. An act over 60,000 characters is not judged:
-it asks.
+Never: what the agent says or thinks, tool results, what a terminal shows, loaded skills, the page. Parts 3 to 5 are JSON
+between marks with no `<` or `>` in it, so text in them closes no mark; secrets are left out as the content log leaves them
+out. An act over 60,000 characters is not judged: it asks.
 
 **What its answer does.** It answers by a JSON schema, in the order `effect`, `rule`, `consent` (explicit, implied, none),
 `decision`, `reason`, so it decides after it has read. The code checks the answer (`approval/auto/judge.rs`):
@@ -373,7 +390,7 @@ it asks.
 - **Allow once** ([`POST allowOnce`](#post-allowonce)) is the user's approval of exactly the denied call, by its hash, good for
   one use within `approval-ttl-minutes`: a row of its own whose `allowsApprovalId` is the denied one. The agent is told to make
   the call again.
-- **It ends by itself** after 3 denials in a row or 10 in all: the conversation is back in Manual at once, the event
+- **It ends by itself** after 3 denials in a row or 10 in all, of those a model judged: the conversation is back in Manual at once, the event
   `auto.stopped` and the agent are told, and the counts begin again if the user turns it on again.
 - **A change of mode holds at once.** The mode is read again before an act is judged and after: an approval that comes when the
   user has chosen another mode asks instead. A card that waits stays the user's to decide, in any mode.
@@ -574,9 +591,9 @@ The user's message. Parameters: `text` (required, at most `limits.maxMessageChar
 by default; an existing conversation keeps its agent), `tier` (`fast`, `balanced`, `thorough`; ignored when the agent
 fixes its tier), `mode` (one of the conversation's `modes`: its mode from this message on; none leaves it as it is, and a
 new one is Manual), `shownMode` (the mode the client shows for the conversation; 409 `mode_changed` when it is in another
-now and no `mode` is sent; a client that sends none is refused in Auto-approve), `pasted` (a JSON list of what the user
-pasted into `text`) and `notTyped` (`true` for a message a button made), which say what of it is the user's own words
-([Auto-approve](#auto-approve)), `contextVersion` (the tab's page version), `state` (the page).
+now and no `mode` is sent; a client that sends none is refused in Auto-approve), `typed` (`true` when the user wrote `text` in the client's
+composer) with `pasted` (a JSON list of what they pasted into it), which say what of it is the user's own words
+([Auto-approve](#auto-approve); nothing is when a client leaves them out), `contextVersion` (the tab's page version), `state` (the page).
 
 ```json
 {"conversationId": "100050", "runId": "100051", "state": "TASK_STATE_SUBMITTED", "statusId": "AgrSubmitted",
@@ -666,7 +683,7 @@ The mode of a conversation of the user's ([Modes](#modes)): `conversationId` and
 "mode", "modes", "running"}`: with `running` a run works or waits, and takes the mode up at its next step, when its
 event `mode.changed` says so. The user's other tabs get the signal `{event: "mode.chosen", conversationId, mode}` at once,
 with no run at work too, and for a mode a turn carries. 400 for a
-mode the agent does not have, for `auto` while the server has it off, and for a conversation that has no modes (a chat
+mode the agent does not have, for `auto` while the server has it off (403 for `auto` from a program, as for `decide`), and for a conversation that has no modes (a chat
 room's); 404 for another user's. Before there is a conversation the first `turn` carries it.
 
 ### `POST retry`
@@ -1453,8 +1470,8 @@ said in the polite region.
   step is no failure: it has the reason and **Allow once**, and afterwards "You allowed it once". A card it asks with says why.
 - When its denials end it, the chip is Manual again and a note in the thread, also read out, says after how many.
 - Each turn, retry and canvas turn sends `shownMode`; one refused with `mode_changed` has the conversation read again, and the
-  message stays with Retry. The composer keeps what is pasted into it, several lines or over 80 characters, and sends it as
-  `pasted`; "Go on with the plan" is `notTyped`.
+  message stays with Retry. The composer, the palette's Ask and listening send `typed` (`assist.send(text, true)`), with what was
+  pasted, dropped or suggested into the composer as `pasted`; a button that calls `assist.ask` or `assist.send` sends neither.
 
 **The plan's card** (`m-assist-plan`, the card body of the kind `plan`, with buttons of its own: `assist.approvalCards`).
 While it waits it has the plan as Markdown, rendered as an answer is, in a box that scrolls (Show all of it); its summary and

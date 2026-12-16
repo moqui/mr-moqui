@@ -153,12 +153,10 @@ fn classify(
     let run = quietly(|| load_run(facade, &run_id))
         .map_err(unread)?
         .ok_or_else(|| "its run is gone".to_string())?;
-    let calls = quietly(|| shown::earlier_calls(facade, &run, &ctx.call.tool_call_id)).map_err(unread)?;
-    let line = match tool.as_str() {
-        "terminal" => shown::line_so_far(&calls, &run_id, request.args["sessionId"].as_str().unwrap_or_default()),
-        _ => shown::Line::default(),
-    };
-    match act_of(&tool, request, &line.text) {
+    if request.args.is_null() {
+        return Err("what it would do cannot be shown".to_string());
+    }
+    match act_of(&tool, request) {
         Act::Ask(why) => return Ok(Verdict::by_rule(Decision::Ask, "always asks", &why)),
         Act::Free(why) => return Ok(Verdict::by_rule(Decision::Approve, "needs no judging", why)),
         Act::Judge => {}
@@ -170,8 +168,10 @@ fn classify(
     let shown = Shown {
         place: shown::place(ctx, conf.auto_approve.environment.as_deref()),
         messages: quietly(|| shown::messages(facade, &run, keys)).map_err(unread)?,
-        calls: shown::calls_shown(&calls, keys),
-        action: shown::action(&tool, request, &line.shown, keys),
+        calls: quietly(|| shown::earlier_calls(facade, &run, &ctx.call.tool_call_id, &[], shown::CALLS))
+            .map(|calls| shown::calls_shown(&calls, keys))
+            .map_err(unread)?,
+        action: shown::action(&tool, request, keys),
     };
     let policy = shown::policy(factory).map_err(|error| {
         tracing::error!("{error}");

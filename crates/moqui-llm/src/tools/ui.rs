@@ -366,7 +366,8 @@ fn propose_run(
         always_asks: false,
         plan_allows: None,
         asks: None,
-        facts: Json::Null,
+        facts: json!({"method": held.method, "path": held.path, "transition": held.held["transition"],
+            "service": held.held["service"]}),
     };
     match approval::request(ctx, &request) {
         Requested::Pause(pause) => ToolOutcome::Pause(pause),

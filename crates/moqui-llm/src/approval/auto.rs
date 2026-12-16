@@ -17,18 +17,21 @@
 //! denies. Nothing is approved by being unknown: a tool with no line in [`ACTS`] is judged.
 //!
 //! It is a convenience, not a security boundary (docs/security/Attack-Surface-AI.md). What is always asked for is a
-//! list kept in one place, this file: the tools and their acts ([`ACTS`]), the files that decide security ([`FILES`],
-//! [`DATA`]), and the plain forms of a command line that do the same ([`line`]). A command line can hide what it does, so
+//! list kept in one place, this file: the tools and their acts ([`ACTS`]), the services and screens whichever tool reaches
+//! them ([`OWN_SERVICES`], [`OWN_SCREENS`]), the files and rows that decide security ([`FILES`], [`DATA`]), and the plain
+//! forms of a command line that do the same ([`line`]). A command line can hide what it does, so
 //! those are only the plain forms, and the classifier has the same list as its own rule to answer ask.
 
 use serde_json::Value as Json;
 
+use self::typed::Line;
 use super::{ApprovalRequest, TargetKind};
 
 pub(crate) mod denied;
 pub mod judge;
 pub(crate) mod line;
 pub mod shown;
+pub mod typed;
 
 #[cfg(test)]
 mod tests;
@@ -76,8 +79,8 @@ const ACTS: &[(&str, &str, Do)] = &[
     ("set_field", "*", Do::Ask("a value the AI wrote is saved only by you")),
 ];
 
-/// The files that decide security or run in CI: the ends of their paths, the folders on the way, and what they are.
-/// Compared in lower case with a `/` before the path.
+/// The files that decide security, steer agents or run on this machine or in CI: the ends of their paths, the folders on
+/// the way, and what they are. Compared in lower case with a `/` before the path and after it.
 const FILES: &[(&[&str], &[&str], &str)] = &[
     (&["conf.xml"], &["/conf/"], "the server's configuration"),
     (
@@ -86,9 +89,21 @@ const FILES: &[(&[&str], &[&str], &str)] = &[
         "keys or the environment",
     ),
     (
-        &[],
-        &["/prompt/", "/moqui-llm/src/approval/"],
-        "an agent's instructions or its approvals",
+        &["/agents.md", "/claude.md", "/.mcp.json"],
+        &[
+            "/prompt/",
+            "/.agents/",
+            "/.claude/",
+            "/.codex/",
+            "/.cursor/",
+            "/moqui-llm/src/approval/",
+        ],
+        "what steers an agent or its approvals",
+    ),
+    (
+        &["/moq", "/build.rs"],
+        &["/scripts/", "/.cargo/", "/.githooks/", "/.husky/", "/hooks/"],
+        "what runs on this machine",
     ),
     (&["/authors.md"], &[], "the contributor agreement"),
     (
@@ -129,24 +144,34 @@ const DATA: &[&str] = &[
     "llmquota",
 ];
 
-/// The services and screens that decide it, beside those of [`DATA`], by a part of their name or path in lower case.
-const SERVICES: &[&str] = &[
-    ".userservices.",
-    ".agentadminservices.",
-    ".securityservices.",
-    ".mcpoauthservices.",
-    "#conf",
-    "#settings",
-    "/system/security",
-    "/system/llm",
-    "/system/conf",
-    "/system/settings",
-    "/system/access",
-    "/system/vaults",
+/// The framework's and the development tools' own services, which act on the server itself: each asks, one added later
+/// too, but for what only reads ([`READ_VERBS`]) and the few that are ordinary work ([`JUDGED_SERVICES`]).
+const OWN_SERVICES: &str = "org.moqui.";
+const READ_VERBS: &[&str] = &[
+    "get", "find", "list", "count", "search", "compare", "explain", "plan", "classify", "wait",
+];
+const JUDGED_SERVICES: &[&str] = &[
+    "org.moqui.impl.basicservices.",
+    "org.moqui.impl.expressionservices.",
+    "org.moqui.devaide.boardservices.",
+    "org.moqui.devaide.hempservices.",
 ];
 
-/// The verbs of a service that removes many rows by itself.
-const BULK_VERBS: &[&str] = &["purge", "clean", "truncate", "wipe", "drop", "archive"];
+/// The server's own screens (Tools, System, Dev AIDE): a save on one asks, as its services do. Its generic ones change any
+/// entity, run SQL and load data.
+const OWN_SCREENS: &[&str] = &[
+    "component://tools/",
+    "component://dev-aide/",
+    "component://webroot/",
+    "/apps/tools/",
+    "/apps/system/",
+    "/apps/dev/",
+];
+
+/// What a service of any component does by its verb or its noun.
+const REMOVES: &[&str] = &["purge", "clean", "truncate", "wipe", "drop", "archive"];
+const SENDS: &[&str] = &["push", "publish", "deploy", "import", "load"];
+const ACTS_ON: &[&str] = &["sql", "terminal"];
 
 /// The keys that only move in what is on the screen: no line is run and nothing is typed.
 const MOVES: &[&str] = &[
@@ -154,10 +179,11 @@ const MOVES: &[&str] = &[
     "s-tab",
 ];
 
-/// What is done with `request` of `tool` (the tool itself, not `run_tool`): `typed` is what the terminal's line had
-/// before this act, for one that types.
-pub fn act_of(tool: &str, request: &ApprovalRequest, typed: &str) -> Act {
-    let action = request.args["action"].as_str().unwrap_or_default();
+/// What is done with `request` of `tool` (the tool itself, not `run_tool`). A tool's own acts are in [`ACTS`]; what any
+/// tool does by a service, a screen or a file goes by that one, whichever tool it is.
+pub fn act_of(tool: &str, request: &ApprovalRequest) -> Act {
+    let args = &request.args;
+    let action = args["action"].as_str().unwrap_or_default();
     if let Some(why) = request.asks.clone().filter(|why| !why.is_empty()) {
         return Act::Ask(why);
     }
@@ -175,32 +201,43 @@ pub fn act_of(tool: &str, request: &ApprovalRequest, typed: &str) -> Act {
     }
     let found = match (tool, request.target_kind) {
         ("terminal", _) => {
-            if moves_only(&request.args) {
+            if moves_only(args) {
                 return Act::Free("these keys run nothing");
             }
-            let text = request.args["text"].as_str().unwrap_or_default();
-            line::asks(&format!("{typed}{text}"))
+            typed_asks(args, request.facts["session"]["directory"].as_str().unwrap_or_default())
         }
-        (_, TargetKind::File) => files_ask(&request.args),
-        (_, TargetKind::Service) => service_asks(&request.target_name, &request.args),
-        (_, TargetKind::Screen) => decides(SERVICES, &request.target_name)
-            .or_else(|| decides(SERVICES, request.args["url"].as_str().unwrap_or_default())),
-        _ => None,
+        (_, TargetKind::File) => files_ask(args),
+        (_, TargetKind::Service) => service_asks(&request.target_name, args).or_else(|| named_in(args)),
+        // the files of a commit are there already, and their changes were asked for as they were made
+        ("vcs", _) => None,
+        // a canvas's write is a screen's, whatever kind it asks as; any other tool's goes by what its arguments name
+        _ => screen_asks(&request.target_name, args),
     };
     found.map_or(Act::Judge, Act::Ask)
 }
 
-/// Whether the arguments of a `send` only move on the screen ([`MOVES`]): no text, and at least one key.
+/// Whether the arguments are a `send` that only moves on the screen ([`MOVES`]): no text, and at least one key.
 pub fn moves_only(args: &Json) -> bool {
-    let text = args["text"].as_str().unwrap_or_default();
-    let keys: Vec<String> = args["keys"]
-        .as_str()
-        .unwrap_or_default()
-        .split(',')
-        .map(|key| key.trim().to_ascii_lowercase())
-        .filter(|key| !key.is_empty())
-        .collect();
-    text.is_empty() && !keys.is_empty() && keys.iter().all(|key| MOVES.contains(&key.as_str()))
+    let keys = typed::keys_of(args);
+    args["action"] == "send"
+        && args["text"].as_str().unwrap_or_default().is_empty()
+        && !keys.is_empty()
+        && keys.iter().all(|key| MOVES.contains(&key.as_str()))
+}
+
+/// What a terminal runs by this act: each line it ends, with what was on it before, and what it leaves there.
+fn typed_asks(args: &Json, dir: &str) -> Option<String> {
+    let mut line = Line::of(args);
+    let ended = line.feed(args);
+    if ended.iter().any(|line| line.edited) {
+        return Some("the line was put together with keys, so what it runs is not known".to_string());
+    }
+    ended
+        .iter()
+        .chain(std::iter::once(&line))
+        .find_map(|line| line::asks(&line.text, dir))
+        // several lines in one act are one to a shell that reads on (a here-document)
+        .or_else(|| line::asks(args["text"].as_str().unwrap_or_default(), dir))
 }
 
 /// Why a change of the file `shown` (as a tool names it), whose texts before and after are `texts`, is the user's to
@@ -210,22 +247,34 @@ pub fn file_asks(shown: &str, texts: &[&str]) -> Option<String> {
     if let Some(what) = security_file(shown) {
         return Some(format!("{shown} is {what}"));
     }
-    let path = shown.to_ascii_lowercase();
-    let data = |text: &str| path.contains("/data/") || text.contains("<entity-facade-xml");
+    let path = slashed(shown);
+    let rows = path.contains("/data/") || [".csv", ".json", ".jsonl"].iter().any(|end| path.ends_with(end));
     texts
         .iter()
-        .any(|text| data(text) && decides(DATA, text).is_some())
+        .any(|text| (rows || text.contains("<entity-facade-xml")) && decides(DATA, text).is_some())
         .then(|| format!("{shown} has rows that decide who may do what"))
 }
 
-/// What the file `path` is, when it is one of [`FILES`].
-fn security_file(path: &str) -> Option<&'static str> {
-    // `component://name/path`, `root:path` and a bare name alike have a `/` before the path
+/// `component://name/path`, `root:path` and a bare name alike in lower case, with a `/` before the path.
+fn slashed(path: &str) -> String {
     let path = path.rsplit_once("://").map_or(path, |(_, rest)| rest);
-    let path = format!("/{}", path.replace([':', '\\'], "/").to_ascii_lowercase());
+    let parts: Vec<String> = path
+        .split([':', '\\', '/'])
+        .filter(|part| !part.is_empty() && *part != ".")
+        .map(str::to_lowercase)
+        .collect();
+    format!("/{}", parts.join("/"))
+}
+
+/// What the file `path` is, when it is one of [`FILES`], or the folder of some.
+pub(crate) fn security_file(path: &str) -> Option<&'static str> {
+    let path = slashed(path);
+    let folder = format!("{path}/");
     FILES
         .iter()
-        .find(|(ends, has, _)| ends.iter().any(|end| path.ends_with(end)) || has.iter().any(|part| path.contains(part)))
+        .find(|(ends, has, _)| {
+            ends.iter().any(|end| path.ends_with(end)) || has.iter().any(|part| folder.contains(part))
+        })
         .map(|(_, _, what)| *what)
 }
 
@@ -249,16 +298,22 @@ fn files_ask(args: &Json) -> Option<String> {
     })
 }
 
-/// A service call: one that decides security, or removes rows in bulk.
+/// A service by its name: one of the server's own, one that decides security, sends, or removes rows in bulk.
 fn service_asks(name: &str, args: &Json) -> Option<String> {
-    if let Some(why) = decides(DATA, name).or_else(|| decides(SERVICES, name)) {
+    if let Some(why) = decides(DATA, name) {
         return Some(why);
     }
-    let verb = match name.split_once('#') {
-        Some((before, _)) => before.rsplit('.').next().unwrap_or(before),
-        None => "",
+    let name = name.to_ascii_lowercase();
+    let (before, noun) = name.split_once('#').unwrap_or((&name, ""));
+    let last = before.rsplit('.').next().unwrap_or(before);
+    let verb =
+        |verbs: &[&str]| verbs.contains(&last) || (noun.is_empty() && verbs.iter().any(|verb| last.starts_with(verb)));
+    if name.starts_with(OWN_SERVICES) && !verb(READ_VERBS) && !JUDGED_SERVICES.iter().any(|own| name.starts_with(own)) {
+        return Some("it acts on the server itself".to_string());
     }
-    .to_ascii_lowercase();
+    if verb(SENDS) || ACTS_ON.iter().any(|on| noun.contains(on)) {
+        return Some("it sends, loads or runs more than its name tells".to_string());
+    }
     let many = || {
         let pattern = |value: &Json| match value {
             Json::String(text) => text.contains(['*', '%']),
@@ -268,6 +323,48 @@ fn service_asks(name: &str, args: &Json) -> Option<String> {
         args.as_object()
             .is_none_or(|args| args.is_empty() || args.values().any(pattern))
     };
-    let bulk = BULK_VERBS.contains(&verb.as_str()) || (matches!(verb.as_str(), "delete" | "remove") && many());
+    let bulk = verb(REMOVES) || (verb(&["delete", "remove"]) && many());
     bulk.then(|| "it may delete many rows".to_string())
+}
+
+/// A save on a screen: one of the server's own, or by the service and the entities it names.
+fn screen_asks(name: &str, args: &Json) -> Option<String> {
+    let url = args["url"]
+        .as_str()
+        .or_else(|| args["path"].as_str())
+        .unwrap_or_default();
+    let location = args["screenLocation"].as_str().unwrap_or_default();
+    let at = format!(
+        "{name} {location} /{}",
+        url.trim_start_matches('/').replace("qapps/", "apps/")
+    )
+    .to_ascii_lowercase();
+    if OWN_SCREENS.iter().any(|own| at.contains(own)) {
+        return Some("it is a save on a screen of the server's own administration".to_string());
+    }
+    args["held"]["service"]
+        .as_str()
+        .and_then(|service| service_asks(service, &args["fields"]))
+        .or_else(|| named_in(args))
+}
+
+/// What the values of an act name, whichever service or screen gets them: an entity that decides security, another
+/// service, or a file of [`FILES`].
+fn named_in(args: &Json) -> Option<String> {
+    match args {
+        Json::String(text) => decides(DATA, text).or_else(|| {
+            let name = text.len() <= 300 && !text.contains(char::is_whitespace);
+            if name && text.contains('#') && text.contains('.') {
+                return service_asks(text, &Json::Null);
+            }
+            (name && text.contains(['/', '.']))
+                .then(|| security_file(text).map(|what| format!("it names {text}, {what}")))
+                .flatten()
+        }),
+        Json::Array(items) => items.iter().find_map(named_in),
+        Json::Object(map) => map
+            .iter()
+            .find_map(|(key, value)| decides(DATA, key).or_else(|| named_in(value))),
+        _ => None,
+    }
 }

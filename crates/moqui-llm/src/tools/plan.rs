@@ -1071,8 +1071,8 @@ fn approved(ctx: &mut TurnContext<'_>, view: &ApprovalView) -> ToolOutcome {
     };
     approval::finish(ctx, &view.approval_id, true, &json!({"artifactId": stored.artifact_id}));
     let mut text = format!(
-        "The user approved the plan{}. Go on and do its steps in order; it approves no write by itself, so each still \
-         asks. After each step call {NAME} with action done and the step's number.\n{}",
+        "The user approved the plan{}. Go on and do its steps in order; it approves no write by itself: each goes as the \
+         mode you are in says. After each step call {NAME} with action done and the step's number.\n{}",
         if edited { ", which they edited" } else { "" },
         plan.numbered()
     );
