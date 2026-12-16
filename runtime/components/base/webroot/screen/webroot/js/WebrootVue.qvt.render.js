@@ -1196,7 +1196,7 @@
                 : _createCommentVNode("", true)
             }
         } },
-        "m-assist-card": { hash: "8861089b", make: function (Vue) {
+        "m-assist-card": { hash: "f488ad0", make: function (Vue) {
             const { resolveComponent: _resolveComponent, createVNode: _createVNode, toDisplayString: _toDisplayString, createElementVNode: _createElementVNode, createTextVNode: _createTextVNode, withCtx: _withCtx, openBlock: _openBlock, createBlock: _createBlock, createCommentVNode: _createCommentVNode, createElementBlock: _createElementBlock, normalizeClass: _normalizeClass, resolveDynamicComponent: _resolveDynamicComponent, renderList: _renderList, Fragment: _Fragment, withKeys: _withKeys } = Vue
 
             return function render(_ctx, _cache) {
@@ -1369,7 +1369,7 @@
                                   "data-assist-action-error": ""
                                 }, _toDisplayString(_ctx.actionError), 1))
                               : _createCommentVNode("", true),
-                            (_ctx.rejecting)
+                            (_ctx.rejecting && _ctx.pending)
                               ? (_openBlock(), _createElementBlock("div", {
                                   key: 10,
                                   class: "q-mt-xs"
@@ -3940,11 +3940,10 @@
               ]))
             }
         } },
-        "m-assist-step-auto": { hash: "aa722329", make: function (Vue) {
-            const { toDisplayString: _toDisplayString, createElementVNode: _createElementVNode, createTextVNode: _createTextVNode, openBlock: _openBlock, createElementBlock: _createElementBlock, createCommentVNode: _createCommentVNode, resolveComponent: _resolveComponent, createVNode: _createVNode, withCtx: _withCtx, createBlock: _createBlock } = Vue
+        "m-assist-step-auto": { hash: "cddf3ce2", make: function (Vue) {
+            const { toDisplayString: _toDisplayString, createElementVNode: _createElementVNode, createTextVNode: _createTextVNode, openBlock: _openBlock, createElementBlock: _createElementBlock, createCommentVNode: _createCommentVNode, resolveComponent: _resolveComponent, withCtx: _withCtx, createVNode: _createVNode, createBlock: _createBlock } = Vue
 
             return function render(_ctx, _cache) {
-              const _component_q_icon = _resolveComponent("q-icon")
               const _component_q_tooltip = _resolveComponent("q-tooltip")
               const _component_q_btn = _resolveComponent("q-btn")
 
@@ -3966,11 +3965,7 @@
                       class: "m-assist-step-mode",
                       "data-assist-auto": "deny"
                     }, [
-                      _createVNode(_component_q_icon, {
-                        name: "sym_o_block",
-                        size: "xs"
-                      }),
-                      _createTextVNode(" " + _toDisplayString(_ctx.labels.autoDenied) + ": " + _toDisplayString(_ctx.reason) + " ", 1),
+                      _createTextVNode(_toDisplayString(_ctx.labels.autoDenied) + ": " + _toDisplayString(_ctx.reason) + " ", 1),
                       (_ctx.approval.allowedOnce)
                         ? (_openBlock(), _createElementBlock("span", {
                             key: 0,

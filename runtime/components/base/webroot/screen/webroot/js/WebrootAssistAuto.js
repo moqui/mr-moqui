@@ -156,7 +156,7 @@
         },
         methods: { allow() { auto.allowOnce(this.approval); } },
         template: '<div v-if="decided === \'approve\'" class="m-assist-step-mode" data-assist-auto="approve"><span class="m-assist-auto-mark" :title="rule">{{labels.autoMark}}</span> {{reason}}</div>' +
-            '<div v-else-if="decided === \'deny\'" class="m-assist-step-mode" data-assist-auto="deny"><q-icon name="sym_o_block" size="xs"></q-icon> {{labels.autoDenied}}: {{reason}}' +
+            '<div v-else-if="decided === \'deny\'" class="m-assist-step-mode" data-assist-auto="deny">{{labels.autoDenied}}: {{reason}}' +
                 ' <span v-if="approval.allowedOnce" class="m-muted" data-assist-auto-allowed>{{labels.autoAllowed}}</span>' +
                 '<q-btn v-else flat dense no-caps size="sm" :label="labels.autoAllowOnce" :loading="busy" data-assist-action="allow-once" @click="allow"><q-tooltip>{{labels.autoAllowOnceNote}}</q-tooltip></q-btn></div>' +
             '<div v-else-if="approval.once" class="m-assist-step-mode" data-assist-auto="once">{{labels.autoAllowed}}</div>'

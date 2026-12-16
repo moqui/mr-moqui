@@ -781,6 +781,9 @@ pub(super) fn conversation(caller: &Caller, params: &Params) -> Answer {
                     "summary": card["summary"],
                     "status": card["status"], "decisionChannel": card["decisionChannel"], "auto": card["auto"]});
                 let mut compact = compact;
+                if text_of(approval_row, "allowsApprovalId").is_some() {
+                    compact["once"] = json!(true);
+                }
                 if allowed.contains(&id) {
                     compact["allowedOnce"] = json!(true);
                 }

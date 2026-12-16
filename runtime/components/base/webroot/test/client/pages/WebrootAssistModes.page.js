@@ -420,6 +420,9 @@ test("Auto-approve says what it is before its first use: not turned on, the keys
     await gone();
     assert.equal(s.convo.mode, "auto");
     assert.equal($("#m-assist-mode").dataset.mode, "auto");
+    // the page gives its own labels of other things to Assist too ("Auto (system)" of the appearance)
+    assert.equal(assist.labels.modeAuto, undefined);
+    assert.equal(modes.label("auto"), "Auto-approve");
     assist.newConversation();
     assert.equal(s.convo.mode, "manual", "a new conversation is Manual");
     modes.choose("auto");

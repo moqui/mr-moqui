@@ -22,7 +22,7 @@
 
     // localized with the drawer's own when Assist starts (assist.localizeLabels)
     Object.assign(assist.labels, {
-        mode: "Mode", modeChoose: "Choose the mode", modeManual: "Manual", modePlan: "Plan", modePlanFirst: "Plan first", modeAuto: "Auto-approve",
+        mode: "Mode", modeChoose: "Choose the mode", modeManual: "Manual", modePlan: "Plan", modePlanFirst: "Plan first", modeAutoApprove: "Auto-approve",
         modeManualNote: "Looks on its own; asks before each change", modePlanNote: "Looks and plans; changes nothing until you approve",
         modeAutoNote: "Safe changes are approved for you; the others ask",
         modeKeys: "Shift+Tab in the message changes it", modeNextStep: "from the next step", modeNone: "this agent has no modes to choose",
@@ -64,7 +64,7 @@
         isAssist() { const agent = modes.agent(); return ((S().convo && S().convo.agentId) || (agent && agent.agentId) || "assist") === "assist"; },
         label(mode) {
             const labels = assist.labels;
-            return mode === "plan" ? (modes.isAssist() ? labels.modePlanFirst : labels.modePlan) : mode === "auto" ? labels.modeAuto : labels.modeManual;
+            return mode === "plan" ? (modes.isAssist() ? labels.modePlanFirst : labels.modePlan) : mode === "auto" ? labels.modeAutoApprove : labels.modeManual;
         },
         note(mode) { return assist.labels[mode === "plan" ? "modePlanNote" : mode === "auto" ? "modeAutoNote" : "modeManualNote"]; },
         icon(mode) { return ICONS[mode] || ICONS.manual; },
