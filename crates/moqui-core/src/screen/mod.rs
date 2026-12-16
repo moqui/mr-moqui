@@ -1313,6 +1313,24 @@ pub fn locate(factory: &ExecutionContextFactory, root: &str, path: &str) -> Resu
     })
 }
 
+/// Whether the screen at `path` under `root` renders in `render_mode` (its `render-modes`).
+///
+/// # Errors
+///
+/// Returns an error when there is no such screen.
+pub fn allows_render_mode(
+    factory: &ExecutionContextFactory,
+    root: &str,
+    path: &str,
+    render_mode: &str,
+) -> Result<bool, Error> {
+    let info = ScreenUrlInfo::parse(factory, root, path, 0)?;
+    Ok(info
+        .path_defs
+        .last()
+        .is_none_or(|def| def.allows_render_mode(render_mode)))
+}
+
 /// Whether the current user may run the transition (or open the screen) at `path` under `root`: the screens of its path,
 /// its single service when it writes, and the transition with its action, as its link is checked. An agent's approval
 /// asks this before a card is shown (plans/archive/LLM-A2A-Assist.md 4.8), because the gate holds a write before the

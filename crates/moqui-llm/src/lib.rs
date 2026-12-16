@@ -60,6 +60,7 @@ pub mod retention;
 pub mod run;
 pub mod screen;
 mod script;
+pub mod sees;
 pub(crate) mod services;
 pub mod skills;
 pub mod speak;

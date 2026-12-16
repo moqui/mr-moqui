@@ -99,13 +99,14 @@ pub(super) fn change(caller: &Caller, params: &Params) -> Answer {
     match params.text("kind").as_deref() {
         Some("name") => return change_name(caller, params),
         Some("turns") => return change_turns(caller, params),
+        Some("screens") => return change_screens(caller, params),
         _ => {}
     }
     let kind = params
         .text("kind")
         .as_deref()
         .and_then(Kind::parse)
-        .ok_or_else(|| DrawerError::invalid("kind is tool, permission, authz, name or turns"))?;
+        .ok_or_else(|| DrawerError::invalid("kind is tool, permission, authz, name, turns or screens"))?;
     let on = params
         .flag("on")
         .ok_or_else(|| DrawerError::invalid("on (true or false) is required"))?;
@@ -164,6 +165,15 @@ fn change_turns(caller: &Caller, params: &Params) -> Answer {
         turns.map(|turns| turns.to_string()).as_deref(),
     )
     .map_err(|error| DrawerError::invalid(error.to_string()))?;
+    read(caller, params)
+}
+
+/// `POST settings` with `kind` `screens`: `value` is how Assist sees screens ([`crate::sees::clean`]: `text`, `page` or
+/// `auto`; 400 otherwise), and empty goes back to text. Answers as the read does.
+fn change_screens(caller: &Caller, params: &Params) -> Answer {
+    let sees = crate::sees::clean(&params.text("value").unwrap_or_default()).map_err(DrawerError::invalid)?;
+    moqui_core::user::set_preference(crate::sees::PREFERENCE, sees)
+        .map_err(|error| DrawerError::invalid(error.to_string()))?;
     read(caller, params)
 }
 
@@ -448,6 +458,8 @@ fn answer(caller: &Caller, chosen: &Chosen, withheld: &Withheld) -> Answer {
                     .collect::<Vec<_>>(),
                 "ceiling": llm.conf().limits.user_max_steps,
             },
+            // how Assist sees screens, for the drawer alone: the terminal client has no page of the browser's
+            "screens": {"value": crate::sees::of(&caller.user_id), "choices": crate::sees::CHOICES},
             "surfaces": surfaces,
         },
         "off": {"tools": off(&tools), "permissions": off(&permissions), "authorizations": off(&authorizations)},

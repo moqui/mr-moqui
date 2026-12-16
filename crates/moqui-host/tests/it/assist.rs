@@ -2592,6 +2592,34 @@ fn the_drawer_settings_over_http_on_postgres() {
     assert_eq!(cleared["general"]["turns"]["value"], Json::Null, "{cleared}");
     assert_eq!(max_steps(&ann), 100);
 
+    // how Assist sees screens: text at first, and what a message's context says of her page then
+    let says = |path: &str| {
+        let ctx = factory.new_context();
+        let _entered = ctx.enter();
+        moqui_llm::sees::line(&factory, "AST_ANN", Some(path))
+    };
+    let call = "/apps/BasicComms/Calls/PresenterCall";
+    assert_eq!(settings["general"]["screens"]["value"], "text", "{settings}");
+    assert_eq!(says(call), None);
+    let (status, refused) = ann.post("settings", &json!({"kind": "screens", "value": "picture"}));
+    assert_eq!((status, refused["code"].as_str()), (400, Some("invalid")), "{refused}");
+    let (status, set) = ann.post("settings", &json!({"kind": "screens", "value": "auto"}));
+    assert_eq!(
+        (status, &set["general"]["screens"]["value"]),
+        (200, &json!("auto")),
+        "{set}"
+    );
+    assert!(
+        says(call).is_some_and(|line| line.contains("no text rendering")),
+        "a screen with no terminal form"
+    );
+    assert_eq!(says("/apps/BasicComms/Chat?x=1"), None, "one that has it");
+    let (status, set) = ann.post("settings", &json!({"kind": "screens", "value": "page"}));
+    assert_eq!(status, 200, "{set}");
+    assert!(says("/apps/BasicComms/Chat").is_some_and(|line| line.contains("their own page")));
+    let (_, set) = ann.post("settings", &json!({"kind": "screens", "value": ""}));
+    assert_eq!(set["general"]["screens"]["value"], "text", "{set}");
+
     // summarize answers over its transition
     let (status, summarize) = ann.post("summarize", &json!({"conversationId": "AST_SET_CONV"}));
     assert_eq!(status, 200, "{summarize}");

@@ -116,6 +116,8 @@
             settingsName: "Your assistant's name", settingsNameNote: "What you call your assistant. Its replies use it from your next conversation.",
             contextShort: "this model's window is less than the {n} tokens this assistant needs",
             settingsTurns: "Turns allowed", settingsTurnsDefault: "Default ({n})",
+            settingsScreens: "How Assist sees screens", settingsScreensText: "Text", settingsScreensPage: "Page", settingsScreensAuto: "Automatic",
+            settingsScreensNote: "Text is a rendering of its own and takes the fewest tokens. Page is the page you have open, as you see it. Automatic is Text, and Page where a screen has no text form.",
             settingsTurnsNote: "The steps a request may take before Assist asks whether to go on. More lets it finish larger tasks, and can cost more.",
             settingsNote: "Applies to Assist in the browser and the terminal from the next message, and to a run at work from its next step, as a change of its mode does. Tools turned off leave the tool list at the next conversation. An authorization turned off is that one grant: what another of your grants opens (such as the same screens in another app) stays open. MCP, A2A and chat agents keep your full access.",
             settingsGeneral: "General", settingsTools: "Tools", settingsPermissions: "Permissions", settingsAuthorizations: "Authorizations",
@@ -1642,7 +1644,7 @@
         webContext: null,
         memoryPane: { memories: [], lessons: [], loading: false, error: "" }, skillsPane: { list: [], loading: false, error: "" }, skillEditor: null,
         // the Settings dialog: its tab, the lists GET settings answered, each list's filter, and the error of the last change
-        settings: { open: false, tab: "tools", loading: false, error: "", nameError: "", turnsError: "", data: null, filter: { tools: "", permissions: "", authorizations: "" },
+        settings: { open: false, tab: "tools", loading: false, error: "", nameError: "", turnsError: "", screensError: "", data: null, filter: { tools: "", permissions: "", authorizations: "" },
             seq: 0, posting: 0, raced: false },
         // the page's modal dialogs open (m-dialog counts them): Assist stays usable beside them (issue 206, beside())
         pageModals: 0 });
@@ -3356,6 +3358,13 @@
                 return true;
             }, (err) => { settings.turnsError = err.errors; return false; }));
         },
+        // the General tab: how Assist sees screens (POST settings kind=screens: text, page or auto)
+        setScreens(value) {
+            const settings = S().settings;
+            settings.screensError = "";
+            const params = { kind: "screens", value: String(value || ""), agentId: settings.data ? settings.data.agentId : S().agentId };
+            return assist.busy("settings", assist.call("settings", params, "POST").then((json) => { settings.data = json; return true; }, (err) => { settings.screensError = err.errors; return false; }));
+        },
         // the settings answer's name ({value, default}) as the assist agent's in the bootstrap
         applyName(name) {
             const boot = S().bootstrap;
@@ -4667,6 +4676,11 @@
                 return [{ value: 0, label: this.labels.settingsTurnsDefault.replace("{n}", info.default) }]
                     .concat(values.map((value) => ({ value: value, label: String(value) })));
             },
+            screensInfo() { return (this.data.general && this.data.general.screens) || null; },
+            screensOptions() {
+                const names = { text: this.labels.settingsScreensText, page: this.labels.settingsScreensPage, auto: this.labels.settingsScreensAuto };
+                return ((this.screensInfo && this.screensInfo.choices) || []).map((value) => ({ value, label: names[value] || value }));
+            },
             canvasExternal() { return !!(this.data.general ? this.data.general.canvasExternal : assist.features().canvasExternal); },
             surfaces() { const names = { drawer: this.labels.settingsSurfaceDrawer, tui: this.labels.settingsSurfaceTui };
                 return ((this.data.general && this.data.general.surfaces) || []).map((surface) => names[surface] || surface).join(", "); }
@@ -4696,6 +4710,7 @@
             setMemory(on) { assist.setMemory(on, "always"); },
             setCanvasExternal(on) { assist.setCanvasExternal(on); },
             setTurns(value) { assist.setTurns(value); },
+            setScreens(value) { assist.setScreens(value); },
             editName(text) { this.nameDraft = text || ""; st().settings.nameError = ""; },
             // saved when it is left or Enter is pressed, if it changed
             saveName() {
@@ -4734,6 +4749,11 @@
                                         ' :label="labels.settingsTurns" id="m-assist-settings-turns" @update:model-value="setTurns"' +
                                         ' :error="!!st.turnsError" :error-message="st.turnsError"></q-select>' +
                                     '<div class="text-caption m-muted">{{labels.settingsTurnsNote}}</div></div>' +
+                                '<div v-if="screensInfo" class="q-mb-md" style="max-width:360px;">' +
+                                    '<q-select dense outlined emit-value map-options :model-value="screensInfo.value" :options="screensOptions" :disable="busy"' +
+                                        ' :label="labels.settingsScreens" id="m-assist-settings-screens" @update:model-value="setScreens"' +
+                                        ' :error="!!st.screensError" :error-message="st.screensError"></q-select>' +
+                                    '<div class="text-caption m-muted">{{labels.settingsScreensNote}}</div></div>' +
                                 '<div v-if="memoryOn"><q-toggle :model-value="memory.preference" :label="labels.remember" id="m-assist-settings-memory" @update:model-value="setMemory"></q-toggle></div>' +
                                 '<div class="text-caption m-muted q-ml-xl q-mb-sm">{{labels.memoryNote}}</div>' +
                                 '<div v-if="canvasOn"><q-toggle :model-value="canvasExternal" :label="labels.settingsCanvasExternal" id="m-assist-settings-canvas-external" @update:model-value="setCanvasExternal"></q-toggle></div>' +

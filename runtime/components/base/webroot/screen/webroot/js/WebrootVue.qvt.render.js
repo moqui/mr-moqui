@@ -3320,7 +3320,7 @@
                   ], 8, ["title", "data-assist-plan-file"]))
             }
         } },
-        "m-assist-settings": { hash: "63b6b2d8", make: function (Vue) {
+        "m-assist-settings": { hash: "b43dcd29", make: function (Vue) {
             const { toDisplayString: _toDisplayString, createElementVNode: _createElementVNode, resolveComponent: _resolveComponent, createVNode: _createVNode, openBlock: _openBlock, createElementBlock: _createElementBlock, createCommentVNode: _createCommentVNode, renderList: _renderList, Fragment: _Fragment, createTextVNode: _createTextVNode, withCtx: _withCtx, createBlock: _createBlock, normalizeClass: _normalizeClass, normalizeStyle: _normalizeStyle, withModifiers: _withModifiers, withKeys: _withKeys } = Vue
 
             return function render(_ctx, _cache) {
@@ -3501,8 +3501,31 @@
                                         _createElementVNode("div", { class: "text-caption m-muted" }, _toDisplayString(_ctx.labels.settingsTurnsNote), 1)
                                       ]))
                                     : _createCommentVNode("", true),
+                                  (_ctx.screensInfo)
+                                    ? (_openBlock(), _createElementBlock("div", {
+                                        key: 2,
+                                        class: "q-mb-md",
+                                        style: {"max-width":"360px"}
+                                      }, [
+                                        _createVNode(_component_q_select, {
+                                          dense: "",
+                                          outlined: "",
+                                          "emit-value": "",
+                                          "map-options": "",
+                                          "model-value": _ctx.screensInfo.value,
+                                          options: _ctx.screensOptions,
+                                          disable: _ctx.busy,
+                                          label: _ctx.labels.settingsScreens,
+                                          id: "m-assist-settings-screens",
+                                          "onUpdate:modelValue": _ctx.setScreens,
+                                          error: !!_ctx.st.screensError,
+                                          "error-message": _ctx.st.screensError
+                                        }, null, 8, ["model-value", "options", "disable", "label", "onUpdate:modelValue", "error", "error-message"]),
+                                        _createElementVNode("div", { class: "text-caption m-muted" }, _toDisplayString(_ctx.labels.settingsScreensNote), 1)
+                                      ]))
+                                    : _createCommentVNode("", true),
                                   (_ctx.memoryOn)
-                                    ? (_openBlock(), _createElementBlock("div", { key: 2 }, [
+                                    ? (_openBlock(), _createElementBlock("div", { key: 3 }, [
                                         _createVNode(_component_q_toggle, {
                                           "model-value": _ctx.memory.preference,
                                           label: _ctx.labels.remember,
@@ -3513,7 +3536,7 @@
                                     : _createCommentVNode("", true),
                                   _createElementVNode("div", { class: "text-caption m-muted q-ml-xl q-mb-sm" }, _toDisplayString(_ctx.labels.memoryNote), 1),
                                   (_ctx.canvasOn)
-                                    ? (_openBlock(), _createElementBlock("div", { key: 3 }, [
+                                    ? (_openBlock(), _createElementBlock("div", { key: 4 }, [
                                         _createVNode(_component_q_toggle, {
                                           "model-value": _ctx.canvasExternal,
                                           label: _ctx.labels.settingsCanvasExternal,
@@ -3524,7 +3547,7 @@
                                     : _createCommentVNode("", true),
                                   (_ctx.surfaces)
                                     ? (_openBlock(), _createElementBlock("div", {
-                                        key: 4,
+                                        key: 5,
                                         class: "text-caption q-mt-md",
                                         id: "m-assist-settings-surfaces"
                                       }, _toDisplayString(_ctx.labels.settingsAppliesTo) + ": " + _toDisplayString(_ctx.surfaces), 1))

@@ -477,7 +477,7 @@ fn a_skill_saved_from_a_run_is_found_in_a_fresh_conversation_and_loads_as_untrus
         facade: bed.facade.clone(),
     };
     let agent = run::AgentDef::load(&bed.facade, "assist").unwrap().unwrap();
-    let tail = crate::assist::write::tail_of(&caller, None, &agent, None, text, crate::prompt::Surface::Drawer);
+    let tail = crate::assist::write::tail_of(&caller, None, &agent, None, text, crate::prompt::Surface::Drawer, false);
     assert!(tail.contains("skills that may fit: restock-shelf"), "{tail}");
     let start = StartRequest {
         tail: Some(tail),

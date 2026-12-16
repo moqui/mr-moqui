@@ -867,6 +867,8 @@ pub struct TailSpec {
     pub editor: Option<TailEditor>,
     /// Skills that strongly match the message and the frozen catalog does not list ([`crate::skills::tail_skills`]).
     pub skills: Vec<String>,
+    /// How to look at the page, for a user who chose it ([`crate::sees::line`]).
+    pub sees: Option<&'static str>,
     /// No page beside the conversation: only the time and the skills.
     pub headless: bool,
     /// What the user turned off for agents in Assist settings (a drawer or terminal turn), as `kind name` items such as
@@ -998,6 +1000,9 @@ pub fn build_tail(spec: &TailSpec) -> String {
     }
     for plan in &spec.plans {
         lines.push((one_line(plan, 340), 7));
+    }
+    if let Some(sees) = spec.sees {
+        lines.push((format!("screens: {sees}"), 7));
     }
     if !spec.off.is_empty() {
         let shown: Vec<String> = spec.off.iter().take(caps::TAIL_OFF).map(|item| value(item)).collect();

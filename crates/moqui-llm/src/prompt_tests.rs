@@ -210,6 +210,7 @@ fn full_tail(headless: bool) -> TailSpec {
         canvas: Some(("Logins by day".to_string(), 3)),
         editor: None,
         skills: vec!["create-user-account".to_string()],
+        sees: None,
         headless,
         off: Vec::new(),
     }
@@ -738,4 +739,21 @@ fn the_tail_gives_a_dev_aide_editor_in_one_line() {
         tail.contains("artifact entity:moqui.example.Example; 2 problems"),
         "{tail}"
     );
+}
+
+/// How the user wants their page looked at is a line of the message's context, kept when the context is cut, and no word of
+/// the frozen prompt.
+#[test]
+fn how_assist_sees_screens_is_a_line_of_the_context() {
+    assert_eq!(crate::sees::clean(" page "), Ok(Some("page")));
+    assert_eq!(
+        (crate::sees::clean("text"), crate::sees::clean("")),
+        (Ok(None), Ok(None))
+    );
+    assert!(crate::sees::clean("picture").is_err());
+    let tail = build_tail(&TailSpec {
+        sees: Some("look at the page"),
+        ..full_tail(false)
+    });
+    assert!(tail.contains("\nscreens: look at the page\n"), "{tail}");
 }

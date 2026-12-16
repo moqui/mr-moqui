@@ -926,6 +926,8 @@ with the reason when it is not a name, [The assistant's name](#the-assistants-na
 agent's own (`default`), the choices and `limits@user-max-steps` (`ceiling`, 0 none); `POST` with `kind` `turns` and
 `value` sets it (400 `invalid` when it is not a whole number above 0 or is over the ceiling), and an empty `value` goes
 back to the agent's ([Turns](#turns-and-the-window)).
+`general.screens` is [how Assist sees screens](#how-assist-sees-screens) (`value`, the preference `ASSIST_SCREENS`, and the
+`choices`); `POST` with `kind` `screens` and `value` sets it (400 for another), and an empty `value` goes back to `text`.
 
 ### `GET mentions`
 
@@ -1357,6 +1359,20 @@ and eight in a turn at most. The long side is the model's `image-max-side`.
 **Another way to take it** goes in one place, `page_picture::take`: a tab that has a picture of its own window names it in its
 answer (`image`, an `F12` of the conversation), and nothing is drawn.
 
+### How Assist sees screens
+
+Settings › General, the user's preference `ASSIST_SCREENS` (`crates/moqui-llm/src/sees.rs`), for the drawer:
+
+| Value | Assist |
+| --- | --- |
+| `text` (default) | Works a text rendering with `screen`, the fewest tokens, and uses `page` where the question is about what the user sees |
+| `page` | Reads and works the user's own page first, with `screen` for what writes and for other screens |
+| `auto` | As `text`, and the page for a screen that has no terminal form (its `render-modes` names no `tui`) |
+
+Both tools are there with each value, and a conversation's prompt and tool list never change. The setting adds one line, `screens: …`, to the
+context of each message sent from a tab that answers for its page, so a change holds from the next message on. The terminal
+client has no such page, and its settings do not show it.
+
 ### Acts in the page
 
 `js/WebrootAssistAct.js` does an act. It opens a menu, an in-page tab, a dialog or a section, types, chooses and checks in a
@@ -1634,7 +1650,7 @@ follows there. They are acceptance tests of the framework, run by `./moq accept-
   kept for …". A completed run's done line has Save as skill
   (`features.saveSkill`), which opens the skill editor on the draft.
 - **Settings** (`m-assist-settings`, "Settings…" in the header menu): a large dialog, full screen on a phone, with the
-  tabs General (the assistant's name, Turns allowed, Follow, Remember, Other sites), Tools, Permissions and Authorizations. Each list has a filter, its counts
+  tabs General (the assistant's name, Turns allowed, How Assist sees screens, Follow, Remember, Other sites), Tools, Permissions and Authorizations. Each list has a filter, its counts
   and Turn all on / Turn all off for the rows shown; a row's toggle saves at once (an error puts it back), a locked row
   shows why, a deny row is read only, and an authorization opens to its artifacts. The note above the tabs says where
   the settings apply. The terminal's F10 menu has the same lists (Settings: filter, Space to toggle, Enter on the Name and
@@ -1669,7 +1685,7 @@ follows there. They are acceptance tests of the framework, run by `./moq accept-
   on a rich-text field `[data-assist-text-actions]`, `[data-assist-text-action=rewrite|shorten|translate|grammar]`,
   `[data-assist-text-proposal][data-state]`, `[data-assist-text-apply=replace|insert|discard]`; Settings
   `#m-assist-settings-item`, `#m-assist-settings` (`-close`, `-note`, `-error`, `-tabs`,
-  `-tab-general|tools|permissions|authorizations`, `-general`, `-name`, `-turns`, `-memory`, `-canvas-external`, `-surfaces`, `-filter`,
+  `-tab-general|tools|permissions|authorizations`, `-general`, `-name`, `-turns`, `-screens`, `-memory`, `-canvas-external`, `-surfaces`, `-filter`,
   `-count`, `-all-on`, `-all-off`, `-list`), rows `[data-assist-setting=<id>][data-on][data-locked][data-deny]`, action
   `settings-members` and `[data-assist-setting-members]`. These run in
   `test/client/WebrootAssist.spec.js` (`moqui test-client webroot --offline`).
