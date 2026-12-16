@@ -66,6 +66,7 @@ impl Line {
         let runs = args["action"] == "run";
         for ch in args["text"].as_str().unwrap_or_default().chars() {
             match ch {
+                '\u{f}' => ended.push(self.run_and_recall()),
                 '\n' | '\r' => ended.push(std::mem::take(self)),
                 '\u{7f}' | '\u{8}' => self.back(),
                 '\u{3}' => *self = Self::default(),
@@ -78,6 +79,7 @@ impl Line {
         }
         for key in if runs { Vec::new() } else { keys_of(args) } {
             match key.as_str() {
+                "c-o" => ended.push(self.run_and_recall()),
                 "enter" | "c-m" | "c-j" => ended.push(std::mem::take(self)),
                 "c-c" => *self = Self::default(),
                 "backspace" | "bspace" | "c-h" => self.back(),
@@ -97,6 +99,13 @@ impl Line {
         if runs {
             ended.push(std::mem::take(self));
         }
+        ended
+    }
+
+    /// Ctrl-O runs the line, and brings the next one of the shell's history.
+    fn run_and_recall(&mut self) -> Self {
+        let ended = std::mem::take(self);
+        self.key("c-o");
         ended
     }
 

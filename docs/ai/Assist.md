@@ -337,8 +337,11 @@ what it reaches, whichever tool makes it (a screen, `run_tool`, a real `try_serv
 - what other people see: a `vcs` push or Publish, a `hosting` write, a presenter's act in a call;
 - **the server's own services and screens**: every service of `org.moqui` that does more than read, one added later too (a
   push, a terminal, SQL, a data load, users, conf), but for a few that are ordinary work (`JUDGED_SERVICES`), and every save
-  on the screens of Tools, System and Dev AIDE; in an application's services, a verb that pushes, publishes, deploys,
-  imports or loads, and one whose arguments name an entity, a service or a file that decides security;
+  on the screens of Tools, System and Dev AIDE;
+- **what others feel in an application's services**, by the words of the verb or the noun (`FELT_VERBS`, `FELT_NOUNS`): send, notify
+  and invite; capture, authorize, charge, refund, pay and void; release, publish and post; permissions, keys and sign-ins; also
+  a verb that pushes, deploys, imports or loads, and one whose arguments name an entity, a service or a file that decides
+  security. A canvas's write goes by its transition's service as `screen` does;
 - a change of a file that decides security, steers agents or runs on this machine: conf files and `runtime/conf`, `.env` and key
   files, data (XML, CSV, JSON) with permissions, artifact groups, users, agent definitions, tool policies or approval settings in
   it, as it was or as it would be, an agent's instructions, `AGENTS.md`, `.agents/`, hooks, `moq`, `scripts/`, `build.rs`,
@@ -353,13 +356,17 @@ does not know is judged, never let through unseen. Arrow keys, Esc and Tab in a 
 **The terminal.** Each `run` and each `send` is judged by itself, whatever was approved before in the run, and an approval
 of one covers that line alone. The act carries what was on the line before it (`approval/auto/typed.rs`), typed by any run of
 the conversation, so a line typed in pieces is read whole; one put together with keys (recalled, completed, edited in the
-middle) is not known, so its Enter asks. The plain forms of the list ask: `git push`, `rm`, `find -delete`, `git clean`, `sudo`, a
-write of one of those files, `gh pr create`, `npm publish`, SQL that deletes. `approval/auto/line.rs` reads quotes, several
-commands, redirections, where a `cd` leads, and behind `env`, `timeout`, `xargs`, `bash -c`, `ssh`, `docker exec` and their like
-with any options. Where it cannot be sure (a substitution, a here-document, a variable, a comment, an open quote) it also looks for
-the same acts as words anywhere in the text, so a commit whose message comes by a here-document and says "push" asks: a commit
-with `vcs`, or `-F` with a file, does not. What a script or an alias does is not seen, so the classifier has the same list as its
-rule. Back in Manual one approval covers a run's typing again, for sessions the user approved; what Auto-approve let through covers
+middle) is not known, so its Enter asks. The plain forms of the list ask: `git push`, `rm`, `find -delete`, `git clean`,
+`git reset --hard`, `git checkout` or `restore` over changes, `git stash drop`, `sudo`, `crontab`, `systemctl`, a download piped to
+a shell, a write of one of those files, `gh pr create`, `npm publish`, SQL that deletes, and the tasks of `moq` that delete, release
+or load into production (`MOQ_ASKS`; a test holds the list to the table in `moq`), abbreviated too.
+
+`approval/auto/shell.rs` reads the line into its commands, with quotes, here-documents and substitutions, and
+`approval/auto/line.rs` has a table of the programs and the options it understands. Only such a command is taken for what it
+does: `sed -n` of a conf file reads, and a commit's message may say "push". **Any other program or option is not understood**,
+and its text is searched for the same acts as words anywhere; the whole line is, when what it gets comes from a variable or a
+pipe. A needless ask for a harmless command is mended with a row in the table. What a script or an alias made before does is not
+seen, so the classifier has the same list as its rule. Back in Manual one approval covers a run's typing again, for sessions the user approved; what Auto-approve let through covers
 nothing there.
 
 **What the classifier reads** (`approval/auto/shown.rs`), in this order, so the long fixed part stays in the provider's cache:

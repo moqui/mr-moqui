@@ -31,6 +31,7 @@ pub(crate) mod denied;
 pub mod judge;
 pub(crate) mod line;
 pub mod passed;
+mod shell;
 pub mod shown;
 pub mod typed;
 
@@ -174,6 +175,59 @@ const REMOVES: &[&str] = &["purge", "clean", "truncate", "wipe", "drop", "archiv
 const SENDS: &[&str] = &["push", "publish", "deploy", "import", "load"];
 const ACTS_ON: &[&str] = &["sql", "terminal"];
 
+/// What a service of any component does that others feel, by the words of its verb (`authorizeAndCapture`,
+/// `calculateAndPost`) or by its noun: messages, money, what is published, and who may do what.
+const FELT_VERBS: &[(&[&str], &str)] = &[
+    (
+        &["send", "resend", "notify", "remind", "invite"],
+        "other people get what it sends",
+    ),
+    (
+        &[
+            "capture",
+            "authorize",
+            "charge",
+            "refund",
+            "pay",
+            "unpay",
+            "void",
+            "settle",
+            "disburse",
+            "deposit",
+        ],
+        "it moves money",
+    ),
+    (
+        &["release", "publish", "post", "unpost", "repost"],
+        "it releases, publishes or posts",
+    ),
+    (&["grant", "revoke"], "it changes what decides who may do what"),
+];
+const FELT_NOUNS: &[(&[&str], &str)] = &[
+    (&["paymentrun", "paymentgateway", "payrollrun"], "it moves money"),
+    (
+        &[
+            "permission",
+            "password",
+            "credential",
+            "authentic",
+            "authfactor",
+            "accesstoken",
+            "apikey",
+            "loginkey",
+            "sshkey",
+            "sshaccess",
+            "userlogin",
+            "signin",
+        ],
+        "it changes what decides who may do what",
+    ),
+];
+/// The first word of a verb that only looks, whatever its noun.
+const LOOKS: &[&str] = &[
+    "get", "find", "list", "count", "search", "check", "preview", "validate", "compare", "view",
+];
+
 /// The keys that only move in what is on the screen: no line is run and nothing is typed.
 const MOVES: &[&str] = &[
     "up", "down", "left", "right", "home", "end", "pageup", "pagedown", "pgup", "pgdn", "esc", "escape", "tab", "btab",
@@ -212,7 +266,7 @@ pub fn act_of(tool: &str, request: &ApprovalRequest) -> Act {
         // the files of a commit are there already, and their changes were asked for as they were made
         ("vcs", _) => None,
         // a canvas's write is a screen's, whatever kind it asks as; any other tool's goes by what its arguments name
-        _ => screen_asks(&request.target_name, args),
+        _ => screen_asks(&request.target_name, args, &request.facts),
     };
     found.map_or(Act::Judge, Act::Ask)
 }
@@ -233,12 +287,9 @@ fn typed_asks(args: &Json, dir: &str) -> Option<String> {
     if ended.iter().any(|line| line.edited) {
         return Some("the line was put together with keys, so what it runs is not known".to_string());
     }
-    ended
-        .iter()
-        .chain(std::iter::once(&line))
-        .find_map(|line| line::asks(&line.text, dir))
-        // several lines in one act are one to a shell that reads on (a here-document)
-        .or_else(|| line::asks(args["text"].as_str().unwrap_or_default(), dir))
+    // several lines in one act are read as the shell reads them: a here-document or a quote goes on over line ends
+    let lines: Vec<&str> = ended.iter().chain([&line]).map(|line| line.text.as_str()).collect();
+    line::asks(&lines.join("\n"), dir)
 }
 
 /// Why a change of the file `shown` (as a tool names it), whose texts before and after are `texts`, is the user's to
@@ -304,6 +355,9 @@ fn service_asks(name: &str, args: &Json) -> Option<String> {
     if let Some(why) = decides(DATA, name) {
         return Some(why);
     }
+    if let Some(why) = felt(name) {
+        return Some(why.to_string());
+    }
     let name = name.to_ascii_lowercase();
     let (before, noun) = name.split_once('#').unwrap_or((&name, ""));
     let last = before.rsplit('.').next().unwrap_or(before);
@@ -328,8 +382,35 @@ fn service_asks(name: &str, args: &Json) -> Option<String> {
     bulk.then(|| "it may delete many rows".to_string())
 }
 
+/// Why others feel what the service `name` does ([`FELT_VERBS`], [`FELT_NOUNS`]).
+fn felt(name: &str) -> Option<&'static str> {
+    let (before, noun) = name.split_once('#').unwrap_or((name, ""));
+    let verb = before.rsplit('.').next().unwrap_or(before);
+    let mut words: Vec<String> = Vec::new();
+    for ch in verb.chars() {
+        match words.last_mut() {
+            Some(word) if !ch.is_uppercase() => word.push(ch),
+            _ => words.push(ch.to_lowercase().collect()),
+        }
+    }
+    if words.first().is_some_and(|first| LOOKS.contains(&first.as_str())) {
+        return None;
+    }
+    let noun = if noun.is_empty() { verb } else { noun }.to_lowercase();
+    let by_verb = FELT_VERBS
+        .iter()
+        .find(|(verbs, _)| words.iter().any(|word| verbs.contains(&word.as_str())));
+    // an entity's own name says nothing of what is done to it
+    let by_noun = || {
+        FELT_NOUNS
+            .iter()
+            .find(|(nouns, _)| !noun.contains('.') && nouns.iter().any(|part| noun.contains(part)))
+    };
+    by_verb.or_else(by_noun).map(|(_, why)| *why)
+}
+
 /// A save on a screen: one of the server's own, or by the service and the entities it names.
-fn screen_asks(name: &str, args: &Json) -> Option<String> {
+fn screen_asks(name: &str, args: &Json, facts: &Json) -> Option<String> {
     let url = args["url"]
         .as_str()
         .or_else(|| args["path"].as_str())
@@ -343,9 +424,16 @@ fn screen_asks(name: &str, args: &Json) -> Option<String> {
     if OWN_SCREENS.iter().any(|own| at.contains(own)) {
         return Some("it is a save on a screen of the server's own administration".to_string());
     }
+    let fields = if args["fields"].is_null() {
+        &args["parameters"]
+    } else {
+        &args["fields"]
+    };
+    // the screen tool holds the transition's service in its arguments, a canvas has it as a fact
     args["held"]["service"]
         .as_str()
-        .and_then(|service| service_asks(service, &args["fields"]))
+        .or_else(|| facts["service"].as_str())
+        .and_then(|service| service_asks(service, fields))
         .or_else(|| named_in(args))
 }
 
