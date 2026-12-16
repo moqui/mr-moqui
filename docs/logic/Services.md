@@ -70,7 +70,7 @@ A web answer sent with errors in `ec.message` (`ec.web.sendJsonResponse`, a tran
   503 with `Retry-After`. A framework script refuses a caller without the right with
   `throw ec.resource.script("component://framework/service/org/moqui/Refusals.js").denied("PERMISSION_DENIED: ...")`
   (a 403; `refused` for a 400), which keeps the reason code in `error.reason`; a plain `new Error("PERMISSION_DENIED...")`
-  is a fault.
+  is a fault, and `moqui lint --scripts` reports one.
 
 The framework's own authorization failure is told apart from an application's refusal of kind `Unauthorized` by the
 artifact it refused (`Error::denied`, a `DeniedArtifact`), not by its kind; a thrown error carries it across a script

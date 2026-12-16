@@ -10,6 +10,7 @@ They are commands of the `moqui` binary. In a clone, `./moq run <command> ...` r
 | `moqui check [paths] [--extensions] [--json]` | Schema, references and expressions of Moqui XML files; for a hook |
 | `moqui lint [file]` | Service files: every expression and action script parses |
 | `moqui lint --screens [report-file]` | Screen and form XML: expressions parse; idioms and hazards counted |
+| `moqui lint --scripts [--baseline FILE]` | Component JavaScript: find maps that drop a key, refusals thrown as faults |
 | `moqui lint --groovy [--all] <dir> ...` | Groovy left in a component, and run-time hazards of ported scripts |
 | `moqui convert --groovy [--write] <dir> ...` | Mechanical Groovy-to-JavaScript rewrites |
 | `moqui lsp` | A language server for Moqui XML files |
@@ -137,13 +138,21 @@ It exits 1 when there is an error, so it runs as a git or agent hook. A referenc
 
 ## `moqui lint`
 
-Three lints, by the first argument.
+The lints, by the first argument (`moqui lint --entities` is in [Build-Test](../Build-Test.md#entity-compatibility)).
 
 **`moqui lint [file]`** registers the service files (one file, or with no file those the framework conf names) without changing the registered services, and prints each registration failure, such as an expression or a generated action script that does not parse. It boots a factory with no database so that the `type="rust"` locations of linked components resolve. Any failure exits 1.
 
 **`moqui lint --screens [report-file]`** scans the screen, form and widget-template XML under the runtime's components. Every expression site must parse as JavaScript, and so must the script generated from each `actions` block. The argument is the file the report is written to, not a screen to check; with none the report goes to stdout. The report has the files and expression sites scanned, the parse failures, idiom totals by sites and files, and a TUI worklist (browser-only parts with no `tui` text). Parse failures exit 1; idioms do not.
 
 **`moqui lint --screens --qvt-static [report-file]`** is a compatibility report of each screen for server-static qvt. It never fails the process.
+
+**`moqui lint --scripts [--baseline FILE | --write-baseline FILE]`** reads the JavaScript of every component (`.js` files, and the `<script>` bodies and attribute expressions of XML files) with the merged entity definitions of the loaded component set, opening no database (`crates/moqui-devkit/src/script_lint`). Its rules:
+
+- `find-map-unknown-field`: a literal map given to `.condition({...})`, or to a helper that passes its map there (`one(entity, {...})`, `rows(...)`, Mantle's `lib.one`), with a key that is not a field or alias of the entity: `condition(map)` leaves it out without a word.
+- `find-map-pk-drops`: such a map, in a find ending `one()`, with fields beside the whole primary key: `one()` leaves them out (set each with `.condition(field, value)`, or use Mantle's `lib.oneWith`).
+- `unmarked-refusal`: `new Error("PERMISSION_DENIED...")` with no `ec.message.errorMark("unauthorized")` or `moquiRefusal` on it, a 500 fault where a 403 is meant ([Services, The status of an answer with errors](../logic/Services.md#the-status-of-an-answer-with-errors)).
+
+A helper defined in the file is read for what it does with its map (one that applies each entry with `condition(field, value)` is not checked), and so is one or a constant taken from another file by `ec.resource.script("component://...")`; an entity named by a variable is passed over. The find map rules and a refusal in the framework's components are errors, which exit 1; a refusal in an add-on or test component is a warning. `--baseline` leaves out the errors a file holds (by rule, file, entity and keys, not line) and counts those no longer found; `--write-baseline` writes the errors found to a new file. A test of `moqui-devkit` holds the framework's components to the rules.
 
 **`moqui lint --groovy [--all] <dir> ...`** reports what is left of Groovy under the directories, for a component being converted, and adds the hazards a typed scan can find. It needs at least one directory.
 

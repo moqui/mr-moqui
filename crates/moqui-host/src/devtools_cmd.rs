@@ -736,6 +736,37 @@ pub(crate) fn dispatch_entity_lint(args: &[String]) -> Result<(), Error> {
     }
 }
 
+/// `moqui lint --scripts [--baseline FILE | --write-baseline FILE]`: the script rules over every component's JavaScript,
+/// with the merged entity definitions of the loaded component set (`moqui_devkit::script_lint`).
+pub(crate) fn dispatch_script_lint(args: &[String]) -> Result<(), Error> {
+    let (baseline, write) = match args {
+        [] => (None, None),
+        [flag, file] if flag == "--baseline" && !file.is_empty() => (Some(Path::new(file)), None),
+        [flag, file] if flag == "--write-baseline" && !file.is_empty() => (None, Some(Path::new(file))),
+        _ => return Err(crate::usage::command_usage("lint")),
+    };
+    let factory = model_only(None)?;
+    let (runtime, framework) = crate::runtime_framework_dirs();
+    let roots = crate::qvt_report::component_roots(&runtime, &framework);
+    let facade = factory.entity().ok_or_else(|| Error::new("no entity facade"))?;
+    let mut report =
+        facade.with_model(|model| moqui_devkit::script_lint::lint_tree(&runtime.join("components"), &roots, model))?;
+    if let Some(file) = write {
+        moqui_devkit::script_lint::write_baseline(file, &report)?;
+        println!("Wrote {} entries to {}", report.error_keys().len(), file.display());
+        return Ok(());
+    }
+    if let Some(file) = baseline {
+        report.apply_baseline(&moqui_devkit::script_lint::read_baseline(file)?);
+    }
+    print!("{}", report.render());
+    if report.errors() == 0 {
+        Ok(())
+    } else {
+        Err(Error::new("script lint failed"))
+    }
+}
+
 /// The flags of `moqui autodoc`.
 #[derive(Debug, Default, PartialEq, Eq)]
 struct AutodocArgs {
