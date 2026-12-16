@@ -56,6 +56,7 @@ const MAX_PICTURES: usize = 4;
 const MAX_PICTURE_BYTES: u64 = 20_000_000;
 const PAGE_CHARS: usize = 1_500;
 /// How long a child that was told to stop may take: it stops its database and its browser.
+#[cfg(unix)]
 const STOP_WAIT: Duration = Duration::from_secs(10);
 
 /// One spec run on the server at a time: each takes a scratch database and the machine's cores.
