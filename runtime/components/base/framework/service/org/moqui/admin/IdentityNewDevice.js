@@ -90,17 +90,9 @@ function notifyNewDeviceSignIn(p) {
         const visits = find(VISIT, {userId})
         return made.length ? visits.condition("visitId", "not-in", made) : visits
     }
-    const history = Array.from(
-        ownSignIns()
-            .condition("fromDate", ">=", since)
-            .orderBy("-fromDate")
-            .limit(VISIT_LIMIT)
-            .list()
-    )
+    const history = Array.from(ownSignIns().condition("fromDate", ">=", since).orderBy("-fromDate").limit(VISIT_LIMIT).list())
     for (const row of history) if (row.visitId && row.visitId !== visitId) visitIds.add(row.visitId)
-    const earlier = Array.from(
-        ownVisits().condition("fromDate", ">=", since).orderBy("-fromDate").limit(VISIT_LIMIT).list()
-    )
+    const earlier = Array.from(ownVisits().condition("fromDate", ">=", since).orderBy("-fromDate").limit(VISIT_LIMIT).list())
     const known = new Set()
     for (const row of earlier) {
         if (row.visitId === visitId) continue
@@ -115,8 +107,7 @@ function notifyNewDeviceSignIn(p) {
     if (!known.size) {
         // nothing in the window: a first sign-in ever is the owner setting the account up, not a new device
         const before =
-            ownSignIns().condition("fromDate", "<", since).count() +
-            ownVisits().condition("fromDate", "<", since).count()
+            ownSignIns().condition("fromDate", "<", since).count() + ownVisits().condition("fromDate", "<", since).count()
         if (!before) return none("FIRST_SIGN_IN")
     }
     const clientSummary = identity.clientSummary(visit.initialUserAgent)
