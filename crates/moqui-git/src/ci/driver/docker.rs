@@ -599,31 +599,63 @@ pub fn service_body(
     body
 }
 
-/// A developer's own run of a job in its image, on their machine (the Dev AIDE's Run locally, plans/archive/design-dev-aide.md
-/// 21.5, question 20). Its container is a job's ([`create_body`]: no privilege, no capabilities, no new privileges, an
-/// init, a read-only root with a sized tmpfs at `/tmp`, a user that is not root, an image `VOLUME` on a tmpfs), with one
-/// thing no pool's run has: a tree of the host mounted at the working directory, read and written as `user` (the Dev
-/// AIDE's copy of the developer's working tree, which nothing on the host reads). Never made for a pool.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+/// A path of the host mounted in a [`LocalRun`]'s container.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LocalMount {
+    pub source: std::path::PathBuf,
+    /// Where in the container, a full path.
+    pub target: String,
+    pub read_only: bool,
+}
+
+/// A developer's own run on their machine (the Dev AIDE's Run locally, plans/archive/design-dev-aide.md 21.5, question 20,
+/// and an agent's specs and commands, `container_run`). Its container is a job's ([`create_body`]: no privilege, no
+/// capabilities, no new privileges, an init, a read-only root with a sized tmpfs at `/tmp`, a user that is not root, an
+/// image `VOLUME` on a tmpfs), with one thing no pool's run has: paths of the host mounted in it, such as the Dev AIDE's
+/// copy of the developer's working tree at the working directory, which nothing on the host reads while it runs. Never
+/// made for a pool.
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct LocalRun {
     pub name: String,
     pub image: String,
+    /// Pull the image when the host does not have it; else such a run is refused.
+    pub pull: bool,
     pub command: Vec<String>,
+    /// Besides `HOME`, which is `/tmp`.
+    pub env: Vec<(String, String)>,
     pub labels: Vec<(String, String)>,
-    /// The tree on the host mounted at the working directory: the Dev AIDE's copy of a working tree, never the tree.
-    pub tree: std::path::PathBuf,
+    /// What is mounted: copies the Dev AIDE made, never a working tree itself. One at the working directory takes the
+    /// place of its tmpfs.
+    pub mounts: Vec<LocalMount>,
     /// The container's user, `uid:gid` (the tree's owner); the conf's when `None` or root.
     pub user: Option<String>,
     pub memory_mb: i64,
+    /// CPUs, as a fraction of them; none when 0.
+    pub cpus: f64,
     pub pids_limit: i64,
+    /// The most the engine keeps of the output on the host's disk, the oldest going first; its own rule when 0.
+    pub log_mb: u32,
+    /// The largest file a process of it may write, in MB; none when 0.
+    pub file_mb: u64,
     /// `bridge`, or `none` ([`egress_mode`] holds it to a mode a pool may have).
     pub network_mode: String,
+    /// For a run that starts a Chromium: the file of its seccomp profile (`podman/chromium-seccomp.json`), which lets it
+    /// make the namespaces of its own sandbox. The container has the capability `SYS_CHROOT` then, which that sandbox
+    /// needs, and shared memory for its pages. No other run has either.
+    pub chromium_seccomp: Option<std::path::PathBuf>,
 }
 
-/// The body of `POST /containers/create` for a [`LocalRun`] on `engine`: a job's container's ([`create_body`]) with the
-/// tree bound over the working directory in place of its tmpfs, `HOME` at `/tmp`, on its network (bridge, or none), and
-/// on Podman the host's user kept as the container's (`keep-id`), so a rootless Podman writes the tree as its owner.
-pub fn local_body(run: &LocalRun, hardening: &Hardening, engine: Engine) -> serde_json::Value {
+/// The shared memory of a run with a Chromium, which crashes a tab on the engine's 64 MB.
+const CHROMIUM_SHM_BYTES: i64 = 512 * 1024 * 1024;
+
+/// The body of `POST /containers/create` for a [`LocalRun`] on `engine`: a job's container's ([`create_body`]) with its
+/// mounts, `HOME` at `/tmp`, on its network (bridge, or none), and on Podman the host's user kept as the container's
+/// (`keep-id`), so a rootless Podman writes the tree as its owner.
+///
+/// # Errors
+///
+/// When the Chromium seccomp profile cannot be read.
+pub fn local_body(run: &LocalRun, hardening: &Hardening, engine: Engine) -> Result<serde_json::Value, Error> {
     let mut hardening = hardening.clone();
     if let Some(user) = run.user.as_deref().filter(|user| !is_root_user(user)) {
         hardening.user = Some(user.to_string());
@@ -632,62 +664,198 @@ pub fn local_body(run: &LocalRun, hardening: &Hardening, engine: Engine) -> serd
         // the image's user may be root: a local run is held to a uid as a pool's with a conf user is
         hardening.user = Hardening::default().user;
     }
-    let labels: moqui_lib::object::ValueMap = run
-        .labels
-        .iter()
-        .map(|(name, value)| (name.clone(), Value::string(value)))
-        .collect();
+    let map = |pairs: &[(String, String)]| -> moqui_lib::object::ValueMap {
+        pairs
+            .iter()
+            .map(|(name, value)| (name.clone(), Value::string(value)))
+            .collect()
+    };
+    // HOME on the root, which is read only, would fail a tool's cache; in the tree it would leave the cache there
+    let mut env = map(&[("HOME".to_string(), "/tmp".to_string())]);
+    env.extend(map(&run.env));
     let parameters: Parameters = [
         ("image".to_string(), Value::string(&run.image)),
         (
             "command".to_string(),
             Value::List(run.command.iter().map(Value::string).collect()),
         ),
-        ("labels".to_string(), Value::Map(labels)),
-        // HOME on the root, which is read only, would fail a tool's cache; in the tree it would leave the cache there
-        (
-            "envMap".to_string(),
-            Value::Map([("HOME".to_string(), Value::string("/tmp"))].into_iter().collect()),
-        ),
+        ("labels".to_string(), Value::Map(map(&run.labels))),
+        ("envMap".to_string(), Value::Map(env)),
         ("memoryMb".to_string(), Value::I64(run.memory_mb)),
+        ("cpuLimit".to_string(), Value::string(run.cpus.to_string())),
         ("pidsLimit".to_string(), Value::I64(run.pids_limit)),
         ("networkMode".to_string(), Value::string(&run.network_mode)),
     ]
     .into_iter()
     .collect();
     let mut body = create_body(&parameters, &hardening, None);
-    if let Some(tmpfs) = body["HostConfig"]["Tmpfs"].as_object_mut() {
-        tmpfs.remove(&hardening.workdir);
+    let host = &mut body["HostConfig"];
+    if run.mounts.iter().any(|mount| mount.target == hardening.workdir) {
+        if let Some(tmpfs) = host["Tmpfs"].as_object_mut() {
+            tmpfs.remove(&hardening.workdir);
+        }
     }
-    body["HostConfig"]["Mounts"] = json!([{
-        "Type": "bind",
-        "Source": run.tree.display().to_string(),
-        "Target": hardening.workdir,
-        "ReadOnly": false,
-    }]);
+    host["Mounts"] = run
+        .mounts
+        .iter()
+        .map(|mount| {
+            json!({
+                "Type": "bind",
+                "Source": mount.source.display().to_string(),
+                "Target": mount.target,
+                "ReadOnly": mount.read_only,
+            })
+        })
+        .collect();
+    // a core dump goes where the host's core_pattern says, outside every limit of the run: the kernel starts no helper of
+    // the host's for a limit of 1 (for 0, which a process may lower itself to, it does, and the helper stores none), and a
+    // file that small is never written. An engine whose user may set no such limit leaves it out ([`start_local`])
+    let mut ulimits = vec![json!({ "Name": "core", "Soft": 1, "Hard": 1 })];
+    if run.file_mb > 0 {
+        let bytes = run.file_mb.saturating_mul(1024 * 1024);
+        ulimits.push(json!({ "Name": "fsize", "Soft": bytes, "Hard": bytes }));
+    }
+    host["Ulimits"] = json!(ulimits);
+    if run.log_mb > 0 {
+        host["LogConfig"] = json!({
+            "Type": match engine { Engine::Docker => "json-file", Engine::Podman => "k8s-file" },
+            "Config": { "max-size": format!("{}m", run.log_mb) },
+        });
+    }
+    if let Some(profile) = &run.chromium_seccomp {
+        // Docker takes the profile's text, Podman the path of its file
+        let seccomp = match engine {
+            Engine::Docker => {
+                std::fs::read_to_string(profile).map_err(|err| Error::new(format!("{}: {err}", profile.display())))?
+            }
+            Engine::Podman => profile.display().to_string(),
+        };
+        host["SecurityOpt"] = json!(["no-new-privileges", format!("seccomp={seccomp}")]);
+        host["CapAdd"] = json!(["SYS_CHROOT"]);
+        host["ShmSize"] = json!(CHROMIUM_SHM_BYTES);
+    }
     if engine == Engine::Podman {
-        body["HostConfig"]["UsernsMode"] = json!("keep-id");
+        host["UsernsMode"] = json!("keep-id");
     }
-    body
+    Ok(body)
 }
 
-/// Make and start a [`LocalRun`]'s container on `host`, pulling its image when the host does not have it: its id. A
-/// container made that does not start is removed.
+/// Make and start a [`LocalRun`]'s container on `host`, its image pulled when the run says so and the host does not have
+/// it: its id. A container made that does not start is removed. `stopped` ends the wait for Podman's turn.
 ///
 /// # Errors
 ///
-/// When the host refuses a call, the image cannot be pulled, or its `VOLUME` cannot be covered.
-pub fn start_local(host: &DockerHost, run: &LocalRun, hardening: &Hardening) -> Result<String, Error> {
-    let body = local_body(run, hardening, host.engine()?);
-    let id = create(host, &run.name, body, true, hardening)?;
-    let started = check_made(host, &id, &run.name, false).and_then(|()| Ok(host.start(&id)?));
-    if let Err(err) = started {
-        if let Err(removed) = host.remove(&id) {
-            tracing::warn!("a local run's container that did not start was not removed: {removed}");
+/// When the host refuses a call, does not have the image, or its `VOLUME` cannot be covered; or it was stopped while it
+/// waited.
+pub fn start_local(
+    host: &DockerHost,
+    run: &LocalRun,
+    hardening: &Hardening,
+    stopped: &dyn Fn() -> bool,
+) -> Result<String, Error> {
+    /// Whether a Podman starts a container now: rootless, two at once fail in their user namespaces.
+    static PODMAN: std::sync::Mutex<bool> = std::sync::Mutex::new(false);
+    static FREE: std::sync::Condvar = std::sync::Condvar::new();
+    struct Turn;
+    impl Drop for Turn {
+        fn drop(&mut self) {
+            *moqui_lib::sync::lock(&PODMAN) = false;
+            FREE.notify_one();
         }
-        return Err(err);
     }
-    Ok(id)
+    /// Podman's user has a hard core limit lower than the one asked for, which holds in its place.
+    static NO_CORE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+    let engine = host.engine()?;
+    let mut body = local_body(run, hardening, engine)?;
+    if run.pull && host.image(&run.image)?.is_none() {
+        // before the turn: it may take minutes
+        host.pull(&run.image)?;
+    }
+    if engine == Engine::Docker {
+        return create_and_start(host, run, &body, hardening).map_err(|failed| failed.why);
+    }
+    let _turn = {
+        let mut starting = moqui_lib::sync::lock(&PODMAN);
+        while *starting {
+            if stopped() {
+                return Err(Error::new(format!(
+                    "container {} was stopped before it started",
+                    run.name
+                )));
+            }
+            starting = FREE
+                .wait_timeout(starting, Duration::from_millis(200))
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .0;
+        }
+        *starting = true;
+        Turn
+    };
+    let without = |body: &mut serde_json::Value, name: &str| {
+        if let Some(limits) = body["HostConfig"]["Ulimits"].as_array_mut() {
+            limits.retain(|limit| limit["Name"] != name);
+        }
+    };
+    if NO_CORE.load(std::sync::atomic::Ordering::Relaxed) {
+        without(&mut body, "core");
+    }
+    let mut again = true;
+    loop {
+        let failed = match create_and_start(host, run, &body, hardening) {
+            Ok(id) => return Ok(id),
+            Err(failed) => failed,
+        };
+        let said = failed.why.message().to_string();
+        if !failed.gone || stopped() {
+            return Err(failed.why);
+        }
+        if said.contains("rlimit type 4") && !NO_CORE.swap(true, std::sync::atomic::Ordering::Relaxed) {
+            tracing::info!("Podman here sets no core limit, its user's own holds: {said}");
+            without(&mut body, "core");
+        } else if again && PODMAN_AT_ONCE.iter().any(|known| said.contains(known)) {
+            // the user's own Podman, or another server's, was starting one
+            tracing::info!("container {} did not start, tried once more: {said}", run.name);
+            again = false;
+        } else {
+            return Err(failed.why);
+        }
+    }
+}
+
+/// What a rootless Podman says of a start that met another one.
+const PODMAN_AT_ONCE: [&str; 2] = ["no mapping found for uid", "final child's PID"];
+
+/// A start that failed.
+struct NotStarted {
+    why: Error,
+    /// No container is left of it.
+    gone: bool,
+}
+
+/// Make and start a local run's container of `body`: its id. One made that does not start is removed.
+fn create_and_start(
+    host: &DockerHost,
+    run: &LocalRun,
+    body: &serde_json::Value,
+    hardening: &Hardening,
+) -> Result<String, NotStarted> {
+    let id = create(host, &run.name, body.clone(), false, hardening).map_err(|why| NotStarted {
+        // it may have been made all the same, by a create that did not answer
+        gone: matches!(host.inspect(&run.name), Ok(None)),
+        why,
+    })?;
+    let started = check_made(host, &id, &run.name, false).and_then(|()| Ok(host.start(&id)?));
+    started.map(|()| id.clone()).map_err(|why| {
+        let removed = host.remove(&id);
+        if let Err(err) = &removed {
+            tracing::warn!("a local run's container that did not start was not removed: {err}");
+        }
+        NotStarted {
+            why,
+            gone: removed.is_ok(),
+        }
+    })
 }
 
 fn add_error(message: impl Into<String>) {

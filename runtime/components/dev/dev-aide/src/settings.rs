@@ -24,6 +24,8 @@ use moqui_core::entity::EntityFacade;
 use moqui_lib::node::MNode;
 use moqui_lib::object::Value;
 
+use crate::container_run::agent::Limits;
+
 pub const PREFERENCE: &str = "moqui.server.InstancePreference";
 
 /// The `settingKey` prefix of a Dev AIDE preference.
@@ -55,6 +57,11 @@ pub struct Settings {
     pub local_run_timeout_minutes: u64,
     pub local_run_limit: usize,
     pub local_run_copy_mb: u64,
+    /// An agent's specs and commands in a container (container_run/agent.rs): `true`, `false`, or empty for on but on a
+    /// shared server; the image; and the limits.
+    pub agent_container: String,
+    pub agent_image: String,
+    pub(crate) agent_run: Limits,
 }
 
 impl Settings {
@@ -89,6 +96,16 @@ impl Settings {
             local_run_timeout_minutes: attr("local-run-timeout-minutes").parse().unwrap_or(60),
             local_run_limit: attr("local-run-limit").parse().unwrap_or(2),
             local_run_copy_mb: attr("local-run-copy-mb").parse().unwrap_or(1024),
+            agent_container: attr("agent-container"),
+            agent_image: attr("agent-image"),
+            agent_run: Limits {
+                memory_mb: attr("agent-run-memory-mb").parse().unwrap_or(4096),
+                cpus: attr("agent-run-cpus").parse().unwrap_or(4.0),
+                pids: attr("agent-run-pids").parse().unwrap_or(1024),
+                timeout_minutes: attr("agent-run-timeout-minutes").parse().unwrap_or(10),
+                disk_mb: attr("agent-run-disk-mb").parse().unwrap_or(4096),
+                at_once: attr("agent-run-limit").parse().unwrap_or(4),
+            },
         };
         if let Ok(conf) = MNode::parse_shared("moqui-conf", &factory.conf_text()) {
             for element in conf.named_iter("dev-aide") {
