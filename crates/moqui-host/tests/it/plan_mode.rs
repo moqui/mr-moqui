@@ -96,6 +96,10 @@ fn table() -> Vec<(&'static str, Does)> {
             Does::Elsewhere("the conversation's own: the other parts of this test"),
         ),
         (
+            "preview",
+            Does::Elsewhere("pictures of a page, which read: a_screen_is_looked_at_in_plan"),
+        ),
+        (
             "propose_edit",
             Does::Writes(vec![json!({"summary": "a screen", "files": [
                 {"file": "component://my-site/screen/Plan.xml", "text": "<screen/>"}]})]),
@@ -201,6 +205,11 @@ fn gate() -> crate::common::Gate {
             ("moqui_conf__llm_facade__auto_approve__enabled", "true"),
             ("moqui_conf__llm_facade__auto_approve__max_denials_in_row", "0"),
             ("moqui_conf__llm_facade__auto_approve__max_denials", "0"),
+            // more runs of one user than a person starts in the limit's time
+            (
+                "moqui_conf__artifact_execution_facade__artifact_execution__AT_LLM__tarpit_enabled",
+                "false",
+            ),
         ],
         &[
             (
@@ -812,6 +821,94 @@ fn tried_steps(factory: &Arc<ExecutionContextFactory>) {
     assert_eq!(rows(factory, "moqui.basic.Enumeration", "enumId", "PLAN_E1"), ["Old"]);
 }
 
+/// The browser of `preview`: it gives pictures, and keeps the request and the proposed text that its page was drawn with.
+#[derive(Default)]
+struct Looks(std::sync::Mutex<Vec<(moqui_llm::picture::PageRequest, bool)>>);
+
+impl moqui_llm::picture::PagePictures for Looks {
+    fn take(
+        &self,
+        request: &moqui_llm::picture::PageRequest,
+    ) -> Result<moqui_llm::picture::PagePicture, moqui_llm::picture::PictureError> {
+        let factory = moqui_core::context::ExecutionContext::with_current(|ec| Arc::clone(ec.factory())).unwrap();
+        let token = request.path.split_once("moquiPreview=").map(|(_, token)| token);
+        let stands = token
+            .and_then(|token| moqui_core::screen::overlay::for_token(&factory, token))
+            .is_some_and(|overlay| !overlay.is_empty());
+        self.0.lock().unwrap().push((request.clone(), stands));
+        Ok(moqui_llm::picture::PagePicture {
+            bytes: vec![1],
+            more: vec![vec![2], vec![3]],
+            path: "/apps/tools/Home".to_string(),
+            title: "Home".to_string(),
+            ..moqui_llm::picture::PagePicture::default()
+        })
+    }
+}
+
+/// Dev Assist looks at a screen in Plan too, since that writes nothing: as saved, and as proposed, whose text stands in
+/// place only while the pictures are taken. A model that sees nothing is told so and no page is opened.
+fn a_screen_is_looked_at_in_plan(factory: &Arc<ExecutionContextFactory>) {
+    let file = "component://my-site/screen/Look.xml";
+    let call = |files: Option<&str>| {
+        let mut parameters = json!({"path": "/apps/tools/Home?a=1"});
+        if let Some(text) = files {
+            parameters["files"] = json!([{"file": file, "text": text}]);
+        }
+        ("run_tool".to_string(), lazy("preview", parameters))
+    };
+    let looks = Arc::new(Looks::default());
+    moqui_llm::picture::install_page_pictures(looks.clone());
+    let (_, _, blind) = planning(factory, vec![calls(&[call(None)]), Reply::text("No.")]);
+    assert!(blind[0].contains("reads no images"), "{blind:?}");
+    assert!(looks.0.lock().unwrap().is_empty());
+    let verdict = |sees| {
+        let _authz = moqui_core::context::ExecutionContext::with_current(|ec| ec.disable_authz());
+        moqui_llm::registry::store_verdict(
+            &factory.entity().unwrap(),
+            ENDPOINT,
+            "vision",
+            sees,
+            moqui_llm::registry::VerdictSource::Admin,
+            None,
+        )
+        .unwrap();
+    };
+    verdict(moqui_llm::registry::Verdict::Yes);
+    let screen = "<screen><widgets><label text=\"Look\"/></widgets></screen>";
+    let asked = [call(None), call(Some(screen)), call(Some("<screen><widgets>"))];
+    let (_, _, said) = planning(factory, vec![calls(&asked), Reply::text("I looked.")]);
+    moqui_llm::picture::clear_page_pictures();
+    verdict(moqui_llm::registry::Verdict::No);
+    assert!(
+        said[0].contains("3 pictures") && said[0].contains("as saved"),
+        "{said:?}"
+    );
+    assert!(said[0].contains("light, dark, 390 px wide"), "{said:?}");
+    assert!(said[1].contains("the proposed screens in place"), "{said:?}");
+    assert!(said[2].contains("Look.xml"), "what does not parse is said: {said:?}");
+    let seen = looks.0.lock().unwrap();
+    let [(saved, none), (proposed, stood)] = seen.as_slice() else {
+        panic!("{seen:?}");
+    };
+    assert_eq!(
+        (saved.user_id.as_str(), saved.path.as_str()),
+        ("EX_JOHN_DOE", "/apps/tools/Home?a=1")
+    );
+    let sizes: Vec<(u32, bool)> = saved.looks.iter().map(|look| (look.size.width, look.dark)).collect();
+    assert_eq!(sizes, [(1440, false), (1440, true), (390, false)]);
+    assert!(!none && *stood, "{seen:?}");
+    let context = factory.new_context();
+    let _entered = context.enter();
+    moqui_core::user::internal_login_user("john.doe").unwrap();
+    let (_, token) = proposed.path.split_once("&moquiPreview=").unwrap();
+    let after = moqui_core::screen::overlay::for_token(factory, token);
+    assert!(
+        after.is_none_or(|overlay| overlay.is_empty()),
+        "the proposal is gone after"
+    );
+}
+
 #[test]
 fn an_agent_in_plan_writes_nothing_but_its_plan() {
     if !crate::common::own_process() {
@@ -885,5 +982,6 @@ fn an_agent_in_plan_writes_nothing_but_its_plan() {
     an_approved_change_makes_no_file_plans_own(&factory, &site);
     a_change_set_deletes_files(&factory, &site);
     tried_steps(&factory);
+    a_screen_is_looked_at_in_plan(&factory);
     crate::auto_mode::every_tool_in_auto(&factory, &site);
 }

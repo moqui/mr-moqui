@@ -705,6 +705,12 @@ Its tools ([Assist, Development tools](../ai/Assist.md#development-tools)):
   **Accept all**, **Review** and **Reject**. Review opens the change set in the Workspace, each file a merge of the
   disk's text and the proposal with Accept and Reject on each chunk; Save accepted saves them. An upstream edit while
   the lock is on comes back as a problem with nothing proposed.
+- **`preview`** takes three pictures of an app page: light, dark and 390 px wide, each from the page's top to its end (a
+  long page is cut where its picture would have to be made smaller). With `files`, as `propose_edit` takes them, it shows the proposal in place, as the card's Preview does,
+  and writes nothing; else the files as saved. The agent looks at a screen whose layout it changed before it says it is done,
+  and the pictures show in the step. The server's own browser opens the page as you under a read fence, with what may not go
+  to AI covered, so it needs a model that reads images and what [Assist, Screenshots](../ai/Assist.md#screenshots) says. It
+  works in Plan and is never judged. It shows neither an open dialog nor what you typed.
 - **`try_service`** runs a service in the sim, as it is saved, as a change set of yours defines it, or as files it
   names.
 - **`run_specs`** runs a component's regression specs (`test/`, not acceptance, client, load or agent specs; at most

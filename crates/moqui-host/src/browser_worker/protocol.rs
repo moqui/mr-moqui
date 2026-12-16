@@ -24,7 +24,7 @@
 //! | node → worker | `start` | `id`, `session`, `size` `{width, height, scale}`, `origins` (the server's, `scheme://host:port`), `external`, `allow`, `block`, `certPins` (SPKI sha256 base64 of the server's leaf, trusted besides the system's), `signIn` `{path, key}`, `home` (a path), `actPreviewMs`, `redactKeys` (the conf's, for pictures); the reply has `captureTitle` |
 //! | node → worker | `command` | `id`, `session`, `command` (a `moqui_llm::browser::BrowserCommand` as JSON) |
 //! | node → worker | `call` | `id`, `session`, `path` (the call page and its query), `key` (the chat user's one-time key), `signIn` (its path), `audio`: the call tab opens, joins the call and captures the content tab (AP2) |
-//! | node → worker | `picture` | `id`, `picture` (a name for `stop`), `size`, `origins`, `certPins`, `signIn`, `home` (the page's path), `view` (its user's: [`super::picture`]), `side`, `redactKeys`: a picture of a page as its user, in a browser of its own that is gone when the reply goes; the reply has `png` and what it shows |
+//! | node → worker | `picture` | `id`, `picture` (a name for `stop`), `size`, `origins`, `certPins`, `signIn`, `home` (the page's path), `view` (its user's: [`super::picture`]), `side`, `looks` (several pictures of it), `redactKeys`: a picture of a page as its user, in a browser of its own that is gone when the reply goes; the reply has `png` and what it shows |
 //! | node → worker | `stop` | `picture`: that picture ends at once, with the error `stopped`; no reply of its own |
 //! | node → worker | `end` | `id`, `session`, `reason` |
 //! | worker → node | `reply` | `id`, `ok`; with `ok` the answer (`text`, `url`, `title`, `internal`), else `error` (one of [`ERRORS`]) and `message` |

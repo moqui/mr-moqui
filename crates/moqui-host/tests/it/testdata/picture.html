@@ -72,7 +72,7 @@
     $: { subTree: { shapeFlag: 64, el: field.firstChild, children: [{ el: el("menu") }] } },
     appRootPath: "", currentPath: location.pathname, currentPathList: ["x"], activeSubscreens: [{ pathName: "x" }],
     loading: 0, currentLoadRequest: null, menuLoadGeneration: 0, menuAnswered: 0, ScreenTitle: "Fixture",
-    assistReach: ["m-canvas"], activeContainers: {}
+    assistReach: ["m-canvas"], activeContainers: {}, $q: { dark: { set: (dark) => document.body.classList.toggle("body--dark", dark) } }
   };
   if (location.search === "?whole") el("m-canvas").setAttribute("data-ai-opt-out", "screen");
   if (location.search === "?slow") moqui.assist.vm.loading = 1;

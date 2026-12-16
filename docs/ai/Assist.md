@@ -1357,6 +1357,9 @@ localhost. Set it where that does not work: a server behind a proxy that ends TL
 tool's error names the setting then. Stop ends a picture at once. Two pictures are taken at once on a server or worker,
 and eight in a turn at most. The long side is the model's `image-max-side`.
 
+**Several looks of one page.** `page_looks::take` (`tools/page_looks.rs`) takes a page in light, in dark and as wide as a phone
+in one browser, for Dev Assist's `preview` tool. It counts as one of the eight.
+
 A tab that has a picture of its own window names it in its answer (`image`, an `F12` of the conversation), and nothing is drawn
 (`page_picture::take` picks the way).
 
@@ -2102,8 +2105,9 @@ whose tool policy pins a dev tool (the seeded `dev` agent, Dev Assist), and the 
 (`ui.write:screen-xml`, `Dialect::dev_only`). The dev tools are the dev-aide crate's: `artifact`, `source` and `check`
 (READ, also listed over MCP; `artifact`'s `refs` takes a `refType`, one reference type or a prefix such as `hemp-`,
 and its `trace` action follows an artifact's HEMP links to the designs and activities it was built for or to the code
-built for a design, from an exact id only), `propose_edit` (WRITE), `try_service` (the sim; a real run is an approval), `run_specs` (lazy, pinned; a component's
-regression specs in a scratch database, [Dev-AIDE](../tools/Dev-AIDE.md#dev-assist)), `vcs` (lazy)
+built for a design, from an exact id only), `propose_edit` (WRITE), `preview` (READ, lazy; a
+page's pictures in light, dark and at 390 px, [Dev-AIDE](../tools/Dev-AIDE.md#dev-assist)), `try_service` (the sim; a real run is an approval), `run_specs` (lazy, pinned; a component's
+regression specs, server and client ones, in a scratch database, [Dev-AIDE](../tools/Dev-AIDE.md#dev-assist)), `vcs` (lazy)
 and `hosting` (lazy; a connected group server's merge requests, threads, checks, job logs and issues, the server's text
 as untrusted data; a merge request, comment or reply is an EXTERNAL approval; never an approve, merge, re-run, resolve
 or signature; [Dev-AIDE](../tools/Dev-AIDE.md#group-servers)) and `terminal` (lazy, also over MCP; the user's command lines and

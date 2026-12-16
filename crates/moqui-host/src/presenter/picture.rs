@@ -72,6 +72,7 @@ impl PagePictures for Pictures {
             "home": browser_path(&request.path),
             "view": request.view,
             "side": request.side,
+            "looks": request.looks.iter().map(|look| json!({ "size": look.size.to_json(), "dark": look.dark })).collect::<Vec<_>>(),
             "redactKeys": request.redact_keys,
         });
         let stop = request.stop.clone();
@@ -160,7 +161,11 @@ fn refusal(error: &str, why: String) -> PictureError {
 
 /// The PNG of a worker's answer, when it has one.
 pub(super) fn bytes_of(answer: &Json) -> Option<Vec<u8>> {
-    let png = answer.get("png").and_then(Json::as_str)?;
+    decoded(answer.get("png")?)
+}
+
+fn decoded(png: &Json) -> Option<Vec<u8>> {
+    let png = png.as_str()?;
     base64::engine::general_purpose::STANDARD
         .decode(png)
         .ok()
@@ -175,6 +180,12 @@ fn picture_of(answer: &Json) -> Option<PagePicture> {
     };
     Some(PagePicture {
         bytes: bytes_of(answer)?,
+        more: answer["more"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(decoded)
+            .collect::<Option<_>>()?,
         path: text("path"),
         title: text("title"),
         screens: list("screens"),

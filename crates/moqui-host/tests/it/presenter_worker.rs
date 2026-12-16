@@ -465,6 +465,32 @@ fn a_picture_of_a_page_shows_only_what_may_go_to_ai() {
     );
     assert_eq!(part.get_pixel(part.width() / 2, 20).0, [0, 170, 0]);
 
+    // one page in several looks: each whole, light and dark with the covers of each, and as wide as a phone
+    let look = |width: u32, dark: bool| json!({"size": {"width": width, "height": 720, "scale": 1}, "dark": dark});
+    let looks = json!({
+        "size": {"width": 800, "height": 720, "scale": 1}, "origins": [format!("http://127.0.0.1:{port}")],
+        "signIn": {"path": "/presenter/signin", "key": "K3"}, "home": "/qapps/x", "side": 1568, "redactKeys": ["badgeNo"],
+        "looks": [look(800, false), look(800, true), look(390, false)],
+    });
+    let all = runtime
+        .block_on(moqui_host::browser_worker::picture::take(&binary, &temp, &looks))
+        .unwrap();
+    let more = all["more"].as_array().unwrap();
+    let shots = [&all["png"], &more[0], &more[1]].map(|png| pixels(&json!({ "png": png })));
+    let sizes = shots.each_ref().map(|shot| (shot.width(), shot.height() > 1300));
+    assert_eq!(sizes, [(800, true), (800, true), (390, true)]);
+    for (shot, gray) in shots
+        .iter()
+        .zip([[0xc7, 0xcc, 0xd4], [0x4a, 0x4f, 0x57], [0xc7, 0xcc, 0xd4]])
+    {
+        assert_eq!(shot.get_pixel(20, 75).0, gray);
+        assert_eq!(
+            shot.pixels().filter(|p| p[0] > 190 && p[1] < 80 && p[2] < 80).count(),
+            0
+        );
+        assert_eq!(shot.get_pixel(140, 1265).0, [0, 170, 0], "its end is in it");
+    }
+
     assert_eq!(take("/qapps/x?whole", json!({})).unwrap_err().0, "kept");
     let (error, why) = take("/qapps/x?broken", json!({})).unwrap_err();
     assert_eq!(error, "unproved", "{why}");

@@ -235,6 +235,7 @@ pub(super) fn take(ctx: &mut TurnContext<'_>, args: &Json, found: Option<&Json>)
         size: size_of(&view),
         side,
         view,
+        looks: Vec::new(),
         redact_keys: crate::facade(&factory).conf().content_log.redact_keys.clone(),
         stop: {
             let cancel = ctx.cancel.clone();
@@ -353,14 +354,14 @@ fn words(request: &PageRequest, taken: &PagePicture, answered: bool, part: bool)
     out
 }
 
-fn no_browser(why: &str) -> String {
+pub(super) fn no_browser(why: &str) -> String {
     format!(
         "This server cannot take a picture of a page: {why}. Read the page as text. Tell the user if only a picture would \
          answer: an administrator can install Chromium (./moq chromium-download) or name one (screen-facade/pdf@chromium-path)."
     )
 }
 
-fn error_text(error: PictureError) -> String {
+pub(super) fn error_text(error: PictureError) -> String {
     match error {
         PictureError::Kept(why) => format!(
             "The page is kept from agents ({}), so there is no picture of it. Do not work around it.",

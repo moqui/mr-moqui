@@ -24,6 +24,13 @@ use serde_json::Value as Json;
 
 use crate::browser::BrowserSize;
 
+/// One way to look at a page: a window, in light or dark.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Look {
+    pub size: BrowserSize,
+    pub dark: bool,
+}
+
 /// A page to picture.
 #[derive(Clone, Debug)]
 pub struct PageRequest {
@@ -37,6 +44,8 @@ pub struct PageRequest {
     /// What the user's tab said of their page: `{dark, locale, timeZone, right, scroll, dialogs, forms, target}`
     /// (`moqui-host`'s `browser_worker/picture.rs` reads it).
     pub view: Json,
+    /// The page from its top to its end, once in each of these, in place of one picture as `size` and `view` say.
+    pub looks: Vec<Look>,
     /// The conf's `redact-keys`, for [`secret_spans`] where the conf is not.
     pub redact_keys: Vec<String>,
     /// Ends it at once when the user pressed Stop.
@@ -48,6 +57,8 @@ pub struct PageRequest {
 pub struct PagePicture {
     /// A PNG.
     pub bytes: Vec<u8>,
+    /// Those of the other looks asked for ([`PageRequest::looks`]), in their order.
+    pub more: Vec<Vec<u8>>,
     pub path: String,
     pub title: String,
     /// The screens loaded in what it shows, beside the page's own; an empty one is not known.

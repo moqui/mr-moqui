@@ -329,12 +329,12 @@
 
     // The part of the window that holds what is shown, {x, y, width, height}; with target (page.placeOf) that element, brought
     // into the window, and found false when it is not on this page.
-    const frame = async (target) => {
-        const framed = await framing(target);
+    const frame = async (target, whole) => {
+        const framed = await framing(target, whole);
         part = framed.clip;
         return framed;
     };
-    const framing = async (target) => {
+    const framing = async (target, whole) => {
         const all = { x: 0, y: 0, width: root.innerWidth, height: root.innerHeight };
         const box = (rect, pad) => {
             const at = meet({ left: rect.left - pad, top: rect.top - pad, right: rect.right + pad, bottom: rect.bottom + pad }, { left: 0, top: 0, right: root.innerWidth, bottom: root.innerHeight });
@@ -359,8 +359,19 @@
         });
         if (!rects.length) return { clip: all, found: !target };
         const union = rects.reduce((one, other) => ({ left: Math.min(one.left, other.left), top: Math.min(one.top, other.top), right: Math.max(one.right, other.right), bottom: Math.max(one.bottom, other.bottom) }));
-        return { clip: box(union, 0) || all, found: !target };
+        const clip = box(union, 0) || all;
+        // whole: down to where the page ends, not where the window does
+        if (whole) clip.height = Math.max(clip.height, Math.min(union.bottom, doc.documentElement.scrollHeight - root.scrollY) - clip.y);
+        return { clip, found: !target };
     };
 
-    root.moquiPicture = { ready, restore, frame, cover, hold, check, uncover };
+    // Light or dark, whatever the user chose: for pictures of one page in both. Nothing is kept of it.
+    const paint = async (dark) => {
+        const vm = root.moqui.webrootVue || (assist() && assist().vm);
+        if (vm && vm.$q && vm.$q.dark) vm.$q.dark.set(!!dark);
+        await wait(200);
+        finish();
+    };
+
+    root.moquiPicture = { ready, restore, paint, frame, cover, hold, check, uncover };
 })();

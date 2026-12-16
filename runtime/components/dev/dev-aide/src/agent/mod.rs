@@ -24,6 +24,7 @@ pub mod check;
 pub mod hosting;
 mod place;
 mod plan_files;
+pub mod preview;
 pub mod propose;
 pub mod source;
 pub mod specs;

@@ -22,6 +22,8 @@ use std::time::Duration;
 use moqui_lib::error::Error;
 use serde_json::{json, Value};
 
+use moqui_llm::browser::BrowserSize;
+
 use super::{failed, lock, refused, Answer, Session};
 
 /// The script a page is made ready with.
@@ -92,14 +94,7 @@ impl Session {
             .await?;
         self.page_call("Network.setBypassServiceWorker", json!({ "bypass": true }))
             .await?;
-        self.page_call(
-            "Emulation.setEmulatedMedia",
-            json!({ "features": [
-                { "name": "prefers-color-scheme", "value": if user.dark { "dark" } else { "light" } },
-                { "name": "prefers-reduced-motion", "value": "reduce" },
-            ] }),
-        )
-        .await?;
+        self.colors(user.dark).await?;
         self.page_call("Emulation.setScrollbarsHidden", json!({ "hidden": true }))
             .await?;
         // a locale or a time zone the browser does not know leaves its own
@@ -114,6 +109,27 @@ impl Session {
             }
         }
         Ok(())
+    }
+
+    /// The content tab at `size`.
+    pub(crate) async fn resize(&self, size: BrowserSize) -> Result<(), (&'static str, String)> {
+        if *lock(&self.size) != size {
+            self.apply_size(size).await.map_err(failed)?;
+        }
+        Ok(())
+    }
+
+    /// Light or dark as the system's colors.
+    pub(crate) async fn colors(&self, dark: bool) -> Result<(), Error> {
+        self.page_call(
+            "Emulation.setEmulatedMedia",
+            json!({ "features": [
+                { "name": "prefers-color-scheme", "value": if dark { "dark" } else { "light" } },
+                { "name": "prefers-reduced-motion", "value": "reduce" },
+            ] }),
+        )
+        .await
+        .map(|_| ())
     }
 
     /// The `browser` tool's `screenshot`: people in the call watch the tab, so it is changed only where something on it

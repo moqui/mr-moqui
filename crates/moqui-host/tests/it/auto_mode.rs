@@ -53,6 +53,7 @@ fn table() -> Vec<(&'static str, Does)> {
         ("browser", reads()),
         ("call_screen", reads()),
         ("page", reads()),
+        ("preview", reads()),
         ("check", reads()),
         ("data", reads()),
         ("describe_tools", reads()),
