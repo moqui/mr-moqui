@@ -1229,6 +1229,12 @@ does not show is not read and not named. A screen with decrypted or secret conte
 **What the user turned off for agents** holds here too. Their page shows what they may see, so the server checks the
 page's screen and the screens loaded in parts of it as it checks the agent's own, and reads none of it when one is refused.
 
+**Pointing.** The element scrolls into view, and a pointer moves to it. It gets a ring with the agent's name and its
+words. A row, a card or a chart is marked as a whole, and up to five marks stay together. They go after 8 seconds, and at once
+with the user's own click, key or scroll on the page, or another screen. They take no clicks and no focus; a live region
+says them to a screen reader. With reduced motion nothing moves. On a phone the drawer folds to its bar first. `point`
+and `go` need Follow on this page (`off` otherwise); `read` does not.
+
 ## The drawer
 
 `runtime/components/base/webroot/screen/webroot/js/WebrootAssist.js` is `moqui.assist`; its tests are

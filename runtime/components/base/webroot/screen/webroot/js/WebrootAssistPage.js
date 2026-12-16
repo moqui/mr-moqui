@@ -11,6 +11,8 @@
  *   - never read, only named as left out: Assist and terminals (data-assist-self), what is opted out of AI
  *     (data-ai-opt-out), encrypted rooms and vaults (data-ai-sealed, the vault screens), secret fields, and frames. What the
  *     page does not show is not read either.
+ *   - point: a pointer that moves to an element, a ring around it and a few words, gone with the user's own click, key
+ *     or scroll, or after a while.
  *   - answer: what the server asked of this tab (page.request, crates/moqui-llm/src/tools/page.rs), by POST /assist/page.
  *
  * Loaded after WebrootAssist.js (qapps.xml); without it the tool is not offered (pageView).
@@ -19,8 +21,9 @@
     "use strict";
     const moqui = root.moqui = root.moqui || {};
     const assist = moqui.assist = moqui.assist || {};
-    // the version of what this tab answers, sent with each turn (pageView): 1 reads and goes
+    // the version of what this tab answers, sent with each turn (pageView): 1 reads, points and goes
     const page = assist.page = { version: 1 };
+    const T = (text) => (moqui.l10n && typeof moqui.l10n.localize === "function" ? moqui.l10n.localize(String(text)) : String(text));
 
     const MAX_CHARS = 12000;
     // the longest name or text of a line, of a row's line, and of a line in a part read by its ref
@@ -582,6 +585,149 @@
         return out.slice(0, 50);
     };
 
+    // ---- pointing ----
+
+    // how long what was pointed at stays marked, and the most marks at once (each a row or a part an answer refers to)
+    const SHOWN_FOR = 8000;
+    const MAX_MARKS = 5;
+    // the marks on the page: one layer over it, which takes no clicks, and the words for a screen reader
+    const marks = { layer: null, live: null, pointer: null, at: null, list: [], timer: null, frame: null, off: null };
+    const reduced = () => !!(root.matchMedia && root.matchMedia("(prefers-reduced-motion: reduce)").matches);
+    const make = (cls, parent, tag) => {
+        const el = docOf().createElement(tag || "div");
+        el.className = cls;
+        if (parent) parent.appendChild(el);
+        return el;
+    };
+    // The pointer and every mark taken away, and nothing of them left in the page.
+    page.clear = () => {
+        clearTimeout(marks.timer);
+        root.cancelAnimationFrame(marks.frame);
+        if (marks.off) marks.off();
+        if (marks.layer) marks.layer.remove();
+        if (marks.live) marks.live.remove();
+        Object.assign(marks, { layer: null, live: null, pointer: null, at: null, list: [], timer: null, frame: null, off: null });
+    };
+    const begun = () => {
+        if (marks.layer) return;
+        const body = docOf().body;
+        marks.layer = make("m-assist-point", null);
+        marks.layer.setAttribute("data-assist-self", "assist");
+        marks.layer.setAttribute("aria-hidden", "true");
+        body.appendChild(marks.layer);
+        marks.live = make("m-visually-hidden", null);
+        marks.live.setAttribute("data-assist-self", "assist");
+        marks.live.setAttribute("role", "status");
+        marks.live.setAttribute("aria-live", "polite");
+        body.appendChild(marks.live);
+        // the user's own click, key or scroll takes them away; reading on in Assist beside the page does not
+        const user = (event) => {
+            const target = event.target && event.target.closest ? event.target : null;
+            if (event.key !== "Escape" && target && target.closest(SELF)) return;
+            page.clear();
+        };
+        const kinds = ["pointerdown", "keydown", "wheel", "touchmove"];
+        kinds.forEach((kind) => docOf().addEventListener(kind, user, { capture: true, passive: true }));
+        // another screen takes them away too (a listener that stays, as they are called in turn)
+        if (assist.vm && assist.vm.addUrlListener && !page.heeds) { page.heeds = true; assist.vm.addUrlListener(() => page.clear()); }
+        marks.off = () => kinds.forEach((kind) => docOf().removeEventListener(kind, user, { capture: true }));
+    };
+    // Each mark where its element is now, for as long as they show: the page may scroll, load more or be drawn again.
+    const place = () => {
+        marks.frame = root.requestAnimationFrame(place);
+        marks.list = marks.list.filter((mark) => {
+            if (mark.box.isConnected && mark.box.getBoundingClientRect().width > 0) return true;
+            mark.ring.remove();
+            if (mark.tag) mark.tag.remove();
+            return false;
+        });
+        if (!marks.list.length) { page.clear(); return; }
+        const width = docOf().documentElement.clientWidth, height = root.innerHeight;
+        marks.list.forEach((mark) => {
+            const rect = mark.box.getBoundingClientRect();
+            // looked at again when it moved, and now and then for what changed around it
+            const at = [rect.left, rect.top, rect.width, rect.height].join(" ");
+            if (at === mark.was && ++mark.rest % 15) return;
+            Object.assign(mark, { was: at, rest: 0 });
+            const area = areaOf(mark.box);
+            // within where it can be seen, so that a part larger than that keeps an edge
+            const left = Math.max(rect.left - 4, area.left - 4, 2), top = Math.max(rect.top - 4, area.top + 2);
+            const right = Math.min(rect.right + 4, area.right + 4, width - 2), bottom = Math.min(rect.bottom + 4, area.bottom - 2);
+            const away = right <= left || bottom <= top;
+            const key = [left, top, right, bottom].map(Math.round).join(" ");
+            if (key === mark.key) return;
+            mark.key = key;
+            mark.ring.style.display = mark.tag.style.display = away ? "none" : "";
+            if (away) return;
+            Object.assign(mark.ring.style, { left: left + "px", top: top + "px", width: (right - left) + "px", height: (bottom - top) + "px" });
+            const box = mark.tag.getBoundingClientRect();
+            // over the ring where there is room, else under it, else in it
+            const over = top - box.height - 2 >= 2 ? top - box.height - 2 : bottom + box.height + 4 <= height ? bottom + 2 : top + 4;
+            Object.assign(mark.tag.style, { left: Math.max(2, Math.min(left, width - box.width - 2)) + "px", top: over + "px" });
+            if (mark === marks.at) Object.assign(marks.pointer.style, { transform: "translate(" + Math.round(Math.min(left + Math.min((right - left) / 2, 120), width - 24)) + "px," +
+                Math.round(Math.min((top + bottom) / 2, top + 60)) + "px)" });
+        });
+    };
+    const within = (el, rect) => { const area = areaOf(el); return rect.top >= area.top + 4 && rect.bottom <= area.bottom - 4 && inside(rect, area); };
+    // the element scrolled to the middle of the window when it is not in it, once it has come to rest
+    const broughtIn = (el) => new Promise((resolve) => {
+        const rect = el.getBoundingClientRect();
+        if (within(el, rect)) { resolve(); return; }
+        el.scrollIntoView({ block: rect.height > root.innerHeight * 0.8 ? "start" : "center", inline: "nearest", behavior: reduced() ? "auto" : "smooth" });
+        const started = Date.now();
+        let before = null, still = 0;
+        const look = () => {
+            const top = el.getBoundingClientRect().top;
+            still = top === before ? still + 1 : 0;
+            before = top;
+            if (still >= 3 || Date.now() - started > 1500) resolve(); else setTimeout(look, 40);
+        };
+        look();
+    });
+    // Show the user an element with a few words: {ok: true, text, elements} once the pointer is there, or {ok: false, problem}.
+    page.point = (ref, label) => {
+        const el = page.elementOf(ref);
+        if (!el) return Promise.resolve({ ok: false, problem: "gone" });
+        if (closedIn(el) || !page.areas().some((area) => area.contains(el))) return Promise.resolve({ ok: false, problem: "closed" });
+        if (!page.shown(el) || assist.canvasShown()) return Promise.resolve({ ok: false, problem: "hidden" });
+        // on a phone the drawer is over the page: it folds to its bar, as when the agent opens a screen
+        if (assist.isPhone() && assist.state.open && !assist.floatOf()) assist.fold();
+        const agent = assist.agentName();
+        const words = oneLine(label);
+        // as the outline has it, without what is in it
+        const node = Object.assign(tree(el, { whole: true }).find((one) => one.el === el) || { el, role: roleOf(el) || "element", name: "", value: "", states: [] }, { kids: [] });
+        const line = lineOf(node, false);
+        return broughtIn(el).then(() => {
+            begun();
+            const first = !marks.pointer;
+            if (first) {
+                marks.pointer = make("m-assist-point-arrow", marks.layer);
+                marks.pointer.innerHTML = '<svg viewBox="0 0 24 24" width="28" height="28"><path d="M3 2l7.5 19 2.6-7.9L21 10.5z"></path></svg>';
+                marks.pointer.style.transform = "translate(" + Math.round(root.innerWidth / 2) + "px," + Math.round(root.innerHeight - 40) + "px)";
+                // where it starts is drawn first, so that it moves from there
+                marks.pointer.getBoundingClientRect();
+            }
+            marks.list.filter((mark) => mark.el === el).concat(marks.list.slice(0, Math.max(0, marks.list.length - MAX_MARKS + 1))).forEach((mark) => {
+                mark.ring.remove();
+                mark.tag.remove();
+                marks.list = marks.list.filter((one) => one !== mark);
+            });
+            // a field is marked with the box and the label it is drawn with
+            const mark = { el, box: (FIELDS.indexOf(node.role) >= 0 && el.closest(".q-field")) || el, ring: make("m-assist-point-ring", marks.layer), tag: make("m-assist-point-tag", marks.layer), key: "" };
+            make("m-assist-point-agent", mark.tag, "span").textContent = agent;
+            if (words) make("", mark.tag, "span").textContent = words;
+            marks.list.push(mark);
+            marks.at = mark;
+            root.cancelAnimationFrame(marks.frame);
+            place();
+            const live = marks.live;
+            setTimeout(() => { live.textContent = T("{name} points at {what}").replace("{name}", agent).replace("{what}", clip(node.name || node.role, 120)) + (words ? ": " + words : ""); }, 60);
+            clearTimeout(marks.timer);
+            marks.timer = setTimeout(page.clear, SHOWN_FOR);
+            return new Promise((resolve) => setTimeout(resolve, reduced() ? 0 : 450));
+        }).then(() => ({ ok: true, text: "shown to the user: " + line, elements: 1 }));
+    };
+
     // ---- answering the agent ----
 
     // a page.request for this tab, and not from before it was loaded
@@ -600,6 +746,7 @@
         if (p.action === "read") return Promise.resolve(read(p));
         // the user's page is moved and marked only while it follows
         if (!assist.state.followOn) return Promise.resolve({ ok: false, problem: "off" });
+        if (p.action === "point") return page.point(p.ref, p.label);
         if (p.action !== "go") return Promise.resolve({ ok: false, problem: "failed" });
         const checked = assist.safePath(p.path, null, { linkBase: (assist.vm && assist.vm.linkBasePath) || "/qapps" });
         if (!checked.ok) return Promise.resolve({ ok: false, problem: "path" });

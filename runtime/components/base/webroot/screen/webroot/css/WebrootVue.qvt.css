@@ -1406,6 +1406,19 @@ a.m-assist-plan-file { color:var(--m-link); }
 [data-assist-touched]::after { content:"Assist"; position:absolute; top:-9px; right:6px; padding:0 4px; font-size:10px; line-height:14px; border-radius:3px;
     color:#fff; background:var(--q-primary); pointer-events:none; z-index:1; }
 [data-assist-save] { box-shadow:0 0 0 3px color-mix(in srgb, var(--q-primary) 55%, transparent); }
+/* what the agent points at (js/WebrootAssistPage.js): a layer over the page that takes no clicks, with a ring and its words for
+   each element and one pointer, which moves */
+.m-assist-point { position:fixed; inset:0; overflow:hidden; pointer-events:none; z-index:7000; contain:strict; }
+.m-assist-point-ring { position:absolute; border:2px solid var(--q-primary); border-radius:6px; background:color-mix(in srgb, var(--q-primary) 12%, transparent);
+    box-shadow:0 0 0 2px var(--m-panel-bg, #fff); }
+.m-assist-point-tag { position:absolute; max-width:min(320px, calc(100vw - 8px)); padding:2px 8px; border-radius:4px; font-size:12px; line-height:18px; color:#fff;
+    background:var(--q-primary); box-shadow:0 1px 4px rgba(0,0,0,0.35); overflow-wrap:anywhere; }
+.m-assist-point-agent { font-weight:600; }
+.m-assist-point-agent:not(:last-child)::after { content:":"; margin-right:4px; }
+.m-assist-point-arrow { position:absolute; left:0; top:0; width:28px; height:28px; transition:transform 0.4s cubic-bezier(0.2, 0.7, 0.3, 1); }
+.m-assist-point-arrow svg { display:block; fill:var(--q-primary); stroke:#fff; stroke-width:1.5; stroke-linejoin:round; filter:drop-shadow(0 1px 2px rgba(0,0,0,0.5)); }
+@media (prefers-reduced-motion: reduce) { .m-assist-point-arrow { transition:none; } }
+@media print { .m-assist-point { display:none; } }
 
 /* The Assist canvas (js/WebrootAssistCanvas.js) over the page while the drawer stays docked */
 .m-assist-canvas { min-height:100%; }

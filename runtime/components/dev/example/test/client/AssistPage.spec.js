@@ -1,6 +1,6 @@
-// The page as Assist reads it (webroot js/WebrootAssistPage.js, docs/ai/Assist.md "The user's page"), on one
+// The page as Assist reads and points at it (webroot js/WebrootAssistPage.js, docs/ai/Assist.md "The user's page"), on one
 // render of the gallery's List screen: the outline of what the screen has, the names of fields, what is never read, the
-// budget, the refs after the list is drawn again, and which requests of the server this tab answers.
+// budget, the refs after the list is drawn again, the pointer, and which requests of the server this tab answers.
 // Run: moqui test-client example --serve --spec AssistPage
 let page
 
@@ -97,6 +97,7 @@ feature("a ref stays with its element through a new drawing of the page, and fai
         refs.same
         refs.again != refs.gone
         page.evaluate((ref) => read({ ref }).problem, refs.gone) == "gone"
+        page.evaluate((ref) => moqui.assist.page.point(ref, "here").then((found) => found.problem), refs.gone) == "gone"
         // the list at its next page: each old ref names what it named, or is gone
         page.evaluate(() => { window.before = read().text; return true })
         page.evaluate(() => { moqui.assist.vm.setUrl("/qapps/gallery/List?pageIndex=1"); return true })
@@ -106,6 +107,44 @@ feature("a ref stays with its element through a new drawing of the page, and fai
         page.evaluate(() => read().text.match(/\[e\d+\]/g).every((ref) => !!moqui.assist.page.elementOf(ref)))
         // a page loaded again goes on counting, so a ref of before never names another element
         page.evaluate(() => Number(sessionStorage.getItem("moqui.assist.pageRef")) > 100)
+    },
+})
+
+feature("the pointer marks an element without the focus, and the user's click takes it away with nothing left", {
+    expect() {
+        const shown = page.evaluate(() => {
+            const field = document.querySelector("#m-canvas input:not([type=hidden])")
+            field.focus()
+            const last = read().text.split("\n").filter((line) => /\] row /.test(line)).pop().replace(/^.*\[(e\d+)\].*$/, "$1")
+            return moqui.assist.page.point(last, "The last one").then((found) => new Promise((resolve) => setTimeout(() => {
+                const ring = document.querySelector(".m-assist-point-ring").getBoundingClientRect()
+                const row = moqui.assist.page.elementOf(last).getBoundingClientRect()
+                resolve({ ok: found.ok, text: found.text, words: document.querySelector(".m-assist-point-tag").textContent, arrow: !!document.querySelector(".m-assist-point-arrow svg"),
+                    live: document.querySelector("[aria-live].m-visually-hidden[data-assist-self]").textContent, focused: document.activeElement === field,
+                    over: Math.abs(ring.top + 4 - row.top) < 3 && ring.bottom <= innerHeight, takes: getComputedStyle(document.querySelector(".m-assist-point")).pointerEvents })
+            }, 200)))
+        })
+        shown.ok
+        /^shown to the user: \[e\d+\] row "/.test(shown.text)
+        shown.words.endsWith("The last one")
+        shown.arrow
+        /points at .*: The last one$/.test(shown.live)
+        shown.focused
+        shown.over
+        shown.takes == "none"
+        // the layer is Assist's own: not in the next outline
+        !page.evaluate(() => read().text).includes("The last one")
+        page.evaluate(() => { document.body.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true })); return document.querySelectorAll('[class*="m-assist-point"], [aria-live][data-assist-self]').length }) == 0
+        // out of reach, and not shown
+        page.evaluate(() => {
+            const box = document.createElement("div")
+            box.innerHTML = '<button id="ap-x">Soon hidden</button><button id="ap-y">Soon kept</button>'
+            document.getElementById("m-canvas").appendChild(box)
+            const refs = [refOf("Soon hidden"), refOf("Soon kept")]
+            document.getElementById("ap-x").style.display = "none"
+            document.getElementById("ap-y").setAttribute("data-ai-opt-out", "field")
+            return Promise.all(refs.map((ref) => moqui.assist.page.point(ref, ""))).then((found) => found.map((one) => one.problem))
+        }) == ["hidden", "closed"]
     },
 })
 
