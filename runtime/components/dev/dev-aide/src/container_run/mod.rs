@@ -315,6 +315,18 @@ pub(crate) enum End {
     Cancelled,
 }
 
+impl End {
+    /// Stop container `id` of run `name` when this is not an end of its own, killing it after `grace` seconds.
+    pub(crate) fn stop(self, host: &DockerHost, id: &str, name: &str, grace: u64) {
+        if matches!(self, End::Exited(_) | End::OutOfMemory(_)) {
+            return;
+        }
+        if let Err(err) = host.stop(id, Duration::from_secs(grace)) {
+            tracing::warn!("Dev AIDE: the run {name} ({self:?}) was not stopped: {err}");
+        }
+    }
+}
+
 /// Why a run was stopped for what it writes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum NoRoom {
@@ -489,13 +501,32 @@ impl Drop for Over {
     }
 }
 
-/// Follow container `id` of run `name` until it ends or passes its bounds, or `stopped` says so, which stops it. `live`
-/// hears its newest line as it changes. Stop, the time and the disk's free space are looked at by this thread, which waits
-/// for no answer of the engine and for no measurement.
+/// [`watch`] container `id` of run `name` to its end, and stop it when that is for its bounds or asked for.
 pub(crate) fn follow(
     host: &Arc<DockerHost>,
     id: &str,
     name: &str,
+    bounds: &Bounds<'_>,
+    stopped: &dyn Fn() -> bool,
+) -> End {
+    let end = watch(host, id, bounds, stopped, None);
+    // what passed its time may end in its own way; one that was asked to stop, or writes too much, has no time for it
+    let grace = if end == End::TimedOut && bounds.writes.is_none() {
+        5
+    } else {
+        0
+    };
+    end.stop(host, id, name, grace);
+    end
+}
+
+/// Watch container `id` until it ends or passes its bounds, or `stopped` says so. It stops nothing: that takes as long as
+/// the engine takes to answer, and is the caller's ([`End::stop`]). `live` hears its newest line as it changes. Stop, the
+/// time and the disk's free space are looked at by this thread, which waits for no answer of the engine and for no
+/// measurement.
+pub(crate) fn watch(
+    host: &Arc<DockerHost>,
+    id: &str,
     bounds: &Bounds<'_>,
     stopped: &dyn Fn() -> bool,
     mut live: Option<&mut dyn FnMut(&str)>,
@@ -512,30 +543,24 @@ pub(crate) fn follow(
         std::thread::spawn(move || learned.measure(Writes { folder: &folder, most }, &id));
     }
     let learned = &learned.0;
-    let stop = |grace: u64, end: End| {
-        if let Err(err) = host.stop(id, Duration::from_secs(grace)) {
-            tracing::warn!("Dev AIDE: the run {name} ({end:?}) was not stopped: {err}");
-        }
-        end
-    };
     let mut told = String::new();
     loop {
         if stopped() {
-            return stop(0, End::Cancelled);
+            return End::Cancelled;
         }
         if let Some(end) = *lock(&learned.end) {
             return end;
         }
         if started.elapsed() > bounds.timeout {
-            return stop(5, End::TimedOut);
+            return End::TimedOut;
         }
         if let Some(writes) = bounds.writes {
             // nothing it does hides what is free, so this holds whatever is measured
             if writes.disk_full() {
-                return stop(0, End::NoRoom(NoRoom::DiskFull));
+                return End::NoRoom(NoRoom::DiskFull);
             }
             if let Err(why) = learned.room() {
-                return stop(0, End::NoRoom(why));
+                return End::NoRoom(why);
             }
         }
         if let Some(live) = &mut live {
@@ -746,14 +771,26 @@ fn unmark(folder: &Path) {
 
 /// Whether the container that writes `folder` was seen to run no more on `engines`; one that none was made for has none.
 fn written_no_more(folder: &Path, engines: &[LocalEngine]) -> bool {
-    let Ok(mark) = std::fs::read_to_string(mark_of(folder)) else {
-        return true;
+    let mark = match std::fs::read_to_string(mark_of(folder)) {
+        Ok(mark) => mark,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return true,
+        Err(err) => {
+            tracing::warn!(
+                "Dev AIDE: which container writes {} was not read, so it stays: {err}",
+                folder.display()
+            );
+            return false;
+        }
     };
     let (name, socket) = mark.split_once('\n').unwrap_or((&mark, ""));
-    engines
-        .iter()
-        .find(|engine| engine.socket == Path::new(socket))
-        .is_some_and(|engine| seen_to_end(&engine.host, name))
+    let Some(engine) = engines.iter().find(|engine| engine.socket == Path::new(socket)) else {
+        tracing::warn!(
+            "Dev AIDE: the run's folder {} stays: no container engine answers at {socket}, which has its container {name}",
+            folder.display()
+        );
+        return false;
+    };
+    seen_to_end(&engine.host, name)
 }
 
 /// Delete the folders of `dir` that no run of this server is named after, but one whose container may still write it.

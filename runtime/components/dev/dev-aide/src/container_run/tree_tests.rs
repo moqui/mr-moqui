@@ -77,7 +77,8 @@ impl Scratch {
 
 impl Drop for Scratch {
     fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
+        // one that a test shut goes too
+        remove_folder(&self.0);
     }
 }
 
@@ -394,6 +395,9 @@ fn a_folders_size_counts_what_is_in_it() {
     use std::os::unix::fs::PermissionsExt;
     std::fs::set_permissions(run.join("empty"), std::fs::Permissions::from_mode(0o311)).unwrap();
     assert_eq!(size(), Size::Unknown);
+    let dir = scratch.0.clone();
+    drop(scratch);
+    assert!(!dir.exists(), "with the folder that is shut");
 }
 
 /// Folders nested as deep as a run can make them in a moment take no stack and no more descriptors than one does: they are
@@ -485,6 +489,15 @@ fn a_secrets_name_is_known() {
         "secrets.json",
         "credentials.toml",
         "tls/server.key",
+        "id_ed25519_work",
+        "keys/id_rsa-old",
+        "credentials-prod.json",
+        "aws_credentials",
+        "client-secret.json",
+        ".secrets.yml",
+        ".env-prod",
+        ".env_prod",
+        "prod.env",
     ] {
         assert!(secret_name(name), "{name}");
     }
@@ -497,6 +510,11 @@ fn a_secrets_name_is_known() {
         "secrets.rs",
         "id_rsa_test.js",
         "environment/a.js",
+        ".environment",
+        "id_ed25519_work.pub",
+        "credentials-prod.md",
+        "secretsanta.json",
+        "grid_rsa.json",
     ] {
         assert!(!secret_name(name), "{name}");
     }

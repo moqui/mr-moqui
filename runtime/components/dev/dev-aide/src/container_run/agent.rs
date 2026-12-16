@@ -21,7 +21,8 @@
 //! executable runs in it; it is never pulled.
 
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -52,6 +53,10 @@ const SECCOMP: &str = include_str!("../../../../../../podman/chromium-seccomp.js
 /// The most the engine keeps of a run's output, and the lines read of it.
 const LOG_MB: u32 = 16;
 const LOG_LINES: u32 = moqui_lib::docker::MAX_LOG_LINES;
+
+/// How long a caller waits, once its command is over or was stopped, for the engine to say that its container is gone: one
+/// that does not answer is left to the command's own thread, which goes on.
+const CLEANUP: Duration = Duration::from_secs(3);
 
 /// The line agents' runs wait in.
 static RUNS: Line = Line::new();
@@ -241,7 +246,7 @@ fn check_on(
 /// When it was not asked to its end.
 fn runs_moqui(image: &Image, limits: &Limits, runtime: &Path) -> Result<Result<(), String>, String> {
     let name = super::run_name(NAME_PREFIX).map_err(|err| err.to_string())?;
-    let followed = Registered::new(&name, "", "");
+    let followed = Arc::new(Registered::new(&name, "", ""));
     let command = Command {
         argv: &["moqui".to_string(), "version".to_string()],
         ..Command::default()
@@ -256,16 +261,15 @@ fn runs_moqui(image: &Image, limits: &Limits, runtime: &Path) -> Result<Result<(
         None,
         60,
     );
-    let bounds = Bounds {
-        timeout: Duration::from_secs(60),
-        writes: None,
-    };
+    let kept = Arc::clone(&followed);
     let outcome = to_its_end(
         &image.engine.host,
-        &run,
-        &bounds,
+        run,
+        Duration::from_secs(60),
+        None,
         &|| super::cancelled(&name),
         &mut |_| {},
+        move || drop(kept),
     )?;
     drop(followed);
     let said = outcome.output.lines().next().unwrap_or_default().trim().to_string();
@@ -467,6 +471,16 @@ pub(crate) struct Outcome {
     pub took: Duration,
 }
 
+impl Outcome {
+    fn of(ended: Ended, started: Instant) -> Self {
+        Self {
+            ended,
+            output: String::new(),
+            took: started.elapsed(),
+        }
+    }
+}
+
 /// Removes a run's container when it is dropped, whatever ended the run.
 struct Started<'a> {
     host: &'a Arc<DockerHost>,
@@ -482,13 +496,84 @@ impl Drop for Started<'_> {
     }
 }
 
-/// Start `run`, follow it to its end, read what it printed and remove it. `live` hears its newest line as it changes.
+/// Start `run` and follow it to its end, held to `timeout` and to what it may write (`writes`: its folder, and the most bytes),
+/// read what it printed and remove it, then do `after`. `live` hears its newest line as it changes.
+///
+/// The engine is asked by a thread of the command's own, and the caller waits for it only while there is something to wait
+/// for: once the command is over or stopped, [`CLEANUP`] at most. The thread then goes on alone, so `after` holds
+/// what must outlast the container.
 fn to_its_end(
+    host: &Arc<DockerHost>,
+    run: LocalRun,
+    timeout: Duration,
+    writes: Option<(PathBuf, u64)>,
+    canceled: &dyn Fn() -> bool,
+    live: &mut dyn FnMut(&str),
+    after: impl FnOnce() + Send + 'static,
+) -> Result<Outcome, String> {
+    let started = Instant::now();
+    let name = run.name.clone();
+    let told: Arc<Told> = Arc::default();
+    let (answer, answered) = mpsc::channel();
+    {
+        let (host, told) = (Arc::clone(host), Arc::clone(&told));
+        let work = move || {
+            let writes = writes.as_ref().map(|(folder, most)| Writes { folder, most: *most });
+            let outcome = carried_out(&host, &run, &Bounds { timeout, writes }, &told, started);
+            after();
+            // the caller may be gone
+            let _ = answer.send(outcome);
+        };
+        std::thread::Builder::new()
+            .name("dev-aide-agent-run".into())
+            .spawn(work)
+            .map_err(|err| format!("the run could not start: {err}"))?;
+    }
+    let mut shown = String::new();
+    let mut over: Option<Instant> = None;
+    loop {
+        match answered.recv_timeout(Duration::from_millis(100)) {
+            Ok(outcome) => return outcome,
+            Err(RecvTimeoutError::Disconnected) => return Err(format!("the run {name} was lost")),
+            Err(RecvTimeoutError::Timeout) => {}
+        }
+        if canceled() {
+            told.stop.store(true, Ordering::Relaxed);
+        }
+        let mut known = lock(&told.outcome).clone();
+        if known.is_none() && told.stop.load(Ordering::Relaxed) {
+            known = Some(Outcome::of(Ended::Canceled, started));
+        }
+        if let Some(outcome) = known {
+            if over.get_or_insert_with(Instant::now).elapsed() > CLEANUP {
+                tracing::warn!("Dev AIDE: the engine does not say that {name} is gone: it is left to its thread");
+                return Ok(outcome);
+            }
+        }
+        let line = lock(&told.line).clone();
+        if line != shown {
+            shown = line;
+            live(&shown);
+        }
+    }
+}
+
+/// What the thread of a command and its caller tell each other.
+#[derive(Default)]
+struct Told {
+    stop: AtomicBool,
+    line: Mutex<String>,
+    /// What came of it, as soon as that is known.
+    outcome: Mutex<Option<Outcome>>,
+}
+
+/// [`to_its_end`]'s thread.
+fn carried_out(
     host: &Arc<DockerHost>,
     run: &LocalRun,
     bounds: &Bounds<'_>,
-    canceled: &dyn Fn() -> bool,
-    live: &mut dyn FnMut(&str),
+    told: &Told,
+    started: Instant,
 ) -> Result<Outcome, String> {
     let hardening = Hardening {
         workdir: WORKDIR.to_string(),
@@ -497,16 +582,10 @@ fn to_its_end(
         workspace_mb: 64,
         ..Hardening::default()
     };
-    let started = Instant::now();
-    let id = match start_local(host, run, &hardening, canceled) {
+    let canceled = || told.stop.load(Ordering::Relaxed);
+    let id = match start_local(host, run, &hardening, &canceled) {
         Ok(id) => id,
-        Err(_) if canceled() => {
-            return Ok(Outcome {
-                ended: Ended::Canceled,
-                output: String::new(),
-                took: started.elapsed(),
-            })
-        }
+        Err(_) if canceled() => return Ok(Outcome::of(Ended::Canceled, started)),
         Err(err) => return Err(err.message().to_string()),
     };
     let made = Started {
@@ -515,7 +594,8 @@ fn to_its_end(
         name: &run.name,
     };
     super::set_phase(&run.name, Phase::Running);
-    let end = super::follow(host, &made.id, &run.name, bounds, canceled, Some(live));
+    let mut live = |line: &str| *lock(&told.line) = line.to_string();
+    let end = super::watch(host, &made.id, bounds, &canceled, Some(&mut live));
     let ended = match end {
         End::Exited(Some(code)) => Ended::Exited(code),
         End::Exited(None) if canceled() => Ended::Canceled,
@@ -525,15 +605,17 @@ fn to_its_end(
         End::NoRoom(why) => Ended::NoRoom(why),
         End::Cancelled => Ended::Canceled,
     };
-    let output = host.logs(&made.id, LOG_LINES).unwrap_or_else(|err| {
+    let mut outcome = Outcome::of(ended, started);
+    if !matches!(ended, Ended::Exited(_)) {
+        *lock(&told.outcome) = Some(outcome.clone());
+    }
+    end.stop(host, &made.id, &run.name, 0);
+    outcome.output = host.logs(&made.id, LOG_LINES).unwrap_or_else(|err| {
         tracing::warn!("Dev AIDE: what {} printed was not read: {err}", run.name);
         String::new()
     });
-    Ok(Outcome {
-        ended,
-        output,
-        took: started.elapsed(),
-    })
+    *lock(&told.outcome) = Some(outcome.clone());
+    Ok(outcome)
 }
 
 /// A run among those this server follows, until it is dropped.
@@ -571,6 +653,34 @@ pub(crate) enum Refused {
     Failed(String),
 }
 
+/// What `work` answers, unless `canceled` says so first: `work`, which may wait for an engine, then goes on alone.
+fn unless_canceled<T: Send + 'static>(
+    canceled: &dyn Fn() -> bool,
+    work: impl FnOnce() -> T + Send + 'static,
+) -> Result<T, Refused> {
+    let (answer, answered) = mpsc::channel();
+    std::thread::spawn(move || answer.send(work()));
+    loop {
+        match answered.recv_timeout(Duration::from_millis(100)) {
+            Ok(answer) => return Ok(answer),
+            Err(_) if canceled() => return Err(Refused::Canceled),
+            Err(RecvTimeoutError::Timeout) => {}
+            Err(RecvTimeoutError::Disconnected) => return Err(Refused::Failed("the engine was not asked".into())),
+        }
+    }
+}
+
+/// The image agents' runs are made from ([`check`]).
+///
+/// # Errors
+///
+/// That there is none, or that `canceled` said so first.
+pub(crate) fn image(context: &Context, canceled: &dyn Fn() -> bool) -> Result<Image, Refused> {
+    let settings = context.settings.clone();
+    let runtime = context.factory.runtime_dir().to_path_buf();
+    unless_canceled(canceled, move || check(&settings, &runtime, Ask::Once))?.map_err(Refused::Unavailable)
+}
+
 /// Whose run it is.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Whose<'a> {
@@ -588,10 +698,18 @@ pub(crate) enum Progress {
     Copying,
 }
 
+/// What a run has until it and the thread of its last command are done. Dropped in this order: the tree is deleted before the
+/// run is no longer followed, so no sweep meets it.
+#[derive(Clone)]
+struct Kept(
+    Arc<TreeCopy>,
+    #[allow(dead_code)] Arc<Registered>,
+    #[allow(dead_code)] Arc<Turn>,
+);
+
 /// An agent's run: its turn, its image and its tree, until it is dropped.
 pub(crate) struct AgentRun {
-    // dropped in this order: the tree is deleted before the run is no longer followed, so no sweep meets it
-    pub tree: TreeCopy,
+    kept: Kept,
     /// What the tree was made of.
     pub made: Made,
     pub image: Image,
@@ -600,8 +718,6 @@ pub(crate) struct AgentRun {
     limits: Limits,
     runtime: PathBuf,
     commands: AtomicUsize,
-    _followed: Registered,
-    _turn: Turn,
 }
 
 impl AgentRun {
@@ -619,7 +735,7 @@ impl AgentRun {
         progress: &mut dyn FnMut(Progress),
     ) -> Result<Self, Refused> {
         let runtime = context.factory.runtime_dir().to_path_buf();
-        let image = check(&context.settings, &runtime, Ask::Once).map_err(Refused::Unavailable)?;
+        let image = image(context, canceled)?;
         let checkout = Checkout::of(context.factory.framework_component_dir(), &context.factory.components())
             .map_err(Refused::Failed)?;
         // a worktree that is not found ends it: the main tree's files are never run in its place
@@ -684,23 +800,27 @@ impl AgentRun {
         }
         Ok(Self {
             labels: labels(runtime, &name, whose.user, whose.conversation),
-            tree,
+            kept: Kept(Arc::new(tree), Arc::new(followed), Arc::new(turn)),
             made,
             image,
             name,
             limits: *limits,
             runtime: runtime.to_path_buf(),
             commands: AtomicUsize::new(0),
-            _followed: followed,
-            _turn: turn,
         })
+    }
+
+    /// The run's tree.
+    pub(crate) fn tree(&self) -> &TreeCopy {
+        &self.kept.0
     }
 
     /// Run `command` on the tree in a new container, to its end, and remove the container. `live` hears its newest line.
     ///
     /// # Errors
     ///
-    /// When the container did not start, or the command needs a Chromium the image does not have.
+    /// When the container did not start, the command needs a Chromium the image does not have, or the last command's
+    /// container was not seen to end: it may still write the tree.
     pub(crate) fn run(
         &self,
         command: &Command<'_>,
@@ -736,28 +856,36 @@ impl AgentRun {
             &self.image,
             &name,
             &self.labels,
-            Some(&self.tree.dir),
+            Some(&self.tree().dir),
             command,
             &self.limits,
             seccomp,
             timeout.as_secs(),
         );
-        let bounds = Bounds {
-            timeout,
-            writes: Some(Writes {
-                folder: &self.tree.dir,
-                most: self.limits.disk_bytes(),
-            }),
-        };
-        let stopped = || canceled() || super::cancelled(&self.name);
+        let tree = self.tree();
         let engine = &self.image.engine;
-        super::mark(&self.tree.dir, &engine.socket, &name)?;
-        self.tree.hold(true);
-        let outcome = to_its_end(&engine.host, &run, &bounds, &stopped, live);
-        if super::seen_to_end(&engine.host, &name) {
-            self.tree.hold(false);
+        // the mark names one container, the one that may write the tree
+        if tree.hold(true) {
+            return Err("The last command's container was not seen to end, so nothing more runs on its tree".into());
         }
-        outcome
+        if let Err(why) = super::mark(&tree.dir, &engine.socket, &name) {
+            tree.hold(false);
+            return Err(why);
+        }
+        let (kept, host) = (self.kept.clone(), Arc::clone(&engine.host));
+        to_its_end(
+            &engine.host,
+            run,
+            timeout,
+            Some((tree.dir.clone(), self.limits.disk_bytes())),
+            &|| canceled() || super::cancelled(&self.name),
+            live,
+            move || {
+                if super::seen_to_end(&host, &name) {
+                    kept.0.hold(false);
+                }
+            },
+        )
     }
 }
 

@@ -176,8 +176,9 @@ impl TreeCopy {
 
     /// A container writes it, or may: it is not deleted with this, and the sweep deletes it once the container is gone.
     /// `false` once the container was seen to end.
-    pub fn hold(&self, held: bool) {
-        self.held.store(held, Ordering::Relaxed);
+    /// Whether one held it before.
+    pub fn hold(&self, held: bool) -> bool {
+        self.held.swap(held, Ordering::Relaxed)
     }
 
     /// The bytes copied so far.
@@ -636,22 +637,31 @@ fn swapped(dir: &Path, swaps: &[Swap]) -> PathBuf {
         .unwrap_or_else(|| dir.to_path_buf())
 }
 
-/// Whether a file's name is one that usually holds a secret: an untracked one stays out of a run even when no ignore rule
-/// names it. A name that source has too (`CredentialServices.xml`, `secrets.rs`) is not.
+/// Whether a file's name is one that usually holds a secret, with what people add to one (`id_ed25519_work`,
+/// `credentials-prod.json`, `.env-prod`): an untracked one stays out of a run even when no ignore rule names it. A name that
+/// source has too (`CredentialServices.xml`, `secrets.rs`) is not.
 fn secret_name(path: &str) -> bool {
     let name = path.rsplit('/').next().unwrap_or(path).to_ascii_lowercase();
-    let extension = name.rsplit_once('.').map(|(_, extension)| extension);
+    let stem = name.trim_start_matches('.').split('.').next().unwrap_or_default();
+    let extension = name.rsplit_once('.').filter(|(before, _)| !before.is_empty());
+    let extension = extension.map(|(_, extension)| extension);
     let data = extension.is_none_or(|extension| {
         matches!(
             extension,
             "json" | "yml" | "yaml" | "toml" | "ini" | "properties" | "env" | "txt" | "bak" | "old"
         )
     });
-    let stem = name.split('.').next().unwrap_or_default();
-    let stems = ["credentials", "secrets", "id_rsa", "id_dsa", "id_ecdsa", "id_ed25519"];
-    name == crate::confine::ENV_PREFIX
-        || name.starts_with(".env.")
-        || (data && stems.contains(&stem))
+    // an ordinary word may begin so (`.environment`, `id_rsan`), so what follows is no letter or digit
+    let begins = |name: &str, with: &str| {
+        name.strip_prefix(with)
+            .is_some_and(|rest| !rest.starts_with(|next: char| next.is_ascii_alphanumeric()))
+    };
+    let word = |word: &str| matches!(word, "credential" | "credentials" | "secret" | "secrets");
+    let key = ["id_rsa", "id_dsa", "id_ecdsa", "id_ed25519"]
+        .iter()
+        .any(|key| begins(stem, key));
+    begins(&name, crate::confine::ENV_PREFIX)
+        || (data && (key || stem.split(['-', '_', ' ']).any(word)))
         || matches!(
             name.as_str(),
             ".envrc" | ".netrc" | "_netrc" | ".pgpass" | ".npmrc" | ".git-credentials"
@@ -659,7 +669,7 @@ fn secret_name(path: &str) -> bool {
         || extension.is_some_and(|extension| {
             matches!(
                 extension,
-                "pem" | "key" | "p12" | "pfx" | "jks" | "keystore" | "ppk" | "kdbx"
+                "pem" | "key" | "p12" | "pfx" | "jks" | "keystore" | "ppk" | "kdbx" | "env"
             )
         })
 }
