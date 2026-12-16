@@ -25,10 +25,13 @@
 //! and one with a `document` in the fence of that document ([`fence::enter_document`]); the always-actions of those three
 //! run in the read fence.
 //!
-//! What the screen sets is the screen's: a tool's parameter that is also a `parameter` of the path's screens takes the
-//! page's value, and one the path's always-actions set takes theirs. Neither is in the schema a model is given
-//! ([`screen_tools`]). A screen parameter the page has no value for may be given by the call, and is then the page's
-//! before the always-actions run, so a guard there sees it.
+//! What the page and the screen have is theirs. A tool's parameter that the page has a value for takes it, and one the
+//! path's always-actions set takes theirs; neither is in the schema a model is given ([`screen_tools`]). What a call gives
+//! is on the page before the always-actions run, as a request's parameters are, so a guard there sees it; a value that they
+//! then change is refused, so what was checked is what runs.
+//!
+//! A rollback takes back what a tool wrote to the database. It does not take back a change of an open document, so the
+//! error of a call that made one says so ([`fence::live_changes`]).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
@@ -294,40 +297,47 @@ pub(super) struct Parts {
 }
 
 /// Read the `agent-*` children of a merged screen. A tool that does not read, and an include with no such tool, is left
-/// out, not the screen. `other` loads the screen of an include.
+/// out, not the screen. `merged` reads the screen of an include, with its extensions: only a tool defined there is taken,
+/// not one it includes in turn, so screens may take from each other. With an overlay in place, when no tool is offered,
+/// no include is read; its screen stays a source, which says whether proposed text reaches this one.
 pub(super) fn of(
     screen: &MNode,
     location: &str,
     sources: &mut Vec<Source>,
-    other: impl Fn(&str) -> Result<Arc<ScreenDef>, Error>,
+    merged: impl Fn(&str, &mut Vec<Source>) -> Result<MNode, Error>,
 ) -> Parts {
     let mut parts = Parts {
         skill: screen.first_named(SKILL).and_then(|node| AgentSkill::read(&node)),
         ..Parts::default()
     };
+    let mut screens: BTreeMap<String, Result<MNode, String>> = BTreeMap::new();
     for node in screen.child_iter() {
         let found = match &*node.name_rc() {
             TOOL => AgentTool::of(&node, location),
             INCLUDE => {
                 let name = node.attribute("name").unwrap_or_default();
                 let from = node.attribute("location").unwrap_or_default();
-                if !from.starts_with(COMPONENT) {
+                if from.starts_with(COMPONENT) {
+                    let other = screens.entry(from.clone()).or_insert_with(|| {
+                        if super::overlay::active() {
+                            sources.push(Source {
+                                location: from.clone(),
+                                modified: None,
+                            });
+                            return Err("not read for a preview".to_string());
+                        }
+                        merged(&from, sources).map_err(|err| err.message().to_string())
+                    });
+                    match other {
+                        Ok(other) => defined(other, &name, &from),
+                        Err(_) if super::overlay::active() => continue,
+                        Err(why) => Err(why.clone()),
+                    }
+                    .map_err(|why| format!("agent-tool-include {name}: {from}: {why}"))
+                } else {
                     Err(format!(
                         "agent-tool-include {name}: {from:?} is not a component:// location"
                     ))
-                } else {
-                    match other(&from) {
-                        Ok(other) => {
-                            sources.extend(other.sources.iter().cloned());
-                            other
-                                .agent_tools
-                                .iter()
-                                .find(|tool| tool.name == name)
-                                .cloned()
-                                .ok_or_else(|| format!("agent-tool-include {name}: {from} has no such tool"))
-                        }
-                        Err(err) => Err(format!("agent-tool-include {name}: {from}: {}", err.message())),
-                    }
                 }
             }
             _ => continue,
@@ -348,6 +358,29 @@ pub(super) fn of(
         }
     }
     parts
+}
+
+/// The tool `name` that the merged `screen` at `location` defines itself.
+fn defined(screen: &MNode, name: &str, location: &str) -> Result<AgentTool, String> {
+    screen
+        .child_iter()
+        .find(|node| node.has_name(TOOL) && node.attribute_is("name", name))
+        .ok_or_else(|| "it defines no such tool".to_string())
+        .and_then(|node| AgentTool::of(&node, location))
+}
+
+/// The tool an `agent-tool-include` of `name` from the screen at `location` takes, for `moqui check`.
+///
+/// # Errors
+///
+/// Returns why there is none.
+pub fn included(factory: &ExecutionContextFactory, location: &str, name: &str) -> Result<AgentTool, String> {
+    if !location.starts_with(COMPONENT) {
+        return Err("not a component:// location".to_string());
+    }
+    let screen = super::definition::merged_screen(factory, location, &mut Vec::new())
+        .map_err(|err| err.message().to_string())?;
+    defined(&screen, name, location)
 }
 
 /// Merge the `agent-*` children of a `screen-extend`: its skill replaces the screen's, and a tool or an include replaces
@@ -461,6 +494,9 @@ pub struct CheckedCall {
     pub tool: ScreenTool,
     /// What was given, converted as the parameters say, without what is not a parameter.
     pub arguments: BTreeMap<String, Value>,
+    /// What the tool takes from the page: its parameters that the page has a value for, which the call cannot give. With
+    /// the arguments it is what the user is asked about.
+    pub page_values: BTreeMap<String, Value>,
     /// The document it changes: its parameter and the id there.
     pub document: Option<Document>,
 }
@@ -622,23 +658,21 @@ struct Shape {
     /// The same without the screen's: what a call may give.
     given: ToolService,
     given_names: BTreeSet<String>,
-    /// The names that are the screen's: set by its path's screens, or with a value on the page.
-    screen_names: BTreeSet<String>,
 }
 
 impl Shape {
     fn of(info: &ScreenUrlInfo, tool: &AgentTool, page: &BTreeMap<String, Value>) -> Result<Self, Error> {
         let facade = ExecutionContext::with_current(|ec| ec.factory().entity()).flatten();
+        // the screen's to set, or with a value on the page
         let mut screen_names: BTreeSet<String> = info
             .path_defs
             .iter()
             .flat_map(|def| def.pinned_names.iter().cloned())
             .collect();
         screen_names.extend(
-            info.parameter_items
-                .keys()
-                .filter(|name| page.get(*name).is_some_and(|value| !is_empty(value)))
-                .cloned(),
+            page.iter()
+                .filter(|(_, value)| !is_empty(value))
+                .map(|(name, _)| name.clone()),
         );
         let declared = tool.definition()?;
         let given = declared.without(&screen_names, facade.as_ref())?;
@@ -674,7 +708,6 @@ impl Shape {
             declared_names,
             given,
             given_names,
-            screen_names,
         })
     }
 }
@@ -684,7 +717,7 @@ struct Checked {
     tool: AgentTool,
     call: CheckedCall,
     shape: Shape,
-    /// The page's parameters, with the screen parameters the call gave.
+    /// The page's parameters, with those the call gave.
     page: BTreeMap<String, Value>,
 }
 
@@ -710,18 +743,16 @@ impl Checked {
         let mut page = page_parameters(info, call.page);
         let shape = Shape::of(info, tool, &page)?;
         for (name, value) in call.arguments {
-            let shown = page.get(name).filter(|_| info.parameter_items.contains_key(name));
-            if let Some(shown) = shown.filter(|shown| !is_empty(shown) && !is_empty(value)) {
-                if to_plain_string(shown) != to_plain_string(value) {
-                    return Err(Error::of_kind(
-                        ErrorKind::Validation,
-                        format!(
-                            "{name} is the page's, {}: open the page of {} to work there",
-                            to_plain_string(shown),
-                            to_plain_string(value)
-                        ),
-                    ));
-                }
+            let shown = page.get(name).filter(|shown| !is_empty(shown) && !is_empty(value));
+            if let Some(shown) = shown.filter(|shown| !same(shown, value)) {
+                return Err(Error::of_kind(
+                    ErrorKind::Validation,
+                    format!(
+                        "{name} is the page's, {}: open the page of {} to work there",
+                        to_plain_string(shown),
+                        to_plain_string(value)
+                    ),
+                ));
             }
         }
         let given: BTreeMap<String, Value> = call
@@ -731,10 +762,14 @@ impl Checked {
             .map(|(name, value)| (name.clone(), value.clone()))
             .collect();
         let arguments = shape.given.clean(&given)?;
-        for name in info.parameter_items.keys() {
-            if let Some(value) = arguments.get(name).filter(|value| !is_empty(value)) {
-                page.insert(name.clone(), value.clone());
-            }
+        let page_values = shape
+            .declared_names
+            .iter()
+            .filter_map(|name| page.get(name).map(|value| (name.clone(), value.clone())))
+            .filter(|(_, value)| !is_empty(value))
+            .collect();
+        for (name, value) in arguments.iter().filter(|(_, value)| !is_empty(value)) {
+            page.insert(name.clone(), value.clone());
         }
         let document = match &tool.document {
             Some(field) if !tool.read_only() => {
@@ -758,6 +793,7 @@ impl Checked {
             call: CheckedCall {
                 tool: shape.offered.clone(),
                 arguments,
+                page_values,
                 document,
             },
             shape,
@@ -841,9 +877,27 @@ fn perform(
     ));
     let _active = ActiveGuard::install(Rc::clone(&state));
     let only_reads = preview || tool.read_only();
-    let value = render::in_transaction(true, info.transaction_timeout, || {
-        // a screen's always-actions write nothing for a tool that may not
-        let around = (only_reads || checked.document.is_some()).then(|| fence::enter(label.clone()));
+    let live_before = fence::live_changes();
+    // held past the commit, whose hooks run on this thread
+    let body = if only_reads {
+        Some(fence::enter(label.clone()))
+    } else {
+        checked
+            .document
+            .clone()
+            .map(|document| fence::enter_document(label.clone(), document))
+    };
+    let refused = || {
+        let violation = body.as_ref()?.violations().into_iter().next()?;
+        Some(Error::new(format!(
+            "{} {} is not for {label}",
+            fence::FENCE_ERROR,
+            violation.describe()
+        )))
+    };
+    let ran = render::in_transaction(true, info.transaction_timeout, || {
+        // a screen's always-actions write nothing for a tool that may not, and are refused on their own account
+        let around = body.is_some().then(|| fence::enter(label.clone()));
         let mut frames = Frames::default();
         render::enter_path(info, &state, &mut frames, false)?;
         let screen = &info.target_screen;
@@ -866,32 +920,15 @@ fn perform(
         }
         let parameters = tool_parameters(shape, checked)?;
         if let Some(document) = &checked.document {
-            let now = parameters
-                .get(&document.field)
-                .cloned()
-                .or_else(|| script::context_value(&document.field))
-                .map(|value| to_plain_string(&value))
-                .unwrap_or_default();
+            let now = parameters.get(&document.field).map(to_plain_string).unwrap_or_default();
             if now != document.id {
-                return Err(Error::new(format!(
-                    "the screen gives {} {now}, and the call is for {}",
-                    document.field, document.id
-                )));
+                return Err(changed_by_screen(&document.field));
             }
         }
-        // one not given is empty, whatever the page has under its name: what was checked is what runs
         for name in &shape.declared_names {
             script::set_context_name(name, parameters.get(name).cloned().unwrap_or(Value::Null))?;
         }
         drop(around);
-        let body = if only_reads {
-            Some(fence::enter(label.clone()))
-        } else {
-            checked
-                .document
-                .clone()
-                .map(|document| fence::enter_document(label.clone(), document))
-        };
         let value = match (actions, &tool.service) {
             (Some(actions), _) => actions.run_value()?,
             (None, Some(service)) => {
@@ -900,19 +937,24 @@ fn perform(
             }
             (None, None) => Value::Null,
         };
-        // what the fence refused is the answer, though the script caught it
-        if let Some(violation) = body.as_ref().and_then(|body| body.violations().into_iter().next()) {
-            return Err(Error::new(format!(
-                "{} {} is not for {label}",
-                fence::FENCE_ERROR,
-                violation.describe()
-            )));
+        // what the fence refused is the answer, though the script caught it, and rolls the rest back
+        match refused() {
+            Some(error) => Err(error),
+            None => Ok(value),
         }
-        Ok(value)
+    });
+    // and what a hook of the commit tried
+    let value = ran.and_then(|value| errors.left().or_else(refused).map_or(Ok(value), Err));
+    let value = value.map_err(|error| {
+        if fence::live_changes() == live_before {
+            return error;
+        }
+        let message = format!(
+            "{}\nThe open document was changed before this, and that stays: read it before you try again.",
+            error.message()
+        );
+        error.with_message(message)
     })?;
-    if let Some(error) = errors.left() {
-        return Err(error);
-    }
     let messages = ExecutionContext::with_current(|ec| {
         ec.message()
             .messages()
@@ -924,13 +966,38 @@ fn perform(
     Ok(ToolAnswer { value, messages })
 }
 
-/// The tool's parameters as it runs: what was given, with the screen's own values where the names are the screen's.
+/// The tool's parameters as it runs, read after the always-actions: what was given, which they may not have changed, and
+/// the page's and the screen's values of the others. One with neither is empty.
 fn tool_parameters(shape: &Shape, checked: &CheckedCall) -> Result<BTreeMap<String, Value>, Error> {
-    let mut parameters = checked.arguments.clone();
-    for name in shape.declared_names.intersection(&shape.screen_names) {
-        if let Some(value) = script::context_value(name) {
-            parameters.insert(name.clone(), value);
+    let mut parameters = BTreeMap::new();
+    for name in &shape.declared_names {
+        let now = script::context_value(name).filter(|value| !is_empty(value));
+        let given = checked.arguments.get(name).filter(|value| !is_empty(value));
+        match (given, now) {
+            (Some(given), Some(now)) if same(given, &now) => {
+                parameters.insert(name.clone(), given.clone());
+            }
+            (Some(_), _) => return Err(changed_by_screen(name)),
+            (None, Some(now)) => {
+                parameters.insert(name.clone(), now);
+            }
+            (None, None) => {}
         }
     }
     shape.declared.clean(&parameters)
+}
+
+/// The refusal of a call whose parameter the screen set to another value than it was checked with.
+fn changed_by_screen(name: &str) -> Error {
+    Error::of_kind(
+        ErrorKind::Validation,
+        format!("the screen sets {name} itself: leave it out"),
+    )
+}
+
+/// Whether two values are the same to a script, whatever each is held as.
+fn same(left: &Value, right: &Value) -> bool {
+    left == right
+        || to_plain_string(left) == to_plain_string(right)
+        || moqui_lib::json::to_json(left) == moqui_lib::json::to_json(right)
 }

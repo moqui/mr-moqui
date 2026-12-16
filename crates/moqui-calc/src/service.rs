@@ -1414,7 +1414,7 @@ fn find_calc_entities(parameters: &BTreeMap<String, Value>, facade: &EntityFacad
 
 /// `edit#CalcDocument`: apply edits to the room's workbook in order and evaluate once ([`Room::edit`]). Under a profile
 /// only an author edits. The room's sheets, charts and undo state are answered whether or not an edit was refused, with
-/// the refusal as an error: the edits before it stay.
+/// the refusal as an error: the edits before it stay, or with `allOrNone` are taken back too.
 fn edit_calc_document(parameters: &BTreeMap<String, Value>, facade: &EntityFacade) -> Out {
     let Some(access) = Access::of(parameters, facade) else {
         return Ok(BTreeMap::new());
@@ -1440,9 +1440,12 @@ fn edit_calc_document(parameters: &BTreeMap<String, Value>, facade: &EntityFacad
         }
     }
     let user = user_id();
+    let all_or_none = parameters
+        .get("allOrNone")
+        .is_some_and(|value| to_plain_string(value) == "true");
     let mut held = moqui_lib::sync::lock(&room);
     if held.shared {
-        match together::edit(facade, &mut held, &user, &ops) {
+        match together::edit(facade, &mut held, &user, &ops, all_or_none) {
             Ok(edited) => {
                 if let Some(err) = edited.refused {
                     add_error(err.message());
@@ -1458,7 +1461,7 @@ fn edit_calc_document(parameters: &BTreeMap<String, Value>, facade: &EntityFacad
             }
             Err(err) => add_caught(&err),
         }
-    } else if let Err(err) = held.edit(&user, &ops) {
+    } else if let Err(err) = held.edit(&user, &ops, all_or_none) {
         add_error(err.message());
     }
     // an undo passes by what another changed or deleted since (a conditional format, a sheet), and says so

@@ -342,8 +342,9 @@ along with this software (see the LICENSE.md file). If not, see
         a slash and the tool's name), in one transaction. It has actions, whose script returns the answer, or a service-call,
         whose results are the answer. In a screen-extend it is added, or replaces the tool of its name.
 
-        A parameter that the screen's path has too takes the page's value, and one its always-actions set takes theirs: the
-        agent is not asked for either. A screen has at most 8 tools (moqui check).
+        A parameter the page has a value for takes it, and one the always-actions set takes theirs: the agent is not asked for
+        either. The always-actions see what the call gives as they see a request's parameters. A screen has at
+        most 8 tools (moqui check).
     </xs:documentation></xs:annotation><xs:complexType>
         <xs:sequence>
             <xs:element name="description" type="xs:string" minOccurs="0"><xs:annotation><xs:documentation>What it does, for
@@ -382,11 +383,12 @@ along with this software (see the LICENSE.md file). If not, see
         <xs:attribute name="document" type="name-parameter"><xs:annotation><xs:documentation>The parameter with the id of the one
             open, unsaved or versioned document the tool changes, under its id field's own name (wikiPageId, definitionId,
             roomId). The user is asked once for that document in a conversation, so the tool is held to it as it runs: a live
-            change or a save of another document, any other write, a message and a call to another server are refused. Not for
-            a tool that saves other records, deletes one, or sends.</xs:documentation></xs:annotation></xs:attribute>
+            change or a save of another document, any other write, a message and a call to another server are refused, and so is
+            the save of a sheet. Not for a tool that saves other records, deletes one, or sends.</xs:documentation></xs:annotation></xs:attribute>
     </xs:complexType></xs:element>
     <xs:element name="agent-tool-include"><xs:annotation><xs:documentation>
-        A tool of another screen, as if it were defined here: authorized under this screen's location, after the always-actions
+        A tool that another screen defines, or an extension of it (not one it includes), as if it were defined here:
+        authorized under this screen's location, after the always-actions
         of this screen's path.
     </xs:documentation></xs:annotation><xs:complexType>
         <xs:attribute name="name" type="xs:string" use="required"/>

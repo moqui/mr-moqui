@@ -61,7 +61,7 @@
 //! document ([`enter_document`]), and the save of it where the code that saves it says so ([`own_save`]); every other
 //! write and effect is refused, so what the user allowed for a document cannot send, delete or write elsewhere.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::marker::PhantomData;
 
 use moqui_lib::error::Error;
@@ -243,6 +243,18 @@ struct Frame {
 
 thread_local! {
     static FENCE: RefCell<Vec<Frame>> = const { RefCell::new(Vec::new()) };
+    static LIVE_CHANGES: Cell<u64> = const { Cell::new(0) };
+}
+
+/// Told by the code that changed an open document, or saved it in a transaction of its own, once it is done: no rollback
+/// takes that back, so what runs around it can say so when it then fails ([`live_changes`]).
+pub fn note_live_change() {
+    LIVE_CHANGES.with(|changes| changes.set(changes.get().wrapping_add(1)));
+}
+
+/// How many such changes this thread has made: a caller compares it before and after.
+pub fn live_changes() -> u64 {
+    LIVE_CHANGES.with(Cell::get)
 }
 
 /// Holds the fence until dropped. Not `Send`: the fence belongs to the thread that entered it.

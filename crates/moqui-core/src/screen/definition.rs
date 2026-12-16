@@ -1633,8 +1633,8 @@ impl ScreenDef {
         }
         let pinned = pinned_names(always_element.as_ref(), &parameters_of(node));
 
-        let agent = super::agent_tools::of(node, location, &mut sources, |from| {
-            facade.screen_def_at(factory, from, depth + 1)
+        let agent = super::agent_tools::of(node, location, &mut sources, |from, sources| {
+            merged_screen(factory, from, sources)
         });
 
         let mut server_static = list_attr("server-static");
@@ -1838,6 +1838,45 @@ fn proposed_build(location: &str, sources: &[Source], menu_sources: std::ops::Ra
 struct Extended {
     sections: Vec<MNode>,
     forms: Vec<MNode>,
+}
+
+/// The screen file at `location` with its `screen-extend`s merged, for what another screen takes of it without its
+/// definition (an `agent-tool-include`). Its files are added to `sources`, also when it does not read, so that a screen
+/// that takes from it is read again once it changes.
+pub(super) fn merged_screen(
+    factory: &ExecutionContextFactory,
+    location: &str,
+    sources: &mut Vec<Source>,
+) -> Result<MNode, Error> {
+    if remote_location(location) {
+        return Err(Error::new("a screen is not read from another server"));
+    }
+    let resource = factory.resource().get(location)?;
+    if !resource.exists() {
+        // the deepest directory of its path is a source, so the file added there later is seen
+        let path = location
+            .strip_prefix("component://")
+            .and_then(|rest| rest.split_once('/'))
+            .and_then(|(name, rest)| {
+                let components = factory.components();
+                let component = components.iter().find(|component| component.name == name)?;
+                Some(component.location.join(rest))
+            });
+        if let Some(dir) = path
+            .as_deref()
+            .and_then(|path| path.ancestors().skip(1).find(|dir| dir.is_dir()))
+        {
+            sources.push(Source::of(factory, &dir.to_string_lossy()));
+        }
+        return Err(Error::new("no such screen"));
+    }
+    sources.push(Source::of(factory, location));
+    let node = MNode::parse_text(location, &resource.read_text()?).map_err(Error::from)?;
+    if !node.has_name("screen") {
+        return Err(Error::new(format!("its root is {} and not screen", node.name())));
+    }
+    apply_screen_extends(factory, &node, location, sources)?;
+    Ok(node)
 }
 
 fn apply_screen_extends(

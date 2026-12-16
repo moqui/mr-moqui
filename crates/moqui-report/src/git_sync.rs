@@ -454,6 +454,9 @@ pub(super) fn after_save(ec: &ExecutionContext, definition: &Json) {
         let Some(factory) = factory.upgrade() else {
             return;
         };
+        // the file is the save's, which a tool of this one document may make (definitions.rs), though it is written at the
+        // commit, when the save is over
+        let _own = moqui_core::entity::fence::own_save(&[("definitionId", text(&definition, "id", ""))]);
         for sync in &syncs {
             let sync_id = text(sync, "syncId", "");
             let result = as_sync_user(&factory, sync, |ec| {

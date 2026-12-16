@@ -182,6 +182,8 @@
             <parameter name="roomId" required="true"/>
             <parameter name="profileId"/>
             <parameter name="ops" type="List" required="true"/>
+            <parameter name="allOrNone" type="Boolean" default="false"><description>Take back the edits before a refused
+                one, so a refusal leaves the room as it was: for a caller with no one at the sheet to see what stayed.</description></parameter>
         </in-parameters>
         <out-parameters>
             <parameter name="roomId"/>

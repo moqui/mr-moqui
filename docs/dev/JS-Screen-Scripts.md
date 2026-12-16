@@ -195,21 +195,28 @@ none: the `screen` tool works those. `agent-skill`, `agent-tool` and `agent-tool
 ```
 
 - **A call** runs the always-actions of every screen of the path, as a request to a transition does, then the tool's
-  `actions` or its `service-call`, in one transaction. It runs as the user, with authorization on. An error in
-  `ec.message` rolls it back and is what the agent is told, and an error of the always-actions (a record guard) keeps the tool
-  from running.
+  `actions` or its `service-call`, in one transaction. It runs as the user, with authorization on. An error, thrown or in
+  `ec.message`, is what the agent is told and rolls back what was written to the database. An error of the always-actions (a
+  record guard) keeps the tool from running.
+- **Check first, change an open document last.** A change of a document people have open (a co-edited page or board, a
+  sheet) is made at once in what they see, and no rollback takes it back. So read, work out and check everything, then
+  make the one change, and do nothing after it that can fail. A call that fails after such a change is told that the
+  document was changed. Give a sheet its edits in one `edit#CalcDocument` with `allOrNone`, which keeps none of them when one is
+  refused.
 - **The answer** is what a script of the actions returns (the last line of actions written in XML is then
   `<script>return out</script>`), or the results of the service. Return plain data: the agent reads it as JSON.
 - **The parameters** are a service's `in-parameters`: the same types, defaults, checks and nesting. A List's nested
   `parameter` describes its items, so say there what an item holds. With a `service-call` and no `in-parameters` they are
   the service's. What the call gives is converted, what the tool does not declare is dropped, and each is a bare name in
-  the script; one not given is null, whatever the page has under that name. A `service-call` gets these parameters and no
-  others, or those of its `in-map` or `field-map`s.
-- **What the screen has is not asked for.** A parameter with the name of a `parameter` of the path's screens takes the
-  page's value, and one whose name the always-actions `set`, or whose screen `parameter` has a `from` or `value`, takes the
-  screen's. The agent does not see these in the schema, and a call that names another record than the page's is refused. A
-  screen parameter the page has no value for may come from the call; the always-actions see it, as if the page was opened
-  with it.
+  the script, null when nothing gives it. A `service-call` gets these parameters and no others, or those of its `in-map` or
+  `field-map`s.
+- **What the page and the screen have is not asked for.** A parameter the page has a value for (in its URL, whether a
+  screen `parameter` declares it or not) takes that value, and one whose name the always-actions `set`, or whose screen
+  `parameter` has a `from` or `value`, takes the screen's. The agent does not see these in the schema, and a call that names
+  another record than the page's is refused.
+- **The always-actions see what the call gives**, as they see a request's parameters, so a record guard there holds for a
+  tool as it is. They may not change it: a call whose parameter they set to another value is refused, since the user was
+  asked about the one given. A name they set in a `<script>` is better set with `<set>`, which keeps it from being asked for.
 - **`authz-action`** is the service's for a `service-call`, else `update`. The tool is authorized as a transition of its
   name is: an `AT_XML_SCREEN_TRANS` record for `<screen location>/<tool name>`, or the screen's inheritable grant for
   that action. An included tool is the including screen's.
@@ -217,15 +224,20 @@ none: the `screen` tool works those. `agent-skill`, `agent-tool` and `agent-tool
   write fails, also one the script catches. Any other tool asks the user first.
 - **`document`** is for a tool that changes one open, unsaved or versioned document and nothing else. The user is asked
   once for that document in a conversation. Name the parameter as the id field is named (`wikiPageId`, `definitionId`,
-  `roomId`). The tool is held to it as it runs: the framework's document services (co-edited pages and boards, sheets,
-  `save#Definition` of a dashboard) change and save that document, and every other write, a message and a call to another
-  server fail. Its always-actions run in the read fence. Leave `document` out of a tool that saves other records, deletes one or sends.
+  `roomId`); it comes from the page or the call, never from the screen's own actions. The tool is held to it until its
+  transaction has committed. It may change and save a co-edited page or board (`wikiPageId`), save a dashboard or panel
+  that is there (`definitionId`), and edit a sheet (`roomId`, or `definitionId` of a saved one). Every other write, a
+  message and a call to another server fail, and so does the save of a sheet, which asks each time: give that a tool of its own,
+  with no `document`. Its always-actions run in the read fence. Leave `document` out of a tool that saves other records,
+  deletes one or sends.
 - **`preview`** says what the call would change, for the card the user approves: a text, or a value the card shows. It has
   the same names as the actions and runs in the read fence. Write one for what the sim cannot show, such as a change of an
   open document.
 - **No request reaches a tool**: it has no URL, and a transition does not call it. Put what a button and a tool both do
   in a service or a script module. Screens outside a component, a proposed screen, a preview, and a screen that has
   `ai-opt-out` or is under one offer no tools.
+- **An `agent-tool-include`** takes a tool that the screen at `location` (or an extension of it) defines, not one that screen
+  includes in turn.
 - **A `screen-extend`** adds a tool, or replaces the one of its name; its `agent-skill` replaces the screen's. A tool that
   does not read is logged and left out, and the screen still works.
 - **Keep it small.** A screen has at most 8 tools, which take at most 4,000 characters with the skill text: they are sent

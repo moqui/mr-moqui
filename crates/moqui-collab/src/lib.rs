@@ -1047,6 +1047,7 @@ pub fn apply(key: &str, user_id: &str, update: &[u8]) -> Result<(), Refusal> {
     }
     room.unsaved.insert(writer.clone());
     room.last_editor = Some(writer);
+    fence::note_live_change();
     Ok(())
 }
 
@@ -1088,6 +1089,7 @@ pub fn append(key: &str, user_id: &str, markdown: &str) -> Result<bool, Refusal>
     room.unsaved.insert(user_id.to_string());
     room.last_editor = Some(user_id.to_string());
     drop(room);
+    fence::note_live_change();
     lock(events()).push(Event::Update {
         document_key: key.to_string(),
         update,
@@ -1638,6 +1640,9 @@ pub fn save(key: &str, note: Option<&str>) -> Result<Option<String>, Refusal> {
     // the saver's own changes count even when they came through another server
     lock(&room).unsaved.insert(user_id.clone());
     let saved = save_room(key, &room, &user_id, note)?;
+    if saved.is_some() {
+        fence::note_live_change();
+    }
     {
         let mut all = lock(rooms());
         let mut room = lock(&room);

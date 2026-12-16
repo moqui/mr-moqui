@@ -569,11 +569,12 @@ fn save_definition_as(ec: &ExecutionContext, definition: &Json, note: &str, owne
         }
     }
     // the fence of a tool that changes this document lets the save of it through, but not a new document, a change of who
-    // it is shared with, or what acts by itself or decides what others read (an alert, a dataset)
+    // it is shared with, what acts by itself or decides what others read (an alert, a dataset), or a sheet, whose save
+    // is its room's, under its edit log (moqui_calc::together)
     let _own = previous
         .as_ref()
         .filter(|previous| {
-            matches!(kind, "dashboard" | "panel" | "calcgrid")
+            matches!(kind, "dashboard" | "panel")
                 && text(previous, "userGroupId", "") == text(definition, "userGroupId", "")
         })
         .and_then(|_| moqui_core::entity::fence::own_save(&[("definitionId", id)]));

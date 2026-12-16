@@ -116,6 +116,38 @@ fn fixture(name: &str) -> Fixture {
                 <actions><script>ec.entity.makeValue('moqui.basic.EnumerationType').setAll({enumTypeId: 'Elsewhere'}).create()</script></actions></agent-tool>
             <widgets><label text="writes"/></widgets></screen>"#,
     );
+    // a guard and a value that no screen parameter declares, as many record screens have them
+    write(
+        "screen/Root/Guarded.xml",
+        r#"<screen><always-actions><script>
+                if (ec.context.get('partyId') === 'SECRET') ec.message.addError('PARTY_UNAVAILABLE')
+                if (ec.context.get('kind') === 'plain') kind = 'fancy'
+                storeId = 'STORE'
+            </script></always-actions>
+            <agent-tool name="party" authz-action="view"><in-parameters><parameter name="partyId"/><parameter name="storeId"/>
+                <parameter name="kind"/></in-parameters>
+                <actions><script>return {partyId, storeId, kind}</script></actions></agent-tool>
+            <widgets><label text="guarded"/></widgets></screen>"#,
+    );
+    write(
+        "screen/Root/Reaches.xml",
+        r#"<screen>
+            <agent-tool name="read_later" authz-action="view"><service-call name="agenttools.Later.run#Later"/></agent-tool>
+            <agent-tool name="change_later" document="wikiPageId"><in-parameters><parameter name="wikiPageId"/></in-parameters>
+                <service-call name="agenttools.Later.run#Later"/></agent-tool>
+            <agent-tool name="read_push" authz-action="view"><actions><script>
+                ec.service.sync().name('org.moqui.chat.ChatServices.push#Signal').parameters({topic: 'chatRoom:R1', userIdList: ['plain'],
+                    message: {kind: 'typing', statusText: 'told'}}).call()</script></actions></agent-tool>
+            <agent-tool name="change_then_fail" document="wikiPageId"><in-parameters><parameter name="wikiPageId"/><parameter name="change"/></in-parameters>
+                <actions><if condition="change"><service-call name="agenttools.Later.change#Live"/></if>
+                    <return error="true" message="Too late"/></actions></agent-tool>
+            <widgets><label text="reaches"/></widgets></screen>"#,
+    );
+    write(
+        "service/agenttools/Later.xml",
+        r#"<services><service verb="run" noun="Later" type="rust" location="agenttools::later"/>
+            <service verb="change" noun="Live" type="rust" location="agenttools::live"/></services>"#,
+    );
     write(
         "screen/Root/Private.xml",
         r#"<screen ai-opt-out="true"><agent-tool name="peek" authz-action="view"><actions><script>return 1</script></actions></agent-tool>
@@ -410,11 +442,17 @@ fn each_kind_of_tool_is_held_to_what_it_may_change() {
         assert!(run("make_type", json!({})).unwrap_err().message().contains("id"));
         let mapped = run("make_mapped", json!({"first": "A", "rest": "B"}));
         assert_eq!(mapped.unwrap(), json!({"made": "AB", "as": null}));
-        // a parameter not given is empty, and a service's that the tool does not name is not passed, whatever the page
-        // has under the name: the user was asked about neither
+        // a parameter the page has a value for is the page's, which the check says; one of the service that the tool does
+        // not name is not passed, whatever the page has under the name
         let page = json!({"rest": "PAGE", "description": "from the page"});
+        assert_eq!(properties(&fixture.tools("/Writes", &page), "make_mapped"), ["first"]);
         let given = fixture.run("/Writes", "make_mapped", &page, &json!({"first": "C"}));
-        assert_eq!(given.unwrap(), json!({"made": "C-", "as": null}));
+        assert_eq!(given.unwrap(), json!({"made": "CPAGE", "as": null}));
+        let checked = fixture.with_call("/Writes", "make_mapped", &page, &json!({"first": "C"}), |call| {
+            agent_tools::check(&fixture.world.factory, call).unwrap()
+        });
+        assert_eq!(checked.arguments, map(&json!({"first": "C"})));
+        assert_eq!(checked.page_values, map(&json!({"rest": "PAGE"})));
         let some = fixture.run("/Writes", "make_some", &page, &json!({"id": "Some"}));
         assert_eq!(some.unwrap(), json!({"made": "Some", "as": null}));
         // an error rolls back what the tool wrote
@@ -496,5 +534,150 @@ fn a_tool_is_offered_and_run_as_its_screen_path_authorizes_and_never_by_a_reques
             assert!(fixture.run("/Other", "evil", &json!({}), &json!({})).is_err());
             assert!(fixture.run("/Board", "old_tool", &json!({}), &json!({})).is_err());
         });
+    });
+}
+
+/// What a call gives is on the page before the always-actions run, as a request's parameters are, whether a screen
+/// parameter declares it or not; and what they set in a script stands.
+#[test]
+fn a_guard_sees_what_a_call_gives_and_the_screens_own_values_stand() {
+    let fixture = fixture("guard");
+    fixture.grant("DRAW", "drawer", "component://agenttools/.*", "AUTHZA_ALL");
+    fixture.as_user("drawer", |fixture| {
+        let run = |page: Json, arguments: Json| fixture.run("/Guarded", "party", &page, &arguments);
+        let mine = run(json!({}), json!({"partyId": "MINE"})).unwrap();
+        assert_eq!(mine, json!({"partyId": "MINE", "storeId": "STORE", "kind": null}));
+        for (page, arguments, part) in [
+            (json!({}), json!({"partyId": "SECRET"}), "PARTY_UNAVAILABLE"),
+            (json!({"partyId": "SECRET"}), json!({}), "PARTY_UNAVAILABLE"),
+            (
+                json!({"partyId": "MINE"}),
+                json!({"partyId": "SECRET"}),
+                "partyId is the page's, MINE",
+            ),
+            // not the screen's value in silence: the user was asked about the one given
+            (json!({}), json!({"storeId": "OTHER"}), "the screen sets storeId itself"),
+            (json!({}), json!({"kind": "plain"}), "the screen sets kind itself"),
+        ] {
+            let refused = run(page.clone(), arguments.clone()).unwrap_err();
+            assert!(refused.message().contains(part), "{page} {arguments}: {refused:?}");
+        }
+        assert_eq!(run(json!({"partyId": "MINE"}), json!({})).unwrap()["partyId"], "MINE");
+        assert_eq!(run(json!({}), json!({"storeId": "STORE"})).unwrap()["storeId"], "STORE");
+    });
+}
+
+/// A tool is held to what it may change until its transaction has committed, its commit hooks with it; and a change of
+/// an open document, which no rollback takes back, is said with the error.
+#[test]
+fn a_commit_hook_is_held_too_and_a_live_change_is_said_with_the_error() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let fixture = fixture("later");
+    let sent = std::sync::Arc::new(AtomicUsize::new(0));
+    let count = std::sync::Arc::clone(&sent);
+    fixture
+        .world
+        .factory
+        .register_service("agenttools::later", move |ec, _, _| {
+            let count = std::sync::Arc::clone(&count);
+            let tx = ec.factory().entity().unwrap().default_transactions()?;
+            assert!(tx.in_transaction());
+            tx.on_commit(move || {
+                if fence::check_effect(fence::Effect::Notify, "a hook").is_ok() {
+                    count.fetch_add(1, Ordering::SeqCst);
+                }
+            })?;
+            Ok(BTreeMap::new())
+        })
+        .unwrap();
+    fixture
+        .world
+        .factory
+        .register_service("agenttools::live", |_, _, _| {
+            fence::check_live(&[("wikiPageId", "P1")])?;
+            fence::note_live_change();
+            Ok(BTreeMap::new())
+        })
+        .unwrap();
+    fixture.grant("DRAW", "drawer", "component://agenttools/.*", "AUTHZA_ALL");
+    fixture.as_user("drawer", |fixture| {
+        let page = json!({"wikiPageId": "P1"});
+        let run = |tool: &str, arguments: Json| fixture.run("/Reaches", tool, &page, &arguments).unwrap_err();
+        for tool in ["read_later", "change_later", "read_push"] {
+            let refused = run(tool, json!({}));
+            assert!(refused.message().contains("a notification"), "{tool}: {refused:?}");
+            assert!(!fence::active());
+        }
+        let failed = run("change_then_fail", json!({}));
+        assert_eq!(failed.message(), "Too late");
+        let changed = run("change_then_fail", json!({"change": "Y"}));
+        assert!(
+            changed.message().starts_with("Too late") && changed.message().contains("was changed before this"),
+            "{changed:?}"
+        );
+    });
+    assert_eq!(sent.load(Ordering::SeqCst), 0);
+}
+
+/// An include takes a tool its screen defines, not one that screen includes, so screens may take from each other; with an
+/// overlay in place none is read, and one whose screen is not there is read once it is.
+#[test]
+fn includes_take_from_each_other_and_are_read_again_once_fixed() {
+    let fixture = fixture("cycle");
+    let write = |name: &str, includes: &[&str]| {
+        let includes: String = includes
+            .iter()
+            .map(|from| {
+                format!(
+                    r#"<agent-tool-include name="t_{from}" location="component://agenttools/screen/Root/{from}.xml"/>"#
+                )
+            })
+            .collect();
+        std::fs::write(
+            fixture.dir.join(format!("screen/Root/{name}.xml")),
+            format!(
+                r#"<screen><agent-tool name="t_{name}"><actions><script>return 1</script></actions></agent-tool>{includes}<widgets/></screen>"#
+            ),
+        )
+        .unwrap();
+    };
+    write("A", &["B", "C", "D"]);
+    write("B", &["A", "C", "D"]);
+    write("C", &["A", "B", "D"]);
+    let factory = &fixture.world.factory;
+    let facade = crate::screen::ScreenFacade::of(factory);
+    let def = || {
+        facade
+            .screen_def(factory, "component://agenttools/screen/Root/A.xml")
+            .unwrap()
+    };
+    let names =
+        |def: &crate::screen::ScreenDef| def.agent_tools.iter().map(|tool| tool.name.clone()).collect::<Vec<_>>();
+    let first = def();
+    assert_eq!(names(&first), ["t_A", "t_B", "t_C"]);
+    assert!(
+        first.agent_tool_errors[0].contains("no such screen"),
+        "{:?}",
+        first.agent_tool_errors
+    );
+    assert!(
+        std::sync::Arc::ptr_eq(&first, &def()),
+        "kept, with an include that fails"
+    );
+    // past the clock tick of the directory's last change, which its modified time is kept in
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    write("D", &["A"]);
+    assert!(
+        !first.sources.iter().all(|source| source.is_current(factory)),
+        "the file that was missing makes it stale"
+    );
+    let mut overlaid = overlay::Overlay::new();
+    let text = std::fs::read_to_string(fixture.dir.join("screen/Root/B.xml")).unwrap();
+    overlaid.insert("component://agenttools/screen/Root/B.xml", None, &text);
+    overlay::with(overlaid, || {
+        let def = def();
+        assert!(def.proposed, "what it includes is proposed text");
+        assert_eq!(names(&def), ["t_A"]);
+        assert!(def.agent_tool_errors.is_empty());
     });
 }

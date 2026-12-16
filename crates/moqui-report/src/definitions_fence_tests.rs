@@ -61,6 +61,12 @@ fn a_tool_of_one_document_saves_that_document_only() {
     refused(&dashboard("fence-two"));
     refused(&dashboard("fence-new"));
     drop(tool);
+    // a sheet is saved by its room, under its edit log, and each time with a question
+    let sheet = json!({"id": "fence-sheet", "type": "calcgrid", "title": "Sheet", "body": {}});
+    save(&sheet).unwrap();
+    let tool = fence::enter_document("sheet_edit", fence::Document::new("definitionId", "fence-sheet"));
+    refused(&sheet);
+    drop(tool);
 
     // a group the user may share with is refused all the same
     let _authz = ctx.disable_authz();

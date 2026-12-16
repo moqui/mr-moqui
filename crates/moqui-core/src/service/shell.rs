@@ -502,7 +502,7 @@ pub(crate) fn user_ids(value: Option<&Value>) -> Vec<String> {
 
 /// `publish#ShellCounts`: send each user of `userIdList` their counts on the `shellCounts` topic, coalesced per user
 /// ([`Coalescer`]). In a transaction the request waits for the commit, so the counts read what the caller wrote, and a
-/// rollback sends nothing. It returns at once.
+/// rollback sends nothing. It returns at once. Refused by the read fence, and nothing in a sim, as `push#Signal`.
 fn publish_shell_counts(
     parameters: &BTreeMap<String, Value>,
     facade: &EntityFacade,
@@ -511,9 +511,10 @@ fn publish_shell_counts(
     let Some(current) = ExecutionContext::with_current(|ec| Arc::clone(ec.factory())) else {
         return Ok(BTreeMap::new());
     };
-    if users.is_empty() {
+    if users.is_empty() || facade.sim_active() {
         return Ok(BTreeMap::new());
     }
+    crate::entity::fence::check_effect(crate::entity::fence::Effect::Notify, "shellCounts")?;
     if !would_deliver(
         current.is_shutting_down(),
         crate::notify::has_listeners(crate::notify::NOTIFICATION_MESSAGE),
