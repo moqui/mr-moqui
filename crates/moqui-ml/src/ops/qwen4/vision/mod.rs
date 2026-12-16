@@ -15,10 +15,21 @@
 //! Qwen4's vision tower (plans/Assist-Upgrades.md part F): an image prepared as the model was trained on it, encoded by
 //! the `mmproj` file beside the model's GGUF, and given to the decoder in place of its image tokens.
 //!
-//! This file is what the tower and the decoder agree on. A prompt is token ids, with the image token once for each of an
+//! [`mod@prepare`] makes an image's pixels ready.
+//!
+//! What the tower and the decoder agree on is here. A prompt is token ids, with the image token once for each of an
 //! image's embeddings between the vision start and end tokens, and [`ImageSpan`]s that say which image each run of them
 //! is. What a context holds is its tokens and its images' hashes: the tokens alone are the same for every image of a
 //! size, so nothing may be found by them alone.
+
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+mod decode;
+#[cfg(any(target_os = "android", target_os = "ios"))]
+#[path = "decode_off.rs"]
+mod decode;
+pub mod prepare;
+
+pub use prepare::{prepare, prepare_rgb, ImageLimits, Prepared};
 
 use std::ops::Range;
 use std::sync::Arc;
@@ -27,6 +38,13 @@ use crate::error::{Error, OpContext, Result};
 use crate::tensor::Tensor;
 
 const OP: &str = "qwen4.vision";
+
+/// An image decoded: `width * height` pixels of 8 bit RGB.
+struct Pixels {
+    rgb: Vec<u8>,
+    width: usize,
+    height: usize,
+}
 
 /// An image as the decoder takes it.
 #[derive(Debug, Clone)]
