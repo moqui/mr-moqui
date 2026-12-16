@@ -405,6 +405,11 @@ pub trait SearchBackend: Send + Sync {
     }
     fn delete_document(&self, mapping: &DocumentMapping, id: &str) -> Result<bool, Error>;
     fn delete_matching(&self, mapping: &DocumentMapping, filter: &Query) -> Result<u64, Error>;
+    /// Delete at most about `limit` documents that match `filter`, in a transaction of their own, answering how many:
+    /// fewer than `limit` says none is left. A backend that deletes by query in the store deletes them all.
+    fn delete_matching_limit(&self, mapping: &DocumentMapping, filter: &Query, _limit: usize) -> Result<u64, Error> {
+        self.delete_matching(mapping, filter)
+    }
     /// Drop the time partitions of `mapping` (of `granularity`'s, for metrics) that hold only rows before `before`,
     /// answering how many. A backend or table without them has none, and retention deletes rows instead.
     fn drop_partitions_before(
@@ -909,6 +914,40 @@ impl SearchFacade {
             let mapping = self.mapping(&id)?;
             if self.backend.index_exists(&mapping)? {
                 count += self.backend.delete_matching(&mapping, filter)?;
+            }
+        }
+        Ok(count)
+    }
+
+    /// [`Self::delete_matching`] in batches of `batch` documents, each committed on its own, so a large delete never
+    /// holds one long statement or transaction (a store's statement timeout would cancel it and keep every row). Stops
+    /// when a batch finds fewer than `batch`, or once `budget` has passed: the rest are left for the next call.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the filter does not compile or a batch fails; the batches before it stay deleted.
+    pub fn delete_matching_in_batches(
+        &self,
+        target: &Target,
+        filter: &Query,
+        batch: usize,
+        budget: std::time::Duration,
+    ) -> Result<u64, Error> {
+        not_fenced()?;
+        let batch = batch.max(1);
+        let started = std::time::Instant::now();
+        let mut count = 0;
+        for id in self.target_documents(target)? {
+            let mapping = self.mapping(&id)?;
+            if !self.backend.index_exists(&mapping)? {
+                continue;
+            }
+            loop {
+                let deleted = self.backend.delete_matching_limit(&mapping, filter, batch)?;
+                count += deleted;
+                if deleted < batch as u64 || started.elapsed() >= budget {
+                    break;
+                }
             }
         }
         Ok(count)

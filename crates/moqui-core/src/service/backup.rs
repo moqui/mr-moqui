@@ -50,6 +50,11 @@ pub(crate) const DIR_PROPERTY: &str = "database-backup@dir";
 pub(crate) const SCHEDULED_PROPERTY: &str = "database-backup@scheduled";
 /// The age recipient each dump is sealed to as it is written; empty writes dumps as they are (SEC-CLI-114).
 pub(crate) const RECIPIENT_PROPERTY: &str = "database-backup@recipient";
+/// The tables a dump keeps no rows of, `pg_dump --exclude-table-data` patterns (comma-separated, or `none`); unset,
+/// the bulk telemetry tables ([`backup::DEFAULT_EXCLUDE_TABLE_DATA`]).
+pub(crate) const EXCLUDE_DATA_PROPERTY: &str = "database-backup@exclude-table-data";
+/// The seed job's cron expression, set at each boot ([`apply_schedule_property`]); unset leaves the job's own.
+pub(crate) const CRON_PROPERTY: &str = "database-backup@cron";
 const MESSAGE_TYPE: &str = "moqui.service.message.SystemMessageType";
 const JOB_PARAMETER: &str = "moqui.service.job.ServiceJobParameter";
 /// This service, as a `ServiceJob` names it.
@@ -231,6 +236,7 @@ fn request_from(parameters: &BTreeMap<String, Value>) -> Result<BackupRequest, S
         fast_checkpoint: flag_param(parameters, "fastCheckpoint"),
         timeout: Duration::from_secs(u64::from(minutes) * 60),
         recipient: recipient_of(&crate::context::conf_env::setting(RECIPIENT_PROPERTY)),
+        exclude_table_data: backup::exclude_table_data(&crate::context::conf_env::setting(EXCLUDE_DATA_PROPERTY)),
     })
 }
 
@@ -268,6 +274,7 @@ pub(crate) fn paused_for(scheduled: &str) -> Option<&'static str> {
 /// At boot: set [`BACKUP_JOB`] running or paused as [`SCHEDULED_PROPERTY`] says, when it is set and the job row is
 /// there (after an empty database's seed load, the boot that follows it). A failure is logged and the boot goes on.
 pub(crate) fn apply_schedule_property(facade: &EntityFacade) {
+    apply_cron_property(facade, &crate::context::conf_env::setting(CRON_PROPERTY));
     let text = crate::context::conf_env::setting(SCHEDULED_PROPERTY);
     let Some(paused) = paused_for(&text) else {
         if !text.trim().is_empty() {
@@ -290,6 +297,44 @@ pub(crate) fn apply_schedule_property(facade: &EntityFacade) {
             if paused == "N" { "scheduled" } else { "paused" }
         ),
         Err(err) => tracing::error!("Could not set {BACKUP_JOB} paused={paused} ({SCHEDULED_PROPERTY}): {err}"),
+    }
+}
+
+/// The cron expression [`CRON_PROPERTY`]'s text asks for: none when unset; an error when it is not a cron expression.
+pub(crate) fn cron_for(text: &str) -> Result<Option<String>, String> {
+    let text = text.trim();
+    if text.is_empty() {
+        return Ok(None);
+    }
+    super::schedule::parse_cron(text)
+        .map(|_| Some(text.to_string()))
+        .map_err(|error| error.to_string())
+}
+
+/// At boot: set [`BACKUP_JOB`]'s cron expression to [`CRON_PROPERTY`] when it is set, such as `0 0 5 * * ?` for 5 am
+/// in the instance's time zone (the seed job is not one an administrator edits on the jobs screen). A bad expression
+/// is warned about and the job keeps its own; a failure is logged and the boot goes on.
+fn apply_cron_property(facade: &EntityFacade, text: &str) {
+    let cron = match cron_for(text) {
+        Ok(Some(cron)) => cron,
+        Ok(None) => return,
+        Err(why) => {
+            tracing::warn!("{CRON_PROPERTY} is {text:?}, not a cron expression ({why}); {BACKUP_JOB} keeps its own");
+            return;
+        }
+    };
+    let updated = facade.transactions_for(SERVICE_JOB).and_then(|tx| {
+        tx.run(crate::transaction::TransactionAttribute::UseOrBegin, None, || {
+            facade
+                .find(SERVICE_JOB)?
+                .disable_authz()
+                .eq("jobName", Value::string(BACKUP_JOB))
+                .update_all([("cronExpression".into(), Value::string(&cron))])
+        })
+    });
+    match updated {
+        Ok(_) => tracing::info!("{BACKUP_JOB} runs at {cron} ({CRON_PROPERTY})"),
+        Err(err) => tracing::error!("Could not set {BACKUP_JOB} cron {cron} ({CRON_PROPERTY}): {err}"),
     }
 }
 

@@ -58,6 +58,41 @@ pub struct BackupRequest {
     /// (`database-backup@recipient`, plans/archive/Security-Review.md SEC-CLI-114); none writes dumps as they are. A physical
     /// backup is not sealed.
     pub recipient: Option<String>,
+    /// `pg_dump --exclude-table-data` patterns: these tables are dumped with their definitions and no rows
+    /// (`database-backup@exclude-table-data`). By default the bulk telemetry tables, which can be most of the
+    /// database and are kept only days. A physical backup copies every table.
+    pub exclude_table_data: Vec<String>,
+}
+
+/// The tables a dump keeps no rows of when `database-backup@exclude-table-data` is not set: the telemetry tables that
+/// grow with traffic (`search` schema), each pattern with its day partitions. Error groups and annotations stay.
+pub const DEFAULT_EXCLUDE_TABLE_DATA: &[&str] = &[
+    "search.otel_spans*",
+    "search.otel_logs*",
+    "search.otel_metrics*",
+    "search.browser_replays*",
+];
+
+/// The patterns of `database-backup@exclude-table-data`: unset, [`DEFAULT_EXCLUDE_TABLE_DATA`]; `none`, none; else
+/// its comma-separated patterns.
+#[must_use]
+pub fn exclude_table_data(property: &str) -> Vec<String> {
+    let property = property.trim();
+    if property.is_empty() {
+        return DEFAULT_EXCLUDE_TABLE_DATA
+            .iter()
+            .map(|pattern| (*pattern).to_string())
+            .collect();
+    }
+    if property.eq_ignore_ascii_case("none") {
+        return Vec::new();
+    }
+    property
+        .split(',')
+        .map(str::trim)
+        .filter(|pattern| !pattern.is_empty())
+        .map(str::to_string)
+        .collect()
 }
 
 /// One archive that should exist locally after the run, name and path.

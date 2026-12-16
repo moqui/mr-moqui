@@ -109,6 +109,8 @@ with an `artifact` override and the receiver limits written out:
 
 ```xml
 <telemetry enabled="true" sample-ratio="0" interval-seconds="60"
+        root-sample-ratio="0.01" visit-root-sample-ratio="0.1" kept-trace-interval-seconds="3600"
+        kept-traces-per-hour="4" kept-trace-spans="32" slow-statement-ms="10"
         span-retention-days="7" log-retention-days="7" error-retention-days="90"
         minute-retention-days="7" hour-retention-days="90" day-retention-days="730" annotation-retention-days="730">
     <artifact type="AT_ENTITY" spans="true" metrics="true"/>
@@ -120,8 +122,9 @@ with an `artifact` override and the receiver limits written out:
 
 - **`moqui_conf__telemetry__enabled=false`** turns it all off.
 - **`sample-ratio`** (`telemetry@sample-ratio`, default `0`) is the share of traces whose child spans are all kept.
-  At `0` (roots mode) every request and job root is kept, and the child spans of a trace are kept only when the trace
-  has an error or a slow root (over `slow-root-ms`, default 1000) or slow frame; the rest are dropped. At `1` every span is kept. The decision
+  At `0` (roots mode) request and job roots are kept (as the volume rules below sample them), and the child spans of a
+  trace are kept only when the trace has an error or a slow root (over `slow-root-ms`, default 1000) or slow frame;
+  the rest are dropped. At `1` every span is kept. The decision
   is made from the trace id, so services with the same ratio agree. The sampled flag of an incoming `traceparent` is
   not trusted.
 - **Cost.** With telemetry on, a small service call costs about half as much again as with it off (about 10 → 14 µs
@@ -159,8 +162,29 @@ with an `artifact` override and the receiver limits written out:
   this trace were dropped when it was recorded". The count is a lower bound: a span of a new trace past
   `tail-traces`, a buffer expired after 120 seconds, a span that ended after its root was decided and a span the queue
   refused before the export are counted only in the dropped counter. A bad value warns and keeps the default.
+- **Volume.** The tail rule alone keeps every span of each failed or slow trace, and a root for every request and job
+  run. A job that fails or is slow on each pass so stores hundreds of statement spans a run. These rules bound it
+  (`telemetry/volume.rs`); `MoquiDevConf.xml` turns them off for development:
+  - **`root-sample-ratio`** (default `0.01`): the share of fast, successful request and job roots stored, and of slow
+    roots past their full trace, decided from the trace id. A failed root is always stored. Request counts read from
+    spans are then a sample; the metrics (`http.server.request.duration`, `moqui.job.runs`) count every one.
+  - **`visit-root-sample-ratio`** (default `0.1`): the same for a request root of a visit, which Visit List counts and
+    Visit Detail lists: below `1` their counts and lists are a sample. Set `1` to store every one. A request that
+    joins a caller's trace (an incoming `traceparent`) is always stored, as it links the trace across services.
+  - **`kept-trace-interval-seconds`** (default `3600`): a failed or slow trace keeps its child spans only when no trace
+    of the same root (kind, name and route with digits ignored, and failed or slow) did within the interval. A later
+    one keeps its root and its failed and slow spans with their parents. **`kept-traces-per-hour`** (default `4`)
+    bounds the traces kept whole in an hour across roots.
+  - **`kept-trace-spans`** (default `32`): the most child spans a kept, unsampled trace stores: its failed spans
+    first, then its slowest, each with its parents.
+  - **`slow-statement-ms`** (default `10`): a kept trace that was not head-sampled leaves out its statement spans that
+    succeeded faster than this. A head-sampled trace keeps every span.
+  - A kept root counts what these rules left out of its trace as `moqui.trace.omitted_spans`. `0` turns the interval
+    and statement rules off, and a ratio of `1` stores every root.
 - **Retention** is per index and per metric granularity, in days; the `clean_TelemetryData_daily` job applies it and
-  `rollup_TelemetryMetrics_hourly` rolls minutes into hours and days.
+  `rollup_TelemetryMetrics_hourly` rolls minutes into hours and days. An unpartitioned table's rows are deleted in
+  batches of `retention-batch-rows` (5000), each its own transaction, for at most `retention-max-minutes` (30) an index
+  a run; the next run goes on. One statement over a large table outran the statement timeout and deleted nothing.
 - **Day partitions** (Postgres search backend): `<search-facade><postgres partition-telemetry="true"
   partition-days-ahead="3"/>` makes new `otel_spans`, `otel_logs`, `otel_metrics` and `monitor_annotations` tables
   partitioned by UTC day (`<table>_p<yyyymmdd>`, with a `<table>_default` for rows of a day with no partition);
