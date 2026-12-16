@@ -25,8 +25,10 @@ use base64::Engine as _;
 use std::net::TcpStream;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
+use moqui_lib::sync::lock;
 use serde_json::{json, Value};
 use tungstenite::stream::MaybeTlsStream;
 use tungstenite::{connect, Message, WebSocket};
@@ -191,6 +193,7 @@ impl Browser {
                 return Err(format!("could not start {}: {err}", launch.binary.display()));
             }
         };
+        lock(&OPEN).push((child.id(), profile.clone()));
         let mut guard = ChildGuard(Some(child), profile.clone());
         let child = guard.0.as_mut().ok_or("the browser did not start")?;
         let url = crate::chromium::devtools_url(&profile, child, Duration::from_secs(30)).map_err(|err| {
@@ -1241,23 +1244,42 @@ fn isolate_process_group(command: &mut Command) {
     }
 }
 
-fn kill_group(child: &mut Child) {
+/// The browsers that run, by process and profile, for [`kill_open`].
+static OPEN: Mutex<Vec<(u32, PathBuf)>> = Mutex::new(Vec::new());
+
+/// Kill the browsers of this process and remove their profiles: a signal ends the process with no drop, and a browser is
+/// in a group of its own.
+pub(super) fn kill_open() {
+    let open = std::mem::take(&mut *lock(&OPEN));
+    for (pid, profile) in open {
+        kill_process_group(pid);
+        remove_profile(&profile);
+    }
+}
+
+fn kill_process_group(pid: u32) {
     #[cfg(unix)]
     {
         let _ = Command::new("kill")
-            .args(["-KILL", &format!("-{}", child.id())])
+            .args(["-KILL", &format!("-{pid}")])
             .stderr(Stdio::null())
             .status();
     }
     #[cfg(windows)]
     {
         let _ = Command::new("taskkill")
-            .args(["/F", "/T", "/PID", &child.id().to_string()])
+            .args(["/F", "/T", "/PID", &pid.to_string()])
             .stderr(Stdio::null())
             .status();
     }
+}
+
+fn kill_group(child: &mut Child) {
+    let pid = child.id();
+    kill_process_group(pid);
     let _ = child.kill();
     let _ = child.wait();
+    lock(&OPEN).retain(|(open, _)| *open != pid);
 }
 
 fn remove_profile(profile: &Path) {

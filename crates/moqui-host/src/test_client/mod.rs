@@ -297,7 +297,43 @@ pub fn dispatch_test_client(args: &[String]) -> Result<(), Error> {
     };
     // Console only: no log file is attached, so `runtime/log/moqui.log` is never opened.
     crate::logging::install_with_console(Some(console));
+    stop_browsers_on_signals();
     run(&parsed, &mut |line| println!("{line}"))
+}
+
+/// Ctrl-C or SIGTERM ends the run and its browsers, each in a process group of its own that the signal does not reach. A
+/// server that `--serve` started stops when this process is gone.
+fn stop_browsers_on_signals() {
+    async fn signaled() -> std::io::Result<i32> {
+        #[cfg(unix)]
+        {
+            let mut terminate = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
+            tokio::select! {
+                pressed = tokio::signal::ctrl_c() => pressed.map(|()| 130),
+                _ = terminate.recv() => Ok(143),
+            }
+        }
+        #[cfg(not(unix))]
+        tokio::signal::ctrl_c().await.map(|()| 130)
+    }
+    let watched = std::thread::Builder::new()
+        .name("moqui-test-client-signals".to_string())
+        .spawn(|| {
+            let ended = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .and_then(|runtime| runtime.block_on(signaled()));
+            match ended {
+                Ok(status) => {
+                    cdp::kill_open();
+                    std::process::exit(status);
+                }
+                Err(err) => tracing::warn!("Not watching for signals, an interrupted run may leave its browser: {err}"),
+            }
+        });
+    if let Err(err) = watched {
+        tracing::warn!("Not watching for signals, an interrupted run may leave its browser: {err}");
+    }
 }
 
 /// Run the client specs `args` selects, each line of the report to `print`. Logging is the caller's.

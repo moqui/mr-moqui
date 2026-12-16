@@ -49,6 +49,8 @@ subdirectory of it other than `process`; a spec's name is its file name, unique 
 directory, or one spec file (its component is the directory above `test/`). A path serves a machine that has the test
 files and the binary but no runtime.
 
+Ctrl-C or SIGTERM ends a run with its browsers, and with the servers that `--serve` started.
+
 The run first sends `GET /` with redirects off. Any HTTP answer means the server is up; a connection error ends the run
 with "nothing answers at https://localhost:8443: start a server (./moq run), or pass --server or --serve". `--wait`
 polls until it answers, for CI that starts the server in the background. Any failed feature exits 1.

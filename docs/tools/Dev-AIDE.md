@@ -715,9 +715,12 @@ Its tools ([Assist, Development tools](../ai/Assist.md#development-tools)):
   names.
 - **`run_specs`** runs a component's regression specs (`test/`, not acceptance, client, load or agent specs; at most
   five a call) as `moqui test <component> --spec ...` does, in a scratch database of the run's own, on the files as
-  saved, and answers each feature's result and each failure's text. A dev instance only; one run on the server at a
-  time, stopped at five minutes or when the agent's run is; the server's `moqui_conf__` settings are left out of the
-  child's environment.
+  saved, and answers each feature's result and each failure's text. A spec of `test/client/` runs as
+  `moqui test-client <component> --serve --spec ...` does, in a browser against a server of its own; the picture of a page
+  that a feature failed on goes with the answer (four at most) and shows in the step, with what the page said beside the
+  failure. A dev instance only; one run on the server at a
+  time, stopped at five minutes or when the agent's run is, with its server, database and browser; the server's
+  `moqui_conf__` settings are left out of the child's environment.
 - `vcs` (git reads and writes, each write an approval; a site extender's push is Publish, whose `activities` name the
   activities its commit delivers as `Activity:` lines, checked as Publish's own picker's are) and **`hosting`**: a
   connected group server's merge requests, review threads, checks, a job's log and failed tests, and an issue, as
