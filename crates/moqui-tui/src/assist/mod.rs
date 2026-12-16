@@ -80,6 +80,32 @@ pub enum Act {
     },
 }
 
+/// The model that judges in Auto-approve, in the server's words: its name, how it did in our test in a few words
+/// (`short`) and as a sentence with the numbers (`text`).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Judge {
+    pub id: String,
+    pub text: String,
+    /// `<name>: <short>`, for a line.
+    pub line: String,
+}
+
+impl Judge {
+    fn of(judge: &serde_json::Value) -> Self {
+        let text = state::text;
+        let (name, short) = (text(judge, "name"), text(judge, "short"));
+        Self {
+            id: text(judge, "modelId"),
+            text: text(judge, "text"),
+            line: if name.is_empty() {
+                short
+            } else {
+                format!("{name}: {short}")
+            },
+        }
+    }
+}
+
 /// What `GET bootstrap` said.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Bootstrap {
@@ -90,6 +116,8 @@ pub struct Bootstrap {
     pub agents: Vec<(String, String)>,
     /// The modes of the agents that have them, by agent id.
     pub modes: BTreeMap<String, Vec<String>>,
+    /// Who judges in Auto-approve, for each agent that has it.
+    pub judges: BTreeMap<String, Judge>,
     pub screen_follow: bool,
     pub max_chars: usize,
 }
@@ -120,6 +148,12 @@ impl Bootstrap {
             })
             .filter(|(_, modes)| !modes.is_empty())
             .collect();
+        let judges = state::list(value, "agents")
+            .filter_map(|agent| {
+                let judge = agent.get("judge").filter(|judge| judge.is_object())?;
+                Some((text(agent, "agentId"), Judge::of(judge)))
+            })
+            .collect();
         let agent_id = Some(text(value, "defaultAgentId"))
             .filter(|id| !id.is_empty())
             .or_else(|| agents.first().map(|(id, _)| id.clone()))
@@ -141,6 +175,7 @@ impl Bootstrap {
             agent_id,
             agents,
             modes,
+            judges,
             screen_follow: flag("screenFollow").unwrap_or(true),
             max_chars,
         }
@@ -179,7 +214,8 @@ pub struct Assist {
     /// What was pasted into the answer or the rejection being written.
     pub card_pasted: Vec<String>,
     /// The user was told what Auto-approve is, in this session.
-    pub auto_explained: bool,
+    /// For which judges.
+    pub auto_explained: Vec<String>,
     /// Another client chose a mode while this one's choice was on its way: the conversation is read after it.
     pub mode_heard: bool,
     /// Rows the transcript is scrolled up from its end.
@@ -250,6 +286,27 @@ impl Assist {
             .map(|(_, name)| name.as_str())
             .filter(|name| !name.is_empty())
             .unwrap_or("Assist")
+    }
+
+    /// Who judges in Auto-approve here.
+    pub fn judge(&self) -> Option<&Judge> {
+        let agent = if self.thread.agent_id.is_empty() {
+            &self.agent_id
+        } else {
+            &self.thread.agent_id
+        };
+        self.bootstrap.as_ref()?.judges.get(agent)
+    }
+
+    /// Auto-approve was explained, with the model that judges here.
+    pub fn explained(&mut self) {
+        let judge = self.judge().map_or_else(String::new, |judge| judge.id.clone());
+        self.auto_explained.push(judge);
+    }
+
+    pub fn is_explained(&self) -> bool {
+        let judge = self.judge().map_or("", |judge| judge.id.as_str());
+        self.auto_explained.iter().any(|id| id == judge)
     }
 
     /// The modes the user may choose: the conversation's, else the next one's agent's; empty when there is no choice.

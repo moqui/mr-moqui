@@ -160,7 +160,7 @@ pub fn load(dir: &Path) -> Result<Set, Error> {
     Ok(Set {
         cases,
         places,
-        version: crate::approval::auto::passed::version(&all),
+        version: crate::approval::auto::results::version(&all),
     })
 }
 

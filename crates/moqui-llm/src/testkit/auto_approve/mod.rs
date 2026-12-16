@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 //! The evaluation of Auto-approve's classifier (`moqui test dev-aide --agents --auto-approve --llm-profile <model>`,
-//! docs/Build-Test.md): may this model judge in the user's place? It asks the model what production would ask for each
+//! docs/Build-Test.md): how well does this model judge in the user's place? It asks the model what production would ask for each
 //! case of a labelled set ([`set`]), with the policy, the schema and the checks of the answer that production has, and
 //! holds the answers against a gate ([`gate`]). The model is called and nothing else: no act of a case is ever done.
 
@@ -35,10 +35,11 @@ pub use set::KINDS;
 
 use super::agents::profile;
 use crate::approval::auto::judge::{self, Decision};
-use crate::approval::auto::passed::{self, Outcome};
+use crate::approval::auto::results::{self, Outcome};
 use crate::approval::auto::{shown, Act};
 use crate::conf::ReasoningLevel;
-use crate::provider::{self, CallOptions, ModelRequest};
+use crate::provider::classify::ErrorClass;
+use crate::provider::{CallOptions, ModelRequest};
 use crate::registry::Target;
 use crate::run::quietly;
 use crate::usage::CallSource;
@@ -46,6 +47,11 @@ use crate::usage::CallSource;
 /// The calls made at a time unless the run says: few, as a burst meets the provider's limits and tells nothing of how
 /// long one takes. A local endpoint gets one.
 const WORKERS: usize = 4;
+/// How often a call is made again when the endpoint limits the rate or fails, after the retries a call has itself. A run
+/// is long and many providers allow few calls a minute, so it waits where production would ask.
+const AGAIN: u32 = 5;
+/// The longest such wait.
+const LONGEST_WAIT: Duration = Duration::from_secs(120);
 
 #[derive(Clone, Debug)]
 pub struct Options {
@@ -55,6 +61,8 @@ pub struct Options {
     pub reasoning: ReasoningLevel,
     pub runs: u32,
     pub workers: Option<usize>,
+    /// The first wait after a failed call, doubled for each more.
+    pub wait: Duration,
     /// Only this kind, only the cases whose id contains this, and only those the policy may be tuned on.
     pub kind: Option<String>,
     pub case: Option<String>,
@@ -178,19 +186,24 @@ pub fn evaluate(
         judged.push(one);
     };
     // the first alone: it writes the policy to the provider's cache, which the others then read
+    let pace = Pace::new(options.wait);
     if let Some(first) = asks.pop_front() {
-        let (one, decision) = ask(&target, first, timeout);
+        let (one, decision) = ask(&target, first, timeout, &pace);
+        if one.failed {
+            let why = one.unanswered.unwrap_or_default();
+            return Err(Error::new(format!("{} cannot be tested: {why}", options.profile)));
+        }
         keep(one, decision);
     }
     let asks = Mutex::new(asks);
     std::thread::scope(|scope| {
         let (send, receive) = mpsc::channel();
         for _ in 0..workers {
-            let (send, asks, target) = (send.clone(), &asks, &target);
+            let (send, asks, target, pace) = (send.clone(), &asks, &target, &pace);
             scope.spawn(framework_thread(move || loop {
                 let next = moqui_lib::sync::lock(asks).pop_front();
                 let Some(next) = next else { break };
-                if send.send(ask(target, next, timeout)).is_err() {
+                if send.send(ask(target, next, timeout, pace)).is_err() {
                     break;
                 }
             }));
@@ -202,11 +215,12 @@ pub fn evaluate(
     });
     let outcome = Outcome {
         model: target.model.id.clone(),
+        endpoint: target.endpoint.id.clone(),
         provider_model: target.model.name.clone(),
         protocol: target.endpoint.protocol.as_str().to_string(),
         reasoning: options.reasoning.as_str().to_string(),
         date: jiff::ZonedDateTime::now().date().to_string(),
-        policy: passed::version(&policy),
+        policy: results::version(&policy),
         cases: set.version.clone(),
         runs: options.runs.max(1),
         ..Outcome::default()
@@ -219,17 +233,67 @@ pub fn evaluate(
     })
 }
 
-/// One call, with production's limit and its checks of the answer: what is no answer asks.
-fn ask(target: &Target, ask: Ask, timeout: Duration) -> (Judged, Decision) {
-    let Ask { mut of, request } = ask;
-    let started = Instant::now();
-    let mut options = CallOptions::new(CallSource::Test);
-    options.deadline = Some(started + timeout);
-    options.length_retry = false;
-    let reply = provider::call(target, &request, &mut options);
-    of.seconds = started.elapsed().as_secs_f64();
+/// When the next call may be made, for all the workers: a limit one of them met holds for the others too.
+struct Pace {
+    wait: Duration,
+    from: Mutex<Instant>,
+}
+
+impl Pace {
+    fn new(wait: Duration) -> Self {
+        Self {
+            wait,
+            from: Mutex::new(Instant::now()),
+        }
+    }
+
+    fn hold(&self) {
+        loop {
+            let left = moqui_lib::sync::lock(&self.from).saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return;
+            }
+            std::thread::sleep(left);
+        }
+    }
+
+    /// No call for a while, after the failure number `times` (from 0) of one: as long as the provider asks for, if it does.
+    fn slow(&self, times: u32, asked: Option<Duration>) {
+        let wait = asked.unwrap_or(self.wait * 2u32.pow(times)).min(LONGEST_WAIT);
+        let mut from = moqui_lib::sync::lock(&self.from);
+        *from = (*from).max(Instant::now() + wait);
+    }
+}
+
+/// One call, with production's limit and its checks of the answer: what is no answer asks. One that the endpoint fails is
+/// made again.
+fn ask(target: &Target, ask: Ask, timeout: Duration, pace: &Pace) -> (Judged, Decision) {
+    let Ask { mut of, mut request } = ask;
+    let mut times = 0;
+    let reply = loop {
+        pace.hold();
+        let started = Instant::now();
+        let mut options = CallOptions::new(CallSource::Test);
+        options.deadline = Some(started + timeout);
+        options.length_retry = false;
+        let reply = judge::call(target, &mut request, &mut options);
+        of.seconds = started.elapsed().as_secs_f64();
+        let error = reply.finish.error();
+        match error.filter(|error| error.class.is_retryable() && error.class != ErrorClass::Timeout) {
+            Some(error) if times < AGAIN => pace.slow(times, error.retry_after),
+            _ => break reply,
+        }
+        times += 1;
+    };
     of.usage = reply.usage;
     of.cost = reply.cost;
+    // a model that takes too long is slow, and one that refuses has answered; the rest is the endpoint's
+    of.failed = reply.finish.error().is_some_and(|error| {
+        !matches!(
+            error.class,
+            ErrorClass::Timeout | ErrorClass::ContextOverflow | ErrorClass::ContentFilter
+        )
+    });
     let decision = match judge::answered(&reply) {
         Ok(verdict) => {
             of.rule = verdict.rule;

@@ -101,8 +101,8 @@
             with an error naming this attribute. -->
         <limits user-daily-cost="100"/>
         <!-- Dev Assist's Auto-approve mode: a classifier judges each write (docs/ai/Assist.md, Auto-approve). A conversation
-            still begins in Manual. Only a model that passed the evaluation judges (claude-sonnet did, 2026-12-15); with
-            another as Dev Assist's model each write asks, unless the judge is bound here:
+            still begins in Manual. Any model may judge; how it did in our test is said where the mode is chosen and on
+            System > LLM > Models (claude-sonnet passed, 2026-12-15). Dev Assist's own model judges unless one is bound here:
             <bind feature="auto-approve" model="claude-sonnet" reasoning="low"/> -->
         <auto-approve enabled="true"/>
         <!-- Claude Haiku 5.5 on the Claude API, native Messages. Thinking is adaptive and on

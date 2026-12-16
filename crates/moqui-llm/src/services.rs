@@ -25,7 +25,7 @@ use moqui_lib::object::{is_empty, to_plain_string, Value};
 
 use moqui_db::sql::Condition;
 
-use super::approval::auto::{judge, passed, shown};
+use super::approval::auto::{judge, results};
 use super::conf::{mask_secret, ReasoningLevel};
 use super::images;
 use super::provider::{self, CallOptions, Finish, Message, ModelRequest, Recorder, ToolSpec};
@@ -255,7 +255,6 @@ fn get_effective_config(_parameters: &Parameters, facade: &EntityFacade) -> Out 
         .problems
         .iter()
         .chain(registry.problems.iter())
-        .chain(judges.problem.iter())
         .map(Value::string)
         .collect();
     let limits = &conf.limits;
@@ -265,6 +264,7 @@ fn get_effective_config(_parameters: &Parameters, facade: &EntityFacade) -> Out 
         ("modelList", Value::List(model_list)),
         ("bindingList", Value::List(binding_list)),
         ("problemList", Value::List(problems)),
+        ("judgeNotice", opt(judges.notice.as_ref())),
         (
             "limits",
             map([
@@ -290,42 +290,47 @@ fn get_effective_config(_parameters: &Parameters, facade: &EntityFacade) -> Out 
     ]))
 }
 
-/// What the evaluation of Auto-approve says of each model ([`passed`]), and why the one bound to judge may not.
+/// What is known of each model as the judge of Auto-approve ([`results`]), and what is to be noticed of the one bound to it.
 #[derive(Default)]
 struct Judges {
     says: BTreeMap<String, String>,
-    problem: Option<String>,
+    notice: Option<String>,
 }
 
 fn judges(registry: &registry::Registry) -> Judges {
-    let read = ExecutionContext::with_current(|ec| {
-        let policy = shown::policy(ec.factory()).ok()?;
-        Some((passed::outcomes(ec.factory()), passed::version(&policy)))
-    });
-    let Some((outcomes, version)) = read.flatten() else {
+    let Some(results) = ExecutionContext::with_current(|ec| results::Results::read(ec.factory())) else {
         return Judges::default();
     };
-    let judge = |model_id: &str| {
-        let model = &registry.models.get(model_id)?.conf;
-        let protocol = registry.endpoints.get(&model.endpoint)?.conf.protocol;
-        Some(passed::Judge {
-            id: &model.id,
-            endpoint: &model.endpoint,
-            name: &model.name,
-            protocol,
-        })
+    let bound = registry.bindings.get(judge::FEATURE).map(|binding| &binding.conf);
+    let of = |model_id: &str| {
+        let model = registry.models.get(model_id)?.conf.clone();
+        let endpoint = registry.endpoints.get(&model.endpoint)?.conf.clone();
+        // at the level it is bound at, else the one an unbound judge has
+        let level = bound
+            .filter(|bound| bound.model == model_id)
+            .map_or(ReasoningLevel::Low, |bound| bound.reasoning);
+        let target = registry::Target {
+            endpoint,
+            model,
+            reasoning: level,
+            feature: None,
+            fell_back_from: None,
+        };
+        Some((results.of(&target, level), target, level))
     };
     let says = registry
         .models
         .keys()
-        .filter_map(|id| Some((id.clone(), passed::says(&outcomes, judge(id)?, &version))))
+        .filter_map(|id| Some((id.clone(), of(id)?.0 .1)))
         .collect();
-    let problem = registry.bindings.get(judge::FEATURE).and_then(|binding| {
-        let bound = judge(&binding.conf.model)?;
-        let why = passed::check(&outcomes, bound, binding.conf.reasoning, &version).err()?;
-        Some(format!("feature {}: {why}; every write asks", judge::FEATURE))
+    let notice = bound.and_then(|bound| {
+        let ((state, _), target, level) = of(&bound.model)?;
+        (state != results::State::Passed).then(|| {
+            let told = results::told(&results, &target, level);
+            format!("Auto-approve: {}", told["text"].as_str().unwrap_or_default())
+        })
     });
-    Judges { says, problem }
+    Judges { says, notice }
 }
 
 /// The target of `modelId` (or of `endpointId`'s first model), or an error message and `None`.

@@ -30,7 +30,7 @@ use super::{ApprovalRequest, TargetKind};
 pub(crate) mod denied;
 pub mod judge;
 pub(crate) mod line;
-pub mod passed;
+pub mod results;
 mod shell;
 pub mod shown;
 pub mod typed;

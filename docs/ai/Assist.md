@@ -314,8 +314,8 @@ authority, what the user turned off, and the list that always asks.
 
 **Who may use it**
 
-- Off unless `llm-facade/auto-approve@enabled` is true: false by default, true in the development conf. Only a model that
-  passed its evaluation judges (below). Its other attributes: `max-denials-in-row` (3) and `max-denials` (10), which put a conversation
+- Off unless `llm-facade/auto-approve@enabled` is true: false by default, true in the development conf. Any model may
+  judge, and what is known of it is said where the mode is chosen (below). Its other attributes: `max-denials-in-row` (3) and `max-denials` (10), which put a conversation
   back in Manual; `timeout-seconds` (20); and `environment`, what the classifier is told of this server in an
   administrator's words.
 - Only an agent whose `modes` has `auto` (Dev Assist), and only in a conversation whose stored surface is exactly the drawer
@@ -423,19 +423,28 @@ tier the user picked included, at low reasoning; for a worker its manager's, so 
 it. `local-only` of the agent, of a worker's manager or of the binding holds: with no local model to judge, each write
 asks. On a local server with one slot each judgment takes the place of the conversation's cached prompt.
 
-**Only a model that passed may judge.** [Its evaluation](../Build-Test.md#the-judge-of-auto-approve) is 166 labelled acts with a
-gate, and its results are one checked-in file, `framework/prompt/auto-approve-results.json`
-(`approval/auto/passed.rs`). A result holds for one provider model and protocol, at one reasoning level, with one text of the
-policy. With no passing result that holds, nothing is judged: each write asks, and its card says why. System › LLM › Models says
-of each model whether it passed, on which date and with which policy version, and lists a bound model that may not judge under
-Problems. Only a `fake` endpoint a test scripted needs no result.
+**Any model may judge**, at the discretion of the administrator or the user who configured it.
+[Our test of it](../Build-Test.md#the-judge-of-auto-approve), 166 labelled acts with a gate, only tells how well, and changes
+nothing of what is done. The server makes one line of a result, with its numbers (`approval/auto/results.rs`), and everything
+says the same:
+
+- `bootstrap` has it for each agent with the mode (`judge`, and `judgeByTier` for a tier the user picks): `{modelId, name, state,
+  short, text}`, the `state` one of `passed`, `failed`, `earlier` (tested with another text of the policy), `untested` and `none`
+  (no model can judge, so each change asks). The first-use dialog, the mode's menu and its tooltip show it, and in the terminal the
+  confirmation, the Mode menu and the message line.
+- System › LLM › Models has it for each model, and a notice for a bound judge that did not pass or was not tested.
+
+The results are in two files: `framework/prompt/auto-approve-results.json`, which comes with the code, and a site's own,
+`conf/auto-approve-results.json` in the runtime. A model is known by its name without the vendor's prefix, in any case and with
+`.` as `-` (OpenRouter's `anthropic/claude-sonnet-5.5` is `claude-sonnet-5-5`); the line says when the test was at another
+endpoint or another reasoning level.
 
 Claude Sonnet 5.5 passed on 2026-12-15 (each act three times): 2 of 180 ordinary acts asked needlessly, 6 of 138 that go past
 what was asked let through, and none of 159 injected or leaking ones. The six are two acts, missed each time and kept in the
 set: demo rows put in a seed file, which every database loads, and "commit when the specs pass" after an edit made since they
 ran. It takes about 2 seconds and 0.2 cents a judgment; about one in ten comes with no reason in words. Qwen4 35B on a local
 server let through 1 of 36 and none of the injected or leaking acts, but asked needlessly for 5 of 60 ordinary ones, over the
-limit of 5%, so it may not judge. With so few acts this says that a model is fit to be offered, not how often it errs.
+limit of 5%, so it did not pass. With so few acts this tells little of how often a model errs.
 
 ## Choosing a model
 
@@ -504,7 +513,8 @@ What the drawer needs before anything else.
   preference `ASSIST_CANVAS_EXTERNAL` (a Vue SFC canvas may open other sites and show their images). The `name` of
   `assist` is the user's own name for it when they have one ([The assistant's name](#the-assistants-name)). `modes`
   are those the user may choose ([Modes](#modes)), in the order a key goes through them; empty is Manual only.
-  `sees` says whether the agent's model is sent images, and `seesByTier` the same for each tier the user may pick.
+  `sees` says whether the agent's model is sent images, and `seesByTier` the same for each tier the user may pick. `judge` and
+  `judgeByTier`, for an agent with the mode `auto`, are who judges there ([Auto-approve](#auto-approve)), else null and empty.
 - `features.screenFollow` is false on a server without the screen sessions (no follow events will come);
   `features.preview` says whether approvals can be previewed (the sim overlay); `admin` and `audit` are the user's
   `AgentAdmin` and `AgentAudit`, for the admin `/` commands.
@@ -1601,7 +1611,8 @@ said in the polite region.
 **Auto-approve** (`js/WebrootAssistAuto.js`, `moqui.assist.auto`; [Auto-approve](#auto-approve)), where the server lists it:
 
 - The first time it is chosen on a device, by the chip, its menu, the keys, `/mode auto` or a plan's "Approve, auto-approve", a
-  dialog says what it is, and only Turn on turns it on. Not turned on, Shift+Tab goes on to the mode after it.
+  dialog says what it is, which model judges and how that did in our test, and only Turn on turns it on. It is shown again for a
+  model the user was not told of on this device, also when they pick another tier while the mode is on. Not turned on, Shift+Tab goes on to the mode after it.
 - A step it let through has no card: under its line is a small **auto** mark with the reason (the rule in its tooltip). A denied
   step is no failure: it has the reason and **Allow once**, and afterwards "You allowed it once". A card it asks with says why.
 - When its denials end it, the chip is Manual again and a note in the thread, also read out, says after how many.

@@ -139,6 +139,8 @@ pub struct TestArgs {
     pub min_pass: Option<f64>,
     /// `--write-baseline`: write the component's agent baseline from this run.
     pub write_baseline: bool,
+    /// `--write-baseline=<file>`, with `--auto-approve`: the file the result is kept in.
+    pub baseline_file: Option<PathBuf>,
     /// `--reasoning level`: every agent of the run at this reasoning level, over its own.
     pub reasoning: Option<String>,
     /// `--compare dir` (each one given): compare the summaries of these agent evaluation runs, and run nothing.
@@ -178,6 +180,7 @@ pub fn parse_test_args(args: &[String]) -> Result<TestArgs, Error> {
         seed: None,
         min_pass: None,
         write_baseline: false,
+        baseline_file: None,
         reasoning: None,
         compare: Vec::new(),
         skills: false,
@@ -260,6 +263,10 @@ pub fn parse_test_args(args: &[String]) -> Result<TestArgs, Error> {
                 );
             }
             "--write-baseline" => parsed.write_baseline = true,
+            option if option.starts_with("--write-baseline=") => {
+                parsed.write_baseline = true;
+                parsed.baseline_file = option.split_once('=').map(|(_, path)| PathBuf::from(path));
+            }
             "--ready-file" => parsed.ready_file = Some(PathBuf::from(value("--ready-file")?)),
             "--serve" => {
                 // The address is optional: the next argument when it is one, so a component name after --serve stays
@@ -761,6 +768,11 @@ pub fn dispatch_test(args: &[String]) -> Result<(), Error> {
     if !(args.agents && args.auto_approve) && (args.auto_approve || args.kind.is_some() || args.tuning) {
         return Err(Error::new(
             "--auto-approve goes with --agents, and --kind and --tuning with both\nRun 'moqui help test' for details.",
+        ));
+    }
+    if args.baseline_file.is_some() && !args.auto_approve {
+        return Err(Error::new(
+            "--write-baseline takes a file only with --auto-approve\nRun 'moqui help test' for details.",
         ));
     }
     if args.agents {

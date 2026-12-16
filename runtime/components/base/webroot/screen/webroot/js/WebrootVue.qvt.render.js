@@ -2772,7 +2772,7 @@
               ]))
             }
         } },
-        "m-assist-mode": { hash: "6dfc3ccb", make: function (Vue) {
+        "m-assist-mode": { hash: "94685d67", make: function (Vue) {
             const { toDisplayString: _toDisplayString, createTextVNode: _createTextVNode, resolveComponent: _resolveComponent, withCtx: _withCtx, createVNode: _createVNode, renderList: _renderList, Fragment: _Fragment, openBlock: _openBlock, createElementBlock: _createElementBlock, normalizeClass: _normalizeClass, createBlock: _createBlock, createCommentVNode: _createCommentVNode, resolveDirective: _resolveDirective, withDirectives: _withDirectives, createElementVNode: _createElementVNode } = Vue
 
             return function render(_ctx, _cache) {
@@ -2870,7 +2870,25 @@
                                             _createTextVNode(_toDisplayString(option.note), 1)
                                           ]),
                                           _: 2
-                                        }, 1024)
+                                        }, 1024),
+                                        (option.name === 'auto' && _ctx.judge)
+                                          ? (_openBlock(), _createBlock(_component_q_item_label, {
+                                              key: 0,
+                                              caption: "",
+                                              lines: "2",
+                                              title: _ctx.judge.text,
+                                              "data-assist-judge": _ctx.judge.state
+                                            }, {
+                                              default: _withCtx(() => [
+                                                _createVNode(_component_q_icon, {
+                                                  name: _ctx.judgeIcon,
+                                                  size: "xs"
+                                                }, null, 8, ["name"]),
+                                                _createTextVNode(" " + _toDisplayString(_ctx.judge.name ? _ctx.judge.name + ': ' : '') + _toDisplayString(_ctx.judge.short), 1)
+                                              ]),
+                                              _: 1
+                                            }, 8, ["title", "data-assist-judge"]))
+                                          : _createCommentVNode("", true)
                                       ]),
                                       _: 2
                                     }, 1024),

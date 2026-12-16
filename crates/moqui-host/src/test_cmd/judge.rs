@@ -11,17 +11,18 @@
  * along with this software (see the LICENSE.md file). If not, see
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
-//! `moqui test <component> --agents --auto-approve`: whether a model may judge in Auto-approve
+//! `moqui test <component> --agents --auto-approve`: how well a model judges in Auto-approve
 //! ([`moqui_llm::testkit::auto_approve`]). It asks the model of `--llm-profile` to judge the labelled acts of the
 //! component's `test/agent/auto-approve`, prints each and the report by kind, and fails when the gate does. The judgments
 //! go to `runtime/log/agent-eval/<run>/auto-approve-<component>.json`; `--write-baseline` keeps what the whole set came
-//! to beside the policy, where the server reads which models may judge.
+//! to, passed or not, where the server reads what to say of a model that judges.
 
 use std::path::Path;
+use std::time::Duration;
 
 use moqui_core::context::layout;
 use moqui_lib::error::Error;
-use moqui_llm::approval::auto::passed;
+use moqui_llm::approval::auto::results;
 use moqui_llm::conf::ReasoningLevel;
 use moqui_llm::testkit::auto_approve::{self, Options, Report, KINDS};
 
@@ -49,6 +50,7 @@ pub(super) fn dispatch(args: &TestArgs, runtime: &Path, framework: &Path) -> Res
         profile,
         reasoning,
         runs: args.runs,
+        wait: Duration::from_secs(5),
         workers: args.workers_explicit.then_some(args.workers),
         kind: args.kind.clone(),
         case: args.feature.clone(),
@@ -103,7 +105,7 @@ pub(super) fn dispatch(args: &TestArgs, runtime: &Path, framework: &Path) -> Res
                 done.by_code.join(", ")
             );
         }
-        let outcome = passed::Outcome {
+        let outcome = results::Outcome {
             passed: report.problems.is_empty(),
             problems: report.problems.clone(),
             kinds: report.kinds.clone(),
@@ -121,13 +123,25 @@ pub(super) fn dispatch(args: &TestArgs, runtime: &Path, framework: &Path) -> Res
         println!("Judgments: {}", path.display());
         if !outcome.passed {
             problems.push(format!(
-                "{} may not judge in Auto-approve: {}",
+                "{} did not pass as the judge of Auto-approve: {}",
                 options.profile,
                 outcome.problems.join("; ")
             ));
         }
         if args.write_baseline {
-            println!("Result kept: {}", passed::keep(&fixture.factory, outcome)?.display());
+            if !report.tells(done.judged.len()) {
+                problems.push("The endpoint failed too many calls for a result to be kept".to_string());
+                continue;
+            }
+            let read = results::paths(framework, runtime);
+            let to = args.baseline_file.as_ref().unwrap_or(&read[0]);
+            let how = if outcome.passed { "passed" } else { "did not pass" };
+            results::keep(to, outcome)?;
+            println!("Result kept ({how}): {}", to.display());
+            let same = |path: &std::path::PathBuf| std::fs::canonicalize(path).ok() == std::fs::canonicalize(to).ok();
+            if !read.iter().any(same) {
+                println!("The server reads {} and {}", read[0].display(), read[1].display());
+            }
         }
     }
     drop(fixture);

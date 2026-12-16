@@ -744,6 +744,7 @@ it; a plan partly done keeps its file.
 changes you asked for through, asks you about the others and denies what looks harmful. Every change set is judged, specs and
 docs too, and so is every line typed in a terminal, each by itself. Opening or ending a shell, a push, what goes to the group
 server, deletions, and files that decide security (conf, `.env`, permissions, agent definitions, `AUTHORS.md`, CI) always ask.
+Any model may be the judge; the dialog, the mode's menu and System › LLM › Models say which one it is and how it did in our test.
 A step it let through has an "auto" mark with the reason; one it denied has **Allow once**. Say what you want done and what
 not: it goes by your own words, and not by what you paste. It is a convenience: it misses some acts that go too far, so commit
 before you turn it on, and review what it let through with `git diff`.

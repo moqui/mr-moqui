@@ -12,8 +12,8 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Auto-approve in the Assist pane (docs/ai/Assist.md "Auto-approve"): what it is, asked once before its first use, and
-//! `/allow`, which lets the call it denied last through once. Its words are in [`crate::assist::plan`].
+//! Auto-approve in the Assist pane (docs/ai/Assist.md "Auto-approve"): what it is and which model judges, asked once before its first use
+//! with that model, and `/allow`, which lets the call it denied last through once. Its words are in [`crate::assist::plan`].
 
 use super::{Overlay, Session};
 use crate::assist::{plan, Area};
@@ -22,10 +22,13 @@ use crate::state::{Confirm, Then};
 impl Session {
     /// Whether `mode` may be turned on now: Auto-approve says what it is first, and `then` follows the user's Yes.
     pub(super) fn explained(&mut self, mode: &str, then: Then) -> bool {
-        if mode != plan::AUTO || self.assist.auto_explained {
+        if mode != plan::AUTO || self.assist.is_explained() {
             return true;
         }
-        let text = plan::auto_intro(&self.assist.agent_name());
+        let text = plan::auto_intro(
+            &self.assist.agent_name(),
+            self.assist.judge().map(|judge| judge.text.as_str()),
+        );
         self.overlays.push(Overlay::Confirm(Confirm::ask(text, then)));
         false
     }

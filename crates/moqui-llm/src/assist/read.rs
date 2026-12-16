@@ -129,6 +129,11 @@ pub(super) fn bootstrap(caller: &Caller) -> Answer {
     let any_canvas = agents
         .iter()
         .any(|(agent, _)| !dialects_of(agent).as_array().is_none_or(Vec::is_empty));
+    // what is known of the model that judges, where Auto-approve may be chosen
+    let judged = agents
+        .iter()
+        .any(|(agent, _)| crate::approval::mode::offered(agent).contains(&crate::approval::mode::Mode::Auto));
+    let results = judged.then(|| crate::approval::auto::results::Results::read(&caller.factory));
     let agent_list: Vec<Json> = agents
         .iter()
         .map(|(agent, row)| {
@@ -141,6 +146,15 @@ pub(super) fn bootstrap(caller: &Caller) -> Answer {
             let sees_by_tier: serde_json::Map<String, Json> = usable
                 .iter()
                 .map(|tier| (tier.as_str().to_string(), json!(sees(Some(*tier)))))
+                .collect();
+            let results = results
+                .as_ref()
+                .filter(|_| crate::approval::mode::offered(agent).contains(&crate::approval::mode::Mode::Auto));
+            let judge =
+                |tier| results.map(|results| crate::approval::auto::results::of_agent(results, &registry, agent, tier));
+            let judge_by_tier: serde_json::Map<String, Json> = usable
+                .iter()
+                .filter_map(|tier| Some((tier.as_str().to_string(), judge(Some(*tier))?)))
                 .collect();
             // the user's own name for Assist (crate::name), else the agent's
             let user_name = (agent.agent_id == crate::name::AGENT_ID)
@@ -165,6 +179,9 @@ pub(super) fn bootstrap(caller: &Caller) -> Answer {
                 "startPath": agent.start_path,
                 // the modes the user may choose; empty is Manual only, with no chip
                 "modes": super::mode::names(agent),
+                // who judges in Auto-approve and how it did in our test, by the tier the user picks; null without the mode
+                "judge": judge(None),
+                "judgeByTier": judge_by_tier,
             })
         })
         .collect();

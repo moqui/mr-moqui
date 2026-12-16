@@ -2219,7 +2219,7 @@
             const go = (path) => { assist.vm.setUrl(path); };
             switch (command.name) {
                 case "new": assist.newConversation(); break;
-                case "tier": S().tier = command.arg; note(assist.labels.tier + ": " + command.arg); break;
+                case "tier": S().tier = command.arg; if (assist.auto) assist.auto.tierPicked(); note(assist.labels.tier + ": " + command.arg); break;
                 case "help": note(assist.labels.help + (assist.modes ? assist.modes.help() : "") + (assist.isAdmin() ? " " + assist.labels.adminHelp : "")); break;
                 case "skill": {
                     // an @name loads the skill on the server, after the message (a synthetic skill call)
@@ -3577,7 +3577,7 @@
                     .then((json) => { convo.summarizeNext = !!json.summarizeNext; }, (err) => { st().error = err.errors; });
             },
             showApproval() { if (this.toApproval && this.$refs.thread) this.$refs.thread.firstApproval(); },
-            setTier(tier) { st().tier = tier; },
+            setTier(tier) { st().tier = tier; if (assist.auto) assist.auto.tierPicked(); },
             setAgent(agentId) { if (agentId !== st().agentId) { st().agentId = agentId; assist.newConversation(); } },
             // a page action: its agent in a new conversation on this page, with its suggested prompts
             runPageAction(action) {

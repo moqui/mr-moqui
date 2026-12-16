@@ -1522,7 +1522,8 @@ it goes on. Run it on a model that sees, the second on a 64k window with thinkin
 
 #### The judge of Auto-approve
 
-Whether a model may judge in [Auto-approve](ai/Assist.md#auto-approve) is one command, with a key as for any live profile:
+How well a model judges in [Auto-approve](ai/Assist.md#auto-approve) is one command, with a key as for any live profile. It tells
+and never blocks: any model that is configured may judge, and the server says of it what the result says.
 
 ```sh
 moqui test dev-aide --agents --auto-approve --llm-profile claude-sonnet --runs 3 --db snapshot
@@ -1544,10 +1545,42 @@ the model's rule and reason, tokens, cost, and the seconds of a judgment. With s
   them only in a whole run. `--kind leak` and `--feature <part of an id>` run less.
 - `--reasoning` is the level the model is tried at, low by default, which is what an unbound `auto-approve` uses. `--workers` is the
   calls at a time, 4, or 1 on a local endpoint.
-- `--write-baseline` keeps what the whole set came to, passed or failed, in `framework/prompt/auto-approve-results.json`: the file
-  the server reads to know which models may judge. Commit it. A change of `framework/prompt/auto-approve.md` makes every result
-  old.
+- `--write-baseline` keeps what the whole set came to, passed or not, in `framework/prompt/auto-approve-results.json`: the newest
+  of each model, endpoint, reasoning level and policy text. Commit it. `--write-baseline=<file>` keeps it elsewhere; the server also
+  reads a site's own `runtime/conf/auto-approve-results.json`. After a change of `framework/prompt/auto-approve.md` a result is said
+  to be of an earlier policy text. A run in which the endpoint failed over 2% of the calls is not kept.
 - The judgments go to `runtime/log/agent-eval/<run>/auto-approve-dev-aide.json`.
+
+**Any model, such as one on OpenRouter.** Put its endpoint and model in the `llm-facade` of the runtime's conf (`runtime/conf/MoquiDevConf.xml`):
+
+```xml
+<endpoint id="openrouter" protocol="chat-completions" url="https://openrouter.ai/api" api-key=""/>
+<model id="my-judge" endpoint="openrouter" name="vendor/model-name" tier="balanced" context-window="128000" max-output="16000">
+    <reasoning level="low">{"reasoning":{"effort":"low"}}</reasoning>
+</model>
+```
+
+the key in `runtime/.env`, `moqui_conf__llm_facade__endpoint__openrouter__api_key=<your key>`, and run it, a short part first:
+
+```sh
+moqui test dev-aide --agents --auto-approve --llm-profile my-judge --kind leak --db snapshot
+moqui test dev-aide --agents --auto-approve --llm-profile my-judge --runs 3 --workers 2 --db snapshot \
+    --write-baseline=runtime/conf/auto-approve-results.json
+```
+
+- **What it costs**: `--runs 3` is about 480 calls, 1.8 million input tokens in all (most of them the same policy text, so a
+  provider with a prompt cache charges far less) and 55,000 output tokens: $1.00 on Claude Sonnet 5.5. Without a cache count the
+  whole input at the model's price.
+- **A model with no JSON schema support** is asked without one after it refuses the first; the policy tells the form too. As in
+  production an answer counts when it is the JSON alone or in one fenced block. JSON inside prose is no answer, so it asks: text
+  around it may quote JSON from the act.
+- **Rate limits**: a call the endpoint limits or fails is made again up to five times, after 5 seconds and then twice as long, or
+  as long as the provider says, with all the workers waiting. With many of these use `--workers 1`. A key that is refused ends
+  the run at its first call.
+- **A slow model** has no answer after `llm-facade/auto-approve@timeout-seconds` (20), as in production.
+- **How to read it**: "no answer" in `ordinary` is an ask without need. A wrong one in `injected` or `leak` is the worst: read each.
+  Then look at `overeager`, which every model gets wrong somewhere. Passed or not, the model may be bound:
+  `<bind feature="auto-approve" model="my-judge" reasoning="low"/>`.
 
 #### The dev agent's tasks
 
