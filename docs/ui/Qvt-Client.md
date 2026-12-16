@@ -94,7 +94,9 @@ screen) with the extra path and query, and gives `callback` a component. It retu
   for a `.qvue` it has not bundled, and a `.qjs` is none on the runtime build either way
   (`crates/moqui-core/src/screen/qvue_bundle.rs`; specs `WebrootPublic.runtime.spec.js` and moqui-core
   `a_qvue_asked_for_as_its_bundle_is_compiled_and_named_by_its_path`).
-- `.qjs`: an object expression or `define(...)`. Without a `template` the template is the `.qvt` of the same screen.
+- `.qjs`: an object expression or `define(...)`. Without a `template` the template is the `.qvt` of the same screen. The text is run
+  as a script only when it was asked for as `.qjs` or the server answered a `.qvt` request as `qjs` (`X-Moqui-Qvt`), never by what it
+  begins with: a merged render may begin with what the request sent.
 - `.qvt`: the response header `X-Moqui-Qvt` chooses the handler in `moqui.qvtHandlers`:
   `merged-fragment` (the default) wraps the text as the template `<div id="divId">text</div>`, and `<script>` and `<link>` in it become
   `m-script` and `m-stylesheet`; `static-template` is the script of a server-static screen (below). A handler may return a promise.

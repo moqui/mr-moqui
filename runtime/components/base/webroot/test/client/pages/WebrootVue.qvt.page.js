@@ -357,6 +357,35 @@ test("loadComponent picks the handler from X-Moqui-Qvt and caches by Cache-Contr
     moqui.request = original;
 });
 
+test("a qvt answer that begins with define( is a template, never a script; only a qjs answer is run", async () => {
+    const original = moqui.request;
+    const ran = [];
+    window.mqDefineRan = (where) => ran.push(where);
+    const text = (where) => "define((window.mqDefineRan('" + where + "'), { template: '<i/>' }))";
+    moqui.request = (url) => {
+        if (url.indexOf("/apps/Merged.qvt") === 0) return answer(text("merged"), { "X-Moqui-Qvt": "merged-fragment" });
+        // a merged render sent as it was written (over the stream threshold) has no X-Moqui-Qvt of its own
+        if (url.indexOf("/apps/Streamed.qvt") === 0) return answer(text("streamed"), {});
+        if (url.indexOf("/apps/Answered.qvt") === 0) return answer(text("answered"), { "X-Moqui-Qvt": "qjs" });
+        return answer(text("qjs"));
+    };
+    const load = (info) => new Promise((resolve) => moqui.loadComponent(info, resolve, "id3"));
+    try {
+        const merged = await load({ path: "/apps/Merged" });
+        assert.equal(merged.template, '<div id="id3">' + text("merged") + "</div>");
+        const streamed = await load("/apps/Streamed.qvt");
+        assert.equal(streamed.template, '<div id="id3">' + text("streamed") + "</div>");
+        assert.deepEqual(ran, []);
+        // a real JS module still runs: asked for as .qjs, or a .qvt the server answered as qjs
+        assert.equal((await load({ path: "/apps/Module", renderModes: ["qjs"] })).template, "<i/>");
+        assert.equal((await load("/apps/Answered")).template, "<i/>");
+        assert.deepEqual(ran, ["qjs", "answered"]);
+    } finally {
+        moqui.request = original;
+        delete window.mqDefineRan;
+    }
+});
+
 test("a message list notifies once for each item and says whether it did", () => {
     const seen = [];
     moqui.webrootVue = { $q: { notify: (options) => seen.push(options) }, addNotify() {} };

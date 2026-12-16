@@ -1348,7 +1348,10 @@
             }
             if (kind === vueExt) {
                 done(markRaw(moqui.parseVue(text, addStyle)), cacheable || staticComponent);
-            } else if (kind === jsExt || text.slice(0, 7) === "define(") {
+            } else if (kind === jsExt) {
+                // a script only when it was asked for as .qjs or the server answered a .qvt request as qjs (X-Moqui-Qvt):
+                // never by its text, since a merged render may begin with what the request sent, and one sent as it was
+                // written has no X-Moqui-Qvt
                 const comp = markRaw(moqui.evalComponentJs(text));
                 // a companion without its template takes the screen's qvt, which may be a merge for this request
                 if (comp.template) done(comp, cacheable || staticComponent);
