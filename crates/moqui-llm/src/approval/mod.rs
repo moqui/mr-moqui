@@ -716,6 +716,7 @@ pub fn request(ctx: &mut TurnContext<'_>, request: &ApprovalRequest) -> Requeste
     }
     if let Some(document) = &request.document {
         snapshot["document"] = serde_json::to_value(document).unwrap_or(Json::Null);
+        // approving it lets the agent go on
         snapshot["grants"] = json!(grant::offered_on(ctx.surface) && !document.audience.unknown);
     }
     let auto_preview = match request.preview {
@@ -908,6 +909,12 @@ fn deny(
     let (Some(run), Ok(approval_id)) = (ctx.run, new_id()) else {
         return refused();
     };
+    let mut snapshot = json!({"summary": what, "changes": request.changes});
+    if request.target_kind == TargetKind::ScreenTool {
+        // what the call is checked against as it runs, should the user allow it once
+        snapshot["screenTool"] = request.snapshot.clone();
+        snapshot["document"] = serde_json::to_value(&request.document).unwrap_or(Json::Null);
+    }
     let limits = crate::facade(factory).conf().auto_approve.clone();
     let holder = ctx.events.holder().clone();
     let tool_call_id = ctx.call.tool_call_id.clone();
@@ -929,10 +936,7 @@ fn deny(
                     ("targetName", &request.target_name),
                     ("argumentsJson", &request.args.to_string()),
                     ("argumentsHash", hash),
-                    (
-                        "snapshotJson",
-                        &json!({"summary": what, "changes": request.changes}).to_string(),
-                    ),
+                    ("snapshotJson", &snapshot.to_string()),
                     ("statusId", ApprovalStatus::Rejected.status_id()),
                     ("decisionChannel", Channel::Auto.as_str()),
                 ] {

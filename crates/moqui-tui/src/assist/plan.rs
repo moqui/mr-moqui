@@ -86,6 +86,10 @@ pub enum Command {
     Mode(String),
     /// `/allow`: the call Auto-approve denied last, once.
     Allow,
+    /// `/back`: the last call of a screen's tool, taken back.
+    Back,
+    /// `/grants`: the documents the agent may change without asking, and their end.
+    Grants,
     New,
     Help,
 }
@@ -100,6 +104,8 @@ impl Command {
             "plan" => Some(Command::Plan(argument)),
             "mode" => Some(Command::Mode(argument.to_lowercase())),
             "allow" => Some(Command::Allow),
+            "back" => Some(Command::Back),
+            "grants" => Some(Command::Grants),
             "new" => Some(Command::New),
             "help" => Some(Command::Help),
             _ => None,
@@ -119,7 +125,7 @@ pub fn help(modes: &[String]) -> String {
         };
         format!("/plan [text] · /mode {} · {allow}", modes.join("|"))
     };
-    format!("{modes}/new · /help")
+    format!("{modes}/back · /grants · /new · /help")
 }
 
 /// The conversation's newest plan, as the server has it.

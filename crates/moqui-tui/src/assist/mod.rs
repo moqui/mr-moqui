@@ -27,6 +27,7 @@ pub(crate) mod draw;
 pub mod plan;
 pub mod settings;
 pub mod state;
+pub mod tool;
 
 pub use state::{Follow, Thread};
 

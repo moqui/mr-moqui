@@ -40,8 +40,8 @@ const BOARD: &str = "moqui.call.CallBoard";
 /// The id field of the pages a call opens as its board.
 const PAGE: &str = "wikiPageId";
 
-/// The longest title and line of readers kept.
-const TEXT_MAX: usize = 300;
+/// The longest title, name and line of readers kept.
+const TEXT_MAX: usize = 200;
 
 /// Someone outside who sees a document.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

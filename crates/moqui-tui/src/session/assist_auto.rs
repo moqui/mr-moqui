@@ -14,6 +14,7 @@
 
 //! Auto-approve in the Assist pane (docs/ai/Assist.md "Auto-approve"): what it is and which model judges, asked once before its first use
 //! with that model, and `/allow`, which lets the call it denied last through once. Its words are in [`crate::assist::plan`].
+//! And what the user may do of a screen's tools: `/back` and `/grants` ([`crate::assist::tool`]).
 
 use super::{Overlay, Session};
 use crate::assist::{plan, Area};
@@ -112,5 +113,74 @@ impl Session {
         );
         let id = self.assist.thread.conversation_id.clone();
         self.read_conversation(&id);
+    }
+
+    /// `/back`: the last call of a screen's tool that can be undone, on a Yes.
+    pub(super) fn ask_to_take_back(&mut self) {
+        match &self.assist.thread.undo {
+            Some((id, line)) => {
+                let text = format!("Take back {line}? What someone changed since stays.");
+                let then = Then::AssistBack(id.clone());
+                self.overlays.push(Overlay::Confirm(Confirm::ask(text, then)));
+            }
+            None => self.set_message("There is nothing to take back here.".to_string(), true),
+        }
+    }
+
+    pub(super) fn take_back(&mut self, tool_call_id: &str) {
+        let params = [("toolCallId".to_string(), tool_call_id.to_string())].into();
+        self.assist_call(&format!("takeBack:{tool_call_id}"), "takeBack", "post", params);
+    }
+
+    /// The call was undone; what its tool left is said.
+    pub(super) fn taken_back(&mut self, value: &serde_json::Value) {
+        let left: Vec<&str> = value["messages"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(serde_json::Value::as_str)
+            .collect();
+        self.set_message(format!("Taken back. {}", left.join(" ")).trim().to_string(), false);
+        let id = self.assist.thread.conversation_id.clone();
+        self.read_conversation(&id);
+    }
+
+    /// `/grants`: the documents the agent may change here without asking.
+    pub(super) fn read_grants(&mut self) {
+        self.call_grants("grants:read", "get", None);
+    }
+
+    pub(super) fn end_grants(&mut self) {
+        self.call_grants("grants:end", "post", Some("all"));
+    }
+
+    fn call_grants(&mut self, lane: &str, method: &str, end: Option<&str>) {
+        let id = self.assist.thread.conversation_id.clone();
+        if id.is_empty() {
+            self.set_message("This conversation has not begun.".to_string(), true);
+            return;
+        }
+        let mut params = std::collections::BTreeMap::from([("conversationId".to_string(), id)]);
+        params.extend(end.map(|end| ("end".to_string(), end.to_string())));
+        self.assist_call(lane, "grants", method, params);
+    }
+
+    pub(super) fn grants_read(&mut self, lane: &str, value: &serde_json::Value) {
+        let titles: Vec<String> = value["grants"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|grant| super::shell::json_text(grant, "title"))
+            .collect();
+        let agent = self.assist.agent_name();
+        if lane == "grants:end" {
+            self.set_message(format!("{agent} asks again before it changes a document."), false);
+        } else if titles.is_empty() {
+            self.set_message(format!("{agent} asks before it changes a document here."), false);
+        } else {
+            let text = crate::assist::tool::grants_text(&agent, &titles);
+            self.overlays
+                .push(Overlay::Confirm(Confirm::ask(text, Then::AssistGrants)));
+        }
     }
 }
