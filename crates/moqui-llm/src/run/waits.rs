@@ -22,6 +22,10 @@
 //! arms the runs that wait in the database ([`sweep`]), so a wait goes on after a restart. In a cluster each node looks,
 //! and the one that has what the run waits on ends the wait, or any once none did for a while.
 //!
+//! A question to the user's page is a pause of the same kind ([`PauseKind::Page`], `tools/page.rs`): it goes out as an
+//! event when the pause commits, the tab's answer ends it ([`answered`]), on whichever node takes it, and the watcher only
+//! ends it when none came in [`PAGE_WAIT`].
+//!
 //! `pauseRef` is the tool's own key of the wait, `@`, and when it began (epoch milliseconds).
 
 use std::collections::HashMap;
@@ -42,6 +46,8 @@ use crate::text_of;
 use crate::tools::live::LiveLine;
 use crate::tools::{self, AgentTool, Pause, PauseKind, Waited};
 
+/// How long the user's page has to answer.
+pub(crate) const PAGE_WAIT: Duration = Duration::from_millis(if cfg!(test) { 1500 } else { 10_000 });
 /// How often a waiting run is looked at.
 const LOOK: Duration = Duration::from_millis(if cfg!(test) { 50 } else { 1000 });
 /// A look that took long is followed by this many times its time, so one wait never keeps the thread busy.
@@ -111,8 +117,37 @@ pub fn pause(ctx: &TurnContext<'_>, key: &str) -> Option<Pause> {
     })
 }
 
+/// The pause of a call that asks the user's page (`key` as the tool names it, no `@`): the event `event_type` carries
+/// `payload` to the tab once the pause is committed, with the pause's reference as its `requestId`.
+pub fn ask_page(key: &str, event_type: &str, mut payload: Json) -> Pause {
+    let reference = format!("{key}@{}", now_millis());
+    payload["requestId"] = json!(reference);
+    Pause {
+        kind: PauseKind::Page,
+        reference,
+        expires: None,
+        event: Some((event_type.to_string(), payload)),
+    }
+}
+
+/// The user's page answered what `reference` asked for `run_id`: the run goes on with `found`. False when it waits for it
+/// no more: it was answered, the user wrote, the time was over, or the run ended.
+pub(crate) fn answered(
+    factory: &Arc<ExecutionContextFactory>,
+    facade: &EntityFacade,
+    run_id: &str,
+    reference: &str,
+    found: &Json,
+) -> Result<bool, Error> {
+    let end = end(facade, run_id, reference, Why::Over, found)?;
+    if end != End::Not {
+        super::resume_paused(factory, facade, run_id)?;
+    }
+    Ok(end == End::Now)
+}
+
 /// A `pauseRef` in its parts: the tool's key, and when the wait began.
-fn parts(reference: &str) -> (&str, i64) {
+pub(crate) fn parts(reference: &str) -> (&str, i64) {
     match reference.rsplit_once('@') {
         Some((key, began)) => (key, began.parse().unwrap_or(0)),
         None => (reference, 0),
@@ -173,9 +208,19 @@ impl Ended {
     }
 }
 
+/// What [`end`] came to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum End {
+    /// The run waits on it no more.
+    Not,
+    /// It ended before, and the run has not gone on yet.
+    Before,
+    Now,
+}
+
 /// End the wait of `run` that `reference` names, when the run still waits on it, with why and what was found: the input
-/// is stored once, in the transaction that reads the run's row. False when the run waits on it no more.
-fn end(facade: &EntityFacade, run_id: &str, reference: &str, why: Why, found: &Json) -> Result<bool, Error> {
+/// is stored once, in the transaction that reads the run's row.
+fn end(facade: &EntityFacade, run_id: &str, reference: &str, why: Why, found: &Json) -> Result<End, Error> {
     super::in_tx(facade, || {
         let row = facade
             .find(RUN)?
@@ -184,24 +229,26 @@ fn end(facade: &EntityFacade, run_id: &str, reference: &str, why: Why, found: &J
             .disable_authz()
             .one()?;
         let Some(run) = row.as_ref().map(RunRow::of).filter(|run| waits_on(run, reference)) else {
-            return Ok(false);
+            return Ok(End::Not);
         };
         if step::open_inputs(facade, run_id)?
             .iter()
             .any(|input| input.kind == "wait")
         {
-            return Ok(true);
+            return Ok(End::Before);
         }
         let (key, began) = parts(reference);
         let data = json!({"wait": key, "why": why.code(), "found": found,
             "seconds": (now_millis() - began).max(0) / 1000});
         super::add_input(facade, run_id, &run.user_id, "AgikWait", "", Some(&data), None)?;
-        Ok(true)
+        Ok(End::Now)
     })
 }
 
 fn waits_on(run: &RunRow, reference: &str) -> bool {
-    run.state.is_paused() && run.pause_kind == Some(PauseKind::Wait) && run.pause_ref.as_deref() == Some(reference)
+    run.state.is_paused()
+        && run.pause_kind.is_some_and(PauseKind::goes_on_alone)
+        && run.pause_ref.as_deref() == Some(reference)
 }
 
 /// A run that just paused, in the transaction that paused it: a message its user sent while the tool waited in place, or
@@ -217,7 +264,7 @@ pub(super) fn paused(facade: &EntityFacade, run: &RunRow) -> Result<(), Error> {
 /// the call's result. A wait that ended is left as it is.
 pub(super) fn end_for_message(facade: &EntityFacade, run: &RunRow) -> Result<(), Error> {
     match &run.pause_ref {
-        Some(reference) if run.pause_kind == Some(PauseKind::Wait) => {
+        Some(reference) if run.pause_kind.is_some_and(PauseKind::goes_on_alone) => {
             end(facade, &run.run_id, reference, Why::Message, &Json::Null).map(|_| ())
         }
         _ => Ok(()),
@@ -264,7 +311,14 @@ pub(crate) fn sweep(factory: &Arc<ExecutionContextFactory>) {
             facade
                 .find(RUN)?
                 .eq("statusId", Value::string(RunState::InputRequired.status_id()))
-                .eq("pauseKindEnumId", Value::string(PauseKind::Wait.enum_id()))
+                .condition(Condition::is_in(
+                    "pauseKindEnumId",
+                    PauseKind::ALL
+                        .into_iter()
+                        .filter(|kind| kind.goes_on_alone())
+                        .map(|kind| Value::string(kind.enum_id()))
+                        .collect(),
+                ))
                 .condition(Condition::is_null("externalHarnessId"))
                 .order_by("runId", false)
                 .limit(super::lease::SWEEP_MAX)
@@ -379,7 +433,7 @@ fn look(
     let reference = waiting.reference.clone();
     let go_on = |why: Why, found: &Json| -> Result<Option<Duration>, Error> {
         quietly(|| {
-            if end(&facade, run_id, &reference, why, found)? {
+            if end(&facade, run_id, &reference, why, found)? != End::Not {
                 super::resume_paused(factory, &facade, run_id)?;
             }
             Ok(None)
@@ -395,6 +449,13 @@ fn look(
     // one that ended already is the input to go on with
     if quietly(|| step::open_inputs(&facade, run_id))?.iter().any(ends_wait) {
         return go_on(Why::Message, &Json::Null);
+    }
+    if run.pause_kind == Some(PauseKind::Page) {
+        let waited = Duration::from_millis(u64::try_from(now_millis() - parts(&reference).1).unwrap_or(0));
+        return match PAGE_WAIT.checked_sub(waited) {
+            Some(left) if !left.is_zero() => Ok(Some(left.min(LOOK))),
+            _ => go_on(Why::Time, &Json::Null),
+        };
     }
     if waiting.call.is_none() {
         waiting.call = Some(quietly(|| read_call(factory, &facade, &run))?);

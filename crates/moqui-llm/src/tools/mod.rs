@@ -42,6 +42,7 @@ pub mod format;
 pub mod lazy;
 pub mod live;
 pub mod mcp_client;
+pub mod page;
 pub mod plan;
 mod plan_try;
 pub mod present;
@@ -152,6 +153,9 @@ pub mod caps {
     /// An MCP client may start and direct a presenter itself (the `present` tool): the host's presenter hooks say this
     /// node can ([`crate::presenter::controls`]).
     pub const PRESENT: &str = "presenter.control";
+    /// The tab that follows the conversation answers for its page ([`page`]): a drawer whose client says so with its
+    /// turn (`pageView`).
+    pub const PAGE: &str = "page";
     /// The user may turn Plan on ([`crate::approval::mode`]): the agent may present a plan (`present_plan`), in every
     /// mode, so its tool list does not change with the mode.
     pub const PLAN: &str = "plan";
@@ -380,10 +384,12 @@ pub enum PauseKind {
     Worker,
     /// Something outside the run that goes on by itself, as a command in a terminal ([`crate::run::waits`]).
     Wait,
+    /// The tab the user works in, asked for something of its page ([`page`]): a few seconds at most.
+    Page,
 }
 
 impl PauseKind {
-    pub const ALL: [PauseKind; 8] = [
+    pub const ALL: [PauseKind; 9] = [
         PauseKind::Approval,
         PauseKind::Question,
         PauseKind::Handoff,
@@ -392,6 +398,7 @@ impl PauseKind {
         PauseKind::Budget,
         PauseKind::Worker,
         PauseKind::Wait,
+        PauseKind::Page,
     ];
 
     pub fn enum_id(self) -> &'static str {
@@ -404,11 +411,18 @@ impl PauseKind {
             PauseKind::Budget => "AgpsBudget",
             PauseKind::Worker => "AgpsWorker",
             PauseKind::Wait => "AgpsWait",
+            PauseKind::Page => "AgpsPage",
         }
     }
 
     pub fn from_enum_id(enum_id: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|kind| kind.enum_id() == enum_id)
+    }
+
+    /// Whether the run goes on by itself, with no one to decide or answer: its watcher ends the pause
+    /// ([`crate::run::waits`]).
+    pub fn goes_on_alone(self) -> bool {
+        matches!(self, PauseKind::Wait | PauseKind::Page)
     }
 
     /// An authentication need is AuthRequired; the rest are InputRequired.

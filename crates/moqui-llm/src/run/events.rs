@@ -110,12 +110,15 @@ pub fn stored_after(facade: &EntityFacade, run_id: &str, after: i64, limit: i64)
 }
 
 /// Whether an event ends what a stream follows: the run is done (`run.done`, after the end's `run.state`), or waits
-/// for its user. A run that waits on a command (`Wait`) goes on by itself, and its last line comes meanwhile.
+/// for its user. A run that waits on a command or on its user's page goes on by itself.
 pub fn ends_stream(event_type: &str, payload: &Json) -> bool {
     match event_type {
         "run.done" => true,
         "run.state" => {
-            payload["pauseKind"] != PauseKind::Wait.enum_id()
+            !payload["pauseKind"]
+                .as_str()
+                .and_then(PauseKind::from_enum_id)
+                .is_some_and(PauseKind::goes_on_alone)
                 && payload
                     .get("state")
                     .and_then(Json::as_str)

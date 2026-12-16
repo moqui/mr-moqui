@@ -97,7 +97,7 @@ pub(super) fn decider_ticket(caller: &Caller, params: &Params) -> Answer {
 }
 
 /// The state of the `state` parameter, if any, with the conf's secret keys dropped.
-fn state_of(caller: &Caller, params: &Params) -> Option<DrawerState> {
+pub(super) fn state_of(caller: &Caller, params: &Params) -> Option<DrawerState> {
     let extra = crate::facade(&caller.factory).conf().content_log.redact_keys.clone();
     params.json("state").map(|value| DrawerState::of(&value, &extra))
 }
@@ -159,7 +159,7 @@ fn claim_follow_if(
 
 /// Bring the conversation's screen to the user's page; a failure is logged and the call goes on (the session reopens
 /// from the kept state next time).
-fn sync(caller: &Caller, conversation_id: &str, state: &DrawerState) {
+pub(super) fn sync(caller: &Caller, conversation_id: &str, state: &DrawerState) {
     let Some(browser) = state.browser_state() else {
         return;
     };
@@ -427,6 +427,7 @@ pub(super) fn turn(caller: &Caller, params: &Params) -> Answer {
         mode,
         shown_mode,
         said: said_of(params, &text),
+        extra_caps: super::page::turn_caps(params, surface),
         ..StartRequest::default()
     };
     // a turn refused (the tarpit, a bad conversation) moves neither follow nor the page; one taken makes the tab the follow
@@ -605,6 +606,7 @@ pub(super) fn retry(caller: &Caller, params: &Params) -> Answer {
         defer_submit: true,
         shown_mode,
         said: stored.get(approval::auto::shown::SAID).cloned(),
+        extra_caps: super::page::turn_caps(params, surface),
         ..StartRequest::default()
     };
     let started = start(caller, &request)?;

@@ -449,9 +449,9 @@ impl RunRow {
         self.run_as_user_id.as_deref().unwrap_or(&self.user_id)
     }
 
-    /// Whether it is paused for someone, and not for a command that ends by itself.
+    /// Whether it is paused for someone, and not for what ends by itself (a command, its user's page).
     pub fn waits_for_user(&self) -> bool {
-        self.state.is_paused() && self.pause_kind != Some(PauseKind::Wait)
+        self.state.is_paused() && !self.pause_kind.is_some_and(PauseKind::goes_on_alone)
     }
 }
 
@@ -1366,7 +1366,7 @@ pub fn submit_input(
             ));
         }
         // its watcher alone says what it waited on (run/waits.rs); the user writes a message
-        if run.state.is_paused() && run.pause_kind == Some(PauseKind::Wait) && kind != "message" {
+        if run.state.is_paused() && run.pause_kind.is_some_and(PauseKind::goes_on_alone) && kind != "message" {
             return Err(crate::refused(
                 moqui_core::context::ErrorKind::Conflict,
                 format!("agent run {run_id} does not wait for an answer"),
@@ -1756,7 +1756,7 @@ pub(crate) fn transition(
             hold: change.hold,
             ..Change::reason("canceled")
         };
-        let waits = change.pause.as_ref().map(|pause| pause.kind).or(run.pause_kind) == Some(PauseKind::Wait);
+        let pausing = change.pause.as_ref().map(|pause| pause.kind).or(run.pause_kind);
         let (to, change) = if to.is_paused() && run.cancel_requested {
             (RunState::Canceled, &stopped)
         } else {
@@ -1819,7 +1819,7 @@ pub(crate) fn transition(
         row.update(facade)?;
         if to.is_terminal() {
             clear_active(facade, &run.conversation_id, run_id)?;
-            if waits {
+            if pausing == Some(PauseKind::Wait) {
                 step::close_waiting_call(facade, &run, sink)?;
             }
             step::close_open_calls(facade, run_id, sink)?;
@@ -1830,12 +1830,12 @@ pub(crate) fn transition(
         }
         // a worker that waits on the user: its manager's conversation shows the card
         if to.is_paused() {
-            if waits {
+            if pausing.is_some_and(PauseKind::goes_on_alone) {
                 waits::paused(facade, &RunRow::of(&row))?;
             }
             if let (Some(parent), Some(pause)) = (
                 text_of(&row, "parentRunId"),
-                change.pause.as_ref().filter(|pause| pause.kind != PauseKind::Wait),
+                change.pause.as_ref().filter(|pause| !pause.kind.goes_on_alone()),
             ) {
                 workers::after_pause(facade, sink.factory(), run_id, parent, pause.kind.enum_id());
             }

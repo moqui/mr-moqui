@@ -3296,7 +3296,7 @@ impl Turn {
             self.sink.emit(event_type, payload.clone());
         }
         let to = crate::approval::pause_state(pause.kind, self.run.surface);
-        let waits_on = (pause.kind == tools::PauseKind::Wait).then(|| pause.reference.clone());
+        let waits_on = pause.kind.goes_on_alone().then(|| pause.reference.clone());
         quietly(|| {
             transition(
                 &facade,

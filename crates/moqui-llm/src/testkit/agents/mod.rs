@@ -633,7 +633,7 @@ impl TaskJob<'_> {
                         None => Err("the run waits for an approval the task has no scripted answer for".to_string()),
                     },
                     // it goes on by itself
-                    Some(PauseKind::Wait) if Instant::now() < deadline => {
+                    Some(PauseKind::Wait | PauseKind::Page) if Instant::now() < deadline => {
                         std::thread::sleep(Duration::from_millis(200));
                         Ok(())
                     }

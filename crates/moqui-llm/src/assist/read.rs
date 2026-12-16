@@ -71,6 +71,7 @@ pub(super) fn pause_code(kind: PauseKind) -> &'static str {
         PauseKind::Budget => "budget",
         PauseKind::Worker => "worker",
         PauseKind::Wait => "wait",
+        PauseKind::Page => "page",
     }
 }
 
@@ -1070,11 +1071,11 @@ pub(super) fn tasks(caller: &Caller) -> Answer {
     let failed = recent(vec![RunState::Failed], Some(now - 7 * 86_400_000), 20)?;
     let done = recent(vec![RunState::Completed], Some(now - 86_400_000), 20)?;
     let waiting_runs = recent(vec![RunState::InputRequired, RunState::AuthRequired], None, 100)?;
-    // one that waits for a command goes on by itself: it is at work
+    // one that waits for a command or the user's page goes on by itself: it is at work
     let commands: Vec<&EntityValue> = waiting_runs
         .values()
         .iter()
-        .filter(|row| RunRow::of(row).pause_kind == Some(PauseKind::Wait))
+        .filter(|row| RunRow::of(row).pause_kind.is_some_and(PauseKind::goes_on_alone))
         .collect();
 
     let mut run_ids: Vec<String> = Vec::new();

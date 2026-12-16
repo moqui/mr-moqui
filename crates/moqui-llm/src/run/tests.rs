@@ -33,6 +33,10 @@ use moqui_core::entity::EntityFacade;
 #[path = "waits_tests.rs"]
 mod waits_tests;
 
+/// The runs that ask the user's page ([`crate::tools::page`]).
+#[path = "page_tests.rs"]
+mod page_tests;
+
 const USER: &str = "run.tester";
 const WAIT: Duration = Duration::from_secs(15);
 

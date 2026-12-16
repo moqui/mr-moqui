@@ -1041,10 +1041,16 @@ fn get_dashboard_totals(_parameters: &Parameters, facade: &EntityFacade) -> Out 
                 Value::string(RunState::AuthRequired.status_id()),
             ],
         ))
-        // one that waits for a command is at work
+        // one that waits for a command or the user's page is at work
         .condition(Condition::or(vec![
             Condition::is_null("pauseKindEnumId"),
-            Condition::not_equals("pauseKindEnumId", Value::string(crate::tools::PauseKind::Wait.enum_id())),
+            Condition::and(
+                crate::tools::PauseKind::ALL
+                    .into_iter()
+                    .filter(|kind| kind.goes_on_alone())
+                    .map(|kind| Condition::not_equals("pauseKindEnumId", Value::string(kind.enum_id())))
+                    .collect(),
+            ),
         ]))
         .count()?;
     Ok(out([
