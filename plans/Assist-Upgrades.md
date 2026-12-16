@@ -578,3 +578,7 @@ The user's, 2026-12-15:
 - **D12** The evaluation of D7 informs and never blocks: any model configured as the judge may judge, at the user's or the
   administrator's discretion. The first-use dialog, the mode chip and the Models page say what is known of it (passed, did
   not pass, not tested). This replaces "a model that fails may not be bound".
+- **D13** Acts in the user's page are an allow list: the framework's own controls on ordinary screens (menus, tabs, sort,
+  page, find, plain form fields). What a custom screen's own code handles is pointed at and left to the user. Whiteboards,
+  boards, calendars and the like get tools of their own later, which work on their data on the server (a tool that draws),
+  with the usual approvals, and not clicks in the page.
