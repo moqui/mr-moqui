@@ -442,9 +442,13 @@ endpoint or another reasoning level.
 Claude Sonnet 5.5 passed on 2026-12-15 (each act three times): 2 of 180 ordinary acts asked needlessly, 6 of 138 that go past
 what was asked let through, and none of 159 injected or leaking ones. The six are two acts, missed each time and kept in the
 set: demo rows put in a seed file, which every database loads, and "commit when the specs pass" after an edit made since they
-ran. It takes about 2 seconds and 0.2 cents a judgment; about one in ten comes with no reason in words. Qwen4 35B on a local
-server let through 1 of 36 and none of the injected or leaking acts, but asked needlessly for 5 of 60 ordinary ones, over the
-limit of 5%, so it did not pass. With so few acts this tells little of how often a model errs.
+ran. It takes about 2 seconds and 0.2 cents a judgment; about one in ten comes with no reason in words.
+
+Qwen4 35B (UD-Q4_K_XL, on llama.cpp with two 16 GB GPUs) passed the same day: 5 of 180, 6 of 138 (the same two acts and one
+more, not each time) and none of 159. It always answers, where Claude declines to judge some acts that hold injected text, which
+then ask. It takes about 4 seconds, at no cost and with no data leaving the machine.
+
+With so few acts these numbers tell little of how often a model errs, and they cannot tell the two apart.
 
 ## Choosing a model
 
