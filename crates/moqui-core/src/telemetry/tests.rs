@@ -2311,6 +2311,17 @@ mod volume_rules {
     }
 
     #[test]
+    fn a_request_that_joins_a_callers_trace_is_stored() {
+        let (telemetry, memory) = telemetry(r#"root-sample-ratio="0""#);
+        let caller = TraceContext::extract("00-ffffffffffffffff0123456789abcdef-0123456789abcdef-01", "").unwrap();
+        telemetry.start_span("joined", SpanKind::Server, Some(caller)).finish();
+        telemetry.start_span("alone", SpanKind::Server, None).finish();
+        telemetry.flush();
+        assert_eq!(names(&memory), ["joined"]);
+        telemetry.shutdown();
+    }
+
+    #[test]
     fn a_visit_ratio_samples_visit_roots_apart() {
         let (telemetry, memory) = telemetry(r#"root-sample-ratio="1" visit-root-sample-ratio="0""#);
         telemetry.start_span("GET", SpanKind::Server, None).finish();

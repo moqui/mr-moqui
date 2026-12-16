@@ -14,7 +14,8 @@
 //!   faster than this is left out.
 //! - **Roots** (`root-sample-ratio`, `visit-root-sample-ratio`): a fast, successful request or job root, or a slow one
 //!   past its full trace, is stored at this ratio, decided from the trace id. A failed root is always stored. A request
-//!   root of a visit uses the visit ratio, as the Visit screens list a visit's requests.
+//!   root of a visit uses the visit ratio, as the Visit screens list a visit's requests. A request root that joins a
+//!   caller's trace (it has a parent span) is stored, as it links that trace across services.
 //!
 //! What a kept root's trace left out is counted on it as `moqui.trace.omitted_spans`.
 

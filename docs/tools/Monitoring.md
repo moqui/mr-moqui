@@ -169,7 +169,8 @@ with an `artifact` override and the receiver limits written out:
     roots past their full trace, decided from the trace id. A failed root is always stored. Request counts read from
     spans are then a sample; the metrics (`http.server.request.duration`, `moqui.job.runs`) count every one.
   - **`visit-root-sample-ratio`** (default `0.1`): the same for a request root of a visit, which Visit List counts and
-    Visit Detail lists: below `1` their counts and lists are a sample. Set `1` to store every one.
+    Visit Detail lists: below `1` their counts and lists are a sample. Set `1` to store every one. A request that
+    joins a caller's trace (an incoming `traceparent`) is always stored, as it links the trace across services.
   - **`kept-trace-interval-seconds`** (default `3600`): a failed or slow trace keeps its child spans only when no trace
     of the same root (kind, name and route with digits ignored, and failed or slow) did within the interval. A later
     one keeps its root and its failed and slow spans with their parents. **`kept-traces-per-hour`** (default `4`)

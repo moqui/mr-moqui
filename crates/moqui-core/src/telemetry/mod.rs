@@ -2057,9 +2057,13 @@ fn worker(shared: Arc<Shared>, receiver: mpsc::Receiver<Command>) {
                             } else {
                                 live.root_sample_ratio
                             };
+                            // a request that joins a caller's trace links that trace across services
+                            let joined = string_field(&document, "kind") == "SERVER"
+                                && !string_field(&document, "parent_span_id").is_empty();
                             let stored = sampled
                                 || failed
                                 || (keep && full)
+                                || joined
                                 || true_field(&document, "moqui.synthetic.check")
                                 || ((mandatory_root || keep) && volume::trace_sampled(&trace, ratio));
                             if let Some(buffer) = buffer {
