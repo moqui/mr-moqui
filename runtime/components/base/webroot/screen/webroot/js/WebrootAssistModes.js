@@ -321,7 +321,7 @@
         fileUrl(file) {
             const agents = (S().bootstrap && S().bootstrap.agents) || [];
             if (!file || !agents.some((agent) => agent.startPath === DEV_PATH)) return null;
-            return ((assist.vm && assist.vm.linkBasePath) || "/qapps") + "/dev/Workspace?file=" + encodeURIComponent(file);
+            return ((assist.vm && assist.vm.linkBasePath) || "/qapps") + "/dev/Workspace?location=" + encodeURIComponent(file);
         },
         fileName(file) { return String(file || "").split("/").slice(-3).join("/"); }
     };

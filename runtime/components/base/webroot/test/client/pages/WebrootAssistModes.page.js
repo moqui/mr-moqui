@@ -289,7 +289,7 @@ test("the plan's card: its text once, what was tried, a button for each mode the
     assert.deepEqual(labels(el, '[data-assist-action="approve"]'), ["Approve, ask for each change", "Approve, auto-approve"]);
     assert.ok(el.querySelector("[data-assist-plan-tried]").textContent.indexOf("run_specs · my-site (32 passed)") > 0);
     assert.deepEqual(labels(el, "[data-assist-plan-steps] li"), ["1.Add the field dueDate", "2.Show it on the order", "3.Test it"]);
-    assert.equal(el.querySelector("[data-assist-plan-file]").getAttribute("href"), "/qapps/dev/Workspace?file=" + encodeURIComponent(CARD.file));
+    assert.equal(el.querySelector("[data-assist-plan-file]").getAttribute("href"), "/qapps/dev/Workspace?location=" + encodeURIComponent(CARD.file));
     answers.decide = () => ({ status: "approved" });
     button(el, "approve").click();
     await settle();

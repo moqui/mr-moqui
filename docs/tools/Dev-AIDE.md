@@ -733,7 +733,7 @@ plan is kept in a `.md` file, which it writes without asking: in `plans/assist/`
 develop that it is about (the framework's checkout too), or `plan/assist/` when that has no `plans/` folder, never over a
 file that was there before. Name another place in a `plan/` or `plans/` folder if you want it there. You can read it, edit
 it and commit it as any file, and a plan you did not decide on in time is there when you say "go on with the plan".
-The plan's card has the plan to read, edit and approve, and links to its file in the Workspace (`dev/Workspace?file=`
+The plan's card has the plan to read, edit and approve, and links to its file in the Workspace (`dev/Workspace?location=`
 with a `component://` location or a path opens any file). Shift+Tab in the message, `/plan` or the chip under it turn
 Plan on ([Assist, The drawer](../ai/Assist.md#the-drawer)).
 When its work is complete Dev Assist deletes the file, with its last change set where it can, unless you ask it to keep
