@@ -79,7 +79,7 @@ function makeUsers() {
     // takes nothing (the worker's sends fail at once; the rows stay)
     for (const deviceId of ["DEVA1", "DEVA2", "DEVA3"]) make("moqui.chat.ChatDevice", {userId: A, deviceId, displayName: "Browser " + deviceId, createdDate: new Date(T0)})
     make("moqui.security.UserLoginKey", {loginKey: "CHAT_SCHED_DEVICE_KEY", userId: A, fromDate: new Date(T0 - 3600000)})
-    make("moqui.security.user.WebPushSubscription", {subscriptionId: "CHAT_SCHED_PUSH", userId: A, pushProviderEnumId: "PushUnified",
+    make("moqui.security.user.WebPushSubscription", {webPushSubscriptionId: "CHAT_SCHED_PUSH", userId: A, pushProviderEnumId: "PushUnified",
         endpoint: "http://127.0.0.1:9/chat-sched", endpointHash: "chat-sched-spec", loginKey: "CHAT_SCHED_DEVICE_KEY", p256dhKey: "x", authSecret: "y"})
 }
 function cleanUp() {
@@ -583,7 +583,7 @@ feature("a reminder at its time: an Activity row, a ChatReminder notification an
         const outbox = () => sys(() => Array.from(ec.entity.find("moqui.chat.PushOutbox").condition({userId: A, kindEnumId: "PokReminder"}).orderBy("pushOutboxId").list()))
         // the push device as it was made: the earlier features' pushes to it failed (its keys are not real) and may have
         // turned it off
-        make("moqui.security.user.WebPushSubscription", {subscriptionId: "CHAT_SCHED_PUSH", userId: A, pushProviderEnumId: "PushUnified", disabledDate: null,
+        make("moqui.security.user.WebPushSubscription", {webPushSubscriptionId: "CHAT_SCHED_PUSH", userId: A, pushProviderEnumId: "PushUnified", disabledDate: null,
             endpoint: "http://127.0.0.1:9/chat-sched", endpointHash: "chat-sched-spec", loginKey: "CHAT_SCHED_DEVICE_KEY", p256dhKey: "x", authSecret: "y"})
         const noticesBefore = notices(A, "ChatReminder")
         const early = job("send#DueReminders")

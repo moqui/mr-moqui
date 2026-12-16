@@ -11,14 +11,14 @@
         base = one('moqui.agent.AgentExperiment', {experimentId: baseId})
         otherOptions = []; compareRows = []; headline = ''
         if (base) {
-            otherOptions = find('moqui.agent.AgentExperiment', {datasetId: base.datasetId}).filter(e => e.experimentId !== baseId)
+            otherOptions = find('moqui.agent.AgentExperiment', {agentDatasetId: base.agentDatasetId}).filter(e => e.experimentId !== baseId)
                 .sort((a, b) => String(b.startedDate).localeCompare(String(a.startedDate))).map(e => ({value: e.experimentId, label: (e.experimentName || e.experimentId) + ' (' + (e.agentId || e.serviceName) + ')'}))
             if (!otherId && otherOptions.length) otherId = otherOptions[0].value
         }
         other = otherId ? one('moqui.agent.AgentExperiment', {experimentId: otherId}) : null
         if (base && other) {
             // the item's mean over trials and scorers; items edited between versions are matched by input
-            const items = {}; for (const i of find('moqui.agent.AgentDatasetItem', {datasetId: base.datasetId})) items[i.itemId] = i
+            const items = {}; for (const i of find('moqui.agent.AgentDatasetItem', {agentDatasetId: base.agentDatasetId})) items[i.itemId] = i
             const means = e => { const m = {}; for (const s of find('moqui.agent.AgentScore', {experimentId: e.experimentId})) { if (s.score == null) continue; const key = items[s.itemId]?.inputText || s.itemId; const v = m[key] = m[key] || {n: 0, sum: 0}; v.n++; v.sum += num(s.score) } return m }
             const a = means(base), b = means(other), keys = [...new Set([...Object.keys(a), ...Object.keys(b)])]
             const mean = v => v ? v.sum / v.n : null

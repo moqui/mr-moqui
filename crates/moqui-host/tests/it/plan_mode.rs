@@ -164,11 +164,11 @@ fn gate() -> crate::common::Gate {
     let data = include_str!("../../../../runtime/components/dev/dev-aide/data/DevAideSecurityData.xml").replace(
         "</entity-facade-xml>",
         &format!(
-            r#"{agent}    <moqui.llm.LlmEndpoint endpointId="{ENDPOINT}" protocol="fake" description="Plan mode fake" isLocal="Y"/>
-    <moqui.llm.LlmModel modelId="{ENDPOINT}" endpointId="{ENDPOINT}" providerModel="fake-1" tier="fast" contextWindow="65536"/>
+            r#"{agent}    <moqui.llm.LlmEndpoint llmEndpointId="{ENDPOINT}" protocol="fake" description="Plan mode fake" isLocal="Y"/>
+    <moqui.llm.LlmModel modelId="{ENDPOINT}" llmEndpointId="{ENDPOINT}" providerModel="fake-1" tier="fast" contextWindow="65536"/>
     <moqui.llm.LlmFeatureBinding featureId="assist" modelId="{ENDPOINT}" reasoningLevel="none"/>
-    <moqui.llm.LlmEndpoint endpointId="{judge}" protocol="fake" description="Auto-approve fake" isLocal="Y"/>
-    <moqui.llm.LlmModel modelId="{judge}" endpointId="{judge}" providerModel="fake-2" tier="fast" contextWindow="65536"/>
+    <moqui.llm.LlmEndpoint llmEndpointId="{judge}" protocol="fake" description="Auto-approve fake" isLocal="Y"/>
+    <moqui.llm.LlmModel modelId="{judge}" llmEndpointId="{judge}" providerModel="fake-2" tier="fast" contextWindow="65536"/>
     <moqui.llm.LlmFeatureBinding featureId="auto-approve" modelId="{judge}" reasoningLevel="low"/>
     <moqui.basic.EnumerationType enumTypeId="PlanType" description="Plan"/>
     <moqui.basic.Enumeration enumId="PLAN_E1" enumTypeId="PlanType" description="Old"/>
@@ -362,7 +362,7 @@ fn plan_files(factory: &Arc<ExecutionContextFactory>, site: &std::path::Path) {
         .unwrap()
         .find("moqui.agent.AgentApproval")
         .unwrap()
-        .eq("runId", Value::string(&run_id))
+        .eq("agentRunId", Value::string(&run_id))
         .disable_authz()
         .list()
         .unwrap()
@@ -449,7 +449,7 @@ fn a_plan_is_kept_in_a_file(factory: &Arc<ExecutionContextFactory>, site: &std::
     facade
         .find("moqui.agent.AgentRun")
         .unwrap()
-        .eq("runId", Value::string(&run_id))
+        .eq("agentRunId", Value::string(&run_id))
         .disable_authz()
         .update_all([(
             "pauseExpireDate".to_string(),
@@ -870,7 +870,7 @@ fn an_agent_in_plan_writes_nothing_but_its_plan() {
             "{tool} {arguments} was not refused for Plan: {result}"
         );
     }
-    assert!(rows(&factory, "moqui.agent.AgentApproval", "runId", &run_id).is_empty());
+    assert!(rows(&factory, "moqui.agent.AgentApproval", "agentRunId", &run_id).is_empty());
     assert_eq!(rows(&factory, "moqui.basic.Enumeration", "enumId", "PLAN_E1"), ["Old"]);
     assert!(rows(&factory, "moqui.agent.AgentMemory", "userId", "EX_JOHN_DOE").is_empty());
     let site = gate.runtime.join("components/addon/my-site");

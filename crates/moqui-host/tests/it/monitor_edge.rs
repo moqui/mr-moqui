@@ -117,7 +117,7 @@ fn otlp_keys_partial_success_compression_and_request_context() {
             .unwrap()
             .find("moqui.monitor.IngestKey")
             .unwrap()
-            .eq("keyId", Value::string(key["keyId"].as_str().unwrap()))
+            .eq("ingestKeyId", Value::string(key["keyId"].as_str().unwrap()))
             .one()
             .unwrap()
             .unwrap();
@@ -301,7 +301,7 @@ fn otlp_keys_partial_success_compression_and_request_context() {
         entity
             .find("moqui.monitor.IngestKey")
             .unwrap()
-            .eq("keyId", Value::string(expiring["keyId"].as_str().unwrap()))
+            .eq("ingestKeyId", Value::string(expiring["keyId"].as_str().unwrap()))
             .update_all([("expireDate".into(), Value::I64(now - 1))])
             .unwrap();
     }
@@ -315,7 +315,7 @@ fn otlp_keys_partial_success_compression_and_request_context() {
         entity
             .find("moqui.monitor.IngestKey")
             .unwrap()
-            .eq("keyId", Value::string(expiring["keyId"].as_str().unwrap()))
+            .eq("ingestKeyId", Value::string(expiring["keyId"].as_str().unwrap()))
             .update_all([("expireDate".into(), Value::I64(now + 86_400_000))])
             .unwrap();
         entity
@@ -918,7 +918,7 @@ fn scrape_targets_and_synthetic_checks_write_metrics_and_kept_spans() {
             (
                 "moqui.monitor.ScrapeTarget",
                 vec![
-                    ("targetId", "self".into()),
+                    ("scrapeTargetId", "self".into()),
                     ("url", format!("{base}/metrics?format=prometheus")),
                     ("serviceName", "pulled-self".into()),
                     ("allowPrivateNetwork", "Y".into()),
@@ -928,7 +928,7 @@ fn scrape_targets_and_synthetic_checks_write_metrics_and_kept_spans() {
             (
                 "moqui.monitor.ScrapeTarget",
                 vec![
-                    ("targetId", "gone".into()),
+                    ("scrapeTargetId", "gone".into()),
                     ("url", format!("{base}/no-such-metrics")),
                     ("allowPrivateNetwork", "Y".into()),
                     ("disabled", "N".into()),
@@ -937,7 +937,7 @@ fn scrape_targets_and_synthetic_checks_write_metrics_and_kept_spans() {
             (
                 "moqui.monitor.SyntheticCheck",
                 vec![
-                    ("checkId", "health".into()),
+                    ("syntheticCheckId", "health".into()),
                     ("name", "Health".into()),
                     ("url", format!("{base}/health")),
                     ("allowPrivateNetwork", "Y".into()),
@@ -947,7 +947,7 @@ fn scrape_targets_and_synthetic_checks_write_metrics_and_kept_spans() {
             (
                 "moqui.monitor.SyntheticCheck",
                 vec![
-                    ("checkId", "missing".into()),
+                    ("syntheticCheckId", "missing".into()),
                     ("name", "Missing page".into()),
                     ("url", format!("{base}/no-such-check-page")),
                     ("expectStatus", "200".into()),
@@ -996,7 +996,7 @@ fn scrape_targets_and_synthetic_checks_write_metrics_and_kept_spans() {
             .find("moqui.monitor.ScrapeTarget")
             .unwrap()
             .use_cache(false)
-            .eq("targetId", Value::string("gone"))
+            .eq("scrapeTargetId", Value::string("gone"))
             .one()
             .unwrap()
             .unwrap();
@@ -1004,7 +1004,7 @@ fn scrape_targets_and_synthetic_checks_write_metrics_and_kept_spans() {
             .find("moqui.monitor.SyntheticCheck")
             .unwrap()
             .use_cache(false)
-            .eq("checkId", Value::string("missing"))
+            .eq("syntheticCheckId", Value::string("missing"))
             .one()
             .unwrap()
             .unwrap();
@@ -1012,7 +1012,7 @@ fn scrape_targets_and_synthetic_checks_write_metrics_and_kept_spans() {
             .find("moqui.monitor.SyntheticCheck")
             .unwrap()
             .use_cache(false)
-            .eq("checkId", Value::string("health"))
+            .eq("syntheticCheckId", Value::string("health"))
             .one()
             .unwrap()
             .unwrap();

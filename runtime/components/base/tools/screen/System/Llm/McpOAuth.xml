@@ -28,10 +28,10 @@ along with this software (see the LICENSE.md file). If not, see
         <form-list name="GrantList" list="grantList" skip-form="true" header-dialog="true">
             <entity-find entity-name="moqui.agent.AgentMcpOAuthGrant" list="grantList">
                 <search-form-inputs default-order-by="-approvedDate"/>
-                <select-field field-name="grantId,clientId,userId,accessLevelEnumId,approvedDate,lastUsedDate,refreshExpireDate,revokedDate"/></entity-find>
-            <field name="grantId"><header-field title="Grant"/><default-field><display/></default-field></field>
-            <field name="clientId"><header-field title="Client"><text-find size="10" hide-options="true"/></header-field><default-field>
-                <display-entity entity-name="moqui.agent.AgentMcpOAuthClient" key-field-name="clientId" text="${clientName || clientId}"/></default-field></field>
+                <select-field field-name="mcpOAuthGrantId,mcpOAuthClientId,userId,accessLevelEnumId,approvedDate,lastUsedDate,refreshExpireDate,revokedDate"/></entity-find>
+            <field name="mcpOAuthGrantId"><header-field title="Grant"/><default-field><display/></default-field></field>
+            <field name="mcpOAuthClientId"><header-field title="Client"><text-find size="10" hide-options="true"/></header-field><default-field>
+                <display-entity entity-name="moqui.agent.AgentMcpOAuthClient" key-field-name="mcpOAuthClientId" text="${clientName || mcpOAuthClientId}"/></default-field></field>
             <field name="userId"><header-field title="User"><text-find size="8" hide-options="true"/></header-field><default-field>
                 <display-entity entity-name="moqui.security.UserAccount" key-field-name="userId" text="${username ?? userId}"/></default-field></field>
             <field name="accessLevelEnumId"><header-field title="Access"/><default-field>
@@ -43,7 +43,7 @@ along with this software (see the LICENSE.md file). If not, see
             <field name="revoke"><header-field title=" "/><default-field>
                 <link condition="!revokedDate" url="revokeGrant" text="Revoke" link-type="hidden-form"
                         confirmation="Revoke this grant? The client's access and refresh tokens stop at once.">
-                    <parameter name="grantId"/></link></default-field></field>
+                    <parameter name="grantId" from="mcpOAuthGrantId"/></link></default-field></field>
             <field name="findButton"><header-field title="Find"><submit/></header-field><default-field><display text=" "/></default-field></field>
         </form-list>
 
@@ -51,8 +51,8 @@ along with this software (see the LICENSE.md file). If not, see
         <form-list name="ClientList" list="clientList" skip-form="true" header-dialog="true">
             <entity-find entity-name="moqui.agent.AgentMcpOAuthClient" list="clientList">
                 <search-form-inputs default-order-by="-createdDate"/>
-                <select-field field-name="clientId,clientName,clientIdUrl,redirectUrisJson,createdDate,lastUsedDate,registeredByAddress"/></entity-find>
-            <field name="clientId"><header-field title="Client"/><default-field><display/></default-field></field>
+                <select-field field-name="mcpOAuthClientId,clientName,clientIdUrl,redirectUrisJson,createdDate,lastUsedDate,registeredByAddress"/></entity-find>
+            <field name="mcpOAuthClientId"><header-field title="Client"/><default-field><display/></default-field></field>
             <field name="clientName"><header-field title="Name"><text-find size="10" hide-options="true"/></header-field><default-field><display/></default-field></field>
             <field name="clientIdUrl"><header-field title="Metadata Document"/><default-field><display/></default-field></field>
             <field name="redirectUrisJson"><header-field title="Redirect URIs"/><default-field><display/></default-field></field>
@@ -62,7 +62,7 @@ along with this software (see the LICENSE.md file). If not, see
             <field name="delete"><header-field title=" "/><default-field>
                 <link url="deleteClient" text="Delete" link-type="hidden-form"
                         confirmation="Delete this client and revoke every grant its users gave it?">
-                    <parameter name="clientId"/></link></default-field></field>
+                    <parameter name="clientId" from="mcpOAuthClientId"/></link></default-field></field>
             <field name="findButton"><header-field title="Find"><submit/></header-field><default-field><display text=" "/></default-field></field>
         </form-list>
     </widgets>

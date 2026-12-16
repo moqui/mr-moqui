@@ -89,7 +89,7 @@ fn register(facade: &EntityFacade) -> String {
         facade,
         ROUTE_GROUP,
         &[
-            ("routeGroupId", Value::string("WALLS")),
+            ("deviceRouteGroupId", Value::string("WALLS")),
             ("artifactGroupId", Value::string("WALL_SCREENS")),
             ("parameterName", Value::string("playlistId")),
         ],
@@ -100,9 +100,9 @@ fn register(facade: &EntityFacade) -> String {
         facade,
         DEVICE,
         &[
-            ("deviceId", Value::string("D1")),
+            ("deviceCredentialId", Value::string("D1")),
             ("deviceName", Value::string("Plant wall")),
-            ("routeGroupId", Value::string("WALLS")),
+            ("deviceRouteGroupId", Value::string("WALLS")),
             ("parameterValue", Value::string("OPS")),
             ("displayUserId", Value::string("WALL")),
             ("registrationCodeHash", Value::string(hash)),

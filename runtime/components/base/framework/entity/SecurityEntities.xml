@@ -553,7 +553,7 @@ along with this software (see the LICENSE.md file). If not, see
             (AT_XML_SCREEN_TRANS, location/name) admits that transition. Everything else is refused to a device, and
             what is admitted is still authorized as the display account. A row naming a missing artifact group is
             logged by name when read and left out.</description>
-        <field name="routeGroupId" type="id" is-pk="true"/>
+        <field name="deviceRouteGroupId" type="id" is-pk="true"/>
         <field name="description" type="text-medium"/>
         <field name="ownerName" type="text-short"><description>The owning app, as its capability rows name it</description></field>
         <field name="artifactGroupId" type="id"/>
@@ -580,9 +580,9 @@ along with this software (see the LICENSE.md file). If not, see
             past expireDate, not seen for idleTimeoutMinutes, used from an address outside ipAllowed, or when its
             earlier secret is presented after the rotation's grace (a copy of the cookie is in use: stopReason
             copied); a stopped device is registered again.</description>
-        <field name="deviceId" type="id" is-pk="true"/>
+        <field name="deviceCredentialId" type="id" is-pk="true"/>
         <field name="deviceName" type="text-medium" enable-audit-log="update"/>
-        <field name="routeGroupId" type="id"/>
+        <field name="deviceRouteGroupId" type="id"/>
         <field name="parameterValue" type="text-medium"/>
         <field name="displayUserId" type="id"/>
         <field name="facilityId" type="id"><description>The site the device is at, the owner's record (a Mantle
@@ -914,7 +914,7 @@ along with this software (see the LICENSE.md file). If not, see
             registered as an FCM token is and pushed to as Web Push is. A native app gives its push public key and auth
             secret at register#PushDevice, so what is pushed to it is encrypted to it (RFC 8291) on FCM too. The counts
             and dates after failureCount are the device's push health (the System Push Health screen).</description>
-        <field name="subscriptionId" type="id" is-pk="true"/>
+        <field name="webPushSubscriptionId" type="id" is-pk="true"/>
         <field name="userId" type="id"/>
         <field name="pushProviderEnumId" type="id"><description>PushWeb (Web Push, also when empty), PushFcm or PushUnified</description></field>
         <field name="endpoint" type="text-long"><description>The push service URL (PushWeb, PushUnified) or the FCM
@@ -1191,7 +1191,7 @@ along with this software (see the LICENSE.md file). If not, see
             values are written under it), decrypt-only (until the rewrap moves every value off it; for a signing key, until
             verifyUntilMillis), pending (made, not yet used) or retired. Opened only
             by the server's own code (moqui_core::seal::keyring); a find gives ciphertext.</description>
-        <field name="keyId" type="id" is-pk="true"/>
+        <field name="secretKeyringId" type="id" is-pk="true"/>
         <field name="purpose" type="id"/>
         <field name="generation" type="number-integer"/>
         <field name="state" type="id"/>
@@ -1218,10 +1218,10 @@ along with this software (see the LICENSE.md file). If not, see
     <entity entity-name="SecretKeyringAck" package="moqui.security" runtime="true" use="configuration" cache="never">
         <description>A member's load of a pending keyring version (plans/archive/Sealed-Secrets.md §3.4): written by the member's
             heartbeat once the version opens there, so a cluster's rotation makes it active only when every live member
-            holds it, and dropped once it is active. A row of keyId keyring-protocol.2 is a member's mark, written at each
+            holds it, and dropped once it is active. A row of secretKeyringId keyring-protocol.2 is a member's mark, written at each
             heartbeat, that its build knows a pending rotation: a rotation waits only on members with a fresh one.
             Written and read only by the server's own code (moqui_core::seal::keyring); it holds no key.</description>
-        <field name="keyId" type="id" is-pk="true"/>
+        <field name="secretKeyringId" type="id" is-pk="true"/>
         <field name="instanceId" type="id" is-pk="true"/>
         <field name="ackDate" type="date-time"/>
     </entity>

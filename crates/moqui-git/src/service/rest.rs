@@ -690,7 +690,7 @@ fn retry_job_run(parameters: &Parameters, facade: &EntityFacade) -> Out {
     };
     let of_repository = (|| -> Result<bool, moqui_core::context::Error> {
         let _rows = rows_guard();
-        let Some(job_row) = facade.find(JOB_RUN)?.eq("jobRunId", Value::string(&job)).one()? else {
+        let Some(job_row) = facade.find(JOB_RUN)?.eq("gitJobRunId", Value::string(&job)).one()? else {
             return Ok(false);
         };
         let run = job_row.get("pipelineRunId").map(to_plain_string).unwrap_or_default();

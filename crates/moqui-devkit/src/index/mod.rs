@@ -1325,7 +1325,7 @@ pub fn build_files(
         // a field's summary marks its primary key, and the derived artifacts are known by their origin and parent
         let list = facade
             .find(ARTIFACT)?
-            .select_field("artifactId")
+            .select_field("devArtifactId")
             .select_field("artifactKind")
             .select_field("artifactName")
             .select_field("shortName")
@@ -1996,7 +1996,7 @@ fn write_unowned(facade: &EntityFacade, unowned: &[(String, usize, &ArtifactRow)
         .iter()
         .map(|(_, _, artifact)| Value::string(&artifact.id))
         .collect();
-    delete_in(facade, ARTIFACT, "artifactId", &ids)?;
+    delete_in(facade, ARTIFACT, "devArtifactId", &ids)?;
     let template = facade.make_value(ARTIFACT)?;
     facade.create_values(
         ARTIFACT,
@@ -2274,7 +2274,7 @@ fn write_expanded(factory: &ExecutionContextFactory, facade: &EntityFacade, rewr
     }
     // the declared parameters whose summaries the merge changed
     for (id, summary) in &rewrite.expansion.summaries {
-        if let Some(mut row) = facade.find(ARTIFACT)?.eq("artifactId", Value::string(id)).one()? {
+        if let Some(mut row) = facade.find(ARTIFACT)?.eq("devArtifactId", Value::string(id)).one()? {
             row.set("summary", Value::string(summary));
             row.update(facade)?;
         }
@@ -2425,7 +2425,7 @@ fn write_derived(facade: &EntityFacade, derived: &Derived) -> Result<(), Error> 
             .map(|row| row.id.clone()),
     );
     for id in services {
-        for field in ["artifactId", "parentArtifactId"] {
+        for field in ["devArtifactId", "parentArtifactId"] {
             facade
                 .find(ARTIFACT)?
                 .eq("filePath", Value::string(extract::DERIVED_PATH))
@@ -2602,7 +2602,7 @@ fn insert_artifacts(
             kept.push(Some((path, sequence, artifact)));
         }
     }
-    delete_in(facade, ARTIFACT, "artifactId", &replaced)?;
+    delete_in(facade, ARTIFACT, "devArtifactId", &replaced)?;
     let template = facade.make_value(ARTIFACT)?;
     facade.create_values(
         ARTIFACT,
@@ -2615,7 +2615,7 @@ fn insert_artifacts(
 /// The `DevArtifact` row of `artifact`, the one at `sequence` in the file at `path`.
 fn artifact_value(template: &EntityValue, path: &str, sequence: usize, artifact: &ArtifactRow) -> EntityValue {
     let mut row = template.clone();
-    row.set("artifactId", Value::string(&artifact.id));
+    row.set("devArtifactId", Value::string(&artifact.id));
     row.set("artifactKind", Value::string(&artifact.kind));
     row.set("artifactName", Value::string(&artifact.name));
     row.set("shortName", Value::string(&artifact.short_name));
@@ -3058,7 +3058,7 @@ fn number(row: &EntityValue, field: &str) -> i64 {
 fn artifact_of(row: &EntityValue) -> ArtifactRow {
     let parent = text(row, "parentArtifactId");
     ArtifactRow {
-        id: text(row, "artifactId"),
+        id: text(row, "devArtifactId"),
         kind: text(row, "artifactKind"),
         name: text(row, "artifactName"),
         short_name: text(row, "shortName"),
@@ -3151,7 +3151,7 @@ pub fn find(
     };
     let exact = narrow(facade.find(ARTIFACT)?)
         .condition(Condition::or(vec![
-            Condition::equals("artifactId", Value::string(text_query.trim())),
+            Condition::equals("devArtifactId", Value::string(text_query.trim())),
             Condition::and(vec![
                 Condition::equals("shortName", Value::string(text_query.trim())),
                 Condition::not_equals("artifactKind", Value::string("parameter")),
@@ -3248,7 +3248,7 @@ pub fn describe(factory: &Arc<ExecutionContextFactory>, id: &str) -> Result<Opti
     Ok(facade
         .find(ARTIFACT)?
         .disable_authz()
-        .eq("artifactId", Value::string(id))
+        .eq("devArtifactId", Value::string(id))
         .one()?
         .as_ref()
         .map(artifact_of))
@@ -3321,7 +3321,7 @@ fn artifacts_by_id(facade: &EntityFacade, ids: &BTreeSet<String>) -> Result<Hash
         for row in facade
             .find(ARTIFACT)?
             .disable_authz()
-            .condition(Condition::is_in("artifactId", values))
+            .condition(Condition::is_in("devArtifactId", values))
             .list()?
             .values()
         {
@@ -3409,7 +3409,7 @@ pub fn refs_of_ids_typed(
                 "parentArtifactId",
                 chunk.iter().map(|id| Value::string(*id)).collect(),
             ))
-            .select_field("artifactId")
+            .select_field("devArtifactId")
             .select_field("artifactKind")
             .list()?
             .values()
@@ -3417,7 +3417,7 @@ pub fn refs_of_ids_typed(
             // a data file's records refer to nothing and nothing refers to them: not asked for, one id each
             let kind = text(child, "artifactKind");
             if kind != "record" && (parameters || kind != "parameter") {
-                near_list.push(text(child, "artifactId"));
+                near_list.push(text(child, "devArtifactId"));
             }
         }
     }
@@ -3610,15 +3610,15 @@ fn indexed_transition(facade: &EntityFacade, id: &str) -> Result<String, Error> 
     let found = facade
         .find(ARTIFACT)?
         .disable_authz()
-        .condition(Condition::like("artifactId", Value::string(format!("{id}:%"))))
-        .select_field("artifactId")
-        .order_by("artifactId", false)
+        .condition(Condition::like("devArtifactId", Value::string(format!("{id}:%"))))
+        .select_field("devArtifactId")
+        .order_by("devArtifactId", false)
         .list()?;
     let prefix = format!("{id}:");
     let methods: Vec<String> = found
         .values()
         .iter()
-        .map(|row| text(row, "artifactId"))
+        .map(|row| text(row, "devArtifactId"))
         .filter(|found| found.starts_with(&prefix))
         .collect();
     let any = format!("{id}:any");

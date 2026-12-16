@@ -66,7 +66,7 @@ pub(crate) fn projection_registry(facade: &EntityFacade) -> Registry {
         if field("disabled") == "Y" {
             continue;
         }
-        let code = field("projectionId");
+        let code = field("mapProjectionId");
         // WGS84 and Web Mercator are every reader's own
         if code == "EPSG:4326" || code == "EPSG:3857" {
             continue;

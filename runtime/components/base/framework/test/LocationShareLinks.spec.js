@@ -53,7 +53,7 @@ function partsOf(linkPath) {
 }
 const guestRead = (selector, secret) => as(null, "get#LinkShare", {linkKey: selector, linkSecret: secret})
 const linkRow = shareId =>
-    sys(() => ec.entity.find("moqui.maps.LocationShareAudience").condition({shareId, audienceTypeEnumId: "LsaLink"}).one())
+    sys(() => ec.entity.find("moqui.maps.LocationShareAudience").condition({locationShareId: shareId, audienceTypeEnumId: "LsaLink"}).one())
 const report = (shareId, latitude, longitude) =>
     as(A, "report#Position", {shareId, latitude, longitude, accuracy: "15", observedDate: new Date(shared.now)})
 
@@ -241,11 +241,11 @@ feature("a share for a record keeps the record's end: stored no earlier than the
         })
         const past = as(A, "update#Share", {shareId: made.shareId, thruDate: new Date(shared.now + 3 * HOUR)})
         const within = as(A, "update#Share", {shareId: made.shareId, thruDate: new Date(shared.now + 90 * MINUTE)})
-        const share = sys(() => ec.entity.find("moqui.maps.LocationShare").condition("shareId", made.shareId).one())
+        const share = sys(() => ec.entity.find("moqui.maps.LocationShare").condition("locationShareId", made.shareId).one())
         const stopped = sys(() =>
             ec.service.sync().name(S + "stop#RecordShares").parameters({recordAdapterKey: "specRecord", recordKey: '{"id":"R1"}'}).call()
         )
-        const after = sys(() => ec.entity.find("moqui.maps.LocationShare").condition("shareId", made.shareId).one())
+        const after = sys(() => ec.entity.find("moqui.maps.LocationShare").condition("locationShareId", made.shareId).one())
         return {early, stored, granted, past, within, share, stopped, after}
     },
     then({early, stored, granted, past, within, share, stopped, after}) {

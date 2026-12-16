@@ -431,7 +431,7 @@ fn stored_baseline(
         .one()?;
     if let Some(row) = existing {
         let stats = serde_json::from_str(&field(&row, "statsJson")).unwrap_or_default();
-        return Ok((field(&row, "baselineId"), stats));
+        return Ok((field(&row, "monitorBaselineId"), stats));
     }
     let from = release_time - settings.lookback;
     let stats = stats(
@@ -454,7 +454,7 @@ fn stored_baseline(
     row.set("statsJson", Value::String(serde_json::to_string(&stats).map_err(fail)?));
     row.set("computedDate", stamp(now(ec)));
     row.create(entity)?;
-    Ok((field(&row, "baselineId"), stats))
+    Ok((field(&row, "monitorBaselineId"), stats))
 }
 
 /// What one pass did.
@@ -561,7 +561,7 @@ fn compare_version(
             if verdict
                 .severity
                 .is_some_and(|severity| severity >= settings.incident_severity)
-                && field(&row, "incidentId").is_empty()
+                && field(&row, "monitorIncidentId").is_empty()
             {
                 let scope = causes::Scope {
                     service: service.to_string(),
@@ -642,7 +642,10 @@ fn save_regression(
             row
         }
     };
-    row.set("baselineId", baseline.id.clone().map_or(Value::Null, Value::String));
+    row.set(
+        "monitorBaselineId",
+        baseline.id.clone().map_or(Value::Null, Value::String),
+    );
     row.set("baselineVersion", Value::string(&baseline.version));
     row.set("baselineValue", Value::F64(verdict.baseline_value));
     row.set("candidateValue", Value::F64(verdict.candidate_value));
@@ -869,11 +872,31 @@ pub(crate) fn require_incident() -> Result<String, Error> {
     }
 }
 
+/// The monitor and recovery keys as the answers name them: the fields are named for their entity (K3), and the
+/// screens, the TUI and a deployment controller read the old names.
+const WIRE_NAMES: [(&str, &str); 8] = [
+    ("monitorIncidentId", "incidentId"),
+    ("monitorRegressionId", "regressionId"),
+    ("monitorBaselineId", "baselineId"),
+    ("recoveryActionId", "actionId"),
+    ("recoveryDecisionId", "decisionId"),
+    ("recoveryPolicyId", "policyId"),
+    ("recoveryAdapterId", "adapterId"),
+    ("recoveryControlId", "controlId"),
+];
+
 pub(crate) fn row_json(row: &EntityValue) -> Json {
     let map: serde_json::Map<String, Json> = row
         .fields()
         .iter()
-        .map(|(name, value)| (name.to_string(), moqui_lib::json::to_json(value)))
+        .map(|(name, value)| {
+            let name: &str = name.as_ref();
+            let wire = WIRE_NAMES
+                .iter()
+                .find(|(field, _)| *field == name)
+                .map_or(name, |(_, wire)| wire);
+            (wire.to_string(), moqui_lib::json::to_json(value))
+        })
         .collect();
     Json::Object(map)
 }
@@ -1031,7 +1054,7 @@ fn list_regressions(ec: &ExecutionContext, _: &ServiceInfo<'_>, p: &Parameters) 
     for (parameter, name) in [
         ("serviceName", "serviceName"),
         ("statusId", "statusId"),
-        ("incidentId", "incidentId"),
+        ("incidentId", "monitorIncidentId"),
     ] {
         if let Some(value) = options[parameter].as_str().filter(|value| !value.is_empty()) {
             find = find.eq(name, Value::string(value));
@@ -1056,7 +1079,7 @@ fn update_regression(ec: &ExecutionContext, _: &ServiceInfo<'_>, p: &Parameters)
     let _authz = ec.disable_authz();
     let mut row = entity
         .find(REGRESSION)?
-        .eq("regressionId", Value::string(id))
+        .eq("monitorRegressionId", Value::string(id))
         .one()?
         .ok_or_else(|| fail(format!("no regression {id}")))?;
     row.set("statusId", Value::string(status));

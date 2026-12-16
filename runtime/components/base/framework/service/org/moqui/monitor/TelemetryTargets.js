@@ -9,10 +9,11 @@
 
 const PERMISSION = 'MONITOR_PRIVATE_NETWORK'
 
+// key: the parameter and answer name; field: the stored key, named for its entity (K3)
 const KINDS = {
-    target: { entity: 'moqui.monitor.ScrapeTarget', key: 'targetId',
+    target: { entity: 'moqui.monitor.ScrapeTarget', key: 'targetId', field: 'scrapeTargetId',
         fields: ['url', 'serviceName', 'intervalSeconds', 'timeoutSeconds', 'bearerToken', 'disabled'] },
-    check: { entity: 'moqui.monitor.SyntheticCheck', key: 'checkId',
+    check: { entity: 'moqui.monitor.SyntheticCheck', key: 'checkId', field: 'syntheticCheckId',
         fields: ['name', 'url', 'method', 'expectStatus', 'expectBodyContains', 'intervalSeconds', 'timeoutSeconds', 'disabled'] },
 }
 
@@ -25,7 +26,7 @@ function store(kind, p) {
         ec.message.addError(def.key + ' is required')
         return {}
     }
-    const existing = ec.entity.find(def.entity).condition(def.key, id).useCache(false).one()
+    const existing = ec.entity.find(def.entity).condition(def.field, id).useCache(false).one()
     const flag = p.allowPrivateNetwork == null ? null : String(p.allowPrivateNetwork)
     const before = existing ? (existing.allowPrivateNetwork || '') : ''
     if (!ec.user.hasPermission(PERMISSION)) {
@@ -39,7 +40,7 @@ function store(kind, p) {
         }
     }
     const fields = {}
-    fields[def.key] = id
+    fields[def.field] = id
     for (const name of def.fields) if (p[name] != null) fields[name] = p[name]
     if (flag != null) fields.allowPrivateNetwork = flag === 'Y' ? 'Y' : flag === 'N' ? 'N' : null
     if (existing) {

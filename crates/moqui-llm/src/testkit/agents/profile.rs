@@ -201,7 +201,7 @@ impl Rows {
         // compaction summary, the schema repair), which would take the next recorded reply: the deterministic summary
         let mut fields: Vec<(String, String)> = vec![
             ("modelId".to_string(), REPLAY_MODEL.to_string()),
-            ("endpointId".to_string(), REPLAY_MODEL.to_string()),
+            ("llmEndpointId".to_string(), REPLAY_MODEL.to_string()),
             ("providerModel".to_string(), "replay".to_string()),
             ("sideCalls".to_string(), "N".to_string()),
         ];
@@ -216,13 +216,13 @@ impl Rows {
             .map(|(name, value)| (name.as_str(), value.as_str()))
             .collect();
         quietly(|| {
-            self.save(&facade, ENDPOINT, "endpointId", REPLAY_MODEL)?;
+            self.save(&facade, ENDPOINT, "llmEndpointId", REPLAY_MODEL)?;
             self.save(&facade, MODEL, "modelId", REPLAY_MODEL)?;
             put(
                 &facade,
                 ENDPOINT,
                 &[
-                    ("endpointId", REPLAY_MODEL),
+                    ("llmEndpointId", REPLAY_MODEL),
                     ("protocol", "fake"),
                     ("description", "Agent evaluation replay"),
                     ("isLocal", "Y"),

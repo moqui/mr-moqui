@@ -216,7 +216,7 @@ fn llm_model(facade: &EntityFacade, id: &str) -> Option<(String, String)> {
         .unwrap()
         .map(|row| {
             (
-                crate::text_of(&row, "endpointId").unwrap_or_default(),
+                crate::text_of(&row, "llmEndpointId").unwrap_or_default(),
                 crate::text_of(&row, "providerModel").unwrap_or_default(),
             )
         })
@@ -870,7 +870,7 @@ fn remove_takes_only_files_no_other_model_uses_and_nothing_still_referred_to() {
         "moqui.llm.LlmModel",
         &[
             ("modelId", "stt-family"),
-            ("endpointId", "local"),
+            ("llmEndpointId", "local"),
             ("providerModel", "qwen3-asr"),
         ],
     );

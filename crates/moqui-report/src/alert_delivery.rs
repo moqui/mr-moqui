@@ -680,7 +680,7 @@ fn record(
 fn delivery_json(row: &EntityValue) -> Json {
     let reason = delivery::field(row, "reasonCode");
     json!({
-        "deliveryId": delivery::field(row, "deliveryId"), "definitionId": delivery::field(row, "definitionId"),
+        "deliveryId": delivery::field(row, "alertRecipientDeliveryId"), "definitionId": delivery::field(row, "definitionId"),
         "channel": delivery::field(row, "channel"), "seriesGroupId": delivery::field(row, "groupId"),
         "userId": delivery::field(row, "userId"), "statusId": delivery::field(row, "statusId"),
         "alertState": delivery::field(row, "stateCode"), "reasonCode": reason,
@@ -779,7 +779,7 @@ fn find_alert_deliveries(ec: &ExecutionContext, _: &ServiceInfo<'_>, p: &Paramet
         }
         let rows: Vec<EntityValue> = find
             .order_by("lastAttemptDate", true)
-            .order_by("deliveryId", true)
+            .order_by("alertRecipientDeliveryId", true)
             .list()?
             .iter()
             .cloned()
@@ -811,7 +811,7 @@ fn find_alert_deliveries(ec: &ExecutionContext, _: &ServiceInfo<'_>, p: &Paramet
             .use_cache(false)
             .eq("definitionId", Value::string(id))
             .order_by("userId", false)
-            .order_by("deliveryId", false)
+            .order_by("alertRecipientDeliveryId", false)
             .list()?
             .iter()
         {

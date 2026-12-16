@@ -121,7 +121,7 @@ function packageOf(packageId, fields) {
                 packageId,
                 ownerUserId: OWNER,
                 name: "Spec " + packageId,
-                profileId: PROFILE,
+                mapProfileId: PROFILE,
                 basemapLayerIds: VISIBLE,
                 includePlaces: "N",
                 includeOverlays: "N",
@@ -206,7 +206,7 @@ spec({
             const out = as(null, () => invoke(S + "register#ArchiveLayer", {layerId, resourceLocation}))
             if (!out.applied) throw new Error("MapsPackages setup: " + layerId + " not registered: " + (out.reason || out.error))
         }
-        make("moqui.maps.MapProfile", {profileId: PROFILE, profileName: "Spec packages", basemapLayerId: VISIBLE, externalAccess: "N",
+        make("moqui.maps.MapProfile", {mapProfileId: PROFILE, profileName: "Spec packages", basemapLayerId: VISIBLE, externalAccess: "N",
             allowedOverrides: "basemap", centerLongitude: 40, centerLatitude: 30, zoom: 3, disabled: "N"})
         ec.message.clearErrors()
     },
@@ -227,11 +227,11 @@ spec({
         const del = (entity, field, values) => ec.entity.find(entity).condition(field, "in", values).deleteAll()
         del("moqui.maps.MapPackage", "ownerUserId", [OWNER, OTHER, DISABLED, LOCKED, LOCKED_LONG])
         // the overlay feature's rows, should it stop part way
-        del("moqui.resource.ResourceShare", "shareId", ["MAPS_PKG_SHARE_OVERLAY", "MAPS_PKG_SHARE_PLACES"])
+        del("moqui.resource.ResourceShare", "resourceShareId", ["MAPS_PKG_SHARE_OVERLAY", "MAPS_PKG_SHARE_PLACES"])
         del("moqui.maps.MapOverlay", "ownerUserId", [OWNER, OTHER])
         del("moqui.resource.ResourceDrive", "driveId", ["MAPS_PKG_OWN_DRIVE", "MAPS_PKG_OTHER_DRIVE"])
         del("moqui.service.job.ServiceJobRun", "jobRunId", [FAKE_RUN, QUEUED_RUN, STALLED_RUN])
-        del("moqui.maps.MapProfile", "profileId", [PROFILE])
+        del("moqui.maps.MapProfile", "mapProfileId", [PROFILE])
         del("moqui.maps.MapLayerSource", "layerId", [VISIBLE, HIDDEN])
         del("moqui.maps.MapLayer", "layerId", [VISIBLE, HIDDEN])
         for (const location of [VISIBLE_LOCATION, HIDDEN_LOCATION, UNZIPPED])
@@ -515,7 +515,7 @@ feature("a package holds the owner's places and the overlays they read now, neve
             ["MAPS_PKG_SHARE_OVERLAY", "shared.geojson"],
             ["MAPS_PKG_SHARE_PLACES", "Maps/places.geojson"]
         ])
-            make("moqui.resource.ResourceShare", {shareId, driveId: "MAPS_PKG_OTHER_DRIVE", path, userId: OWNER,
+            make("moqui.resource.ResourceShare", {resourceShareId: shareId, driveId: "MAPS_PKG_OTHER_DRIVE", path, userId: OWNER,
                 permissionEnumId: "RspView", createdByUserId: OTHER, createdDate: ec.user.nowTimestamp})
         const members = (packageId, revision) => {
             const deadline = Date.now() + 10000
@@ -533,14 +533,14 @@ feature("a package holds the owner's places and the overlays they read now, neve
         const first = members(created.packageId, 1)
         // the share revoked: the next build leaves the overlay out
         ec.artifactExecution.disableAuthz()
-        const share = ec.entity.find("moqui.resource.ResourceShare").condition("shareId", "MAPS_PKG_SHARE_OVERLAY").one()
+        const share = ec.entity.find("moqui.resource.ResourceShare").condition("resourceShareId", "MAPS_PKG_SHARE_OVERLAY").one()
         share.set("revokedDate", ec.user.nowTimestamp)
         share.update()
         const updated = as(OWNER, () => invoke(S + "update#Package", {packageId: created.packageId}))
         const second = members(created.packageId, 2)
         as(OWNER, () => invoke(S + "delete#Package", {packageId: created.packageId}))
         ec.artifactExecution.disableAuthz()
-        ec.entity.find("moqui.resource.ResourceShare").condition("shareId", "in", ["MAPS_PKG_SHARE_OVERLAY", "MAPS_PKG_SHARE_PLACES"]).deleteAll()
+        ec.entity.find("moqui.resource.ResourceShare").condition("resourceShareId", "in", ["MAPS_PKG_SHARE_OVERLAY", "MAPS_PKG_SHARE_PLACES"]).deleteAll()
         ec.entity.find("moqui.maps.MapOverlay").condition("overlayId", "in", overlays.map(row => row[0])).deleteAll()
         for (const [, , , root, path] of overlays) removeTree(root + "/" + path)
         ec.entity.find("moqui.resource.ResourceDrive").condition("driveId", "in", ["MAPS_PKG_OWN_DRIVE", "MAPS_PKG_OTHER_DRIVE"]).deleteAll()

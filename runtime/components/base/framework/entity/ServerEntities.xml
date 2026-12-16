@@ -100,7 +100,7 @@ along with this software (see the LICENSE.md file). If not, see
     <entity entity-name="ClusterMessage" package="moqui.server" runtime="true" cache="never" use="nontransactional">
         <description>A cluster topic message too large for a Postgres NOTIFY payload (moqui_conf__cluster_member__transport=notify). The
             NOTIFY carries its id; every member reads the row, and rows past the liveness window are deleted.</description>
-        <field name="messageId" type="id" is-pk="true"/>
+        <field name="clusterMessageId" type="id" is-pk="true"/>
         <field name="topic" type="text-short"/>
         <field name="payload" type="text-very-long"/>
         <field name="createdDate" type="date-time"/>
@@ -634,13 +634,13 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="shareIndex" type="number-integer" is-pk="true"/>
         <field name="holderUserId" type="id"/>
         <field name="holderKeyId" type="id"/>
-        <field name="deliveryId" type="id"/>
+        <field name="vaultDeliveryId" type="id"/>
         <field name="threshold" type="number-integer"/>
         <field name="sentDate" type="date-time"/>
         <field name="confirmedDate" type="date-time"/>
         <field name="confirmation" type="text-medium"/>
         <relationship type="one-nofk" related="moqui.server.instance.AppInstance"/>
-        <index name="INST_RSHARE_DELIVERY"><index-field name="deliveryId"/></index>
+        <index name="INST_RSHARE_DELIVERY"><index-field name="vaultDeliveryId"/></index>
     </entity>
     <entity entity-name="InstanceSealedShare" package="moqui.server.instance" use="nontransactional" cache="never">
         <description>A recovery holder's share sealed to the key a sealed managed instance made for one unseal
@@ -1055,7 +1055,7 @@ along with this software (see the LICENSE.md file). If not, see
             owner's service is called as the caller, under the caller's own authorization
             (call#TargetService). A row naming a service that is not defined, or one without its contract's parameters,
             is logged by name when read and left out.</description>
-        <field name="targetId" type="id" is-pk="true"/>
+        <field name="transferTargetId" type="id" is-pk="true"/>
         <field name="direction" type="text-short"><description>import</description></field>
         <field name="title" type="text-medium"/>
         <field name="description" type="text-medium"/>
@@ -1100,7 +1100,7 @@ along with this software (see the LICENSE.md file). If not, see
             names in requestJson, rowCount, the file's name and the hash of its content, never the content; the record
             of the export, removed after the target's retention), or one import of a target that has no batch of its
             owner's (TransferTarget, targetMode rows), written by
-            org.moqui.admin.DataTransferServices only. For an import: transferId is the import's operation key: the one its caller gave,
+            org.moqui.admin.DataTransferServices only. For an import: transferBatchId is the import's operation key: the one its caller gave,
             or one made of the user, the target, the scope and the content's hash, so the same file staged again answers
             the same batch. scopeKey is the scope the import is for (an organization), userId who staged it: the batch
             and its rows are read by that user, and by a holder of the target's view permission whom the target's scope
@@ -1108,8 +1108,8 @@ along with this software (see the LICENSE.md file). If not, see
             options; inputHash the revision of the last validation, which an apply must name (as its inputFingerprint). state is staged,
             mapped, validated, applying, complete or partial. The staged rows are removed after the target's retention
             (purgedDate), the outcomes kept.</description>
-        <field name="transferId" type="id-long" is-pk="true"/>
-        <field name="targetId" type="id"/>
+        <field name="transferBatchId" type="id-long" is-pk="true"/>
+        <field name="transferTargetId" type="id"/>
         <field name="scopeKey" type="id"/>
         <field name="userId" type="id"/>
         <field name="state" type="text-short"/>
@@ -1123,7 +1123,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="appliedDate" type="date-time"/>
         <field name="completedDate" type="date-time"/>
         <field name="purgedDate" type="date-time"/>
-        <index name="TRANSFER_BATCH_TARGET"><index-field name="targetId"/><index-field name="stagedDate"/></index>
+        <index name="TRANSFER_BATCH_TARGET"><index-field name="transferTargetId"/><index-field name="stagedDate"/></index>
     </entity>
     <entity entity-name="TransferItem" package="moqui.server" cache="never">
         <description>One row of a TransferBatch: what the file held (sourceJson), what validation made of it (previewJson:
@@ -1131,7 +1131,7 @@ along with this software (see the LICENSE.md file). If not, see
             valid, invalid, skipped, applied or failed, with the reason, the owner's reference of what it made
             (resultRef), the operation key its apply carried and the number of attempts. An applied row is never applied
             again.</description>
-        <field name="transferId" type="id-long" is-pk="true"/>
+        <field name="transferBatchId" type="id-long" is-pk="true"/>
         <field name="itemSeqId" type="number-integer" is-pk="true"/>
         <field name="rowNumber" type="number-integer"/>
         <field name="sourceJson" type="text-very-long"/>

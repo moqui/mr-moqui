@@ -456,7 +456,7 @@ fn key_of(factory: &Arc<ExecutionContextFactory>, username: &str, client: Option
             factory,
             "moqui.llm.LlmApiClient",
             &[
-                ("clientId", client_id),
+                ("llmApiClientId", client_id),
                 ("userId", &user_id),
                 ("loginKey", &moqui_core::user::hash_login_key(&key).unwrap()),
                 ("scopes", "gateway"),
@@ -830,7 +830,7 @@ fn the_gateway_passes_calls_through_with_keys_quotas_and_usage_on_postgres() {
                 &factory,
                 "moqui.llm.LlmApiClient",
                 &[
-                    ("clientId", id),
+                    ("llmApiClientId", id),
                     ("userId", "GW_HAL"),
                     ("loginKey", &hal_hash),
                     ("scopes", "gateway"),
@@ -1160,7 +1160,7 @@ fn the_gateway_passes_calls_through_with_keys_quotas_and_usage_on_postgres() {
             &factory,
             "moqui.llm.LlmApiClient",
             &[
-                ("clientId", "GW_CL_ANN_APP"),
+                ("llmApiClientId", "GW_CL_ANN_APP"),
                 ("userId", "GW_ANN"),
                 ("appPasswordId", &id),
                 ("scopes", "gateway"),
@@ -1577,7 +1577,10 @@ fn the_gateway_bounds_a_call_by_its_own_timeout_and_app_passwords_need_a_client(
     let logged = calls(&factory, "GW_ANN");
     let logged = logged.last().unwrap();
     assert_eq!(
-        (field(logged, "endpointId").as_str(), field(logged, "source").as_str()),
+        (
+            field(logged, "llmEndpointId").as_str(),
+            field(logged, "source").as_str()
+        ),
         ("local", "gateway")
     );
     let (status, _, body) = send(

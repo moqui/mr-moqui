@@ -579,7 +579,7 @@ fn claim(ctx: &TurnContext<'_>, entry: &Entry) -> Result<(), ToolError> {
             if let Some(limit) = limit {
                 let before = facade
                     .find(TOOL_CALL)?
-                    .eq("runId", Value::string(&run.run_id))
+                    .eq("agentRunId", Value::string(&run.run_id))
                     .eq("catalogToolName", Value::string(&entry.name))
                     .disable_authz()
                     .list()?

@@ -119,7 +119,7 @@ spec({
             createdDate: ec.user.nowTimestamp
         })
         make("moqui.resource.ResourceShare", {
-            shareId: SHARE,
+            resourceShareId: SHARE,
             driveId: DRIVE,
             path: "maps",
             isDirectory: "Y",
@@ -154,7 +154,7 @@ spec({
             createdDate: ec.user.nowTimestamp
         })
         make("moqui.resource.ResourceShare", {
-            shareId: GIT_SHARE,
+            resourceShareId: GIT_SHARE,
             driveId: GIT_DRIVE,
             path: "maps",
             isDirectory: "Y",
@@ -185,7 +185,7 @@ spec({
         // each layer's source row (MapLayerSource) goes with it
         for (const entity of ["moqui.maps.MapLayerSource", "moqui.maps.MapLayer"])
             del(entity, "layerId", backends.map(backend => backend.layerId))
-        del("moqui.resource.ResourceShare", "shareId", [SHARE, GIT_SHARE])
+        del("moqui.resource.ResourceShare", "resourceShareId", [SHARE, GIT_SHARE])
         del("moqui.resource.ResourceDrive", "driveId", [DRIVE, GIT_DRIVE])
         for (const backend of backends.slice(0, 2))
             try {
@@ -310,7 +310,7 @@ feature("a revoked share of the drive is refused at the next range", {
         sys(() =>
             ec.entity
                 .makeValue("moqui.resource.ResourceShare")
-                .setAll({shareId: SHARE, revokedDate: ec.user.nowTimestamp})
+                .setAll({resourceShareId: SHARE, revokedDate: ec.user.nowTimestamp})
                 .update()
         )
         const revoked = read(drive.layerId, revision, range).status

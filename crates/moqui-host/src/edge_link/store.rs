@@ -212,8 +212,8 @@ pub(crate) fn pair_client(
         }
         let mut used = facade.make_value(PAIRING_CODE)?;
         used.set(
-            "pairingCodeId",
-            row.get("pairingCodeId").cloned().unwrap_or(Value::Null),
+            "edgePairingCodeId",
+            row.get("edgePairingCodeId").cloned().unwrap_or(Value::Null),
         );
         used.set("usedDate", moqui_core::user::now_value());
         used.set("pairedNodeId", Value::string(node));
@@ -500,7 +500,7 @@ pub(crate) fn create_code(factory: &ExecutionContextFactory, valid_minutes: u32)
         row.set("createdByUserId", user.map_or(Value::Null, Value::string));
         row.set("expireDate", moqui_core::user::stamp_value(expire));
         row.create(&facade)?;
-        Ok(text(row.get("pairingCodeId")))
+        Ok(text(row.get("edgePairingCodeId")))
     })?;
     Ok(PairingCode {
         pairing_code_id: id,

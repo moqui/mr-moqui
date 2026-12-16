@@ -277,7 +277,7 @@ fn register_ingest_key(facade: &EntityFacade, instance_id: &str, key: &str) -> R
     }
     let now = moqui_core::user::now_millis();
     let mut row = facade.make_value(INGEST_KEY)?;
-    row.set("keyId", Value::string(&key_id));
+    row.set("ingestKeyId", Value::string(&key_id));
     row.set("source", Value::string(&source));
     row.set("userId", Value::string(&user));
     row.set("createdDate", moqui_core::user::stamp_value(now));
@@ -311,7 +311,7 @@ fn register_scrape_target(facade: &EntityFacade, step: &Step) -> Result<Option<S
     .collect();
     let url = crate::kinds::expand(&template, &values)?;
     let target_id = scrape_target_id(&instance_id);
-    let existing = one(facade, SCRAPE_TARGET, "targetId", &target_id)?;
+    let existing = one(facade, SCRAPE_TARGET, "scrapeTargetId", &target_id)?;
     // a target of that id a person made (it names no instance, or another) is theirs: not taken over
     if let Some(theirs) = existing
         .as_ref()
@@ -326,7 +326,7 @@ fn register_scrape_target(facade: &EntityFacade, step: &Step) -> Result<Option<S
         Some(row) => row.clone(),
         None => {
             let mut row = facade.make_value(SCRAPE_TARGET)?;
-            row.set("targetId", Value::string(&target_id));
+            row.set("scrapeTargetId", Value::string(&target_id));
             row
         }
     };
@@ -369,7 +369,7 @@ pub fn unregister(facade: &EntityFacade, instance_id: &str) -> Vec<String> {
             }
         }
         // only the target the provision made, which names the instance; one a person made of that id stays
-        let target = one(facade, SCRAPE_TARGET, "targetId", &scrape_target_id(instance_id))?
+        let target = one(facade, SCRAPE_TARGET, "scrapeTargetId", &scrape_target_id(instance_id))?
             .filter(|row| field(row, "serviceInstanceId") == instance_id);
         let removed = target.is_some();
         if let Some(target) = target {

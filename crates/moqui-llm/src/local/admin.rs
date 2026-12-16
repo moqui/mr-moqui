@@ -787,7 +787,7 @@ fn ensure_model(
     };
     let mut row = facade.make_value("moqui.llm.LlmModel")?;
     row.set("modelId", Value::string(&model_id));
-    row.set("endpointId", Value::string(endpoint));
+    row.set("llmEndpointId", Value::string(endpoint));
     row.set("providerModel", Value::string(name));
     row.set(
         "description",

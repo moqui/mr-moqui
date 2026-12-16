@@ -66,7 +66,7 @@ function invoke(name, params) {
         return {error: String(e.message || e)}
     }
 }
-const runOf = importId => sys(() => ec.entity.find(IMPORT).condition({importId}).one())
+const runOf = importId => sys(() => ec.entity.find(IMPORT).condition({overtureImportId: importId}).one())
 // The latest release's addresses of a region, its run waited for (at most ten minutes) and activated once the licenses its
 // sources name are acknowledged
 function importRegion(key) {
@@ -81,7 +81,7 @@ function importRegion(key) {
     let activated = null
     if (run.statusId === "OviReview") {
         invoke(S + "acknowledge#OvertureLicense", {themeId: "ADDRESSES", licenses: String(run.newLicenses || "").split(",")})
-        activated = invoke(S + "activate#OvertureImport", {importId: run.importId})
+        activated = invoke(S + "activate#OvertureImport", {importId: run.overtureImportId})
     }
     const reviewed = run.newLicenses || null
     if (activated) run = runOf(started.importId)
@@ -143,7 +143,7 @@ spec({
         if (releases.error || !releases.latest) throw new Error(releases.error || "No Overture release")
         releaseVersion = releases.latest
         sys(() => {
-            const row = ec.entity.find("moqui.maps.OvertureTheme").condition({themeId: "ADDRESSES"}).one()
+            const row = ec.entity.find("moqui.maps.OvertureTheme").condition({overtureThemeId: "ADDRESSES"}).one()
             theme = {licenses: row.licenses, licenseAckUserId: row.licenseAckUserId, licenseAckDate: row.licenseAckDate}
             ec.entity
                 .makeValue("moqui.maps.MapProvider")
@@ -167,12 +167,12 @@ spec({
         for (const regionId of Object.values(regionIds)) if (regionId) invoke(S + "remove#OvertureTheme", {regionId})
         sys(() => {
             for (const regionId of Object.values(regionIds).filter(Boolean)) {
-                const importIds = Array.from(ec.entity.find(IMPORT).condition({regionId}).list()).map(run => run.importId)
+                const importIds = Array.from(ec.entity.find(IMPORT).condition({regionId}).list()).map(run => run.overtureImportId)
                 if (importIds.length)
-                    ec.entity.find("moqui.maps.OvertureAddress").condition("importId", "in", importIds).deleteAll()
+                    ec.entity.find("moqui.maps.OvertureAddress").condition("overtureImportId", "in", importIds).deleteAll()
                 ec.entity.find(IMPORT).condition({regionId}).deleteAll()
             }
-            if (theme) ec.entity.find("moqui.maps.OvertureTheme").condition({themeId: "ADDRESSES"}).one().setAll(theme).update()
+            if (theme) ec.entity.find("moqui.maps.OvertureTheme").condition({overtureThemeId: "ADDRESSES"}).one().setAll(theme).update()
             ec.entity.find("moqui.server.ConnectionCheck").condition("connectionKey", PROVIDER).deleteAll()
             ec.entity.find("moqui.maps.MapProvider").condition("providerId", PROVIDER).deleteAll()
         })

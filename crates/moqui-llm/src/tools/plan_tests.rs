@@ -439,7 +439,7 @@ fn a_plan_outlives_its_approval() {
         bed.facade
             .find(run::RUN)
             .unwrap()
-            .eq("runId", moqui_lib::object::Value::string(run_id))
+            .eq("agentRunId", moqui_lib::object::Value::string(run_id))
             .update_all([("pauseExpireDate".to_string(), past)])
             .unwrap();
         assert_eq!(run::lease::expire_pauses(&bed.factory).unwrap(), 1);

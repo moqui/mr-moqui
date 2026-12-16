@@ -979,7 +979,7 @@ fn still_using(facade: &EntityFacade, id: &str, family: Option<&str>) -> Result<
 fn model_rows_naming(facade: &EntityFacade, endpoint: &str, id: &str) -> Result<Vec<String>, moqui_lib::error::Error> {
     Ok(facade
         .find("moqui.llm.LlmModel")?
-        .eq("endpointId", Value::string(endpoint))
+        .eq("llmEndpointId", Value::string(endpoint))
         .eq("providerModel", Value::string(id))
         .use_cache(false)
         .disable_authz()

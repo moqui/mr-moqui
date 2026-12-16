@@ -338,7 +338,7 @@ fn managed_sealed_start() {
         assert_eq!(sent.len(), 1, "one share to each holder whose key the approver checked");
         let row = &sent[0];
         let delivery = moqui_vault::delivery::Delivery {
-            delivery_id: row["deliveryId"].clone(),
+            delivery_id: row["vaultDeliveryId"].clone(),
             recipient_user_id: row["recipientUserId"].clone(),
             recipient_key_id: row["recipientKeyId"].clone(),
             purpose: row["purpose"].clone(),

@@ -137,7 +137,11 @@ fn a_receiver_with_no_store_answers_503() {
     };
     let refused = super::enqueue(factory, "test", |_| decoded()).unwrap_err();
     assert_eq!(refused.status, 503);
-    assert!(refused.message.contains("search is not installed"), "{}", refused.message);
+    assert!(
+        refused.message.contains("search is not installed"),
+        "{}",
+        refused.message
+    );
     moqui_core::telemetry::for_factory(factory).set_exporter(std::sync::Arc::new(Kept));
     assert!(super::enqueue(factory, "test", |_| decoded()).is_ok());
 }
@@ -176,17 +180,16 @@ fn receiver_sheds_surging_key_before_permit_and_sets_retry_after() {
 
     let response = super::refused(err);
     assert_eq!(response.status(), axum::http::StatusCode::SERVICE_UNAVAILABLE);
-    assert_eq!(
-        response.headers().get(axum::http::header::RETRY_AFTER).unwrap(),
-        "7"
-    );
+    assert_eq!(response.headers().get(axum::http::header::RETRY_AFTER).unwrap(), "7");
     assert_eq!(
         response.headers().get(crate::shed::OVERLOAD_HEADER).unwrap(),
         crate::shed::OVERLOAD_VALUE
     );
 
     let metrics = super::metrics_values(factory);
-    assert!(metrics.iter().any(|(name, value)| *name == "receiver_shed" && *value == 1));
+    assert!(metrics
+        .iter()
+        .any(|(name, value)| *name == "receiver_shed" && *value == 1));
     assert!(metrics
         .iter()
         .any(|(name, value)| *name == "receiver_shed_active_actors" && *value == 1));

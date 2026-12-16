@@ -106,8 +106,10 @@ fn scope_allows(secret: &EntityValue, run: &EntityValue, environment: Option<&En
             let Some(environment) = environment else {
                 return false;
             };
-            let wanted = field(secret, "environmentId");
-            wanted.is_some() && wanted == field(environment, "environmentId") && environment_allows(environment, run)
+            let wanted = field(secret, "gitCiEnvironmentId");
+            wanted.is_some()
+                && wanted == field(environment, "gitCiEnvironmentId")
+                && environment_allows(environment, run)
         }
         _ => false,
     }

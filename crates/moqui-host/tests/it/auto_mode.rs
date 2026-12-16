@@ -152,7 +152,7 @@ fn approvals(factory: &Arc<ExecutionContextFactory>, run_id: &str) -> Vec<[Strin
         .unwrap()
         .find("moqui.agent.AgentApproval")
         .unwrap()
-        .eq("runId", Value::string(run_id))
+        .eq("agentRunId", Value::string(run_id))
         .order_by("createdDate", false)
         .disable_authz()
         .list()

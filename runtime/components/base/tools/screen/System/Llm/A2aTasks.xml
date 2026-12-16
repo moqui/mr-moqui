@@ -29,11 +29,11 @@ along with this software (see the LICENSE.md file). If not, see
     <actions>
         <if condition="runId">
             <entity-find entity-name="moqui.agent.AgentPushConfig" list="pushConfigList">
-                <econdition field-name="runId"/><select-field field-name="pushConfigId,url,createdDate"/>
+                <econdition field-name="agentRunId" from="runId"/><select-field field-name="pushConfigId,url,createdDate"/>
                 <order-by field-name="createdDate"/></entity-find>
             <entity-find entity-name="moqui.agent.AgentPushDelivery" list="deliveryList" limit="100">
-                <econdition field-name="runId"/>
-                <select-field field-name="deliveryId,pushConfigId,eventSeq,attemptCount,nextAttemptDate,lastStatus,lastError,deliveredDate,failedDate"/>
+                <econdition field-name="agentRunId" from="runId"/>
+                <select-field field-name="agentPushDeliveryId,pushConfigId,eventSeq,attemptCount,nextAttemptDate,lastStatus,lastError,deliveredDate,failedDate"/>
                 <order-by field-name="-eventSeq"/></entity-find>
         </if>
     </actions>
@@ -43,10 +43,10 @@ along with this software (see the LICENSE.md file). If not, see
                 <search-form-inputs default-order-by="-submittedDate" skip-fields="statusReason,resultJson,errorText,capsText">
                     <default-parameters submittedDate_poffset="-1" submittedDate_period="7d"/></search-form-inputs>
                 <econdition field-name="surfaceEnumId" value="AgsfA2a"/>
-                <select-field field-name="runId,conversationId,userId,agentId,statusId,pauseKindEnumId,submittedDate,endedDate,errorCode"/>
+                <select-field field-name="agentRunId,conversationId,userId,agentId,statusId,pauseKindEnumId,submittedDate,endedDate,errorCode"/>
             </entity-find>
-            <field name="runId"><header-field title="Task" show-order-by="true"><text-find size="10" hide-options="true"/></header-field>
-                <default-field><link url="runDetail" text="${runId}" link-type="anchor"/></default-field></field>
+            <field name="agentRunId"><header-field title="Task" show-order-by="true"><text-find size="10" hide-options="true"/></header-field>
+                <default-field><link url="runDetail" text="${agentRunId}" link-type="anchor" parameter-map="{runId: agentRunId}"/></default-field></field>
             <field name="conversationId"><header-field title="Context"><text-find size="10" hide-options="true"/></header-field>
                 <default-field><link url="conversationDetail" text="${conversationId}" link-type="anchor" condition="conversationId"/></default-field></field>
             <field name="userId"><header-field title="Sent by"><text-find size="10" hide-options="true"/></header-field><default-field>
@@ -64,9 +64,9 @@ along with this software (see the LICENSE.md file). If not, see
             <field name="endedDate"><header-field title="Ended"/><default-field><display/></default-field></field>
             <field name="errorCode"><header-field title="Error"/><default-field><display/></default-field></field>
             <field name="push"><header-field title="Push"/><default-field>
-                <link url="selectTask" text="Push" parameter-map="{runId: runId}" link-type="anchor"/></default-field></field>
+                <link url="selectTask" text="Push" parameter-map="{runId: agentRunId}" link-type="anchor"/></default-field></field>
             <field name="findButton"><header-field title="Find"><submit/></header-field><default-field><display text=" "/></default-field></field>
-            <columns type="mobile"><column><field-ref name="runId"/><field-ref name="agentId"/></column>
+            <columns type="mobile"><column><field-ref name="agentRunId"/><field-ref name="agentId"/></column>
                 <column><field-ref name="statusId"/><field-ref name="push"/></column></columns>
         </form-list>
 

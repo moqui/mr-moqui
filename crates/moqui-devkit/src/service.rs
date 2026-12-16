@@ -193,9 +193,11 @@ pub(crate) fn choose_source(
 /// The project row of `project_id`, read with authz off (the service checked the reader). A row that cannot be read
 /// is logged and taken as not there, so the read is refused.
 fn project_row(facade: &EntityFacade, project_id: &str) -> Option<ProjectRow> {
-    let found = facade
-        .find(PROJECT)
-        .and_then(|find| find.disable_authz().eq("projectId", Value::string(project_id)).one());
+    let found = facade.find(PROJECT).and_then(|find| {
+        find.disable_authz()
+            .eq("devArtifactProjectId", Value::string(project_id))
+            .one()
+    });
     match found {
         Ok(row) => row.map(|row| {
             let field = |name: &str| {

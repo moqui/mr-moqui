@@ -10,7 +10,7 @@ const OWN = "SPEC_GWKEY_OWN", MINE = "SPEC_GWKEY_MINE", JOHNS = "SPEC_GWKEY_JOHN
 const CLIENTS = [OWN, MINE, JOHNS, NO_GATEWAY]
 const systemRoot = "component://tools/screen/System.xml"
 
-const client = (clientId) => ec.entity.find("moqui.llm.LlmApiClient").condition("clientId", clientId).disableAuthz().one()
+const client = (clientId) => ec.entity.find("moqui.llm.LlmApiClient").condition("llmApiClientId", clientId).disableAuthz().one()
 const keysOf = (userId, clientId) => ec.entity.find("moqui.security.UserLoginKey")
     .condition({userId, deviceName: "LLM gateway client " + clientId}).disableAuthz().list()
 // the service's own checks, past artifact authorization (which grants it through System's screens alone)
@@ -32,7 +32,7 @@ function page(path, params, method) {
 function removeAll() {
     ec.artifactExecution.disableAuthz()
     ec.entity.find("moqui.security.UserLoginKey").condition("deviceName", "in", CLIENTS.map(id => "LLM gateway client " + id)).deleteAll()
-    ec.entity.find("moqui.llm.LlmApiClient").condition("clientId", "in", CLIENTS).deleteAll()
+    ec.entity.find("moqui.llm.LlmApiClient").condition("llmApiClientId", "in", CLIENTS).deleteAll()
     ec.entity.find("moqui.security.UserGroupMember").condition("userGroupId", GROUP).deleteAll()
     ec.entity.find("moqui.security.UserGroupPermission").condition("userGroupId", GROUP).deleteAll()
     ec.entity.find("moqui.security.UserGroup").condition("userGroupId", GROUP).deleteAll()
@@ -51,10 +51,10 @@ spec({
         put("moqui.security.UserGroup", {userGroupId: GROUP, description: "Spec gateway key administrators"})
         put("moqui.security.UserGroupPermission", {userGroupId: GROUP, userPermissionId: "AgentAdmin", fromDate: ec.user.nowTimestamp})
         put("moqui.security.UserGroupMember", {userGroupId: GROUP, userId: ADMIN_ID, fromDate: ec.user.nowTimestamp})
-        put("moqui.llm.LlmApiClient", {clientId: OWN, userId: "EX_JOHN_DOE", scopes: "gateway", description: "john.doe's own"})
-        put("moqui.llm.LlmApiClient", {clientId: MINE, userId: ADMIN_ID, scopes: "gateway", description: "the spec admin's"})
-        put("moqui.llm.LlmApiClient", {clientId: JOHNS, userId: "EX_JOHN_DOE", scopes: "gateway", description: "another's"})
-        put("moqui.llm.LlmApiClient", {clientId: NO_GATEWAY, userId: ADMIN_ID, scopes: "a2a", description: "no gateway"})
+        put("moqui.llm.LlmApiClient", {llmApiClientId: OWN, userId: "EX_JOHN_DOE", scopes: "gateway", description: "john.doe's own"})
+        put("moqui.llm.LlmApiClient", {llmApiClientId: MINE, userId: ADMIN_ID, scopes: "gateway", description: "the spec admin's"})
+        put("moqui.llm.LlmApiClient", {llmApiClientId: JOHNS, userId: "EX_JOHN_DOE", scopes: "gateway", description: "another's"})
+        put("moqui.llm.LlmApiClient", {llmApiClientId: NO_GATEWAY, userId: ADMIN_ID, scopes: "a2a", description: "no gateway"})
         ec.artifactExecution.enableAuthz()
     },
     cleanupSpec() {

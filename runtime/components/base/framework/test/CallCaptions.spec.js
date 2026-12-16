@@ -68,12 +68,12 @@ function provider(present) {
     sys(() => {
         ec.entity.find("moqui.llm.LlmFeatureBinding").condition({featureId: "transcribe", modelId: MODEL}).deleteAll()
         ec.entity.find("moqui.llm.LlmModel").condition("modelId", MODEL).deleteAll()
-        ec.entity.find("moqui.llm.LlmEndpoint").condition("endpointId", ENDPOINT).deleteAll()
+        ec.entity.find("moqui.llm.LlmEndpoint").condition("llmEndpointId", ENDPOINT).deleteAll()
         if (!present) return
         if (ec.entity.find("moqui.llm.LlmFeatureBinding").condition("featureId", "transcribe").count() > 0) return
         const rows = [
-            ["moqui.llm.LlmEndpoint", {endpointId: ENDPOINT, protocol: "chat-completions", baseUrl: "http://127.0.0.1:9", isLocal: "Y"}],
-            ["moqui.llm.LlmModel", {modelId: MODEL, endpointId: ENDPOINT, providerModel: "whisper-test", tier: "fast"}],
+            ["moqui.llm.LlmEndpoint", {llmEndpointId: ENDPOINT, protocol: "chat-completions", baseUrl: "http://127.0.0.1:9", isLocal: "Y"}],
+            ["moqui.llm.LlmModel", {modelId: MODEL, llmEndpointId: ENDPOINT, providerModel: "whisper-test", tier: "fast"}],
             ["moqui.llm.LlmFeatureBinding", {featureId: "transcribe", modelId: MODEL, reasoningLevel: "none"}],
         ]
         for (const [entity, fields] of rows) {
@@ -278,7 +278,7 @@ feature("a fake model on the built-in engine's local endpoint transcribes for ca
         remove()
         sys(() => {
             for (const [entity, fields] of [
-                ["moqui.llm.LlmModel", {modelId: LOCAL_MODEL, endpointId: "local", providerModel: "fake:stt",
+                ["moqui.llm.LlmModel", {modelId: LOCAL_MODEL, llmEndpointId: "local", providerModel: "fake:stt",
                     apiConfigJson: JSON.stringify({text: "Hello from the fake engine"})}],
                 ["moqui.llm.LlmFeatureBinding", {featureId: "transcribe-live", modelId: LOCAL_MODEL, reasoningLevel: "none"}],
             ]) {

@@ -212,7 +212,7 @@ spec({
                     LAYER_FIELDS
                 )
             kept.profile = keptOf(
-                ec.entity.find("moqui.maps.MapProfile").condition({profileId: PROFILE}).useCache(false).one(),
+                ec.entity.find("moqui.maps.MapProfile").condition({mapProfileId: PROFILE}).useCache(false).one(),
                 PROFILE_FIELDS
             )
         })
@@ -234,7 +234,7 @@ spec({
             if (kept.profile)
                 ec.entity
                     .makeValue("moqui.maps.MapProfile")
-                    .setAll(Object.assign({profileId: PROFILE}, kept.profile))
+                    .setAll(Object.assign({mapProfileId: PROFILE}, kept.profile))
                     .update()
             ec.resource.getLocationReference(LOCATION).delete()
             ec.resource.getLocationReference("runtime://maps/protomaps-extract-spec").delete()

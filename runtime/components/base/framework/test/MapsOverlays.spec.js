@@ -108,7 +108,7 @@ spec({
         for (const overlay of Array.from(ec.entity.find("moqui.maps.MapOverlay").condition("ownerUserId", "in", users).list()))
             ec.entity.find("moqui.maps.MapOverlayTiles").condition("overlayId", overlay.overlayId).deleteAll()
         del("moqui.maps.MapOverlay", "ownerUserId", users)
-        del("moqui.resource.ResourceShare", "shareId", [SHARE, FILE_SHARE])
+        del("moqui.resource.ResourceShare", "resourceShareId", [SHARE, FILE_SHARE])
         del("moqui.service.job.ServiceJobRun", "jobRunId", [FAKE_RUN])
         del("moqui.resource.ResourceRecent", "userId", users)
         del("moqui.service.OperationReceipt", "userId", users)
@@ -183,7 +183,7 @@ feature(
             out.before = overlay(READER, state.overlayId)
             ec.artifactExecution.disableAuthz()
             make("moqui.resource.ResourceShare", {
-                shareId: SHARE,
+                resourceShareId: SHARE,
                 driveId: ownerDrive().driveId,
                 path: "Maps/overlays",
                 userId: READER,
@@ -197,7 +197,7 @@ feature(
             out.other = overlay(OTHER, state.overlayId)
             out.recentAfter = recentCount(READER)
             ec.artifactExecution.disableAuthz()
-            const share = ec.entity.find("moqui.resource.ResourceShare").condition("shareId", SHARE).one()
+            const share = ec.entity.find("moqui.resource.ResourceShare").condition("resourceShareId", SHARE).one()
             share.set("revokedDate", ec.user.nowTimestamp)
             share.update()
             out.revoked = overlay(READER, state.overlayId)
@@ -542,7 +542,7 @@ feature("a file too large to draw whole is offered simplifying, and its tiles ar
         out.archive = !!out.row.tilesPath && ec.resource.getLocationReference(drive.rootLocation + "/" + out.row.tilesPath).getExists()
         // a holder of the file's share reads its tiles, and may not simplify it (no file of theirs can go beside it)
         make("moqui.resource.ResourceShare", {
-            shareId: FILE_SHARE,
+            resourceShareId: FILE_SHARE,
             driveId: drive.driveId,
             path: "Maps/overlays/many.geojson",
             userId: READER,
@@ -554,7 +554,7 @@ feature("a file too large to draw whole is offered simplifying, and its tiles ar
         const pick = {driveId: drive.driveId, path: "Maps/overlays/many.geojson", generalize: true}
         out.notWritable = withConf("maps@max-features", "2", () => as(READER, () => invoke(S + "store#Overlay", pick)))
         ec.artifactExecution.disableAuthz()
-        const share = ec.entity.find("moqui.resource.ResourceShare").condition("shareId", FILE_SHARE).one()
+        const share = ec.entity.find("moqui.resource.ResourceShare").condition("resourceShareId", FILE_SHARE).one()
         share.set("revokedDate", ec.user.nowTimestamp)
         share.update()
         out.revoked = tile(READER, out.listed.tileUrl, "0/0/0")

@@ -180,7 +180,7 @@ function requestOf(p) {
             north,
             minZoom,
             maxZoom,
-            profileId: text(p.profileId) || null,
+            mapProfileId: text(p.profileId) || text(p.mapProfileId) || null,
             basemapLayerIds: layerIds.length ? layerIds.join(",") : null,
             includePlaces: flag("includePlaces", "Y"),
             includeOverlays: flag("includeOverlays", "Y"),
@@ -327,12 +327,12 @@ function lookupBytes(fields, box) {
                 ["PLACES", "moqui.maps.OverturePlace"],
                 ["ADDRESSES", "moqui.maps.OvertureAddress"]
             ]) {
-                const imports = Array.from(find("moqui.maps.OvertureRegionTheme", {themeId}).list())
+                const imports = Array.from(find("moqui.maps.OvertureRegionTheme", {overtureThemeId: themeId}).list())
                     .map(row => text(row.activeImportId))
                     .filter(id => id)
                 if (!imports.length) continue
                 const rows = Number(
-                    ec.entity.find(entity).condition("importId", "in", imports).condition(inBox()).disableAuthz().count()
+                    ec.entity.find(entity).condition("overtureImportId", "in", imports).condition(inBox()).disableAuthz().count()
                 )
                 bytes += Math.min(MAX_OVERTURE, rows) * OVERTURE_ROW_BYTES[themeId]
             }
@@ -356,7 +356,7 @@ function userBytes(exceptPackageId) {
 // or a refusal: NO_ARCHIVE (no registered basemap archive to cut), TOO_LARGE past maps@package-max-bytes, TOO_LARGE_FOR_USER
 // past maps@package-user-max-bytes with the user's other packages (exceptPackageId, the one updated, left out)
 function estimateOf(fields, exceptPackageId) {
-    const config = effectiveConfig(fields.profileId)
+    const config = effectiveConfig(fields.mapProfileId)
     if (!config) return refused("CONFIG_UNAVAILABLE", L("Your map configuration could not be read"))
     const box = boxOf(fields)
     const {archives, omitted} = basemapArchives(config, fields)
@@ -1003,12 +1003,12 @@ function postalRows(box) {
 
 // The rows of the active Overture imports of a theme whose point is in the box, with each import's licenses
 function overtureRows(themeId, entity, fieldNames, box) {
-    const regions = Array.from(find("moqui.maps.OvertureRegionTheme", {themeId}).list()).filter(row => text(row.activeImportId))
+    const regions = Array.from(find("moqui.maps.OvertureRegionTheme", {overtureThemeId: themeId}).list()).filter(row => text(row.activeImportId))
     const rows = []
     const imports = []
     const spans = box.west > box.east ? [[box.west, 180], [-180, box.east]] : [[box.west, box.east]]
     for (const region of regions) {
-        const run = one("moqui.maps.OvertureImport", {importId: region.activeImportId})
+        const run = one("moqui.maps.OvertureImport", {overtureImportId: region.activeImportId})
         if (!run) continue
         let licenses = []
         try {
@@ -1016,12 +1016,12 @@ function overtureRows(themeId, entity, fieldNames, box) {
         } catch (err) {
             licenses = []
         }
-        imports.push({importId: text(run.importId), regionId: text(region.regionId), releaseVersion: text(run.releaseVersion) || null, licenses})
+        imports.push({importId: text(run.overtureImportId), regionId: text(region.regionId), releaseVersion: text(run.releaseVersion) || null, licenses})
         for (const [from, to] of spans) {
             if (rows.length >= MAX_OVERTURE) break
             const found = ec.entity
                 .find(entity)
-                .condition("importId", run.importId)
+                .condition("overtureImportId", run.overtureImportId)
                 .condition("latitude", "greater-equals", box.south)
                 .condition("latitude", "less-equals", box.north)
                 .condition("longitude", "greater-equals", from)
@@ -1250,7 +1250,7 @@ function buildAsOwner(p) {
         })
     const changed = L("A map archive was registered again since the package was asked for: update it to build it again")
     if (replaced()) return end("MapPkgFailed", changed)
-    const config = effectiveConfig(row.profileId)
+    const config = effectiveConfig(row.mapProfileId)
     if (!config) return end("MapPkgFailed", L("Your map configuration could not be read"))
     const {archives, omitted} = basemapArchives(config, fields)
     // an archive asked for that is no longer what was registered (a file on disk changed in place) fails the build; one

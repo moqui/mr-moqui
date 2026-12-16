@@ -1674,8 +1674,8 @@ pub fn git_request(
     let ci_environment = one(
         facade,
         CI_ENVIRONMENT,
-        "environmentId",
-        &field(&deployment, "environmentId"),
+        "gitCiEnvironmentId",
+        &field(&deployment, "gitCiEnvironmentId"),
     )?
     .ok_or_else(|| fail(format!("GitDeployment {deployment_id}'s environment is gone")))?;
     let environment_id = field(&ci_environment, "instanceEnvironmentId");

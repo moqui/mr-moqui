@@ -329,7 +329,7 @@ fn without_authz() -> Option<crate::context::AuthzGuard> {
 fn find_device(facade: &EntityFacade, device_id: &str) -> Result<Option<EntityValue>, Error> {
     Ok(facade
         .find(DEVICE)?
-        .eq("deviceId", Value::string(device_id))
+        .eq("deviceCredentialId", Value::string(device_id))
         .use_cache(false)
         .one()?)
 }
@@ -347,7 +347,7 @@ fn write_device(
     Ok(tx.run(TransactionAttribute::ForceNew, None, || {
         let mut find = facade
             .find(DEVICE)?
-            .eq("deviceId", Value::string(device_id))
+            .eq("deviceCredentialId", Value::string(device_id))
             .use_cache(false);
         if let Some(guard) = guard.clone() {
             find = find.condition(guard);
@@ -362,7 +362,7 @@ fn write_device(
 /// the account's other evidence by whoever may read that account's. Never a code or a secret. A failure is logged and
 /// changes nothing.
 fn audit(facade: &EntityFacade, device: &EntityValue, field: &str, summary: &str) {
-    let device_id = text(device, "deviceId");
+    let device_id = text(device, "deviceCredentialId");
     let written = facade.transactions_for(AUDIT_LOG).and_then(|tx| {
         tx.run(TransactionAttribute::ForceNew, None, || {
             let mut row = facade.make_value(AUDIT_LOG)?;
@@ -386,7 +386,7 @@ fn audit(facade: &EntityFacade, device: &EntityValue, field: &str, summary: &str
 
 /// Stop the device for good, once: the reason and when, with an audit row.
 fn stop(facade: &EntityFacade, device: &EntityValue, reason: &str, summary: &str) {
-    let device_id = text(device, "deviceId");
+    let device_id = text(device, "deviceCredentialId");
     let fields = vec![
         ("stoppedDate", super::login::now_value()),
         ("stopReason", Value::string(reason)),
@@ -452,10 +452,10 @@ pub fn display_account_refusal(facade: &EntityFacade, user_id: &str) -> Result<O
 
 /// The route group's scope for a device, or `None` when the group is missing, disabled or names no artifact group.
 fn route_scope(facade: &EntityFacade, device: &EntityValue) -> Result<Option<DeviceScope>, Error> {
-    let route_group_id = text(device, "routeGroupId");
+    let route_group_id = text(device, "deviceRouteGroupId");
     let Some(group) = facade
         .find(ROUTE_GROUP)?
-        .eq("routeGroupId", Value::string(&route_group_id))
+        .eq("deviceRouteGroupId", Value::string(&route_group_id))
         .use_cache(true)
         .one()?
     else {
@@ -468,7 +468,7 @@ fn route_scope(facade: &EntityFacade, device: &EntityValue) -> Result<Option<Dev
     let name = text(&group, "parameterName");
     let value = text(device, "parameterValue");
     Ok(Some(DeviceScope {
-        device_id: text(device, "deviceId"),
+        device_id: text(device, "deviceCredentialId"),
         route_group_id,
         artifact_group_id,
         parameter: (!name.is_empty() && !value.is_empty()).then_some((name, value)),
@@ -478,7 +478,7 @@ fn route_scope(facade: &EntityFacade, device: &EntityValue) -> Result<Option<Dev
 /// Note a refusal that is not the device's end (its address, its account) on the device at most every ten minutes,
 /// with an audit row then: a refused display asks again every few seconds.
 fn note_refusal(facade: &EntityFacade, device: &EntityValue, summary: &str) {
-    let device_id = text(device, "deviceId");
+    let device_id = text(device, "deviceCredentialId");
     let now = now_millis();
     // throttled by the newest refusal row of the device
     let recent = facade
@@ -704,7 +704,7 @@ pub fn redeem(code: &str, client_ip: &str, agent: &str, https: bool) -> Result<R
         crate::web::note_auth_failure();
         return Ok(Err(RedeemRefusal::Unknown));
     };
-    let device_id = text(&device, "deviceId");
+    let device_id = text(&device, "deviceCredentialId");
     let now = now_millis();
     let refuse = |refusal: RedeemRefusal, summary: &str| {
         crate::web::note_auth_failure();
@@ -766,7 +766,7 @@ pub fn redeem(code: &str, client_ip: &str, agent: &str, https: bool) -> Result<R
     let left = millis(&device, "expireDate").map_or(ROTATE_MILLIS * 400, |expire| expire - now);
     Ok(Ok(Redeemed {
         set_cookie: format_cookie(&device_id, &secret, left / 1000, https),
-        route_group_id: text(&device, "routeGroupId"),
+        route_group_id: text(&device, "deviceRouteGroupId"),
         device_id,
     }))
 }

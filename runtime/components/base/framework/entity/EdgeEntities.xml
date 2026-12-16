@@ -26,7 +26,7 @@ along with this software (see the LICENSE.md file). If not, see
             the code pairs: a node that was revoked or unpaired itself (whatever key it brings, its own too), or was paired
             before with another key, pairs again only with a code made for it, so a code made for one node never gives
             another what was kept for its id.</description>
-        <field name="pairingCodeId" type="id" is-pk="true"/>
+        <field name="edgePairingCodeId" type="id" is-pk="true"/>
         <field name="forNodeId" type="id"/>
         <field name="codeHash" type="text-medium" not-null="true"/>
         <field name="createdDate" type="date-time"/>
@@ -42,7 +42,7 @@ along with this software (see the LICENSE.md file). If not, see
             plans/agent-code/14-Security.md): the shape of EdgePairingCode above, kept here with it since it is the
             framework's security entity, not the optional component's (plans/Data-Model-Review.md M11). Only its hash is
             kept; a used or expired code pairs nothing. No code writes it yet.</description>
-        <field name="pairingCodeId" type="id" is-pk="true"/>
+        <field name="clientPairingCodeId" type="id" is-pk="true"/>
         <field name="codeHash" type="text-medium"/>
         <field name="kindEnumId" type="id"><description>CpcDevice, CpcLink, CpcApproval</description></field>
         <field name="userId" type="id"/>

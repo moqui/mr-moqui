@@ -548,7 +548,7 @@ along with this software (see the LICENSE.md file). If not, see
     </view-entity>
     <entity entity-name="GitLfsLock" package="moqui.resource" use="nontransactional" cache="never">
         <description>A file of a repository locked with git lfs lock, so others do not change it meanwhile.</description>
-        <field name="lockId" type="id" is-pk="true"/>
+        <field name="gitLfsLockId" type="id" is-pk="true"/>
         <field name="repositoryId" type="id"/>
         <field name="lockPath" type="text-medium"/>
         <field name="refName" type="text-medium"/>
@@ -615,7 +615,7 @@ along with this software (see the LICENSE.md file). If not, see
     <entity entity-name="RichTextImage" package="moqui.resource" use="nontransactional" cache="never">
         <description>A stored rich-text image: who uploaded it and its stored size, held to the resource-facade
             rich-text-images limits on each upload (SEC-CLI-92). Nothing removes an image yet.</description>
-        <field name="imageId" type="id" is-pk="true"><description>The 32 hex digits of its url, /richTextImage/[imageId]</description></field>
+        <field name="richTextImageId" type="id" is-pk="true"><description>The 32 hex digits of its url, /richTextImage/[imageId]</description></field>
         <field name="location" type="text-medium"><description>dbresource://moqui/rich-text/[imageId].[ext]</description></field>
         <field name="userId" type="id"><description>The user who uploaded it</description></field>
         <field name="fileSize" type="number-integer"><description>The bytes stored, after its metadata was taken out</description></field>
@@ -628,7 +628,7 @@ along with this software (see the LICENSE.md file). If not, see
             resource-facade rich-text-images max-per-user and max-bytes-per-user.</description>
         <member-entity entity-alias="RTI" entity-name="moqui.resource.RichTextImage"/>
         <alias entity-alias="RTI" name="userId"/>
-        <alias entity-alias="RTI" name="imageCount" field="imageId" function="count"/>
+        <alias entity-alias="RTI" name="imageCount" field="richTextImageId" function="count"/>
         <alias entity-alias="RTI" name="totalBytes" field="fileSize" function="sum"/>
     </view-entity>
 
@@ -722,7 +722,7 @@ along with this software (see the LICENSE.md file). If not, see
     <entity entity-name="ResourceDriveMember" package="moqui.resource" use="nontransactional">
         <description>Who may open a drive besides its owner: a user or a user group, with RdpView, RdpEdit or RdpManage,
             from fromDate until thruDate.</description>
-        <field name="driveMemberId" type="id" is-pk="true"/>
+        <field name="resourceDriveMemberId" type="id" is-pk="true"/>
         <field name="driveId" type="id"/>
         <field name="userId" type="id"/>
         <field name="userGroupId" type="id"/>
@@ -756,7 +756,7 @@ along with this software (see the LICENSE.md file). If not, see
         <description>A file or folder of a drive shared with a user, a user group, a party, or by link. A link's token is
             random and kept only as its hash (linkTokenHash); its password only as passwordHash. A share is current until
             its expireDate, revokedDate, or (for an incoming share) declinedDate.</description>
-        <field name="shareId" type="id" is-pk="true"/>
+        <field name="resourceShareId" type="id" is-pk="true"/>
         <field name="driveId" type="id"/>
         <field name="path" type="text-medium"><description>Relative to the drive's root; empty is the whole drive</description></field>
         <field name="isDirectory" type="text-indicator"/>
@@ -813,25 +813,25 @@ along with this software (see the LICENSE.md file). If not, see
     </entity>
     <entity entity-name="ResourceTag" package="moqui.resource" use="nontransactional">
         <description>A tag for files: a user's own (ownerUserId), or one for everyone when ownerUserId is empty</description>
-        <field name="tagId" type="id" is-pk="true"/>
+        <field name="resourceTagId" type="id" is-pk="true"/>
         <field name="tagName" type="text-medium"/>
         <field name="ownerUserId" type="id"/>
         <field name="color" type="text-short"/>
         <relationship type="many" related="moqui.resource.ResourceTagMember" short-alias="members">
-            <key-map field-name="tagId"/></relationship>
+            <key-map field-name="resourceTagId"/></relationship>
         <index name="RES_TAG_OWNER"><index-field name="ownerUserId"/></index>
     </entity>
     <entity entity-name="ResourceTagMember" package="moqui.resource" use="nontransactional">
         <description>A tag on a file or folder, by its path in the drive; kept right on a rename, a move and a delete for
             good as ResourceFavorite is.</description>
         <field name="resourceTagMemberId" type="id" is-pk="true"/>
-        <field name="tagId" type="id"/>
+        <field name="resourceTagId" type="id"/>
         <field name="driveId" type="id"/>
         <field name="path" type="text-long"><description>Relative to the drive's root, cleaned (no empty or . part)</description></field>
         <field name="pathHash" type="text-medium"><description>The SHA-256 of path in lower-case hex (ec.resource.digestText)</description></field>
         <relationship type="one" related="moqui.resource.ResourceTag" short-alias="tag"/>
         <relationship type="one" related="moqui.resource.ResourceDrive" short-alias="drive"/>
-        <index name="RES_TAGMEM_TAG_PATH" unique="true"><index-field name="tagId"/><index-field name="driveId"/><index-field name="pathHash"/></index>
+        <index name="RES_TAGMEM_TAG_PATH" unique="true"><index-field name="resourceTagId"/><index-field name="driveId"/><index-field name="pathHash"/></index>
         <index name="RES_TAGMEM_PATH"><index-field name="driveId"/><index-field name="pathHash"/></index>
     </entity>
     <entity entity-name="ResourceTrash" package="moqui.resource" use="nontransactional">

@@ -992,8 +992,8 @@ fn deployment_environment(facade: &EntityFacade, deployment_id: &str) -> Result<
     let ci = one(
         facade,
         "moqui.resource.GitCiEnvironment",
-        "environmentId",
-        &field(&deployment, "environmentId"),
+        "gitCiEnvironmentId",
+        &field(&deployment, "gitCiEnvironmentId"),
     )?
     .ok_or_else(|| fail(format!("GitDeployment {deployment_id}'s environment is gone")))?;
     Ok(field(&ci, "instanceEnvironmentId"))

@@ -43,9 +43,9 @@ feature("the walk's presenter profile, its two service users and its scripted mo
             artifactGroupId: "BASIC_COMMS", authzTypeEnumId: "AUTHZT_ALLOW", authzActionEnumId: "AUTHZA_VIEW"})
         const viewer = serviceUser("presenter.walk.viewer", "Comms viewer", VIEW_GROUP)
         const chat = serviceUser("presenter.walk.assist", "Walk Assist", "BASIC_COMMS_USERS")
-        ensure("moqui.llm.LlmEndpoint", {endpointId: "PRESENTER_WALK_FAKE"}, {protocol: "fake", baseUrl: "https://fake.invalid",
+        ensure("moqui.llm.LlmEndpoint", {llmEndpointId: "PRESENTER_WALK_FAKE"}, {protocol: "fake", baseUrl: "https://fake.invalid",
             description: "The presenter walk's scripted model"})
-        ensure("moqui.llm.LlmModel", {modelId: "PRESENTER_WALK_MODEL"}, {endpointId: "PRESENTER_WALK_FAKE", providerModel: "fake",
+        ensure("moqui.llm.LlmModel", {modelId: "PRESENTER_WALK_MODEL"}, {llmEndpointId: "PRESENTER_WALK_FAKE", providerModel: "fake",
             tier: "balanced", contextWindow: 200000})
         ensure("moqui.llm.LlmFeatureBinding", {featureId: FEATURE}, {modelId: "PRESENTER_WALK_MODEL", reasoningLevel: "none"})
         // the walk's people use agents; john.doe stores the profile as an AgentAdmin, with its checks of the two users

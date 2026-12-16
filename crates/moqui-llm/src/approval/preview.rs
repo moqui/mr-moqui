@@ -470,7 +470,7 @@ pub fn preview_approval(
         in_tx(&facade, || {
             facade
                 .find(APPROVAL)?
-                .eq("approvalId", Value::string(approval_id))
+                .eq("agentApprovalId", Value::string(approval_id))
                 .disable_authz()
                 .update_all([("previewJson".to_string(), Value::string(preview.to_string()))])
         })

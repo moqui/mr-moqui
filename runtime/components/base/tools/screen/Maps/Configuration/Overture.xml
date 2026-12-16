@@ -71,10 +71,10 @@ along with this software (see the LICENSE.md file). If not, see
     </transition>
     <transition name="activateImport">
         <actions><script><![CDATA[
-            const run = ec.entity.find('moqui.maps.OvertureImport').condition('importId', String(importId || '')).disableAuthz().one()
+            const run = ec.entity.find('moqui.maps.OvertureImport').condition('overtureImportId', String(importId || '')).disableAuthz().one()
             const licenses = String(run?.newLicenses || '').split(',').map(text => text.trim()).filter(Boolean)
             if (run && licenses.length) ec.service.sync().name('org.moqui.maps.OvertureServices.acknowledge#OvertureLicense')
-                .parameters({themeId: run.themeId, licenses}).call()
+                .parameters({themeId: run.overtureThemeId, licenses}).call()
             if (!ec.message.hasError()) ec.service.sync().name('org.moqui.maps.OvertureServices.activate#OvertureImport').parameters({importId}).call()
             if (!ec.message.hasError()) ec.message.addMessage(ec.l10n.localize('Licenses acknowledged and the release activated.'), 'success')
         ]]></script></actions>

@@ -244,7 +244,7 @@ pub fn record_shares(
         }
         if delivery.delivery_id.is_empty()
             || delivery.delivery_id.len() > 40
-            || one(facade, DELIVERY, "deliveryId", &delivery.delivery_id)?.is_some()
+            || one(facade, DELIVERY, "vaultDeliveryId", &delivery.delivery_id)?.is_some()
         {
             return Err(fail(format!("the delivery id {} is not free", delivery.delivery_id)));
         }
@@ -257,7 +257,7 @@ pub fn record_shares(
             for share in shares {
                 let delivery = &share.delivery;
                 let mut sent = facade.make_value(DELIVERY)?;
-                sent.set("deliveryId", Value::string(&delivery.delivery_id));
+                sent.set("vaultDeliveryId", Value::string(&delivery.delivery_id));
                 sent.set("recipientUserId", Value::string(&delivery.recipient_user_id));
                 sent.set("recipientKeyId", Value::string(&delivery.recipient_key_id));
                 sent.set("purpose", Value::string(&delivery.purpose));
@@ -273,7 +273,7 @@ pub fn record_shares(
                 kept.set("shareIndex", Value::I64(i64::from(share.index)));
                 kept.set("holderUserId", Value::string(&delivery.recipient_user_id));
                 kept.set("holderKeyId", Value::string(&delivery.recipient_key_id));
-                kept.set("deliveryId", Value::string(&delivery.delivery_id));
+                kept.set("vaultDeliveryId", Value::string(&delivery.delivery_id));
                 kept.set("threshold", Value::I64(i64::from(threshold)));
                 kept.set("sentDate", now());
                 kept.create(facade)?;
@@ -328,7 +328,7 @@ pub fn confirm(facade: &EntityFacade, delivery_id: &str, signature: &str) -> Res
         .ok_or_else(|| fail("a confirmation is its holder's, signed in"))?;
     let _authz = authz_off();
     let mut share = find(facade, SHARE)?
-        .eq("deliveryId", Value::string(delivery_id))
+        .eq("vaultDeliveryId", Value::string(delivery_id))
         .one()?
         .filter(|share| field(share, "holderUserId") == user)
         .ok_or_else(|| fail(format!("No recovery share of yours was delivered as {delivery_id}")))?;

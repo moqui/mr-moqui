@@ -340,7 +340,7 @@ fn a_job_rows_entity_auto_run_is_generic_and_a_spilled_queued_call_is_not() {
         facade
             .find("moqui.monitor.IngestKey")
             .unwrap()
-            .eq("keyId", Value::string(key))
+            .eq("ingestKeyId", Value::string(key))
             .list()
             .unwrap()
             .len()
@@ -352,7 +352,7 @@ fn a_job_rows_entity_auto_run_is_generic_and_a_spilled_queued_call_is_not() {
     ] {
         let mut run = claimed(&ctx, &facade, job, run_id);
         run.service_name = "create#moqui.monitor.IngestKey".to_string();
-        run.parameters = BTreeMap::from([("keyId".to_string(), Value::string(key))]);
+        run.parameters = BTreeMap::from([("ingestKeyId".to_string(), Value::string(key))]);
         super::run_job(run);
     }
     assert_eq!(keys("SPEC_ROW_KEY"), 0);

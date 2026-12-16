@@ -157,7 +157,7 @@ pub(crate) fn transcript(facade: &EntityFacade, conversation: &EntityValue) -> R
     let messages: Vec<EntityValue> = messages.values().to_vec();
     let run_ids: Vec<Value> = messages
         .iter()
-        .filter_map(|row| text_of(row, "runId"))
+        .filter_map(|row| text_of(row, "agentRunId"))
         .collect::<std::collections::BTreeSet<_>>()
         .into_iter()
         .map(Value::string)
@@ -168,7 +168,7 @@ pub(crate) fn transcript(facade: &EntityFacade, conversation: &EntityValue) -> R
         quietly(|| {
             facade
                 .find(crate::approval::APPROVAL)?
-                .condition(moqui_db::sql::Condition::is_in("runId", run_ids))
+                .condition(moqui_db::sql::Condition::is_in("agentRunId", run_ids))
                 .order_by("createdDate", false)
                 .disable_authz()
                 .list()
@@ -190,11 +190,11 @@ pub(crate) fn transcript(facade: &EntityFacade, conversation: &EntityValue) -> R
         surface,
     );
     for (index, message) in messages.iter().enumerate() {
-        let message_id = text_of(message, "messageId").unwrap_or_default();
+        let message_id = text_of(message, "agentMessageId").unwrap_or_default();
         let parts = quietly(|| {
             facade
                 .find(run::PART)?
-                .eq("messageId", Value::string(&message_id))
+                .eq("agentMessageId", Value::string(&message_id))
                 .order_by("partSeq", false)
                 .disable_authz()
                 .list()
@@ -229,13 +229,13 @@ pub(crate) fn transcript(facade: &EntityFacade, conversation: &EntityValue) -> R
             out.push(format!("{head}\n\n{}", text.join("\n\n")));
         }
         // a run's approvals after its last message
-        let run_id = text_of(message, "runId");
+        let run_id = text_of(message, "agentRunId");
         let last_of_run = run_id.is_some()
             && messages
                 .get(index + 1)
-                .is_none_or(|next| text_of(next, "runId") != run_id);
+                .is_none_or(|next| text_of(next, "agentRunId") != run_id);
         if last_of_run {
-            for approval in approvals.iter().filter(|row| text_of(row, "runId") == run_id) {
+            for approval in approvals.iter().filter(|row| text_of(row, "agentRunId") == run_id) {
                 out.push(approval_line(approval));
             }
         }

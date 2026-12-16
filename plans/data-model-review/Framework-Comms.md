@@ -46,14 +46,14 @@ description). Nothing reads a member row as of a past time; `joinedDate` only or
 `:2251`, `ChatBridgeServices.xml:1327`).
 
 Dated rows that already have a sequenced id and need nothing: `ChatRoomBridge` (`fromDate`, `thruDate`), `ChatAddress`
-(`linkedDate`, `thruDate`), `LocationShareAudience [shareId, audienceSeqId]` (`fromDate`, `revokedDate`),
+(`linkedDate`, `thruDate`), `LocationShareAudience [locationShareId, audienceSeqId]` (`fromDate`, `revokedDate`),
 `AgentMemory`, `LocationShare`. `AgentProjectMember [projectId, userId]` with dates as fields is unbuilt (2.4).
 
 ### 2.2 Events keyed by their time
 
 | Entity | Key now | Finding | Proposal |
 |---|---|---|---|
-| `LocationTrailPoint` (`MapLocationEntities.xml:197`) | `[shareId, observedDate]` | Two points can share a time, and the code relies on the key to make that one row: a position is written with `createOrUpdate()` on the share and the device's observed time (`service/org/moqui/maps/LocationShares.js:981-989`); an approximate share rounds the time to the minute (`:907`), and a position at or before the latest is refused (`:1087`). Nothing refers to a row; rows are read by `receivedDate` in pages (`:1511-1520`) and deleted by share (`:1537`, `:1635`). The time is a JavaScript `Date`, whole milliseconds, on every database. | Keep the key: a sample of a time series, where the time is what the row is, the class the plan calls "a period that is the identity". A sequenced id would need a unique index on the same two columns and a find before each write to do what the key does now. **The user decides** (it is one of the two new entities in the plan's "event keyed by its time" list). |
+| `LocationTrailPoint` (`MapLocationEntities.xml:197`) | `[locationShareId, observedDate]` | Two points can share a time, and the code relies on the key to make that one row: a position is written with `createOrUpdate()` on the share and the device's observed time (`service/org/moqui/maps/LocationShares.js:981-989`); an approximate share rounds the time to the minute (`:907`), and a position at or before the latest is refused (`:1087`). Nothing refers to a row; rows are read by `receivedDate` in pages (`:1511-1520`) and deleted by share (`:1537`, `:1635`). The time is a JavaScript `Date`, whole milliseconds, on every database. | Keep the key: a sample of a time series, where the time is what the row is, the class the plan calls "a period that is the identity". A sequenced id would need a unique index on the same two columns and a find before each write to do what the key does now. **The user decides** (it is one of the two new entities in the plan's "event keyed by its time" list). |
 
 `AgentRunEvent [runId, eventSeq]`, `ChatEvent [chatRoomId, eventSeq]`, `ChatRoomChange`, `ChatUserChange` and
 `ChatToDevice [userId, deviceId, streamPos]` are events keyed by a counter, not a time: sound.
@@ -227,12 +227,12 @@ Mark `runtime`: the three node tables, `SipRegistration`, `CallConnection`, `Cal
 | `CallQueueEntry` (`VoiceEntities.xml:729`), `CallQueueAgent` | | A waiting call; an agent's sign-in state. | Not in the class: `CallQueueEntry` keeps the outcome (answered, abandoned) for reports, `CallQueueAgent` is membership. |
 | `LlmQuotaReservation` (`LlmEntities.xml:274`) | `reservationId` | What an admitted call may still use; deleted when its `LlmCall` is written or at `expiresDate` (`crates/moqui-llm/src/usage.rs:1174-1178`). | The next admission. |
 | `ChatCommandMore`, `ChatComposerSuggestion`, `ChatLinkPreview`, `ChatExpirySession` | | The rest of a cut answer; a room's suggested drafts; a day's link preview cache; a session whose backup is due to go. | Each is a cache or a timer with an expiry. `ChatExpirySession` drives a deletion: keep it out. |
-| `LocationLatest`, `LocationXmppLatest` (`MapLocationEntities.xml:161`, `:184`) | `shareId` | The last position, replaced by each report (`service/org/moqui/maps/LocationShares.js:965-979`). | The next report. |
+| `LocationLatest`, `LocationXmppLatest` (`MapLocationEntities.xml:161`, `:184`) | `locationShareId` | The last position, replaced by each report (`service/org/moqui/maps/LocationShares.js:965-979`). | The next report. |
 | `AgentLinkedThreadCache`, `AgentHarnessSession` (agent-code) | | Unbuilt. | |
 | `UserStatus` (`moqui.security`, defined in `ChatEntities.xml:618`) | `userId` | Presence and heartbeat beside a status text the user set. | Half of each: the core read's entity, defined in this domain's file. |
 
 Rebuildable from a source, a neighbouring class: `OverturePlace` and `OvertureAddress` (`MapOvertureEntities.xml:143`,
-`:176`) are imported reference data scoped by `importId`; an import replaces a region's rows and deletes the old
+`:176`) are imported reference data scoped by `overtureImportId`; an import replaces a region's rows and deletes the old
 import's (`service/org/moqui/maps/OvertureData.js:120-126`). They can be dropped and imported again from Overture's
 release, at the cost of the download. `LlmUsageDaily` is rebuildable from `LlmCall` while those rows are kept (only
 their content is cleared: `crates/moqui-llm/src/usage.rs:667-674`). `ChatEventMention`, `ChatEventLink` and
@@ -285,26 +285,27 @@ packages do not. Collisions found by key name over the whole model:
 
 | Name | Entities | Proposed |
 |---|---|---|
-| `runId` | `AgentRun`, `EtlRun`, `ForumJobRun` | `agentRunId`: the name two entities already use for it (`MeshAdminRun [agentRunId]`, `AgentPresenterRequest.agentRunId`). 169 files name `runId`. |
-| `messageId` | `AgentMessage`, `ClusterMessage` | `agentMessageId` |
-| `artifactId`, `datasetId` | `AgentArtifact`, `DevArtifact`, `GitRunArtifact`; `AgentDataset`, `BusinessDataset`, `DatasetClass` | `agentArtifactId`, `agentDatasetId` |
-| `handoffId`, `deliveryId` | `AgentHandoff`, `SsoHandoff`; `AgentPushDelivery` and seven others | `agentHandoffId`, `agentPushDeliveryId` |
-| `approvalId` | `AgentApproval`, and the decided `mantle.approval.Approval` ([People 3.5](People.md)) | `agentApprovalId`: Mantle's takes the plain name |
-| `clientId`, `grantId` | `LlmApiClient`, `AgentMcpOAuthClient`; `AgentMcpOAuthGrant`, `PublicAccessGrant` | `llmApiClientId`, `mcpOAuthClientId`, `mcpOAuthGrantId`. Today `AgentToolCall.clientId` and `LlmCall.clientId` mean the first and `AgentMcpOAuthGrant.clientId` the second. |
-| `endpointId` | `LlmEndpoint`, `AgentRemoteEndpoint` | `llmEndpointId`, `remoteEndpointId` (`AgentDefinition` already calls it that) |
-| `reservationId` | `LlmQuotaReservation`, `EventReservation` | `llmQuotaReservationId` |
-| `shareId` | `LocationShare` (with its extensions `LocationLatest`, `LocationXmppLatest`), `ResourceShare`, `AgentGuestShare` | `locationShareId`. 60 files, 975 uses, the most of the maps names. |
-| `importId`, `themeId`, `profileId`, `projectionId`, `adapterKey` | `OvertureImport` and three importers; `OvertureTheme`, `PublicTheme`; `MapProfile`, `AgentBrowserProfile`; `MapProjection` and two; `MapAdapter`, `ConnectionAdapter` | `overtureImportId`, `overtureThemeId`, `mapProfileId`, `mapProjectionId`, `mapAdapterKey` |
+| `runId` | `AgentRun`, `EtlRun`, `ForumJobRun` | `agentRunId`: the name two entities already use for it (`MeshAdminRun [agentRunId]`, `AgentPresenterRequest.agentRunId`). 169 files name `runId`. Built (4A): the key and every child field of the same name (`AgentRunStep`, `AgentRunEvent`, `AgentInput`, `AgentMessage`, `AgentToolCall`, `AgentApproval`, `AgentQuestion`, `AgentHandoff`, `AgentArtifact`, `AgentSkillUse`, `AgentTriggerEvent`, `AgentPushConfig`, `AgentPushDelivery`, `AgentRemoteTask`, `AgentAuditLog`, `AgentExperimentResult`, `AgentScore`, `LlmCall`), and `MeshAdminRun` says it extends the run. Service parameters and answers, the drawer, chat, TUI and A2A wire names, the `/assist/runs/{runId}` routes, screen parameters and the stored `assist.runId` of chat content keep `runId`. `EtlRun` is `etlRunId` ([Content 2.6](Framework-Content.md)). |
+| `messageId` | `AgentMessage`, `ClusterMessage` | `agentMessageId` (`ClusterMessage` is `clusterMessageId`). Built (4A), with `AgentMessagePart`; the A2A `messageId` and the drawer's event payloads keep the wire name. |
+| `artifactId`, `datasetId` | `AgentArtifact`, `DevArtifact`, `GitRunArtifact`; `AgentDataset`, `BusinessDataset`, `DatasetClass` | `agentArtifactId`, `agentDatasetId`. Built (4A): `AgentArtifactPart`; `AgentDatasetItem`, `AgentExperiment` and `AgentScorerAttach` name `agentDatasetId`. The canvas and plan answers keep `artifactId`, the eval services and screens' parameters `datasetId`. |
+| `handoffId`, `deliveryId` | `AgentHandoff`, `SsoHandoff`; `AgentPushDelivery` and seven others | `agentHandoffId`, `agentPushDeliveryId`. Built (4A); the drawer's hand-off answers and events keep `handoffId`. |
+| `approvalId` | `AgentApproval`, and the decided `mantle.approval.Approval` ([People 3.5](People.md)) | `agentApprovalId`: Mantle's takes the plain name. Built (4A), with `AgentToolCall`, `AgentHandoff`, `AgentLesson`, `AgentRemoteTask` and `DevAideAudit`; `AgentApproval` now relates its `agentId`, `decisionUserId`, `llmCallId`, `verdictModelId` and `allowsApprovalId` (one-nofk). Parameters, cards, chat confirms and the MCP `_meta` keep `approvalId`. |
+| `clientId`, `grantId` | `LlmApiClient`, `AgentMcpOAuthClient`; `AgentMcpOAuthGrant`, `PublicAccessGrant` | `llmApiClientId`, `mcpOAuthClientId`, `mcpOAuthGrantId`. Today `AgentToolCall.clientId` and `LlmCall.clientId` mean the first and `AgentMcpOAuthGrant.clientId` the second. Built (4A): the three keys, and `AgentMcpOAuthGrant.mcpOAuthClientId`. `LlmCall.clientId` and `LlmQuotaReservation.clientId` keep their name: they hold an API client's id or a caller's label (`call-agent:<callSessionId>`, a speech call's purpose), not only a reference; `AgentToolCall.clientId` is unwritten and `AgentConversation.clientId` is a drawer tab. Parameters and answers (`store#LlmApiClient`, the device list's `grantId`) keep their names. |
+| `endpointId` | `LlmEndpoint`, `AgentRemoteEndpoint` | `llmEndpointId`, `remoteEndpointId` (`AgentDefinition` already calls it that). Built (4A), with `LlmModel.llmEndpointId` and `LlmCall.llmEndpointId`; `get#EffectiveConfig`'s lists and the services' parameters keep `endpointId`. |
+| `reservationId` | `LlmQuotaReservation`, `EventReservation` | `llmQuotaReservationId`. Built (4A). |
+| `shareId` | `LocationShare` (with its extensions `LocationLatest`, `LocationXmppLatest`), `ResourceShare`, `AgentGuestShare` | `locationShareId`. 60 files, 975 uses, the most of the maps names. Built (4A): the key of `LocationShare` and of its audience, audience member, latest, XMPP latest and trail point rows, and `ChatLiveShare`'s reference to it. The services' `shareId` parameters, answers and pushes, the topics, the share links and the mobile and XMPP wire names keep `shareId`. |
+| `importId`, `themeId`, `profileId`, `projectionId`, `adapterKey` | `OvertureImport` and three importers; `OvertureTheme`, `PublicTheme`; `MapProfile`, `AgentBrowserProfile`; `MapProjection` and two; `MapAdapter`, `ConnectionAdapter` | `overtureImportId`, `overtureThemeId`, `mapProfileId`, `mapProjectionId`, `mapAdapterKey`. Built (4A), with every child field of the same name (`OverturePlace`, `OvertureAddress`, `OvertureRegionTheme`, `OvertureRegion.mapProfileId`, `MapProfileLayer`, `MapSavedView`, `MapPackage`, `MapLayer.mapAdapterKey`); the service parameters and answers, screen parameters and the `m-map` configuration keep the old names. The Mantle importers (`ForumImportRun`, `SmithyImportRun`, `CurrencyRateImport`) keep `importId`. |
 | `lockKey` | `CallLimitLock`, `LlmQuotaLock`, `ResourceLock` | Gone with the lock merge (3.7). |
 | `triggerId`, `requestId`, `linkId`, `recordingId`, `transferId`, `projectId`, `settingName` | agent-code entities against others | `AgentWebhook [triggerId]` is an extension of `AgentTrigger` (right); the rest are fixed in the design. |
 
 Not yet shared, but the same fault waiting: `callId` (`LlmCall`, in a model with 59 call entities), `modelId`,
 `featureId`, `quotaId` (`moqui.llm`); `itemId`, `resultId`, `scoreId`, `scorerId`, `attachId`, `experimentId` (the eval
 entities); `inputId`, `questionId`, `memoryId`, `lessonId`, `skillId`, `promptId`, `turnId`, `remoteId`
-(`moqui.agent`); `layerId`, `overlayId`, `packageId`, `downloadId`, `providerId`, `regionId`, `placeId`, `addressId`,
-`dataSetId`, `savedViewId` (`moqui.maps`). The rule is all or nothing for a package: proposed for `moqui.llm` and
-`moqui.maps` whole (13 and 27 entities, the names read in few places outside their own services) and for
-`moqui.agent` at least the shared ones above. `conversationId`, `toolCallId` and `mcpServerId` are already specific.
+(`moqui.agent`); `layerId`, `overlayId`, `packageId`, `providerId`, `regionId`, `dataSetId` (`moqui.maps`). Built: the
+shared keys above, renamed for their entity, and of `moqui.maps` also `mapPackageDownloadId`, `overturePlaceId`,
+`overtureAddressId` and `mapSavedViewId`. The unshared keys listed here collide with nothing now and are free to fix
+later, a package at a time when it is next changed. A database made before these renames is cleaned and loaded again
+(R28). `conversationId`, `toolCallId` and `mcpServerId` are already specific.
 The A2A and MCP wire names (`taskId`, `contextId`, `messageId`) are the protocol's and are mapped at the edge today
 (`AgentEntities.xml:159`, `:233`, the descriptions), so a rename does not reach a client.
 

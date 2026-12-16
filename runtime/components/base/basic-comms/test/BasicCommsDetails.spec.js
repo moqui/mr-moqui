@@ -432,7 +432,7 @@ feature("a 👍 or 👎 on an agent's reply is the reactor's score of its run, o
         // the reply as send#AssistCard leaves it: its content names the run (plans/archive/LLM-A2A-Assist2.md AS29)
         sys(() => ec.entity.find("moqui.chat.ChatEvent").condition("chatRoomId", room).condition("eventSeq", reply.eventSeq)
             .updateAll({contentJson: JSON.stringify({assist: {kind: "reply", runId: "DETAILS_SPEC_RUN"}})}))
-        const scores = (user) => sys(() => Array.from(ec.entity.find("moqui.agent.AgentScore").condition("runId", "DETAILS_SPEC_RUN")
+        const scores = (user) => sys(() => Array.from(ec.entity.find("moqui.agent.AgentScore").condition("agentRunId", "DETAILS_SPEC_RUN")
             .condition("scoredByUserId", user).condition("scorerId", "USER_FEEDBACK").list()).map((row) => row.score.toNumber()))
         as(B, "react#Message", {chatRoomId: room, eventSeq: reply.eventSeq, key: "👍"})
         const up = scores(B)

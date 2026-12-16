@@ -34,7 +34,7 @@ along with this software (see the LICENSE.md file). If not, see
         server moves it forward on a report and in the hourly clean, until its owner stops it or the setting is turned
         off. -->
     <entity entity-name="LocationShare" package="moqui.maps" use="transactional" cache="never">
-        <field name="shareId" type="id" is-pk="true"/>
+        <field name="locationShareId" type="id" is-pk="true"/>
         <field name="ownerUserId" type="id" not-null="true"/>
         <field name="userLoginKeyId" type="text-medium"><description>The device it is sent from: the
             UserLoginKey (its stored hash, ec.user.loginKeyId) of the owner's device whose request started it or last took
@@ -84,7 +84,7 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one" title="LocationSharePrecision" related="moqui.basic.Enumeration" short-alias="precision">
             <key-map field-name="precisionEnumId"/></relationship>
         <relationship type="many" related="moqui.maps.LocationShareAudience" short-alias="audiences">
-            <key-map field-name="shareId"/></relationship>
+            <key-map field-name="locationShareId"/></relationship>
         <index name="LOC_SHARE_OWNER"><index-field name="ownerUserId"/><index-field name="thruDate"/></index>
         <index name="LOC_SHARE_END"><index-field name="endedDate"/><index-field name="thruDate"/></index>
         <index name="LOC_SHARE_PURGE"><index-field name="trailPurgeDate"/></index>
@@ -102,7 +102,7 @@ along with this software (see the LICENSE.md file). If not, see
         revoked, or a group the viewer has
         left, reads nothing. The audience added and revoked is in the entity audit log. -->
     <entity entity-name="LocationShareAudience" package="moqui.maps" use="transactional" cache="never">
-        <field name="shareId" type="id" is-pk="true"/>
+        <field name="locationShareId" type="id" is-pk="true"/>
         <field name="audienceSeqId" type="id" is-pk="true"/>
         <field name="audienceTypeEnumId" type="id" not-null="true" enable-audit-log="true"/>
         <field name="userId" type="id" enable-audit-log="true"/>
@@ -147,7 +147,7 @@ along with this software (see the LICENSE.md file). If not, see
         until the owner adds the group again. Read and written only by LocationServices (moqui-entity
         sensitive.rs). -->
     <entity entity-name="LocationShareAudienceMember" package="moqui.maps" use="transactional" cache="never">
-        <field name="shareId" type="id" is-pk="true"/>
+        <field name="locationShareId" type="id" is-pk="true"/>
         <field name="audienceSeqId" type="id" is-pk="true"/>
         <field name="userId" type="id" is-pk="true"/>
         <field name="userGroupMemberId" type="id"><description>The exact membership period the owner included. A snapshot
@@ -174,7 +174,7 @@ along with this software (see the LICENSE.md file). If not, see
         is in metres as the device gives it (at least 1000 for an approximate share), heading in degrees from north,
         speed in metres a second; an approximate share has neither. Never cached, never audited, never in a log. -->
     <entity entity-name="LocationLatest" package="moqui.maps" runtime="true" use="transactional" cache="never">
-        <field name="shareId" type="id" is-pk="true"/>
+        <field name="locationShareId" type="id" is-pk="true"/>
         <field name="latitude" type="number-float" ai-opt-out="true"/>
         <field name="longitude" type="number-float" ai-opt-out="true"/>
         <field name="accuracy" type="number-float" ai-opt-out="true"/>
@@ -197,7 +197,7 @@ along with this software (see the LICENSE.md file). If not, see
         approximate one's only the cell it holds. Deleted when the share ends or its owner turns takeXmppLocation off.
         Never cached, never audited, never in a log. -->
     <entity entity-name="LocationXmppLatest" package="moqui.maps" runtime="true" use="transactional" cache="never">
-        <field name="shareId" type="id" is-pk="true"/>
+        <field name="locationShareId" type="id" is-pk="true"/>
         <field name="latitude" type="number-float" ai-opt-out="true"/>
         <field name="longitude" type="number-float" ai-opt-out="true"/>
         <field name="accuracy" type="number-float" ai-opt-out="true"/>
@@ -210,7 +210,7 @@ along with this software (see the LICENSE.md file). If not, see
         bounded pages, deleted by the owner's delete#Trail at any time and by clean#LocationShares past the share's
         trailKeepDays after it ends. Never cached, never audited, never in a log. -->
     <entity entity-name="LocationTrailPoint" package="moqui.maps" use="transactional" cache="never">
-        <field name="shareId" type="id" is-pk="true"/>
+        <field name="locationShareId" type="id" is-pk="true"/>
         <field name="observedDate" type="date-time" is-pk="true" ai-opt-out="true"/>
         <field name="latitude" type="number-float" ai-opt-out="true"/>
         <field name="longitude" type="number-float" ai-opt-out="true"/>
@@ -221,6 +221,6 @@ along with this software (see the LICENSE.md file). If not, see
             from when the audience first reached them on, by this time, never the device's (plans/archive/Location-Sharing.md
             §3.4)</description></field>
         <relationship type="one" related="moqui.maps.LocationShare"/>
-        <index name="LOC_TRAIL_RECEIVED"><index-field name="shareId"/><index-field name="receivedDate"/></index>
+        <index name="LOC_TRAIL_RECEIVED"><index-field name="locationShareId"/><index-field name="receivedDate"/></index>
     </entity>
 </entities>

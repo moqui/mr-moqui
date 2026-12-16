@@ -79,12 +79,12 @@ along with this software (see the LICENSE.md file). If not, see
                 <field name="triggerEventId"><header-field title="Event"/><default-field><display/></default-field></field>
                 <field name="documentId"><header-field title="Record"/><default-field><display/></default-field></field>
                 <field name="receivedDate"><header-field title="Received"/><default-field><display/></default-field></field>
-                <field name="runId"><header-field title="Run"/><default-field><display text="${runId ?? 'waiting'}"/></default-field></field>
+                <field name="agentRunId"><header-field title="Run"/><default-field><display text="${agentRunId ?? 'waiting'}"/></default-field></field>
             </form-list>
         </box-body></container-box>
         <container-box><box-header title="Runs"/><box-body>
             <form-list name="RunList" list="runList" skip-form="true">
-                <field name="runId"><header-field title="Run"/><default-field><link url="runDetail" text="${runId}" link-type="anchor"/></default-field></field>
+                <field name="agentRunId"><header-field title="Run"/><default-field><link url="runDetail" text="${agentRunId}" link-type="anchor" parameter-map="{runId: agentRunId}"/></default-field></field>
                 <field name="triggerRef"><header-field title="Cause"/><default-field><display/></default-field></field>
                 <field name="statusId"><header-field title="Status"/><default-field>
                     <display-entity entity-name="moqui.basic.StatusItem" text="${description}"/></default-field></field>

@@ -117,7 +117,7 @@ fn run_steps(facade: &EntityFacade, run_id: &str) -> Result<Vec<Step>, Error> {
     let rows = quietly(|| {
         facade
             .find("moqui.agent.AgentToolCall")?
-            .eq("runId", Value::string(run_id))
+            .eq("agentRunId", Value::string(run_id))
             .eq("statusId", Value::string("AgtcDone"))
             .order_by("stepSeq", false)
             .order_by("toolCallId", false)
@@ -172,19 +172,19 @@ fn run_request(facade: &EntityFacade, run_id: &str) -> Result<String, Error> {
     let message = quietly(|| {
         facade
             .find("moqui.agent.AgentMessage")?
-            .eq("runId", Value::string(run_id))
+            .eq("agentRunId", Value::string(run_id))
             .eq("role", Value::string("user"))
             .order_by("messageSeq", false)
             .disable_authz()
             .list()
     })?;
-    let Some(message_id) = message.values().first().and_then(|row| text_of(row, "messageId")) else {
+    let Some(message_id) = message.values().first().and_then(|row| text_of(row, "agentMessageId")) else {
         return Ok(String::new());
     };
     let parts = quietly(|| {
         facade
             .find("moqui.agent.AgentMessagePart")?
-            .eq("messageId", Value::string(&message_id))
+            .eq("agentMessageId", Value::string(&message_id))
             .eq("partKindEnumId", Value::string("AgpkText"))
             .order_by("partSeq", false)
             .disable_authz()

@@ -983,7 +983,7 @@ fn a_catalog_entrys_calls_per_run_limit_counts_its_run_tool_calls() {
         .facade
         .find("moqui.agent.AgentToolCall")
         .unwrap()
-        .eq("runId", Value::string(&run_id))
+        .eq("agentRunId", Value::string(&run_id))
         .order_by("toolCallId", false)
         .disable_authz()
         .list()
@@ -1389,7 +1389,7 @@ fn a_user_with_too_many_open_runs_is_refused_a_new_one() {
                 &bed.facade,
                 "moqui.agent.AgentRun",
                 &[
-                    ("runId", &format!("OPEN_{at}")),
+                    ("agentRunId", &format!("OPEN_{at}")),
                     ("conversationId", "OPEN_C"),
                     ("agentId", "assist"),
                     ("userId", USER),
@@ -1417,7 +1417,7 @@ fn a_user_with_too_many_open_runs_is_refused_a_new_one() {
             .facade
             .find("moqui.agent.AgentRun")
             .unwrap()
-            .eq("runId", Value::string("OPEN_0"))
+            .eq("agentRunId", Value::string("OPEN_0"))
             .one()
             .unwrap()
             .unwrap();

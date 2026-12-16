@@ -78,7 +78,7 @@ fn the_field_key_is_a_keyring_row_made_once_and_recorded_in_the_seal() {
     let rows = field_rows(&facade);
     assert_eq!(rows.len(), 1);
     let row = rows.get(0).unwrap();
-    assert_eq!(to_plain_string(row.get("keyId").unwrap()), "field.1");
+    assert_eq!(to_plain_string(row.get("secretKeyringId").unwrap()), "field.1");
     assert_eq!(to_plain_string(row.get("state").unwrap()), ACTIVE);
     let keys = facade.field_keys().unwrap().unwrap();
     assert_eq!(keys.active_id(), "field.1");
@@ -188,7 +188,7 @@ fn snapshot(facade: &EntityFacade, key_id: &str) -> crate::entity::EntityValue {
     facade
         .find(ENTITY)
         .unwrap()
-        .eq("keyId", Value::string(key_id))
+        .eq("secretKeyringId", Value::string(key_id))
         .use_cache(false)
         .one()
         .unwrap()
@@ -296,7 +296,7 @@ fn a_junk_row_at_the_largest_generation_does_not_stop_rotate_or_reset() {
     install(&facade, Arc::clone(&keeper));
     assert_eq!(facade.field_keys().unwrap().unwrap().active_id(), "field.1");
     let mut junk = facade.make_value(ENTITY).unwrap();
-    junk.set("keyId", Value::string(format!("field.{}", i64::MAX).as_str()));
+    junk.set("secretKeyringId", Value::string(format!("field.{}", i64::MAX).as_str()));
     junk.set("purpose", Value::string(FIELD));
     junk.set("generation", Value::I64(i64::MAX));
     junk.set("state", Value::string(ACTIVE));
@@ -304,7 +304,7 @@ fn a_junk_row_at_the_largest_generation_does_not_stop_rotate_or_reset() {
     junk.create(&facade).unwrap();
     // and a junk row at the id the next rotation makes, which is replaced
     let mut squat = facade.make_value(ENTITY).unwrap();
-    squat.set("keyId", Value::string("field.2"));
+    squat.set("secretKeyringId", Value::string("field.2"));
     squat.set("purpose", Value::string(FIELD));
     squat.set("generation", Value::I64(2));
     squat.set("state", Value::string(DECRYPT_ONLY));
@@ -347,7 +347,7 @@ fn a_row_that_does_not_open_does_not_move_the_record() {
     assert_eq!(facade.field_keys().unwrap().unwrap().active_id(), "field.1");
 
     let mut junk = facade.make_value(ENTITY).unwrap();
-    junk.set("keyId", Value::string("field.999"));
+    junk.set("secretKeyringId", Value::string("field.999"));
     junk.set("purpose", Value::string(FIELD));
     junk.set("generation", Value::I64(999));
     junk.set("state", Value::string(ACTIVE));
@@ -377,7 +377,7 @@ fn the_newest_version_that_opens_must_be_active() {
 
     let keyring = keeper.keyring().unwrap();
     let mut newer = facade.make_value(ENTITY).unwrap();
-    newer.set("keyId", Value::string("field.2"));
+    newer.set("secretKeyringId", Value::string("field.2"));
     newer.set("purpose", Value::string(FIELD));
     newer.set("generation", Value::I64(2));
     newer.set("state", Value::string(DECRYPT_ONLY));
@@ -473,7 +473,7 @@ fn a_rotated_field_key_writes_under_the_new_version_and_reads_the_old() {
         .iter()
         .map(|row| {
             (
-                to_plain_string(row.get("keyId").unwrap()),
+                to_plain_string(row.get("secretKeyringId").unwrap()),
                 to_plain_string(row.get("state").unwrap()),
             )
         })
@@ -628,7 +628,7 @@ fn a_verify_time_changed_in_the_database_does_not_open() {
     let mut row = facade
         .find(ENTITY)
         .unwrap()
-        .eq("keyId", Value::string("session.1"))
+        .eq("secretKeyringId", Value::string("session.1"))
         .use_cache(false)
         .one()
         .unwrap()
@@ -955,7 +955,7 @@ fn state_of(facade: &EntityFacade, key_id: &str) -> String {
     facade
         .find(ENTITY)
         .unwrap()
-        .eq("keyId", Value::string(key_id))
+        .eq("secretKeyringId", Value::string(key_id))
         .use_cache(false)
         .one()
         .unwrap()

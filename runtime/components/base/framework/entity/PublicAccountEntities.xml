@@ -8,7 +8,7 @@
     <relationship type="one" related="moqui.security.UserAccount"/>
   </entity>
   <entity entity-name="RegistrationChallenge" package="moqui.security.public" runtime="true">
-    <field name="challengeId" type="id" is-pk="true"/>
+    <field name="registrationChallengeId" type="id" is-pk="true"/>
     <field name="userId" type="id"/>
     <field name="tokenHash" type="text-medium"/>
     <field name="emailAddress" type="text-medium"/>
@@ -24,7 +24,7 @@
     <relationship type="one" related="moqui.security.UserAccount"/>
   </entity>
   <entity entity-name="DelegatedSession" package="moqui.security.public" runtime="true">
-    <field name="delegationId" type="id" is-pk="true"/>
+    <field name="delegatedSessionId" type="id" is-pk="true"/>
     <field name="userId" type="id"/>
     <field name="visitId" type="id"/>
     <field name="credentialHash" type="text-medium"><description>ec.user.singleUseCodeHash of the account's
@@ -43,7 +43,7 @@
     <relationship type="one" related="moqui.security.UserAccount"/>
   </entity>
   <entity entity-name="SsoHandoff" package="moqui.security.public" runtime="true">
-    <field name="handoffId" type="id" is-pk="true"/>
+    <field name="ssoHandoffId" type="id" is-pk="true"/>
     <field name="clientId" type="id"/>
     <field name="siteId" type="id"/>
     <field name="authFlowId" type="id"/>

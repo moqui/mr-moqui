@@ -738,7 +738,7 @@ fn a_step_does_not_fold_in_input_whose_run_was_narrowed_after_it_loaded() {
         .eq("userId", Value::string(USER))
         .one()
         .unwrap()
-        .and_then(|row| crate::text_of(&row, "runId"))
+        .and_then(|row| crate::text_of(&row, "agentRunId"))
         .unwrap();
     // as the step loaded it, then marked by a message queued from a narrowed context
     let loaded = load_run(&bed.facade, &run_id).unwrap().unwrap();

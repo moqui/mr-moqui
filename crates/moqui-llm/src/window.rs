@@ -1048,22 +1048,22 @@ pub fn load(facade: &EntityFacade, conversation_id: &str) -> Result<History, Err
         .values()
         .iter()
         .filter(|row| super::flag_of(row, "compacted") != Some(true))
-        .filter_map(|row| text_of(row, "messageId"))
+        .filter_map(|row| text_of(row, "agentMessageId"))
         .map(Value::string)
         .collect();
     let mut parts: HashMap<String, Vec<EntityValue>> = HashMap::new();
     if !ids.is_empty() {
         for part in facade
             .find(PART)?
-            .condition(Condition::is_in("messageId", ids))
-            .order_by("messageId", false)
+            .condition(Condition::is_in("agentMessageId", ids))
+            .order_by("agentMessageId", false)
             .order_by("partSeq", false)
             .disable_authz()
             .list()?
             .into_values()
         {
             parts
-                .entry(text_of(&part, "messageId").unwrap_or_default())
+                .entry(text_of(&part, "agentMessageId").unwrap_or_default())
                 .or_default()
                 .push(part);
         }
@@ -1077,7 +1077,7 @@ pub fn load(facade: &EntityFacade, conversation_id: &str) -> Result<History, Err
         if super::flag_of(row, "compacted") == Some(true) {
             continue;
         }
-        let message_id = text_of(row, "messageId").unwrap_or_default();
+        let message_id = text_of(row, "agentMessageId").unwrap_or_default();
         let seq = int_of(row, "messageSeq").unwrap_or(0);
         let mut own = parts.remove(&message_id).unwrap_or_default();
         own.sort_by_key(|part| int_of(part, "partSeq").unwrap_or(0));
@@ -1202,7 +1202,7 @@ pub fn persist(facade: &EntityFacade, conversation_id: &str, history: &History) 
         if entry.compacted {
             facade
                 .find(MESSAGE)?
-                .eq("messageId", Value::string(&entry.message_id))
+                .eq("agentMessageId", Value::string(&entry.message_id))
                 .disable_authz()
                 .update_all([("compacted".to_string(), Value::string("Y"))])?;
             continue;
@@ -1219,7 +1219,7 @@ pub fn persist(facade: &EntityFacade, conversation_id: &str, history: &History) 
                 }
                 facade
                     .find(PART)?
-                    .eq("messageId", Value::string(&entry.message_id))
+                    .eq("agentMessageId", Value::string(&entry.message_id))
                     .eq("partSeq", Value::I64(part_seq))
                     .disable_authz()
                     .update_all([(
@@ -1247,7 +1247,7 @@ pub fn persist(facade: &EntityFacade, conversation_id: &str, history: &History) 
                     };
                     let part = facade
                         .find(PART)?
-                        .eq("messageId", Value::string(&entry.message_id))
+                        .eq("agentMessageId", Value::string(&entry.message_id))
                         .eq("partSeq", Value::I64(*part_seq))
                         .disable_authz()
                         .one()?;
@@ -1255,7 +1255,7 @@ pub fn persist(facade: &EntityFacade, conversation_id: &str, history: &History) 
                     meta.insert("compactedArguments".to_string(), args.clone());
                     facade
                         .find(PART)?
-                        .eq("messageId", Value::string(&entry.message_id))
+                        .eq("agentMessageId", Value::string(&entry.message_id))
                         .eq("partSeq", Value::I64(*part_seq))
                         .disable_authz()
                         .update_all([(
@@ -1290,7 +1290,7 @@ fn update_message_metadata(facade: &EntityFacade, message_id: &str, metadata: Ma
     };
     facade
         .find(MESSAGE)?
-        .eq("messageId", Value::string(message_id))
+        .eq("agentMessageId", Value::string(message_id))
         .disable_authz()
         .update_all([("metadataJson".to_string(), value)])
         .map(|_| ())

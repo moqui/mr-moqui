@@ -43,8 +43,8 @@ feature("a 100,000 row CSV loads through an ETL mapping in batches under the tim
                 tidy("the loaded rows", () => ec.entity.find("moqui.test.TestEntity").condition("testId", "like", tag + "-%").deleteAll())
                 tidy("the file", () => ec.resource.getLocationReference(location).delete())
                 if (out.runId) {
-                    tidy("the run's errors", () => ec.entity.find("moqui.etl.EtlRunError").condition("runId", out.runId).deleteAll())
-                    tidy("the run", () => ec.entity.find("moqui.etl.EtlRun").condition("runId", out.runId).deleteAll())
+                    tidy("the run's errors", () => ec.entity.find("moqui.etl.EtlRunError").condition("etlRunId", out.runId).deleteAll())
+                    tidy("the run", () => ec.entity.find("moqui.etl.EtlRun").condition("etlRunId", out.runId).deleteAll())
                 }
             }
         }

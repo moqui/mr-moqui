@@ -85,6 +85,6 @@ feature("maps.local, the registered archive and the enabled local profile are th
         results.LOCAL_PROTOMAPS_DARK.applied == true
         results.profile.applied == true
         !!one("moqui.maps.MapLayerSource", {layerId: "LOCAL_PROTOMAPS_LIGHT"})?.sourceRevision
-        one("moqui.maps.MapProfile", {profileId: "LOCAL_PROTOMAPS"}).disabled == "N"
+        one("moqui.maps.MapProfile", {mapProfileId: "LOCAL_PROTOMAPS"}).disabled == "N"
     }
 })

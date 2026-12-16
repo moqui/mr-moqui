@@ -285,12 +285,12 @@ fn recovery_decides_waits_for_approval_acts_through_its_adapters_and_verifies() 
         let entity = factory.entity().unwrap();
         let mut forged = entity.make_value("moqui.monitor.RecoveryAction").unwrap();
         for (name, value) in [
-            ("actionId", "FORGED"),
-            ("decisionId", proposed["decisionId"].as_str().unwrap()),
-            ("incidentId", shop.as_str().unwrap()),
+            ("recoveryActionId", "FORGED"),
+            ("recoveryDecisionId", proposed["decisionId"].as_str().unwrap()),
+            ("monitorIncidentId", shop.as_str().unwrap()),
             ("action", "isolate-instance"),
             ("target", "shop-a"),
-            ("adapterId", "IN_PROCESS"),
+            ("recoveryAdapterId", "IN_PROCESS"),
             ("scopeKey", "forged"),
             ("idempotencyKey", "forged"),
             ("statusId", "Persisted"),
@@ -322,7 +322,7 @@ fn recovery_decides_waits_for_approval_acts_through_its_adapters_and_verifies() 
         entity
             .find("moqui.monitor.RecoveryAction")
             .unwrap()
-            .eq("actionId", Value::string("FORGED"))
+            .eq("recoveryActionId", Value::string("FORGED"))
             .delete_all()
             .unwrap();
     }

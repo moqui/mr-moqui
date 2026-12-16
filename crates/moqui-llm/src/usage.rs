@@ -276,12 +276,12 @@ fn write_call(
     let call_id = text_of(&row, "callId").unwrap_or_default();
     let text = |value: &Option<String>| value.as_ref().map_or(Value::Null, Value::string);
     let count = |value: u64| Value::I64(i64::try_from(value).unwrap_or(i64::MAX));
-    row.set("runId", text(&call.run_id));
+    row.set("agentRunId", text(&call.run_id));
     row.set("stepSeq", call.step_seq.map_or(Value::Null, Value::I64));
     row.set("userId", text(&call.user_id));
     row.set("featureId", text(&call.feature));
     row.set("modelId", Value::string(&call.model_id));
-    row.set("endpointId", Value::string(&call.endpoint_id));
+    row.set("llmEndpointId", Value::string(&call.endpoint_id));
     row.set("providerModel", Value::string(&call.provider_model));
     row.set("protocol", Value::string(&call.protocol));
     row.set("source", Value::string(call.source.as_str()));
@@ -1127,7 +1127,7 @@ impl Reservation {
         }
     }
 
-    /// The `reservationId`, when one was written.
+    /// The `llmQuotaReservationId`, when one was written.
     pub fn id(&self) -> Option<&str> {
         self.id.as_deref()
     }
@@ -1151,7 +1151,7 @@ impl Drop for Reservation {
                 transactions.run(moqui_core::transaction::TransactionAttribute::ForceNew, None, || {
                     self.facade
                         .find(LLM_QUOTA_RESERVATION)?
-                        .eq("reservationId", Value::string(&id))
+                        .eq("llmQuotaReservationId", Value::string(&id))
                         .disable_authz()
                         .delete_all()
                         .map(|_| ())
@@ -1253,7 +1253,7 @@ pub fn admit(
         }
         let mut row = facade.make_value(LLM_QUOTA_RESERVATION)?;
         row.set_sequenced_id_primary(facade)?;
-        let id = text_of(&row, "reservationId").unwrap_or_default();
+        let id = text_of(&row, "llmQuotaReservationId").unwrap_or_default();
         let ttl = i64::try_from(admission.ttl.as_millis()).unwrap_or(i64::MAX);
         row.set("userId", admission.user_id.map_or(Value::Null, Value::string));
         row.set(

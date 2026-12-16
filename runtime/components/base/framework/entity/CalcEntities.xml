@@ -24,7 +24,7 @@
             undo it takes back) or revert (the saved version again: each room is opened anew). Only what was typed is
             here, never a value computed from the data. undoneSeq is the undo or redo that took this one back.</description>
         <field name="definitionId" type="id-long" is-pk="true"/>
-        <field name="seq" type="number-integer" is-pk="true"/>
+        <field name="editSeq" type="number-integer" is-pk="true"/>
         <field name="kind" type="text-short"/>
         <field name="opsJson" type="text-very-long"/>
         <field name="targetSeq" type="number-integer"/>

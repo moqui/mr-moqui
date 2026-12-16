@@ -250,10 +250,10 @@ fn store_subscription(
         .filter(|id| id != &user_id)
     {
         tracing::info!(
-            subscription_id = %field(&row, "subscriptionId"),
+            subscription_id = %field(&row, "webPushSubscriptionId"),
             "Web Push subscription moved from user {previous} to the user now signed in"
         );
-        super::chat_push::forget_device_pushes(facade, &field(&row, "subscriptionId"));
+        super::chat_push::forget_device_pushes(facade, &field(&row, "webPushSubscriptionId"));
     }
     row.set("userId", Value::string(&user_id));
     row.set("pushProviderEnumId", Value::string(PROVIDER_WEB));
@@ -272,7 +272,7 @@ fn store_subscription(
     );
     keep_failures(&mut row, existing.as_ref(), &user_id);
     row.set("lastRegisteredDate", crate::user::now_value());
-    let subscription_id = field(&row, "subscriptionId");
+    let subscription_id = field(&row, "webPushSubscriptionId");
     if existing.is_some() {
         row.update(facade)?;
     } else {
@@ -322,11 +322,11 @@ fn cap_subscriptions(facade: &EntityFacade, user_id: &str) -> Result<(), LibErro
         .condition(web_provider())
         .condition(moqui_db::sql::Condition::is_null("disabledDate"))
         .order_by("lastRegisteredDate", true)
-        .order_by("subscriptionId", true)
+        .order_by("webPushSubscriptionId", true)
         .disable_authz()
         .list()?;
     for mut row in active.values().iter().skip(max).cloned() {
-        let subscription = field(&row, "subscriptionId");
+        let subscription = field(&row, "webPushSubscriptionId");
         tracing::info!(subscription_id = %subscription, "Web Push subscription past the user's {max}; disabled");
         row.set("disabledDate", crate::user::now_value());
         row.update(facade)?;
@@ -500,7 +500,7 @@ fn register_device(
                         .and_then(crate::user::value_millis)
                         .is_none_or(|thru| thru > crate::user::now_millis())
                 });
-        let subscription_id = field(&row, "subscriptionId");
+        let subscription_id = field(&row, "webPushSubscriptionId");
         let earlier = field(previous, "userId");
         if earlier_live {
             tracing::warn!(
@@ -512,13 +512,13 @@ fn register_device(
         }
         super::chat_push::forget_device_pushes(facade, &subscription_id);
     }
-    let subscription_id = field(&row, "subscriptionId");
+    let subscription_id = field(&row, "webPushSubscriptionId");
     // one registration a device key: the app's token changed
     facade
         .find(SUBSCRIPTION)?
         .eq("loginKey", Value::string(&login_key))
         .condition(moqui_db::sql::Condition::not_equals(
-            "subscriptionId",
+            "webPushSubscriptionId",
             Value::string(&subscription_id),
         ))
         .delete_all()?;
@@ -577,7 +577,7 @@ fn register_device(
                 winner.set(name, row.get(name).cloned().unwrap_or(Value::Null));
             }
             winner.update(facade)?;
-            field(&winner, "subscriptionId")
+            field(&winner, "webPushSubscriptionId")
         }
     };
     Ok(BTreeMap::from([(
@@ -996,7 +996,7 @@ impl Results<'_> {
                 row.delete(facade)
             });
             if let Err(err) = deleted {
-                tracing::warn!(subscription_id = %field(row, "subscriptionId"), error = %err, "FCM registration not deleted");
+                tracing::warn!(subscription_id = %field(row, "webPushSubscriptionId"), error = %err, "FCM registration not deleted");
             }
         }
         for (row, outcome) in &self.outcomes {
@@ -1004,7 +1004,7 @@ impl Results<'_> {
                 record(facade, row, outcome)
             });
             if let Err(err) = stored {
-                tracing::warn!(subscription_id = %field(row, "subscriptionId"), error = %err, "push result was not stored");
+                tracing::warn!(subscription_id = %field(row, "webPushSubscriptionId"), error = %err, "push result was not stored");
             }
         }
     }
@@ -1024,7 +1024,7 @@ fn send_browsers<'a>(rows: &[&'a EntityValue], push: &Push, tally: &mut Tally, r
         .unwrap_or_else(|| "mailto:admin@localhost".to_string());
     let now_secs = u64::try_from(jiff::Timestamp::now().as_second()).unwrap_or(0);
     for row in rows {
-        let id = field(row, "subscriptionId");
+        let id = field(row, "webPushSubscriptionId");
         let endpoint = field(row, "endpoint");
         let status = push_crypto::encrypt(
             push.payload.as_bytes(),
@@ -1073,7 +1073,7 @@ fn send_native<'a>(
     let sender = super::fcm::sender(&config);
     let now_secs = jiff::Timestamp::now().as_second();
     for (index, row) in rows.iter().enumerate() {
-        let id = field(row, "subscriptionId");
+        let id = field(row, "webPushSubscriptionId");
         let (p256dh, auth) = (field(row, "p256dhKey"), field(row, "authSecret"));
         let keys = (!p256dh.is_empty() && !auth.is_empty()).then_some((p256dh.as_str(), auth.as_str()));
         let result = match sender.deliver_notice(&id, &field(row, "endpoint"), keys, notice, now_secs) {
@@ -1115,7 +1115,7 @@ fn with_live_keys<'a>(
     let (rows, ended): (Vec<&EntityValue>, Vec<&EntityValue>) =
         rows.iter().partition(|row| live.contains(&field(row, "loginKey")));
     for row in ended {
-        tracing::info!(subscription_id = %field(row, "subscriptionId"), "native push registration's device key has ended; deleted");
+        tracing::info!(subscription_id = %field(row, "webPushSubscriptionId"), "native push registration's device key has ended; deleted");
         results.ended.push(row);
     }
     (!rows.is_empty()).then_some(rows)
@@ -1159,7 +1159,7 @@ fn send_unified<'a>(
     let signer = vapid_signer();
     let now_secs = jiff::Timestamp::now().as_second();
     for row in rows {
-        let id = field(row, "subscriptionId");
+        let id = field(row, "webPushSubscriptionId");
         let endpoint = field(row, "endpoint");
         let payload = serde_json::Value::Object(super::fcm::device_data(&id, &push.notice, now_secs)).to_string();
         let authorization = signer.as_ref().and_then(|(key, subject)| {
@@ -1192,7 +1192,7 @@ fn record(facade: &EntityFacade, row: &EntityValue, result: &Outcome) -> Result<
             row.set("sentCount", Value::I64(count(&row, "sentCount")));
         }
         Outcome::Gone => {
-            tracing::info!(subscription_id = %field(&row, "subscriptionId"), "push subscription expired (gone at its push service); disabled");
+            tracing::info!(subscription_id = %field(&row, "webPushSubscriptionId"), "push subscription expired (gone at its push service); disabled");
             row.set("lastFailureDate", now.clone());
             row.set("disabledDate", now);
             row.set("failedCount", Value::I64(count(&row, "failedCount")));
@@ -1204,7 +1204,7 @@ fn record(facade: &EntityFacade, row: &EntityValue, result: &Outcome) -> Result<
             row.set("failedCount", Value::I64(count(&row, "failedCount")));
             if failures >= MAX_FAILURES {
                 tracing::info!(
-                    subscription_id = %field(&row, "subscriptionId"),
+                    subscription_id = %field(&row, "webPushSubscriptionId"),
                     "push subscription failed {failures} times; disabled"
                 );
                 row.set("disabledDate", now);
@@ -1247,7 +1247,12 @@ pub(crate) fn post(
     let client = if loopback.is_some() {
         // a push service on this host itself (a local ntfy server for a test run), allowed by push/web@allow-loopback:
         // to its loopback address, never through a proxy
-        LOOPBACK.get_or_init(|| moqui_lib::http::RestClient::new().no_proxy(true).timeout(TIMEOUT).redirects(0, false))
+        LOOPBACK.get_or_init(|| {
+            moqui_lib::http::RestClient::new()
+                .no_proxy(true)
+                .timeout(TIMEOUT)
+                .redirects(0, false)
+        })
     } else {
         CLIENT.get_or_init(|| {
             moqui_lib::http::RestClient::new()

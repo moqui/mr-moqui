@@ -323,7 +323,7 @@ along with this software (see the LICENSE.md file). If not, see
             senderKeyId the personal key the server checked the signature with) or an instance (instance: its link key, M6),
             with its purpose and the sender's signature (§3.3). Only the recipient lists it; their client checks the
             signature and files the value into a vault (filedDate).</description>
-        <field name="deliveryId" type="id" is-pk="true"/>
+        <field name="vaultDeliveryId" type="id" is-pk="true"/>
         <field name="recipientUserId" type="id"/>
         <field name="recipientKeyId" type="id"/>
         <field name="purpose" type="text-short"/>
@@ -421,7 +421,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="subjectUserId" type="id"/>
         <field name="personalKeyId" type="id"/>
         <field name="keyVersion" type="number-integer"/>
-        <field name="deliveryId" type="id"/>
+        <field name="vaultDeliveryId" type="id"/>
         <field name="leaseId" type="id"/>
         <field name="detail" type="text-medium"/>
         <field name="eventDate" type="date-time"/>

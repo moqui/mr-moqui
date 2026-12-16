@@ -901,7 +901,7 @@ fn queue_task(
                 row.set(field, value);
             }
             row.create(facade)?;
-            Ok(text_of(&row, "runId").unwrap_or_default())
+            Ok(text_of(&row, "agentRunId").unwrap_or_default())
         })
     })?;
     let mut parameters = BTreeMap::from([
@@ -948,7 +948,7 @@ fn settle_task(facade: &EntityFacade, task_id: &str, outcome: Result<&TaskOutput
             }
             facade
                 .find(run::RUN)?
-                .eq("runId", Value::string(task_id))
+                .eq("agentRunId", Value::string(task_id))
                 .eq("statusId", Value::string(RunState::Working.status_id()))
                 .disable_authz()
                 .update_all(fields)
@@ -969,7 +969,7 @@ fn execute_ai_task(parameters: &Parameters, facade: &EntityFacade) -> Out {
     let row = quietly(|| {
         facade
             .find(run::RUN)
-            .and_then(|find| find.eq("runId", Value::string(&task_id)).disable_authz().one())
+            .and_then(|find| find.eq("agentRunId", Value::string(&task_id)).disable_authz().one())
     })?;
     let mine = row.as_ref().is_some_and(|row| {
         text_of(row, "userId").as_deref() == Some(user_id.as_str())
@@ -1046,7 +1046,7 @@ fn get_ai_task(parameters: &Parameters, facade: &EntityFacade) -> Out {
     let row = quietly(|| {
         facade
             .find(run::RUN)
-            .and_then(|find| find.eq("runId", Value::string(&task_id)).disable_authz().one())
+            .and_then(|find| find.eq("agentRunId", Value::string(&task_id)).disable_authz().one())
     })?
     .filter(|row| {
         text_of(row, "userId").as_deref() == Some(user_id.as_str())
@@ -1359,7 +1359,7 @@ fn seed_call(
 ) -> Result<(), Error> {
     let now = run::now_millis();
     let mut step = facade.make_value("moqui.agent.AgentRunStep")?;
-    step.set("runId", Value::string(run_id));
+    step.set("agentRunId", Value::string(run_id));
     step.set("stepSeq", Value::I64(1));
     step.set("finishReason", Value::string("tool_calls"));
     step.set("toolCallCount", Value::I64(1));
@@ -1372,7 +1372,7 @@ fn seed_call(
     let provider_id = format!("seed-{tool_call_id}");
     for (field, value) in [
         ("providerCallId", Value::string(&provider_id)),
-        ("runId", Value::string(run_id)),
+        ("agentRunId", Value::string(run_id)),
         ("stepSeq", Value::I64(1)),
         ("toolName", Value::string(tool)),
         ("classificationEnumId", Value::string(Classification::Write.enum_id())),
@@ -1406,7 +1406,7 @@ fn seed_call(
     )?;
     facade
         .find(run::RUN)?
-        .eq("runId", Value::string(run_id))
+        .eq("agentRunId", Value::string(run_id))
         .disable_authz()
         .update_all([
             ("stepCount".to_string(), Value::I64(1)),

@@ -210,7 +210,7 @@ fn usage_is_current_after_a_push_and_a_deleted_repository_is_gone() {
             "moqui.resource.GitMergeRequestReviewer",
             &[("mergeRequestId", "DM1"), ("userId", READER)],
         );
-        create(&fixture.entity, super::lfs::GIT_LFS_LOCK, &of("lockId", "DL1"));
+        create(&fixture.entity, super::lfs::GIT_LFS_LOCK, &of("gitLfsLockId", "DL1"));
     }
     let answers = |path: &str| {
         let url = format!("{base}/git/{path}.git").replace("://", &format!("://{WRITER}:{PASSWORD}@"));

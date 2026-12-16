@@ -378,8 +378,8 @@ feature("a saved document is edited together: one room, edits in its log as type
         const read = (extra) => call("calcCells", Object.assign({roomId, sheet: 1, row: 1, column: 1, width: 2, height: 3}, extra || {}))
         const afterEdits = read()
         ec.artifactExecution.disableAuthz()
-        const rows = Array.from(ec.entity.find("moqui.calc.CalcDocumentEdit").condition("definitionId", "spec-calcgrid-together").orderBy("seq").list())
-            .map(row => ({seq: row.seq, kind: row.kind, ops: String(row.opsJson)}))
+        const rows = Array.from(ec.entity.find("moqui.calc.CalcDocumentEdit").condition("definitionId", "spec-calcgrid-together").orderBy("editSeq").list())
+            .map(row => ({seq: row.editSeq, kind: row.kind, ops: String(row.opsJson)}))
         ec.artifactExecution.enableAuthz()
         // a view that polls is told nothing changed; two views of the document see each other's place
         const unchanged = read({since: String(afterEdits.json.seq)})
@@ -468,7 +468,7 @@ feature("a saved document is scheduled as its workbook: an Excel file with its d
         const preview = ec.service.sync().name(R + "preview#Report").parameters({definitionId: "spec-calcgrid-scheduled", renderMode: "xlsx"}).call() || {}
         ec.artifactExecution.disableAuthz()
         for (const occurrence of ec.entity.find("moqui.report.ReportOccurrence").condition("screenScheduledId", asDefault.id).list())
-            ec.entity.find("moqui.report.ReportRecipientDelivery").condition("occurrenceId", occurrence.occurrenceId).deleteAll()
+            ec.entity.find("moqui.report.ReportRecipientDelivery").condition("reportOccurrenceId", occurrence.reportOccurrenceId).deleteAll()
         for (const entity of ["moqui.report.ReportOccurrence", "moqui.screen.ScreenScheduledLock", "moqui.report.ReportSchedule", "moqui.screen.ScreenScheduled"])
             ec.entity.find(entity).condition("screenScheduledId", asDefault.id).deleteAll()
         ec.resource.getLocationReference(location).delete()

@@ -16,7 +16,7 @@
                 // The explicit New form must not silently update an existing ID. Other callers retain upsert behavior. Only
                 // an administrator learns whether an ID exists; anyone else gets the store service's own refusal.
                 if (recoveryPolicyMode === 'create' && policyId && ec.user.hasPermission('MONITOR_RECOVER_ADMIN') &&
-                        ec.entity.find('moqui.monitor.RecoveryPolicy').condition('policyId', policyId).disableAuthz().one())
+                        ec.entity.find('moqui.monitor.RecoveryPolicy').condition('recoveryPolicyId', policyId).disableAuthz().one())
                     ec.message.addError(ec.l10n.localize('Policy ID already exists. Close this dialog and choose Edit on that row.'))
             ]]></script>
             <check-errors/>
@@ -30,7 +30,7 @@
             <script><![CDATA[
                 // As for policies: an explicit New form does not update an existing adapter, and only an administrator learns it exists.
                 if (recoveryAdapterMode === 'create' && adapterId && ec.user.hasPermission('MONITOR_RECOVER_ADMIN') &&
-                        ec.entity.find('moqui.monitor.RecoveryAdapter').condition('adapterId', adapterId).disableAuthz().one())
+                        ec.entity.find('moqui.monitor.RecoveryAdapter').condition('recoveryAdapterId', adapterId).disableAuthz().one())
                     ec.message.addError(ec.l10n.localize('Adapter ID already exists. Close this dialog and choose Edit on that row.'))
             ]]></script>
             <check-errors/>

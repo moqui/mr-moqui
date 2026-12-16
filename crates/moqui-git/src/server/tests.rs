@@ -1624,7 +1624,7 @@ fn a_drive_repository_takes_the_drive_members() {
         for (id, member, permission) in [("M1", "drive.viewer", "RdpView"), ("M2", "drive.editor", "RdpEdit")] {
             let mut row = EntityValue::make(&fixture.entity, "moqui.resource.ResourceDriveMember").unwrap();
             for (field, value) in [
-                ("driveMemberId", id),
+                ("resourceDriveMemberId", id),
                 ("driveId", "D1"),
                 ("userId", member),
                 ("permissionEnumId", permission),

@@ -54,6 +54,10 @@
         <field name="fieldSeqIds" type="text-long"/>
         <field name="conditionSeqIds" type="text-long"/>
         <field name="versionNumber" type="number-integer"/>
+        <!-- an extension of the dataset's definition, keyed by its id (plans/data-model-review/Framework-Content.md 2.6, K5);
+            no foreign key: deleting a definition (crates/moqui-report/src/definitions.rs, delete) does not know this row -->
+        <relationship type="one-nofk" related="moqui.report.ReportDefinition" short-alias="definition">
+            <key-map field-name="datasetId" related="definitionId"/></relationship>
     </entity>
     <!-- A definition folder (body.folder) kept in a directory of a git repository, one JSON file per definition: a save
         pushes its file, and a push or fetch to the repository pulls (report/git_sync.rs). Runs as userId. -->
@@ -130,7 +134,7 @@
         <description>One run of a business report schedule: a cron occurrence (its key the schedule and the cron instant, so
             a retry does not depend on the clock) or an explicit Send now. It pins the owner, the schedule's revision and the
             definition's version, and keeps safe counters; never frames or files.</description>
-        <field name="occurrenceId" type="id" is-pk="true"/>
+        <field name="reportOccurrenceId" type="id" is-pk="true"/>
         <field name="screenScheduledId" type="id"/>
         <field name="occurrenceKey" type="text-medium"/>
         <field name="occurrenceKind" type="text-short"><description>scheduled or manual</description></field>
@@ -166,8 +170,8 @@
             source-failure, not-sent, uncertain) and the attempt's identity. scopeHash is the scope fingerprint the
             delivery was sent under, which get#RecipientReport compares with the recipient's own before it renders for
             them.</description>
-        <field name="deliveryId" type="id" is-pk="true"/>
-        <field name="occurrenceId" type="id"/>
+        <field name="reportRecipientDeliveryId" type="id" is-pk="true"/>
+        <field name="reportOccurrenceId" type="id"/>
         <field name="userId" type="id"/>
         <field name="channel" type="text-short"><description>email</description></field>
         <field name="statusId" type="id"/>
@@ -181,7 +185,7 @@
         <relationship type="one" related="moqui.report.ReportOccurrence"/>
         <relationship type="one" related="moqui.security.UserAccount"/>
         <relationship type="one" title="ReportDelivery" related="moqui.basic.StatusItem"/>
-        <index name="REPORT_DLV_UNIQUE" unique="true"><index-field name="occurrenceId"/><index-field name="userId"/><index-field name="channel"/></index>
+        <index name="REPORT_DLV_UNIQUE" unique="true"><index-field name="reportOccurrenceId"/><index-field name="userId"/><index-field name="channel"/></index>
         <index name="REPORT_DLV_USER"><index-field name="userId"/><index-field name="lastAttemptDate"/></index>
     </entity>
     <entity entity-name="AlertInstance" package="moqui.report" use="transactional" cache="never">
@@ -228,7 +232,7 @@
             transport-failure), the state told (its name, never a value or a series label) and stateHash, the state a
             recipient was told, so a retry of a failed recipient tells nobody twice. scopeHash is the fingerprint it was
             sent under.</description>
-        <field name="deliveryId" type="id" is-pk="true"/>
+        <field name="alertRecipientDeliveryId" type="id" is-pk="true"/>
         <field name="definitionId" type="id-long"/>
         <field name="channel" type="text-short"><description>notification or email</description></field>
         <field name="groupId" type="id-long"/>

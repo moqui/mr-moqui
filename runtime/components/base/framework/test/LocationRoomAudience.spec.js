@@ -56,8 +56,8 @@ const later = millis => {
     return shared.now
 }
 const toRoom = chatRoomId => ({audienceTypeEnumId: "LsaChatRoom", chatRoomId})
-const shareRow = shareId => sys(() => ec.entity.find("moqui.maps.LocationShare").condition("shareId", shareId).one())
-const audienceCount = shareId => sys(() => ec.entity.find("moqui.maps.LocationShareAudience").condition("shareId", shareId).count())
+const shareRow = shareId => sys(() => ec.entity.find("moqui.maps.LocationShare").condition("locationShareId", shareId).one())
+const audienceCount = shareId => sys(() => ec.entity.find("moqui.maps.LocationShareAudience").condition("locationShareId", shareId).count())
 const reads = (userId, shareId) => as(userId, "get#Share", {shareId})
 const listed = (userId, shareId) => Array.from(as(userId, "find#SharedWithMe").shareList || []).some(row => row.shareId === shareId)
 const capture = () => ec.factory.getTool("NotificationCapture")

@@ -152,16 +152,43 @@ New entities only; the legacy ones keep theirs. A registry keyed by its code-own
 | `SsoHandoff`, `RegistrationChallenge`, `DelegatedSession` | `handoffId`, `challengeId`, `delegationId` | `ssoHandoffId`, `registrationChallengeId`, `delegatedSessionId` | `handoffId` with `AgentHandoff` |
 | `EdgePairingCode`, `ClientPairingCode` | `pairingCodeId` both | `edgePairingCodeId`, `clientPairingCodeId` | each other |
 | `DeviceCredential`, `DeviceRouteGroup` | `deviceId`, `routeGroupId` | `deviceCredentialId`, `deviceRouteGroupId` | `deviceId` with `KioskDeviceNotice` |
-| `UserAppPassword`, `UserSshKey` | `appPasswordId`, `sshKeyId` | `userAppPasswordId`, `userSshKeyId` | |
-| `VaultLease`, `VaultKeyCheck`, `VaultDeviceMemory`, `VaultPersonalKey`, `VaultRecoveryKey`, `VaultRecoverySession` | `leaseId`, `keyCheckId`, `deviceMemoryId`, `personalKeyId`, `recoveryKeyId`, `recoverySessionId` | each with `vault` in front | |
-| `InstanceEnvironment`, `InstanceCluster` | `environmentId`, `clusterId` | `instanceEnvironmentId`, `instanceClusterId` | `GitCiEnvironment` |
-| `EdgeQueueItem`, `EdgeMailDelivery`, `ServiceOutbox` | `queueItemId`, `mailDeliveryId`, `outboxId` | `edgeQueueItemId`, `edgeMailDeliveryId`, `serviceOutboxId` | `outboxId` with `ForumOutbox` |
-| `ClusterMessage`, `HttpSession` | `messageId`, `sessionId` | `clusterMessageId`, `httpSessionId` | `messageId` with `AgentMessage` |
+| `UserAppPassword`, `UserSshKey` | `appPasswordId`, `sshKeyId` | `userAppPasswordId`, `userSshKeyId`. Not required now: left for later. | |
+| `VaultLease`, `VaultKeyCheck`, `VaultDeviceMemory`, `VaultPersonalKey`, `VaultRecoveryKey`, `VaultRecoverySession` | `leaseId`, `keyCheckId`, `deviceMemoryId`, `personalKeyId`, `recoveryKeyId`, `recoverySessionId` | each with `vault` in front. Not required now: left for later. | |
+| `InstanceEnvironment`, `InstanceCluster` | `environmentId`, `clusterId` | `instanceEnvironmentId`, `instanceClusterId`. Not required now: left for later. | `GitCiEnvironment` (now `gitCiEnvironmentId`) |
+| `EdgeQueueItem`, `EdgeMailDelivery`, `ServiceOutbox` | `queueItemId`, `mailDeliveryId`, `outboxId` | `edgeQueueItemId`, `edgeMailDeliveryId` (not required now: left for later), `serviceOutboxId` (built) | `outboxId` with `ForumOutbox` |
+| `ClusterMessage`, `HttpSession` | `messageId`, `sessionId` | `clusterMessageId` (built), `httpSessionId` (not required now: left for later) | `messageId` with `AgentMessage` |
 | `ClusterMember`, `InstanceDrain` | `instanceId` both | Keep: `InstanceDrain` is an extension of the member; `SipNode` and `CallMediaNode` (the comms read's) are the same id. | |
 | `EdgeClient` | `pairedNodeId` | Keep: every edge entity refers to it by this name. | |
 
 `DeviceCredential.deviceId` and the vault ids are named in client protocols; not checked which renames reach a wire
 format.
+
+**Built (December 15), the collisions and the small ones.** `VaultDelivery` (`vaultDeliveryId`, with
+`VaultEvent.vaultDeliveryId` and `InstanceRecoveryShare.vaultDeliveryId`), `WebPushSubscription`
+(`webPushSubscriptionId`, with `PushOutbox.webPushSubscriptionId`), the five recovery entities (`recoveryActionId`,
+`recoveryPolicyId`, `recoveryDecisionId`, `recoveryAdapterId`, `recoveryControlId`, with every field of the monitor
+package that names them, `InstanceDrain.recoveryActionId` among them), `MonitorIncident`, `MonitorRegression`,
+`MonitorBaseline` (`monitor*Id`, with their children), `SyntheticCheck`, `ScrapeTarget`, `IngestKey`, `TransferTarget`
+and `TransferBatch` (`transferTargetId`, `transferBatchId`, with `TransferItem.transferBatchId`), `SecretKeyring`
+(`secretKeyringId`, with `SecretKeyringAck`), `SsoHandoff`, `RegistrationChallenge`, `DelegatedSession`,
+`EdgePairingCode`, `ClientPairingCode`, `DeviceCredential` (`deviceCredentialId`) and `DeviceRouteGroup`
+(`deviceRouteGroupId`, also on the credential), `ServiceOutbox` (`serviceOutboxId`) and `ClusterMessage`
+(`clusterMessageId`). The services' parameters and answers keep their names (`deliveryId`, `subscriptionId`,
+`incidentId`, `actionId`, `targetId`, `checkId`, `keyId`, `deviceId`, `routeGroupId`, `handoffId`, `transferId`):
+the monitor answers map each row's key back (`regression::row_json`), the transfer library gives each registration its
+`targetId` (`DataTransferLib.checked`), and the device, vault event, ingest key and keyring answers name the old key. The
+device cookie, the vault's signed records and the push `pushId` carry values, not names, and are unchanged. Kept:
+`SecretAccessLog.keyId` (a key version written as text in a log, not a reference) and the vault and `InstanceHost`
+`environmentId` (a value, the CI environment of machine access; the AEAD takes the value, not the field's name). The
+app entities that name a renamed key by its old name (`PayrollExchangeBatch.transferId`, the kiosk and attendance
+entities' `deviceId`) go with the Mantle key batch. Not required now and left for later: `InstanceEnvironment`,
+`InstanceCluster`, `HttpSession`, `EdgeQueueItem`, `EdgeMailDelivery`, `UserAppPassword`, `UserSshKey` and the six vault
+keys. Their collisions are gone (`GitCiEnvironment` is `gitCiEnvironmentId`, `ClusterMessage` `clusterMessageId`,
+`ServiceOutbox` `serviceOutboxId`), so they are unshared names free to fix when their package next changes. A database
+made before this batch is cleaned and loaded again (R28), and so are what holds the old names as text: a saved SQL
+query, a grid view or an ETL mapping that names an old column is edited by hand. A rolling cluster upgrade across this
+batch is a full stop: `ClusterMessage` and `ServiceOutbox` are read by field name by every member, so an old and a new
+member cannot share them.
 
 ### Extensions (K5)
 

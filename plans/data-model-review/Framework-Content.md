@@ -170,6 +170,20 @@ Not shared, but not named for their entity, and free to fix now: `DatabaseJob.jo
 `serverId` are the ones most likely to collide later. Second parts: `CalcDocumentEdit.seq` to `editSeq`;
 `GitJobStep.stepSeq`, `GitRunLogChunk.chunkSeq`, `ContentBlobChunk.chunkSeq` are named already.
 
+Built (December 15): `gitJobRunId` on `GitJobRun` and the entities that name it (`GitJobStep`, `GitRunLogChunk`,
+`GitRunTestFailure`, `GitRunnerUsage`, `GitRunArtifact`), `gitRunArtifactId`, `devArtifactId`, `gitCiEnvironmentId` (with
+`GitPipelineRun`, `GitCiSecret` and `GitDeployment`), `reportRecipientDeliveryId`, `alertRecipientDeliveryId`,
+`reportOccurrenceId` (with `ReportRecipientDelivery`), `etlRunId` (with `EtlRunError`), `resourceShareId`,
+`resourceTagId` (with `ResourceTagMember`), `databaseAuditId`, `devAideAuditId`, `devArtifactProjectId`,
+`terminalRecordingId`; `BusinessDataset` has a `one-nofk` relationship to its `ReportDefinition`. Of the free ones:
+`ResourceDriveMember.resourceDriveMemberId`, `SavedQuery.savedQueryId`, `GridView.gridViewId`,
+`GitLfsLock.gitLfsLockId`, `RichTextImage.richTextImageId` and `CalcDocumentEdit.editSeq`; the rest wait. The storage
+names changed and the public ones did not: service parameters and answers, screen and REST parameters, the CI runner's
+and the git LFS protocol's JSON keep `jobRunId`, `artifactId`, `environmentId`, `deliveryId`, `occurrenceId`, `runId`,
+`shareId`, `tagId`, `auditId`, `queryId`, `viewId`, `driveMemberId`, `recordingId` and `projectId`, mapped where an answer
+is made from a row (`get#EtlRun`, `find#SqlHistory`, `find#SavedQueries`, `find#GridViews`). A database made before this
+batch is cleaned and loaded again (R28).
+
 One name with two meanings: `ownerId` is a user on `Definition` (its relationship maps it to `UserAccount.userId`,
 `FE/ReportEntities.xml`, `Definition`) and an opaque owner the application names, `id-long`, on `GitPipelineRun`,
 `GitRunArtifact`, `GitCiSecret`, `GitCiEnvironment`, `GitRunnerPool` and `GitRunnerUsage` ("a group, an account",
@@ -405,7 +419,9 @@ to add as a new entity when wanted, not a change to the legacy key.
 Built (December 15): `ResourceShare` keeps `userId`, `userGroupId`, `partyId` and `emailAddress` (`shareId` stays until
 the key renames); `share#Resource` keeps its `sharedWith*` parameters. `TerminalSessionShare` has `permissionEnumId`
 (`TspView`, `TspWrite`) and `createdByUserId`. `GitCiEnvironment.approverUserGroupId`, the services' `approverGroupId`.
-`ResourceDriveMember`, `EmailAccountUser` and `ReportScheduleRecipient` wait for the key batch.
+`EmailAccountUser` (`emailAccountUserId`) and `ReportScheduleRecipient` (`reportScheduleRecipientId`, `userId`,
+`userGroupId`) were built before the key batch, and `ResourceDriveMember.resourceDriveMemberId` and
+`ResourceShare.resourceShareId` in it (December 15).
 
 ### 3.8 Forms
 

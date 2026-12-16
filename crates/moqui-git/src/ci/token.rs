@@ -131,7 +131,7 @@ pub fn job_token(entity: &EntityFacade, token: &str) -> Result<JobToken, Error> 
 
 /// What the running job row `job` stands for; `None` when its run is gone.
 fn auth_of(entity: &EntityFacade, job: &moqui_core::entity::EntityValue) -> Result<Option<JobAuth>, Error> {
-    let (Some(job_run_id), Some(pipeline_run_id)) = (field(job, "jobRunId"), field(job, "pipelineRunId")) else {
+    let (Some(job_run_id), Some(pipeline_run_id)) = (field(job, "gitJobRunId"), field(job, "pipelineRunId")) else {
         return Ok(None);
     };
     let Some(run) = super::one(entity, PIPELINE_RUN, "pipelineRunId", &pipeline_run_id)? else {

@@ -210,7 +210,7 @@ pub(crate) fn attach(
             let now = now_millis();
             let mut row = facade.make_value(ARTIFACT)?;
             row.set_sequenced_id_primary(facade)?;
-            let artifact_id = text_of(&row, "artifactId").unwrap_or_default();
+            let artifact_id = text_of(&row, "agentArtifactId").unwrap_or_default();
             let location = format!("{}/{user_id}/{artifact_id}/{name}", root());
             resources.write_bytes(&location, bytes)?;
             row.set("artifactKind", Value::string("file"));
@@ -234,7 +234,7 @@ pub(crate) fn attach(
                 "sha256": moqui_core::resource::blob::blob_id(bytes),
             });
             let mut part = facade.make_value(ARTIFACT_PART)?;
-            part.set("artifactId", Value::string(&artifact_id));
+            part.set("agentArtifactId", Value::string(&artifact_id));
             part.set("partSeq", Value::I64(1));
             part.set("partKindEnumId", Value::string("AgpkFile"));
             part.set("dataJson", Value::string(data.to_string()));
@@ -286,7 +286,7 @@ fn public(data: &Json) -> Json {
 pub(super) fn load(facade: &EntityFacade, artifact_id: &str) -> Result<Option<(EntityValue, Json)>, Error> {
     let Some(row) = facade
         .find(ARTIFACT)?
-        .eq("artifactId", Value::string(artifact_id))
+        .eq("agentArtifactId", Value::string(artifact_id))
         .disable_authz()
         .one()?
         .filter(|row| text_of(row, "artifactKind").as_deref() == Some("file"))
@@ -295,7 +295,7 @@ pub(super) fn load(facade: &EntityFacade, artifact_id: &str) -> Result<Option<(E
     };
     let data: Json = facade
         .find(ARTIFACT_PART)?
-        .eq("artifactId", Value::string(artifact_id))
+        .eq("agentArtifactId", Value::string(artifact_id))
         .eq("partSeq", Value::I64(1))
         .disable_authz()
         .one()?
@@ -347,7 +347,7 @@ pub(super) fn bind(caller: &Caller, parts: &[Json], conversation_id: &str) {
                 caller
                     .facade
                     .find(ARTIFACT)?
-                    .eq("artifactId", Value::string(id))
+                    .eq("agentArtifactId", Value::string(id))
                     .disable_authz()
                     .update_all([("conversationId".to_string(), Value::string(conversation_id))])
             })

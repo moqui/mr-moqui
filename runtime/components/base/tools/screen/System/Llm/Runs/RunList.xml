@@ -25,10 +25,10 @@ along with this software (see the LICENSE.md file). If not, see
             <entity-find entity-name="moqui.agent.AgentRun" list="runList" use-clone="true">
                 <search-form-inputs default-order-by="-submittedDate" skip-fields="statusReason,resultJson,errorText,capsText">
                     <default-parameters submittedDate_poffset="-1" submittedDate_period="7d"/></search-form-inputs>
-                <select-field field-name="runId,conversationId,userId,agentId,surfaceEnumId,statusId,pauseKindEnumId,submittedDate,endedDate,stepCount,toolCallCount,inputTokens,outputTokens,cost,errorCode,leaseOwner"/>
+                <select-field field-name="agentRunId,conversationId,userId,agentId,surfaceEnumId,statusId,pauseKindEnumId,submittedDate,endedDate,stepCount,toolCallCount,inputTokens,outputTokens,cost,errorCode,leaseOwner"/>
             </entity-find>
-            <field name="runId"><header-field title="Run" show-order-by="true"><text-find size="10" hide-options="true"/></header-field>
-                <default-field><link url="runDetail" text="${runId}" link-type="anchor"/></default-field></field>
+            <field name="agentRunId"><header-field title="Run" show-order-by="true"><text-find size="10" hide-options="true"/></header-field>
+                <default-field><link url="runDetail" text="${agentRunId}" link-type="anchor" parameter-map="{runId: agentRunId}"/></default-field></field>
             <field name="conversationId"><header-field title="Conversation"><text-find size="10" hide-options="true"/></header-field>
                 <default-field><link url="conversationDetail" text="${conversationId}" link-type="anchor" condition="conversationId"/></default-field></field>
             <field name="userId"><header-field title="User"><text-find size="10" hide-options="true"/></header-field><default-field>

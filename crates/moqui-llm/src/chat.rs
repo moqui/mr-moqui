@@ -1235,7 +1235,7 @@ pub(crate) fn answer_question(
 fn settle_cards(facade: &EntityFacade, run: &RunRow, room: &Room) {
     let approvals = facade
         .find("moqui.agent.AgentApproval")
-        .and_then(|find| find.eq("runId", Value::string(&run.run_id)).disable_authz().list());
+        .and_then(|find| find.eq("agentRunId", Value::string(&run.run_id)).disable_authz().list());
     let approvals = match approvals {
         Ok(rows) => rows,
         Err(error) => {
@@ -1283,7 +1283,7 @@ fn post_answer(facade: &EntityFacade, run: &RunRow, room: &Room, payload: &Json)
             let why = quietly(|| {
                 facade
                     .find(run::RUN)
-                    .and_then(|find| find.eq("runId", Value::string(&run.run_id)).disable_authz().one())
+                    .and_then(|find| find.eq("agentRunId", Value::string(&run.run_id)).disable_authz().one())
             })
             .ok()
             .flatten()

@@ -30,17 +30,17 @@
     <transition name="experimentDetail"><default-response url="../ExperimentDetail"/></transition>
     <transition name="runs"><default-response url="../Runs"/></transition>
     <actions>
-        <entity-find-one entity-name="moqui.agent.AgentDataset" value-field="dataset"/>
+        <entity-find-one entity-name="moqui.agent.AgentDataset" value-field="dataset"><field-map field-name="agentDatasetId" from="datasetId"/></entity-find-one>
         <script><![CDATA[
             canEdit = ec.user.hasPermission('MONITOR_EVAL')
             const find = (n, c) => Array.from(ec.entity.find(n).condition(c).disableAuthz().list())
-            itemList = find('moqui.agent.AgentDatasetItem', {datasetId}).filter(i => i.thruVersion == null).sort((a, b) => String(a.createdDate).localeCompare(String(b.createdDate))).map(i => i.getMap())
+            itemList = find('moqui.agent.AgentDatasetItem', {agentDatasetId: datasetId}).filter(i => i.thruVersion == null).sort((a, b) => String(a.createdDate).localeCompare(String(b.createdDate))).map(i => i.getMap())
             const scorers = {}; for (const s of find('moqui.agent.AgentScorer', {})) scorers[s.scorerId] = s
             const now = Date.now(), live = a => a.thruDate == null || Date.parse(String(a.thruDate)) > now
-            attachList = find('moqui.agent.AgentScorerAttach', {datasetId}).filter(live).map(a => Object.assign(a.getMap(), {scorerName: scorers[a.scorerId]?.scorerName || a.scorerId, scorerType: scorers[a.scorerId]?.scorerTypeEnumId}))
+            attachList = find('moqui.agent.AgentScorerAttach', {agentDatasetId: datasetId}).filter(live).map(a => Object.assign(a.getMap(), {scorerName: scorers[a.scorerId]?.scorerName || a.scorerId, scorerType: scorers[a.scorerId]?.scorerTypeEnumId}))
             const attached = new Set(attachList.map(a => a.scorerId))
             scorerOptions = Object.values(scorers).filter(s => !attached.has(s.scorerId)).map(s => ({value: s.scorerId, label: s.scorerName || s.scorerId}))
-            experimentList = find('moqui.agent.AgentExperiment', {datasetId}).sort((a, b) => String(b.startedDate).localeCompare(String(a.startedDate))).slice(0, 20).map(e => e.getMap())
+            experimentList = find('moqui.agent.AgentExperiment', {agentDatasetId: datasetId}).sort((a, b) => String(b.startedDate).localeCompare(String(a.startedDate))).slice(0, 20).map(e => e.getMap())
             title = dataset ? (dataset.datasetName || datasetId) + ' · version ' + (dataset.versionNum || 0) + ' · ' + itemList.length + ' items' + (dataset.agentId ? ' · agent ' + dataset.agentId : '') : ec.l10n.localize('Dataset not found')
         ]]></script>
     </actions>

@@ -92,7 +92,7 @@ pub(crate) fn write(
     let _authz = ExecutionContext::with_current(|ctx| ctx.disable_authz());
     let mut row = facade.make_value(OUTBOX)?;
     row.set_sequenced_id_primary(facade)?;
-    let id = field_text(&row, "outboxId");
+    let id = field_text(&row, "serviceOutboxId");
     row.set("serviceName", Value::string(&rules.service));
     row.set("phase", Value::string(&rules.when));
     row.set(
@@ -113,7 +113,7 @@ pub(crate) fn write(
 /// Returns an error when the row cannot be deleted.
 pub(crate) fn take(facade: &EntityFacade, id: &str) -> Result<bool, Error> {
     let (sql, tx) = facade.with_group(OUTBOX, |entity, dialect, _, tx| {
-        let by_id = Condition::bound("outboxId", CompareOp::Equals);
+        let by_id = Condition::bound("serviceOutboxId", CompareOp::Equals);
         Ok((delete(entity, dialect, Some(&by_id))?.sql, tx.clone()))
     })?;
     let deleted = tx.with_connection(|conn| conn.execute(&sql, &[Value::string(id)]))?;
@@ -133,7 +133,11 @@ pub(crate) fn record_failure(factory: &Arc<ExecutionContextFactory>, entry: &Out
             .ok_or_else(|| Error::new("no entity facade is installed"))?;
         let tx = facade.transactions_for(OUTBOX)?;
         let attempts = tx.run(TransactionAttribute::ForceNew, None, || {
-            let Some(mut row) = facade.find(OUTBOX)?.eq("outboxId", Value::string(&entry.id)).one()? else {
+            let Some(mut row) = facade
+                .find(OUTBOX)?
+                .eq("serviceOutboxId", Value::string(&entry.id))
+                .one()?
+            else {
                 // Its delete committed: the rules' transaction committed after all.
                 return Ok(None);
             };
@@ -191,13 +195,13 @@ pub(crate) fn replay(
             Condition::less("attemptCount", Value::I64(MAX_ATTEMPTS)),
         ]))
         .order_by("nextAttemptDate", false)
-        .order_by("outboxId", false)
+        .order_by("serviceOutboxId", false)
         .limit(slots)
         .list()?
         .into_values();
     let mut queued = 0;
     for row in rows {
-        let id = field_text(&row, "outboxId");
+        let id = field_text(&row, "serviceOutboxId");
         let service = field_text(&row, "serviceName");
         let attempts = number(&row, "attemptCount");
         match claim(facade, &id, attempts, now) {
@@ -258,7 +262,7 @@ fn claim(facade: &EntityFacade, id: &str, attempts: Option<i64>, now: i64) -> Re
         Some(_) => Condition::bound("attemptCount", CompareOp::Equals),
         None => Condition::is_null("attemptCount"),
     };
-    let condition = Condition::and(vec![Condition::bound("outboxId", CompareOp::Equals), by_count]);
+    let condition = Condition::and(vec![Condition::bound("serviceOutboxId", CompareOp::Equals), by_count]);
     let (sql, tx) = facade.with_group(OUTBOX, |entity, dialect, _, tx| {
         let set = ["attemptCount", "lastAttemptDate", "nextAttemptDate"];
         Ok((update(entity, dialect, &set, Some(&condition))?.sql, tx.clone()))

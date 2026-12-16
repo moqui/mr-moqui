@@ -29,7 +29,7 @@ along with this software (see the LICENSE.md file). If not, see
             key: it needs its own. An endpoint URL is admin configuration and may be local (LM Studio, llama.cpp, Ollama);
             allowPrivateNetwork is for the private addresses that are not loopback. isLocal marks an endpoint whose data
             stays on the site, for agents limited to local endpoints.</description>
-        <field name="endpointId" type="id" is-pk="true"/>
+        <field name="llmEndpointId" type="id" is-pk="true"/>
         <field name="description" type="text-medium"/>
         <field name="protocol" type="text-short"><description>chat-completions, responses, anthropic-messages, fake or local</description></field>
         <field name="baseUrl" type="text-medium"/>
@@ -51,7 +51,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="disabled" type="text-indicator"/>
         <field name="lastUpdatedByUserId" type="id"/>
         <relationship type="many" related="moqui.llm.LlmModel" short-alias="models">
-            <key-map field-name="endpointId"/></relationship>
+            <key-map field-name="llmEndpointId"/></relationship>
     </entity>
 
     <entity entity-name="LlmModel" package="moqui.llm" use="configuration" cache="true">
@@ -61,7 +61,7 @@ along with this software (see the LICENSE.md file). If not, see
             apiConfigJson is a patch applied to every request first. The behavior fields are for small models
             (plan 7.9); empty is the default the conf gives, then the framework's. charsPerToken is calibrated from usage.</description>
         <field name="modelId" type="id" is-pk="true"/>
-        <field name="endpointId" type="id"/>
+        <field name="llmEndpointId" type="id"/>
         <field name="providerModel" type="text-medium"/>
         <field name="description" type="text-medium"/>
         <field name="tier" type="text-short"><description>fast, balanced or thorough</description></field>
@@ -203,7 +203,7 @@ along with this software (see the LICENSE.md file). If not, see
             login key of that user. scopes is a comma list of a2a, mcp and gateway; allowedAgents and allowedAliases are
             comma lists, empty for all the user may use. The quota fields override the user's daily quota for this
             client.</description>
-        <field name="clientId" type="id" is-pk="true"/>
+        <field name="llmApiClientId" type="id" is-pk="true"/>
         <field name="description" type="text-medium"/>
         <field name="userId" type="id"/>
         <field name="appPasswordId" type="id"/>
@@ -249,12 +249,12 @@ along with this software (see the LICENSE.md file). If not, see
             call. requestJson and responseJson are kept only with content-log on, redacted, and cleared after its
             retention-days (clean#LlmCallContent).</description>
         <field name="callId" type="id" is-pk="true"/>
-        <field name="runId" type="id"/>
+        <field name="agentRunId" type="id"/>
         <field name="stepSeq" type="number-integer"/>
         <field name="userId" type="id"/>
         <field name="featureId" type="id"/>
         <field name="modelId" type="id"/>
-        <field name="endpointId" type="id"/>
+        <field name="llmEndpointId" type="id"/>
         <field name="providerModel" type="text-medium"/>
         <field name="protocol" type="text-short"/>
         <field name="source" type="text-short"/>
@@ -284,7 +284,7 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one-nofk" related="moqui.agent.AgentRun" short-alias="run"/>
         <index name="LLM_CALL_USER_DATE"><index-field name="userId"/><index-field name="startDate"/></index>
         <index name="LLM_CALL_DATE"><index-field name="startDate"/></index>
-        <index name="LLM_CALL_RUN"><index-field name="runId"/><index-field name="stepSeq"/></index>
+        <index name="LLM_CALL_RUN"><index-field name="agentRunId"/><index-field name="stepSeq"/></index>
         <index name="LLM_CALL_MODEL"><index-field name="modelId"/><index-field name="startDate"/></index>
         <index name="LLM_CALL_CLIENT_DATE"><index-field name="clientId"/><index-field name="startDate"/></index>
     </entity>
@@ -294,7 +294,7 @@ along with this software (see the LICENSE.md file). If not, see
             their cost), counted with the finished calls until the call's LlmCall row is written, then deleted. One left
             past expireDate (a node that stopped mid-call) no longer counts and is deleted at a later admission.
             source is the quota scope it was admitted for (agent, gateway, api).</description>
-        <field name="reservationId" type="id" is-pk="true"/>
+        <field name="llmQuotaReservationId" type="id" is-pk="true"/>
         <field name="userId" type="id"/>
         <field name="clientId" type="id"/>
         <field name="source" type="text-short"/>

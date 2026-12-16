@@ -873,7 +873,7 @@ fn agent_run(bed: &Bed, run_id: &str, user: &str, state: moqui_llm::run::RunStat
         &bed.facade,
         "moqui.agent.AgentRun",
         &[
-            ("runId", s(run_id)),
+            ("agentRunId", s(run_id)),
             ("userId", s(user)),
             ("agentId", s("PC_PROFILE")),
             ("statusId", s(state.status_id())),
@@ -887,7 +887,7 @@ fn cancel_requested(bed: &Bed, run_id: &str) -> String {
     bed.facade
         .find("moqui.agent.AgentRun")
         .unwrap()
-        .eq("runId", s(run_id))
+        .eq("agentRunId", s(run_id))
         .use_cache(false)
         .one()
         .unwrap()
@@ -944,7 +944,7 @@ fn the_minute_check_settles_a_request_whose_run_ended_unseen() {
         bed.facade
             .find("moqui.agent.AgentRun")
             .unwrap()
-            .eq("runId", s(run))
+            .eq("agentRunId", s(run))
             .update_all([("endedDate".to_string(), stamp(minutes_ago))])
             .unwrap();
     }

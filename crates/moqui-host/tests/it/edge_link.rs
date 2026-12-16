@@ -354,7 +354,7 @@ fn pairing_links_both_ways_and_unpairing_cuts_the_link() {
         let _authz = context.disable_authz();
         let facade = factory.entity().unwrap();
         let mut row = facade.make_value("moqui.edge.EdgePairingCode").unwrap();
-        row.set("pairingCodeId", expired["pairingCodeId"].clone());
+        row.set("edgePairingCodeId", expired["pairingCodeId"].clone());
         row.set(
             "expireDate",
             moqui_core::user::stamp_value(moqui_core::user::now_millis() - 60_000),

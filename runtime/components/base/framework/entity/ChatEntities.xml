@@ -502,12 +502,12 @@ along with this software (see the LICENSE.md file). If not, see
             removes the ended share (LocationShares.js).</description>
         <field name="chatRoomId" type="id" is-pk="true"/>
         <field name="eventSeq" type="number-integer" is-pk="true"/>
-        <field name="shareId" type="id"/>
+        <field name="locationShareId" type="id"/>
         <field name="ownerUserId" type="id"/>
         <field name="createdDate" type="date-time"/>
         <relationship type="one-nofk" related="moqui.chat.ChatRoom"/>
         <index name="CHAT_LIVE_SHARE_OWNER"><index-field name="ownerUserId"/></index>
-        <index name="CHAT_LIVE_SHARE_SHARE"><index-field name="shareId"/></index>
+        <index name="CHAT_LIVE_SHARE_SHARE"><index-field name="locationShareId"/></index>
     </entity>
 
     <entity entity-name="ChatInviteLink" package="moqui.chat" use="transactional" cache="never">
@@ -1079,7 +1079,7 @@ along with this software (see the LICENSE.md file). If not, see
             of tries or out of time), PosDropped (read before it was sent). A worker holds a row while it sends it
             (leaseOwner until leaseExpireDate). pushOutboxId is the push id the device acknowledges.</description>
         <field name="pushOutboxId" type="id" is-pk="true"/>
-        <field name="subscriptionId" type="id"/>
+        <field name="webPushSubscriptionId" type="id"/>
         <field name="userId" type="id"/>
         <field name="chatRoomId" type="id"/>
         <field name="eventSeq" type="number-integer"/>
@@ -1106,7 +1106,7 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one" title="PushOutboxStatus" related="moqui.basic.Enumeration" short-alias="status">
             <key-map field-name="statusEnumId"/></relationship>
         <index name="PUSH_OUTBOX_DUE"><index-field name="statusEnumId"/><index-field name="nextAttemptDate"/></index>
-        <index name="PUSH_OUTBOX_DEVICE"><index-field name="subscriptionId"/><index-field name="chatRoomId"/><index-field name="statusEnumId"/></index>
+        <index name="PUSH_OUTBOX_DEVICE"><index-field name="webPushSubscriptionId"/><index-field name="chatRoomId"/><index-field name="statusEnumId"/></index>
         <index name="PUSH_OUTBOX_USER"><index-field name="userId"/><index-field name="chatRoomId"/><index-field name="statusEnumId"/></index>
         <seed-data>
             <moqui.basic.EnumerationType description="Push Outbox Kind" enumTypeId="PushOutboxKind"/>
@@ -1457,6 +1457,8 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="agentRunId" type="id" is-pk="true"/>
         <field name="meshMark" type="text-medium"/>
         <field name="createdDate" type="date-time"/>
+        <!-- an extension of the run (K5), keyed by its id -->
+        <relationship type="one-nofk" related="moqui.agent.AgentRun" short-alias="run"/>
     </entity>
     <!-- ========== end mesh admin ========== -->
     <!-- ========== Outbound policy and airtime (plans/archive/Chat-Mesh.md §4.4, CM4; docs/interfaces/Chat-Bridges.md#a-mappings-policy,

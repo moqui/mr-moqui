@@ -54,7 +54,7 @@ fn telemetry_of(facade: &EntityFacade, instance_id: &str) -> Result<(bool, Optio
     if let Some(target) = one(
         facade,
         "moqui.monitor.ScrapeTarget",
-        "targetId",
+        "scrapeTargetId",
         &monitor::scrape_target_id(instance_id),
     )? {
         reports = true;

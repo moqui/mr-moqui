@@ -128,9 +128,9 @@ pub struct HandoffView {
 impl HandoffView {
     fn of(row: &EntityValue) -> Self {
         Self {
-            handoff_id: text_of(row, "handoffId").unwrap_or_default(),
-            run_id: text_of(row, "runId").unwrap_or_default(),
-            approval_id: text_of(row, "approvalId").unwrap_or_default(),
+            handoff_id: text_of(row, "agentHandoffId").unwrap_or_default(),
+            run_id: text_of(row, "agentRunId").unwrap_or_default(),
+            approval_id: text_of(row, "agentApprovalId").unwrap_or_default(),
             user_id: text_of(row, "userId").unwrap_or_default(),
             status: text_of(row, "statusId")
                 .and_then(|status| HandoffStatus::from_status_id(&status))
@@ -241,7 +241,7 @@ pub fn of_approval(facade: &EntityFacade, approval_id: &str) -> Result<Option<Ha
     quietly(|| {
         Ok(facade
             .find(HANDOFF)?
-            .eq("approvalId", Value::string(approval_id))
+            .eq("agentApprovalId", Value::string(approval_id))
             .order_by("createdDate", true)
             .limit(1)
             .disable_authz()
@@ -262,7 +262,7 @@ fn move_handoff(
 ) -> Result<Option<HandoffView>, Error> {
     let Some(mut row) = facade
         .find(HANDOFF)?
-        .eq("handoffId", Value::string(handoff_id))
+        .eq("agentHandoffId", Value::string(handoff_id))
         .for_update(true)
         .disable_authz()
         .one()?
@@ -329,8 +329,8 @@ pub(super) fn start(
         }
         let mut row = facade.make_value(HANDOFF)?;
         row.set_sequenced_id_primary(facade)?;
-        row.set("runId", Value::string(&view.run_id));
-        row.set("approvalId", Value::string(&view.approval_id));
+        row.set("agentRunId", Value::string(&view.run_id));
+        row.set("agentApprovalId", Value::string(&view.approval_id));
         row.set("userId", Value::string(&view.user_id));
         row.set("screenPath", Value::string(&target.screen_location));
         row.set("transitionName", Value::string(&target.transition));
@@ -338,7 +338,7 @@ pub(super) fn start(
         row.set("createdDate", run::stamp(now));
         row.set("expireDate", run::stamp(expires));
         row.create(facade)?;
-        let handoff_id = text_of(&row, "handoffId").unwrap_or_default();
+        let handoff_id = text_of(&row, "agentHandoffId").unwrap_or_default();
         // the run waits for the user's save now
         let mut paused = run::held(facade, &run.run_id, sink.holder(), Hold::LeaseOrNone)?;
         paused.set("pauseKindEnumId", Value::string(PauseKind::Handoff.enum_id()));
@@ -576,7 +576,7 @@ pub fn observe(factory: &Arc<ExecutionContextFactory>, outcome: &TransitionOutco
                     }
                     facade
                         .find(HANDOFF)?
-                        .eq("handoffId", Value::string(&watch.handoff_id))
+                        .eq("agentHandoffId", Value::string(&watch.handoff_id))
                         .eq("statusId", Value::string(watch.status.status_id()))
                         .for_update(true)
                         .disable_authz()
@@ -733,7 +733,7 @@ pub(crate) fn abandon_paused(
     let Some(watch) = quietly(|| -> Result<Option<HandoffView>, Error> {
         Ok(facade
             .find(HANDOFF)?
-            .eq("handoffId", Value::string(handoff_id))
+            .eq("agentHandoffId", Value::string(handoff_id))
             .disable_authz()
             .one()?
             .map(|row| HandoffView::of(&row)))
@@ -783,7 +783,7 @@ fn abandon_in(
     let watch = quietly(|| -> Result<Option<HandoffView>, Error> {
         Ok(facade
             .find(HANDOFF)?
-            .eq("handoffId", Value::string(handoff_id))
+            .eq("agentHandoffId", Value::string(handoff_id))
             .disable_authz()
             .one()?
             .map(|row| HandoffView::of(&row)))
@@ -837,7 +837,7 @@ fn return_in(
     let watch = quietly(|| -> Result<Option<HandoffView>, Error> {
         Ok(facade
             .find(HANDOFF)?
-            .eq("handoffId", Value::string(handoff_id))
+            .eq("agentHandoffId", Value::string(handoff_id))
             .disable_authz()
             .one()?
             .map(|row| HandoffView::of(&row)))
@@ -888,7 +888,7 @@ pub(crate) fn abandon_for_run(
 ) -> Result<(), Error> {
     let open = facade
         .find(HANDOFF)?
-        .eq("runId", Value::string(run_id))
+        .eq("agentRunId", Value::string(run_id))
         .condition(Condition::is_in(
             "statusId",
             vec![

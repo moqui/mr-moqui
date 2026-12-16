@@ -35,8 +35,8 @@ const LOOK_BACK: usize = 100;
 /// The words of a request that say something: lower case, three letters or more, not a common word.
 fn words(text: &str) -> BTreeSet<String> {
     const COMMON: &[&str] = &[
-        "the", "and", "for", "with", "this", "that", "make", "please", "can", "you", "use", "show", "into", "from", "its",
-        "are", "not", "but", "all",
+        "the", "and", "for", "with", "this", "that", "make", "please", "can", "you", "use", "show", "into", "from",
+        "its", "are", "not", "but", "all",
     ];
     text.split(|ch: char| !ch.is_alphanumeric())
         .map(str::to_lowercase)
@@ -138,7 +138,10 @@ mod tests {
 
     #[test]
     fn requests_that_ask_for_the_same_change_are_similar_and_others_are_not() {
-        assert!(similar("Make it a line chart by month", "use a line chart grouped by month please"));
+        assert!(similar(
+            "Make it a line chart by month",
+            "use a line chart grouped by month please"
+        ));
         assert!(!similar("Make it a line chart", "add the customer name column"));
         assert!(!similar("chart", "chart"), "one shared word is not enough");
         assert!(lesson_of("show totals\nin bold").ends_with("do it from the start: show totals in bold"));
@@ -149,7 +152,7 @@ mod tests {
         let facade = moqui_core::testing::open();
         let mut message = facade.make_value(run::MESSAGE).unwrap();
         for (name, value) in [
-            ("messageId", "ADJ_M1"),
+            ("agentMessageId", "ADJ_M1"),
             ("conversationId", "ADJ_C1"),
             ("userId", "EX_JOHN_DOE"),
             ("role", "user"),
@@ -159,13 +162,30 @@ mod tests {
         }
         message.set("messageSeq", Value::I64(1));
         message.create(&facade).unwrap();
-        remember(&facade, "ADJ_C1", "m-adjust-1", "Make it a line chart by month", "openui", "ART1").unwrap();
+        remember(
+            &facade,
+            "ADJ_C1",
+            "m-adjust-1",
+            "Make it a line chart by month",
+            "openui",
+            "ART1",
+        )
+        .unwrap();
         remember(&facade, "ADJ_C1", "no-such-message", "ignored", "openui", "ART1").unwrap();
         assert_eq!(
-            earlier_like(&facade, "EX_JOHN_DOE", "ART2", "a line chart by month").unwrap().as_deref(),
+            earlier_like(&facade, "EX_JOHN_DOE", "ART2", "a line chart by month")
+                .unwrap()
+                .as_deref(),
             Some("Make it a line chart by month")
         );
-        assert!(earlier_like(&facade, "EX_JOHN_DOE", "ART1", "a line chart by month").unwrap().is_none(), "the same canvas");
-        assert!(earlier_like(&facade, "OTHER_USER", "ART2", "a line chart by month").unwrap().is_none());
+        assert!(
+            earlier_like(&facade, "EX_JOHN_DOE", "ART1", "a line chart by month")
+                .unwrap()
+                .is_none(),
+            "the same canvas"
+        );
+        assert!(earlier_like(&facade, "OTHER_USER", "ART2", "a line chart by month")
+            .unwrap()
+            .is_none());
     }
 }

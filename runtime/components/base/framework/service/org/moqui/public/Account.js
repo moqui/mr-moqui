@@ -212,7 +212,7 @@ function beginRegistration(p) {
             // then the digest is of a value nobody knows. The address is the account's own as stored (its case kept).
             const challengeId = ec.user.randomString(32)
             create('RegistrationChallenge', {
-                challengeId,
+                registrationChallengeId: challengeId,
                 userId,
                 emailAddress: old?.emailAddress || email,
                 tokenHash: digest(ec.user.randomString(64)),
@@ -237,7 +237,7 @@ function beginRegistration(p) {
    only in the mail) and the verification mail. A challenge consumed or expired since gets none; a failed send is logged,
    and asking again resends. */
 function sendVerification(p) {
-    const c = find('RegistrationChallenge', { challengeId: p.challengeId || '' })
+    const c = find('RegistrationChallenge', { registrationChallengeId: p.challengeId || '' })
         .forUpdate(true)
         .one()
     if (!c || c.usedDate || ec.user.timestampMillis(c.expireDate) <= now()) return {}
@@ -259,7 +259,7 @@ function sendVerification(p) {
         .call()
     if (ec.message.hasError()) {
         ec.message.clearErrors()
-        ec.logger.error('Registration verification mail failed for challenge ' + c.challengeId)
+        ec.logger.error('Registration verification mail failed for challenge ' + c.registrationChallengeId)
     }
     return {}
 }
@@ -367,7 +367,7 @@ function issueDelegation(p) {
     const token = ec.user.randomString(64),
         expiresAt = now() + 15 * 60000
     create('DelegatedSession', {
-        delegationId: ec.user.randomString(32),
+        delegatedSessionId: ec.user.randomString(32),
         userId: ua.userId,
         clientId: p.clientId,
         siteId: p.siteId,
@@ -434,7 +434,7 @@ function authenticateDelegation(token, clientId, siteId) {
     if (expires - now() < 5 * 60000 && expires < cap) {
         const renewed = ec.entity
             .find(prefix + 'DelegatedSession')
-            .condition('delegationId', v.delegationId)
+            .condition('delegatedSessionId', v.delegatedSessionId)
             .forUpdate(true)
             .one()
         renewed.set('expireDate', Math.min(now() + 15 * 60000, cap))
@@ -445,7 +445,7 @@ function authenticateDelegation(token, clientId, siteId) {
     return v
 }
 function ssoHandoff(p, lock) {
-    const q = find('SsoHandoff', { handoffId: p.handoffId }),
+    const q = find('SsoHandoff', { ssoHandoffId: p.handoffId }),
         row = (lock ? q.forUpdate(true) : q).one()
     if (
         !row ||
@@ -490,7 +490,7 @@ function prepareSso(p) {
     )
         fail('Unavailable', ec.l10n.localize('Sign-in provider is unavailable'))
     const row = create('SsoHandoff', {
-        handoffId: ec.user.randomString(32),
+        ssoHandoffId: ec.user.randomString(32),
         clientId: p.clientId,
         siteId: p.siteId,
         authFlowId: p.authFlowId,
@@ -499,17 +499,17 @@ function prepareSso(p) {
         verifierHash: digest(p.verifier),
         expireDate: now() + 600000,
     })
-    return { handoffId: row.handoffId }
+    return { handoffId: row.ssoHandoffId }
 }
 function startSso(p) {
     const row = ssoHandoff(p, false)
     if (row.codeHash) fail('NotFound', ec.l10n.localize('Sign-in handoff expired'))
-    ec.web.sessionAttributes.passSsoHandoffId = row.handoffId
+    ec.web.sessionAttributes.passSsoHandoffId = row.ssoHandoffId
     const returnTo =
         '/rest/s1/pass/v1/sites/' +
         encodeURIComponent(row.siteId) +
         '/account/sso-complete?handoffId=' +
-        encodeURIComponent(row.handoffId)
+        encodeURIComponent(row.ssoHandoffId)
     ec.service
         .sync()
         .name('org.moqui.sso.AuthServices.login#User')
@@ -520,7 +520,7 @@ function startSso(p) {
 function completeSso(p) {
     const row = ssoHandoff(p, true)
     if (
-        ec.web.sessionAttributes.passSsoHandoffId !== row.handoffId ||
+        ec.web.sessionAttributes.passSsoHandoffId !== row.ssoHandoffId ||
         row.codeHash
     )
         fail('NotFound', ec.l10n.localize('Sign-in handoff expired'))
@@ -539,7 +539,7 @@ function completeSso(p) {
         redirectUrl:
             row.callbackUri +
             '?handoffId=' +
-            encodeURIComponent(row.handoffId) +
+            encodeURIComponent(row.ssoHandoffId) +
             '&state=' +
             encodeURIComponent(row.oauthState) +
             '&code=' +

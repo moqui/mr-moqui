@@ -41,14 +41,14 @@ along with this software (see the LICENSE.md file). If not, see
     <actions>
         <!-- the key made for this client in the last request, taken from the session as it is shown -->
         <set field="madeKey" from="(() => { const text = ec.web.sessionAttributes.remove('newClientKey'); const made = text ? JSON.parse(text) : null; return made?.clientId == clientId ? made.loginKey : null })()"/>
-        <entity-find-one entity-name="moqui.llm.LlmApiClient" value-field="client"/>
+        <entity-find-one entity-name="moqui.llm.LlmApiClient" value-field="client"><field-map field-name="llmApiClientId" from="clientId"/></entity-find-one>
         <entity-find entity-name="moqui.llm.LlmCall" list="callList" limit="20">
             <econdition field-name="clientId"/><order-by field-name="-startDate"/></entity-find>
     </actions>
     <widgets>
         <container-box><box-header title="Client ${clientId}"/><box-body>
             <form-single name="EditClient" map="client" transition="storeClient">
-                <field name="clientId"><default-field><display/></default-field></field>
+                <field name="clientId" from="clientId"><default-field><display/></default-field></field>
                 <field name="userId"><default-field title="User"><display-entity entity-name="moqui.security.UserAccount"
                         key-field-name="userId" text="${username ?? userId}"/></default-field></field>
                 <field name="credential"><default-field title="Credential">

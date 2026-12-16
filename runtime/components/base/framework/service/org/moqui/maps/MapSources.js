@@ -806,7 +806,7 @@ function register(p) {
             ec.entity
                 .makeValue(PROFILE)
                 .setAll({
-                    profileId: profile.profileId,
+                    mapProfileId: profile.mapProfileId,
                     centerLongitude: Number(head.centerLongitude),
                     centerLatitude: Number(head.centerLatitude),
                     zoom: Math.min(Math.max(Number(head.centerZoom) || Number(head.minZoom) || 0, 0), Number(head.maxZoom) || 14)
@@ -982,8 +982,8 @@ function findArchives() {
                 ? limitNotes(text(layer.resourceLocation), num(layer.sourceSize), text(layer.driveId))
                 : [],
             profiles: using.map(profile => ({
-                profileId: profile.profileId,
-                profileName: text(profile.profileName) || profile.profileId,
+                profileId: profile.mapProfileId,
+                profileName: text(profile.profileName) || profile.mapProfileId,
                 enabled: profile.disabled !== "Y"
             }))
         }

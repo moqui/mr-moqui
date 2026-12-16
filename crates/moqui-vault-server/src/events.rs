@@ -80,7 +80,7 @@ pub(crate) fn write(facade: &EntityFacade, event: Event) -> Result<(), LibError>
         ("vaultItemId", event.item_id),
         ("subjectUserId", event.subject_user_id),
         ("personalKeyId", event.personal_key_id),
-        ("deliveryId", event.delivery_id),
+        ("vaultDeliveryId", event.delivery_id),
         ("leaseId", event.lease_id),
     ];
     for (name, given) in optional {
@@ -108,23 +108,24 @@ pub(crate) fn write_alone(facade: &EntityFacade, event: Event) -> Result<(), Lib
 }
 
 fn event_json(row: &EntityValue) -> Value {
+    // the answer's names, which clients read, and the stored field of each (the key names of K3 differ)
     let names = [
-        "vaultEventId",
-        "eventTypeEnumId",
-        "vaultId",
-        "vaultItemId",
-        "userId",
-        "subjectUserId",
-        "personalKeyId",
-        "keyVersion",
-        "deliveryId",
-        "leaseId",
-        "detail",
-        "eventDate",
+        ("vaultEventId", "vaultEventId"),
+        ("eventTypeEnumId", "eventTypeEnumId"),
+        ("vaultId", "vaultId"),
+        ("vaultItemId", "vaultItemId"),
+        ("userId", "userId"),
+        ("subjectUserId", "subjectUserId"),
+        ("personalKeyId", "personalKeyId"),
+        ("keyVersion", "keyVersion"),
+        ("deliveryId", "vaultDeliveryId"),
+        ("leaseId", "leaseId"),
+        ("detail", "detail"),
+        ("eventDate", "eventDate"),
     ];
     let map: moqui_lib::object::ValueMap = names
         .iter()
-        .filter_map(|name| row.get(name).map(|value| (name.to_string(), value.clone())))
+        .filter_map(|(wire, field)| row.get(field).map(|value| (wire.to_string(), value.clone())))
         .collect();
     Value::Map(map)
 }

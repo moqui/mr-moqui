@@ -171,7 +171,7 @@
                     return (ec.artifactExecution.authzLocked() ? find : find.disableAuthz()).one();
                 };
                 const permitted = (row) => row && row.disabled !== "Y" && (!row.viewPermission || ec.user.hasPermission(row.viewPermission));
-                const profile = one("moqui.maps.MapProfile", "profileId", profileId || ec.user.getPreference("maps.profile") || "OUTLINE");
+                const profile = one("moqui.maps.MapProfile", "mapProfileId", profileId || ec.user.getPreference("maps.profile") || "OUTLINE");
                 const layer = permitted(profile) ? one("moqui.maps.MapLayer", "layerId", profile.basemapLayerId) : null;
                 const provider = layer && layer.providerId ? one("moqui.maps.MapProvider", "providerId", layer.providerId) : null;
                 // the profile the qvt map would draw: with outside requests off (maps@external-requests), one that asks another

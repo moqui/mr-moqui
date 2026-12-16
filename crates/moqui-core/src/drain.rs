@@ -88,7 +88,7 @@ pub fn set_drained(
     row.set("instanceId", Value::string(instance));
     row.set("drained", Value::string(if drained { "Y" } else { "N" }));
     row.set("reason", Value::string(reason));
-    row.set("actionId", action.map_or(Value::Null, Value::string));
+    row.set("recoveryActionId", action.map_or(Value::Null, Value::string));
     row.set("changedDate", Value::Timestamp(jiff::Timestamp::now()));
     row.create_or_update(&entity)?;
     if instance == instance_id(factory) {

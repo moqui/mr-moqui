@@ -227,7 +227,7 @@ impl Registry {
 
     pub fn apply_endpoint_rows(&mut self, rows: &[EntityValue]) {
         for row in rows {
-            let Some(id) = text_of(row, "endpointId") else {
+            let Some(id) = text_of(row, "llmEndpointId") else {
                 continue;
             };
             let protocol = match text_of(row, "protocol") {
@@ -313,7 +313,7 @@ impl Registry {
             };
             let (mut model, source) = match self.models.remove(&id) {
                 Some(known) => (known.conf, known.source.with_row()),
-                None => match text_of(row, "endpointId") {
+                None => match text_of(row, "llmEndpointId") {
                     Some(endpoint) => (ModelConf::new(&id, endpoint, ""), Source::Database),
                     None => {
                         self.problems.push(format!(
@@ -323,7 +323,7 @@ impl Registry {
                     }
                 },
             };
-            set_text(&mut model.endpoint, text_of(row, "endpointId"));
+            set_text(&mut model.endpoint, text_of(row, "llmEndpointId"));
             set_text(&mut model.name, text_of(row, "providerModel"));
             if let Some(text) = text_of(row, "tier") {
                 match Tier::parse(&text) {

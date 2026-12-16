@@ -1182,7 +1182,7 @@ fn create_or_update_of_a_read_value_or_a_given_stamp_is_not_one_upsert() {
 #[test]
 fn an_upsert_does_not_fit_an_entity_with_a_unique_index_on_mysql() {
     let fields: FieldMap = [
-        ("lockId", Value::string("L1")),
+        ("gitLfsLockId", Value::string("L1")),
         ("repositoryId", Value::string("R1")),
         ("lockPath", Value::string("a.bin")),
     ]
@@ -1446,7 +1446,7 @@ fn entity_rest_does_not_write_the_audit_log_or_the_monitor_rows() {
     let err = facade.rest("post", "moqui.entity.EntityAuditLog", &audit).unwrap_err();
     assert!(unauthorized(&err), "{err}");
     let mut key = BTreeMap::new();
-    key.insert("keyId".to_string(), Value::string("planted"));
+    key.insert("ingestKeyId".to_string(), Value::string("planted"));
     for entity in [
         "moqui.monitor.IngestKey",
         "moqui.monitor.RecoveryAction",

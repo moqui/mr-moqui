@@ -68,14 +68,14 @@ fn send_vault_delivery(params: &Params, facade: &EntityFacade) -> Out {
         return Err(fail("A delivery is at most 64 KiB"));
     }
     let taken = find(facade, DELIVERY)?
-        .eq("deliveryId", Value::string(&delivery.delivery_id))
+        .eq("vaultDeliveryId", Value::string(&delivery.delivery_id))
         .one()?
         .is_some();
-    if taken || crate::common::id_has_history(facade, "deliveryId", &delivery.delivery_id)? {
+    if taken || crate::common::id_has_history(facade, "vaultDeliveryId", &delivery.delivery_id)? {
         return Err(crate::common::id_not_available("Delivery", &delivery.delivery_id));
     }
     let mut row = facade.make_value(DELIVERY)?;
-    row.set("deliveryId", Value::string(&delivery.delivery_id));
+    row.set("vaultDeliveryId", Value::string(&delivery.delivery_id));
     row.set("recipientUserId", Value::string(&delivery.recipient_user_id));
     row.set("recipientKeyId", Value::string(&delivery.recipient_key_id));
     row.set("purpose", Value::string(&delivery.purpose));
@@ -123,9 +123,9 @@ fn delivery_json(facade: &EntityFacade, row: &EntityValue) -> Result<Json, LibEr
         (public, String::new())
     };
     Ok(json!({
-        "deliveryId": field(row, "deliveryId"),
+        "deliveryId": field(row, "vaultDeliveryId"),
         "delivery": {
-            "delivery_id": field(row, "deliveryId"), "recipient_user_id": field(row, "recipientUserId"),
+            "delivery_id": field(row, "vaultDeliveryId"), "recipient_user_id": field(row, "recipientUserId"),
             "recipient_key_id": field(row, "recipientKeyId"), "purpose": field(row, "purpose"),
             "sender_kind": field(row, "senderKind"), "sender_id": field(row, "senderId"),
             "sealed": field(row, "sealedValue"), "signature": field(row, "signature"),
@@ -153,7 +153,10 @@ fn list_incoming_deliveries(params: &Params, facade: &EntityFacade) -> Out {
             // one row that does not read is logged and left out; the others are listed
             match delivery_json(facade, row) {
                 Ok(shaped) => listed.push(shaped),
-                Err(err) => tracing::error!("VaultDelivery {} left out of a list: {err}", field(row, "deliveryId")),
+                Err(err) => tracing::error!(
+                    "VaultDelivery {} left out of a list: {err}",
+                    field(row, "vaultDeliveryId")
+                ),
             }
         }
     }
@@ -166,7 +169,7 @@ fn file_vault_delivery(params: &Params, facade: &EntityFacade) -> Out {
     let me = user()?;
     let delivery_id = required(params, "deliveryId")?;
     let mut row = find(facade, DELIVERY)?
-        .eq("deliveryId", Value::string(&delivery_id))
+        .eq("vaultDeliveryId", Value::string(&delivery_id))
         .one()?
         .filter(|row| field(row, "recipientUserId") == me)
         .ok_or_else(|| fail(format!("No delivery {delivery_id}")))?;

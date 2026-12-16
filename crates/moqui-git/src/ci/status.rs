@@ -145,7 +145,7 @@ pub fn write_job(entity: &EntityFacade, run: &EntityValue, job: &EntityValue, de
     let (Some(repository), Some(commit), Some(job_run_id)) = (
         field(run, "repositoryId"),
         field(run, "commitId"),
-        field(job, "jobRunId"),
+        field(job, "gitJobRunId"),
     ) else {
         return;
     };
@@ -167,7 +167,7 @@ pub fn write_job(entity: &EntityFacade, run: &EntityValue, job: &EntityValue, de
         super::set_fields(
             entity,
             JOB_RUN,
-            "jobRunId",
+            "gitJobRunId",
             &job_run_id,
             None,
             vec![("commitStatusId", Value::string(id))],

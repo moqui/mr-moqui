@@ -78,7 +78,7 @@ pub fn claim_generation(facade: &EntityFacade, run_id: &str, owner: &str, lease:
         .run(TransactionAttribute::ForceNew, None, || {
             let Some(mut row) = facade
                 .find(RUN)?
-                .eq("runId", Value::string(run_id))
+                .eq("agentRunId", Value::string(run_id))
                 .for_update(true)
                 .disable_authz()
                 .one()?
@@ -118,7 +118,7 @@ pub fn release(facade: &EntityFacade, run_id: &str, owner: &str) -> Result<(), E
         .run(TransactionAttribute::ForceNew, None, || {
             facade
                 .find(RUN)?
-                .eq("runId", Value::string(run_id))
+                .eq("agentRunId", Value::string(run_id))
                 .eq("leaseOwner", Value::string(owner))
                 .for_update(true)
                 .disable_authz()
@@ -156,7 +156,7 @@ pub fn renew(factory: &ExecutionContextFactory) -> Result<Renewal, Error> {
     let facade = facade_of(factory)?;
     let lease = lease_millis(factory);
     let node = engine.node().to_string();
-    let in_ids = || Condition::is_in("runId", ids.iter().map(Value::string).collect());
+    let in_ids = || Condition::is_in("agentRunId", ids.iter().map(Value::string).collect());
     let rows = quietly(|| -> Result<Vec<RunRow>, Error> {
         renewal.renewed = usize::try_from(facade.transactions_for(RUN)?.run(
             TransactionAttribute::ForceNew,
@@ -275,7 +275,7 @@ pub fn sweep(factory: &Arc<ExecutionContextFactory>) -> Result<usize, Error> {
             ]))
             // the longest lapsed first, a bounded number a pass; the rest the next pass (HL-020)
             .order_by("leaseExpireDate", false)
-            .order_by("runId", false)
+            .order_by("agentRunId", false)
             .limit(SWEEP_MAX)
             .disable_authz()
             .list()?
@@ -345,7 +345,7 @@ fn take_over(factory: &Arc<ExecutionContextFactory>, facade: &EntityFacade, run:
     super::in_tx(facade, || {
         facade
             .find(RUN)?
-            .eq("runId", Value::string(&run.run_id))
+            .eq("agentRunId", Value::string(&run.run_id))
             .for_update(true)
             .disable_authz()
             .update_all([("attempt".to_string(), Value::I64(attempt))])
@@ -392,7 +392,7 @@ pub fn expire_pauses(factory: &Arc<ExecutionContextFactory>) -> Result<usize, Er
             ))
             .condition(Condition::less("pauseExpireDate", stamp(now_millis())))
             .order_by("pauseExpireDate", false)
-            .order_by("runId", false)
+            .order_by("agentRunId", false)
             .limit(SWEEP_MAX)
             .disable_authz()
             .list()?
@@ -443,7 +443,7 @@ pub fn expire_pauses(factory: &Arc<ExecutionContextFactory>) -> Result<usize, Er
                     facade
                         .find(super::QUESTION)?
                         .eq("questionId", Value::string(question_id))
-                        .eq("runId", Value::string(&run.run_id))
+                        .eq("agentRunId", Value::string(&run.run_id))
                         .eq("statusId", Value::string("AgqOpen"))
                         .for_update(true)
                         .disable_authz()

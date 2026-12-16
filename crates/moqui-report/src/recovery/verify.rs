@@ -66,7 +66,7 @@ pub(crate) fn verify(
     let mut outcomes = Vec::new();
     let regressions = entity
         .find(regression::REGRESSION)?
-        .eq("incidentId", Value::string(field(incident, "incidentId")))
+        .eq("monitorIncidentId", Value::string(field(incident, "monitorIncidentId")))
         .list()?;
     for row in regressions.values() {
         let Some(metric) = compare::Metric::ALL
@@ -145,11 +145,11 @@ fn baseline_of(
     effective: i64,
     now: i64,
 ) -> Result<compare::Stats, Error> {
-    let id = field(row, "baselineId");
+    let id = field(row, "monitorBaselineId");
     if !id.is_empty() {
         if let Some(baseline) = entity
             .find(regression::BASELINE)?
-            .eq("baselineId", Value::string(&id))
+            .eq("monitorBaselineId", Value::string(&id))
             .one()?
         {
             return Ok(serde_json::from_str(&field(&baseline, "statsJson")).unwrap_or_default());

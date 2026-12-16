@@ -188,11 +188,11 @@ function speechProvider(present) {
     sys(() => {
         ec.entity.find("moqui.llm.LlmFeatureBinding").condition({featureId: "transcribe", modelId: SPEECH}).deleteAll()
         ec.entity.find("moqui.llm.LlmModel").condition("modelId", SPEECH).deleteAll()
-        ec.entity.find("moqui.llm.LlmEndpoint").condition("endpointId", SPEECH).deleteAll()
+        ec.entity.find("moqui.llm.LlmEndpoint").condition("llmEndpointId", SPEECH).deleteAll()
         if (!present || ec.entity.find("moqui.llm.LlmFeatureBinding").condition("featureId", "transcribe").count() > 0) return
         for (const [entity, fields] of [
-            ["moqui.llm.LlmEndpoint", {endpointId: SPEECH, protocol: "chat-completions", baseUrl: "http://127.0.0.1:9", isLocal: "Y"}],
-            ["moqui.llm.LlmModel", {modelId: SPEECH, endpointId: SPEECH, providerModel: "whisper-test", tier: "fast"}],
+            ["moqui.llm.LlmEndpoint", {llmEndpointId: SPEECH, protocol: "chat-completions", baseUrl: "http://127.0.0.1:9", isLocal: "Y"}],
+            ["moqui.llm.LlmModel", {modelId: SPEECH, llmEndpointId: SPEECH, providerModel: "whisper-test", tier: "fast"}],
             ["moqui.llm.LlmFeatureBinding", {featureId: "transcribe", modelId: SPEECH, reasoningLevel: "none"}]]) {
             const row = ec.entity.makeValue(entity)
             row.setFields(fields, true, null, null)

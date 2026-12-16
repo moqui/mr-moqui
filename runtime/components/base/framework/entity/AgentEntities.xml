@@ -244,14 +244,14 @@ along with this software (see the LICENSE.md file). If not, see
     </entity>
 
     <entity entity-name="AgentRun" package="moqui.agent" use="transactional" cache="never">
-        <description>One user request carried to an end, across pauses; it is an A2A task (runId is the task id). Its status
+        <description>One user request carried to an end, across pauses; it is an A2A task (agentRunId is the task id). Its status
             is an A2A task state (AgentRun status type; llm/run/state.rs). A paused run (input or auth required) names what
             it waits for: pauseKindEnumId, pauseRef and pauseExpireDate. The node running it holds a lease (leaseOwner,
             leaseExpireDate, renewed every 15 seconds); a recovery sweep takes over a Working run whose lease expired, at
             most maxAttempts times. cancelRequested is read at each renewal, so a cancel reaches the node running the run.
             parentRunId is the run that delegated this one. The counts and totals are kept as the steps end;
             resultJson is the final answer, so a repeated request is answered the same.</description>
-        <field name="runId" type="id" is-pk="true"/>
+        <field name="agentRunId" type="id" is-pk="true"/>
         <field name="conversationId" type="id"/>
         <field name="agentId" type="id"/>
         <field name="userId" type="id"/>
@@ -329,9 +329,9 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one" title="AgentPauseKind" related="moqui.basic.Enumeration" short-alias="pauseKind">
             <key-map field-name="pauseKindEnumId"/></relationship>
         <relationship type="one-nofk" title="Parent" related="moqui.agent.AgentRun" short-alias="parentRun">
-            <key-map field-name="parentRunId" related="runId"/></relationship>
+            <key-map field-name="parentRunId" related="agentRunId"/></relationship>
         <relationship type="many" related="moqui.agent.AgentRunStep" short-alias="steps">
-            <key-map field-name="runId"/></relationship>
+            <key-map field-name="agentRunId"/></relationship>
         <index name="AGENT_RUN_CONV"><index-field name="conversationId"/><index-field name="submittedDate"/></index>
         <index name="AGENT_RUN_USER"><index-field name="userId"/><index-field name="submittedDate"/></index>
         <index name="AGENT_RUN_STATUS"><index-field name="statusId"/><index-field name="leaseExpireDate"/></index>
@@ -342,7 +342,7 @@ along with this software (see the LICENSE.md file). If not, see
 
     <entity entity-name="AgentRunStep" package="moqui.agent" use="transactional" cache="never">
         <description>One step of a run: one model call (callId, the last attempt) and the tool calls it asked for.</description>
-        <field name="runId" type="id" is-pk="true"/>
+        <field name="agentRunId" type="id" is-pk="true"/>
         <field name="stepSeq" type="number-integer" is-pk="true"/>
         <field name="callId" type="id"/>
         <field name="modelId" type="id"/>
@@ -364,7 +364,7 @@ along with this software (see the LICENSE.md file). If not, see
         <description>The stored events of a run, numbered per run (eventSeq), which a client that re-attaches reads from the
             last one it has: run.state, message.start, text.chunk, tool.call, approval.requested and the others of the
             plan's 4.5. The deltas are live only.</description>
-        <field name="runId" type="id" is-pk="true"/>
+        <field name="agentRunId" type="id" is-pk="true"/>
         <field name="eventSeq" type="number-integer" is-pk="true"/>
         <field name="eventType" type="text-short"/>
         <field name="payloadJson" type="text-very-long"/>
@@ -377,7 +377,7 @@ along with this software (see the LICENSE.md file). If not, see
         <description>Input for a run that arrived while it worked or paused: a message folded in at the next step (steering),
             an answer to its question, a decision, or a remote agent's reply. consumedDate is set when the run takes it.</description>
         <field name="inputId" type="id" is-pk="true"/>
-        <field name="runId" type="id"/>
+        <field name="agentRunId" type="id"/>
         <field name="inputKindEnumId" type="id"/>
         <field name="userId" type="id"/>
         <field name="messageText" type="text-very-long"/>
@@ -389,7 +389,7 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one-nofk" related="moqui.agent.AgentRun" short-alias="run"/>
         <relationship type="one" title="AgentInputKind" related="moqui.basic.Enumeration" short-alias="inputKind">
             <key-map field-name="inputKindEnumId"/></relationship>
-        <index name="AGENT_INPUT_RUN"><index-field name="runId"/><index-field name="consumedDate"/></index>
+        <index name="AGENT_INPUT_RUN"><index-field name="agentRunId"/><index-field name="consumedDate"/></index>
         <index name="AGENT_INPUT_CLIENT" unique="true"><index-field name="userId"/><index-field name="clientMessageId"/></index>
     </entity>
 
@@ -402,10 +402,10 @@ along with this software (see the LICENSE.md file). If not, see
             prompt tokens the provider reported for the request that made it (promptChars in its metadata is that
             request's characters), the anchor of the window's estimate; its metadata raw is the text a model wrote in JSON
             tool mode.</description>
-        <field name="messageId" type="id" is-pk="true"/>
+        <field name="agentMessageId" type="id" is-pk="true"/>
         <field name="conversationId" type="id"/>
         <field name="messageSeq" type="number-integer"/>
-        <field name="runId" type="id"/>
+        <field name="agentRunId" type="id"/>
         <field name="role" type="text-short"/>
         <field name="userId" type="id"/>
         <field name="clientMessageId" type="text-medium"/>
@@ -418,17 +418,17 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="createdDate" type="date-time"/>
         <relationship type="one-nofk" related="moqui.agent.AgentConversation" short-alias="conversation"/>
         <relationship type="many" related="moqui.agent.AgentMessagePart" short-alias="parts">
-            <key-map field-name="messageId"/></relationship>
+            <key-map field-name="agentMessageId"/></relationship>
         <index name="AGENT_MSG_SEQ" unique="true"><index-field name="conversationId"/><index-field name="messageSeq"/></index>
         <index name="AGENT_MSG_CLIENT" unique="true"><index-field name="userId"/><index-field name="clientMessageId"/></index>
-        <index name="AGENT_MSG_RUN"><index-field name="runId"/></index>
+        <index name="AGENT_MSG_RUN"><index-field name="agentRunId"/></index>
     </entity>
 
     <entity entity-name="AgentMessagePart" package="moqui.agent" use="transactional" cache="never">
         <description>A part of a message, A2A-shaped, one of: text (textValue), data (dataJson, with mediaType), file
             (fileName, mediaType, fileLocation or fileUrl), tool call (toolCallId, the tool and its arguments in dataJson),
             tool result (toolCallId, the result in textValue) or reasoning (textValue, a summary).</description>
-        <field name="messageId" type="id" is-pk="true"/>
+        <field name="agentMessageId" type="id" is-pk="true"/>
         <field name="partSeq" type="number-integer" is-pk="true"/>
         <field name="partKindEnumId" type="id"/>
         <field name="textValue" type="text-very-long"/>
@@ -448,12 +448,12 @@ along with this software (see the LICENSE.md file). If not, see
         <description>A tool call of a run: the provider's id of it, the tool, its classification, its arguments and their
             canonical hash. A call left running when its node stopped is UnknownOutcome: a read may run again, a write never
             does. The result goes to the model as resultSummary; a large one is spilled to spillLocation for a later read.
-            approvalId is the approval a write waited for. surfaceEnumId and clientId say where the call came from (a
+            agentApprovalId is the approval a write waited for. surfaceEnumId and clientId say where the call came from (a
             direct MCP tools/call has no run). catalogToolName is the lazy catalog entry a run_tool call ran, which its
             calls-per-run limit counts.</description>
         <field name="toolCallId" type="id" is-pk="true"/>
         <field name="providerCallId" type="text-medium"/>
-        <field name="runId" type="id"/>
+        <field name="agentRunId" type="id"/>
         <field name="stepSeq" type="number-integer"/>
         <field name="toolName" type="text-medium"/>
         <field name="catalogToolName" type="text-medium"/>
@@ -465,7 +465,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="endedDate" type="date-time"/>
         <field name="resultSummary" type="text-very-long"/>
         <field name="spillLocation" type="text-medium"/>
-        <field name="approvalId" type="id"/>
+        <field name="agentApprovalId" type="id"/>
         <field name="surfaceEnumId" type="id"/>
         <field name="clientId" type="id"/>
         <field name="userId" type="id"/>
@@ -473,7 +473,7 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one" related="moqui.basic.StatusItem" short-alias="status"/>
         <relationship type="one" title="AgentClassification" related="moqui.basic.Enumeration" short-alias="classification">
             <key-map field-name="classificationEnumId"/></relationship>
-        <index name="AGENT_TCALL_RUN"><index-field name="runId"/><index-field name="stepSeq"/></index>
+        <index name="AGENT_TCALL_RUN"><index-field name="agentRunId"/><index-field name="stepSeq"/></index>
     </entity>
 
     <!-- ========== Approvals, questions and hand-offs ========== -->
@@ -487,8 +487,8 @@ along with this software (see the LICENSE.md file). If not, see
             change meanwhile is Conflict). previewJson is the result of the optional sim preview. An edited approval keeps
             the edited arguments; HandedOff passes it to the user's own Save in the screen. policy names the policy rule
             that let a background run decide it without asking.</description>
-        <field name="approvalId" type="id" is-pk="true"/>
-        <field name="runId" type="id"/>
+        <field name="agentApprovalId" type="id" is-pk="true"/>
+        <field name="agentRunId" type="id"/>
         <field name="toolCallId" type="id"/>
         <field name="userId" type="id"/>
         <field name="agentId" type="id"/>
@@ -523,10 +523,19 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one-nofk" related="moqui.agent.AgentRun" short-alias="run"/>
         <relationship type="one-nofk" related="moqui.agent.AgentToolCall" short-alias="toolCall"/>
         <relationship type="one-nofk" related="moqui.security.UserAccount" short-alias="user"/>
+        <relationship type="one-nofk" related="moqui.agent.AgentDefinition" short-alias="agent"/>
+        <relationship type="one-nofk" title="Decision" related="moqui.security.UserAccount" short-alias="decisionUser">
+            <key-map field-name="decisionUserId" related="userId"/></relationship>
+        <relationship type="one-nofk" related="moqui.llm.LlmCall" short-alias="llmCall">
+            <key-map field-name="llmCallId" related="callId"/></relationship>
+        <relationship type="one-nofk" title="Verdict" related="moqui.llm.LlmModel" short-alias="verdictModel">
+            <key-map field-name="verdictModelId" related="modelId"/></relationship>
+        <relationship type="one-nofk" title="Allows" related="moqui.agent.AgentApproval" short-alias="allowsApproval">
+            <key-map field-name="allowsApprovalId" related="agentApprovalId"/></relationship>
         <relationship type="one" related="moqui.basic.StatusItem" short-alias="status"/>
         <relationship type="one" title="AgentClassification" related="moqui.basic.Enumeration" short-alias="classification">
             <key-map field-name="classificationEnumId"/></relationship>
-        <index name="AGENT_APPR_RUN"><index-field name="runId"/></index>
+        <index name="AGENT_APPR_RUN"><index-field name="agentRunId"/></index>
         <index name="AGENT_APPR_USER"><index-field name="userId"/><index-field name="statusId"/></index>
     </entity>
 
@@ -534,7 +543,7 @@ along with this software (see the LICENSE.md file). If not, see
         <description>A question the agent asked (the ask tool): its text, a form schema when it asks for fields, the choices,
             and the answer.</description>
         <field name="questionId" type="id" is-pk="true"/>
-        <field name="runId" type="id"/>
+        <field name="agentRunId" type="id"/>
         <field name="toolCallId" type="id"/>
         <field name="userId" type="id"/>
         <field name="questionText" type="text-long"/>
@@ -547,16 +556,16 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="answeredDate" type="date-time"/>
         <relationship type="one-nofk" related="moqui.agent.AgentRun" short-alias="run"/>
         <relationship type="one" related="moqui.basic.StatusItem" short-alias="status"/>
-        <index name="AGENT_QUEST_RUN"><index-field name="runId"/></index>
+        <index name="AGENT_QUEST_RUN"><index-field name="agentRunId"/></index>
     </entity>
 
     <entity entity-name="AgentHandoff" package="moqui.agent" use="transactional" cache="never">
         <description>A hand-off watch: the agent filled a screen and the user saves it themselves; the watch waits for the
             transition (screenPath, transitionName) and records what came of it (outcomeJson: saved with its messages, a
             validation error, or abandoned).</description>
-        <field name="handoffId" type="id" is-pk="true"/>
-        <field name="runId" type="id"/>
-        <field name="approvalId" type="id"/>
+        <field name="agentHandoffId" type="id" is-pk="true"/>
+        <field name="agentRunId" type="id"/>
+        <field name="agentApprovalId" type="id"/>
         <field name="userId" type="id"/>
         <field name="screenPath" type="text-medium"/>
         <field name="transitionName" type="text-medium"/>
@@ -575,8 +584,8 @@ along with this software (see the LICENSE.md file). If not, see
     <entity entity-name="AgentArtifact" package="moqui.agent" use="transactional" cache="never">
         <description>Something a run made (an A2A artifact): a response, a canvas (dialect, source and version in its
             parts), a file or a report. Updated in place, with its version counting the changes.</description>
-        <field name="artifactId" type="id" is-pk="true"/>
-        <field name="runId" type="id"/>
+        <field name="agentArtifactId" type="id" is-pk="true"/>
+        <field name="agentRunId" type="id"/>
         <field name="conversationId" type="id"/>
         <field name="artifactKind" type="text-short"><description>response, canvas, file, image, report or plan (an
             agent's plan: its text, then {summary, steps, status, file}; docs/ai/Assist.md, Plans)</description></field>
@@ -588,13 +597,13 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="lastUpdatedDate" type="date-time"/>
         <relationship type="one-nofk" related="moqui.agent.AgentRun" short-alias="run"/>
         <relationship type="many" related="moqui.agent.AgentArtifactPart" short-alias="parts">
-            <key-map field-name="artifactId"/></relationship>
+            <key-map field-name="agentArtifactId"/></relationship>
         <index name="AGENT_ART_CONV"><index-field name="conversationId"/></index>
     </entity>
 
     <entity entity-name="AgentArtifactPart" package="moqui.agent" use="transactional" cache="never">
         <description>A part of an artifact, shaped as AgentMessagePart.</description>
-        <field name="artifactId" type="id" is-pk="true"/>
+        <field name="agentArtifactId" type="id" is-pk="true"/>
         <field name="partSeq" type="number-integer" is-pk="true"/>
         <field name="partKindEnumId" type="id"/>
         <field name="textValue" type="text-very-long"/>
@@ -658,7 +667,7 @@ along with this software (see the LICENSE.md file). If not, see
             it went (outcome: helped, unused, failed) comes with the lessons.</description>
         <field name="skillUseId" type="id" is-pk="true"/>
         <field name="skillId" type="id"/>
-        <field name="runId" type="id"/>
+        <field name="agentRunId" type="id"/>
         <field name="conversationId" type="id"/>
         <field name="sectionName" type="text-medium"/>
         <field name="outcome" type="text-short"/>
@@ -667,7 +676,7 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one-nofk" related="moqui.agent.AgentSkill" short-alias="skill"/>
         <relationship type="one-nofk" related="moqui.agent.AgentRun" short-alias="run"/>
         <index name="AGENT_SKUSE_SKDATE"><index-field name="skillId"/><index-field name="usedDate"/></index>
-        <index name="AGENT_SKUSE_RUN"><index-field name="runId"/></index>
+        <index name="AGENT_SKUSE_RUN"><index-field name="agentRunId"/></index>
         <index name="AGENT_SKUSE_CONV"><index-field name="conversationId"/></index>
     </entity>
 
@@ -690,7 +699,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="useCount" type="number-integer"/>
         <field name="createdDate" type="date-time"/>
         <field name="skillId" type="id"><description>The owner's skill (skillName is the same for every owner)</description></field>
-        <field name="approvalId" type="id"><description>The rejected approval that the lesson came from</description></field>
+        <field name="agentApprovalId" type="id"><description>The rejected approval that the lesson came from</description></field>
         <relationship type="one-nofk" title="Author" related="moqui.security.UserAccount" short-alias="author">
             <key-map field-name="authorUserId" related="userId"/></relationship>
         <relationship type="one" related="moqui.basic.StatusItem" short-alias="status"/>
@@ -799,7 +808,7 @@ along with this software (see the LICENSE.md file). If not, see
         <!-- no foreign key: a trigger's row is deleted by an older member that does not know this one -->
         <relationship type="one-nofk" related="moqui.agent.AgentTrigger" short-alias="trigger"/>
         <relationship type="one-nofk" title="Last" related="moqui.agent.AgentRun" short-alias="lastRun">
-            <key-map field-name="lastRunId" related="runId"/></relationship>
+            <key-map field-name="lastRunId" related="agentRunId"/></relationship>
     </entity>
     <view-entity entity-name="AgentTriggerAndState" package="moqui.agent">
         <description>A trigger with its running state (AgentTriggerState), for the trigger list; the state fields are empty
@@ -818,7 +827,7 @@ along with this software (see the LICENSE.md file). If not, see
 
     <entity entity-name="AgentTriggerEvent" package="moqui.agent" use="transactional" cache="never">
         <description>The outbox of a document trigger: each event (the delivered document, or a deleted one's ids) waits
-            until the batch window closes, then one run takes the batch (runId, set with a conditional update so one node
+            until the batch window closes, then one run takes the batch (agentRunId, set with a conditional update so one node
             takes it). A cron firing has no events.</description>
         <field name="triggerEventId" type="id" is-pk="true"/>
         <field name="triggerId" type="id"/>
@@ -826,9 +835,9 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="documentId" type="text-medium"/>
         <field name="eventJson" type="text-very-long"/>
         <field name="receivedDate" type="date-time"/>
-        <field name="runId" type="id"/>
+        <field name="agentRunId" type="id"/>
         <relationship type="one-nofk" related="moqui.agent.AgentTrigger" short-alias="trigger"/>
-        <index name="AGENT_TREV_TRIGGER"><index-field name="triggerId"/><index-field name="runId"/></index>
+        <index name="AGENT_TREV_TRIGGER"><index-field name="triggerId"/><index-field name="agentRunId"/></index>
     </entity>
 
     <!-- ========== A2A and MCP ========== -->
@@ -837,7 +846,7 @@ along with this software (see the LICENSE.md file). If not, see
         <description>An A2A push notification config of a task: where to post its updates, with a token and credentials that
             are stored encrypted and never returned.</description>
         <field name="pushConfigId" type="id" is-pk="true"/>
-        <field name="runId" type="id"/>
+        <field name="agentRunId" type="id"/>
         <field name="userId" type="id"/>
         <field name="url" type="text-medium"/>
         <field name="token" type="text-medium" encrypt="true"/>
@@ -846,14 +855,14 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="remoteTurnId" type="id"/>
         <field name="createdDate" type="date-time"/>
         <relationship type="one-nofk" related="moqui.agent.AgentRun" short-alias="run"/>
-        <index name="AGENT_PUSH_RUN"><index-field name="runId"/></index>
+        <index name="AGENT_PUSH_RUN"><index-field name="agentRunId"/></index>
     </entity>
 
     <entity entity-name="AgentPushDelivery" package="moqui.agent" use="transactional" cache="never">
         <description>The push outbox: an update to deliver, its attempts and the next try.</description>
-        <field name="deliveryId" type="id" is-pk="true"/>
+        <field name="agentPushDeliveryId" type="id" is-pk="true"/>
         <field name="pushConfigId" type="id"/>
-        <field name="runId" type="id"/>
+        <field name="agentRunId" type="id"/>
         <field name="eventSeq" type="number-integer"/>
         <field name="payloadJson" type="text-very-long"/>
         <field name="attemptCount" type="number-integer"/>
@@ -894,7 +903,7 @@ along with this software (see the LICENSE.md file). If not, see
             the token as X-A2A-Notification-Token; ArekRoutine posts {"text": ...} to a Claude Code routine's fire URL with
             the token as its Bearer credential. url is admin configuration only, https and a public address as an A2A push
             URL is; the token is encrypted and never shown back.</description>
-        <field name="endpointId" type="id" is-pk="true"/>
+        <field name="remoteEndpointId" type="id" is-pk="true"/>
         <field name="kindEnumId" type="id"/>
         <field name="url" type="text-medium"/>
         <field name="token" type="text-medium" encrypt="true"/>
@@ -940,9 +949,9 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="remoteTaskId" type="id" is-pk="true"/>
         <field name="remoteId" type="id"/>
         <field name="mcpServerId" type="id"/>
-        <field name="runId" type="id"/>
+        <field name="agentRunId" type="id"/>
         <field name="toolCallId" type="id"/>
-        <field name="approvalId" type="id"/>
+        <field name="agentApprovalId" type="id"/>
         <field name="remoteContextId" type="text-medium"/>
         <field name="remoteTaskRef" type="text-medium"/>
         <field name="remoteState" type="text-short"/>
@@ -952,7 +961,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="lastUpdatedDate" type="date-time"/>
         <relationship type="one-nofk" related="moqui.agent.AgentRemoteA2a" short-alias="remote"/>
         <relationship type="one-nofk" related="moqui.agent.AgentRun" short-alias="run"/>
-        <index name="AGENT_RTASK_RUN"><index-field name="runId"/></index>
+        <index name="AGENT_RTASK_RUN"><index-field name="agentRunId"/></index>
     </entity>
 
     <entity entity-name="AgentMcpServer" package="moqui.agent" use="configuration" cache="true">
@@ -1112,14 +1121,14 @@ along with this software (see the LICENSE.md file). If not, see
             the cached Client ID Metadata Document of one whose client_id is an https URL (clientIdUrl, fetched again
             after a day). Public clients only: no secret. One with no grant is removed a day after it was made or last
             used (clean#McpOAuth).</description>
-        <field name="clientId" type="id" is-pk="true"/>
+        <field name="mcpOAuthClientId" type="id" is-pk="true"/>
         <field name="clientName" type="text-medium"><description>As the client gave it, cut to 100 characters; not
             verified for a registered client</description></field>
         <field name="redirectUrisJson" type="text-very-long"><description>A JSON array of the exact redirect URIs</description></field>
         <field name="clientIdUrl" type="text-long"><description>The https URL a metadata document client is known
             by: its client_id</description></field>
         <field name="clientKeyHash" type="text-medium"><description>The SHA-256 (hex) of cimd: and the clientIdUrl, or
-            of dcr: and the clientId: one row per client, unique where the URL itself is too long to index</description></field>
+            of dcr: and the mcpOAuthClientId: one row per client, unique where the URL itself is too long to index</description></field>
         <field name="metadataJson" type="text-very-long"><description>The metadata document as fetched</description></field>
         <field name="metadataFetched" type="date-time"/>
         <field name="createdDate" type="date-time"/>
@@ -1133,9 +1142,9 @@ along with this software (see the LICENSE.md file). If not, see
             (stored hashed, PKCE S256 codeChallenge, redirectUri and resource), then the refresh token (hashed, rotated on
             each use; it names its grant, so any but the current one presented revokes the grant) and the current access
             token, a UserLoginKey of the user with scope mcp (loginKey, its hash; each such key's description names its
-            grant, mcp-grant:grantId). Revoking it (revokedDate) ends both.</description>
-        <field name="grantId" type="id" is-pk="true"><description>Random, as a refresh token begins with it</description></field>
-        <field name="clientId" type="id"/>
+            grant, mcp-grant:mcpOAuthGrantId). Revoking it (revokedDate) ends both.</description>
+        <field name="mcpOAuthGrantId" type="id" is-pk="true"><description>Random, as a refresh token begins with it</description></field>
+        <field name="mcpOAuthClientId" type="id"/>
         <field name="userId" type="id"/>
         <field name="accessLevelEnumId" type="id"><description>AgoaRead (no tool that may change data is listed or
             runs) or AgoaAsk (writes wait for the user's approval, as any MCP write)</description></field>
@@ -1173,7 +1182,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="auditorUserId" type="id"/>
         <field name="targetUserId" type="id"/>
         <field name="conversationId" type="id"/>
-        <field name="runId" type="id"/>
+        <field name="agentRunId" type="id"/>
         <field name="callId" type="id"><description>An LlmCall whose request and response were read</description></field>
         <field name="reason" type="text-long"/>
         <field name="auditDate" type="date-time"/>

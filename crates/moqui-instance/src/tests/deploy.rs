@@ -205,7 +205,7 @@ fn gated(facade: &EntityFacade, fleet: &Fleet) {
     create(
         facade,
         "moqui.resource.GitCiEnvironment",
-        json!({ "environmentId": format!("ci-{}", fleet.environment), "repositoryId": "site", "name": "prod",
+        json!({ "gitCiEnvironmentId": format!("ci-{}", fleet.environment), "repositoryId": "site", "name": "prod",
                 "instanceEnvironmentId": fleet.environment, "cloneUrl": SITE_URL }),
     );
 }

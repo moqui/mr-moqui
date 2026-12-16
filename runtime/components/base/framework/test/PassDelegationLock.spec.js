@@ -19,7 +19,7 @@ function authenticate(fields) {
         account.setFields(fields, true, null, null)
         account.update()
         const delegation = ec.entity.makeValue("moqui.security.public.DelegatedSession")
-        delegation.setFields({delegationId: ec.user.randomString(32), userId: USER, clientId: "SPEC_CLIENT", siteId: "SPEC_SITE",
+        delegation.setFields({delegatedSessionId: ec.user.randomString(32), userId: USER, clientId: "SPEC_CLIENT", siteId: "SPEC_SITE",
             tokenHash: ec.user.singleUseCodeHash(token), createdDate: ec.user.nowTimestamp,
             expireDate: ec.user.timestampMillis(ec.user.nowTimestamp) + 900000}, true, null, null)
         delegation.create()

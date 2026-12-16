@@ -179,19 +179,19 @@ pub fn needs_confirmation(ctx: &crate::run::context::TurnContext<'_>) -> bool {
             .find("moqui.agent.AgentMessage")?
             .condition(crate::window::active_messages(&run.conversation_id, through))
             .eq("role", Value::string("tool"))
-            .select_field("messageId")
+            .select_field("agentMessageId")
             .disable_authz()
             .list()?
             .values()
             .iter()
-            .filter_map(|row| text_of(row, "messageId").map(Value::string))
+            .filter_map(|row| text_of(row, "agentMessageId").map(Value::string))
             .collect();
         if results.is_empty() {
             return Ok(false);
         }
         let calls: Vec<Value> = facade
             .find("moqui.agent.AgentMessagePart")?
-            .condition(Condition::is_in("messageId", results))
+            .condition(Condition::is_in("agentMessageId", results))
             .select_field("toolCallId")
             .disable_authz()
             .list()?
@@ -583,7 +583,11 @@ pub fn active_lessons(facade: &EntityFacade, user_id: &str, anchor: &Anchor, max
     match read {
         Ok(mut rows) => {
             rows.sort_by_key(|row| text_of(row, "statusId").as_deref() != Some("AglApproved"));
-            let taken: Vec<&EntityValue> = rows.iter().filter(|row| text_of(row, "lessonText").is_some()).take(max).collect();
+            let taken: Vec<&EntityValue> = rows
+                .iter()
+                .filter(|row| text_of(row, "lessonText").is_some())
+                .take(max)
+                .collect();
             count_uses(facade, &taken);
             taken.iter().filter_map(|row| text_of(row, "lessonText")).collect()
         }

@@ -93,8 +93,8 @@ fn assist_reads_a_large_file_and_is_told_which_agent_reads_files() {
     let data = include_str!("../../../../runtime/components/dev/dev-aide/data/DevAideSecurityData.xml").replace(
         "</entity-facade-xml>",
         &format!(
-            r#"{agent}    <moqui.llm.LlmEndpoint endpointId="{ENDPOINT}" protocol="fake" isLocal="Y"/>
-    <moqui.llm.LlmModel modelId="{ENDPOINT}" endpointId="{ENDPOINT}" providerModel="fake-1" contextWindow="200000"/>
+            r#"{agent}    <moqui.llm.LlmEndpoint llmEndpointId="{ENDPOINT}" protocol="fake" isLocal="Y"/>
+    <moqui.llm.LlmModel modelId="{ENDPOINT}" llmEndpointId="{ENDPOINT}" providerModel="fake-1" contextWindow="200000"/>
     <moqui.llm.LlmFeatureBinding featureId="assist" modelId="{ENDPOINT}" reasoningLevel="none"/>
     <moqui.agent.AgentToolExposure toolName="devaide_get_file" serviceName="org.moqui.devaide.WorkspaceServices.get#File"/>
 </entity-facade-xml>"#

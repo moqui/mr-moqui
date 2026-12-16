@@ -657,7 +657,7 @@ impl Waiting {
             remote_context_id: text_of(row, "remoteContextId"),
             remote_state: text_of(row, "remoteState"),
             request_state: text_of(row, "requestStateJson"),
-            approval_id: text_of(row, "approvalId"),
+            approval_id: text_of(row, "agentApprovalId"),
         }
     }
 }
@@ -670,7 +670,7 @@ impl Waiting {
 pub fn waiting_of(facade: &EntityFacade, run_id: &str, tool_call_id: &str) -> Result<Option<Waiting>, Error> {
     Ok(facade
         .find(REMOTE_TASK)?
-        .eq("runId", Value::string(run_id))
+        .eq("agentRunId", Value::string(run_id))
         .eq("toolCallId", Value::string(tool_call_id))
         .order_by("lastUpdatedDate", true)
         .limit(1)
@@ -689,7 +689,7 @@ pub fn waiting_of(facade: &EntityFacade, run_id: &str, tool_call_id: &str) -> Re
 pub fn context_of(facade: &EntityFacade, run_id: &str, remote_id: &str) -> Result<Option<String>, Error> {
     Ok(facade
         .find(REMOTE_TASK)?
-        .eq("runId", Value::string(run_id))
+        .eq("agentRunId", Value::string(run_id))
         .eq("remoteId", Value::string(remote_id))
         .order_by("lastUpdatedDate", true)
         .limit(1)
@@ -745,7 +745,7 @@ pub(crate) fn keep(
                 None => {
                     let mut row = facade.make_value(REMOTE_TASK)?;
                     row.set_sequenced_id_primary(facade)?;
-                    row.set("runId", Value::string(keep.run_id));
+                    row.set("agentRunId", Value::string(keep.run_id));
                     row.set("toolCallId", Value::string(keep.tool_call_id));
                     row
                 }
@@ -757,7 +757,7 @@ pub(crate) fn keep(
             };
             set_opt(&mut row, "remoteId", keep.remote_id);
             set_opt(&mut row, "mcpServerId", keep.mcp_server_id);
-            set_opt(&mut row, "approvalId", keep.approval_id);
+            set_opt(&mut row, "agentApprovalId", keep.approval_id);
             set_opt(&mut row, "remoteTaskRef", keep.task_ref);
             set_opt(&mut row, "remoteContextId", keep.context_id);
             row.set("remoteState", Value::string(keep.state));

@@ -223,7 +223,7 @@ fn append_in_tx(
     row.set("role", Value::string(role));
     row.set("createdDate", stamp(now));
     if let Some(run_id) = run_id {
-        row.set("runId", Value::string(run_id));
+        row.set("agentRunId", Value::string(run_id));
     }
     if let Some(user_id) = user_id {
         row.set("userId", Value::string(user_id));
@@ -240,10 +240,10 @@ fn append_in_tx(
         row.set("replayModelId", Value::string(&bag.model_id));
     }
     row.create(facade)?;
-    let message_id = text_of(&row, "messageId").unwrap_or_default();
+    let message_id = text_of(&row, "agentMessageId").unwrap_or_default();
     for (index, part) in parts.iter().enumerate() {
         let mut part_row = facade.make_value(PART)?;
-        part_row.set("messageId", Value::string(&message_id));
+        part_row.set("agentMessageId", Value::string(&message_id));
         part_row.set("partSeq", Value::I64(i64::try_from(index).unwrap_or(0) + 1));
         part_row.set("partKindEnumId", Value::string(part.kind));
         if let Some(text) = &part.text {
@@ -470,7 +470,7 @@ pub(crate) fn narrowed_since(facade: &EntityFacade, run: &RunRow, inputs: &[Open
 pub(crate) fn open_inputs(facade: &EntityFacade, run_id: &str) -> Result<Vec<OpenInput>, Error> {
     let rows = facade
         .find(INPUT)?
-        .eq("runId", Value::string(run_id))
+        .eq("agentRunId", Value::string(run_id))
         .condition(Condition::is_null("consumedDate"))
         .order_by("receivedDate", false)
         .order_by("inputId", false)
@@ -574,7 +574,7 @@ impl StoredCall {
 fn last_calls(facade: &EntityFacade, run_id: &str) -> Result<Vec<StoredCall>, Error> {
     let Some(message) = facade
         .find(MESSAGE)?
-        .eq("runId", Value::string(run_id))
+        .eq("agentRunId", Value::string(run_id))
         .eq("role", Value::string("assistant"))
         .order_by("messageSeq", true)
         .limit(1)
@@ -586,10 +586,10 @@ fn last_calls(facade: &EntityFacade, run_id: &str) -> Result<Vec<StoredCall>, Er
     else {
         return Ok(Vec::new());
     };
-    let message_id = text_of(&message, "messageId").unwrap_or_default();
+    let message_id = text_of(&message, "agentMessageId").unwrap_or_default();
     let parts = facade
         .find(PART)?
-        .eq("messageId", Value::string(&message_id))
+        .eq("agentMessageId", Value::string(&message_id))
         .eq("partKindEnumId", Value::string("AgpkToolCall"))
         .order_by("partSeq", false)
         .disable_authz()
@@ -1231,7 +1231,7 @@ pub(crate) fn seen_references(facade: &EntityFacade, conversation_id: &str) -> R
     let ids: Vec<Value> = messages
         .values()
         .iter()
-        .filter_map(|row| text_of(row, "messageId"))
+        .filter_map(|row| text_of(row, "agentMessageId"))
         .map(Value::string)
         .collect();
     if ids.is_empty() {
@@ -1239,7 +1239,7 @@ pub(crate) fn seen_references(facade: &EntityFacade, conversation_id: &str) -> R
     }
     let parts = facade
         .find(PART)?
-        .condition(Condition::is_in("messageId", ids))
+        .condition(Condition::is_in("agentMessageId", ids))
         .disable_authz()
         .list()?;
     for part in parts.values() {
@@ -1316,7 +1316,7 @@ fn tool_counts(facade: &EntityFacade, run_id: &str) -> Result<HashMap<String, u3
     let mut counts = HashMap::new();
     for row in facade
         .find(TOOL_CALL)?
-        .eq("runId", Value::string(run_id))
+        .eq("agentRunId", Value::string(run_id))
         .condition(Condition::is_in(
             "statusId",
             ["AgtcRunning", "AgtcDone", "AgtcFailed", "AgtcUnknownOutcome"]
@@ -1494,7 +1494,7 @@ impl Turn {
         let row = quietly(|| {
             self.facade
                 .find("moqui.agent.AgentRunStep")?
-                .eq("runId", Value::string(&self.run.run_id))
+                .eq("agentRunId", Value::string(&self.run.run_id))
                 .eq("stepSeq", Value::I64(self.run_ref.step_seq - 1))
                 .disable_authz()
                 .one()
@@ -1543,7 +1543,7 @@ impl Turn {
                 held(&facade, &run_id, &holder, Hold::Lease)?;
                 let mut row = facade.make_value(QUESTION)?;
                 row.set_sequenced_id_primary(&facade)?;
-                row.set("runId", Value::string(&run_id));
+                row.set("agentRunId", Value::string(&run_id));
                 row.set("userId", Value::string(&self.run.user_id));
                 row.set("questionText", Value::string(&text));
                 row.set("choicesJson", Value::string(json!(["continue", "stop"]).to_string()));
@@ -1781,7 +1781,7 @@ impl Turn {
                 held(&self.facade, &self.run.run_id, &holder, Hold::Lease)?;
                 self.facade
                     .find(MESSAGE)?
-                    .eq("messageId", Value::string(&message_id))
+                    .eq("agentMessageId", Value::string(&message_id))
                     .disable_authz()
                     .update_all([(
                         "metadataJson".to_string(),
@@ -1898,7 +1898,7 @@ impl Turn {
             row.set_sequenced_id_primary(&facade)?;
             Ok(row)
         })?;
-        let message_id = text_of(&message, "messageId").unwrap_or_default();
+        let message_id = text_of(&message, "agentMessageId").unwrap_or_default();
         let step_seq = self.run_ref.step_seq;
         self.sink.emit(
             "message.start",
@@ -2430,7 +2430,7 @@ impl Turn {
             // the run's row as the lease check locked it, updated at the end with the step's counts
             let mut row = held(&facade, &run.run_id, &holder, Hold::Lease)?;
             let mut step = facade.make_value("moqui.agent.AgentRunStep")?;
-            step.set("runId", Value::string(&run.run_id));
+            step.set("agentRunId", Value::string(&run.run_id));
             step.set("stepSeq", Value::I64(step_seq));
             if let Some(call_id) = reply.call_ids.last() {
                 step.set("callId", Value::string(call_id));
@@ -2473,7 +2473,7 @@ impl Turn {
                 let class = class_of(name);
                 let status = if error.is_some() { "AgtcFailed" } else { "AgtcPending" };
                 row.set("providerCallId", Value::string(provider_id));
-                row.set("runId", Value::string(&run.run_id));
+                row.set("agentRunId", Value::string(&run.run_id));
                 row.set("stepSeq", Value::I64(step_seq));
                 row.set("toolName", Value::string(name));
                 if let Some(class) = class {
@@ -2544,7 +2544,7 @@ impl Turn {
             row.update(&facade)?;
             Ok((calls, bad))
         })?;
-        let message_id = text_of(message, "messageId");
+        let message_id = text_of(message, "agentMessageId");
         for (call, title) in calls.iter().zip(&titles) {
             let payload = json!({"toolCallId": call.tool_call_id, "messageId": message_id, "name": call.name,
                 "arguments": call.arguments, "classification": call.classification.map(Classification::as_str)});
@@ -2964,7 +2964,7 @@ impl Turn {
         let earlier = quietly(|| {
             self.facade
                 .find(TOOL_CALL)?
-                .eq("runId", Value::string(&self.run.run_id))
+                .eq("agentRunId", Value::string(&self.run.run_id))
                 .eq("toolName", Value::string(&call.name))
                 .eq("argumentsHash", Value::string(&hash))
                 .eq("statusId", Value::string("AgtcFailed"))
@@ -3006,7 +3006,7 @@ impl Turn {
                 )?;
                 let Some(mut row) = facade
                     .find(RUN)?
-                    .eq("runId", Value::string(&run_id))
+                    .eq("agentRunId", Value::string(&run_id))
                     .for_update(true)
                     .disable_authz()
                     .one()?

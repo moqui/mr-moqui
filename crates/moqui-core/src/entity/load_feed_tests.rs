@@ -478,7 +478,11 @@ fn csv_rows_check_their_own_key_and_create_or_update() {
     assert_eq!(sequenced.records, 1);
 
     // An occurrence still requires its timestamp in a composite key.
-    let point = load("trail.csv", "moqui.maps.LocationTrailPoint\nshareId,accuracy\na,1\n").unwrap_err();
+    let point = load(
+        "trail.csv",
+        "moqui.maps.LocationTrailPoint\nlocationShareId,accuracy\na,1\n",
+    )
+    .unwrap_err();
     assert!(error_chain(&point).contains("incomplete primary key"), "{point}");
 
     // A sequenced period id still needs an explicit start in CSV.
@@ -755,7 +759,7 @@ fn a_check_answers_no_password_or_encrypted_value_and_refuses_the_restricted_ent
         r#"<entity-facade-xml>
             <moqui.security.UserAccount userId="SEC_CHECK" username="sec.check" userFullName="Stored Name"
                 currentPassword="stored-hash" passwordSalt="stored-salt" passwordHashType="SHA-256"/>
-            <moqui.llm.LlmEndpoint endpointId="SEC_CHECK" description="Stored" apiKey="stored-api-key"/>
+            <moqui.llm.LlmEndpoint llmEndpointId="SEC_CHECK" description="Stored" apiKey="stored-api-key"/>
             <moqui.security.UserGroup userGroupId="SEC_CHECK" description="Check group"/>
             <moqui.security.UserGroupMember userGroupMemberId="CHECK_PERIOD" userGroupId="SEC_CHECK" userId="SEC_CHECK" fromDate="2001-02-03 04:05:06.0"/>
         </entity-facade-xml>"#,
@@ -773,7 +777,7 @@ fn a_check_answers_no_password_or_encrypted_value_and_refuses_the_restricted_ent
         r#"<entity-facade-xml>
             <moqui.security.UserAccount userId="SEC_CHECK" userFullName="Other Name" currentPassword="guess"
                 passwordSalt="guess" passwordHashType="NONE"/>
-            <moqui.llm.LlmEndpoint endpointId="SEC_CHECK" description="Other" apiKey="guess"/>
+            <moqui.llm.LlmEndpoint llmEndpointId="SEC_CHECK" description="Other" apiKey="guess"/>
         </entity-facade-xml>"#,
     )
     .unwrap();

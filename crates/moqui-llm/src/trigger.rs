@@ -522,7 +522,7 @@ fn claim_events(facade: &EntityFacade, trigger_id: &str, limit: i64, token: &str
     let waiting = facade
         .find(TRIGGER_EVENT)?
         .eq("triggerId", Value::string(trigger_id))
-        .condition(Condition::is_null("runId"))
+        .condition(Condition::is_null("agentRunId"))
         .order_by("receivedDate", false)
         .order_by("triggerEventId", false)
         .limit(limit)
@@ -535,9 +535,9 @@ fn claim_events(facade: &EntityFacade, trigger_id: &str, limit: i64, token: &str
             facade
                 .find(TRIGGER_EVENT)?
                 .eq("triggerEventId", Value::string(&event_id))
-                .condition(Condition::is_null("runId"))
+                .condition(Condition::is_null("agentRunId"))
                 .disable_authz()
-                .update_all([("runId".to_string(), Value::string(token))])
+                .update_all([("agentRunId".to_string(), Value::string(token))])
         })?;
         if taken > 0 {
             claimed.push(
@@ -555,9 +555,9 @@ fn settle_claim(facade: &EntityFacade, token: &str, run_id: Option<&str>) -> Res
     run::in_tx(facade, || {
         facade
             .find(TRIGGER_EVENT)?
-            .eq("runId", Value::string(token))
+            .eq("agentRunId", Value::string(token))
             .disable_authz()
-            .update_all([("runId".to_string(), run_id.map_or(Value::Null, Value::string))])
+            .update_all([("agentRunId".to_string(), run_id.map_or(Value::Null, Value::string))])
             .map(|_| ())
     })
 }
@@ -691,7 +691,7 @@ pub fn fire(factory: &Arc<ExecutionContextFactory>, trigger_id: &str, cause: &st
             };
             facade
                 .find(run::RUN)?
-                .eq("runId", Value::string(&started.run_id))
+                .eq("agentRunId", Value::string(&started.run_id))
                 .disable_authz()
                 .update_all([
                     ("triggerId".to_string(), Value::string(&trigger.trigger_id)),
@@ -758,7 +758,7 @@ pub(crate) fn sweep_at_most(factory: &Arc<ExecutionContextFactory>, fires: usize
     let waiting = quietly(|| {
         facade
             .find(TRIGGER_EVENT)?
-            .condition(Condition::is_null("runId"))
+            .condition(Condition::is_null("agentRunId"))
             .order_by("receivedDate", false)
             .limit(1000)
             .disable_authz()
@@ -1103,10 +1103,11 @@ pub(crate) fn observe(factory: &ExecutionContextFactory, batch: &RunEvents) {
     if !relevant {
         return;
     }
-    let row = match facade
-        .find(run::RUN)
-        .and_then(|find| find.eq("runId", Value::string(&batch.run_id)).disable_authz().one())
-    {
+    let row = match facade.find(run::RUN).and_then(|find| {
+        find.eq("agentRunId", Value::string(&batch.run_id))
+            .disable_authz()
+            .one()
+    }) {
         Ok(Some(row)) => row,
         Ok(None) => return,
         Err(error) => {

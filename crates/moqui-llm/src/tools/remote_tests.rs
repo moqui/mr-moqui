@@ -603,7 +603,7 @@ fn events(bed: &Bed, run_id: &str, event_type: &str) -> Vec<Json> {
     bed.facade
         .find("moqui.agent.AgentRunEvent")
         .unwrap()
-        .eq("runId", Value::string(run_id))
+        .eq("agentRunId", Value::string(run_id))
         .eq("eventType", Value::string(event_type))
         .disable_authz()
         .list()
@@ -1803,7 +1803,7 @@ fn a_worker_calls_no_workers_and_a_question_it_asks_waits_on_the_user_in_the_man
         .facade
         .find("moqui.agent.AgentToolCall")
         .unwrap()
-        .eq("runId", Value::string(&worker.run_id))
+        .eq("agentRunId", Value::string(&worker.run_id))
         .eq("toolName", Value::string("run_tool"))
         .disable_authz()
         .one()

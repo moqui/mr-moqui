@@ -728,8 +728,11 @@ pub fn issue_code(
     let at = now();
     let mut grant = facade.make_value(GRANT)?;
     // random, as each refresh token begins with it: only a holder of one of the grant's tokens can name it
-    grant.set("grantId", Value::string(new_id()?));
-    grant.set("clientId", client_row.get("clientId").cloned().unwrap_or(Value::Null));
+    grant.set("mcpOAuthGrantId", Value::string(new_id()?));
+    grant.set(
+        "mcpOAuthClientId",
+        client_row.get("mcpOAuthClientId").cloned().unwrap_or(Value::Null),
+    );
     grant.set("userId", Value::string(user_id));
     grant.set("accessLevelEnumId", Value::string(access));
     grant.set("scopeText", Value::string(SCOPE));
@@ -757,6 +760,6 @@ fn client_row(facade: &EntityFacade, client: &Client) -> Result<Option<EntityVal
     }
     facade
         .find(CLIENT)?
-        .eq("clientId", Value::string(&client.client_id))
+        .eq("mcpOAuthClientId", Value::string(&client.client_id))
         .one()
 }

@@ -159,7 +159,7 @@ spec({
             createdDate: ec.user.nowTimestamp
         })
         make("moqui.resource.ResourceShare", {
-            shareId: SHARE,
+            resourceShareId: SHARE,
             driveId: DRIVE,
             path: "archives/spec.pmtiles",
             userId: HOLDER,
@@ -199,7 +199,7 @@ spec({
         put(COG_LOCATION, lib.cog())
         put(COG_STRIPS, lib.cog({strips: true}))
         make("moqui.resource.ResourceShare", {
-            shareId: COG_SHARE,
+            resourceShareId: COG_SHARE,
             driveId: DRIVE,
             path: "archives/spec.tif",
             userId: HOLDER,
@@ -242,7 +242,7 @@ spec({
         const del = (entity, field, values) => ec.entity.find(entity).condition(field, "in", values).deleteAll()
         del("moqui.maps.MapLayerSource", "layerId", Object.values(layers))
         del("moqui.maps.MapLayer", "layerId", Object.values(layers))
-        del("moqui.resource.ResourceShare", "shareId", [SHARE, COG_SHARE])
+        del("moqui.resource.ResourceShare", "resourceShareId", [SHARE, COG_SHARE])
         del("moqui.resource.ResourceDrive", "driveId", [DRIVE])
         del("moqui.maps.MapProvider", "providerId", [PROVIDER_OFF])
         http.reset()
@@ -373,9 +373,9 @@ feature("a stale revision is 409, and a revoked share is refused at the next req
         const stale = source(HOLDER, layers.drive, "0".repeat(64), "bytes=0-126")
         const fileRow = layerRow(layers.file)
         const plain = source(OTHER, layers.file, fileRow.sourceRevision, "bytes=127-200")
-        ec.entity.makeValue("moqui.resource.ResourceShare").setAll({shareId: SHARE, revokedDate: ec.user.nowTimestamp}).update()
+        ec.entity.makeValue("moqui.resource.ResourceShare").setAll({resourceShareId: SHARE, revokedDate: ec.user.nowTimestamp}).update()
         const revoked = source(HOLDER, layers.drive, row.sourceRevision, "bytes=127-200")
-        ec.entity.makeValue("moqui.resource.ResourceShare").setAll({shareId: SHARE, revokedDate: null}).update()
+        ec.entity.makeValue("moqui.resource.ResourceShare").setAll({resourceShareId: SHARE, revokedDate: null}).update()
         // the file on disk changed in place (another size): 409 until it is registered again
         put(FILE_LOCATION, archive(3100, 5))
         const changed = source(OTHER, layers.file, fileRow.sourceRevision, "bytes=127-200")

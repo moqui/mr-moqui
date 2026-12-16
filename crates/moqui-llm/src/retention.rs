@@ -182,12 +182,12 @@ fn clean_conversations(
                 facade
                     .find(RUN)?
                     .eq("conversationId", Value::string(conversation_id))
-                    .select_field("runId")
+                    .select_field("agentRunId")
                     .select_field("statusId")
                     .use_cache(false)
                     .list()?
                     .values(),
-                "runId",
+                "agentRunId",
             );
             if !all_ended(facade, &runs)? || cited(facade, &runs)? {
                 continue;
@@ -242,14 +242,14 @@ fn clean_lone_runs(
             .condition(Condition::is_null("externalHarnessId"))
             .condition(Condition::is_in("statusId", terminal.clone()))
             .condition(Condition::less("endedDate", cutoff.clone()))
-            .select_field("runId")
-            .order_by("runId", false)
+            .select_field("agentRunId")
+            .order_by("agentRunId", false)
             .limit(PAGE)
             .use_cache(false);
         if let Some(last) = &after {
-            find = find.condition(Condition::greater("runId", Value::string(last)));
+            find = find.condition(Condition::greater("agentRunId", Value::string(last)));
         }
-        let page = ids(find.list()?.values(), "runId");
+        let page = ids(find.list()?.values(), "agentRunId");
         let Some(last) = page.last().cloned() else {
             return Ok(());
         };
@@ -293,7 +293,7 @@ fn all_ended(facade: &EntityFacade, runs: &[String]) -> Result<bool, Error> {
     }
     let open = facade
         .find(RUN)?
-        .condition(Condition::is_in("runId", values(runs)))
+        .condition(Condition::is_in("agentRunId", values(runs)))
         .use_cache(false)
         .list()?
         .values()
@@ -314,7 +314,7 @@ fn cited(facade: &EntityFacade, runs: &[String]) -> Result<bool, Error> {
     for entity in CITING {
         let count = facade
             .find(entity)?
-            .condition(Condition::is_in("runId", values(runs)))
+            .condition(Condition::is_in("agentRunId", values(runs)))
             .use_cache(false)
             .count()?;
         if count > 0 {
@@ -333,7 +333,7 @@ fn delete_runs(
 ) -> Result<(), Error> {
     let mut artifact_scope = Vec::new();
     if !runs.is_empty() {
-        artifact_scope.push(Condition::is_in("runId", values(runs)));
+        artifact_scope.push(Condition::is_in("agentRunId", values(runs)));
     }
     if let Some(id) = conversation_id {
         artifact_scope.push(Condition::equals("conversationId", Value::string(id)));
@@ -343,16 +343,16 @@ fn delete_runs(
             facade
                 .find(ARTIFACT)?
                 .condition(Condition::or(artifact_scope))
-                .select_field("artifactId")
+                .select_field("agentArtifactId")
                 .use_cache(false)
                 .list()?
                 .values(),
-            "artifactId",
+            "agentArtifactId",
         );
         if !artifacts.is_empty() {
             let parts = facade
                 .find(ARTIFACT_PART)?
-                .condition(Condition::is_in("artifactId", values(&artifacts)));
+                .condition(Condition::is_in("agentArtifactId", values(&artifacts)));
             files.extend(ids(
                 parts
                     .clone()
@@ -365,7 +365,7 @@ fn delete_runs(
             parts.delete_all()?;
             facade
                 .find(ARTIFACT)?
-                .condition(Condition::is_in("artifactId", values(&artifacts)))
+                .condition(Condition::is_in("agentArtifactId", values(&artifacts)))
                 .delete_all()?;
         }
     }
@@ -375,7 +375,7 @@ fn delete_runs(
     files.extend(ids(
         facade
             .find(TOOL_CALL)?
-            .condition(Condition::is_in("runId", values(runs)))
+            .condition(Condition::is_in("agentRunId", values(runs)))
             .condition(Condition::is_not_null("spillLocation"))
             .select_field("spillLocation")
             .use_cache(false)
@@ -386,12 +386,12 @@ fn delete_runs(
     for entity in RUN_CHILDREN {
         facade
             .find(entity)?
-            .condition(Condition::is_in("runId", values(runs)))
+            .condition(Condition::is_in("agentRunId", values(runs)))
             .delete_all()?;
     }
     facade
         .find(RUN)?
-        .condition(Condition::is_in("runId", values(runs)))
+        .condition(Condition::is_in("agentRunId", values(runs)))
         .delete_all()?;
     Ok(())
 }
@@ -402,16 +402,16 @@ fn delete_messages(facade: &EntityFacade, conversation_id: &str, files: &mut Vec
         facade
             .find(MESSAGE)?
             .eq("conversationId", Value::string(conversation_id))
-            .select_field("messageId")
+            .select_field("agentMessageId")
             .use_cache(false)
             .list()?
             .values(),
-        "messageId",
+        "agentMessageId",
     );
     for chunk in messages.chunks(500) {
         let parts = facade
             .find(PART)?
-            .condition(Condition::is_in("messageId", values(chunk)));
+            .condition(Condition::is_in("agentMessageId", values(chunk)));
         files.extend(ids(
             parts
                 .clone()
@@ -424,7 +424,7 @@ fn delete_messages(facade: &EntityFacade, conversation_id: &str, files: &mut Vec
         parts.delete_all()?;
         facade
             .find(MESSAGE)?
-            .condition(Condition::is_in("messageId", values(chunk)))
+            .condition(Condition::is_in("agentMessageId", values(chunk)))
             .delete_all()?;
     }
     Ok(())

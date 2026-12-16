@@ -92,7 +92,7 @@ along with this software (see the LICENSE.md file). If not, see
         administrator lists and deletes recordings. forced Y when the conf's recording="always" made it. Removed, file and
         row, after terminal@recording-days. -->
     <entity entity-name="TerminalRecording" package="moqui.terminal" use="transactional" cache="never">
-        <field name="recordingId" type="id" is-pk="true"/>
+        <field name="terminalRecordingId" type="id" is-pk="true"/>
         <field name="terminalSessionId" type="id"/>
         <field name="userId" type="id"/>
         <field name="title" type="text-medium"/>

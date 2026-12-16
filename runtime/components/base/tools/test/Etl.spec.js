@@ -77,7 +77,7 @@ feature("a saved mapping's run done with no errors offers no rerun", {
             } finally {
                 if (mappingId) tools().render("Etl/Mappings/deleteMapping", { mappingId }, "post")
                 asSystem(() => {
-                    if (runId) for (const name of ["EtlRunError", "EtlRun"]) ec.entity.find("moqui.etl." + name).condition("runId", runId).deleteAll()
+                    if (runId) for (const name of ["EtlRunError", "EtlRun"]) ec.entity.find("moqui.etl." + name).condition("etlRunId", runId).deleteAll()
                     ec.entity.find("moqui.test.TestEntity").condition("testId", "like", "ETLSPECD%").deleteAll()
                     ec.resource.getLocationReference(location).delete()
                 })

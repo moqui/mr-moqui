@@ -26,7 +26,7 @@ feature("speak#Text speaks through the speak binding, and a prompt from text is 
         remove()
         sys(() => {
             for (const [entity, fields] of [
-                ["moqui.llm.LlmModel", {modelId: MODEL, endpointId: "local", providerModel: "fake:tts"}],
+                ["moqui.llm.LlmModel", {modelId: MODEL, llmEndpointId: "local", providerModel: "fake:tts"}],
                 ["moqui.llm.LlmFeatureBinding", {featureId: "speak", modelId: MODEL, reasoningLevel: "none"}],
             ]) {
                 const row = ec.entity.makeValue(entity)

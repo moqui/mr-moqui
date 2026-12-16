@@ -2039,7 +2039,11 @@ pub fn store_message(facade: &EntityFacade, topic: &str, payload: &str) -> Resul
     let id = crate::entity::uuid_v4().map_err(Error::from)?;
     let sql = facade
         .with_entity(MESSAGE, |entity, dialect, _| {
-            sql_insert(entity, dialect, &["messageId", "topic", "payload", "createdDate"])
+            sql_insert(
+                entity,
+                dialect,
+                &["clusterMessageId", "topic", "payload", "createdDate"],
+            )
         })
         .map_err(Error::from)?;
     let params = [
@@ -2065,7 +2069,7 @@ pub fn store_message(facade: &EntityFacade, topic: &str, payload: &str) -> Resul
 pub fn load_message(facade: &EntityFacade, id: &str) -> Result<Option<(String, String)>, Error> {
     let _authz = entered_authz();
     let fields = [FieldRef::new("topic"), FieldRef::new("payload")];
-    let by_id = Condition::equals("messageId", Value::string(id));
+    let by_id = Condition::equals("clusterMessageId", Value::string(id));
     let statement = facade
         .with_entity(MESSAGE, |entity, dialect, _| {
             sql_select(entity, dialect, &fields, Some(&by_id), &[], LimitOffset::default())

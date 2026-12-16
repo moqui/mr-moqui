@@ -126,7 +126,7 @@ fn row_of(row: &moqui_core::entity::EntityValue) -> LogRow {
         .and_then(|json| json.as_array().cloned())
         .unwrap_or_default();
     LogRow {
-        seq: number(row, "seq").unwrap_or(0),
+        seq: number(row, "editSeq").unwrap_or(0),
         user_id: row.get("userId").map(to_plain_string).unwrap_or_default(),
         kind: row.get("kind").map(to_plain_string).unwrap_or_default(),
         ops,
@@ -163,8 +163,8 @@ pub fn rows_after(facade: &EntityFacade, definition_id: &str, after: i64) -> Res
     let found = facade
         .find(EDIT_ROW)?
         .eq("definitionId", Value::string(definition_id))
-        .condition(moqui_core::entity::Condition::greater("seq", Value::I64(after)))
-        .order_by("seq", false)
+        .condition(moqui_core::entity::Condition::greater("editSeq", Value::I64(after)))
+        .order_by("editSeq", false)
         .limit(MAX_CATCH_UP)
         .use_cache(false)
         .list()?;
@@ -198,7 +198,7 @@ impl Locked<'_> {
         let seq = self.head.last_seq + 1;
         let mut row = self.facade.make_value(EDIT_ROW)?;
         row.set("definitionId", Value::string(&self.definition_id));
-        row.set("seq", Value::I64(seq));
+        row.set("editSeq", Value::I64(seq));
         row.set("kind", Value::string(kind));
         row.set(
             "opsJson",
@@ -222,7 +222,7 @@ impl Locked<'_> {
             .facade
             .find(EDIT_ROW)?
             .eq("definitionId", Value::string(&self.definition_id))
-            .eq("seq", Value::I64(seq))
+            .eq("editSeq", Value::I64(seq))
             .use_cache(false)
             .one()?
         {
@@ -243,7 +243,7 @@ impl Locked<'_> {
             .find(EDIT_ROW)?
             .eq("definitionId", Value::string(&self.definition_id))
             .condition(moqui_core::entity::Condition::less_equal(
-                "seq",
+                "editSeq",
                 Value::I64(seq - KEPT_AFTER_SAVE),
             ))
             .delete_all()?;

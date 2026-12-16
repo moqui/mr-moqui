@@ -81,7 +81,7 @@ spec({
             nameIsPattern: "N"
         })
         make("moqui.security.DeviceRouteGroup", {
-            routeGroupId: "SPEC_DEV_WALLS",
+            deviceRouteGroupId: "SPEC_DEV_WALLS",
             description: "Spec walls",
             artifactGroupId: "SPEC_DEV_SCREENS",
             homePath: "/apps/AppList",
@@ -93,7 +93,7 @@ spec({
     cleanupSpec() {
         ec.artifactExecution.disableAuthz()
         ec.entity.find(DEVICE).condition("displayUserId", wallId).disableAuthz().deleteAll()
-        ec.entity.find("moqui.security.DeviceRouteGroup").condition("routeGroupId", "SPEC_DEV_WALLS").disableAuthz().deleteAll()
+        ec.entity.find("moqui.security.DeviceRouteGroup").condition("deviceRouteGroupId", "SPEC_DEV_WALLS").disableAuthz().deleteAll()
         ec.entity.find("moqui.security.UserGroupMember").condition("userId", wallId).disableAuthz().deleteAll()
         ec.artifactExecution.enableAuthz()
     }
@@ -126,7 +126,7 @@ feature("a device is registered by an access administrator for a display account
         again.applied === true && again.repeated === true && again.deviceId == registered.deviceId && !again.registrationCode
         rows(DEVICE, {displayUserId: wallId}).length == 1
         // only its hash is kept, and nothing lists or records the code
-        !JSON.stringify(rows(DEVICE, {deviceId: registered.deviceId}).map(row => row.getMap())).includes(registered.registrationCode)
+        !JSON.stringify(rows(DEVICE, {deviceCredentialId: registered.deviceId}).map(row => row.getMap())).includes(registered.registrationCode)
         !JSON.stringify(listed).includes(registered.registrationCode)
         listed.deviceList.length == 1 && listed.deviceList[0].state == "pending" && listed.deviceList[0].displayName == "Spec wall"
         const evidence = rows(AUDIT, {changedEntityName: "moqui.security.UserAccount", pkPrimaryValue: wallId, changedFieldName: "deviceRegistered"})
@@ -165,7 +165,7 @@ feature("the code works once, for the browser that enters it, which then opens o
         cookie.length > 40
         !replayed.setCookie
         !userAfterRedeem
-        const stored = rows(DEVICE, {deviceId: registered.deviceId})[0]
+        const stored = rows(DEVICE, {deviceCredentialId: registered.deviceId})[0]
         stored.redeemedDate != null && !JSON.stringify(stored.getMap()).includes(cookie.split(".")[1])
         home.errors == "" && home.status == 200
         page.text.includes("registered as Spec plant wall")
@@ -173,7 +173,7 @@ feature("the code works once, for the browser that enters it, which then opens o
         // the display account was the request's user, never this thread's or its session's
         userAfter == "EX_JOHN_DOE"
         administrator.errors == "" && [200, 302].includes(administrator.status)
-        rows(DEVICE, {deviceId: registered.deviceId})[0].lastSeenDate != null
+        rows(DEVICE, {deviceCredentialId: registered.deviceId})[0].lastSeenDate != null
         rows(AUDIT, {pkPrimaryValue: wallId, changedFieldName: "deviceRedeemed"}).length == 1
         rows(AUDIT, {pkPrimaryValue: wallId, changedFieldName: "deviceRefused"}).length == 1
     }

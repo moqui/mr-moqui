@@ -161,7 +161,7 @@ feature("a Sentinel-2 COG: its provider passed its test by a range of the COG, t
     when() {
         const row = layerRow()
         const projection = row.crs
-            ? ec.entity.find("moqui.maps.MapProjection").condition("projectionId", row.crs).useCache(false).one()
+            ? ec.entity.find("moqui.maps.MapProjection").condition("mapProjectionId", row.crs).useCache(false).one()
             : null
         return {check: checkRow(), row, raster: JSON.parse(String(row.rasterJson || "{}")), projection}
     },

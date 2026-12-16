@@ -358,12 +358,12 @@ pub fn files_written(ctx: &TurnContext<'_>) -> Vec<Json> {
             .list()?
             .values()
             .iter()
-            .filter_map(|row| text_of(row, "runId"))
+            .filter_map(|row| text_of(row, "agentRunId"))
             .map(Value::string)
             .collect();
         let mut files: Vec<Json> = facade
             .find(super::APPROVAL)?
-            .condition(moqui_db::sql::Condition::is_in("runId", runs))
+            .condition(moqui_db::sql::Condition::is_in("agentRunId", runs))
             .eq("targetKind", Value::string(super::TargetKind::File.as_str()))
             .eq("statusId", Value::string(super::ApprovalStatus::Executed.status_id()))
             .order_by("createdDate", false)

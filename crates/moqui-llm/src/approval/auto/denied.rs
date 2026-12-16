@@ -51,12 +51,12 @@ fn judged(facade: &EntityFacade, conversation_id: &str) -> Result<Vec<EntityValu
         .list()?
         .values()
         .iter()
-        .filter_map(|row| text_of(row, "runId"))
+        .filter_map(|row| text_of(row, "agentRunId"))
         .map(Value::string)
         .collect();
     Ok(facade
         .find(APPROVAL)?
-        .condition(Condition::is_in("runId", runs))
+        .condition(Condition::is_in("agentRunId", runs))
         .condition(Condition::is_not_null("verdictModelId"))
         .order_by("createdDate", true)
         .disable_authz()
@@ -126,7 +126,7 @@ pub fn allow_once(
             let made = in_tx(&facade, || {
                 let Some(denied) = facade
                     .find(APPROVAL)?
-                    .eq("approvalId", Value::string(approval_id))
+                    .eq("agentApprovalId", Value::string(approval_id))
                     .eq("userId", Value::string(decider.user_id()))
                     .for_update(true)
                     .disable_authz()
@@ -162,7 +162,7 @@ pub fn allow_once(
                 }
                 let mut row = facade.make_value(APPROVAL)?;
                 for field in [
-                    "runId",
+                    "agentRunId",
                     "userId",
                     "agentId",
                     "classificationEnumId",
@@ -177,7 +177,7 @@ pub fn allow_once(
                         row.set(field, value.clone());
                     }
                 }
-                row.set("approvalId", Value::string(&id));
+                row.set("agentApprovalId", Value::string(&id));
                 row.set("allowsApprovalId", Value::string(approval_id));
                 row.set("statusId", Value::string(ApprovalStatus::Approved.status_id()));
                 row.set("decisionUserId", Value::string(decider.user_id()));
@@ -240,13 +240,13 @@ pub(crate) fn claim(ctx: &TurnContext<'_>, facade: &EntityFacade, hash: &str) ->
                 }
                 let taken = facade
                     .find(APPROVAL)?
-                    .eq("approvalId", Value::string(&view.approval_id))
+                    .eq("agentApprovalId", Value::string(&view.approval_id))
                     .condition(Condition::is_null("toolCallId"))
                     .for_update(true)
                     .disable_authz()
                     .update_all([
                         ("toolCallId".to_string(), Value::string(&ctx.call.tool_call_id)),
-                        ("runId".to_string(), Value::string(&run.run_id)),
+                        ("agentRunId".to_string(), Value::string(&run.run_id)),
                     ])?;
                 if taken == 0 {
                     continue;
@@ -256,7 +256,7 @@ pub(crate) fn claim(ctx: &TurnContext<'_>, facade: &EntityFacade, hash: &str) ->
                     .eq("toolCallId", Value::string(&ctx.call.tool_call_id))
                     .for_update(true)
                     .disable_authz()
-                    .update_all([("approvalId".to_string(), Value::string(&view.approval_id))])?;
+                    .update_all([("agentApprovalId".to_string(), Value::string(&view.approval_id))])?;
                 return Ok(Some(Grant {
                     approval_id: view.approval_id,
                     args_hash: hash.to_string(),

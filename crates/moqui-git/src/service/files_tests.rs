@@ -1094,7 +1094,7 @@ fn shares_and_public_links_with_password_expiry_revoke_and_a_file_drop() {
     let stored = facade
         .find("moqui.resource.ResourceShare")
         .unwrap()
-        .eq("shareId", text(&out_text(&link, "shareId")))
+        .eq("resourceShareId", text(&out_text(&link, "shareId")))
         .one()
         .unwrap()
         .unwrap();
@@ -1325,7 +1325,10 @@ fn a_link_upload_takes_a_files_last_name_and_is_capped() {
         facade
             .find("moqui.resource.ResourceShare")
             .unwrap()
-            .condition(moqui_core::entity::Condition::equals("shareId", text(&share_id)))
+            .condition(moqui_core::entity::Condition::equals(
+                "resourceShareId",
+                text(&share_id),
+            ))
             .one()
             .unwrap()
             .unwrap()

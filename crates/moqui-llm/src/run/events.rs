@@ -76,7 +76,7 @@ pub struct StoredEvent {
 impl StoredEvent {
     pub fn of(row: &EntityValue) -> Self {
         Self {
-            run_id: crate::text_of(row, "runId").unwrap_or_default(),
+            run_id: crate::text_of(row, "agentRunId").unwrap_or_default(),
             seq: crate::int_of(row, "eventSeq").unwrap_or_default(),
             event_type: crate::text_of(row, "eventType").unwrap_or_default(),
             payload: crate::text_of(row, "payloadJson")
@@ -100,7 +100,7 @@ impl StoredEvent {
 pub fn stored_after(facade: &EntityFacade, run_id: &str, after: i64, limit: i64) -> Result<Vec<StoredEvent>, Error> {
     let rows = facade
         .find(RUN_EVENT)?
-        .eq("runId", Value::string(run_id))
+        .eq("agentRunId", Value::string(run_id))
         .condition(Condition::greater("eventSeq", Value::I64(after)))
         .order_by("eventSeq", false)
         .limit(limit)
@@ -402,7 +402,7 @@ fn write_events(
     for (event_type, payload) in events {
         seq += 1;
         let mut row = facade.make_value(RUN_EVENT)?;
-        row.set("runId", Value::string(run_id));
+        row.set("agentRunId", Value::string(run_id));
         row.set("eventSeq", Value::I64(seq));
         row.set("eventType", Value::string(event_type));
         row.set("payloadJson", Value::string(payload.to_string()));

@@ -103,7 +103,7 @@ pub(crate) fn after_success(
     };
     let failed = facade
         .find(APPROVAL)?
-        .eq("runId", Value::string(&done.run_id))
+        .eq("agentRunId", Value::string(&done.run_id))
         .eq("statusId", Value::string(ApprovalStatus::Failed.status_id()))
         .order_by("createdDate", true)
         .disable_authz()
@@ -148,15 +148,27 @@ mod tests {
             json!({"orderId": "100", "productId": "WIDGET", "quantity": 0}),
             Some(json!({"errors": "Quantity must be greater than 0\nmore detail"})),
         );
-        let done = view("A2", json!({"orderId": "100", "productId": "WIDGET", "quantity": 2}), None);
+        let done = view(
+            "A2",
+            json!({"orderId": "100", "productId": "WIDGET", "quantity": 2}),
+            None,
+        );
         assert_eq!(
             wording(&failed, &done),
             "A write here failed (\"Quantity must be greater than 0\"); it worked with `quantity` changed."
         );
-        let again = view("A3", json!({"orderId": "100", "productId": "WIDGET", "quantity": 0}), None);
+        let again = view(
+            "A3",
+            json!({"orderId": "100", "productId": "WIDGET", "quantity": 0}),
+            None,
+        );
         assert!(wording(&failed, &again).ends_with("it worked when tried again."));
         let none = view("A4", json!({}), Some(json!({"error": ["one", "two"]})));
-        assert!(wording(&none, &done).contains("(\"one; two\")"), "{}", wording(&none, &done));
+        assert!(
+            wording(&none, &done).contains("(\"one; two\")"),
+            "{}",
+            wording(&none, &done)
+        );
     }
 
     #[test]
@@ -165,8 +177,8 @@ mod tests {
         let row = |id: &str, run: &str, service: &str, status: &str, args: &str, result: &str, created: i64| {
             let mut row = facade.make_value(APPROVAL).unwrap();
             for (name, value) in [
-                ("approvalId", id),
-                ("runId", run),
+                ("agentApprovalId", id),
+                ("agentRunId", run),
                 ("userId", "EX_JOHN_DOE"),
                 ("targetKind", "service"),
                 ("targetName", service),
@@ -181,14 +193,36 @@ mod tests {
             ApprovalView::of(&row)
         };
         let add = "mantle.order.OrderServices.add#OrderProductQuantity";
-        row("L1", "RUN1", add, "AgaFailed", r#"{"quantity":0}"#, r#"{"errors":"Quantity must be over 0"}"#, 1_000);
-        row("L2", "RUN1", "other.Service.do#It", "AgaFailed", "{}", r#"{"error":"no"}"#, 2_000);
+        row(
+            "L1",
+            "RUN1",
+            add,
+            "AgaFailed",
+            r#"{"quantity":0}"#,
+            r#"{"errors":"Quantity must be over 0"}"#,
+            1_000,
+        );
+        row(
+            "L2",
+            "RUN1",
+            "other.Service.do#It",
+            "AgaFailed",
+            "{}",
+            r#"{"error":"no"}"#,
+            2_000,
+        );
         let done = row("L3", "RUN1", add, "AgaExecuted", r#"{"quantity":2}"#, "{}", 3_000);
         let (anchor, lesson, trigger) = after_success(&facade, &done).unwrap().expect("a lesson");
         assert_eq!(anchor, crate::memory::Anchor::parse(add).unwrap());
-        assert!(lesson.contains("Quantity must be over 0") && lesson.contains("`quantity`"), "{lesson}");
+        assert!(
+            lesson.contains("Quantity must be over 0") && lesson.contains("`quantity`"),
+            "{lesson}"
+        );
         assert!(trigger.starts_with("Failed, then succeeded:"), "{trigger}");
         let other_run = row("L4", "RUN2", add, "AgaExecuted", r#"{"quantity":2}"#, "{}", 4_000);
-        assert!(after_success(&facade, &other_run).unwrap().is_none(), "a failure of another run is not this run's");
+        assert!(
+            after_success(&facade, &other_run).unwrap().is_none(),
+            "a failure of another run is not this run's"
+        );
     }
 }

@@ -794,7 +794,7 @@ nothing outside them. A GERS ID (`gersId`, with the run's release) is an externa
 promise it never changes. Footprints are not legal property boundaries.
 
 **Search.** Browse's search lists the places of the active Places runs within the view on screen whose name or category
-has the text (two characters at least; the names that start with it first, by the `importId` and `nameSearch` index, then
+has the text (two characters at least; the names that start with it first, by the `overtureImportId` and `nameSearch` index, then
 the names and categories that have it anywhere, each query bounded; then the nearest to the view's middle), after the saved places, records and
 postal codes and before the geocoder: local rows, no outside request. Each result names its category, locality, source
 datasets and licenses, its GERS ID and release, and the search says "Places from Overture Maps Foundation" with the theme's

@@ -262,13 +262,15 @@ pub fn read(
     else {
         return Ok(None);
     };
-    let (Some(run_id), Some(location)) = (crate::text_of(&call, "runId"), crate::text_of(&call, "spillLocation"))
-    else {
+    let (Some(run_id), Some(location)) = (
+        crate::text_of(&call, "agentRunId"),
+        crate::text_of(&call, "spillLocation"),
+    ) else {
         return Ok(None);
     };
     let same_conversation = facade
         .find("moqui.agent.AgentRun")?
-        .eq("runId", Value::string(&run_id))
+        .eq("agentRunId", Value::string(&run_id))
         .disable_authz()
         .one()?
         .and_then(|run| crate::text_of(&run, "conversationId"))

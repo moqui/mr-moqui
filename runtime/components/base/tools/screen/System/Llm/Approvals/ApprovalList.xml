@@ -25,12 +25,12 @@ along with this software (see the LICENSE.md file). If not, see
             <entity-find entity-name="moqui.agent.AgentApproval" list="approvalList" use-clone="true">
                 <search-form-inputs default-order-by="-createdDate" skip-fields="argumentsJson,snapshotJson,recordRefsJson,previewJson,feedback,resultJson,verdictRule,verdictReason">
                     <default-parameters createdDate_poffset="-1" createdDate_period="7d"/></search-form-inputs>
-                <select-field field-name="approvalId,runId,userId,agentId,classificationEnumId,targetKind,targetName,statusId,decisionUserId,decisionChannel,decisionDate,createdDate,expireDate,policy,verdict,verdictModelId"/>
+                <select-field field-name="agentApprovalId,agentRunId,userId,agentId,classificationEnumId,targetKind,targetName,statusId,decisionUserId,decisionChannel,decisionDate,createdDate,expireDate,policy,verdict,verdictModelId"/>
             </entity-find>
-            <field name="approvalId"><header-field title="Approval" show-order-by="true"><text-find size="10" hide-options="true"/></header-field>
-                <default-field><link url="approvalDetail" text="${approvalId}" link-type="anchor"/></default-field></field>
-            <field name="runId"><header-field title="Run"><text-find size="10" hide-options="true"/></header-field>
-                <default-field><link url="runDetail" text="${runId}" link-type="anchor" condition="runId"/></default-field></field>
+            <field name="agentApprovalId"><header-field title="Approval" show-order-by="true"><text-find size="10" hide-options="true"/></header-field>
+                <default-field><link url="approvalDetail" text="${agentApprovalId}" link-type="anchor" parameter-map="{approvalId: agentApprovalId}"/></default-field></field>
+            <field name="agentRunId"><header-field title="Run"><text-find size="10" hide-options="true"/></header-field>
+                <default-field><link url="runDetail" text="${agentRunId}" link-type="anchor" condition="agentRunId" parameter-map="{runId: agentRunId}"/></default-field></field>
             <field name="userId"><header-field title="User"><text-find size="10" hide-options="true"/></header-field><default-field>
                 <display-entity entity-name="moqui.security.UserAccount" text="${username ?? userId}"/></default-field></field>
             <field name="agentId"><header-field title="Agent"><text-find size="8" hide-options="true"/></header-field>

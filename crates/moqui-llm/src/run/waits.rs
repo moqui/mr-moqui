@@ -224,7 +224,7 @@ fn end(facade: &EntityFacade, run_id: &str, reference: &str, why: Why, found: &J
     super::in_tx(facade, || {
         let row = facade
             .find(RUN)?
-            .eq("runId", Value::string(run_id))
+            .eq("agentRunId", Value::string(run_id))
             .for_update(true)
             .disable_authz()
             .one()?;
@@ -320,7 +320,7 @@ pub(crate) fn sweep(factory: &Arc<ExecutionContextFactory>) {
                         .collect(),
                 ))
                 .condition(Condition::is_null("externalHarnessId"))
-                .order_by("runId", false)
+                .order_by("agentRunId", false)
                 .limit(super::lease::SWEEP_MAX)
                 .disable_authz()
                 .list()

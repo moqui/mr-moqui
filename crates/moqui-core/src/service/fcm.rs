@@ -677,7 +677,7 @@ pub(crate) enum Attempt {
     },
 }
 
-/// [`message`] for the registration `device` (its `subscriptionId`), at `now` (Unix seconds), with what only the
+/// [`message`] for the registration `device` (its `webPushSubscriptionId`), at `now` (Unix seconds), with what only the
 /// send knows: `pushId`, the registration's id, which the app was answered at its registration and so tells which of
 /// its accounts a ring or its end is for; and a ring's `ringSeconds`, how long it rings from now, so the app does not
 /// go by its own clock.

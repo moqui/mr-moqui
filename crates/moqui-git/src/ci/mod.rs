@@ -329,14 +329,16 @@ pub(crate) fn delete_repository_rows(entity: &EntityFacade, repository_id: &str)
             .eq("pipelineRunId", Value::string(&run_id))
             .list()?;
         for job in jobs.iter() {
-            let Some(job_id) = field(job, "jobRunId") else { continue };
+            let Some(job_id) = field(job, "gitJobRunId") else {
+                continue;
+            };
             if field(job, "statusId").is_some_and(|status| !ENDED.contains(&status.as_str())) {
                 engine::release(entity, job);
             }
             for entity_name in [JOB_STEP, LOG_CHUNK, TEST_FAILURE, RUN_ARTIFACT, RUNNER_USAGE] {
                 entity
                     .find(entity_name)?
-                    .eq("jobRunId", Value::string(&job_id))
+                    .eq("gitJobRunId", Value::string(&job_id))
                     .delete_all()?;
             }
             job.delete(entity)?;

@@ -1723,7 +1723,7 @@ fn a_dev_instance_connects_to_its_group_server_and_opens_merge_requests() {
         row.set("statusId", Value::string("AgcActive"));
         row.create(&facade).unwrap();
         let mut run = facade.make_value("moqui.agent.AgentRun").unwrap();
-        run.set("runId", Value::string("RUN3"));
+        run.set("agentRunId", Value::string("RUN3"));
         run.set("conversationId", Value::string("CONV3"));
         run.set("userId", Value::string("EX_JOHN_DOE"));
         run.set("statusId", Value::string("AgrWorking"));
@@ -1765,7 +1765,7 @@ fn a_dev_instance_connects_to_its_group_server_and_opens_merge_requests() {
         facade
             .find("moqui.agent.AgentRun")
             .unwrap()
-            .eq("runId", Value::string("RUN3"))
+            .eq("agentRunId", Value::string("RUN3"))
             .update_all([("statusId".to_string(), Value::string("AgrCompleted"))])
             .unwrap();
     }

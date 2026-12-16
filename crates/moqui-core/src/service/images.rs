@@ -672,7 +672,7 @@ fn record_rich_text_image(
     // the framework's own record of the upload, written whatever the caller may write
     let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
     let mut row = facade.make_value(RICH_TEXT_IMAGE)?;
-    row.set("imageId", Value::string(id));
+    row.set("richTextImageId", Value::string(id));
     row.set("location", Value::string(location));
     row.set("userId", Value::string(user_id));
     row.set("fileSize", Value::I64(i64::try_from(size).unwrap_or(i64::MAX)));

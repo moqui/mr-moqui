@@ -80,7 +80,7 @@ struct Step {
 /// Reads a recovery action and its decision: refused when the action is not active, or the decision is not Approved or
 /// not the one the action names.
 fn step_of(facade: &EntityFacade, recovery_action_id: &str) -> Result<Step, LibError> {
-    let row = one(facade, RECOVERY_ACTION, "actionId", recovery_action_id)?
+    let row = one(facade, RECOVERY_ACTION, "recoveryActionId", recovery_action_id)?
         .ok_or_else(|| fail(format!("No recovery action {recovery_action_id}")))?;
     if !matches!(field(&row, "statusId").as_str(), "Persisted" | "Running") {
         return Err(fail(format!(
@@ -88,11 +88,11 @@ fn step_of(facade: &EntityFacade, recovery_action_id: &str) -> Result<Step, LibE
             field(&row, "statusId")
         )));
     }
-    let decision_id = field(&row, "decisionId");
-    let decision = one(facade, RECOVERY_DECISION, "decisionId", &decision_id)?
+    let decision_id = field(&row, "recoveryDecisionId");
+    let decision = one(facade, RECOVERY_DECISION, "recoveryDecisionId", &decision_id)?
         .ok_or_else(|| fail(format!("Recovery action {recovery_action_id} names no decision")))?;
     if field(&decision, "statusId") != "Approved"
-        || ["incidentId", "action", "target", "adapterId"]
+        || ["monitorIncidentId", "action", "target", "recoveryAdapterId"]
             .iter()
             .any(|name| field(&decision, name) != field(&row, name))
     {
@@ -100,7 +100,7 @@ fn step_of(facade: &EntityFacade, recovery_action_id: &str) -> Result<Step, LibE
             "Recovery decision {decision_id} is not an approved decision of this action"
         )));
     }
-    let incident_instances = one(facade, INCIDENT, "incidentId", &field(&row, "incidentId"))?
+    let incident_instances = one(facade, INCIDENT, "monitorIncidentId", &field(&row, "monitorIncidentId"))?
         .map(|incident| split(&field(&incident, "instanceId")))
         .unwrap_or_default();
     Ok(Step {
@@ -292,7 +292,7 @@ pub fn cancel(
     recovery_action_id: &str,
     why: &str,
 ) -> Result<bool, LibError> {
-    let row = one(facade, RECOVERY_ACTION, "actionId", recovery_action_id)?
+    let row = one(facade, RECOVERY_ACTION, "recoveryActionId", recovery_action_id)?
         .ok_or_else(|| fail(format!("No recovery action {recovery_action_id}")))?;
     let action_id = field(&row, "externalId");
     if action_id.is_empty() {

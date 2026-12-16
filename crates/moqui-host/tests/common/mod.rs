@@ -353,9 +353,9 @@ pub fn start_token_route(label: &str) -> Gate {
             ownerUserId="EX_JOHN_DOE"/>
     <moqui.resource.DbResource resourceId="TKR1" filename="tokendrive" isFile="N"/>
     <moqui.resource.DbResource resourceId="TKR2" parentResourceId="TKR1" filename="docs" isFile="N"/>
-    <moqui.resource.ResourceShare shareId="TKS1" driveId="TKD" path="" isDirectory="Y" isLink="Y" linkTokenHash="{}"
+    <moqui.resource.ResourceShare resourceShareId="TKS1" driveId="TKD" path="" isDirectory="Y" isLink="Y" linkTokenHash="{}"
             permissionEnumId="RspView" note="For the gate" createdByUserId="EX_JOHN_DOE" openedCount="0"/>
-    <moqui.resource.ResourceShare shareId="TKS2" driveId="TKD" path="" isDirectory="Y" isLink="Y" linkTokenHash="{}"
+    <moqui.resource.ResourceShare resourceShareId="TKS2" driveId="TKD" path="" isDirectory="Y" isLink="Y" linkTokenHash="{}"
             permissionEnumId="RspView" note="Revoked" createdByUserId="EX_JOHN_DOE" revokedDate="2026-01-01 00:00:00"/>
 </entity-facade-xml>"#,
         hash(LINK_TOKEN),

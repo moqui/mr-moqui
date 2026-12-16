@@ -29,7 +29,7 @@ along with this software (see the LICENSE.md file). If not, see
         radios' readiness provider (data/AdminConfigurationData.xml chat.meshRadios). Both services check their caller
         themselves (ChatBridgeAdmin, or ADMIN_CONNECTION_VIEW for the readiness), so every user may call them and anyone
         else gets a refusal or nothing; not inherited. -->
-    <moqui.maps.MapAdapter adapterKey="meshRadios" description="Mesh radios" sequenceNum="500"
+    <moqui.maps.MapAdapter mapAdapterKey="meshRadios" description="Mesh radios" sequenceNum="500"
             featuresServiceName="org.moqui.chat.MeshRadioServices.find#RadioFeatures"/>
     <moqui.security.ArtifactGroup artifactGroupId="MeshRadioChecks" description="Mesh radios: readiness and the map layer"/>
     <moqui.security.ArtifactGroupMember artifactGroupId="MeshRadioChecks" artifactTypeEnumId="AT_SERVICE" inheritAuthz="N" nameIsPattern="Y"

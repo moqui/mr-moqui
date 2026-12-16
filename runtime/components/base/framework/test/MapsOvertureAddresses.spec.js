@@ -60,7 +60,7 @@ const fixture = name =>
         .getLocationReference("component://framework/test/fixtures/overture/" + name)
         .openStream()
         .readAllBytes()
-const activeOf = () => one("moqui.maps.OvertureRegionTheme", {regionId, themeId: "ADDRESSES"})?.activeImportId || null
+const activeOf = () => one("moqui.maps.OvertureRegionTheme", {regionId, overtureThemeId: "ADDRESSES"})?.activeImportId || null
 // find#Places as a Maps user who is no administrator
 function search(query, extra) {
     ec.user.internalLoginUser("ovt.addr.user")
@@ -135,9 +135,9 @@ function importRun(releaseVersion) {
     const started = invoke(S + "start#OvertureImport", {regionId, themeId: "ADDRESSES", releaseVersion})
     if (!started.importId) return {started, run: null}
     const deadline = Date.now() + 15000
-    const going = () => ["OviPending", "OviRunning"].includes(one(IMPORT, {importId: started.importId})?.statusId)
+    const going = () => ["OviPending", "OviRunning"].includes(one(IMPORT, {overtureImportId: started.importId})?.statusId)
     while (Date.now() < deadline && going()) sleep(50)
-    return {started, run: one(IMPORT, {importId: started.importId})}
+    return {started, run: one(IMPORT, {overtureImportId: started.importId})}
 }
 
 spec({
@@ -147,7 +147,7 @@ spec({
         setConf("maps@overture-catalog", CATALOG)
         setConf("maps@external-requests", "true")
         sys(() => {
-            const row = ec.entity.find("moqui.maps.OvertureTheme").condition({themeId: "ADDRESSES"}).one()
+            const row = ec.entity.find("moqui.maps.OvertureTheme").condition({overtureThemeId: "ADDRESSES"}).one()
             theme = {licenses: row.licenses, licenseAckUserId: row.licenseAckUserId, licenseAckDate: row.licenseAckDate}
             // acknowledged for CC0 sources only: the Italian source's CC BY is reviewed
             row.setAll({licenses: "CC0-1.0", licenseAckUserId: "EX_JOHN_DOE", licenseAckDate: ec.user.nowTimestamp}).update()
@@ -200,7 +200,7 @@ spec({
             })
             // the framework's test adapter, granted as a component grants its own
             make("moqui.maps.MapAdapter", {
-                adapterKey: ADAPTER,
+                mapAdapterKey: ADAPTER,
                 description: "Spec Florence addresses",
                 contextServiceName: "org.moqui.mapstest.MapsTestServices.get#RecordMapContext"
             })
@@ -230,11 +230,11 @@ spec({
         if (regionId) invoke(S + "remove#OvertureTheme", {regionId})
         sys(() => {
             if (regionId) {
-                const importIds = Array.from(ec.entity.find(IMPORT).condition({regionId}).list()).map(run => run.importId)
-                if (importIds.length) ec.entity.find(ADDRESS).condition("importId", "in", importIds).deleteAll()
+                const importIds = Array.from(ec.entity.find(IMPORT).condition({regionId}).list()).map(run => run.overtureImportId)
+                if (importIds.length) ec.entity.find(ADDRESS).condition("overtureImportId", "in", importIds).deleteAll()
                 ec.entity.find(IMPORT).condition({regionId}).deleteAll()
             }
-            ec.entity.find("moqui.maps.OvertureTheme").condition({themeId: "ADDRESSES"}).one().setAll(theme).update()
+            ec.entity.find("moqui.maps.OvertureTheme").condition({overtureThemeId: "ADDRESSES"}).one().setAll(theme).update()
             ec.entity.find("moqui.server.ConnectionCheck").condition("connectionKey", PROVIDER).deleteAll()
             ec.entity.find("moqui.maps.MapProvider").condition("providerId", PROVIDER).deleteAll()
             ec.entity.find("moqui.basic.GeoPointAssoc").condition("geoId", POSTAL).deleteAll()
@@ -247,7 +247,7 @@ spec({
             ec.entity.find("moqui.security.ArtifactAuthz").condition("artifactAuthzId", GRANT).deleteAll()
             ec.entity.find("moqui.security.ArtifactGroupMember").condition("artifactGroupId", GRANT).deleteAll()
             ec.entity.find("moqui.security.ArtifactGroup").condition("artifactGroupId", GRANT).deleteAll()
-            ec.entity.find("moqui.maps.MapAdapter").condition("adapterKey", ADAPTER).deleteAll()
+            ec.entity.find("moqui.maps.MapAdapter").condition("mapAdapterKey", ADAPTER).deleteAll()
             ec.entity.find("moqui.security.UserGroupMember").condition("userId", USER).deleteAll()
             ec.entity.find("moqui.security.UserAccount").condition("userId", "in", [USER, PLAIN]).deleteAll()
             ec.cache.getCache("maps.postal.lookup").clear()
@@ -265,10 +265,10 @@ feature(
             const user = invoke(S + "start#OvertureImport", {regionId, themeId: "ADDRESSES"})
             ec.user.internalLoginUser("john.doe")
             const {run} = importRun(R1)
-            const waiting = {active: activeOf(), staged: count(ADDRESS, {importId: run.importId})}
+            const waiting = {active: activeOf(), staged: count(ADDRESS, {overtureImportId: run.overtureImportId})}
             const acknowledged = invoke(S + "acknowledge#OvertureLicense", {themeId: "ADDRESSES", licenses: ["CC-BY-4.0"]})
-            const activated = invoke(S + "activate#OvertureImport", {importId: run.importId})
-            return {user, run, waiting, acknowledged, activated, active: activeOf(), after: one(IMPORT, {importId: run.importId})}
+            const activated = invoke(S + "activate#OvertureImport", {importId: run.overtureImportId})
+            return {user, run, waiting, acknowledged, activated, active: activeOf(), after: one(IMPORT, {overtureImportId: run.overtureImportId})}
         },
         then({user, run, waiting, acknowledged, activated, active, after}) {
             user.error.includes("PERMISSION_DENIED") || /not authorized/i.test(user.error)
@@ -283,7 +283,7 @@ feature(
             waiting.staged == 7
             acknowledged.error == ""
             activated.error == ""
-            active == run.importId
+            active == run.overtureImportId
             after.statusId == "OviActive"
         }
     }
@@ -390,7 +390,7 @@ feature(
             const {run} = importRun(R2)
             const after = {
                 active: activeOf(),
-                previous: one(IMPORT, {importId: first}),
+                previous: one(IMPORT, {overtureImportId: first}),
                 parione: search("Via Parione 48, Firenze"),
                 maggio: search("Via Maggio 15, Firenze"),
                 porta: search("Via Porta Rossa 10, Firenze"),
@@ -400,7 +400,7 @@ feature(
             const again = {
                 active: activeOf(),
                 maggio: search("Via Maggio 15, Firenze"),
-                staged: count(ADDRESS, {importId: run.importId})
+                staged: count(ADDRESS, {overtureImportId: run.overtureImportId})
             }
             return {first, run, after, rolledBack, again}
         },
@@ -411,7 +411,7 @@ feature(
             JSON.parse(run.changesJson).removed == 1
             JSON.parse(run.changesJson).moved == 1
             JSON.parse(run.changesJson).unchanged == 4
-            after.active == run.importId
+            after.active == run.overtureImportId
             after.previous.statusId == "OviPrevious"
             Math.abs(after.parione.candidates[0].lon - 11.2524) < 1e-6
             after.parione.candidates[0].release == R2

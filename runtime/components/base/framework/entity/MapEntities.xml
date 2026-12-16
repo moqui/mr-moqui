@@ -156,7 +156,7 @@ along with this software (see the LICENSE.md file). If not, see
             page a visitor opens with no sign-in (a guest location link, Maps/SharedLocation.xml; plans/archive/Location-Sharing.md
             §3.7) when it has no viewPermission, no registered resource and no proxied provider; else that page draws the
             country outline</description></field>
-        <field name="adapterKey" type="id"><description>A dynamic layer: the registered adapter whose
+        <field name="mapAdapterKey" type="id"><description>A dynamic layer: the registered adapter whose
             find#LayerFeatures answers a viewport, after its own access check</description></field>
         <field name="viewPermission" type="id"><description>A permission a viewer must hold to be offered the
             layer; empty for every user who may open a map</description></field>
@@ -234,7 +234,7 @@ along with this software (see the LICENSE.md file). If not, see
         polar stereographic, with a zero or Helmert datum shift; a grid shift is refused). The seed's definitions are the
         EPSG Geodetic Parameter Dataset's parameters written in PROJ's syntax (framework data/MapsProjectionData.xml). -->
     <entity entity-name="MapProjection" package="moqui.maps" use="configuration" cache="true">
-        <field name="projectionId" type="id" is-pk="true"><description>Its code: EPSG:32633</description></field>
+        <field name="mapProjectionId" type="id" is-pk="true"><description>Its code: EPSG:32633</description></field>
         <field name="label" type="text-medium"/>
         <field name="proj4Definition" type="text-medium"><description>+proj=utm +zone=33 +datum=WGS84 +units=m +no_defs</description></field>
         <field name="axisOrder" type="text-short"><description>The authority's axis order: enu (easting, northing; the
@@ -257,7 +257,7 @@ along with this software (see the LICENSE.md file). If not, see
         maps.profile (OUTLINE when seeded), a user's own the UserPreference of that key; a consumer may select another
         profile the user is permitted. -->
     <entity entity-name="MapProfile" package="moqui.maps" use="configuration" cache="true">
-        <field name="profileId" type="id" is-pk="true"/>
+        <field name="mapProfileId" type="id" is-pk="true"/>
         <field name="profileName" type="text-medium"/>
         <field name="description" type="text-medium"/>
         <field name="basemapLayerId" type="id"/>
@@ -279,11 +279,11 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one" title="Basemap" related="moqui.maps.MapLayer" short-alias="basemap">
             <key-map field-name="basemapLayerId" related="layerId"/></relationship>
         <relationship type="many" related="moqui.maps.MapProfileLayer" short-alias="layers">
-            <key-map field-name="profileId"/></relationship>
+            <key-map field-name="mapProfileId"/></relationship>
     </entity>
     <!-- The overlay layers a profile offers beside its basemap, in order, and whether each is shown at first. -->
     <entity entity-name="MapProfileLayer" package="moqui.maps" use="configuration" cache="true">
-        <field name="profileId" type="id" is-pk="true"/>
+        <field name="mapProfileId" type="id" is-pk="true"/>
         <field name="layerId" type="id" is-pk="true"/>
         <field name="sequenceNum" type="number-integer"/>
         <field name="defaultVisible" type="text-indicator"/>
@@ -295,11 +295,11 @@ along with this software (see the LICENSE.md file). If not, see
         holds the extent or center and zoom, the projection and the layers chosen with their styles; a layer it names that
         is gone or not permitted falls back to the profile's, with an explanation. -->
     <entity entity-name="MapSavedView" package="moqui.maps" use="configuration" cache="never">
-        <field name="savedViewId" type="id" is-pk="true"/>
+        <field name="mapSavedViewId" type="id" is-pk="true"/>
         <field name="description" type="text-medium"/>
         <field name="ownerUserId" type="id"/>
         <field name="isShared" type="text-indicator"/>
-        <field name="profileId" type="id"/>
+        <field name="mapProfileId" type="id"/>
         <field name="viewJson" type="text-very-long"/>
         <relationship type="one" title="Owner" related="moqui.security.UserAccount">
             <key-map field-name="ownerUserId" related="userId"/></relationship>
@@ -420,7 +420,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="north" type="number-float"/>
         <field name="minZoom" type="number-integer"/>
         <field name="maxZoom" type="number-integer"/>
-        <field name="profileId" type="id"><description>The map profile its basemaps and configuration are read
+        <field name="mapProfileId" type="id"><description>The map profile its basemaps and configuration are read
             through, as the owner's map would read it; empty for the owner's own</description></field>
         <field name="basemapLayerIds" type="text-medium"><description>The basemap layers asked for, comma separated
             (registered PMTiles archives); empty for every archive basemap the profile offers the owner</description></field>
@@ -482,7 +482,7 @@ along with this software (see the LICENSE.md file). If not, see
         key, else none; one row a package, revision and device, its lastRequestDate written at most once an hour, so an
         owner sees which device holds which package. -->
     <entity entity-name="MapPackageDownload" package="moqui.maps" use="transactional" cache="never">
-        <field name="downloadId" type="id" is-pk="true"/>
+        <field name="mapPackageDownloadId" type="id" is-pk="true"/>
         <field name="packageId" type="id"/>
         <field name="revision" type="number-integer"/>
         <field name="userId" type="id"/>
@@ -507,7 +507,7 @@ along with this software (see the LICENSE.md file). If not, see
         not inherited, so each adapter service needs a grant of its own, from its component, to the users who open the
         dialog. -->
     <entity entity-name="MapAdapter" package="moqui.maps" use="configuration" cache="true">
-        <field name="adapterKey" type="id" is-pk="true"/>
+        <field name="mapAdapterKey" type="id" is-pk="true"/>
         <field name="description" type="text-medium"/>
         <field name="contextServiceName" type="text-medium"><description>Implements get#RecordMapContext; empty for a
             layer adapter</description></field>

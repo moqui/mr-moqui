@@ -81,14 +81,14 @@ fn store_made(
             let now = now_millis();
             let mut row = facade.make_value(ARTIFACT)?;
             row.set_sequenced_id_primary(facade)?;
-            let artifact_id = text_of(&row, "artifactId").unwrap_or_default();
+            let artifact_id = text_of(&row, "agentArtifactId").unwrap_or_default();
             row.set("artifactKind", Value::string("image"));
             row.set("artifactName", Value::string(&name));
             if let Some(id) = place.conversation_id {
                 row.set("conversationId", Value::string(id));
             }
             if let Some(id) = place.run_id {
-                row.set("runId", Value::string(id));
+                row.set("agentRunId", Value::string(id));
             }
             row.set("versionNum", Value::I64(1));
             row.set("createdDate", stamp(now));
@@ -259,7 +259,7 @@ fn write_part(
         "height": reference.height,
     });
     let mut row = facade.make_value(ARTIFACT_PART)?;
-    row.set("artifactId", Value::string(artifact_id));
+    row.set("agentArtifactId", Value::string(artifact_id));
     row.set("partSeq", Value::I64(part_seq));
     row.set("partKindEnumId", Value::string("AgpkFile"));
     row.set("dataJson", Value::string(data.to_string()));
@@ -275,7 +275,7 @@ fn part(facade: &EntityFacade, artifact_id: &str, part_seq: i64) -> Result<Optio
     let row = quietly(|| {
         facade
             .find(ARTIFACT_PART)?
-            .eq("artifactId", Value::string(artifact_id))
+            .eq("agentArtifactId", Value::string(artifact_id))
             .eq("partSeq", Value::I64(part_seq))
             .disable_authz()
             .one()
@@ -344,13 +344,13 @@ fn owned(
     let row = quietly(|| {
         facade
             .find(ARTIFACT)?
-            .eq("artifactId", Value::string(artifact_id))
+            .eq("agentArtifactId", Value::string(artifact_id))
             .disable_authz()
             .one()
     })?;
     let (field, id) = match place.conversation_id {
         Some(id) => ("conversationId", Some(id)),
-        None => ("runId", place.run_id),
+        None => ("agentRunId", place.run_id),
     };
     let bound = row.and_then(|row| text_of(&row, field));
     if id.is_none() || bound.as_deref() != id {
