@@ -167,7 +167,7 @@ fn drawn(room: &Room, row: i32, column: i32) -> Json {
 
 fn refusal(room: &SharedRoom, op: Json) -> String {
     lock(room)
-        .edit("ann", std::slice::from_ref(&op))
+        .edit("ann", std::slice::from_ref(&op), false)
         .expect_err("refused")
         .message()
         .to_string()
@@ -463,12 +463,12 @@ fn conditional_formats_are_added_changed_moved_and_deleted_each_taken_back_in_ev
     };
     for _ in 0..9 {
         lock(&pair.writer)
-            .edit("ann", std::slice::from_ref(&wide(10_000)))
+            .edit("ann", std::slice::from_ref(&wide(10_000)), false)
             .unwrap();
     }
     assert!(refusal(&pair.writer, wide(10_000)).contains("in all"));
     lock(&pair.writer)
-        .edit("ann", std::slice::from_ref(&wide(9_000)))
+        .edit("ann", std::slice::from_ref(&wide(9_000)), false)
         .unwrap();
     // an unmerge outside the sheet
     let outside = json!({"op": "unmerge", "sheet": 1, "row": 1_048_576, "column": 1, "width": 1, "height": 2});
@@ -622,17 +622,23 @@ fn an_undo_passed_by_moves_the_persons_stack_on() {
     let room = room(&rooms, "ann", 3);
     let mut room = lock(&room);
     let rule_op = |kind: &str, range: &str, rule: Json| json!({"op": kind, "sheet": 1, "range": range, "rule": rule});
-    room.edit("ann", &[json!({"op": "addSheet"})]).unwrap();
+    room.edit("ann", &[json!({"op": "addSheet"})], false).unwrap();
     room.edit(
         "ann",
         &[rule_op("addRule", "A5:A8", cell_is("GreaterThan", "1", "#FFC7CE"))],
+        false,
     )
     .unwrap();
-    room.edit("bob", &[json!({"op": "insertRows", "sheet": 1, "row": 1, "count": 2})])
-        .unwrap();
+    room.edit(
+        "bob",
+        &[json!({"op": "insertRows", "sheet": 1, "row": 1, "count": 2})],
+        false,
+    )
+    .unwrap();
     room.edit(
         "ann",
         &[rule_op("addRule", "B1:B5", cell_is("GreaterThan", "1", "#C8E6C9"))],
+        false,
     )
     .unwrap();
     let shown = room.rules_of(1).unwrap()[1].clone();
@@ -643,15 +649,16 @@ fn an_undo_passed_by_moves_the_persons_stack_on() {
             json!({"op": "changeRule", "sheet": 1, "index": 1, "expect": expect, "range": "B1:B5",
         "rule": cell_is("GreaterThan", "1", "#FFE0B2")}),
         ],
+        false,
     )
     .unwrap();
     // Ann's last edit's rule was changed by Bob: passed by, and said
-    room.edit("ann", &[json!({"op": "undo"})]).unwrap();
+    room.edit("ann", &[json!({"op": "undo"})], false).unwrap();
     assert_eq!(room.take_rules_passed(), 1);
     assert_eq!(room.rules_of(1).unwrap().len(), 2);
     // her next undo goes on to her first rule, which Bob's rows moved down
     assert_eq!(room.rules_of(1).unwrap()[0]["range"], "A7:A10");
-    room.edit("ann", &[json!({"op": "undo"})]).unwrap();
+    room.edit("ann", &[json!({"op": "undo"})], false).unwrap();
     assert_eq!(room.take_rules_passed(), 0);
     let left: Vec<Json> = room
         .rules_of(1)
@@ -730,6 +737,7 @@ fn a_redo_a_twin_and_a_put_back_rule_each_find_their_own() {
             rule_op("A1", "#FFC7CE"),
             rule_op("B1", "#C8E6C9"),
         ],
+        false,
     )
     .unwrap();
     // a redo of a deletion after its undo put the rule back at the end
@@ -737,41 +745,44 @@ fn a_redo_a_twin_and_a_put_back_rule_each_find_their_own() {
     room.edit(
         "ann",
         &[json!({"op": "deleteRule", "sheet": 1, "index": 0, "expect": expect})],
+        false,
     )
     .unwrap();
-    room.edit("ann", &[json!({"op": "undo"})]).unwrap();
+    room.edit("ann", &[json!({"op": "undo"})], false).unwrap();
     assert_eq!(
         room.rules_of(1).unwrap()[1]["range"],
         "A1",
         "put back at the end of the list"
     );
-    room.edit("ann", &[json!({"op": "redo"})]).unwrap();
+    room.edit("ann", &[json!({"op": "redo"})], false).unwrap();
     assert_eq!(order(&room), ["B1"], "the redo deleted A1, not B1 at its old place");
 
     // Ann adds a twin of B1; Bob deletes Ann's copy; Ann's undo leaves the first
-    room.edit("ann", &[rule_op("B1", "#C8E6C9")]).unwrap();
+    room.edit("ann", &[rule_op("B1", "#C8E6C9")], false).unwrap();
     let expect = named(&room, 1);
     room.edit(
         "bob",
         &[json!({"op": "deleteRule", "sheet": 1, "index": 1, "expect": expect})],
+        false,
     )
     .unwrap();
-    room.edit("ann", &[json!({"op": "undo"})]).unwrap();
+    room.edit("ann", &[json!({"op": "undo"})], false).unwrap();
     assert_eq!(room.take_rules_passed(), 1);
     assert_eq!(order(&room), ["B1"]);
 
     // A1, C1, D1 apply in that order; Ann deletes C1, Bob adds E1, Ann's undo puts C1 just after A1
-    room.edit("ann", &[rule_op("C1", "#BBDEFB"), rule_op("D1", "#FFE0B2")])
+    room.edit("ann", &[rule_op("C1", "#BBDEFB"), rule_op("D1", "#FFE0B2")], false)
         .unwrap();
     assert_eq!(order(&room), ["B1", "C1", "D1"]);
     let expect = named(&room, 1);
     room.edit(
         "ann",
         &[json!({"op": "deleteRule", "sheet": 1, "index": 1, "expect": expect})],
+        false,
     )
     .unwrap();
-    room.edit("bob", &[rule_op("E1", "#E1BEE7")]).unwrap();
-    room.edit("ann", &[json!({"op": "undo"})]).unwrap();
+    room.edit("bob", &[rule_op("E1", "#E1BEE7")], false).unwrap();
+    room.edit("ann", &[json!({"op": "undo"})], false).unwrap();
     assert_eq!(order(&room), ["B1", "C1", "D1", "E1"]);
 
     // a sheet full when a deleted rule would come back: passed by
@@ -779,14 +790,15 @@ fn a_redo_a_twin_and_a_put_back_rule_each_find_their_own() {
     room.edit(
         "ann",
         &[json!({"op": "deleteRule", "sheet": 1, "index": 0, "expect": expect})],
+        false,
     )
     .unwrap();
     let fill: Vec<Json> = (0..(MAX_SHEET_RULES - 3))
         .map(|at| rule_op(&format!("F{}", at + 1), "#FFC7CE"))
         .collect();
-    room.edit("bob", &fill).unwrap();
+    room.edit("bob", &fill, false).unwrap();
     assert_eq!(room.rules_of(1).unwrap().len(), MAX_SHEET_RULES);
-    room.edit("ann", &[json!({"op": "undo"})]).unwrap();
+    room.edit("ann", &[json!({"op": "undo"})], false).unwrap();
     assert_eq!(room.take_rules_passed(), 1);
     assert_eq!(room.rules_of(1).unwrap().len(), MAX_SHEET_RULES);
 }
@@ -865,6 +877,7 @@ fn a_workbook_opened_past_the_bounds_keeps_what_fits() {
         .edit(
             "ann",
             &[json!({"op": "merge", "sheet": 0, "row": 3_000, "column": 1, "width": 2, "height": 1})],
+            false,
         )
         .expect_err("past the merges of a sheet");
     assert!(err.message().contains("at most 2000 merged cells"), "{}", err.message());
@@ -872,6 +885,7 @@ fn a_workbook_opened_past_the_bounds_keeps_what_fits() {
         .edit(
             "ann",
             &[json!({"op": "addRule", "sheet": 1, "range": "E1", "rule": cell_is("GreaterThan", "1", "#FFC7CE")})],
+            false,
         )
         .expect_err("past the rules of a workbook");
     assert!(
@@ -883,10 +897,11 @@ fn a_workbook_opened_past_the_bounds_keeps_what_fits() {
     room.edit(
         "ann",
         &[json!({"op": "unmerge", "sheet": 0, "row": 1, "column": 1, "width": 1, "height": 1_048_576})],
+        false,
     )
     .unwrap();
     assert!(room.merges_of(0, 1, 1, 3_000, 10).is_empty());
-    room.edit("ann", &[json!({"op": "undo"})]).unwrap();
+    room.edit("ann", &[json!({"op": "undo"})], false).unwrap();
     assert_eq!(room.merges_of(0, 1, 1, 3_000, 10).len(), 2_000);
 }
 
@@ -914,7 +929,7 @@ fn a_column_named_with_brackets_is_read_by_its_escaped_reference() {
     let mut room = lock(&room);
     room.edit("ann", &[json!({"op": "addSheet"}),
         json!({"op": "input", "sheet": 1, "row": 1, "column": 1, "value": "=SUM(Orders[amount'#1])"}),
-        json!({"op": "input", "sheet": 1, "row": 2, "column": 1, "value": "=COUNTA(Orders[[region'[x']]:[amount'#1]])"})])
+        json!({"op": "input", "sheet": 1, "row": 2, "column": 1, "value": "=COUNTA(Orders[[region'[x']]:[amount'#1]])"})], false)
         .unwrap();
     assert_eq!(room.model().get_formatted_cell_value(1, 1, 1).unwrap(), "6");
     assert_eq!(room.model().get_formatted_cell_value(1, 2, 1).unwrap(), "6");
@@ -1000,21 +1015,25 @@ fn an_added_rule_is_found_by_its_changes_and_a_redo_leaves_out_what_its_undo_pas
         let rule = room.rules_of(1).unwrap()[at].clone();
         json!({"range": rule["range"], "rule": rule["rule"]})
     };
-    room.edit("ann", &[json!({"op": "addSheet"})]).unwrap();
-    room.edit("ann", &[rule("B5:B8", "$A$5", "#FFC7CE")]).unwrap();
-    room.edit("bob", &[json!({"op": "insertRows", "sheet": 1, "row": 1, "count": 2})])
-        .unwrap();
+    room.edit("ann", &[json!({"op": "addSheet"})], false).unwrap();
+    room.edit("ann", &[rule("B5:B8", "$A$5", "#FFC7CE")], false).unwrap();
+    room.edit(
+        "bob",
+        &[json!({"op": "insertRows", "sheet": 1, "row": 1, "count": 2})],
+        false,
+    )
+    .unwrap();
     assert_eq!(
         room.rules_of(1).unwrap()[0]["rule"]["formula"],
         "$A$7",
         "Bob's rows rewrote its formula"
     );
-    room.edit("ann", &[json!({"op": "undo"})]).unwrap();
+    room.edit("ann", &[json!({"op": "undo"})], false).unwrap();
     assert_eq!(room.take_rules_passed(), 0);
     assert!(room.rules_of(1).unwrap().is_empty(), "Ann's rule taken back");
 
     // Ann adds R, Bob changes it, Ann's undo passes it by, and her redo does not add R again
-    room.edit("ann", &[rule("C1:C3", "1", "#FFC7CE")]).unwrap();
+    room.edit("ann", &[rule("C1:C3", "1", "#FFC7CE")], false).unwrap();
     let expect = named(&room, 0);
     room.edit(
         "bob",
@@ -1022,11 +1041,12 @@ fn an_added_rule_is_found_by_its_changes_and_a_redo_leaves_out_what_its_undo_pas
             json!({"op": "changeRule", "sheet": 1, "index": 0, "expect": expect, "range": "C1:C3",
         "rule": cell_is("GreaterThan", "1", "#BBDEFB")}),
         ],
+        false,
     )
     .unwrap();
-    room.edit("ann", &[json!({"op": "undo"})]).unwrap();
+    room.edit("ann", &[json!({"op": "undo"})], false).unwrap();
     assert_eq!(room.take_rules_passed(), 1);
-    room.edit("ann", &[json!({"op": "redo"})]).unwrap();
+    room.edit("ann", &[json!({"op": "redo"})], false).unwrap();
     assert_eq!(
         room.rules_of(1).unwrap().len(),
         1,
@@ -1039,7 +1059,7 @@ fn an_added_rule_is_found_by_its_changes_and_a_redo_leaves_out_what_its_undo_pas
 
     // Ann changes a rule's colour, Bob inserts rows above it: her undo sets the colour back and keeps the moved range,
     // and says so
-    room.edit("bob", &[rule("D5:D8", "1", "#FFC7CE")]).unwrap();
+    room.edit("bob", &[rule("D5:D8", "1", "#FFC7CE")], false).unwrap();
     let expect = named(&room, 1);
     room.edit(
         "ann",
@@ -1047,11 +1067,16 @@ fn an_added_rule_is_found_by_its_changes_and_a_redo_leaves_out_what_its_undo_pas
             json!({"op": "changeRule", "sheet": 1, "index": 1, "expect": expect, "range": "D5:D8",
         "rule": cell_is("GreaterThan", "1", "#C8E6C9")}),
         ],
+        false,
     )
     .unwrap();
-    room.edit("bob", &[json!({"op": "insertRows", "sheet": 1, "row": 1, "count": 1})])
-        .unwrap();
-    room.edit("ann", &[json!({"op": "undo"})]).unwrap();
+    room.edit(
+        "bob",
+        &[json!({"op": "insertRows", "sheet": 1, "row": 1, "count": 1})],
+        false,
+    )
+    .unwrap();
+    room.edit("ann", &[json!({"op": "undo"})], false).unwrap();
     assert_eq!(room.take_rules_passed(), 1, "set back in part");
     let back = room.rules_of(1).unwrap()[1].clone();
     assert_eq!(
@@ -1121,17 +1146,27 @@ fn an_insertion_is_held_to_the_rules_bounds_and_a_data_sheets_rules_are_left_out
             json!({"op": "addSheet"}),
             json!({"op": "addRule", "sheet": 1, "range": "A1:J10000", "rule": cell_is("GreaterThan", "1", "#FFC7CE")}),
         ],
+        false,
     )
     .unwrap();
     let err = room
-        .edit("ann", &[json!({"op": "insertRows", "sheet": 1, "row": 5, "count": 1})])
+        .edit(
+            "ann",
+            &[json!({"op": "insertRows", "sheet": 1, "row": 5, "count": 1})],
+            false,
+        )
         .expect_err("past the bound");
     assert!(err.message().contains("more than 100000 cells"), "{}", err.message());
-    room.edit("ann", &[json!({"op": "insertRows", "sheet": 1, "row": 1, "count": 1})])
-        .unwrap();
+    room.edit(
+        "ann",
+        &[json!({"op": "insertRows", "sheet": 1, "row": 1, "count": 1})],
+        false,
+    )
+    .unwrap();
     room.edit(
         "ann",
         &[json!({"op": "insertColumns", "sheet": 1, "column": 20, "count": 1})],
+        false,
     )
     .unwrap();
 

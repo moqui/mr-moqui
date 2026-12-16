@@ -113,6 +113,26 @@ pub const RULES: &[(&str, &str, &str)] = &[
         "Extending",
         "No service or entity has this name for the rule to run on.",
     ),
+    (
+        crate::agent_tool_check::DEFINITION,
+        "Agent tools",
+        "A tool that does not read as written is left out of its screen.",
+    ),
+    (
+        crate::agent_tool_check::INCLUDE,
+        "Agent tools",
+        "An include names a tool of the screen at its location.",
+    ),
+    (
+        crate::agent_tool_check::DOCUMENT,
+        "Agent tools",
+        "A `document` is a parameter of a tool that changes that one document, and neither deletes nor sends.",
+    ),
+    (
+        crate::agent_tool_check::BUDGET,
+        "Agent tools",
+        "A screen has at most 8 tools, which take at most 4,000 characters with its skill text.",
+    ),
 ];
 
 fn problem(path: &str, line: u32, column: u32, severity: Severity, rule: &str, detail: &str) -> Problem {
@@ -166,10 +186,40 @@ pub fn check_text(factory: &Arc<ExecutionContextFactory>, path: &Path, text: &st
         check_schema(&digest, &root, None, &display, &lines, &mut problems);
     }
     check_references(factory, &root, &display, &lines, &mut problems);
+    if matches!(root.name().as_str(), "screen" | "screen-extend") {
+        let base = extended_screen(factory, path).filter(|_| root.has_name("screen-extend"));
+        for found in crate::agent_tool_check::problems(factory, &root, base.as_deref()) {
+            problems.push(problem(
+                &display,
+                found.node.line(),
+                found.node.column(),
+                if found.maybe {
+                    Severity::Warning
+                } else {
+                    Severity::Error
+                },
+                found.rule,
+                &found.detail,
+            ));
+        }
+    }
     check_expressions(factory, path, text, &root, &display, &mut problems);
     problems.sort_by_key(|problem| (problem.line, problem.column));
     problems.dedup();
     problems
+}
+
+/// The location of the screen a `screen-extend` file at `path` extends.
+fn extended_screen(factory: &ExecutionContextFactory, path: &Path) -> Option<String> {
+    factory.components().iter().find_map(|component| {
+        let rest = path.strip_prefix(&component.location).ok()?;
+        let location = format!(
+            "component://{}/{}",
+            component.name,
+            rest.to_string_lossy().replace('\\', "/")
+        );
+        Some(crate::index::extract::extended_location(&location)).filter(|base| !base.is_empty())
+    })
 }
 
 /// The schema problems of `root`, a parsed Moqui XML file or a merged conf, against the XSDs in `xsd_dir`: those
@@ -633,11 +683,40 @@ pub fn check_files(factory: &Arc<ExecutionContextFactory>, paths: &[std::path::P
 /// replaces the base screen's of its name or adds one),
 /// each `extend-entity` an entity, and each ECA rule the service or entity it runs on.
 #[must_use]
-pub fn check_extensions(factory: &ExecutionContextFactory) -> Vec<Problem> {
+pub fn check_extensions(factory: &Arc<ExecutionContextFactory>) -> Vec<Problem> {
     let index = crate::index::MemoryIndex::build(factory);
-    let mut problems = extension_problems(&index.extensions(&[]));
+    let extensions = index.extensions(&[]);
+    let mut problems = extension_problems(&extensions);
     problems.extend(required_problems(&index));
+    problems.extend(agent_budget_problems(factory, &extensions));
     problems
+}
+
+/// The extended screens whose tools for agents are past their budget with every extension merged, a problem of each
+/// extension: a file alone is checked by [`check_text`].
+fn agent_budget_problems(
+    factory: &Arc<ExecutionContextFactory>,
+    extensions: &[crate::index::Extension],
+) -> Vec<Problem> {
+    let screens = moqui_core::screen::ScreenFacade::of(factory);
+    extensions
+        .iter()
+        .filter(|extension| extension.kind == "screen-extend" && extension.ref_type == "extend" && extension.resolved)
+        .filter_map(|extension| {
+            let location = extension.target.strip_prefix("screen:").unwrap_or(&extension.target);
+            let screen = screens.screen_def(factory, location).ok()?;
+            let why = crate::agent_tool_check::screen_over_budget(&screen)?;
+            let detail = format!("{location}: {why}");
+            Some(problem(
+                &extension.path,
+                extension.line,
+                0,
+                Severity::Error,
+                crate::agent_tool_check::BUDGET,
+                &detail,
+            ))
+        })
+        .collect()
 }
 
 /// The forms whose transition calls a service with a required in-parameter that has no default and that nothing the

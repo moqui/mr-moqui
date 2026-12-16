@@ -904,11 +904,11 @@ These need a build with `devtools`. Each reads the files into a memory index on 
 takes `--server URL` to ask a running dev instance instead (its MCP tools, with the login key `moqui tui --server`
 keeps, or `MOQUI_LOGIN_KEY`) and `--project DIR` or `--java DIR` for another Moqui project.
 
-- **`moqui check [paths]`** checks Moqui XML files (with no paths, those git shows as changed): schema, references and
-  expressions, each problem as `path:line:col: severity: message [rule, skill#section]`; `--json` prints one object a
-  line; `--extensions` checks every site extension against what it extends. It exits 1 on an error, so it runs as a
-  git or agent hook. `moqui check --agreement` asks the group server (`MOQUI_GROUP_SERVER`, `MOQUI_GROUP_TOKEN`)
-  whether the commit's author has signed.
+- **`moqui check [paths]`** checks Moqui XML files (with no paths, those git shows as changed): schema, references,
+  expressions and a screen's tools for agents, each problem as `path:line:col: severity: message [rule, skill#section]`;
+  `--json` prints one object a line; `--extensions` checks every site extension against what it extends, and the budget
+  of an extended screen's agent tools. It exits 1 on an error, so it runs as a git or agent hook. `moqui check
+  --agreement` asks the group server (`MOQUI_GROUP_SERVER`, `MOQUI_GROUP_TOKEN`) whether the commit's author has signed.
 - **`moqui check --hemp [paths]`** checks the HEMP sets ([Dev-HEMP §3.5](../../plans/Dev-HEMP.md#35-finding-one-from-the-other-h31-h32))
   of the components the paths are in or hold; with no paths, every component with a `hemp/` set and those of the files
   git shows as changed; a path that does not exist or is in no loaded component is an error. It reads every loaded

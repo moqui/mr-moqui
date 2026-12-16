@@ -36,7 +36,7 @@ feature("the dialogs' and a status bar's keys open them, a capital by the charac
             <script src="/js/MoquiLib.js"></script><script src="/js/WebrootVue.qvt.js"></script><script>
             Quasar.QDialog.props.transitionDuration.default=0;
             window.posted=[];
-            window.fetch=async(url,init)=>{ if(String(url)==='/status'){posted.push(Object.fromEntries(init.body.entries()));return new Response('{}',{status:200});} return new Response('',{status:404}); };
+            window.fetch=async(url,init)=>{ if(String(url)==='/status'){posted.push(Object.fromEntries(init.body.entries()));return new Response('{}',{status:200,headers:{'Content-Type':'application/json'}});} return new Response('',{status:404}); };
             localStorage.removeItem('moqui.boxOpen');
             const app=Vue.createApp({data(){return {appRootPath:'',moquiSessionToken:'t',loading:0,tab:'one',asked:false,boxes:true,hf:'headerForm',currentPath:'/qapps/app/Supplier',
                 currentParameters:{}};},methods:{getCsrfToken(){},addNotify(){},addContainer(){},removeContainer(){}}});
@@ -175,7 +175,7 @@ feature("focus-field reaches a drop-down and comes back to the submitted form on
             </div><script src="/libs/vue/vue.global.prod.js"></script><script src="/libs/quasar/quasar.umd.prod.js"></script>
             <script src="/js/MoquiLib.js"></script><script src="/js/WebrootVue.qvt.js"></script><script>
             Quasar.QDialog.props.transitionDuration.default=0;
-            window.fetch=async()=>new Response(JSON.stringify({messageInfos:['Added']}),{status:200});
+            window.fetch=async()=>new Response(JSON.stringify({messageInfos:['Added']}),{status:200,headers:{'Content-Type':'application/json'}});
             const app=Vue.createApp({data(){return {appRootPath:'',moquiSessionToken:'t',loading:0,shown:false,solo:false,round:0,currentLinkUrl:'/qapps/app/Order',currentParameters:{}};},
                 methods:{getCsrfToken(){},addNotify(){},addContainer(){},removeContainer(){},reloadSubscreens(){},hideContainer(){},reloadContainer(){}}});
             app.use(Quasar,{plugins:moqui.qvt.quasarPlugins(Quasar)});app.config.globalProperties.moqui=moqui;

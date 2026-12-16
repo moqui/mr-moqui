@@ -62,8 +62,8 @@ pub(crate) fn url_safe_chars(name: &str) -> bool {
 }
 
 /// `WebUtilities.encodeHtmlJsSafe`: HTML escapes plus the escapes a single-quoted JavaScript string needs. Unlike
-/// Java it also escapes `\`, which would otherwise undo the quote escape, and U+2028 and U+2029, which end a
-/// JavaScript string literal in older engines.
+/// Java it also escapes `\`, which would otherwise undo the quote escape, U+2028 and U+2029, which end a
+/// JavaScript string literal in older engines, and `{`, as [`crate::screen::encode_html`] does.
 pub(crate) fn encode_html_js_safe(original: &str) -> String {
     let mut out = String::with_capacity(original.len());
     for ch in original.chars() {
@@ -74,6 +74,7 @@ pub(crate) fn encode_html_js_safe(original: &str) -> String {
             '&' => out.push_str("&amp;"),
             '<' => out.push_str("&lt;"),
             '>' => out.push_str("&gt;"),
+            '{' => out.push_str("&#123;"),
             '\n' => out.push_str("\\n"),
             '\r' => out.push_str("\\r"),
             '\u{2028}' => out.push_str("\\u2028"),

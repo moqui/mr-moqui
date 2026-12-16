@@ -606,6 +606,15 @@
             return answer;
         },
 
+        // Whether an answer's Content-Type (headers: a Headers or a Map) says it is JSON: application/json, text/json or a +json
+        // type. A client acts on what a JSON answer says (a screenUrl, a redirectUrl) only then: the text of another answer,
+        // a merged qvt render, may be all of it what the request sent.
+        isJsonAnswer: (headers) => {
+            const type = headers && moqui.isFunction(headers.get) ? String(headers.get("Content-Type") || "") : "";
+            const media = type.split(";")[0].trim().toLowerCase();
+            return media === "application/json" || media === "text/json" || media.endsWith("+json");
+        },
+
         // load (options): the act that this request is made for. fetch with the session cookie and token. params is an object (a FormData, a string or a plain object). Resolves to
         // { ok, status, headers, text, json } and rejects with the same shape plus error on a network failure.
         request: (url, options) => {

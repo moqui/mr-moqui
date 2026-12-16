@@ -33,6 +33,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use moqui_core::context::{Error, ExecutionContextFactory};
+use moqui_core::entity::fence;
 use moqui_core::workbook::ironcalc::base::expressions::types::Area;
 use moqui_core::workbook::ironcalc::base::{Model, UserModel};
 use moqui_core::workbook::parse_area;
@@ -387,8 +388,12 @@ impl Room {
     ///
     /// # Errors
     ///
-    /// Returns the engine's error; the room is then as it was.
+    /// Returns the engine's error; the room is then as it was. In a fenced sim the refusal of the fence: the rows are its
+    /// overlay's, and others have the room open.
     pub fn refresh(&mut self, rows: Vec<SheetRows>) -> Result<(), Error> {
+        if moqui_core::entity::cache::sim_entered() {
+            self.check_live()?;
+        }
         let same_shape = rows.len() == self.data_rows.len()
             && rows
                 .iter()
@@ -576,16 +581,36 @@ impl Room {
     ///
     /// # Errors
     ///
-    /// Returns the first edit's refusal; the edits before it are applied (and are undone together).
-    pub fn edit(&mut self, user_id: &str, ops: &[Json]) -> Result<(), Error> {
+    /// Returns the first edit's refusal; the edits before it are applied (and are undone together). Fenced
+    /// ([`Self::check_live`]) nothing is applied.
+    /// With `all_or_none` the edits before a refused one are taken back too, so a refusal changes nothing.
+    pub fn edit(&mut self, user_id: &str, ops: &[Json], all_or_none: bool) -> Result<(), Error> {
+        self.check_live()?;
         self.rules_passed = 0;
         self.model.pause_evaluation();
-        let result = self.edit_own(user_id, ops);
+        let result = self.edit_own(user_id, ops, all_or_none);
         self.evaluate();
         result
     }
 
-    fn edit_own(&mut self, user_id: &str, ops: &[Json]) -> Result<(), Error> {
+    /// The names of its document for the write fence: the room's, and its saved document's.
+    pub fn live_names(&self) -> Vec<(&'static str, &str)> {
+        let mut names = vec![("roomId", self.id.as_str())];
+        names.extend(self.definition_id.as_deref().map(|id| ("definitionId", id)));
+        names
+    }
+
+    /// Refuse a change of the open document where nothing may be changed (an agent's read, a preview): the room is in
+    /// memory, so no entity write would refuse it.
+    ///
+    /// # Errors
+    ///
+    /// The fence's refusal.
+    pub fn check_live(&self) -> Result<(), Error> {
+        fence::check_live(&self.live_names()).map_err(Error::from)
+    }
+
+    fn edit_own(&mut self, user_id: &str, ops: &[Json], all_or_none: bool) -> Result<(), Error> {
         match single_kind(ops) {
             Some(log::UNDO) => {
                 let target = log::undo_target(&self.own_log, user_id, 0)
@@ -616,7 +641,7 @@ impl Room {
             }
             _ => {
                 let ops = self.with_table_references(ops);
-                let (applied, inverse, refused) = self.apply_ops(&ops);
+                let (applied, inverse, refused) = self.apply_edit(&ops, all_or_none);
                 if !applied.is_empty() {
                     let seq = self.push_own(user_id, log::EDIT, applied, None);
                     self.inverses.insert(seq, inverse);
@@ -627,6 +652,7 @@ impl Room {
     }
 
     fn push_own(&mut self, user_id: &str, kind: &str, ops: Vec<Json>, target: Option<i64>) -> i64 {
+        fence::note_live_change();
         self.seq += 1;
         self.own_log.push(LogRow {
             seq: self.seq,
@@ -714,6 +740,19 @@ impl Room {
         (applied, parts.into_iter().rev().flatten().collect(), refused)
     }
 
+    /// [`Self::apply_ops`] of a new edit: with `all_or_none`, one that is refused part way is taken back whole, and
+    /// answers no ops applied.
+    pub fn apply_edit(&mut self, ops: &[Json], all_or_none: bool) -> (Vec<Json>, Vec<Json>, Option<Error>) {
+        let (applied, inverse, refused) = self.apply_ops(ops);
+        if !all_or_none || refused.is_none() || applied.is_empty() {
+            return (applied, inverse, refused);
+        }
+        let _ = self.take_back(&inverse);
+        // what an undo says it passed by is another's change, and here there is none
+        self.rules_passed = 0;
+        (Vec::new(), Vec::new(), refused)
+    }
+
     /// The cells `op` reads or changes, for the budget of a call ([`MAX_CALL_CELLS`]): its area, its pasted or restored
     /// cells, and for a row, column or sheet that moves or goes, the sheet's used cells.
     fn op_cells(&self, op: &Json) -> i64 {
@@ -784,13 +823,18 @@ impl Room {
             .get(&target)
             .cloned()
             .ok_or_else(|| Error::new("That edit is no longer undone here"))?;
+        Ok(self.take_back(&inverse))
+    }
+
+    /// Apply the steps of `inverse`, which take an edit back; the places of the edit's ops passed by whole.
+    fn take_back(&mut self, inverse: &[Json]) -> Vec<usize> {
         self.rules_passed = 0;
         self.rule_restore.clear();
         // for each op of the edit, its steps and how many of them were passed by
         let mut parts: BTreeMap<usize, (usize, usize)> = BTreeMap::new();
         // the sheet a step of this undo added (a deleted sheet put back), which its next steps name
         let mut added: Option<u32> = None;
-        for step in &inverse {
+        for step in inverse {
             let before = self.steps_skipped;
             match self.step_now(step, added) {
                 None => {
@@ -821,11 +865,11 @@ impl Room {
         // what the steps set back may pass the rules' bounds (rows coming back inside a rule another added since): held
         // to them as a room opened after the next save holds them
         self.enforce_rule_bounds();
-        Ok(parts
+        parts
             .into_iter()
             .filter(|(_, (steps, passed))| steps == passed)
             .map(|(part, _)| part)
-            .collect())
+            .collect()
     }
 
     /// A step of an undo as it applies now, or None to pass it by: a step that names the sheet this undo added

@@ -40,6 +40,10 @@ fn web_string_and_collection_helpers() {
         r#"WebUtilities.fieldValuesEncodeHtmlJsSafe({a: "x'y", b: [1, true, null]}) === "{'a':'x\\'y','b':[1,true,null]}""#,
     );
     holds(r#"WebUtilities.encodeHtml("<&>") === "&lt;&amp;&gt;""#);
+    // an opening brace is a character reference, so {{ }} in stored text is not an expression of a qvt page
+    holds(r#"WebUtilities.encodeHtml("{{a}}") === "&#123;&#123;a}}""#);
+    holds(r#"WebUtilities.encodeHtmlJsSafe("{{a}}") === "&#123;&#123;a}}""#);
+    holds(r#"WebUtilities.fieldValuesEncodeHtmlJsSafe({a: "{{b}}"}) === "{'a':'&#123;&#123;b}}'}""#);
     holds(
         r#"ec.l10n.format("1791979200000", "yyyy") === "2026" && ec.l10n.format(1791979200000 - 1, "yyyy") === "2026""#,
     );

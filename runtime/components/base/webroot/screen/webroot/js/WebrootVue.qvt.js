@@ -1340,15 +1340,21 @@
                 } else callback(null);
                 return;
             }
-            if (result.json && moqui.isPlainObject(result.json) && kind === qvtExt) {
+            // a JSON answer that names where to go, only when the server says it is JSON: a merged render's text may be all of
+            // it what the request sent, and is a template whatever it looks like. A redirect goes only to a followable link.
+            if (result.json && moqui.isPlainObject(result.json) && kind === qvtExt && moqui.isJsonAnswer(result.headers)) {
+                const redirect = moqui.followableLink(result.json.redirectUrl);
                 if (result.json.screenUrl) rootVm().setUrl(result.json.screenUrl);
-                else if (result.json.redirectUrl) root.location.replace(result.json.redirectUrl);
+                else if (redirect) root.location.replace(redirect);
                 else callback(moqui.NotFound);
                 return;
             }
             if (kind === vueExt) {
                 done(markRaw(moqui.parseVue(text, addStyle)), cacheable || staticComponent);
-            } else if (kind === jsExt || text.slice(0, 7) === "define(") {
+            } else if (kind === jsExt) {
+                // a script only when it was asked for as .qjs or the server answered a .qvt request as qjs (X-Moqui-Qvt):
+                // never by its text, since a merged render may begin with what the request sent, and one sent as it was
+                // written has no X-Moqui-Qvt
                 const comp = markRaw(moqui.evalComponentJs(text));
                 // a companion without its template takes the screen's qvt, which may be a merge for this request
                 if (comp.template) done(comp, cacheable || staticComponent);
@@ -3316,8 +3322,12 @@
                         });
                     }
                     return response.text().then((text) => {
+                        // the answer is read as JSON only when the server says it is (a transition's JSON answers are
+                        // application/json): another text, a rendered screen, may be all of it what the request sent
                         let json;
-                        try { json = JSON.parse(text); } catch (err) { json = undefined; }
+                        if (moqui.isJsonAnswer(response.headers)) {
+                            try { json = JSON.parse(text); } catch (err) { json = undefined; }
+                        }
                         if (!response.ok) throw { status: response.status, statusText: response.statusText, text, json,
                             reauth: response.headers.get("X-Moqui-Reauth") === "required" };
                         const answer = json !== undefined ? json : text;
@@ -3354,7 +3364,7 @@
                     // the screen the answer names: when it is this one again, this form's focus-field takes the cursor (formFocus)
                     if (!wizard && !keep && resp.screenUrl && resp.screenUrl.length > 0 && !moqui.responseHasErrors(resp)) formFocus.submit(this, resp.screenAgain === true);
                     if (!wizard && !keep && resp.screenUrl && resp.screenUrl.length > 0) this.$root.setUrl(resp.screenUrl);
-                    else if (!wizard && !keep && resp.redirectUrl && resp.redirectUrl.length > 0) root.location.href = resp.redirectUrl;
+                    else if (!wizard && !keep && moqui.followableLink(resp.redirectUrl)) root.location.href = moqui.followableLink(resp.redirectUrl);
                 // an empty answer is a transition's type="none" response; other text that is not JSON is worth a warning
                 } else if (resp) console.warn("m-form non-JSON response");
                 let hidden;
@@ -6659,12 +6669,13 @@
         return search ? path + "?" + search : path;
     };
     // Where a wizard goes when its step form's answer comes, from the answer, the current path, the steps and the active one:
-    // {kind: "stay"} (errors, or a last step that names no screen), {kind: "redirect", url} (a URL off the screens), {kind: "url", url}
-    // (a screen other than this step: the transition chose where to go), or {kind: "step", index, parameters} (the next step).
+    // {kind: "stay"} (errors, a last step that names no screen, a redirect that is not a followable link), {kind: "redirect", url}
+    // (a URL off the screens), {kind: "url", url} (a screen other than this step: the transition chose where to go), or
+    // {kind: "step", index, parameters} (the next step).
     moqui.wizardAfterAnswer = (answer, currentPathList, stepCount, activeIndex) => {
         if (moqui.responseHasErrors(answer)) return { kind: "stay" };
         const resp = answer && moqui.isPlainObject(answer) ? answer : {};
-        if (resp.redirectUrl) return { kind: "redirect", url: resp.redirectUrl };
+        if (resp.redirectUrl) return moqui.followableLink(resp.redirectUrl) ? { kind: "redirect", url: moqui.followableLink(resp.redirectUrl) } : { kind: "stay" };
         const answerPath = Array.isArray(resp.screenPathList) ? resp.screenPathList : null;
         const current = currentPathList || [];
         const sameStep = !answerPath || (answerPath.length >= current.length &&

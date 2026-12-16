@@ -119,6 +119,7 @@ fn save_meeting_board(
         .ok_or_else(|| LibError::new("no host to save the meeting board"))?;
     let note = meeting_note(facade, session.as_ref());
     let result = (|| -> Result<Option<String>, crate::Refusal> {
+        crate::check_live(&key)?;
         let room = match crate::room_of(&key) {
             Some(room) => room,
             None => {

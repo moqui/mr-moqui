@@ -26,7 +26,7 @@ use moqui_core::context::Error;
 use moqui_core::script::untrusted;
 
 /// Elements that hold XML actions. The generated script of each must parse.
-const ACTION_CONTAINERS: &[&str] = &["actions", "always-actions", "pre-actions", "row-actions"];
+const ACTION_CONTAINERS: &[&str] = &["actions", "always-actions", "pre-actions", "row-actions", "preview"];
 
 /// Action elements that appear outside a container, such as a transition's `service-call`.
 const LOOSE_ACTIONS: &[&str] = &[

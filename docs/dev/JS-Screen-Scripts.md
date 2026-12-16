@@ -19,6 +19,7 @@ browser client in [Qvt-Client](../ui/Qvt-Client.md). Screen practices are in
 | `<actions>` of the screen or of a `<section>` | When that screen or section renders, after its `<condition>` holds | XML actions |
 | `<condition>` of a section, a transition or a response | When it is reached | A condition group, or one expression |
 | `<transition>` `<service-call>` and `<actions>` | On a request to the transition | XML actions, two scripts |
+| `<agent-tool>` `<actions>` and `<preview>` | On an agent's call of the tool ([Tools for agents](#tools-for-agents)) | XML actions; what a script returns is the answer |
 | `<row-actions>` of a form-list | Once for each row | XML actions |
 | An attribute of a widget or a form field | When the widget renders | An expression or a `${}` template |
 | `<parameter from>` and `<parameter value>` | When a transition's or response's parameters are read | An expression, a `${}` template |
@@ -167,6 +168,86 @@ A transition with no `service-call` and no `actions` is read-only: a link, not a
   `screenParameters` for a screen, the messages and the errors. The messages are then not saved for the next page.
 - `ec.artifactExecution.runAsSystem` is refused in screen actions, transitions and widget expressions. Put the work
   in a service ([JS-Service-Scripts](JS-Service-Scripts.md#authorization)).
+
+## Tools for agents
+
+A screen may define tools for agents: what Assist can do with its data, beside pressing its buttons. They are for a screen
+whose content an agent sees little of, such as a whiteboard or a sheet (a `.qvue`, a `tui` template). A list or a form needs
+none: the `screen` tool works those. `agent-skill`, `agent-tool` and `agent-tool-include` go beside the transitions, in a
+`screen` or a `screen-extend`:
+
+```xml
+<agent-skill skill="board-drawing"><![CDATA[
+    Read the board before you change it. Put new work beside what is there, in a frame with a title.
+]]></agent-skill>
+<agent-tool name="board_draw" title="Draw on the board" document="wikiPageId">
+    <description>Add shapes, text and arrows, or a flow that the server lays out.</description>
+    <in-parameters>
+        <parameter name="wikiPageId" required="true"/>
+        <parameter name="items" type="List"/>
+    </in-parameters>
+    <preview><script>return `Adds ${(items || []).length} shapes`</script></preview>
+    <actions><script><![CDATA[
+        return ec.resource.script('component://basic-comms/service/org/moqui/comms/BoardTools.js').draw(context)
+    ]]></script></actions>
+</agent-tool>
+<agent-tool-include name="board_read" location="component://basic-comms/screen/Comms/Board.xml"/>
+```
+
+- **A call** runs the always-actions of every screen of the path, as a request to a transition does, then the tool's
+  `actions` or its `service-call`, in one transaction. It runs as the user, with authorization on. An error, thrown or in
+  `ec.message`, is what the agent is told and rolls back what was written to the database. An error of the always-actions (a
+  record guard) keeps the tool from running.
+- **Check first, change an open document last.** A change of a document people have open (a co-edited page or board, a
+  sheet) is made at once in what they see, and no rollback takes it back. So read, work out and check everything, then
+  make the one change, and do nothing after it that can fail. A call that fails after such a change is told that the
+  document was changed, and one whose failure came after the commit (a commit hook) that its change was saved. Give a
+  sheet its edits in one `edit#CalcDocument` with `allOrNone`, which keeps none of them when one is refused.
+- **The answer** is what a script of the actions returns (the last line of actions written in XML is then
+  `<script>return out</script>`), or the results of the service. Return plain data: the agent reads it as JSON.
+- **The parameters** are a service's `in-parameters`: the same types, defaults, checks and nesting. A List's nested
+  `parameter` describes its items, so say there what an item holds. With a `service-call` and no `in-parameters` they
+  are the service's. What the call gives is converted, what the tool does not declare is dropped, and each is a bare
+  name in the script, null when nothing gives it. An empty value that is given stays, so a call can clear a field. A
+  parameter of one value (a String, a number, a date) takes no list or map; give it `type="Object"` when it may be
+  either. A `service-call` gets these parameters and no others, or those of its `in-map` or `field-map`s.
+- **What the page and the screen have is not asked for.** A parameter the page has a value for (in its URL, whether a
+  screen `parameter` declares it or not) takes that value, and one whose name the always-actions `set`, or whose screen
+  `parameter` has a `from` or `value`, takes the screen's. The agent does not see these in the schema, and a call that names
+  another record than the page's is refused.
+- **The always-actions see what the call gives**, as they see a request's parameters, so a record guard there holds for
+  a tool as it is. They may not change it, nor the page's value of a parameter: a call is refused when they do, since
+  the user was asked about the one shown. A `default-value` they may replace. A name they set in a `<script>` is better
+  set with `<set>`, which keeps it from being asked for.
+- **`authz-action`** is the service's for a `service-call`, else `update`. The tool is authorized as a transition of its
+  name is: an `AT_XML_SCREEN_TRANS` record for `<screen location>/<tool name>`, or the screen's inheritable grant for
+  that action. An included tool is the including screen's.
+- **`view`** makes it a read: it runs at once, in [the read fence](../security/Attack-Surface-AI.md#the-read-fence), where a
+  write fails, also one the script catches. Any other tool asks the user first.
+- **`document`** is for a tool that changes one open, unsaved or versioned document and nothing else. The user is asked
+  once for that document in a conversation. Name the parameter as the id field is named (`wikiPageId`, `definitionId`,
+  `roomId`); it comes from the page or the call, never from the screen's own actions. The tool is held to it until its
+  transaction has committed. It may change and save a co-edited page or board (`wikiPageId`), save a dashboard or panel
+  that is there (`definitionId`), and edit a sheet (`roomId`, or `definitionId` of a saved one). Every other write, a
+  message and a call to another server fail, and so does the save of a sheet, which asks each time: give that a tool of its own,
+  with no `document`. Its always-actions run in the read fence. Leave `document` out of a tool that saves other records,
+  deletes one or sends.
+- **`preview`** says what the call would change, for the card the user approves: a text, or a value the card shows. It has
+  the same names as the actions and runs in the read fence. Write one for what the sim cannot show, such as a change of an
+  open document.
+- **No request reaches a tool**: it has no URL, and a transition does not call it. Put what a button and a tool both do
+  in a service or a script module. Screens outside a component, a proposed screen, a preview, and a screen that has
+  `ai-opt-out` or is under one offer no tools.
+- **An `agent-tool-include`** takes a tool that the screen at `location` (or an extension of it) defines, not one that screen
+  includes in turn.
+- **A `screen-extend`** adds a tool, or replaces the one of its name; its `agent-skill` replaces the screen's. A tool that
+  does not read is logged and left out, and the screen still works.
+- **Keep it small.** A screen has at most 8 tools, which take at most 4,000 characters with the skill text: they are sent
+  with the user's message. Name a tool by its subject first (`board_read`, `board_draw`), say in its description
+  what it does and not how, and put longer guidance in the skill file that `skill` names. `moqui check` holds the limits, the
+  includes and the `document` tools.
+
+A spec runs a tool with [`agentTool`](JS-Testkit.md#agenttool). The code is `crates/moqui-core/src/screen/agent_tools.rs`.
 
 ## Widget expressions
 
