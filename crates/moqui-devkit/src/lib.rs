@@ -29,6 +29,7 @@
 
 use serde::Serialize;
 
+mod agent_tool_check;
 pub mod autodoc;
 pub mod check;
 pub mod deploy;

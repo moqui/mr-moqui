@@ -79,6 +79,21 @@ pub(super) fn data(run: &mut Run<'_>, doc: &DocEntry) -> Result<Json, Error> {
             })
         })
         .collect();
+    let agent_tools: Vec<Json> = def
+        .agent_tools
+        .iter()
+        .map(|tool| {
+            json!({
+                "name": tool.name,
+                "title": tool.title,
+                "readOnly": tool.read_only(),
+                "document": tool.document,
+                "service": tool.service,
+                "serviceHref": tool.service.as_ref().and_then(|service| run.link_id(doc, &format!("service:{service}"))),
+                "description": tool.description,
+            })
+        })
+        .collect();
     let mut forms: Vec<Json> = Vec::new();
     for (name, form) in &def.forms {
         let form_id = format!("form:{}#{name}", def.location);
@@ -121,6 +136,7 @@ pub(super) fn data(run: &mut Run<'_>, doc: &DocEntry) -> Result<Json, Error> {
             "subscreens": subscreens,
             "transitions": transitions,
             "forms": forms,
+            "agentTools": agent_tools,
         }),
     );
     map.insert("usedBy".into(), used_by);

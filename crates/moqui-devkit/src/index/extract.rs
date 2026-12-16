@@ -34,8 +34,9 @@ pub struct ArtifactRow {
     /// `entity:<full name>`, `field:<entity>.<field>`, `service:<name>`, `screen:<location>`,
     /// `transition:<screen location>#<name>:<method>` (default `any`), `form:<screen location>#<name>`,
     /// `form-field:<screen location>#<form>@<field>`, `subscreen:<screen location>#<item>`,
-    /// `ext:<screen location>#<ext-action|ext-panel>:<name>`, `anchor:<screen location>#<name>` (a `screen-extend`'s
-    /// own transitions, forms, form fields, subscreens items and ext items by its location), `screen-extend:<location>`,
+    /// `ext:<screen location>#<ext-action|ext-panel>:<name>`, `agent-tool:<screen location>#<name>` (an
+    /// `agent-tool` or an `agent-tool-include`), `anchor:<screen location>#<name>` (a `screen-extend`'s
+    /// own transitions, forms, form fields, subscreens items, ext items and agent tools by its location), `screen-extend:<location>`,
     /// `extend-entity:<location>#<entity>`, `relationship:<entity>@<[title#]related entity>`, `index:<entity>@<name>`,
     /// `view-member:<view entity>@<entity alias>`, `seca:<location>#<key>` (and `eeca`, `emeca`, `giteca`; the key is
     /// [`eca_key`]), `rest:<path>`, `rest:<path>:<method>` (lowercase HTTP method), `artifact-group:<artifactGroupId>`
@@ -206,6 +207,8 @@ pub enum ToKind {
     /// `/apps/a/B`, `//Commons/Party`. It resolves to the screen or transition it reaches
     /// ([`super::resolve::Resolver::screen_path`]).
     ScreenPath,
+    /// A tool for agents of the screen at `scope`, as an `agent-tool-include` names it.
+    AgentTool,
     /// A REST resource by its path (`/mantle/orders`), as an artifact group's member names it.
     Rest,
     /// An artifact by its exact index id: a HEMP link's `artifact` and a board's `artifact:` link, and a HEMP link's
@@ -237,6 +240,7 @@ impl ToKind {
             Self::TransitionAnchor => "transition-anchor",
             Self::Parameter => "parameter",
             Self::ScreenPath => "screen-path",
+            Self::AgentTool => "agent-tool",
             Self::Rest => "rest",
             Self::Id => "id",
             Self::Hemp => "hemp",
@@ -256,6 +260,7 @@ impl ToKind {
             "transition-anchor" => Self::TransitionAnchor,
             "parameter" => Self::Parameter,
             "screen-path" => Self::ScreenPath,
+            "agent-tool" => Self::AgentTool,
             "rest" => Self::Rest,
             "id" => Self::Id,
             "hemp" => Self::Hemp,
@@ -1228,6 +1233,33 @@ impl Reader<'_> {
                     }
                 }
                 self.artifact(id.clone(), "ext", &name, Some(node), summary, Some(self.screen_owner()));
+                Some(id)
+            }
+            (ArtifactKind::Screen | ArtifactKind::ScreenExtend, "agent-tool" | "agent-tool-include") => {
+                let name = node.attribute("name").filter(|name| !name.is_empty())?;
+                let id = format!("agent-tool:{location}#{name}");
+                let mut summary = node.attribute("title").unwrap_or_default();
+                if element == "agent-tool-include" {
+                    let from = node.attribute("location").unwrap_or_default();
+                    summary = format!("from {from}");
+                    self.reference(
+                        &id,
+                        ToKind::AgentTool,
+                        &name,
+                        &from,
+                        "include",
+                        node.line(),
+                        node.column(),
+                    );
+                }
+                self.artifact(
+                    id.clone(),
+                    "agent-tool",
+                    &name,
+                    Some(node),
+                    summary,
+                    Some(self.screen_owner()),
+                );
                 Some(id)
             }
             (ArtifactKind::ScreenText, "widget-template") if parent == "widget-templates" => {

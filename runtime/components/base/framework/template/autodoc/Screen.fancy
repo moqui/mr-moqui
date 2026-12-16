@@ -34,6 +34,12 @@ ${md.table(["Transition", "Method", "Service", "Response"], screen.transitions.m
 
 ${md.table(["Form", "Type", "Fields"], screen.forms.map((form) => [md.code(form.name), md.plain(form.type) + (form.extends ? " extends " + md.code(form.extends) : ""), md.plain(form.fields)]))}
 </#if>
+<#if screen.agentTools.length>
+## Tools for agents
+
+${md.table(["Tool", "Title", "Asks the user", "Description"], screen.agentTools.map((tool) =>
+    [md.code(tool.name), md.plain(tool.title), tool.readOnly ? "no, it reads" : tool.document ? "once for a document (" + md.code(tool.document) + ")" : "each time", md.plain(tool.description)]))}
+</#if>
 ## Used by and uses
 
 ${md.mermaid(diagrams.usage)}
