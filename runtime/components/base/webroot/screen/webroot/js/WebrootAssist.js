@@ -91,7 +91,8 @@
             canvasFailed: "The canvas could not be loaded", canvasWriteCanceled: "Not saved: the write was not confirmed",
             canvasWriteTitle: "Save with {transition}?", canvasWriteNone: "No parameters",
             externalTitle: "Open this link?", externalNote: "The answer's link carries data in its address, which goes to {host}:", externalOpen: "Open",
-            attach: "Attach a file", remove: "Remove", attachTooMany: "At most {n} files", attachTooBig: "{name} is larger than {size}",
+            attach: "Attach", attachFile: "Attach a file", shareTab: "Share this tab with Assist", shareTabNote: "One picture, which you see first",
+            shareTabNone: "This browser cannot share a tab", remove: "Remove", attachTooMany: "At most {n} files", attachTooBig: "{name} is larger than {size}",
             attachType: "{name}: this kind of file cannot be attached", attachFailed: "{name} was not attached", uploading: "Uploading",
             waitUploads: "Wait for the files to upload", dictate: "Dictate", stopDictation: "Stop dictation", transcribing: "Transcribing",
             listen: "Listen for {name}", stopListening: "Stop listening", listeningFor: "Listening for \u201c{name}\u201d", listenGoOn: "Listening: go on",
@@ -4315,6 +4316,7 @@
             draft: { get() { return st().draft; }, set(value) { st().draft = value; } },
             running() { return !!st().convo.activeRunId; },
             attachOn() { return assist.featureOn("attachments"); },
+            shareOn() { return !!(assist.share && assist.share.available()); },
             accept() { return (assist.limits().attachmentTypes || []).join(","); },
             uploading() { return st().attachments.some((file) => file.status === "uploading"); },
             dictation() { return assist.dictationNow(); },
@@ -4401,6 +4403,7 @@
             },
             stop() { assist.stop(); },
             choosePrompt(prompt) { assist.choosePrompt(prompt); },
+            shareTab() { if (assist.share) assist.share.start(); },
             pickFiles() { const el = this.$refs.files; if (el) el.click(); },
             onFiles(event) { const files = event.target.files; assist.addFiles(files); event.target.value = ""; },
             removeFile(file) { assist.removeAttachment(file.key); },
@@ -4448,7 +4451,12 @@
                         '<q-item-section><q-item-label lines="1">{{row.title}}</q-item-label><q-item-label v-if="row.subtitle" caption lines="1">{{row.subtitle}}</q-item-label></q-item-section></q-item>' +
                 '</q-list>' +
                 '<div class="row items-end no-wrap q-gutter-x-xs">' +
-                    '<template v-if="attachOn"><q-btn flat round dense icon="sym_o_attach_file" id="m-assist-attach" :aria-label="labels.attach" @click="pickFiles"><q-tooltip>{{labels.attach}}</q-tooltip></q-btn>' +
+                    '<template v-if="attachOn"><q-btn flat round dense icon="sym_o_attach_file" id="m-assist-attach" :aria-label="labels.attach" aria-haspopup="menu"><q-tooltip>{{labels.attach}}</q-tooltip>' +
+                        '<q-menu class="m-assist-popup" anchor="top left" self="bottom left"><q-list dense>' +
+                            '<q-item clickable v-close-popup @click="pickFiles" data-assist-action="attach-file"><q-item-section avatar><q-icon name="sym_o_attach_file" size="xs"></q-icon></q-item-section><q-item-section>{{labels.attachFile}}</q-item-section></q-item>' +
+                            '<q-item clickable v-close-popup :disable="!shareOn" @click="shareTab" data-assist-action="share-tab"><q-item-section avatar><q-icon name="sym_o_screenshot_monitor" size="xs"></q-icon></q-item-section>' +
+                                '<q-item-section><q-item-label>{{labels.shareTab}}</q-item-label><q-item-label caption>{{shareOn ? labels.shareTabNote : labels.shareTabNone}}</q-item-label></q-item-section></q-item>' +
+                        '</q-list></q-menu></q-btn><m-assist-share></m-assist-share>' +
                         '<input ref="files" type="file" multiple :accept="accept" id="m-assist-file" style="display:none" @change="onFiles"></template>' +
                     '<q-btn v-if="dictation" flat round dense :icon="s.dictation.recording ? \'sym_o_stop_circle\' : \'sym_o_mic\'" :color="s.dictation.recording ? \'negative\' : undefined"' +
                         ' :loading="s.dictation.busy" id="m-assist-dictate" :data-assist-dictation="dictation" :data-recording="s.dictation.recording ? \'true\' : undefined"' +

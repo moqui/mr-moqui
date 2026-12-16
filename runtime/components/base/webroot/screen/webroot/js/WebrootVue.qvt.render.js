@@ -1825,8 +1825,8 @@
               ]))
             }
         } },
-        "m-assist-composer": { hash: "1558445b", make: function (Vue) {
-            const { toDisplayString: _toDisplayString, openBlock: _openBlock, createElementBlock: _createElementBlock, createCommentVNode: _createCommentVNode, resolveComponent: _resolveComponent, createVNode: _createVNode, renderList: _renderList, Fragment: _Fragment, createTextVNode: _createTextVNode, withCtx: _withCtx, createBlock: _createBlock, createElementVNode: _createElementVNode } = Vue
+        "m-assist-composer": { hash: "36c9c290", make: function (Vue) {
+            const { toDisplayString: _toDisplayString, openBlock: _openBlock, createElementBlock: _createElementBlock, createCommentVNode: _createCommentVNode, resolveComponent: _resolveComponent, createVNode: _createVNode, renderList: _renderList, Fragment: _Fragment, createTextVNode: _createTextVNode, withCtx: _withCtx, createBlock: _createBlock, createElementVNode: _createElementVNode, resolveDirective: _resolveDirective, withDirectives: _withDirectives } = Vue
 
             return function render(_ctx, _cache) {
               const _component_m_assist_image_note = _resolveComponent("m-assist-image-note")
@@ -1838,9 +1838,12 @@
               const _component_q_item = _resolveComponent("q-item")
               const _component_q_list = _resolveComponent("q-list")
               const _component_q_tooltip = _resolveComponent("q-tooltip")
+              const _component_q_menu = _resolveComponent("q-menu")
               const _component_q_btn = _resolveComponent("q-btn")
+              const _component_m_assist_share = _resolveComponent("m-assist-share")
               const _component_q_input = _resolveComponent("q-input")
               const _component_m_assist_mode = _resolveComponent("m-assist-mode")
+              const _directive_close_popup = _resolveDirective("close-popup")
 
               return (_openBlock(), _createElementBlock("div", {
                 class: "m-assist-composer q-pa-sm",
@@ -2023,7 +2026,7 @@
                           icon: "sym_o_attach_file",
                           id: "m-assist-attach",
                           "aria-label": _ctx.labels.attach,
-                          onClick: _ctx.pickFiles
+                          "aria-haspopup": "menu"
                         }, {
                           default: _withCtx(() => [
                             _createVNode(_component_q_tooltip, null, {
@@ -2031,10 +2034,89 @@
                                 _createTextVNode(_toDisplayString(_ctx.labels.attach), 1)
                               ]),
                               _: 1
+                            }),
+                            _createVNode(_component_q_menu, {
+                              class: "m-assist-popup",
+                              anchor: "top left",
+                              self: "bottom left"
+                            }, {
+                              default: _withCtx(() => [
+                                _createVNode(_component_q_list, { dense: "" }, {
+                                  default: _withCtx(() => [
+                                    _withDirectives((_openBlock(), _createBlock(_component_q_item, {
+                                      clickable: "",
+                                      onClick: _ctx.pickFiles,
+                                      "data-assist-action": "attach-file"
+                                    }, {
+                                      default: _withCtx(() => [
+                                        _createVNode(_component_q_item_section, { avatar: "" }, {
+                                          default: _withCtx(() => [
+                                            _createVNode(_component_q_icon, {
+                                              name: "sym_o_attach_file",
+                                              size: "xs"
+                                            })
+                                          ]),
+                                          _: 1
+                                        }),
+                                        _createVNode(_component_q_item_section, null, {
+                                          default: _withCtx(() => [
+                                            _createTextVNode(_toDisplayString(_ctx.labels.attachFile), 1)
+                                          ]),
+                                          _: 1
+                                        })
+                                      ]),
+                                      _: 1
+                                    }, 8, ["onClick"])), [
+                                      [_directive_close_popup]
+                                    ]),
+                                    _withDirectives((_openBlock(), _createBlock(_component_q_item, {
+                                      clickable: "",
+                                      disable: !_ctx.shareOn,
+                                      onClick: _ctx.shareTab,
+                                      "data-assist-action": "share-tab"
+                                    }, {
+                                      default: _withCtx(() => [
+                                        _createVNode(_component_q_item_section, { avatar: "" }, {
+                                          default: _withCtx(() => [
+                                            _createVNode(_component_q_icon, {
+                                              name: "sym_o_screenshot_monitor",
+                                              size: "xs"
+                                            })
+                                          ]),
+                                          _: 1
+                                        }),
+                                        _createVNode(_component_q_item_section, null, {
+                                          default: _withCtx(() => [
+                                            _createVNode(_component_q_item_label, null, {
+                                              default: _withCtx(() => [
+                                                _createTextVNode(_toDisplayString(_ctx.labels.shareTab), 1)
+                                              ]),
+                                              _: 1
+                                            }),
+                                            _createVNode(_component_q_item_label, { caption: "" }, {
+                                              default: _withCtx(() => [
+                                                _createTextVNode(_toDisplayString(_ctx.shareOn ? _ctx.labels.shareTabNote : _ctx.labels.shareTabNone), 1)
+                                              ]),
+                                              _: 1
+                                            })
+                                          ]),
+                                          _: 1
+                                        })
+                                      ]),
+                                      _: 1
+                                    }, 8, ["disable", "onClick"])), [
+                                      [_directive_close_popup]
+                                    ])
+                                  ]),
+                                  _: 1
+                                })
+                              ]),
+                              _: 1
                             })
                           ]),
                           _: 1
-                        }, 8, ["aria-label", "onClick"]),
+                        }, 8, ["aria-label"]),
+                        _createVNode(_component_m_assist_share),
                         _createElementVNode("input", {
                           ref: "files",
                           type: "file",

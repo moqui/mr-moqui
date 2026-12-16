@@ -14,6 +14,7 @@
  *     menu whose owner is not found, a part of the page whose screen is not known, a page that still loads.
  *   - point: a pointer that moves to an element, a ring around it and a few words, gone with the user's own click, key
  *     or scroll, or after a while.
+ *   - pictures of the page are in js/WebrootAssistPicture.js.
  *   - acts in the page (click, type, select, check, scroll) are in js/WebrootAssistAct.js.
  *   - answer: what the server asked of this tab (page.request, crates/moqui-llm/src/tools/page.rs), by POST /assist/page.
  *
@@ -327,6 +328,7 @@
         if (footer) area.bottom = Math.min(area.bottom, footer.top);
         return area;
     };
+    page.pageArea = pageArea;
     // where an element can be seen now: within what scrolls it, and the window
     const areaOf = (el) => {
         const body = root.document.body;
@@ -992,7 +994,8 @@
     page.act = (p) => {
         const loaded = (ms, then) => page.ready(ms).then((path) => (path ? then() : { ok: false, problem: "loading" }));
         if (p.action === "read") return loaded(READ_WAIT, () => read(p));
-        if (p.action === "screenshot") return loaded(READ_WAIT, () => page.view(p));
+        // the Desktop app's own capture when it is there (js/WebrootAssistPicture.js), else what the server draws the page by
+        if (p.action === "screenshot") return loaded(READ_WAIT, () => (page.picture ? page.picture(p) : Promise.resolve({ ok: false, problem: "failed" })).then((found) => (found.problem === "failed" ? page.view(p) : found)));
         // the user's page is moved and marked only while it follows
         if (!assist.state.followOn) return Promise.resolve({ ok: false, problem: "off" });
         if (p.action === "point") return loaded(READ_WAIT, () => page.point(p.ref, p.label));

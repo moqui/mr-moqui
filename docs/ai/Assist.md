@@ -1410,6 +1410,21 @@ back. No act is done (`net`) before the server has answered one marked request, 
 With something turned off for agents the tab asks the server first whether the screens around the element may be worked
 (`POST page` with `may`), as the answer is checked only after the act.
 
+### Pictures taken in the user's browser
+
+`js/WebrootAssistPicture.js`. While a picture is taken, what is kept from AI is made invisible in its place: what the reading
+above leaves out, and text that names a secret or looks like a token. If more of that comes into the page in that moment, the
+picture is thrown away and taken once more, then given up.
+
+- **The Desktop app** answers the agent's `screenshot` with the exact pixels of its own window, with no prompt
+  (`moquiDesktop.capturePage`, [Desktop](../ui/Desktop-Client.md)): the page without the shell's header, menu and Assist, or the
+  part at `ref`. The picture is kept with the conversation and the answer names it (`image`). The app takes none while its
+  window is kept out of pictures (a view-once photo). Any other browser answers `failed`.
+- **Share this tab with Assist** in the composer's attach menu is the user's own act, never the agent's. The browser asks what to
+  share, one frame is taken and the share ends. The user sees the picture and attaches it or not; it goes with their
+  next message as any picture does. The covering works on this page alone: another tab or window is shown as it is. In the Desktop app
+  there is nothing to choose. A browser that cannot share a tab (most phones) says so in the menu.
+
 ## The drawer
 
 `runtime/components/base/webroot/screen/webroot/js/WebrootAssist.js` is `moqui.assist`; its tests are
@@ -1671,7 +1686,7 @@ follows there. They are acceptance tests of the framework, run by `./moq accept-
   a click applies it, and a selection that changed meanwhile is never overwritten.
 - **Degrading**: a 501 or 404 from prompts, attachments, transcribe, textAction, memories, skills or a skill draft turns
   that feature off; the drawer goes on.
-- Hooks for the smokes: `#m-assist-attach`, `#m-assist-file`, `#m-assist-attachments`
+- Hooks for the smokes: `#m-assist-attach` (its menu's actions `attach-file|share-tab`, then `[data-assist-share]` with `share-attach|share-cancel`), `#m-assist-file`, `#m-assist-attachments`
   (`[data-assist-attachment=uploading|ready|failed]`), `#m-assist-dictate` (`data-assist-dictation=transcribe|browser`,
   `data-recording`), `#m-assist-prompts`, `#m-assist-prompts-empty` (`[data-assist-prompt][data-send]`),
   `#m-assist-context` (`data-assist-context-level=normal|warning`, `data-percent`; warning too when the model's window

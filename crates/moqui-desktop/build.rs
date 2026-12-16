@@ -50,6 +50,7 @@ fn main() {
         "capture_overlay",
         "capture_ink",
         "capture_overlay_close",
+        "capture_page",
         "restart_node",
         "node_unlock_shown",
         "node_unlock_answer",

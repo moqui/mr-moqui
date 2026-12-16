@@ -1413,6 +1413,8 @@ a.m-assist-plan-file { color:var(--m-link); }
     box-shadow:0 0 0 2px var(--m-panel-bg, #fff); }
 .m-assist-point-tag { position:absolute; max-width:min(320px, calc(100vw - 8px)); padding:2px 8px; border-radius:4px; font-size:12px; line-height:18px; color:#fff;
     background:var(--q-primary); box-shadow:0 1px 4px rgba(0,0,0,0.35); overflow-wrap:anywhere; }
+/* what a picture of the page for Assist may not show (js/WebrootAssistPicture.js), while it is taken: its place stays */
+[data-ai-covered] { opacity:0 !important; transition:none !important; }
 .m-assist-point-agent { font-weight:600; }
 .m-assist-point-agent:not(:last-child)::after { content:":"; margin-right:4px; }
 .m-assist-point-arrow { position:absolute; left:0; top:0; width:28px; height:28px; transition:transform 0.4s cubic-bezier(0.2, 0.7, 0.3, 1); }

@@ -434,6 +434,11 @@ pub(crate) fn tab_devtools(app: &AppHandle, tab: u32) -> Result<Devtools, String
     Devtools::of(app, webview)
 }
 
+/// The DevTools of one of the app's own pages ([`crate::bridge::capture_page`]).
+pub(crate) fn page_devtools(app: &AppHandle, webview: Webview) -> Result<Devtools, String> {
+    Devtools::of(app, webview)
+}
+
 /// The DevTools of a scan's frame: the tab's, or its frame's own target's session.
 fn scan_devtools(app: &AppHandle, scan: &Scan) -> Result<Devtools, String> {
     Ok(tab_devtools(app, scan.tab)?.in_session(scan.session.clone()))
