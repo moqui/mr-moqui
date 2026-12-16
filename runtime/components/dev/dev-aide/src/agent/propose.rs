@@ -469,7 +469,7 @@ fn propose(ctx: &mut TurnContext<'_>, args: &Json) -> Result<ToolOutcome, ToolEr
             };
             write(ctx, &grant.approval_id, &request.args, by)
         }
-        Requested::Refused(why) => ToolOutcome::Failed(why),
+        Requested::Refused(why) | Requested::Denied(why) => ToolOutcome::Failed(why),
     })
 }
 

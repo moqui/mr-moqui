@@ -232,7 +232,7 @@ fn ask(ctx: &mut TurnContext<'_>, request: &ApprovalRequest) -> ToolOutcome {
     match approval::request(ctx, request) {
         Requested::Pause(pause) => ToolOutcome::Pause(pause),
         Requested::Approved(grant) => approved(ctx, &grant.approval_id, &request.args),
-        Requested::Refused(why) => ToolOutcome::Failed(why),
+        Requested::Refused(why) | Requested::Denied(why) => ToolOutcome::Failed(why),
     }
 }
 

@@ -27,8 +27,8 @@ use moqui_llm::provider::fake::{self, Reply, Step};
 use moqui_llm::run::{self, RunState, StartRequest};
 use serde_json::{json, Value as Json};
 
-const ENDPOINT: &str = "plan-mode-fake";
-const WAIT: Duration = Duration::from_secs(60);
+pub(crate) const ENDPOINT: &str = "plan-mode-fake";
+pub(crate) const WAIT: Duration = Duration::from_secs(60);
 
 /// What a registered tool does in Plan.
 enum Does {
@@ -41,7 +41,7 @@ enum Does {
 }
 
 /// A call of `run_tool`.
-fn lazy(name: &str, parameters: Json) -> Json {
+pub(crate) fn lazy(name: &str, parameters: Json) -> Json {
     json!({"name": name, "parameters": parameters})
 }
 
@@ -155,6 +155,7 @@ fn table() -> Vec<(&'static str, Does)> {
 }
 
 fn gate() -> crate::common::Gate {
+    let judge = crate::auto_mode::JUDGE;
     let agent = crate::common::dev_agent_rows();
     let data = include_str!("../../../../runtime/components/dev/dev-aide/data/DevAideSecurityData.xml").replace(
         "</entity-facade-xml>",
@@ -162,6 +163,9 @@ fn gate() -> crate::common::Gate {
             r#"{agent}    <moqui.llm.LlmEndpoint endpointId="{ENDPOINT}" protocol="fake" description="Plan mode fake" isLocal="Y"/>
     <moqui.llm.LlmModel modelId="{ENDPOINT}" endpointId="{ENDPOINT}" providerModel="fake-1" tier="fast" contextWindow="65536"/>
     <moqui.llm.LlmFeatureBinding featureId="assist" modelId="{ENDPOINT}" reasoningLevel="none"/>
+    <moqui.llm.LlmEndpoint endpointId="{judge}" protocol="fake" description="Auto-approve fake" isLocal="Y"/>
+    <moqui.llm.LlmModel modelId="{judge}" endpointId="{judge}" providerModel="fake-2" tier="fast" contextWindow="65536"/>
+    <moqui.llm.LlmFeatureBinding featureId="auto-approve" modelId="{judge}" reasoningLevel="low"/>
     <moqui.basic.EnumerationType enumTypeId="PlanType" description="Plan"/>
     <moqui.basic.Enumeration enumId="PLAN_E1" enumTypeId="PlanType" description="Old"/>
     <moqui.agent.AgentToolExposure toolName="plan_enum_update" serviceName="update#moqui.basic.Enumeration"
@@ -186,6 +190,9 @@ fn gate() -> crate::common::Gate {
         &[
             ("moqui_conf__instance__purpose", "dev"),
             ("moqui_conf__dev_aide__site_component", "my-site"),
+            ("moqui_conf__llm_facade__auto_approve__enabled", "true"),
+            ("moqui_conf__llm_facade__auto_approve__max_denials_in_row", "0"),
+            ("moqui_conf__llm_facade__auto_approve__max_denials", "0"),
         ],
         &[
             (
@@ -206,7 +213,7 @@ fn gate() -> crate::common::Gate {
 }
 
 /// One reply that makes `calls`.
-fn calls(calls: &[(String, Json)]) -> Reply {
+pub(crate) fn calls(calls: &[(String, Json)]) -> Reply {
     let mut steps: Vec<Step> = calls
         .iter()
         .enumerate()
@@ -227,7 +234,11 @@ fn planning(factory: &Arc<ExecutionContextFactory>, replies: Vec<Reply>) -> (Str
 }
 
 /// [`planning`] in `mode`.
-fn running(factory: &Arc<ExecutionContextFactory>, mode: Mode, replies: Vec<Reply>) -> (String, RunState, Vec<String>) {
+pub(crate) fn running(
+    factory: &Arc<ExecutionContextFactory>,
+    mode: Mode,
+    replies: Vec<Reply>,
+) -> (String, RunState, Vec<String>) {
     fake::clear(ENDPOINT);
     fake::script(ENDPOINT, replies);
     let started = run::start_run(
@@ -240,6 +251,7 @@ fn running(factory: &Arc<ExecutionContextFactory>, mode: Mode, replies: Vec<Repl
                 .map(str::to_string)
                 .to_vec(),
             mode: Some(mode),
+            said: Some(json!(true)),
             ..StartRequest::default()
         },
     )
@@ -865,4 +877,5 @@ fn an_agent_in_plan_writes_nothing_but_its_plan() {
     an_approved_change_makes_no_file_plans_own(&factory, &site);
     a_change_set_deletes_files(&factory, &site);
     tried_steps(&factory);
+    crate::auto_mode::every_tool_in_auto(&factory, &site);
 }

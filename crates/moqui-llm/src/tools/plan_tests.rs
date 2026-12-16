@@ -96,7 +96,7 @@ fn an_approved_plan_ends_planning_and_approves_no_write() {
     );
 
     // Auto-approve is not accepted yet, Plan is no way to go on, and neither decides the card
-    for (mode, why) in [(Mode::Auto, "not available"), (Mode::Plan, "not planned")] {
+    for (mode, why) in [(Mode::Auto, "is off on this server"), (Mode::Plan, "not planned")] {
         let refused = decide(&bed, &card.approval_id, Decision::ApprovePlan { mode, arguments: None });
         assert!(
             matches!(&refused, Err(DecideError::Refused(text)) if text.contains(why)),

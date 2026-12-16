@@ -396,6 +396,7 @@ fn held_write(
     match approval::request(ctx, &request) {
         Requested::Pause(pause) => ToolOutcome::Pause(pause),
         Requested::Refused(why) => refused(answer, &why),
+        Requested::Denied(why) => ToolOutcome::Failed(why),
         Requested::Approved(grant) => {
             // a background agent's policy approved it: it runs now
             let view = factory

@@ -50,6 +50,17 @@ const SKILLS: usize = 8;
 
 const MANUAL: &str =
     "Plan mode is off: the user chose Manual. You may make changes again, and each write asks the user.";
+/// Manual after Auto-approve, which the user ended, or its stops did.
+const AUTO_OVER: &str = "Auto-approve is off: the conversation is in Manual, and each write asks the user again.";
+const AUTO: &str = "Auto-approve is on: the user chose it. You may make changes. Each write is judged by itself when you \
+make it: what the user asked for and can be undone runs at once, some still ask the user on a card, and some are denied.
+- A denial (auto_denied) is an answer, and nothing was changed. Read its reason, then find a safer way to do what the \
+user asked, or ask them. Do not work around it: not with another tool or name, nor in smaller steps. Only the user can \
+allow a denied call.
+- Do what was asked and no more. What you choose by yourself is not authorized, and a question of the user's is not a \
+request. When the work needs more than they said, say so and ask.
+- Make changes with the tool made for them (propose_edit for files, vcs for commits), and type one command a line: what \
+cannot be read as it stands asks.";
 const WORKER: &str =
     "The agent that called you is planning. Change nothing: writes are refused (plan_mode), and only the \
 user can end that. Look, and answer with what you found and what you would change, as steps for its plan.";
@@ -94,10 +105,11 @@ impl ModeNotes<'_> {
         if self.mode == Mode::Manual && mode::offered(self.agent).is_empty() && self.run.parent_run_id.is_none() {
             return Ok(false);
         }
-        if !needed(quietly(|| self.told())?, self.mode) {
+        let told = quietly(|| self.told())?;
+        if !needed(told, self.mode) {
             return Ok(false);
         }
-        self.append()?;
+        self.append(told)?;
         Ok(true)
     }
 
@@ -138,7 +150,7 @@ impl ModeNotes<'_> {
         if !needed(told, self.mode) && !lost() {
             return Ok(());
         }
-        let (message_id, text) = self.append()?;
+        let (message_id, text) = self.append(told)?;
         let seq = history.entries.last().map_or(0, |entry| entry.seq);
         let seq = quietly(|| {
             self.facade
@@ -157,17 +169,25 @@ impl ModeNotes<'_> {
         Map::from_iter([(MODE.to_string(), json!(self.mode.as_str()))])
     }
 
-    fn append(&self) -> Result<(String, String), Error> {
+    /// Store the note of the mode, whose last note still sent said `told`.
+    fn append(&self, told: Option<Mode>) -> Result<(String, String), Error> {
         let text = format!(
             "<mode name=\"{}\">\n{}\n</mode>",
             self.mode.as_str(),
             match self.mode {
                 Mode::Plan if self.run.parent_run_id.is_some() => WORKER.to_string(),
                 Mode::Plan => self.plan_text(),
-                Mode::Manual | Mode::Auto => match self.closing() {
-                    Some(closing) => format!("{MANUAL}\n{closing}"),
-                    None => MANUAL.to_string(),
-                },
+                Mode::Manual | Mode::Auto => {
+                    let says = match (self.mode, told) {
+                        (Mode::Auto, _) => AUTO,
+                        (_, Some(Mode::Auto)) => AUTO_OVER,
+                        _ => MANUAL,
+                    };
+                    match self.closing() {
+                        Some(closing) => format!("{says}\n{closing}"),
+                        None => says.to_string(),
+                    }
+                }
             }
         );
         let message_id = quietly(|| {

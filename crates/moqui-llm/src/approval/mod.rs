@@ -14,7 +14,11 @@
 
 //! Approvals (plans/archive/LLM-A2A-Assist.md 4.8, D3 and D4): every write an agent makes is an `AgentApproval` the server
 //! issues, bound to the user, the agent, the tool and the canonical hash of exactly what runs, single use and
-//! expiring, and decided only by its user in an interactive session.
+//! expiring, and decided by its user in an interactive session. Four things decide in the user's place, each named by the
+//! row's `decisionChannel`: a background agent's policy rule (`policy`), Plan for a plan's own file (`mode`), and in
+//! Auto-approve, which the user turned on for the conversation, its classifier and its rules (`auto`, [`auto`]), which may
+//! approve or deny; a room member decides a chat run's card in its requester's place. An approval of any of them runs through
+//! the same hash check as the user's.
 //!
 //! A tool that writes (a held screen save, a service tool, a call to another system) does its precheck (the
 //! arguments, the user's permission, the agent's role) and its snapshot, then [`request`]s the approval: the row is
@@ -53,6 +57,7 @@ use moqui_lib::object::Value;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value as Json};
 
+use self::auto::judge::Decision as Judged;
 use self::mode::Mode;
 use crate::prompt::Surface;
 use crate::run::context::TurnContext;
@@ -303,13 +308,16 @@ pub struct ApprovalRequest {
     pub facts: Json,
 }
 
-/// What [`request`] came to.
+/// What [`request`] came to. A tool gives the model the text of [`Requested::Denied`] as it is.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Requested {
     /// The run pauses for the user's decision: the tool returns it as [`crate::tools::ToolOutcome::Pause`].
     Pause(Pause),
-    /// A background agent's policy approved it, or Plan its own file: the tool runs it now, through [`begin`] with the grant's id.
+    /// A background agent's policy approved it, Plan its own file, Auto-approve, or an Allow once of the user's: the tool
+    /// runs it now, through [`begin`] with the grant's id.
     Approved(Grant),
+    /// Auto-approve denied it: the call fails with this, an error that says why and what to do instead.
+    Denied(String),
     /// It cannot be approved here (the agent may not write, nobody can be asked, the row could not be written): the
     /// model reads why, and nothing was changed.
     Refused(String),
@@ -348,6 +356,8 @@ pub struct ApprovalView {
     pub created: Option<i64>,
     pub result: Option<Json>,
     pub policy: Option<String>,
+    /// How Auto-approve judged it: `{decision, rule, reason}`.
+    pub verdict: Option<Json>,
 }
 
 impl ApprovalView {
@@ -381,6 +391,10 @@ impl ApprovalView {
             created: row.get("createdDate").and_then(millis_of),
             result: json_of("resultJson"),
             policy: text_of(row, "policy"),
+            verdict: text_of(row, "verdict").map(|decision| {
+                json!({"decision": decision, "rule": text_of(row, "verdictRule"),
+                    "reason": text_of(row, "verdictReason")})
+            }),
         }
     }
 
@@ -435,6 +449,8 @@ impl ApprovalView {
             "status": self.status.as_str(),
             "decisionChannel": self.decision_channel,
             "feedback": self.feedback,
+            // how Auto-approve judged it, for its card and the mark on its step
+            "auto": self.verdict,
             "expiresAt": self.expires,
             "canEdit": self.snapshot.get("handoff").is_some_and(|target| !target.is_null()),
             "preview": self.preview,
@@ -531,7 +547,15 @@ fn factory_and_facade() -> Option<(Arc<ExecutionContextFactory>, EntityFacade)> 
 /// asked and no policy decides; approved at once by a policy rule of a background agent; else a Pending row, the
 /// `approval.requested` event and a pause. A tool with `previewMode` always (or a DESTRUCTIVE one that has not turned
 /// it off) is previewed first when the sim is available. In Plan only what [`mode::PlanAllows`] names is asked for.
+///
+/// In Auto-approve the act is judged first ([`auto::judge`]): approved it runs at once, denied the call fails, and asked it
+/// is the card it would have been, with the reason on it. Whatever the mode, an Allow once of the user's for exactly this
+/// call is taken before anything is judged.
 pub fn request(ctx: &mut TurnContext<'_>, request: &ApprovalRequest) -> Requested {
+    // the round's calls began in a mode that a stop, or the user, may have ended since
+    if mode::judging(ctx) {
+        ctx.approvals.run_mode = mode::now(ctx);
+    }
     if let Some(why) = mode::check(ctx, request) {
         return Requested::Refused(why);
     }
@@ -553,13 +577,12 @@ pub fn request(ctx: &mut TurnContext<'_>, request: &ApprovalRequest) -> Requeste
     let by_mode = mode::approves(ctx, request);
     let by_policy =
         (ctx.approvals.mode == ApprovalMode::Policy && is_background(ctx)) || ctx.approvals.mcp_policy.is_some();
-    let policy = by_mode || (by_policy && !request.always_asks);
     let what = if request.summary.is_empty() {
         request.target_name.clone()
     } else {
         request.summary.clone()
     };
-    if !policy && !ctx.approvals.can_ask {
+    if !by_mode && !(by_policy && !request.always_asks) && !ctx.approvals.can_ask {
         return Requested::Refused(format!(
             "{what} needs the user's approval, and nobody can give it here, so nothing was changed"
         ));
@@ -589,6 +612,36 @@ pub fn request(ctx: &mut TurnContext<'_>, request: &ApprovalRequest) -> Requeste
         &request.target_name,
         &request.args,
     );
+    if mode::auto_enabled() {
+        match auto::denied::claim(ctx, &facade, &hash) {
+            Ok(Some(grant)) => return allowed_once(ctx, request, grant),
+            Ok(None) => {}
+            Err(error) => tracing::error!("an Allow once for agent run {} could not be read: {error}", run.run_id),
+        }
+    }
+    let mut judged = None;
+    if mode::judging(ctx) && !by_policy {
+        let Some(verdict) = auto::judge::judge(ctx, &factory, &facade, request) else {
+            return Requested::Refused("the run was stopped, so nothing was changed".to_string());
+        };
+        // the user may have ended the mode while the model read
+        let verdict = match mode::now(ctx) {
+            Mode::Auto => verdict,
+            other => {
+                ctx.approvals.run_mode = other;
+                if let Some(why) = mode::check(ctx, request) {
+                    return Requested::Refused(why);
+                }
+                verdict.late()
+            }
+        };
+        if verdict.decision == Judged::Deny {
+            return deny(ctx, request, &factory, &facade, &hash, &what, &verdict);
+        }
+        judged = Some(verdict);
+    }
+    let by_auto = judged.as_ref().is_some_and(|verdict| verdict.decision == Judged::Approve);
+    let policy = by_mode || by_auto || (by_policy && !request.always_asks);
     // a change set's snapshot is what its card shows: the artifacts, the files and their counts
     let mut snapshot = if request.target_kind == TargetKind::File {
         json!({"summary": what, "changes": request.changes, "changeSet": request.snapshot})
@@ -631,9 +684,14 @@ pub fn request(ctx: &mut TurnContext<'_>, request: &ApprovalRequest) -> Requeste
             },
         )
     });
-    let channel = if by_mode { Channel::Mode } else { Channel::Policy };
+    let channel = match (by_mode, by_auto) {
+        (true, _) => Channel::Mode,
+        (_, true) => Channel::Auto,
+        _ => Channel::Policy,
+    };
     let policy_name = policy.then(|| match (&ctx.approvals.mcp_policy, rule.sequence) {
         _ if by_mode => Mode::Plan.as_str().to_string(),
+        _ if by_auto => auto::judge::FEATURE.to_string(),
         (Some(exposure), _) => exposure.clone(),
         (None, Some(sequence)) => format!("AgentToolPolicy {}#{sequence}", ctx.agent.agent_id),
         (None, None) => format!("AgentToolPolicy {}", ctx.agent.agent_id),
@@ -666,10 +724,16 @@ pub fn request(ctx: &mut TurnContext<'_>, request: &ApprovalRequest) -> Requeste
                 }
                 row.set("createdDate", run::stamp(now));
                 row.set("expireDate", run::stamp(expires));
+                if let Some(verdict) = &judged {
+                    verdict.set_on(&mut row);
+                }
                 match &policy_name {
                     Some(name) => {
                         row.set("statusId", Value::string(ApprovalStatus::Approved.status_id()));
-                        row.set("decisionUserId", Value::string(&ctx.user.user_id));
+                        // no person decided what Auto-approve let through
+                        if !by_auto {
+                            row.set("decisionUserId", Value::string(&ctx.user.user_id));
+                        }
                         row.set("decisionDate", run::stamp(now));
                         row.set("decisionChannel", Value::string(channel.as_str()));
                         row.set("policy", Value::string(name));
@@ -699,7 +763,7 @@ pub fn request(ctx: &mut TurnContext<'_>, request: &ApprovalRequest) -> Requeste
             "approval.decided",
             json!({"approvalId": approval_id, "toolCallId": tool_call_id, "decision": "approve",
                 "status": ApprovalStatus::Approved.as_str(), "channel": channel.as_str(), "policy": name,
-                "targetKind": request.target_kind.as_str(), "targetName": request.target_name}),
+                "auto": view.verdict, "targetKind": request.target_kind.as_str(), "targetName": request.target_name}),
         );
         return Requested::Approved(Grant {
             approval_id,
@@ -733,6 +797,138 @@ pub fn request(ctx: &mut TurnContext<'_>, request: &ApprovalRequest) -> Requeste
         expires: Some(expires),
         event: Some(("approval.requested".to_string(), card)),
     })
+}
+
+/// The call runs by an Allow once of the user's ([`auto::denied`]).
+fn allowed_once(ctx: &mut TurnContext<'_>, request: &ApprovalRequest, grant: Grant) -> Requested {
+    let call = ctx.call.tool_call_id.clone();
+    ctx.events.emit(
+        "approval.decided",
+        json!({"approvalId": grant.approval_id, "toolCallId": call, "decision": "approve", "once": true,
+            "status": ApprovalStatus::Approved.as_str(), "targetKind": request.target_kind.as_str(),
+            "targetName": request.target_name}),
+    );
+    Requested::Approved(grant)
+}
+
+/// Auto-approve denied the act: its row is kept, Rejected, and the call fails with the reason. When it was the last denial
+/// the conversation may have, the conversation is back in Manual, which the event `auto.stopped` says.
+fn deny(
+    ctx: &mut TurnContext<'_>,
+    request: &ApprovalRequest,
+    factory: &Arc<ExecutionContextFactory>,
+    facade: &EntityFacade,
+    hash: &str,
+    what: &str,
+    verdict: &auto::judge::Verdict,
+) -> Requested {
+    let refused = || Requested::Refused("the act could not be judged now, so nothing was changed".to_string());
+    let (Some(run), Ok(approval_id)) = (ctx.run, new_id()) else {
+        return refused();
+    };
+    let limits = crate::facade(factory).conf().auto_approve.clone();
+    let holder = ctx.events.holder().clone();
+    let tool_call_id = ctx.call.tool_call_id.clone();
+    let now = run::now_millis();
+    let stored = {
+        let _lifted = fence::lift();
+        quietly(|| {
+            in_tx(facade, || {
+                run::held(facade, &run.run_id, &holder, Hold::Lease)?;
+                let mut row = facade.make_value(APPROVAL)?;
+                for (field, value) in [
+                    ("approvalId", approval_id.as_str()),
+                    ("runId", &run.run_id),
+                    ("toolCallId", &tool_call_id),
+                    ("userId", &ctx.user.user_id),
+                    ("agentId", &ctx.agent.agent_id),
+                    ("classificationEnumId", request.classification.enum_id()),
+                    ("targetKind", request.target_kind.as_str()),
+                    ("targetName", &request.target_name),
+                    ("argumentsJson", &request.args.to_string()),
+                    ("argumentsHash", hash),
+                    (
+                        "snapshotJson",
+                        &json!({"summary": what, "changes": request.changes}).to_string(),
+                    ),
+                    ("statusId", ApprovalStatus::Rejected.status_id()),
+                    ("decisionChannel", Channel::Auto.as_str()),
+                ] {
+                    row.set(field, Value::string(value));
+                }
+                row.set("createdDate", run::stamp(now));
+                row.set("decisionDate", run::stamp(now));
+                verdict.set_on(&mut row);
+                row.create(facade)?;
+                facade
+                    .find(TOOL_CALL)?
+                    .eq("toolCallId", Value::string(&tool_call_id))
+                    .for_update(true)
+                    .disable_authz()
+                    .update_all([("approvalId".to_string(), Value::string(&approval_id))])?;
+                let stop = auto::denied::after_denial(
+                    facade,
+                    &run.conversation_id,
+                    limits.max_denials_in_row,
+                    limits.max_denials,
+                )?;
+                if let Some(stop) = stop {
+                    row.set(
+                        "resultJson",
+                        Value::string(json!({"stopped": stop.denials}).to_string()),
+                    );
+                    row.update(facade)?;
+                }
+                Ok((ApprovalView::of(&row), stop))
+            })
+        })
+    };
+    let (view, stop) = match stored {
+        Ok(stored) => stored,
+        Err(error) => {
+            tracing::error!("a denial of agent run {} could not be stored: {error}", run.run_id);
+            return refused();
+        }
+    };
+    ctx.events.emit(
+        "approval.decided",
+        json!({"approvalId": approval_id, "toolCallId": tool_call_id, "decision": Judged::Deny.as_str(),
+            "status": ApprovalStatus::Rejected.as_str(), "channel": Channel::Auto.as_str(), "auto": view.verdict,
+            "targetKind": request.target_kind.as_str(), "targetName": request.target_name}),
+    );
+    if let Some(stop) = stop {
+        ctx.approvals.run_mode = Mode::Manual;
+        let manual = Mode::Manual.as_str();
+        ctx.events.emit(
+            "auto.stopped",
+            json!({"conversationId": run.conversation_id, "mode": manual, "denials": stop.denials, "inRow": stop.in_row}),
+        );
+        ctx.events
+            .signal(json!({"conversationId": run.conversation_id, "event": "mode.chosen", "mode": manual}));
+    }
+    let after = if stop.is_some() {
+        " That was one denial too many, so Auto-approve is off again: each write asks the user from here on."
+    } else {
+        ""
+    };
+    Requested::Denied(
+        crate::tools::format::ToolError::new(
+            "auto_denied",
+            format!(
+                "Auto-approve denied this call, so nothing was changed: {} Find a safer way to do what the user asked, or \
+                 ask them. Do not work around it: not with another tool or name, nor in smaller steps. The user may allow \
+                 exactly this call once (denial {}); until they say so, do not make it again.{after}",
+                verdict.reason,
+                denial_name(&approval_id),
+            ),
+        )
+        .to_text(),
+    )
+}
+
+/// What a denial is called in its error and in the message of an Allow once: the start of its id.
+pub(crate) fn denial_name(approval_id: &str) -> &str {
+    approval_id.get(..8).unwrap_or(approval_id)
 }
 
 /// The approval `approval_id`, if there is one.
@@ -1891,6 +2087,10 @@ fn close_open(
     let open = find.disable_authz().list()?;
     for row in open.values() {
         let view = ApprovalView::of(row);
+        // an Allow once waits for its call past the run that was denied ([`auto::denied`])
+        if view.tool_call_id.is_empty() && view.status == ApprovalStatus::Approved {
+            continue;
+        }
         // a write that began may have committed: it is never reported as not run, and never runs again
         let (to, decision, fields) = if view.status == ApprovalStatus::Executing {
             (

@@ -759,6 +759,12 @@ pub(super) fn conversation(caller: &Caller, params: &Params) -> Answer {
                 .disable_authz()
                 .list()
         })?;
+        // the denials of Auto-approve the user allowed once
+        let allowed: BTreeSet<String> = rows
+            .values()
+            .iter()
+            .filter_map(|row| text_of(row, "allowsApprovalId"))
+            .collect();
         for approval_row in rows.values() {
             if let Some(id) = text_of(approval_row, "approvalId") {
                 approval_rows.insert(id, approval_row.clone());
@@ -773,7 +779,11 @@ pub(super) fn conversation(caller: &Caller, params: &Params) -> Answer {
                 let compact = json!({"approvalId": card["approvalId"], "runId": card["runId"], "toolCallId": card["toolCallId"],
                     "classification": card["classification"], "targetKind": card["targetKind"], "targetName": card["targetName"],
                     "summary": card["summary"],
-                    "status": card["status"], "decisionChannel": card["decisionChannel"]});
+                    "status": card["status"], "decisionChannel": card["decisionChannel"], "auto": card["auto"]});
+                let mut compact = compact;
+                if allowed.contains(&id) {
+                    compact["allowedOnce"] = json!(true);
+                }
                 decided.insert(id, compact);
             }
         }

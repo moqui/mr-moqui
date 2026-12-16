@@ -2571,7 +2571,7 @@ fn the_drawer_settings_over_http_on_postgres() {
     assert_eq!(status, 404, "another user's conversation is not found");
 
     // the mode of her conversation (docs/ai/Assist.md "Modes"): the agent's list in bootstrap, Plan chosen, Auto-approve
-    // not accepted yet
+    // refused while the server has it off
     let (_, boot) = ann.get("bootstrap", "");
     assert_eq!(
         find(&boot["agents"], "agentId", "assist")["modes"],
@@ -2592,6 +2592,14 @@ fn the_drawer_settings_over_http_on_postgres() {
         assert_eq!((status, refused["code"].as_str()), (400, Some("invalid")), "{refused}");
     }
     assert_eq!(mode_of(&ann), "plan");
+    // a page that shows another mode sends nothing, and nobody allows a call that was not denied
+    let stale = json!({"conversationId": "AST_SET_CONV", "text": "Go on", "clientMessageId": "stale-1", "clientId": "t",
+        "shownMode": "manual"});
+    let (status, refused) = ann.post("turn", &stale);
+    assert_eq!((status, refused["code"].as_str()), (409, Some("mode_changed")), "{refused}");
+    let none = json!({"approvalId": "none", "clientMessageId": "allow-1", "clientId": "t"});
+    let (status, refused) = ann.post("allowOnce", &none);
+    assert_eq!((status, refused["code"].as_str()), (404, Some("not_found")), "{refused}");
     let (status, _) = john.post("mode", &json!({"conversationId": "AST_SET_CONV", "mode": "manual"}));
     assert_eq!(status, 404, "another user's conversation is not found");
 }

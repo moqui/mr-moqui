@@ -259,6 +259,27 @@ pub(crate) fn of_run(facade: &EntityFacade, run: &RunRow) -> Result<Mode, Error>
     Ok(mode)
 }
 
+/// The mode the run of `ctx` works in as it is in the database now, which the user or a stop may have changed since its
+/// round of calls began. One that cannot be read is Manual, where each write asks.
+pub(crate) fn now(ctx: &TurnContext<'_>) -> Mode {
+    let (Some(run), Some((_, facade))) = (ctx.run, super::factory_and_facade()) else {
+        return Mode::Manual;
+    };
+    crate::run::quietly(|| -> Result<Mode, Error> {
+        match crate::run::load_run(&facade, &run.run_id)? {
+            Some(run) => of_run(&facade, &run),
+            None => Ok(Mode::Manual),
+        }
+    })
+    .unwrap_or_else(|error| {
+        tracing::error!(
+            "the mode of agent run {} could not be read, so it asks: {error}",
+            run.run_id
+        );
+        Mode::Manual
+    })
+}
+
 /// What an agent may ask approval for in Plan; everything else is refused.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PlanAllows {

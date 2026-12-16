@@ -876,6 +876,38 @@ pub(super) fn decide(caller: &Caller, params: &Params) -> Answer {
     }))
 }
 
+/// `POST allowOnce`: let through exactly the call Auto-approve denied (`approvalId`), once, and tell the agent to make it
+/// again: a turn of its conversation. Decided as any approval is, only from the user's own session. The approval is made
+/// first, so the agent's call finds it; another click while it waits makes no second one. Answers as `turn`, with
+/// `allowedId`.
+pub(super) fn allow_once(caller: &Caller, params: &Params) -> Answer {
+    let approval_id = params.required("approvalId")?;
+    let decider = drawer_decider(params)?;
+    let denied = quietly(|| approval::load_for_owner(&caller.facade, &approval_id, &caller.user_id))?
+        .ok_or_else(|| DrawerError::not_found("approval", &approval_id))?;
+    let run = quietly(|| run::load_run(&caller.facade, &denied.run_id))?
+        .ok_or_else(|| DrawerError::not_found("run", &denied.run_id))?;
+    let allowed = approval::auto::denied::allow_once(&caller.factory, &approval_id, &decider)
+        .map_err(|error| decide_error(error, "approval", &approval_id))?;
+    // nothing of the act in it, which the agent wrote: only what the denial was called
+    let text = format!(
+        "I allow the call you were denied (denial {}), once. Make exactly that call again, with the same arguments.",
+        approval::denial_name(&approval_id)
+    );
+    let mut map = params.clone().into_map();
+    for (name, value) in [
+        ("text", Value::string(text)),
+        ("conversationId", Value::string(&run.conversation_id)),
+        ("notTyped", Value::Bool(true)),
+    ] {
+        map.insert(name.to_string(), value);
+    }
+    map.remove("mode");
+    let mut answer = turn(caller, &Params::new(map))?;
+    answer["allowedId"] = json!(allowed);
+    Ok(answer)
+}
+
 /// `POST preview`: the effects of a pending approval of the user's, run in the sim overlay (kept on the approval).
 pub(super) fn preview(caller: &Caller, params: &Params) -> Answer {
     let approval_id = params.required("approvalId")?;

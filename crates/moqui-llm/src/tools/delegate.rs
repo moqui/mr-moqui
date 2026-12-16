@@ -559,6 +559,7 @@ pub(crate) fn request_approval(
     match approval::request(ctx, &asked) {
         Requested::Pause(pause) => Err(ToolOutcome::Pause(pause)),
         Requested::Refused(why) => Err(ToolError::new("not_allowed", why).outcome()),
+        Requested::Denied(why) => Err(ToolOutcome::Failed(why)),
         Requested::Approved(grant) => {
             let loaded = facade()
                 .ok()

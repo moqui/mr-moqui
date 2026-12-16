@@ -155,7 +155,7 @@ impl AgentTool for RememberTool {
         match approval::request(ctx, &request) {
             Requested::Pause(pause) => ToolOutcome::Pause(pause),
             // a policy is no person: a fact from tool text is kept only when the user confirms it
-            Requested::Approved(_) | Requested::Refused(_) => ToolError::new(
+            Requested::Approved(_) | Requested::Refused(_) | Requested::Denied(_) => ToolError::new(
                 "needs_confirmation",
                 "This came from text a tool read, so it is kept only when the user confirms it, and nobody can confirm \
                  it here. Nothing was kept.",

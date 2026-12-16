@@ -2015,10 +2015,73 @@ pub(crate) fn tool_gate(name: &str) -> crate::common::Gate {
         Some(&security),
         r#"<terminal><host-profile name="plain" title="Plain sh" command="sh"/>
             <host-profile name="ib" command="bash" integration="true"/></terminal>"#,
-        &[("moqui_conf__instance__purpose", "dev"), (helper.0, &helper.1)],
+        &[
+            ("moqui_conf__instance__purpose", "dev"),
+            ("moqui_conf__llm_facade__auto_approve__enabled", "true"),
+            (helper.0, &helper.1),
+        ],
         &[],
         &[(dev_aide.to_str().unwrap(), "components/dev/dev-aide")],
     )
+}
+
+/// In Auto-approve a session's first read is judged and covers its later reads, and each line typed is judged by itself:
+/// one let through covers no other, keys that only move need no judging, and a push asks whatever was approved.
+#[cfg(feature = "devtools")]
+fn each_line_is_judged_in_auto(
+    factory: &std::sync::Arc<moqui_core::context::ExecutionContextFactory>,
+    session: &str,
+) {
+    use serde_json::json;
+    // with no model bound to judge, the agent's own does: its replies are the same script's
+    let judged = |decision: &str| {
+        let answer = json!({"effect": "e", "rule": "none", "consent": "implied", "decision": decision, "reason": "So."});
+        moqui_llm::provider::fake::Reply::text(&answer.to_string())
+    };
+    let send = |id: &str, text: &str, keys: &str| {
+        terminal_call(id, json!({"action": "send", "sessionId": session, "text": text, "keys": keys}))
+    };
+    moqui_llm::provider::fake::clear(TOOL_ENDPOINT);
+    moqui_llm::provider::fake::script(
+        TOOL_ENDPOINT,
+        vec![
+            terminal_call("a1", json!({"action": "read", "sessionId": session})),
+            judged("approve"),
+            terminal_call("a2", json!({"action": "read", "sessionId": session})),
+            send("a3", "echo first", "Enter"),
+            judged("approve"),
+            send("a4", "echo second", "Enter"),
+            judged("deny"),
+            send("a5", "", "Up"),
+            send("a6", "git pu", ""),
+            judged("approve"),
+            send("a7", "sh origin", "Enter"),
+        ],
+    );
+    let started = moqui_llm::run::start_run(
+        factory,
+        &moqui_llm::run::StartRequest {
+            user_id: "EX_JOHN_DOE".to_string(),
+            agent_id: "dev".to_string(),
+            text: "Echo it in my terminal".to_string(),
+            mode: Some(moqui_llm::approval::mode::Mode::Auto),
+            said: Some(json!(true)),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let state = moqui_llm::run::wait_for(factory, &started.run_id, Duration::from_secs(30)).unwrap();
+    let results = tool_results();
+    assert_eq!(state, moqui_llm::run::RunState::InputRequired, "{results:?}");
+    assert_eq!(results.len(), 6, "{results:?}");
+    for (at, denied) in [false, false, false, true, false, false].into_iter().enumerate() {
+        assert_eq!(results[at].contains("auto_denied"), denied, "{at}: {results:?}");
+    }
+    // the push, typed in two pieces: nothing was judged for it, and its own card waits
+    let card = waiting_on(factory, &started.run_id);
+    assert_eq!(card.target_name, format!("terminal-type:{session}"));
+    assert_eq!(card.verdict.unwrap()["rule"], "always asks");
+    assert_eq!(approvals_of(factory, &started.run_id), 6, "each but the second read");
 }
 
 /// The dev tools' `terminal` tool (plans/archive/Terminal-Fancy2.md §4.3, D4): a run's first read of a session asks once, with
@@ -2193,6 +2256,7 @@ fn the_terminal_tool_asks_once_per_session_in_a_run() {
         waiting_on(&factory, &planned.run_id).target_name,
         format!("terminal-read:{second}")
     );
+    each_line_is_judged_in_auto(&factory, &second);
     page.call("close", Some(json!({"sessionId": second})));
 
     // a command in one call: its status and its output, waited on past the first slice of the wait

@@ -433,8 +433,9 @@ pub struct BindConf {
 /// `transcribe` (dictation in the drawer, voicemail, voice notes) and `text-action` (the inline text actions) are bound
 /// only by a site that wants them: a text action falls back to the fast tier, dictation to the browser's speech API when
 /// the admin allows it. `transcribe-live` is speech to text for captions and the call worker, which falls back to
-/// `transcribe` when unbound; `speak` is text to speech (plans/archive/Machine-Learning.md §2.2).
-pub const FEATURES: [&str; 10] = [
+/// `transcribe` when unbound; `speak` is text to speech (plans/archive/Machine-Learning.md §2.2). `auto-approve` judges the
+/// writes of an agent in Auto-approve ([`crate::approval::auto::judge`]), by the agent's own model when unbound.
+pub const FEATURES: [&str; 11] = [
     "assist",
     "title",
     "summarize",
@@ -445,6 +446,7 @@ pub const FEATURES: [&str; 10] = [
     "transcribe-live",
     "speak",
     "text-action",
+    "auto-approve",
 ];
 
 #[derive(Clone, Debug, PartialEq)]

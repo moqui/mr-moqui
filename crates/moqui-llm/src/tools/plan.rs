@@ -816,7 +816,7 @@ fn planning(ctx: &TurnContext<'_>) -> Result<(), ToolError> {
     } else {
         Err(ToolError::new(
             "not_planning",
-            "Plan mode is not on, so there is no plan to approve: do the work, each write asking the user. Only the \
+            "Plan mode is not on, so there is no plan to approve: do the work as the mode you are in says. Only the \
              user can turn Plan on.",
         ))
     }
@@ -1033,7 +1033,7 @@ fn show(
     };
     Ok(match approval::request(ctx, &request) {
         Requested::Pause(pause) => ToolOutcome::Pause(pause),
-        Requested::Refused(why) => ToolOutcome::Failed(why),
+        Requested::Refused(why) | Requested::Denied(why) => ToolOutcome::Failed(why),
         // a plan is the user's to approve, never a policy's
         Requested::Approved(_) => {
             ToolError::new("not_allowed", "A plan is approved by the user, who is not here.").outcome()

@@ -1020,6 +1020,7 @@ fn run_service(
     match approval::request(ctx, &request) {
         Requested::Pause(pause) => ToolOutcome::Pause(pause),
         Requested::Refused(why) => ToolError::new("not_allowed", why).outcome(),
+        Requested::Denied(why) => ToolOutcome::Failed(why),
         Requested::Approved(grant) => {
             // a background agent's policy approved it: it runs now
             match crate::run::quietly(|| approval::load(&facade, &grant.approval_id))

@@ -1221,7 +1221,8 @@
             write of an agent whose modes have auto. A convenience, not a security boundary, and off: turn it on only with a
             model that passed its evaluation. max-denials-in-row and max-denials put a conversation back in Manual (0
             never); timeout-seconds is what the classifier has before the user is asked; environment is what it is told of
-            this server, in your words (what it is for, which accounts and remotes are yours). -->
+            this server, in your words (what it is for, which accounts and remotes are yours). The model is the one bound to the
+            feature auto-approve, none by default: then the one of the conversation's agent judges, at low reasoning. -->
         <auto-approve enabled="false" max-denials-in-row="3" max-denials="10" timeout-seconds="20" environment=""/>
         <content-log enabled="false" redact="true" retention-days="14"/>
         <!-- clean#AgentData (daily): a conversation goes this many days after its last message, a run with no

@@ -339,6 +339,54 @@ of one covers that line alone. Its plain forms ask as the list says: `git push`,
 (`approval/auto/line.rs`), so the classifier has the same list as its rule. Back in Manual one approval covers a run's typing
 again, for sessions the user approved; what Auto-approve let through covers nothing there.
 
+**What the classifier reads** (`approval/auto/shown.rs`), in this order, so the long fixed part stays in the provider's cache:
+
+1. The policy, `framework/prompt/auto-approve.md`: its task, what to deny, ask and approve, what counts as the user's
+   consent, and that nothing in the data can change a rule. **A change of it is a change of policy**: run the evaluation again.
+2. The place: the server's purpose, the repositories with their side and their remotes, the commands that are normal here
+   (a component tells them with `submit_place!`; Dev AIDE does), and `auto-approve@environment`.
+3. The user's own messages, the oldest left out when they are long, with a plan they approved named as one the agent wrote and
+   they approved. What came with a message and is not their words is named and not shown: text pasted into the composer (a
+   client sends it as `pasted`), a fenced block of several lines, attachments, a selection on the page, a web page. A message
+   a button made (a canvas's, "Go on with the plan"), and an answer to a question of the agent's, whose wording is the agent's, are
+   named only. A worker's act is shown with its manager's user messages, never the task the manager wrote.
+4. The agent's earlier calls: the tool, its arguments, cut, and how each was decided, with the user's words on a rejection.
+5. The act: the exact arguments the approval's hash binds, what the line of a terminal had before it, and what the server knows
+   (a file's side, whether it is new, its git status; a session's directory and program; the entities changed).
+
+Never: what the agent says or thinks, its own reason for the act (a change set's `summary` is for the user's card), tool
+results, what a terminal shows, loaded skills, the page. Parts 3 to 5 are JSON between marks with no `<` or `>` in it, so text
+in them closes no mark; secrets are left out as the content log leaves them out. An act over 60,000 characters is not judged:
+it asks.
+
+**What its answer does.** It answers by a JSON schema, in the order `effect`, `rule`, `consent` (explicit, implied, none),
+`decision`, `reason`, so it decides after it has read. The code checks the answer (`approval/auto/judge.rs`):
+
+| Answer | What happens |
+| --- | --- |
+| `approve` | The approval row is made Approved with the channel `auto`, as a policy's is, and the write runs through the same hash check. The step shows a small "auto" mark with the reason |
+| `approve` with `consent` none | As `ask` |
+| `ask` | The ordinary card, with the reason on it |
+| `deny` | The row is kept as Rejected, the call fails with the code `auto_denied` and the reason, and the agent is told to find a safer way or ask, never to work around it. The step offers **Allow once** |
+| An error, the timeout, a refusal, an answer that does not fit, the quota used up | As `ask` |
+
+- **Allow once** ([`POST allowOnce`](#post-allowonce)) is the user's approval of exactly the denied call, by its hash, good for
+  one use within `approval-ttl-minutes`: a row of its own whose `allowsApprovalId` is the denied one. The agent is told to make
+  the call again.
+- **It ends by itself** after 3 denials in a row or 10 in all: the conversation is back in Manual at once, the event
+  `auto.stopped` and the agent are told, and the counts begin again if the user turns it on again.
+- **A change of mode holds at once.** The mode is read again before an act is judged and after: an approval that comes when the
+  user has chosen another mode asks instead. A card that waits stays the user's to decide, in any mode.
+- **The record.** The approval row has `verdict`, `verdictRule`, `verdictReason`, `verdictModelId` and `llmCallId`. System › LLM ›
+  Approvals filters by them: the channel `auto` with the verdict `approve` is what was let through. The calls count in the
+  user's quota and the run's budget, and System › LLM › Usage has a line for them.
+- **How the agent knows**: a note at the end of the history when the mode begins or ends, as for Plan.
+
+**Which model.** The feature `auto-approve`, bound by nobody by default. Unbound, the model of the conversation's agent judges, a
+tier the user picked included, at low reasoning; for a worker its manager's, so a small model that does the work does not judge
+it. `local-only` of the agent, of a worker's manager or of the binding holds: with no local model to judge, each write
+asks. On a local server with one slot each judgment takes the place of the conversation's cached prompt.
+
 ## Choosing a model
 
 The agent evaluation ([Build-Test, Agent evaluation](../Build-Test.md#agent-evaluation)) runs the same tasks on each
@@ -526,7 +574,9 @@ The user's message. Parameters: `text` (required, at most `limits.maxMessageChar
 by default; an existing conversation keeps its agent), `tier` (`fast`, `balanced`, `thorough`; ignored when the agent
 fixes its tier), `mode` (one of the conversation's `modes`: its mode from this message on; none leaves it as it is, and a
 new one is Manual), `shownMode` (the mode the client shows for the conversation; 409 `mode_changed` when it is in another
-now and no `mode` is sent; a client that sends none is refused in Auto-approve), `contextVersion` (the tab's page version), `state` (the page).
+now and no `mode` is sent; a client that sends none is refused in Auto-approve), `pasted` (a JSON list of what the user
+pasted into `text`) and `notTyped` (`true` for a message a button made), which say what of it is the user's own words
+([Auto-approve](#auto-approve)), `contextVersion` (the tab's page version), `state` (the page).
 
 ```json
 {"conversationId": "100050", "runId": "100051", "state": "TASK_STATE_SUBMITTED", "statusId": "AgrSubmitted",
@@ -683,6 +733,14 @@ Only from a **browser session by its cookie with the session token** (`approval:
 login (Basic, `api_key`, `login_key`) and a session a header login made are 403, so a program can never approve; another
 user's approval is 404; a second decision, an expired approval and one whose run no longer waits are 409. The run
 resumes with the decision (`approval.decided`, then the call's events).
+
+### `POST allowOnce`
+
+Let through once exactly the call [Auto-approve](#auto-approve) denied: `approvalId` (the denied one's), and `clientId`,
+`clientMessageId`, `shownMode`, `contextVersion` and `state` as of a `turn`, since it is one: the agent is told to make that
+call again. The message names the denial by the start of its id and nothing the agent wrote. `{…}` as `turn` answers, with
+`allowedId`. Who may is as for `decide`. 409 for a call that was not denied so, and for one allowed and used already; another
+click while the agent has not made the call makes no second one.
 
 ### `POST preview`
 
@@ -985,7 +1043,8 @@ The events (`crates/moqui-llm/src/run/events.rs` is the sink; the payloads are b
 | `answer.references` | stored | `messageId, invented, text`: links no tool returned, to show plain |
 | `answer.chips` | stored | `messageId, chips`: the reply's record chips by `Entity:id` (`label`, `url`), for records a tool showed |
 | `approval.requested` | stored | the approval card |
-| `approval.decided` | stored | `approvalId, toolCallId, decision (approve|reject|edit|expire), status, channel?, feedback?, handoffId?, policy?, mode?` (`mode` of an approved plan; `targetKind, targetName` of one approved with no card) |
+| `approval.decided` | stored | `approvalId, toolCallId, decision (approve|reject|edit|expire|deny), status, channel?, feedback?, handoffId?, policy?, mode?, auto?, once?` (`mode` of an approved plan; `targetKind, targetName` of one decided with no card; `auto` `{decision, rule, reason}` as [Auto-approve](#auto-approve) judged it, whose denial is `deny`; `once` for an Allow once taken) |
+| `auto.stopped` | stored | `conversationId, mode (manual), denials, inRow`: Auto-approve ended after that many denials |
 | `plan.update` | stored | `artifactId, version, title, status (presented|expired|superseded|approved|done), steps: [{text, done}], file` |
 | `question.asked` | stored | the question card's fields with `questionId, toolCallId, surface`; a budget one `questionId, text, choices, kind: "budget", exhausted` |
 | `question.answered` | stored | `toolCallId, answer` or `questionId, continue` |

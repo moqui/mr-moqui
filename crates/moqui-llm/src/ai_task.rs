@@ -1593,7 +1593,7 @@ impl AgentTool for SetField {
         };
         match approval::request(ctx, &request) {
             Requested::Pause(pause) => ToolOutcome::Pause(pause),
-            Requested::Refused(why) => ToolOutcome::Failed(why),
+            Requested::Refused(why) | Requested::Denied(why) => ToolOutcome::Failed(why),
             // never by a policy: "Update with AI" is the user's
             Requested::Approved(grant) => {
                 if let Ok(grant) = approval::begin(ctx, &grant.approval_id, &args) {

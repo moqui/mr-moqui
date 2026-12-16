@@ -479,7 +479,8 @@ along with this software (see the LICENSE.md file). If not, see
     <!-- ========== Approvals, questions and hand-offs ========== -->
 
     <entity entity-name="AgentApproval" package="moqui.agent" use="transactional" cache="never">
-        <description>A write the agent asked to make, decided only by its user (userId) in an interactive session: bound to
+        <description>A write the agent asked to make, decided by its user (userId) in an interactive session, or in their place as
+            decisionChannel says: bound to
             the tool and the canonical hash of its arguments, single use and expiring (expireDate). targetKind and
             targetName are what it calls (a service, a screen transition); snapshotJson is the current values of the
             records it changes (recordRefsJson), shown against the proposed ones, and checked again before it runs (a
@@ -503,12 +504,20 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="decisionUserId" type="id"/>
         <field name="decisionDate" type="date-time"/>
         <field name="decisionChannel" type="text-short"><description>drawer, chat, tui, link, mesh, canvas (the click), policy
-            (a background agent's) or mode (a plan file written in Plan)</description></field>
+            (a background agent's), mode (a plan file written in Plan) or auto (Auto-approve)</description></field>
         <field name="feedback" type="text-long"/>
         <field name="createdDate" type="date-time"/>
         <field name="expireDate" type="date-time"/>
         <field name="resultJson" type="text-very-long"/>
         <field name="policy" type="text-medium"/>
+        <field name="verdict" type="text-short"><description>How Auto-approve judged it: approve, ask or deny; none when it was
+            not asked for in that mode</description></field>
+        <field name="verdictRule" type="text-medium"/>
+        <field name="verdictReason" type="text-long"/>
+        <field name="verdictModelId" type="id"><description>The model that judged it; none for a rule in code</description></field>
+        <field name="llmCallId" type="id"><description>The call of that model (LlmCall)</description></field>
+        <field name="allowsApprovalId" type="id"><description>The approval Auto-approve denied that this one, the user's Allow
+            once, lets through: it has no tool call until the agent makes the same call again</description></field>
         <relationship type="one-nofk" related="moqui.agent.AgentRun" short-alias="run"/>
         <relationship type="one-nofk" related="moqui.agent.AgentToolCall" short-alias="toolCall"/>
         <relationship type="one-nofk" related="moqui.security.UserAccount" short-alias="user"/>
