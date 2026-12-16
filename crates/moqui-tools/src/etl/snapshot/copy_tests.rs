@@ -366,6 +366,54 @@ fn a_resumed_page_is_written_again_as_it_was_and_not_taken_as_installed() {
     }
 }
 
+/// A second target shares the first's key map (`etl_key_map` holds a row's key whatever the target), and its seed is
+/// its own: a row the first took as installed is looked up on the second too, never written over its seed.
+#[test]
+fn a_second_target_looks_its_own_seed_up_though_the_key_map_has_the_row() {
+    let installed = Held(vec![
+        (
+            "moqui.basic.Enumeration",
+            named(
+                &shared::table("t", "enumId", "enumTypeId"),
+                "enumId=E_SAME enumTypeId=T",
+            ),
+        ),
+        (
+            "moqui.basic.Enumeration",
+            named(
+                &shared::table("t", "enumId", "enumTypeId"),
+                "enumId=E_SEED enumTypeId=MR",
+            ),
+        ),
+    ]);
+    let given = || {
+        source(&[rows(
+            "enumeration",
+            &[
+                "enum_id=E_NEW enum_type_id=T",
+                "enum_id=E_SAME enum_type_id=T",
+                "enum_id=E_SEED enum_type_id=T",
+            ],
+        )])
+    };
+    let file = File::new();
+    for (target, create) in [("first", true), ("second", false)] {
+        let (set, mut mapper) = copy_set(&installed, None);
+        let mut j = file.open(&set, target, create);
+        let mut written = Filled::default();
+        run(&set, &mut given(), &mut j, &mut mapper, &mut written, 2, |_| Ok(())).unwrap();
+        assert_eq!(reason(&j, "enumeration", &["E_SAME"]), "written", "{target}");
+        assert_eq!(
+            reason(&j, "enumeration", &["E_SEED"]),
+            "installed-seed-kept",
+            "{target}"
+        );
+        // taken as the installed row: nothing written over the seed
+        assert!(written.row("moqui.basic.Enumeration", "E_SAME").is_none(), "{target}");
+        assert!(written.row("moqui.basic.Enumeration", "E_NEW").is_some(), "{target}");
+    }
+}
+
 /// A list of the tests' own, over the framework's entities.
 static OWN: [copy::Copied; 4] = [
     copy::Copied {
@@ -447,6 +495,10 @@ fn a_later_pass_fills_only_what_the_first_copy_wrote_by_its_journal() {
     )
     .unwrap();
     assert_eq!(reason(&j, "status_type", &["A"]), "written");
+    // the reference the pass fills is given empty, never left out: a field left out takes its default (Party's
+    // ownerPartyId is _NA_), which the pass would find in the way, while one given empty stays empty
+    let first_write = target.row("moqui.basic.StatusType", "A").unwrap();
+    assert!(first_write.get("parentTypeId").is_some_and(Value::is_null));
     assert_eq!(reason(&j, "status_type", &["B"]), "installed-seed-kept");
     assert_eq!(reason(&j, "status_type", &["C"]), "field-not-in-target");
     drop(j);
@@ -907,6 +959,7 @@ fn every_copied_table_matches_mrs_entity_and_names_only_rows_written_before_it()
     let early: Vec<&str> = copy::tables::EARLY.iter().map(|t| t.table).collect();
     let late: Vec<&str> = copy::tables::LATE.iter().map(|t| t.table).collect();
     let mut checked = 0;
+    let mut wrong = Vec::new();
     for (list, is_early) in [(&copy::tables::EARLY[..], true), (&copy::tables::LATE[..], false)] {
         for (at, t) in list.iter().enumerate() {
             let shape = facade.with_entity(t.entity, |def, _, _| {
@@ -918,6 +971,12 @@ fn every_copied_table_matches_mrs_entity_and_names_only_rows_written_before_it()
                 };
                 let keys: Vec<String> = def.pk_field_names().iter().filter_map(|f| column(f)).collect();
                 let columns: Vec<String> = def.fields.iter().map(|f| f.column_name.to_ascii_lowercase()).collect();
+                let fixed: Vec<String> = def
+                    .fields
+                    .iter()
+                    .filter(|f| f.create_only)
+                    .map(|f| f.column_name.to_ascii_lowercase())
+                    .collect();
                 let references: Vec<(String, Vec<String>)> = def
                     .relationships
                     .iter()
@@ -927,9 +986,9 @@ fn every_copied_table_matches_mrs_entity_and_names_only_rows_written_before_it()
                         (r.related_entity_name.clone(), fields)
                     })
                     .collect();
-                Ok((keys, columns, references))
+                Ok((keys, columns, references, fixed))
             });
-            let Ok((keys, columns, references)) = shape else {
+            let Ok((keys, columns, references, fixed)) = shape else {
                 assert!(
                     t.entity.starts_with("mantle.") && !with_mantle,
                     "{} has no MR entity",
@@ -939,6 +998,12 @@ fn every_copied_table_matches_mrs_entity_and_names_only_rows_written_before_it()
             };
             checked += 1;
             assert_eq!(keys.join(" "), t.key, "{}: MR's key", t.table);
+            // a pass updates the row it fills, and an update never sets a create-only field
+            for column in t.links.split_whitespace().chain(t.later.split_whitespace()) {
+                if fixed.iter().any(|f| f == column) {
+                    wrong.push(format!("{}.{column} is create-only: no pass can fill it", t.table));
+                }
+            }
             let java = schema.iter().find(|j| j.name == t.table).unwrap();
             let left = |c: &str| {
                 t.dropped.split_whitespace().any(|d| d == c)
@@ -968,18 +1033,112 @@ fn every_copied_table_matches_mrs_entity_and_names_only_rows_written_before_it()
                     }
                 } else {
                     match late.iter().position(|e| *e == other) {
+                        // a create-only reference to its own table (a reversal of an earlier transaction) goes in with
+                        // the row, which follows the one it names in key order
+                        Some(j) if j == at => cols.iter().all(|c| fixed.contains(c)),
                         Some(j) => j < at,
                         None => true,
                     }
                 };
-                assert!(
-                    before || deferred,
-                    "{} names {other} by {} before it is written",
-                    t.table,
-                    cols.join(" ")
-                );
+                if !(before || deferred) {
+                    wrong.push(format!(
+                        "{} names {other} by {} before it is written",
+                        t.table,
+                        cols.join(" ")
+                    ));
+                }
             }
         }
     }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     assert!(checked > if with_mantle { 280 } else { 60 }, "{checked}");
+}
+
+/// A set whose rows name a financial account transaction writes them with the reference empty; `java-copy-late` writes
+/// the transaction whole (its entity is create-only) and then fills the reference, in a row the target holds.
+#[test]
+fn a_reference_to_a_financial_account_transaction_is_filled_after_it_is_written() {
+    struct Payments;
+    impl Mapper for Payments {
+        fn project(
+            &mut self,
+            m: &Mapping,
+            source: &ValueMap,
+            _: Option<&[Value]>,
+            _: &Journal,
+        ) -> Result<Outcome, Error> {
+            let mut row = shared::project_columns(source);
+            row.retain(|name, _| matches!(name.as_str(), "paymentId" | "finAccountTransId" | "amount"));
+            Ok(Outcome::Write {
+                key: m.table.key(source)?,
+                row,
+            })
+        }
+    }
+    let schema = java_schema();
+    let payment = schema.iter().find(|t| t.name == "payment").unwrap().clone();
+    let given = vec![
+        named(&payment, "payment_id=P1 fin_account_trans_id=T1 amount=5"),
+        named(&payment, "payment_id=P2 fin_account_trans_id=T2"),
+        named(&payment, "payment_id=P3"),
+    ];
+    let m = Mapping {
+        name: "payment".into(),
+        table: payment.clone(),
+        entity: "mantle.account.payment.Payment".into(),
+        role: "primary".into(),
+    };
+    let set = Set {
+        snapshot: "frozen".into(),
+        revision: "java-payments-test".into(),
+        mappings: vec![m],
+    };
+    let mut deferring = copy::deferring(Payments);
+    let file = File::new();
+    let mut j = file.open(&set, "t", true);
+    let mut written = Filled::default();
+    let mut src = MemorySource::new(vec![(payment.clone(), given.clone())]);
+    run(&set, &mut src, &mut j, &mut deferring, &mut written, 8, |_| Ok(())).unwrap();
+    let p1 = written.row("mantle.account.payment.Payment", "P1").unwrap().clone();
+    assert!(p1["finAccountTransId"].is_null());
+    assert_eq!(p1["amount"].as_str(), Some("5"));
+    // the pass of java-copy-late, over Mantle's definitions where the checkout is there
+    let mantle = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../runtime/components/addon/mr-mantle/entity");
+    if !mantle.is_dir() {
+        eprintln!("no mr-mantle checkout: the pass that fills the reference is not run");
+        return;
+    }
+    let facade = moqui_core::testing::open_groups_with_components("logging", &[mantle]);
+    let folder = Folder::new();
+    let first = Set {
+        snapshot: "frozen".into(),
+        revision: "java-copy-3".into(),
+        mappings: copy::mappings(&copy::tables::EARLY[..1]),
+    };
+    drop(Journal::open(&folder.0.join("java-copy.db"), &first, "t", "fixture", true).unwrap());
+    let pass = copy::pass(&copy::tables::FILLED[0], "filled", copy::tables::FILLED[0].later);
+    let late = Set {
+        snapshot: "frozen".into(),
+        revision: "java-copy-late-3".into(),
+        mappings: vec![pass],
+    };
+    // the target holds P1 and P3, which java-payments wrote; P2 it does not
+    let held = Held(vec![
+        (
+            "mantle.account.payment.Payment",
+            named(&shared::table("t", "paymentId", ""), "paymentId=P1"),
+        ),
+        (
+            "mantle.account.payment.Payment",
+            named(&shared::table("t", "paymentId", ""), "paymentId=P3"),
+        ),
+    ]);
+    let mut mapper = copy::mapper(&facade, &held, None, Some(&folder.0), &copy::tables::FILLED);
+    let mut j = Journal::open(&folder.0.join("java-copy-late.db"), &late, "t", "fixture", true).unwrap();
+    let mut src = MemorySource::new(vec![(payment, given)]);
+    run(&late, &mut src, &mut j, &mut mapper, &mut written, 8, |_| Ok(())).unwrap();
+    let p1 = written.row("mantle.account.payment.Payment", "P1").unwrap();
+    assert_eq!(p1["finAccountTransId"].as_str(), Some("T1"));
+    assert!(reason(&j, "payment_filled", &["P2"]).starts_with(r#"["payment""#));
+    assert_eq!(reason(&j, "payment_filled", &["P3"]), "no-links");
 }

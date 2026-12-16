@@ -98,6 +98,9 @@ fn a_refused_java_address_is_one_withdrawal_and_a_grant_is_reviewed() {
     assert_eq!(email["sourceEnumId"], Value::string("PcsImport"));
     assert_eq!(email["consentDate"], stamp(2000));
     assert_eq!(email["partyId"], Value::string("P1"));
+    // an id fits the 40 characters of an id field: JAVA_, two letters, and 32 of the digest
+    let id = email["partyConsentId"].as_str().unwrap();
+    assert!(id.starts_with("JAVA_CS_") && id.len() == 40, "{id}");
     let phone = by_mech("PH1").unwrap();
     assert_eq!(phone["purposeEnumId"], Value::string("PcpPhone"));
     assert_eq!(phone["consentDate"], stamp(1000));

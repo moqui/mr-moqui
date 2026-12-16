@@ -20,9 +20,9 @@ use std::path::Path;
 
 use super::{
     agents, approvals, audit, boms, classifications, contact_consent, content, copy, dimensions, events, files,
-    gateways, grants, identifications, invoices, ledger, ledger_config, marketing, notes, orders, owners, party_points,
-    payments, people, periods, preferences, prices, proof, rates, sequences, shipments, source::SnapshotSource, Mapper,
-    Mapping, Set,
+    gateways, grants, held, identifications, invoices, ledger, ledger_config, marketing, notes, orders, owners,
+    party_points, payments, people, periods, preferences, prices, proof, rates, sequences, shipments,
+    source::SnapshotSource, Mapper, Mapping, Set,
 };
 
 /// An option of the command that only some sets take.
@@ -176,7 +176,7 @@ pub static SETS: [SetDef; 45] = [
     ),
     set(
         "java-copy",
-        "java-copy-2",
+        "java-copy-4",
         "the tables that kept their shape (parties, products, accounts, facilities, users, types and the rest) under \
          their Java keys, before every set that names them",
         |i| Ok(copy::early(i.target, i.target, i.crypt).into()),
@@ -243,7 +243,7 @@ pub static SETS: [SetDef; 45] = [
     ),
     set(
         "java-contact-consent",
-        "java-contact-consent-1",
+        "java-contact-consent-2",
         "the consent an address's solicitation flag stands for, after party contact mechanisms",
         |_| Ok(contact_consent::prepare().into()),
     ),
@@ -299,18 +299,6 @@ pub static SETS: [SetDef; 45] = [
         |i| Ok(prices::prepare(i.target).into()),
     ),
     set(
-        "java-work-links",
-        "java-work-links-2",
-        "work effort associations and recurrence exceptions",
-        |i| Ok(periods::work_links(i.target).into()),
-    ),
-    set(
-        "java-work-assignments",
-        "java-work-assignments-2",
-        "work effort parties, products, assets and contacts",
-        |i| Ok(periods::work_assignments(i.target).into()),
-    ),
-    set(
         "java-asset-links",
         "java-asset-links-3",
         "asset assignments, pools and meter readings",
@@ -321,12 +309,6 @@ pub static SETS: [SetDef; 45] = [
         "java-people-2",
         "positions, employment pay, benefits and leave",
         |i| Ok(people::prepare(i.target).into()),
-    ),
-    set(
-        "java-business-roles",
-        "java-business-roles-2",
-        "parties of requests, requirements, deals, accounts and tax authorities",
-        |i| Ok(periods::business_roles(i.target).into()),
     ),
     set(
         "java-marketing",
@@ -360,9 +342,12 @@ pub static SETS: [SetDef; 45] = [
     ),
     set(
         "java-invoices",
-        "java-invoices-1",
+        "java-invoices-2",
         "invoices, their items and parties, and each side's book",
-        |_| Ok(invoices::prepare().into()),
+        |_| {
+            let (mappings, mapper) = invoices::prepare();
+            Ok((mappings, copy::deferring(mapper)).into())
+        },
     ),
     set(
         "java-shipments",
@@ -372,19 +357,23 @@ pub static SETS: [SetDef; 45] = [
     ),
     set(
         "java-orders",
-        "java-orders-6",
-        "orders by seller, with their parts, items, billing and shipment lines",
-        |i| Ok(orders::prepare(i.source, i.page_size)?.into()),
+        "java-orders-9",
+        "orders by seller, with their parts, items, billing and shipment lines (a price held for review left empty)",
+        |i| {
+            let (mappings, mapper) = orders::prepare(i.source, i.page_size)?;
+            Ok((mappings, held::holding(copy::deferring(mapper), i.target)).into())
+        },
     ),
     SetDef {
         options: &[SetOption::OwnerAsOf],
         ..set(
             "java-owners",
-            "java-owners-3-seller-4",
+            "java-owners-5-seller-4",
             "the organization of work, requests, returns, budgets, stock and other records",
             |i| {
                 let as_of = i.owner_as_of.ok_or_else(|| Error::new("Missing owner cutoff"))?;
-                let prepared = orders::routed(owners::prepare(as_of), i.source, i.page_size)?;
+                let (mappings, mapper) = orders::routed(owners::prepare(as_of, i.target), i.source, i.page_size)?;
+                let prepared = (mappings, held::holding(copy::deferring(mapper), i.target));
                 Ok(Prepared {
                     input: Some(as_of.to_string()),
                     ..prepared.into()
@@ -392,6 +381,24 @@ pub static SETS: [SetDef; 45] = [
             },
         )
     },
+    set(
+        "java-work-links",
+        "java-work-links-2",
+        "work effort associations and recurrence exceptions",
+        |i| Ok(periods::work_links(i.target).into()),
+    ),
+    set(
+        "java-work-assignments",
+        "java-work-assignments-2",
+        "work effort parties, products, assets and contacts",
+        |i| Ok(periods::work_assignments(i.target).into()),
+    ),
+    set(
+        "java-business-roles",
+        "java-business-roles-2",
+        "parties of requests, requirements, deals, accounts and tax authorities",
+        |i| Ok(periods::business_roles(i.target).into()),
+    ),
     set(
         "java-shipment-work",
         "java-shipment-work-1",
@@ -406,16 +413,22 @@ pub static SETS: [SetDef; 45] = [
     ),
     set(
         "java-payments",
-        "java-payments-2-seller-5",
+        "java-payments-4-seller-5",
         "payments, applications, gateway responses, account movements (one for each capture of a shared payment) and \
          settlement postings",
-        |i| Ok(orders::routed(payments::prepare(), i.source, i.page_size)?.into()),
+        |i| {
+            let (mappings, mapper) = orders::routed(payments::prepare(), i.source, i.page_size)?;
+            Ok((mappings, copy::deferring(mapper)).into())
+        },
     ),
     set(
         "java-ledger",
-        "java-ledger-1",
+        "java-ledger-2",
         "the ledger postings of no settlement, their entries and reversals, with each organization's months reconciled",
-        |i| Ok(ledger::prepare(i.target).into()),
+        |i| {
+            let (mappings, mapper) = ledger::prepare(i.target);
+            Ok((mappings, copy::deferring(mapper)).into())
+        },
     ),
     set(
         "java-files",
@@ -451,7 +464,7 @@ pub static SETS: [SetDef; 45] = [
         options: &[SetOption::KeyMaps],
         ..set(
             "java-copy-late",
-            "java-copy-late-2",
+            "java-copy-late-5",
             "the copied tables that are detail of the records of the sets above, and the references java-copy left \
              to them in the rows its journal (in --key-maps) says it wrote",
             |i| {

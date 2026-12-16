@@ -92,11 +92,14 @@ has to give way, or the source row does.
 ### The tables that kept their shape
 
 `--set java-copy`, run right after `java-sequences`, copies every Java table that MR has as the same entity with Java's
-primary key and every Java column as a field (§1, "What the port changed"), under its Java keys: 256 tables of parties,
+primary key and every Java column as a field (§1, "What the port changed"), under its Java keys: 255 tables of parties,
 products, accounts, facilities, users, types, statuses, units, geography, documents, forms and the rest, in the order
-their foreign keys need, and `--set java-copy-late --key-maps DIR`, run after `java-notes`, the 32 that are detail of
+their foreign keys need, and `--set java-copy-late --key-maps DIR`, run after `java-notes`, the 33 that are detail of
 the records the other sets write (a work effort's categories and invoices, an order's or a shipment's messages, a
-request's items and their orders). The
+request's items and their orders, and the financial account transactions, whose entity is create-only and so is
+written whole once the payments, invoices and orders it names are: `java-invoices`, `java-owners`, `java-payments` and
+`java-ledger` write an invoice item's, a return item's, a payment's and a posting's reference to one empty, and
+`java-copy-late` fills it). The
 reviewed list is `copy_tables.rs`; `dispositions.py` marks each table `copy` (its `COPY`), and a test checks the two
 agree. A field MR added is left empty, `ProductStore.yotPoConfigId` (MR dropped it) and Java's search vectors (`*_tsv`)
 are left out, and a column MR has no field for fails its row as `field-not-in-target` when it holds a value. A field
@@ -110,10 +113,13 @@ checks the list against MR's entity definitions (Mantle's too when its checkout 
 for every Java column, and each foreign key naming only rows written before it or filled by a pass.
 
 A row the target installed is taken as that row when every field Java has is the same, else it fails as
-`installed-row-differs` for review. MR's seed wins (`installed-seed-kept`, and Java's detail rows of such a parent as
+`installed-row-differs` for review; so are the records `java-owners` writes (Mantle and Java seed the same holiday
+calendar). A reference a pass fills is written empty, never left out, so no field default (a party's `ownerPartyId`
+is `_NA_`) stands in its place. A second target that shares the key maps looks its own seed up: a key the map holds
+from the first target is no earlier write of this one. MR's seed wins (`installed-seed-kept`, and Java's detail rows of such a parent as
 `seed-parent-kept`) for the framework's and Mantle's types, statuses and flows, units, geography, data documents and
-feeds, email templates, screen themes, translations, service jobs and registered services, payroll tables, user groups
-and permissions: MR's code and seed were written against them, and Java's row is its own older seed. Where a value a
+feeds, email templates, screen themes, the saved forms and finds of its reports, translations, service jobs and
+registered services, payroll tables, user groups and permissions: MR's code and seed were written against them, and Java's row is its own older seed. Where a value a
 site may have set itself differs (a group's `ipAllowed` and `requireAuthcFactor`, a job's `paused`, a template's
 addresses) the row fails as `installed-row-differs` instead, so a stricter or site-set value is never dropped unseen. A
 detail row goes with its parent only where this set's journal says the parent is the seed's (excluded as
@@ -137,6 +143,30 @@ verify (`password-hash-unverifiable`), since a change of password compares the n
 stored with no type has the type of Java's conf, which the reader names (`SnapshotSource::password_hash_type`: SHA-256,
 as Java's default conf has it, unless `Converting::with_password_hash_type` gives the source's), and the type is written
 on the row, so MR's own conf is never taken for Java's.
+
+### What the rehearsal's own source leaves for review
+
+Rows of the rehearsal's Java database that fail for a fact of the source, not of the importer: the BOMs of `DEMO_1_1`,
+`DEMO_3_1` and `DEMO_PA` (`quantity-unit-missing`: Java's products have no quantity unit, which MR's BOM needs), the
+store-wide prices (`review-public-price`) and prices of no internal organization (`review-price-parties`), the two
+gateway configurations whose Java login is over an installed test configuration (`installed-config-differs`), an
+invoice whose posting and parties disagree on its direction (`invoice_direction_conflict`) and the contacts over an
+installed period (`overlaps-installed-period`) or with a solicitation to review (`review-contact-consent`).
+
+An order item that names a price `java-prices` holds for review (R43: the price is reported, not changed, and the
+orders that used it are not lost) imports with `productPriceId` empty, and the Java price id is kept in the
+`java-orders` journal's `held_reference` table (by target, mapping, source key and field), so the line can name the
+price again once it is accepted and imported; the run's remarks count them. A receipt or issuance naming a shipment
+item source `java-orders` leaves out (a transfer's or a return's, `not_order_linked`) is treated the same. A reference
+to a row a later set writes is written empty and filled by `java-copy-late`: a billing's issuance and receipt
+(`java-owners`, after `java-orders`) and a return item's refund payment (`java-payments`, after `java-owners`), as the
+financial account transactions above. Only an optional reference is treated so
+(`held.rs`, `HELD`): one that is a part of a key, or that says what the row is of (an application's invoice, a
+posting's invoice), waits with its row. Rows that fail with what they name: the 2 work
+efforts of no internal organization (`owner_unknown`) take their parties along; an invoice of the conflicting direction
+takes its items, an application and a posting. A grant of a sealed permission (`GROOVY_SHELL_WEB`) or a membership of a
+privileged group the operator may not make fails for review, as the security rules have it. Correct the source or the
+target and resume: each waits for the row it names.
 
 ### Agent skills and lessons
 
@@ -348,8 +378,9 @@ statement lines matched to them, which `java-payments` excludes as `outside_sett
 amounts, currencies and dates. A posted transaction whose debits are not its credits fails as `ledger_unbalanced`, and an
 unposted one is imported as the draft it is; one of no internal organization fails as `ledger_organization_unknown`, and
 a row naming a record that is not there as `ledger_reference_unknown` or `ledger_account_unknown`: an issuance, receipt,
-count, shipment or work effort, which a set imports, by the source; an account, asset, account transaction, party,
-journal or product, which `java-copy` imports, by the target. A failed transaction's entries and links wait with it. The
+count, shipment or work effort, which a set imports, by the source; an account, asset, party, journal or product,
+which `java-copy` imports, by the target (a financial account transaction is written by `java-copy-late`, which fills
+the reference). A failed transaction's entries and links wait with it. The
 run's report reconciles the ledger: each organization's months (in the source's database zone), with
 the source's transactions, debits and credits, and the count of unbalanced ones; compare the target's sums of the same
 months. The [ledger fixture](ledger-v1.sql) (`--ledger`) has an issuance posting and its reversal, a draft that does not

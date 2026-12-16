@@ -48,27 +48,23 @@ const IMPORTED: [(&str, &str); 5] = [
 ];
 /// The ones `java-copy` imports before this set (or the target installed), by their entity and key field: the target
 /// must hold the record already.
-const INSTALLED: [(&str, &str, &str); 6] = [
+const INSTALLED: [(&str, &str, &str); 5] = [
     ("asset", "mantle.product.asset.Asset", "assetId"),
-    (
-        "financial_account_trans",
-        "mantle.account.financial.FinancialAccountTrans",
-        "finAccountTransId",
-    ),
     ("party", "mantle.party.Party", "partyId"),
     ("gl_journal", "mantle.ledger.transaction.GlJournal", "glJournalId"),
     ("gl_account", "mantle.ledger.account.GlAccount", "glAccountId"),
     ("product", "mantle.product.Product", "productId"),
 ];
-/// What a transaction names, by its column and the table that holds it.
-const NAMED: [(&str, &str); 9] = [
+/// What a transaction names, by its column and the table that holds it. Not its financial account transaction: that one
+/// is create-only and written whole by `java-copy-late`, which fills the reference this set leaves empty
+/// (`copy::deferring`).
+const NAMED: [(&str, &str); 8] = [
     ("asset_id", "asset"),
     ("asset_issuance_id", "asset_issuance"),
     ("asset_receipt_id", "asset_receipt"),
     ("physical_inventory_id", "physical_inventory"),
     ("shipment_id", "shipment"),
     ("work_effort_id", "work_effort"),
-    ("fin_account_trans_id", "financial_account_trans"),
     ("other_party_id", "party"),
     ("gl_journal_id", "gl_journal"),
 ];

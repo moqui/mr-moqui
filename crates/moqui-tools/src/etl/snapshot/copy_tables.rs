@@ -23,7 +23,7 @@
 
 use super::{c, Copied, Seed};
 
-pub(in crate::etl::snapshot) static EARLY: [Copied; 256] = [
+pub(in crate::etl::snapshot) static EARLY: [Copied; 255] = [
     Copied {
         seed: Seed::Kept,
         ..c("enumeration_type", "moqui.basic.EnumerationType", "enum_type_id")
@@ -566,26 +566,25 @@ pub(in crate::etl::snapshot) static EARLY: [Copied; 256] = [
         "mantle.ledger.config.FinancialAccountReasonGlAccount",
         "reason_enum_id organization_party_id",
     ),
-    Copied {
-        links: "reverse_of_trans_id reversed_by_trans_id",
-        later: "invoice_id order_id order_item_seq_id payment_id",
-        ..c(
-            "financial_account_trans",
-            "mantle.account.financial.FinancialAccountTrans",
-            "fin_account_trans_id",
-        )
-    },
     c(
         "financial_account_type_gl_account",
         "mantle.ledger.config.FinancialAccountTypeGlAccount",
         "fin_account_type_id organization_party_id",
     ),
-    c("form_config", "moqui.screen.form.FormConfig", "form_config_id"),
-    c(
-        "form_config_field",
-        "moqui.screen.form.FormConfigField",
-        "form_config_id field_name",
-    ),
+    // the seed's saved forms and finds (its reports') are MR's; a site's own, of other ids, come with their fields
+    Copied {
+        seed: Seed::Kept,
+        ..c("form_config", "moqui.screen.form.FormConfig", "form_config_id")
+    },
+    Copied {
+        seed: Seed::Kept,
+        parent: "moqui.screen.form.FormConfig form_config_id",
+        ..c(
+            "form_config_field",
+            "moqui.screen.form.FormConfigField",
+            "form_config_id field_name",
+        )
+    },
     c(
         "form_config_user",
         "moqui.screen.form.FormConfigUser",
@@ -601,12 +600,19 @@ pub(in crate::etl::snapshot) static EARLY: [Copied; 256] = [
         "moqui.screen.form.FormConfigUserType",
         "form_location user_id config_type_enum_id",
     ),
-    c("form_list_find", "moqui.screen.form.FormListFind", "form_list_find_id"),
-    c(
-        "form_list_find_field",
-        "moqui.screen.form.FormListFindField",
-        "form_list_find_id field_name",
-    ),
+    Copied {
+        seed: Seed::Kept,
+        ..c("form_list_find", "moqui.screen.form.FormListFind", "form_list_find_id")
+    },
+    Copied {
+        seed: Seed::Kept,
+        parent: "moqui.screen.form.FormListFind form_list_find_id",
+        ..c(
+            "form_list_find_field",
+            "moqui.screen.form.FormListFindField",
+            "form_list_find_id field_name",
+        )
+    },
     c(
         "form_list_find_user",
         "moqui.screen.form.FormListFindUser",
@@ -1371,7 +1377,7 @@ pub(in crate::etl::snapshot) static EARLY: [Copied; 256] = [
     ),
 ];
 
-pub(in crate::etl::snapshot) static LATE: [Copied; 32] = [
+pub(in crate::etl::snapshot) static LATE: [Copied; 33] = [
     c(
         "asset_issuance_party",
         "mantle.product.issuance.AssetIssuanceParty",
@@ -1532,4 +1538,58 @@ pub(in crate::etl::snapshot) static LATE: [Copied; 32] = [
         "mantle.request.RequestItemOrder",
         "request_item_order_id",
     ),
+    // create-only (its entity's): written whole once its payment, invoice and order are, its reversal of an earlier one
+    // with it; only the reversal of it, which may come later, is filled by a pass
+    Copied {
+        links: "reversed_by_trans_id",
+        ..c(
+            "financial_account_trans",
+            "mantle.account.financial.FinancialAccountTrans",
+            "fin_account_trans_id",
+        )
+    },
+];
+
+/// Other sets' tables whose reference to a row written after them their sets leave empty ([`super::deferring`]) and
+/// `java-copy-late` fills by its `<table>_filled` pass, in the rows the target holds under their Java keys: a
+/// `financial_account_trans` row (create-only, so written whole in `java-copy-late`, after the payments, invoices and
+/// orders it names) of `java-invoices`', `java-owners`', `java-payments`' and `java-ledger`'s rows, a refund payment of
+/// a return item, an issuance or receipt of an order line's billing. An order item is not here: `java-orders` gives a
+/// seller's part another key.
+pub(in crate::etl::snapshot) static FILLED: [Copied; 5] = [
+    Copied {
+        later: "fin_account_trans_id",
+        ..c("payment", "mantle.account.payment.Payment", "payment_id")
+    },
+    Copied {
+        later: "fin_account_trans_id",
+        ..c(
+            "invoice_item",
+            "mantle.account.invoice.InvoiceItem",
+            "invoice_id invoice_item_seq_id",
+        )
+    },
+    // and the refund payment java-payments writes after java-owners
+    Copied {
+        later: "fin_account_trans_id refund_payment_id",
+        ..c(
+            "return_item",
+            "mantle.order.return.ReturnItem",
+            "return_id return_item_seq_id",
+        )
+    },
+    // a posting of java-payments or java-ledger, each under its Java id
+    Copied {
+        later: "fin_account_trans_id",
+        ..c("acctg_trans", "mantle.ledger.transaction.AcctgTrans", "acctg_trans_id")
+    },
+    // the issuance and receipt java-owners writes after java-orders
+    Copied {
+        later: "asset_issuance_id asset_receipt_id",
+        ..c(
+            "order_item_billing",
+            "mantle.order.OrderItemBilling",
+            "order_item_billing_id",
+        )
+    },
 ];

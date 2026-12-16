@@ -29,6 +29,7 @@ mod events;
 mod files;
 mod gateways;
 mod grants;
+mod held;
 mod identifications;
 mod invoices;
 mod journal;
@@ -359,14 +360,19 @@ fn page(
             let result = match &batch {
                 Ok(()) => Ok(()),
                 Err(_) if writes.len() > 1 => target.write(m, std::slice::from_ref(write)),
-                Err(_) => Err(Error::new("target write refused")),
+                Err(err) => Err(Error::new(err.to_string())),
             };
-            entries[i].state = if result.is_ok() {
-                "written"
-            } else {
-                entries[i].reason = Some("target-write-refused".to_string());
-                tracing::error!(mapping=%m.name,key=%entries[i].key,"snapshot target refused row");
-                "failed"
+            entries[i].state = match &result {
+                Ok(()) => "written",
+                Err(err) => {
+                    entries[i].reason = Some("target-write-refused".to_string());
+                    // what the target said, to its first detail: a database's DETAIL line quotes the row's values
+                    let said = err.to_string();
+                    let said = said.split("DETAIL").next().unwrap_or_default().trim();
+                    let said: String = said.chars().take(300).collect();
+                    tracing::error!(mapping=%m.name,key=%entries[i].key,error=%said,"snapshot target refused row");
+                    "failed"
+                }
             };
         }
         hook(m)?;

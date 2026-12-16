@@ -29,11 +29,12 @@
 //!
 //! A row the target installed (its seed and install data) is taken as that row when every field Java has is the same,
 //! else it fails as `installed-row-differs` for review. Where MR's seed must win (`Seed::Kept`: the framework's and
-//! Mantle's types, statuses, flows, units, geography, documents, feeds, templates, themes, translations, jobs, payroll
-//! tables and security groups, which MR's code and seed were written against and of which Java's row is its own older
-//! seed) the installed row stays and Java's is excluded as `installed-seed-kept`, but where a field Java's site may have
-//! made safer or set for itself (`guarded`: a group's `ipAllowed` and `requireAuthcFactor`, a job's `paused`, a template's
-//! addresses) differs, it fails as `installed-row-differs`, so a stricter or site-set value is never dropped unseen.
+//! Mantle's types, statuses, flows, units, geography, documents, feeds, templates, themes, saved forms, translations,
+//! jobs, payroll tables and security groups, which MR's code and seed were written against and of which Java's row is
+//! its own older seed) the installed row stays and Java's is excluded as `installed-seed-kept`, but where a field
+//! Java's site may have made safer or set for itself (`guarded`: a group's `ipAllowed` and `requireAuthcFactor`, a
+//! job's `paused`, a template's addresses) differs, it fails as `installed-row-differs`, so a stricter or site-set
+//! value is never dropped unseen.
 //! Java's detail rows of a parent MR's seed defines (its document's fields, its flow's transitions) go with the parent,
 //! as `seed-parent-kept`: the journal says which parent was the seed's (excluded as `installed-seed-kept`, or taken as an
 //! installed row, which `copy_reconciled` records), so the children of a parent of Java's own are copied.
@@ -174,17 +175,79 @@ pub(super) fn late<'a>(
     key_maps: &Path,
 ) -> (Vec<Mapping>, impl Mapper + 'a) {
     let mut mappings: Vec<_> = tables::LATE.iter().map(primary).collect();
+    let links = tables::LATE.iter().filter(|t| !t.links.is_empty());
+    mappings.extend(links.map(|t| pass(t, "links", t.links)));
     let later = tables::EARLY.iter().filter(|t| !t.later.is_empty());
     mappings.extend(later.map(|t| pass(t, "later", t.later)));
+    mappings.extend(tables::FILLED.iter().map(|t| pass(t, FILLED, t.later)));
     (
         mappings,
         Copy::new(defs, installed, crypt, Some(key_maps.to_path_buf()), all()),
     )
 }
 
+/// The suffix of a pass that fills a reference of another set's row ([`tables::FILLED`]).
+const FILLED: &str = "filled";
+
+/// A set whose rows name a `financial_account_trans` row before `java-copy-late` writes it: it writes them with the
+/// reference empty, and `java-copy-late` fills it ([`tables::FILLED`]).
+pub(super) fn deferring<M: Mapper>(inner: M) -> impl Mapper {
+    Deferring(inner)
+}
+
+struct Deferring<M>(M);
+
+impl<M: Mapper> Mapper for Deferring<M> {
+    fn preflight(
+        &mut self,
+        mappings: &[Mapping],
+        source: &mut dyn SnapshotSource,
+        journal: &mut Journal,
+        limit: usize,
+    ) -> Result<(), Error> {
+        self.0.preflight(mappings, source, journal, limit)
+    }
+
+    fn page_limit(&self, mapping: &Mapping, limit: usize) -> usize {
+        self.0.page_limit(mapping, limit)
+    }
+
+    fn remarks(&self) -> Vec<String> {
+        self.0.remarks()
+    }
+
+    fn finish(&mut self, mapping: &Mapping, journal: &mut Journal) -> Result<(), Error> {
+        self.0.finish(mapping, journal)
+    }
+
+    fn project(
+        &mut self,
+        m: &Mapping,
+        source: &ValueMap,
+        assigned: Option<&[Value]>,
+        journal: &Journal,
+    ) -> Result<Outcome, Error> {
+        let mut outcome = self.0.project(m, source, assigned, journal)?;
+        if let Outcome::Write { row, .. } = &mut outcome {
+            for t in tables::FILLED.iter().filter(|t| t.entity == m.entity) {
+                for field in words(t.later).map(super::shared::camel) {
+                    if row.contains_key(&field) {
+                        row.insert(field, Value::Null);
+                    }
+                }
+            }
+        }
+        Ok(outcome)
+    }
+}
+
 /// Every table of the reviewed list.
 fn all() -> Vec<&'static Copied> {
-    tables::EARLY.iter().chain(&tables::LATE).collect()
+    tables::EARLY
+        .iter()
+        .chain(&tables::LATE)
+        .chain(&tables::FILLED)
+        .collect()
 }
 
 fn primary(t: &Copied) -> Mapping {
@@ -499,9 +562,9 @@ impl<'a> Copy<'a> {
         Ok(found)
     }
 
-    /// What the parent a [`Seed::Kept`] detail row names says of it: excluded with the parent when MR's seed defines that
-    /// (this set excluded it as `installed-seed-kept` or `seed-parent-kept`, or took it as the installed row; or it is not
-    /// in the source and the target installed it), waiting when the parent failed or waits, and `None` to copy it.
+    /// What the parent a [`Seed::Kept`] detail row names says of it: excluded with the parent when MR's seed defines
+    /// that (this set excluded it as `installed-seed-kept` or `seed-parent-kept`, or took it as the installed row; or it
+    /// is not in the source and the target installed it), waiting when the parent failed or waits, `None` to copy it.
     fn parent(&self, plan: &Plan, source: &ValueMap, journal: &Journal) -> Result<Option<Outcome>, Error> {
         let mut parts = words(plan.copied.parent);
         let Some(entity) = parts.next() else {
@@ -647,6 +710,31 @@ impl<'a> Copy<'a> {
         }
         if row.len() == plan.keys.len() {
             return Ok(Outcome::Excluded("no-links"));
+        }
+        // another set's row: filled where the target holds it, else it waits for that set
+        if m.name.ends_with(FILLED) {
+            let mut found = false;
+            self.installed.rows(
+                plan.copied.entity,
+                &plan.keys,
+                Some((&plan.keys[0], &key[0])),
+                &mut |saved| {
+                    found |= plan
+                        .keys
+                        .iter()
+                        .zip(&key)
+                        .all(|(name, part)| same_value(&saved[name], part));
+                    Ok(())
+                },
+            )?;
+            return Ok(if found {
+                Outcome::Write { key, row }
+            } else {
+                Outcome::Blocked {
+                    mapping: m.table.name.clone(),
+                    key,
+                }
+            });
         }
         // the rows the first copy wrote, in this journal or in java-copy's
         let conn = self.first.as_ref().unwrap_or(&journal.conn);
@@ -829,8 +917,19 @@ impl Copy<'_> {
         if m.name == ACCOUNT {
             self.account(&mut row);
         }
-        // an earlier attempt of this set: the writer compares it with what it left
-        if assigned.is_none() {
+        // An earlier write of this row on this target, interrupted or refused after it committed: the writer compares
+        // it with what it left. A key the map holds from another target is no attempt here: the row is looked up as any.
+        let attempted = assigned.is_some()
+            && journal
+                .conn
+                .query_row(
+                    "SELECT EXISTS(SELECT 1 FROM outcome WHERE target=?1 AND mapping=?2 AND source_key=?3
+                    AND (state='pending' OR (state='failed' AND reason='target-write-refused')))",
+                    params![journal.target, m.name, encode(&m.table.key(source)?)?],
+                    |r| r.get::<_, bool>(0),
+                )
+                .map_err(db)?;
+        if !attempted {
             match self.installed(plan, &key, &row)? {
                 Some((_, true)) => {
                     journal
@@ -863,8 +962,10 @@ impl Copy<'_> {
                 }
             }
         }
+        // given empty, not left out: a field left out takes its default (Party's ownerPartyId is _NA_), which the pass
+        // would then find in the way, while one a trusted snapshot gives empty stays so
         for name in &plan.deferred {
-            row.shift_remove(name);
+            row.insert(name.clone(), Value::Null);
         }
         let key = plan
             .keys

@@ -16,7 +16,8 @@
 //! every start, so a resume cannot mistake a previously imported role for source evidence.
 use super::{
     db,
-    shared::{primary, project_columns, table, Pages},
+    overlap::Installed,
+    shared::{camel, primary, project_columns, same_value, table, Pages},
     Journal, Mapper, Mapping, Outcome, SnapshotSource, Table,
 };
 use moqui_lib::{
@@ -25,9 +26,10 @@ use moqui_lib::{
 };
 use rusqlite::{params, Connection, OptionalExtension};
 
-struct Owners(i64);
+/// The cutoff in microseconds, and the target, whose installed rows (a holiday calendar both seed) are taken as theirs.
+struct Owners<'a>(i64, &'a dyn Installed);
 
-pub(super) fn prepare(as_of_us: i64) -> (Vec<Mapping>, impl Mapper) {
+pub(super) fn prepare(as_of_us: i64, installed: &dyn Installed) -> (Vec<Mapping>, impl Mapper + '_) {
     let mappings = [
         ("mantle.work.effort.WorkEffort", table("work_effort", "work_effort_id",
             "universal_id source_reference_id parent_work_effort_id root_work_effort_id work_effort_type_enum_id purpose_enum_id visibility_enum_id resolution_enum_id work_type_enum_id owner_party_id product_store_id status_id status_flow_id priority send_notification_email percent_complete revision_number work_effort_name description location facility_id info_url shipment_method_enum_id estimated_start_date estimated_completion_date actual_start_date actual_completion_date recur_start_cron recur_limit recur_end_date all_day_start all_day_end estimated_work_time estimated_setup_time remaining_work_time actual_work_time actual_setup_time total_time_allowed estimated_work_duration actual_work_duration actual_break_duration time_uom_id actual_cost actual_client_cost total_client_cost_allowed cost_uom_id last_updated_stamp")),
@@ -70,7 +72,7 @@ pub(super) fn prepare(as_of_us: i64) -> (Vec<Mapping>, impl Mapper) {
         ("mantle.product.subscription.Subscription", table("subscription", "subscription_id",
             "subscription_type_enum_id subscription_resource_id subscriber_party_id deliver_to_contact_mech_id order_id order_item_seq_id product_id external_subscription_id resource_instance_id description from_date thru_date purchase_from_date purchase_thru_date available_time available_time_uom_id use_time use_time_uom_id use_count_limit last_updated_stamp")),
     ].into_iter().map(|(entity, table)| primary(entity, table)).collect();
-    (mappings, Owners(as_of_us))
+    (mappings, Owners(as_of_us, installed))
 }
 
 pub(super) fn evidence() -> Vec<Table> {
@@ -148,7 +150,7 @@ pub(super) fn index(
     tx.commit().map_err(db)
 }
 
-impl Mapper for Owners {
+impl Mapper for Owners<'_> {
     fn preflight(
         &mut self,
         _: &[Mapping],
@@ -303,11 +305,43 @@ impl Mapper for Owners {
             return Ok(Outcome::Failed("owner_unknown"));
         }
         row.insert("organizationPartyId".into(), owner.map_or(Value::Null, Value::string));
-        Ok(Outcome::Write {
-            key: m.table.key(source)?,
-            row,
-        })
+        let key = m.table.key(source)?;
+        // a record the target installed (Mantle and Java seed the same holidays) is the same one, or for review
+        match installed_same(self.1, m, &key, &row)? {
+            Some(true) => Ok(Outcome::Reconciled(key)),
+            Some(false) => Ok(Outcome::Failed("installed-row-differs")),
+            None => Ok(Outcome::Write { key, row }),
+        }
     }
+}
+
+/// The target's row of the source key, when it has one: the same as `row` in each of its fields (blank as none, a number
+/// by value), stamps aside, or not.
+fn installed_same(
+    installed: &dyn Installed,
+    m: &Mapping,
+    key: &[Value],
+    row: &ValueMap,
+) -> Result<Option<bool>, Error> {
+    let keys: Vec<String> = m.table.key.iter().map(|part| camel(part)).collect();
+    let fields: Vec<String> = row
+        .keys()
+        .filter(|name| !matches!(name.as_str(), "lastUpdatedStamp" | "createdStamp"))
+        .cloned()
+        .collect();
+    let blank = |v: &Value| v.is_null() || v.as_str().is_some_and(str::is_empty);
+    let mut found = None;
+    installed.rows(&m.entity, &fields, Some((&keys[0], &key[0])), &mut |saved| {
+        if keys.iter().zip(key).all(|(name, part)| same_value(&saved[name], part)) {
+            let same = |name: &String| {
+                let (a, b) = (&saved[name], &row[name]);
+                (blank(a) && blank(b)) || same_value(a, b)
+            };
+            found = Some(fields.iter().all(same));
+        }
+        Ok(())
+    })?;
+    Ok(found)
 }
 
 // No source party ID can contain a NUL. Never store this marker in an entity or diagnostic.

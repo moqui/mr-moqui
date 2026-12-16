@@ -32,10 +32,56 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import binary as build  # noqa: E402
 from dispositions import classify  # noqa: E402
+import xml.etree.ElementTree as ET  # noqa: E402
+
+
+def snake(name):
+    return re.sub(r"(?<!^)([A-Z])", r"_\1", name).lower()
+
+
+def target_model(components):
+    """What the comparison of the two targets reads of their entity definitions: the sealed columns of each table
+    (`encrypt="true"`: the ciphertext is random on each target, so the digest takes whether each holds a value; the
+    importer's tests check a value opens again) and the tables of runtime entities (`runtime="true"`, R19: cluster
+    and session state each target keeps on its own, left out)."""
+    roots = []
+    for component in components:
+        base = ROOT / "runtime/components" / component
+        roots += [base] if (base / "component.xml").is_file() else [d for d in sorted(base.iterdir()) if d.is_dir()]
+    tables, sealed, runtime = {}, {}, set()
+    extensions = []
+    for root in roots:
+        for path in sorted((root / "entity").rglob("*.xml")) if (root / "entity").is_dir() else []:
+            try:
+                top = ET.parse(path).getroot()
+            except ET.ParseError:
+                continue
+            for node in top:
+                name = (node.get("package") or "") + "." + (node.get("entity-name") or "")
+                if node.tag == "entity":
+                    table = (node.get("table-name") or snake(node.get("entity-name") or "")).lower()
+                    tables[name] = table
+                    if node.get("runtime") == "true":
+                        runtime.add(table)
+                if node.tag in ("entity", "extend-entity"):
+                    extensions.append((name, node))
+    for name, node in extensions:
+        table = tables.get(name)
+        for field in node.findall("field") if table else []:
+            if field.get("encrypt") == "true":
+                column = (field.get("column-name") or snake(field.get("name") or "")).lower()
+                sealed.setdefault(table, []).append(column)
+    return sealed, sorted(runtime)
 
 # Columns a target fills on its own, left out of the comparison of the two targets, by table: the content store's key
-# of a blob, random on each target (the blob's id is its digest, which is compared).
-OWN_COLUMNS = {"content_blob": ["storage_key"], "content_blob_chunk": ["storage_key"]}
+# of a blob, random on each target, and when it stored it (the blob's id is its digest, which is compared, and its
+# chunks' bytes are).
+# A payment's version stamp, too: Payment is optimistic-locked, and java-copy-late's fill of its reference to a
+# financial account transaction (create-only, so written after the payment) advances the stamp to the time of the fill,
+# as every update of a versioned row does; its other columns are compared.
+OWN_COLUMNS = {"content_blob": ["storage_key", "created_date", "last_updated_stamp"],
+               "content_blob_chunk": ["storage_key", "last_updated_stamp"],
+               "payment": ["last_updated_stamp"]}
 # Rows each target writes on its own: the operator's account, which each sign-in updates.
 OWN_ROWS = {"user_account": "user_id <> 'IMPORT_OPERATOR'"}
 # The stamps a load gives a row, left out only where a seed load is compared with itself (the seed reload).
@@ -178,6 +224,7 @@ class Rehearsal:
         self.times = {}
         self.space = {"peak": 0}
         self.failures = []
+        self.model = target_model(self.components())
         self.started = time.monotonic()
         self.result = {"work": str(self.work)}
         self.source_data = self.work / "source"
@@ -225,20 +272,28 @@ class Rehearsal:
     def digests(self, data, database, stamps):
         """Each table's row count and an order-independent digest of its rows in constant memory: the sums of two
         64-bit parts of each row's md5. Every column counts but those OWN_COLUMNS names, and, without `stamps`, STAMPS;
-        OWN_ROWS are left out."""
+        OWN_ROWS and the runtime entities' tables are left out, and a sealed column counts by whether it holds a value
+        (target_model)."""
         own = json.dumps({t: c + ([] if stamps else STAMPS) for t, c in OWN_COLUMNS.items()})
         default = json.dumps([] if stamps else STAMPS)
         rows = json.dumps(OWN_ROWS)
-        sql = f"""DO $rehearsal$ DECLARE r record; n bigint; a numeric; b numeric; drop_cols text[]; cond text;
-            own jsonb := '{own}'; rows jsonb := $j${rows}$j$; BEGIN
+        sealed, runtime = self.model
+        sealed, runtime = json.dumps(sealed), json.dumps(runtime)
+        sql = f"""DO $rehearsal$ DECLARE r record; n bigint; a numeric; b numeric; drop_cols text[]; seal_cols text[];
+            cond text; own jsonb := '{own}'; rows jsonb := $j${rows}$j$; sealed jsonb := $j${sealed}$j$;
+            runtime jsonb := $j${runtime}$j$; BEGIN
             FOR r IN SELECT schemaname, tablename FROM pg_tables
                 WHERE schemaname NOT IN ('pg_catalog', 'information_schema') ORDER BY 1, 2 LOOP
+              CONTINUE WHEN runtime ? r.tablename;
               drop_cols := ARRAY(SELECT jsonb_array_elements_text(coalesce(own -> r.tablename, '{default}'::jsonb)));
+              seal_cols := ARRAY(SELECT jsonb_array_elements_text(coalesce(sealed -> r.tablename, '[]'::jsonb)));
+              drop_cols := drop_cols || seal_cols;
               cond := coalesce(rows ->> r.tablename, 'true');
               EXECUTE format('SELECT count(*), coalesce(sum((''x'' || substr(h, 1, 16))::bit(64)::bigint::numeric), 0),
                   coalesce(sum((''x'' || substr(h, 17, 16))::bit(64)::bigint::numeric), 0)
-                FROM (SELECT md5((to_jsonb(t) - $1)::text) AS h FROM %I.%I t WHERE %s) s',
-                r.schemaname, r.tablename, cond) USING drop_cols INTO n, a, b;
+                FROM (SELECT md5(((to_jsonb(t) - $1) || (SELECT coalesce(jsonb_object_agg(c, (to_jsonb(t) ->> c)
+                  IS NOT NULL), ''{{}}''::jsonb) FROM unnest($2) c))::text) AS h FROM %I.%I t WHERE %s) s',
+                r.schemaname, r.tablename, cond) USING drop_cols, seal_cols INTO n, a, b;
               RAISE LOG 'DATA %', json_build_array(r.schemaname || '.' || r.tablename, n, a::text || ':' || b::text);
             END LOOP; END $rehearsal$"""
         process = self.postgres(data, database, "SET timezone='UTC';\n\n" + sql + ";\n\n")
@@ -487,11 +542,14 @@ class Rehearsal:
     def operator(self):
         self.password = secrets.token_hex(20)
         operator = self.work / "operator.xml"
-        # A synthetic operator of the disposable targets: ADMIN, and every entity for the sets to write and read.
+        # A synthetic operator of the disposable targets: ADMIN, ADMIN_ADV for its DATABASE_ADMIN (a template, as an email
+        # template's subject or a remote's URL, is written only by one who has it), and every entity for the sets to
+        # write and read.
         operator.write_text(f"""<entity-facade-xml type="install">
     <moqui.security.UserAccount userId="IMPORT_OPERATOR" username="operator" userFullName="Import operator"
         currentPassword="{hashlib.sha1(self.password.encode()).hexdigest()}" passwordHashType="SHA" locale="en_US" timeZone="UTC"/>
     <moqui.security.UserGroupMember userGroupMemberId="RehearsalOperator" userGroupId="ADMIN" userId="IMPORT_OPERATOR" fromDate="1265184000000"/>
+    <moqui.security.UserGroupMember userGroupMemberId="RehearsalOperatorAdv" userGroupId="ADMIN_ADV" userId="IMPORT_OPERATOR" fromDate="1265184000000"/>
     <moqui.security.UserGroup userGroupId="ImportMapping" description="Offline mapping operator"/>
     <moqui.security.UserGroupMember userGroupMemberId="RehearsalOperatorScope" userGroupId="ImportMapping" userId="IMPORT_OPERATOR" fromDate="1265184000000"/>
     <moqui.security.ArtifactGroup artifactGroupId="RehearsalEntities" description="Every entity, for the import rehearsal"/>
@@ -893,7 +951,10 @@ class Rehearsal:
             w("")
         w("## The two targets\n")
         w("The second target starts as a copy of the first's seeded database; every column is compared, stamps too, but "
-          "a blob's storage key and the operator's account.\n")
+          "a blob's storage key and the time the store took it, a payment's version stamp (a later pass advances it), "
+          "and the operator's account; a sealed field counts by "
+          "whether it holds a value (its ciphertext is random on each target), and a runtime entity's table is left "
+          "out.\n")
         w(f"{len(comparison['changed'])} tables changed by the import; "
           f"{'all alike on both targets' if not comparison['differs'] else 'differing: ' + ', '.join(comparison['differs'])}.")
         for name, tables in changed_by_seed.items():

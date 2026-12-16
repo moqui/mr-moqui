@@ -180,7 +180,7 @@ financial_account	mantle-udm	0	fin_account_id	0	copy	-	-	--set java-copy
 financial_account_auth	mantle-udm	0	fin_account_auth_id	0	copy	-	-	--set java-copy
 financial_account_party	mantle-udm	0	fin_account_id,party_id,role_type_id,from_date	0	exclude	-	-	K1 retired, empty source
 financial_account_reason_gl_account	mantle-udm	8	reason_enum_id,organization_party_id	0	copy	-	-	--set java-copy
-financial_account_trans	mantle-udm	0	fin_account_trans_id	0	copy	-	-	--set java-copy
+financial_account_trans	mantle-udm	0	fin_account_trans_id	0	copy	-	-	--set java-copy-late
 financial_account_type	mantle-udm	9	fin_account_type_id	0	copy	-	-	--set java-copy
 financial_account_type_gl_account	mantle-udm	6	fin_account_type_id,organization_party_id	0	copy	-	-	--set java-copy
 foo	framework	0	foo_id	0	exclude	-	-	no set reads it

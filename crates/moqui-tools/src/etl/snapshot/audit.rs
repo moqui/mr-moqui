@@ -66,10 +66,9 @@ pub(super) const MOVED: &[(&str, &[&str])] = &[
     ),
     ("java-product-dimensions", &["product_dimension"]),
     ("java-classifications", &["party_classification_appl"]),
+    // the contact consent set reads the same rows into PartyConsent and moves none: their audit history keeps
+    // java-party-contacts' keys, and its journal's mapping of the table is no route (audit_tests' READS)
     ("java-party-contacts", &["party_contact_mech"]),
-    // the contact consent set reads the same rows into PartyConsent; their audit history keeps java-party-contacts' keys
-    // (the first entry of a table is the one the audit translates by)
-    ("java-contact-consent", &["party_contact_mech"]),
     (
         "java-facility-links",
         &["facility_group_member", "facility_contact_mech", "facility_party"],
@@ -212,6 +211,10 @@ pub(super) const MOVED: &[(&str, &[&str])] = &[
         ],
     ),
 ];
+
+/// The tables a set reads into rows of its own while another set moves them, by set: its journal's mapping of the table
+/// is no route of the table's history.
+pub(super) const READS: &[(&str, &str)] = &[("java-contact-consent", "party_contact_mech")];
 
 /// In place of a verification code, which is never copied. The change and who made it are.
 const WITHHELD: &str = "_VALUE_NOT_IMPORTED_";
@@ -403,7 +406,14 @@ impl Audit<'_> {
         }
         let (_, _, planned): (String, String, Vec<Planned>) =
             serde_json::from_str(&plan).map_err(|_| Error::new(format!("The key map {name} has no mapping list")))?;
-        let moved = |table: &str| MOVED.iter().any(|(_, tables)| tables.contains(&table));
+        // a set that only reads a table another set moves is no route of its history ([`READS`])
+        let of_set = |name: &str| {
+            revision
+                .strip_prefix(name)
+                .is_some_and(|rest| rest.is_empty() || rest.starts_with('-'))
+        };
+        let reads = |table: &str| READS.iter().any(|(name, read)| *read == table && of_set(name));
+        let moved = |table: &str| MOVED.iter().any(|(_, tables)| tables.contains(&table)) && !reads(table);
         if !planned.iter().any(|(_, _, table, ..)| moved(table)) {
             return Ok(());
         }

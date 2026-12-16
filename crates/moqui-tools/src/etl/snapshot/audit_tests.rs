@@ -572,7 +572,54 @@ fn every_table_of_the_registry_is_listed_as_moved_or_keeps_its_keys() {
                 .chain(&copy::tables::LATE)
                 .any(|t| t.table == table);
             let kept = KEPT.split_whitespace().any(|kept| kept == table) || copied;
-            assert!(moved != kept, "{} {table}", def.name);
+            // a set that reads a table another set moves, into rows of its own, and moves none of it
+            let reads = audit::READS.contains(&(def.name, table));
+            assert!(!(reads && moved), "{} {table} is read, not moved", def.name);
+            assert!(reads || moved != kept, "{} {table}", def.name);
         }
     }
+}
+
+/// The audit reads the journals of the party contacts and of the contact consent beside each other: the consent set
+/// reads party_contact_mech but moves none of it, so only java-party-contacts' map is its route.
+#[test]
+fn a_set_that_reads_a_moved_table_is_not_a_second_route_of_its_history() {
+    let facade = moqui_core::testing::open();
+    let folder = Folder::new();
+    let schema = super::schema_tests::java_schema();
+    let source = || MemorySource::new(schema.iter().map(|t| (t.clone(), Vec::new())).collect());
+    for name in ["java-party-contacts", "java-contact-consent"] {
+        let def = SETS.iter().find(|def| def.name == name).unwrap();
+        let (set, _) = def
+            .prepare(Inputs {
+                snapshot: "frozen",
+                target: &facade,
+                source: &mut source(),
+                page_size: 8,
+                crypt: None,
+                owner_as_of: None,
+                content_index: None,
+                key_maps: None,
+            })
+            .unwrap();
+        Journal::open(&folder.0.join(format!("{name}.db")), &set, "t", "fixture", true).unwrap();
+    }
+    let (mappings, mut mapper) = audit::prepare(&facade, None, &folder.0).unwrap();
+    let def = SETS.iter().find(|def| def.name == "java-audit").unwrap();
+    let set = Set {
+        snapshot: "frozen".into(),
+        revision: def.revision.into(),
+        mappings,
+    };
+    let mut j = Journal::open(&folder.0.join("java-audit.db"), &set, "t", "fixture", true).unwrap();
+    run(
+        &set,
+        &mut source(),
+        &mut j,
+        &mut mapper,
+        &mut Sink::default(),
+        8,
+        |_| Ok(()),
+    )
+    .unwrap();
 }
