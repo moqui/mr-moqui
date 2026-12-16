@@ -61,6 +61,10 @@ fn table() -> Vec<(&'static str, Does)> {
         ),
         ("browser", Does::Elsewhere("a presenter's own, in a call")),
         (
+            "call_screen",
+            Does::Elsewhere("a call's member's own: it takes one picture and changes nothing"),
+        ),
+        (
             "page",
             Does::Elsewhere("it reads, points and goes in the user's own page: moqui-llm run/page_tests.rs"),
         ),

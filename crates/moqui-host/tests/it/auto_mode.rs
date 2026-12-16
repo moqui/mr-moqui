@@ -51,6 +51,7 @@ fn table() -> Vec<(&'static str, Does)> {
         ("artifact", reads()),
         ("ask", reads()),
         ("browser", reads()),
+        ("call_screen", reads()),
         ("page", reads()),
         ("check", reads()),
         ("data", reads()),
