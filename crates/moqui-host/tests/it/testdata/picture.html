@@ -1,0 +1,54 @@
+<!doctype html>
+<html><head><title>Fixture</title><style>
+  body { margin: 0; font: 16px sans-serif; color: #000; background: #fff; }
+  .q-header { position: fixed; top: 0; left: 0; right: 0; height: 40px; background: #f00; }
+  #m-canvas { padding-top: 40px; height: 1400px; position: relative; }
+  .at { position: absolute; width: 150px; height: 50px; left: 10px; }
+  .red { background: #f00; color: #f00; }
+  .ok { background: #0a0; color: #fff; }
+  .slow { transition: all 5s; visibility: visible; }
+</style></head><body>
+<!-- every kind of what may not go to AI is pure red, and what may be seen is green -->
+<div id="apps-root"><div class="q-header">A frame</div><div id="m-canvas">
+  <div class="at ok" style="top: 50px" id="seen">Seen</div>
+  <div data-ai-opt-out="section" style="display: contents"><div class="at red slow" style="top: 110px; visibility: visible !important" id="section">A section</div><b class="red">loose text</b></div>
+  <div data-ai-opt-out="field" data-ai-field="ssn" style="display: contents"><label class="q-field at red" style="top: 170px"><input class="red" name="ssn" value="123"></label></div>
+  <label class="q-field at red" style="top: 230px" id="password"><span class="q-field__label">Password</span><input class="red" type="password" value="abc"></label>
+  <label class="q-field at red" style="top: 290px"><span class="q-field__label">API key</span><input class="red" name="apiKey" value="abc"><b class="red">chosen</b></label>
+  <p class="at red" style="top: 350px; margin: 0">Access token: abc123def</p>
+  <div class="at red" style="top: 410px" data-assist-self="terminal">A terminal</div>
+  <div class="at red" style="top: 470px" data-assist-self="assist">Assist</div>
+  <iframe class="at red" style="top: 530px; border: 0" srcdoc="<body style='background:#f00'>"></iframe>
+  <div class="at" style="top: 590px" id="host"></div>
+  <canvas class="at" style="top: 650px" id="chart" width="150" height="50"></canvas>
+  <div id="late"></div>
+  <div class="at ok" style="top: 1300px" id="far" role="button">Far down</div>
+</div></div>
+<div class="q-menu" id="menu" style="position: fixed; left: 300px; top: 60px; width: 150px; height: 50px; background: #f00">An option</div>
+<div class="q-dialog" id="stray" style="position: fixed; left: 300px; top: 160px; width: 150px; height: 50px; background: #f00">Of no one</div>
+<div style="position: fixed; left: 300px; top: 260px; width: 150px; height: 50px; background: #f00" class="q-notification">A notice</div>
+<script>
+  const el = (id) => document.getElementById(id);
+  el("host").attachShadow({ mode: "open" }).innerHTML = '<div style="background:#f00;height:50px" data-ai-opt-out="section">In a shadow</div>';
+  const paint = el("chart").getContext("2d"); paint.fillStyle = "#00f"; paint.fillRect(0, 0, 150, 50);
+  // the page goes on changing: something to be kept comes and goes all the time, as does a part no one looked at
+  setInterval(() => { el("late").innerHTML = '<div class="at red" style="left:170px;top:110px" data-ai-opt-out="section">late</div><div class="at" style="left:170px;top:170px;background:#f00" data-ai-opt-out="field">' + Date.now() + "</div>"; }, 7);
+</script>
+<script>
+  // what js/WebrootAssistPage.js asks of js/WebrootAssist.js, which needs the whole client
+  window.moqui = { assist: { secretFields: () => null, isSecret: (name) => /password|secret|token|apikey/i.test(name), openDialogs: () => [] } };
+</script>
+<script src="/js/WebrootAssistPage.js"></script>
+<script>
+  // the page's client as far as the reader asks: what Vue knows of the menu (made in the confidential field) and the screen
+  const field = document.querySelector("[data-ai-field]");
+  moqui.assist.vm = {
+    $: { subTree: { shapeFlag: 64, el: field.firstChild, children: [{ el: el("menu") }] } },
+    appRootPath: "", currentPath: location.pathname, currentPathList: ["x"], activeSubscreens: [{ pathName: "x" }],
+    loading: 0, currentLoadRequest: null, menuLoadGeneration: 0, menuAnswered: 0, ScreenTitle: "Fixture",
+    assistReach: ["m-canvas"], activeContainers: {}
+  };
+  if (location.search === "?whole") el("m-canvas").setAttribute("data-ai-opt-out", "screen");
+  if (location.search === "?broken") moqui.assist.page = null;
+</script>
+</body></html>

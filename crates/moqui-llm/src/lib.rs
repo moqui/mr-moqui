@@ -46,6 +46,7 @@ pub mod local;
 pub mod mcp;
 pub mod memory;
 pub mod name;
+pub mod picture;
 pub mod presenter;
 pub mod prompt;
 pub mod provider;

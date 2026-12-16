@@ -24,6 +24,7 @@
 
 pub(crate) mod axtree;
 pub(crate) mod overlay;
+pub mod picture;
 pub mod protocol;
 pub(crate) mod proxy;
 pub(crate) mod session;
@@ -166,6 +167,8 @@ pub struct Worker {
     /// `ok`, or why sessions are refused.
     sandbox: String,
     sessions: Mutex<Slots>,
+    /// The pictures taken at once, beside the sessions.
+    pictures: tokio::sync::Semaphore,
 }
 
 #[derive(Default)]
@@ -201,6 +204,7 @@ impl Worker {
             binary,
             sandbox,
             sessions: Mutex::new(Slots::default()),
+            pictures: tokio::sync::Semaphore::new(picture::AT_ONCE),
         })
     }
 
@@ -254,6 +258,16 @@ impl Worker {
             }
             Err(err) => Err(("failed", err.to_string())),
         }
+    }
+
+    /// A picture of a page as its user.
+    async fn picture(&self, message: &Value) -> session::Answer {
+        if self.sandbox != "ok" {
+            return Err(("sandbox", self.sandbox.clone()));
+        }
+        let binary = self.binary.clone().map_err(|why| ("sandbox", why))?;
+        let _permit = picture::turn(&self.pictures).await?;
+        picture::take(&binary, &self.options.temp, message).await
     }
 
     fn session(&self, id: &str) -> Option<Arc<Session>> {
@@ -481,6 +495,10 @@ async fn handle(
                 }
             }
         }
+        "picture" => match worker.picture(&message).await {
+            Ok(answer) => protocol::answer(&id, answer),
+            Err((error, why)) => refusal(&id, error, &why),
+        },
         "command" if !lock(owned).contains(&session_id) => refusal(&id, "notFound", "no such session here"),
         "command" => match worker.session(&session_id) {
             None => refusal(&id, "notFound", "no such session here"),

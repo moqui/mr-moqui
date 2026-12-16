@@ -152,6 +152,7 @@ impl BrowserSessions for FakeBrowser {
             stage.url = format!("https://localhost:8443{url}");
         }
         Ok(BrowserAnswer {
+            picture: None,
             text: format!("[e1] button \"Save\"\n{}", stage.url),
             url: stage.url.clone(),
             title: "Thing".to_string(),

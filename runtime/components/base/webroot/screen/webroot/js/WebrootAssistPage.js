@@ -926,6 +926,34 @@
         });
     };
 
+    // ---- a picture of the page ----
+
+    // An element as another render of the page has it: its role and name, and which one of those that are alike. elementAt is the
+    // element that has them there, or null.
+    const alike = (role, name) => page.areas().filter((area) => !area.left).flatMap((area) => [area.el].concat(Array.from(area.el.querySelectorAll("*"))))
+        .filter((el) => (roleOf(el) || el.tagName) === role && page.shown(el) && clip(page.nameOf(el, role), MAX_NAME) === name && !closedIn(el));
+    page.placeOf = (el) => {
+        const role = roleOf(el) || el.tagName, name = clip(page.nameOf(el, role), MAX_NAME);
+        return { role, name, nth: Math.max(0, alike(role, name).indexOf(el)) };
+    };
+    page.elementAt = (place) => { const found = alike(String(place.role || ""), String(place.name || "")); return found[Number(place.nth) || 0] || null; };
+    // What the server draws the page again by, to take its picture (crates/moqui-host/src/browser_worker/picture.rs): the window, the
+    // page's place in it, and what the user typed and opened (state, as a turn has it). The one place to hand in a picture that
+    // was taken here instead: image, the name (F12) of one the conversation has.
+    page.view = (p) => {
+        const el = p.ref ? page.elementOf(p.ref) : null;
+        if (p.ref && !el) return { ok: false, problem: "gone" };
+        if (el && page.reader().why(el)) return { ok: false, problem: "closed" };
+        if (el && !page.shown(el)) return { ok: false, problem: "hidden" };
+        const canvas = docOf().getElementById("m-canvas");
+        const quasar = assist.vm && assist.vm.$q;
+        return { ok: true, text: "", elements: 0, view: {
+            width: root.innerWidth, height: root.innerHeight, scale: root.devicePixelRatio || 1, dark: !!(quasar && quasar.dark && quasar.dark.isActive),
+            locale: (root.navigator && root.navigator.language) || "", timeZone: root.Intl ? root.Intl.DateTimeFormat().resolvedOptions().timeZone : "",
+            right: canvas ? Math.max(0, Math.round(root.innerWidth - canvas.getBoundingClientRect().right + (parseFloat(root.getComputedStyle(canvas).paddingRight) || 0))) : 0,
+            scroll: Math.round(root.scrollY || 0), target: el ? page.placeOf(el) : null, state: assist.currentPageState() } };
+    };
+
     // ---- answering the agent ----
 
     // a page.request for this tab, and not from before it was loaded
@@ -945,6 +973,7 @@
     page.act = (p) => {
         const loaded = (ms, then) => page.ready(ms).then((path) => (path ? then() : { ok: false, problem: "loading" }));
         if (p.action === "read") return loaded(READ_WAIT, () => read(p));
+        if (p.action === "screenshot") return loaded(READ_WAIT, () => page.view(p));
         // the user's page is moved and marked only while it follows
         if (!assist.state.followOn) return Promise.resolve({ ok: false, problem: "off" });
         if (p.action === "point") return loaded(READ_WAIT, () => page.point(p.ref, p.label));

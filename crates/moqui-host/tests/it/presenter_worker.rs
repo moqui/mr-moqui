@@ -73,13 +73,23 @@ fn origin() -> (u16, Seen) {
                 log.lock()
                     .unwrap()
                     .push((method, path.clone(), String::from_utf8_lossy(&body).into_owned()));
+                let file = |name: &str| {
+                    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+                    std::fs::read_to_string(root.join(name)).unwrap()
+                };
+                let web = "../../runtime/components/base/webroot/screen/webroot";
+                let (kind, text) = match path.split('?').next().unwrap_or("") {
+                    script if script.starts_with("/js/") => ("text/javascript", file(&format!("{web}{script}"))),
+                    "/qapps/x" => ("text/html", file("tests/it/testdata/picture.html")),
+                    _ => ("text/html", HOME.to_string()),
+                };
                 let answer = if path == "/presenter/signin" {
                     "HTTP/1.1 302 Found\r\nLocation: /home\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
                         .to_string()
                 } else {
                     format!(
-                        "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{HOME}",
-                        HOME.len()
+                        "HTTP/1.1 200 OK\r\nContent-Type: {kind}; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{text}",
+                        text.len()
                     )
                 };
                 let mut stream = stream;
@@ -88,6 +98,15 @@ fn origin() -> (u16, Seen) {
         }
     });
     (port, seen)
+}
+
+/// The picture of an answer.
+fn pixels(answer: &Value) -> image::RgbImage {
+    use base64::Engine as _;
+    let png = base64::engine::general_purpose::STANDARD
+        .decode(answer["png"].as_str().unwrap())
+        .unwrap();
+    image::load_from_memory(&png).unwrap().to_rgb8()
 }
 
 type Socket = tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
@@ -257,6 +276,38 @@ fn a_session_signs_in_reads_types_clicks_and_refuses_secrets_and_the_web() {
         assert_eq!(upload["ok"], true, "{upload}");
         assert!(upload["text"].as_str().unwrap().contains("uploads nothing"), "{upload}");
 
+        // a picture: not of a page that cannot say what of it may be shown; of one that can, with that covered, and the page
+        // the call watches is as it was after
+        let shot = |full: bool| command(json!({ "action": "screenshot", "full": full, "side": 1568 }));
+        let untold = ask(&mut socket, &mut id, shot(false)).await;
+        assert_eq!(untold["error"], "refused", "{untold}");
+        let open = command(json!({ "action": "open", "url": "/qapps/x" }));
+        assert_eq!(ask(&mut socket, &mut id, open).await["ok"], true);
+        let seen_part = ask(&mut socket, &mut id, shot(false)).await;
+        assert_eq!(seen_part["ok"], true, "{seen_part}");
+        assert!(
+            seen_part["text"].as_str().unwrap().contains("kept from agents: "),
+            "{}",
+            seen_part["text"]
+        );
+        let part = pixels(&seen_part);
+        assert_eq!((part.width(), part.height()), (1024, 768));
+        assert_eq!(
+            part.get_pixel(500, 20).0,
+            [255, 0, 0],
+            "the page's frame may be seen, as its text is read"
+        );
+        assert_eq!(part.get_pixel(80, 255).0, [0xc7, 0xcc, 0xd4], "a password may not");
+        let whole = pixels(&ask(&mut socket, &mut id, shot(true)).await);
+        assert_eq!((whole.width(), whole.height()), (1024, 1440));
+        let after = ask(
+            &mut socket,
+            &mut id,
+            command(json!({ "action": "find", "text": "Far down" })),
+        )
+        .await;
+        assert_eq!(after["ok"], true, "{after}");
+
         let stale = ask(
             &mut socket,
             &mut id,
@@ -288,4 +339,95 @@ fn a_session_signs_in_reads_types_clicks_and_refuses_secrets_and_the_web() {
         assert_eq!(gone["error"], "notFound");
         let _ = std::fs::remove_dir_all(&temp);
     });
+}
+
+/// The picture of a page as its user: the key goes once in a POST, only what may go to AI is in it, every other part is
+/// one flat color, and there is no picture when that cannot be told or the page is kept as a whole.
+#[test]
+fn a_picture_of_a_page_shows_only_what_may_go_to_ai() {
+    let Ok(binary) = moqui_host::chromium::find_worker_browser("") else {
+        eprintln!("no Chromium binary; skipped the picture test");
+        return;
+    };
+    let (port, seen) = origin();
+    let temp = std::env::temp_dir().join(format!("moqui-picture-test-{}", std::process::id()));
+    std::fs::create_dir_all(&temp).unwrap();
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let take = |home: &str, view: Value| {
+        let message = json!({
+            "size": {"width": 800, "height": 720, "scale": 1}, "origins": [format!("http://127.0.0.1:{port}")],
+            "signIn": {"path": "/presenter/signin", "key": "K2"}, "home": home, "view": view, "side": 1568,
+        });
+        runtime.block_on(moqui_host::browser_worker::picture::take(&binary, &temp, &message))
+    };
+    let taken = match take(
+        "/qapps/x",
+        json!({"dark": false, "locale": "es-MX", "timeZone": "America/Denver"}),
+    ) {
+        Ok(taken) => taken,
+        Err((_, why)) if why.contains("sandbox") || why.contains("did not answer") => {
+            eprintln!("Chromium does not run here: {why}; skipped the picture test");
+            return;
+        }
+        Err(other) => panic!("{other:?}"),
+    };
+    let shot = pixels(&taken);
+    if let Some(dir) = std::env::var_os("MOQUI_PICTURE_DIR") {
+        shot.save(std::path::Path::new(&dir).join("h-fixture.png")).unwrap();
+    }
+    assert_eq!(taken["title"], "Fixture");
+    // below the header, whose place is left out of the picture with no dialog that may be seen
+    assert_eq!((shot.width(), shot.height()), (800, 680), "{:?}", taken["left"]);
+    let red = shot.pixels().filter(|p| p[0] > 120 && p[1] < 110 && p[2] < 110).count();
+    assert_eq!(red, 0, "what is kept from AI shows");
+    let count = |color: [u8; 3]| shot.pixels().filter(|p| p.0 == color).count();
+    assert!(count([0, 170, 0]) > 5000, "what may be seen does");
+    assert!(count([0, 0, 255]) > 5000, "and a chart");
+    // the place of each is one flat block: the section, the field, the password, the key, the token in text, the frame and
+    // what is in a shadow root
+    for top in [110, 170, 230, 290, 350, 410, 470, 530, 590] {
+        let gray = image::Rgb([0xc7, 0xcc, 0xd4]);
+        for (x, y) in [(20, top + 5), (80, top + 25), (150, top + 45)] {
+            assert_eq!(*shot.get_pixel(x, y - 40), gray, "at {x}, {y}");
+        }
+    }
+    let left = taken["left"].to_string();
+    for part in [
+        "field ssn, kept from AI",
+        "a secret field",
+        "a secret in the text",
+        "a terminal",
+        "a frame",
+    ] {
+        assert!(left.contains(part), "{part} in {left}");
+    }
+    // an element by what it is, on a page that scrolls
+    let far = take(
+        "/qapps/x",
+        json!({"target": {"role": "button", "name": "Far down", "nth": 0}}),
+    )
+    .unwrap();
+    assert_eq!(far["found"], true);
+    let part = pixels(&far);
+    assert!(
+        part.width() < 200 && part.height() < 100,
+        "{} by {}",
+        part.width(),
+        part.height()
+    );
+    assert_eq!(part.get_pixel(part.width() / 2, 20).0, [0, 170, 0]);
+
+    assert_eq!(take("/qapps/x?whole", json!({})).unwrap_err().0, "kept");
+    let (error, why) = take("/qapps/x?broken", json!({})).unwrap_err();
+    assert_eq!(error, "unproved", "{why}");
+    assert!(std::fs::read_dir(&temp).unwrap().next().is_none(), "no profile is left");
+    let _ = std::fs::remove_dir_all(&temp);
+    let seen = seen.lock().unwrap();
+    assert!(seen
+        .iter()
+        .any(|(method, path, body)| method == "POST" && path == "/presenter/signin" && body == "key=K2"));
+    assert!(!seen.iter().any(|(_, path, _)| path.contains("K2")));
 }

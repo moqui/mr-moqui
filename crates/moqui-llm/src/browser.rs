@@ -139,6 +139,13 @@ pub enum BrowserCommand {
     Size {
         size: BrowserSize,
     },
+    /// A picture of the visible part, of the element of a ref, or of the whole page up to a bound (`full`), its long side
+    /// at most `side` pixels.
+    Screenshot {
+        reference: Option<String>,
+        full: bool,
+        side: u32,
+    },
 }
 
 impl BrowserCommand {
@@ -202,6 +209,15 @@ impl BrowserCommand {
                         .ok_or_else(|| format!("size {name} is not a preset or WIDTHxHEIGHT[x2] up to {MAX_SIDE}"))?,
                 }
             }
+            "screenshot" => Self::Screenshot {
+                reference: text("ref").map(str::to_string),
+                full: args.get("full").and_then(Value::as_bool).unwrap_or(false),
+                side: crate::images::side_of(
+                    args.get("side")
+                        .and_then(Value::as_u64)
+                        .and_then(|side| u32::try_from(side).ok()),
+                ),
+            },
             other => return Err(format!("unknown action {other}")),
         })
     }
@@ -249,6 +265,14 @@ impl BrowserCommand {
                 put("action", json!("size"));
                 put("size", json!(format!("{}x{}x{}", size.width, size.height, size.scale)));
             }
+            Self::Screenshot { reference, full, side } => {
+                put("action", json!("screenshot"));
+                if let Some(reference) = reference {
+                    put("ref", json!(reference));
+                }
+                put("full", json!(full));
+                put("side", json!(side));
+            }
         }
         Value::Object(out)
     }
@@ -265,13 +289,14 @@ impl BrowserCommand {
             Self::Forward => "forward",
             Self::Find { .. } => "find",
             Self::Size { .. } => "size",
+            Self::Screenshot { .. } => "screenshot",
         }
     }
 
-    /// An open, an act, a find and a move change what viewers see; a read and a point do not.
+    /// An open, an act, a find and a move change what viewers see; a read, a point and a picture do not.
     #[must_use]
     pub fn moves(&self) -> bool {
-        !matches!(self, Self::Read { .. } | Self::Point { .. })
+        !matches!(self, Self::Read { .. } | Self::Point { .. } | Self::Screenshot { .. })
     }
 }
 
@@ -284,6 +309,8 @@ pub struct BrowserAnswer {
     pub title: String,
     /// The page is one of the server's own origins.
     pub internal: bool,
+    /// The picture of a `screenshot`, a PNG.
+    pub picture: Option<Vec<u8>>,
 }
 
 /// Why a command did not run.

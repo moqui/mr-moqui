@@ -44,6 +44,8 @@ const CHILD_TOKEN_ENV: &str = "MOQUI_PRESENTER_WORKER_TOKEN";
 pub(crate) struct WorkerLink {
     pub(crate) worker_id: String,
     pub(crate) label: String,
+    /// On this machine: what goes over its `ws://` link stays here.
+    near: bool,
     outgoing: mpsc::UnboundedSender<String>,
     pending: Mutex<HashMap<u64, oneshot::Sender<Json>>>,
     next_id: AtomicU64,
@@ -106,6 +108,15 @@ impl Links {
             .filter_map(|link| link.free().map(|free| (free, Arc::clone(link))))
             .max_by_key(|(free, _)| *free)
             .map(|(_, link)| link)
+    }
+
+    /// A worker on this machine whose browser runs, with room for a session or not: for a picture of a page as its user,
+    /// whose sign-in key and picture no link in the clear carries elsewhere.
+    pub(crate) fn near(&self) -> Option<Arc<WorkerLink>> {
+        let live = lock(&self.live);
+        live.values()
+            .find(|link| link.near && lock(&link.room).2 == "ok")
+            .cloned()
     }
 
     /// Why no worker may take a session: none connected, or the first one's sandbox refusal.
@@ -246,6 +257,16 @@ fn start_child(factory: &Arc<ExecutionContextFactory>, presenter: &Arc<Presenter
     }
 }
 
+/// Whether the worker at `url` is reached over loopback.
+fn on_this_machine(url: &str) -> bool {
+    url::Url::parse(url).is_ok_and(|url| match url.host() {
+        Some(url::Host::Domain(name)) => name.eq_ignore_ascii_case("localhost"),
+        Some(url::Host::Ipv4(address)) => address.is_loopback(),
+        Some(url::Host::Ipv6(address)) => address.is_loopback(),
+        None => false,
+    })
+}
+
 fn free_port() -> Option<u16> {
     std::net::TcpListener::bind("127.0.0.1:0")
         .and_then(|listener| listener.local_addr())
@@ -295,6 +316,7 @@ async fn run_link(presenter: &Arc<Presenter>, url: &str, token: &str, label: &st
     let link = Arc::new(WorkerLink {
         worker_id: worker_id.clone(),
         label: label.to_string(),
+        near: on_this_machine(url),
         outgoing,
         pending: Mutex::new(HashMap::new()),
         next_id: AtomicU64::new(1),
