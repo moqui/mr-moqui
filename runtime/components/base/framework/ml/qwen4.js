@@ -50,6 +50,12 @@
 //   are kept, in `parked_mb` with the parked conversations. Without `cache_prefix`, or with `cache_whole` (the
 //   gateway's callers), nothing of another conversation is used, so no caller learns from `cached` or the time what
 //   another's prompt was.
+// - **Images.** A message's content may be a list of parts, `{type: "text", text}` and `{type: "image", image}`, where
+//   `image` is a `Qwen4Image` (`ec.ml.Qwen4`), or what the model's `encode(part)` makes one of. Each takes its tokens in
+//   the prompt (`usage.input` counts them) and its place among them. Two images of a size have the same tokens, so what
+//   a kept conversation or opening shares with a prompt is asked of its context (`common`), which knows its images by
+//   their hashes: never found by the tokens alone, and never a part of an image. A call stopped inside an image keeps
+//   nothing of that prompt.
 // - **Calls stepped together.** The catalog's `batches` setting has the engine share the loaded model among up to
 //   `contexts` sessions, their calls run by `start(model, messages, opts, onToken)` (the prompt rendered and queued on
 //   the call's context, a job given back) and `step(model, jobs)` (a step of every running call: those held to a
@@ -75,6 +81,9 @@ const {given, pick} = C
 // The fewest tokens an opening kept for other conversations saves them, past a shorter one kept: each takes about 66 MB
 // of recurrent state whatever its length.
 const PREFIX_FROM = 1024
+
+// The template's tokens for images and video, which an assistant's own text has no part in.
+const MEDIA = ["<|vision_start|>", "<|vision_end|>", "<|image_pad|>", "<|video_pad|>"]
 
 function file_of(weights, setting, pattern, what) {
     const names = Object.keys(weights.files || {})
@@ -124,13 +133,14 @@ function load(weights, conf) {
         // what its load mapped from the body, which the engine counts held
         mapped_bytes: q.mapped_bytes,
         eos,
+        media: MEDIA,
         context,
         drafts,
         architecture: "qwen4",
         // key -> {key, live, base, slot, parked, used}: on the device in `slot` (live, base), or parked
         // ({live, base, bytes})
         conversations: new Map(),
-        // the openings kept for other conversations: {scope, ids, parked, bytes, used}
+        // the openings kept for other conversations: {scope, length, parked, bytes, used}
         prefixes: [],
         most_prefixes: Math.max(0, Math.floor(pick("prefixes", {}, c, 8))),
         // what the parked conversations and the openings take
@@ -213,24 +223,69 @@ function drop_prefix(model, prefix) {
     model.parked_bytes -= prefix.bytes
 }
 
-// The longest kept opening of `scope` that the prompt `ids` starts with and goes past, or null.
-function find_prefix(model, scope, ids) {
+// The messages with each image part left bare for the template, and the images in order.
+function images_of(model, messages) {
+    const images = []
+    const bare = messages.map(m => {
+        if (!m || !Array.isArray(m.content) || !m.content.some(part => part && part.type === "image")) return m
+        const content = m.content.map(part => {
+            if (!part || part.type !== "image") return part
+            const ready = part.image && typeof part.image.tokens === "number"
+            if (!ready && !model.encode) throw new Error("qwen4: the model was loaded without what encodes images")
+            images.push(ready ? part.image : model.encode(part))
+            return {type: "image"}
+        })
+        return Object.assign({}, m, {content})
+    })
+    return {messages: bare, images}
+}
+
+// A rendered prompt's `ids`, each image token among them as many times as its image has tokens: `{ids, images, at}`,
+// `images` where each is (`[{start, image}]`) and `at(i)` the place of what was at `i`.
+function place_images(model, ids, images) {
+    const token = model.q.image_token
+    const from = []
+    for (let i = ids.indexOf(token); token !== null && i >= 0; i = ids.indexOf(token, i + 1)) from.push(i)
+    if (from.length !== images.length)
+        throw new Error(`qwen4: the prompt has ${from.length} image tokens for ${images.length} images`)
+    if (!images.length) return {ids, images, at: i => i}
+    const out = []
+    const spans = []
+    let done = 0
+    from.forEach((i, n) => {
+        for (; done < i; done++) out.push(ids[done])
+        spans.push({start: out.length, image: images[n]})
+        for (let k = 0; k < images[n].tokens; k++) out.push(token)
+        done = i + 1
+    })
+    for (; done < ids.length; done++) out.push(ids[done])
+    const at = i => from.reduce((to, was, n) => (was < i ? to + images[n].tokens - 1 : to), i)
+    return {ids: out, images: spans, at}
+}
+
+// The tokens a context, or a parked one, has run.
+function ran(ctx) {
+    return ctx.length - (ctx.pending === null ? 0 : 1)
+}
+
+// The longest kept opening of `scope` that the prompt `ids` with `images` starts with and goes past, or null.
+function find_prefix(model, scope, ids, images) {
     let best = null
     for (const p of scope ? model.prefixes : []) {
-        if (p.scope !== scope || p.ids.length >= ids.length || (best && p.ids.length <= best.ids.length)) continue
-        if (C.common_prefix(p.ids, ids) === p.ids.length) best = p
+        if (p.scope !== scope || p.length >= ids.length || (best && p.length <= best.length)) continue
+        if (p.parked.common(ids, images) === p.length) best = p
     }
     return best
 }
 
-// The most tokens the prompt `ids` starts with that a kept opening of `scope` starts with too.
-function shared_with(model, scope, ids) {
-    return model.prefixes.reduce((n, p) => (p.scope === scope ? Math.max(n, C.common_prefix(p.ids, ids)) : n), 0)
+// The most tokens the prompt `ids` with `images` starts with that a kept opening of `scope` starts with too.
+function shared_with(model, scope, ids, images) {
+    return model.prefixes.reduce((n, p) => (p.scope === scope ? Math.max(n, p.parked.common(ids, images)) : n), 0)
 }
 
-// `ctx`, which has run the opening `ids` and nothing more, parked for `scope`'s other conversations. A failure is
-// logged: the call goes on without.
-function keep_prefix(model, scope, ctx, ids, t) {
+// `ctx`, which has run an opening and nothing more, parked for `scope`'s other conversations. A failure is logged: the
+// call goes on without.
+function keep_prefix(model, scope, ctx, t) {
     const started = Date.now()
     let parked
     try {
@@ -239,7 +294,7 @@ function keep_prefix(model, scope, ctx, ids, t) {
         ec.logger.error(`qwen4: parking a conversation's opening failed, so others run it themselves: ${e}`)
         return
     }
-    const prefix = {scope, ids, parked, bytes: parked.bytes + parked.cache_bytes, used: Date.now()}
+    const prefix = {scope, length: ran(ctx), parked, bytes: parked.bytes + parked.cache_bytes, used: Date.now()}
     model.prefixes.push(prefix)
     model.parked_bytes += prefix.bytes
     while (model.prefixes.length > model.most_prefixes)
@@ -265,24 +320,24 @@ function free_slot(model, t) {
     return at
 }
 
-// The context to go on from for `key`'s prompt `ids`, and its place on the device: the kept conversation's (the whole
-// of it, or its snapshot where its messages end, resumed when parked) when the prompt starts with it and goes past it,
-// else a `fresh` one, from an opening `scope`'s conversations share where one is kept; `common` its tokens. The
-// conversation is taken out of the kept ones (the call keeps it again).
-function take_context(model, key, scope, ids, t) {
+// The context to go on from for `key`'s prompt `ids` with `images`, and its place on the device: the kept
+// conversation's (the whole of it, or its snapshot where its messages end, resumed when parked) when the prompt starts
+// with it and goes past it, else a `fresh` one, from an opening `scope`'s conversations share where one is kept;
+// `common` its tokens. The conversation is taken out of the kept ones (the call keeps it again).
+function take_context(model, key, scope, ids, images, t) {
     const kept = key ? model.conversations.get(key) || null : null
     const own = kept ? (kept.parked ? kept.parked : kept) : null
     let best = null
     for (const ctx of own ? [own.live, own.base] : []) {
         if (!ctx) continue
-        const tokens = ctx.tokens
-        if (tokens.length >= ids.length || C.common_prefix(tokens, ids) < tokens.length) continue
-        if (!best || tokens.length > best.tokens.length) best = {ctx, tokens}
+        const length = ran(ctx)
+        if (length >= ids.length || ctx.common(ids, images) < length) continue
+        if (!best || length > best.length) best = {ctx, length}
     }
     if (!best) {
         // going on from the beginning writes over its place's caches
         if (kept) drop(model, kept)
-        const prefix = find_prefix(model, scope, ids)
+        const prefix = find_prefix(model, scope, ids, images)
         if (prefix) prefix.used = Date.now()
         const slot = free_slot(model, t)
         const root = model.slots[slot].root
@@ -291,7 +346,7 @@ function take_context(model, key, scope, ids, t) {
             try {
                 const ctx = prefix.parked.resume(root)
                 t.resume_ms = Date.now() - started
-                return {ctx, common: prefix.ids.length, base: null, slot, fresh: true}
+                return {ctx, common: prefix.length, base: null, slot, fresh: true}
             } catch (e) {
                 ec.logger.error(`qwen4: a kept opening was not resumed, so it goes and the prompt runs whole: ${e}`)
                 drop_prefix(model, prefix)
@@ -310,12 +365,20 @@ function take_context(model, key, scope, ids, t) {
         ctx = ctx.resume(model.slots[slot].root)
         t.resume_ms = Date.now() - started
     }
-    let common = best.tokens.length
+    let common = best.length
     if (ctx.pending !== null) {
         if (ctx.pending === ids[common] && common + 1 < ids.length) common++
         else ctx.drop_pending()
     }
     return {ctx, common, base, slot}
+}
+
+// The prompt's tokens from `from` to `to` queued on the call's context, with the images among them.
+function queue(job, from, to) {
+    const images = job.images
+        .filter(i => i.start >= from && i.start < to)
+        .map(i => ({start: i.start - from, image: i.image}))
+    job.ctx.queue(job.ids.slice(from, to), images)
 }
 
 // A call started (the batching contract's `start`): its prompt rendered and queued on a context of its own; `step`
@@ -329,8 +392,10 @@ function start(model, messages, opts, onToken) {
     const effort = pick("reasoning_effort", o, c, null)
     const thinking = given(effort) ? effort !== "off" : pick("enable_thinking", o, c, false)
     const extra = given(effort) ? {reasoning_effort: effort} : {}
-    const prompt = C.prompt_of(model, messages || [], tools, thinking, o.neutral_assistant === true, true, extra)
-    const ids = Array.from(prompt.ids)
+    const said = images_of(model, messages || [])
+    const prompt = C.prompt_of(model, said.messages, tools, thinking, o.neutral_assistant === true, true, extra)
+    const {ids, images, at: placed} = place_images(model, Array.from(prompt.ids), said.images)
+    const base = placed(prompt.base)
     const max_new = pick("max_tokens", o, c.generate || {}, 1024)
     const card = thinking
         ? {temperature: 1, top_p: 0.95, presence_penalty: 0}
@@ -364,7 +429,7 @@ function start(model, messages, opts, onToken) {
     if (ids.length >= model.context) return {done: result("", "context_overflow", 0, 0, 0)}
     const room = Math.min(max_new, model.context - ids.length)
 
-    const taken = take_context(model, key, scope, ids, moves)
+    const taken = take_context(model, key, scope, ids, images, moves)
     const slot = model.slots[taken.slot]
     slot.running = true
     const job = {
@@ -386,6 +451,7 @@ function start(model, messages, opts, onToken) {
         // others there, or the messages' end, a snapshot taken for the next turn)
         prompting: true,
         ids,
+        images,
         scope,
         moves,
         marks: [],
@@ -400,16 +466,16 @@ function start(model, messages, opts, onToken) {
         // where the system messages part from another conversation's, and their end, for the ones that start with them
         if (scope && taken.fresh) {
             const all = o.neutral_assistant === true
-            const end = C.opening(model, ids, messages || [], tools, thinking, all, extra)
-            for (const stop of [Math.min(end, shared_with(model, scope, ids)), end]) {
+            const end = placed(C.opening(model, prompt.ids, said.messages, tools, thinking, all, extra))
+            for (const stop of [Math.min(end, shared_with(model, scope, ids, images)), end]) {
                 if (stop < at + PREFIX_FROM || stop >= ids.length) continue
                 job.marks.push({end: stop, opening: true})
                 at = stop
             }
         }
         // the messages' end, for the next turn, where this prompt passes it
-        if (key && prompt.base > at && prompt.base < ids.length) job.marks.push({end: prompt.base, base: true})
-        ctx.queue(ids.slice(job.common, job.marks.length ? job.marks[0].end : ids.length))
+        if (key && base > at && base < ids.length) job.marks.push({end: base, base: true})
+        queue(job, job.common, job.marks.length ? job.marks[0].end : ids.length)
         job.r = C.reply(model, o, tools, ids, started, onToken)
     } catch (e) {
         slot.running = false
@@ -443,9 +509,9 @@ function stepped(model, jobs) {
             // a mark reached: the opening kept for the others of its scope, or the messages' end kept for the next turn;
             // then the prompt's next segment
             const mark = j.marks.shift()
-            if (mark.opening) keep_prefix(model, j.scope, j.ctx, j.ids.slice(0, mark.end), j.moves)
+            if (mark.opening) keep_prefix(model, j.scope, j.ctx, j.moves)
             if (mark.base) j.base = j.ctx.snapshot()
-            j.ctx.queue(j.ids.slice(mark.end, j.marks.length ? j.marks[0].end : j.ids.length))
+            queue(j, mark.end, j.marks.length ? j.marks[0].end : j.ids.length)
         }
     }
     // the calls in their prompts go with the free ones: the model's step runs a piece of theirs with the others' tokens
@@ -497,8 +563,11 @@ function finish(model, j, stopped) {
     }
     const slot = model.slots[j.slot]
     slot.running = false
-    if (j.key) {
-        model.conversations.set(j.key, {key: j.key, live: j.ctx, base: j.base, slot: j.slot, parked: null, used: Date.now()})
+    // stopped inside an image, nothing goes on from the context: what is kept is the snapshot before this prompt, if any
+    const live = j.ctx.inside_image ? j.base : j.ctx
+    if (j.key && live) {
+        const base = live === j.base ? null : j.base
+        model.conversations.set(j.key, {key: j.key, live, base, slot: j.slot, parked: null, used: Date.now()})
         slot.key = j.key
     }
     const after = j.ctx.stats

@@ -32,25 +32,35 @@
 //! parked with it, where that holds it), and `parked.resume(slot)` writes it back into the caches of `slot`, a context,
 //! giving a context that shares them as a snapshot does.
 //!
+//! An image is a `Qwen4Image`: the decoder's rows for its tokens and its identity (`hash`, `rows`, `cols`, `tokens`),
+//! from the tower, or `model.image(embeds, {rows, cols, hash})`. A prompt with images has the image token
+//! (`model.image_token`) as many times as each has tokens, and `prefill(ids, images)` and `queue(ids, images)` take
+//! where they are, `[{start, image}]`. The tokens of two images of a size are the same, so whether a prompt goes on from
+//! a context or a parked one is asked of it: `common(ids, images)`, the tokens they share, with no part of an image.
+//! `images` are those it holds, `[{start, rows, cols, hash}]`, and `inside_image` is true of a context whose prompt was
+//! dropped inside one, from which nothing goes on.
+//!
 //! The model and its contexts declare no bytes to the collector: the weights are admission's, and a context's caches
 //! are on the GPU, sized once for the context length. A parked context declares its host bytes.
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use candle_core::quantized::gguf_file::{Content, Value as GgufValue};
 
 use quickjs_oxide::engine::api::core::{Context as JsContext, JsResult, ObjectRef, Scope, Value};
 
 use super::convert::{
-    arg_string, arg_usize, array_items, get_bool, get_num, get_string, is_array, numbers_of, options_of, opts_at,
-    value_array,
+    arg_string, arg_tensor, arg_usize, array_items, get, get_bool, get_num, get_string, is_array, is_nullish,
+    numbers_of, options_of, opts_at, usize_of, value_array,
 };
 use super::generate::sample_options;
 use super::tensor::wrap;
 use super::{class, func, getter, weights, Fail, Ml, Res};
-use crate::ops::qwen4::{Context, KvCache, Parked, PlacementConfig, Qwen4};
+use crate::ops::qwen4::vision::{EncodedImage, ImageSpan};
+use crate::ops::qwen4::{Context, HeldImage, KvCache, Parked, PlacementConfig, Qwen4};
 
 const MIB: u64 = 1024 * 1024;
 
@@ -150,6 +160,80 @@ fn ids_at(s: &mut Scope<'_>, i: usize, what: &str) -> Res<Vec<u32>> {
             }
         })
         .collect()
+}
+
+/// Where a prompt's images are, from an array of `{start, image}`; none when not given.
+fn images_at(s: &mut Scope<'_>, i: usize, what: &str) -> Res<Vec<ImageSpan>> {
+    let value = s.arg(i);
+    if is_nullish(&value) {
+        return Ok(Vec::new());
+    }
+    let list = match &value {
+        Value::Object(o) if is_array(s, &value)? => array_items(s, o)?,
+        _ => return Err(Fail::Type(format!("{what}: the images are not an array"))),
+    };
+    let mut spans = Vec::with_capacity(list.len());
+    for item in &list {
+        let o = options_of(s, item)?;
+        let start = get_num(s, o.as_ref(), "start")?;
+        let image = match get(s, o.as_ref(), "image")? {
+            Value::Object(image) => s.host_data::<Arc<EncodedImage>>(&image)?,
+            _ => None,
+        };
+        let (Some(start), Some(image)) = (start, image) else {
+            return Err(Fail::Type(format!(
+                "{what}: an image is not {{start, image: a Qwen4Image}}"
+            )));
+        };
+        spans.push(ImageSpan {
+            start: usize_of(start, what)?,
+            image: Arc::clone(&image),
+        });
+    }
+    Ok(spans)
+}
+
+/// `image` as a script has it.
+pub(crate) fn image_value(s: &mut Scope<'_>, ml: &Ml, image: Arc<EncodedImage>) -> Res<Value> {
+    let bytes = image.embeds.elem_count() * image.embeds.dtype().size_in_bytes();
+    Ok(Value::Object(s.new_host_object_sized(
+        image,
+        Some(&ml.protos.qwen4_image),
+        bytes,
+    )?))
+}
+
+fn this_image(s: &mut Scope<'_>, what: &str) -> Res<Arc<EncodedImage>> {
+    match s.this_host_data::<Arc<EncodedImage>>()? {
+        Some(image) => Ok(Arc::clone(&image)),
+        None => Err(Fail::Type(format!(
+            "Qwen4Image.{what}: the receiver is not a Qwen4Image"
+        ))),
+    }
+}
+
+fn hex(hash: &[u8; 32]) -> String {
+    hash.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// A hash from its 64 hexadecimal digits.
+fn hash_of(text: &str) -> Option<[u8; 32]> {
+    let mut hash = [0; 32];
+    if text.len() != 64 || !text.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    for (i, b) in hash.iter_mut().enumerate() {
+        *b = u8::from_str_radix(&text[2 * i..2 * i + 2], 16).ok()?;
+    }
+    Some(hash)
+}
+
+fn held_value(s: &mut Scope<'_>, images: &[HeldImage]) -> Res<Value> {
+    let list = images
+        .iter()
+        .map(|i| serde_json::json!({"start": i.start, "rows": i.grid.0, "cols": i.grid.1, "hash": hex(&i.hash)}))
+        .collect();
+    super::convert::json_to_js(s, &serde_json::Value::Array(list))
 }
 
 fn ids_value(s: &mut Scope<'_>, ids: &[u32]) -> Res<Value> {
@@ -287,6 +371,38 @@ pub(crate) fn install(context: &mut JsContext, ml: &Rc<Ml>, target: &ObjectRef) 
     getter(context, ml, &model_proto, "mapped_bytes", |s, _| {
         Ok(Value::from(this_model(s, "mapped_bytes")?.model.mapped_bytes as f64))
     })?;
+    getter(context, ml, &model_proto, "image_token", |s, _| {
+        let token = this_model(s, "image_token")?.model.image_token;
+        Ok(token.map_or(Value::Null, |id| Value::from(id as f64)))
+    })?;
+    func(context, ml, &model_proto, "image", 2, |s, ml| {
+        this_model(s, "image")?;
+        let embeds = arg_tensor(s, 0, "Qwen4.image embeds")?;
+        let o = opts_at(s, 1)?;
+        let mut side = |name: &str| -> Res<usize> {
+            let n = get_num(s, o.as_ref(), name)?;
+            usize_of(n.unwrap_or(0.0), &format!("Qwen4.image {name}"))
+        };
+        let grid = (side("rows")?, side("cols")?);
+        let hash = get_string(s, o.as_ref(), "hash")?
+            .as_deref()
+            .and_then(hash_of)
+            .ok_or_else(|| Fail::Range("Qwen4.image: the hash is not 64 hexadecimal digits".to_string()))?;
+        image_value(s, ml, Arc::new(EncodedImage::new(hash, grid, embeds)?))
+    })?;
+    let image_proto = ml.protos.qwen4_image.clone();
+    getter(context, ml, &image_proto, "hash", |s, _| {
+        super::string(&hex(&this_image(s, "hash")?.hash))
+    })?;
+    getter(context, ml, &image_proto, "rows", |s, _| {
+        Ok(Value::from(this_image(s, "rows")?.grid.0 as f64))
+    })?;
+    getter(context, ml, &image_proto, "cols", |s, _| {
+        Ok(Value::from(this_image(s, "cols")?.grid.1 as f64))
+    })?;
+    getter(context, ml, &image_proto, "tokens", |s, _| {
+        Ok(Value::from(this_image(s, "tokens")?.tokens() as f64))
+    })?;
     getter(context, ml, &model_proto, "mtp", |s, _| {
         Ok(Value::Bool(this_model(s, "mtp")?.model.mtp.is_some()))
     })?;
@@ -304,17 +420,35 @@ pub(crate) fn install(context: &mut JsContext, ml: &Rc<Ml>, target: &ObjectRef) 
             0,
         )?))
     })?;
-    func(context, ml, &sequence_proto, "prefill", 1, |s, _| {
+    func(context, ml, &sequence_proto, "prefill", 2, |s, _| {
         let q = this_sequence(s, "prefill")?;
         let ids = ids_at(s, 0, "Qwen4Context.prefill")?;
-        q.context.borrow_mut().prefill(&q.model, &ids)?;
+        let images = images_at(s, 1, "Qwen4Context.prefill")?;
+        q.context.borrow_mut().prefill_images(&q.model, &ids, &images)?;
         Ok(Value::Undefined)
     })?;
-    func(context, ml, &sequence_proto, "queue", 1, |s, _| {
+    func(context, ml, &sequence_proto, "queue", 2, |s, _| {
         let q = this_sequence(s, "queue")?;
         let ids = ids_at(s, 0, "Qwen4Context.queue")?;
-        q.context.borrow_mut().queue(&ids)?;
+        let images = images_at(s, 1, "Qwen4Context.queue")?;
+        q.context.borrow_mut().queue_images(&ids, &images)?;
         Ok(Value::Undefined)
+    })?;
+    func(context, ml, &sequence_proto, "common", 2, |s, _| {
+        let q = this_sequence(s, "common")?;
+        let ids = ids_at(s, 0, "Qwen4Context.common")?;
+        let images = images_at(s, 1, "Qwen4Context.common")?;
+        let common = q.context.borrow().common(&ids, &images);
+        Ok(Value::from(common as f64))
+    })?;
+    getter(context, ml, &sequence_proto, "images", |s, _| {
+        let images = this_sequence(s, "images")?.context.borrow().images().to_vec();
+        held_value(s, &images)
+    })?;
+    getter(context, ml, &sequence_proto, "inside_image", |s, _| {
+        Ok(Value::Bool(
+            this_sequence(s, "inside_image")?.context.borrow().inside_image(),
+        ))
     })?;
     func(context, ml, &sequence_proto, "drop_queued", 0, |s, _| {
         this_sequence(s, "drop_queued")?.context.borrow_mut().drop_queued();
@@ -418,6 +552,16 @@ pub(crate) fn install(context: &mut JsContext, ml: &Rc<Ml>, target: &ObjectRef) 
         let p = this_parked(s, "shares_caches")?;
         let other = s.arg_host_data::<ParkedSequence>(0)?;
         Ok(Value::Bool(other.is_some_and(|o| p.parked.shares_caches(&o.parked))))
+    })?;
+    func(context, ml, &parked_proto, "common", 2, |s, _| {
+        let p = this_parked(s, "common")?;
+        let ids = ids_at(s, 0, "Qwen4Parked.common")?;
+        let images = images_at(s, 1, "Qwen4Parked.common")?;
+        Ok(Value::from(p.parked.common(&ids, &images) as f64))
+    })?;
+    getter(context, ml, &parked_proto, "images", |s, _| {
+        let images = this_parked(s, "images")?.parked.images().to_vec();
+        held_value(s, &images)
     })?;
     getter(context, ml, &parked_proto, "tokens", |s, _| {
         let ids = this_parked(s, "tokens")?.parked.tokens().to_vec();

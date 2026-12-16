@@ -761,6 +761,11 @@ function context(tokens, pending, queue) {
         get queued() { return c.q.length },
         drop_queued() { c.q = [] },
         snapshot: () => context(c.tokens.slice(), c.pending, c.q.slice()),
+        get length() { return c.tokens.length + (c.pending === null ? 0 : 1) },
+        common(ids) {
+            const parts = c.tokens.findIndex((t, i) => t !== ids[i])
+            return parts < 0 ? c.tokens.length : parts
+        },
         run() { if (c.pending !== null) c.tokens.push(c.pending); c.pending = null },
         prefill(ids) { c.run(); c.tokens.push(...ids); c.made = 0 },
         next(end) {
@@ -773,7 +778,7 @@ function context(tokens, pending, queue) {
         park() {
             const kept = c.snapshot()
             return {
-                tokens: kept.tokens, pending: kept.pending, bytes: MIB, cache_bytes: 0,
+                length: kept.length, common: kept.common, pending: kept.pending, bytes: MIB, cache_bytes: 0,
                 shares_caches: () => true, resume: () => kept.snapshot()
             }
         }
@@ -784,7 +789,7 @@ ec.ml.Qwen4 = function (body) {
     const sd = ec.ml.load(body)
     const end = sd.meta("tokenizer.ggml.eos_token_id")
     return {
-        mtp: false, plan: "fake", contexts: 1,
+        mtp: false, plan: "fake", contexts: 1, image_token: null,
         tokenizer: () => ec.ml.tokenizer(sd),
         meta: name => sd.meta(name),
         context: () => context([], null),

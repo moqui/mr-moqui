@@ -296,7 +296,8 @@ A model whose forward pass, sampling and drafting run whole in Rust, the script 
   block unless `mtp` is false. A plan that does not fit refuses the load. `plan`
   (what went where), `context_length`, `contexts`, `mapped_bytes` (the bytes of its weights borrowed from a map of
   the body, the experts left in RAM or on Metal all of them: file pages, which the engine's admission counts held),
-  `mtp`, `meta(key)` (the body's GGUF metadata), `tokenizer()` (the body's), `context({seed})`: a `Qwen4Context` for
+  `mtp`, `image_token` and `image(embeds, {rows, cols, hash})` (Images, below), `meta(key)` (the body's GGUF
+  metadata), `tokenizer()` (the body's), `context({seed})`: a `Qwen4Context` for
   the context length, its caches allocated then, and `step(contexts, options)`: a step of each of several contexts (as their own `step`,
   `options` one object for all or an array of one each), the block drafting for all of them a round at a time and the model run once over all of their tokens,
   each one's tokens in order. The contexts must have caches of their own (not snapshots of one another). On two
@@ -317,6 +318,16 @@ A model whose forward pass, sampling and drafting run whole in Rust, the script 
   (going on writes the caches past their shared length), so a script makes one context and a snapshot of it for each
   sequence, and keeps a snapshot to go back to (a turn's prompt where the messages end). The recurrent layers'
   state cannot be cut back to a shorter length, so a script goes back only to a snapshot.
+- Images: a `Qwen4Image` is an image's embeddings, a row for each of its tokens, with its `hash` (its identity), `rows`,
+  `cols` and `tokens`: from the model's `image(embeds, {rows, cols, hash})`. A prompt has `image_token` once for each of
+  its tokens, between the vision start and end tokens, and `prefill(ids, images)` and `queue(ids, images)` take where
+  each is, `[{start, image}]`; an image token that is no image's is refused. **Two images of a size have the same
+  tokens**, so never compare `tokens` to see whether a prompt goes on from a context: `common(ids, images)` says how many
+  of the context's tokens the prompt starts with, its images' hashes compared and never a part of one counted, and the
+  prompt goes on from it when that is all of them. `images` are those it holds (`[{start, rows, cols, hash}]`).
+  `inside_image` is true of a context whose prompt was dropped inside an image: nothing goes on from it. A
+  `Qwen4Parked` has `images` and `common` too. Past an image a token's position is less than its place (an image takes
+  as many positions as its longer side), which the model sees to.
 - `park(sharing)` copies a context to host memory, a `Qwen4Parked`: its recurrent states, pending pairs and logits,
   and its caches as far as it goes. `sharing`, a context of the same caches parked with it (the whole of a
   conversation, this its snapshot), lends its copy of the caches where that holds this context. A `Qwen4Parked` has

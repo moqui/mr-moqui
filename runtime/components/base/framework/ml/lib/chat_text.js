@@ -17,6 +17,7 @@
 //
 // - `chat_model(tok, template, conf, extra)`: the fields the rest read (the tokenizer, the template, the tool call
 //   format and tokens, the think tokens, the added tokens' pattern), with `extra`'s on top.
+//   `media`, a list of the texts of the template's media tokens, has them made ordinary in an assistant's own text too.
 // - `prompt_of(model, messages, tools, thinking, all, base)`: `{text, ids}`, the prompt rendered and encoded, untrusted
 //   text made ordinary (chat.js's header, "Untrusted text"); with `base`, `base` too: the tokens the messages alone
 //   (no generation prompt) share with it, the part of the prompt a later turn starts with.
@@ -105,12 +106,19 @@ function neutral(model, value, depth) {
 }
 
 // A message as the template gets it: untrusted text made ordinary; an assistant's own text as it is (unless `all`, when
-// a caller outside wrote it too), its calls not.
+// a caller outside wrote it too) but for a media token's, which stands for an image the prompt does not have; its calls
+// not.
 function neutral_message(model, m, all) {
     if (!m || typeof m !== "object") return m
     if (m.role !== "assistant" || all) return neutral(model, m)
-    if (!Array.isArray(m.tool_calls)) return m
-    return Object.assign({}, m, {tool_calls: neutral(model, m.tool_calls)})
+    const out = {}
+    if (Array.isArray(m.tool_calls)) out.tool_calls = neutral(model, m.tool_calls)
+    for (const part of model.media ? ["content", "reasoning_content"] : []) {
+        if (typeof m[part] !== "string") continue
+        const text = model.media.reduce((t, token) => t.replaceAll(token, token.slice(0, 1) + "‌" + token.slice(1)), m[part])
+        if (text !== m[part]) out[part] = text
+    }
+    return Object.keys(out).length ? Object.assign({}, m, out) : m
 }
 
 function prompt_of(model, messages, tools, thinking, all, base, extra) {
