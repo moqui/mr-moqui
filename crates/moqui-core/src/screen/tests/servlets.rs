@@ -275,7 +275,7 @@ fn the_lifecycle_actions_and_listeners_run_at_their_points() {
     let ping = scripts.write(
         "Ping.js",
         r#"({ doGet(request, response) {
-            if (request.pathInfo === "/out") ec.user.logoutUser()
+            if (request.getParameter("out")) ec.user.logoutUser()
             response.write("pong")
         } })"#,
     );

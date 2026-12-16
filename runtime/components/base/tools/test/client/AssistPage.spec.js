@@ -3,7 +3,7 @@
 // the menus and dialogs made there, on a vault's path and in a tray), the budget, a page too large to read, the refs after the
 // list is drawn again, the pointer, which requests of the server this tab answers, and a go to another screen.
 // Run: moqui test-client tools --serve --spec AssistPage
-let page
+let page, shown // the id of the list's first row: which it is changes with the data
 
 // what the test adds to the screen: fields named in each way, and all that is out of reach, each with SEEN-NOT in its text
 const ADDED = `
@@ -32,6 +32,7 @@ spec({
         page.goto("/qapps/gallery/List")
         page.waitFor(() => !!(window.moqui && moqui.assist && moqui.assist.vm) && document.querySelectorAll("#m-canvas .tbody .tr").length > 5)
         page.settle()
+        shown = page.evaluate(() => document.querySelector("#m-canvas .tbody .tr a").innerText.trim())
         page.evaluate((html) => {
             const box = document.createElement("div")
             box.id = "ap-added"
@@ -55,7 +56,7 @@ feature("the outline has what the screen shows, by role and name, and nothing th
         /\[e\d+\] combobox "Type" collapsed/.test(text)
         /\[e\d+\] textbox "Description"/.test(text)
         /row ".*ID \| Description.*" header/.test(text)
-        /\* \[e\d+\] row ".*AgsfA2a \| A2A \|.*"( \w+)*(\n.*){1,3}\n\s*\* \[e\d+\] link "AgsfA2a"/.test(text)
+        new RegExp(`\\* \\[e\\d+\\] row ".*${shown} \\|.*"( \\w+)*(\\n.*){1,3}\\n\\s*\\* \\[e\\d+\\] link "${shown}"`).test(text)
         // the header and the page's 20 rows, those under the window with no mark
         text.split("\n").filter((line) => /\] row /.test(line)).length == 21
         /^\s+\[e\d+\] row /m.test(text)
@@ -117,15 +118,16 @@ feature("for a picture the tab says what its page looks like, and names an eleme
 
 feature("a ref stays with its element through a new drawing of the page, and fails clearly once that is gone", {
     expect() {
-        const refs = page.evaluate(() => {
-            const out = { heading: refOf('heading "Enumerations"'), row: refOf("AgsfA2a | A2A"), gone: refOf("Short lived") }
+        const refs = page.evaluate((shown) => {
+            const out = { heading: refOf('heading "Enumerations"'), row: refOf(`${shown} |`), gone: refOf("Short lived") }
             const old = document.getElementById("ap-gone")
             // drawn again: another element in its place, with all the same in it
             old.replaceWith(old.cloneNode(true))
             out.again = refOf("Short lived")
             out.same = refOf('heading "Enumerations"') === out.heading
             return out
-        })
+        }, shown)
+        /^e\d+$/.test(refs.row)
         refs.same
         refs.again != refs.gone
         page.evaluate((ref) => read({ ref }).problem, refs.gone) == "gone"
@@ -133,9 +135,9 @@ feature("a ref stays with its element through a new drawing of the page, and fai
         // the list at its next page: each old ref names what it named, or is gone
         page.evaluate(() => { window.before = read().text; return true })
         page.evaluate(() => { moqui.assist.vm.setUrl("/qapps/gallery/List?pageIndex=1"); return true })
-        page.waitFor(() => !/AgsfA2a/.test(document.getElementById("m-canvas").innerText))
+        page.waitFor((shown) => !document.getElementById("m-canvas").innerText.includes(shown), shown)
         page.settle()
-        page.evaluate((ref) => { const el = moqui.assist.page.elementOf(ref); return !el || !/AgsfA2a/.test(el.textContent) }, refs.row)
+        page.evaluate(([ref, shown]) => { const el = moqui.assist.page.elementOf(ref); return !el || !el.textContent.includes(shown) }, [refs.row, shown])
         page.evaluate(() => read().text.match(/\[e\d+\]/g).every((ref) => !!moqui.assist.page.elementOf(ref)))
         // a page loaded again goes on counting, so a ref of before never names another element
         page.evaluate(() => Number(sessionStorage.getItem("moqui.assist.pageRef")) > 100)
