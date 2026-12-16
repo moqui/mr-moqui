@@ -1100,3 +1100,29 @@ most tokens allowed (0.77 at the default limit, a third more than was found to b
 it for each image needs the same room at that moment, so letting it go gives the decoder nothing it can plan on, and adds
 0.8 s to an image's 1.8. With one GPU, where 1.6 GiB is three layers' experts, keep the weights in the host's memory at
 f16 and copy them up for an image.
+
+### The tower beside the decoder
+
+The plan places the decoder as it does without a tower, and then the tower in what is left (`Plan::with_vision`), so no
+text reply gives anything up for an image that may never come. It is kept on the second GPU where 1.6 GiB is free there
+(the weights and `Tower::room` for 2,116 tokens), else on the first, else held at f16 in RAM and copied up for each image,
+else on the CPU. Measured on 2026-12-16 with UD-Q4_K_XL at 131,072 tokens, two drafts, greedy, the best of four replies of
+200 tokens, in two runs (`sees_through_the_script_on_gpu` of `tests/qwen4_images.rs`); the image is a 1440 by 900 screenshot
+(1,260 tokens):
+
+| | Two GPUs, no tower | Two GPUs, tower on the second | One GPU, no tower | One GPU, tower in RAM |
+|---|---:|---:|---:|---:|
+| Layers on the second GPU / experts in RAM | 21 / 0 | 21 / 0 | 0 / 25 | 0 / 25, then 27 |
+| Text before an image, tokens/s | 114.5, 114.4 | 114.4, 114.4 | 70.4, 70.5 | 70.2, 69.4 |
+| Text after it | | 114.2, 114.4 | | 58.2, 57.5 |
+| First token of the first image's reply | | 1.4 s | | 4.1 s |
+| First token of a later one's | | 1.3 s | | 1.6 s |
+
+- On one GPU the decoder leaves nothing free, so the first image moves the experts of two layers to RAM, for as long as the
+  model is loaded: 17% fewer tokens a second, about 8% a layer. Taken at load it would cost every text reply that. Moved
+  back after each image, text would keep its speed and each image would take the 2.5 s again: not done.
+- An image's embeddings wait in RAM and go up with the piece of the prompt that has them, inside the decoder's working area,
+  so the plan needs no more room for them on a GPU.
+- The helper in its sandbox (`serve`), both GPUs: that screenshot by `image_url` with a question on the small text of a
+  panel, answered right in 3.5 s; the same in a tool's result, 2.0 s.
+- Not run: Metal, Vulkan, and the tower on the CPU beside the decoder.

@@ -2215,13 +2215,14 @@ Sessions tab) has its file and git tools rooted in the worktree in place of that
   instruction]`, and goes before the text as inline data, never as a URL a server would fetch: an `image` block on
   Anthropic Messages and an `input_image` on Responses, both in a user message and in a tool's result; an `image_url`
   with a `data:` URL on Chat Completions, where only a user message takes one, so a tool's images go in a user message
-  after the turn's tool results. A model that does not see gets the line alone, with how to turn its `vision` on. This
+  after the turn's tool results; and as bytes to the built-in engine, in both. A model that does not see gets the line alone, with how to turn its `vision` on. This
   is decided for each model a call goes to, its fallback too. A request carries at most what its provider takes (600
-  images on Claude, 100 with a window of 200k or less, 500 elsewhere, and 24 MB of base64), the newest first. The
+  images on Claude, 100 with a window of 200k or less and on the built-in engine, 500 elsewhere, and 24 MB of base64), the newest first. The
   content log keeps an image's type, size and hash, not the image.
   An image's tokens are counted by its model's rule and apart from the text's (`AgentMessage.metadataJson`
   `promptImageTokens`), so they do not skew the characters a token: on Claude one for each 28 by 28 pixels, at most
-  4,784, or 1,568 on a model before 4.7; elsewhere an estimate of one for each 32 by 32. An image is
+  4,784, or 1,568 on a model before 4.7; on the built-in engine its own count, one for each 32 by 32 and at most 2,116;
+  elsewhere an estimate of one for each 32 by 32. An image is
   left out only when the window is compacted, or when a request would pass its provider's limits (then those of earlier
   turns down to half of them): its line stays, saying so. Those of earlier turns go first, then those of the newest user
   message, and last the ones the model has not seen yet (`llm::images::room`); one of these says that there was no room
@@ -2765,8 +2766,10 @@ The capability `vision` says whether the model is sent images ([On the server](#
 Claude model is sent them and another is not. Probe Capabilities sends a small picture with a word and a number in it
 and asks for them back: both read is yes, one of them partial (images are sent), none no. For every capability a no needs a
 reply the model ended itself or an error that names what was asked for: another error, a refusal or a cut reply gives no
-verdict, as does a model that did not think for `reasoning-replay`, and an administrator's own verdict always wins. It has no effect on the built-in engine, which
-takes no images yet and is not asked. `image-max-side` is the long side of an image sent to the
+verdict, as does a model that did not think for `reasoning-replay`, and an administrator's own verdict always wins. A
+model on the built-in engine sees when its vision file is downloaded, its `vision` setting is not off and its helper is
+not older than images ([Built-In-Models, Images](Built-In-Models.md#images)); while it does not, it is not asked, the
+probe says why, and only a verdict of no changes anything. `image-max-side` is the long side of an image sent to the
 model, in pixels: 1568 unless set, 2576 at most.
 
 System › LLM › **Models** › a model: Test (one small call), Probe Capabilities (a tiny live request for each

@@ -145,7 +145,7 @@ impl Image {
                 LogLevel::Warn,
                 &format!(
                     "Qwen4: an image took the GPU's room of {moved} layers' experts, which are in RAM from now on: \
-                     replies are slower by about 7% a layer until the model loads again (the vision setting turns images \
+                     replies are slower by about 8% a layer until the model loads again (the vision setting turns images \
                      off)"
                 ),
             );

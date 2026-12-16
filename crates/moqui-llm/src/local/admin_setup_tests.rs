@@ -120,6 +120,11 @@ fn the_plan_says_what_goes_on_each_device_and_the_contexts() {
         "2 contexts of 131072 tokens (chosen from the memory the weights leave), their caches 5.0 GiB (the attention \
          cache at f16, QSA's block keys at f32)"
     );
+    let sees = plan_lines(&PlanReport {
+        vision: Some("the vision tower on cuda:1 (0.8 GiB)".to_string()),
+        ..plan.clone()
+    });
+    assert_eq!(sees[3], "Images: the vision tower on cuda:1 (0.8 GiB)");
     let kept = plan_lines(&PlanReport {
         reserve_others: 8 * GIB,
         ..plan.clone()
