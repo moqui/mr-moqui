@@ -28,6 +28,20 @@ podman/build.sh --only-build-image --nobuild --chromium --java
 
 `--chromium` adds Chromium (PDF and the browser tests) and `--java` a Java runtime (for an OpenSearch that `./moq opensearch-download` gets in the job). The image is tagged `localhost/moqui-build:latest` and with the binary's version. A job's container runs as uid 1000 with a read-only root, a volume at `/workspace` and a tmpfs at `/tmp`, so the image sets `HOME` and `CARGO_HOME` under `/workspace`.
 
+### The image for agents
+
+`moqui-agent` (`Containerfile.agent`) is what the Dev AIDE runs an agent's specs and commands in on a developer's machine
+([Dev-AIDE, The container for agents](../docs/tools/Dev-AIDE.md#the-container-for-agents)): the host's own release with
+the libraries embedded Postgres loads, the time zones with their old names, git, bash, ripgrep, jq and Node, and with
+`--chromium` a Chromium. It holds no `moqui`: the server's own is mounted.
+
+```sh
+podman/build.sh --agent-image --chromium                    # with podman when it is on PATH, else docker
+podman/build.sh --agent-image --chromium --engine docker
+```
+
+## The server's container
+
 The container starts as root so it can chown a new data volume, then drops to uid 1000 before the binary. The binary and the conf are root's and read-only to uid 1000; `/opt/moqui` is root's, group `moqui` and sticky, so the server adds files there but cannot replace the binary or the conf, and `components/` is uid 1000's. Embedded Postgres will not run as root. One volume, mounted at `/var/lib/moqui`, holds `db`, `log`, `cert`, `tmp`, `install`, `txlog`, and the generated secrets file. Those paths are symlinks into `/opt/moqui`, which is the runtime directory.
 
 The server starts sealed ([Run-Deploy, Sealed start](../docs/Run-Deploy.md#sealed-start)): a production container's
