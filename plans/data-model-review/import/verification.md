@@ -86,3 +86,29 @@ The organization list's cold p95 rose from 1.256 to 1.317 and 1.321 ms. Its plan
 Delivery recovery's warm p95 varied from 0.163 to 0.272 ms against 0.270 ms originally. The other six
 tables had identical WAL and index sizes to baseline. These samples cannot establish the cause of small
 timing differences on unchanged plans.
+
+## The whole rehearsal on a real Java database (December 16)
+
+Step 9's rehearsal (`./moq import-rehearsal`, [Database.md](../../../docs/tools/Database.md#the-import-rehearsal)) ran
+against a Java Moqui database built from `../moqui` (framework `bcc4aca6`, mantle-udm `f53aba9`, mantle-usl `3fa07c6`,
+SimpleScreens, PopCommerce, MarbleERP, HiveMind) on PostgreSQL 18: its seed and demo data, then mantle-usl's own test
+suite run against it to make real orders, invoices, payments, shipments and postings (19 orders, 22 invoices, 24
+payments, 16 shipments, 89 ledger transactions; 37,376 rows in 270 tables), in UTC with Java's default entity
+crypt key. Every one of the 45 sets ran into two MR targets with every component, one target interrupted after each
+set's first page and resumed, the other straight. Result: PASS, report `target/import-rehearsal/20261216-112812`.
+
+| Measure | Value |
+|---|---:|
+| Whole rehearsal | 134 s |
+| Restart time, all resumed runs / the longest set | 30.0 s / 3.6 s |
+| Peak space, source copy, key maps and both targets | 727 MB |
+| Tables changed by the import, alike on both targets (every column and stamp; sealed fields by presence) | 208 |
+
+Reconciliation against the source: every active grant has a target row; payments match (24, USD 52,649.14);
+invoices 21 of 22 and Retail's ledger 82 of 84 transactions, the difference being the one invoice held for review
+(`invoice_direction_conflict`) with its application and posting. What is left for review is the source's own facts
+and the operator's decisions: 32 prices (24 store-wide, 8 with parties; their 33 order lines import with the price
+empty and the Java id kept in the journal), 6 BOMs and their lines with no quantity unit, 2 work efforts with no
+internal owner and their 6 parties, that invoice, 1 grant of the sealed `GROOVY_SHELL_WEB` permission, 5 contacts
+(overlapping an installed period or a consent to review), 3 gateway configurations whose Java logins differ from the
+target's installed ones, 1 sync artifact of a Java-only group, and the audit history waiting on those rows.
