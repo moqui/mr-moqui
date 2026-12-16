@@ -155,9 +155,7 @@ fn table() -> Vec<(&'static str, Does)> {
 }
 
 fn gate() -> crate::common::Gate {
-    let agent = include_str!("../../../../runtime/components/dev/dev-aide/data/DevAideAgentData.xml");
-    let agent =
-        &agent[agent.find("<moqui.agent.AgentDefinition").unwrap()..agent.rfind("</entity-facade-xml>").unwrap()];
+    let agent = crate::common::dev_agent_rows();
     let data = include_str!("../../../../runtime/components/dev/dev-aide/data/DevAideSecurityData.xml").replace(
         "</entity-facade-xml>",
         &format!(

@@ -1380,6 +1380,11 @@ impl Turn {
                     let Some(input) = locked_input(&facade, &input)? else {
                         return Ok(false);
                     };
+                    // a second end of a wait the call went on from already: the runtime's, and nothing the user said
+                    if input.kind == "wait" {
+                        consume_input(&facade, &input.input_id)?;
+                        return Ok(false);
+                    }
                     let tail = input.tail();
                     let metadata = tail.map(|tail| json!({"tail": tail}));
                     let attachments: Vec<Json> = input

@@ -6118,9 +6118,7 @@ fn a_dev_agent_change_set_is_previewed_reviewed_and_saved_in_chromium() {
         records(include_str!(
             "../../../runtime/components/dev/dev-aide/data/DevAideSecurityData.xml"
         )),
-        records(include_str!(
-            "../../../runtime/components/dev/dev-aide/data/DevAideAgentData.xml"
-        )),
+        common::dev_agent_rows(),
     );
     let dev_aide = std::fs::canonicalize(concat!(
         env!("CARGO_MANIFEST_DIR"),
@@ -6858,9 +6856,7 @@ fn an_assist_session_worktree_is_made_saved_in_and_ends_with_its_conversation_in
         records(include_str!(
             "../../../runtime/components/dev/dev-aide/data/DevAideSecurityData.xml"
         )),
-        records(include_str!(
-            "../../../runtime/components/dev/dev-aide/data/DevAideAgentData.xml"
-        )),
+        common::dev_agent_rows(),
     );
     let dev_aide = dev_aide_link();
     let gate = common::start_with_files_and_links(

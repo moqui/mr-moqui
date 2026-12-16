@@ -1995,9 +1995,7 @@ impl Page {
 pub(crate) fn tool_gate(name: &str) -> crate::common::Gate {
     let helper = helper_property();
     // the dev agent and its tool policy, from the component's seed
-    let agent = include_str!("../../../../runtime/components/dev/dev-aide/data/DevAideAgentData.xml");
-    let agent =
-        &agent[agent.find("<moqui.agent.AgentDefinition").unwrap()..agent.rfind("</entity-facade-xml>").unwrap()];
+    let agent = crate::common::dev_agent_rows();
     let security = include_str!("../../../../runtime/components/dev/dev-aide/data/DevAideSecurityData.xml").replace(
         "</entity-facade-xml>",
         &format!(

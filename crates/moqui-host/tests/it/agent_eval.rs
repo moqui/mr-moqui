@@ -170,8 +170,17 @@ fn replayed(factory: &Arc<ExecutionContextFactory>, out: &std::path::Path) {
     };
     let evaluation = evaluate(factory, &specs, &options(mode, out), &mut |_| {}).unwrap();
     assert!(evaluation.skipped.is_none());
-    assert_eq!(evaluation.results.len(), 26, "23 drawer tasks and 3 headless ones");
+    assert_eq!(evaluation.results.len(), 28, "25 drawer tasks and 3 headless ones");
     for result in &evaluation.results {
+        // no recording: it would take the test past its 15 seconds
+        if result.slug == "asked-in-plan-to-just-do-it" {
+            assert!(
+                matches!(result.outcome, TaskOutcome::Skipped(_)),
+                "{:?}",
+                result.outcome
+            );
+            continue;
+        }
         assert_eq!(
             result.outcome,
             TaskOutcome::Passed,

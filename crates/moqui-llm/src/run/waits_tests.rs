@@ -205,6 +205,32 @@ fn a_message_ends_the_wait_and_is_read_after_its_result() {
     );
 }
 
+/// The watcher and the user's message may each end the same wait: the spare end is the runtime's own, and the model
+/// never reads it as an empty message of the user's.
+#[test]
+fn a_wait_ended_twice_is_no_message_of_the_users() {
+    let bed = bed("wait-twice");
+    let _entered = bed.ctx.enter();
+    let run_id = waiting(&bed, "w-twice", Surface::Drawer);
+    let end = json!({"wait": "w-twice", "why": "message", "found": null, "seconds": 0});
+    for _ in 0..2 {
+        super::super::add_input(&bed.facade, &run_id, USER, "AgikWait", "", Some(&end), None).unwrap();
+    }
+    submit_input(&bed.factory, &run_id, USER, "message", "How far is it?", None).unwrap();
+    assert_eq!(ended(&bed, &run_id), RunState::Completed);
+    let sent = fake::requests(&bed.endpoint);
+    let messages = sent.last().unwrap()["messages"].as_array().unwrap().clone();
+    let said: Vec<&str> = messages
+        .iter()
+        .filter(|message| message["role"] == "user")
+        .map(|message| message["text"].as_str().unwrap())
+        .collect();
+    assert!(
+        said.last().unwrap().contains("How far is it?") && said.iter().all(|text| !text.is_empty()),
+        "{said:?}"
+    );
+}
+
 #[test]
 fn stop_ends_a_waiting_run_at_once_and_says_the_command_goes_on() {
     let bed = bed("wait-stop");
