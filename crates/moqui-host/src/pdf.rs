@@ -42,7 +42,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 #[cfg(all(unix, not(target_os = "linux")))]
 use std::process::Stdio;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -220,6 +220,8 @@ struct Inner {
     timeout: Duration,
     preview_max: usize,
     live: Mutex<Option<Live>>,
+    /// The last start of the browser failed.
+    failed: AtomicBool,
 }
 
 /// A started browser.
@@ -247,6 +249,7 @@ impl ChromiumPdf {
                 timeout: Duration::from_secs(timeout),
                 preview_max: usize::try_from(PREVIEW_MAX_SIZE).unwrap_or(usize::MAX),
                 live: Mutex::new(None),
+                failed: AtomicBool::new(false),
             }),
         }
     }
@@ -276,6 +279,10 @@ impl ChromiumPdf {
 }
 
 impl moqui_core::screen::PdfEngine for ChromiumPdf {
+    fn able(&self) -> bool {
+        !self.inner.failed.load(Ordering::Relaxed)
+    }
+
     fn render_png(&self, html_document: &str) -> Result<Vec<u8>, moqui_core::context::Error> {
         let inner = Arc::clone(&self.inner);
         let html = html_document.to_string();
@@ -492,6 +499,7 @@ impl Inner {
             tracing::warn!("the PDF browser exited; starting it again");
             live.take();
         }
+        self.failed.store(true, Ordering::Relaxed);
         let binary = self.binary.clone();
         let temp_dir = self.temp_dir.clone();
         let (process, endpoint) = tokio::task::spawn_blocking(move || spawn_pdf_browser(&binary, &temp_dir))
@@ -499,6 +507,7 @@ impl Inner {
             .map_err(|err| Error::new(format!("the PDF browser start panicked: {err}")))??;
         let connection = process::connect(endpoint, &self.binary, "pdf").await?;
         tracing::info!(binary = %self.binary.display(), "started the PDF browser");
+        self.failed.store(false, Ordering::Relaxed);
         *live = Some(Live {
             connection: connection.clone(),
             process,

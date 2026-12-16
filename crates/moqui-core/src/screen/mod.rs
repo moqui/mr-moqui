@@ -36,7 +36,7 @@ pub mod index;
 pub mod info;
 pub(crate) mod menu;
 pub mod overlay;
-mod pdf;
+pub(crate) mod pdf;
 mod public_site;
 mod qvue_bundle;
 pub mod reads;
