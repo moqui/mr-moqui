@@ -952,7 +952,12 @@ Typed `date` under a `*Date` name, in new entities, to rename: `PartyResume.from
 `PayrollExchangeRow.payDate`; `PayrollInput.inputDate`; `PayrollExchangeBatch.cutoverDate`. Legacy and kept:
 `EmploymentLeave.fromDate`, `thruDate`; `EmploymentPayHistory.payDate`, `EmploymentPayDetail.payDate`.
 `WorkEffortAllocation.fromDate` is the work domain's. `payDate` is the one to weigh: thirteen `hr/` files name it and
-the legacy entity keeps the name, so `payDay` on the new entities would sit beside `payDate` on the old.
+the legacy entity keeps the name, so `payDay` on the new entities would sit beside `payDate` on the old. Built (December 16): every
+field of the second list is named `*Day` on its entity (`PartyResume.fromDay`, `thruDay`; `ReviewCycle.periodFromDay`,
+`periodThruDay`, `selfDueDay`, `managerDueDay`; `PerformanceReviewStep.dueDay`; `attendanceDay`; `shiftDay`;
+`EmployeeAdvance.requiredDay`, `expectedSettlementDay`; `PayrollGroup.firstPeriodFromDay`; the four `payDay`s;
+`PayrollInput.inputDay`; `PayrollExchangeBatch.cutoverDay`), while the services' parameters and answers keep their `*Date`
+names.
 
 ## 7. The migration map
 
@@ -1036,7 +1041,7 @@ meanings of "step"; accounting sixteen columns on two documents and two legacy e
 | P6 | `EmploymentLeave` | Kept as history with a sequenced id. |
 | P7 | `EmplPositionClassParty` | Keep its periods under sequenced ids for time entries. |
 | P8 | People operation keys | Preserve existing guards during the move to R8. Retain business uniqueness beyond receipt expiry. |
-| P9 | `payDate` to `payDay` on the new payroll entities while the legacy ones keep `payDate` | Rename; the legacy pair is history. |
+| P9 | `payDate` to `payDay` on the new payroll entities while the legacy ones keep `payDate` | Rename; the legacy pair is history. Built (December 16) on `PayrollGroupPeriod`, `PayrollRun`, `Payslip` and `PayrollExchangeRow`; the payroll services' parameters, answers and the history file keep `payDate`. |
 | P10 | `EmploymentChangePay` as an extension for the four salary fields of a change | Yes: they have their own read rule. |
 
 Not checked, beside what the sections say: the BOSS and PASS People screens field by field (searched by name only);

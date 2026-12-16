@@ -591,6 +591,7 @@ along with this software (see the LICENSE.md file). If not, see
         <alias-all entity-alias="UOMFR"><exclude field="uomId"/></alias-all>
     </view-entity>
 
+    <!-- Retired under Data-Model-Review R2 (Unwritten-Legacy group A) with the view UomAndGroup and the UomGroup enumeration type: nothing writes or reads it. Keep the Java table in the source snapshot.
     <entity entity-name="UomGroupMember" package="moqui.basic" use="configuration" cache="true">
         <field name="uomGroupEnumId" type="id" is-pk="true"/>
         <field name="uomId" type="id" is-pk="true"/>
@@ -601,6 +602,8 @@ along with this software (see the LICENSE.md file). If not, see
             <moqui.basic.EnumerationType description="UOM Group" enumTypeId="UomGroup"/>
         </seed-data>
     </entity>
+    -->
+    <!-- Retired with UomGroupMember (Data-Model-Review R2): named nowhere.
     <view-entity entity-name="UomAndGroup" package="moqui.basic" cache="true">
         <member-entity entity-alias="UOM" entity-name="moqui.basic.Uom"/>
         <member-entity entity-alias="UGM" entity-name="moqui.basic.UomGroupMember" join-from-alias="UOM">
@@ -608,6 +611,7 @@ along with this software (see the LICENSE.md file). If not, see
         <alias-all entity-alias="UOM"/>
         <alias-all entity-alias="UGM"/>
     </view-entity>
+    -->
     <entity entity-name="UomDimensionType" package="moqui.basic" use="configuration" cache="true">
         <field name="uomDimensionTypeId" type="id" is-pk="true"/>
         <field name="description" type="text-medium"/>

@@ -354,9 +354,9 @@ Change sets, version notes and change logs are described in
 | `readLines(location, offset, maxLines, maxBytes)` | A window of a text file's lines, from line `offset`, at most `maxLines` (1000) and `maxBytes` (16 MB) |
 | `digest(location, algorithm)` | The digest of a file's bytes, read as a stream (`sha256` by default) |
 | `digestBytes(bytes)` | SHA-256 of a Uint8Array in lowercase hex |
-| `protectContent(bytes, use)` | Publish an immutable copy for this relying action. Returns `{contentUseId, contentHash}`. |
-| `readProtectedContent(contentUseId, use)` | Resolve this use and return the verified original bytes. A missing, mismatched or unverified version fails. |
-| `readObservedContent(contentUseId, use)` | Resolve this use and return the bytes observed for it, verified or not: an imported file shown with its evidence status. Never for a decision, copy or send, which read `readProtectedContent`. A use with no bytes fails. |
+| `protectContent(bytes, use)` | Publish an immutable copy for this relying action (`use`: `recordEntityName`, `recordId`, `purpose`, `audience`, and `retainUntilDate`, empty for forever). Returns `{contentUseId, contentHash}`. Mantle's writers call it through `record/Evidence.js` `protect`, which dates the retention by the organization's policy |
+| `readProtectedContent(contentUseId, use)` | Resolve this use and return the verified original bytes. A missing, mismatched or unverified version fails, and so does a use whose relying record the caller cannot find under its authorization (artifact authorization and entity filters; none when the caller disabled them), or whose relying record's entity has more than one primary key field. |
+| `readObservedContent(contentUseId, use)` | Resolve this use and return the bytes observed for it, verified or not: an imported file shown with its evidence status. Never for a decision, copy or send, which read `readProtectedContent`. A use with no bytes fails, and the relying record is found first as for `readProtectedContent`. |
 | `releaseProtectedContent(contentUseId, use)` | Release only this use after its retention date. Shared blobs remain until no longer referenced. |
 | `digestText(text, algorithm)` | The digest of text's UTF-8 bytes, lower-case hex (`sha256` by default, or `sha1`) |
 | `hmac(key, message, encoding)` | HMAC-SHA256 of the message with a secret key (both as UTF-8), lower-case hex, or unpadded URL-safe base64 with `base64url`: the same for the same key and message (a keyed derivation; `makeGrant` for a token that expires); refused without a key |

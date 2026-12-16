@@ -655,6 +655,26 @@ classification a user sees or chooses (an enumeration, `*EnumId`), **C** a close
 | `EdiControlSequence`, the EDI envelopes | `controlLevel`, `usageCode`, `functionalIdCode`, `versionCode`, `ackCode` | X12's own codes | `EdiEnt` | C | Right as they are; `controlLevel` to `controlLevelCode`. EDI's lifecycles are `statusId` already. |
 | mr-boss registries | `ownerApp`, `purpose`, `aggregation`, `unitPolicy`, `resourceKind` (`text-short`); `version` | code-owned words; a descriptor's version | `mr-boss/entity/AdminEntities.xml` | C | `*Code`; `version` to `descriptorRevision`, with the plan's one name for a revision |
 
+Built (December 16, #31, #32): the forum's and the public site's fields as the table classes them, with the forum's bare
+`*Type` ids (`targetType`, `sourceType`, `mappingType`) as `*Code`; a lifecycle is a `StatusItem` of its own type with its
+moves as `Default` flow transitions, and the forum's and public writers refuse a move the flow does not have
+(`ForumCore.js` `checkStatusMove`, `ForumLifecycles.spec.js`); an enumeration's ids are a prefix and the word
+(`FcvMembers`, `FwlWatchingFirstPost`); a `*Code` keeps its words. The forum's API keeps its words: parameters and answers
+say `visibility: "members"`, `state: "pending"`, mapped to and from the ids in `ForumCore.js` (`idOf`, `wordOf`).
+`ForumDelivery.channel` is `channelCode` (only `in-app` is left; the ledger's channel enumeration has no in-app value).
+`ForumMemberState.dayKey` and `lastVisitDay` stay text days (the code compares them as `yyyy-MM-dd`), and
+`PublicSitePage.pageRole` is `pageRoleEnumId` (`PublicSitePageRole`, the API keeping its words). The public and Smithy
+fields map through `public/PublicWords.js`, which, like the forum's table, refuses a word it does not know; `SmithySite.repositoryKind` is `repositoryKindCode` while the framework's
+`GitRepository.repositoryKind` is not yet renamed; `PublicAccessGrant.targetType` and `sourceType` stay (M3). The `*At`
+fields of the new forum, public and Smithy entities are `*Date` (`expireDate` for an expiry); the forum's and the public
+answers and parameters are renamed with them, while Smithy's answers keep their `*At` keys (the Dev AIDE and the
+Forgejo-style API read them), as do the export archives and other stored formats. `ForumPostState.visibility` is `statusId`; a staff post is a shown post of a record
+topic whose event is `RecInternal`, and every other forum post is written `RecPublic`; the party communications list leaves
+out every forum post for a customer and the client record rule leaves out forum posts. Marketing:
+`AudienceImport`, `SubscriptionRequest`, `AutomationSourceEvent` and `MarketingLeadCapture` have `statusId` (their old enumeration ids as status
+ids), `AudienceImportItem`'s three fields and `EdiControlSequence.controlLevel` are `*Code`, and the mr-boss registries'
+fields are `*Code` with `descriptorRevision`.
+
 Three notes on the table:
 
 - A forum or site member acts as a party, so the forum's actor fields are `*ByPartyId` (`deletedByPartyId`,

@@ -231,7 +231,12 @@ history (`crates/moqui-entity/src/entity/dbresource/changes.rs:315–351`). A co
 files directly (`party/CommunicationServices.xml:4385–4427`). Retain a protected version separately from the
 working file. Each action records its own version reference, digest, audience and retention. Resolve access
 through that use. Share immutable bytes where safe. End one use without ending another and collect the
-bytes only once no protected uses or other live references remain.
+bytes only once no protected uses or other live references remain. Built (December 15): the host's read of a use
+(`readProtectedContent`, `readObservedContent`, `crates/moqui-core/src/script/host/protected.rs`) finds the relying record
+under the caller's authorization (artifact authorization and entity filters) before it returns bytes, so a caller that
+forgot its own check reads nothing of a record its user may not read; a service that checked its caller and disabled
+authorization reads as itself. A relying record whose entity has more than one primary key field is refused. The record's domain rule stays the domain's (Mantle's readers check it). Retention dates
+and their release are Mantle's ([Party, the content hash](Party.md#the-content-hash)).
 
 Write a fresh immutable version before publishing the reference and digest. The content database commits first
 ([Run-Deploy](../../docs/Run-Deploy.md)). If publication fails, the old bytes must remain accessible. Reclaim
