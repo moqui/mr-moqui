@@ -30,9 +30,12 @@ For a screen an agent sees little of (a `.qvue`, a board, a sheet), beside its t
 service's), an optional `preview`, then `actions` whose script returns the answer, or a `service-call`.
 - `authz-action="view"` reads, and a write in it fails; any other asks the user. `document` names the parameter with the id of
   the one document it changes, and the user is asked once for it: never on a tool that deletes, sends or saves other records.
-- A parameter the page has takes the page's value; the call cannot give another. The always-actions see what the call gives.
+- A parameter the page has takes the page's value; the call cannot give another, nor a name the screen sets. The always-actions see what the call gives.
 - Check first and change an open document last: a rollback does not take that back.
 - `preview` returns a text that says what the call would change.
+- `take-back` undoes a call for its user, once: the actions return `inverse` (the ids added, the values before), and it gets that
+  as `inverse` beside the call's parameters. It leaves out what someone changed since. `readers` names the service that tells
+  who sees the `document` (implements `org.moqui.agent.AgentServices.get#DocumentReaders`).
 - `agent-tool-include name location` takes a tool of another screen; `agent-skill` is the screen's few words for agents; a
   `screen-extend` adds or replaces by name. At most 8 tools and 4,000 characters, which `check` holds.
 - Grants name it as a transition: `AT_XML_SCREEN_TRANS`, `<screen location>/<tool name>`. Test it with `agentTool(path, name, parameters)`.

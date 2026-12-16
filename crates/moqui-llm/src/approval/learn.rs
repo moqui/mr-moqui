@@ -222,6 +222,11 @@ mod tests {
             2_000,
         );
         let done = row("L3", "RUN1", add, "AgaExecuted", r#"{"quantity":2}"#, "{}", 3_000);
+        // one whose change stayed though it failed is no lesson: the next call did not make it work
+        let stays = r#"{"error":"Too late","stays":true}"#;
+        row("L4", "RUN2", add, "AgaFailed", r#"{"quantity":1}"#, stays, 1_000);
+        let after = row("L5", "RUN2", add, "AgaExecuted", r#"{"quantity":2}"#, "{}", 2_000);
+        assert!(after_success(&facade, &after).unwrap().is_none());
         let (anchor, lesson, trigger) = after_success(&facade, &done).unwrap().expect("a lesson");
         assert_eq!(anchor, crate::memory::Anchor::parse(add).unwrap());
         assert!(
