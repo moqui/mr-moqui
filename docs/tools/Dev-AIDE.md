@@ -772,6 +772,36 @@ Agents outside the app edit files on disk, the watcher makes that live, and they
 `moqui check`, `moqui refs`, `moqui lsp` and the MCP tools `artifact`, `source` and `check` ([MCP](../ai/MCP.md)); the
 coding-agent skill (`runtime/components/base/framework/skill/moqui-coding-agent.md`) says how.
 
+### The container for agents
+
+What an agent's specs and commands run in, where Podman or Docker answers on this machine. No tool of the agent uses it yet:
+`run_specs` runs on the server's own tree.
+
+- **The tree.** Each run has a whole checkout of its own at `/workspace`: the files git lists (tracked, and untracked but
+  not ignored) of mr-moqui and of the components it needs, with the session's worktrees in place of their main trees, and
+  the built browser libraries. So `runtime/.env`, the database, the certificates and every `.git` are never in it, nor an
+  untracked file with a key's name; the files of `runtime/conf` are as they were committed. The components are those
+  the one asked for declares with `depends-on`, or all that are loaded when it declares none.
+- **What it is kept to.** No network, ever; a read-only root; no capability; a user that is not root; the `agent-run-*`
+  limits of the [settings](#settings). Runs past `agent-run-limit` wait in line. What a run leaves is compared with the tree
+  the server made, and its container and tree are deleted at its end; a job every five minutes removes what a stopped
+  server left. A container shares this machine's kernel: it is a good wall against mistakes and against a text that steers
+  the agent, not against a kernel exploit.
+- **The engine.** The one `DOCKER_HOST` names, then a rootless Podman, then Docker: the first that holds the image. Docker's
+  daemon is root, and the container's user is a real one of this machine, so the wall is thinner there.
+- **The image**, `localhost/moqui-agent`, is made on this machine and never pulled:
+
+  ```sh
+  podman/build.sh --agent-image --chromium                    # without --chromium: no browser specs
+  podman/build.sh --agent-image --chromium --engine docker    # for Docker, where Podman is installed too
+  ```
+
+  It is on this system's own release (Debian or Ubuntu), since the server's own `moqui` is mounted in it, read only, and
+  needs a glibc as new as the one it was built with: make it again after an upgrade of the system. On macOS and Windows the
+  server's `moqui` does not run there, so the image is `moqui-build`, when its `moqui` is of the server's version.
+- **Settings** shows whether it is on, or what to do; **Check the image** starts the server's `moqui` in it, as the first run
+  does.
+
 ## Tasks
 
 **Tasks** (`dev/Tasks`, and the Workspace rail's Tasks) lists your open tasks from a task source: `mantle` (this
@@ -810,8 +840,8 @@ fork, merge request settings, agreement), and the Workspace has:
 - **Checks**: chips on Commits and Branches; a commit's checks (statuses, runs, jobs), a job's log followed while it
   runs, its failed tests as links to the file and line, Re-run and Retry.
 - **Run locally** runs one job of the working tree's `ci.xml` here: in a host session of the Terminal (its steps and
-  variables, not its image or secrets; the dialog shows them first), or, where Docker or Podman answers on this
-  machine, **in the job's image** on a copy of the working tree's files (no `.git`, links not followed out of the tree),
+  variables, not its image or secrets; the dialog shows them first), or, where Podman or Docker answers on this
+  machine (the one that holds the job's image, a rootless Podman before Docker), **in the job's image** on a copy of the working tree's files (no `.git`, links not followed out of the tree),
   deleted when the run ends; nothing comes back to the tree, and the run's output is its log in the dialog. A run in
   the image needs `TERMINAL_HOST` and a root you may write that does not hold the runtime, has the conf's memory,
   process and time limits, and has no network on a shared dev server.
@@ -994,6 +1024,12 @@ The `dev-aide` conf element (the component's `MoquiConf.xml`; Settings stores so
 | `local-run-timeout-minutes` | 60 | After which a run in the image is stopped |
 | `local-run-limit` | 2 | Runs in the image a user may have going |
 | `local-run-copy-mb` | 1024 | The most the copy of a working tree may hold |
+| `agent-container` | | Whether agents' specs and commands run [in a container](#the-container-for-agents): true, false, or empty: on, but off on a shared dev server |
+| `agent-image` | localhost/moqui-agent:latest | Its image |
+| `agent-run-memory-mb`, `agent-run-cpus`, `agent-run-pids` | 4096, 4, 1024 | Each agent's run; `/tmp` is in the memory and may take half of it |
+| `agent-run-timeout-minutes` | 10 | After which it is stopped |
+| `agent-run-disk-mb` | 4096 | The most its tree may take on the disk with what it writes there; one that grows past it is stopped |
+| `agent-run-limit` | 4 | Agents' runs at once on the server; the others wait in line |
 | `hosted-max-deleted` | 2000 | The most files a delete of a hosted root's folder removes in its one commit; a folder with more is refused |
 
 The framework's `dev-reload` element (`MoquiDefaultConf.xml`) has the dev tools' own: `index-writers` (3), the

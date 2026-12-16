@@ -97,6 +97,10 @@ struct State {
     next: u64,
     /// How the next one-shot containers end: their exit code and what their logs say.
     one_shot: (i64, String),
+    /// Every container is a one-shot.
+    all_one_shot: bool,
+    /// What the images say of their labels, by name.
+    image_labels: BTreeMap<String, BTreeMap<String, String>>,
     /// The containers removed, as they were.
     gone: BTreeMap<String, FakeContainer>,
     /// Every Podman secret made, deleted or not.
@@ -140,6 +144,22 @@ impl FakeEngine {
     /// soon as it starts): their exit code and their logs. Exit 0 with no logs until set.
     pub fn one_shot(&self, exit_code: i64, log: &str) {
         lock(&self.state).one_shot = (exit_code, log.to_string());
+    }
+
+    /// Every container started from now on is a one-shot, whatever its labels, as [`Self::one_shot`] says.
+    pub fn every_run_ends(&self, exit_code: i64, log: &str) {
+        let mut state = lock(&self.state);
+        state.one_shot = (exit_code, log.to_string());
+        state.all_one_shot = true;
+    }
+
+    /// The label `name` of image `image`.
+    pub fn label_image(&self, image: &str, name: &str, value: &str) {
+        lock(&self.state)
+            .image_labels
+            .entry(image.to_string())
+            .or_default()
+            .insert(name.to_string(), value.to_string());
     }
 
     /// How container removals fail from now on; none for them to succeed again.
@@ -506,7 +526,7 @@ fn answer(state: &mut State, request: &FakeRequest) -> Answer {
                 &json!({
                     "Id": format!("sha256:{id}"),
                     "RepoDigests": [format!("example.com/app@sha256:{id}")],
-                    "Config": {"Volumes": volumes},
+                    "Config": {"Volumes": volumes, "Labels": state.image_labels.get(&image)},
                 }),
             )
         }
@@ -543,13 +563,13 @@ fn answer(state: &mut State, request: &FakeRequest) -> Answer {
             (204, "application/json", Vec::new())
         }
         ("POST", ["containers", reference, action]) => {
-            let one_shot = state.one_shot.clone();
+            let (one_shot, all_one_shot) = (state.one_shot.clone(), state.all_one_shot);
             let Some(container) = find(state, reference) else {
                 return message(404, "No such container");
             };
             match *action {
                 "start" if container.status == "running" => (304, "application/json", Vec::new()),
-                "start" if container.labels.contains_key(ONE_SHOT_LABEL) => {
+                "start" if all_one_shot || container.labels.contains_key(ONE_SHOT_LABEL) => {
                     container.status = "exited".to_string();
                     container.exit_code = one_shot.0;
                     container.log = Some(one_shot.1);
@@ -567,6 +587,27 @@ fn answer(state: &mut State, request: &FakeRequest) -> Answer {
                 }
                 _ => message(400, "the fake engine does not know this"),
             }
+        }
+        ("GET", ["containers", "json"]) => {
+            // filters={"label":["name=value", "name", ...]}: those with all of them
+            let wanted: Vec<String> = query(&request.target, "filters")
+                .and_then(|filters| serde_json::from_str::<serde_json::Value>(&decode(filters)).ok())
+                .and_then(|filters| serde_json::from_value(filters["label"].clone()).ok())
+                .unwrap_or_default();
+            let has = |container: &FakeContainer, label: &String| match label.split_once('=') {
+                Some((name, value)) => container.labels.get(name).is_some_and(|have| have == value),
+                None => container.labels.contains_key(label),
+            };
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |since| since.as_secs());
+            let listed: Vec<serde_json::Value> = state
+                .containers
+                .values()
+                .filter(|container| wanted.iter().all(|label| has(container, label)))
+                .map(|container| json!({"Id": container.id, "Labels": container.labels, "Created": now}))
+                .collect();
+            json_answer(200, &json!(listed))
         }
         ("GET", ["containers", reference, "json"]) => {
             let Some(container) = find(state, reference) else {

@@ -599,31 +599,61 @@ pub fn service_body(
     body
 }
 
-/// A developer's own run of a job in its image, on their machine (the Dev AIDE's Run locally, plans/archive/design-dev-aide.md
-/// 21.5, question 20). Its container is a job's ([`create_body`]: no privilege, no capabilities, no new privileges, an
-/// init, a read-only root with a sized tmpfs at `/tmp`, a user that is not root, an image `VOLUME` on a tmpfs), with one
-/// thing no pool's run has: a tree of the host mounted at the working directory, read and written as `user` (the Dev
-/// AIDE's copy of the developer's working tree, which nothing on the host reads). Never made for a pool.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+/// A path of the host mounted in a [`LocalRun`]'s container.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LocalMount {
+    pub source: std::path::PathBuf,
+    /// Where in the container, a full path.
+    pub target: String,
+    pub read_only: bool,
+}
+
+/// A developer's own run on their machine (the Dev AIDE's Run locally, plans/archive/design-dev-aide.md 21.5, question 20,
+/// and an agent's specs and commands, `container_run`). Its container is a job's ([`create_body`]: no privilege, no
+/// capabilities, no new privileges, an init, a read-only root with a sized tmpfs at `/tmp`, a user that is not root, an
+/// image `VOLUME` on a tmpfs), with one thing no pool's run has: paths of the host mounted in it, such as the Dev AIDE's
+/// copy of the developer's working tree at the working directory, which nothing on the host reads while it runs. Never
+/// made for a pool.
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct LocalRun {
     pub name: String,
     pub image: String,
+    /// Pull the image when the host does not have it; else such a run is refused.
+    pub pull: bool,
     pub command: Vec<String>,
+    /// Besides `HOME`, which is `/tmp`.
+    pub env: Vec<(String, String)>,
     pub labels: Vec<(String, String)>,
-    /// The tree on the host mounted at the working directory: the Dev AIDE's copy of a working tree, never the tree.
-    pub tree: std::path::PathBuf,
+    /// What is mounted: copies the Dev AIDE made, never a working tree itself. One at the working directory takes the
+    /// place of its tmpfs.
+    pub mounts: Vec<LocalMount>,
     /// The container's user, `uid:gid` (the tree's owner); the conf's when `None` or root.
     pub user: Option<String>,
     pub memory_mb: i64,
+    /// CPUs, as a fraction of them; none when 0.
+    pub cpus: f64,
     pub pids_limit: i64,
+    /// The most the engine keeps of the output on the host's disk, the oldest going first; its own rule when 0.
+    pub log_mb: u32,
     /// `bridge`, or `none` ([`egress_mode`] holds it to a mode a pool may have).
     pub network_mode: String,
+    /// For a run that starts a Chromium: the file of its seccomp profile (`podman/chromium-seccomp.json`), which lets it
+    /// make the namespaces of its own sandbox. The container has the capability `SYS_CHROOT` then, which that sandbox
+    /// needs, and shared memory for its pages. No other run has either.
+    pub chromium_seccomp: Option<std::path::PathBuf>,
 }
 
-/// The body of `POST /containers/create` for a [`LocalRun`] on `engine`: a job's container's ([`create_body`]) with the
-/// tree bound over the working directory in place of its tmpfs, `HOME` at `/tmp`, on its network (bridge, or none), and
-/// on Podman the host's user kept as the container's (`keep-id`), so a rootless Podman writes the tree as its owner.
-pub fn local_body(run: &LocalRun, hardening: &Hardening, engine: Engine) -> serde_json::Value {
+/// The shared memory of a run with a Chromium, which crashes a tab on the engine's 64 MB.
+const CHROMIUM_SHM_BYTES: i64 = 512 * 1024 * 1024;
+
+/// The body of `POST /containers/create` for a [`LocalRun`] on `engine`: a job's container's ([`create_body`]) with its
+/// mounts, `HOME` at `/tmp`, on its network (bridge, or none), and on Podman the host's user kept as the container's
+/// (`keep-id`), so a rootless Podman writes the tree as its owner.
+///
+/// # Errors
+///
+/// When the Chromium seccomp profile cannot be read.
+pub fn local_body(run: &LocalRun, hardening: &Hardening, engine: Engine) -> Result<serde_json::Value, Error> {
     let mut hardening = hardening.clone();
     if let Some(user) = run.user.as_deref().filter(|user| !is_root_user(user)) {
         hardening.user = Some(user.to_string());
@@ -632,54 +662,82 @@ pub fn local_body(run: &LocalRun, hardening: &Hardening, engine: Engine) -> serd
         // the image's user may be root: a local run is held to a uid as a pool's with a conf user is
         hardening.user = Hardening::default().user;
     }
-    let labels: moqui_lib::object::ValueMap = run
-        .labels
-        .iter()
-        .map(|(name, value)| (name.clone(), Value::string(value)))
-        .collect();
+    let map = |pairs: &[(String, String)]| -> moqui_lib::object::ValueMap {
+        pairs
+            .iter()
+            .map(|(name, value)| (name.clone(), Value::string(value)))
+            .collect()
+    };
+    // HOME on the root, which is read only, would fail a tool's cache; in the tree it would leave the cache there
+    let mut env = map(&[("HOME".to_string(), "/tmp".to_string())]);
+    env.extend(map(&run.env));
     let parameters: Parameters = [
         ("image".to_string(), Value::string(&run.image)),
         (
             "command".to_string(),
             Value::List(run.command.iter().map(Value::string).collect()),
         ),
-        ("labels".to_string(), Value::Map(labels)),
-        // HOME on the root, which is read only, would fail a tool's cache; in the tree it would leave the cache there
-        (
-            "envMap".to_string(),
-            Value::Map([("HOME".to_string(), Value::string("/tmp"))].into_iter().collect()),
-        ),
+        ("labels".to_string(), Value::Map(map(&run.labels))),
+        ("envMap".to_string(), Value::Map(env)),
         ("memoryMb".to_string(), Value::I64(run.memory_mb)),
+        ("cpuLimit".to_string(), Value::string(run.cpus.to_string())),
         ("pidsLimit".to_string(), Value::I64(run.pids_limit)),
         ("networkMode".to_string(), Value::string(&run.network_mode)),
     ]
     .into_iter()
     .collect();
     let mut body = create_body(&parameters, &hardening, None);
-    if let Some(tmpfs) = body["HostConfig"]["Tmpfs"].as_object_mut() {
-        tmpfs.remove(&hardening.workdir);
+    let host = &mut body["HostConfig"];
+    if run.mounts.iter().any(|mount| mount.target == hardening.workdir) {
+        if let Some(tmpfs) = host["Tmpfs"].as_object_mut() {
+            tmpfs.remove(&hardening.workdir);
+        }
     }
-    body["HostConfig"]["Mounts"] = json!([{
-        "Type": "bind",
-        "Source": run.tree.display().to_string(),
-        "Target": hardening.workdir,
-        "ReadOnly": false,
-    }]);
+    host["Mounts"] = run
+        .mounts
+        .iter()
+        .map(|mount| {
+            json!({
+                "Type": "bind",
+                "Source": mount.source.display().to_string(),
+                "Target": mount.target,
+                "ReadOnly": mount.read_only,
+            })
+        })
+        .collect();
+    if run.log_mb > 0 {
+        host["LogConfig"] = json!({
+            "Type": match engine { Engine::Docker => "json-file", Engine::Podman => "k8s-file" },
+            "Config": { "max-size": format!("{}m", run.log_mb) },
+        });
+    }
+    if let Some(profile) = &run.chromium_seccomp {
+        // Docker takes the profile's text, Podman the path of its file
+        let seccomp = match engine {
+            Engine::Docker => {
+                std::fs::read_to_string(profile).map_err(|err| Error::new(format!("{}: {err}", profile.display())))?
+            }
+            Engine::Podman => profile.display().to_string(),
+        };
+        host["SecurityOpt"] = json!(["no-new-privileges", format!("seccomp={seccomp}")]);
+        host["CapAdd"] = json!(["SYS_CHROOT"]);
+        host["ShmSize"] = json!(CHROMIUM_SHM_BYTES);
+    }
     if engine == Engine::Podman {
-        body["HostConfig"]["UsernsMode"] = json!("keep-id");
+        host["UsernsMode"] = json!("keep-id");
     }
-    body
+    Ok(body)
 }
 
-/// Make and start a [`LocalRun`]'s container on `host`, pulling its image when the host does not have it: its id. A
-/// container made that does not start is removed.
+/// Make and start a [`LocalRun`]'s container on `host`, its image pulled when the run says so and the host does not have
+/// it: its id. A container made that does not start is removed.
 ///
 /// # Errors
 ///
-/// When the host refuses a call, the image cannot be pulled, or its `VOLUME` cannot be covered.
+/// When the host refuses a call, does not have the image, or its `VOLUME` cannot be covered.
 pub fn start_local(host: &DockerHost, run: &LocalRun, hardening: &Hardening) -> Result<String, Error> {
-    let body = local_body(run, hardening, host.engine()?);
-    let id = create(host, &run.name, body, true, hardening)?;
+    let body = local_body(run, hardening, host.engine()?)?;
+    let id = create(host, &run.name, body, run.pull, hardening)?;
     let started = check_made(host, &id, &run.name, false).and_then(|()| Ok(host.start(&id)?));
     if let Err(err) = started {
         if let Err(removed) = host.remove(&id) {

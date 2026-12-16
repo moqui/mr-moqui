@@ -29,5 +29,9 @@ regex = { workspace = true }
 # The URLs a group server hands back (a fork's remote, the addons template, the gateway): parsed, not split by hand.
 url = { workspace = true }
 
+[dev-dependencies]
+# The fake container engine (src/container_run).
+moqui-lib = { workspace = true, features = ["docker", "docker-fake"] }
+
 [lints]
 workspace = true
