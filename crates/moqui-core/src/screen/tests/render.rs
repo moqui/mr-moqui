@@ -1247,6 +1247,57 @@ fn a_transition_runs_its_actions_after_its_service_fails_but_none_after_a_path_e
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// A transition's success message is not shown beside the failure of its call (Big-Reviews1 A2-3: "Access token
+/// revoked" beside the error, the token still working): the JSON answer of a failed call carries the error and no
+/// success, and one that ran carries the success.
+#[test]
+fn a_transition_says_success_only_when_its_call_did_not_fail() {
+    let world = World::open("");
+    let dir = std::env::temp_dir().join(format!("moqui-screen-success-message-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let services = dir.join("RevokeServices.xml");
+    std::fs::write(
+        &services,
+        r#"<services><service verb="revoke" noun="Token" authenticate="false">
+            <in-parameters><parameter name="fail"/></in-parameters>
+            <actions><if condition="fail == 'Y'"><message error="true">REVOKE-FAILED</message></if></actions>
+        </service></services>"#,
+    )
+    .unwrap();
+    {
+        let ctx = world.factory.new_context();
+        let _entered = ctx.enter();
+        let failures = crate::service::lint(std::slice::from_ref(&services)).unwrap();
+        assert!(failures.is_empty(), "{failures:?}");
+    }
+    std::fs::write(
+        dir.join("Revoke.xml"),
+        r#"<screen require-authentication="false">
+            <transition name="revoke"><service-call name="revoke#Token"/>
+                <actions><message type="success">Token revoked</message></actions><default-response url="."/></transition>
+            <widgets/></screen>"#,
+    )
+    .unwrap();
+    let post = |fail: &str| {
+        make_render(&world.factory)
+            .root_screen(dir.join("Revoke.xml").to_string_lossy().into_owned())
+            .screen_path("/revoke")
+            .method("POST")
+            .header("Accept", "application/json")
+            .parameters(parameters(&[("fail", fail)]))
+            .render()
+            .unwrap()
+            .body_text()
+    };
+    let ran = post("N");
+    assert!(ran.contains("Token revoked"), "{ran}");
+    let failed = post("Y");
+    assert!(failed.contains("REVOKE-FAILED"), "{failed}");
+    assert!(!failed.contains("Token revoked"), "{failed}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// A field `<set>` follows the XSD: `set-if-empty="false"` skips a null or empty new value, and any other
 /// value is assigned, including an empty one. `value` is not localized.
 #[test]

@@ -223,11 +223,22 @@
         return `compare(${attr(node, "field")}, ${op}, ${value}, ${toField}, ${format}, ${type})`;
     };
 
+    // A success message is not written while an error stands: it would say "Access token revoked" beside the failure of
+    // the call that was to revoke it (Big-Reviews1 A2-3). A type with `${}` is expanded, and tested so. A script's
+    // addMessage(text, 'success') stays as written.
     const messageCall = (error, isPublic, type, text) => {
         const expanded = expandExpr(text);
         if (error) return `ec.message.addError(${expanded});`;
-        if (isPublic) return `ec.message.addPublic(${expanded}, ${jsString(type || "info")});`;
-        return `ec.message.addMessage(${expanded}, ${jsString(type || "info")});`;
+        const add = isPublic ? "addPublic" : "addMessage";
+        const kind = type || "info";
+        if (kind.indexOf("${") >= 0) return js`
+            if (true) {
+                const mq_message_type = ${literalOrExpand(kind)};
+                if (mq_message_type !== "success" || !ec.message.hasError()) ec.message.${add}(${expanded}, mq_message_type);
+            }
+        `;
+        const call = `ec.message.${add}(${expanded}, ${jsString(kind)});`;
+        return kind === "success" ? `if (!ec.message.hasError()) ${call}` : call;
     };
 
     // Join the sources of an and/or/not group, or true when it is empty.
@@ -660,9 +671,12 @@
                 (node.text || "").replace(/[ \t]*\r?\n\s*/g, " "))),
         "check-errors": stmt(() => "if (ec.message.hasError()) return;"),
         "return": stmt((node) => {
+            // error="true" with no message still refuses: a generic error when none stands, so the guarded screen stops
+            // and a refusal already said is not said twice (Big-Reviews1 A2-9)
+            const isError = attr(node, "error") === "true";
             const message = has(node, "message") && attr(node, "message") !== ""
-                ? messageCall(attr(node, "error") === "true", attr(node, "public") === "true", attr(node, "type"), attr(node, "message"))
-                : "";
+                ? messageCall(isError, attr(node, "public") === "true", attr(node, "type"), attr(node, "message"))
+                : isError ? `if (!ec.message.hasError()) ec.message.addError(${expandExpr("This is not available to you")});` : "";
             return js`
                 ${message}
                 return;

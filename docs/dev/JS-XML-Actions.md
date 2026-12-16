@@ -116,10 +116,10 @@ Each row shows the JavaScript an element generates, shortened, with attribute na
 | `<iterate list entry>` | A `for` loop over the list that sets `entry`, `entry_index` and `entry_has_next` in the context on each pass. A null list runs nothing |
 | `<iterate list entry key>` | The same over the entries of a map (or of a `Map`), setting `key` and `entry` |
 | `<break/>`, `<continue/>` | `break;`, `continue;` |
-| `<return/>` | `return;`. With `message`, the message is added first, as an error with `error="true"` |
+| `<return/>` | `return;`. With `message`, the message is added first, as an error with `error="true"`. With `error="true"` and no message, "This is not available to you" is added when no error stands, so the return still refuses (a guard in always-actions stops the screen) and a refusal already said is not said twice |
 | `<check-errors/>` | `if (ec.message.hasError()) return;` |
 | `<script>` | The text as written, between two comments. With `location`, `ec.resource.script("location");` runs that file first |
-| `<message>` | `ec.message.addMessage(text, type)`; with `public="true"` `addPublic(text, type)`; with `error="true"` `addError(text)`. `type` is `info` when not given |
+| `<message>` | `ec.message.addMessage(text, type)`; with `public="true"` `addPublic(text, type)`; with `error="true"` `addError(text)`. `type` is `info` when not given, and with `${}` it is expanded. A `success` message (as a `return`'s) is added only when no error stands, so a failed call is not followed by its success line; a script's `addMessage(text, 'success')` is as written |
 | `<log level message/>` | `ec.logger.log("level", text, null);` with `info` when no level is given |
 | `<assert title>` | For each condition child: `if (!(condition)) ec.message.addError("[title] Assert failed: condition");` |
 
