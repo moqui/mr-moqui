@@ -859,7 +859,7 @@ is before its first use in a session, and only Yes turns it on. Under a step it 
 denied one why; `/allow` shows the call denied last and, on a Yes, lets exactly that one through once (over `moqui tui
 --server` with the password, as a decision). A card it asks with has the reason, and a line says when its denials ended it. Over
 `--server` turning it on asks for the password, as a decision does, and messages count as the user's own words while that
-confirmation holds. A paste goes into the composer (and the F4 prompt) and is told as pasted with the message.
+confirmation holds. A paste goes into the composer (and the F4 prompt) and is told as pasted with the message; one into an answer or a rejection is told with that.
 
 A plan that waits is in the thread as written, with its card under it. Enter reviews it: **Approve, ask for each change** (for
 Assist **Approve, show me each step**), **Approve, auto-approve** where the server offers it, or **Keep planning**, which asks

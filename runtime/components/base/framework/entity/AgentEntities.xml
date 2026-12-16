@@ -506,6 +506,8 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="decisionChannel" type="text-short"><description>drawer, chat, tui, link, mesh, canvas (the click), policy
             (a background agent's), mode (a plan file written in Plan) or auto (Auto-approve)</description></field>
         <field name="feedback" type="text-long"/>
+        <field name="feedbackWords" type="text-long"><description>The feedback without what its user pasted or quoted in it, for
+            Auto-approve; none when all of it is their own words</description></field>
         <field name="createdDate" type="date-time"/>
         <field name="expireDate" type="date-time"/>
         <field name="resultJson" type="text-very-long"/>

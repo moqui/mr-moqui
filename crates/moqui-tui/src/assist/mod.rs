@@ -176,6 +176,8 @@ pub struct Assist {
     pub asked: BTreeMap<String, Asked>,
     /// What was pasted into the message being written.
     pub pasted: Vec<String>,
+    /// What was pasted into the answer or the rejection being written.
+    pub card_pasted: Vec<String>,
     /// The user was told what Auto-approve is, in this session.
     pub auto_explained: bool,
     /// Another client chose a mode while this one's choice was on its way: the conversation is read after it.

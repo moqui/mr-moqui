@@ -690,8 +690,22 @@ impl AgentTool for Ask {
         // kept for Auto-approve, which takes an answer for the user's words only when they gave it themselves
         let said = crate::approval::auto::shown::SAID;
         let mut kept = answer.clone();
-        if input.data.as_ref().is_some_and(|data| data[said] == true) && kept.is_object() {
-            kept[said] = json!(true);
+        let mark = input.data.as_ref().map_or(Json::Null, |data| data[said].clone());
+        if (mark == true || mark.is_object()) && kept.is_object() {
+            let picked: Vec<&str> = question
+                .fields
+                .iter()
+                .filter(|field| field.kind == FieldType::Choice)
+                .map(|field| field.name.as_str())
+                .collect();
+            kept[said] = mark;
+            if !picked.is_empty() {
+                // the value of such a field is one of the agent's options
+                if !kept[said].is_object() {
+                    kept[said] = json!({});
+                }
+                kept[said]["picked"] = json!(picked);
+            }
         }
         if let (Some(run), Some(facade)) = (
             ctx.run,

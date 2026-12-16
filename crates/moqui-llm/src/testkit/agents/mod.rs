@@ -820,6 +820,7 @@ pub fn answer_approval(
     let decision = match answer.kind.as_str() {
         "approve" => Decision::Approve { arguments: None },
         "reject" => Decision::Reject {
+            pasted: Vec::new(),
             feedback: answer.feedback.clone(),
         },
         "edit" if view.target_kind != TargetKind::Screen => {

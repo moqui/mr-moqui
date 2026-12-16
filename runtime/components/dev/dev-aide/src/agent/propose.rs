@@ -241,6 +241,8 @@ pub(crate) struct Prepared<'a> {
     /// file is no longer at, or a new file that is there now. Operations and replacements apply to the file now.
     pub stale: Option<String>,
     pub new_text: String,
+    /// The change is replacements of exact text, so its arguments show what they take from the file.
+    pub by_edits: bool,
     /// The file is deleted; its new text is empty.
     pub deleted: bool,
     /// The hash of a deleted file as it was read, which the removal checks again; empty for any other.
@@ -276,6 +278,7 @@ pub(crate) fn prepare<'a>(context: &'a Context, set: &ChangeSet) -> Result<Vec<P
             current,
             stale,
             new_text,
+            by_edits: !change.edits.is_empty(),
             deleted: change.delete,
             deleted_hash,
             kind,
@@ -494,14 +497,23 @@ fn fact_of(context: &Context, file: &Prepared<'_>) -> Json {
             Some("??") => "not in git",
             Some(_) => "changes not committed",
         });
-    json!({
+    let mut fact = json!({
         "file": file.named.shown,
         "root": file.named.root.id,
         "side": file.named.root.side_of(&file.named.relative),
         "new": file.current.is_none(),
         "git": status,
         "kind": format!("{:?}", file.kind),
-    })
+    });
+    // a whole new text and an operation do not show what they take from the file; a replacement has it in its arguments
+    if let Some(told) = file
+        .current
+        .as_deref()
+        .and_then(|before| auto::shown::replaced(before, &file.new_text, file.by_edits))
+    {
+        fact["replaces"] = told;
+    }
+    fact
 }
 
 /// The entities a change set's entity files define or extend: a saved one changes their tables.

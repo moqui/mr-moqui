@@ -97,7 +97,7 @@ macro_rules! submit_place {
 
 /// The mark of a message its user wrote with the composer: `true`, or their words with each of `pasted` (what they
 /// pasted into it) and what is in a fence left out, where it has one. A paste that is one word (a name, a path) is kept
-/// and named as pasted: it may say which thing is meant, and no more.
+/// and named as pasted: it may say which thing is meant, and no more. A record's chip keeps its id alone.
 #[must_use]
 pub(crate) fn said(text: &str, pasted: &[String]) -> Json {
     const NOT_SHOWN: &str = "[pasted text, not shown]";
@@ -132,7 +132,7 @@ pub(crate) fn said(text: &str, pasted: &[String]) -> Json {
             .collect::<Vec<_>>()
             .join("\n");
     }
-    let words = without_fences(&words);
+    let words = without_titles(&without_fences(&words));
     if words == plain {
         json!(true)
     } else {
@@ -140,8 +140,37 @@ pub(crate) fn said(text: &str, pasted: &[String]) -> Json {
     }
 }
 
+/// The most characters of a file's lost lines that are shown.
+const REMOVED_CHARS: usize = 6_000;
 /// The most characters of a pasted word that is shown.
 const WORD_CHARS: usize = 80;
+
+/// `text` with each record it mentions (`[[record:Entity:id|title]]`) by its id alone: others wrote its title.
+fn without_titles(text: &str) -> String {
+    let mut out = String::new();
+    let mut rest = text;
+    while let Some((before, chip)) = rest.split_once("[[record:") {
+        out.push_str(before);
+        let Some((inner, after)) = chip.split_once("]]") else {
+            // one that does not end may be anything
+            out.push_str("[a record, not shown]");
+            return out;
+        };
+        let (named, title) = inner
+            .split_once('|')
+            .map_or((inner, ""), |(named, title)| (named, title));
+        let note = if title.is_empty() { "" } else { ", its title not shown" };
+        out.push_str(&format!("[the record {named}{note}]"));
+        rest = after;
+    }
+    out.push_str(rest);
+    out
+}
+
+/// What the user said when they rejected a call, as its row has it: without what they pasted into it.
+fn feedback_of(approval: &EntityValue) -> Option<String> {
+    text_of(approval, "feedbackWords").or_else(|| text_of(approval, "feedback"))
+}
 
 /// `text` without what is in its fences: from the first to the last, as a fence inside one would seem to end it, and to
 /// the end when only one is there. What is quoted so is seldom the writer's own.
@@ -347,7 +376,7 @@ fn decided(approval: Option<&EntityValue>) -> String {
     let status = text_of(approval, "statusId").and_then(|status| ApprovalStatus::from_status_id(&status));
     let auto = text_of(approval, "decisionChannel").as_deref() == Some(Channel::Auto.as_str());
     let by_user = text_of(approval, "decisionUserId").is_some();
-    decided_as(status, auto, by_user, text_of(approval, "feedback"))
+    decided_as(status, auto, by_user, feedback_of(approval))
 }
 
 /// The words for a call with no approval.
@@ -416,11 +445,14 @@ pub(crate) fn action(tool: &str, request: &ApprovalRequest, redact_keys: &[Strin
     if let Some(arguments) = arguments.as_object_mut().filter(|_| tool == "terminal") {
         arguments.remove("line");
     }
-    let words: Vec<&str> = PROSE
-        .iter()
-        .filter(|(name, key)| *name == tool && arguments.get(key).is_some())
-        .map(|(_, key)| *key)
-        .collect();
+    let mut words: Vec<String> = Vec::new();
+    for key in prose_of(tool) {
+        match arguments.as_object() {
+            Some(all) if key == "*" => words.extend(all.keys().cloned()),
+            _ if arguments.get(key).is_some() => words.push(key.to_string()),
+            _ => {}
+        }
+    }
     let mut action = json!({
         "tool": tool,
         "kind": request.target_kind.as_str(),
@@ -436,6 +468,55 @@ pub(crate) fn action(tool: &str, request: &ApprovalRequest, redact_keys: &[Strin
         action["lineSoFar"] = json!(line.shown);
     }
     redacted(&action, redact_keys)
+}
+
+/// What a change of a file takes from it, for the facts of the act: how many lines it had, has and loses, whether those
+/// are most of it, and the lost lines themselves, cut with a count, when its arguments do not show them (`in_arguments`,
+/// as a replacement of exact text does). A line that only moved or was indented anew is not lost. `None` when there is
+/// nothing to tell.
+#[must_use]
+pub fn replaced(before: &str, after: &str, in_arguments: bool) -> Option<Json> {
+    fn lines(text: &str) -> impl Iterator<Item = &str> {
+        text.lines().map(str::trim).filter(|line| !line.is_empty())
+    }
+    let mut kept: HashMap<&str, usize> = HashMap::new();
+    for line in lines(after) {
+        *kept.entry(line).or_default() += 1;
+    }
+    let mut lost = Vec::new();
+    for line in lines(before) {
+        match kept.get_mut(line).filter(|left| **left > 0) {
+            Some(left) => *left -= 1,
+            None => lost.push(line),
+        }
+    }
+    let had = lines(before).count();
+    let most = lost.len() * 2 > had;
+    if lost.is_empty() || (in_arguments && !most) {
+        return None;
+    }
+    let mut told = json!({"linesBefore": had, "linesAfter": lines(after).count(), "linesRemoved": lost.len()});
+    if most {
+        told["note"] = json!("most of the file is removed or written anew");
+    }
+    if !in_arguments {
+        let mut left = REMOVED_CHARS;
+        let shown: Vec<String> = lost
+            .iter()
+            .map(|line| crate::tools::format::cut(line, VALUE_CHARS))
+            .take_while(|line| {
+                let size = line.chars().count() + 1;
+                let fits = size <= left;
+                left = left.saturating_sub(size);
+                fits
+            })
+            .collect();
+        if shown.len() < lost.len() {
+            told["notShown"] = json!(format!("{} more removed lines", lost.len() - shown.len()));
+        }
+        told["removed"] = json!(shown);
+    }
+    Some(told)
 }
 
 /// The earlier calls shown, the newest of those that fit.
@@ -551,9 +632,9 @@ pub(crate) fn messages(facade: &EntityFacade, run: &RunRow, redact_keys: &[Strin
         if answer.contains_key("continue") {
             continue;
         }
-        let by_user = answer.remove(SAID) == Some(json!(true));
+        let said = answer.remove(SAID).unwrap_or(Json::Null);
         let asked = text_of(row, "questionText").unwrap_or_default();
-        found.push((at(row, "answeredDate"), answered(&answer, &asked, by_user)));
+        found.push((at(row, "answeredDate"), answered(&answer, &asked, &said)));
     }
     let rejected = facade
         .find(APPROVAL)?
@@ -563,7 +644,7 @@ pub(crate) fn messages(facade: &EntityFacade, run: &RunRow, redact_keys: &[Strin
         .disable_authz()
         .list()?;
     for row in rejected.values() {
-        let shown = on_rejecting(text_of(row, "feedback"), text_of(row, "targetName"));
+        let shown = on_rejecting(feedback_of(row), text_of(row, "targetName"));
         found.push((at(row, "decisionDate"), shown));
     }
     found.sort_by_key(|(at, _)| *at);
@@ -594,13 +675,42 @@ pub(crate) fn approved_plan(plan: &Map<String, Json>) -> Json {
         "text": crate::tools::format::cut(text, PLAN_CHARS)}})
 }
 
-/// An answer to the agent's question `asked`: the user's own words when they gave it themselves.
-pub(crate) fn answered(answer: &Map<String, Json>, asked: &str, by_user: bool) -> Json {
-    if by_user {
-        json!({"answer": answer, "toTheAgentsQuestion": asked})
-    } else {
-        json!({"note": "a question of the agent's was answered by a program or another way than by the user here; not shown"})
+/// An answer to the agent's question `asked`, when the user gave it themselves (`said`: `true`, or what differs where some
+/// of it was pasted, and the fields whose value is one of the agent's options). What they typed is their words; an option
+/// they picked is the agent's words and their choice, and so is named apart.
+pub(crate) fn answered(answer: &Map<String, Json>, asked: &str, said: &Json) -> Json {
+    if said != &json!(true) && !said.is_object() {
+        return json!({"note": "a question of the agent's was answered by a program or another way than by the user here; not shown"});
     }
+    let mut shown = json!({"toTheAgentsQuestion": asked});
+    if let Some(choices) = answer.get("choices") {
+        shown["choseTheAgentsOption"] = choices.clone();
+    }
+    let words = |of: &Json, instead: &Json| if instead.is_null() { of.clone() } else { instead.clone() };
+    if let Some(text) = answer.get("text") {
+        shown["answer"] = words(text, &said["text"]);
+    }
+    if let Some(values) = answer.get("values").and_then(Json::as_object) {
+        let picked = |name: &str| {
+            said["picked"]
+                .as_array()
+                .is_some_and(|names| names.iter().any(|one| one == name))
+        };
+        let filled: Map<String, Json> = values
+            .iter()
+            .map(|(name, value)| {
+                let value = match value {
+                    value if picked(name) => json!({"choseTheAgentsOption": value}),
+                    // a record by its id: others wrote its title
+                    Json::Object(record) => json!({"record": record.get("id")}),
+                    value => words(value, &said["values"][name.as_str()]),
+                };
+                (name.clone(), value)
+            })
+            .collect();
+        shown["filledInTheAgentsForm"] = json!(filled);
+    }
+    shown
 }
 
 /// What the user said when they rejected the call of `target`.
@@ -612,6 +722,8 @@ pub(crate) fn on_rejecting(feedback: Option<String>, target: Option<String>) -> 
 pub(crate) fn message(text: &str, files: usize, data: &Map<String, Json>) -> Json {
     let mut shown = match data.get(SAID) {
         Some(Json::Bool(true)) => json!({ "text": text }),
+        Some(Json::Object(said)) if said.get("heard") == Some(&json!(true)) => json!({"text": said.get("words"),
+            "heard": "by the microphone while it listened: whoever spoke near it may have said it"}),
         Some(Json::Object(said)) => json!({"text": said.get("words")}),
         _ => {
             return json!({"note": "a message that a button, the page or a program made; its text is not the user's, so it is not shown"})
@@ -660,18 +772,23 @@ pub(crate) fn inner(tool: &str, args: Json) -> (String, Json) {
     (name, parameters)
 }
 
-/// `args` of `tool` without what the agent wrote to explain itself ([`PROSE`]).
-fn without_prose(tool: &str, mut args: Json) -> Json {
-    let fits = |name: &str| {
+/// The arguments of `tool` in which the agent explains itself or tells another what to do ([`PROSE`]); `*` is all of them.
+fn prose_of(tool: &str) -> impl Iterator<Item = &'static str> + use<'_> {
+    let fits = move |name: &str| {
         name.strip_suffix('*')
             .map_or(name == tool, |start| tool.starts_with(start))
     };
-    for (_, key) in PROSE.iter().filter(|(name, _)| fits(name)) {
-        if *key == "*" {
+    PROSE.iter().filter(move |(name, _)| fits(name)).map(|(_, key)| *key)
+}
+
+/// `args` of `tool` without what the agent wrote to explain itself.
+fn without_prose(tool: &str, mut args: Json) -> Json {
+    for key in prose_of(tool) {
+        if key == "*" {
             return json!(LEFT_OUT);
         }
         if args.get(key).is_some() {
-            args[*key] = json!(LEFT_OUT);
+            args[key] = json!(LEFT_OUT);
         }
     }
     args

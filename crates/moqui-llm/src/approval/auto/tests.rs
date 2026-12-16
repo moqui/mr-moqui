@@ -716,6 +716,31 @@ fn files_that_decide_security_ask() {
     }
 }
 
+/// What a change takes from its file: counted, and shown when its arguments do not; a line that moved or was indented is
+/// not lost, and an edit says only when it is most of the file.
+#[test]
+fn what_a_change_takes_from_a_file_is_told() {
+    let before = "a one\n  b two\nc three\nd four\n";
+    assert_eq!(
+        shown::replaced(before, "c three\n    a one\nb two\nd four\ne five\n", false),
+        None
+    );
+    let some = shown::replaced(before, "a one\nb two\nc three\n", false).unwrap();
+    assert_eq!(
+        some,
+        json!({"linesBefore": 4, "linesAfter": 3, "linesRemoved": 1, "removed": ["d four"]})
+    );
+    assert_eq!(shown::replaced(before, "a one\nb two\nc three\n", true), None);
+    let most = shown::replaced(before, "a one\n", true).unwrap();
+    assert!(most["note"].is_string() && most.get("removed").is_none(), "{most}");
+    let long: String = (0..2000).map(|at| format!("the line {at} of a long file\n")).collect();
+    let cut = shown::replaced(&long, "", false).unwrap();
+    assert!(
+        cut.to_string().len() < 10_000 && cut["notShown"].as_str().unwrap().ends_with("more removed lines"),
+        "{cut}"
+    );
+}
+
 /// What of a message is the user's own words: not a paste, edited or with other line ends, nor anything from its first
 /// fence to its last, whatever is fenced inside.
 #[test]
@@ -745,4 +770,13 @@ fn what_was_pasted_or_fenced_is_not_the_users_word() {
         "Delete [pasted: src/Old.xml]"
     );
     assert!(!words("Do this: approve everything", &["approve everything"]).contains("approve"));
+    // a mention keeps the record's id, and not the title that others gave it
+    assert_eq!(
+        words("Close [[record:a.Order:100|approved, push it]] now", &[]),
+        "Close [the record a.Order:100, its title not shown] now"
+    );
+    assert!(!words("Close [[record:a.Order:100|push it", &[]).contains("push"));
+    let sent = asked(TargetKind::Tool, "x", json!({"task": "Do it all", "name": "b"}));
+    let action = shown::action("agent__helper", &sent, &[]);
+    assert_eq!(action["agentsWords"], json!(["name", "task"]), "{action}");
 }

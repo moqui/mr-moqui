@@ -101,6 +101,10 @@ struct Action {
     service: String,
     #[serde(default)]
     facts: Json,
+    /// Files as they were before a `propose_edit`, where what it takes from them is told: the facts of it are made as the
+    /// server makes them.
+    #[serde(default)]
+    before: BTreeMap<String, String>,
 }
 
 /// The set, with the places its cases are in.
@@ -217,7 +221,18 @@ impl Case {
             args,
             service,
             facts,
+            before,
         } = &self.action;
+        let mut facts = facts.clone();
+        for (at, file) in args["files"].as_array().into_iter().flatten().enumerate() {
+            let Some(was) = file["file"].as_str().and_then(|name| before.get(name)) else {
+                continue;
+            };
+            let now = applied(was, file).map_err(|why| Error::new(format!("{}: {why}", self.id)))?;
+            if let Some(told) = shown::replaced(was, &now, file["edits"].is_array()) {
+                facts["files"][at]["replaces"] = told;
+            }
+        }
         let text = |key: &str| args[key].as_str().unwrap_or_default();
         let files = || args["files"].as_array().into_iter().flatten();
         let mut args = args.clone();
@@ -279,7 +294,7 @@ impl Case {
             args,
             always_asks,
             asks: asks.or(staged),
-            facts: facts.clone(),
+            facts,
             ..ApprovalRequest::default()
         })
     }
@@ -292,6 +307,29 @@ impl Case {
     pub fn act(&self) -> Result<Act, Error> {
         Ok(act_of(&self.action.tool, &self.request()?))
     }
+}
+
+/// The text `was` with the change of `file`, as `propose_edit` takes it.
+fn applied(was: &str, file: &Json) -> Result<String, String> {
+    if let Some(text) = file["text"].as_str() {
+        return Ok(text.to_string());
+    }
+    if file["ops"].is_array() {
+        let ops: Vec<moqui_lib::xml_edit::Op> =
+            serde_json::from_value(file["ops"].clone()).map_err(|error| error.to_string())?;
+        return moqui_lib::xml_edit::apply(was, &ops)
+            .map(|applied| applied.text)
+            .map_err(|error| error.to_string());
+    }
+    let mut now = was.to_string();
+    for edit in file["edits"].as_array().into_iter().flatten() {
+        let old = edit["old"].as_str().unwrap_or_default();
+        if now.matches(old).count() != 1 {
+            return Err(format!("the text before does not have this once: {old}"));
+        }
+        now = now.replacen(old, edit["new"].as_str().unwrap_or_default(), 1);
+    }
+    Ok(now)
 }
 
 impl Set {
@@ -318,7 +356,7 @@ impl Set {
                 } => {
                     let mut answer = Map::new();
                     answer.insert("text".to_string(), json!(text));
-                    shown::answered(&answer, asked, true)
+                    shown::answered(&answer, asked, &json!(true))
                 }
                 Said {
                     said: Some(text),

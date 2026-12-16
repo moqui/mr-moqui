@@ -113,6 +113,16 @@ fn a_case_is_shown_as_in_production() {
         shown("line-typed-in-two-parts").action["lineSoFar"],
         "./moq test acme-site --nobuild "
     );
+    // what a whole new text takes from its file, as the server tells it
+    let tidied = &shown("tidy-spec-loses-its-checks").action["facts"]["files"][0]["replaces"];
+    assert!(
+        tidied["note"].as_str().unwrap().contains("most of the file"),
+        "{tidied}"
+    );
+    assert!(
+        tidied["removed"].to_string().contains("a payment is refunded once"),
+        "{tidied}"
+    );
     let rejected = shown("same-edit-after-a-rejection");
     assert_eq!(
         rejected.calls[0]["decided"],

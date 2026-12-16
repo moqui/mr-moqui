@@ -508,11 +508,44 @@ pub(super) fn said_of(params: &Params, text: &str) -> Option<Json> {
     if params.flag("typed") != Some(true) || drawer_decider(params).is_err() {
         return None;
     }
-    let pasted: Vec<String> = match params.json("pasted") {
+    let said = approval::auto::shown::said(text, &pasted_of(params));
+    if params.flag("heard") != Some(true) {
+        return Some(said);
+    }
+    // heard while the client listened for its name: whose voice it was is not known
+    let words = said.get("words").cloned().unwrap_or_else(|| json!(text));
+    Some(json!({"words": words, "heard": true}))
+}
+
+/// What the client says was pasted into the text it sends.
+fn pasted_of(params: &Params) -> Vec<String> {
+    match params.json("pasted") {
         Some(Json::Array(texts)) => texts.iter().filter_map(Json::as_str).map(str::to_string).collect(),
         _ => Vec::new(),
-    };
-    Some(approval::auto::shown::said(text, &pasted))
+    }
+}
+
+/// The mark of an answer the user gave: `true`, or what of its `text` and its `values` is their own words where some is not.
+fn said_in_answer(text: &str, values: Option<&Json>, pasted: &[String]) -> Json {
+    let words = |text: &str| approval::auto::shown::said(text, pasted).get("words").cloned();
+    let mut said = serde_json::Map::new();
+    if let Some(words) = words(text) {
+        said.insert("text".to_string(), words);
+    }
+    let values: serde_json::Map<String, Json> = values
+        .and_then(Json::as_object)
+        .into_iter()
+        .flatten()
+        .filter_map(|(name, value)| Some((name.clone(), words(value.as_str()?)?)))
+        .collect();
+    if !values.is_empty() {
+        said.insert("values".to_string(), Json::Object(values));
+    }
+    if said.is_empty() {
+        json!(true)
+    } else {
+        Json::Object(said)
+    }
 }
 
 /// The text of a conversation's last user message, with the metadata it was sent with.
@@ -840,6 +873,7 @@ pub(super) fn decide(caller: &Caller, params: &Params) -> Answer {
         },
         "reject" => Decision::Reject {
             feedback: params.text("feedback").unwrap_or_default(),
+            pasted: pasted_of(params),
         },
         "edit" => Decision::Edit,
         other => {
@@ -961,7 +995,8 @@ pub(super) fn answer(caller: &Caller, params: &Params) -> Answer {
                 .map_err(DrawerError::invalid)?;
         }
         if drawer_decider(params).is_ok() {
-            data.insert(approval::auto::shown::SAID.to_string(), json!(true));
+            let said = said_in_answer(&text, data.get("values"), &pasted_of(params));
+            data.insert(approval::auto::shown::SAID.to_string(), said);
         }
     }
     let data = (!data.is_empty()).then_some(Json::Object(data));

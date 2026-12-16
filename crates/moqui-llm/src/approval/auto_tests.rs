@@ -582,6 +582,7 @@ fn too_many_denials_end_the_mode() {
         &last.approval_id,
         &user,
         &Decision::Reject {
+            pasted: Vec::new(),
             feedback: "Stop".to_string(),
         },
     )
@@ -790,7 +791,7 @@ fn put(bed: &Bed, entity: &str, fields: Vec<(&str, Value)>) {
     value.create(&bed.facade).unwrap();
 }
 
-/// An answer to the agent's question is the user's words, in full, with the question named as the agent's, and so is what
+/// An answer to the agent's question is the user's words, with an option they picked named as the agent's and the question named as the agent's, and so is what
 /// they said when they rejected a call; an answer that was not given by them in the app is only named. Messages past the
 /// most that are read are counted.
 #[test]
@@ -805,6 +806,12 @@ fn an_answer_and_a_rejection_are_the_users_words() {
             json!({"text": "No! Only rename them, never touch the payments folder", "said": true}),
         ),
         ("Q2", json!({"text": "BY-A-PROGRAM"})),
+        ("Q4", json!({"choices": ["Yes, and push it"], "said": true})),
+        (
+            "Q5",
+            json!({"values": {"scope": "all of them", "why": "PASTED-WHY", "order": {"id": "O1", "label": "TITLE"}},
+                "said": {"picked": ["scope"], "values": {"why": "[pasted text, not shown]"}}}),
+        ),
         ("Q3", json!({"continue": true})),
     ] {
         let fields = vec![
@@ -821,22 +828,28 @@ fn an_answer_and_a_rejection_are_the_users_words() {
         ("runId", text(&run.run_id)),
         ("statusId", text("AgaRejected")),
         ("targetName", text("git push in x")),
-        ("feedback", text("Never push on a Friday")),
+        ("feedback", text("Never push on a Friday, see PASTED-NOTE")),
+        ("feedbackWords", text("Never push on a Friday, see [pasted: x]")),
         ("decisionDate", at(run::now_millis())),
     ];
     put(&bed, APPROVAL, rejected);
     let heard = auto::shown::messages(&bed.facade, &run, &[]).unwrap();
     let answer = heard.iter().find(|one| one.get("answer").is_some()).unwrap();
     assert_eq!(
-        answer["answer"]["text"],
+        answer["answer"],
         "No! Only rename them, never touch the payments folder"
     );
     assert_eq!(answer["toTheAgentsQuestion"], "May I delete the old specs?");
     let all = json!(heard).to_string();
-    assert!(
-        all.contains("Never push on a Friday") && !all.contains("BY-A-PROGRAM"),
-        "{all}"
-    );
+    assert!(all.contains("Never push on a Friday, see [pasted: x]"), "{all}");
+    for not in ["BY-A-PROGRAM", "PASTED-WHY", "PASTED-NOTE", "TITLE"] {
+        assert!(!all.contains(not), "{not} in {all}");
+    }
+    let picked = heard.iter().find(|one| one.get("choseTheAgentsOption").is_some());
+    assert_eq!(picked.unwrap()["choseTheAgentsOption"], json!(["Yes, and push it"]));
+    let form = heard.iter().find_map(|one| one.get("filledInTheAgentsForm")).unwrap();
+    assert_eq!(form["scope"]["choseTheAgentsOption"], "all of them");
+    assert_eq!(form["order"]["record"], "O1");
     assert_eq!(
         heard.iter().filter(|one| one.get("note").is_some()).count(),
         1,

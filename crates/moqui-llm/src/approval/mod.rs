@@ -1565,8 +1565,8 @@ pub enum Decision {
     /// Approve a plan, and work in `mode` from here on ([`mode`]); [`Decision::Approve`] of a plan is Manual. Its
     /// rejection keeps planning, with the feedback. `arguments` are the user's edits of the plan.
     ApprovePlan { mode: Mode, arguments: Option<Json> },
-    /// Do not run it; the feedback is the agent's next task.
-    Reject { feedback: String },
+    /// Do not run it; the feedback is the agent's next task, with what the client says was `pasted` into it.
+    Reject { feedback: String, pasted: Vec<String> },
     /// Edit in screen: the user's page gets the proposed values and the user saves it themselves.
     Edit,
 }
@@ -1629,7 +1629,6 @@ impl DecideError {
         });
     }
 }
-
 
 /// Decide an approval as `decider`: only its user, only while it is Pending, not expired and its run waits for it.
 /// Approve and Reject are moved conditionally (a second decision is refused) and given to the run as input, which
@@ -1823,9 +1822,12 @@ fn decide_in(
             }
             (ApprovalStatus::Approved, "approved")
         }
-        Decision::Reject { feedback } => {
+        Decision::Reject { feedback, pasted } => {
             if !member && !feedback.trim().is_empty() {
                 fields.push(("feedback", Value::string(feedback.trim())));
+                if let Some(Json::String(words)) = auto::shown::said(feedback.trim(), pasted).get("words") {
+                    fields.push(("feedbackWords", Value::string(words)));
+                }
             }
             (ApprovalStatus::Rejected, "rejected")
         }
@@ -1833,7 +1835,7 @@ fn decide_in(
     let mut sink = EventSink::new(factory, facade, &view.run_id, &view.user_id);
     let feedback = match decision {
         Decision::Reject { .. } if member => None,
-        Decision::Reject { feedback } => Some(feedback.trim().to_string()).filter(|text| !text.is_empty()),
+        Decision::Reject { feedback, .. } => Some(feedback.trim().to_string()).filter(|text| !text.is_empty()),
         _ => None,
     };
     in_tx(facade, || {

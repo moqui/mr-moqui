@@ -1196,7 +1196,7 @@
                 : _createCommentVNode("", true)
             }
         } },
-        "m-assist-card": { hash: "f488ad0", make: function (Vue) {
+        "m-assist-card": { hash: "b0cc7b84", make: function (Vue) {
             const { resolveComponent: _resolveComponent, createVNode: _createVNode, toDisplayString: _toDisplayString, createElementVNode: _createElementVNode, createTextVNode: _createTextVNode, withCtx: _withCtx, openBlock: _openBlock, createBlock: _createBlock, createCommentVNode: _createCommentVNode, createElementBlock: _createElementBlock, normalizeClass: _normalizeClass, resolveDynamicComponent: _resolveDynamicComponent, renderList: _renderList, Fragment: _Fragment, withKeys: _withKeys } = Vue
 
             return function render(_ctx, _cache) {
@@ -1383,8 +1383,10 @@
                                     outlined: "",
                                     autofocus: "",
                                     label: _ctx.labels.feedback,
-                                    "data-assist-feedback": ""
-                                  }, null, 8, ["modelValue", "onUpdate:modelValue", "label"]),
+                                    "data-assist-feedback": "",
+                                    onPaste: _ctx.onPaste,
+                                    onDrop: _ctx.onPaste
+                                  }, null, 8, ["modelValue", "onUpdate:modelValue", "label", "onPaste", "onDrop"]),
                                   ((_ctx.card.alternatives || []).length)
                                     ? (_openBlock(), _createElementBlock("div", {
                                         key: 0,
@@ -1601,8 +1603,10 @@
                                           "stack-label": "",
                                           type: field.type === 'number' ? 'number' : field.type === 'date' ? 'date' : 'text',
                                           label: field.label + (field.required ? ' *' : ''),
-                                          "data-assist-field": field.name
-                                        }, null, 8, ["modelValue", "onUpdate:modelValue", "type", "label", "data-assist-field"]))
+                                          "data-assist-field": field.name,
+                                          onPaste: _ctx.onPaste,
+                                          onDrop: _ctx.onPaste
+                                        }, null, 8, ["modelValue", "onUpdate:modelValue", "type", "label", "data-assist-field", "onPaste", "onDrop"]))
                                 ]))
                               }), 128)),
                               (_ctx.card.freeText !== false && !_ctx.budget)
@@ -1615,8 +1619,10 @@
                                     class: "q-mt-xs",
                                     label: _ctx.options.length ? _ctx.labels.other : _ctx.labels.answer,
                                     "data-assist-free": "",
-                                    onKeyup: _withKeys(_ctx.submitAnswer, ["enter"])
-                                  }, null, 8, ["modelValue", "onUpdate:modelValue", "label", "onKeyup"]))
+                                    onKeyup: _withKeys(_ctx.submitAnswer, ["enter"]),
+                                    onPaste: _ctx.onPaste,
+                                    onDrop: _ctx.onPaste
+                                  }, null, 8, ["modelValue", "onUpdate:modelValue", "label", "onKeyup", "onPaste", "onDrop"]))
                                 : _createCommentVNode("", true)
                             ]),
                             _: 1

@@ -38,6 +38,20 @@ impl Session {
             Some(Overlay::Prompt(prompt)) if prompt.then == super::PromptThen::AssistText => {
                 prompt.text.push_str(&text)
             }
+            Some(Overlay::Prompt(prompt))
+                if matches!(
+                    prompt.then,
+                    super::PromptThen::AssistReject(_) | super::PromptThen::AssistAnswer { .. }
+                ) =>
+            {
+                // the prompt is one line
+                let text = text.split('\n').map(str::trim).collect::<Vec<_>>().join(" ");
+                prompt.text.push_str(&text);
+                if !text.trim().is_empty() {
+                    self.assist.card_pasted.push(text);
+                }
+                return true;
+            }
             Some(_) => return false,
             None if composing => {
                 let at = self.assist.cursor.min(self.assist.composer.chars().count());
@@ -53,6 +67,12 @@ impl Session {
             self.assist.pasted.push(text);
         }
         true
+    }
+
+    /// What was pasted into an answer or a rejection, to tell with it.
+    pub(super) fn pasted_in_card(&mut self) -> Option<(String, String)> {
+        let pasted = std::mem::take(&mut self.assist.card_pasted);
+        (!pasted.is_empty()).then(|| ("pasted".to_string(), serde_json::json!(pasted).to_string()))
     }
 
     /// `/allow`: the denied call and why, to let through once on a Yes.

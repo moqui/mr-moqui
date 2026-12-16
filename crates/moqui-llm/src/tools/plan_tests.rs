@@ -78,6 +78,7 @@ fn an_approved_plan_ends_planning_and_approves_no_write() {
         &bed,
         &card.approval_id,
         Decision::Reject {
+            pasted: Vec::new(),
             feedback: "Call it New dates".to_string(),
         },
     )
@@ -215,7 +216,15 @@ fn a_plan_asked_about_is_changed_in_the_next_run() {
     );
     let card = waiting(&bed, &run_id);
     let feedback = String::new();
-    decide(&bed, &card.approval_id, Decision::Reject { feedback }).unwrap();
+    decide(
+        &bed,
+        &card.approval_id,
+        Decision::Reject {
+            feedback,
+            pasted: Vec::new(),
+        },
+    )
+    .unwrap();
     assert_eq!(run::wait_for(&bed.factory, &run_id, WAIT).unwrap(), RunState::Completed);
     let (next, _, _) = say(
         &bed,
@@ -240,7 +249,15 @@ fn a_plan_asked_about_is_changed_in_the_next_run() {
     );
 
     let feedback = "Not now".to_string();
-    decide(&bed, &again.approval_id, Decision::Reject { feedback }).unwrap();
+    decide(
+        &bed,
+        &again.approval_id,
+        Decision::Reject {
+            feedback,
+            pasted: Vec::new(),
+        },
+    )
+    .unwrap();
     run::wait_for(&bed.factory, &next, WAIT).unwrap();
     let (last, _, _) = say(
         &bed,
@@ -317,7 +334,15 @@ fn a_plan_is_decided_as_it_reads() {
     let card = waiting(&bed, &next);
     choose(&bed, &conversation_id, Mode::Manual);
     let feedback = "Just change order 1".to_string();
-    decide(&bed, &card.approval_id, Decision::Reject { feedback }).unwrap();
+    decide(
+        &bed,
+        &card.approval_id,
+        Decision::Reject {
+            feedback,
+            pasted: Vec::new(),
+        },
+    )
+    .unwrap();
     assert_eq!(run::wait_for(&bed.factory, &next, WAIT).unwrap(), RunState::Completed);
     assert!(sent(&bed)
         .iter()

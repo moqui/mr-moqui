@@ -278,12 +278,14 @@ fn an_approval_card_reviews_in_a_confirmation_and_reject_asks_for_feedback() {
     press(&mut view, Key::Enter);
     let asking = view.screen_text(100, 40);
     assert!(asking.contains("Reject: what should Assist do instead?"), "{asking}");
-    typed(&mut view, "Leave it open");
+    typed(&mut view, "Leave it ");
+    view.session_mut().paste("open");
     press(&mut view, Key::Enter);
     let decided = assist_calls(&link, "decide");
     assert_eq!(decided.len(), 1);
     assert_eq!(decided[0]["decision"], "reject");
     assert_eq!(decided[0]["feedback"], "Leave it open");
+    assert_eq!(decided[0]["pasted"], r#"["open"]"#, "what was pasted is told");
     assert_eq!(decided[0]["approvalId"], "ap1");
     let after = view.screen_text(100, 40);
     assert!(after.contains("Rejected: Update task Ship it"), "{after}");

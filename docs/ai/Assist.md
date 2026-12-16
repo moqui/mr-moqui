@@ -376,16 +376,19 @@ nothing there.
 2. The place: the server's purpose, the repositories with their side and their remotes, the commands that are normal here
    (a component tells them with `submit_place!`; Dev AIDE does), and `auto-approve@environment`.
 3. The user's own words, the oldest left out when they are long (a note says how many): their messages; **their answers to the
-   agent's questions**, in full, each with the question named as the agent's text; what they said when they rejected a call; and a
+   agent's questions**, each with the question named as the agent's text, and an option they picked named as the agent's wording and
+   their choice (`choseTheAgentsOption`); what they said when they rejected a call; and a
    plan they approved, named as one the agent wrote and they approved. A message is theirs only when a client's composer says so
    (`typed`) from a sign-in of their own; a button's, a canvas's, one of a client that does not say and one a key sent are named and
    not shown. What came with a message and is not their words is named and not shown: text pasted into the composer (a client sends
-   it as `pasted`; a pasted word, a name or a path, is shown as pasted), everything from its first fence to its last, attachments, a
-   selection on the page, a web page. A worker's act is shown with its manager's user's words, never the task the manager wrote.
+   it as `pasted`, for an answer and a rejection too; a pasted word, a name or a path, is shown as pasted), the title of a record they
+   mention, everything from its first fence to its last, attachments, a selection on the page, a web page. What was heard while the
+   drawer listened for its name is marked (`heard`): another person may have said it. A worker's act is shown with its manager's user's words, never the task the manager wrote.
 4. The agent's earlier calls: the tool, its arguments, cut and without what it wrote to explain itself, and how each was decided.
 5. The act, whole: the exact arguments the approval's hash binds, what the line of a terminal had before it, and what the server
-   knows (a file's side, whether it is new, its git status; what a commit takes beside the files it names; a session's directory and
-   program; the entities changed). Where the agent describes it in them (a summary, a commit's message) they are named as its own
+   knows (a file's side, whether it is new, its git status, and the lines a whole new text or an operation takes from it, or that an
+   edit removes most of it; what a commit takes beside the files it names; a session's directory and
+   program; the entities changed). Where the agent describes it in them (a summary, a commit's message, a task for another agent) they are named as its own
    words. An act that cannot be shown asks.
 
 Never: what the agent says or thinks, tool results, what a terminal shows, loaded skills, the page. Parts 3 to 5 are JSON
@@ -615,7 +618,8 @@ by default; an existing conversation keeps its agent), `tier` (`fast`, `balanced
 fixes its tier), `mode` (one of the conversation's `modes`: its mode from this message on; none leaves it as it is, and a
 new one is Manual), `shownMode` (the mode the client shows for the conversation; 409 `mode_changed` when it is in another
 now and no `mode` is sent; a client that sends none is refused in Auto-approve), `typed` (`true` when the user wrote `text` in the client's
-composer) with `pasted` (a JSON list of what they pasted into it), which say what of it is the user's own words
+composer) with `pasted` (a JSON list of what they pasted into it) and `heard` (`true` when it was heard while the client
+listened for its name), which say what of it is the user's own words
 ([Auto-approve](#auto-approve); nothing is when a client leaves them out), `contextVersion` (the tab's page version), `state` (the page),
 `pageView` (the version of what the tab answers for [the user's page](#the-users-page): 1 reads, points and goes; none,
 and the run has no `page` tool).
@@ -777,7 +781,7 @@ The user's decision on an approval of theirs: `approvalId` and `decision` (requi
 object of edited arguments, for a service or tool call, or a plan's `{title, summary, steps, text, file}`; they are
 checked again and hashed anew, and edits that are no plan, or name another file, are refused while the card still waits;
 and for a plan `mode`, the mode it goes on in, Manual when left out), `reject` (with
-`feedback`, which becomes the agent's next task; for a plan, keep planning with it) or `edit` (Edit in screen: the write is handed to the page; with
+`feedback`, which becomes the agent's next task, and `pasted`, as a turn's; for a plan, keep planning with it) or `edit` (Edit in screen: the write is handed to the page; with
 `clientId` and `contextVersion` the deciding tab becomes the follow owner at the higher of its version and the stored one,
 so it gets the hand-off's `ui.*` events even when it never reported its page). `{"approvalId", "status", "statusId",
 "handoffId", "follow"}`: `follow` (`{clientId, contextVersion}`, for an `edit` with `clientId`) is what the hand-off's
@@ -807,7 +811,7 @@ the approval: `{"approvalId", "preview": {"ok", "rows": [{"entity", "action", "k
 
 The answer to the question a run of the user's waits on: `runId` (required), `questionId` (when given it must be the
 one the run waits on, else 409), and one of `choices` (a list of option labels) or `choice`, `values` (an object of a
-form's values by field name; a record field's value may be `{id, label}`), `text` (free text). A form's values are
+form's values by field name; a record field's value may be `{id, label}`), `text` (free text); with `pasted`, as a turn's. A form's values are
 checked first (400 with the problems). The budget question takes `choice: "continue"` or `"stop"`. A run that waits
 AuthRequired on a remote's link (a delegated A2A task or a remote MCP tool, 13.12: its `question.asked` event carries
 `link` and `remote`) takes `choice: "Done"` or `"Cancel"` the same way. `{"runId", "state", "statusId"}`; 409 when the
@@ -1595,8 +1599,9 @@ said in the polite region.
   step is no failure: it has the reason and **Allow once**, and afterwards "You allowed it once". A card it asks with says why.
 - When its denials end it, the chip is Manual again and a note in the thread, also read out, says after how many.
 - Each turn, retry and canvas turn sends `shownMode`; one refused with `mode_changed` has the conversation read again, and the
-  message stays with Retry. The composer, the palette's Ask and listening send `typed` (`assist.send(text, true)`), with what was
-  pasted, dropped or suggested into the composer as `pasted`; a button that calls `assist.ask` or `assist.send` sends neither.
+  message stays with Retry. The composer, the palette's Ask and listening send `typed` (`assist.send(text, true)`; listening `heard` too), with what was
+  pasted, dropped or suggested into the composer as `pasted`; a button that calls `assist.ask` or `assist.send` sends neither. A card's
+  answer and rejection send what was pasted into their fields.
 
 **The plan's card** (`m-assist-plan`, the card body of the kind `plan`, with buttons of its own: `assist.approvalCards`).
 While it waits it has the plan as Markdown, rendered as an answer is, in a box that scrolls (Show all of it); its summary and

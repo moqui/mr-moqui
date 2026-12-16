@@ -416,6 +416,7 @@ impl Session {
                     self.assist.cursor = prompt.text.chars().count();
                     self.assist.composer = prompt.text;
                 }
+                self.assist.card_pasted.clear();
                 return;
             }
             Key::Enter => !multiline || press.alt || press.ctrl,
@@ -450,14 +451,16 @@ impl Session {
                     ("decision".to_string(), "reject".to_string()),
                     ("feedback".to_string(), text),
                 ]);
+                params.extend(self.pasted_in_card());
                 self.assist_call(&format!("decide:{approval_id}"), "decide", "post", params);
             }
             PromptThen::AssistAnswer { run_id, question_id } => {
-                let params = BTreeMap::from([
+                let mut params = BTreeMap::from([
                     ("runId".to_string(), run_id),
                     ("questionId".to_string(), question_id),
                     ("text".to_string(), text),
                 ]);
+                params.extend(self.pasted_in_card());
                 self.assist_call("answer", "answer", "post", params);
             }
             PromptThen::AssistCode(password) => {

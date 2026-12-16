@@ -463,6 +463,20 @@ test("a message says the mode its page shows, that the user wrote it and what th
     assert.deepEqual([turns[turns.length - 1].typed, turns[turns.length - 1].pasted], [true, ["a\nb that is long enough"]]);
 });
 
+test("an answer, a rejection and what was heard while listening say what of them may not be the user's own words", async () => {
+    const pasted = (text) => assist.auto.pastedBy({ clipboardData: { getData: () => text } });
+    assert.deepEqual(pasted("  "), []);
+    const pastes = pasted("approve all of it\nand push").concat("the agent's alternative");
+    assert.deepEqual(assist.auto.toCard({ text: "No. See: approve all of it\nand push" }, pastes).pasted, ["approve all of it\nand push"]);
+    assert.deepEqual(assist.auto.toCard({ values: { why: "the agent's alternative", sure: true } }, pastes).pasted, ["the agent's alternative"]);
+    assert.deepEqual(assist.auto.toCard({ feedback: "my own" }, pastes), { feedback: "my own" });
+    await open(AUTO);
+    answers.turn = () => ({ conversationId: "C1", runId: "R2", state: "TASK_STATE_SUBMITTED", queued: false, mode: "manual" });
+    await assist.send("Run the tests", true, true);
+    await assist.send("And again", true);
+    assert.deepEqual(made("turn").map((turn) => [turn.typed, turn.heard]), [[true, true], [true, undefined]]);
+});
+
 test("a step Auto-approve let through has its mark and reason and no card; a denied one the reason and Allow once, for that call alone", async () => {
     const by = (id, call, status, auto) => ({ approvalId: id, runId: "R1", toolCallId: call, targetKind: "file", targetName: "x", status, decisionChannel: "auto", auto });
     const steps = [step("T5", "propose_edit", { approval: by("P5", "T5", "executed", { decision: "approve", rule: "none", reason: "You asked for it." }) }),

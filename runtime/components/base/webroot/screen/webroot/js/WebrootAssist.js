@@ -2149,8 +2149,9 @@
         // ---- sending ----
 
         // A message: a / command, else a turn (queued on the server while the run works). `typed` only for what the user wrote
-        // (the composer, their own speech): a button's text is not their words, and says nothing of itself.
-        send(text, typed) {
+        // (the composer): a button's text is not their words, and says nothing of itself. `heard` while it listened for its
+        // name, where another person may have spoken.
+        send(text, typed, heard) {
             const value = String(text || "").trim();
             if (!value) return Promise.resolve(null);
             const command = assist.parseCommand(value, { admin: assist.isAdmin() });
@@ -2164,7 +2165,7 @@
             S().webContext = null;
             const clientMessageId = assist.newId("m-");
             assist.addOutgoing(S().convo, clientMessageId, value, files);
-            if (typed) S().convo.items[S().convo.items.length - 1].typed = true;
+            if (typed) Object.assign(S().convo.items[S().convo.items.length - 1], { typed: true }, heard ? { heard: true } : {});
             return assist.sendTurn(clientMessageId, value, files.map((file) => file.attachmentId), web);
         },
         sendTurn(clientMessageId, text, attachmentIds, webContext) {
@@ -3048,7 +3049,7 @@
                 listen.state = "waiting";
                 clearTimeout(assist.followTimer);
                 assist.listenAnswer = { askedAt: Date.now() };
-                assist.send(request, true);
+                assist.send(request, true, true);
             }, () => { listen.state = was === "following" && Date.now() < listen.followUntil ? "following" : "waiting"; })
                 .finally(() => { assist.listenBusy = false; });
         },
@@ -4138,7 +4139,7 @@
     components["m-assist-card"] = {
         name: "mAssistCard",
         props: { kind: String, card: Object },
-        data() { return { rejecting: false, feedback: "", editing: false, argsText: "", argsError: "", picked: [], values: {}, free: "", customArgs: null, confirmReturn: false,
+        data() { return { rejecting: false, feedback: "", editing: false, argsText: "", argsError: "", picked: [], values: {}, free: "", pastes: [], customArgs: null, confirmReturn: false,
             acting: false, actionError: "" }; },
         computed: {
             labels() { return labelsOf(this); },
@@ -4194,8 +4195,11 @@
             },
             edit() { assist.decide(this.card, "edit"); },
             startReject() { this.rejecting = true; },
-            reject() { assist.decide(this.card, "reject", { feedback: this.feedback }); },
-            useAlternative(text) { this.feedback = text; },
+            onPaste(event) { if (assist.auto) this.pastes = this.pastes.concat(assist.auto.pastedBy(event)); },
+            marked(params) { return assist.auto ? assist.auto.toCard(params, this.pastes) : params; },
+            reject() { assist.decide(this.card, "reject", this.marked({ feedback: this.feedback })); },
+            // the agent's words, not the user's
+            useAlternative(text) { this.feedback = text; this.pastes = this.pastes.concat(text); },
             preview() { assist.preview(this.card); },
             review() { assist.refresh(); },
             startEdit() {
@@ -4217,7 +4221,7 @@
                 if (this.card.multi && this.picked.length) answer.choices = this.picked.slice();
                 if (this.fields.length) answer.values = Object.assign({}, this.values);
                 if (this.free) answer.text = this.free;
-                assist.answer(this.card, answer);
+                assist.answer(this.card, this.marked(answer));
             },
             skip() { assist.abandonHandoff(this.card, "skipped"); },
             // edits made in the page are not what Assist saves: said once before it goes on
@@ -4248,7 +4252,7 @@
                         '<div v-if="card.preview && card.preview.ok === false" class="text-caption text-negative q-mt-xs">{{card.preview.error || card.preview.message}}</div>' +
                         '<div v-if="editing" class="q-mt-xs"><q-input v-model="argsText" type="textarea" autogrow dense outlined :label="labels.arguments" :error="!!argsError" :error-message="argsError" data-assist-args></q-input></div>' +
                         '<div v-if="actionError" class="text-caption text-negative q-mt-xs" data-assist-action-error>{{actionError}}</div>' +
-                        '<div v-if="rejecting && pending" class="q-mt-xs"><q-input v-model="feedback" type="textarea" autogrow dense outlined autofocus :label="labels.feedback" data-assist-feedback></q-input>' +
+                        '<div v-if="rejecting && pending" class="q-mt-xs"><q-input v-model="feedback" type="textarea" autogrow dense outlined autofocus :label="labels.feedback" data-assist-feedback @paste="onPaste" @drop="onPaste"></q-input>' +
                             '<div v-if="(card.alternatives || []).length" class="q-mt-xs"><q-chip v-for="alt in card.alternatives" :key="alt" dense clickable size="sm" @click="useAlternative(alt)">{{alt}}</q-chip></div></div>' +
                     '</q-card-section>' +
                     '<q-card-actions v-if="pending && !own" align="left" class="q-pt-none q-px-sm q-pb-sm q-gutter-xs">' +
@@ -4273,9 +4277,9 @@
                         '<div v-for="field in fields" :key="field.name" class="q-mt-xs">' +
                             '<q-select v-if="field.options && field.options.length" v-model="values[field.name]" :options="field.options" emit-value map-options dense outlined stack-label :label="field.label + (field.required ? \' *\' : \'\')" :data-assist-field="field.name"></q-select>' +
                             '<q-checkbox v-else-if="field.type === \'boolean\'" v-model="values[field.name]" dense :label="field.label" :data-assist-field="field.name"></q-checkbox>' +
-                            '<q-input v-else v-model="values[field.name]" dense outlined stack-label :type="field.type === \'number\' ? \'number\' : field.type === \'date\' ? \'date\' : \'text\'" :label="field.label + (field.required ? \' *\' : \'\')" :data-assist-field="field.name"></q-input>' +
+                            '<q-input v-else v-model="values[field.name]" dense outlined stack-label :type="field.type === \'number\' ? \'number\' : field.type === \'date\' ? \'date\' : \'text\'" :label="field.label + (field.required ? \' *\' : \'\')" :data-assist-field="field.name" @paste="onPaste" @drop="onPaste"></q-input>' +
                         '</div>' +
-                        '<q-input v-if="card.freeText !== false && !budget" v-model="free" dense outlined class="q-mt-xs" :label="options.length ? labels.other : labels.answer" data-assist-free @keyup.enter="submitAnswer"></q-input>' +
+                        '<q-input v-if="card.freeText !== false && !budget" v-model="free" dense outlined class="q-mt-xs" :label="options.length ? labels.other : labels.answer" data-assist-free @keyup.enter="submitAnswer" @paste="onPaste" @drop="onPaste"></q-input>' +
                     '</q-card-section>' +
                     '<q-card-actions v-if="!budget && (fields.length || card.multi || card.freeText !== false)" class="q-pt-none q-px-sm q-pb-sm"><q-btn unelevated no-caps dense color="primary" :label="labels.answer" :loading="busy" data-assist-action="answer" @click="submitAnswer"></q-btn></q-card-actions>' +
                 '</template>' +

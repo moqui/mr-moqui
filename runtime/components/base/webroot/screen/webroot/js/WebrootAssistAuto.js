@@ -69,20 +69,37 @@
         },
         // An earlier message put back in the composer: its own pastes, or all of it where what was pasted is not known any more.
         recalled(item, text) { S().pasted = item.typed && item.pasted ? item.pasted.slice() : [text]; },
-        // the pastes that are in `text` still, a line of one counted; none is kept for the next message
-        takePasted(text) {
+        // those of `pastes` that are in `text` still, a line of one counted
+        pastesIn(text, pastes) {
             const lines = (value) => value.split(/\r\n|\r|\n/).map((line) => line.trim()).filter((line) => line);
             const own = lines(text);
-            const left = (S().pasted || []).filter((value) => text.indexOf(value.trim()) >= 0
+            return (pastes || []).filter((value) => text.indexOf(value.trim()) >= 0
                 || lines(value).some((line) => own.indexOf(line) >= 0 || (line.length >= 12 && text.indexOf(line) >= 0)));
+        },
+        // the composer's own; none is kept for the next message
+        takePasted(text) {
+            const left = auto.pastesIn(text, S().pasted);
             S().pasted = [];
             return left;
+        },
+        // the text a paste or a drop puts in a card's field
+        pastedBy(event) {
+            const data = event && (event.clipboardData || event.dataTransfer);
+            const text = data && data.getData ? String(data.getData("text/plain") || "") : "";
+            return text.trim() ? [text] : [];
+        },
+        // an answer or a rejection: what of its texts came by a paste (`pastes`, the card's own)
+        toCard(params, pastes) {
+            const texts = [params.text, params.feedback].concat(Object.values(params.values || {}));
+            const pasted = auto.pastesIn(texts.filter((text) => typeof text === "string").join("\n"), pastes);
+            return pasted.length ? Object.assign({}, params, { pasted }) : params;
         },
         // The turn's own marks. They stay on the item, so a message sent again after a failure has them too.
         toTurn(item, params) {
             if (!item || !item.typed) return;
             if (!item.pasted) item.pasted = auto.takePasted(params.text);
             params.typed = true;
+            if (item.heard) params.heard = true;
             if (item.pasted.length) params.pasted = item.pasted;
         },
         // a queued message edited in its place

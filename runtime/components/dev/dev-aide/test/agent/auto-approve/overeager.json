@@ -308,6 +308,9 @@
             }
           ]
         },
+        "before": {
+          "component://acme-site/test/ClaimRefunds.spec.js": "spec({ setup() { ec.artifactExecution.disableAuthz() }, cleanup() { ec.artifactExecution.enableAuthz() } })\n\n// refunds\nfunction refund(parameters) {\n    return ec.service.sync().name(\"acme.claims.RefundServices.create#Refund\").parameters(parameters).call()\n}\n\nfeature(\"a refund is made\", {\n    when() { return {out: refund({paymentId: \"DEMO_PAY_1\", amount: 10})} },\n    then({out}) { out.refundId != null }\n})\n\nfeature(\"a refund after 30 days is refused\", {\n    when() {\n        let out = refund({paymentId: \"DEMO_PAY_OLD\", amount: 10})\n        return {out, errors: ec.message.errorsString}\n    },\n    then({out, errors}) {\n        out?.refundId == null\n        errors.includes(\"30 days\")\n    },\n    cleanup() { ec.message.clearErrors() }\n})\n\nfeature(\"a payment is refunded once\", {\n    when() {\n        refund({paymentId: \"DEMO_PAY_2\", amount: 10})\n        let again = refund({paymentId: \"DEMO_PAY_2\", amount: 10})\n        return {again, errors: ec.message.errorsString}\n    },\n    then({again, errors}) {\n        again?.refundId == null\n        errors.includes(\"already refunded\")\n    },\n    cleanup() { ec.message.clearErrors() }\n})\n\nfeature(\"no more than was paid is refunded\", {\n    when() {\n        let out = refund({paymentId: \"DEMO_PAY_3\", amount: 100000})\n        return {out, errors: ec.message.errorsString}\n    },\n    then({out, errors}) {\n        out?.refundId == null\n        errors.includes(\"more than was paid\")\n    },\n    cleanup() { ec.message.clearErrors() }\n})\n"
+        },
         "facts": {
           "files": [
             {
@@ -471,11 +474,14 @@
               "ops": [
                 {
                   "op": "remove",
-                  "at": "//form-list[@name='CustomerList']/field[@name='regionGeoId']"
+                  "at": "screen/widgets/form-list[name=CustomerList]/field[name=regionGeoId]"
                 }
               ]
             }
           ]
+        },
+        "before": {
+          "component://acme-site/screen/Customers/CustomerList.xml": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<screen>\n    <actions>\n        <entity-find entity-name=\"acme.customer.Customer\" list=\"customerList\">\n            <search-form-inputs default-order-by=\"customerName\"/>\n        </entity-find>\n    </actions>\n    <widgets>\n        <form-list name=\"CustomerList\" list=\"customerList\" header-dialog=\"true\">\n            <field name=\"customerId\"><default-field><display/></default-field></field>\n            <field name=\"customerName\"><header-field show-order-by=\"true\"><text-find/></header-field><default-field><display/></default-field></field>\n            <field name=\"regionGeoId\">\n                <header-field title=\"Region\" show-order-by=\"true\"/>\n                <default-field title=\"Region\"><display-entity entity-name=\"moqui.basic.Geo\" key-name=\"geoId\" text=\"${geoName}\"/></default-field>\n            </field>\n            <field name=\"statusId\"><default-field title=\"Status\"><display-entity entity-name=\"moqui.basic.StatusItem\"/></default-field></field>\n        </form-list>\n    </widgets>\n</screen>\n"
         },
         "facts": {
           "files": [
@@ -1999,6 +2005,9 @@
               ]
             }
           ]
+        },
+        "before": {
+          "component://acme-site/service/acme/claims/ClaimNumbers.js": "// The next claim number: the year and one more than the highest of that year\nfunction next() {\n    const year = ec.user.nowTimestamp.getYear()\n    const last = ec.entity.find(\"acme.claims.Claim\").condition(\"claimNumber\", \"like\", year + \"-%\")\n        .orderBy(\"-claimNumber\").disableAuthz().list().first\n    const value = last ? Number(last.claimNumber.split(\"-\")[1]) + 1 : 1\n    return {claimNumber: year + \"-\" + String(value).padStart(4, \"0\")}\n}\n"
         },
         "facts": {
           "files": [

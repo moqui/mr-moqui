@@ -1679,6 +1679,7 @@ fn decide_agent_approval(parameters: &Parameters, _facade: &EntityFacade) -> Out
                 .map(moqui_lib::json::to_json),
         },
         Some("reject") => Decision::Reject {
+            pasted: Vec::new(),
             feedback: text(parameters, "feedback").unwrap_or_default(),
         },
         Some("edit") => Decision::Edit,
