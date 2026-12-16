@@ -1,7 +1,7 @@
 # Assist upgrades: modes, auto-approve, tool lines, the terminal, the page view and vision
 
-Status 2026-12-15: being built, in the order of [Build order](#build-order). The user's decisions are in
-[Decisions](#decisions). Where a part below differs from [Corrections](#corrections), the corrections hold. From the
+Status 2026-12-16: A to E, G and H are built (batches 1 to 6 of [Build order](#build-order)), and what they do is in the
+guides. F, batch 7, is not begun and waits for the user's word. The user's decisions are in [Decisions](#decisions). Where a part below differs from [Corrections](#corrections), the corrections hold. From the
 user's notes of that day, read against the code at 125d05abd, PR #287 (Agent Code, head 42d53db6a), and the Dev Assist
 session of that morning that the notes came from (the database of the `mr-moqui-base` checkout, read from a copy).
 Guides: [Assist](../docs/ai/Assist.md), [Dev-AIDE, Dev Assist](../docs/tools/Dev-AIDE.md#dev-assist),
