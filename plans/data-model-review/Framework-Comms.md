@@ -65,7 +65,7 @@ Dated rows that already have a sequenced id and need nothing: `ChatRoomBridge` (
 | `LlmUsageDaily` | `[userId, usageDate, modelId, source]` | `usage.rs:560–605,1024–1036` rebuilds the day and sums a user's date range. | Decided (R31): `llmUsageDailyId`, the old key as fields, and the three dimensions of harness usage. See "One usage table" below. |
 | `AgentHarnessUsageDaily` (agent-code) | `[usageDate, hostInstanceId, driverEnumId, model, accountKey]` | No code. | Does not come back (R31): its rows are `LlmUsageDaily`'s. |
 | `SmsSendCount`, `ChatBridgeMediaDay`, `MapProviderDayCount` | `[key, day]` | Yes: the row is the count of one key on one day, and it is the row the limit locks. | [3.7](#37-queues-locks-counters-tokens-consent-m7-m8-m9). |
-| `AgentToolPolicy` | `[agentId, sequenceNum]` | Evaluation depends on rule order. | Give each rule a sequenced id and preserve unique `(agentId, sequenceNum)`. Reorder in one transaction without passing through a duplicate: the unique index is checked at each statement, so two updates that swap two positions fail at the first. Move the changed rows to free numbers past the last one, then to their places. Check the winning rule before and after a swap. |
+| `AgentToolPolicy` | `[agentId, sequenceNum]` | Evaluation depends on rule order. | Give each rule a sequenced id and preserve unique `(agentId, sequenceNum)`. Reorder in one transaction without passing through a duplicate: the unique index is checked at each statement, so two updates that swap two positions fail at the first. Move the changed rows to free numbers past the last one, then to their places. Check the winning rule before and after a swap. Built (December 15): `agentToolPolicyId` with `AGENT_TOOL_POLICY_SEQ` unique on `(agentId, sequenceNum)`; `AgentAdminServices.store#AgentToolPolicy` and `reorder#AgentToolPolicies` (a changed place another rule holds trades the two). An approval's `policy` text still names the agent and the place (`AgentToolPolicy agent#seq`). The dev agent's seeded rules are `seed-initial` (`dev-aide/data/DevAideAgentPolicyData.xml`), so a reload of the seed leaves an admin's order alone. |
 | `AgentUserWithhold` (`AgentEntities.xml:705`) | `[userId, withholdTypeEnumId, withholdId]` | Yes: a set of things a user turned off. | Keep. |
 | `LlmModelCapability [modelId, capability]`, `LlmLocalModelSpeed [localModelId, device]`, `AgentSkillPin [agentId, skillName]`, `AgentMcpServerTool [mcpServerId, toolName]`, `IvrOption [ivrMenuId, digits]`, `CallerListEntry [callerListId, phoneNumber]`, `RingGroupMember`, `CallQueueAgent`, `MapProfileLayer`, `OvertureRegionTheme` | owner and a code or member | Yes for each: one verdict per capability, one option per key press, one entry per number or prefix. | Keep. `CallerListEntry.phoneNumber` holds a prefix pattern (`+1555*`) as well as a number: rename `numberPattern`, since `phoneNumber` elsewhere is `PhoneNumber`'s key. How `store#IvrMenu` rewrites options whose digits change was not checked. |
 | `SipDeviceVerifier [sipDeviceId, algorithm, realm]` (`VoiceEntities.xml:352`) | | Yes, and the protocol's: one HA1 per algorithm and realm (RFC 7616). | Keep. |
@@ -115,6 +115,17 @@ its code is `crates/moqui-code` (4,257 lines), which is phase P0 and part of P1 
 
 So 49 definitions leave (48 and `AgentProject`, whose one check goes with it or stays as a refusal of any
 `projectId`), and 7 stay.
+
+**Built (December 15).** 47 definitions moved to `plans/agent-code/AgentCodeEntities.design.xml` (not loaded), with
+`AgentProject`, whose check now refuses any `projectId`; `AgentHarnessUsageDaily` was gone already (R31).
+`ClientPairingCode` moved into the framework's `EdgeEntities.xml` beside `EdgePairingCode`. `AgentCodeSetting` and
+`AgentCodePolicy` became `InstancePreference` rows (3.4). `AgentCodeEntities.xml` keeps the five with code
+(`AgentConversationUser`, `AgentCodeCommand`, `AgentCodeChange`, `AgentCodeEffect`, `AgentConversationTag`), and
+`AgentCodeExtensions.xml` the fields of `AgentConversation` with code; the 78 other extension fields are in the design file
+(82 at the move; the four mode fields of `AgentRun` and `AgentTrigger` are the framework's since Assist's modes),
+and so are `AgentApproval`'s nine skill-change fields, as the extension `AgentSkillChangeApproval [approvalId]` they
+return as. `AgentGuestShare`, `AgentProjectScript` and `AgentWebhook` left the mesh guard list with them (the lint refuses a
+guarded name with no entity); the design file says they go back on it when they return. The enumerations of `data/AgentCodeTypeData.xml` were not sorted.
 
 **The extension fields** (`agent-code/entity/AgentCodeExtensions.xml`, 98 fields on 11 entities, since B12 removed the
 seven of `TerminalSession`):
@@ -330,7 +341,7 @@ of its own that `RecordLinkType` extends, so `ChatRoom` and `AgentConversation` 
 | `VoiceUserSetting [userId]` (`VoiceEntities.xml:147`), `CallHandlingSetting [userId]` (`:560`) | the user | Not one entity: the first is what an administrator allows a user (outbound, international, premium, forwarding, limits), the second what the user chooses (call waiting, mobile, caller id, spam filter). Different writers and different authorization. Rename the first `VoiceUserPermission` so the pair reads as what it is. |
 | `LlmQuota` (`LlmEntities.xml:207`) | `quotaId`; `userId` or `userGroupId`, `scope`, `period` as fields | Already the form a rule table should have. `scope` and `period` are codes (6.5). |
 | `AgentToolPolicy` | `[agentId, sequenceNum]` | 2.3. |
-| `AgentCodeSetting [settingName]`, `AgentCodePolicy [policyKey]` | a name | M4 turns both into `InstancePreference` rows. The code reads them through two functions (`crates/moqui-code/src/settings.rs:177`, `:183`) against a schema file (`agent-code/service/org/moqui/code/settings-schema.json`), so the change is two readers and two writers (`:222`, `:239`). A policy is changed by an admin only and is in the mesh guard list (`mesh_admin.rs:1744`): `InstancePreference` needs no guard by row: it is `use="configuration"`, and the mesh already refuses every write to such an entity. |
+| `AgentCodeSetting [settingName]`, `AgentCodePolicy [policyKey]` | a name | Built: `InstancePreference` rows `code.server.<name>`, `code.policy.<name>` ([Framework-Core](Framework-Core.md#policies-and-settings-m4)). M4 turns both into `InstancePreference` rows. The code reads them through two functions (`crates/moqui-code/src/settings.rs:177`, `:183`) against a schema file (`agent-code/service/org/moqui/code/settings-schema.json`), so the change is two readers and two writers (`:222`, `:239`). A policy is changed by an admin only and is in the mesh guard list (`mesh_admin.rs:1744`): `InstancePreference` needs no guard by row: it is `use="configuration"`, and the mesh already refuses every write to such an entity. |
 | `CommsSchedule` with `CommsScheduleRule` | sequenced; `[commsScheduleId, ruleSeqId]` | 3.7, working hours. |
 
 ### 3.5 Approvals and decisions (M5, Q4)
@@ -366,7 +377,7 @@ contributor's consent, not as a decision of its own.
 | `ChatBridgeDelivery` | `idempotencyKey`, `text-medium` | unique on `[chatRoomId, eventSeq, chatRoomBridgeId]` | The key is sent to the network with every attempt; the row is unique by event and mapping. A different meaning of the same name: this one is ours to the provider. |
 | `ChatBridgeInbound` | `transactionId` in the key | the key | 2.8. |
 | `ChatToDevice` | `txnId`, `text-medium` | `CHAT_TODEV_TXN`, not unique | Not checked. |
-| `ChatRoom` | `directKey`, `text-medium` | `CHAT_ROOM_DIRECT`, not unique | Not an operation key but the same pattern: the direct room of a set of users is found by the key, then created (`ChatServices.xml:1823-1867`); no lock was seen between the two, so two users opening the same direct room at once can make two. A hash alone keeps that race: make `directKeyHash` (6.3) unique, and on a refused insert read the room the other call made. |
+| `ChatRoom` | `directKey`, `text-medium` | `CHAT_ROOM_DIRECT`, not unique | Not an operation key but the same pattern: the direct room of a set of users is found by the key, then created (`ChatServices.xml:1823-1867`); no lock was seen between the two, so two users opening the same direct room at once can make two. A hash alone keeps that race: make `directKeyHash` (6.3) unique, and on a refused insert read the room the other call made. Built (December 15): `directKeyHash` alone (`directKey` is gone), unique; `create#Room` locks the members' accounts in one order before it looks, so a second open finds the first's room, and a writer that does not lock is refused by the index. |
 
 Names: `clientRequestId`, `clientMessageId`, `clientRef`, `commandId`, `idempotencyKey`, `txnId`. Proposed:
 `CallSession.idempotencyKey` to `operationKey` (the plan's one name) with the unique index; the client-named ones keep
@@ -409,7 +420,7 @@ per mapping with `dependsOnDeliveryId`, per thread) and its own rate limit.
 | Entity | Rows | Claimed | Held until | Expires | Read otherwise | Beyond a key |
 |---|---|---|---|---|---|---|
 | `CallLimitLock [lockKey]` (`VoiceEntities.xml:200`) | One, `all`, seeded or made on first use | `find … forUpdate(true)` (`service/org/moqui/call/Voice.js:338-345`) before the calls at once and in a day are counted from `CallSession` | The caller's transaction ends | Never: the database releases it | No | `lastLockedDate`, set once at create (`:343`), never updated: dead. |
-| `LlmQuotaLock [lockKey]` (`LlmEntities.xml:290`) | One per `user:<userId>` and `client:<clientId>`, made on first admission (`crates/moqui-llm/src/usage.rs:1164-1166`), never deleted | `for_update` in a new transaction (`:1167-1172`), after an in-process stripe lock (`:1159`) | That short transaction | Never | No | Nothing. It is named in two hard lists: written under the read-tool fence (`crates/moqui-entity/src/entity/fence.rs:79`) and to the real database in a sim (`entity/cache.rs:377`). |
+| `LlmQuotaLock [lockKey]` (`LlmEntities.xml:290`; built: `NamedLock` scope `LlmQuota`, the fence and sim lists by scope) | One per `user:<userId>` and `client:<clientId>`, made on first admission (`crates/moqui-llm/src/usage.rs:1164-1166`), never deleted | `for_update` in a new transaction (`:1167-1172`), after an in-process stripe lock (`:1159`) | That short transaction | Never | No | Nothing. It is named in two hard lists: written under the read-tool fence (`crates/moqui-entity/src/entity/fence.rs:79`) and to the real database in a sim (`entity/cache.rs:377`). |
 | `LocationShareOwner [ownerUserId]` (`MapLocationEntities.xml:151`) | One per owner | `OWNER_LOCK`, locked while an owner's shares and audiences change (`service/org/moqui/maps/LocationShares.js:11`, `:515`) | The transaction | Never | No | `createdDate`. Not named `*Lock`, so the first pass did not count it. |
 
 The scopes and callers of every lock are in one table in
@@ -517,7 +528,7 @@ campaign, and the hook covers the campaign. `SmsOptOut` stays, with its key.
 (`service/org/moqui/call/CallRecordings.js:219-265`, `CallCaptions.js:540-679`). They differ in the subject (a
 `callRecordingId`, deleted with the recording at `CallRecordings.js:790`; a `transcriptStartedDate` and
 `keptByUserId`) and in `recordingScope` and `policyRevision`.
-Proposed: one `CallNoticeConsent` (a notice a leg got and its answer) with `noticeKindEnumId` (recording, transcript)
+Built (December 15): one `CallNoticeConsent` (a notice a leg got and its answer) with `noticeKindEnumId` (`CnkRecording`, `CnkTranscript`)
 and the subject fields nullable, and one history. The next notice (captions kept, an assistant listening) is then a
 value. Keep history as rows so it can be removed with the recording. Preserve the call notice decision (M8).
 
@@ -578,7 +589,7 @@ an organization for one of them it derives it from its own data (the owner of ou
 | Field | Type | Read | Proposal |
 |---|---|---|---|
 | `CallQueueEntry.offerUserIds` | `text-medium` | Split on commas to find who is being offered a call (`service/org/moqui/call/CallQueues.js:93-94`, `:324`); written `:153`, cleared `:198`, `:310` | Running state of a waiting call, rewritten per offer, at most a queue's agents: `text-long` is enough; a join entity only if a report needs "who was offered". |
-| `ChatRoom.directKey` | `text-medium`, indexed | The members' user ids sorted and joined, with an `e2ee:` prefix, to find the direct room of a set of users by equality (`chat/ChatServices.xml:1823-1826`) | A list of ids used as a lookup key in 255 characters: a direct room of about 25 users with ten-character ids does not fit. Store a SHA-256 of the list (`directKeyHash`), under a unique index (3.6); the members are `ChatRoomMember` rows already. |
+| `ChatRoom.directKey` | `text-medium`, indexed | The members' user ids sorted and joined, with an `e2ee:` prefix, to find the direct room of a set of users by equality (`chat/ChatServices.xml:1823-1826`) | A list of ids used as a lookup key in 255 characters: a direct room of about 25 users with ten-character ids does not fit. Store a SHA-256 of the list (`directKeyHash`), under a unique index (3.6); the members are `ChatRoomMember` rows already. Built: `directKeyHash` in its place (3.6). |
 | `MapPackage.basemapLayerIds` | `text-medium` | Not read | Mechanical lists it; a package is a build's record, so `text-long`. |
 | `AgentMcpServer.allowedAgents` (`text-medium`), `LlmApiClient.allowedAgents`, `allowedAliases` (`text-long`), `LlmApiClient.scopes` | comma lists of agent ids, aliases, scope codes | Not read | `allowedAgents` twice is a list of `agentId`: a join entity (`AgentMcpServerAgent [mcpServerId, agentId]`, `LlmApiClientAgent`) so an agent's removal can be seen, or at least `text-long` on the first. |
 | `AgentDefinition.surfaces`, `canvasDialects`, `constitutionDomains`, `allowedWorkers`, `requireSkill` (`text-medium`) | lists of codes | Read as a whole | Lists of code-owned values: may stay, as `text-long`. `allowedWorkers` names `BrowserWorker` ids, which are a node's own text and change with the node: fine as text. |
@@ -615,7 +626,7 @@ message row, and the rows of `ChatEventMention`, `ChatEventLink`, `ChatAttachmen
 is sound for a timeline that is pushed as written, with one rule to state: an id inside `contentJson` (a mention, a
 record, an attachment) always has a row in a typed entity that a query, a user merge or an ETL can reach, and the JSON
 copy is for display. It holds for mentions and attachments; for `records` there is no row (a record card is found only
-by reading the JSON). Proposed: `ChatEventRecord [chatRoomId, eventSeq, recordSeq]` with `recordEntityName` and
+by reading the JSON). Built (December 15): `ChatEventRecord [chatRoomId, eventSeq, recordSeq]` with `recordEntityName` and
 `recordId`, written with the event, so "which messages name this order" is a query. Encrypted rooms keep none of this
 by design.
 

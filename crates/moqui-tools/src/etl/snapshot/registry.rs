@@ -19,8 +19,9 @@ use moqui_lib::error::Error;
 use std::path::Path;
 
 use super::{
-    audit, classifications, content, events, files, grants, invoices, marketing, notes, orders, owners, party_points,
-    payments, people, periods, prices, proof, sequences, source::SnapshotSource, Mapper, Mapping, Set,
+    audit, classifications, content, events, files, grants, invoices, ledger_config, marketing, notes, orders, owners,
+    party_points, payments, people, periods, prices, proof, rates, sequences, source::SnapshotSource, Mapper, Mapping,
+    Set,
 };
 
 /// An option of the command that only some sets take.
@@ -152,7 +153,7 @@ const fn set(name: &'static str, revision: &'static str, covers: &'static str, p
 }
 
 /// In the order to run them: each refers to what the target or a set above it holds.
-pub static SETS: [SetDef; 29] = [
+pub static SETS: [SetDef; 31] = [
     SetDef {
         verify: Some(proof::verify),
         ..set(
@@ -279,6 +280,18 @@ pub static SETS: [SetDef; 29] = [
         "java-marketing-2",
         "contact lists and their templates, campaigns, segments and tracking visits",
         |i| Ok(marketing::prepare(i.target).into()),
+    ),
+    set(
+        "java-ledger-config",
+        "java-ledger-config-1",
+        "the posting match tables of invoice, item, payment, instrument, tax authority and variance accounts",
+        |i| Ok(ledger_config::prepare(i.target).into()),
+    ),
+    set(
+        "java-rates",
+        "java-rates-1",
+        "unit conversions and exchange rates, each factor a decimal of 12 places",
+        |i| Ok(rates::prepare(i.target).into()),
     ),
     set(
         "java-invoices",

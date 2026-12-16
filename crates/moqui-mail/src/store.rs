@@ -29,6 +29,12 @@ use moqui_core::entity::{Condition, EntityFacade, EntityValue};
 use moqui_core::service::util::{field_text, now_millis};
 
 pub(super) const MESSAGE: &str = "moqui.basic.email.EmailMessage";
+/// Where a message is on the server: the IMAP UID and folder, the POP3 UIDL (plans/Data-Model-Review.md K5).
+pub(super) const REMOTE: &str = "moqui.basic.email.EmailMessageRemote";
+/// A message with its [`REMOTE`] fields, empty when it has no remote row: what the sync reads.
+pub(super) const MESSAGE_REMOTE: &str = "moqui.basic.email.EmailMessageAndRemote";
+/// The fields of [`REMOTE`] beside its key.
+pub(super) const REMOTE_FIELDS: [&str; 3] = ["remoteFolderId", "remoteUid", "remoteUidl"];
 pub(super) const ATTACHMENT: &str = "moqui.basic.email.EmailMessageAttachment";
 
 /// The longest snippet, as `save#Draft` keeps it.
@@ -325,15 +331,6 @@ pub(super) fn store_message(facade: &EntityFacade, parsed: &Parsed, place: &Plac
     let fields: Vec<(&str, Value)> = vec![
         ("emailAccountId", Value::string(place.account_id)),
         ("emailFolderId", place.folder_id.map_or(Value::Null, Value::string)),
-        (
-            "remoteFolderId",
-            place.remote_folder_id.map_or(Value::Null, Value::string),
-        ),
-        (
-            "remoteUid",
-            place.remote_uid.map_or(Value::Null, |uid| Value::I64(i64::from(uid))),
-        ),
-        ("remoteUidl", place.remote_uidl.map_or(Value::Null, Value::string)),
         ("statusId", Value::string(place.status_id)),
         ("subject", text_or_null(&parsed.subject)),
         ("body", parsed.html.as_deref().map_or(Value::Null, Value::string)),
@@ -381,6 +378,20 @@ pub(super) fn store_message(facade: &EntityFacade, parsed: &Parsed, place: &Plac
         row.set(name, value);
     }
     row.create(facade)?;
+    if place.remote_folder_id.is_some() || place.remote_uid.is_some() || place.remote_uidl.is_some() {
+        let mut remote = facade.make_value(REMOTE)?;
+        remote.set("emailMessageId", Value::string(&id));
+        remote.set(
+            "remoteFolderId",
+            place.remote_folder_id.map_or(Value::Null, Value::string),
+        );
+        remote.set(
+            "remoteUid",
+            place.remote_uid.map_or(Value::Null, |uid| Value::I64(i64::from(uid))),
+        );
+        remote.set("remoteUidl", place.remote_uidl.map_or(Value::Null, Value::string));
+        remote.create(facade)?;
+    }
     store_files(facade, place.account_id, &id, &parsed.files)?;
     if !parsed.message_id.is_empty() {
         adopt_replies(
@@ -526,11 +537,45 @@ pub(super) fn update_fields(
     email_message_id: &str,
     fields: &[(&str, Value)],
 ) -> Result<(), LibError> {
-    let mut row: EntityValue = facade.make_value(MESSAGE)?;
-    row.set("emailMessageId", Value::string(email_message_id));
+    let (remote, own): (Vec<_>, Vec<_>) = fields.iter().partition(|(name, _)| REMOTE_FIELDS.contains(name));
+    if !own.is_empty() {
+        let mut row: EntityValue = facade.make_value(MESSAGE)?;
+        row.set("emailMessageId", Value::string(email_message_id));
+        for (name, value) in own {
+            row.set(*name, value.clone());
+        }
+        row.update(facade)
+            .map_err(|err| LibError::new(format!("could not update email message {email_message_id}: {err}")))?;
+    }
+    if !remote.is_empty() {
+        update_remote(facade, email_message_id, &remote)
+            .map_err(|err| LibError::new(format!("could not update email message {email_message_id}: {err}")))?;
+    }
+    Ok(())
+}
+
+/// Set fields of a message's [`REMOTE`] row, made when it has none.
+fn update_remote(facade: &EntityFacade, email_message_id: &str, fields: &[&(&str, Value)]) -> Result<(), LibError> {
+    let found = facade
+        .find(REMOTE)?
+        .eq("emailMessageId", Value::string(email_message_id))
+        .one()?;
+    let exists = found.is_some();
+    let mut row = match found {
+        Some(row) => row,
+        None => {
+            let mut row = facade.make_value(REMOTE)?;
+            row.set("emailMessageId", Value::string(email_message_id));
+            row
+        }
+    };
     for (name, value) in fields {
         row.set(*name, value.clone());
     }
-    row.update(facade)
-        .map_err(|err| LibError::new(format!("could not update email message {email_message_id}: {err}")))
+    if exists {
+        row.update(facade)?;
+    } else {
+        row.create(facade)?;
+    }
+    Ok(())
 }

@@ -51,6 +51,14 @@ function as(username, name, parameters) {
     }
 }
 const one = (entityName, fields) => sys(() => ec.entity.find(entityName).condition(fields).useCache(false).one())
+// a report schedule as one object: its ScreenScheduled with the report facts of its moqui.report.ReportSchedule
+const scheduleById = screenScheduledId =>
+    Object.assign(
+        {},
+        one("moqui.screen.ScreenScheduled", {screenScheduledId})?.getMap() || {},
+        one("moqui.report.ReportSchedule", {screenScheduledId})?.getMap() || {}
+    )
+const reportOf = reportOwnerUserId => one("moqui.report.ReportSchedule", {reportOwnerUserId})
 const schedule = extra =>
     Object.assign(
         {definitionId: "rda-board", cronExpression: "0 0 6 ? * MON", renderMode: "csv", emailTemplateId: "RDA_REPORT"},
@@ -229,7 +237,7 @@ feature("a recipient whose row filter differs is refused at save with a reason c
             storedError: stored.error || "",
             stale: stale.error || "",
             schedules: sys(() =>
-                ec.entity.find("moqui.screen.ScreenScheduled").condition("reportDefinitionId", "rda-board").count()
+                ec.entity.find("moqui.report.ReportSchedule").condition("reportDefinitionId", "rda-board").count()
             )
         }
     },
@@ -281,7 +289,7 @@ feature(
     "each recipient gets a message of their own from one render a locale, and one whose scope changed is skipped at the run",
     {
         when() {
-            const scheduleId = String(one("moqui.screen.ScreenScheduled", {reportOwnerId: "RDA_OWNER"}).screenScheduledId)
+            const scheduleId = String(reportOf("RDA_OWNER").screenScheduledId)
             // a member whose scope differs joins the team after the save
             sys(() =>
                 make("moqui.security.UserGroupMember", {
@@ -397,7 +405,7 @@ feature(
 
 feature("a retry sends only the failed recipient, and an uncertain delivery waits to be reconciled", {
     when() {
-        const scheduleId = String(one("moqui.screen.ScreenScheduled", {reportOwnerId: "RDA_OWNER"}).screenScheduledId)
+        const scheduleId = String(reportOf("RDA_OWNER").screenScheduledId)
         const occurrenceId = String(one("moqui.report.ReportOccurrence", {screenScheduledId: scheduleId}).occurrenceId)
         const row = userId => one("moqui.report.ReportRecipientDelivery", {occurrenceId, userId})
         const set = (userId, statusId, reasonCode) =>
@@ -463,7 +471,7 @@ feature("a retry sends only the failed recipient, and an uncertain delivery wait
 
 feature("an occurrence run again sends to nobody who was sent it, and leaves an outcome that is not known", {
     when() {
-        const scheduleId = String(one("moqui.screen.ScreenScheduled", {reportOwnerId: "RDA_OWNER"}).screenScheduledId)
+        const scheduleId = String(reportOf("RDA_OWNER").screenScheduledId)
         // a run that ended before its last run time was kept: the schedule is due again for the same cron instant
         const due = () =>
             sys(() => {
@@ -519,7 +527,7 @@ feature("an occurrence run again sends to nobody who was sent it, and leaves an 
 // a failure that may be retried, and none is left "not known" with Reconcile offered
 feature("a message that fails before it is sent is a failure, never an outcome that is not known", {
     when() {
-        const scheduleId = String(one("moqui.screen.ScreenScheduled", {reportOwnerId: "RDA_OWNER"}).screenScheduledId)
+        const scheduleId = String(reportOf("RDA_OWNER").screenScheduledId)
         const change = (entityName, idField, id, field, value) =>
             sys(() => {
                 const row = ec.entity.find(entityName).condition(idField, id).one()
@@ -578,7 +586,7 @@ feature("a message that fails before it is sent is a failure, never an outcome t
 
 feature("a disabled owner's schedule pauses until a qualified owner takes it and its recipients pass the new owner's check", {
     when() {
-        const scheduleId = String(one("moqui.screen.ScreenScheduled", {reportOwnerId: "RDA_OWNER"}).screenScheduledId)
+        const scheduleId = String(reportOf("RDA_OWNER").screenScheduledId)
         const owned = name =>
             Array.from(name.out?.resourceList || [])
                 .map(resource => resource.resourceId)
@@ -599,21 +607,21 @@ feature("a disabled owner's schedule pauses until a qualified owner takes it and
         })
         capture.clear()
         const run = sys(() => call(R + "run#ScheduledReport", {screenScheduledId: scheduleId}))
-        const atRun = one("moqui.screen.ScreenScheduled", {screenScheduledId: scheduleId})
+        const atRun = scheduleById(scheduleId)
         const runMessages = capture.count()
         // Admin's lifecycle: pause what the user owns (already paused here), then hand it on
         const paused = call(R + "pause#OwnedSchedules", {userId: "RDA_OWNER", reason: "Left the company"})
         const pausedOther = call(R + "pause#OwnedSchedules", {userId: "RDA_OTHER", reason: "On leave"})
-        const equals = one("moqui.screen.ScreenScheduled", {reportOwnerId: "RDA_OTHER"})
+        const equals = scheduleById(reportOf("RDA_OTHER")?.screenScheduledId)
         // an alert rule the board's body names, which the new owner may not read: it stays its author's, as it acts on its
         // own, and only transfer#AlertRuleOwner, which pauses it, hands it on; nor does the new owner's qualification read
         // it (plans/archive/Security-Review-Medium.md SEC-TLS-90)
-        const boardBody = String(one("moqui.report.Definition", {definitionId: "rda-board"}).bodyJson)
+        const boardBody = String(one("moqui.report.ReportDefinition", {definitionId: "rda-board"}).bodyJson)
         sys(() => {
-            make("moqui.report.Definition", {definitionId: "rda-alert", definitionType: "alert", title: "Audience alert",
-                bodyJson: "{}", ownerId: "RDA_OWNER", versionNumber: 1})
-            make("moqui.report.DefinitionReference", {definitionId: "rda-board", referencedId: "rda-alert"})
-            const board = ec.entity.find("moqui.report.Definition").condition("definitionId", "rda-board").one()
+            make("moqui.report.ReportDefinition", {definitionId: "rda-alert", definitionType: "alert", title: "Audience alert",
+                bodyJson: "{}", ownerUserId: "RDA_OWNER", versionNumber: 1})
+            make("moqui.report.ReportDefinitionReference", {definitionId: "rda-board", referencedId: "rda-alert"})
+            const board = ec.entity.find("moqui.report.ReportDefinition").condition("definitionId", "rda-board").one()
             board.bodyJson = JSON.stringify(Object.assign(JSON.parse(boardBody), {links: [{definitionId: "rda-alert"}]}))
             board.update()
         })
@@ -640,17 +648,17 @@ feature("a disabled owner's schedule pauses until a qualified owner takes it and
             toUserId: "RDA_EQUAL"
         })
         const transferred = transfer("RDA_NEXT")
-        const alertOwner = String(one("moqui.report.Definition", {definitionId: "rda-alert"}).ownerId)
+        const alertOwner = String(one("moqui.report.ReportDefinition", {definitionId: "rda-alert"}).ownerUserId)
         // mr-boss's next lifecycle participant: transfer#AlertRuleOwner hands the rule on, paused; the board goes back
         sys(() => {
-            const alert = ec.entity.find("moqui.report.Definition").condition("definitionId", "rda-alert").one()
-            alert.ownerId = "RDA_NEXT"
+            const alert = ec.entity.find("moqui.report.ReportDefinition").condition("definitionId", "rda-alert").one()
+            alert.ownerUserId = "RDA_NEXT"
             alert.update()
-            const board = ec.entity.find("moqui.report.Definition").condition("definitionId", "rda-board").one()
+            const board = ec.entity.find("moqui.report.ReportDefinition").condition("definitionId", "rda-board").one()
             board.bodyJson = boardBody
             board.update()
         })
-        const pending = one("moqui.screen.ScreenScheduled", {screenScheduledId: scheduleId})
+        const pending = scheduleById(scheduleId)
         const sendPaused = as("rda.next", "send#Report", {screenScheduledId: scheduleId})
         // the team still holds the member whose scope differs: the new owner's resume is refused until they are gone
         const resumeRefused = as("rda.next", "pause#Schedule", {screenScheduledId: scheduleId, paused: false})
@@ -662,11 +670,11 @@ feature("a disabled owner's schedule pauses until a qualified owner takes it and
             member.delete()
         })
         const resumed = as("rda.next", "pause#Schedule", {screenScheduledId: scheduleId, paused: false})
-        const after = one("moqui.screen.ScreenScheduled", {screenScheduledId: scheduleId})
+        const after = scheduleById(scheduleId)
         // the rule was this feature's: RDA_NEXT's alert rules are BusinessAlerts' (its owned-rule lookup lists them)
         sys(() => {
-            ec.entity.find("moqui.report.DefinitionReference").condition("referencedId", "rda-alert").deleteAll()
-            ec.entity.find("moqui.report.Definition").condition("definitionId", "rda-alert").deleteAll()
+            ec.entity.find("moqui.report.ReportDefinitionReference").condition("referencedId", "rda-alert").deleteAll()
+            ec.entity.find("moqui.report.ReportDefinition").condition("definitionId", "rda-alert").deleteAll()
         })
         return {
             lookup: owned({out: lookup}),
@@ -681,13 +689,13 @@ feature("a disabled owner's schedule pauses until a qualified owner takes it and
             withoutPermission: withoutPermission.error || "",
             transferred: transferred.out || {},
             transferError: transferred.error || "",
-            pending: [pending.reportOwnerId, pending.paused, pending.pausedReason].join(","),
-            boardOwner: String(one("moqui.report.Definition", {definitionId: "rda-board"}).ownerId),
+            pending: [pending.reportOwnerUserId, pending.paused, pending.pausedReason].join(","),
+            boardOwner: String(one("moqui.report.ReportDefinition", {definitionId: "rda-board"}).ownerUserId),
             alertOwner,
             sendPaused: sendPaused.error || "",
             resumeRefused: resumeRefused.error || "",
             resumed: resumed.error || "",
-            after: [after.reportOwnerId, after.paused, after.pausedReason || ""].join(",")
+            after: [after.reportOwnerUserId, after.paused, after.pausedReason || ""].join(",")
         }
     },
     then({
@@ -774,7 +782,7 @@ feature(
                 occurrence: Array.from(found.out?.occurrences || [])[0] || {},
                 byOther: byOther.error || "",
                 changed,
-                timed: one("moqui.screen.ScreenScheduled", {screenScheduledId: groupedId})
+                timed: scheduleById(groupedId)
             }
         },
         then({createdError, sent, messages, occurrence, byOther, changed, timed}) {
@@ -856,8 +864,8 @@ feature(
             const noRead = recipients("rdr.reader", {term: "rda."})
             // the cap holds for whoever is accepted: a team of four checked with a cap of two
             const overCap = as("rda.next", "store#Schedule", schedule({recipientGroupIds: ["RDA_TEAM"], recipientCap: 2}))
-            const row = id => one("moqui.screen.ScreenScheduled", {screenScheduledId: id})
-            const reportScheduleId = String(one("moqui.screen.ScreenScheduled", {reportOwnerId: "RDA_NEXT"}).screenScheduledId)
+            const row = id => scheduleById(id)
+            const reportScheduleId = String(reportOf("RDA_NEXT").screenScheduledId)
             const mine = as("rda.equal", "find#ScreenSchedules", {})
             const others = as("rda.equal", "find#ScreenSchedules", {screenScheduledId: "RDA_SCREEN_OTHER"})
             const change = {cronExpression: "0 0 7 ? * *", renderMode: "xlsx", paused: false, clearFields: ["emailSubject"]}
@@ -977,7 +985,7 @@ feature("a definition is shared with a group of the saver's own, or one their ow
             definition: {id, type: "dashboard", title: title || id, userGroupId, body: {panels: {}}},
             note: "Report audience spec"
         })
-        const group = id => one("moqui.report.Definition", {definitionId: id})?.userGroupId || null
+        const group = id => one("moqui.report.ReportDefinition", {definitionId: id})?.userGroupId || null
         const error = result => result.error || ""
         // rda.other saves and is in RDA_SENDERS, RDR_B and RDR_READER; not in the team, and holds no share artifact
         const own = error(as("rda.other", "save#Definition", board("rda-share-other", "RDA_SENDERS")))
@@ -997,7 +1005,7 @@ feature("a definition is shared with a group of the saver's own, or one their ow
         })
         const kept = error(as("rda.other", "save#Definition", board("rda-share-kept", "RDA_TEAM", "Kept")))
         const moved = error(as("rda.other", "save#Definition", board("rda-share-kept", "RDA_WALL", "Moved")))
-        const afterKept = one("moqui.report.Definition", {definitionId: "rda-share-kept"})
+        const afterKept = one("moqui.report.ReportDefinition", {definitionId: "rda-share-kept"})
         // rda.next holds the wall group's share artifact (RDA_GROUP), and no other group's
         const granted = error(as("rda.next", "save#Definition", board("rda-share-next", "RDA_WALL")))
         const ungranted = error(as("rda.next", "save#Definition", board("rda-share-next", "RDR_B")))
@@ -1078,7 +1086,7 @@ feature("an owner-mode schedule to another user or a group needs the group deliv
         const own = as("rda.other", "create#Schedule", schedule({userId: "RDA_OTHER"}))
         const ownId = own.out?.screenScheduledId
         if (ownId) sys(() => {
-            for (const name of ["moqui.screen.ScreenScheduledLock", "moqui.screen.ScreenScheduled"])
+            for (const name of ["moqui.screen.ScreenScheduledLock", "moqui.report.ReportSchedule", "moqui.screen.ScreenScheduled"])
                 ec.entity.find(name).condition("screenScheduledId", ownId).deleteAll()
         })
         return {grouped: grouped.error || "", named: named.error || "", own: own.error || "", ownId}
@@ -1118,8 +1126,10 @@ feature("an owner-mode schedule whose owner lacks the group delivery grant sends
         // a row made with the grant since taken away: written as the framework, the grant asked at its run
         sys(() => {
             make("moqui.screen.ScreenScheduled", {screenScheduledId: "RDA_OWNER_MODE", screenPath: "/apps/dashboards/Reports",
-                reportDefinitionId: "rda-other-board", reportOwnerId: "RDA_OTHER", paused: "N", noResultsAbort: "Y",
+                paused: "N", noResultsAbort: "Y",
                 renderMode: "csv", cronExpression: "0 0 6 ? * MON", emailTemplateId: "RDA_REPORT", userId: "RDA_EQUAL"})
+            make("moqui.report.ReportSchedule", {screenScheduledId: "RDA_OWNER_MODE", reportDefinitionId: "rda-other-board",
+                reportOwnerUserId: "RDA_OTHER"})
             make("moqui.screen.ScreenScheduledLock", {screenScheduledId: "RDA_OWNER_MODE"})
         })
         capture.clear()

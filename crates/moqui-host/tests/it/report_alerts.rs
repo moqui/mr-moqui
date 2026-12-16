@@ -45,7 +45,7 @@ fn with_owner<T>(factory: &Arc<ExecutionContextFactory>, body: impl FnOnce(&Exec
 fn save(factory: &Arc<ExecutionContextFactory>, id: &str, body: &Json) {
     with_owner(factory, |ec| {
         let entity = factory.entity().unwrap();
-        let tx = entity.transactions_for("moqui.report.Definition").unwrap();
+        let tx = entity.transactions_for("moqui.report.ReportDefinition").unwrap();
         tx.run(TransactionAttribute::UseOrBegin, None, || {
             report::save_definition(
                 ec,
@@ -104,7 +104,7 @@ fn rows(factory: &Arc<ExecutionContextFactory>, entity_name: &str, rule: Option<
 fn states(factory: &Arc<ExecutionContextFactory>, rule: &str) -> Vec<String> {
     rows(factory, "moqui.report.AlertInstance", Some(rule))
         .iter()
-        .map(|row| row["state"].as_str().unwrap().to_owned())
+        .map(|row| row["stateCode"].as_str().unwrap().to_owned())
         .collect()
 }
 fn notifications(factory: &Arc<ExecutionContextFactory>, rule: &str) -> Vec<Json> {
@@ -328,7 +328,7 @@ fn alerts_persist_timers_serialize_workers_and_route_only_complete_observations(
 fn save_typed(factory: &Arc<ExecutionContextFactory>, id: &str, kind: &str, body: &Json) -> Result<Json, String> {
     with_owner(factory, |ec| {
         let entity = factory.entity().unwrap();
-        let tx = entity.transactions_for("moqui.report.Definition").unwrap();
+        let tx = entity.transactions_for("moqui.report.ReportDefinition").unwrap();
         tx.run(TransactionAttribute::UseOrBegin, None, || {
             report::save_definition(
                 ec,
@@ -478,7 +478,7 @@ fn shared_alert_definitions_parallel_pass_and_relative_ranges() {
             .find("moqui.report.AlertRuleLock")
             .unwrap()
             .eq("definitionId", Value::string("shared-contact-alert"))
-            .update_all([("lastEvaluated".to_string(), Value::Null)])
+            .update_all([("lastEvaluatedDate".to_string(), Value::Null)])
             .unwrap();
     });
     assert_eq!(evaluate(factory, "shared-contact-alert", at + 60_000)["failed"], 0);
@@ -493,7 +493,7 @@ fn shared_alert_definitions_parallel_pass_and_relative_ranges() {
     let delete = |id: &str| {
         with_owner(factory, |ec| {
             let entity = factory.entity().unwrap();
-            let tx = entity.transactions_for("moqui.report.Definition").unwrap();
+            let tx = entity.transactions_for("moqui.report.ReportDefinition").unwrap();
             tx.run(TransactionAttribute::UseOrBegin, None, || {
                 report::delete_definition(ec, &service(), &parameters(json!({"definitionId":id})))
             })
@@ -516,7 +516,7 @@ fn shared_alert_definitions_parallel_pass_and_relative_ranges() {
         "moqui.report.AlertInstance",
         "moqui.report.AlertRuleLock",
         "moqui.report.AlertNotification",
-        "moqui.report.DefinitionVersion",
+        "moqui.report.ReportDefinitionVersion",
     ] {
         assert!(
             rows(factory, entity_name, Some("shared-mute-alert")).is_empty(),
@@ -543,7 +543,7 @@ fn verify_rule_validation(factory: &Arc<ExecutionContextFactory>, body: &Json) {
         bad["condition"] = condition.clone();
         let saved = with_owner(factory, |ec| {
             let entity = factory.entity().unwrap();
-            let tx = entity.transactions_for("moqui.report.Definition").unwrap();
+            let tx = entity.transactions_for("moqui.report.ReportDefinition").unwrap();
             tx.run(TransactionAttribute::UseOrBegin, None, || {
                 report::save_definition(
                     ec,
@@ -904,7 +904,7 @@ fn contact_sent(factory: &Arc<ExecutionContextFactory>, rule: &str, contact: &st
     rows(factory, "moqui.report.AlertNotification", Some(rule))
         .iter()
         .find(|row| row["contactId"] == contact)
-        .and_then(|row| row.get("lastSent"))
+        .and_then(|row| row.get("lastSentDate"))
         .is_some_and(|value| !value.is_null() && value.as_i64() != Some(0))
 }
 
@@ -992,7 +992,7 @@ fn alerts_deliver_real_smtp_and_webhooks_retry_failures_and_resolve_live_credent
         with_owner(factory, |ec| {
             let entity = factory.entity().unwrap();
             entity
-                .transactions_for("moqui.report.Definition")
+                .transactions_for("moqui.report.ReportDefinition")
                 .unwrap()
                 .run(TransactionAttribute::UseOrBegin, None, || {
                     report::save_definition(

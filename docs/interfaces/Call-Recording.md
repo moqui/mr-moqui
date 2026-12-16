@@ -151,7 +151,7 @@ Recordings screen offers the files to download.
 ## The notice and consent
 
 - Every leg gets the notice: the legs in the call when it starts, and each leg that joins later (`bind#Connection` tells
-  the recording, `note#CallChange`). Each notice is a `CallRecordingConsent` row: the leg, the scope, the policy
+  the recording, `note#CallChange`). Each notice is a `CallNoticeConsent` row of kind `CnkRecording`: the leg, the scope, the policy
   revision, the time and the method (`CnmWeb`, or `CnmVoice` for a phone).
 - Browser and guest legs get an `rtc` frame on their socket, sent by the media node to every leg of the room and again
   to a leg right after it joins:
@@ -172,7 +172,7 @@ Recordings screen offers the files to download.
 - **A phone acknowledges by pressing 1.** Under `calls/recording@ack-required` its tone plays twice, which asks for the
   key; set `calls/recording@prompt-audio` to a recording that says so ("This call is recorded. Press 1 to accept, or hang
   up."). The key comes back as the phone's DTMF (`note#PhoneLeg`), and `ack#LegRecordingNotice` logs it in the leg's
-  `CallRecordingConsent` with the method `CamDtmf`. A 1 at any other time is the call's own key. A phone withdraws by
+  `CallNoticeConsent` with the method `CamDtmf`. A 1 at any other time is the call's own key. A phone withdraws by
   hanging up: its leg leaves, and no longer holds the recording.
 - **Assist listening** (plans/archive/Machine-Learning.md §2.8, [Assist in calls](../ai/Assist.md#assist-in-calls)) is a
   phone prompt of its own, though it asks for no key: three rising tones (900, 1200, 1500 Hz), then the audio
@@ -196,7 +196,7 @@ Recordings screen offers the files to download.
   party's latest answer on another leg was a withdrawal, so the recording stays paused until that person consents
   again.
 - The history stays. A withdrawal sets the leg's `withdrawnDate` and keeps its acknowledgement; acknowledging again
-  first copies that acknowledgement and its withdrawal to a `CallRecordingConsentHistory` row, so every answer a leg gave
+  first copies that acknowledgement and its withdrawal to a `CallNoticeConsentHistory` row, so every answer a leg gave
   is kept, deleted only with the recording.
 
 ## Who may do what
@@ -243,14 +243,14 @@ A call's transcript goes to Knowledge or Files, private to the one who saves it
   host) stops keeping it and leaves the captions on; stopping the captions stops it too.
 - **Its notice and consent are the recording's** (D7). Every leg is told that the call's hosts keep a transcript and
   which host turned it on: the captions' notice frame carries `transcript` (`{keptBy, keptByUserId, ackRequired, state:
-  kept | paused, pauseReason: ack | withdrawn}`), and each leg's notice is a `CallTranscriptConsent` row (the method
+  kept | paused, pauseReason: ack | withdrawn}`), and each leg's notice is a `CallNoticeConsent` row of kind `CnkTranscript` (the method
   `CnmWeb` or `CnmVoice`), a late joiner's when it binds (`note#TranscriptChange`). A phone hears the transcript tone
   (1100 Hz), twice under `calls/transcript@ack-required`, then `calls/transcript@prompt-audio` or `prompt-text`; pressing
   1 acknowledges (`ack#LegTranscriptNotice`, `CamDtmf`; with the recording's notice waiting too, only the one heard last,
   [One key, one notice](#the-notice-and-consent)). Under `calls/transcript@ack-required` nothing is kept while a
   current leg has not acknowledged (`ack#TranscriptNotice`); any leg withdraws (`withdraw#TranscriptConsent`), which
   stops the keeping while it is in the call, and acknowledges again, the earlier answer kept as a
-  `CallTranscriptConsentHistory` row. A withdrawal holds for its party: a new leg of the same participant or phone
+  `CallNoticeConsentHistory` row. A withdrawal holds for its party: a new leg of the same participant or phone
   number starts withdrawn (a rejoin, a reconnect, `move#Call`). The host's own leg has acknowledged when they turn it on.
   A guest answers by its page's credential. The terminal's call screen (`Calls/CallTui.xml`) has the same: the notice
   with Acknowledge (or Consent again) and Withdraw consent for everyone in the call, and for a host the Transcript menu

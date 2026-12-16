@@ -6,7 +6,7 @@
 // back each closed segment file (store#RecordingSegment). Every current leg, and each leg bound later, gets the notice: the
 // rtc 'recording' frame the media node sends to every browser leg of the room (and again to a late joiner), or for a leg
 // that is not a browser notify#LegRecording, a prompt played to the phone (VoiceServices.notify#PhoneLeg); each notice is
-// a CallRecordingConsent row. Under the acknowledgement policy the recording pauses while a current leg has not
+// a CallNoticeConsent row (CnkRecording). Under the acknowledgement policy the recording pauses while a current leg has not
 // acknowledged, and after any withdraws; resuming starts a new period of segments. A withdrawal holds for its party: a
 // leg of the same participant (a rejoin, a reconnect, a move to another device) or phone number noticed later starts
 // withdrawn. A phone acknowledges by pressing 1 (ack#LegRecordingNotice, from its DTMF) and withdraws by hanging up. Who
@@ -20,8 +20,8 @@ const MEDIA_NODE = 'moqui.call.CallMediaNode'
 const RECORDING = 'moqui.call.CallRecording'
 const TRACK = 'moqui.call.CallRecordingTrack'
 const SEGMENT = 'moqui.call.CallRecordingSegment'
-const CONSENT = 'moqui.call.CallRecordingConsent'
-const CONSENT_HISTORY = 'moqui.call.CallRecordingConsentHistory'
+const CONSENT = 'moqui.call.CallNoticeConsent'
+const CONSENT_HISTORY = 'moqui.call.CallNoticeConsentHistory'
 /** A recording's transcripts (W6's CallTranscript) go with it (plans/archive/Comms-Framework.md §5.4). */
 const TRANSCRIPT = 'moqui.call.CallTranscript'
 /** A recording's transcript job (CallTranscripts.js): waiting or being made, and its states as the screen has them. */
@@ -211,7 +211,7 @@ function currentConsent(callRecordingId, callLegId) {
 
 /**
  * The leg acknowledges (method CamClick or CamDtmf). After a withdrawal, the acknowledgement and the withdrawal it replaces
- * are kept first as a CallRecordingConsentHistory row, so no earlier answer is lost.
+ * are kept first as a CallNoticeConsentHistory row, so no earlier answer is lost.
  */
 function acknowledge(consent, method) {
   const now = ec.user.nowTimestamp
@@ -219,7 +219,8 @@ function acknowledge(consent, method) {
     const earlier = ec.entity.makeValue(CONSENT_HISTORY)
     earlier.setSequencedIdPrimary()
     earlier.setFields({
-      callRecordingConsentId: consent.callRecordingConsentId, callRecordingId: consent.callRecordingId, callLegId: consent.callLegId,
+      callNoticeConsentId: consent.callNoticeConsentId, noticeKindEnumId: 'CnkRecording', callRecordingId: consent.callRecordingId,
+      callSessionId: consent.callSessionId, callLegId: consent.callLegId,
       ackDate: consent.ackDate || null, ackMethodEnumId: consent.ackMethodEnumId || null, withdrawnDate: consent.withdrawnDate,
     }, true, null, null)
     earlier.create()
@@ -265,6 +266,7 @@ function notice(recording, leg, acknowledged) {
   const consent = ec.entity.makeValue(CONSENT)
   consent.setSequencedIdPrimary()
   consent.setFields({
+    noticeKindEnumId: 'CnkRecording', noticeKey: 'recording:' + recording.callRecordingId + ':' + leg.callLegId,
     callRecordingId: recording.callRecordingId, callSessionId: recording.callSessionId,
     callParticipantId: leg.callParticipantId, callLegId: leg.callLegId,
     recordingScope: KIND_CODES[recording.kindEnumId] || 'perTrack', policyRevision: recording.policyRevision,

@@ -300,27 +300,27 @@ fn a_send_claim_left_old_is_sent_again_and_a_fresh_one_is_not() {
     // a claim left with nothing sent yet
     let mut claimed = facade.make_value("moqui.report.AlertNotification").unwrap();
     for (field, value) in [
+        ("alertNotificationId", Value::string("CLAIMED_1")),
         ("definitionId", Value::string("CLAIMED_RULE")),
         ("contactId", Value::string("c")),
         ("groupId", Value::string(&group)),
         ("stateHash", Value::string(&hash)),
-        ("firstPending", stamp(now - 600_000).unwrap()),
-        ("sendingSince", stamp(wall - 1_000).unwrap()),
+        ("firstPendingDate", stamp(now - 600_000).unwrap()),
+        ("leaseExpireDate", stamp(wall - 1_000 + SEND_CLAIM_MS).unwrap()),
     ] {
         claimed.set(field, value);
     }
     claimed.create(&facade).unwrap();
-
     // fresh on the wall clock, though a day old by the effective time: another evaluator is sending it, and its row is
     // left to that sender, so the rule's state write gets nothing of this group
     let saved = notify(&ctx, &definition, &body, &events, now, None).unwrap();
     let fresh = row();
     assert_eq!(
-        millis(fresh.get("lastSent")),
+        millis(fresh.get("lastSentDate")),
         0,
         "a group another evaluator is sending was sent beside it"
     );
-    assert_eq!(millis(fresh.get("sendingSince")), wall - 1_000);
+    assert_eq!(millis(fresh.get("leaseExpireDate")), wall - 1_000 + SEND_CLAIM_MS);
     assert!(
         saved.is_empty(),
         "a skipped group's row went to the state write: {saved:?}"
@@ -330,23 +330,28 @@ fn a_send_claim_left_old_is_sent_again_and_a_fresh_one_is_not() {
     let saved = notify(&ctx, &definition, &body, &resolved, now, None).unwrap();
     assert_eq!(saved.len(), 1);
     assert!(
-        empty(&saved[0], "sendingSince") && empty(&saved[0], "lastSent"),
+        empty(&saved[0], "leaseExpireDate") && empty(&saved[0], "lastSentDate"),
         "{saved:?}"
     );
 
     // old on the wall clock: its evaluator stopped mid-send, so it is sent again, and the send clears the claim
     let mut abandoned = row();
-    abandoned.set("sendingSince", stamp(wall - SEND_CLAIM_MS - 1_000).unwrap());
+    abandoned.set("leaseExpireDate", stamp(wall - 1_000).unwrap());
     abandoned.update(&facade).unwrap();
     notify(&ctx, &definition, &body, &events, now, None).unwrap();
     let sent = row();
     assert_eq!(
-        millis(sent.get("lastSent")),
+        millis(sent.get("lastSentDate")),
         now,
         "an abandoned claim was not sent again"
     );
     assert_eq!(sent.get("lastSentHash").and_then(Value::as_str), Some(hash.as_str()));
-    assert!(empty(&sent, "sendingSince"), "{sent:?}");
+    assert!(empty(&sent, "leaseExpireDate"), "{sent:?}");
+    assert_eq!(
+        sent.get("alertNotificationId").and_then(Value::as_str),
+        Some("CLAIMED_1"),
+        "the group's row kept its id"
+    );
 }
 
 #[test]
@@ -388,7 +393,7 @@ fn an_alert_rule_lease_outlives_evaluation_time_and_fences_a_stale_worker() {
     assert_eq!(claim_token(&read()), Some(second.as_str()));
     finish(&ctx, &facade, id, &second, later, Some(&Outcome::default())).unwrap();
     let row = read();
-    assert_eq!(millis(row.get("lastEvaluated")), later);
+    assert_eq!(millis(row.get("lastEvaluatedDate")), later);
     assert!(claim_token(&row).is_none());
     assert_eq!(millis(row.get("leaseExpireDate")), 0);
 }

@@ -79,7 +79,7 @@ function clean() {
         }
         ec.entity.find("moqui.call.CallMediaNode").condition("instanceId", NODE).deleteAll()
         for (const r of ec.entity.find("moqui.call.CallRecording").condition("ownerUserId", "in", [A, B]).list()) {
-            for (const entity of ["CallRecordingConsent", "CallRecordingTrack", "CallRecordingSegment"]) {
+            for (const entity of ["CallNoticeConsentHistory", "CallNoticeConsent", "CallRecordingTrack", "CallRecordingSegment"]) {
                 ec.entity.find("moqui.call." + entity).condition("callRecordingId", r.callRecordingId).deleteAll()
             }
             r.delete()
@@ -536,7 +536,7 @@ feature("a phone leg hears the recording notice and acknowledges it by pressing 
         as(null, "note#PhoneLeg", Object.assign({event: "answered"}, phone))
         const started = as(A, "org.moqui.call.CallRecordingServices.start#Recording", {callSessionId})
         const recId = started.callRecordingId
-        const consent = () => sys(() => ec.entity.find("moqui.call.CallRecordingConsent").condition({callRecordingId: recId, callLegId: placed.phoneLegId}).one())
+        const consent = () => sys(() => ec.entity.find("moqui.call.CallNoticeConsent").condition({callRecordingId: recId, callLegId: placed.phoneLegId}).one())
         const recording = () => sys(() => ec.entity.find("moqui.call.CallRecording").condition("callRecordingId", recId).one())
         const noticed = consent()
         as(null, "note#PhoneLeg", Object.assign({event: "dtmf", digits: "2"}, phone))

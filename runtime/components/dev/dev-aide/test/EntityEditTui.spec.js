@@ -18,10 +18,10 @@ const setting = value => {
     ec.artifactExecution.disableAuthz()
     try {
         if (value) {
-            const row = ec.entity.makeValue("moqui.dev.DevAideSetting")
-            row.setFields({settingName: "siteComponents", settingValue: value}, true, null, null)
+            const row = ec.entity.makeValue("moqui.server.InstancePreference")
+            row.setFields({settingKey: "devaide.siteComponents", preferenceValue: value}, true, null, null)
             row.createOrUpdate()
-        } else ec.entity.find("moqui.dev.DevAideSetting").condition("settingName", "siteComponents").deleteAll()
+        } else ec.entity.find("moqui.server.InstancePreference").condition("settingKey", "devaide.siteComponents").deleteAll()
     } finally {
         ec.artifactExecution.enableAuthz()
     }

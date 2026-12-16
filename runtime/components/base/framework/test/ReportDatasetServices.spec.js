@@ -34,8 +34,8 @@ feature("a saved dataset names only a shipped dataset's service, or a registered
         // a row written past save#Definition
         const wasDisabled = ec.artifactExecution.disableAuthz()
         try {
-            const row = ec.entity.makeValue("moqui.report.Definition")
-            row.setFields({definitionId: "rds-written", definitionType: "dataset", title: "rds-written", ownerId: "EX_JOHN_DOE",
+            const row = ec.entity.makeValue("moqui.report.ReportDefinition")
+            row.setFields({definitionId: "rds-written", definitionType: "dataset", title: "rds-written", ownerUserId: "EX_JOHN_DOE",
                 readOnly: "N", versionNumber: 1, bodyJson: JSON.stringify({serviceName: "org.moqui.impl.BasicServices.echo#Data"})},
                 true, null, null)
             row.create()

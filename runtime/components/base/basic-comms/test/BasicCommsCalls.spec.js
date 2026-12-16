@@ -246,7 +246,7 @@ feature("the terminal twin shows the call, its captions, a kept transcript's not
             const consent = () => sys(() => {
                 const johnLeg = Array.from(ec.entity.find("moqui.call.CallLeg").condition({callSessionId: callId, statusId: "ClsAnswered"}).list())
                     .find((leg) => ec.entity.find("moqui.call.CallParticipant").condition("callParticipantId", leg.callParticipantId).one()?.userId === john())
-                return johnLeg ? ec.entity.find("moqui.call.CallTranscriptConsent").condition({callSessionId: callId, callLegId: johnLeg.callLegId}).one() : null
+                return johnLeg ? ec.entity.find("moqui.call.CallNoticeConsent").condition({noticeKindEnumId: "CnkTranscript", callSessionId: callId, callLegId: johnLeg.callLegId}).one() : null
             })
             ec.user.internalLoginUser("basic.comms.caller")
             tui("startTranscript")

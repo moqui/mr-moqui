@@ -1,0 +1,273 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+
+<!-- Agent Code's server settings and policies as instance preferences (plans/Data-Model-Review.md M4, #23): one
+    moqui.server.InstanceSetting registration for each name of settings-schema.json's server and policy kinds, its value an
+    InstancePreference row code.server.<name> or code.policy.<name> holding the setting's JSON. Agent Code writes them
+    through SettingsServices.update#Settings (AgentCodeAdmin) and checks each value against the schema when it reads it,
+    so a value stored through the instance settings that the schema does not accept is logged and its default used. A
+    policy is registered disabled: only Agent Code's own path (which checks it) writes it, and a stored policy the schema
+    does not accept is read as its failClosed value, the most restrictive, never its default. The
+    environment's own id and label (crates/moqui-code/src/environment.rs) are rows of their own: the id is made once by the
+    first node and is not a preference (disabled: no settings service lists or changes it). A test keeps this file and the
+    schema in step (crates/moqui-code/src/settings_tests.rs). -->
+<entity-facade-xml type="seed">
+    <moqui.server.InstanceSetting settingKey="code.environment.id" title="Agent Code environment id" settingGroup="Agent Code: server"
+            description="The id of this Agent Code environment, made once by the first node of the cluster and shared by every node; state the server keeps for itself, not a preference"
+            valueTypeEnumId="IsvText" maxLength="255" editable="Y" disabled="Y" sequenceNum="5000"/>
+    <moqui.server.InstanceSetting settingKey="code.environment.label" title="Agent Code environment label" settingGroup="Agent Code: server"
+            description="What Agent Code clients call this environment; the host name to a signed-in client and MR Moqui in the public descriptor when empty"
+            valueTypeEnumId="IsvText" maxLength="80" defaultValue="" editable="Y" managePermission="AgentCodeAdmin" sequenceNum="5001"/>
+    <moqui.server.InstanceSetting settingKey="code.server.addProjectBaseDirectory" title="Add project base directory" settingGroup="Agent Code: server"
+            description="The Agent Code server setting addProjectBaseDirectory (settings-schema.json, server: any); its value is JSON of that type, checked against the schema when Agent Code reads it"
+            valueTypeEnumId="IsvJson" maxLength="100000" defaultValue="" editable="Y" managePermission="AgentCodeAdmin" sequenceNum="5010"/>
+    <moqui.server.InstanceSetting settingKey="code.server.autoResumeLimitedThreads" title="Auto resume limited threads" settingGroup="Agent Code: server"
+            description="The Agent Code server setting autoResumeLimitedThreads (settings-schema.json, server: any); its value is JSON of that type, checked against the schema when Agent Code reads it"
+            valueTypeEnumId="IsvJson" maxLength="100000" defaultValue="" editable="Y" managePermission="AgentCodeAdmin" sequenceNum="5011"/>
+    <moqui.server.InstanceSetting settingKey="code.server.automaticGitFetchInterval" title="Automatic git fetch interval" settingGroup="Agent Code: server"
+            description="The Agent Code server setting automaticGitFetchInterval (settings-schema.json, server: integer); its value is JSON of that type, checked against the schema when Agent Code reads it"
+            valueTypeEnumId="IsvJson" maxLength="100000" defaultValue="30" editable="Y" managePermission="AgentCodeAdmin" sequenceNum="5012"/>
+    <moqui.server.InstanceSetting settingKey="code.server.backgroundActivity" title="Background activity" settingGroup="Agent Code: server"
+            description="The Agent Code server setting backgroundActivity (settings-schema.json, server: enum); its value is JSON of that type, checked against the schema when Agent Code reads it"
+            valueTypeEnumId="IsvJson" maxLength="100000" defaultValue='"balanced"' editable="Y" managePermission="AgentCodeAdmin" sequenceNum="5013"/>
+    <moqui.server.InstanceSetting settingKey="code.server.backgroundActivityProfile" title="Background activity profile" settingGroup="Agent Code: server"
+            description="The Agent Code server setting backgroundActivityProfile (settings-schema.json, server: any); its value is JSON of that type, checked against the schema when Agent Code reads it"
+            valueTypeEnumId="IsvJson" maxLength="100000" defaultValue="" editable="Y" managePermission="AgentCodeAdmin" sequenceNum="5014"/>
+    <moqui.server.InstanceSetting settingKey="code.server.branchNameInstructions" title="Branch name instructions" settingGroup="Agent Code: server"
+            description="The Agent Code server setting branchNameInstructions (settings-schema.json, server: any); its value is JSON of that type, checked against the schema when Agent Code reads it"
+            valueTypeEnumId="IsvJson" maxLength="100000" defaultValue="" editable="Y" managePermission="AgentCodeAdmin" sequenceNum="5015"/>
+    <moqui.server.InstanceSetting settingKey="code.server.branchNamePrefix" title="Branch name prefix" settingGroup="Agent Code: server"
+            description="The Agent Code server setting branchNamePrefix (settings-schema.json, server: string); its value is JSON of that type, checked against the schema when Agent Code reads it"
+            valueTypeEnumId="IsvJson" maxLength="100000" defaultValue='"moqui"' editable="Y" managePermission="AgentCodeAdmin" sequenceNum="5016"/>
+    <moqui.server.InstanceSetting settingKey="code.server.branchNamingMode" title="Branch naming mode" settingGroup="Agent Code: server"
+            description="The Agent Code server setting branchNamingMode (settings-schema.json, server: enum); its value is JSON of that type, checked against the schema when Agent Code reads it"
+            valueTypeEnumId="IsvJson" maxLength="100000" defaultValue='"static"' editable="Y" managePermission="AgentCodeAdmin" sequenceNum="5017"/>
+    <moqui.server.InstanceSetting settingKey="code.server.compactIdleThreads" title="Compact idle threads" settingGroup="Agent Code: server"
+            description="The Agent Code server setting compactIdleThreads (settings-schema.json, server: any); its value is JSON of that type, checked against the schema when Agent Code reads it"
+            valueTypeEnumId="IsvJson" maxLength="100000" defaultValue="" editable="Y" managePermission="AgentCodeAdmin" sequenceNum="5018"/>
+    <moqui.server.InstanceSetting settingKey="code.server.continueThreadsAfterServerUpdate" title="Continue threads after server update" settingGroup="Agent Code: server"
+            description="The Agent Code server setting continueThreadsAfterServerUpdate (settings-schema.json, server: boolean); its value is JSON of that type, checked against the schema when Agent Code reads it"
+            valueTypeEnumId="IsvJson" maxLength="100000" defaultValue="true" editable="Y" managePermission="AgentCodeAdmin" sequenceNum="5019"/>
+    <moqui.server.InstanceSetting settingKey="code.server.defaultAppearance" title="Default appearance" settingGroup="Agent Code: server"
+            description="The Agent Code server setting defaultAppearance (settings-schema.json, server: enum); its value is JSON of that type, checked against the schema when Agent Code reads it"
+            valueTypeEnumId="IsvJson" maxLength="100000" defaultValue='"system"' editable="Y" managePermission="AgentCodeAdmin" sequenceNum="5020"/>
+    <moqui.server.InstanceSetting settingKey="code.server.defaultAutoPull" title="Default auto pull" settingGroup="Agent Code: server"
+            description="The Agent Code server setting defaultAutoPull (settings-schema.json, server: boolean); its value is JSON of that type, checked against the schema when Agent Code reads it"
+            valueTypeEnumId="IsvJson" maxLength="100000" defaultValue="false" editable="Y" managePermission="AgentCodeAdmin" sequenceNum="5021"/>
+    <moqui.server.InstanceSetting settingKey="code.server.defaultModelSelection" title="Default model selection" settingGroup="Agent Code: server"
+            description="The Agent Code server setting defaultModelSelection (settings-schema.json, server: any); its value is JSON of that type, checked against the schema when Agent Code reads it"
+            valueTypeEnumId="IsvJson" maxLength="100000" defaultValue="" editable="Y" managePermission="AgentCodeAdmin" sequenceNum="5022"/>
+    <moqui.server.InstanceSetting settingKey="code.server.defaultProjectScripts" title="Default project scripts" settingGroup="Agent Code: server"
+            description="The Agent Code server setting defaultProjectScripts (settings-schema.json, server: any); its value is JSON of that type, checked against the schema when Agent Code reads it"
+            valueTypeEnumId="IsvJson" maxLength="100000" defaultValue="" editable="Y" managePermission="AgentCodeAdmin" sequenceNum="5023"/>
+    <moqui.server.InstanceSetting settingKey="code.server.defaultRuntimeMode" title="Default runtime mode" settingGroup="Agent Code: server"
+            description="The Agent Code server setting defaultRuntimeMode (settings-schema.json, server: enum); its value is JSON of that type, checked against the schema when Agent Code reads it"
+            valueTypeEnumId="IsvJson" maxLength="100000" defaultValue='"approval-required"' editable="Y" managePermission="AgentCodeAdmin" sequenceNum="5024"/>
+    <moqui.server.InstanceSetting settingKey="code.server.defaultTheme" title="Default theme" settingGroup="Agent Code: server"
+            description="The Agent Code server setting defaultTheme (settings-schema.json, server: any); its value is JSON of that type, checked against the schema when Agent Code reads it"
+            valueTypeEnumId="IsvJson" maxLength="100000" defaultValue="" editable="Y" managePermission="AgentCodeAdmin" sequenceNum="5025"/>
+    <moqui.server.InstanceSetting settingKey="code.server.defaultThreadEnvMode" title="Default thread env mode" settingGroup="Agent Code: server"
+            description="The Agent Code server setting defaultThreadEnvMode (settings-schema.json, server: any); its value is JSON of that type, checked against the schema when Agent Code reads it"
+            valueTypeEnumId="IsvJson" maxLength="100000" defaultValue="" editable="Y" managePermission="AgentCodeAdmin" sequenceNum="5026"/>
+    <moqui.server.InstanceSetting settingKey="code.server.deviceHosts" title="Device hosts" settingGroup="Agent Code: server"
+            description="The Agent Code server setting deviceHosts (settings-schema.json, server: any); its value is JSON of that type, checked against the schema when Agent Code reads it"
+            valueTypeEnumId="IsvJson" maxLength="100000" defaultValue="" editable="Y" managePermission="AgentCodeAdmin" sequenceNum="5027"/>
+    <moqui.server.InstanceSetting settingKey="code.server.deviceOnboardingCompleted" title="Device onboarding completed" settingGroup="Agent Code: server"
+            description="The Agent Code server setting deviceOnboardingCompleted (settings-schema.json, server: any); its value is JSON of that type, checked against the schema when Agent Code reads it"
+            valueTypeEnumId="IsvJson" maxLength="100000" defaultValue="" editable="Y" managePermission="AgentCodeAdmin" sequenceNum="5028"/>
+    <moqui.server.InstanceSetting settingKey="code.server.easDeviceHosts" title="Eas device hosts" settingGroup="Agent Code: server"
+            description="The Agent Code server setting easDeviceHosts (settings-schema.json, server: any); its value is JSON of that type, checked against the schema when Agent Code reads it"
+            valueTypeEnumId="IsvJson" maxLength="100000" defaultValue="" editable="Y" managePermission="AgentCodeAdmin" sequenceNum="5029"/>
+    <moqui.server.InstanceSetting settingKey="code.server.enableAgentBrowserAccess" title="Enable agent browser access" settingGroup="Agent Code: server"
+            description="The Agent Code server setting enableAgentBrowserAccess (settings-schema.json, server: boolean); its value is JSON of that type, checked against the schema when Agent Code reads it"
+            valueTypeEnumId="IsvJson" maxLength="100000" defaultValue="true" editable="Y" managePermission="AgentCodeAdmin" sequenceNum="5030"/>
+    <moqui.server.InstanceSetting settingKey="code.server.enableAgentDeviceAccess" title="Enable agent device access" settingGroup="Agent Code: server"
+            description="The Agent Code server setting enableAgentDeviceAccess (settings-schema.json, server: boolean); its value is JSON of that type, checked against the schema when Agent Code reads it"
+            valueTypeEnumId="IsvJson" maxLength="100000" defaultValue="false" editable="Y" managePermission="AgentCodeAdmin" sequenceNum="5031"/>
+    <moqui.server.InstanceSetting settingKey="code.server.enableDeviceSupport" title="Enable device support" settingGroup="Agent Code: server"
+            description="The Agent Code server setting enableDeviceSupport (settings-schema.json, server: boolean); its value is JSON of that type, checked against the schema when Agent Code reads it"
+            valueTypeEnumId="IsvJson" maxLength="100000" defaultValue="false" editable="Y" managePermission="AgentCodeAdmin" sequenceNum="5032"/>
+    <moqui.server.InstanceSetting settingKey="code.server.enablePreviewTunnel" title="Enable preview tunnel" settingGroup="Agent Code: server"
+            description="The Agent Code server setting enablePreviewTunnel (settings-schema.json, server: boolean); its value is JSON of that type, checked against the schema when Agent Code reads it"
+            valueTypeEnumId="IsvJson" maxLength="100000" defaultValue="true" editable="Y" managePermission="AgentCodeAdmin" sequenceNum="5033"/>
+    <moqui.server.InstanceSetting settingKey="code.server.enableProviderUpdateChecks" title="Enable provider update checks" settingGroup="Agent Code: server"
+            description="The Agent Code server setting enableProviderUpdateChecks (settings-schema.json, server: boolean); its value is JSON of that type, checked against the schema when Agent Code reads it"
+            valueTypeEnumId="IsvJson" maxLength="100000" defaultValue="true" editable="Y" managePermission="AgentCodeAdmin" sequenceNum="5034"/>
+    <moqui.server.InstanceSetting settingKey="code.server.environmentIcon" title="Environment icon" settingGroup="Agent Code: server"
+            description="The Agent Code server setting environmentIcon (settings-schema.json, server: any); its value is JSON of that type, checked against the schema when Agent Code reads it"
+            valueTypeEnumId="IsvJson" maxLength="100000" defaultValue="" editable="Y" managePermission="AgentCodeAdmin" sequenceNum="5035"/>
+    <moqui.server.InstanceSetting settingKey="code.server.fallbackModelSelection" title="Fallback model selection" settingGroup="Agent Code: server"
+            description="The Agent Code server setting fallbackModelSelection (settings-schema.json, server: any); its value is JSON of that type, checked against the schema when Agent Code reads it"
+            valueTypeEnumId="IsvJson" maxLength="100000" defaultValue="" editable="Y" managePermission="AgentCodeAdmin" sequenceNum="5036"/>
+    <moqui.server.InstanceSetting settingKey="code.server.fastWorktreeCheckout" title="Fast worktree checkout" settingGroup="Agent Code: server"
+            description="The Agent Code server setting fastWorktreeCheckout (settings-schema.json, server: any); its value is JSON of that type, checked against the schema when Agent Code reads it"
+            valueTypeEnumId="IsvJson" maxLength="100000" defaultValue="" editable="Y" managePermission="AgentCodeAdmin" sequenceNum="5037"/>
+    <moqui.server.InstanceSetting settingKey="code.server.favorites" title="Favorites" settingGroup="Agent Code: server"
+            description="The Agent Code server setting favorites (settings-schema.json, server: list); its value is JSON of that type, checked against the schema when Agent Code reads it"
+            valueTypeEnumId="IsvJson" maxLength="100000" defaultValue="[]" editable="Y" managePermission="AgentCodeAdmin" sequenceNum="5038"/>
+    <moqui.server.InstanceSetting settingKey="code.server.ghqCloneLayout" title="Ghq clone layout" settingGroup="Agent Code: server"
+            description="The Agent Code server setting ghqCloneLayout (settings-schema.json, server: any); its value is JSON of that type, checked against the schema when Agent Code reads it"
+            valueTypeEnumId="IsvJson" maxLength="100000" defaultValue="" editable="Y" managePermission="AgentCodeAdmin" sequenceNum="5039"/>
+    <moqui.server.InstanceSetting settingKey="code.server.guestSharingEnabled" title="Guest sharing enabled" settingGroup="Agent Code: server"
+            description="The Agent Code server setting guestSharingEnabled (settings-schema.json, server: boolean); its value is JSON of that type, checked against the schema when Agent Code reads it"
+            valueTypeEnumId="IsvJson" maxLength="100000" defaultValue="false" editable="Y" managePermission="AgentCodeAdmin" sequenceNum="5040"/>
+    <moqui.server.InstanceSetting settingKey="code.server.hiddenThreadTags" title="Hidden thread tags" settingGroup="Agent Code: server"
+            description="The Agent Code server setting hiddenThreadTags (settings-schema.json, server: any); its value is JSON of that type, checked against the schema when Agent Code reads it"
+            valueTypeEnumId="IsvJson" maxLength="100000" defaultValue="" editable="Y" managePermission="AgentCodeAdmin" sequenceNum="5041"/>
+    <moqui.server.InstanceSetting settingKey="code.server.hideTaggedThreads" title="Hide tagged threads" settingGroup="Agent Code: server"
+            description="The Agent Code server setting hideTaggedThreads (settings-schema.json, server: any); its value is JSON of that type, checked against the schema when Agent Code reads it"
+            valueTypeEnumId="IsvJson" maxLength="100000" defaultValue="" editable="Y" managePermission="AgentCodeAdmin" sequenceNum="5042"/>
+    <moqui.server.InstanceSetting settingKey="code.server.idleCompaction" title="Idle compaction" settingGroup="Agent Code: server"
+            description="The Agent Code server setting idleCompaction (settings-schema.json, server: any); its value is JSON of that type, checked against the schema when Agent Code reads it"
+            valueTypeEnumId="IsvJson" maxLength="100000" defaultValue="" editable="Y" managePermission="AgentCodeAdmin" sequenceNum="5043"/>
+    <moqui.server.InstanceSetting settingKey="code.server.keepAwakeWhileAgentsWork" title="Keep awake while agents work" settingGroup="Agent Code: server"
+            description="The Agent Code server setting keepAwakeWhileAgentsWork (settings-schema.json, server: boolean); its value is JSON of that type, checked against the schema when Agent Code reads it"
+            valueTypeEnumId="IsvJson" maxLength="100000" defaultValue="true" editable="Y" managePermission="AgentCodeAdmin" sequenceNum="5044"/>
+    <moqui.server.InstanceSetting settingKey="code.server.linkedEnvironmentsEnabled" title="Linked environments enabled" settingGroup="Agent Code: server"
+            description="The Agent Code server setting linkedEnvironmentsEnabled (settings-schema.json, server: boolean); its value is JSON of that type, checked against the schema when Agent Code reads it"
+            valueTypeEnumId="IsvJson" maxLength="100000" defaultValue="false" editable="Y" managePermission="AgentCodeAdmin" sequenceNum="5045"/>
+    <moqui.server.InstanceSetting settingKey="code.server.newWorktreesStartFromOrigin" title="New worktrees start from origin" settingGroup="Agent Code: server"
+            description="The Agent Code server setting newWorktreesStartFromOrigin (settings-schema.json, server: boolean); its value is JSON of that type, checked against the schema when Agent Code reads it"
+            valueTypeEnumId="IsvJson" maxLength="100000" defaultValue="true" editable="Y" managePermission="AgentCodeAdmin" sequenceNum="5046"/>
+    <moqui.server.InstanceSetting settingKey="code.server.observability" title="Observability" settingGroup="Agent Code: server"
+            description="The Agent Code server setting observability (settings-schema.json, server: any); its value is JSON of that type, checked against the schema when Agent Code reads it"
+            valueTypeEnumId="IsvJson" maxLength="100000" defaultValue="" editable="Y" managePermission="AgentCodeAdmin" sequenceNum="5047"/>
+    <moqui.server.InstanceSetting settingKey="code.server.offeredSourceControlProviders" title="Offered source control providers" settingGroup="Agent Code: server"
+            description="The Agent Code server setting offeredSourceControlProviders (settings-schema.json, server: any); its value is JSON of that type, checked against the schema when Agent Code reads it"
+            valueTypeEnumId="IsvJson" maxLength="100000" defaultValue="" editable="Y" managePermission="AgentCodeAdmin" sequenceNum="5048"/>
+    <moqui.server.InstanceSetting settingKey="code.server.previousWorktreesDirectories" title="Previous worktrees directories" settingGroup="Agent Code: server"
+            description="The Agent Code server setting previousWorktreesDirectories (settings-schema.json, server: any); its value is JSON of that type, checked against the schema when Agent Code reads it"
+            valueTypeEnumId="IsvJson" maxLength="100000" defaultValue="" editable="Y" managePermission="AgentCodeAdmin" sequenceNum="5049"/>
+    <moqui.server.InstanceSetting settingKey="code.server.projectAgentBrowserAccessOverrides" title="Project agent browser access overrides" settingGroup="Agent Code: server"
+            description="The Agent Code server setting projectAgentBrowserAccessOverrides (settings-schema.json, server: any); its value is JSON of that type, checked against the schema when Agent Code reads it"
+            valueTypeEnumId="IsvJson" maxLength="100000" defaultValue="" editable="Y" managePermission="AgentCodeAdmin" sequenceNum="5050"/>
+    <moqui.server.InstanceSetting settingKey="code.server.projectAutoPullOverrides" title="Project auto pull overrides" settingGroup="Agent Code: server"
+            description="The Agent Code server setting projectAutoPullOverrides (settings-schema.json, server: any); its value is JSON of that type, checked against the schema when Agent Code reads it"
+            valueTypeEnumId="IsvJson" maxLength="100000" defaultValue="" editable="Y" managePermission="AgentCodeAdmin" sequenceNum="5051"/>
+    <moqui.server.InstanceSetting settingKey="code.server.projectScriptOverrides" title="Project script overrides" settingGroup="Agent Code: server"
+            description="The Agent Code server setting projectScriptOverrides (settings-schema.json, server: any); its value is JSON of that type, checked against the schema when Agent Code reads it"
+            valueTypeEnumId="IsvJson" maxLength="100000" defaultValue="" editable="Y" managePermission="AgentCodeAdmin" sequenceNum="5052"/>
+    <moqui.server.InstanceSetting settingKey="code.server.projectSettingsFolded" title="Project settings folded" settingGroup="Agent Code: server"
+            description="The Agent Code server setting projectSettingsFolded (settings-schema.json, server: any); its value is JSON of that type, checked against the schema when Agent Code reads it"
+            valueTypeEnumId="IsvJson" maxLength="100000" defaultValue="" editable="Y" managePermission="AgentCodeAdmin" sequenceNum="5053"/>
+    <moqui.server.InstanceSetting settingKey="code.server.projectSettingsOverrides" title="Project settings overrides" settingGroup="Agent Code: server"
+            description="The Agent Code server setting projectSettingsOverrides (settings-schema.json, server: any); its value is JSON of that type, checked against the schema when Agent Code reads it"
+            valueTypeEnumId="IsvJson" maxLength="100000" defaultValue="" editable="Y" managePermission="AgentCodeAdmin" sequenceNum="5054"/>
+    <moqui.server.InstanceSetting settingKey="code.server.promptSuggestionsEnabled" title="Prompt suggestions enabled" settingGroup="Agent Code: server"
+            description="The Agent Code server setting promptSuggestionsEnabled (settings-schema.json, server: boolean); its value is JSON of that type, checked against the schema when Agent Code reads it"
+            valueTypeEnumId="IsvJson" maxLength="100000" defaultValue="false" editable="Y" managePermission="AgentCodeAdmin" sequenceNum="5055"/>
+    <moqui.server.InstanceSetting settingKey="code.server.providerHealthRefreshInterval" title="Provider health refresh interval" settingGroup="Agent Code: server"
+            description="The Agent Code server setting providerHealthRefreshInterval (settings-schema.json, server: integer); its value is JSON of that type, checked against the schema when Agent Code reads it"
+            valueTypeEnumId="IsvJson" maxLength="100000" defaultValue="300" editable="Y" managePermission="AgentCodeAdmin" sequenceNum="5056"/>
+    <moqui.server.InstanceSetting settingKey="code.server.providerModelPreferences" title="Provider model preferences" settingGroup="Agent Code: server"
+            description="The Agent Code server setting providerModelPreferences (settings-schema.json, server: record); its value is JSON of that type, checked against the schema when Agent Code reads it"
+            valueTypeEnumId="IsvJson" maxLength="100000" defaultValue="{}" editable="Y" managePermission="AgentCodeAdmin" sequenceNum="5057"/>
+    <moqui.server.InstanceSetting settingKey="code.server.pullRequestMergeMethod" title="Pull request merge method" settingGroup="Agent Code: server"
+            description="The Agent Code server setting pullRequestMergeMethod (settings-schema.json, server: any); its value is JSON of that type, checked against the schema when Agent Code reads it"
+            valueTypeEnumId="IsvJson" maxLength="100000" defaultValue="" editable="Y" managePermission="AgentCodeAdmin" sequenceNum="5058"/>
+    <moqui.server.InstanceSetting settingKey="code.server.removeAgentCreditsOnMerge" title="Remove agent credits on merge" settingGroup="Agent Code: server"
+            description="The Agent Code server setting removeAgentCreditsOnMerge (settings-schema.json, server: boolean); its value is JSON of that type, checked against the schema when Agent Code reads it"
+            valueTypeEnumId="IsvJson" maxLength="100000" defaultValue="false" editable="Y" managePermission="AgentCodeAdmin" sequenceNum="5059"/>
+    <moqui.server.InstanceSetting settingKey="code.server.requireDeviceApproval" title="Require device approval" settingGroup="Agent Code: server"
+            description="The Agent Code server setting requireDeviceApproval (settings-schema.json, server: boolean); its value is JSON of that type, checked against the schema when Agent Code reads it"
+            valueTypeEnumId="IsvJson" maxLength="100000" defaultValue="false" editable="Y" managePermission="AgentCodeAdmin" sequenceNum="5060"/>
+    <moqui.server.InstanceSetting settingKey="code.server.responseStreamingMode" title="Response streaming mode" settingGroup="Agent Code: server"
+            description="The Agent Code server setting responseStreamingMode (settings-schema.json, server: enum); its value is JSON of that type, checked against the schema when Agent Code reads it"
+            valueTypeEnumId="IsvJson" maxLength="100000" defaultValue='"paragraph"' editable="Y" managePermission="AgentCodeAdmin" sequenceNum="5061"/>
+    <moqui.server.InstanceSetting settingKey="code.server.reviewGuideInstructions" title="Review guide instructions" settingGroup="Agent Code: server"
+            description="The Agent Code server setting reviewGuideInstructions (settings-schema.json, server: any); its value is JSON of that type, checked against the schema when Agent Code reads it"
+            valueTypeEnumId="IsvJson" maxLength="100000" defaultValue="" editable="Y" managePermission="AgentCodeAdmin" sequenceNum="5062"/>
+    <moqui.server.InstanceSetting settingKey="code.server.reviewGuideModelSelection" title="Review guide model selection" settingGroup="Agent Code: server"
+            description="The Agent Code server setting reviewGuideModelSelection (settings-schema.json, server: any); its value is JSON of that type, checked against the schema when Agent Code reads it"
+            valueTypeEnumId="IsvJson" maxLength="100000" defaultValue="" editable="Y" managePermission="AgentCodeAdmin" sequenceNum="5063"/>
+    <moqui.server.InstanceSetting settingKey="code.server.reviewGuidesEnabled" title="Review guides enabled" settingGroup="Agent Code: server"
+            description="The Agent Code server setting reviewGuidesEnabled (settings-schema.json, server: boolean); its value is JSON of that type, checked against the schema when Agent Code reads it"
+            valueTypeEnumId="IsvJson" maxLength="100000" defaultValue="false" editable="Y" managePermission="AgentCodeAdmin" sequenceNum="5064"/>
+    <moqui.server.InstanceSetting settingKey="code.server.sidebarAutoSettleAfterDays" title="Sidebar auto settle after days" settingGroup="Agent Code: server"
+            description="The Agent Code server setting sidebarAutoSettleAfterDays (settings-schema.json, server: integer); its value is JSON of that type, checked against the schema when Agent Code reads it"
+            valueTypeEnumId="IsvJson" maxLength="100000" defaultValue="7" editable="Y" managePermission="AgentCodeAdmin" sequenceNum="5065"/>
+    <moqui.server.InstanceSetting settingKey="code.server.sidebarAutoSettleKeepPullRequests" title="Sidebar auto settle keep pull requests" settingGroup="Agent Code: server"
+            description="The Agent Code server setting sidebarAutoSettleKeepPullRequests (settings-schema.json, server: boolean); its value is JSON of that type, checked against the schema when Agent Code reads it"
+            valueTypeEnumId="IsvJson" maxLength="100000" defaultValue="false" editable="Y" managePermission="AgentCodeAdmin" sequenceNum="5066"/>
+    <moqui.server.InstanceSetting settingKey="code.server.sidebarAutoSettleOnMerge" title="Sidebar auto settle on merge" settingGroup="Agent Code: server"
+            description="The Agent Code server setting sidebarAutoSettleOnMerge (settings-schema.json, server: boolean); its value is JSON of that type, checked against the schema when Agent Code reads it"
+            valueTypeEnumId="IsvJson" maxLength="100000" defaultValue="true" editable="Y" managePermission="AgentCodeAdmin" sequenceNum="5067"/>
+    <moqui.server.InstanceSetting settingKey="code.server.simlockDeviceHosts" title="Simlock device hosts" settingGroup="Agent Code: server"
+            description="The Agent Code server setting simlockDeviceHosts (settings-schema.json, server: any); its value is JSON of that type, checked against the schema when Agent Code reads it"
+            valueTypeEnumId="IsvJson" maxLength="100000" defaultValue="" editable="Y" managePermission="AgentCodeAdmin" sequenceNum="5068"/>
+    <moqui.server.InstanceSetting settingKey="code.server.simlockDeviceHostsEnabled" title="Simlock device hosts enabled" settingGroup="Agent Code: server"
+            description="The Agent Code server setting simlockDeviceHostsEnabled (settings-schema.json, server: any); its value is JSON of that type, checked against the schema when Agent Code reads it"
+            valueTypeEnumId="IsvJson" maxLength="100000" defaultValue="" editable="Y" managePermission="AgentCodeAdmin" sequenceNum="5069"/>
+    <moqui.server.InstanceSetting settingKey="code.server.snoozeLimitedThreads" title="Snooze limited threads" settingGroup="Agent Code: server"
+            description="The Agent Code server setting snoozeLimitedThreads (settings-schema.json, server: any); its value is JSON of that type, checked against the schema when Agent Code reads it"
+            valueTypeEnumId="IsvJson" maxLength="100000" defaultValue="" editable="Y" managePermission="AgentCodeAdmin" sequenceNum="5070"/>
+    <moqui.server.InstanceSetting settingKey="code.server.snoozePresets" title="Snooze presets" settingGroup="Agent Code: server"
+            description="The Agent Code server setting snoozePresets (settings-schema.json, server: any); its value is JSON of that type, checked against the schema when Agent Code reads it"
+            valueTypeEnumId="IsvJson" maxLength="100000" defaultValue="" editable="Y" managePermission="AgentCodeAdmin" sequenceNum="5071"/>
+    <moqui.server.InstanceSetting settingKey="code.server.sourceControlWriterModelSelection" title="Source control writer model selection" settingGroup="Agent Code: server"
+            description="The Agent Code server setting sourceControlWriterModelSelection (settings-schema.json, server: any); its value is JSON of that type, checked against the schema when Agent Code reads it"
+            valueTypeEnumId="IsvJson" maxLength="100000" defaultValue="" editable="Y" managePermission="AgentCodeAdmin" sequenceNum="5072"/>
+    <moqui.server.InstanceSetting settingKey="code.server.sourceControlWritingStyle" title="Source control writing style" settingGroup="Agent Code: server"
+            description="The Agent Code server setting sourceControlWritingStyle (settings-schema.json, server: any); its value is JSON of that type, checked against the schema when Agent Code reads it"
+            valueTypeEnumId="IsvJson" maxLength="100000" defaultValue="" editable="Y" managePermission="AgentCodeAdmin" sequenceNum="5073"/>
+    <moqui.server.InstanceSetting settingKey="code.server.speechAcceleration" title="Speech acceleration" settingGroup="Agent Code: server"
+            description="The Agent Code server setting speechAcceleration (settings-schema.json, server: enum); its value is JSON of that type, checked against the schema when Agent Code reads it"
+            valueTypeEnumId="IsvJson" maxLength="100000" defaultValue='"auto"' editable="Y" managePermission="AgentCodeAdmin" sequenceNum="5074"/>
+    <moqui.server.InstanceSetting settingKey="code.server.speechModelId" title="Speech model id" settingGroup="Agent Code: server"
+            description="The Agent Code server setting speechModelId (settings-schema.json, server: any); its value is JSON of that type, checked against the schema when Agent Code reads it"
+            valueTypeEnumId="IsvJson" maxLength="100000" defaultValue="" editable="Y" managePermission="AgentCodeAdmin" sequenceNum="5075"/>
+    <moqui.server.InstanceSetting settingKey="code.server.speechModelUnloadTimeout" title="Speech model unload timeout" settingGroup="Agent Code: server"
+            description="The Agent Code server setting speechModelUnloadTimeout (settings-schema.json, server: enum); its value is JSON of that type, checked against the schema when Agent Code reads it"
+            valueTypeEnumId="IsvJson" maxLength="100000" defaultValue='"min_15"' editable="Y" managePermission="AgentCodeAdmin" sequenceNum="5076"/>
+    <moqui.server.InstanceSetting settingKey="code.server.speechPostProcessingModelSelection" title="Speech post processing model selection" settingGroup="Agent Code: server"
+            description="The Agent Code server setting speechPostProcessingModelSelection (settings-schema.json, server: any); its value is JSON of that type, checked against the schema when Agent Code reads it"
+            valueTypeEnumId="IsvJson" maxLength="100000" defaultValue="" editable="Y" managePermission="AgentCodeAdmin" sequenceNum="5077"/>
+    <moqui.server.InstanceSetting settingKey="code.server.speechProjectCustomWords" title="Speech project custom words" settingGroup="Agent Code: server"
+            description="The Agent Code server setting speechProjectCustomWords (settings-schema.json, server: any); its value is JSON of that type, checked against the schema when Agent Code reads it"
+            valueTypeEnumId="IsvJson" maxLength="100000" defaultValue="" editable="Y" managePermission="AgentCodeAdmin" sequenceNum="5078"/>
+    <moqui.server.InstanceSetting settingKey="code.server.storageCleanup" title="Storage cleanup" settingGroup="Agent Code: server"
+            description="The Agent Code server setting storageCleanup (settings-schema.json, server: any); its value is JSON of that type, checked against the schema when Agent Code reads it"
+            valueTypeEnumId="IsvJson" maxLength="100000" defaultValue="" editable="Y" managePermission="AgentCodeAdmin" sequenceNum="5079"/>
+    <moqui.server.InstanceSetting settingKey="code.server.textGenerationModelSelection" title="Text generation model selection" settingGroup="Agent Code: server"
+            description="The Agent Code server setting textGenerationModelSelection (settings-schema.json, server: any); its value is JSON of that type, checked against the schema when Agent Code reads it"
+            valueTypeEnumId="IsvJson" maxLength="100000" defaultValue="" editable="Y" managePermission="AgentCodeAdmin" sequenceNum="5080"/>
+    <moqui.server.InstanceSetting settingKey="code.server.threadTitleInstructions" title="Thread title instructions" settingGroup="Agent Code: server"
+            description="The Agent Code server setting threadTitleInstructions (settings-schema.json, server: any); its value is JSON of that type, checked against the schema when Agent Code reads it"
+            valueTypeEnumId="IsvJson" maxLength="100000" defaultValue="" editable="Y" managePermission="AgentCodeAdmin" sequenceNum="5081"/>
+    <moqui.server.InstanceSetting settingKey="code.server.usageHistoryRetentionDays" title="Usage history retention days" settingGroup="Agent Code: server"
+            description="The Agent Code server setting usageHistoryRetentionDays (settings-schema.json, server: integer); its value is JSON of that type, checked against the schema when Agent Code reads it"
+            valueTypeEnumId="IsvJson" maxLength="100000" defaultValue="92" editable="Y" managePermission="AgentCodeAdmin" sequenceNum="5082"/>
+    <moqui.server.InstanceSetting settingKey="code.server.usageModelAliases" title="Usage model aliases" settingGroup="Agent Code: server"
+            description="The Agent Code server setting usageModelAliases (settings-schema.json, server: any); its value is JSON of that type, checked against the schema when Agent Code reads it"
+            valueTypeEnumId="IsvJson" maxLength="100000" defaultValue="" editable="Y" managePermission="AgentCodeAdmin" sequenceNum="5083"/>
+    <moqui.server.InstanceSetting settingKey="code.server.usageModelFilter" title="Usage model filter" settingGroup="Agent Code: server"
+            description="The Agent Code server setting usageModelFilter (settings-schema.json, server: any); its value is JSON of that type, checked against the schema when Agent Code reads it"
+            valueTypeEnumId="IsvJson" maxLength="100000" defaultValue="" editable="Y" managePermission="AgentCodeAdmin" sequenceNum="5084"/>
+    <moqui.server.InstanceSetting settingKey="code.server.usagePriceOverrides" title="Usage price overrides" settingGroup="Agent Code: server"
+            description="The Agent Code server setting usagePriceOverrides (settings-schema.json, server: any); its value is JSON of that type, checked against the schema when Agent Code reads it"
+            valueTypeEnumId="IsvJson" maxLength="100000" defaultValue="" editable="Y" managePermission="AgentCodeAdmin" sequenceNum="5085"/>
+    <moqui.server.InstanceSetting settingKey="code.server.worktreeCleanup" title="Worktree cleanup" settingGroup="Agent Code: server"
+            description="The Agent Code server setting worktreeCleanup (settings-schema.json, server: any); its value is JSON of that type, checked against the schema when Agent Code reads it"
+            valueTypeEnumId="IsvJson" maxLength="100000" defaultValue="" editable="Y" managePermission="AgentCodeAdmin" sequenceNum="5086"/>
+    <moqui.server.InstanceSetting settingKey="code.server.worktreeSubmodules" title="Worktree submodules" settingGroup="Agent Code: server"
+            description="The Agent Code server setting worktreeSubmodules (settings-schema.json, server: any); its value is JSON of that type, checked against the schema when Agent Code reads it"
+            valueTypeEnumId="IsvJson" maxLength="100000" defaultValue="" editable="Y" managePermission="AgentCodeAdmin" sequenceNum="5087"/>
+    <moqui.server.InstanceSetting settingKey="code.server.worktreesDirectory" title="Worktrees directory" settingGroup="Agent Code: server"
+            description="The Agent Code server setting worktreesDirectory (settings-schema.json, server: any); its value is JSON of that type, checked against the schema when Agent Code reads it"
+            valueTypeEnumId="IsvJson" maxLength="100000" defaultValue="" editable="Y" managePermission="AgentCodeAdmin" sequenceNum="5088"/>
+    <moqui.server.InstanceSetting settingKey="code.policy.limits.maxRuntimeMode" title="Limits max runtime mode" settingGroup="Agent Code: policy"
+            description="The Agent Code policy limits.maxRuntimeMode (settings-schema.json): the highest runtime mode a thread may run in, an environment ceiling only an Agent Code administrator changes, through Agent Code alone (disabled here, so the instance settings neither list nor store it); a stored value the schema does not accept is read as read-only"
+            valueTypeEnumId="IsvJson" maxLength="100000" defaultValue='"full-access"' editable="Y" disabled="Y" managePermission="AgentCodeAdmin" sequenceNum="5089"/>
+</entity-facade-xml>

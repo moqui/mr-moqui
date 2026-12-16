@@ -122,12 +122,12 @@ fn millis(value: Option<&Value>) -> i64 {
 fn state_from_row(row: &moqui_core::entity::EntityValue) -> Instance {
     Instance {
         state: row
-            .get("state")
+            .get("stateCode")
             .and_then(Value::as_str)
             .and_then(|s| serde_json::from_value(json!(s)).ok())
             .unwrap_or(State::Normal),
-        since: millis(row.get("stateSince")),
-        last_evaluated: millis(row.get("lastEvaluated")),
+        since: millis(row.get("stateDate")),
+        last_evaluated: millis(row.get("lastEvaluatedDate")),
         previously_firing: row.get("previouslyFiring").and_then(Value::as_str) == Some("Y"),
     }
 }
@@ -794,7 +794,7 @@ pub(crate) fn send_contact(contact: &Json, payload: &Json) -> Result<(), Error> 
     }
 }
 
-/// How long a notification group's send claim (`sendingSince`, on the wall clock) keeps other evaluators from sending
+/// How long a notification group's send claim (`leaseExpireDate`, the claim's wall clock time plus this bound) keeps other evaluators from sending
 /// it. A claim older than this was left by an evaluator that stopped mid-send, and the group is sent again. A webhook
 /// gives up after 10 seconds; a business rule's audience is told one recipient after another, each by a send with its
 /// own timeout, so the bound is the rule claim's ([`CLAIM_MS`]), well past any send that is still going.
@@ -886,10 +886,21 @@ fn notify(
                         .eq("groupId", Value::string(&group))
                         .one()?
                 };
-                let mut row = existing.unwrap_or(entity.make_value("moqui.report.AlertNotification")?);
+                let mut row = match existing {
+                    Some(row) => row,
+                    None => {
+                        let mut row = entity.make_value("moqui.report.AlertNotification")?;
+                        row.set_sequenced_id_primary(&entity)?;
+                        row
+                    }
+                };
                 let changed = row.get("stateHash").and_then(Value::as_str) != Some(hash.as_str());
-                let first = if changed { now } else { millis(row.get("firstPending")) };
-                let sent = millis(row.get("lastSent"));
+                let first = if changed {
+                    now
+                } else {
+                    millis(row.get("firstPendingDate"))
+                };
+                let sent = millis(row.get("lastSentDate"));
                 let group_wait = if resolved {
                     0
                 } else {
@@ -903,7 +914,7 @@ fn notify(
                         ("contactId", Value::string(&contact_id)),
                         ("groupId", Value::string(&group)),
                         ("stateHash", Value::string(&hash)),
-                        ("firstPending", stamp(first)?),
+                        ("firstPendingDate", stamp(first)?),
                         // a business rule's values are kept in no notification row
                         (
                             "payloadJson",
@@ -921,8 +932,8 @@ fn notify(
                 // claim keeps other evaluators off for CLAIM_MS, but one that outlived it may still be sending. Claims
                 // for individual sends use the wall clock regardless of the evaluation's effective time.
                 let wall = moqui_core::user::now_millis();
-                let since = millis(row.get("sendingSince"));
-                if since != 0 && wall.saturating_sub(since) < SEND_CLAIM_MS {
+                let claimed_until = millis(row.get("leaseExpireDate"));
+                if claimed_until != 0 && wall < claimed_until {
                     // Its row is the sender's to write: the rule's state write gets only this state's fields, when
                     // they changed, so it cannot put back the claim or an older lastSent over the sender's record.
                     if !changed {
@@ -930,11 +941,12 @@ fn notify(
                     }
                     let mut state = entity.make_value("moqui.report.AlertNotification")?;
                     for field in [
+                        "alertNotificationId",
                         "definitionId",
                         "contactId",
                         "groupId",
                         "stateHash",
-                        "firstPending",
+                        "firstPendingDate",
                         "payloadJson",
                     ] {
                         state.set(field, row.get(field).cloned().unwrap_or(Value::Null));
@@ -949,7 +961,7 @@ fn notify(
                     // is older than SEND_CLAIM_MS the group is due again and sent again. If the rule's state write
                     // fails after the record, the retry finds this group's state already sent and does not send it
                     // again. A failed send gives the claim back, so it is retried.
-                    row.set("sendingSince", stamp(wall)?);
+                    row.set("leaseExpireDate", stamp(wall.saturating_add(SEND_CLAIM_MS))?);
                     record_notification(ec, &entity, &row)?;
                     // a business rule tells each recipient of its audience separately, each checked first
                     // (alert_delivery.rs); one who was told this state is not told again when a failed one is retried
@@ -960,10 +972,10 @@ fn notify(
                             None => send_contact(contact, &payload),
                         },
                     };
-                    row.set("sendingSince", Value::Null);
+                    row.set("leaseExpireDate", Value::Null);
                     match sent {
                         Ok(()) => {
-                            row.set("lastSent", stamp(now)?);
+                            row.set("lastSentDate", stamp(now)?);
                             row.set("lastSentHash", Value::string(&hash));
                             if let Err(error) = record_notification(ec, &entity, &row) {
                                 tracing::error!(rule=id,contact=%contact_id,%error,"a sent alert could not be recorded as sent; the rule's state write records it, else it is sent again");
@@ -1121,7 +1133,7 @@ fn shared_silences(ec: &ExecutionContext) -> Vec<Json> {
         let _metadata = ec.disable_authz();
         ec.factory().entity().map(|entity| {
             entity
-                .find("moqui.report.Definition")
+                .find("moqui.report.ReportDefinition")
                 .and_then(|find| find.eq("definitionType", Value::string("silence")).list())
         })
     };
@@ -1235,7 +1247,7 @@ fn claim(
                 .for_update(true)
                 .one()?
                 .ok_or_else(|| fail("alert rule has no evaluation lock; save it again"))?;
-            if now.saturating_sub(millis(lock.get("lastEvaluated"))) < interval {
+            if now.saturating_sub(millis(lock.get("lastEvaluatedDate"))) < interval {
                 return Ok(None);
             }
             // Evaluators may use different effective times. Only the database clock times the lease.
@@ -1295,7 +1307,7 @@ fn finish(
                 for row in &outcome.saved {
                     row.create_or_update(entity)?;
                 }
-                lock.set("lastEvaluated", stamp(now)?);
+                lock.set("lastEvaluatedDate", stamp(now)?);
             }
             lock.set("leaseToken", Value::Null);
             lock.set("leaseExpireDate", Value::Null);
@@ -1522,9 +1534,9 @@ fn evaluate_claimed(
         for (k, v) in [
             ("definitionId", Value::string(id)),
             ("seriesId", Value::string(&key)),
-            ("state", moqui_lib::json::from_json(&state)),
-            ("stateSince", stamp(instance.since)?),
-            ("lastEvaluated", stamp(now)?),
+            ("stateCode", moqui_lib::json::from_json(&state)),
+            ("stateDate", stamp(instance.since)?),
+            ("lastEvaluatedDate", stamp(now)?),
             (
                 "previouslyFiring",
                 Value::string(if instance.previously_firing { "Y" } else { "N" }),
@@ -1659,7 +1671,7 @@ pub fn evaluate_rules(
     let (definitions, invalid) = {
         let _guard = ec.disable_authz();
         let mut find = entity
-            .find("moqui.report.Definition")?
+            .find("moqui.report.ReportDefinition")?
             .eq("definitionType", Value::string("alert"));
         if let Some(id) = selected {
             find = find.eq("definitionId", Value::string(id));

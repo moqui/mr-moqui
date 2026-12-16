@@ -1827,9 +1827,14 @@ fn a_records_drive_shows_its_folder_map_and_only_the_records_a_user_may_see() {
         &facade,
         "moqui.resource.ResourceFavorite",
         &[
+            ("resourceFavoriteId", text("FAV_SECRET")),
             ("userId", text("bob")),
             ("driveId", text(&records)),
             ("path", text("party/SECRET1/content_2/secret.pdf")),
+            (
+                "pathHash",
+                text(&moqui_lib::sigv4::sha256_hex(b"party/SECRET1/content_2/secret.pdf")),
+            ),
         ],
     );
     ok(

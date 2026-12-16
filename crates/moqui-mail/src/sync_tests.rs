@@ -29,6 +29,8 @@ use moqui_core::entity::{EntityFacade, EntityValue};
 
 const SERVICES: &str = "org.moqui.mail.EmailClientServices";
 const MESSAGE: &str = "moqui.basic.email.EmailMessage";
+/// A message with its `EmailMessageRemote` fields.
+const MESSAGE_REMOTE: &str = "moqui.basic.email.EmailMessageAndRemote";
 const FOLDER: &str = "moqui.basic.email.EmailFolder";
 
 pub(super) fn setup() -> (ExecutionContext, EntityFacade) {
@@ -199,7 +201,7 @@ pub(super) fn folder_by_name(facade: &EntityFacade, account: &str, name: &str) -
 pub(super) fn by_message_id(facade: &EntityFacade, account: &str, message_id: &str) -> Option<EntityValue> {
     rows(
         facade,
-        MESSAGE,
+        MESSAGE_REMOTE,
         &[("emailAccountId", account), ("messageId", message_id)],
     )
     .into_iter()
@@ -869,7 +871,7 @@ fn a_message_moved_by_another_client_keeps_its_row() {
     let out = sync(&account);
     assert_eq!(out_number(&out, "removedCount"), 0, "{out:?}");
     assert_eq!(out_number(&out, "newCount"), 0, "{out:?}");
-    let row = one(&facade, MESSAGE, "emailMessageId", &id);
+    let row = one(&facade, MESSAGE_REMOTE, "emailMessageId", &id);
     assert_eq!(field(&row, "emailFolderId"), archive);
     assert_eq!(field(&row, "remoteFolderId"), archive);
     assert_eq!(field(&row, "remoteUid"), archived_uid.to_string());
@@ -880,7 +882,7 @@ fn a_message_moved_by_another_client_keeps_its_row() {
     let out = sync(&account);
     assert_eq!(out_number(&out, "removedCount"), 0, "{out:?}");
     assert_eq!(out_number(&out, "newCount"), 0, "{out:?}");
-    let row = one(&facade, MESSAGE, "emailMessageId", &id);
+    let row = one(&facade, MESSAGE_REMOTE, "emailMessageId", &id);
     assert_eq!(field(&row, "emailFolderId"), inbox);
     assert_eq!(field(&row, "remoteUid"), back_uid.to_string());
     assert_eq!(rows(&facade, MESSAGE, &[("emailAccountId", &account)]).len(), 1);
@@ -962,7 +964,7 @@ fn local_changes_reach_the_server_at_the_next_sync() {
         let archived = imap.messages("Archive");
         assert_eq!(archived.len(), 1, "{archived:?}");
         assert!(imap.messages("Trash").is_empty(), "{:?}", imap.messages("Trash"));
-        let row = one(&facade, MESSAGE, "emailMessageId", &moved);
+        let row = one(&facade, MESSAGE_REMOTE, "emailMessageId", &moved);
         assert_eq!(field(&row, "remoteFolderId"), archive);
         assert_eq!(field(&row, "remoteUid"), archived[0].0.to_string());
         assert!(
@@ -1716,7 +1718,7 @@ fn sent_mail_is_appended_to_sent_unless_the_server_kept_a_copy() {
         .find(|(_, _, mid)| *mid == message_id)
         .expect("appended copy");
     assert!(copy.1.contains(&"\\Seen".to_string()), "{copy:?}");
-    let row = one(&facade, MESSAGE, "emailMessageId", &first);
+    let row = one(&facade, MESSAGE_REMOTE, "emailMessageId", &first);
     assert_eq!(field(&row, "remoteFolderId"), folder_id(&facade, &account, "EfkSent"));
     assert_eq!(field(&row, "remoteUid"), copy.0.to_string());
 
@@ -1736,7 +1738,7 @@ fn sent_mail_is_appended_to_sent_unless_the_server_kept_a_copy() {
         imap.commands()
     );
     assert_eq!(
-        field(&one(&facade, MESSAGE, "emailMessageId", &second), "remoteUid"),
+        field(&one(&facade, MESSAGE_REMOTE, "emailMessageId", &second), "remoteUid"),
         kept_uid.to_string()
     );
     assert_eq!(imap.messages("Sent Mail").len(), 2);
@@ -2212,7 +2214,7 @@ fn rules_conditions_actions_block_and_spam() {
         "{news_copy:?}"
     );
 
-    // on demand over a folder, with one rule that cannot be read
+    // on demand over a folder, with one rule that cannot be run: it has no condition rows
     row(
         &facade,
         "moqui.basic.email.EmailRule",
@@ -2223,8 +2225,6 @@ fn rules_conditions_actions_block_and_spam() {
             ("ruleName", text("Broken")),
             ("sequenceNum", Value::I64(1)),
             ("enabled", text("Y")),
-            ("conditionsJson", text("not json")),
-            ("actionsJson", text("[]")),
         ],
     );
     let inbox = folder_id(&facade, &account, "EfkInbox");
@@ -2241,11 +2241,11 @@ fn rules_conditions_actions_block_and_spam() {
     );
     let rule_row = one(
         &facade,
-        "moqui.basic.email.EmailRule",
+        "moqui.basic.email.EmailRuleCondition",
         "emailRuleId",
         &out_text(&blocked, "emailRuleId"),
     );
-    assert!(field(&rule_row, "conditionsJson").contains("x@example.com"));
+    assert!(field(&rule_row, "conditionValue").contains("x@example.com"));
     // not spam after all
     ok(
         "report#Spam",
@@ -2719,7 +2719,7 @@ fn drafts_go_to_the_servers_drafts_are_replaced_and_leave_when_sent() {
     assert_eq!(drafts.len(), 1, "{drafts:?}");
     assert!(drafts[0].1.contains(&"\\Draft".to_string()), "{drafts:?}");
     assert!(drafts[0].1.contains(&"\\Seen".to_string()), "{drafts:?}");
-    let row = one(&facade, MESSAGE, "emailMessageId", &draft);
+    let row = one(&facade, MESSAGE_REMOTE, "emailMessageId", &draft);
     let message_id = field(&row, "messageId");
     assert!(!message_id.is_empty());
     assert_eq!(drafts[0].2, message_id);
@@ -3484,13 +3484,20 @@ fn a_flag_change_or_a_new_message_reads_only_the_rows_involved() {
                 ("emailMessageId", text(&format!("kept{uid}"))),
                 ("emailAccountId", text(&account)),
                 ("emailFolderId", text(&inbox)),
-                ("remoteFolderId", text(&inbox)),
-                ("remoteUid", Value::I64(i64::from(uid))),
                 ("messageId", text(&message_id)),
                 ("statusId", text("ES_RECEIVED")),
                 ("isRead", text("N")),
                 ("isFlagged", text("N")),
                 ("isAnswered", text("N")),
+            ],
+        );
+        row(
+            &facade,
+            "moqui.basic.email.EmailMessageRemote",
+            &[
+                ("emailMessageId", text(&format!("kept{uid}"))),
+                ("remoteFolderId", text(&inbox)),
+                ("remoteUid", Value::I64(i64::from(uid))),
             ],
         );
     }
@@ -3562,7 +3569,11 @@ fn an_account_over_its_mailbox_quota_syncs_no_new_mail() {
     // over the quota: the next message waits on the server
     {
         let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
-        let mut row = by_message_id(&facade, &account, "<q1@example.com>").unwrap();
+        let id = field(
+            &by_message_id(&facade, &account, "<q1@example.com>").unwrap(),
+            "emailMessageId",
+        );
+        let mut row = one(&facade, MESSAGE, "emailMessageId", &id);
         row.set("messageSize", Value::I64(5000));
         row.update(&facade).unwrap();
     }

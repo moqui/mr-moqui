@@ -60,7 +60,7 @@ const DATA: &str = r#"<entity-facade-xml type="seed">
     <moqui.basic.EnumerationType enumTypeId="AGT_DELETE" description="To delete"/>
     <moqui.agent.AgentToolExposure toolName="delete_enum_type" serviceName="delete#moqui.basic.EnumerationType"
         title="Remove an enumeration type" lockVersion="1"/>
-    <moqui.agent.AgentToolPolicy agentId="assist" sequenceNum="5" toolPattern="delete_enum_type" allowDestructive="Y"/>
+    <moqui.agent.AgentToolPolicy agentToolPolicyId="ASSIST_5" agentId="assist" sequenceNum="5" toolPattern="delete_enum_type" allowDestructive="Y"/>
     <moqui.security.ArtifactGroup artifactGroupId="AGENT_SCREENS" description="Agent screen sessions test"/>
     <moqui.security.ArtifactGroupMember artifactGroupId="AGENT_SCREENS" artifactName="component://agentscreens/.*"
         nameIsPattern="Y" artifactTypeEnumId="AT_XML_SCREEN" inheritAuthz="Y"/>

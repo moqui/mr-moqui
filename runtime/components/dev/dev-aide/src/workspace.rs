@@ -1547,10 +1547,7 @@ fn set_setting(
     }
     let value = text(parameters, "settingValue");
     let facade = ec.factory().entity().ok_or_else(|| LibError::new("no entity facade"))?;
-    let mut row = facade.make_value(crate::settings::SETTING)?;
-    row.set("settingName", Value::string(&name));
-    row.set("settingValue", Value::string(value.trim()));
-    row.create_or_update(&facade)?;
+    crate::settings::store(&facade, &name, value.trim())?;
     tracing::info!(
         "Dev AIDE setting {name} set to {} by {}",
         value.trim(),
@@ -1852,10 +1849,7 @@ fn create_site_component(
     )?;
     let remote_added = init_repository(&context, &target, remote.as_deref());
     if context.settings.site_components.is_empty() {
-        let mut row = context.facade.make_value(crate::settings::SETTING)?;
-        row.set("settingName", Value::string("siteComponents"));
-        row.set("settingValue", Value::string(&name));
-        row.create_or_update(&context.facade)?;
+        crate::settings::store(&context.facade, "siteComponents", &name)?;
     }
     audit::record(
         &context.facade,

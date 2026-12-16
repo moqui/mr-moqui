@@ -539,7 +539,7 @@ Dashboards (menu index 96, `DASHBOARDS_APP`) holds the general tool.
   mount's `reportLinks` send it ([below](#mounting-the-report-screens): in BOSS, Insights › Dashboard, its editors and
   Report builder › Explore), and a link the mount does not offer is not shown.
 - **Definitions.** Dashboards, library panels, datasets, saved searches, alert rules and report schedules are JSON in
-  `moqui.report.Definition`, with versions (diff and restore) and references (the "used in" lists, export and
+  `moqui.report.ReportDefinition`, with versions (diff and restore) and references (the "used in" lists, export and
   import). Components ship them as `report/*.json`, one file each with `id`, `type`, `title` and `body`; shipped ones
   are read-only until saved as a copy. A shipped alert rule is a template: it runs only once copied, which gives it an
   owner. The owner can delete a saved definition (`delete#Definition`; Delete on the Definition, Alerts and shared item
@@ -557,7 +557,7 @@ Dashboards (menu index 96, `DASHBOARDS_APP`) holds the general tool.
   Alerts), which rules name in `contactPointRefs`, `silenceRefs` and `muteTimingRefs`. A shared silence with matchers
   also mutes every rule whose owner may read it (the owner's own, or one shared with their group) and whose series
   labels match, referenced or not; one with no matchers mutes only rules that reference it. A delivery is sent at
-  least once: the group's send is claimed (`sendingSince`, on the wall clock whatever the effective time) before it
+  least once: the group's send is claimed (`AlertNotification.leaseExpireDate`, the claim's wall clock time plus the send bound, whatever the effective time) before it
   goes out and recorded as sent after, each committed on its own, so a retry after a failed state write does not send
   the same state again. A failed send gives its claim back for retry. A claim younger than five minutes is another
   evaluator sending: the group is not sent beside it, and the rule's state write leaves its row to that sender; an
@@ -566,7 +566,8 @@ Dashboards (menu index 96, `DASHBOARDS_APP`) holds the general tool.
   run outside its lock, with rules evaluated on `alert-workers` threads (`<report>`, default 4). Relative ranges use
   the evaluator's effective time. State changes are written as annotations. mr-mantle ships a "Daily sales below
   floor" rule template.
-- **Reports.** A report schedule extends `ScreenScheduled`: one or more dashboards, each with its own range and
+- **Reports.** A report schedule is a `ScreenScheduled` with its report facts (definition, owner, delivery mode, cap,
+  pause reason, revision) in the extension `moqui.report.ReportSchedule`: one or more dashboards, each with its own range and
   variables, rendered by the server's Chromium to PDF (`orientation` portrait or landscape, `layout` grid or rows,
   `appendix` for table data, `paper` letter or a4), a PNG inline in the email with a link to the live dashboard, CSV
   or xlsx: one CSV, or one sheet, per table panel (a dashboard with no table panel exports each panel with data), and
@@ -1018,7 +1019,7 @@ owner mode, to one address line.
   `org.moqui.report.delivery.group` (`REPORT_DELIVERY_ADMIN`, `ADMIN`'s; an app grants it to its distributors).
 - **`store#Schedule`** creates or changes a business schedule its viewer owns, delivered by email only (no save location). The
   server sets the mode: `personal` when the owner is the only recipient, `group` otherwise, with its recipients in
-  `moqui.report.ReportScheduleRecipient`. An active group schedule is saved only when every recipient passes
+  `moqui.report.ReportScheduleRecipient` (each a `userId` or a `userGroupId`). An active group schedule is saved only when every recipient passes
   (`RECIPIENT_REFUSED`, naming each with its reason code; a group's member without an address or an active account is not a
   refusal, they are skipped at each run) and the audience is within the cap (`RECIPIENT_CAP`). The cap is `recipientCap`, 50
   without one, held under the instance preference `report.groupRecipientCeiling` (Admin's, 200 by default). A change needs
@@ -1061,7 +1062,7 @@ owner mode, to one address line.
   schedule, may deliver to a group (`NEW_OWNER_REFUSED` otherwise). The schedule stays paused (`transfer-pending`) until the
   new owner resumes it, which checks the recipients against the new owner's fingerprint; nothing is sent meanwhile, by Send
   now or a retry either. The caller of these gains no report data.
-- **Screen schedules** (a `ScreenScheduled` with a `screenPath` and no report definition) render as their user. One that
+- **Screen schedules** (a `ScreenScheduled` with a `screenPath` and no `ReportSchedule`) render as their user. One that
   names a `userGroupId` is sent to the group only when its screen path is registered as a `ReportLegacyAdapter` enumeration
   (`enumCode` the path), then one message a member, and only to members the saved find is shared with; without a
   registration the group is not sent to and the user's own delivery continues.
@@ -1463,8 +1464,8 @@ take the index refresh interval to appear.
   list (the retention, rollup and alert jobs, the `ReportAlert` topic and the report email template). Before the review
   pass they were not on that list, so a database created then lacks them: load them as below.
 - The entity check creates the `moqui.report` and `moqui.monitor` tables. `AlertRuleLock` and `ScreenScheduledLock`
-  store a `leaseToken` and a `leaseExpireDate` measured by the database clock. `ScreenScheduled` gains report
-  definition, owner and pause fields. On an existing database, review any records
+  store a `leaseToken` and a `leaseExpireDate` measured by the database clock. `ScreenScheduled` gains the pause
+  switch, and `moqui.report.ReportSchedule` holds a report schedule's definition, owner and pause reason. On an existing database, review any records
   you customized with the same ids, then load only the new seed files:
 
   ```sh
@@ -1495,7 +1496,7 @@ take the index refresh interval to appear.
   over a business dataset that sums an amount across several currencies without grouping by the currency says so
   (`UNIT_MIXED`) instead of showing a number without a unit: group it by its unit field or filter it to one.
 - **Report delivery** (Insights P7): the entity check creates `moqui.report.ReportScheduleRecipient`, `ReportOccurrence` and
-  `ReportRecipientDelivery` and adds `deliveryMode`, `recipientCap`, `pausedReason` and `versionNumber` to `ScreenScheduled`.
+  `ReportRecipientDelivery` and `ReportSchedule` with `deliveryMode`, `recipientCap`, `pausedReason` and `versionNumber`.
   Load `ReportSetupData.xml` (the occurrence and delivery states, `REPORT_OWNER_CHANGE`, the `ReportLegacyAdapter` type) and
   `MonitoringSecurityData.xml` (`REPORT_DELIVERY_ADMIN`) again. From then on an existing report schedule whose definition
   reads a business dataset sends each recipient their own message, and only to recipients whose scope equals its owner's;

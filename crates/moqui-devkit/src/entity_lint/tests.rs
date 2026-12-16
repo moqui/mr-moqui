@@ -156,6 +156,21 @@ fn only_new_violations_fail_and_uncertain_findings_stay_advisory() {
 }
 
 #[test]
+fn a_lock_merged_into_a_named_lock_scope_keeps_its_fence_and_sim_protections_by_scope() {
+    // the quota lock's rows are NamedLock rows of scope LlmQuota: the scope lists carry what the entity lists carried
+    let mut report = Report::default();
+    rules::check_scoped_inheritance(&mut report, "moqui.agent.AgentRun", "LlmQuota");
+    assert!(report.errors.is_empty(), "{:?}", report.errors);
+    rules::check_scoped_inheritance(&mut report, "moqui.agent.AgentRun", "CallLimit");
+    assert!(report
+        .errors
+        .contains("missing-fence-protection NamedLock:CallLimit from moqui.agent.AgentRun"));
+    assert!(report
+        .errors
+        .contains("missing-sim-protection NamedLock:CallLimit from moqui.agent.AgentRun"));
+}
+
+#[test]
 fn inherited_guards_and_cross_database_constraints() {
     let mut report = Report::default();
     rules::check_inheritance(&mut report, "moqui.agent.AgentRun", "app.Extracted");

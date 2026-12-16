@@ -63,6 +63,24 @@ row that is exactly the source's as the same one, and so do the party contacts: 
 tax authorities'. One with other dates or other text is reported. Review these with the other failures: a seed or a row loaded by hand
 has to give way, or the source row does.
 
+### Ledger configuration
+
+`--set java-ledger-config` gives each row of the six posting match tables (K2) an id made from its Java key and keeps the
+key's columns as fields; run it after the organizations, accounts, tax authorities and enumerations. The target keeps one
+row per organization and dimensions, so a row it already holds for them (the DefaultSettings rows both install) is taken
+as that row when it names the same accounts, and `installed-mapping-differs` when it does not: correct the target's row
+or the source's and resume. The [fixture](ledger-config-v1.sql) has a row of each table, an exact and an either row of one
+item type and payment type, and a DefaultSettings row the seed holds as well.
+
+### Unit conversions and exchange rates
+
+`--set java-rates` copies `uom_conversion` under its Java ids, run after the units. Java kept a factor as a double; MR
+keeps a decimal of 12 places (`number-rate`, D5), so the factor is the shortest decimal its double prints, rounded half up
+to 12 places, and a factor lost at that precision fails as `invalid-rate`. The framework's units, which both install,
+are taken as the installed rows when they convert the same (`installed-rate-differs` when not). The
+[fixture](rates-v1.sql) has an installed unit conversion, a rate whose double prints more than 12 places and one lost at
+12 places.
+
 ### Prices
 
 Run `--set java-prices` after the parties and their roles, products, stores, agreements and the registered services, and

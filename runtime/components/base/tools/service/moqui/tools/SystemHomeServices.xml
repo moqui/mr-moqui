@@ -320,7 +320,7 @@ along with this software (see the LICENSE.md file). If not, see
                 if (!mayView('moqui.report.AlertInstance') || !mayCall('org.moqui.report.ReportServices.list#Definitions', 'all')) return
                 const rules = Array.from(call('org.moqui.report.ReportServices.list#Definitions', {definitionType: 'alert'}).definitions || [])
                 if (!rules.length) return
-                const firing = count(ec.entity.find('moqui.report.AlertInstance').condition('definitionId', 'in', rules.map((rule) => rule.id)).condition('state', 'Firing'))
+                const firing = count(ec.entity.find('moqui.report.AlertInstance').condition('definitionId', 'in', rules.map((rule) => rule.id)).condition('stateCode', 'Firing'))
                 if (firing > 0) item(others, {key: 'alerts', severity: 'warning', count: firing, link: '/apps/dashboards/Alerts',
                     text: firing === 1 ? say('1 alert firing') : say('${count} alerts firing', {count: counted(firing)})})
             })

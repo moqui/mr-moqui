@@ -102,9 +102,13 @@ along with this software (see the LICENSE.md file). If not, see
         <description>Which tools an agent may call, in sequence order, the first matching pattern deciding: toolPattern is a
             tool name or a pattern with *, the classification ceiling is the highest it may run (read, write, destructive,
             external), the approval mode is ask (the user decides each), policy (runs without asking, background agents
-            only) or never (the tool is not offered), and callsPerRun limits the calls of one run.</description>
-        <field name="agentId" type="id" is-pk="true"/>
-        <field name="sequenceNum" type="number-integer" is-pk="true"/>
+            only) or never (the tool is not offered), and callsPerRun limits the calls of one run. A rule has an id of its
+            own; its place is sequenceNum, unique for the agent (AGENT_TOOL_POLICY_SEQ), changed by
+            AgentAdminServices.reorder#AgentToolPolicies, which moves the rules it changes past the last place and then into
+            their own in one transaction, so the order never holds a duplicate.</description>
+        <field name="agentToolPolicyId" type="id" is-pk="true"/>
+        <field name="agentId" type="id"/>
+        <field name="sequenceNum" type="number-integer"/>
         <field name="toolPattern" type="text-medium"/>
         <field name="classificationEnumId" type="id"/>
         <field name="approvalModeEnumId" type="id"/>
@@ -115,6 +119,7 @@ along with this software (see the LICENSE.md file). If not, see
             <key-map field-name="classificationEnumId"/></relationship>
         <relationship type="one" title="AgentApprovalMode" related="moqui.basic.Enumeration" short-alias="approvalMode">
             <key-map field-name="approvalModeEnumId"/></relationship>
+        <index name="AGENT_TOOL_POLICY_SEQ" unique="true"><index-field name="agentId"/><index-field name="sequenceNum"/></index>
     </entity>
 
     <entity entity-name="AgentToolExposure" package="moqui.agent" use="configuration" cache="true">
@@ -504,27 +509,14 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="expireDate" type="date-time"/>
         <field name="resultJson" type="text-very-long"/>
         <field name="policy" type="text-medium"/>
-        <field name="skillId" type="id"><description>The skill that the approved service changes (targetKind stays what it calls)</description></field>
-        <field name="baseVersionNum" type="number-integer"><description>The skill version before</description></field>
-        <field name="resultVersionNum" type="number-integer"><description>The skill version after the execute</description></field>
-        <field name="candidateExperimentId" type="id"><description>The candidate experiment. Its baseExperimentId is the experiment of the live version</description></field>
-        <field name="passRateBefore" type="number-decimal"><description>A copy from the base experiment, for display</description></field>
-        <field name="passRateAfter" type="number-decimal"><description>A copy from the candidate experiment, for display</description></field>
-        <field name="brokenCount" type="number-integer"><description>A copy from the candidate experiment, for display</description></field>
-        <field name="estimatedCost" type="currency-amount"><description>The cost to run it</description></field>
-        <field name="revertedDate" type="date-time"><description>An undo after the execute (AgaReverted). The statusId audit log records who did it</description></field>
         <relationship type="one-nofk" related="moqui.agent.AgentRun" short-alias="run"/>
         <relationship type="one-nofk" related="moqui.agent.AgentToolCall" short-alias="toolCall"/>
         <relationship type="one-nofk" related="moqui.security.UserAccount" short-alias="user"/>
         <relationship type="one" related="moqui.basic.StatusItem" short-alias="status"/>
         <relationship type="one" title="AgentClassification" related="moqui.basic.Enumeration" short-alias="classification">
             <key-map field-name="classificationEnumId"/></relationship>
-        <relationship type="one-nofk" related="moqui.agent.AgentSkill" short-alias="skill"/>
-        <relationship type="one-nofk" title="Candidate" related="moqui.agent.AgentExperiment" short-alias="candidateExperiment">
-            <key-map field-name="candidateExperimentId" related="experimentId"/></relationship>
         <index name="AGENT_APPR_RUN"><index-field name="runId"/></index>
         <index name="AGENT_APPR_USER"><index-field name="userId"/><index-field name="statusId"/></index>
-        <index name="AGENT_APPR_SKILL"><index-field name="skillId"/><index-field name="statusId"/></index>
     </entity>
 
     <entity entity-name="AgentQuestion" package="moqui.agent" use="transactional" cache="never">

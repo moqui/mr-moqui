@@ -1,5 +1,5 @@
 {
- "$comment": "Agent Code settings: names, types and defaults of T3 Code's ClientSettingsSchema and ServerSettings (MIT, see ../../../../NOTICE), with the MR Moqui changes of plans/agent-code/10-Web-UI.md section 9. A name not here is refused.",
+ "$comment": "Agent Code settings: names, types and defaults of T3 Code's ClientSettingsSchema and ServerSettings (MIT, see ../../../../NOTICE), with the MR Moqui changes of plans/agent-code/10-Web-UI.md section 9. A name not here is refused. A policy's failClosed is the value it takes when its stored row is not one the schema accepts.",
  "client": {
   "appearanceContrast": {
    "type": "integer",
@@ -1013,6 +1013,7 @@
     "full-access"
    ],
    "default": "full-access",
+   "failClosed": "read-only",
    "store": "policy"
   }
  }

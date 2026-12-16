@@ -354,7 +354,7 @@ fn in_process(ec: &ExecutionContext, entity: &EntityFacade, action: Action, targ
             }
             Action::PauseAlertRule => {
                 let mut rule = entity
-                    .find("moqui.report.Definition")?
+                    .find("moqui.report.ReportDefinition")?
                     .eq("definitionId", Value::string(target))
                     .one()?
                     .ok_or_else(|| fail(format!("no alert rule {target}")))?;
@@ -428,7 +428,7 @@ pub(crate) fn revert(ec: &ExecutionContext, entity: &EntityFacade, row: &EntityV
         Some(Action::PauseAlertRule) => {
             let id = undo["definitionId"].as_str().unwrap_or("");
             let mut rule = entity
-                .find("moqui.report.Definition")?
+                .find("moqui.report.ReportDefinition")?
                 .eq("definitionId", Value::string(id))
                 .one()?
                 .ok_or_else(|| fail(format!("no alert rule {id}")))?;

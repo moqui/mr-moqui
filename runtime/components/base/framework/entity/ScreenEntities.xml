@@ -34,9 +34,10 @@ along with this software (see the LICENSE.md file). If not, see
         <description>For scheduled screen renders to send by email and/or write to a resource location. Primarily intended for use
             on report screens with a form-list and saved-finds enabled, referencing the formListFindId for saved columns, parameters, etc.</description>
         <field name="screenScheduledId" type="id" is-pk="true"/>
-        <field name="reportDefinitionId" type="id-long"/>
-        <field name="reportOwnerId" type="id"/>
-        <field name="paused" type="text-indicator"/>
+        <!-- A report schedule's own facts (its definition, owner, delivery mode, cap, pause reason and revision) are its
+            moqui.report.ReportSchedule (plans/data-model-review/Framework-Content.md 2.7) -->
+        <field name="paused" type="text-indicator"><description>Y: the runner skips it (render#ScheduledScreens), a
+            screen schedule or a report schedule alike</description></field>
         <field name="screenPath" type="text-medium"/>
         <field name="formListFindId" type="id"/>
         <field name="renderMode" type="text-short"><description>Defaults to 'csv', can also use 'html-print' (or its older name 'xsl-fo'), with PDF rendering through the PDF renderer, or 'xlsx'</description></field>
@@ -51,16 +52,6 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="emailSubject" type="text-long"/>
         <field name="userId" type="id"><description>Send email to UserAccount.emailAddress for the user</description></field>
         <field name="userGroupId" type="id"><description>Send email to UserAccount.emailAddress for each user in the group</description></field>
-        <field name="deliveryMode" type="text-short"><description>A report schedule's delivery (crates/moqui-report/src/delivery.rs):
-            empty for an owner-mode schedule (create#Schedule and the screen schedules), personal (the owner alone) or group
-            (owner-equivalent recipients, each sent their own message), set by store#Schedule and never by its caller</description></field>
-        <field name="recipientCap" type="number-integer"><description>The most recipients a group schedule delivers to, at most
-            the instance preference report.groupRecipientCeiling</description></field>
-        <field name="pausedReason" type="text-short"><description>Why a report schedule is paused other than by its owner:
-            owner-disabled (pause#OwnedSchedules, or a run that found its owner inactive) or transfer-pending
-            (transfer#DefinitionOwner, until the new owner resumes it)</description></field>
-        <field name="versionNumber" type="number-integer"><description>The revision store#Schedule, pause#Schedule and a
-            transfer advance; a stale expectedRevision is refused</description></field>
         <!-- FUTURE: consider adding 'topic' field for sending a Notification when a screen render is done, along with info about
             email or location; would be useful for more secure reports so user gets a notification (internal or email) and then can
             view the saved report through a browser if they have access -->

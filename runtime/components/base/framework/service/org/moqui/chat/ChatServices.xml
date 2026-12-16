@@ -1832,11 +1832,16 @@ along with this software (see the LICENSE.md file). If not, see
                 changeList: users.map((user) => ({userIdList: [user], changeKind: 'membership', chatRoomId: chatRoomId,
                     change: {member: true, roleEnumId: roleOf(user), action: 'joined', byUserId: userId}})),
                 pushMessage: {kind: 'room', action: 'joined', chatRoomId: chatRoomId}}).call()
-            let directKey = null
+            let directKeyHash = null
             if (type === 'CrtDirect') {
-                directKey = (encrypted ? 'e2ee:' : '') + [userId].concat(others).sort().join(',')
-                const existing = ec.entity.find('moqui.chat.ChatRoom').condition('roomTypeEnumId', 'CrtDirect').condition('directKey', directKey)
-                        .orderBy('createdDate').limit(1).list()
+                // the room of these people is one (CHAT_ROOM_DIRECT, unique): two makes at once wait for each other on their
+                // accounts' rows, locked in one order, so the second finds the first's room instead of being refused
+                const people = [userId].concat(others).sort()
+                for (const id of people) ec.entity.find('moqui.security.UserAccount').condition('userId', id).selectField('userId')
+                        .forUpdate(true).disableAuthz().one()
+                directKeyHash = ec.resource.digestText((encrypted ? 'e2ee:' : '') + people.join(','))
+                const existing = ec.entity.find('moqui.chat.ChatRoom').condition('roomTypeEnumId', 'CrtDirect').condition('directKeyHash', directKeyHash)
+                        .limit(1).list()
                 if (existing.length) {
                     chatRoomId = existing[0].chatRoomId
                     const mine = ec.entity.find('moqui.chat.ChatRoomMember').condition('chatRoomId', chatRoomId).condition('userId', userId).one()
@@ -1876,7 +1881,7 @@ along with this software (see the LICENSE.md file). If not, see
             room.setFields({roomTypeEnumId: type, roomName: roomName ? String(roomName).trim() : (type === 'CrtRecord' ? recordId : null),
                 topic: topic || null, avatarLocation: avatarLocation || null, visibilityEnumId: visibility,
                 recordEntityName: type === 'CrtRecord' ? recordEntityName : null, recordId: type === 'CrtRecord' ? recordId : null,
-                directKey: directKey, retentionDays: retentionDays ?? null, createdByUserId: userId, createdDate: now,
+                directKeyHash: directKeyHash, retentionDays: retentionDays ?? null, createdByUserId: userId, createdDate: now,
                 lastEventSeq: 0, lastEventDate: now, encrypted: encrypted ? 'Y' : null}, true, null, null)
             room.create()
             chatRoomId = room.chatRoomId
@@ -3171,6 +3176,13 @@ along with this software (see the LICENSE.md file). If not, see
                     chatRoomId: chatRoomId, eventSeq: eventSeq, roomName: room.roomName || event.senderName || chatRoomId, authorUserId: sender,
                     authorName: event.senderName || sender, bodyText: ciphertext || expiring ? null : bodyText, roomUrl: roomUrl || null, encrypted: !!ciphertext}).registerOnCommit()
             }
+            // the records it names, as rows (ChatEventRecord) so a record's messages are a query; none for an encrypted one
+            if (!ciphertext) records.forEach((record, index) => {
+                const named = ec.entity.makeValue('moqui.chat.ChatEventRecord')
+                named.setFields({chatRoomId: chatRoomId, eventSeq: eventSeq, recordSeq: index + 1, recordEntityName: record.entity,
+                    recordId: record.id}, true, null, null)
+                named.create()
+            })
             // what the members hear about (ChatUserActivity, plans/archive/Comms-Messaging.md §5.2): its mentions, a reply to their
             // message, a reply in a thread they started or wrote in; current members only for the replies
             const activity = mentionIds.map((id) => ({userId: id, kind: 'mention'})).concat(replyActivity)
@@ -3545,7 +3557,8 @@ along with this software (see the LICENSE.md file). If not, see
         <description>Internal: what a message keeps beside its own row goes, for redact#Message and the retention
             (clean#RoomRetention): its mentions (no longer counted), its activity rows and those of the reactions to it
             (ChatUserActivity), its files (each file on its own: one that cannot be
-            removed is logged), its poll's rows, its link previews and links (ChatEventLink) and its search document. The caller has checked
+            removed is logged), its poll's rows, its link previews and links (ChatEventLink), the records it names
+            (ChatEventRecord) and its search document. The caller has checked
             access, and changes or deletes the message row itself. mentionedUserIdList are the users it mentioned, whose
             counts change.</description>
         <in-parameters>
@@ -3564,8 +3577,9 @@ along with this software (see the LICENSE.md file). If not, see
             // what users were to hear about it (ChatUserActivity): its mentions and replies, and the reactions to it
             for (const field of ['eventSeq', 'messageEventSeq'])
                 ec.entity.find('moqui.chat.ChatUserActivity').condition('chatRoomId', chatRoomId).condition(field, eventSeq).deleteAll()
-            // its links (the room's Links list)
+            // its links (the room's Links list) and the records it names
             ec.entity.find('moqui.chat.ChatEventLink').condition('chatRoomId', chatRoomId).condition('eventSeq', eventSeq).deleteAll()
+            ec.entity.find('moqui.chat.ChatEventRecord').condition('chatRoomId', chatRoomId).condition('eventSeq', eventSeq).deleteAll()
             ec.entity.find('moqui.chat.ChatViewOnceOpen').condition('chatRoomId', chatRoomId).condition('eventSeq', eventSeq).disableAuthz().deleteAll()
             // the files: each one on its own; a file that cannot be removed is logged. A file put over XMPP (attach#Upload) is
             // under the upload root, and goes with the last chat file on it, with the uploads that serve it (SEC-COM-14).

@@ -144,7 +144,7 @@ along with this software (see the LICENSE.md file). If not, see
     <service verb="ack" noun="TranscriptNotice" authenticate="anonymous-all">
         <description>A leg acknowledges the notice that a transcript is kept (a click; a phone presses 1 instead,
             ack#LegTranscriptNotice); after a withdrawal it consents again, the earlier answer kept as a
-            CallTranscriptConsentHistory row. The signed-in user's leg of callSessionId, or a guest's by its page's
+            CallNoticeConsentHistory row. The signed-in user's leg of callSessionId, or a guest's by its page's
             credential. transcript: the notice as everyone has it; myConsent: this leg's answer.</description>
         <in-parameters>
             <parameter name="callSessionId"/>

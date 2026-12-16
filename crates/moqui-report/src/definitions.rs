@@ -2,9 +2,9 @@
 use super::{fail, input, json, output, text, Error, ExecutionContext, Json, Parameters, ServiceInfo, Value};
 use moqui_lib::sync;
 use std::collections::{BTreeSet, HashMap};
-const ENTITY: &str = "moqui.report.Definition";
-const VERSION: &str = "moqui.report.DefinitionVersion";
-const REFERENCE: &str = "moqui.report.DefinitionReference";
+const ENTITY: &str = "moqui.report.ReportDefinition";
+const VERSION: &str = "moqui.report.ReportDefinitionVersion";
+const REFERENCE: &str = "moqui.report.ReportDefinitionReference";
 #[derive(Default)]
 struct Shipped {
     definitions: std::sync::RwLock<Option<std::sync::Arc<[Json]>>>,
@@ -160,7 +160,7 @@ pub(super) fn is_shipped(ec: &ExecutionContext, id: &str) -> bool {
 pub(super) fn row_json(row: &moqui_core::entity::EntityValue) -> Result<Json, Error> {
     let body = row.get("bodyJson").and_then(Value::as_str).unwrap_or("{}");
     Ok(
-        json!({"id":row.get("definitionId").map(moqui_lib::object::to_plain_string),"type":row.get("definitionType").map(moqui_lib::object::to_plain_string),"title":row.get("title").map(moqui_lib::object::to_plain_string),"body":serde_json::from_str::<Json>(body).map_err(fail)?,"ownerId":row.get("ownerId").map(moqui_lib::object::to_plain_string),"userGroupId":row.get("userGroupId").and_then(Value::as_str).filter(|s|!s.is_empty()),"component":row.get("component").map(moqui_lib::object::to_plain_string),"readOnly":row.get("readOnly").and_then(Value::as_str)==Some("Y"),"version":row.get("versionNumber").map(moqui_lib::json::to_json)}),
+        json!({"id":row.get("definitionId").map(moqui_lib::object::to_plain_string),"type":row.get("definitionType").map(moqui_lib::object::to_plain_string),"title":row.get("title").map(moqui_lib::object::to_plain_string),"body":serde_json::from_str::<Json>(body).map_err(fail)?,"ownerId":row.get("ownerUserId").map(moqui_lib::object::to_plain_string),"userGroupId":row.get("userGroupId").and_then(Value::as_str).filter(|s|!s.is_empty()),"component":row.get("component").map(moqui_lib::object::to_plain_string),"readOnly":row.get("readOnly").and_then(Value::as_str)==Some("Y"),"version":row.get("versionNumber").map(moqui_lib::json::to_json)}),
     )
 }
 
@@ -198,7 +198,7 @@ pub fn may_read(ec: &ExecutionContext, id: &str) -> Result<(bool, Option<String>
         entity(ec)?
             .find(ENTITY)?
             .eq("definitionId", Value::string(id))
-            .select_field("ownerId")
+            .select_field("ownerUserId")
             .select_field("userGroupId")
             .select_field("readOnly")
             .one()
@@ -206,7 +206,7 @@ pub fn may_read(ec: &ExecutionContext, id: &str) -> Result<(bool, Option<String>
     let Some(row) = row else {
         return Ok((false, Some(format!("report definition {id} does not exist"))));
     };
-    let grant = json!({"ownerId":row.get("ownerId").map(moqui_lib::object::to_plain_string),"userGroupId":row.get("userGroupId").and_then(Value::as_str).filter(|s|!s.is_empty()),"readOnly":row.get("readOnly").and_then(Value::as_str)==Some("Y")});
+    let grant = json!({"ownerId":row.get("ownerUserId").map(moqui_lib::object::to_plain_string),"userGroupId":row.get("userGroupId").and_then(Value::as_str).filter(|s|!s.is_empty()),"readOnly":row.get("readOnly").and_then(Value::as_str)==Some("Y")});
     Ok(if readable(&grant)? {
         (true, None)
     } else {
@@ -476,7 +476,7 @@ pub(super) fn engine_revise(
     row.set("bodyJson", Value::String(definition["body"].to_string()));
     row.set("versionNumber", Value::I64(version));
     if let Some(owner) = new_owner {
-        row.set("ownerId", Value::String(owner));
+        row.set("ownerUserId", Value::String(owner));
     }
     row.update(&facade)?;
     let mut history = facade.make_value(VERSION)?;
@@ -487,8 +487,8 @@ pub(super) fn engine_revise(
         ("versionNumber", Value::I64(version)),
         ("bodyJson", Value::String(snapshot.to_string())),
         ("note", Value::string(note)),
-        ("changedBy", Value::string(actor)),
-        ("changedDate", moqui_core::user::now_value()),
+        ("createdByUserId", Value::string(actor)),
+        ("createdDate", moqui_core::user::now_value()),
     ] {
         history.set(name, value);
     }
@@ -640,7 +640,7 @@ fn save_definition_as(ec: &ExecutionContext, definition: &Json, note: &str, owne
         ("definitionType", Value::string(kind)),
         ("title", Value::string(text(definition, "title", id))),
         ("bodyJson", Value::String(serialized.clone())),
-        ("ownerId", Value::String(current.clone())),
+        ("ownerUserId", Value::String(current.clone())),
         (
             "userGroupId",
             definition["userGroupId"]
@@ -677,8 +677,8 @@ fn save_definition_as(ec: &ExecutionContext, definition: &Json, note: &str, owne
         ("versionNumber", Value::I64(version)),
         ("bodyJson", Value::String(snapshot.to_string())),
         ("note", Value::string(note)),
-        ("changedBy", Value::String(current)),
-        ("changedDate", moqui_core::user::now_value()),
+        ("createdByUserId", Value::String(current)),
+        ("createdDate", moqui_core::user::now_value()),
     ] {
         history.set(name, value);
     }
@@ -850,7 +850,7 @@ pub fn versions_definition(
     let rows = internal(ec, || {
         entity(ec)?.find(VERSION)?.eq("definitionId", Value::string(id)).list()
     })?;
-    let versions:Vec<_>=rows.iter().map(|row|json!({"version":row.get("versionNumber").map(moqui_lib::json::to_json),"note":row.get("note").map(moqui_lib::json::to_json),"changedBy":row.get("changedBy").map(moqui_lib::json::to_json),"changedDate":row.get("changedDate").map(moqui_lib::json::to_json)})).collect();
+    let versions:Vec<_>=rows.iter().map(|row|json!({"version":row.get("versionNumber").map(moqui_lib::json::to_json),"note":row.get("note").map(moqui_lib::json::to_json),"changedBy":row.get("createdByUserId").map(moqui_lib::json::to_json),"changedDate":row.get("createdDate").map(moqui_lib::json::to_json)})).collect();
     Ok(output(json!({"versions":versions})))
 }
 pub fn restore_definition(

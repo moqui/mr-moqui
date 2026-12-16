@@ -1167,6 +1167,7 @@ fn a_tool_policy_that_cannot_be_read_refuses_the_request() {
         &bed.facade,
         "moqui.agent.AgentToolPolicy",
         &[
+            ("agentToolPolicyId", "MCP_1"),
             ("agentId", "mcp"),
             ("sequenceNum", "1"),
             ("toolPattern", "enum_*"),

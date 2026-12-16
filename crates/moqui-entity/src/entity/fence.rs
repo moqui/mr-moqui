@@ -76,8 +76,13 @@ pub const ALLOWED_ENTITIES: &[&str] = &[
     "moqui.llm.LlmCall",
     "moqui.llm.LlmUsageDaily",
     "moqui.llm.LlmQuotaReservation",
-    "moqui.llm.LlmQuotaLock",
 ];
+
+/// The scopes of `moqui.server.NamedLock` a transaction row lock may take under the fence
+/// ([`check_lock`]): the quota lock of a provider call a tool makes (`LlmQuota`, one row per user and per API client).
+/// The entity itself is not allowed, so a read tool under the fence takes no other lock, and writes no lock row
+/// through the entity facade.
+pub const ALLOWED_LOCK_SCOPES: &[&str] = &["LlmQuota"];
 
 /// A side effect sim mode also stops.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -297,6 +302,33 @@ pub fn clear() {
 /// Whether an entity (its full name) is written under the fence.
 pub fn allows_entity(full_name: &str) -> bool {
     ALLOWED_ENTITIES.contains(&full_name)
+}
+
+/// Whether a `NamedLock` row lock of `scope` is taken under the read fence.
+pub fn allows_lock_scope(scope: &str) -> bool {
+    ALLOWED_LOCK_SCOPES.contains(&scope)
+}
+
+/// Refuse a transaction row lock of `NamedLock` `scope` when fenced: under the read fence unless the scope is allowed
+/// ([`ALLOWED_LOCK_SCOPES`]); under a preview when the sim leaves the scope on production
+/// ([`super::cache::SIM_PRODUCTION_LOCK_SCOPES`]), as it refuses a write of the agent's own records.
+///
+/// # Errors
+///
+/// Returns the refusal, which is also kept on the fence.
+pub fn check_lock(scope: &str) -> Result<(), Error> {
+    let allowed = match in_force() {
+        None => true,
+        Some((_, Kind::Read)) => allows_lock_scope(scope),
+        Some((_, _)) => !super::cache::SIM_PRODUCTION_LOCK_SCOPES.contains(&scope),
+    };
+    if allowed {
+        return Ok(());
+    }
+    refuse(Violation::Write {
+        entity: "moqui.server.NamedLock".to_string(),
+        operation: format!("lock {scope}"),
+    })
 }
 
 /// Whether `error` is a fence refusal.

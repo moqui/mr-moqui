@@ -160,7 +160,12 @@ other domain's code.
 
 ### 3.5 Approvals and decisions (M5, Q4, R4): the one model
 
-#### How People's approval works today
+**Built for People (December 15).** The model and its engine are in mr-mantle (`entity/approval/ApprovalEntities.xml`,
+`service/mantle/approval/Approvals.js`, the hook contract `ApprovalServices.xml` `define#Kind`), and People's thirteen
+kinds are on it; where the build differs from the design below is under [What is built](#what-is-built). The next part
+is the record of People's engine before it.
+
+#### How People's approval worked before
 
 Three entities (`ent/Approval...Entities.xml:24-166`) and one engine (`hr/Approvals.js`, 2,045 lines), called by the
 domain services after their own checks.
@@ -520,6 +525,83 @@ by what the engine answers.
   nullable field, so it is not needed now.
 - A purchase or sales approver is found by a user group; a People approver by the organization. One engine has to
   hold both resolvers. People's is the larger (`hr/Approvals.js:673-944`), so it is the base.
+
+#### What is built
+
+The engine is `service/mantle/approval/Approvals.js`; a domain calls it after its own checks. People's adapter is
+`hr/Approvals.js` (its rules, routes, decisions, reassignment and offboarding services in `PeopleApprovalServices.xml`)
+and People's hook is `hr/PeopleApprovalKinds.js` behind `PeopleApprovalServices.answer#ApprovalKind`. The evidence of §9
+row 6 is `test/approval/ApprovalEngine.spec.js`; People's routing and decisions stay in `test/humanres/PeopleApprovals.spec.js`.
+Where the build differs from the design above:
+
+- **Eight entities, not nine.** `ApprovalCandidate` is not built. The inbox (`inbox`) reads the waiting approvals of the
+  organizations the user is on the staff of (`APPR_ORG_STATUS`) and of the kinds the user may decide. It passes over one
+  whose record changed and evaluates at most 500, answering `truncated` when some were left unread (People's due work:
+  `decisionsTruncated`). It grants nothing, and a decision evaluates again. An approver by user or group outside an
+  organization's staff is reached by the step's notice. People's notices are still sent, one per waiting stage.
+  `ApprovalStepContributor` is built. A step's authors are the hook's for its rule (`facts` `contributorsByPolicy`), so two
+  parallel rules can have different authors, and a contributor of one step may decide another unless separation forbids
+  it. A step of a kind whose hook names none has every contributor of the record, read again at each evaluation. A change
+  after an approval never makes an earlier author eligible.
+- **Relationships.** A relationship to a row other components may delete is `one-nofk`: a party, an enumeration, a user
+  account. An approval, its steps and decisions are never deleted, and kinds are code-owned registry rows, so the
+  relationships among them keep foreign keys.
+- **`ApprovalPolicy.changeReason`** is added (M4's one form of a dated policy); an end's reason is `thruDate`'s on the
+  audit row.
+- **The hook contract** (`define#Kind`) has six operations: `kind` (decide permissions beside the kind's one, read
+  permissions, the default step's and the domain's role words; read once a run), `revision`, `describe`, `facts`
+  (`matchedPolicies` with their rank for a domain's match facts, `excludedPartyIds`, `contributorsSince` for a kind whose
+  content starts again, `contributorsByPolicy`), `candidates` (the default step's), `completed`. An operation a hook leaves
+  out takes the engine's default. A later domain adds an `ApprovalKind` row, an Enumeration of type `ApprovalKind`, a hook
+  service and, for match facts, an extension keyed by `approvalPolicyId`.
+- **Requirements and steps.** A requirement is a rule row in force (or the kind's default step) and its meaning
+  (`ruleRevision`). The meaning is a hash of the row's matching and deciding fields. It leaves out the row's dates and
+  description, and the people the row names (approver, user, alternate). An approver who leaves or hands the rule over
+  changes who may decide, not the decision required. A step covers a requirement asked under the same row, or else under
+  a predecessor of the same meaning and `sequenceNum` (a dated change, a handover). A request, a reroute (with the
+  approval locked) and a decision ask for a step for each requirement no step covers, on the same revision. A step no
+  requirement covers stays as history. People's `store#Policy` changes a description alone in place.
+- **At the action.** `holds(kind, recordId, organizationPartyId)` is true only for the latest approval approved at the
+  record's revision with every requirement in force met by unexpired decisions. `askUnmet` asks for the unmet
+  requirements alone, at the same revision. An approved approval waits again (`ApvApproved` to `ApvPending`, audited),
+  and every decision that still holds counts. People's domain decision services act on `decide`'s answer as before.
+- **Organizations.** A request, `latestOf`, `summary`, `holds` and `askUnmet` are scoped to the organization when one is
+  given, as `activeKey` is. Another organization's waiting request of the same record is its own.
+- **Candidates.** The role's candidates come first. They must not be excluded, must be on the organization's staff now
+  (for every role but `AprUser` and `AprGroup`) and must have an enabled account holding the kind's permissions. While they
+  are fewer than the votes still needed, the step's alternate, then the organization's `AprFallback` rows, are added, and
+  an `ApprovalStepAssignment`'s user is added always. A step with fewer candidates than it needs waits as unresolved.
+  `assignStep` refuses a step that has the approvers it needs (`STEP_DECIDABLE`) and an assigner who is any candidate of
+  the step. People admits the assigner by `PEOPLE_APPROVAL_OWNER_CHANGE` or by `PEOPLE_CONFIGURE` of the employer.
+- **Separation** (`separateApprover` Y) keeps a decider of any other `sequenceNum` of the approval from a step, not only
+  of an earlier one. Parallel rows of one `sequenceNum` may share a decider. The quorum and separation both count a
+  decider by party, else by user (a user with no party).
+- **Self-approval.** A rule's `selfApprovalAllowed` Y lifts the requester, the subject and the record's contributors, and
+  the decision is `isSelfApproved` Y. A party the hook excludes never decides.
+- **Retries and races.** A request's operation key and a decision's are scoped receipts (`moqui.service.OperationReceipt`,
+  kind `approval`), not `PostingOperation` keys. A request's key is scoped to the kind, the record and the organization, so
+  one domain operation can ask two approvals with one key. A decision's key is scoped to the approval. A claim another call
+  made first replays its answer. A request locks its record first, so two at once give one waiting approval and
+  `APPROVAL_PENDING` or a replay. A user's decision repeated on the same steps answers the first, as before.
+- **A notice authorizes only what it named.** Its message carries `approvalId`, `recordRevision` and `approvalStepIds`.
+  A decision naming steps that no longer wait is `REVISION_CHANGED`.
+- **People's kinds.** `PakPayrollConfig` is a pay component's term and the new `PakPayrollStructure` a pay structure, on
+  one topic. A structure's drafters count from its last publication (`contributorsSince` is `publishedDate`). People's
+  rules take `AprDepartmentHead`, `AprManager`, `AprParty` (the old `ParPerson`, and `ParHr` with a designated officer),
+  `AprPermission` with `PEOPLE_HR_EDIT` (the old `ParHr` without one) and `AprFallback` (`ParHrFallback`). A kind's default
+  `AprManager` step about no one (a position) is the department head's. A return of an expense claim or a pay run is
+  `AdrReturned` and `ApvReturned`. `recordChanged` supersedes a waiting request, and with `voidApproved` voids an approved
+  one (no People caller asks it). The user-id lists `ExpenseClaim.changedByUserIds`, `PayrollInput.changedByUserIds`,
+  `PayrollComponentTerm.draftedByUserIds`, `PayrollStructure.draftedByUserIds` and `PayrollRun.preparedByUserIds` are
+  `ApprovalContributor` rows. People's kinds are the `ApprovalKind` rows whose hook is People's. A review's reviewer is
+  excluded by its hook as well as by `Reviews.js`.
+- **Record types.** The records People approves are registered `RecordLinkType` rows. The ten not yet registered are
+  reference-only (`disabled` Y), so no record panel comes with them.
+- **The Java import.** No Java rows map. Java had no approval entities for these kinds, and `EmploymentLeave`'s
+  `leaveApproved` and `approverPartyId` stay with the history row ([4](#4-parallel-legacy-and-new-models-m10)).
+- **Not built yet.** Recording a decision for another party (`recordedByUserId`, `AdsPolicy`), a scheduled refresh when a
+  decision expires (a reroute or a read evaluates expiry), a screen for `assign#ApprovalStep`, and the other domains'
+  forms.
 
 ### 3.6 Operation keys (M6)
 

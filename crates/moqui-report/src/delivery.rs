@@ -45,8 +45,8 @@ pub(crate) const OCCURRENCE: &str = "moqui.report.ReportOccurrence";
 pub(crate) const DELIVERY: &str = "moqui.report.ReportRecipientDelivery";
 const ACCOUNT: &str = "moqui.security.UserAccount";
 const MEMBER: &str = "moqui.security.UserGroupMember";
-pub(crate) const DEFINITION: &str = "moqui.report.Definition";
-const REFERENCE: &str = "moqui.report.DefinitionReference";
+pub(crate) const DEFINITION: &str = "moqui.report.ReportDefinition";
+const REFERENCE: &str = "moqui.report.ReportDefinitionReference";
 /// The artifact a user needs to deliver to anyone but themselves.
 pub(crate) const GROUP_ARTIFACT: &str = "org.moqui.report.delivery.group";
 const STORE_SERVICE: &str = "org.moqui.report.ReportServices.store#Schedule";
@@ -270,12 +270,11 @@ fn schedule_recipients(
     let mut users = BTreeSet::new();
     let mut groups = BTreeSet::new();
     for row in rows.iter() {
-        let target = if field(row, "recipientKind") == "group" {
-            &mut groups
-        } else {
-            &mut users
-        };
-        target.insert(field(row, "recipientId").to_owned());
+        if !field(row, "userGroupId").is_empty() {
+            groups.insert(field(row, "userGroupId").to_owned());
+        } else if !field(row, "userId").is_empty() {
+            users.insert(field(row, "userId").to_owned());
+        }
     }
     if field(schedule, "deliveryMode") != "group" {
         for (name, target) in [("userId", &mut users), ("userGroupId", &mut groups)] {
@@ -285,7 +284,7 @@ fn schedule_recipients(
         }
     }
     if users.is_empty() && groups.is_empty() {
-        users.insert(field(schedule, "reportOwnerId").to_owned());
+        users.insert(field(schedule, "reportOwnerUserId").to_owned());
     }
     Ok((users.into_iter().collect(), groups.into_iter().collect()))
 }
@@ -886,7 +885,7 @@ pub(crate) fn check_resume(ec: &ExecutionContext, schedule: &EntityValue) -> Res
     }
     let facade = entity(ec)?;
     let now = moqui_core::user::now_millis();
-    let owner = account(ec, &facade, field(schedule, "reportOwnerId"), now)?
+    let owner = account(ec, &facade, field(schedule, "reportOwnerUserId"), now)?
         .ok_or_else(|| fail("report owner no longer exists"))?;
     let (users, groups) = schedule_recipients(ec, &facade, schedule)?;
     refuse(
@@ -972,7 +971,7 @@ fn store_schedule(ec: &ExecutionContext, _: &ServiceInfo<'_>, p: &Parameters) ->
         None => {
             let mut row = facade.make_value(SCHEDULE)?;
             row.set("screenPath", Value::string("/apps/dashboards/Reports"));
-            row.set("reportOwnerId", Value::string(&owner.user_id));
+            row.set("reportOwnerUserId", Value::string(&owner.user_id));
             row.set("noResultsAbort", Value::string("Y"));
             row.set_sequenced_id_primary(&facade)?;
             row
@@ -1010,12 +1009,12 @@ fn store_schedule(ec: &ExecutionContext, _: &ServiceInfo<'_>, p: &Parameters) ->
     set_kept_fields(&mut row, p);
     let id = field(&row, "screenScheduledId").to_owned();
     if creating {
-        row.create(&facade)?;
+        crate::report_schedule::save(&facade, &row, true)?;
         let mut lock = facade.make_value(LOCK)?;
         lock.set("screenScheduledId", Value::string(&id));
         lock.create(&facade)?;
     } else {
-        row.update(&facade)?;
+        crate::report_schedule::save(&facade, &row, false)?;
         skip_unsent(&facade, &id)?;
     }
     facade
@@ -1023,14 +1022,12 @@ fn store_schedule(ec: &ExecutionContext, _: &ServiceInfo<'_>, p: &Parameters) ->
         .eq("screenScheduledId", Value::string(&id))
         .delete_all()?;
     if audience.mode == "group" {
-        for (kind, list) in [("user", &audience.users), ("group", &audience.groups)] {
-            for recipient in list {
-                let mut entry = facade.make_value(RECIPIENT)?;
-                entry.set("screenScheduledId", Value::string(&id));
-                entry.set("recipientKind", Value::string(kind));
-                entry.set("recipientId", Value::string(recipient));
-                entry.create(&facade)?;
-            }
+        for (name, recipient) in recipient_rows(&audience.users, &audience.groups) {
+            let mut entry = facade.make_value(RECIPIENT)?;
+            entry.set("screenScheduledId", Value::string(&id));
+            entry.set(name, Value::string(recipient));
+            entry.set_sequenced_id_primary(&facade)?;
+            entry.create(&facade)?;
         }
     }
     tracing::info!(target: "moqui.report.audit", user = %owner.user_id, schedule = %id, definition = %definition_id,
@@ -1039,6 +1036,22 @@ fn store_schedule(ec: &ExecutionContext, _: &ServiceInfo<'_>, p: &Parameters) ->
         json!({"screenScheduledId": id, "deliveryMode": audience.mode, "revision": next,
         "recipientCount": audience.verdicts.len()}),
     ))
+}
+
+/// The recipient rows of a schedule: each user and each group once. The rows have a sequenced id, and a unique index over
+/// `(screenScheduledId, userId, userGroupId)` would not hold, since one of the two is always empty and an index lets
+/// empty values repeat; the save, which replaces a schedule's rows whole, keeps them distinct instead.
+fn recipient_rows<'a>(users: &'a [String], groups: &'a [String]) -> Vec<(&'static str, &'a str)> {
+    let mut seen = BTreeSet::new();
+    let mut rows = Vec::new();
+    for (name, list) in [("userId", users), ("userGroupId", groups)] {
+        for recipient in list {
+            if !recipient.is_empty() && seen.insert((name, recipient.as_str())) {
+                rows.push((name, recipient.as_str()));
+            }
+        }
+    }
+    rows
 }
 
 /// The fields a save sets only when sent: skipping when empty (`Y` or `N`), and the subject and the dates, which
@@ -1112,7 +1125,7 @@ fn store_owner_timing(
     row.set("versionNumber", Value::I64(next));
     set_kept_fields(&mut row, p);
     let id = field(&row, "screenScheduledId").to_owned();
-    row.update(facade)?;
+    crate::report_schedule::save(facade, &row, false)?;
     skip_unsent(facade, &id)?;
     tracing::info!(target: "moqui.report.audit", user = %owner.user_id, schedule = %id, definition = %definition_id,
         mode = "owner", revision = next, "report schedule timing stored");
@@ -1158,7 +1171,7 @@ pub(crate) struct Retry {
 
 /// Why a business schedule's owner cannot run it now, if so: the account is gone, disabled or terminated.
 pub(crate) fn owner_inactive(ec: &ExecutionContext, facade: &EntityFacade, schedule: &EntityValue, now: i64) -> bool {
-    !matches!(account(ec, facade, field(schedule, "reportOwnerId"), now), Ok(Some(owner)) if owner.active)
+    !matches!(account(ec, facade, field(schedule, "reportOwnerUserId"), now), Ok(Some(owner)) if owner.active)
 }
 
 /// Pause a schedule whose owner is not active, until a transfer hands it on.
@@ -1167,10 +1180,8 @@ pub(crate) fn pause_for_owner(ec: &ExecutionContext, facade: &EntityFacade, id: 
         facade
             .find(SCHEDULE)?
             .eq("screenScheduledId", Value::string(id))
-            .update_all([
-                ("paused".into(), Value::string("Y")),
-                ("pausedReason".into(), Value::string("owner-disabled")),
-            ])
+            .update_all([("paused".into(), Value::string("Y"))])?;
+        crate::report_schedule::update_report(facade, id, &[("pausedReason", Value::string("owner-disabled"))])
     });
     match paused {
         Ok(_) => {
@@ -1230,7 +1241,7 @@ pub(crate) fn open_occurrence(
             Value::string(if instant.is_some() { "scheduled" } else { "manual" }),
         );
         row.set("occurrenceDate", Value::I64(now));
-        row.set("ownerUserId", Value::string(field(schedule, "reportOwnerId")));
+        row.set("ownerUserId", Value::string(field(schedule, "reportOwnerUserId")));
         row.set("scheduleRevision", Value::I64(revision(schedule)));
         row.set("definitionId", Value::string(definition_id));
         if let Some(version) = version {
@@ -1479,7 +1490,7 @@ fn mail_outcome(mailed: &Result<Parameters, Error>) -> (&'static str, &'static s
 /// error when a recipient failed or the run was stopped, after the others were tried.
 pub(crate) fn send_each(s: &Sending<'_>, attempted: &mut bool, renders: &mut i64) -> Result<Vec<String>, Error> {
     let definition_id = field(s.schedule, "reportDefinitionId");
-    let owner = account(s.ec, s.facade, field(s.schedule, "reportOwnerId"), s.now)?
+    let owner = account(s.ec, s.facade, field(s.schedule, "reportOwnerUserId"), s.now)?
         .ok_or_else(|| fail("report owner no longer exists"))?;
     let (users, groups) = schedule_recipients(s.ec, s.facade, s.schedule)?;
     let mut recipients = expand(s.ec, s.facade, &users, &groups, s.now)?;
@@ -1753,11 +1764,11 @@ fn occurrence_for(
         return Ok(None);
     };
     let owner = facade
-        .find(SCHEDULE)?
+        .find(crate::report_schedule::REPORT)?
         .use_cache(false)
         .eq("screenScheduledId", Value::string(field(&row, "screenScheduledId")))
         .one()?
-        .is_some_and(|schedule| field(&schedule, "reportOwnerId") == user);
+        .is_some_and(|schedule| field(&schedule, "reportOwnerUserId") == user);
     let administrator = !owner && moqui_core::user::has_permission(ADMIN_PERMISSION)?;
     Ok(Some((row, owner, administrator)))
 }
@@ -1998,15 +2009,9 @@ pub(crate) fn owner_authority(user_id: &str) -> Result<String, Error> {
 }
 fn owned_schedules(ec: &ExecutionContext, facade: &EntityFacade, user_id: &str) -> Result<Vec<EntityValue>, Error> {
     let _authz = ec.disable_authz();
-    Ok(facade
-        .find(SCHEDULE)?
-        .use_cache(false)
-        .eq("reportOwnerId", Value::string(user_id))
-        .order_by("screenScheduledId", false)
-        .list()?
-        .iter()
+    Ok(crate::report_schedule::owned_by(facade, user_id)?
+        .into_iter()
         .filter(|row| !field(row, "reportDefinitionId").is_empty())
-        .cloned()
         .collect())
 }
 
@@ -2056,7 +2061,7 @@ fn pause_owned_schedules(ec: &ExecutionContext, _: &ServiceInfo<'_>, p: &Paramet
         row.set("paused", Value::string("Y"));
         row.set("pausedReason", Value::string("owner-disabled"));
         row.set("versionNumber", Value::I64(revision(&row) + 1));
-        match row.update(&facade) {
+        match crate::report_schedule::save(&facade, &row, false) {
             Ok(()) => paused += 1,
             Err(error) => {
                 tracing::error!(schedule = %field(&row, "screenScheduledId"), %error, "could not pause an owned report schedule")
@@ -2119,11 +2124,11 @@ fn transfer_definition_owner(ec: &ExecutionContext, _: &ServiceInfo<'_>, p: &Par
                     continue;
                 }
                 // a telemetry alias the leaving owner does not hold the index of stays theirs (alias.rs)
-                let owned = field(&row, "ownerId") == from && field(&row, "readOnly") != "Y";
+                let owned = field(&row, "ownerUserId") == from && field(&row, "readOnly") != "Y";
                 let goes = owned
                     && definitions::row_json(&row).is_ok_and(|definition| crate::alias::hands_over(ec, &definition));
                 if goes {
-                    row.set("ownerId", Value::string(to));
+                    row.set("ownerUserId", Value::string(to));
                     row.update(&facade)?;
                     moved.push(next.clone());
                 }
@@ -2147,7 +2152,7 @@ fn transfer_definition_owner(ec: &ExecutionContext, _: &ServiceInfo<'_>, p: &Par
         ));
     }
     let _authz = ec.disable_authz();
-    schedule.set("reportOwnerId", Value::string(to));
+    schedule.set("reportOwnerUserId", Value::string(to));
     if field(&schedule, "userId") == from {
         schedule.set("userId", Value::string(to));
     }
@@ -2155,7 +2160,7 @@ fn transfer_definition_owner(ec: &ExecutionContext, _: &ServiceInfo<'_>, p: &Par
     schedule.set("paused", Value::string("Y"));
     schedule.set("pausedReason", Value::string("transfer-pending"));
     schedule.set("versionNumber", Value::I64(revision(&schedule) + 1));
-    schedule.update(&facade)?;
+    crate::report_schedule::save(&facade, &schedule, false)?;
     tracing::info!(target: "moqui.report.audit", user = %actor, schedule = %id, from = %from, to = %to,
         definitions = moved.len(), reason = %text(p, "reason"), "report schedule transferred to a new owner");
     Ok(out(json!({"transferred": true, "definitionIds": moved})))
@@ -2348,5 +2353,15 @@ mod tests {
         // a group's member without an address is skipped at each run, not a reason to refuse the group
         assert!(!verdict("no-address", false).blocking());
         assert!(!verdict("inactive", false).blocking());
+    }
+
+    #[test]
+    fn a_schedule_names_each_recipient_once() {
+        let users = ["U1".to_string(), "U2".to_string(), "U1".to_string(), String::new()];
+        let groups = ["G1".to_string(), "G1".to_string()];
+        assert_eq!(
+            super::recipient_rows(&users, &groups),
+            [("userId", "U1"), ("userId", "U2"), ("userGroupId", "G1")]
+        );
     }
 }
