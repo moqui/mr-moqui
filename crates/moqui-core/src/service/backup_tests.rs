@@ -17,7 +17,7 @@ use std::path::PathBuf;
 
 use moqui_lib::object::Value;
 
-use super::{backup_dir, mirror_options, paused_for, MirrorOptions, Transport};
+use super::{backup_dir, cron_for, mirror_options, paused_for, MirrorOptions, Transport};
 use crate::context::ExecutionContextFactory;
 
 /// Where a whole-database archive goes is its download (plans/archive/Security-Review-Medium.md SEC-TLS-83): a caller without
@@ -119,6 +119,13 @@ fn the_schedule_property_runs_or_pauses_the_job_and_otherwise_leaves_it() {
     assert_eq!(paused_for("false"), Some("Y"));
     assert_eq!(paused_for(""), None);
     assert_eq!(paused_for("maybe"), None);
+}
+
+#[test]
+fn the_cron_property_sets_a_valid_expression_and_otherwise_leaves_the_job() {
+    assert_eq!(cron_for(" 0 0 5 * * ? "), Ok(Some("0 0 5 * * ?".to_string())));
+    assert_eq!(cron_for(""), Ok(None));
+    assert!(cron_for("at five").is_err());
 }
 
 #[test]
