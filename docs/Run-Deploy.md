@@ -3493,7 +3493,10 @@ whose `component-dir` is not named `components` (Moqui Java's `runtime/component
 | Hazelcast for a cluster | The shared database and HTTPS between members |
 | `JAVA_TOOL_OPTIONS` heap sizing | No JVM, so no heap to size |
 
-Component and data changes for a Java deployment are in [Moqui-Java-Migration.md](dev/Moqui-Java-Migration.md).
+Component and data changes for a Java deployment are in [Moqui-Java-Migration.md](dev/Moqui-Java-Migration.md). A Java
+database is not upgraded in place: it is frozen, rehearsed with `./moq import-rehearsal` and imported into a clean target
+([Moving a Moqui Java database](dev/Moqui-Java-Migration.md#moving-a-moqui-java-database)), with the write cutoff and the
+recovery of [The cutover](dev/Moqui-Java-Migration.md#the-cutover).
 
 ## Directory layout
 

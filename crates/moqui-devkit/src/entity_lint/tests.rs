@@ -171,6 +171,52 @@ fn a_lock_merged_into_a_named_lock_scope_keeps_its_fence_and_sim_protections_by_
 }
 
 #[test]
+fn a_master_detail_names_a_relationship_and_a_master_of_the_related_entity() {
+    let conf = MNode::parse_text("conf.xml", CONF).unwrap();
+    let xml = r#"<entity entity-name="Card" package="app"><field name="cardId" type="id" is-pk="true"/>
+        <master name="basic"/></entity>
+      <entity entity-name="Method" package="app"><field name="methodId" type="id" is-pk="true"/>
+        <field name="cardId" type="id"/>
+        <relationship type="one" related="app.Card" short-alias="card"/>
+        <master><detail relationship="card" use-master="basic"/>DETAIL</master></entity>"#;
+    let index = MemoryIndex::default();
+    let valid = rules::lint(&model(&conf, &xml.replace("DETAIL", "")), &index);
+    assert!(
+        !valid.errors.iter().any(|key| key.starts_with("master-detail")),
+        "{:?}",
+        valid.errors
+    );
+    // a detail whose relationship was removed, and a nested one below a relationship that is there
+    let removed = rules::lint(
+        &model(
+            &conf,
+            &xml.replace(
+                "DETAIL",
+                r#"<detail relationship="giftCard"/><detail relationship="card"><detail relationship="owner"/></detail>"#,
+            ),
+        ),
+        &index,
+    );
+    assert!(removed
+        .errors
+        .contains("master-detail-relationship app.Method#default/giftCard"));
+    assert!(removed
+        .errors
+        .contains("master-detail-relationship app.Card#default/card/owner"));
+    let unknown_master = rules::lint(
+        &model(
+            &conf,
+            &xml.replace("DETAIL", "")
+                .replace("<master name=\"basic\"/>", "<master name=\"full\"/>"),
+        ),
+        &index,
+    );
+    assert!(unknown_master
+        .errors
+        .contains("master-detail-use-master app.Method#default/card basic"));
+}
+
+#[test]
 fn inherited_guards_and_cross_database_constraints() {
     let mut report = Report::default();
     rules::check_inheritance(&mut report, "moqui.agent.AgentRun", "app.Extracted");
@@ -323,4 +369,196 @@ fn shipped_grant_rows_name_their_period() {
         assert!(data::record(&row, &model, None, &mut |target| hits.push(target)));
     }
     assert_eq!(hits, ["grant:moqui.security.UserGroupMember"; 2]);
+}
+
+/// Each change §2 lists as not safe, from a snapshot of a released model, is reported on every dialect, and the two
+/// safe ones beside them are not (`./moq compat-check` runs this comparison against compatibility/<version>/).
+#[test]
+fn every_unsafe_change_of_section_2_is_reported_against_a_snapshot() {
+    let released = r#"<entity entity-name="Grant" package="app">
+        <field name="actorId" type="id" is-pk="true"/>
+        <field name="roleId" type="id" is-pk="true"/>
+        <field name="note" type="text-medium"/>
+        <field name="ownerId" type="id"/>
+        <index name="ROLE_ACTOR"><index-field name="roleId"/><index-field name="actorId"/></index>
+    </entity>
+    <entity entity-name="Owner" package="app"><field name="ownerId" type="id" is-pk="true"/></entity>"#;
+    let snapshot = capture(CONF, released);
+    // A snapshot is read back from its file: what is compared is what a release froze.
+    let snapshot = through_file(&snapshot, "released");
+    let grant_end = "<index name=\"ROLE_ACTOR\">";
+    let add = |field: &str| released.replacen(grant_end, &format!("{field}{grant_end}"), 1);
+    for (change, changed, reported) in [
+        (
+            "a field added to the key",
+            add(r#"<field name="seqId" type="id" is-pk="true"/>"#),
+            "ordered primary key",
+        ),
+        (
+            "a field taken out of the key",
+            released.replacen(r#"name="roleId" type="id" is-pk="true""#, r#"name="roleId" type="id""#, 1),
+            "ordered primary key",
+        ),
+        (
+            "a field's type",
+            released.replacen(r#"name="note" type="text-medium""#, r#"name="note" type="id""#, 1),
+            "Grant.note: removed or changed column",
+        ),
+        (
+            "a new not-null field",
+            add(r#"<field name="kindId" type="id" not-null="true"/>"#),
+            "Grant.kindId: new required column",
+        ),
+        (
+            "not-null added to a field",
+            released.replacen(r#"name="note" type="text-medium""#, r#"name="note" type="text-medium" not-null="true""#, 1),
+            "Grant.note: removed or changed column",
+        ),
+        (
+            "a new unique index",
+            add(r#"<index name="NOTE_ONCE" unique="true"><index-field name="note"/></index>"#),
+            "NOTE_ONCE: new unique index",
+        ),
+        (
+            "a removed field",
+            released.replacen(r#"<field name="note" type="text-medium"/>"#, "", 1),
+            "Grant.note: removed or changed column",
+        ),
+        (
+            "a removed entity",
+            released.replacen(
+                r#"<entity entity-name="Owner" package="app"><field name="ownerId" type="id" is-pk="true"/></entity>"#,
+                "",
+                1,
+            )
+            .replacen(r#"<field name="ownerId" type="id"/>"#, "", 1),
+            "app.Owner: removed entity",
+        ),
+        (
+            "a new foreign key on a table older members write",
+            add(r#"<relationship type="one" related="app.Owner"><key-map field-name="ownerId"/></relationship>"#),
+            "new foreign key involves an existing table",
+        ),
+    ] {
+        let errors = compare(&snapshot, &capture(CONF, &changed)).errors;
+        for dialect in ["postgres", "mysql8", "mysql"] {
+            assert!(
+                errors
+                    .iter()
+                    .any(|err| err.starts_with(&format!("{dialect} "))
+                        && err.to_lowercase().contains(&reported.to_lowercase())),
+                "{change} on {dialect}: {errors:?}"
+            );
+        }
+    }
+    // the safe changes beside them (PostgreSQL folds the index names): a new nullable field, and a new plain index left for review
+    let safe =
+        add(r#"<field name="comments" type="text-medium"/><index name="NOTE_FIND"><index-field name="note"/></index>"#);
+    let report = compare(&snapshot, &capture(CONF, &safe));
+    assert!(report.errors.is_empty(), "{:?}", report.errors);
+    assert_eq!(report.review.len(), 3, "{:?}", report.review);
+    assert!(report
+        .review
+        .iter()
+        .all(|r| r.to_lowercase().contains("note_find: plan index creation")));
+}
+
+/// Write a snapshot to a file of a temporary directory and read it back.
+fn through_file(snapshot: &Snapshot, name: &str) -> Snapshot {
+    let dir = std::env::temp_dir().join(format!("moqui-compat-{name}-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("snapshot.json");
+    let _ = std::fs::remove_file(&file);
+    snapshot.write(&file).unwrap();
+    let text = std::fs::read_to_string(&file).unwrap();
+    // compact, one entity a line
+    assert!(text.lines().any(|line| line.starts_with("\"app.Grant\":{")), "{text}");
+    let read = Snapshot::read(&file).unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
+    read
+}
+
+/// An application snapshot over the framework's holds only what differs, and reads back whole: a framework entity an
+/// add-on extends is in it, and a change to either kind of entity is reported.
+#[test]
+fn an_application_snapshot_holds_only_what_differs_from_its_base() {
+    let framework = BASE;
+    let addon = r#"<entity entity-name="Order" package="shop"><field name="orderId" type="id" is-pk="true"/></entity>
+        <extend-entity entity-name="Grant" package="app"><field name="shopId" type="id"/></extend-entity>"#;
+    let apps = format!("{framework}{addon}");
+    let dir = std::env::temp_dir().join(format!("moqui-compat-base-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    capture(CONF, framework).write(&dir.join("framework.json")).unwrap();
+    let base = Snapshot::read(&dir.join("framework.json")).unwrap();
+    let lone = r#"<entity entity-name="Lone" package="app"><field name="loneId" type="id" is-pk="true"/></entity>"#;
+    let with_lone = capture(CONF, &format!("{apps}{lone}"));
+    // the base must hold the same dictionary and dialects
+    with_lone
+        .over(&base, "framework.json")
+        .unwrap()
+        .write(&dir.join("apps.json"))
+        .unwrap();
+    let text = std::fs::read_to_string(dir.join("apps.json")).unwrap();
+    assert!(text.contains("\"base\":\"framework.json\""), "{text}");
+    assert!(text.contains("\"shop.Order\":") && text.contains("\"app.Grant\":") && text.contains("\"app.Lone\":"));
+    let frozen = Snapshot::read(&dir.join("apps.json")).unwrap();
+    let current = format!("{apps}{lone}");
+    assert!(compare(&frozen, &capture(CONF, &current)).errors.is_empty());
+    let dropped = compare(
+        &frozen,
+        &capture(CONF, &current.replace(r#"<field name="shopId" type="id"/>"#, "")),
+    )
+    .errors;
+    assert!(
+        dropped
+            .iter()
+            .any(|e| e.contains("app.Grant.shopId: removed or changed column")),
+        "{dropped:?}"
+    );
+    let retyped = compare(
+        &frozen,
+        &capture(
+            CONF,
+            &current.replace(r#"name="orderId" type="id""#, r#"name="orderId" type="text-medium""#),
+        ),
+    )
+    .errors;
+    assert!(
+        retyped
+            .iter()
+            .any(|e| e.contains("shop.Order.orderId: removed or changed column")),
+        "{retyped:?}"
+    );
+    // a base that is not a file beside it is refused
+    std::fs::write(
+        dir.join("other.json"),
+        text.replace("\"base\":\"framework.json\"", "\"base\":\"../framework.json\""),
+    )
+    .unwrap();
+    assert!(Snapshot::read(&dir.join("other.json")).is_err());
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// A dialect's type map or options changing is reported though no definition changed.
+#[test]
+fn a_dialect_option_change_is_reported() {
+    let old = capture(CONF, BASE);
+    let no_indexes = CONF.replace(
+        r#"<database name="mysql"/>"#,
+        r#"<database name="mysql" use-indexes="false"/>"#,
+    );
+    let errors = compare(&old, &capture(&no_indexes, BASE)).errors;
+    assert!(
+        errors
+            .iter()
+            .any(|e| e == "mysql naming, index or foreign key options changed"),
+        "{errors:?}"
+    );
+    assert!(
+        errors
+            .iter()
+            .any(|e| e.contains("mysql app.Grant.ROLE_ACTOR: removed or changed index")),
+        "{errors:?}"
+    );
 }

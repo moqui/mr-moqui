@@ -20,6 +20,10 @@ from measure import execute, report
 
 os.umask(0o077)
 binary = Path(sys.argv[1]).resolve()
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import binary as build  # noqa: E402
+
+build.check(binary, ROOT)
 snapshot = json.loads((JAVA / "source.json").read_text())["snapshot"]
 assert hashlib.sha256((JAVA / "source.dump").read_bytes()).hexdigest() == snapshot
 work = Path(tempfile.mkdtemp(prefix="restart-", dir=WORK))

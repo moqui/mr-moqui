@@ -6,10 +6,26 @@ uses one read-only repeatable-read connection. The two independent MR targets ru
 the [offline import command](../../../docs/tools/Database.md). No web server, outbound connector or job runner
 participates in the import. Do not point this rehearsal at a live database.
 
+## The whole rehearsal
+
+`./moq import-rehearsal` ([Rehearsal.py](Rehearsal.py); [Database tools, The import
+rehearsal](../../../docs/tools/Database.md#the-import-rehearsal)) runs every set of the registry in order against a
+frozen Java database, or with `--empty-schema ../moqui` against the empty schema, into two clean targets, one
+interrupted and resumed, compares them, and reports the time, space, restart time, outcomes, reconciliation and
+dispositions §9 step 9 asks for. It classifies each table by [dispositions.py](dispositions.py), the rule `java.py
+inventory` writes the inventory with. Its acceptance test (`import_evidence::step9_full_rehearsal_on_the_java_schema`)
+runs it on the empty schema with the rows of [rehearsal-v1.sql](rehearsal-v1.sql) at one row a page, and checks that
+every set completes, the three with rows are interrupted and resumed, the targets agree and every table is disposed of.
+The scripts refuse a binary that is not this checkout's ([binary.py](binary.py)).
+
 ## Assignment restart test
 
-Run these from the framework root with the local PostgreSQL tools installed and the current Mantle checkout
-present. `JavaSchema.py` makes the empty Java schema from the entity definitions of a Java checkout.
+The fixtures below are the evidence of §9 steps 4 to 9 as acceptance tests: `cargo test -p moqui-host --test it
+import_evidence:: -- --ignored --nocapture --test-threads=1` (in `./moq accept-all`), one test a step, each running the
+fixtures of its step with this script and naming what they show; step 3's is `clean_import_restart`. Run one alone
+from the framework root with the local PostgreSQL tools installed and the current Mantle checkout present.
+`JavaSchema.py` makes the empty Java schema from the entity definitions of a Java checkout (the tests make it when it
+is missing).
 
 ```sh
 python3 plans/data-model-review/import/JavaSchema.py ../moqui
@@ -24,6 +40,7 @@ python3 plans/data-model-review/import/AssignmentRestart.py target/release/moqui
 python3 plans/data-model-review/import/AssignmentRestart.py target/release/moqui --invoices
 python3 plans/data-model-review/import/AssignmentRestart.py target/release/moqui --payments
 python3 plans/data-model-review/import/AssignmentRestart.py target/release/moqui --orders
+python3 plans/data-model-review/import/AssignmentRestart.py target/release/moqui --ledger
 python3 plans/data-model-review/import/AssignmentRestart.py target/release/moqui --content
 ```
 
@@ -43,15 +60,24 @@ and unsubscribe verification even without a template. A failed or blocked row fa
 ### The source's time zone
 
 Java's date and time columns keep no zone. Java writes them in its `database-time-zone`, and its server prints part of
-the audit log's keys in its own default zone. The import reads both as UTC, so the source settings must name both
-(`time_zone`, `server_time_zone`) and only UTC is taken. Java logs them at its start, as `Database time zone is ...` and
-`Default locale ..., time zone ...`. A zone Java does not know becomes GMT there, which is UTC here. Each set first
+the audit log's keys in its own default zone. The source settings must name both (`time_zone`, `server_time_zone`, IANA
+names); Java logs them at its start, as `Database time zone is ...` and `Default locale ..., time zone ...`. A zone Java
+does not know becomes GMT there, so give `UTC` for it here; a name the zone database does not have is refused. Each set first
 compares audited dates of keys with their columns, and stops before it writes when they differ as a zone would make
 them. It prints how many it compared; with none, the settings are all there is to go by.
 
-A source in another zone waits for the cutover step. It takes a reader that converts the columns without a zone
-alone, the reverse conversion of the page and lookup keys, `printed()` in audit.rs in the server's zone, and a rule for
-the hour that repeats in autumn, where one column value is two instants.
+The command reads every source through the converting reader (`snapshot::Converting`, convert.rs), which for UTC
+changes nothing. For a source in another zone it reads the wall time of each column without a zone (PostgreSQL's `timestamp without time zone`,
+MySQL's `DATETIME`) in the database's zone and gives the instant, gives a page or lookup key back as the wall time, and
+the audit set prints and parses the first two parts of a key in the server's zone. The same zone check runs on it in its
+own zones, so a wrong zone in the settings stops the run as a wrong UTC does. The hour an autumn change repeats is one
+wall time of two instants: the reader takes the later, standard time one, which is what Java's driver read
+(`GregorianCalendar`) and so what every screen, report and posting of Java used, and the run's report counts the rows of
+each column that had one (`Converting::repeated`, printed after the outcomes). A journal of a source in another zone is bound to its two zones: a resume with other zones is refused. The source holds nothing that would tell the other, so failing the
+row would leave nothing to correct it by. A wall time the spring change skips names no instant, and Java never wrote one
+from an instant: outside a key it is read as Java read it (at the offset before the change); in a key it stops the run,
+since it would sort beside a real instant. The zone check takes an audited key in the repeated hour as agreeing with its
+column when the two print the same.
 
 ### Rows already in the target
 
@@ -62,6 +88,67 @@ ids the set makes are left out, so a resume passes over its own rows. Grants and
 row that is exactly the source's as the same one, and so do the party contacts: Java and MR both install the payroll
 tax authorities'. One with other dates or other text is reported. Review these with the other failures: a seed or a row loaded by hand
 has to give way, or the source row does.
+
+### The tables that kept their shape
+
+`--set java-copy`, run right after `java-sequences`, copies every Java table that MR has as the same entity with Java's
+primary key and every Java column as a field (§1, "What the port changed"), under its Java keys: 256 tables of parties,
+products, accounts, facilities, users, types, statuses, units, geography, documents, forms and the rest, in the order
+their foreign keys need, and `--set java-copy-late --key-maps DIR`, run after `java-notes`, the 32 that are detail of
+the records the other sets write (a work effort's categories and invoices, an order's or a shipment's messages, a
+request's items and their orders). The
+reviewed list is `copy_tables.rs`; `dispositions.py` marks each table `copy` (its `COPY`), and a test checks the two
+agree. A field MR added is left empty, `ProductStore.yotPoConfigId` (MR dropped it) and Java's search vectors (`*_tsv`)
+are left out, and a column MR has no field for fails its row as `field-not-in-target` when it holds a value. A field
+Java encrypted (cards, financial account codes, a mail server's or a remote's secrets, an authentication factor's
+option, a person's maiden name) opens with the source settings' `crypt` and is sealed again by the target. A reference
+to a row of the same table, or of one copied after it, is filled by a second pass at the end of `java-copy`
+(`<table>_links`); one to a record of a later set (an asset's acquiring order, a time entry's invoice) by
+`java-copy-late` (`<table>_later`); each fills only an empty field, and only in a row `java-copy` wrote: the later
+pass reads `java-copy`'s journal in the `--key-maps` directory, and a row it refused or holds waits for it. A test
+checks the list against MR's entity definitions (Mantle's too when its checkout is there): each table's key and a field
+for every Java column, and each foreign key naming only rows written before it or filled by a pass.
+
+A row the target installed is taken as that row when every field Java has is the same, else it fails as
+`installed-row-differs` for review. MR's seed wins (`installed-seed-kept`, and Java's detail rows of such a parent as
+`seed-parent-kept`) for the framework's and Mantle's types, statuses and flows, units, geography, data documents and
+feeds, email templates, screen themes, translations, service jobs and registered services, payroll tables, user groups
+and permissions: MR's code and seed were written against them, and Java's row is its own older seed. Where a value a
+site may have set itself differs (a group's `ipAllowed` and `requireAuthcFactor`, a job's `paused`, a template's
+addresses) the row fails as `installed-row-differs` instead, so a stricter or site-set value is never dropped unseen. A
+detail row goes with its parent only where this set's journal says the parent is the seed's (excluded as
+`installed-seed-kept`, or taken as the installed row, which `copy_reconciled` records), so a flow, document or job of
+the site's own keeps its details; a site's row under a seed type or group (an organization's default accounts, a
+facility's location types, a job's users, a menu item of a group) is the site's, compared by its key. An entity sync's
+artifact group the target does not have fails as `artifact-group-for-review`, and a card's security code is never
+kept (PCI DSS 3.3.2; the remarks count them). Left out on
+purpose (each with its reason in the inventory): the security configuration of Java's artifacts (`artifact_group`,
+`artifact_group_member`, `artifact_authz`, `artifact_authz_filter`, `entity_filter`, `entity_filter_set`), which a site
+reviews by hand; the running state of `artifact_tarpit` and `service_parameter_semaphore`; the instance entities, which
+convert with `AppInstance`; and MR's test entities. A table whose MR entity was renamed or split belongs to its set.
+
+An account keeps its password only where MR's login verifies the hash (SHA-256 or SHA-1 of Shiro's `SimpleHash`, or
+argon2); another is left out, and so is every reset password, which MR's reset (argon2 alone) never opens: the run's
+remarks count them, and those users set one by a reset. Its canonical username is made from its username, and left
+empty where two accounts (or one of the target's) have one form, as `UserAccountCanonicalUsername` leaves it. A service
+job's lock keeps its last run and no run in flight. `java-logins` then gives each `user_login_history` row an id made
+from its Java key, without `passwordUsed`, and `java-events` leaves out a password history row whose hash MR does not
+verify (`password-hash-unverifiable`), since a change of password compares the new one with each. A password Java
+stored with no type has the type of Java's conf, which the reader names (`SnapshotSource::password_hash_type`: SHA-256,
+as Java's default conf has it, unless `Converting::with_password_hash_type` gives the source's), and the type is written
+on the row, so MR's own conf is never taken for Java's.
+
+### Agent skills and lessons
+
+`--set java-agents` (#52) converts the `llm_skill` rows a person wrote in Java (no `source_location`) to `AgentSkill`
+under their ids: Active is published, Proposed a draft, Superseded, Deprecated and Rejected retired; a person's skill is
+the site's (`admin`), any other `learned`, so it never lowers a risk; the risk goes to the front matter, the world success
+count is the success count, and the summary is the description where Java had none. A skill with a source file is its
+component's: one the target has under its name, unowned and with the same body, is taken as that row, one whose body
+differs is excluded as `skill-file-in-target`, and one the target lacks as `skill-source-file`. A skill whose name an
+unowned target skill has fails as `skill-name-in-target`. Each `llm_lesson` becomes an `AgentLesson` of its title and
+body, anchored by its skill's name and, when the skill came over or was taken, its id; a lesson of a skill held for
+review waits for it. The other `moqui.a2a` and `moqui.llm` tables are left behind.
 
 ### Solicitation as consent
 
@@ -81,6 +168,33 @@ row per organization and dimensions, so a row it already holds for them (the Def
 as that row when it names the same accounts, and `installed-mapping-differs` when it does not: correct the target's row
 or the source's and resume. The [fixture](ledger-config-v1.sql) has a row of each table, an exact and an either row of one
 item type and payment type, and a DefaultSettings row the seed holds as well.
+
+### Accounting preferences and payment gateways
+
+`--set java-acctg-preferences` copies each organization's `party_acctg_preference`; R42 moved MR's own switches to the
+dated policies, none of which Java had, so every Java field stays on the preference and no policy row is made. A
+preference the target installs for the organization (DefaultSettings, which both seed) is taken as that row when every
+field is the same (an empty text is no value), and fails as `installed-preference-differs` when one is not. Java has no
+invoice or order counters on the preference (its entity has them commented out; its numbers come from the sequences
+`java-sequences` raises), so MR's `invoiceLastNumber`, `orderLastNumber` and `invoiceLastRestartDate` stay empty.
+
+`--set java-gateways`, run before the payments, copies `payment_gateway_config` and, where the source has the
+Authorize.Net or PayTrace component, their extension rows (Accounting 6.7 and 7). The login moves to a
+`SystemMessageRemote` under an id made from the configuration's (`JAVA_GR_`): Authorize.Net's transaction URL, login and
+transaction key, PayTrace's host, username and password, each opened with the source settings' `crypt` and sealed again
+by the target as it writes; the configuration names the remote and MR's services of its gateway. The endpoint is MR's
+for the environment Java's host names: Authorize.Net's AIM URL (`test.authorize.net` or `secure.authorize.net`,
+`.../gateway/transact.dll`) becomes the JSON API `https://apitest.authorize.net/xml/v1/request.api` with usage code `T`
+or `https://api.authorize.net/xml/v1/request.api` with `P`, and the webhook's message type and signature of the seed's
+`AuthorizeNetSandbox` remote; PayTrace's `api.sandbox.paytrace.com` or `api.paytrace.com` its base URL with `T` or `P`.
+Another host fails as `gateway_endpoint_unknown`. The options keep Authorize.Net's duplicate window and PayTrace's
+integrator id (opened: no credential in MR); `merchantId`, `publicClientKey`, `validationMode` and the webhook's shared
+secret are entered by an operator. A login that does not open fails alone (`source-decryption`, or `source-key-missing`
+without the key), and its configuration waits; a configuration of either type with no extension row fails as
+`gateway_login_missing`. A configuration the target installs (the test gateways both seed) is the target's own when of
+the same type and Java's row holds no login, and its remote and options are left out (`config-installed`); another type,
+or a Java login over an installed configuration, fails as `installed-config-differs`, so an operator's credentials are
+never dropped unseen.
 
 ### Unit conversions and exchange rates
 
@@ -104,6 +218,27 @@ status than approved, rejected or cancelled (`decision-status-unmapped`), a revi
 (`review-result-unmapped`), and an order or budget of no internal organization, or of two sellers (`owner_unknown`,
 `owner_conflict`), are held for review with what depends on them. The [fixture](approvals-v1.sql) has an order refused
 and then approved, an approval Java invalidated, a decision of an order with two sellers, and an approved budget review.
+
+### Product dimensions and legacy BOMs
+
+`--set java-product-dimensions` writes each Java `ProductDimension` as a `ProductUomDimension` of no market segment
+under an id made from its key (§12 #43): its type is the `UomDimensionType` of the same id (the twelve legacy types are
+the framework's seed, so `ProductDimensionType` is not imported), the value is copied and its unit is the row's `uomId`.
+A row is reconciled with Java's own `product_uom_dimension` rows and the target's for the product and type: the same
+value and unit is excluded (`same-as-uom-dimension`), another fails for review (`dimension-conflict`). A row with no
+value is excluded (`empty-dimension`); a type the target does not have fails (`dimension-type-unmapped`).
+
+`--set java-boms` (with `--owner-as-of`), run after `java-merchandising`, converts the legacy manufacturing BOM rows
+(`ProductAssoc` of type `PatMfgBom`) in effect at the cutoff as `import#LegacyBom` does for one product (M10, #44): a
+draft `ProductBom` of the product's owner organization and method `MAIN`, and a draft consume line for each component
+whose `legacyAssocKey` is the id `java-merchandising` gives the row, so the product's action later passes over it. The
+rows stay as `ProductAssoc` history; a kit's components, other types and rows not in effect are excluded. A product of
+no internal owner or quantity unit, or with a `MAIN` BOM of its organization installed, fails all its lines; a line with
+a missing, foreign or duplicate component, the product itself, a quantity or scrap factor the BOM refuses, dates that are
+not instants (`invalid-bom-row`) or a `ProductAssoc` the target does not hold (`assoc-not-imported`: `java-merchandising`
+failed it, and a line's `legacyAssocKey` must name a row) fails alone and leaves its BOM incomplete (`legacyImportComplete` N, the lines in `legacyImportIssuesJson`), so it is not released
+before a user runs the product's import or acknowledges them. A sequence of 0 or none is 10, as the action reads it. The [fixture](product-measures-v1.sql) has a converted
+dimension, one Java holds already and one in conflict, and a BOM with a clean line, an ended one and a self-reference.
 
 ### Prices
 
@@ -176,25 +311,70 @@ namespace. A missing internal participant excludes only its own projection. Reso
 ambiguous overrides, file ownership, posting direction and multi-account reconciliation
 before proceeding. A bank statement must match the owner's account and leg.
 
-A payment for the orders of several sellers that goes through a gateway moves once for each capture, and the gateway
-responses are not imported yet. One with no capture has no leg (`shared_payment_not_captured`). One that Java
-had collected keeps its books and fails its leg as `shared_capture_not_imported`, so the set stays incomplete until
-the responses are imported. Do not post or deliver such a payment before then.
+The set copies `payment_gateway_response` under its Java ids, scoped by its payment's parties as an application is; a
+response of a payment the source does not hold fails as `response_payment_unknown`. A payment for the orders of several
+sellers that goes through a gateway moves once for each successful capture (`PgoCapture` or `PgoAuthAndCapture` with
+`result_success` Y), as `movements` of PaymentOrganizations.js has it: `capture_leg_out` and `capture_leg_in` give each
+book's leg of each capture, under an id made from the response's key and the role, with the response and the capture's
+amount, and the payment's own legs are excluded as `moves_per_capture`. A payment's captures are checked together before
+any moves: all in its currency (`capture_currency_conflict`), each above zero (`capture_amount_invalid`), together no
+more than its amount (`capture_exceeds_payment`) and all of it once Java took the payment (`capture_amount_conflict`).
+One wrong fails them all and the payment's own leg with the same reason, for review: the payment is never given its
+whole amount. Java posted, filed and reconciled the payment once: one capture takes that posting, file and status,
+several fail as `capture_posting_ambiguous`, the payment's leg too. The captures of a payment Java voided, cancelled or
+declined moved nothing (`captures_of_untaken_payment`), and the payment stays as Java had it. A shared payment with no capture has no leg yet
+(`shared_payment_not_captured`); one that Java took with no capture to show fails as `shared_capture_missing`, never
+given its whole amount. The [capture fixture](captures-v1.sql), over the order fixture (`--orders`), has a payment authorized, captured in two
+and declined once.
 
 The settlement projection includes invoice, payment and application ledger rows and
-their entries in original currencies. Other ledger rows are outside this set. Load
-unrelated ledger references separately. Reversals have reciprocal foreign keys. The
+their entries in original currencies. The others are `java-ledger`'s (below). Reversals have reciprocal foreign keys. The
 operator needs update permission on `AcctgTrans` for a second pass that links the
 previously imported rows only after checking their other values and both references.
 Source stamps are preserved even when unknown. Reconcile both directions in
-`acctg_trans_links`, exclude rows with no reversals and resolve any missing counterpart.
+`acctg_trans_links`, exclude rows with no reversals and resolve any missing counterpart. A transaction's links wait for
+it and for the other one; a reversal of a transaction of the other ledger set (a settlement's reversed by a manual
+entry) fails in both as `reversal_outside_set`, never waits.
 Check the two invoice books against the original and base amounts. The rehearsal
 expects USD 60 outstanding in the seller's books and EUR 54 in the buyer's books
 at the historical 0.9 rate. A restart must yield the same rows without reposting.
 
+### Ledger postings outside settlements
+
+`--set java-ledger`, run after `java-owners`, `java-shipments` and `java-payments`, copies the `acctg_trans` rows that
+name no invoice, payment or application (inventory, shipment, asset, work and manual postings) under their Java ids,
+with their entries, the reversals between them (a second pass, `acctg_trans_links`, as in `java-payments`) and the bank
+statement lines matched to them, which `java-payments` excludes as `outside_settlement`. Each keeps its organization,
+amounts, currencies and dates. A posted transaction whose debits are not its credits fails as `ledger_unbalanced`, and an
+unposted one is imported as the draft it is; one of no internal organization fails as `ledger_organization_unknown`, and
+a row naming a record that is not there as `ledger_reference_unknown` or `ledger_account_unknown`: an issuance, receipt,
+count, shipment or work effort, which a set imports, by the source; an account, asset, account transaction, party,
+journal or product, which `java-copy` imports, by the target. A failed transaction's entries and links wait with it. The
+run's report reconciles the ledger: each organization's months (in the source's database zone), with
+the source's transactions, debits and credits, and the count of unbalanced ones; compare the target's sums of the same
+months. The [ledger fixture](ledger-v1.sql) (`--ledger`) has an issuance posting and its reversal, a draft that does not
+balance and a bank fee with its statement line; the importer's own tests have the transactions that fail.
+
+### Shipments and labels
+
+`--set java-shipments`, run before `java-orders` (whose shipment lines name the shipments' items), copies the shipments,
+their items, contacts, parties, route segments, packages, package contents and package route segments under their Java
+keys. A shipment's work efforts come after `java-owners`, with `--set java-shipment-work`, which fills them into the
+rows already written. Each label a package's route segment holds, outgoing or return, is also one issuance in
+`ShipmentPackageLabel` (Java kept one of each a segment), with the segment's carrier, method and gateway, its tracking,
+gateway ids, file location and date, what the carrier charged in the segment's or shipment's cost currency, and
+`SplRefunded` where the gateway's refund status says it was refunded (`SUCCESS`; a refund pending or refused leaves the
+label issued, and the run counts those); a tracking code with nothing of a label was typed by hand and is no
+issuance (`tracking_by_hand`). The label's image stays on the segment: the import keeps no label file of its own
+(`recordContentId` empty) and never buys a label. The segment and its labels get the one organization of the shipment's
+lines that `java-orders` writes, else of its dispatching and receiving organizations, and none where there are two. The
+[shipment fixture](shipments-v1.sql), over the order fixture (`--orders`, which runs `java-shipments` first), has a
+refunded label, a return tracked by hand and a transfer's return label.
+
 ### Seller orders
 
-The [order fixture](orders-v1.sql) runs `java-orders` before `java-payments`. Seller B
+The [order fixture](orders-v1.sql) runs `java-shipments`, `java-orders` and `java-payments`, with the
+[shipment](shipments-v1.sql) and [capture](captures-v1.sql) fixtures appended. Seller B
 keeps the original order number and the shared authorization. Seller A receives its own
 order and the payment for its part. A USD 10 discount reduces the two sellers' totals
 to USD 36 and USD 54 respectively. The shipment keeps both item sources. The test checks
@@ -422,3 +602,12 @@ has an excluded outcome because its meaning moved to the event. Review `audience
 event's links. Unknown audiences stay internal. Do not promote a whole thread on one participant's evidence.
 Run `python3 plans/data-model-review/import/AssignmentRestart.py target/debug/moqui --notes` for a
 disposable rehearsal including the existing database backfill, interruption, resumption and seed reloads.
+
+### Retired tables
+
+The legacy entities nothing writes leave the MR model ([Unwritten-Legacy](../Unwritten-Legacy.md), R2, R25): 55 tables
+of groups A, B, C and E, from `agreement_addendum` to `work_requirement_fulfillment`, with the earlier K1 retirements.
+No set reads them. The [inventory](inventory.tsv) gives each its source count and its reason (`R2 retired,
+Unwritten-Legacy A`, and so on); `java.py inventory` marks a table with rows `review`, never an empty exclusion, and
+those rows wait for a decision before cutover. The Java snapshot keeps them for recovery. `java-owners` no longer reads
+`return_contact_mech`, `return_system_message` or `budget_scenario_application`.

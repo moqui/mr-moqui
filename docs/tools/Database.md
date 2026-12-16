@@ -701,8 +701,10 @@ row fails for review. A missing historical subject gets a stable historical ID a
 Each set below reads frozen Java tables and writes the converted rows with their period, record or book IDs. Run
 each with its own private journal, in the order of the table, after the target holds what the set's rows refer to.
 A row that fails, or is blocked by a failed row it depends on, keeps a reason in the journal (`outcome`); resolve
-those before enabling writers. The [import rehearsal](../../plans/data-model-review/import/README.md) runs most of
-them against synthetic Java rows, with an interruption and a second clean target.
+those before enabling writers. The [import fixtures](../../plans/data-model-review/import/README.md) run most of
+them against synthetic Java rows, with an interruption and a second clean target, as the acceptance tests of the
+data model review's §9 (`import_evidence::`); [the import rehearsal](#the-import-rehearsal) runs all of them, in order,
+against a frozen Java database.
 
 The sets are one list in the code (`crates/moqui-tools/src/etl/snapshot/registry.rs`): each one's name, what it reads,
 the options it takes, its mapping revision and the function that prepares it. `moqui help import-snapshot` prints it.
@@ -721,12 +723,16 @@ installed row, also one the operator may not view.
 | Set | Java tables | Load first | Reasons to review |
 |---|---|---|---|
 | `java-sequences` | `sequence_value_item` | | `invalid-sequence` |
+| `java-copy` | the 256 tables that kept their shape (the same entity, key and fields: parties, products, accounts, facilities, users, types, statuses, units and the rest; the reviewed list is `copy_tables.rs`, and [the copy](../../plans/data-model-review/import/README.md#the-tables-that-kept-their-shape) says what is left out), each row under its Java key, with Java's encrypted fields opened with the source settings' `crypt` and sealed again by the target; a reference to its own table or to one copied after it filled by a second pass (`<table>_links`) | the seed | `installed-row-differs` (the target installs the key with another value, or MR's seed row differs in a value Java's site may have set: a group's `ipAllowed` or `requireAuthcFactor`, a job's `paused`, a template's addresses), `artifact-group-for-review` (an entity sync names an artifact group the target does not have), `field-not-in-target` (a column MR has no field for holds a value), `secret-not-sealed`, `source-key-missing`, `source-decryption`, `target-key-changed`, `target-entity-missing`; excluded `installed-seed-kept` and `seed-parent-kept` (MR's seed defines the row: types, statuses, flows, units, geography, documents, templates, themes, translations, jobs, payroll tables, groups and permissions; a detail row goes with its parent only where the journal says the parent is the seed's), `no-links`; the remarks count the passwords left out (a hash MR's login does not verify, and every reset password; a password of no type has Java's default conf's, SHA-256), the card security codes left out (PCI DSS) and the accounts that share a username's canonical form |
+| `java-logins` | `user_login_history`, each row under an id made from its Java key (`passwordUsed` is never read) | `java-copy` (accounts, visits) | |
+| `java-agents` | `llm_skill` a person wrote (no source file) as `AgentSkill`, `llm_lesson` as `AgentLesson` (12 [#52](../../plans/Data-Model-Review.md#12-the-smaller-questions)); a file-backed skill the target has with the same body is taken as that row | the seed | `skill-status-unmapped`, `skill-risk-unmapped`, `skill-name-in-target`, `installed-skill-differs`, `lesson-skill-unknown`, `lesson-status-unmapped`; excluded `skill-file-in-target`, `skill-source-file` |
 | `java-grants` | `user_group_member`, `user_group_permission`, their `entity_audit_log` rows | groups, permissions | `conflicting-seed-override`, `missing-seed-override`, `seed-override-differs` |
-| `java-events` | `user_password_history`, `entity_sync_history`, `system_message_error` | accounts, syncs, messages | |
+| `java-events` | `user_password_history`, `entity_sync_history`, `system_message_error` | accounts, syncs, messages | excluded `password-hash-unverifiable` (a password hash MR's login does not verify; one of no type has Java's default conf's, SHA-256, written on the row) |
 | `java-aliases` | `screen_path_alias` | | overlapping redirects (the latest start wins) |
 | `java-party-facts` | `party_badge_scan`, `party_dimension` | parties, badges | |
 | `java-party-points` | `party_geo_point` | parties, geo points | |
 | `java-identifications` | `party_identification`, `asset_identification`, `product_identification`, `product_other_identification` (into `ProductIdentification`, `isOther` Y), each row under an id of its own ([K2](../../plans/Data-Model-Review.md#k2-a-match-dimension-in-the-key)); a party's value opened with the Java key (the source settings' `crypt`) and sealed again under its new id | parties, assets, products, stores, segments | `source-key-missing`, `source-decryption`, `invalid-identification-key`, `identification-owner-missing` |
+| `java-product-dimensions` | `product_dimension` (into `ProductUomDimension`, the type its `UomDimensionType`, no market segment; §12 [#43](../../plans/Data-Model-Review.md#12-the-smaller-questions)), reconciled with `product_uom_dimension` | products, units, the dimension types' seed | `dimension-conflict` (Java or the target has another value or unit for the product and type), `dimension-type-unmapped`; excluded `same-as-uom-dimension`, `empty-dimension` |
 | `java-classifications` | `party_classification_appl` | parties, `party_classification` | `missing-classification`, `invalid-period`, `overlapping-classifications` |
 | `java-party-contacts` | `party_contact_mech` | parties, contact mechanisms | `review-contact-consent` (a solicitation grant not verified), `missing-installed-contact`, `seed-override-differs` (the installed row a first target matched is not the one here) |
 | `java-contact-consent` | `party_contact_mech` (with `contact_mech`'s kinds) | `java-party-contacts` | `review-contact-consent` (a `Y`, never a grant), `missing-contact-mechanism` |
@@ -734,6 +740,7 @@ installed row, also one the operator may not view.
 | `java-catalog-links` | `product_category_member`, `product_category_rollup`, `product_feature_group_appl`, `product_category_feat_grp_appl` | categories, products, features | overlapping periods, ancestry cycles |
 | `java-store-links` | `product_store_party`, `product_store_facility`, `product_store_group_member`, `product_store_group_party`, `product_party`, `product_feature_appl`, `product_subscription_resource` | stores, store groups, products, parties | overlapping periods |
 | `java-merchandising` | `product_assoc`, `product_store_category`, `product_store_product` | stores, categories, products | overlapping periods |
+| `java-boms` (`--owner-as-of`) | `product_assoc`'s manufacturing BOM rows in effect at the cutoff (with `product`), each product's as one draft `ProductBom` of its owner organization and method `MAIN` with a draft line per component ([M10](../../plans/Data-Model-Review.md#m10-legacy-entities-beside-new-ones-and-legacy-entities-nothing-writes), #44); the rows stay as `ProductAssoc` history | products, internal organizations, units, `java-merchandising` | `bom-owner-unknown`, `bom-exists`, `quantity-unit-missing`, `product-missing`, and a line's `component-missing`, `component-not-available`, `self-component`, `duplicate-component`, `invalid-quantity`, `invalid-scrap-factor`, `invalid-bom-row` (dates that are not instants), `assoc-not-imported` (its `ProductAssoc` failed in `java-merchandising`) (the product's action, `import#LegacyBom`, takes these) |
 | `java-store-policies` | `product_store_setting`, `product_store_email` | stores, email templates | |
 | `java-prices` | `product_price`, `product_price_modify`, `product_price_modify_parameter` | products, stores, parties and roles, agreements, registered services | `review-public-price` and the other [prices the rules refuse](../../plans/data-model-review/import/README.md#prices), `overlapping-prices` |
 | `java-work-links` | `work_effort_assoc` (recurrence exceptions to `WorkEffortRecurrenceInstance`) | work efforts | conflicting dependencies |
@@ -742,16 +749,22 @@ installed row, also one the operator may not view.
 | `java-people` | People's dated tables, among them `employment_leave`, `employment_pay_history`, `employment_pay_detail`, `empl_position_class_skill`, `payroll_garnish_min_wage` | employments, geographies, payroll period types | `conflicting-wage-table`, `missing-wage-table` |
 | `java-business-roles` | `request_party`, `requirement_party`, `sales_opportunity_party`, `gl_account_category_member`, `tax_authority_party` | requests, requirements, deals, accounts, tax authorities | overlapping roles |
 | `java-marketing` | `marketing_campaign` (its `organizationPartyId` from its `MarketingOrganization` rows, which stay as history; 12 #48), `contact_list_party`, `marketing_campaign_party`, `market_segment_party`, `contact_list_email`, `tracking_code_visit` | lists, parties, segments, templates, tracking codes | `campaign-owner-ambiguous` (two organizations' periods overlap; else the latest period's), `invalid-template-period`, `overlapping-template-bindings`, `conflicting-template-categories` |
+| `java-acctg-preferences` | `party_acctg_preference` (Java's fields are all still the preference's; R42's policies hold only switches Java had not) | organizations, journals, settlement terms, payment methods | `installed-preference-differs` (the target installs the organization's with another field) |
 | `java-ledger-config` | `invoice_type_trans_type`, `item_type_gl_account`, `payment_instrument_gl_account`, `payment_type_gl_account`, `tax_authority_gl_account`, `variance_reason_gl_account` | organizations, accounts, tax authorities, enumerations | `invalid-mapping-key`, `installed-mapping-differs` (the target holds a row of the organization and dimensions with other accounts) |
 | `java-rates` | `uom_conversion` | units | `invalid-rate` (a factor that is lost at 12 places, has more than 16 whole digits or is not a number), `installed-rate-differs` (the target installs the conversion's id converting otherwise) |
+| `java-gateways` | `payment_gateway_config` (MR's services for Authorize.Net and PayTrace), `payment_gateway_authorize_net` and `payment_gateway_pay_trace` where the source has them: the login to a `SystemMessageRemote` the configuration names (`sendUrl`, `username`, `password`), opened with the source settings' `crypt` and sealed by the target; the duplicate window and the integrator id on the options ([Accounting 7](../../plans/data-model-review/Accounting.md#7-the-migration-map)) | the seeded gateway types | `source-key-missing`, `source-decryption`, `gateway_endpoint_unknown` (a host of neither the sandbox nor production), `gateway_login_missing`, `installed-config-differs` (the target installs the id as another type, or Java has a login for it; one of the same type with none is the target's own, `config-installed` for its remote and options) |
 | `java-invoices` | `invoice`, `invoice_item`, `invoice_party` and each side's book | parties, master data | `no_book`, `invoice_history_conflict` |
+| `java-shipments` | `shipment` (its three work efforts left to `java-shipment-work`), `shipment_item`, `shipment_contact_mech`, `shipment_party`, `shipment_route_segment`, `shipment_package`, `shipment_package_content`, `shipment_package_route_seg` (with the organization of the shipment's lines, else of its operators, as `refreshEvidence` sets it), and each label a segment holds as a `ShipmentPackageLabel` issuance of its direction (refunded where the gateway's refund status is a success; a refund pending or refused stays issued and is counted) | parties, stores, products, facilities, carriers, gateway configurations, box types | a row of a missing shipment, package or segment (`blocked`), `route_segment_unknown`; excluded `tracking_by_hand` (a tracking code with no label), `no_label` |
 | `java-orders` | the order header (a base's cadence, last order and auto-invoice to `OrderRecurrence`, on the order that keeps the Java id; K5; a base split by seller fails its other orders' recurrence, `recurrence_seller_split`), parts, items and children, `order_item_billing`, `shipment_item_source`, `order_content` | parties, stores, products, facilities, invoices | `order_scope_conflict`, `order_amount_conflict`, `order_amount_overflow`, `item_reference_ambiguous`, `not_order_linked` |
 | `java-owners` (`--owner-as-of`) | requests, requirements, work efforts, returns, budgets, tax statements, counts, asset issuances, receipts and details, subscriptions, product reviews | everything they name, `java-orders` | `owner_unknown`, `owner_conflict`, `inventory_facility_conflict` |
+| `java-shipment-work` | `shipment`'s `ship_work_effort_id`, `receive_work_effort_id`, `assembly_work_effort_id`, filled into the rows `java-shipments` wrote | `java-shipments`, `java-owners` | excluded `no_work_effort` |
 | `java-approvals` | `order_decision` (with `order_decision_reason`), `budget_review`, as approvals ([M5](../../plans/Data-Model-Review.md#m5-one-approval-model-mantleapproval-q4-r4-r14)) | parties, `java-orders`, `java-owners` | `decision-status-unmapped`, `review-result-unmapped`, `owner_unknown`, `owner_conflict` |
-| `java-payments` | `payment`, `payment_application`, `payment_method_trans`, the settlement `acctg_trans` and entries | accounts, methods, invoices, `java-orders` | `seller_billing_unknown`, `seller_billing_conflict`, `shared_capture_not_imported` |
+| `java-payments` | `payment`, `payment_application`, `payment_gateway_response` (scoped by its payment's parties), `payment_method_trans`, the settlement `acctg_trans` and entries; a payment for several sellers' orders through a gateway moves once for each successful capture, a `PaymentLeg` of each book with the capture's response and amount | accounts, methods, gateway configurations, invoices, `java-orders` | `seller_billing_unknown`, `seller_billing_conflict`, `response_payment_unknown`, `shared_capture_missing` (Java took it and has no capture), `capture_exceeds_payment`, `capture_amount_conflict` (a taken payment's captures are not all of it), `capture_currency_conflict`, `capture_amount_invalid`, `capture_posting_ambiguous` (its one posting, file or reconciliation and several captures), each failing all of the payment's captures and its own leg; excluded `moves_per_capture`, `captures_of_untaken_payment` (a voided, cancelled or declined payment), `shared_payment_not_captured`, `not_a_capture`, `outside_settlement` |
+| `java-ledger` | the `acctg_trans` of no invoice, payment or application (inventory, shipment, asset, work, manual), their entries and reversals (`acctg_trans_links`), and the `payment_method_trans` matched to them; the report gives each organization's months (in the source's database zone): transactions, debits, credits | organizations, accounts, products, `java-owners`, `java-shipments`, `java-payments` | `ledger_unbalanced` (a posted transaction's debits are not its credits; an unposted one is imported as the draft it is, and counted), `ledger_organization_unknown`, `ledger_reference_unknown` (an issuance, receipt, count, shipment or work effort the source does not hold, or an asset, account transaction, party, journal or product the target does not), `ledger_account_unknown`, `ledger_transaction_unknown`, `reversal_conflict`, `reversal_outside_set`; excluded `in_settlement` |
 | `java-files` | `db_resource`, `db_resource_file`, `db_resource_file_history` | the users of the versions | a path that is not usable or is taken, `installed-file-differs`, `review-difference-version` |
 | `java-content` (`--owner-as-of`, `--content-index`) | `invoice_content`, `payment_content`, `payment_method_content`, `agreement_content`, `request_content`, `facility_content`, `communication_event_content`, `asset_maintenance_content`, `party_content` | the records and users, `java-files` | each file's evidence status (`missing`, `unverified`, `mismatch`), `stored_file_not_imported`, `owner_conflict`, `slot_file_differs`, `slot_file_mismatch`, `slot_key_invalid` |
 | `java-notes` | `party_note`, `order_note`, `request_note`, `work_effort_note`, `facility_note`, `marketing_campaign_note`, and the audience of existing events | accounts, parties, requests, work, orders, facilities, campaigns | each event's `audienceReviewCode` |
+| `java-copy-late` (`--key-maps`) | the 32 copied tables that are detail of the records of the sets above (work effort, order, invoice, request and shipment links, messages and categories), and the references of `java-copy`'s rows to those records (`<table>_later`, filling only an empty field) in the rows `java-copy`'s journal, in the directory `--key-maps` names, says it wrote | every set above | as `java-copy`'s; a row `java-copy` refused or holds waits for it (`blocked`), one it left out is excluded (`row-not-copied`) |
 | `java-audit` (`--key-maps`) | the other `entity_audit_log` rows | every set above, whole in this target | a row of a set that is not whole or of a record that is held (`blocked`), `source-decryption`, `review-grant-entity-name` |
 
 An order split by seller must add up to Java's grand total, so `java-orders` rounds as Java did: each line to 2
@@ -759,7 +772,7 @@ digits and each part to its currency. Its lead is the seller the live payments w
 when none is live. `java-owners`, `java-payments` and `java-notes` read the same split.
 
 `--owner-as-of` is the frozen source's instant (UTC epoch milliseconds) and is part of the journal; keep it on
-resume. `--content-index` names the private index of the copied files; see the rehearsal's record files section.
+resume. `java-boms` converts the BOM lines in effect at it. `--content-index` names the private index of the copied files; see the rehearsal's record files section.
 
 **The audit log** comes last. `--key-maps` names the directory of the other sets' journals, which say where each record
 went, and each row gets its record's new key, with the old one in `originalKeyJson`. The rows of a record that kept its
@@ -778,7 +791,9 @@ WHERE pk_primary_value LIKE 'JH%' OR pk_primary_value LIKE 'JM%' GROUP BY 1, 2, 
 A verification code is never copied: its rows have `_VALUE_NOT_IMPORTED_` where there was a value. An encrypted field's
 copies are opened with the source's key, which the source settings must give, and sealed for their new row. Java kept the
 first 4000 characters of a value, so a longer encrypted one is `_ENCRYPTED_VALUE_NOT_KEPT_:4000`. The other values are
-Java's text, where a date and time is in epoch milliseconds. The grants' rows are imported by `java-grants`.
+Java's text, where a date and time is in epoch milliseconds. The grants' rows are imported by `java-grants`. A shipment
+label imported as a `ShipmentPackageLabel` has no history of its own: Java's history of the label fields stays with the
+package's route segment, which kept its key.
 
 ### Run the fixture
 
@@ -818,8 +833,13 @@ Java's text, where a date and time is in epoch milliseconds. The grants' rows ar
 3. Save the source settings privately outside both databases, with mode `0600` on Unix. Replace the example
    values with the frozen source's identity and credentials. The identity should bind to an independently
    verified dump digest. The CLI checks it against the settings and journal. It reads the live frozen database
-   and does not calculate a dump digest itself. `time_zone` and `server_time_zone` are Java's, and only UTC is taken
-   ([the source's time zone](../../plans/data-model-review/import/README.md#the-sources-time-zone)). The optional TLS fields are `ssl_mode` and `ssl_root_cert`.
+   and does not calculate a dump digest itself. `time_zone` and `server_time_zone` are Java's
+   ([the source's time zone](../../plans/data-model-review/import/README.md#the-sources-time-zone)), as IANA names: the
+   columns that keep no zone are read as instants in the first, the audit log's printed keys in the second, and the
+   rows of an autumn's repeated hour are counted in the output.
+   The optional TLS fields are `ssl_mode` and `ssl_root_cert`. The optional `password_hash_type` is the hash type of
+   Java's passwords (its conf's `password@encrypt-hash-type`) when it is not Java's default `SHA-256`, written on each
+   imported password; MR verifies `SHA-256`, `SHA-1` (`SHA`) and `argon2`, and another is refused by name.
 
    ```json
    {"snapshot":"fixture-001","db_type":"postgres","host":"127.0.0.1","port":5432,
@@ -851,6 +871,80 @@ Each target has separate `checkpoint` and `outcome` records. A new seeded target
 to recover the assigned IDs. Each mapping's source count must match its outcomes. Only `written` and
 `excluded` are final. Review exclusions, correct target dependencies and resume any `failed`, `blocked`
 or interrupted rows. Do not edit the frozen source or skip over errors by creating a new journal.
+
+### The import rehearsal
+
+`./moq import-rehearsal` rehearses the whole import of a Java database before a cutover ([§9 step
+9](../../plans/Data-Model-Review.md#9-next-steps)), with `plans/data-model-review/import/Rehearsal.py`. It reads the
+source once and never writes it:
+
+1. **Freeze.** `pg_dump -Fc` of the database the settings name (or, with `--dump`, a dump made before; with
+   `--empty-schema ../moqui`, the empty Java schema of that checkout, `JavaSchema.py`). The instant taken just before the
+   dump starts is the `--owner-as-of` of the sets that take one, unless the settings give one. The dump's SHA-256, with
+   each `--fixture`'s text, is the snapshot's identity. TLS is libpq's: `ssl_mode` and `ssl_root_cert` (or `PGSSLMODE`,
+   `PGSSLROOTCERT`), `verify-full` by default when the host is not this machine; the password goes to `pg_dump` in a
+   private passfile, removed after.
+2. **A private copy.** The dump is restored into a PostgreSQL cluster of the work directory on a loopback port, read
+   only, with a reader account of its own. The columns' attribute options are left out (an extension of the source
+   server may give its own, such as `pg_attver`, which another server refuses with the table). `--fixture FILE` runs SQL
+   into the copy after the restore: the rows of a test.
+3. **Two targets.** The first is a runtime of the work directory with the components (`--components`; default `base`,
+   `dev` and every component of `addon`), loaded with the seed, seed-initial and install data, a synthetic operator in
+   `ADMIN` with every entity's access, and each `--load` file: what a site gives the target beyond its seed and the sets
+   (`java-copy` brings the parties, products, accounts and the other tables that kept their shape). The second is a copy of the first's database and seal, its `moqui` database
+   made again from itself so it has an oid, and so a target id, of its own: the two start alike, stamps and all.
+4. **The sets.** Every set of the registry (`registry.rs`) in its order, but `fixture` and `java-proof` (`--sets` for a
+   few), each with its own journal in the key maps (`--maps`, kept between rehearsals of one snapshot), `--key-maps` for
+   `java-audit` and the content index for `java-content`. On the first target each set stops after its first page
+   (`--interrupt-after-page 1`) and resumes; on the second it runs straight with the same key maps. A set with rows held
+   for review ends incomplete and the next one runs; an interrupted or resumed run that fails fails the rehearsal.
+5. **Compare and reconcile.** Each table's rows on the two targets, every column but a blob's random storage key, and
+   not the operator's account: an order-independent digest of each row in constant memory. Each set's outcomes on both;
+   one more seed load on each (compared without the stamps it gives); the projections below on the source, on the
+   targets after their seed and after the import.
+
+The work directory (`target/import-rehearsal/<time>/` or `--dir`, mode 0700) keeps the dump, both targets, every
+command's log and the journals; the source copy and its settings (`source/`, `source.json`) are removed at the end,
+unless `--keep`. `report.md` gives the elapsed time of the whole and of each phase, the peak database space (the source
+copy, the key maps and both targets), the restart time (the resumed runs after each interruption), each set's run on
+both targets with its outcomes by state, the sets that were not interrupted though a table of theirs has more than a
+page, the rows held for review by reason, the comparison of the two targets, the reconciliation of the audit history,
+the active grants by group (where the target has fewer than the source), the user accounts, each organization's posted
+ledger (transactions, debits, credits), the invoices and payments by currency with their open amounts and each
+organization's book of them, the source's extensions (its tables and columns that the stock Java schema of
+`JavaSchema.py` does not have, and stock columns it lacks), and every source table's disposition by the
+[inventory](../../plans/data-model-review/import/inventory.tsv)'s rule (`dispositions.py`): its rows, `copy`, `mapped`,
+`convert`, `exclude` or `review` (a retired table with rows, or a table the inventory does not know), and for each set
+that reads it the outcomes of its route mapping and the rows it leaves unaccounted for. A table two sets read (the
+ledger's of `java-payments` and `java-ledger`, `product_assoc` of `java-merchandising` and `java-boms`) is covered by
+the one that takes it whole; the other's exclusions are its own. `result.json` holds the same. The command exits 1 when
+a set's run fails or the two targets differ; rows held for review are reported, not failed. It refuses a binary that is
+not of this checkout's version or is older than its last Rust change (`MOQUI_ALLOW_STALE_BINARY=1` runs it with a
+warning).
+
+The source's settings come from a private file (`--settings`, mode 0600) or the environment, never the command line.
+The file is JSON or `NAME=value` lines; what it leaves out comes from the environment:
+
+| Setting (JSON) | Environment | |
+|---|---|---|
+| `host`, `port`, `database`, `user`, `password` | `PGHOST`, `PGPORT`, `PGDATABASE`, `PGUSER`, `PGPASSWORD` (or `PGPASSFILE`) | the Java database, read by `pg_dump` |
+| `ssl_mode`, `ssl_root_cert` | `PGSSLMODE`, `PGSSLROOTCERT` (and libpq's other `PGSSL*`, `PGSERVICE`) | TLS to it; `verify-full` when the host is not this machine |
+| `time_zone`, `server_time_zone` | `JAVA_TIME_ZONE`, `JAVA_SERVER_TIME_ZONE` | required: Java's zones ([the source's time zone](../../plans/data-model-review/import/README.md#the-sources-time-zone)) |
+| `crypt` (`pass`, `salt`, `iterations`, `algorithm`) | `JAVA_CRYPT_PASS`, `_SALT`, `_ITERATIONS`, `_ALGORITHM` | Java's `entity_ds_crypt_*`, for the encrypted fields; the last three default to Java's |
+| `owner_as_of` | `JAVA_OWNER_AS_OF` | the frozen instant, UTC epoch milliseconds |
+| `content_index` | `JAVA_CONTENT_INDEX` | the private index of the copied files (the import README's record files) |
+
+```sh
+./moq import-rehearsal --empty-schema ../moqui            # the whole pipeline on the empty Java schema
+./moq import-rehearsal --settings ~/private/java-source.env --nobuild
+./moq import-rehearsal --dump target/import-rehearsal/<time>/source.dump --settings ~/private/java-source.env \
+    --maps target/import-rehearsal/<time>/maps --load ~/private/masters.xml
+```
+
+Run it on a machine that holds the data (the work directory is a full copy of the source, twice over in the targets),
+and keep the work directory private. On a Java database with data, `java-copy` runs first and brings what the other
+sets' rows name, so a row fails as `target-write-refused` where what it names failed there (the copy's own reasons) or
+is in a table no set reads (the inventory's exclusions), and the report counts them.
 
 ## Database
 

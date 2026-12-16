@@ -1133,12 +1133,15 @@ its own version:
   versions (the framework, the app crates, each `component.xml` and its `depends-on`, `addons.xml`); the licenses
   (each repository's, cargo deny's licenses, bans and sources, and every crate of the locks and library of the
   components' `MANIFEST.json` by the Contribution Policy: permissive or weak copyleft, never GPL or AGPL); and each
-  repository's `ReleaseNotes.md` section for its version. Needs cargo-deny.
-- `./moq release-test` runs steps 1 to 4 and 6 below, with the source archive and its offline check, and writes
+  repository's `ReleaseNotes.md` section for its version, then the entity compatibility of step 3 below as the
+  report's last section. Needs cargo-deny.
+- `./moq release-test` runs steps 1 to 5 and 7 below, with the source archive and its offline check, and writes
   `release-test-<version>.md`: the security proofs first (the ASVS proofs of `test/proofs`, the clients' MASVS tests),
   then each step's result, time and counts, each failure with its message and log, the budget lines, the steps not run
   and why, and the archives' SHA-256. Each step's log, JUnit and test-client output stay under
   `target/release-test/<version>-<time>/`. It runs the acceptance suite, so it takes hours; `--skip` leaves steps out.
+  `--prior-binary <file>` (the prior release's `moqui`, with `--prior-ref` for its source when it is not `v<its
+  version>`) adds the old writers of step 3.
 
 Each fails (exit 1) on a failed check and writes its report either way. The steps, on a clean tree, every repository
 at the release's commits (`./moq git-status`; `./moq component-get` for the components `addons.xml` names), in this
@@ -1146,22 +1149,64 @@ order:
 
 1. The lints of the whole tree: `cargo lint`, `cargo lint-min`, `scripts/check-packages.sh`.
 2. The whole regression suite: `./moq test-all` (`./moq test-framework`, then `./moq test-apps`).
-3. Every acceptance test: `./moq accept-all --junit <dir>`, the component suites and the Rust ignored and opt-in tests
-   (`gate3`, `gate3_browser`, `client_browser`, `tui_screens`, `cargo test-slow`'s modules). A test that fails on two runs
-   in a row is fixed or deleted before the release.
-4. The client apps that ship with it: the desktop and mobile tests and `scripts/check-android.sh` (their READMEs), and
+3. Mixed versions ([Entity compatibility](#entity-compatibility)): `./moq compat-check`, the model against each frozen
+   release's, and `./moq old-writers --prior <file>`, the prior release's binary writing beside this one.
+4. Every acceptance test: `./moq accept-all --junit <dir>`, the component suites and the Rust ignored and opt-in tests
+   (`gate3`, `gate3_browser`, `client_browser`, `tui_screens`, `cargo test-slow`'s modules, the import evidence). A test
+   that fails on two runs in a row is fixed or deleted before the release.
+5. The client apps that ship with it: the desktop and mobile tests and `scripts/check-android.sh` (their READMEs), and
    the soak tests their plans name for a release.
-5. Optionally, load: the load scripts of the components that have them (`./moq test-load <component> --script <Name>`)
+6. Optionally, load: the load scripts of the components that have them (`./moq test-load <component> --script <Name>`)
    against a release build with production-like data ([Load-Runner](tools/Load-Runner.md)), compared with the last
    release's results.
-6. The release build and archive, as CI's `release` pipeline makes them: `./moq build --release`, `./moq archive
+7. The release build and archive, as CI's `release` pipeline makes them: `./moq build --release`, `./moq archive
    --ml-helper-downloads` (the helpers' downloads beside it, [The ML helpers](#the-ml-helpers)), and `moqui embedded
    checksum` for the parts built in ([Run-Deploy](Run-Deploy.md)). A release's helper has candle's Vulkan, so on Linux
    and Windows `./moq release-test` refuses to start without a `glslc`, with how to install one (`--skip
    build` runs the rest), as `./moq archive` refuses a helper built without it.
-7. For an upgrade, the target runtime's conf: boot it once (a conf with a retired `default-property` or a `${}` in an
+8. For an upgrade, the target runtime's conf: boot it once (a conf with a retired `default-property` or a `${}` in an
    attribute refuses to start, naming each), and check its names with `moqui conf env`
    ([Run-Deploy, Settings and the environment](Run-Deploy.md#settings-and-the-environment)).
+
+### Entity compatibility
+
+From 0.1.0 on, a member on the prior release keeps writing beside one on the new release, so the model changes only in
+the ways [§2 of the data model review](../plans/Data-Model-Review.md#2-the-rule-to-hold-after-010) calls safe (F2). The
+model of each release is frozen at its release in `compatibility/<version>/`: `framework.json` (the components of
+`base` and `dev`) and `apps.json` (with the add-ons `addons.xml` names), written by `moqui lint --entities --snapshot`
+and never changed after. A snapshot keeps the logical model once (each entity's storage, ordered key, fields with
+their types and required marks, indexes and relationships) and, for each of postgres, mysql8 and mysql, the SQL type of
+each dictionary type and the options that make its tables (storage, naming, indexes, foreign keys), so a changed type
+map or option is caught as well as a changed definition. It is compact JSON, one entity a line, and `apps.json` names
+`framework.json` as its base and holds only the entities that differ from it (the add-ons' own, and the framework
+entities they extend).
+
+- **The check.** `./moq compat-check` compares the model with each snapshot there (`moqui lint --entities --compare`),
+  each set on a disposable runtime under `target/compat/` (for `apps.json`, of the add-ons it names, each of which must
+  be checked out). It fails on a changed key, type, column, storage or dialect option, a removed entity, field or index,
+  a new required field, a new unique index, or a new foreign key on an existing table, and lists a new plain index for
+  review: on a large table its release notes give it as SQL to run beforehand with `CONCURRENTLY`. With no snapshot it
+  says `no snapshot yet` and passes until a release is made: once a `v*` tag exists, or the version is past 0.1.0, it
+  fails. It runs in `./moq release-test` and `./moq release-audit`, and in CI: the `check` pipeline's framework job for
+  the framework set and the `main` pipeline, which gets the add-ons, for both (`ci.xml`). A version's directory stays
+  while its members may still write beside a newer one; removing it ends that support.
+- **The freeze.** At the release, in the release tree after `./moq component-get` and before the tags
+  ([Releasing](#releasing), step 2): `./moq compat-check --freeze <version>` writes `framework.json`, then `apps.json` of
+  the add-ons `addons.xml` names (one that is not checked out refuses it), and they are committed with the version. It
+  refuses to write a version that is there.
+- **The old writers.** A structural comparison does not show behavior. `./moq old-writers --prior <file>` runs the prior
+  release's binary on a disposable database it makes from its own framework and application components (its tag,
+  `v<version>`, or `--prior-ref`, in this repository and each add-on's; `--apps` chooses them), upgrades it with this
+  binary, has the prior one insert and update rows of a probe entity that gained a field and a deprecation, saves and
+  restores the result, then has this binary load its seed data and the prior one load its own again into the upgraded
+  tables (`plans/data-model-review/compatibility.py`). Without `--prior` it does nothing; `./moq release-test
+  --prior-binary <file>` runs it, and fails without one once `compatibility/` holds an earlier release.
+- **The import evidence** of §9 ([The two suites](#the-two-suites), Rust) runs in `./moq release-test` with
+  `MOQUI_REQUIRE_IMPORT_EVIDENCE=1`: a test that lacks what it needs (a Java checkout at `../moqui` or
+  `MOQUI_JAVA_CHECKOUT` for the empty Java schema; the Docker Java source of `import/java.py` for
+  `clean_import_restart`; the prior release's `moqui` in `MOQUI_PRIOR_RELEASE_BINARY` for the old writers) fails there
+  rather than printing `SKIPPED:`. The tests take the binary the suites built (`MOQUI_TEST_BINARY`), and the scripts
+  refuse one of another version or older than the checkout's last Rust change.
 
 ### Releasing
 
@@ -1174,7 +1219,8 @@ Addendum 2), with the commands for each step:
    (`## Release <version>`), every incompatible change with its migration notes first.
 2. **The versions**, once it is approved: `./moq release-version <version>` (`--check` first) sets the framework's, the
    app crates', each component's, their `depends-on` and `addons.xml`'s; `./moq release-version <version> <component>`
-   a component released on its own. Commit them in each repository just before tagging.
+   a component released on its own. `./moq compat-check --freeze <version>` freezes the release's model
+   ([Entity compatibility](#entity-compatibility)). Commit them in each repository just before tagging.
 3. **The tags**: `./moq git fetch`, then `./moq release-tag --push` tags `v<version>` in each repository at that version,
    with its release notes section as the message, and for a major or minor release makes `release<major>.<minor>`
    there. It refuses unless the version checks pass and each of those repositories is clean, on its default branch
@@ -1267,7 +1313,13 @@ Acceptance tests can be deleted freely, since nothing depends on them.
   screen in the terminal); a new module of them is added there
   and here; moqui-core's sweep of screen generation on both script engines; and moqui-host's voice agent on `local:`
   and the assistant's name heard through the real speech models, `rtc::agent::tests::acceptance_*`, each run in a
-  process of its own since the engine is registered once a process, and skipped without the models) or opt-in `[[test]]`s (`gate3`, `gate3_browser`, `client_browser`, `tui_screens`). `./moq accept-all` runs them, and no
+  process of its own since the engine is registered once a process, and skipped without the models; and the import
+  evidence of [the data model review's §9](../plans/Data-Model-Review.md#9-next-steps), `clean_import_restart` (step 3)
+  and `import_evidence::step4_*` to `step9_*` in moqui-host's `it` binary, one test a step, each naming what it shows:
+  the fixtures of `plans/data-model-review/import/AssignmentRestart.py` interrupted and resumed against a clean target,
+  the full rehearsal on the empty Java schema, and the old writers; each says what it lacks and passes without its
+  Java checkout (`../moqui`), Java source or prior release, printing `SKIPPED:` and why, except in `./moq release-test`
+  ([Entity compatibility](#entity-compatibility))) or opt-in `[[test]]`s (`gate3`, `gate3_browser`, `client_browser`, `tui_screens`). `./moq accept-all` runs them, and no
   regression command does.
 - **Who runs it.** `./moq accept-all` on a schedule (nightly, or weekly while it is long) and before a release, with
   `--junit` for a dated summary. An agent runs an acceptance test only when the user asks, or when it adds or changes

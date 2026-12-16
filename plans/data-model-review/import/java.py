@@ -11,6 +11,8 @@ import sys
 import time
 from pathlib import Path
 
+from dispositions import classify
+
 if len(sys.argv) != 2 or sys.argv[1] not in {"init", "seed", "query", "stop", "fixtures", "freeze", "inventory"}:
     sys.exit("Usage: java.py init|seed|fixtures|freeze|inventory|query|stop")
 
@@ -192,79 +194,6 @@ elif sys.argv[1] == "inventory":
         JOIN pg_attribute a ON a.attrelid=t.oid AND a.attnum=k.attnum
         WHERE c.contype='p' AND t.relnamespace='public'::regnamespace GROUP BY t.relname""").splitlines()
     )
-    # Retired dated associations (K1, R2). Never treat a populated site table as an empty exclusion.
-    retired = {
-        "asset_standard_cost",
-        "billing_account_party",
-        "empl_class_responsibility",
-        "empl_position_responsibility",
-        "financial_account_party",
-        "gl_account_party",
-        "gl_budget_xref",
-        "market_interest",
-        "party_carrier_account",
-        "product_category_party",
-        "product_work_effort",
-        "subscription_delivery",
-        "tax_authority_assoc",
-    }
-    dispositions = {
-        "user_group_member": (
-            "convert",
-            "userGroupMemberId",
-            "ProofGroup / ProofExternal periods, referenced by entity_audit_log",
-        ),
-        "user_group_permission": (
-            "convert",
-            "userGroupPermissionId",
-            "ProofGroup / PROOF_READ and the ADMIN_PASSWORD seed override",
-        ),
-        "user_login_history": (
-            "convert",
-            "userLoginHistoryId",
-            "ProofExternal only, omit passwordUsed, no visits",
-        ),
-        "user_authc_factor": ("convert", "factorId", "ProofFactor only, rekey and reseal factorOption"),
-        "entity_audit_log": (
-            "convert",
-            "auditHistorySeqId",
-            "--set java-grants for the grants, then --set java-audit",
-        ),
-        "user_group": ("exclude", "-", "Reference data supplied by the target seed and the ProofGroup repair"),
-    }
-    # the tables the import sets convert, each with its set (docs/tools/Database.md, The Java import sets)
-    mapped = {
-        "java-events": ["user_password_history", "entity_sync_history", "system_message_error"],
-        "java-aliases": ["screen_path_alias"],
-        "java-party-facts": ["party_badge_scan", "party_dimension"],
-        "java-party-points": ["party_geo_point"],
-        "java-identifications": ["party_identification", "asset_identification", "product_identification", "product_other_identification"],
-        "java-classifications": ["party_classification_appl"],
-        "java-party-contacts": ["party_contact_mech"],
-        "java-facility-links": ["facility_contact_mech", "facility_group_member", "facility_party"],
-        "java-catalog-links": ["product_category_member", "product_category_rollup", "product_feature_group_appl", "product_category_feat_grp_appl"],
-        "java-store-links": ["product_store_party", "product_store_facility", "product_store_group_member", "product_store_group_party", "product_party", "product_feature_appl", "product_subscription_resource"],
-        "java-merchandising": ["product_assoc", "product_store_category", "product_store_product"],
-        "java-store-policies": ["product_store_setting", "product_store_email"],
-        "java-work-links": ["work_effort_assoc"],
-        "java-work-assignments": ["work_effort_party", "work_effort_asset_assign", "work_effort_contact_mech", "work_effort_product"],
-        "java-asset-links": ["asset_party_assignment", "asset_pool_party", "asset_pool_store", "asset_meter"],
-        "java-people": ["employment_leave", "employment_pay_history", "employment_pay_detail", "empl_position_class_skill", "payroll_garnish_min_wage"],
-        "java-business-roles": ["request_party", "requirement_party", "sales_opportunity_party", "gl_account_category_member", "tax_authority_party"],
-        "java-marketing": ["marketing_campaign", "contact_list_party", "marketing_campaign_party", "market_segment_party", "contact_list_email", "tracking_code_visit"],
-        "java-orders": ["order_header", "order_part", "order_item", "order_part_contact_mech", "order_part_party", "order_part_term", "order_item_party", "order_item_work_effort", "order_item_billing", "shipment_item_source", "order_content"],
-        "java-owners": ["request", "requirement", "work_effort", "return_header", "return_item", "return_item_billing", "return_contact_mech", "return_system_message", "budget", "budget_item", "budget_item_detail", "budget_party", "budget_revision", "budget_revision_impact", "budget_scenario_application", "tax_statement", "physical_inventory", "physical_inventory_count", "asset_issuance", "asset_receipt", "asset_detail", "subscription", "product_review"],
-        "java-approvals": ["order_decision", "order_decision_reason", "budget_review"],
-        "java-invoices": ["invoice", "invoice_item", "invoice_party"],
-        "java-payments": ["payment", "payment_application", "payment_method_trans", "acctg_trans", "acctg_trans_entry"],
-        "java-sequences": ["sequence_value_item"],
-        "java-prices": ["product_price", "product_price_modify", "product_price_modify_parameter"],
-        "java-ledger-config": ["invoice_type_trans_type", "item_type_gl_account", "payment_instrument_gl_account", "payment_type_gl_account", "tax_authority_gl_account", "variance_reason_gl_account"],
-        "java-files": ["db_resource", "db_resource_file", "db_resource_file_history"],
-        "java-content": ["invoice_content", "payment_content", "payment_method_content", "agreement_content", "request_content", "facility_content", "communication_event_content", "asset_maintenance_content", "party_content"],
-        "java-notes": ["party_note", "order_note", "request_note", "work_effort_note", "facility_note", "marketing_campaign_note"],
-    }
-    mapped = {table: name for name, tables in mapped.items() for table in tables}
     unknown = set(counts) - entity.keys()
     if unknown:
         raise ValueError(f"Unmapped physical tables: {unknown}")
@@ -285,12 +214,7 @@ elif sys.argv[1] == "inventory":
         )
         for name, count in counts.items():
             e = entity[name]
-            how, key, reason = dispositions.get(name, ("exclude", "-", "outside java-proof-1"))
-            if name not in dispositions and name in mapped:
-                how, reason = "mapped", "--set " + mapped[name]
-            if name in retired:
-                how = "review" if int(count) else "exclude"
-                reason = "K1 retired, review site data before cutover" if int(count) else "K1 retired, empty source"
+            how, key, reason = classify(name, count)
             writer.writerow(
                 [
                     name,
