@@ -940,6 +940,7 @@ fn a_rejected_write_is_an_error_with_the_feedback() {
         &approval_id,
         &Decider::scripted(USER, Channel::Link),
         &Decision::Reject {
+            pasted: Vec::new(),
             feedback: "Use the other enumeration".to_string(),
         },
     )

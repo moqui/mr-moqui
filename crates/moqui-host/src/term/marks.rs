@@ -171,6 +171,12 @@ impl Marks {
         self.kept.iter().rev().find(|mark| mark.kind != 'B').copied()
     }
 
+    /// Whether the shell was at its prompt at count `at`.
+    pub fn prompted_at(&self, at: u64) -> bool {
+        let before = |mark: &&Placed| mark.kind != 'B' && mark.count <= at;
+        self.kept.iter().rev().find(before).is_some_and(|mark| mark.kind == 'A')
+    }
+
     /// The prompt after count `after`: its mark, or failing one the end of a prompt (B) that is the last of the output
     /// and has settled. bash draws its prompt again so, with no other mark, when a history expansion fails. A prompt's
     /// end alone is no proof: one drawn again by Ctrl+L, or after a line typed ahead of it, has output after it.

@@ -310,6 +310,7 @@ fn a_rejection_is_the_feedback_and_runs_nothing() {
         &approval_id,
         &user(),
         &Decision::Reject {
+            pasted: Vec::new(),
             feedback: "Use reject-2 instead".to_string(),
         },
     )
@@ -352,6 +353,7 @@ fn a_rejection_with_feedback_on_a_service_is_a_proposed_lesson_of_the_requester(
         &approval_id,
         &user(),
         &Decision::Reject {
+            pasted: Vec::new(),
             feedback: "Close the thing instead of changing it".to_string(),
         },
     )
@@ -394,6 +396,7 @@ fn a_rejection_with_feedback_on_a_service_is_a_proposed_lesson_of_the_requester(
         &approval_id,
         &user(),
         &Decision::Reject {
+            pasted: Vec::new(),
             feedback: "Never touch it".to_string(),
         },
     )

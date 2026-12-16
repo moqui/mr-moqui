@@ -328,6 +328,37 @@ fn the_drawer_calls_over_http_on_postgres() {
         rows(&factory, "moqui.agent.AgentRun", "conversationId", &conversation_id).len(),
         1
     );
+    // with no run at work the user's other tabs hear of a mode too, and a turn's answer says the conversation's
+    assert_eq!(again["mode"], "manual");
+    let heard = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let listener = {
+        let heard = heard.clone();
+        move |message: &moqui_core::notify::TopicMessage| {
+            let text = message.body.to_string();
+            if text.contains("mode.chosen") {
+                heard.lock().unwrap().push(text);
+            }
+        }
+    };
+    let subscription =
+        moqui_core::notify::subscribe(moqui_core::notify::NOTIFICATION_MESSAGE, Arc::new(listener)).unwrap();
+    let chosen = john.post("mode", &json!({"conversationId": conversation_id, "mode": "plan"}));
+    assert_eq!(
+        (chosen.0, chosen.1["running"].as_bool()),
+        (200, Some(false)),
+        "{chosen:?}"
+    );
+    {
+        let heard = heard.lock().unwrap();
+        assert!(
+            heard.len() == 1 && heard[0].contains(&conversation_id) && heard[0].contains("plan"),
+            "{heard:?}"
+        );
+    }
+    drop(subscription);
+    let (_, again) = john.post("turn", &turn);
+    assert_eq!(again["mode"], "plan");
+    john.post("mode", &json!({"conversationId": conversation_id, "mode": "manual"}));
 
     // the conversation: its items, runs and follow owner; another user's is not found
     let (status, read) = john.get(
@@ -1184,6 +1215,35 @@ fn the_drawer_calls_over_http_on_postgres() {
     }
     let (_, list) = john.get("conversations", "search=hello");
     assert_eq!(list["conversations"][0]["statusId"], "AgcActive", "{list}");
+
+    // what a message says of itself counts only from the user's own sign-in: their words, with what they pasted left out, and
+    // nothing from a program signed in by a key, unless it has the ticket
+    let said = |id: &str| {
+        let row = factory.entity().unwrap().find("moqui.agent.AgentMessage").unwrap();
+        let row = row
+            .eq("clientMessageId", Value::string(id))
+            .disable_authz()
+            .one()
+            .unwrap()
+            .unwrap();
+        let text = row
+            .get("metadataJson")
+            .map(moqui_lib::object::to_plain_string)
+            .unwrap_or_default();
+        serde_json::from_str::<Json>(&text).unwrap_or(Json::Null)["said"].clone()
+    };
+    let words = |id: &str| json!({"text": "Look at it now", "pasted": ["at it now"], "typed": true, "clientMessageId": id, "clientId": "t"});
+    let (status, turned) = john.post("turn", &words("said-1"));
+    assert_eq!(status, 200, "{turned}");
+    assert_eq!(said("said-1"), json!({"words": "Look [pasted text, not shown]"}));
+    let (status, _, text) = keyed(&john_key, "turn", &words("said-2"));
+    assert_eq!(status, 200, "{text}");
+    assert_eq!(said("said-2"), Json::Null, "a key is a program's");
+    let mut with_ticket = words("said-3");
+    with_ticket["deciderTicket"] = json!(ticket);
+    let (status, _, text) = keyed(&john_key, "turn", &with_ticket);
+    assert_eq!(status, 200, "{text}");
+    assert!(said("said-3").is_object());
 }
 
 const CANVAS_DATA: &str = r#"<entity-facade-xml type="seed">
@@ -2540,7 +2600,7 @@ fn the_drawer_settings_over_http_on_postgres() {
     assert_eq!(status, 404, "another user's conversation is not found");
 
     // the mode of her conversation (docs/ai/Assist.md "Modes"): the agent's list in bootstrap, Plan chosen, Auto-approve
-    // not accepted yet
+    // refused while the server has it off
     let (_, boot) = ann.get("bootstrap", "");
     assert_eq!(
         find(&boot["agents"], "agentId", "assist")["modes"],
@@ -2561,6 +2621,22 @@ fn the_drawer_settings_over_http_on_postgres() {
         assert_eq!((status, refused["code"].as_str()), (400, Some("invalid")), "{refused}");
     }
     assert_eq!(mode_of(&ann), "plan");
+    // a page that shows another mode sends nothing, and nobody allows a call that was not denied
+    let stale = json!({"conversationId": "AST_SET_CONV", "text": "Go on", "clientMessageId": "stale-1", "clientId": "t",
+        "shownMode": "manual"});
+    let (status, refused) = ann.post("turn", &stale);
+    assert_eq!(
+        (status, refused["code"].as_str()),
+        (409, Some("mode_changed")),
+        "{refused}"
+    );
+    let none = json!({"approvalId": "none", "clientMessageId": "allow-1", "clientId": "t"});
+    let (status, refused) = ann.post("allowOnce", &none);
+    assert_eq!(
+        (status, refused["code"].as_str()),
+        (404, Some("not_found")),
+        "{refused}"
+    );
     let (status, _) = john.post("mode", &json!({"conversationId": "AST_SET_CONV", "mode": "manual"}));
     assert_eq!(status, 404, "another user's conversation is not found");
 }

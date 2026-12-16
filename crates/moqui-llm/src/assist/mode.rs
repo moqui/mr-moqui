@@ -21,7 +21,7 @@ use serde_json::{json, Value as Json};
 use super::{Answer, Caller, DrawerError, Params};
 use crate::approval::mode::{self, Mode};
 use crate::prompt::Surface;
-use crate::run::{self, in_tx, quietly, AgentDef, EventSink};
+use crate::run::{self, in_tx, quietly, AgentDef};
 use crate::text_of;
 
 /// The names of the modes a user may choose for `agent`, for a client.
@@ -36,18 +36,27 @@ pub(super) fn of_conversation(caller: &Caller, conversation: &EntityValue) -> Js
 
 /// The agent of a conversation that has modes: one of the drawer's or the terminal's.
 fn agent_of(caller: &Caller, conversation: &EntityValue) -> Result<AgentDef, DrawerError> {
-    let surface = text_of(conversation, "surfaceEnumId").unwrap_or_default();
-    if ![Surface::Drawer.enum_id(), Surface::Tui.enum_id()].contains(&surface.as_str()) {
-        return Err(DrawerError::invalid("this conversation has no modes"));
-    }
+    has_modes(conversation)?;
     let agent_id = text_of(conversation, "agentId").unwrap_or_default();
     quietly(|| AgentDef::load(&caller.facade, &agent_id))?.ok_or_else(|| DrawerError::not_found("agent", &agent_id))
 }
 
+fn has_modes(conversation: &EntityValue) -> Result<(), DrawerError> {
+    let surface = text_of(conversation, "surfaceEnumId").unwrap_or_default();
+    if [Surface::Drawer.enum_id(), Surface::Tui.enum_id()].contains(&surface.as_str()) {
+        Ok(())
+    } else {
+        Err(DrawerError::invalid("this conversation has no modes"))
+    }
+}
+
 /// The mode the `mode` parameter names.
 pub(super) fn named(params: &Params) -> Result<Mode, DrawerError> {
-    let name = params.required("mode")?;
-    Mode::parse(&name).ok_or_else(|| DrawerError::invalid(format!("{name} is not a mode; it is manual, plan or auto")))
+    parsed(&params.required("mode")?)
+}
+
+fn parsed(name: &str) -> Result<Mode, DrawerError> {
+    Mode::parse(name).ok_or_else(|| DrawerError::invalid(format!("{name} is not a mode; it is manual, plan or auto")))
 }
 
 /// The `mode` parameter, when there is one that `agent` has.
@@ -57,16 +66,62 @@ fn asked(params: &Params, agent: &AgentDef) -> Result<Option<Mode>, DrawerError>
     }
     let mode = named(params)?;
     mode::choosable(agent, mode).map_err(DrawerError::invalid)?;
+    // it decides in the user's place, so only one who may decide turns it on: never a program by a key
+    if mode == Mode::Auto {
+        super::write::drawer_decider(params)?;
+    }
     Ok(Some(mode))
 }
 
 /// The mode a turn carries (`mode`): the first message of a conversation starts it in that mode, and one that comes with
 /// a change (`/plan <text>`) is read in it.
-pub(super) fn of_turn(params: &Params, agent: &AgentDef) -> Result<Option<Mode>, DrawerError> {
-    asked(params, agent)
+pub(super) fn of_turn(
+    params: &Params,
+    agent: &AgentDef,
+    conversation: Option<&EntityValue>,
+) -> Result<Option<Mode>, DrawerError> {
+    let mode = asked(params, agent)?;
+    if mode.is_some() {
+        conversation.map_or(Ok(()), has_modes)?;
+    }
+    Ok(mode)
 }
 
-/// `POST mode`: choose the mode (`manual` or `plan`) of a conversation of the user's. `{conversationId, mode, modes,
+/// The mode the client shows (`shownMode`), checked against the conversation's: 409 `mode_changed` when that is another
+/// now, so a tab that did not hear of a change runs nothing in a mode its user does not see. The start checks it again
+/// under the conversation's lock.
+pub(super) fn shown_of(
+    caller: &Caller,
+    params: &Params,
+    conversation: Option<&EntityValue>,
+) -> Result<Option<Mode>, DrawerError> {
+    let told = match params.text("shownMode") {
+        Some(name) => Some(parsed(&name)?),
+        None => None,
+    };
+    if let Some(conversation) = conversation.filter(|_| params.text("mode").is_none()) {
+        if let Some(why) = quietly(|| mode::stale(&caller.facade, conversation, told))? {
+            return Err(DrawerError::new(409, "mode_changed", why));
+        }
+    }
+    Ok(told)
+}
+
+/// The mode the conversation works in now, for an answer.
+pub(super) fn now(caller: &Caller, conversation: &EntityValue) -> Result<&'static str, DrawerError> {
+    Ok(quietly(|| mode::shown(&caller.facade, conversation))?.as_str())
+}
+
+/// The user's other tabs show the conversation's new mode at once, whether a run works or not; a run says so itself
+/// when it takes it up.
+pub(super) fn tell_tabs(caller: &Caller, conversation_id: &str, mode: Mode) {
+    super::canvas::signal(
+        caller,
+        &json!({"conversationId": conversation_id, "event": "mode.chosen", "mode": mode.as_str()}),
+    );
+}
+
+/// `POST mode`: choose the mode (`manual`, `plan`, or `auto` where the server has it on) of a conversation of the user's. `{conversationId, mode, modes,
 /// running}`: with `running` a run works or waits, and takes it up at its next step.
 pub(super) fn mode(caller: &Caller, params: &Params) -> Answer {
     let conversation_id = params.required("conversationId")?;
@@ -85,15 +140,7 @@ pub(super) fn mode(caller: &Caller, params: &Params) -> Answer {
         Some(run_id) => quietly(|| run::load_run(&caller.facade, &run_id))?.filter(|run| !run.state.is_terminal()),
         None => None,
     };
-    if let Some(run) = &active {
-        // the user's other tabs show it at once; the run says so itself when it takes it up
-        let mut sink = EventSink::new(&caller.factory, &caller.facade, &run.run_id, &caller.user_id);
-        sink.signal(
-            json!({"runId": run.run_id, "conversationId": conversation_id, "event": "mode.chosen",
-            "mode": chosen.as_str()}),
-        );
-        sink.flush_logged();
-    }
+    tell_tabs(caller, &conversation_id, chosen);
     Ok(json!({
         "conversationId": conversation_id,
         "mode": chosen.as_str(),

@@ -1,0 +1,384 @@
+/*
+ * This software is in the public domain under CC0 1.0 Universal plus a
+ * Grant of Patent License.
+ *
+ * To the extent possible under law, the author(s) have dedicated all
+ * copyright and related and neighboring rights to this software to the
+ * public domain worldwide. This software is distributed without any
+ * warranty.
+ *
+ * You should have received a copy of the CC0 Public Domain Dedication
+ * along with this software (see the LICENSE.md file). If not, see
+ * <http://creativecommons.org/publicdomain/zero/1.0/>.
+ */
+
+//! The `page` tool (docs/ai/Assist.md "The user's page"): the page the user has open, read and pointed at in their own
+//! browser, where `screen` works a text rendering of its own on the server. It reads the outline of the page
+//! (`js/WebrootAssistPage.js` makes it, in the format of the presenter's `browser`), points at an element of it, and goes
+//! to another screen. It presses and fills nothing.
+//!
+//! The tool only asks: the run pauses ([`PauseKind::Page`](super::PauseKind::Page), `run/waits.rs`), so no worker is held
+//! and any node takes the answer, and the request goes out as a [`REQUEST`] event when the pause commits. The tab that
+//! owns the follow answers it with `POST /assist/page` ([`crate::assist::page`]): the answer is bound to the run, the
+//! call, the tab and the version of its page, which the pause's reference names ([`Asked`]), and is taken once. With no
+//! answer in ten seconds the call says so and names `screen`.
+//!
+//! What comes back is data from a browser, so it is checked and capped there, and the model gets it as untrusted. The page
+//! shows what the user may see, not what they let agents see: when they turned something off for agents, the screens of
+//! the page are checked as the agent's own would be, and a page with a refused one is not read.
+
+use std::sync::Arc;
+
+use serde_json::{json, Value as Json};
+
+use super::schema::{object, Property};
+use super::{caps, AgentTool, Classification, ToolInput, ToolOutcome, ToolResult, ToolSpec};
+use crate::assist::follow_stamp;
+use crate::prompt::untrusted;
+use crate::run::context::TurnContext;
+use crate::run::waits;
+use crate::screen;
+use moqui_core::context::{ExecutionContext, ExecutionContextFactory};
+
+/// The event that carries a request to the tab.
+pub const REQUEST: &str = "page.request";
+/// Characters of a read when the call names none, as `browser`'s, and at most.
+const DEFAULT_MAX_CHARS: usize = 12_000;
+pub(crate) const MAX_CHARS: usize = 60_000;
+/// Room in the model's result for what stands around the outline.
+const AROUND: usize = 600;
+/// The most characters of a pointer's words.
+const LABEL_CHARS: usize = 80;
+
+pub struct PageTool(ToolSpec);
+
+impl Default for PageTool {
+    fn default() -> Self {
+        let mut spec = ToolSpec::new(
+            "page",
+            "Read and point at the page the user has open in their browser, as they see it (screen works a page of its \
+             own). action: read (the page as text, each element with a ref; what is in the window now is marked with a *; \
+             ref: only that part), point (ref, label: show the user an element, with a few words by it), go (path: take \
+             the user's page to a screen; answers with its text; refused while they have unsaved input there, until they agree \
+             to lose it). It presses and fills nothing: use screen for that. Parts kept from agents are named as left out.",
+            object(&[
+                Property::required("action", "string", "read, point or go"),
+                Property::optional(
+                    "ref",
+                    "string",
+                    "An element ref from the last read: for point, and for read of only that part",
+                ),
+                Property::optional("label", "string", "For point: a few words shown by the pointer"),
+                Property::optional("path", "string", "For go: a screen path (/apps/...), with ?query"),
+                Property::optional(
+                    "discard",
+                    "boolean",
+                    "For go: true only when the user agreed to lose what they typed and have not saved",
+                ),
+                Property::optional("max_chars", "integer", "For read and go: cut the page text, 12000 default"),
+            ]),
+            Classification::Read,
+        )
+        .needs(&[caps::PAGE]);
+        spec.title = "The user's page".to_string();
+        // it waits for the tab, so it never runs beside other reads
+        spec.may_pause = true;
+        spec.lazy = true;
+        Self(spec)
+    }
+}
+
+/// What a call asks the page for.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum PageAct {
+    Read {
+        reference: Option<String>,
+        max_chars: usize,
+    },
+    Point {
+        reference: String,
+        label: String,
+    },
+    Go {
+        path: String,
+        discard: bool,
+        max_chars: usize,
+    },
+}
+
+impl PageAct {
+    /// The act of `args`, with its text cut to `room` characters unless the call names more.
+    pub(crate) fn parse(args: &Json, room: usize) -> Result<Self, String> {
+        let text = |key: &str| {
+            args.get(key)
+                .and_then(Json::as_str)
+                .map(str::trim)
+                .filter(|text| !text.is_empty())
+                .map(str::to_string)
+        };
+        let reference = text("ref").map(|named| named.trim_matches(['[', ']']).to_string());
+        if reference.as_deref().is_some_and(|named| {
+            !named
+                .strip_prefix('e')
+                .is_some_and(|id| id.len() < 12 && id.parse::<u64>().is_ok())
+        }) {
+            return Err("a ref is as the last read gave it, such as e12".to_string());
+        }
+        let max_chars = args
+            .get("max_chars")
+            .and_then(Json::as_u64)
+            .and_then(|max| usize::try_from(max).ok())
+            .map_or(room.min(DEFAULT_MAX_CHARS), |max| max.clamp(500, MAX_CHARS));
+        match text("action").as_deref() {
+            Some("read") => Ok(Self::Read { reference, max_chars }),
+            Some("point") => Ok(Self::Point {
+                reference: reference.ok_or("point needs a ref from the last read")?,
+                label: text("label")
+                    .map(|label| crate::prompt::one_line(&label, LABEL_CHARS))
+                    .unwrap_or_default(),
+            }),
+            Some("go") => Ok(Self::Go {
+                path: text("path").ok_or("go needs a path")?,
+                discard: args.get("discard").and_then(Json::as_bool).unwrap_or(false),
+                max_chars,
+            }),
+            _ => Err("action is read, point or go".to_string()),
+        }
+    }
+
+    /// The request as the tab reads it.
+    fn to_json(&self) -> Json {
+        match self {
+            Self::Read { reference, max_chars } => json!({"action": "read", "ref": reference, "maxChars": max_chars}),
+            Self::Point { reference, label } => json!({"action": "point", "ref": reference, "label": label}),
+            Self::Go {
+                path,
+                discard,
+                max_chars,
+            } => json!({"action": "go", "path": path, "discard": discard, "maxChars": max_chars}),
+        }
+    }
+}
+
+/// Who was asked, from the key of the pause: the call, the version of the page, and the tab.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Asked {
+    pub tool_call_id: String,
+    pub context_version: i64,
+    pub client_id: String,
+}
+
+impl Asked {
+    /// The pause's key; a client id may hold a `:`, so it comes last.
+    fn key(&self) -> String {
+        format!("{}:{}:{}", self.tool_call_id, self.context_version, self.client_id)
+    }
+
+    /// From a pause's reference (a request's `requestId`).
+    pub(crate) fn of(reference: &str) -> Option<Self> {
+        let (key, _) = waits::parts(reference);
+        let mut parts = key.splitn(3, ':');
+        Some(Self {
+            tool_call_id: parts.next()?.to_string(),
+            context_version: parts.next()?.parse().ok()?,
+            client_id: parts.next()?.to_string(),
+        })
+    }
+}
+
+impl AgentTool for PageTool {
+    fn spec(&self) -> &ToolSpec {
+        &self.0
+    }
+
+    fn title(&self, args: &Json) -> Option<String> {
+        let text = |key| super::title::text(args, key);
+        Some(match (text("action")?, text("ref"), text("label"), text("path")) {
+            ("read", None, ..) => "read the page".to_string(),
+            ("read", Some(_), ..) => "read a part of the page".to_string(),
+            ("point", _, Some(label), _) => format!("point: {label}"),
+            ("go", _, _, Some(path)) => format!("go to {path}"),
+            (action, ..) => action.to_string(),
+        })
+    }
+
+    fn call(&self, ctx: &mut TurnContext<'_>, args: Json) -> ToolOutcome {
+        let Some(run) = ctx.run else {
+            return ToolOutcome::Failed("the page tool works only in a conversation of the Assist drawer".to_string());
+        };
+        let Some((factory, facade)) = ExecutionContext::with_current(|ec| Arc::clone(ec.factory()))
+            .and_then(|factory| factory.entity().map(|facade| (factory, facade)))
+        else {
+            return ToolOutcome::Failed("the page tool runs only in a run's context".to_string());
+        };
+        let room = match ctx.spill.result_cap {
+            0 => DEFAULT_MAX_CHARS,
+            cap => cap.saturating_sub(AROUND).max(500),
+        };
+        let act = match PageAct::parse(&args, room) {
+            Ok(act) => act,
+            Err(problem) => return ToolOutcome::Failed(problem),
+        };
+        if let PageAct::Go { path, .. } = &act {
+            if let Some(problem) = refused_go(ctx, &factory, path) {
+                return ToolOutcome::Failed(problem);
+            }
+        }
+        let stamp = follow_stamp(&facade, &run.conversation_id);
+        let Some(client_id) = stamp.client_id.clone() else {
+            return ToolOutcome::Failed(format!(
+                "No tab of the user's browser follows this conversation now, so their page cannot be reached. {USE_SCREEN}"
+            ));
+        };
+        let asked = Asked {
+            tool_call_id: ctx.call.tool_call_id.clone(),
+            context_version: stamp.context_version,
+            client_id,
+        };
+        let mut request = act.to_json();
+        request["toolCallId"] = json!(asked.tool_call_id);
+        stamp.apply(&mut request);
+        ToolOutcome::Pause(waits::ask_page(&asked.key(), REQUEST, request))
+    }
+
+    /// What the tab answered, or why nothing came.
+    fn resume(&self, _ctx: &mut TurnContext<'_>, args: Json, input: &ToolInput) -> ToolOutcome {
+        let Some(ended) = waits::Ended::of(input) else {
+            return ToolOutcome::Failed("no answer came from the user's page".to_string());
+        };
+        match ended.why {
+            waits::Why::Over => {}
+            waits::Why::Message => {
+                return ToolOutcome::Failed(
+                    "The user wrote before their page answered: read that first, then ask the page again if it is still \
+                     wanted."
+                        .to_string(),
+                )
+            }
+            waits::Why::Time | waits::Why::Lost => {
+                return ToolOutcome::Failed(format!(
+                    "The user's page did not answer in {} seconds: its tab is closed, out of sight or of an older version. \
+                     {USE_SCREEN}",
+                    waits::PAGE_WAIT.as_secs()
+                ))
+            }
+        }
+        let found = &ended.found;
+        if let Some(problem) = found["problem"].as_str() {
+            return ToolOutcome::Failed(problem_text(problem, &found["forms"]));
+        }
+        if let Some(refused) = withheld_screen(found) {
+            let what = if refused.is_empty() {
+                "a part whose screen is not known, and they turned things off for agents".to_string()
+            } else {
+                format!("{refused}, which they turned off for agents")
+            };
+            return ToolOutcome::Failed(format!(
+                "The user's page shows {what}, so it was not read. Do not work around it; tell the user, who can turn it back \
+                 on in Assist settings."
+            ));
+        }
+        let field = |key: &str| found[key].as_str().unwrap_or_default();
+        let action = args
+            .get("action")
+            .and_then(Json::as_str)
+            .unwrap_or_default()
+            .to_string();
+        let text = format!("url: {}\ntitle: {}\n{}", field("path"), field("title"), field("text"));
+        ToolOutcome::Done(ToolResult {
+            text: untrusted("page", &text),
+            data: Some(json!({"action": action, "path": field("path"), "title": field("title")})),
+            brief: found["elements"]
+                .as_u64()
+                .map(|count| super::title::counted(usize::try_from(count).unwrap_or(0), "element")),
+            ..ToolResult::default()
+        })
+    }
+}
+
+const USE_SCREEN: &str =
+    "Use the screen tool, which works a page of its own, and tell the user in words where to look.";
+
+/// What the tab could not do ([`crate::assist::page`] lets only these codes in), for the model.
+fn problem_text(problem: &str, forms: &Json) -> String {
+    match problem {
+        "changed" => "The user went to another page meanwhile, so this was not done. Read the page again.".to_string(),
+        "elsewhere" => format!("The user went on in another tab meanwhile, so this was not done. {USE_SCREEN}"),
+        "gone" => {
+            "That element is not on the page any more (the page was drawn again, or the ref is of another page). Read \
+                   the page again for new refs."
+                .to_string()
+        }
+        "hidden" => {
+            "That element is not shown now (in a closed menu, tab or section). Read the page again, or tell the user \
+                     in words where it is."
+                .to_string()
+        }
+        "closed" => "That part of the page is kept from agents.".to_string(),
+        "off" => {
+            format!("The user turned Follow on this page off, so Assist does not move or mark their page. {USE_SCREEN}")
+        }
+        "loading" => "The user's page is still loading, so it was not read. Try again.".to_string(),
+        "unsaved" => {
+            let names: Vec<&str> = forms
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Json::as_str)
+                .collect();
+            format!(
+                "The user has unsaved input on their page, so it stays where it is: {}. Ask them first; go again with \
+                 discard: true only when they agree to lose it, or use the screen tool.",
+                untrusted("page", &names.join("; "))
+            )
+        }
+        "busy" => {
+            "The user is typing or scrolling on their page, so it was not moved. Tell them in words where to look, or \
+                   point again later."
+                .to_string()
+        }
+        "path" => "The user's page refused that path.".to_string(),
+        _ => format!("The user's page could not do that. {USE_SCREEN}"),
+    }
+}
+
+/// Why a `go` asks the page for nothing: no screen, or one the agent may not open.
+fn refused_go(ctx: &TurnContext<'_>, factory: &Arc<ExecutionContextFactory>, path: &str) -> Option<String> {
+    if let Err(refused) = screen::refused_screen_path(factory, path) {
+        let near = if refused.missing {
+            super::apps::nearest_screens(ctx, path, 3)
+        } else {
+            Vec::new()
+        };
+        return Some(if near.is_empty() {
+            refused.message
+        } else {
+            format!("{}. Did you mean {}?", refused.message, near.join(", "))
+        });
+    }
+    (!may_open(factory, path))
+        .then(|| format!("{path} may not be opened by the user, or they turned it off for agents"))
+}
+
+/// Whether the current user, narrowed as the run is, may open the screen at `path`.
+fn may_open(factory: &Arc<ExecutionContextFactory>, path: &str) -> bool {
+    let bare = path.split(['?', '#']).next().unwrap_or(path);
+    matches!(
+        moqui_core::screen::path_decision(factory, &screen::root_screen(factory), bare),
+        Ok(moqui_core::screen::PathDecision::Permitted)
+    )
+}
+
+/// The first screen of the page that the user turned off for agents: its own, or one loaded in a part of it. With
+/// nothing turned off the user's own access has decided already, so nothing is checked.
+fn withheld_screen(found: &Json) -> Option<String> {
+    moqui_core::user::withhold::withheld()?;
+    let factory = ExecutionContext::with_current(|ec| Arc::clone(ec.factory()))?;
+    let screens = std::iter::once(&found["path"]).chain(found["parts"].as_array().into_iter().flatten());
+    screens
+        .filter_map(Json::as_str)
+        .find(|path| !may_open(&factory, path))
+        .map(str::to_string)
+}
+
+crate::submit_tool!(PageTool);

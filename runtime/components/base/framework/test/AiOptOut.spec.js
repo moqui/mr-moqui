@@ -87,6 +87,9 @@ feature("the browser's render marks the opted-out field, column, section and scr
         page.text.includes('data-ai-opt-out="field" data-ai-field="note"')
         page.text.includes('data-ai-opt-out="field" data-ai-field="reason"')
         page.text.includes('data-ai-opt-out="section"')
+        // the column's name, and its find field, whose value is as confidential
+        page.text.includes('data-ai-name="reason"')
+        /form-header-field[^>]*data-ai-opt-out="field" data-ai-field="reason"/.test(page.text)
         // the person still reads the text in the browser
         page.text.includes("Confidential note A")
         whole.text.includes('data-ai-opt-out="screen"')

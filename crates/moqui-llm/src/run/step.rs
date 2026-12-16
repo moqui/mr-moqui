@@ -485,6 +485,7 @@ pub(crate) fn open_inputs(facade: &EntityFacade, run_id: &str) -> Result<Vec<Ope
                 Some("AgikAnswer") => "answer",
                 Some("AgikDecision") => "decision",
                 Some("AgikRemote") => "remote",
+                Some("AgikWait") => "wait",
                 _ => "message",
             }
             .to_string(),
@@ -649,12 +650,14 @@ fn resume_input(inputs: &[OpenInput], approval: Option<&crate::approval::Approva
                 .and_then(Json::as_str)
                 == Some(approval_id)
     };
-    approval
-        .and_then(|view| inputs.iter().position(|input| decision_on(input, &view.approval_id)))
+    // the end of a long wait first, which nothing else is (a worker's end may be open beside it)
+    let waited = inputs.iter().position(|input| input.kind == "wait");
+    waited
+        .or_else(|| approval.and_then(|view| inputs.iter().position(|input| decision_on(input, &view.approval_id))))
         .or_else(|| {
             inputs
                 .iter()
-                .position(|input| input.kind == "answer" || input.kind == "remote")
+                .position(|input| matches!(input.kind.as_str(), "answer" | "remote"))
         })
         .or_else(|| {
             approval
@@ -699,6 +702,38 @@ pub(crate) fn close_open_calls_with(
         store_result(facade, &run, &call, &text, true, status, sink, Hold::LeaseOrNone)?;
     }
     Ok(())
+}
+
+/// The call a paused run waits in ([`super::waits`]): its id, tool and arguments.
+pub(super) fn waiting_call(facade: &EntityFacade, run_id: &str) -> Result<Option<(String, String, Json)>, Error> {
+    Ok(last_calls(facade, run_id)?
+        .into_iter()
+        .find(|call| call.status == "AgtcAwaiting")
+        .map(|call| (call.tool_call_id, call.name, call.arguments)))
+}
+
+/// Close the call a run that ended was waiting in: it ran, and what it waited on goes on without the run.
+pub(super) fn close_waiting_call(facade: &EntityFacade, run: &RunRow, sink: &mut EventSink) -> Result<(), Error> {
+    let Some(call) = last_calls(facade, &run.run_id)?
+        .into_iter()
+        .find(|call| call.status == "AgtcAwaiting")
+    else {
+        return Ok(());
+    };
+    store_result_with(
+        facade,
+        run,
+        &call,
+        "The run ended while it waited. What it waited on may still be running: a command goes on in its terminal until \
+         it ends or the user stops it there. Look before you start it again.",
+        Some("left running"),
+        &[],
+        true,
+        "AgtcFailed",
+        sink,
+        Hold::LeaseOrNone,
+        None,
+    )
 }
 
 /// Whether the call's result is stored (a tool message names it).
@@ -1345,8 +1380,17 @@ impl Turn {
                     let Some(input) = locked_input(&facade, &input)? else {
                         return Ok(false);
                     };
+                    // a second end of a wait the call went on from already: the runtime's, and nothing the user said
+                    if input.kind == "wait" {
+                        consume_input(&facade, &input.input_id)?;
+                        return Ok(false);
+                    }
                     let tail = input.tail();
-                    let metadata = tail.map(|tail| json!({"tail": tail}));
+                    let said = input
+                        .data
+                        .as_ref()
+                        .and_then(|data| data.get(crate::approval::auto::shown::SAID));
+                    let metadata = super::message_metadata(tail.as_deref(), said);
                     let attachments: Vec<Json> = input
                         .data
                         .as_ref()
@@ -2581,7 +2625,18 @@ impl Turn {
                             let would_run = approval
                                 .as_ref()
                                 .is_none_or(|view| view.status == crate::approval::ApprovalStatus::Approved);
-                            if would_run && self.tool_off(&call.name) {
+                            // and the output of a wait, though its approval was carried out
+                            if input.kind == "wait" && self.tool_off(&call.name) {
+                                tools::format::ToolError::new(
+                                    "tool_off",
+                                    format!(
+                                        "The user turned the tool {} off for agents in Assist settings while this call \
+                                         waited, so what it came to is not read. Do not work around it; tell the user.",
+                                        call.name
+                                    ),
+                                )
+                                .outcome()
+                            } else if would_run && self.tool_off(&call.name) {
                                 self.refuse_off(call, offered, approval.as_ref())
                             } else {
                                 let args = tools::repair::repair(&call.arguments, &offered.tool.spec().parameters).args;
@@ -3237,10 +3292,12 @@ impl Turn {
     fn pause(&mut self, pause: tools::Pause) -> Result<ToolsEnd, Error> {
         let facade = self.facade.clone();
         let run_id = self.run.run_id.clone();
-        if let Some((event_type, payload)) = &pause.event {
+        // a question to the user's page goes out after the state it pauses the run in ([`transition`])
+        if let Some((event_type, payload)) = pause.event.as_ref().filter(|_| pause.kind != tools::PauseKind::Page) {
             self.sink.emit(event_type, payload.clone());
         }
         let to = crate::approval::pause_state(pause.kind, self.run.surface);
+        let waits_on = pause.kind.goes_on_alone().then(|| pause.reference.clone());
         quietly(|| {
             transition(
                 &facade,
@@ -3254,6 +3311,9 @@ impl Turn {
             )
         })?;
         super::engine(&self.factory).forget_if(&run_id, &self.local);
+        if let Some(reference) = waits_on {
+            super::waits::arm(&self.factory, &run_id, &reference);
+        }
         Ok(ToolsEnd::Paused)
     }
 }

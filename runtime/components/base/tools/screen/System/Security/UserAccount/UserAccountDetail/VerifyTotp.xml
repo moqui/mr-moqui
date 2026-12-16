@@ -35,7 +35,8 @@ along with this software (see the LICENSE.md file). If not, see
         <container type="ol">
             <container type="li"><label text="Open Authenticator App on device such as Google Authenticator, Authy, or Lastpass Authenticator"/></container>
             <container type="li"><label text="Choose Either of the Options Below"/></container>
-            <container type="ul">
+            <!-- the key of the second factor: whoever reads it signs in with it, so no model does -->
+            <section name="TotpKey" ai-opt-out="true"><widgets><container type="ul">
                 <container type="li"><label text="Scan this QR Code"/></container>
                 <text>&lt;img src="${dataUri}"/&gt;</text>
                 <container type="li"><label text="Enter the Data Below Manually"/></container>
@@ -44,7 +45,7 @@ along with this software (see the LICENSE.md file). If not, see
                     <container type="li"><label text="Issuer: ${qrIssuer}"/></container>
                     <container type="li"><label text="Secret: ${qrSecret}"/></container>
                 </container>
-            </container>
+            </container></widgets></section>
             <container type="li"><label text="Verify by Entering the Generated Code into the Text Box below" condition="needsValidation == 'Y'"/><label text="You're Already Verified that's It!" condition="needsValidation == 'N'"/></container>
             <form-single name="VerifyUserAuthcFactor" transition="verifyUserAuthcFactor">
                 <field name="userId" from="userId"><conditional-field condition="needsValidation == 'Y'"><hidden/></conditional-field></field>

@@ -396,6 +396,7 @@ fn held_write(
     match approval::request(ctx, &request) {
         Requested::Pause(pause) => ToolOutcome::Pause(pause),
         Requested::Refused(why) => refused(answer, &why),
+        Requested::Denied(why) => ToolOutcome::Failed(why),
         Requested::Approved(grant) => {
             // a background agent's policy approved it: it runs now
             let view = factory
@@ -543,6 +544,8 @@ fn approval_request(answer: &ScreenAnswer, write: &PendingWrite) -> ApprovalRequ
         handoff,
         always_asks: false,
         plan_allows: None,
+        asks: None,
+        facts: json!({"screen": write.path, "transition": transition, "service": write.held.get("service")}),
     }
 }
 
@@ -606,7 +609,10 @@ fn execute(ctx: &mut TurnContext<'_>, factory: &ExecutionContextFactory, view: &
         run_id: ctx.run.map(|run| run.run_id.clone()),
     };
     match sessions.execute_approved(&session_id, &owner, &write, &screen_grant) {
-        Ok(answer) => {
+        Ok(mut answer) => {
+            // a save may answer with a secret it made, in a message ("token: …"): the user reads it in their own page
+            let llm = crate::facade(factory);
+            answer.text = super::title::without_secrets(&answer.text, &llm.conf().content_log.redact_keys);
             approval::finish(
                 ctx,
                 &grant.approval_id,

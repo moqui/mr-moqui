@@ -168,6 +168,15 @@ pub(super) fn clean(text: &str, extra_keys: &[String]) -> String {
     hide_named(&usage::redact(&line, extra_keys), extra_keys)
 }
 
+/// `text` of several lines with its secrets taken out: token-shaped words, and on each line the values it names.
+pub(crate) fn without_secrets(text: &str, extra_keys: &[String]) -> String {
+    usage::redact(text, extra_keys)
+        .split('\n')
+        .map(|line| hide_named(line, extra_keys))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 /// `text` with its terminal escape sequences left out and its other control characters (and the marks that turn the
 /// direction of text) as spaces.
 fn plain(text: &str) -> String {

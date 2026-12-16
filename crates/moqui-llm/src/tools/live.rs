@@ -55,13 +55,18 @@ pub struct LiveLine {
 
 impl LiveLine {
     pub fn of(ctx: &TurnContext<'_>) -> Self {
+        let keys = ctx
+            .events
+            .factory()
+            .map(|factory| crate::facade(&factory).conf().content_log.redact_keys.clone());
+        Self::for_call(&ctx.call.tool_call_id, keys.unwrap_or_default())
+    }
+
+    /// The line of a call whose run waits ([`crate::run::waits`]).
+    pub(crate) fn for_call(tool_call_id: &str, extra_keys: Vec<String>) -> Self {
         Self {
-            tool_call_id: ctx.call.tool_call_id.clone(),
-            extra_keys: ctx
-                .events
-                .factory()
-                .map(|factory| crate::facade(&factory).conf().content_log.redact_keys.clone())
-                .unwrap_or_default(),
+            tool_call_id: tool_call_id.to_string(),
+            extra_keys,
             shown: String::new(),
             at: None,
         }

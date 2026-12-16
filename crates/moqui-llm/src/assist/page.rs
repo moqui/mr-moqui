@@ -1,0 +1,148 @@
+/*
+ * This software is in the public domain under CC0 1.0 Universal plus a
+ * Grant of Patent License.
+ *
+ * To the extent possible under law, the author(s) have dedicated all
+ * copyright and related and neighboring rights to this software to the
+ * public domain worldwide. This software is distributed without any
+ * warranty.
+ *
+ * You should have received a copy of the CC0 Public Domain Dedication
+ * along with this software (see the LICENSE.md file). If not, see
+ * <http://creativecommons.org/publicdomain/zero/1.0/>.
+ */
+
+//! `POST page`: the tab's answer to what the `page` tool asked of it ([`crate::tools::page`]), and what a turn says the
+//! tab can answer.
+//!
+//! An answer goes to one request once: the run still waits on it, the tab that was asked answers and still owns the
+//! follow, and its page is at the version that was asked about. It is the browser's own report of its page, so it is
+//! kept as data: capped, its paths read as any page state's, and its failures only by code. A picture of the page (a later
+//! action) goes by the same call as an uploaded file, kept with the conversation's images, with its id in what is found.
+
+use serde_json::{json, Value as Json};
+
+use super::state::session_path;
+use super::{Answer, Caller, DrawerError, Params};
+use crate::prompt::Surface;
+use crate::run::{quietly, waits};
+use crate::tools::page::{Asked, MAX_CHARS};
+use crate::tools::{caps, PauseKind};
+
+/// What a tab says it could not do ([`crate::tools::page`] has the words the model reads).
+const PROBLEMS: [&str; 9] = [
+    "gone", "hidden", "closed", "off", "path", "loading", "unsaved", "busy", "failed",
+];
+/// The forms with unsaved changes that are named, and the longest name.
+const MAX_FORMS: usize = 10;
+const MAX_FORM_NAME: usize = 120;
+/// The outline may end with a line of its own past its cut.
+const PAST_CUT: usize = 500;
+const MAX_TITLE: usize = 300;
+/// The screens loaded in parts of the page that are named.
+const MAX_PARTS: usize = 50;
+
+/// The capabilities of a turn's tab: the `page` tool for a drawer whose client answers it (`pageView`, the version of
+/// what it answers: 1 reads, points and goes).
+pub(crate) fn turn_caps(params: &Params, surface: Surface) -> Vec<String> {
+    let answers = surface == Surface::Drawer && params.int("pageView").is_some_and(|version| version >= 1);
+    answers.then(|| caps::PAGE.to_string()).into_iter().collect()
+}
+
+/// `POST page`: `{runId, requestId, clientId, contextVersion, answer: {ok, path, title, text, elements, parts} | {ok: false,
+/// problem}, state}`, `state` the page a `go` came to; `forms` names those with unsaved changes. 409 when the request is over or answered, 403 from another tab.
+pub(super) fn page(caller: &Caller, params: &Params) -> Answer {
+    let run_id = params.required("runId")?;
+    let request_id = params.required("requestId")?;
+    let client_id = params.client_id("clientId")?;
+    let version = params
+        .int("contextVersion")
+        .ok_or_else(|| DrawerError::invalid("contextVersion is required"))?;
+    let run = caller.run(&run_id)?;
+    let over = || DrawerError::conflict("this request to the page is over");
+    let waits_for_it = run.state.is_paused()
+        && run.pause_kind == Some(PauseKind::Page)
+        && run.pause_ref.as_deref() == Some(request_id.as_str());
+    let asked = Asked::of(&request_id).filter(|_| waits_for_it).ok_or_else(over)?;
+    if asked.client_id != client_id {
+        return Err(DrawerError::refused("another tab was asked"));
+    }
+    let owner = super::follow_stamp(&caller.facade, &run.conversation_id).client_id;
+    let found = if owner.as_deref() != Some(client_id.as_str()) {
+        json!({"problem": "elsewhere"})
+    } else if asked.context_version != version {
+        json!({"problem": "changed"})
+    } else {
+        let answer = params
+            .json("answer")
+            .filter(Json::is_object)
+            .ok_or_else(|| DrawerError::invalid("answer is required"))?;
+        found_of(&answer, &crate::facade(&caller.factory).conf().content_log.redact_keys)?
+    };
+    // the page a go came to is where the conversation's own screen goes on from, as after the user's navigation
+    if found.get("problem").is_none() {
+        if let Some(state) = super::write::state_of(caller, params) {
+            super::write::sync(caller, &run.conversation_id, &state);
+        }
+    }
+    let taken = quietly(|| waits::answered(&caller.factory, &caller.facade, &run_id, &request_id, &found))?;
+    if taken {
+        Ok(json!({"runId": run_id, "taken": true}))
+    } else {
+        Err(over())
+    }
+}
+
+/// What the tool reads of an `answer`: its fields checked, capped and with the secrets they name taken out, or the code of
+/// what went wrong.
+fn found_of(answer: &Json, redact_keys: &[String]) -> Result<Json, DrawerError> {
+    let text = |key: &str| answer.get(key).and_then(Json::as_str).unwrap_or_default();
+    if answer.get("ok").and_then(Json::as_bool) != Some(true) {
+        let problem = PROBLEMS
+            .iter()
+            .find(|code| **code == text("problem"))
+            .unwrap_or(&"failed");
+        let forms: Vec<String> = answer
+            .get("forms")
+            .and_then(Json::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(Json::as_str)
+            .map(|name| plain(&crate::prompt::one_line(name, MAX_FORM_NAME), MAX_FORM_NAME))
+            .filter(|name| !name.is_empty())
+            .take(MAX_FORMS)
+            .collect();
+        return Ok(json!({"problem": problem, "forms": forms}));
+    }
+    let path =
+        session_path(text("path")).ok_or_else(|| DrawerError::invalid("the answer's path is not a screen path"))?;
+    // a part whose screen does not read as one is kept as unknown, never left out: the tool refuses it
+    let mut parts: Vec<String> = answer
+        .get("parts")
+        .and_then(Json::as_array)
+        .into_iter()
+        .flatten()
+        .take(MAX_PARTS + 1)
+        .map(|part| part.as_str().and_then(session_path).unwrap_or_default())
+        .collect();
+    if parts.len() > MAX_PARTS {
+        parts.truncate(MAX_PARTS);
+        parts.push(String::new());
+    }
+    let clean = |text: String| crate::tools::title::without_secrets(&text, redact_keys);
+    Ok(json!({
+        "path": path,
+        "title": clean(crate::prompt::one_line(text("title"), MAX_TITLE)),
+        "text": clean(plain(text("text"), MAX_CHARS + PAST_CUT)),
+        "elements": answer.get("elements").and_then(Json::as_u64).map_or(Json::Null, |count| json!(count)),
+        "parts": parts,
+    }))
+}
+
+/// `text` cut to `max` characters, with no control character but the ends of its lines.
+fn plain(text: &str, max: usize) -> String {
+    text.chars()
+        .filter(|ch| *ch == '\n' || !ch.is_control())
+        .take(max)
+        .collect()
+}

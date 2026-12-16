@@ -36,5 +36,5 @@
                                                     │ Working: present_plan
                                                     │ Manual ▸ Ask Dev Assist (F2)
 ────────────────────────────────────────────────────┴───────────────────────────────────────────────
- Plan: looks and plans; changes nothing until you approve
+ Manual: looks on its own; asks before each change
  Enter=Review  Up/Down=Card  Tab=Next  o=Canvas  F10=Assist  Esc=Screen

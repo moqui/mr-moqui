@@ -1394,6 +1394,7 @@ fn decide_chat_card(parameters: &Parameters, facade: &EntityFacade) -> Out {
             let decision = match decision.as_str() {
                 "approve" => Decision::Approve { arguments: None },
                 "reject" => Decision::Reject {
+                    pasted: Vec::new(),
                     feedback: param(parameters, "feedback").unwrap_or_default(),
                 },
                 other => {
@@ -1488,6 +1489,7 @@ fn decide_mesh_approval(parameters: &Parameters, facade: &EntityFacade) -> Out {
     let decision = match param(parameters, "decision").as_deref() {
         Some("approve") => Decision::Approve { arguments: None },
         Some("reject") => Decision::Reject {
+            pasted: Vec::new(),
             feedback: "Not approved from the mesh.".to_string(),
         },
         _ => {

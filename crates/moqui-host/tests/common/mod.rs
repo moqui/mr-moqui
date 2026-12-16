@@ -1441,3 +1441,17 @@ impl Drop for DirGuard {
         let _ = std::fs::remove_dir_all(&self.0);
     }
 }
+
+/// The rows of the dev agent and of its tool policy rules, a data file of their own, to put in a test's data.
+#[allow(dead_code)]
+pub fn dev_agent_rows() -> String {
+    [
+        include_str!("../../../../runtime/components/dev/dev-aide/data/DevAideAgentData.xml"),
+        include_str!("../../../../runtime/components/dev/dev-aide/data/DevAideAgentPolicyData.xml"),
+    ]
+    .map(|file| {
+        let start = file.find("<moqui.agent.").unwrap();
+        &file[start..file.rfind("</entity-facade-xml>").unwrap()]
+    })
+    .concat()
+}

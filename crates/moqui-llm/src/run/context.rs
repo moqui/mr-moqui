@@ -341,6 +341,10 @@ pub struct Approvals<'a> {
     pub run_mode: crate::approval::mode::Mode,
     /// A write of this call was refused for Plan.
     pub plan_refused: bool,
+    /// Auto-approve let a write of this call through, so its result does not say that the user did.
+    pub by_auto: bool,
+    /// The tool of the catalog this call runs, when it is `run_tool`'s: what Auto-approve's rules go by.
+    pub inner_tool: Option<String>,
     _run: PhantomData<&'a ()>,
 }
 
@@ -358,6 +362,8 @@ impl Approvals<'_> {
             mcp_policy: None,
             run_mode: crate::approval::mode::Mode::default(),
             plan_refused: false,
+            by_auto: false,
+            inner_tool: None,
             _run: PhantomData,
         }
     }

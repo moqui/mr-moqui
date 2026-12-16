@@ -16,7 +16,7 @@
 
 use serde_json::{json, Value as Json};
 
-use super::{context_lines, of_conversation, Presented, NAME};
+use super::{context_lines, of_conversation, open_of_conversation, Presented, NAME};
 use crate::approval::mode::{self, Mode};
 use crate::approval::plan_tests::{bed, choose, say, sent, tool_step, Bed, USER, WAIT};
 use crate::approval::{self, Channel, DecideError, Decider, Decision, TargetKind};
@@ -78,6 +78,7 @@ fn an_approved_plan_ends_planning_and_approves_no_write() {
         &bed,
         &card.approval_id,
         Decision::Reject {
+            pasted: Vec::new(),
             feedback: "Call it New dates".to_string(),
         },
     )
@@ -96,7 +97,7 @@ fn an_approved_plan_ends_planning_and_approves_no_write() {
     );
 
     // Auto-approve is not accepted yet, Plan is no way to go on, and neither decides the card
-    for (mode, why) in [(Mode::Auto, "not available"), (Mode::Plan, "not planned")] {
+    for (mode, why) in [(Mode::Auto, "is off on this server"), (Mode::Plan, "not planned")] {
         let refused = decide(&bed, &card.approval_id, Decision::ApprovePlan { mode, arguments: None });
         assert!(
             matches!(&refused, Err(DecideError::Refused(text)) if text.contains(why)),
@@ -197,6 +198,84 @@ fn a_second_plan_leaves_an_undecided_one() {
     );
 }
 
+/// Sent back with nothing said, the agent asks what to change, which ends the run: the plan of the answer is the same
+/// plan, changed, and no second one is left undecided. Sent back with feedback and dropped, it stays.
+#[test]
+fn a_plan_asked_about_is_changed_in_the_next_run() {
+    let bed = bed("asked-plan");
+    let _entered = bed.ctx.enter();
+    let (run_id, conversation_id, _) = say(
+        &bed,
+        None,
+        "Move the dates",
+        Some(Mode::Plan),
+        vec![
+            tool_step("p1", NAME, plan("Dates")),
+            fake::Reply::text("What should change?"),
+        ],
+    );
+    let card = waiting(&bed, &run_id);
+    let feedback = String::new();
+    decide(
+        &bed,
+        &card.approval_id,
+        Decision::Reject {
+            feedback,
+            pasted: Vec::new(),
+        },
+    )
+    .unwrap();
+    assert_eq!(run::wait_for(&bed.factory, &run_id, WAIT).unwrap(), RunState::Completed);
+    let (next, _, _) = say(
+        &bed,
+        Some(&conversation_id),
+        "Order 1 alone",
+        None,
+        vec![
+            tool_step("p2", NAME, plan("Date of order 1")),
+            fake::Reply::text("As you say."),
+        ],
+    );
+    let again = waiting(&bed, &next);
+    assert_eq!(
+        again.snapshot["plan"]["artifactId"],
+        card.snapshot["plan"]["artifactId"]
+    );
+    assert_eq!(
+        open_of_conversation(&bed.facade, &conversation_id)
+            .as_array()
+            .map(Vec::len),
+        Some(1)
+    );
+
+    let feedback = "Not now".to_string();
+    decide(
+        &bed,
+        &again.approval_id,
+        Decision::Reject {
+            feedback,
+            pasted: Vec::new(),
+        },
+    )
+    .unwrap();
+    run::wait_for(&bed.factory, &next, WAIT).unwrap();
+    let (last, _, _) = say(
+        &bed,
+        Some(&conversation_id),
+        "Plan the prices",
+        None,
+        vec![tool_step("p3", NAME, plan("Prices"))],
+    );
+    waiting(&bed, &last);
+    let open = open_of_conversation(&bed.facade, &conversation_id);
+    assert_eq!(
+        (open[0]["title"].as_str(), open[1]["title"].as_str()),
+        (Some("Prices"), Some("Date of order 1")),
+        "{open}"
+    );
+    assert_eq!(open[1]["text"], "# Dates\n\nOrders 1 and 2.");
+}
+
 /// An edit of the card that is no plan, or moves it to another file, is refused while the card still waits: Plan stays on.
 /// Sent back once the user turned Plan off, the plan is not asked for again. Approved, it is read in every mode.
 #[test]
@@ -255,7 +334,15 @@ fn a_plan_is_decided_as_it_reads() {
     let card = waiting(&bed, &next);
     choose(&bed, &conversation_id, Mode::Manual);
     let feedback = "Just change order 1".to_string();
-    decide(&bed, &card.approval_id, Decision::Reject { feedback }).unwrap();
+    decide(
+        &bed,
+        &card.approval_id,
+        Decision::Reject {
+            feedback,
+            pasted: Vec::new(),
+        },
+    )
+    .unwrap();
     assert_eq!(run::wait_for(&bed.factory, &next, WAIT).unwrap(), RunState::Completed);
     assert!(sent(&bed)
         .iter()

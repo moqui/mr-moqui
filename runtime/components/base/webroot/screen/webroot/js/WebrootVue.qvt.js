@@ -2551,7 +2551,8 @@
     component("m-dynamic-container", {
         name: "mDynamicContainer",
         props: { id: { type: String, required: true }, url: String },
-        data() { return { curComponent: moqui.EmptyComponent, curUrl: "" }; },
+        // shownUrl is the URL of the screen that is shown, curUrl that of the one asked for, which may still load
+        data() { return { curComponent: moqui.EmptyComponent, curUrl: "", shownUrl: "" }; },
         provide() { return { mScreen: moqui.urlScreen(() => this.curUrl, this.id) }; },
         template: '<component :is="curComponent" ref="screen"></component>',
         methods: {
@@ -2592,8 +2593,8 @@
         },
         watch: {
             curUrl(newUrl) {
-                if (!newUrl || newUrl.length === 0) { this.curComponent = moqui.EmptyComponent; return; }
-                moqui.loadComponent(newUrl, (comp) => { this.curComponent = comp; }, this.id);
+                if (!newUrl || newUrl.length === 0) { this.curComponent = moqui.EmptyComponent; this.shownUrl = ""; return; }
+                moqui.loadComponent(newUrl, (comp) => { this.curComponent = comp; this.shownUrl = newUrl; }, this.id);
             }
         },
         mounted() { this.$root.addContainer(this.id, this); this.curUrl = this.url; },
@@ -2606,7 +2607,7 @@
         props: { id: String, url: { type: String, required: true }, color: String, buttonText: String, buttonClass: String, title: String, width: String,
             openDialog: { type: Boolean, default: false }, dynamicParams: { type: Object, default: null }, buttonIcon: { type: String, default: "open_in_new" },
             shortcut: String, keepOpen: Boolean, keepValues: String },
-        data() { return { curComponent: moqui.EmptyComponent, curUrl: "", loadedUrl: "", isShown: false, reopened: false }; },
+        data() { return { curComponent: moqui.EmptyComponent, curUrl: "", loadedUrl: "", shownUrl: "", isShown: false, reopened: false }; },
         provide() { return { mScreen: moqui.urlScreen(() => this.loadedUrl, this.id), mKeepOpen: this.keepOpen ? this : null }; },
         template:
             '<span>' +
@@ -2621,7 +2622,7 @@
         },
         watch: {
             curUrl(newUrl) {
-                if (!newUrl || newUrl.length === 0) { this.curComponent = moqui.EmptyComponent; this.loadedUrl = ""; return; }
+                if (!newUrl || newUrl.length === 0) { this.curComponent = moqui.EmptyComponent; this.loadedUrl = ""; this.shownUrl = ""; return; }
                 // values of other fields on the page, by element id, are added to the URL
                 if (moqui.isPlainObject(this.dynamicParams)) {
                     const parts = [];
@@ -2635,6 +2636,7 @@
                 this.loadedUrl = newUrl;
                 moqui.loadComponent(newUrl, (comp) => {
                     this.curComponent = comp;
+                    this.shownUrl = newUrl;
                     this.$nextTick(() => { if (this.$refs.dialog) this.$refs.dialog.focusFirst(); });
                 }, this.id);
             },
@@ -11437,7 +11439,7 @@
             open(row, event) {
                 if (row && row.ask) {
                     this.$root.paletteOpen = false;
-                    if (moqui.assist) moqui.assist.ask(row.text);
+                    if (moqui.assist) moqui.assist.ask(row.text, true);
                     return;
                 }
                 // a client action: its function (a copy of the row keeps it)
@@ -12030,7 +12032,7 @@
             return {
                 basePath: config.basePath || "", linkBasePath: config.linkBasePath || "", currentPathList: [], extraPathList: [], currentParameters: {}, bodyParameters: null,
                 activeSubscreens: [], navMenuList: [], navHistoryList: [], navPlugins: [], accountPlugins: [], notifyHistoryList: [],
-                lastNavTime: Date.now(), loading: 0, currentLoadRequest: null, menuLoadGeneration: 0, historyUrl: null, activeContainers: {}, urlListeners: [],
+                lastNavTime: Date.now(), loading: 0, currentLoadRequest: null, menuLoadGeneration: 0, menuAnswered: 0, historyUrl: null, activeContainers: {}, urlListeners: [],
                 moquiSessionToken: config.sessionToken || "", appHost: config.appHost || "", appRootPath: config.appRootPath || "", userId: config.userId || "",
                 username: config.username || "", locale: config.locale || "en", userFullName: config.userFullName || "",
                 terminalUrl: config.terminalUrl || "", pushOn: !!(config.userId && moqui.push && !root.moquiDesktop),
@@ -12140,6 +12142,8 @@
                             return;
                         }
                         this.navMenuList = result.json;
+                        // the path below is this answer's now, and its screens load (Assist reads the page only then)
+                        this.menuAnswered = menuGeneration;
                         if (onComplete) this.callOnComplete(onComplete, redirectedFrom);
                     }
                 }, (err) => {

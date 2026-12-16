@@ -214,9 +214,10 @@ The names are Agent Code's ([08 §3.2](agent-code/08-MCP-Tools.md#32-delegation)
 
 ### F2. The engine
 
-- **The record**: `AgentDelegatedTask` is in the `agent-code` component. Move it to the framework with the same name and
-  columns, as the modes were in f274c3158, and tell acetousk before it is committed. The first end wins
-  (`terminalCause`), as in the PR.
+- **The record**: `AgentDelegatedTask` is in agent-code's [design file](agent-code/AgentCodeEntities.design.xml), where
+  the data model review put what no code uses yet (M11). Build it in the framework's `AgentEntities.xml`, with the same
+  name and the columns this uses, take it out of the design, and tell acetousk before it is committed. The first end
+  wins (`terminalCause`), as in the PR.
 - **The manager is told, it does not poll.** A worker's end is an input of the manager's run. A working manager reads it
   at its next step; one in `task_wait` goes on.
 - **A manager that answers while tasks are open** does not end: the answer is shown and the run waits as in `task_wait`

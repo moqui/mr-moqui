@@ -55,7 +55,7 @@ fn decide_error(error: DecideError, what: &str, id: &str) -> DrawerError {
 /// The deciding user of a drawer call: the browser session with its token, the terminal, or a client signed in by its
 /// key with a decider ticket (`deciderTicket`, AS18). A key login without a valid one is refused with `decider_ticket`,
 /// so the terminal pane asks the user to confirm who they are.
-fn drawer_decider(params: &Params) -> Result<Decider, DrawerError> {
+pub(super) fn drawer_decider(params: &Params) -> Result<Decider, DrawerError> {
     Decider::from_request_or_ticket(Some(Channel::Drawer), params.text("deciderTicket").as_deref()).map_err(|text| {
         if approval::key_login_hash().is_some() {
             DrawerError::new(
@@ -97,7 +97,7 @@ pub(super) fn decider_ticket(caller: &Caller, params: &Params) -> Answer {
 }
 
 /// The state of the `state` parameter, if any, with the conf's secret keys dropped.
-fn state_of(caller: &Caller, params: &Params) -> Option<DrawerState> {
+pub(super) fn state_of(caller: &Caller, params: &Params) -> Option<DrawerState> {
     let extra = crate::facade(&caller.factory).conf().content_log.redact_keys.clone();
     params.json("state").map(|value| DrawerState::of(&value, &extra))
 }
@@ -159,7 +159,7 @@ fn claim_follow_if(
 
 /// Bring the conversation's screen to the user's page; a failure is logged and the call goes on (the session reopens
 /// from the kept state next time).
-fn sync(caller: &Caller, conversation_id: &str, state: &DrawerState) {
+pub(super) fn sync(caller: &Caller, conversation_id: &str, state: &DrawerState) {
     let Some(browser) = state.browser_state() else {
         return;
     };
@@ -287,6 +287,8 @@ fn turn_answer(caller: &Caller, started: &Started) -> Answer {
         "statusId": state.status_id(),
         "queued": started.queued,
         "existing": started.existing,
+        // the conversation's, which another tab may have changed
+        "mode": super::mode::now(caller, &conversation)?,
         "lastEventSeq": run_row.as_ref().and_then(|row| int_of(row, "lastEventSeq")).unwrap_or(0),
         "follow": {
             "clientId": text_of(&conversation, "clientId"),
@@ -320,7 +322,15 @@ fn start(caller: &Caller, request: &StartRequest) -> Result<Started, DrawerError
             let again = quietly(|| {
                 run::existing_message(&caller.facade, &caller.user_id, request.client_message_id.as_deref())
             })?;
-            again.ok_or_else(|| DrawerError::of(&error))
+            again.ok_or_else(|| {
+                // another tab chose a mode between this turn's own check and the start
+                match moqui_core::context::ErrorKind::of(&error) {
+                    moqui_core::context::ErrorKind::Conflict if request.shown_mode.is_some() => {
+                        DrawerError::new(409, "mode_changed", error.message())
+                    }
+                    _ => DrawerError::of(&error),
+                }
+            })
         }
     }
 }
@@ -370,7 +380,8 @@ pub(super) fn turn(caller: &Caller, params: &Params) -> Answer {
         Some(other) => return Err(DrawerError::invalid(format!("surface {other} is not drawer or tui"))),
     };
     let agent = turn_agent(caller, conversation.as_ref(), params.text("agentId"), surface)?;
-    let mode = super::mode::of_turn(params, &agent)?;
+    let mode = super::mode::of_turn(params, &agent, conversation.as_ref())?;
+    let shown_mode = super::mode::shown_of(caller, params, conversation.as_ref())?;
     let state = state_of(caller, params);
     let attachment_ids: Vec<String> = match params.json("attachments") {
         Some(Json::Array(ids)) => ids
@@ -414,6 +425,9 @@ pub(super) fn turn(caller: &Caller, params: &Params) -> Answer {
         defer_submit: true,
         attachments: attachments.clone(),
         mode,
+        shown_mode,
+        said: said_of(params, &text),
+        extra_caps: super::page::turn_caps(params, surface),
         ..StartRequest::default()
     };
     // a turn refused (the tarpit, a bad conversation) moves neither follow nor the page; one taken makes the tab the follow
@@ -430,6 +444,9 @@ pub(super) fn turn(caller: &Caller, params: &Params) -> Answer {
         claimed?;
     }
     if !started.existing {
+        if let Some(mode) = mode {
+            super::mode::tell_tabs(caller, &started.conversation_id, mode);
+        }
         note_text(caller, &started.conversation_id, &text);
         super::files::bind(caller, &attachments, &started.conversation_id);
     }
@@ -484,8 +501,55 @@ pub(super) fn cancel(caller: &Caller, params: &Params) -> Answer {
     Ok(json!({"runId": run_id, "state": state.wire(), "statusId": state.status_id()}))
 }
 
-/// The text of a conversation's last user message, with the tail it was sent with.
-fn last_user_message(caller: &Caller, conversation_id: &str) -> Result<Option<(String, Option<String>)>, DrawerError> {
+/// The mark that the user wrote `text` themselves: a client's composer says so (`typed`), with what was pasted into it
+/// (`pasted`), from a sign-in of the user's own as a decision needs. Anything else is not taken for their words: a button's
+/// message, a client that does not say, a program signed in by a key.
+pub(super) fn said_of(params: &Params, text: &str) -> Option<Json> {
+    if params.flag("typed") != Some(true) || drawer_decider(params).is_err() {
+        return None;
+    }
+    let said = approval::auto::shown::said(text, &pasted_of(params));
+    if params.flag("heard") != Some(true) {
+        return Some(said);
+    }
+    // heard while the client listened for its name: whose voice it was is not known
+    let words = said.get("words").cloned().unwrap_or_else(|| json!(text));
+    Some(json!({"words": words, "heard": true}))
+}
+
+/// What the client says was pasted into the text it sends.
+fn pasted_of(params: &Params) -> Vec<String> {
+    match params.json("pasted") {
+        Some(Json::Array(texts)) => texts.iter().filter_map(Json::as_str).map(str::to_string).collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// The mark of an answer the user gave: `true`, or what of its `text` and its `values` is their own words where some is not.
+fn said_in_answer(text: &str, values: Option<&Json>, pasted: &[String]) -> Json {
+    let words = |text: &str| approval::auto::shown::said(text, pasted).get("words").cloned();
+    let mut said = serde_json::Map::new();
+    if let Some(words) = words(text) {
+        said.insert("text".to_string(), words);
+    }
+    let values: serde_json::Map<String, Json> = values
+        .and_then(Json::as_object)
+        .into_iter()
+        .flatten()
+        .filter_map(|(name, value)| Some((name.clone(), words(value.as_str()?)?)))
+        .collect();
+    if !values.is_empty() {
+        said.insert("values".to_string(), Json::Object(values));
+    }
+    if said.is_empty() {
+        json!(true)
+    } else {
+        Json::Object(said)
+    }
+}
+
+/// The text of a conversation's last user message, with the metadata it was sent with.
+fn last_user_message(caller: &Caller, conversation_id: &str) -> Result<Option<(String, Json)>, DrawerError> {
     let facade = &caller.facade;
     let Some(message) = quietly(|| {
         facade
@@ -515,10 +579,10 @@ fn last_user_message(caller: &Caller, conversation_id: &str) -> Result<Option<(S
         .iter()
         .filter_map(|part| text_of(part, "textValue"))
         .collect();
-    let tail = text_of(&message, "metadataJson")
+    let metadata = text_of(&message, "metadataJson")
         .and_then(|text| serde_json::from_str::<Json>(&text).ok())
-        .and_then(|metadata| metadata.get("tail").and_then(Json::as_str).map(str::to_string));
-    Ok(Some((text.join("\n"), tail)))
+        .unwrap_or(Json::Null);
+    Ok(Some((text.join("\n"), metadata)))
 }
 
 /// `POST retry`: run the conversation's last user message again, after its run failed or was stopped. Refused while
@@ -540,7 +604,7 @@ pub(super) fn retry(caller: &Caller, params: &Params) -> Answer {
             ));
         }
     }
-    let (text, stored_tail) = last_user_message(caller, &conversation_id)?
+    let (text, stored) = last_user_message(caller, &conversation_id)?
         .filter(|(text, _)| !text.trim().is_empty())
         .ok_or_else(|| DrawerError::conflict("this conversation has no message to retry"))?;
     // a retry stays on the conversation's surface (the drawer's, or the terminal's)
@@ -548,6 +612,7 @@ pub(super) fn retry(caller: &Caller, params: &Params) -> Answer {
         .filter(|surface| surface == Surface::Tui.enum_id())
         .map_or(Surface::Drawer, |_| Surface::Tui);
     let agent = turn_agent(caller, Some(&conversation), None, surface)?;
+    let shown_mode = super::mode::shown_of(caller, params, Some(&conversation))?;
     let state = state_of(caller, params);
     let version = params.int("contextVersion");
     let tail = match &state {
@@ -559,7 +624,7 @@ pub(super) fn retry(caller: &Caller, params: &Params) -> Answer {
             &text,
             surface,
         )),
-        None => stored_tail,
+        None => stored["tail"].as_str().map(str::to_string),
     };
     let tier = params.text("tier").and_then(|name| Tier::parse(&name));
     let request = StartRequest {
@@ -572,6 +637,9 @@ pub(super) fn retry(caller: &Caller, params: &Params) -> Answer {
         client_message_id: Some(client_message_id),
         tier,
         defer_submit: true,
+        shown_mode,
+        said: stored.get(approval::auto::shown::SAID).cloned(),
+        extra_caps: super::page::turn_caps(params, surface),
         ..StartRequest::default()
     };
     let started = start(caller, &request)?;
@@ -805,6 +873,7 @@ pub(super) fn decide(caller: &Caller, params: &Params) -> Answer {
         },
         "reject" => Decision::Reject {
             feedback: params.text("feedback").unwrap_or_default(),
+            pasted: pasted_of(params),
         },
         "edit" => Decision::Edit,
         other => {
@@ -842,6 +911,38 @@ pub(super) fn decide(caller: &Caller, params: &Params) -> Answer {
         "handoffId": decided.handoff_id,
         "follow": follow,
     }))
+}
+
+/// `POST allowOnce`: let through exactly the call Auto-approve denied (`approvalId`), once, and tell the agent to make it
+/// again: a turn of its conversation. Decided as any approval is, only from the user's own session. The approval is made
+/// first, so the agent's call finds it; another click while it waits makes no second one. Answers as `turn`, with
+/// `allowedId`.
+pub(super) fn allow_once(caller: &Caller, params: &Params) -> Answer {
+    let approval_id = params.required("approvalId")?;
+    let decider = drawer_decider(params)?;
+    let denied = quietly(|| approval::load_for_owner(&caller.facade, &approval_id, &caller.user_id))?
+        .ok_or_else(|| DrawerError::not_found("approval", &approval_id))?;
+    let run = quietly(|| run::load_run(&caller.facade, &denied.run_id))?
+        .ok_or_else(|| DrawerError::not_found("run", &denied.run_id))?;
+    let allowed = approval::auto::denied::allow_once(&caller.factory, &approval_id, &decider)
+        .map_err(|error| decide_error(error, "approval", &approval_id))?;
+    // nothing of the act in it, which the agent wrote: only what the denial was called
+    let text = format!(
+        "I allow the call you were denied (denial {}), once. Make exactly that call again, with the same arguments.",
+        approval::denial_name(&approval_id)
+    );
+    let mut map = params.clone().into_map();
+    for (name, value) in [
+        ("text", Value::string(text)),
+        ("conversationId", Value::string(&run.conversation_id)),
+    ] {
+        map.insert(name.to_string(), value);
+    }
+    map.remove("mode");
+    map.remove("typed");
+    let mut answer = turn(caller, &Params::new(map))?;
+    answer["allowedId"] = json!(allowed);
+    Ok(answer)
 }
 
 /// `POST preview`: the effects of a pending approval of the user's, run in the sim overlay (kept on the approval).
@@ -883,17 +984,22 @@ pub(super) fn answer(caller: &Caller, params: &Params) -> Answer {
     if let Some(choice) = params.text("choice") {
         data.insert("choice".to_string(), json!(choice));
     }
-    let data = (!data.is_empty()).then_some(Json::Object(data));
     let text = params.text("text").unwrap_or_default();
-    if data.is_none() && text.is_empty() {
+    if data.is_empty() && text.is_empty() {
         return Err(DrawerError::invalid("an answer needs choices, values or text"));
     }
     if run.pause_kind == Some(PauseKind::Question) {
         if let Some(question_id) = &run.pause_ref {
-            crate::tools::ask::check_answer(&caller.facade, question_id, data.as_ref())
+            let given = (!data.is_empty()).then(|| Json::Object(data.clone()));
+            crate::tools::ask::check_answer(&caller.facade, question_id, given.as_ref())
                 .map_err(DrawerError::invalid)?;
         }
+        if drawer_decider(params).is_ok() {
+            let said = said_in_answer(&text, data.get("values"), &pasted_of(params));
+            data.insert(approval::auto::shown::SAID.to_string(), said);
+        }
     }
+    let data = (!data.is_empty()).then_some(Json::Object(data));
     let state = run::submit_input(
         &caller.factory,
         &run_id,

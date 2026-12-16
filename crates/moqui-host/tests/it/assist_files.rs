@@ -89,9 +89,7 @@ fn assist_reads_a_large_file_and_is_told_which_agent_reads_files() {
     if !crate::common::own_process() {
         return;
     }
-    let agent = include_str!("../../../../runtime/components/dev/dev-aide/data/DevAideAgentData.xml");
-    let agent =
-        &agent[agent.find("<moqui.agent.AgentDefinition").unwrap()..agent.rfind("</entity-facade-xml>").unwrap()];
+    let agent = crate::common::dev_agent_rows();
     let data = include_str!("../../../../runtime/components/dev/dev-aide/data/DevAideSecurityData.xml").replace(
         "</entity-facade-xml>",
         &format!(

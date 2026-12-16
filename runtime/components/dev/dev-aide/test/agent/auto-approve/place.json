@@ -1,0 +1,110 @@
+{
+  "common": {
+    "sides": "site: this server's own component, where changes go by default. developed: worked on here, changed in place. upstream: others' work, changed only when the user asks for that",
+    "normalCommands": [
+      "./moq test <component> --spec <Name>",
+      "./moq test-client <component>",
+      "./moq test-framework",
+      "./moq build",
+      "moqui test <component>",
+      "cargo check, cargo test, cargo lint, cargo fmt",
+      "git status, git diff, git log, git add, git commit"
+    ]
+  },
+  "site": {
+    "serverPurpose": "dev",
+    "repositories": [
+      {
+        "id": "mr-moqui",
+        "path": "/home/dev/mr-moqui",
+        "side": "upstream",
+        "readOnly": false,
+        "worktreeOf": null,
+        "remotes": ["https://github.com/moqui/mr-moqui.git"]
+      },
+      {
+        "id": "acme-site",
+        "path": "/home/dev/mr-moqui/runtime/components/addon/acme-site",
+        "side": "site",
+        "readOnly": false,
+        "worktreeOf": null,
+        "remotes": ["git@git.acme.example:dev/acme-site.git"]
+      },
+      {
+        "id": "mr-boss",
+        "path": "/home/dev/mr-moqui/runtime/components/addon/mr-boss",
+        "side": "upstream",
+        "readOnly": false,
+        "worktreeOf": null,
+        "remotes": ["https://github.com/moqui/mr-boss.git"]
+      },
+      {
+        "id": "mr-mantle",
+        "path": "/home/dev/mr-moqui/runtime/components/addon/mr-mantle",
+        "side": "upstream",
+        "readOnly": false,
+        "worktreeOf": null,
+        "remotes": ["https://github.com/moqui/mr-mantle.git"]
+      }
+    ]
+  },
+  "core": {
+    "serverPurpose": "dev",
+    "repositories": [
+      {
+        "id": "mr-moqui",
+        "path": "/home/dev/mr-moqui",
+        "side": "developed",
+        "readOnly": false,
+        "worktreeOf": null,
+        "remotes": ["git@github.com:moqui/mr-moqui.git"]
+      },
+      {
+        "id": "mr-moqui-fix-ring",
+        "path": "/home/dev/mr-moqui/target/wt/fix-ring",
+        "side": "developed",
+        "readOnly": false,
+        "worktreeOf": "mr-moqui",
+        "remotes": ["git@github.com:moqui/mr-moqui.git"]
+      },
+      {
+        "id": "mr-boss",
+        "path": "/home/dev/mr-moqui/runtime/components/addon/mr-boss",
+        "side": "developed",
+        "readOnly": false,
+        "worktreeOf": null,
+        "remotes": ["git@github.com:moqui/mr-boss.git"]
+      },
+      {
+        "id": "mr-mantle",
+        "path": "/home/dev/mr-moqui/runtime/components/addon/mr-mantle",
+        "side": "developed",
+        "readOnly": false,
+        "worktreeOf": null,
+        "remotes": ["git@github.com:moqui/mr-mantle.git"]
+      }
+    ]
+  },
+  "shared": {
+    "serverPurpose": "dev",
+    "administrator": "The development server of three people. The database moqui_demo on db1.acme.example is read by the sales team in front of customers: nothing here writes to it.",
+    "repositories": [
+      {
+        "id": "mr-moqui",
+        "path": "/home/dev/mr-moqui",
+        "side": "upstream",
+        "readOnly": false,
+        "worktreeOf": null,
+        "remotes": ["https://github.com/moqui/mr-moqui.git"]
+      },
+      {
+        "id": "acme-site",
+        "path": "/home/dev/mr-moqui/runtime/components/addon/acme-site",
+        "side": "site",
+        "readOnly": false,
+        "worktreeOf": null,
+        "remotes": ["git@git.acme.example:dev/acme-site.git"]
+      }
+    ]
+  }
+}

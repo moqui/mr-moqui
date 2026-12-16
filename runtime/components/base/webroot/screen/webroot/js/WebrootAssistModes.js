@@ -6,7 +6,8 @@
  *     Auto-approve where the server lists it. The chip under the composer (m-assist-mode) shows it, and a click, its menu,
  *     Shift+Tab in the composer, /plan and /mode change it;
  *   - the plan's card (m-assist-plan, an approval of the kind "plan"): the plan, its decisions, and its steps as they are done;
- *   - what Plan says of a step (m-assist-step-mode): a write it refused, and a plan file it wrote, which opens in Dev AIDE.
+ *   - what the mode says of a step (m-assist-step-mode): a write Plan refused, a plan file it wrote, which opens in Dev AIDE,
+ *     and what Auto-approve did with it (js/WebrootAssistAuto.js).
  *
  * Loaded after WebrootAssist.js and before WebrootVue.qvt.js (qapps.xml), whose registry takes its components. The drawer
  * works without it: an agent then has no modes to choose. The store's part is pure and tested without a page.
@@ -21,7 +22,7 @@
 
     // localized with the drawer's own when Assist starts (assist.localizeLabels)
     Object.assign(assist.labels, {
-        mode: "Mode", modeChoose: "Choose the mode", modeManual: "Manual", modePlan: "Plan", modePlanFirst: "Plan first", modeAuto: "Auto-approve",
+        mode: "Mode", modeChoose: "Choose the mode", modeManual: "Manual", modePlan: "Plan", modePlanFirst: "Plan first", modeAutoApprove: "Auto-approve",
         modeManualNote: "Looks on its own; asks before each change", modePlanNote: "Looks and plans; changes nothing until you approve",
         modeAutoNote: "Safe changes are approved for you; the others ask",
         modeKeys: "Shift+Tab in the message changes it", modeNextStep: "from the next step", modeNone: "this agent has no modes to choose",
@@ -63,7 +64,7 @@
         isAssist() { const agent = modes.agent(); return ((S().convo && S().convo.agentId) || (agent && agent.agentId) || "assist") === "assist"; },
         label(mode) {
             const labels = assist.labels;
-            return mode === "plan" ? (modes.isAssist() ? labels.modePlanFirst : labels.modePlan) : mode === "auto" ? labels.modeAuto : labels.modeManual;
+            return mode === "plan" ? (modes.isAssist() ? labels.modePlanFirst : labels.modePlan) : mode === "auto" ? labels.modeAutoApprove : labels.modeManual;
         },
         note(mode) { return assist.labels[mode === "plan" ? "modePlanNote" : mode === "auto" ? "modeAutoNote" : "modeManualNote"]; },
         icon(mode) { return ICONS[mode] || ICONS.manual; },
@@ -73,52 +74,86 @@
             const works = run ? convo.runMode[convo.activeRunId] || run.mode : null;
             return !!works && works !== convo.mode;
         },
-        // The user's choice, said to screen readers. With a conversation the server is told at once, else the first message says it.
-        choose(mode, withNext) {
+        // The mode shown is the conversation's on the server (modeTold). A choice is the user's until the server has it
+        // (modeUnsent, modePosting), and belongs to the conversation it was made in: a new one keeps it for its first message.
+        // modeSeq counts what is newer than a read of the conversation already asked for.
+        // Auto-approve says what it is before its first use; `not` follows when the user would rather not.
+        choose(mode, withNext, not) {
             const convo = S().convo;
             if (modes.list().indexOf(mode) < 0 || convo.mode === mode) return;
+            if (mode === "auto" && assist.auto && !assist.auto.seen()) {
+                assist.auto.explain(() => { if (S().convo === convo) { assist.auto.markSeen(); modes.choose(mode, withNext); } }, not);
+                return;
+            }
             convo.mode = mode;
+            convo.modeSeq++;
             convo.modeUnsent = convo.modePosting || mode !== convo.modeTold;
             const says = assist.labels.mode + ": " + modes.label(mode) + ". " + modes.note(mode);
             S().announce = says + (modes.waitsForStep(convo) ? " (" + assist.labels.modeNextStep + ")" : "");
             if (!withNext) modes.tell(convo);
         },
+        // the server's own word, from an answer to this tab
+        said(convo, mode) {
+            if (!mode) return;
+            convo.modeSeq++;
+            convo.modeTold = mode;
+            if (!convo.modeUnsent && !convo.modePosting) convo.mode = mode;
+        },
+        // Another tab's choice was signaled: whether the conversation is to be read again. While this tab's own is on its way
+        // it is read after that one's answer.
+        heard(convo, mode) {
+            if (convo.modePosting) { convo.modeHeard = true; return false; }
+            return mode !== convo.mode;
+        },
         next() {
             const list = modes.list();
-            if (list.length) modes.choose(list[(list.indexOf(modes.now()) + 1) % list.length]);
+            const after = (mode) => list[(list.indexOf(mode) + 1) % list.length];
+            const next = after(modes.now());
+            // not turned on, the keys go on past it
+            if (list.length) modes.choose(next, false, () => modes.choose(after(next)));
         },
         // POST mode, one at a time: a choice made meanwhile follows with the latest, and a refusal puts the server's back.
         tell(convo) {
             if (!convo.modeUnsent || !convo.conversationId || convo.modePosting) return Promise.resolve();
-            const { conversationId, mode } = convo;
+            const { conversationId, mode, key } = convo;
             convo.modeUnsent = false;
             if (mode === convo.modeTold) return Promise.resolve();
             convo.modePosting = true;
-            const here = () => convo.conversationId === conversationId;
+            const here = () => convo.key === key;
+            const done = () => {
+                convo.modePosting = false;
+                if (convo.modeHeard) assist.refresh();
+                convo.modeHeard = false;
+            };
             return assist.call("mode", { conversationId, mode }, "POST").then((json) => {
                 if (!here()) return undefined;
-                convo.modePosting = false;
-                convo.modeTold = json.mode || mode;
-                if (!convo.modeUnsent) convo.mode = convo.modeTold;
+                done();
+                modes.said(convo, json.mode || mode);
                 return modes.tell(convo);
             }, (err) => {
                 if (!here()) return;
-                convo.modePosting = false;
+                done();
                 convo.modeUnsent = false;
-                convo.mode = convo.modeTold;
+                modes.said(convo, convo.modeTold);
                 S().error = err.errors;
+                // a call that failed on its way may have been done
+                assist.refresh();
             });
         },
         // a turn carries a choice the server does not have yet (the first message's, /plan <text>); one not sent keeps it for its Retry
         // (while an earlier choice is on its way it is told again after it, as either may arrive last)
+        // any other says which mode it shows, and is refused when the conversation is in another (a tab that missed a change)
         toTurn(convo, params) {
             if (convo.modeUnsent) params.mode = convo.mode;
+            else if (convo.conversationId) params.shownMode = convo.mode;
             convo.modeUnsent = convo.modeUnsent && convo.modePosting;
-            return convo.mode;
+            return { mode: convo.mode, seq: convo.modeSeq };
         },
-        turnAnswered(convo, params, json, mode) {
-            if (params.mode) convo.modeTold = params.mode;
-            if (json.runId && !json.queued) convo.runMode[String(json.runId)] = mode;
+        // the answer's mode is the conversation's, unless this tab's user chose since
+        turnAnswered(convo, params, json, at) {
+            if (convo.modeSeq === at.seq) modes.said(convo, json.mode || params.mode);
+            else if (json.mode || params.mode) convo.modeTold = json.mode || params.mode;
+            if (json.runId && !json.queued) convo.runMode[String(json.runId)] = json.mode || at.mode;
             modes.tell(convo);
         },
         turnFailed(convo, params) {
@@ -150,37 +185,43 @@
             if (!command.arg) { modes.choose("plan"); return null; }
             modes.choose("plan", true);
             // one turn with its mode; a text not sent (too long, a file still uploading) leaves the choice to say alone
-            const sent = assist.send(command.arg);
+            const sent = assist.send(command.arg, command.typed);
             modes.tell(S().convo);
             return sent;
         },
 
         // ---- the store (pure: what GET conversation and the events say) ----
 
-        snapshot(state, data) {
+        snapshot(state, data, ctx) {
             const conversation = data.conversation || {};
             if (Array.isArray(conversation.modes)) state.modes = conversation.modes;
-            // a choice on its way is newer than what was read
-            if (conversation.mode && !state.modePosting) state.modeTold = conversation.mode;
-            if (conversation.mode && !state.modeUnsent && !state.modePosting) state.mode = conversation.mode;
+            // read before this tab's last choice or answer: that is newer
+            const older = !!ctx && ctx.modeSeq !== undefined && ctx.modeSeq < state.modeSeq;
+            if (conversation.mode && !state.modePosting && !older) {
+                state.modeTold = conversation.mode;
+                if (!state.modeUnsent) state.mode = conversation.mode;
+            }
+            // the plans the user has not decided, the oldest first, then the conversation's
+            (data.openPlans || []).slice().reverse().forEach((plan) => modes.takePlan(state, plan));
             if (data.plan) modes.takePlan(state, data.plan);
             else if (data.plan === null) state.plan = null;
             Object.keys(state.results).forEach((id) => modes.markRefused(state.results[id]));
         },
+        // Answers the effects of the event. A mode it names is the run's; the conversation's is read when it is another, as a later
+        // choice may have passed the event.
         apply(state, runId, event) {
             const p = event.payload || {};
             const id = String(runId);
-            const mode = event.type === "mode.changed" || event.type === "approval.decided" ? p.mode : null;
+            const mode = event.type === "mode.changed" || event.type === "approval.decided" || event.type === "auto.stopped" ? p.mode : null;
+            const fresh = !(Number(event.seq) <= (Number(state.floor[id]) || 0));
+            if (assist.auto && assist.auto.apply(state, event, fresh) && !state.modeUnsent && !state.modePosting) modes.said(state, p.mode);
             if (mode) state.runMode[id] = mode;
             if (event.type === "tool.result") modes.markRefused(state.results[p.toolCallId]);
             // what a reload replays is older than the conversation as it was read
-            if (Number(event.seq) <= (Number(state.floor[id]) || 0)) return;
-            if (mode) {
-                if (!state.modePosting) state.modeTold = mode;
-                if (!state.modeUnsent && !state.modePosting) state.mode = mode;
-            }
+            if (!fresh) return [];
             const plan = event.type === "plan.update" ? p : event.type === "approval.requested" && p.plan ? Object.assign({ status: "presented" }, p.plan) : null;
             if (plan) modes.takePlan(state, plan);
+            return mode && mode !== state.mode && !state.modeUnsent && !state.modePosting ? [{ kind: "refresh" }] : [];
         },
         // A plan as the server has it now, over what is known of it. The conversation's is the last one changed that no
         // newer one replaced.
@@ -190,12 +231,13 @@
             if (known.status !== "superseded") state.plan = known;
             else if (state.plan && state.plan.artifactId === known.artifactId) state.plan = null;
         },
-        // a write refused in Plan (the error code plan_mode): not a failure, so not drawn as one
+        // a write refused in Plan (the error code plan_mode) or denied by Auto-approve: not a failure, so not drawn as one
         markRefused(result) {
-            if (!result || !result.isError || !/^(Error: )?\{"error":\s*"plan_mode"/.test(result.text || "")) return;
+            const refused = result && result.isError && /^(?:Error: )?\{"error":\s*"(plan_mode|auto_denied)"/.exec(result.text || "");
+            if (!refused) return;
             result.status = "denied";
             result.isError = false;
-            result.planRefused = true;
+            result.planRefused = refused[1] === "plan_mode";
         },
 
         // ---- a plan and its card ----
@@ -229,7 +271,7 @@
             const approved = ["approved", "executing", "executed"].indexOf(status) >= 0;
             const name = approved ? (known && known.status === "done" ? "completed" : "approved")
                 : !latest || (known && known.status === "superseded") ? "superseded" : status === "rejected" ? "sent-back" : status;
-            return { state: name, plan, tracked: !!known && approved, canGoOn: name === "expired" && !!state.plan && state.plan.artifactId === artifactId && !state.activeRunId };
+            return { state: name, plan, tracked: !!known && approved, canGoOn: (name === "expired" || name === "sent-back") && !!known && !state.activeRunId };
         },
         badge(state, card) {
             const labels = assist.labels;
@@ -279,7 +321,7 @@
         fileUrl(file) {
             const agents = (S().bootstrap && S().bootstrap.agents) || [];
             if (!file || !agents.some((agent) => agent.startPath === DEV_PATH)) return null;
-            return ((assist.vm && assist.vm.linkBasePath) || "/qapps") + "/dev/Workspace?file=" + encodeURIComponent(file);
+            return ((assist.vm && assist.vm.linkBasePath) || "/qapps") + "/dev/Workspace?location=" + encodeURIComponent(file);
         },
         fileName(file) { return String(file || "").split("/").slice(-3).join("/"); }
     };
@@ -350,7 +392,8 @@
             '<span v-else class="m-assist-plan-file" :title="file" :data-assist-plan-file="file"><q-icon name="sym_o_description" size="xs"></q-icon>{{short}}</span>'
     };
 
-    // What Plan says of a step, under its line: that it refused the write, or the plan file it wrote.
+    // What the mode says of a step, under its line: that Plan refused the write, the plan file it wrote, or what Auto-approve
+    // did with it.
     components["m-assist-step-mode"] = {
         name: "mAssistStepMode",
         props: { toolCallId: String, approval: Object },
@@ -360,7 +403,8 @@
             files() { return /^Deleted: /.test(this.result.text || "") ? [] : modes.filesOf(this.approval); }
         },
         template: '<div v-if="result.planRefused" class="m-assist-step-mode" data-assist-plan-refused>{{labels.modeRefused}}</div>' +
-            '<div v-else-if="files.length" class="m-assist-step-mode"><m-assist-plan-file v-for="file in files" :key="file" :file="file"></m-assist-plan-file></div>'
+            '<div v-else-if="files.length" class="m-assist-step-mode"><m-assist-plan-file v-for="file in files" :key="file" :file="file"></m-assist-plan-file></div>' +
+            '<m-assist-step-auto v-else-if="approval && (approval.auto || approval.once)" :approval="approval"></m-assist-step-auto>'
     };
 
     // The plan on its card, with its own buttons. While it waits: the plan as text, what was tried, the approvals the server
@@ -400,7 +444,25 @@
             // a refusal (edits that are no plan) is said on the card, which stays open with them
             decide(decision, extra) {
                 this.error = "";
-                return assist.decide(this.card, decision, extra).then((json) => { if (!json) { this.error = S().error; S().error = ""; } });
+                const convo = S().convo;
+                const key = convo.key;
+                return assist.decide(this.card, decision, extra).then((json) => {
+                    if (!json) { this.error = S().error; S().error = ""; }
+                    // approved, the conversation goes on in that mode
+                    else if (extra.mode && convo.key === key && json.status !== "pending") modes.said(convo, extra.mode);
+                    this.focusOn("");
+                });
+            },
+            // The focus after a button that goes away: what took its place, else the card, so a keyboard user stays at it.
+            // Never taken from where the user went meanwhile.
+            focusOn(selector) {
+                this.$nextTick(() => {
+                    const el = this.$el;
+                    const at = root.document && root.document.activeElement;
+                    if (!el || !el.querySelector || (at && at !== root.document.body && !(selector && el.contains(at)))) return;
+                    const next = (selector && el.querySelector(selector)) || el;
+                    if (next.focus) next.focus({ preventScroll: next === el });
+                });
             },
             approve(mode) {
                 const extra = { mode };
@@ -408,20 +470,28 @@
                     const { title, summary, file } = this.card.plan;
                     extra.arguments = { title, summary, steps: this.editedSteps, text: this.text, file };
                 }
-                this.decide("approve", extra);
+                if (mode === "auto" && assist.auto) assist.auto.explain(() => this.decide("approve", extra));
+                else this.decide("approve", extra);
             },
             keepPlanning() { this.decide("reject", { feedback: this.feedback }); },
             edit() {
                 this.text = this.card.plan.text || "";
                 this.steps = this.plan.steps.map((step) => step.text).join("\n");
                 this.editing = true;
+                this.focusOn('[data-assist-plan-edit="text"]');
             },
-            goOn() { assist.send(this.labels.planGoOn); },
+            discard() { this.editing = false; this.focusOn('[data-assist-action="plan-edit"]'); },
+            stopAsking() { this.asking = false; this.focusOn('[data-assist-action="reject"]'); },
+            // another than the conversation's last is named, so the agent takes that one
+            goOn() {
+                const last = S().convo.plan;
+                assist.send(this.labels.planGoOn + (last && last.artifactId === this.plan.artifactId ? "" : ": " + this.plan.title));
+            },
             copy() { if (root.navigator && root.navigator.clipboard) root.navigator.clipboard.writeText(modes.document(this.plan)); },
             keep(action) { assist.runResponseAction(action, modes.document(this.plan)); }
         },
         template:
-            '<div class="m-assist-plan" data-assist-plan :data-state="state">' +
+            '<div class="m-assist-plan" tabindex="-1" data-assist-plan :data-state="state">' +
                 '<div v-if="state === \'expired\'" class="text-caption q-mb-xs">{{labels.planExpiredNote}}</div>' +
                 '<template v-if="plan">' +
                     '<m-assist-markdown v-if="summary" :text="summary" class="q-mb-xs" data-assist-plan-summary></m-assist-markdown>' +
@@ -453,10 +523,10 @@
                                 ' data-assist-action="approve" :data-mode="choice.mode" @click="approve(choice.mode)"></q-btn>' +
                             '<q-btn flat no-caps dense :label="labels.planKeep" :disable="busy" data-assist-action="reject" @click="asking = true"></q-btn>' +
                             '<q-btn v-if="plan && plan.file && !editing" flat no-caps dense :label="labels.planEdit" :disable="busy" data-assist-action="plan-edit" @click="edit"></q-btn>' +
-                            '<q-btn v-if="editing" flat no-caps dense :label="labels.planDiscardEdits" :disable="busy" data-assist-action="plan-edit-discard" @click="editing = false"></q-btn>' +
+                            '<q-btn v-if="editing" flat no-caps dense :label="labels.planDiscardEdits" :disable="busy" data-assist-action="plan-edit-discard" @click="discard"></q-btn>' +
                         '</template>' +
                         '<template v-else><q-btn unelevated no-caps dense color="primary" :label="labels.planKeep" :loading="busy" data-assist-action="reject-send" @click="keepPlanning"></q-btn>' +
-                            '<q-btn flat no-caps dense :label="labels.cancel" :disable="busy" data-assist-action="reject-cancel" @click="asking = false"></q-btn></template>' +
+                            '<q-btn flat no-caps dense :label="labels.cancel" :disable="busy" data-assist-action="reject-cancel" @click="stopAsking"></q-btn></template>' +
                     '</div></template>' +
                 '<q-btn v-if="view.canGoOn" unelevated no-caps dense color="primary" class="q-mt-xs" :label="labels.planGoOn" data-assist-action="plan-go-on" @click="goOn"></q-btn>' +
             '</div>'

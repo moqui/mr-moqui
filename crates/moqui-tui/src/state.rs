@@ -319,6 +319,12 @@ pub enum Then {
     Submit(String),
     /// Run a transition link by its node id.
     FollowLink(String),
+    /// Turn on Auto-approve, now that the user read what it is.
+    AssistAuto,
+    /// Approve the plan of this approval and go on in Auto-approve, likewise.
+    AssistPlanAuto(String),
+    /// Let the call this approval denied through, once.
+    AssistAllow(String),
     /// Only close: an Esc that leaves the form's edits.
     Nothing,
 }
@@ -375,6 +381,12 @@ impl Confirm {
             ConfirmKind::Approval(card) if card.can_edit => &["Approve", "Edit in screen", "Reject"],
             ConfirmKind::Approval(_) => &["Approve", "Reject"],
         }
+    }
+
+    /// The columns a box with the widest choice on a line of its own takes.
+    pub fn least_width(&self) -> usize {
+        let widest = self.choices().iter().map(|choice| crate::layout::display_width(choice));
+        widest.max().unwrap_or(0) + 8
     }
 
     pub fn choice(&self) -> &'static str {

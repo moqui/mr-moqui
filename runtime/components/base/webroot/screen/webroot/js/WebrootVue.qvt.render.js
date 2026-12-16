@@ -1196,7 +1196,7 @@
                 : _createCommentVNode("", true)
             }
         } },
-        "m-assist-card": { hash: "aa68edc0", make: function (Vue) {
+        "m-assist-card": { hash: "b0cc7b84", make: function (Vue) {
             const { resolveComponent: _resolveComponent, createVNode: _createVNode, toDisplayString: _toDisplayString, createElementVNode: _createElementVNode, createTextVNode: _createTextVNode, withCtx: _withCtx, openBlock: _openBlock, createBlock: _createBlock, createCommentVNode: _createCommentVNode, createElementBlock: _createElementBlock, normalizeClass: _normalizeClass, resolveDynamicComponent: _resolveDynamicComponent, renderList: _renderList, Fragment: _Fragment, withKeys: _withKeys } = Vue
 
             return function render(_ctx, _cache) {
@@ -1276,9 +1276,16 @@
                                   "data-assist-risk": ""
                                 }, _toDisplayString(_ctx.labels.risk) + ": " + _toDisplayString(_ctx.card.risk.risk) + " (" + _toDisplayString(_ctx.labels.riskFrom) + " " + _toDisplayString(_ctx.card.risk.skill) + ")", 3))
                               : _createCommentVNode("", true),
+                            (_ctx.pending && _ctx.card.auto && _ctx.card.auto.reason)
+                              ? (_openBlock(), _createElementBlock("div", {
+                                  key: 2,
+                                  class: "text-caption q-mt-xs",
+                                  "data-assist-auto-reason": ""
+                                }, _toDisplayString(_ctx.labels.autoAsks) + ": " + _toDisplayString(_ctx.card.auto.reason), 1))
+                              : _createCommentVNode("", true),
                             (_ctx.renderer)
                               ? (_openBlock(), _createBlock(_resolveDynamicComponent(_ctx.renderer), {
-                                  key: 2,
+                                  key: 3,
                                   card: _ctx.card,
                                   pending: _ctx.pending,
                                   class: "q-mt-xs",
@@ -1286,7 +1293,7 @@
                                 }, null, 40, ["card", "pending", "onArguments"]))
                               : ((_ctx.card.changes || []).length && (_ctx.pending || _ctx.status === 'conflict'))
                                 ? (_openBlock(), _createElementBlock("table", {
-                                    key: 3,
+                                    key: 4,
                                     class: "m-assist-changes q-mt-xs"
                                   }, [
                                     _createElementVNode("tbody", null, [
@@ -1308,13 +1315,13 @@
                                 : _createCommentVNode("", true),
                             (_ctx.status === 'conflict')
                               ? (_openBlock(), _createElementBlock("div", {
-                                  key: 4,
+                                  key: 5,
                                   class: "text-caption text-negative q-mt-xs"
                                 }, _toDisplayString(_ctx.card.targetName) + " " + _toDisplayString(_ctx.labels.conflict), 1))
                               : _createCommentVNode("", true),
                             (_ctx.previewRows.length)
                               ? (_openBlock(), _createElementBlock("div", {
-                                  key: 5,
+                                  key: 6,
                                   class: "m-assist-preview text-caption q-mt-xs",
                                   "data-assist-preview": ""
                                 }, [
@@ -1332,13 +1339,13 @@
                               : _createCommentVNode("", true),
                             (_ctx.card.preview && _ctx.card.preview.ok === false)
                               ? (_openBlock(), _createElementBlock("div", {
-                                  key: 6,
+                                  key: 7,
                                   class: "text-caption text-negative q-mt-xs"
                                 }, _toDisplayString(_ctx.card.preview.error || _ctx.card.preview.message), 1))
                               : _createCommentVNode("", true),
                             (_ctx.editing)
                               ? (_openBlock(), _createElementBlock("div", {
-                                  key: 7,
+                                  key: 8,
                                   class: "q-mt-xs"
                                 }, [
                                   _createVNode(_component_q_input, {
@@ -1357,14 +1364,14 @@
                               : _createCommentVNode("", true),
                             (_ctx.actionError)
                               ? (_openBlock(), _createElementBlock("div", {
-                                  key: 8,
+                                  key: 9,
                                   class: "text-caption text-negative q-mt-xs",
                                   "data-assist-action-error": ""
                                 }, _toDisplayString(_ctx.actionError), 1))
                               : _createCommentVNode("", true),
-                            (_ctx.rejecting)
+                            (_ctx.rejecting && _ctx.pending)
                               ? (_openBlock(), _createElementBlock("div", {
-                                  key: 9,
+                                  key: 10,
                                   class: "q-mt-xs"
                                 }, [
                                   _createVNode(_component_q_input, {
@@ -1376,8 +1383,10 @@
                                     outlined: "",
                                     autofocus: "",
                                     label: _ctx.labels.feedback,
-                                    "data-assist-feedback": ""
-                                  }, null, 8, ["modelValue", "onUpdate:modelValue", "label"]),
+                                    "data-assist-feedback": "",
+                                    onPaste: _ctx.onPaste,
+                                    onDrop: _ctx.onPaste
+                                  }, null, 8, ["modelValue", "onUpdate:modelValue", "label", "onPaste", "onDrop"]),
                                   ((_ctx.card.alternatives || []).length)
                                     ? (_openBlock(), _createElementBlock("div", {
                                         key: 0,
@@ -1594,8 +1603,10 @@
                                           "stack-label": "",
                                           type: field.type === 'number' ? 'number' : field.type === 'date' ? 'date' : 'text',
                                           label: field.label + (field.required ? ' *' : ''),
-                                          "data-assist-field": field.name
-                                        }, null, 8, ["modelValue", "onUpdate:modelValue", "type", "label", "data-assist-field"]))
+                                          "data-assist-field": field.name,
+                                          onPaste: _ctx.onPaste,
+                                          onDrop: _ctx.onPaste
+                                        }, null, 8, ["modelValue", "onUpdate:modelValue", "type", "label", "data-assist-field", "onPaste", "onDrop"]))
                                 ]))
                               }), 128)),
                               (_ctx.card.freeText !== false && !_ctx.budget)
@@ -1608,8 +1619,10 @@
                                     class: "q-mt-xs",
                                     label: _ctx.options.length ? _ctx.labels.other : _ctx.labels.answer,
                                     "data-assist-free": "",
-                                    onKeyup: _withKeys(_ctx.submitAnswer, ["enter"])
-                                  }, null, 8, ["modelValue", "onUpdate:modelValue", "label", "onKeyup"]))
+                                    onKeyup: _withKeys(_ctx.submitAnswer, ["enter"]),
+                                    onPaste: _ctx.onPaste,
+                                    onDrop: _ctx.onPaste
+                                  }, null, 8, ["modelValue", "onUpdate:modelValue", "label", "onKeyup", "onPaste", "onDrop"]))
                                 : _createCommentVNode("", true)
                             ]),
                             _: 1
@@ -2912,7 +2925,7 @@
               ], 8, ["data-mode"]))
             }
         } },
-        "m-assist-plan": { hash: "9355b23c", make: function (Vue) {
+        "m-assist-plan": { hash: "e4d592bc", make: function (Vue) {
             const { toDisplayString: _toDisplayString, openBlock: _openBlock, createElementBlock: _createElementBlock, createCommentVNode: _createCommentVNode, resolveComponent: _resolveComponent, createBlock: _createBlock, renderList: _renderList, Fragment: _Fragment, normalizeClass: _normalizeClass, createElementVNode: _createElementVNode, createVNode: _createVNode, createTextVNode: _createTextVNode, withCtx: _withCtx } = Vue
 
             return function render(_ctx, _cache) {
@@ -2925,6 +2938,7 @@
 
               return (_openBlock(), _createElementBlock("div", {
                 class: "m-assist-plan",
+                tabindex: "-1",
                 "data-assist-plan": "",
                 "data-state": _ctx.state
               }, [
@@ -3209,7 +3223,7 @@
                                     label: _ctx.labels.planDiscardEdits,
                                     disable: _ctx.busy,
                                     "data-assist-action": "plan-edit-discard",
-                                    onClick: $event => (_ctx.editing = false)
+                                    onClick: _ctx.discard
                                   }, null, 8, ["label", "disable", "onClick"]))
                                 : _createCommentVNode("", true)
                             ], 64))
@@ -3231,7 +3245,7 @@
                                 label: _ctx.labels.cancel,
                                 disable: _ctx.busy,
                                 "data-assist-action": "reject-cancel",
-                                onClick: $event => (_ctx.asking = false)
+                                onClick: _ctx.stopAsking
                               }, null, 8, ["label", "disable", "onClick"])
                             ], 64))
                       ])
@@ -3932,11 +3946,75 @@
               ]))
             }
         } },
-        "m-assist-step-mode": { hash: "a7facd22", make: function (Vue) {
+        "m-assist-step-auto": { hash: "cddf3ce2", make: function (Vue) {
+            const { toDisplayString: _toDisplayString, createElementVNode: _createElementVNode, createTextVNode: _createTextVNode, openBlock: _openBlock, createElementBlock: _createElementBlock, createCommentVNode: _createCommentVNode, resolveComponent: _resolveComponent, withCtx: _withCtx, createVNode: _createVNode, createBlock: _createBlock } = Vue
+
+            return function render(_ctx, _cache) {
+              const _component_q_tooltip = _resolveComponent("q-tooltip")
+              const _component_q_btn = _resolveComponent("q-btn")
+
+              return (_ctx.decided === 'approve')
+                ? (_openBlock(), _createElementBlock("div", {
+                    key: 0,
+                    class: "m-assist-step-mode",
+                    "data-assist-auto": "approve"
+                  }, [
+                    _createElementVNode("span", {
+                      class: "m-assist-auto-mark",
+                      title: _ctx.rule
+                    }, _toDisplayString(_ctx.labels.autoMark), 9, ["title"]),
+                    _createTextVNode(" " + _toDisplayString(_ctx.reason), 1)
+                  ]))
+                : (_ctx.decided === 'deny')
+                  ? (_openBlock(), _createElementBlock("div", {
+                      key: 1,
+                      class: "m-assist-step-mode",
+                      "data-assist-auto": "deny"
+                    }, [
+                      _createTextVNode(_toDisplayString(_ctx.labels.autoDenied) + ": " + _toDisplayString(_ctx.reason) + " ", 1),
+                      (_ctx.approval.allowedOnce)
+                        ? (_openBlock(), _createElementBlock("span", {
+                            key: 0,
+                            class: "m-muted",
+                            "data-assist-auto-allowed": ""
+                          }, _toDisplayString(_ctx.labels.autoAllowed), 1))
+                        : (_openBlock(), _createBlock(_component_q_btn, {
+                            key: 1,
+                            flat: "",
+                            dense: "",
+                            "no-caps": "",
+                            size: "sm",
+                            label: _ctx.labels.autoAllowOnce,
+                            loading: _ctx.busy,
+                            "data-assist-action": "allow-once",
+                            onClick: _ctx.allow
+                          }, {
+                            default: _withCtx(() => [
+                              _createVNode(_component_q_tooltip, null, {
+                                default: _withCtx(() => [
+                                  _createTextVNode(_toDisplayString(_ctx.labels.autoAllowOnceNote), 1)
+                                ]),
+                                _: 1
+                              })
+                            ]),
+                            _: 1
+                          }, 8, ["label", "loading", "onClick"]))
+                    ]))
+                  : (_ctx.approval.once)
+                    ? (_openBlock(), _createElementBlock("div", {
+                        key: 2,
+                        class: "m-assist-step-mode",
+                        "data-assist-auto": "once"
+                      }, _toDisplayString(_ctx.labels.autoAllowed), 1))
+                    : _createCommentVNode("", true)
+            }
+        } },
+        "m-assist-step-mode": { hash: "5420b7ff", make: function (Vue) {
             const { toDisplayString: _toDisplayString, openBlock: _openBlock, createElementBlock: _createElementBlock, createCommentVNode: _createCommentVNode, renderList: _renderList, Fragment: _Fragment, resolveComponent: _resolveComponent, createBlock: _createBlock } = Vue
 
             return function render(_ctx, _cache) {
               const _component_m_assist_plan_file = _resolveComponent("m-assist-plan-file")
+              const _component_m_assist_step_auto = _resolveComponent("m-assist-step-auto")
 
               return (_ctx.result.planRefused)
                 ? (_openBlock(), _createElementBlock("div", {
@@ -3956,7 +4034,12 @@
                         }, null, 8, ["file"]))
                       }), 128))
                     ]))
-                  : _createCommentVNode("", true)
+                  : (_ctx.approval && (_ctx.approval.auto || _ctx.approval.once))
+                    ? (_openBlock(), _createBlock(_component_m_assist_step_auto, {
+                        key: 2,
+                        approval: _ctx.approval
+                      }, null, 8, ["approval"]))
+                    : _createCommentVNode("", true)
             }
         } },
         "m-assist-tasks": { hash: "e6fbda68", make: function (Vue) {
@@ -4065,7 +4148,7 @@
               ]))
             }
         } },
-        "m-assist-thread": { hash: "2cc56c76", make: function (Vue) {
+        "m-assist-thread": { hash: "4d1134a6", make: function (Vue) {
             const { resolveComponent: _resolveComponent, createVNode: _createVNode, openBlock: _openBlock, createElementBlock: _createElementBlock, createCommentVNode: _createCommentVNode, toDisplayString: _toDisplayString, renderList: _renderList, Fragment: _Fragment, createTextVNode: _createTextVNode, withCtx: _withCtx, createBlock: _createBlock, createElementVNode: _createElementVNode, withModifiers: _withModifiers, withKeys: _withKeys } = Vue
 
             return function render(_ctx, _cache) {
@@ -4533,11 +4616,12 @@
                                               outlined: "",
                                               autofocus: "",
                                               "data-assist-queued-text": "",
+                                              onPaste: _ctx.pasteQueued,
                                               onKeydown: [
                                                 _withKeys(_withModifiers($event => (_ctx.saveQueued(row)), ["exact","prevent"]), ["enter"]),
                                                 _withKeys(_withModifiers($event => (_ctx.editing = null), ["prevent","stop"]), ["esc"])
                                               ]
-                                            }, null, 8, ["modelValue", "onUpdate:modelValue", "onKeydown"]),
+                                            }, null, 8, ["modelValue", "onUpdate:modelValue", "onPaste", "onKeydown"]),
                                             _createElementVNode("div", { class: "row justify-end q-gutter-xs q-mt-xs" }, [
                                               _createVNode(_component_q_btn, {
                                                 flat: "",

@@ -238,6 +238,7 @@ pub(crate) fn sweep_logged(factory: &Arc<ExecutionContextFactory>) {
         Ok(taken) => tracing::info!("the agent recovery sweep took over {taken} runs"),
         Err(error) => tracing::error!("the agent recovery sweep failed: {error}"),
     }
+    super::waits::sweep(factory);
 }
 
 /// Take over every Submitted or Working run whose lease lapsed (or that was never leased, a lease's time after it was

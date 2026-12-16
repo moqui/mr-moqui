@@ -150,8 +150,12 @@ pub fn run_terminal_command(parameters: &BTreeMap<String, Value>, _facade: &Enti
         Ok(found) => found,
         Err(refused) => return refused,
     };
-    let Some(_slot) = WaitSlot::take(&session.username) else {
-        return refuse("limit", "At most 4 waits on terminal sessions at once");
+    // one look holds nothing up
+    let _slot = match WaitSlot::take(&session.username) {
+        None if !(line.is_empty() && timeout_of(parameters).is_zero()) => {
+            return refuse("limit", "At most 4 waits on terminal sessions at once")
+        }
+        slot => slot,
     };
     let from = if line.is_empty() {
         let last = || session.marks(|marks| marks.last_sent().map(|sent| sent.count));

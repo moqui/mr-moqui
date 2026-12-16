@@ -104,6 +104,15 @@ fn steps_cards_and_the_done_line() {
     assert_eq!(thread.apply("r1", &paused, ME), vec![Effect::Paused]);
     assert_eq!(thread.status(), "Waiting for your approval");
     assert_eq!(thread.approvals[0].changes[0].proposed, "Closed");
+    // one that waits for a command goes on by itself, so it is followed as a working one is
+    let mut waits = thread.clone();
+    let command = event(
+        5,
+        "run.state",
+        json!({"state": "TASK_STATE_INPUT_REQUIRED", "pauseKind": "AgpsWait"}),
+    );
+    assert_eq!(waits.apply("r1", &command, ME), vec![]);
+    assert_eq!(waits.status(), "Waiting for the command to end");
     thread.apply(
         "r1",
         &event(

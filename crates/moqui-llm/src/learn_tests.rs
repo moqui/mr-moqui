@@ -695,6 +695,7 @@ fn a_remember_after_tool_text_is_a_card_the_user_confirms_never_a_saved_memory()
         &approval_id,
         &crate::approval::Decider::scripted(ANN, crate::approval::Channel::Drawer),
         &crate::approval::Decision::Reject {
+            pasted: Vec::new(),
             feedback: String::new(),
         },
     )
@@ -777,6 +778,7 @@ fn a_remember_after_tool_text_is_a_card_the_user_confirms_never_a_saved_memory()
         card["approvalId"].as_str().unwrap(),
         &crate::approval::Decider::scripted(ANN, crate::approval::Channel::Drawer),
         &crate::approval::Decision::Reject {
+            pasted: Vec::new(),
             feedback: String::new(),
         },
     )

@@ -907,6 +907,7 @@ fn merge_llm_facade(base: &MNode, over: &MNode) {
     base_node.merge_children_by_keys(&over_node, "ai-task", keys(&[LLM, "ai-task"]), None);
     for name in [
         "limits",
+        "auto-approve",
         "content-log",
         "retention",
         "constitution",
