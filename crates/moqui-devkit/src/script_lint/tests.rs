@@ -81,12 +81,22 @@ plain.reason = "PERMISSION_DENIED"
 const text = "new Error('PERMISSION_DENIED in a string')"
 throw new Error("Unknown operation")
 throw new Error(`PERMISSION_DENIED: ${name}`)
+throw new Error(ec.l10n.localize('PERMISSION_DENIED: Sales targets are set by the sales managers'))
+throw new Error(L("PERMISSION_DENIED: localized"))
+throw Object.assign(new Error(L("PERMISSION_DENIED: marked")), ec.message.errorMark("unauthorized"))
+throw new Error(Label("PERMISSION_DENIED: another call"))
 "#;
     let (findings, _) = lint_text("app/Spec.js", text, Source::Js, Owner::Framework, &model());
     let lines: Vec<(usize, Level)> = findings.iter().map(|finding| (finding.line, finding.level)).collect();
     assert_eq!(
         lines,
-        [(2, Level::Error), (7, Level::Error), (12, Level::Error)],
+        [
+            (2, Level::Error),
+            (7, Level::Error),
+            (12, Level::Error),
+            (13, Level::Error),
+            (14, Level::Error)
+        ],
         "{findings:#?}"
     );
     let (findings, _) = lint_text("addon/app/Spec.js", text, Source::Js, Owner::Component, &model());
@@ -271,17 +281,24 @@ throw new Error("PERMISSION_DENIED: W")
     assert_eq!(report.findings.len(), 2, "the warning stays");
 }
 
-/// The framework's components have no unmarked refusal and no dropped find map key (Big-Reviews1 2.5, 2.8): the rules
-/// are errors there, so the framework's own regression run holds them.
+/// The framework's components (`base` and `dev`) have no unmarked refusal and no dropped find map key (Big-Reviews1
+/// 2.5, 2.8): the rules are errors there, so the framework's own regression run holds them.
 #[test]
 fn the_framework_components_pass_the_script_rules() {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../runtime");
     let base = root.join("components/base");
     let conf = MNode::parse_file(base.join("framework/conf/MoquiDefaultConf.xml")).unwrap();
-    let entity_dirs = [base.join("framework/entity"), base.join("agent-code/entity")];
+    let dev = root.join("components/dev");
+    let entity_dirs = [
+        base.join("framework/entity"),
+        base.join("agent-code/entity"),
+        dev.join("dev-aide/entity"),
+        dev.join("example/entity"),
+        dev.join("template/entity"),
+    ];
     let dirs: Vec<&std::path::Path> = entity_dirs.iter().map(PathBuf::as_path).collect();
     let model = EntityModel::load_directories(&conf, &dirs).unwrap();
-    let report = lint_tree(&root.join("components"), &[base], &model).unwrap();
+    let report = lint_tree(&root.join("components"), &[base, dev], &model).unwrap();
     assert!(report.files > 1000, "{} files", report.files);
     assert_eq!(report.errors(), 0, "{}", report.render());
 }
