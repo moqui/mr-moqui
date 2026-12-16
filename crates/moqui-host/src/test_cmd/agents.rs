@@ -85,18 +85,7 @@ pub(super) fn dispatch(args: &TestArgs, runtime: &Path, framework: &Path) -> Res
             super::set_dirs_text(runtime)
         )));
     }
-    // a dev component's agents run on a dev instance, where it loads (plans/archive/design-dev-aide.md 3.1)
-    if super::needs_dev_purpose(runtime, &components)
-        && moqui_lib::env::get_prop_or_env(&moqui_core::context::conf_env::env_name_of(
-            moqui_core::context::conf_env::PURPOSE,
-        ))
-        .is_empty()
-    {
-        moqui_lib::env::set_property(
-            &moqui_core::context::conf_env::env_name_of(moqui_core::context::conf_env::PURPOSE),
-            "dev",
-        );
-    }
+    as_dev_instance(runtime, &components);
     let started = Instant::now();
     let fixture = fixture::open(runtime, framework, args.db, args.keep)?;
     for name in drop_unloaded(&mut components, &fixture.factory) {
@@ -233,6 +222,15 @@ pub(super) fn dispatch(args: &TestArgs, runtime: &Path, framework: &Path) -> Res
     Ok(())
 }
 
+/// A dev component's agents run on a dev instance, where it loads (plans/archive/design-dev-aide.md 3.1): the purpose is
+/// dev for a run of one, unless it is set.
+pub(super) fn as_dev_instance(runtime: &Path, components: &[TestComponent]) {
+    let name = moqui_core::context::conf_env::env_name_of(moqui_core::context::conf_env::PURPOSE);
+    if super::needs_dev_purpose(runtime, components) && moqui_lib::env::get_prop_or_env(&name).is_empty() {
+        moqui_lib::env::set_property(&name, "dev");
+    }
+}
+
 fn print_result(result: &TaskResult) {
     println!("{}", result.line());
     if let TaskOutcome::Failed(failures) = &result.outcome {
@@ -257,7 +255,7 @@ fn result_json(result: &TaskResult) -> serde_json::Value {
         "transcript": result.transcript.as_ref().map(|path| path.display().to_string())})
 }
 
-fn write_json(path: &Path, value: &serde_json::Value) {
+pub(super) fn write_json(path: &Path, value: &serde_json::Value) {
     let text = serde_json::to_string_pretty(value).unwrap_or_default();
     let written = path
         .parent()
@@ -268,7 +266,7 @@ fn write_json(path: &Path, value: &serde_json::Value) {
     }
 }
 
-fn file_safe(text: &str) -> String {
+pub(super) fn file_safe(text: &str) -> String {
     text.chars()
         .map(|ch| {
             if ch.is_ascii_alphanumeric() || ch == '-' || ch == '_' || ch == '.' {
@@ -284,7 +282,7 @@ fn file_safe(text: &str) -> String {
 /// default model) and its `ml` ones (the built-in engine's, such as `model-roots` for a model whose files are on another
 /// disk), which the scratch runtime the tests boot on does not have. Nothing else of the file is read, so the runtime's
 /// other secrets stay out of the test database. A property or environment variable already set wins.
-fn carry_llm_settings(runtime: &Path) {
+pub(super) fn carry_llm_settings(runtime: &Path) {
     let Ok(text) = std::fs::read_to_string(runtime.join(".env")) else {
         return;
     };

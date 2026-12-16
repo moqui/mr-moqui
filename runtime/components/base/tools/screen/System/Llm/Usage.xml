@@ -28,6 +28,14 @@ along with this software (see the LICENSE.md file). If not, see
                 <default-parameters usageDate_poffset="-1" usageDate_period="30d"/></search-form-inputs>
             <select-field field-name="modelId,modelName,driverEnumId,callSourceCode,currencyUomId,callCount,errorCount,inputTokens,cachedInputTokens,outputTokens,totalTokens,cost"/>
         </entity-find>
+        <!-- the daily rollup has no feature, so what Auto-approve's judging took is summed from the calls -->
+        <set field="autoApproveSince" from="(ec.user.getPeriodRange('30d', '-1') || [])[0] || null"/>
+        <entity-find entity-name="moqui.llm.LlmCallSummary" list="autoApproveList">
+            <econdition field-name="featureId" value="auto-approve"/>
+            <econdition field-name="startDate" operator="greater-equals" from="autoApproveSince"/>
+            <select-field field-name="modelId,callCount,errorCount,inputTokens,cachedInputTokens,outputTokens,cost,currencyUomId"/>
+            <order-by field-name="modelId"/>
+        </entity-find>
         <if condition="quotaUserId">
             <service-call name="org.moqui.agent.AgentAdminServices.check#LlmQuota" in-map="{userId:quotaUserId}" out-map="quota"/>
         </if>
@@ -69,6 +77,22 @@ along with this software (see the LICENSE.md file). If not, see
                 <field name="currencyUomId"><default-field title="Currency"><display/></default-field></field>
             </form-list>
         </box-body></container-box>
+
+        <section name="AutoApproveSection" condition="autoApproveList"><widgets>
+            <container-box><box-header title="Auto-approve, Last 30 Days"/><box-body>
+                <label text="What judging the agents' writes took; it is in the totals above too." type="p"/>
+                <form-list name="AutoApproveList" list="autoApproveList" skip-form="true">
+                    <field name="modelId"><default-field title="Model"><display/></default-field></field>
+                    <field name="callCount"><default-field title="Calls"><display/></default-field></field>
+                    <field name="errorCount"><default-field title="Errors"><display/></default-field></field>
+                    <field name="inputTokens"><default-field title="Input"><display/></default-field></field>
+                    <field name="cachedInputTokens"><default-field title="Cached"><display/></default-field></field>
+                    <field name="outputTokens"><default-field title="Output"><display/></default-field></field>
+                    <field name="cost"><default-field><display/></default-field></field>
+                    <field name="currencyUomId"><default-field title="Currency"><display/></default-field></field>
+                </form-list>
+            </box-body></container-box>
+        </widgets></section>
 
         <form-list name="UsageList" list="usageList" skip-form="true" header-dialog="true" show-csv-button="true">
             <entity-find entity-name="moqui.llm.LlmUsageDaily" list="usageList" use-clone="true">

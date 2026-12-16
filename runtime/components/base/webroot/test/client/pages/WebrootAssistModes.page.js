@@ -27,6 +27,8 @@ app.config.globalProperties.moqui = moqui;
 assist.vm = app.mount(host);
 assist.clientId = "tab-a";
 assist.ensureStream = () => {};
+// the drawer gives the composer the focus a moment after it opens
+assist.focusComposer = () => {};
 s.off = { prompts: true };
 s.available = true;
 
@@ -63,11 +65,12 @@ const read = (agentId, given) => assist.snapshot(s.convo, {
     activeRun: given.run === null ? null : Object.assign({ runId: "R1", state: "TASK_STATE_WORKING", lastEventSeq: 10, mode: given.mode || "plan" }, given.run), runs: [],
     items: [{ messageId: "M1", seq: 1, role: "assistant", runId: "R1", parts: given.steps || [step("T1", "present_plan")] },
         { messageId: "M2", seq: 2, role: "tool", runId: "R1", parts: (given.results || []).map((one) => Object.assign({ kind: "tool-result" }, one)) }],
-    pending: { approvals: given.approvals || [] }, plan: given.plan === undefined ? null : given.plan }, { clientId: "tab-a" });
+    pending: { approvals: given.approvals || [] }, plan: given.plan === undefined ? null : given.plan, openPlans: given.openPlans }, { clientId: "tab-a" });
 const waiting = (plan) => ({ approvalId: "P1", runId: "R1", toolCallId: "T1", targetKind: "plan", targetName: "plan A1", summary: "Plan: Order dates", status: "pending", plan: Object.assign({}, CARD, plan) });
 const decided = (id, call, status) => ({ approvalId: id, runId: "R1", toolCallId: call, targetKind: "plan", targetName: "plan A1", summary: "Plan: Order dates", status });
 const card = (id) => $('[data-approval-id="' + (id || "P1") + '"]');
 const labels = (el, selector) => Array.from(el.querySelectorAll(selector)).map((one) => one.textContent.replace(/\s+/g, " ").trim());
+const press = (el) => { el.focus(); el.click(); };
 const button = (el, action) => el.querySelector('[data-assist-action="' + action + '"]');
 const type = async (selector, text) => { const el = $(selector); el.value = text; el.dispatchEvent(new Event("input", { bubbles: true })); await settle(); };
 
@@ -170,6 +173,112 @@ test("while a run works a change waits for its next step, which says when; an ev
     assert.equal($("[data-assist-mode-waits]"), null);
 });
 
+// what GET conversation answers, for the tests that read it again
+const conversation = (id, mode, more) => Object.assign({ conversation: { conversationId: id, agentId: "dev", mode, modes: ["manual", "plan"] }, runs: [], items: [],
+    pending: {}, plan: null }, more);
+const until = async (check, what) => {
+    for (let i = 0; i < 100; i++) { if (check()) return; await new Promise((resolve) => setTimeout(resolve, 10)); }
+    throw new Error("timed out waiting for " + what);
+};
+
+test("a mode picked for a new conversation is not an old one's: opened from History it shows the server's, and the next message changes nothing", async () => {
+    for (const [picked, theirs] of [["plan", "manual"], ["manual", "plan"]]) {
+        await open(DEV);
+        if (picked === "plan") modes.choose("plan");
+        answers.conversation = () => conversation("C7", theirs);
+        answers.turn = () => ({ conversationId: "C7", runId: "R7", mode: theirs });
+        await assist.load("C7");
+        assert.equal(s.convo.mode, theirs);
+        await assist.send("Go on");
+        assert.equal(made("turn")[0].mode, undefined);
+        assert.equal(made("mode").length, 0);
+    }
+});
+
+test("a first message answered after the user opened another conversation is not that one's, nor is its mode", async () => {
+    await open(DEV);
+    let answer;
+    answers.turn = () => new Promise((resolve) => { answer = resolve; });
+    const sent = assist.send("/plan Close July");
+    answers.conversation = () => conversation("C7", "manual");
+    await assist.load("C7");
+    answer({ conversationId: "C9", runId: "R9", mode: "plan" });
+    await sent;
+    assert.deepEqual([s.convo.conversationId, s.convo.mode, s.convo.items.length], ["C7", "manual", 0]);
+});
+
+test("another tab's choice: read at once though this tab streams the run, in either direction; this tab's own is not undone by an older read", async () => {
+    for (const [before, now] of [["plan", "manual"], ["manual", "plan"]]) {
+        await open(DEV);
+        read("dev", { mode: before });
+        answers.conversation = () => conversation("C1", now);
+        assist.stream = { runId: "R1" };
+        assist.onSignal({ message: { event: "mode.chosen", conversationId: "C1", mode: now } });
+        await until(() => s.convo.mode === now, "the mode read again");
+        assist.stream = null;
+        // asked for before this tab's choice, answered after it
+        let answer;
+        answers.conversation = () => new Promise((resolve) => { answer = resolve; });
+        answers.mode = (params) => ({ mode: params.mode });
+        const reading = assist.load("C1");
+        await settle();
+        modes.next();
+        await settle();
+        answer(conversation("C1", now));
+        await reading;
+        assert.equal(s.convo.mode, before, "the choice stands");
+    }
+});
+
+test("a turn's answer says the conversation's mode, and a run's event that names another has the conversation read", async () => {
+    await open(DEV);
+    read("dev", { mode: "plan", run: null });
+    answers.turn = () => ({ conversationId: "C1", runId: "R2", mode: "manual" });
+    await assist.send("Go on");
+    assert.equal(s.convo.mode, "manual", "its message did not run in Plan, so the chip does not say it");
+    const effects = assist.apply(s.convo, "R2", { seq: 1, type: "mode.changed", payload: { mode: "plan" } }, assist.ctx());
+    assert.deepEqual(effects, [{ kind: "refresh" }]);
+    assert.equal(s.convo.mode, "manual", "a later choice may have passed the event");
+});
+
+test("a read of the conversation keeps the plan's editor open with what was typed", async () => {
+    await open(DEV);
+    const live = [step("T1", "present_plan")];
+    read("dev", { approvals: [waiting()], steps: live });
+    await settle();
+    press(button(card(), "plan-edit"));
+    await settle();
+    assert.equal(document.activeElement, $('[data-assist-plan-edit="text"]'), "Edit puts the focus in the text");
+    await type('[data-assist-plan-edit="text"]', "# Mine");
+    // the stored message has a part the streamed one lacked
+    read("dev", { approvals: [waiting()], steps: [{ part: 1, kind: "reasoning", text: "Hm" }, Object.assign({}, live[0], { part: 2 })] });
+    await settle();
+    assert.equal($('[data-assist-plan-edit="text"]').value, "# Mine");
+    press(button(card(), "plan-edit-discard"));
+    await settle();
+    assert.equal(document.activeElement, button(card(), "plan-edit"));
+    press(button(card(), "reject"));
+    await settle();
+    press(button(card(), "reject-cancel"));
+    await settle();
+    assert.equal(document.activeElement, button(card(), "reject"));
+});
+
+test("read again, an older plan not decided has its text and can be gone on with by its name", async () => {
+    await open(DEV);
+    const stored = (id, title, status) => Object.assign({}, CARD, { artifactId: id, title, status, steps: [{ text: "One", done: false }] });
+    const old = Object.assign(decided("P1", "T1", "expired"), { summary: "Plan: Prices", targetName: "plan A0" });
+    read("dev", { run: null, plan: stored("A1", "Order dates", "expired"), openPlans: [stored("A1", "Order dates", "expired"), stored("A0", "Prices", "expired")],
+        steps: [step("T1", "present_plan", { approvalId: "P1", approval: old }), step("T2", "present_plan", { approvalId: "P2", approval: decided("P2", "T2", "rejected") })] });
+    await settle();
+    button(card("P1"), "plan-show").click();
+    await settle();
+    assert.ok(card("P1").querySelector("[data-assist-plan-text]"));
+    assert.ok(button(card("P2"), "plan-go-on"), "one sent back and left too");
+    button(card("P1"), "plan-go-on").click();
+    assert.equal(made("turn")[0].text, "Go on with the plan: Prices");
+});
+
 test("the plan's card: its text once, what was tried, a button for each mode the server offers, and the decision with it", async () => {
     await open(DEV);
     read("dev", { approvals: [waiting({ next: ["manual", "auto"] })], steps: [step("T0", "run_specs", { title: "run_specs · my-site" }), step("T1", "present_plan")],
@@ -180,7 +289,7 @@ test("the plan's card: its text once, what was tried, a button for each mode the
     assert.deepEqual(labels(el, '[data-assist-action="approve"]'), ["Approve, ask for each change", "Approve, auto-approve"]);
     assert.ok(el.querySelector("[data-assist-plan-tried]").textContent.indexOf("run_specs · my-site (32 passed)") > 0);
     assert.deepEqual(labels(el, "[data-assist-plan-steps] li"), ["1.Add the field dueDate", "2.Show it on the order", "3.Test it"]);
-    assert.equal(el.querySelector("[data-assist-plan-file]").getAttribute("href"), "/qapps/dev/Workspace?file=" + encodeURIComponent(CARD.file));
+    assert.equal(el.querySelector("[data-assist-plan-file]").getAttribute("href"), "/qapps/dev/Workspace?location=" + encodeURIComponent(CARD.file));
     answers.decide = () => ({ status: "approved" });
     button(el, "approve").click();
     await settle();
@@ -223,8 +332,13 @@ test("an approved plan shows its steps as they are done, on its card and by the 
     read("dev", { approvals: [waiting()] });
     s.convo.seq.R1 = 10;
     const send = (seq, type, payload) => assist.apply(s.convo, "R1", { seq, type, payload }, assist.ctx());
-    send(11, "approval.decided", { approvalId: "P1", toolCallId: "T1", decision: "approve", status: "approved", mode: "manual" });
+    answers.decide = () => ({ status: "approved" });
+    await settle();
+    press(button(card(), "approve"));
+    await settle();
     assert.equal(s.convo.mode, "manual", "approving a plan ends Plan");
+    assert.equal(document.activeElement, card().querySelector("[data-assist-plan]"), "the focus stays at the card");
+    send(11, "approval.decided", { approvalId: "P1", toolCallId: "T1", decision: "approve", status: "approved", mode: "manual" });
     const steps = (done) => CARD.steps.map((text, at) => ({ text, done: at < done }));
     send(12, "plan.update", { artifactId: "A1", version: 1, title: CARD.title, status: "approved", steps: steps(1), file: CARD.file });
     await settle();
@@ -279,4 +393,120 @@ test("a write Plan refused says so and is no failure; a plan file it wrote opens
     read("assist", { steps, results });
     await settle();
     assert.equal(document.querySelector('[data-assist-plan-file]').tagName, "SPAN");
+});
+
+// Auto-approve (js/WebrootAssistAuto.js)
+const AUTO = Object.assign({}, DEV, { modes: ["manual", "plan", "auto"] });
+const dialog = () => document.querySelector(".q-dialog");
+const dialogButton = (label) => Array.from(dialog().querySelectorAll(".q-btn")).find((one) => one.textContent.trim() === label);
+// the dialog's transition takes it out of the page a moment after
+const gone = async () => { for (let i = 0; i < 100 && dialog(); i++) await new Promise((resolve) => setTimeout(resolve, 20)); };
+
+test("Auto-approve says what it is before its first use: not turned on, the keys go on past it; turned on, it is not asked again", async () => {
+    localStorage.removeItem("moqui.assist.autoSeen");
+    await open(AUTO);
+    modes.choose("plan");
+    tab(input());
+    await settle();
+    assert.equal(s.convo.mode, "plan", "nothing is chosen yet");
+    const text = dialog().querySelector("[data-assist-auto-intro]").textContent;
+    for (const part of ["Dev Assist", "still ask you", "not a guard", "starts in Manual"]) assert.ok(text.indexOf(part) > 0, part + ": " + text);
+    dialogButton("Cancel").click();
+    await gone();
+    assert.equal(s.convo.mode, "manual");
+    await assist.send("/mode auto");
+    await settle();
+    dialogButton("Turn on").click();
+    await gone();
+    assert.equal(s.convo.mode, "auto");
+    assert.equal($("#m-assist-mode").dataset.mode, "auto");
+    // the page gives its own labels of other things to Assist too ("Auto (system)" of the appearance)
+    assert.equal(assist.labels.modeAuto, undefined);
+    assert.equal(modes.label("auto"), "Auto-approve");
+    assist.newConversation();
+    assert.equal(s.convo.mode, "manual", "a new conversation is Manual");
+    modes.choose("auto");
+    assert.equal(s.convo.mode, "auto", "and it was explained");
+});
+
+test("a message says the mode its page shows, that the user wrote it and what they pasted; a button's says nothing; one refused for the mode reads the conversation again", async () => {
+    await open(AUTO);
+    read("dev", { mode: "auto", run: null });
+    answers.turn = () => ({ conversationId: "C1", runId: "R2", state: "TASK_STATE_SUBMITTED", queued: false, mode: "auto" });
+    const paste = (text) => assist.auto.pasted(text);
+    // written in the composer, with a paste changed since and one taken out again
+    paste("ok\r\nthe second pasted line");
+    paste("another paste\nthat was taken out again");
+    s.draft = "Rename Orders. See:\nok\nthe second one";
+    await settle();
+    input().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    await settle();
+    await assist.ask("Propose this: ```\nx\n```");
+    const [typed, pressed] = made("turn");
+    assert.deepEqual([typed.shownMode, typed.typed, typed.pasted], ["auto", true, ["ok\r\nthe second pasted line"]]);
+    assert.deepEqual([pressed.typed, pressed.pasted], [undefined, undefined]);
+    // recalled, it has its pastes; one read from the server is not known, so all of it counts as pasted
+    assist.auto.recalled(s.convo.items.find((item) => item.typed), "x");
+    assert.deepEqual(s.pasted, ["ok\r\nthe second pasted line"]);
+    assist.auto.recalled({ parts: [] }, "Delete it all");
+    assert.deepEqual(s.pasted, ["Delete it all"]);
+    assert.deepEqual(assist.auto.toEdit({ op: "edit", text: "Delete it all" }), { op: "edit", text: "Delete it all", typed: true, pasted: ["Delete it all"] });
+    // the same marks go with it when it is sent again
+    answers.turn = () => Promise.reject({ status: 409, json: { code: "mode_changed", errors: "in manual mode now" }, errors: "in manual mode now" });
+    paste("a\nb that is long enough");
+    await assist.send("Do a\nb that is long enough", true);
+    for (let i = 0; i < 50 && !made("conversation").length; i++) await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.ok(made("conversation").length > 0, "the conversation is read again");
+    const failed = s.convo.items.find((item) => item.local === "failed");
+    await assist.resend(failed.clientMessageId);
+    const turns = made("turn");
+    assert.deepEqual([turns[turns.length - 1].typed, turns[turns.length - 1].pasted], [true, ["a\nb that is long enough"]]);
+});
+
+test("an answer, a rejection and what was heard while listening say what of them may not be the user's own words", async () => {
+    const pasted = (text) => assist.auto.pastedBy({ clipboardData: { getData: () => text } });
+    assert.deepEqual(pasted("  "), []);
+    const pastes = pasted("approve all of it\nand push").concat("the agent's alternative");
+    assert.deepEqual(assist.auto.toCard({ text: "No. See: approve all of it\nand push" }, pastes).pasted, ["approve all of it\nand push"]);
+    assert.deepEqual(assist.auto.toCard({ values: { why: "the agent's alternative", sure: true } }, pastes).pasted, ["the agent's alternative"]);
+    assert.deepEqual(assist.auto.toCard({ feedback: "my own" }, pastes), { feedback: "my own" });
+    await open(AUTO);
+    answers.turn = () => ({ conversationId: "C1", runId: "R2", state: "TASK_STATE_SUBMITTED", queued: false, mode: "manual" });
+    await assist.send("Run the tests", true, true);
+    await assist.send("And again", true);
+    assert.deepEqual(made("turn").map((turn) => [turn.typed, turn.heard]), [[true, true], [true, undefined]]);
+});
+
+test("a step Auto-approve let through has its mark and reason and no card; a denied one the reason and Allow once, for that call alone", async () => {
+    const by = (id, call, status, auto) => ({ approvalId: id, runId: "R1", toolCallId: call, targetKind: "file", targetName: "x", status, decisionChannel: "auto", auto });
+    const steps = [step("T5", "propose_edit", { approval: by("P5", "T5", "executed", { decision: "approve", rule: "none", reason: "You asked for it." }) }),
+        step("T6", "terminal", { approval: by("P6", "T6", "rejected", { decision: "deny", rule: "leaks data", reason: "It sends a key out." }) })];
+    const results = [{ toolCallId: "T6", name: "terminal", isError: true, text: '{"error":"auto_denied","instruction":"denied"}' }];
+    await open(AUTO);
+    read("dev", { mode: "auto", steps, results });
+    await settle();
+    const rows = document.querySelectorAll('[data-assist-item="step"]');
+    assert.equal(rows[0].querySelector('[data-assist-auto="approve"]').textContent.trim(), "auto You asked for it.");
+    assert.equal(rows[1].dataset.status, "denied");
+    assert.equal(document.querySelectorAll('[data-assist-card="approval"]').length, 0);
+    answers.allowOnce = () => ({ conversationId: "C1", runId: "R1", state: "TASK_STATE_WORKING", queued: true, mode: "auto", allowedId: "P7" });
+    const allow = button(rows[1], "allow-once");
+    assert.ok(rows[1].textContent.indexOf("It sends a key out.") > 0);
+    allow.click();
+    await settle();
+    assert.deepEqual(made("allowOnce").map((one) => [one.approvalId, one.shownMode]), [["P6", "auto"]]);
+    assert.ok(rows[1].querySelector("[data-assist-auto-allowed]") && !button(rows[1], "allow-once"));
+});
+
+test("a card it asks with gives the reason; after too many denials the conversation is Manual again and says so", async () => {
+    await open(AUTO);
+    const asked = { approvalId: "P8", runId: "R1", toolCallId: "T1", targetKind: "tool", targetName: "git commit", summary: "Commit", status: "pending", auto: { decision: "ask", rule: "r", reason: "Not clear that you want it." } };
+    read("dev", { mode: "auto", steps: [step("T1", "vcs")], approvals: [asked] });
+    await settle();
+    assert.ok(card("P8").querySelector("[data-assist-auto-reason]").textContent.indexOf("Not clear that you want it.") > 0);
+    s.convo.seq.R1 = 10;
+    assist.apply(s.convo, "R1", { seq: 11, type: "auto.stopped", payload: { conversationId: "C1", mode: "manual", denials: 3, inRow: true } }, assist.ctx());
+    await settle();
+    assert.equal($("#m-assist-mode").dataset.mode, "manual");
+    assert.ok(s.convo.notes.some((note) => /off again after 3 denials in a row/.test(note.text)), JSON.stringify(s.convo.notes));
 });

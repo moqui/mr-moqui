@@ -74,7 +74,7 @@ along with this software (see the LICENSE.md file). If not, see
         </box-toolbar><box-body>
             <section name="MadeKeySection" condition="madeKey"><widgets>
                 <label text="The client's new key, shown this once: copy it into the client now. It opens the LLM gateway alone, as the client's user." type="p" style="text-warning"/>
-                <label text="${madeKey}" type="pre" encode="true"/>
+                <section name="MadeKeyShown" ai-opt-out="true"><widgets><label text="${madeKey}" type="pre" encode="true"/></widgets></section>
             </widgets></section>
             <label text="Make a key gives the client a key of its user that opens the gateway alone; a key of another user than you needs ADMIN_LOGIN_AS. Or set one of the user's login keys below." type="p" style="text-grey-8"/>
             <form-single name="SetLoginKey" transition="setLoginKey">

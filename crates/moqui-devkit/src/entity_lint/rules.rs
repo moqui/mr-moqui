@@ -211,6 +211,7 @@ const LINEAGE: &[(&str, &str)] = &[
     ("mantle.request.Request", "WarrantyClaim"),
     ("mantle.order.OrderHeader", "OrderRecurrence"),
     ("mantle.product.asset.PhysicalInventory", "InventoryCount"),
+    ("mantle.product.ProductOtherIdentification", "ProductIdentification"),
     ("mantle.humanres.employment.EmploymentChange", "EmploymentChangePay"),
     (
         "mantle.marketing.campaign.MarketingCampaign",

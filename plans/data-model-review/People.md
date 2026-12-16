@@ -98,6 +98,11 @@ and could be split by kind into extensions; the four salary fields are the ones 
 reader and the step's approver alone, `:310-311`), so `EmploymentChangePay [employmentChangeId]` is the one worth
 making under #8. Preserve the narrower access policy.
 
+Built (December 15): `EmploymentChangePay [employmentChangeId]` (`salaryAmount` keeps `ai-opt-out`), written with the change
+in `Employment.js` `createChange`; the apply, `findEmploymentChanges` (a payroll reader of the employer and the step's
+approver alone) and the pay assignments read it, and the `PakPayChange` revision names its stamp. It has no organization of its own: People scopes in service code (D1), so only People's
+services read it, after the change's check.
+
 ## 3. Merges
 
 ### 3.1 Content (M1, Q2)
@@ -160,10 +165,11 @@ other domain's code.
 
 ### 3.5 Approvals and decisions (M5, Q4, R4): the one model
 
-**Built for People (December 15).** The model and its engine are in mr-mantle (`entity/approval/ApprovalEntities.xml`,
+**Built (December 15).** The model and its engine are in mr-mantle (`entity/approval/ApprovalEntities.xml`,
 `service/mantle/approval/Approvals.js`, the hook contract `ApprovalServices.xml` `define#Kind`), and People's thirteen
-kinds are on it; where the build differs from the design below is under [What is built](#what-is-built). The next part
-is the record of People's engine before it.
+kinds are on it, then the purchase, sales, invoice, payment run, budget, credit hold, standard cost, order change and
+return exception forms; where the build differs from the design below is under [What is built](#what-is-built). The next
+part is the record of People's engine before it.
 
 #### How People's approval worked before
 
@@ -599,9 +605,65 @@ Where the build differs from the design above:
   reference-only (`disabled` Y), so no record panel comes with them.
 - **The Java import.** No Java rows map. Java had no approval entities for these kinds, and `EmploymentLeave`'s
   `leaveApproved` and `approverPartyId` stay with the history row ([4](#4-parallel-legacy-and-new-models-m10)).
-- **Not built yet.** Recording a decision for another party (`recordedByUserId`, `AdsPolicy`), a scheduled refresh when a
-  decision expires (a reroute or a read evaluates expiry), a screen for `assign#ApprovalStep`, and the other domains'
-  forms.
+- **The other domains' forms** (each an `ApprovalKind` row of its domain's entity file and one hook service per domain):
+  purchase `PasOrder`, `PasRequest`, `PasAward`, `PasSupplier` (the profile row in effect is the record) and a fifth,
+  `PasAgreement`, on the agreement (one kind, one entity: its rules are its own, where it shared the order's); sales
+  `SapQuote` and `SapOrder` on the order header; accounting `AakInvoice` and `AakPayable` on the invoice told apart by the
+  book's organization, `AakPaymentRun`, `AakBudget`, `AakCreditHold` on the hold (`OrderHoldReason`), `AakStandardCost` on
+  `ProductStandardCost`; `OakOrderChange` on the change request; `RakReturnException` on the return. The extensions are
+  as the table above has them, with `OrderChangeApprovalFact [approvalDecisionId]` (the service policy and order revision).
+  `ReturnAuthorizationDecision` keeps the return's events as `ReturnEvent`. `OrderDecision`, `OrderDecisionReason`,
+  `BudgetReview`, `CreditHoldDecision`, `OrderChangeDecision`, the two purchase entities, `SalesApprovalPolicy`, the
+  approval columns of `InvoiceOrganization`, `PaymentRun` and `ProductStandardCost`, and the user-id lists
+  `OrderHoldReason.changedByUserIds` and `Request.changeSavedByUserIds` (now `ApprovalContributor` rows) leave the model.
+  The Java import's `java-approvals` set converts `OrderDecision` and `BudgetReview` as imported decisions.
+- **What the forms added to the engine.** The hook's `facts` answers `defaultApplies` (false: the default step does not
+  apply to this record: a quote with no rule and no manual price needs nothing; a purchase kind with rules in effect none of
+  which fits is a missing policy), `selfApprovalAllowed` (the organization's own policy where a rule says nothing: the buying
+  policy, `allowAccountingSelfApproval`, `ServicePolicy`'s switches, the cost setting) and `ruleMeanings` (a rule's own match
+  facts, part of its meaning). A request may be the record's own (`systemRequest`: no requester, as a hold placed by the
+  system, a budget approved as a draft, an order's approval). A decision may stand until a date the domain gives
+  (`expireDate`: a credit release, an order change). `record` stores a decision no route decides, with its approval: a
+  policy's (`AdsPolicy`, no decider, the caller as `recordedByUserId`: a customer's immediate cancel), an import's
+  (`AdsImport`: opening bills) or a person's (`AdsPerson`, `selfApproved`: the payer of a bill its organization does not
+  approve, R39); a recorded approval holds on its own decision until it expires. `requirementsFor` tells whether a record
+  needs approval at all.
+- **Who decides when the staff is not the answer** (`approvers`, `mayDecide`). A kind whose hook answers `approvers` in
+  its `kind` operation names a step's candidates as users (`approvers`: for a permission step or the default step, the
+  holders the domain scopes to the organization, such as accounting's users of the organizations they work for and Sales'
+  scope of the seller), and admits a user it did not list (`mayDecide`: an `ACCOUNTING_ALL_ORGANIZATIONS` or
+  `SALES_ALL_ORGANIZATIONS` holder, an administrator), so the notices and inboxes do not go to every such holder. The engine
+  takes those users without its staff filter and still requires an enabled account holding the kind's permissions through a
+  group, and applies the self, contributor, separation and already-voted checks; a rule naming a user, a group or a person
+  stays the engine's own route. The accounting kinds (`AakInvoice`, `AakPayable`, `AakPaymentRun`, `AakBudget`,
+  `AakCreditHold`, `AakStandardCost`) and the Sales kinds answer it; People's kinds keep their staff-based candidates.
+  Invoices and payment runs are asked and decided through the engine (rules, a quorum, steps, separation); `record` is left
+  for a policy's decision, an import, R39's payer and an approval where no rule of the kind applies. Such a kind may also
+  answer `holdsPermission` (which users hold its permissions by the domain's own check, `ProductAccess.heldBy`: an
+  administrator holds every one, a project client none), in place of the engine's read of group grants, so whoever approves
+  today, an administrator included, decides a routed step; the accounting and Sales kinds do, People's keep the group read.
+- **Also added.** `reask`: a refused approval asked again at the same revision withdraws the refused steps and asks only
+  them and the unmet requirements, the other steps' approvals standing (R14; Sales asks again so). The `kind` operation's
+  `ruleKindEnumId`: an organization with no rule of the kind that makes a step takes the steps of the kind named
+  (`PasAgreement` takes `PasOrder`'s), keeping its own fallbacks and not the other kind's. A step's own permission (its
+  rule's `approverPermissionId`) is required of every decider of it, however found (route, hook, alternate, fallback,
+  assignment), so no hook can leave it out. A caller admitted by `mayDecide` is recorded as `AviAuthority`, not `AviRoute`. A decision carries its approval's organization (`ApprovalDecision.organizationPartyId`, create-only, as
+  `Approval.organizationPartyId` is), and the approval, its decisions and the domains' decision facts have organization
+  filters, as the folded decision rows had. A request locks its record `FOR NO KEY UPDATE` (a payment that locks its bill
+  so does not deadlock with its approval). `record` refuses a decision of no organization. A recorded approval holds
+  whatever the rules say now, so a domain records only where no rule applies.
+- **The work, production, marketing and warranty forms** are built ([Work, 3](Work.md#approvals-and-decisions-m5-q4),
+  [Marketing and public, M5](Marketing-Public.md), [Request](Request.md)), and with them four engine additions. A domain
+  may name the requester (`request`'s `requestedByUserId`, an active account: R40's supervisor names who asked), and the requester's user is
+  self as well as their party, so a requester with no party is still refused. A hook's `facts` may answer `defaultSteps`,
+  the record's default steps in place of the kind's one (an amendment of a run: a method approver, then a supervisor).
+  A domain that authorized the caller records another party's decision (`decide`'s `recordFor` with `decidedForPartyId`:
+  `decidedByPartyId` the party, `recordedByUserId` the caller, no `decidedByUserId`), for a party the step's role names, the
+  caller not self for the step (the requester, the subject, a contributor) unless the rule allows self-approval;
+  a hook's `approvers` may name such parties (`candidatePartyIds`: a client contact with no account yet). A request
+  superseded by `recordChanged` keeps the domain's reason.
+- **Not built yet.** A scheduled refresh when a decision expires (a reroute or a read evaluates expiry) and a screen for
+  `assign#ApprovalStep`.
 
 ### 3.6 Operation keys (M6)
 

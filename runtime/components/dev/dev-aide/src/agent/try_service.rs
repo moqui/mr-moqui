@@ -246,7 +246,7 @@ fn run(ctx: &mut TurnContext<'_>, args: &Json) -> Result<ToolOutcome, ToolError>
         return Ok(match approval::request(ctx, &request) {
             Requested::Pause(pause) => ToolOutcome::Pause(pause),
             Requested::Approved(grant) => real(ctx, &grant.approval_id, &service, &request.args),
-            Requested::Refused(why) => ToolOutcome::Failed(why),
+            Requested::Refused(why) | Requested::Denied(why) => ToolOutcome::Failed(why),
         });
     }
     if !moqui_llm::approval::preview::available(&context.facade) {

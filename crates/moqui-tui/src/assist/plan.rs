@@ -42,6 +42,40 @@ pub fn note(mode: &str) -> &'static str {
     }
 }
 
+/// What Auto-approve is, before its first use in a session.
+pub fn auto_intro(agent: &str) -> String {
+    format!(
+        "Turn on Auto-approve? A model then checks each change {agent} wants to make, in your place. What you asked for \
+         and can be undone is done at once. Shells, pushes, deletions, configuration and permissions, and whatever is \
+         unclear still ask you. What looks harmful is denied; /allow lets that one call through once. It goes by what \
+         you write yourself, so say what you want done and what not. It is a convenience and not a guard: it can let \
+         through more than you meant, so commit first and look at what it changed. It turns itself off after several \
+         denials, and a new conversation starts in Manual."
+    )
+}
+
+/// That its denials ended it.
+pub fn auto_stopped(denials: &str, in_row: bool) -> String {
+    let row = if in_row { " in a row" } else { "" };
+    format!("Auto-approve is off again after {denials} denials{row}. Each change asks you.")
+}
+
+/// How Auto-approve decided a call by itself, as the line under its step: `auto: <reason>`, or that it denied it.
+pub fn auto_line(approval: &Value) -> Option<String> {
+    let auto = approval.get("auto").filter(|auto| auto.is_object())?;
+    if text(approval, "decisionChannel") != "auto" && text(approval, "channel") != "auto" {
+        return None;
+    }
+    let reason = text(auto, "reason");
+    match text(auto, "decision").as_str() {
+        "approve" => Some(format!("auto: {reason}")),
+        "deny" => Some(format!(
+            "Auto-approve denied it: {reason} (/allow lets it through once)"
+        )),
+        _ => None,
+    }
+}
+
 /// A composer text that is a command.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Command {
@@ -49,6 +83,8 @@ pub enum Command {
     Plan(String),
     /// `/mode <name>`.
     Mode(String),
+    /// `/allow`: the call Auto-approve denied last, once.
+    Allow,
     New,
     Help,
 }
@@ -62,6 +98,7 @@ impl Command {
         match name {
             "plan" => Some(Command::Plan(argument)),
             "mode" => Some(Command::Mode(argument.to_lowercase())),
+            "allow" => Some(Command::Allow),
             "new" => Some(Command::New),
             "help" => Some(Command::Help),
             _ => None,
@@ -74,7 +111,12 @@ pub fn help(modes: &[String]) -> String {
     let modes = if modes.is_empty() {
         String::new()
     } else {
-        format!("/plan [text] · /mode {} · ", modes.join("|"))
+        let allow = if modes.iter().any(|mode| mode == AUTO) {
+            "/allow · "
+        } else {
+            ""
+        };
+        format!("/plan [text] · /mode {} · {allow}", modes.join("|"))
     };
     format!("{modes}/new · /help")
 }

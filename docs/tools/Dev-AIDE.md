@@ -733,11 +733,20 @@ plan is kept in a `.md` file, which it writes without asking: in `plans/assist/`
 develop that it is about (the framework's checkout too), or `plan/assist/` when that has no `plans/` folder, never over a
 file that was there before. Name another place in a `plan/` or `plans/` folder if you want it there. You can read it, edit
 it and commit it as any file, and a plan you did not decide on in time is there when you say "go on with the plan".
-The plan's card has the plan to read, edit and approve, and links to its file in the Workspace (`dev/Workspace?file=`
+The plan's card has the plan to read, edit and approve, and links to its file in the Workspace (`dev/Workspace?location=`
 with a `component://` location or a path opens any file). Shift+Tab in the message, `/plan` or the chip under it turn
 Plan on ([Assist, The drawer](../ai/Assist.md#the-drawer)).
 When its work is complete Dev Assist deletes the file, with its last change set where it can, unless you ask it to keep
 it; a plan partly done keeps its file.
+
+**Auto-approve** (a mode of Dev Assist, [Assist, Auto-approve](../ai/Assist.md#auto-approve)) is there when the server has it on
+(`moqui_conf__llm_facade__auto_approve__enabled=true`; off by default, also in the development conf). A classifier lets safe
+changes you asked for through, asks you about the others and denies what looks harmful. Every change set is judged, specs and
+docs too, and so is every line typed in a terminal, each by itself. Opening or ending a shell, a push, what goes to the group
+server, deletions, and files that decide security (conf, `.env`, permissions, agent definitions, `AUTHORS.md`, CI) always ask.
+A step it let through has an "auto" mark with the reason; one it denied has **Allow once**. Say what you want done and what
+not: it goes by your own words, and not by what you paste. It is a convenience: it misses some acts that go too far, so commit
+before you turn it on, and review what it let through with `git diff`.
 
 In the thread each call is a line that says what it works on: the file and lines `source` reads, what `terminal` types or
 waits for, the component and specs of `run_specs`, the files of a change set

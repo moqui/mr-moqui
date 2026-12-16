@@ -122,6 +122,8 @@ mod opensearch_start;
 mod pdf;
 mod pg_external;
 #[cfg(feature = "devtools")]
+mod auto_mode;
+#[cfg(feature = "devtools")]
 mod plan_mode;
 mod presenter_worker;
 mod query_rest;
@@ -156,6 +158,8 @@ mod telemetry_rollup;
 mod termws;
 #[cfg(feature = "devtools")]
 mod termws_run;
+#[cfg(feature = "devtools")]
+mod termws_wait;
 mod test_client;
 mod tool_components;
 mod tools_screens;

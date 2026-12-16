@@ -548,6 +548,7 @@ fn a_rejected_call_of_a_tool_turned_off_since_keeps_its_rejection() {
         &run_id,
         &approval_id,
         &crate::approval::Decision::Reject {
+            pasted: Vec::new(),
             feedback: "Use the other one".to_string(),
         },
     );

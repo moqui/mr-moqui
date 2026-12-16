@@ -479,7 +479,7 @@ impl AgentTool for RunTool {
                 // refused since the call paused (turned off by the user, or no longer this agent's): nothing runs
                 // only what would run is refused: an approved call or another pause's answer; a rejection, an expiry or
                 // a hand-off goes on to the tool's own answer
-                let view = if entry.allowed {
+                let view = if entry.allowed || input.kind == "wait" {
                     None
                 } else {
                     approval::for_call(ctx).ok().flatten()
@@ -629,6 +629,12 @@ fn parameters_of(args: &Json) -> Option<Json> {
     }
 }
 
+/// The tool a call of `run_tool` names and its parameters; `None` for another tool's call.
+pub(super) fn named(tool: &str, args: &Json) -> Option<(String, Json)> {
+    let name = args["name"].as_str().filter(|_| tool == RUN)?;
+    Some((name.trim().to_string(), parameters_of(args)?))
+}
+
 /// The entry `args` name and its parameters as an object, or the error the model reads: no name, not in the catalog,
 /// not one this agent may run.
 fn prepare(ctx: &TurnContext<'_>, args: &Json) -> Result<(Entry, Json), ToolError> {
@@ -710,6 +716,7 @@ fn run_add_on(
     if let Some(refused) = input.is_none().then(|| approval::mode::before(ctx, tool)).flatten() {
         return refused;
     }
+    ctx.approvals.inner_tool = Some(entry.name.clone());
     let call = |ctx: &mut TurnContext<'_>| match input {
         Some(input) => tool.resume(ctx, repaired.args.clone(), input),
         None => tool.call(ctx, repaired.args.clone()),
@@ -1013,6 +1020,7 @@ fn run_service(
     match approval::request(ctx, &request) {
         Requested::Pause(pause) => ToolOutcome::Pause(pause),
         Requested::Refused(why) => ToolError::new("not_allowed", why).outcome(),
+        Requested::Denied(why) => ToolOutcome::Failed(why),
         Requested::Approved(grant) => {
             // a background agent's policy approved it: it runs now
             match crate::run::quietly(|| approval::load(&facade, &grant.approval_id))
@@ -1107,6 +1115,7 @@ fn approval_request(
         .unwrap_or_else(|| json!({}));
     snapshot["lockVersion"] = json!(exposure.lock_version);
     snapshot["tool"] = json!(entry.name);
+    let facts = json!({"tool": entry.name, "entity": record.as_ref().map(|record| &record.entity), "recordIsThere": record.is_some()});
     ApprovalRequest {
         target_kind: TargetKind::Service,
         target_name: checked.service.name().to_string(),
@@ -1127,6 +1136,8 @@ fn approval_request(
         handoff: None,
         always_asks: false,
         plan_allows: None,
+        asks: None,
+        facts,
     }
 }
 

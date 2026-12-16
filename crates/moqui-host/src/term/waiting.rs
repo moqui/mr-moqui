@@ -67,14 +67,15 @@ pub(crate) struct Seen {
 }
 
 impl Watch {
-    /// A wait that begins now; `from` is the count an earlier slice of the same wait, or a send, answered.
-    pub fn begin(session: &Session, from: Option<u64>) -> Self {
+    /// A wait that begins now; `asked` is the count an earlier slice of the same wait, or a send, answered: only what
+    /// came after it counts, also once the server started again and knows of no send.
+    pub fn begin(session: &Session, asked: Option<u64>) -> Self {
         session.marks(|marks| {
             let last = marks.last_sent().map(|sent| sent.count);
-            let from = from.or(last).unwrap_or(marks.count());
+            let from = asked.or(last).unwrap_or(marks.count());
             Self {
                 from,
-                whole: last.is_none(),
+                whole: asked.is_none() && last.is_none(),
                 sent: marks.sent_at(from),
                 shown: None,
             }
@@ -90,7 +91,11 @@ impl Watch {
     /// while only the typed line's echo can have come.
     fn start(&self, session: &Session) -> Option<u64> {
         let Some(sent) = self.sent else {
-            return Some(self.from);
+            // a send from before the server started: a line typed at the prompt is echoed up to its command's start
+            return session.marks(|marks| match marks.first('C', self.from) {
+                Some(started) if marks.prompted_at(self.from) => Some(started.count),
+                _ => Some(self.from),
+            });
         };
         let (started, prompted) = session.marks(|marks| (marks.first('C', self.from), marks.first('A', self.from)));
         if let Some(started) = started {

@@ -70,6 +70,8 @@ pub(super) fn pause_code(kind: PauseKind) -> &'static str {
         PauseKind::Auth => "auth",
         PauseKind::Budget => "budget",
         PauseKind::Worker => "worker",
+        PauseKind::Wait => "wait",
+        PauseKind::Page => "page",
     }
 }
 
@@ -335,7 +337,8 @@ pub(super) fn conversations(caller: &Caller, params: &Params) -> Answer {
         "all" => {}
         "running" | "waiting" => {
             let states: Vec<RunState> = if filter == "running" {
-                vec![RunState::Submitted, RunState::Working]
+                // and one that waits for a command, which is at work
+                vec![RunState::Submitted, RunState::Working, RunState::InputRequired]
             } else {
                 vec![RunState::InputRequired, RunState::AuthRequired]
             };
@@ -353,6 +356,7 @@ pub(super) fn conversations(caller: &Caller, params: &Params) -> Answer {
             let ids: Vec<Value> = active
                 .values()
                 .iter()
+                .filter(|row| RunRow::of(row).waits_for_user() == (filter == "waiting"))
                 .filter_map(|row| text_of(row, "runId"))
                 .map(Value::string)
                 .collect();
@@ -415,7 +419,7 @@ pub(super) fn conversations(caller: &Caller, params: &Params) -> Answer {
                 "statusId": text_of(row, "statusId"),
                 "activeRunId": active.map(|run| run.run_id.clone()),
                 "activeRunState": active.map(|run| run.state.wire()),
-                "waiting": active.is_some_and(|run| run.state.is_paused()),
+                "waiting": active.is_some_and(|run| run.waits_for_user()),
                 "lastMessageDate": millis(row, "lastMessageDate"),
                 "createdDate": millis(row, "createdDate"),
                 "recordEntityName": text_of(row, "recordEntityName"),
@@ -756,6 +760,12 @@ pub(super) fn conversation(caller: &Caller, params: &Params) -> Answer {
                 .disable_authz()
                 .list()
         })?;
+        // the denials of Auto-approve the user allowed once
+        let allowed: BTreeSet<String> = rows
+            .values()
+            .iter()
+            .filter_map(|row| text_of(row, "allowsApprovalId"))
+            .collect();
         for approval_row in rows.values() {
             if let Some(id) = text_of(approval_row, "approvalId") {
                 approval_rows.insert(id, approval_row.clone());
@@ -770,7 +780,14 @@ pub(super) fn conversation(caller: &Caller, params: &Params) -> Answer {
                 let compact = json!({"approvalId": card["approvalId"], "runId": card["runId"], "toolCallId": card["toolCallId"],
                     "classification": card["classification"], "targetKind": card["targetKind"], "targetName": card["targetName"],
                     "summary": card["summary"],
-                    "status": card["status"], "decisionChannel": card["decisionChannel"]});
+                    "status": card["status"], "decisionChannel": card["decisionChannel"], "auto": card["auto"]});
+                let mut compact = compact;
+                if text_of(approval_row, "allowsApprovalId").is_some() {
+                    compact["once"] = json!(true);
+                }
+                if allowed.contains(&id) {
+                    compact["allowedOnce"] = json!(true);
+                }
                 decided.insert(id, compact);
             }
         }
@@ -889,7 +906,7 @@ pub(super) fn conversation(caller: &Caller, params: &Params) -> Answer {
             "memoryCreate": text_of(&row, "memoryCreate").map(|flag| flag == "Y"),
             // the user asked for its earlier messages to be summarized by the next run (POST summarize)
             "summarizeNext": text_of(&row, "summarizeNext").as_deref() == Some("Y"),
-            "mode": approval::mode::Mode::of(&row).as_str(),
+            "mode": super::mode::now(caller, &row)?,
             "modes": super::mode::of_conversation(caller, &row),
         },
         "activeRun": active,
@@ -904,6 +921,7 @@ pub(super) fn conversation(caller: &Caller, params: &Params) -> Answer {
         },
         "canvas": super::canvas::conversation_canvas(caller, &conversation_id),
         "plan": crate::tools::plan::of_conversation(facade, &conversation_id),
+        "openPlans": crate::tools::plan::open_of_conversation(facade, &conversation_id),
         "context": context_meter(caller, &run_ids, text_of(&row, "agentId").as_deref()),
         "memory": memory_gate(caller, &conversation_id),
         "follow": {
@@ -1053,6 +1071,12 @@ pub(super) fn tasks(caller: &Caller) -> Answer {
     let failed = recent(vec![RunState::Failed], Some(now - 7 * 86_400_000), 20)?;
     let done = recent(vec![RunState::Completed], Some(now - 86_400_000), 20)?;
     let waiting_runs = recent(vec![RunState::InputRequired, RunState::AuthRequired], None, 100)?;
+    // one that waits for a command or the user's page goes on by itself: it is at work
+    let commands: Vec<&EntityValue> = waiting_runs
+        .values()
+        .iter()
+        .filter(|row| RunRow::of(row).pause_kind.is_some_and(PauseKind::goes_on_alone))
+        .collect();
 
     let mut run_ids: Vec<String> = Vec::new();
     for rows in [&approvals, &questions, &handoffs] {
@@ -1112,9 +1136,8 @@ pub(super) fn tasks(caller: &Caller) -> Answer {
         item["surface"] = surface;
         waiting.push(item);
     }
-    let run_items = |rows: &moqui_core::entity::EntityList| -> Vec<Json> {
-        rows.values()
-            .iter()
+    let run_items = |rows: &[&EntityValue]| -> Vec<Json> {
+        rows.iter()
             .map(|row| {
                 let run = RunRow::of(row);
                 let (conversation_id, title, surface) = context(Some(run.run_id.clone()));
@@ -1129,14 +1152,15 @@ pub(super) fn tasks(caller: &Caller) -> Answer {
             .collect()
     };
     let count = waiting.len();
+    let at_work: Vec<&EntityValue> = running.values().iter().chain(commands).collect();
     Ok(json!({
         "waiting": waiting,
-        "running": run_items(&running),
-        "failed": run_items(&failed),
-        "done": run_items(&done),
+        "running": run_items(&at_work),
+        "failed": run_items(&failed.values().iter().collect::<Vec<_>>()),
+        "done": run_items(&done.values().iter().collect::<Vec<_>>()),
         // threads started by triggered agents come with phase 13.9
         "inbox": Json::Array(Vec::new()),
-        "counts": {"waiting": count, "running": running.values().len()},
+        "counts": {"waiting": count, "running": at_work.len()},
     }))
 }
 

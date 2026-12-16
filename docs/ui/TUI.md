@@ -850,8 +850,16 @@ type an answer" when the question takes text.
 **The mode and plans** (docs/ai/Assist.md "Modes"; `assist/plan.rs`, `session/assist_modes.rs`). For an agent with modes
 the composer's line begins with the mode, `Plan ▸ `. Shift+Tab in the composer goes to the next, and so do F10 › Mode, `/mode
 manual|plan` and `/plan`; `/plan <text>` also sends the text. The message line says what the mode does, and while a run works
-that it holds from the next step. A mode chosen before the first message goes with it. The composer takes `/new` and `/help`
+that it holds from the next step. A mode chosen before the first message goes with it. The mode shown is the conversation's on the server, read again when
+another client chose one. The composer takes `/new` and `/help`
 too, and shows the commands while one is typed.
+
+**Auto-approve** (docs/ai/Assist.md "Auto-approve"; `session/assist_auto.rs`), where the server lists it: a confirmation says what it
+is before its first use in a session, and only Yes turns it on. Under a step it let through is `auto:` with the reason, and under a
+denied one why; `/allow` shows the call denied last and, on a Yes, lets exactly that one through once (over `moqui tui
+--server` with the password, as a decision). A card it asks with has the reason, and a line says when its denials ended it. Over
+`--server` turning it on asks for the password, as a decision does, and messages count as the user's own words while that
+confirmation holds. A paste goes into the composer (and the F4 prompt) and is told as pasted with the message; one into an answer or a rejection is told with that.
 
 A plan that waits is in the thread as written, with its card under it. Enter reviews it: **Approve, ask for each change** (for
 Assist **Approve, show me each step**), **Approve, auto-approve** where the server offers it, or **Keep planning**, which asks

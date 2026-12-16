@@ -495,6 +495,23 @@ async fn a_status_wait_takes_only_a_status_said_after_the_last_send() {
     }
 }
 
+/// A server that started again knows of no send: a wait given its count looks only at what came after it, and not at the
+/// echo of the line typed there.
+#[cfg(feature = "devtools")]
+#[tokio::test]
+async fn a_wait_given_its_count_looks_from_there_though_the_send_is_not_known() {
+    use crate::term::drive::{Until, Watch};
+    let (_registry, session, mut fake) = session(Kind::Command, 4096, Duration::from_secs(60));
+    let until = Until::parse(Vec::new(), "== EXIT", false, None, false).unwrap();
+    writes(&session, &mut fake, "== EXIT 1\r\n\x1b]133;A\x07$ ").await;
+    let from = session.marks(|marks| marks.count());
+    writes(&session, &mut fake, "make; echo == EXIT\r\n\x1b]133;C\x07building\r\n").await;
+    let mut watch = Watch::begin(&session, Some(from));
+    assert_eq!(looks(&session, &mut watch, &until).await, None);
+    writes(&session, &mut fake, "== EXIT 0\r\n").await;
+    assert_eq!(looks(&session, &mut watch, &until).await, Some("pattern"));
+}
+
 /// A run's line is typed only at the prompt, and what it wrote is read from its marks.
 #[cfg(feature = "devtools")]
 #[tokio::test]

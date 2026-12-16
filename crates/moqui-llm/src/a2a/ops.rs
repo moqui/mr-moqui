@@ -789,7 +789,8 @@ fn continue_task(ctx: &Ctx<'_>, task_id: &str, message: &InMessage) -> Result<Ta
     check_callable(ctx, &task.run.agent_id)?;
     let paused = task.run.state.is_paused();
     let kind = match task.run.pause_kind.filter(|_| paused) {
-        None => "AgikMessage",
+        // these are the drawer's and the terminal's alone, and a message ends them
+        None | Some(PauseKind::Wait | PauseKind::Page) => "AgikMessage",
         // a remote's link (Auth, 13.12) is answered Done or Cancel as a question is
         Some(PauseKind::Question | PauseKind::Budget | PauseKind::Auth) => "AgikAnswer",
         Some(PauseKind::RemoteTask) => "AgikRemote",

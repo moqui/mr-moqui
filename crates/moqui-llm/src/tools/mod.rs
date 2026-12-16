@@ -42,6 +42,7 @@ pub mod format;
 pub mod lazy;
 pub mod live;
 pub mod mcp_client;
+pub mod page;
 pub mod plan;
 mod plan_try;
 pub mod present;
@@ -152,6 +153,9 @@ pub mod caps {
     /// An MCP client may start and direct a presenter itself (the `present` tool): the host's presenter hooks say this
     /// node can ([`crate::presenter::controls`]).
     pub const PRESENT: &str = "presenter.control";
+    /// The tab that follows the conversation answers for its page ([`page`]): a drawer whose client says so with its
+    /// turn (`pageView`).
+    pub const PAGE: &str = "page";
     /// The user may turn Plan on ([`crate::approval::mode`]): the agent may present a plan (`present_plan`), in every
     /// mode, so its tool list does not change with the mode.
     pub const PLAN: &str = "plan";
@@ -378,10 +382,14 @@ pub enum PauseKind {
     Budget,
     /// A worker agent's child run the run waits on (plans/archive/LLM-A2A-Assist2.md AS30): `pauseRef` is its run.
     Worker,
+    /// Something outside the run that goes on by itself, as a command in a terminal ([`crate::run::waits`]).
+    Wait,
+    /// The tab the user works in, asked for something of its page ([`page`]): a few seconds at most.
+    Page,
 }
 
 impl PauseKind {
-    pub const ALL: [PauseKind; 7] = [
+    pub const ALL: [PauseKind; 9] = [
         PauseKind::Approval,
         PauseKind::Question,
         PauseKind::Handoff,
@@ -389,6 +397,8 @@ impl PauseKind {
         PauseKind::Auth,
         PauseKind::Budget,
         PauseKind::Worker,
+        PauseKind::Wait,
+        PauseKind::Page,
     ];
 
     pub fn enum_id(self) -> &'static str {
@@ -400,11 +410,19 @@ impl PauseKind {
             PauseKind::Auth => "AgpsAuth",
             PauseKind::Budget => "AgpsBudget",
             PauseKind::Worker => "AgpsWorker",
+            PauseKind::Wait => "AgpsWait",
+            PauseKind::Page => "AgpsPage",
         }
     }
 
     pub fn from_enum_id(enum_id: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|kind| kind.enum_id() == enum_id)
+    }
+
+    /// Whether the run goes on by itself, with no one to decide or answer: its watcher ends the pause
+    /// ([`crate::run::waits`]).
+    pub fn goes_on_alone(self) -> bool {
+        matches!(self, PauseKind::Wait | PauseKind::Page)
     }
 
     /// An authentication need is AuthRequired; the rest are InputRequired.
@@ -427,10 +445,23 @@ pub struct Pause {
     pub event: Option<(String, Json)>,
 }
 
+/// What a call that paused to wait has come to ([`AgentTool::waited`]).
+#[derive(Clone, Debug, PartialEq)]
+pub enum Waited {
+    /// It goes on; the last of its output, for the line the user sees.
+    Going(String),
+    /// It is over; what the call's resume needs to know of it.
+    Over(Json),
+    /// It is not here: ended and let go, or another node's.
+    Gone,
+    /// It could not be looked at, and why: that says nothing of the wait.
+    Unknown(String),
+}
+
 /// Input that arrived for a paused tool call: an answer, a decision or a remote agent's reply.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ToolInput {
-    /// The `AgentInputKind` `enumCode`: message, answer, decision, remote.
+    /// The `AgentInputKind` `enumCode`: message, answer, decision, remote, wait.
     pub kind: String,
     pub text: String,
     pub data: Option<Json>,
@@ -461,6 +492,12 @@ pub trait AgentTool: Send + Sync {
     /// file. Any other write is refused there before it runs.
     fn plans(&self) -> bool {
         false
+    }
+
+    /// What the call with `args` waits on, when it paused with [`crate::run::waits::pause`] (`key` as it gave it). Asked
+    /// about once a second, as the run's user and outside the run: it looks, and neither waits nor changes anything.
+    fn waited(&self, _args: &Json, _key: &str) -> Waited {
+        Waited::Gone
     }
 
     /// The call paused and `input` came for it: what the model reads now. By default the input's text.
@@ -503,6 +540,18 @@ macro_rules! submit_tool {
 pub fn runs_again(tool: &dyn AgentTool, args: &Json) -> bool {
     let args = repair::repair(args, &tool.spec().parameters).args;
     schema::check_arguments(&args, &tool.spec().parameters).is_ok() && tool.runs_again(&args)
+}
+
+/// The registered tool a stored call of `name` runs and its arguments, repaired as the call's are: a call of `run_tool`
+/// is one of the tool it names.
+pub(crate) fn registered_call(name: &str, args: &Json) -> Option<(Arc<dyn AgentTool>, Json)> {
+    let find = |name: &str| registered().iter().find(|tool| tool.spec().name == name);
+    let (tool, args) = match lazy::named(name, args) {
+        Some((inner, parameters)) => (find(&inner)?, parameters),
+        None => (find(name)?, args.clone()),
+    };
+    let args = repair::repair(&args, &tool.spec().parameters).args;
+    Some((Arc::clone(tool), args))
 }
 
 /// Every registered Rust tool, sorted by name; a second tool of a name is logged and left out.

@@ -524,6 +524,7 @@ impl TaskJob<'_> {
                 text: turn.say.clone(),
                 tail: Some(self.tail(state.as_ref())),
                 attachments,
+                said: Some(json!(true)),
                 ..StartRequest::default()
             };
             // the AT_LLM tarpit (30 runs a minute) is for people: a suite of 24 tasks, or --runs 3, starts more
@@ -631,6 +632,11 @@ impl TaskJob<'_> {
                         }
                         None => Err("the run waits for an approval the task has no scripted answer for".to_string()),
                     },
+                    // it goes on by itself
+                    Some(PauseKind::Wait | PauseKind::Page) if Instant::now() < deadline => {
+                        std::thread::sleep(Duration::from_millis(200));
+                        Ok(())
+                    }
                     other => Err(format!(
                         "the run paused for {other:?}, which the harness does not answer"
                     )),
@@ -814,6 +820,7 @@ pub fn answer_approval(
     let decision = match answer.kind.as_str() {
         "approve" => Decision::Approve { arguments: None },
         "reject" => Decision::Reject {
+            pasted: Vec::new(),
             feedback: answer.feedback.clone(),
         },
         "edit" if view.target_kind != TargetKind::Screen => {

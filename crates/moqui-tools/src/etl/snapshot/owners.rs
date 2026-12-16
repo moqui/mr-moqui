@@ -39,8 +39,6 @@ pub(super) fn prepare(as_of_us: i64) -> (Vec<Mapping>, impl Mapper) {
             "budget_id budget_item_seq_id facility_id asset_id amount product_id quantity last_updated_stamp")),
         ("mantle.other.budget.BudgetParty", table("budget_party", "budget_id party_id role_type_id",
             "last_updated_stamp")),
-        ("mantle.other.budget.BudgetReview", table("budget_review", "budget_review_id",
-            "budget_id party_id budget_review_result_enum_id review_date last_updated_stamp")),
         ("mantle.other.budget.BudgetRevision", table("budget_revision", "budget_id revision_seq_id",
             "date_revised description last_updated_stamp")),
         ("mantle.other.budget.BudgetRevisionImpact", table("budget_revision_impact", "budget_id budget_item_seq_id revision_seq_id",

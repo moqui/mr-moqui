@@ -8104,7 +8104,7 @@ const chatMessage = {
 // ---- the room view: header, timeline, composer and the side pane (thread, members, pinned, search, record); the Chat screen
 // and the tray's Chat tab (compact) both show it ----
 const roomTemplate = `
-<div class="column no-wrap relative-position" :class="useBubbles ? 'm-chat-phone' : ''" style="height:100%;min-height:0" @dragover.prevent="onDragOver" @dragleave.self="dragOver = false" @drop.prevent="onDrop">
+<div class="column no-wrap relative-position" :class="useBubbles ? 'm-chat-phone' : ''" :data-ai-opt-out="sealed ? 'section' : null" style="height:100%;min-height:0" @dragover.prevent="onDragOver" @dragleave.self="dragOver = false" @drop.prevent="onDrop">
     <div class="row items-center no-wrap q-px-sm q-py-xs" style="min-height:52px">
         <q-btn v-if="canGoBack" flat round dense icon="sym_o_arrow_back" :aria-label="t('Back to chats')" class="q-mr-xs m-chat-back" @click="$emit('back')"><q-tooltip>{{t('Back to chats')}}</q-tooltip></q-btn>
         <template v-if="room">
@@ -8786,7 +8786,7 @@ const roomTemplate = `
     </m-dialog>
 
     <!-- a view-once photo or video, open (phase 16): no download, forward or save; the Android app blocks screenshots meanwhile -->
-    <q-dialog :model-value="onceView.open" maximized transition-show="fade" transition-hide="fade" @hide="closeViewOnce" @update:model-value="(open) => { if (!open) closeViewOnce(); }">
+    <q-dialog :model-value="onceView.open" data-ai-opt-out="section" maximized transition-show="fade" transition-hide="fade" @hide="closeViewOnce" @update:model-value="(open) => { if (!open) closeViewOnce(); }">
         <div class="column no-wrap bg-black text-white m-chat-view-once-viewer" style="width:100%;height:100%;user-select:none" tabindex="0" @contextmenu.prevent @keydown.esc="closeViewOnce">
             <div class="row items-center no-wrap q-pa-sm">
                 <q-btn flat round dense icon="sym_o_close" :aria-label="t('Close')" @click="closeViewOnce"></q-btn>
@@ -14961,6 +14961,7 @@ module.exports = {
 
                   return (_openBlock(), _createElementBlock("div", {
                     class: _normalizeClass(["column no-wrap relative-position", _ctx.useBubbles ? 'm-chat-phone' : '']),
+                    "data-ai-opt-out": _ctx.sealed ? 'section' : null,
                     style: {"height":"100%","min-height":"0"},
                     onDragover: _withModifiers(_ctx.onDragOver, ["prevent"]),
                     onDragleave: _withModifiers($event => (_ctx.dragOver = false), ["self"]),
@@ -19054,6 +19055,7 @@ module.exports = {
                     }, 8, ["modelValue", "onUpdate:modelValue", "title"]),
                     _createVNode(_component_q_dialog, {
                       "model-value": _ctx.onceView.open,
+                      "data-ai-opt-out": "section",
                       maximized: "",
                       "transition-show": "fade",
                       "transition-hide": "fade",
@@ -19925,7 +19927,7 @@ module.exports = {
                       "onUpdate:modelValue": $event => ((_ctx.scheduledBox.open) = $event),
                       room: _ctx.self
                     }, null, 8, ["modelValue", "onUpdate:modelValue", "room"])
-                  ], 42, ["onDragover", "onDragleave", "onDrop"]))
+                  ], 42, ["data-ai-opt-out", "onDragover", "onDragleave", "onDrop"]))
                 }
             })();
             delete target.template;
@@ -35634,6 +35636,7 @@ module.exports = {
                             }, [
                               _createElementVNode("div", { class: "text-body2" }, _toDisplayString(_ctx.t('Your recovery key. Keep it somewhere safe, apart from this browser: it is shown once, and without it a new device cannot read older encrypted messages.')), 1),
                               _createElementVNode("div", {
+                                "data-ai-opt-out": "section",
                                 class: "text-mono text-weight-medium q-mt-xs m-chat-recovery-key",
                                 style: {"word-break":"break-all"}
                               }, _toDisplayString(_ctx.recoveryKey), 1),

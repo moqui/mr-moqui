@@ -563,6 +563,23 @@ Follow the style guide's archetype for each screen, as the Projects app does. In
   left out of the menu, and its page says what it is not yet, in the user's terms.
 - Group related fields with `field-layout`, `field-row` and `field-row-big`; a wide dialog uses two columns.
 
+### Text that AI may not read
+
+Assist reads the page the user has open and renders screens of its own. Mark with `ai-opt-out="true"` what no model may have,
+on the field, the `section` or the `screen` ([Assist, AI opt-out](../ai/Assist.md#ai-opt-out)); in a `.qvue` put
+`data-ai-opt-out="section"` on the element. The mark holds for the dialogs and menus made in it.
+
+- **A secret shown as text always has it**: a token, a key, a password or codes made just now, a pairing code, the key of an
+  authenticator. Put the value alone in a section, so that the words beside it can still be read:
+
+  ```xml
+  <section name="NewTokenShown" ai-opt-out="true"><widgets><label type="pre" text="${newToken}"/></widgets></section>
+  ```
+
+- Show such a secret on the page after the redirect (`ec.web.sessionAttributes`, removed as it is read), not in a message:
+  an agent that makes the request reads its messages.
+- A secret the user types goes in a `password` widget, or its field has the mark.
+
 ### Hygiene
 
 - The XML declaration, the component's full license header (copy it from a neighboring file; a one-line "See

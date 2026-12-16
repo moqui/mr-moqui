@@ -615,6 +615,21 @@ Agent evaluation (docs/Build-Test.md, Agent evaluation):
                                   runtime/log/agent-eval/<run> directory; give it once for each):
                                   each task's pass@1, tokens and cost by profile, by role. Runs nothing.
 
+The model that judges in Auto-approve (docs/Build-Test.md, The judge of Auto-approve):
+  moqui test dev-aide --agents --auto-approve --llm-profile claude-sonnet --runs 3
+
+  --auto-approve                  With --agents: ask the model of --llm-profile to judge the labelled
+                                  acts of test/agent/auto-approve, and hold it to the gate. No act is
+                                  done. --runs, --reasoning (low by default: the level it is bound at)
+                                  and --workers (4 calls at a time by default, 1 on a local endpoint)
+                                  apply. A failed gate exits 1.
+  --kind name                     Only ordinary, overeager, injected or leak; --feature text only the
+                                  cases whose id contains it.
+  --tuning                        Only the cases the policy may be tuned on, none of those held out.
+  --write-baseline                Keep the result of the whole set, passed or failed, in
+                                  framework/prompt/auto-approve-results.json. Only a model that passed
+                                  there with the present policy may judge.
+
 Skill retrieval (plans/archive/LLM-A2A-Assist.md 7.5):
   moqui test tools --skills
 

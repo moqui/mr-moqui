@@ -37,8 +37,9 @@ pub mod observe;
 pub mod pool;
 pub mod state;
 pub mod step;
-pub(crate) mod workers;
 pub mod stream;
+pub mod waits;
+pub(crate) mod workers;
 
 #[cfg(test)]
 pub(crate) mod test_support;
@@ -181,12 +182,17 @@ pub struct Engine {
     hub: Arc<RunHub>,
     started: AtomicBool,
     parallel_reads: usize,
+    waits: waits::Waits,
 }
 
 impl Engine {
     /// The lease owner this node writes: the cluster instance id, else `host:pid`.
     pub fn node(&self) -> &str {
         &self.node
+    }
+
+    pub(crate) fn waits(&self) -> &waits::Waits {
+        &self.waits
     }
 
     pub fn hub(&self) -> Arc<RunHub> {
@@ -275,6 +281,7 @@ pub fn engine(factory: &ExecutionContextFactory) -> Arc<Engine> {
             local: Mutex::new(HashMap::new()),
             hub: Arc::new(RunHub::new()),
             started: AtomicBool::new(false),
+            waits: waits::Waits::default(),
         }
     })
 }
@@ -441,6 +448,11 @@ impl RunRow {
     pub fn acting_user(&self) -> &str {
         self.run_as_user_id.as_deref().unwrap_or(&self.user_id)
     }
+
+    /// Whether it is paused for someone, and not for what ends by itself (a command, its user's page).
+    pub fn waits_for_user(&self) -> bool {
+        self.state.is_paused() && !self.pause_kind.is_some_and(PauseKind::goes_on_alone)
+    }
 }
 
 /// The run `run_id`.
@@ -508,6 +520,24 @@ pub struct StartRequest {
     /// The mode the user chose with this message, which becomes the conversation's; `None` leaves it as it is (Manual for
     /// a new one). The caller has checked it ([`crate::approval::mode::choosable`]).
     pub mode: Option<crate::approval::mode::Mode>,
+    /// The mode the client that sends the message shows for its conversation: the start is refused when the conversation
+    /// is in another now, unless the message brings a `mode` of its own. `None` is not checked.
+    pub shown_mode: Option<crate::approval::mode::Mode>,
+    /// The user wrote `text` themselves, in a client's composer ([`crate::approval::auto::shown::said`]): what
+    /// Auto-approve takes for their words. `None` for any other message (a canvas button's, a worker's task).
+    pub said: Option<Json>,
+}
+
+/// The metadata of a user message: the `<context>` it was sent with, and the mark that its user wrote it.
+fn message_metadata(tail: Option<&str>, said: Option<&Json>) -> Option<Json> {
+    let mut metadata = serde_json::Map::new();
+    if let Some(tail) = tail.filter(|tail| !tail.is_empty()) {
+        metadata.insert("tail".to_string(), json!(tail));
+    }
+    if let Some(said) = said {
+        metadata.insert(crate::approval::auto::shown::SAID.to_string(), said.clone());
+    }
+    (!metadata.is_empty()).then_some(Json::Object(metadata))
 }
 
 /// What [`start_run`] did.
@@ -876,13 +906,20 @@ fn begin_run(
             }
             if let Some(mode) = request.mode {
                 crate::approval::mode::choose(facade, conversation_id, mode)?;
+            } else if let Some(told) = request.shown_mode {
+                // under the conversation's lock, so no choice of another tab comes between
+                if let Some(why) = crate::approval::mode::stale(facade, &row, Some(told))? {
+                    return Err(crate::refused(moqui_core::context::ErrorKind::Conflict, why));
+                }
             }
             if let Some(active) = text_of(&row, "activeRunId") {
                 let state = load_run(facade, &active)?.map(|run| run.state);
                 match state {
                     Some(state) if !state.is_terminal() => {
-                        let attached =
-                            (!request.attachments.is_empty()).then(|| json!({"attachments": request.attachments}));
+                        let mut attached = message_metadata(None, request.said.as_ref());
+                        if !request.attachments.is_empty() {
+                            attached.get_or_insert_with(|| json!({}))["attachments"] = json!(request.attachments);
+                        }
                         add_input_with(
                             facade,
                             &active,
@@ -1072,11 +1109,7 @@ fn begin_run(
     // the AT_LLM tarpit counts a run where it is made, under the conversation's lock: never a message handed to the
     // active run, a step, a start that found the conversation taken, or a send again (J25); a refusal rolls this back
     count_run_hit(&agent.agent_id)?;
-    let metadata = request
-        .tail
-        .as_ref()
-        .filter(|tail| !tail.is_empty())
-        .map(|tail| json!({"tail": tail}));
+    let metadata = message_metadata(request.tail.as_deref(), request.said.as_ref());
     step::append_message(
         facade,
         &conversation_id,
@@ -1332,6 +1365,13 @@ pub fn submit_input(
                 format!("agent run {run_id} has ended"),
             ));
         }
+        // its watcher alone says what it waited on (run/waits.rs); the user writes a message
+        if run.state.is_paused() && run.pause_kind.is_some_and(PauseKind::goes_on_alone) && kind != "message" {
+            return Err(crate::refused(
+                moqui_core::context::ErrorKind::Conflict,
+                format!("agent run {run_id} does not wait for an answer"),
+            ));
+        }
         // a form's answer must fit the form before the run takes it
         if kind == "answer" && run.pause_kind == Some(PauseKind::Question) {
             if let Some(question_id) = &run.pause_ref {
@@ -1393,6 +1433,7 @@ fn resume(factory: &Arc<ExecutionContextFactory>, facade: &EntityFacade, run_id:
     if run.surface == Surface::Presenter && crate::presenter::resume_elsewhere(factory, run_id) {
         return Ok(());
     }
+    waits::end_for_message(facade, &run)?;
     let engine = engine(factory);
     let mut sink = EventSink::new(factory, facade, run_id, &run.user_id);
     if run.pause_kind == Some(PauseKind::Budget) {
@@ -1538,6 +1579,12 @@ pub fn cancel_run(
                 .disable_authz()
                 .update_all([("cancelRequested".to_string(), Value::string("Y"))])
         })?;
+        // as it is now: one that paused just before did not see the request, one that pauses from here on does
+        // ([`transition`])
+        let run = load_run(&facade, run_id)?.unwrap_or(run);
+        if run.state.is_terminal() {
+            return Ok(run.state);
+        }
         let local = engine.local_if(run_id);
         if let Some(local) = &local {
             local.cancel.cancel();
@@ -1703,6 +1750,18 @@ pub(crate) fn transition(
     in_tx(facade, || {
         let mut row = held(facade, run_id, sink.holder(), change.hold)?;
         let run = RunRow::of(&row);
+        // the user stopped it while it worked its way to this pause: it ends instead, and what it would have waited on
+        // goes on without it
+        let stopped = Change {
+            hold: change.hold,
+            ..Change::reason("canceled")
+        };
+        let pausing = change.pause.as_ref().map(|pause| pause.kind).or(run.pause_kind);
+        let (to, change) = if to.is_paused() && run.cancel_requested {
+            (RunState::Canceled, &stopped)
+        } else {
+            (to, change)
+        };
         if run.state == to {
             return Ok(());
         }
@@ -1760,6 +1819,9 @@ pub(crate) fn transition(
         row.update(facade)?;
         if to.is_terminal() {
             clear_active(facade, &run.conversation_id, run_id)?;
+            if pausing == Some(PauseKind::Wait) {
+                step::close_waiting_call(facade, &run, sink)?;
+            }
             step::close_open_calls(facade, run_id, sink)?;
             // what it left waiting can no longer be decided or saved for it
             crate::approval::expire_for_run(facade, sink, run_id)?;
@@ -1768,7 +1830,13 @@ pub(crate) fn transition(
         }
         // a worker that waits on the user: its manager's conversation shows the card
         if to.is_paused() {
-            if let (Some(parent), Some(pause)) = (text_of(&row, "parentRunId"), &change.pause) {
+            if pausing.is_some_and(PauseKind::goes_on_alone) {
+                waits::paused(facade, &RunRow::of(&row))?;
+            }
+            if let (Some(parent), Some(pause)) = (
+                text_of(&row, "parentRunId"),
+                change.pause.as_ref().filter(|pause| !pause.kind.goes_on_alone()),
+            ) {
                 workers::after_pause(facade, sink.factory(), run_id, parent, pause.kind.enum_id());
             }
         }
@@ -1782,6 +1850,15 @@ pub(crate) fn transition(
             payload["errorCode"] = json!(code);
         }
         sink.emit("run.state", payload.clone());
+        // the page answers only for a run it knows to wait, so what it is asked comes after that
+        if let Some((event_type, asked)) = change
+            .pause
+            .as_ref()
+            .filter(|pause| pause.kind == PauseKind::Page)
+            .and_then(|pause| pause.event.as_ref())
+        {
+            sink.emit(event_type, asked.clone());
+        }
         if to.is_terminal() {
             sink.emit(
                 "run.done",

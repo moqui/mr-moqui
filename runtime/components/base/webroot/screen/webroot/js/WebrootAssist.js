@@ -75,9 +75,10 @@
             retry: "Retry", followHere: "Follow here", followingElsewhere: "Following in another tab", followOn: "Follow on this page",
             skip: "Skip", handoff: "{name} filled the form. Review it, then Save.", handoffSaved: "Saved", handoffFailed: "The save was refused; fix it and Save again",
             letAssistSave: "Let {name} save it", returnEdited: "{name} saves what it proposed; Save the form yourself to keep your edits.", saveAnyway: "{name} saves its values",
-            working: "Working", waitingApproval: "Waiting for your approval", waitingAnswer: "Waiting for your answer", waitingHandoff: "Waiting for your save", waitingWorker: "Waiting for a worker agent",
+            working: "Working", waitingApproval: "Waiting for your approval", waitingAnswer: "Waiting for your answer", waitingHandoff: "Waiting for your save", waitingWorker: "Waiting for a worker agent", waitingCommand: "Waiting for the command to end",
             thought: "Thought", step: "step", steps: "steps", tokens: "tokens", seconds: "s", cost: "cost", conflict: "changed since this was proposed",
-            reviewAgain: "Review again", show: "Show", opened: "{name} opened", filled: "{name} filled", noConversations: "No conversations",
+            reviewAgain: "Review again", show: "Show", opened: "{name} opened", filled: "{name} filled", heldUnsaved: "{name} went on, and your page stays here: it has changes you have not saved",
+            editUnsaved: "This page has changes you have not saved. Save or clear them, then choose Edit in screen again.", noConversations: "No conversations",
             searchConversations: "Search conversations", archive: "Archive", restore: "Restore", archived: "Archived", waiting: "Waiting for you", running: "Running", failed: "Failed", recentlyDone: "Recently done",
             open: "Open", answer: "Answer", continueRun: "Continue", stopRun: "Stop", copy: "Copy", image: "Image", unavailable: "Assist is not available",
             empty: "Ask about this page, or tell {name} what to do.", earlier: "Earlier messages", recommended: "recommended", other: "Other",
@@ -140,12 +141,12 @@
             return id;
         },
         // Whether a field of a gathered form is opted out of AI (design-people PE-21): every field of a form in an ai-opt-out section
-        // or screen (aiOffAll), else a name in its aiOff list, or that name with a multi row's _<n>.
+        // or screen (aiOffAll), else a name in its aiOff list, or that name with a multi row's _<n> or a find's _op, _from and the like.
         isAiOff(form, name) {
             if (!form || !name) return false;
             if (form.aiOffAll) return true;
             const text = String(name);
-            return (form.aiOff || []).some((off) => text === off || (text.startsWith(off + "_") && /^\d+$/.test(text.slice(off.length + 1))));
+            return (form.aiOff || []).some((off) => text === off || (text.startsWith(off + "_") && /^(\d+|op|not|ic|from|thru|period|poffset|pdate)$/.test(text.slice(off.length + 1))));
         },
         // Whether the page shows a screen opted out of AI: the drawer then does not dictate.
         pageAiOff(doc) {
@@ -455,14 +456,18 @@
         // ---- the store: a conversation and its run events ----
 
         isPaused(state) { return PAUSED.indexOf(state) >= 0; },
+        // a run paused for its user; one that waits for a command (wait) or this page (page) goes on by itself, and its stream with it
+        waitsForUser(run) { return !!run && assist.isPaused(run.state) && ["AgpsWait", "wait", "AgpsPage", "page"].indexOf(run.pauseKind) < 0; },
         isEnded(state) { return ENDED.indexOf(state) >= 0; },
         emptyState() {
             return { conversationId: null, title: "", agentId: null, items: [], results: {}, output: {}, runs: {}, activeRunId: null, seq: {}, floor: {},
                 approvals: {}, questions: {}, handoffs: {}, queued: [], live: {}, references: {}, notes: [], chips: [],
-                follow: { clientId: null, contextVersion: 0, following: false }, contextVersion: 0, hasEarlier: false, status: "",
+                follow: { clientId: null, contextVersion: 0, following: false }, followHeld: false, contextVersion: 0, hasEarlier: false, status: "",
                 canvas: null, canvasDraft: null, context: null, memory: null, summarizeNext: false,
                 // the mode chosen, those there are, what the server was told, and the conversation's plan (js/WebrootAssistModes.js)
-                mode: "manual", modes: null, modeTold: "manual", modeUnsent: false, modePosting: false, runMode: {}, plan: null, plans: {} };
+                mode: "manual", modes: null, modeTold: "manual", modeUnsent: false, modePosting: false, modeSeq: 0, runMode: {}, plan: null, plans: {},
+                // this very conversation: what answers after another took its place is not for it
+                key: {} };
         },
         // the store's view of a run (the conversation's activeRun and runs shape, and what run.state, usage and run.done add)
         runOf(state, runId) {
@@ -593,7 +598,7 @@
                     following: !!data.follow.clientId && data.follow.clientId === (ctx && ctx.clientId) };
                 state.contextVersion = Math.max(Number(state.contextVersion) || 0, state.follow.contextVersion);
             }
-            if (assist.modes) assist.modes.snapshot(state, data);
+            if (assist.modes) assist.modes.snapshot(state, data, ctx);
             state.status = assist.statusOf(state);
             return state;
         },
@@ -674,7 +679,7 @@
                         effects.push({ kind: "ended", runId: id });
                     } else {
                         if (!state.activeRunId) state.activeRunId = id;
-                        if (assist.isPaused(run.state)) effects.push({ kind: "paused", runId: id });
+                        if (assist.waitsForUser(run)) effects.push({ kind: "paused", runId: id });
                     }
                     break;
                 }
@@ -862,9 +867,11 @@
                     else if (seq !== null && seq > (Number(state.floor[id]) || 0)) assist.addChip(state, event);
                     break;
                 }
+                // what the agent asks of the user's page: for the tab that was asked (js/WebrootAssistPage.js)
+                case "page.request": if (assist.page && assist.page.mine(state, id, event, ctx)) effects.push({ kind: "follow", runId: id, event }); break;
                 default: break;
             }
-            if (assist.modes) assist.modes.apply(state, id, event);
+            if (assist.modes) effects.push(...assist.modes.apply(state, id, event));
             state.status = assist.statusOf(state);
             return effects;
         },
@@ -927,6 +934,8 @@
                 if (run.pauseKind === "AgpsApproval" || run.pauseKind === "approval" || run.state === "TASK_STATE_AUTH_REQUIRED") return labels.waitingApproval;
                 if (run.pauseKind === "AgpsHandoff" || run.pauseKind === "handoff") return labels.waitingHandoff;
                 if (run.pauseKind === "AgpsWorker" || run.pauseKind === "worker") return labels.waitingWorker;
+                if (run.pauseKind === "AgpsPage" || run.pauseKind === "page") return labels.working;
+                if (!assist.waitsForUser(run)) return labels.waitingCommand;
                 return labels.waitingAnswer;
             }
             const live = Object.keys(state.live).map((key) => state.live[key]).find((entry) => entry.tool);
@@ -981,7 +990,8 @@
                         } else if (part.kind === "reasoning") rows.push({ key: partKey, kind: "reasoning", text: part.text });
                         else if (part.kind === "tool-call") {
                             const result = state.results[part.toolCallId] || null;
-                            rows.push({ key: partKey, kind: "step", toolCallId: part.toolCallId, name: part.name, title: part.title || assist.stepTitle(part.name, part.arguments),
+                            // by its call: the stored message has parts the streamed one lacks, and its card keeps what the user types
+                            rows.push({ key: "step:" + part.toolCallId, kind: "step", toolCallId: part.toolCallId, name: part.name, title: part.title || assist.stepTitle(part.name, part.arguments),
                                 arguments: part.arguments || "", status: result ? result.status : assist.stepStatus(part.status), result: result ? result.text : "",
                                 brief: result ? result.brief : "", images: result ? result.images || [] : [], output: result ? "" : state.output[part.toolCallId] || "",
                                 isError: !!(result && result.isError), approvalId: part.approvalId || null });
@@ -1043,6 +1053,8 @@
             applies(state, runId, event, ctx) {
                 const p = event && event.payload;
                 if (!p || !ctx || !ctx.followOn || !ctx.clientId) return false;
+                // the page stayed where the user has unsaved input (applyFollow): what the agent does elsewhere is not for it
+                if (state.followHeld && event.type !== "ui.navigate") return false;
                 if (p.clientId !== ctx.clientId) return false;
                 if (Number(p.contextVersion) !== Number(state.contextVersion)) return false;
                 const seq = event.seq === null || event.seq === undefined ? null : Number(event.seq);
@@ -1095,7 +1107,7 @@
                 if (!found.inReach) return { ok: false, reason: "reach" };
                 if (found.aiOffAll) return { ok: false, reason: "aiOff" };
                 if (!field) return { ok: true, form: found, index: found.index, field: "" };
-                if (assist.isSecret(field, secretFields) || assist.isSecret(t.field, secretFields)) return { ok: false, reason: "secret" };
+                if (assist.isSecret(field, secretFields) || assist.isSecret(t.field, secretFields) || (found.secret || []).indexOf(field) >= 0) return { ok: false, reason: "secret" };
                 if (assist.isAiOff(found, field) || assist.isAiOff(found, t.field)) return { ok: false, reason: "aiOff" };
                 const type = (found.types || {})[field];
                 if (type && CLOSED_TYPES.indexOf(String(type).toLowerCase()) >= 0) return { ok: false, reason: "closed" };
@@ -1118,7 +1130,7 @@
                     const original = form.original || {};
                     Object.keys(now).forEach((name) => {
                         if (dirty.length >= caps.maxFormValues) return;
-                        if (META_FIELDS.indexOf(name) >= 0 || assist.isSecret(name, secretFields) || assist.isAiOff(form, name)) return;
+                        if (META_FIELDS.indexOf(name) >= 0 || assist.isSecret(name, secretFields) || (form.secret || []).indexOf(name) >= 0 || assist.isAiOff(form, name)) return;
                         const type = (form.types || {})[name];
                         if (type && CLOSED_TYPES.indexOf(String(type).toLowerCase()) >= 0) return;
                         const text = assist.valueText(now[name]);
@@ -1274,6 +1286,7 @@
             const i = input || {};
             const params = { text: i.text, clientMessageId: i.clientMessageId, clientId: i.clientId, conversationId: i.conversationId || null,
                 contextVersion: i.contextVersion, state: i.state || {} };
+            if (assist.page) params.pageView = assist.page.version;
             if (!i.conversationId && i.agentId) params.agentId = i.agentId;
             if (i.tier) params.tier = i.tier;
             // a web page handed over: the server gives it to the agent as untrusted content from the web
@@ -1947,10 +1960,10 @@
             S().webContext = { url, title: String(d.title || "").slice(0, 300), text: String(d.text || "").slice(0, 65536) };
             assist.openDrawer(true);
         },
-        // the palette's Ask: open the drawer and send the text
-        ask(text) {
+        // the palette's Ask, and a button's: open the drawer and send the text; `typed` when the user wrote it
+        ask(text, typed) {
             assist.openDrawer(true);
-            if (String(text || "").trim()) assist.send(String(text));
+            if (String(text || "").trim()) assist.send(String(text), typed);
         },
         newConversation() {
             assist.closeStream();
@@ -1966,10 +1979,13 @@
         load(conversationId, options) {
             if (!conversationId) return Promise.resolve();
             const opts = options || {};
+            const modeSeq = S().convo.modeSeq;
             return assist.call("conversation", { conversationId, clientId: assist.clientId }).then((json) => {
                 const convo = S().convo;
                 if (opts.onlyIf && convo.conversationId !== opts.onlyIf) return;
-                assist.snapshot(convo, json, assist.ctx());
+                // in place of another, or of a new one not made yet: nothing of that one stays, the mode picked for it above all
+                if (convo.conversationId !== String(conversationId)) Object.assign(convo, assist.emptyState());
+                assist.snapshot(convo, json, Object.assign({ modeSeq }, assist.ctx()));
                 keep("sessionStorage", "moqui.assist.conversation", convo.conversationId);
                 S().pane = opts.pane || S().pane;
                 // a watch of this page: its form's Save ringed (again, as a page drawn since lost the mark)
@@ -2048,7 +2064,7 @@
             assist.addOutgoing(convo, clientMessageId, shown);
             const item = convo.items.find((other) => !other.messageId && other.clientMessageId === clientMessageId);
             if (item) item.local = "sending";
-            return assist.canvasCall(name, Object.assign({ clientMessageId, clientId: assist.clientId, contextVersion: convo.contextVersion }, params)).then((json) => {
+            return assist.canvasCall(name, Object.assign({ clientMessageId, clientId: assist.clientId, contextVersion: convo.contextVersion, shownMode: convo.mode }, params)).then((json) => {
                 assist.turnAnswered(convo, clientMessageId, json, assist.ctx());
                 if (json.queued || json.existing) assist.refresh();
                 assist.ensureStream();
@@ -2124,7 +2140,7 @@
             const canvas = S().convo.canvas;
             if (!canvas || !problems || !problems.length) return;
             canvas.reported = problems;
-            assist.canvasCall("canvasProblems", { problems, clientId: assist.clientId }).then((json) => {
+            assist.canvasCall("canvasProblems", { problems, clientId: assist.clientId, shownMode: S().convo.mode }).then((json) => {
                 if (S().convo.canvas && S().convo.canvas.artifactId === canvas.artifactId) S().convo.canvas.problems = json.problems || [];
                 if (json.revalidation) { assist.refresh(); assist.ensureStream(); }
             }, () => {});
@@ -2132,12 +2148,14 @@
 
         // ---- sending ----
 
-        // The composer's text: a / command, else a turn (queued on the server while the run works).
-        send(text) {
+        // A message: a / command, else a turn (queued on the server while the run works). `typed` only for what the user wrote
+        // (the composer): a button's text is not their words, and says nothing of itself. `heard` while it listened for its
+        // name, where another person may have spoken.
+        send(text, typed, heard) {
             const value = String(text || "").trim();
             if (!value) return Promise.resolve(null);
             const command = assist.parseCommand(value, { admin: assist.isAdmin() });
-            if (command) return Promise.resolve(assist.runCommand(command));
+            if (command) return Promise.resolve(assist.runCommand(Object.assign(command, { typed: !!typed })));
             const limits = assist.limits();
             if (value.length > limits.maxMessageChars) { S().error = "At most " + limits.maxMessageChars + " characters"; return Promise.resolve(null); }
             if (S().attachments.some((file) => file.status === "uploading")) { S().error = assist.labels.waitUploads; return Promise.resolve(null); }
@@ -2147,18 +2165,23 @@
             S().webContext = null;
             const clientMessageId = assist.newId("m-");
             assist.addOutgoing(S().convo, clientMessageId, value, files);
+            if (typed) Object.assign(S().convo.items[S().convo.items.length - 1], { typed: true }, heard ? { heard: true } : {});
             return assist.sendTurn(clientMessageId, value, files.map((file) => file.attachmentId), web);
         },
         sendTurn(clientMessageId, text, attachmentIds, webContext) {
             const convo = S().convo;
             S().error = "";
+            convo.followHeld = false;
             const params = assist.turnParams({ text, clientMessageId, clientId: assist.clientId, conversationId: convo.conversationId,
                 contextVersion: convo.contextVersion, state: assist.currentPageState(), agentId: S().agentId, tier: S().tier, attachments: attachmentIds,
                 webContext });
             const item = convo.items.find((other) => !other.messageId && other.clientMessageId === clientMessageId);
             if (item) item.local = "sending";
             const mode = assist.modes ? assist.modes.toTurn(convo, params) : null;
+            if (assist.auto) assist.auto.toTurn(item, params);
+            const key = convo.key;
             return assist.call("turn", params, "POST").then((json) => {
+                if (convo.key !== key) return json;
                 assist.turnAnswered(convo, clientMessageId, json, assist.ctx());
                 if (assist.modes) assist.modes.turnAnswered(convo, params, json, mode);
                 keep("sessionStorage", "moqui.assist.conversation", convo.conversationId);
@@ -2170,8 +2193,10 @@
                 assist.ensureStream();
                 return json;
             }, (err) => {
+                if (convo.key !== key) return null;
                 assist.turnFailed(convo, clientMessageId, err.errors);
                 if (assist.modes) assist.modes.turnFailed(convo, params);
+                if (assist.auto) assist.auto.changed(err);
                 S().error = err.errors;
                 return null;
             });
@@ -2202,6 +2227,7 @@
                     const text = "@" + parts[0].replace(/^@/, "") + (parts.length > 1 ? " " + parts.slice(1).join(" ") : "");
                     const clientMessageId = assist.newId("m-");
                     assist.addOutgoing(convo, clientMessageId, text);
+                    if (command.typed) convo.items[convo.items.length - 1].typed = true;
                     return assist.sendTurn(clientMessageId, text);
                 }
                 case "prompt": go("/qapps/system/Llm/PromptPreview"); break;
@@ -2229,13 +2255,14 @@
             const convo = S().convo;
             if (!convo.conversationId) return Promise.resolve(null);
             const params = { conversationId: convo.conversationId, clientMessageId: assist.newId("m-"), clientId: assist.clientId, contextVersion: convo.contextVersion,
-                state: assist.currentPageState() };
+                shownMode: convo.mode, state: assist.currentPageState() };
             if (S().tier) params.tier = S().tier;
+            if (assist.page) params.pageView = assist.page.version;
             return assist.call("retry", params, "POST").then((json) => {
                 assist.turnAnswered(convo, params.clientMessageId, json, assist.ctx());
                 assist.refresh();
                 return json;
-            }, (err) => { S().error = err.errors; });
+            }, (err) => { S().error = err.errors; if (assist.auto) assist.auto.changed(err); });
         },
         feedback(messageId, rating, note) {
             return assist.call("feedback", { messageId, rating: rating || "", note: note || "" }, "POST").then((json) => {
@@ -2267,6 +2294,8 @@
         },
         // a decision: approve (with edited arguments), reject with feedback, or edit (Edit in screen: this tab follows the hand-off)
         decide(card, decision, extra) {
+            // the form opens in this page, which holds what the user has not saved: they save or clear that first
+            if (decision === "edit" && assist.page && assist.page.unsaved().length) { S().error = assist.labels.editUnsaved; return Promise.resolve(null); }
             const params = Object.assign({ approvalId: card.approvalId, decision }, extra);
             if (decision === "edit") { params.clientId = assist.clientId; params.contextVersion = S().convo.contextVersion; }
             return assist.busy("approval:" + card.approvalId, assist.call("decide", params, "POST").then((json) => {
@@ -2345,7 +2374,7 @@
             const doc = root.document;
             if (!runId || (doc && doc.visibilityState === "hidden")) return;
             const run = convo.runs[runId];
-            if (!force && run && assist.isPaused(run.state) && assist.stream === null) {
+            if (!force && assist.waitsForUser(run) && assist.stream === null) {
                 // a paused run's events up to now (cards made while this tab was away)
                 assist.catchUp(runId);
                 return;
@@ -2397,7 +2426,7 @@
             S().streaming = false;
             const convo = S().convo;
             const run = convo.runs[stream.runId];
-            if (convo.activeRunId !== stream.runId || !run || assist.isPaused(run.state) || assist.isEnded(run.state)) return;
+            if (convo.activeRunId !== stream.runId || !run || assist.waitsForUser(run) || assist.isEnded(run.state)) return;
             stream.attempts += 1;
             if ((err && (err.status === 503 || err.status === 0 || err.status === undefined)) || stream.attempts > 3) assist.startPolling(stream.runId);
             else if (err && err.status === 404) assist.refresh();
@@ -2416,7 +2445,7 @@
                 const convo = S().convo;
                 const run = convo.runs[runId];
                 const doc = root.document;
-                if (convo.activeRunId !== runId || !run || assist.isEnded(run.state) || assist.isPaused(run.state) || (doc && doc.visibilityState === "hidden")) { stop(); return; }
+                if (convo.activeRunId !== runId || !run || assist.isEnded(run.state) || assist.waitsForUser(run) || (doc && doc.visibilityState === "hidden")) { stop(); return; }
                 const before = Number(convo.seq[runId]) || 0;
                 assist.catchUp(runId).then(() => {
                     if (!assist.pollTimer) return;
@@ -2484,12 +2513,16 @@
             const convo = S().convo;
             if (!convo.conversationId) return;
             const ours = (payload.conversationId && String(payload.conversationId) === convo.conversationId) || (payload.runId && convo.runs[String(payload.runId)]);
+            // another tab chose a mode: the conversation is read, whatever this tab streams
+            if (ours && payload.event === "mode.chosen" && assist.modes) { if (assist.modes.heard(convo, payload.mode)) assist.refresh(); return; }
             if (ours && !(assist.stream && assist.stream.runId === String(payload.runId))) assist.refresh();
         },
         onVisibility() {
             const doc = root.document;
             if (doc && doc.visibilityState === "hidden") { assist.closeStream(); return; }
             if (S().convo.activeRunId) assist.catchUp(S().convo.activeRunId).then(() => assist.ensureStream());
+            // the mode may have changed elsewhere while no signal came here
+            if (S().convo.conversationId && assist.modes && assist.modes.list().length) assist.refresh();
             assist.refreshTasks();
         },
         refreshTasks() {
@@ -2572,7 +2605,14 @@
             const vm = assist.vm;
             if (!vm) return {};
             const forms = assist.gatherForms();
-            return assist.pageState(vm.screenContext, { title: vm.ScreenTitle, forms: assist.follow.unsaved(forms, assist.secretFields(), assist.limits()),
+            // what is found by is as confidential as what is shown: a parameter or a filter of a field kept from AI stays here
+            const kept = { aiOff: assist.page ? assist.page.offNames() : [] };
+            const open = (values) => Object.fromEntries(Object.entries(values || {}).filter(([name]) => !assist.isAiOff(kept, name)));
+            const context = Object.assign({}, vm.screenContext);
+            context.parameters = open(context.parameters);
+            if (Array.isArray(context.filters)) context.filters = context.filters.map((filter) => Object.assign({}, filter, { parameters: open(filter.parameters) }))
+                .filter((filter) => Object.keys(filter.parameters).length);
+            return assist.pageState(context, { title: vm.ScreenTitle, forms: assist.follow.unsaved(forms, assist.secretFields(), assist.limits()),
                 dialogs: assist.openDialogs() });
         },
         // The registered forms of the page and its open dialogs, in DOM order, as follow.locate and follow.unsaved read them.
@@ -2580,7 +2620,9 @@
             const vm = assist.vm;
             const doc = root.document;
             if (!vm || !doc) return [];
-            const reach = (vm.assistReach || []).map((id) => doc.getElementById(id)).filter((el) => el);
+            // Whether a form may go to AI is told as for the outline of the page, by one function (js/WebrootAssistPage.js): its
+            // place, a dialog's own place too. Without that nothing is in reach.
+            const reader = assist.page ? assist.page.reader() : null;
             const out = [];
             (moqui.screenForms || []).forEach((form) => {
                 const el = form.$refs && form.$refs.qForm ? form.$refs.qForm.$el : form.$el;
@@ -2592,23 +2634,25 @@
                 if (!name) return;
                 const dialogEl = el.closest(".q-dialog");
                 const types = {};
+                const secret = [];
                 el.querySelectorAll("input[name], textarea[name], select[name]").forEach((input) => {
                     const fieldName = input.getAttribute("name");
+                    if (fieldName && reader && assist.page.secret(input) && secret.indexOf(fieldName) < 0) secret.push(fieldName);
                     if (fieldName && !types[fieldName]) types[fieldName] = String(input.type || input.tagName || "").toLowerCase();
                 });
                 const fields = Object.keys(form.fields || {});
                 Object.keys(types).forEach((fieldName) => { if (fields.indexOf(fieldName) < 0) fields.push(fieldName); });
                 // ai-opt-out (the macros' data-ai-opt-out): a form in an opted-out section or screen, and the opted-out fields' names
-                const aiOffAll = !!el.closest("[data-ai-opt-out]");
+                const why = reader ? reader.why(el) : "not known";
+                const aiOffAll = !!why;
                 const aiOff = [];
                 el.querySelectorAll("[data-ai-field]").forEach((box) => {
                     const fieldName = box.getAttribute("data-ai-field");
                     if (fieldName && aiOff.indexOf(fieldName) < 0) aiOff.push(fieldName);
                 });
-                // never Assist's own content, wherever it is (data-assist-self, below)
-                const inReach = !el.closest(SELF) && (reach.some((area) => area.contains(el)) ||
-                    (!!dialogEl && !dialogEl.querySelector("#m-palette, #m-keys-help")));
-                out.push({ name, id: el.id || String(attrs.id || name), dialog: dialogEl ? assist.dialogIdOf(dialogEl) : null, inReach, fields, types, aiOff, aiOffAll,
+                // never Assist's own content, wherever it is (data-assist-self)
+                const inReach = !why || /kept from AI$/.test(why);
+                out.push({ name, id: el.id || String(attrs.id || name), dialog: dialogEl ? assist.dialogIdOf(dialogEl) : null, inReach, fields, types, secret, aiOff, aiOffAll,
                     multi: !!(form.fields && form.fields._isMulti === "true"), kind: type === "mFormLink" ? "link" : type === "mFormList" ? "list" : "form",
                     values: form.fields || {}, original: form.fieldsOriginal || {}, action: form.action || attrs.action || "", vm: form, el });
             });
@@ -2636,6 +2680,7 @@
             if (assist.agentNavAt && Date.now() - assist.agentNavAt < 1500 && assist.lastInputAt < assist.agentNavAt) return;
             const convo = S().convo;
             if (!convo.conversationId) return;
+            convo.followHeld = false;
             assist.nextContextVersion(convo);
             assist.followQueue = [];
             const path = String(url || "").split("?")[0];
@@ -2682,7 +2727,9 @@
             const next = assist.followQueue.shift();
             if (!next) return;
             assist.followBusy = true;
-            assist.settled().then(() => {
+            // the page tool waits for the page itself (js/WebrootAssistPage.js)
+            (next.event.type === "page.request" ? Promise.resolve() : assist.settled()).then(() => {
+                if (next.event.type === "page.request") return assist.page.answer(next.runId, next.event);
                 // the user may have moved meanwhile: the event must still be this page's
                 if (!assist.follow.applies(S().convo, next.runId, next.event, assist.ctx())) return null;
                 return assist.applyFollow(next.event);
@@ -2700,6 +2747,17 @@
             if (event.type === "ui.navigate") {
                 const checked = assist.safePath(p.path, p.parameters, { linkBase: vm.linkBasePath || "/qapps" });
                 if (!checked.ok) { console.warn("Assist navigation refused: " + checked.error, p.path); return null; }
+                // what the user typed and did not save is never thrown away: the page stays, and a chip leads there
+                const held = !event.agreed && !!assist.page && assist.page.unsaved().length > 0;
+                S().convo.followHeld = held;
+                if (held) {
+                    assist.addChip(S().convo, event);
+                    S().announce = labels.heldUnsaved;
+                    // a hand-off's form is not filled then: the run is told so and goes on, rather than wait for a save
+                    const handoff = p.handoffId ? S().convo.handoffs[p.handoffId] : null;
+                    if (handoff) { S().error = assist.labels.editUnsaved; assist.abandonHandoff(handoff, "their page holds other changes they have not saved, so the form was not opened or filled"); }
+                    return null;
+                }
                 assist.agentNav = true;
                 assist.agentNavAt = Date.now();
                 try { vm.setUrl(checked.url); } finally { assist.agentNav = false; }
@@ -2719,6 +2777,7 @@
                 const target = found.form;
                 if (event.type === "ui.fill" && found.field) {
                     target.vm.fields[found.field] = p.value === null || p.value === undefined ? "" : String(p.value);
+                    if (assist.page) assist.page.filled(target.vm, found.field);
                     S().announce = labels.filled + ": " + (p.label || p.field);
                 }
                 assist.markField(target.el, found.field, event.type);
@@ -2818,6 +2877,7 @@
             const choice = assist.promptChoice(prompt, S().draft);
             if (choice.send) return assist.send(choice.text);
             S().draft = choice.draft;
+            if (assist.auto) assist.auto.pasted(choice.text || choice.draft);
             assist.focusComposer();
             return Promise.resolve(null);
         },
@@ -2989,7 +3049,7 @@
                 listen.state = "waiting";
                 clearTimeout(assist.followTimer);
                 assist.listenAnswer = { askedAt: Date.now() };
-                assist.send(request);
+                assist.send(request, true, true);
             }, () => { listen.state = was === "following" && Date.now() < listen.followUntil ? "following" : "waiting"; })
                 .finally(() => { assist.listenBusy = false; });
         },
@@ -3159,7 +3219,7 @@
         // a queued message's Edit (op edit, text) or Cancel; one the run folded in already (409) reads the conversation again
         changeQueued(inputId, op, text) {
             const convo = S().convo;
-            return assist.busy("queued:" + inputId, assist.call("queued", assist.queuedParams(inputId, op, text), "POST").then((json) => {
+            return assist.busy("queued:" + inputId, assist.call("queued", assist.auto ? assist.auto.toEdit(assist.queuedParams(inputId, op, text)) : assist.queuedParams(inputId, op, text), "POST").then((json) => {
                 assist.queuedAnswered(convo, inputId, json);
                 return json;
             }, (err) => {
@@ -3475,7 +3535,7 @@
             agentOptions() { return this.agents.map((agent) => ({ label: agent.name || agent.agentId, value: agent.agentId })); },
             // the page actions of the apps (page-action) whose agent this user has
             pageActions() { const ids = this.agents.map((agent) => agent.agentId); return (st().prompts.pageActions || []).filter((action) => action.screen || ids.indexOf(action.agent) >= 0); },
-            paused() { const run = this.convo.activeRunId ? this.convo.runs[this.convo.activeRunId] : null; return !!run && assist.isPaused(run.state); },
+            paused() { const run = this.convo.activeRunId ? this.convo.runs[this.convo.activeRunId] : null; return assist.waitsForUser(run); },
             elsewhere() { const follow = this.convo.follow; return !!(this.convo.conversationId && follow.clientId && follow.clientId !== assist.clientId); },
             approvals() { return Object.keys(this.convo.approvals).map((key) => this.convo.approvals[key]); },
             // the status line goes to the approval the run waits on (issue 206)
@@ -3747,10 +3807,10 @@
                 Object.keys(this.convo.approvals).forEach((key) => { const card = this.convo.approvals[key]; if (card.toolCallId) out[card.toolCallId] = card; });
                 return out;
             },
-            // what Plan approved itself (a plan's file) has no card: its step says it
+            // what Plan approved itself (a plan's file), and what Auto-approve did, has no card: its step says it
             cardsByCall() {
                 const out = {};
-                Object.keys(this.approvalsByCall).forEach((key) => { const card = this.approvalsByCall[key]; if (card.decisionChannel !== "mode") out[key] = card; });
+                Object.keys(this.approvalsByCall).forEach((key) => { const card = this.approvalsByCall[key]; if (card.decisionChannel !== "mode" && !(card.auto && card.decisionChannel === "auto") && !card.once) out[key] = card; });
                 return out;
             },
             loose() {
@@ -3855,6 +3915,7 @@
             runCode(action, row) { const block = this.codeOf(row); if (block) action.run(block.code, block.language, row); },
             saveSkill(row) { assist.draftSkill(row.runId); },
             busyQueued(row) { return !!st().busy["queued:" + row.inputId]; },
+            pasteQueued(event) { if (assist.auto && event.clipboardData) assist.auto.pasted(event.clipboardData.getData("text/plain")); },
             editQueued(row) { this.editing = row.key; this.editText = row.text; },
             saveQueued(row) {
                 const text = this.editText;
@@ -3925,7 +3986,7 @@
                     '</div>' +
                     '<div v-else-if="row.kind === \'queued\'" class="m-assist-user m-assist-queued q-mb-sm" data-assist-item="queued" :data-input-id="row.inputId">' +
                         '<div v-if="editing === row.key" class="m-assist-queued-edit">' +
-                            '<q-input v-model="editText" type="textarea" autogrow dense outlined autofocus data-assist-queued-text @keydown.enter.exact.prevent="saveQueued(row)" @keydown.esc.prevent.stop="editing = null"></q-input>' +
+                            '<q-input v-model="editText" type="textarea" autogrow dense outlined autofocus data-assist-queued-text @paste="pasteQueued" @keydown.enter.exact.prevent="saveQueued(row)" @keydown.esc.prevent.stop="editing = null"></q-input>' +
                             '<div class="row justify-end q-gutter-xs q-mt-xs"><q-btn flat dense no-caps size="sm" :label="labels.cancel" @click="editing = null"></q-btn>' +
                                 '<q-btn unelevated dense no-caps size="sm" color="primary" :label="labels.save" :loading="busyQueued(row)" :disable="!editText.trim()" data-assist-action="queued-save" @click="saveQueued(row)"></q-btn></div>' +
                         '</div>' +
@@ -4078,7 +4139,7 @@
     components["m-assist-card"] = {
         name: "mAssistCard",
         props: { kind: String, card: Object },
-        data() { return { rejecting: false, feedback: "", editing: false, argsText: "", argsError: "", picked: [], values: {}, free: "", customArgs: null, confirmReturn: false,
+        data() { return { rejecting: false, feedback: "", editing: false, argsText: "", argsError: "", picked: [], values: {}, free: "", pastes: [], customArgs: null, confirmReturn: false,
             acting: false, actionError: "" }; },
         computed: {
             labels() { return labelsOf(this); },
@@ -4134,8 +4195,11 @@
             },
             edit() { assist.decide(this.card, "edit"); },
             startReject() { this.rejecting = true; },
-            reject() { assist.decide(this.card, "reject", { feedback: this.feedback }); },
-            useAlternative(text) { this.feedback = text; },
+            onPaste(event) { if (assist.auto) this.pastes = this.pastes.concat(assist.auto.pastedBy(event)); },
+            marked(params) { return assist.auto ? assist.auto.toCard(params, this.pastes) : params; },
+            reject() { assist.decide(this.card, "reject", this.marked({ feedback: this.feedback })); },
+            // the agent's words, not the user's
+            useAlternative(text) { this.feedback = text; this.pastes = this.pastes.concat(text); },
             preview() { assist.preview(this.card); },
             review() { assist.refresh(); },
             startEdit() {
@@ -4157,7 +4221,7 @@
                 if (this.card.multi && this.picked.length) answer.choices = this.picked.slice();
                 if (this.fields.length) answer.values = Object.assign({}, this.values);
                 if (this.free) answer.text = this.free;
-                assist.answer(this.card, answer);
+                assist.answer(this.card, this.marked(answer));
             },
             skip() { assist.abandonHandoff(this.card, "skipped"); },
             // edits made in the page are not what Assist saves: said once before it goes on
@@ -4176,6 +4240,7 @@
                             '<q-badge v-if="!pending" outline :color="badge.color" data-assist-card-status>{{badge.label}}</q-badge></div>' +
                         '<div v-if="card.record && card.record.label" class="q-mt-xs"><q-chip dense square size="sm" icon="sym_o_link">{{card.record.label}}</q-chip></div>' +
                         '<div v-if="card.risk && card.risk.risk" class="text-caption q-mt-xs" :class="card.risk.risk === \'irreversible\' ? \'text-negative\' : \'m-muted\'" data-assist-risk>{{labels.risk}}: {{card.risk.risk}} ({{labels.riskFrom}} {{card.risk.skill}})</div>' +
+                        '<div v-if="pending && card.auto && card.auto.reason" class="text-caption q-mt-xs" data-assist-auto-reason>{{labels.autoAsks}}: {{card.auto.reason}}</div>' +
                         '<component v-if="renderer" :is="renderer" :card="card" :pending="pending" class="q-mt-xs" @arguments="customArgs = $event"></component>' +
                         '<table v-else-if="(card.changes || []).length && (pending || status === \'conflict\')" class="m-assist-changes q-mt-xs"><tbody>' +
                             '<tr v-for="change in card.changes" :key="change.field" :data-field="change.field"><td class="text-weight-medium">{{change.label || change.field}}</td>' +
@@ -4187,7 +4252,7 @@
                         '<div v-if="card.preview && card.preview.ok === false" class="text-caption text-negative q-mt-xs">{{card.preview.error || card.preview.message}}</div>' +
                         '<div v-if="editing" class="q-mt-xs"><q-input v-model="argsText" type="textarea" autogrow dense outlined :label="labels.arguments" :error="!!argsError" :error-message="argsError" data-assist-args></q-input></div>' +
                         '<div v-if="actionError" class="text-caption text-negative q-mt-xs" data-assist-action-error>{{actionError}}</div>' +
-                        '<div v-if="rejecting" class="q-mt-xs"><q-input v-model="feedback" type="textarea" autogrow dense outlined autofocus :label="labels.feedback" data-assist-feedback></q-input>' +
+                        '<div v-if="rejecting && pending" class="q-mt-xs"><q-input v-model="feedback" type="textarea" autogrow dense outlined autofocus :label="labels.feedback" data-assist-feedback @paste="onPaste" @drop="onPaste"></q-input>' +
                             '<div v-if="(card.alternatives || []).length" class="q-mt-xs"><q-chip v-for="alt in card.alternatives" :key="alt" dense clickable size="sm" @click="useAlternative(alt)">{{alt}}</q-chip></div></div>' +
                     '</q-card-section>' +
                     '<q-card-actions v-if="pending && !own" align="left" class="q-pt-none q-px-sm q-pb-sm q-gutter-xs">' +
@@ -4212,9 +4277,9 @@
                         '<div v-for="field in fields" :key="field.name" class="q-mt-xs">' +
                             '<q-select v-if="field.options && field.options.length" v-model="values[field.name]" :options="field.options" emit-value map-options dense outlined stack-label :label="field.label + (field.required ? \' *\' : \'\')" :data-assist-field="field.name"></q-select>' +
                             '<q-checkbox v-else-if="field.type === \'boolean\'" v-model="values[field.name]" dense :label="field.label" :data-assist-field="field.name"></q-checkbox>' +
-                            '<q-input v-else v-model="values[field.name]" dense outlined stack-label :type="field.type === \'number\' ? \'number\' : field.type === \'date\' ? \'date\' : \'text\'" :label="field.label + (field.required ? \' *\' : \'\')" :data-assist-field="field.name"></q-input>' +
+                            '<q-input v-else v-model="values[field.name]" dense outlined stack-label :type="field.type === \'number\' ? \'number\' : field.type === \'date\' ? \'date\' : \'text\'" :label="field.label + (field.required ? \' *\' : \'\')" :data-assist-field="field.name" @paste="onPaste" @drop="onPaste"></q-input>' +
                         '</div>' +
-                        '<q-input v-if="card.freeText !== false && !budget" v-model="free" dense outlined class="q-mt-xs" :label="options.length ? labels.other : labels.answer" data-assist-free @keyup.enter="submitAnswer"></q-input>' +
+                        '<q-input v-if="card.freeText !== false && !budget" v-model="free" dense outlined class="q-mt-xs" :label="options.length ? labels.other : labels.answer" data-assist-free @keyup.enter="submitAnswer" @paste="onPaste" @drop="onPaste"></q-input>' +
                     '</q-card-section>' +
                     '<q-card-actions v-if="!budget && (fields.length || card.multi || card.freeText !== false)" class="q-pt-none q-px-sm q-pb-sm"><q-btn unelevated no-caps dense color="primary" :label="labels.answer" :loading="busy" data-assist-action="answer" @click="submitAnswer"></q-btn></q-card-actions>' +
                 '</template>' +
@@ -4281,7 +4346,11 @@
                 if (event.key === "ArrowUp" && !this.draft) {
                     const mine = st().convo.items.filter((item) => item.role === "user");
                     const last = mine[mine.length - 1];
-                    if (last) { event.preventDefault(); this.draft = last.parts.filter((part) => part.kind === "text").map((part) => part.text).join("\n"); }
+                    if (last) {
+                        event.preventDefault();
+                        this.draft = last.parts.filter((part) => part.kind === "text").map((part) => part.text).join("\n");
+                        if (assist.auto) assist.auto.recalled(last, this.draft);
+                    }
                 }
             },
             onInput(value) {
@@ -4319,7 +4388,7 @@
                 const text = this.draft;
                 if (!String(text).trim()) return;
                 this.draft = "";
-                assist.send(text);
+                assist.send(text, true);
             },
             stop() { assist.stop(); },
             choosePrompt(prompt) { assist.choosePrompt(prompt); },
@@ -4330,13 +4399,15 @@
             hasFiles(data) { return !!(data && ((data.files && data.files.length) || Array.from(data.types || []).indexOf("Files") >= 0)); },
             onDragOver(event) { if (this.attachOn && this.hasFiles(event.dataTransfer)) event.preventDefault(); },
             onDrop(event) {
+                if (assist.auto && event.dataTransfer && event.dataTransfer.getData) assist.auto.pasted(event.dataTransfer.getData("text/plain"));
                 if (!this.attachOn || !event.dataTransfer || !event.dataTransfer.files || !event.dataTransfer.files.length) return;
                 event.preventDefault();
                 assist.addFiles(event.dataTransfer.files);
             },
-            // a pasted file (an image from the clipboard) is attached; pasted text stays text
+            // a pasted file (an image from the clipboard) is attached; pasted text stays text, and is told as pasted
             onPaste(event) {
                 const data = event.clipboardData;
+                if (assist.auto && data && data.getData) assist.auto.pasted(data.getData("text/plain"));
                 if (!this.attachOn || !data || !data.files || !data.files.length) return;
                 event.preventDefault();
                 assist.addFiles(data.files);

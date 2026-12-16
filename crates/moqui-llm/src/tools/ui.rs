@@ -365,11 +365,18 @@ fn propose_run(
         handoff: None,
         always_asks: false,
         plan_allows: None,
+        asks: None,
+        facts: json!({"method": held.method, "path": held.path, "transition": held.held["transition"],
+            "service": held.held["service"]}),
     };
     match approval::request(ctx, &request) {
         Requested::Pause(pause) => ToolOutcome::Pause(pause),
-        Requested::Refused(text) => ToolOutcome::Failed(text),
+        Requested::Refused(text) | Requested::Denied(text) => ToolOutcome::Failed(text),
         Requested::Approved(grant) => {
+            let grant = match approval::begin(ctx, &grant.approval_id, &request.args) {
+                Ok(grant) => grant,
+                Err(text) => return ToolOutcome::Failed(text),
+            };
             let executed = ui::write::execute(
                 factory,
                 &ctx.agent.agent_id,

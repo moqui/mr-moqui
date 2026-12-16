@@ -316,6 +316,59 @@ whether any reader needs a switch as of a document's date rather than now.
 
 ### 3.5 Approvals and decisions (M5, Q4)
 
+**Built (December 15)** on `mantle.approval` ([People 3.5, What is built](People.md#what-is-built)); the rest of this
+section is the record of the forms before it.
+
+- **Invoices.** `AakInvoice` (a receivable book) and `AakPayable` (a payable book), each an approval of the invoice for the
+  book's organization (R27), bound to the draft's fingerprint. The drafter and each changer are `ApprovalContributor` rows;
+  a change voids both books' approvals. `invoiceApprovalRequired` and `allowAccountingSelfApproval` stay on
+  `PartyAcctgPreference` as switches the kinds' hook reads. The six approval columns leave `InvoiceOrganization`; the book's
+  projection derives the approver, date and self-approval from the model. Where the kind requires an approval (the
+  organization's `ApprovalPolicy` rows of the kind, else the default step where `invoiceApprovalRequired` is Y) the approver's decision is asked and decided through the engine (`request` by the invoice
+  itself, `decide`): rules, a quorum, steps and separation apply, and the invoice moves only once every step is approved
+  (`change#InvoiceState` answers `APPROVAL_WAITING` till then, keeping the decision). The workflow checks the permission and
+  the contributors first, for its own refusals. Where nothing is required (an invoice of an organization that does not
+  approve its invoices and has no rule of the kind, a bill a Mantle service approves as its step there) the workflow's
+  check is the decision, recorded (`record`). Whether a book needs an approval is the engine's answer (`requirementsFor`),
+  not the switch: a rule of the kind whose band fits the invoice requires its approvers though `invoiceApprovalRequired` is N.
+  R39: a payment is refused where an approval is required and the bill is not approved, else the payer is recorded as
+  approver, self-approved; money taken is always recorded; opening bills are imported decisions. A receivable's finalize
+  waits for the approval by the same test. A write-off's maker, an invoice approver, is its approver (SEC-BOS-127): the
+  decision is recorded, self-approved, whatever the rules would route, since a settlement applies it in the same confirm. The
+  invoice status flow's Approve transitions carry no permission of their own: the workflow and the engine decide, reading
+  `INVOICE_APPROVE` as `ProductAccess.has` does (an administrator holds it with ADMIN's seed grant ended). An invoice is
+  marked sent by hand only with a delivery on its way or out (queued, sending, retrying, sent, uncertain), never a failed or
+  suppressed one. A return's credit,
+  approved before without regard to `invoiceApprovalRequired`, needs an approver other than its drafter where approval is
+  required, unless self-approval is allowed.
+- **Who decides an accounting kind.** The hook answers the engine's `approvers` and `mayDecide` (People 3.5): a step decided
+  by a permission's holders goes to the holders who work for the organization as accounting scopes a user (an agent,
+  employee or member of it or of its parent, `get#PartyInternalOrgIds`), not to its staff alone; an
+  `ACCOUNTING_ALL_ORGANIZATIONS` holder or an administrator decides too without being listed (so the notices and inboxes do
+  not go to every one of them). Each still needs an enabled account holding the kind's permission as accounting reads a user's (the hook's
+  `holdsPermission`, `ProductAccess.heldBy`: an administrator holds every permission, a project client none), and is not
+  self, a contributor or separated. A rule naming a user, a group or a person is the engine's own route.
+- **No backfill of lost authors.** The user-id lists the contributors replace (`InvoiceOrganization.draftChangedByUserIds`,
+  `PaymentRun.changedByUserIds`, the budget's audit-log check of who wrote its amounts) are not carried into
+  `ApprovalContributor`: MR databases before 0.1.0 are disposable (R28) and Java has none of these fields, so there is
+  nothing to convert. A draft changed before the change of model has only the authors recorded since.
+- **Payment runs.** `AakPaymentRun` with `PaymentRunApprovalFact` (the approved total and the organization, per decision),
+  asked and decided through the engine as an invoice is (the run is approved once every step is); the creator and changers
+  of the selection are contributors; a change of the selection or of a supplier's bank details voids the approval with its reason;
+  execution refuses a run whose approval no longer holds. The nine approval columns leave `PaymentRun`.
+- **Budgets.** `AakBudget` on the budget, decided as the budget's own request; every writer of its header (while it is a
+  draft), items and details is a contributor (9.6 and S3 closed: not only the creator is refused). Its revision is a hash of
+  the ids and amounts of the header, items and details, so a deleted item supersedes an earlier vote. `BudgetReview` is
+  gone; the import converts it. The budget, credit hold and standard cost kinds answer `approvers` and `mayDecide` as the
+  invoice kinds do (`account/AccountingApprovers.js`).
+- **Credit holds.** `AakCreditHold` on the hold (`OrderHoldReason`, revision its placement), asked by the hold and decided
+  in one release with the policy's expiry; `CreditHoldRelease` keeps the exposure and limit. The order's enterer and
+  placer do not release it unless `allowAccountingSelfApproval`. `CreditHoldDecision` and the hold's link back to it are
+  gone.
+- **Standard costs** (R43). `AakStandardCost` on `ProductStandardCost`; its drafter, editors and component authors are
+  contributors; `ProductCatalogSetting.allowCostSelfApproval` is the self-approval policy; `approvedByUserId` leaves the
+  entity (the estimate keeps `state`, `approvedDate` and its PDF).
+
 Target fields, from `PeopleApproval` and `PeopleApprovalDecision`: an approval has the record (entity name, id), its
 revision, the organization, who asked and when, a status; a decision has the step, the policy row, the outcome, who (user
 and party), when, the revision decided, why, an operation key.
@@ -577,6 +630,23 @@ import without dispatching old mail.
    Otherwise hold that destination for authorized manual review. Never repeat a confirmed acceptance.
    Test a crash after acceptance for A, temporary refusal for B, replay after cleanup and a deliberate resend.
    Keep issue evidence beyond the lifetime of an operation receipt. See [Party](Party.md) for destination keys.
+
+Built (December 15): `send#Invoice` claims its scoped operation key (`EntityLib.operation`) before it issues anything, then
+commits the issued PDF and supporting copies, the message as issued (subject, sender and body with its pay link, kept with
+its digest under `dbresource://mantle/content/invoice-delivery/`), one `MessageDelivery` per valid address (source
+`MdsrcInvoice`, `inTransaction`, the record the invoice) and the receipt's result (with each address's `deliveryId`)
+together; a finalized invoice with one queued address is `InvoiceSent`, none leaves it finalized. The attempts run after the
+commit (`attempt#InvoiceDeliveries`); each sends the stored bytes, verified against their digests (`build#InvoiceMessage`),
+never a new rendering. The ledger (Party, delivery) writes the attempt's key before the hand-off, backs off a temporary
+refusal, settles a worker that stopped by the stored message of the key and keeps an unknown outcome for review; the job
+(`run#Deliveries`) sends what a missed wakeup left. `find#InvoiceDeliveries` gives each address's current outcome, shown on
+BOSS's invoice Overview (Delivery outcomes) and Marble's invoice (Deliveries); a sent message is filed in
+`InvoiceEmailMessage` by an entity rule on the attempt (`InvoiceDelivery.eecas.xml`). The store's notice is queued in the
+finalizing transaction (`InvoiceFinalizedSendEmail` at `post-service`, `MdsrcInvoiceStoreEmail`, one delivery per invoice,
+type and address), not for the finalize of `send#Invoice` (its reason, `ISSUE_REASON`, a parameter of that finalize), and
+one that cannot be queued is logged and never rolls back the finalize. A replay answers the recorded result. A reader of
+the invoice sees why a delivery is not sent in words of its state; the provider's text only with `MESSAGE_DELIVERY_REVIEW`. Not built: the import's dispatch of old mail (none is dispatched: the import writes no
+delivery).
 
 ### 6.2 Lists of ids in text (D2)
 

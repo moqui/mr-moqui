@@ -553,10 +553,13 @@ pub(crate) fn request_approval(
         handoff: None,
         always_asks: false,
         plan_allows: None,
+        asks: None,
+        facts: Json::Null,
     };
     match approval::request(ctx, &asked) {
         Requested::Pause(pause) => Err(ToolOutcome::Pause(pause)),
         Requested::Refused(why) => Err(ToolError::new("not_allowed", why).outcome()),
+        Requested::Denied(why) => Err(ToolOutcome::Failed(why)),
         Requested::Approved(grant) => {
             let loaded = facade()
                 .ok()

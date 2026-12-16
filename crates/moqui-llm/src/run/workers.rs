@@ -24,7 +24,8 @@ use moqui_lib::error::Error;
 use moqui_lib::object::Value;
 use serde_json::{json, Value as Json};
 
-use super::{load_run, quietly, RunLimits, StartRequest, MESSAGE, PART, RUN};
+use super::{load_run, quietly, AgentDef, RunLimits, StartRequest, MESSAGE, PART, RUN};
+use crate::approval::mode::{self, Mode};
 use crate::text_of;
 
 /// Start worker `worker_id`'s run for the manager run `parent_run_id` with `message`, within `limits`: the requesting
@@ -51,6 +52,13 @@ pub(crate) fn start(parent_run_id: &str, worker_id: &str, message: &str, limits:
     }
     let run = super::RunRow::of(&manager);
     let _lifted = moqui_core::entity::fence::lift();
+    // an Auto-approve manager's worker works in it too where its own agent has the mode, and is never wider
+    // ([`mode::of_run`]); in Plan it is narrowed there
+    let mode = quietly(|| -> Result<Option<Mode>, Error> {
+        let has = AgentDef::load(&facade, worker_id)?.is_some_and(|agent| mode::offered(&agent).contains(&Mode::Auto));
+        Ok((has && mode::of_run(&facade, &run)? == Mode::Auto).then_some(Mode::Auto))
+    })
+    .map_err(|error| format!("The worker's mode could not be read: {error}"))?;
     let request = StartRequest {
         user_id: run.user_id.clone(),
         agent_id: worker_id.to_string(),
@@ -58,6 +66,7 @@ pub(crate) fn start(parent_run_id: &str, worker_id: &str, message: &str, limits:
         text: message.to_string(),
         limits,
         parent_run_id: Some(parent_run_id.to_string()),
+        mode,
         ..StartRequest::default()
     };
     super::start_run(&factory, &request)

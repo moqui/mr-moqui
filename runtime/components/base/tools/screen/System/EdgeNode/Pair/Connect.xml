@@ -94,7 +94,7 @@ along with this software (see the LICENSE.md file). If not, see
                     <form-single name="PairEdgeNode" transition="pairEdgeNode" map="pair">
                         <field name="url"><default-field><hidden/></default-field></field>
                         <field name="expectFingerprint"><default-field><hidden/></default-field></field>
-                        <field name="code"><conditional-field condition="!hasCode" title="Pairing code"><text-line size="30"/></conditional-field>
+                        <field name="code" ai-opt-out="true"><conditional-field condition="!hasCode" title="Pairing code"><text-line size="30"/></conditional-field>
                             <default-field><ignored/></default-field></field>
                     </form-single>
                 </widgets></section>

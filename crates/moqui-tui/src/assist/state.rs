@@ -77,6 +77,8 @@ pub struct Step {
     pub status: String,
     /// The short result the tool gives (`tool.result`'s `brief`), or empty.
     pub brief: String,
+    /// What Auto-approve did with it by itself, or empty.
+    pub auto: String,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -89,6 +91,13 @@ pub struct Run {
     pub seconds: u64,
     pub error: String,
     pub done: bool,
+}
+
+impl Run {
+    /// Paused for its user; one that waits for a command, or for a page in the browser, goes on by itself.
+    pub fn waits_for_user(&self) -> bool {
+        is_paused(&self.state) && !matches!(self.pause_kind.as_str(), "wait" | "AgpsWait" | "page" | "AgpsPage")
+    }
 }
 
 /// One "Field: current → proposed" line of an approval.
@@ -112,6 +121,8 @@ pub struct Approval {
     pub can_edit: bool,
     /// A plan's card.
     pub plan: Option<PlanCard>,
+    /// Why Auto-approve asks for it, or empty.
+    pub auto: String,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -252,13 +263,20 @@ pub struct Thread {
     /// The modes there are, once the server said it; empty for none.
     pub modes: Option<Vec<String>>,
     pub plan: Option<Plan>,
+    /// The call Auto-approve denied last: its approval's id, and the call's line with the reason, until it is allowed once.
+    pub denied: Option<(String, String)>,
 }
 
-/// The status of a call Plan refused (the error code `plan_mode`): nothing failed, so it is not drawn as a failure.
-const PLAN_REFUSED: &str = "not done, Plan is on";
-
-fn plan_refused(result: &Value) -> bool {
-    text(result, "text").starts_with("{\"error\":\"plan_mode\"")
+/// How a call went that the mode refused: Plan (the error code `plan_mode`), or Auto-approve (`auto_denied`). Nothing
+/// failed, so it is not drawn as a failure.
+fn refused(result: &Value) -> Option<&'static str> {
+    let said = text(result, "text");
+    let code = |code: &str| said.starts_with(&format!("{{\"error\":\"{code}\""));
+    match () {
+        () if code("plan_mode") => Some("not done, Plan is on"),
+        () if code("auto_denied") => Some("not done"),
+        () => None,
+    }
 }
 
 pub(super) fn text(value: &Value, name: &str) -> String {
@@ -340,6 +358,7 @@ fn approval_of(card: &Value, run_id: &str) -> Approval {
             .unwrap_or_else(|| "pending".into()),
         can_edit: card.get("canEdit").and_then(Value::as_bool).unwrap_or(false),
         plan: PlanCard::of(card),
+        auto: card.get("auto").map(|auto| text(auto, "reason")).unwrap_or_default(),
     }
 }
 
@@ -433,8 +452,7 @@ impl Thread {
                     for part in list(item, "parts").filter(|part| text(part, "kind") == "tool-result") {
                         let failed = part.get("isError").and_then(Value::as_bool).unwrap_or(false);
                         let status = match failed {
-                            true if plan_refused(part) => PLAN_REFUSED,
-                            true => "failed",
+                            true => refused(part).unwrap_or("failed"),
                             false => "done",
                         };
                         results.insert(text(part, "toolCallId"), (status, brief_of(part)));
@@ -454,6 +472,7 @@ impl Thread {
                         arguments: text(part, "arguments"),
                         status: text(part, "status"),
                         brief: String::new(),
+                        auto: part.get("approval").and_then(plan::auto_line).unwrap_or_default(),
                     })),
                     _ => None,
                 })
@@ -467,6 +486,20 @@ impl Thread {
                 parts,
             });
         }
+        // the last call Auto-approve denied, unless it was allowed once
+        self.denied = list(json, "items")
+            .flat_map(|item| list(item, "parts"))
+            .filter_map(|part| Some((part, part.get("approval")?)))
+            .filter(|(_, approval)| plan::auto_line(approval).is_some() && approval["auto"]["decision"] == "deny")
+            .last()
+            .filter(|(_, approval)| approval["allowedOnce"] != true)
+            .map(|(part, approval)| {
+                let reason = text(&approval["auto"], "reason");
+                (
+                    text(approval, "approvalId"),
+                    format!("{}. {reason}", text(part, "title")),
+                )
+            });
         for item in &mut items {
             for part in &mut item.parts {
                 if let Part::Step(step) = part {
@@ -688,7 +721,7 @@ impl Thread {
                     run.state = state;
                 }
                 run.pause_kind = text(&p, "pauseKind");
-                let (ended, paused) = (is_ended(&run.state), is_paused(&run.state));
+                let (ended, paused) = (is_ended(&run.state), run.waits_for_user());
                 run.done |= ended;
                 if ended {
                     self.end(run_id);
@@ -780,6 +813,7 @@ impl Thread {
                         arguments,
                         status: "running".into(),
                         brief: String::new(),
+                        auto: String::new(),
                     }));
                     if let Some(run) = self.runs.get_mut(run_id) {
                         run.steps += 1;
@@ -792,11 +826,7 @@ impl Thread {
                 let status = Some(text(&p, "status"))
                     .filter(|status| !status.is_empty())
                     .unwrap_or_else(|| if failed { "failed" } else { "done" }.into());
-                let status = if failed && plan_refused(&p) {
-                    PLAN_REFUSED.to_string()
-                } else {
-                    status
-                };
+                let status = refused(&p).filter(|_| failed).map_or(status, str::to_string);
                 if let Some(step) = self.step_mut(&text(&p, "toolCallId")) {
                     step.status = status;
                     step.brief = brief_of(&p);
@@ -816,7 +846,12 @@ impl Thread {
                     None => effects.push(Effect::Refresh),
                 }
             }
-            "mode.changed" => self.mode_is(&text(&p, "mode")),
+            "mode.changed" => effects.extend(self.other_mode(&text(&p, "mode"))),
+            "auto.stopped" => {
+                effects.extend(self.other_mode(&text(&p, "mode")));
+                let in_row = p.get("inRow").and_then(Value::as_bool).unwrap_or(false);
+                self.note(plan::auto_stopped(&text(&p, "denials"), in_row));
+            }
             "plan.update" => {
                 let plan = Plan::over(self.plan.as_ref(), &p, run_id);
                 // a plan another replaced is not the conversation's any more
@@ -844,13 +879,25 @@ impl Thread {
                     .filter(|s| !s.is_empty())
                     .unwrap_or(text(&p, "decision"));
                 let mode = text(&p, "mode");
-                if !mode.is_empty() {
-                    self.mode_is(&mode);
-                }
+                effects.extend(self.other_mode(&mode));
                 let card = self.approvals.iter().find(|card| card.approval_id == id);
                 let summary = card.map(|card| card.summary.clone()).unwrap_or_default();
                 let planned = card.is_some_and(|card| card.plan.is_some());
                 self.approvals.retain(|card| card.approval_id != id);
+                // what Auto-approve did by itself is under its step, and a denied call may be allowed once
+                if let Some(line) = plan::auto_line(&p) {
+                    if text(&p, "decision") == "deny" {
+                        let call = self.step_mut(&text(&p, "toolCallId")).map(|step| step.title.clone());
+                        let call = call
+                            .filter(|title| !title.is_empty())
+                            .unwrap_or_else(|| text(&p, "targetName"));
+                        self.denied = Some((id, format!("{call}. {}", text(&p["auto"], "reason"))));
+                    }
+                    if let Some(step) = self.step_mut(&text(&p, "toolCallId")) {
+                        step.auto = line;
+                    }
+                    return effects;
+                }
                 // a file of Plan's own asked for no card, and its step says it
                 if text(&p, "channel") == "mode" {
                     return effects;
@@ -946,6 +993,11 @@ impl Thread {
         self.mode_told = mode.to_string();
     }
 
+    /// An event of the run that names another mode: the conversation is read, as a later choice may have passed the event.
+    fn other_mode(&self, mode: &str) -> Option<Effect> {
+        (!mode.is_empty() && mode != self.mode()).then_some(Effect::Refresh)
+    }
+
     /// The mode chosen.
     pub fn mode(&self) -> &str {
         if self.mode.is_empty() {
@@ -972,7 +1024,7 @@ impl Thread {
         self.tool = None;
     }
 
-    /// The active run and whether it waits for the user.
+    /// The active run.
     pub fn active(&self) -> Option<&Run> {
         self.active_run.as_ref().and_then(|id| self.runs.get(id))
     }
@@ -986,6 +1038,8 @@ impl Thread {
             return match run.pause_kind.as_str() {
                 "approval" | "AgpsApproval" => "Waiting for your approval",
                 "handoff" | "AgpsHandoff" => "Waiting for your save",
+                "wait" | "AgpsWait" => "Waiting for the command to end",
+                "page" | "AgpsPage" => "Working",
                 _ if run.state == "TASK_STATE_AUTH_REQUIRED" => "Waiting for your approval",
                 _ => "Waiting for your answer",
             }
@@ -1031,6 +1085,9 @@ impl Thread {
                         let failed = matches!(step.status.as_str(), "failed" | "denied" | "AgtcFailed");
                         let kind = if failed { RowKind::StepFailed } else { RowKind::Step };
                         rows.push(row(kind, step_line(step)));
+                        if !step.auto.is_empty() {
+                            rows.push(row(RowKind::Note, format!("  {}", step.auto)));
+                        }
                     }
                     _ => {}
                 }

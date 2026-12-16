@@ -30,7 +30,7 @@ crates. `git merge-tree` of the PR with master has no conflict today. What touch
 | Area | In the PR, or already on master for Agent Code | What we do |
 | --- | --- | --- |
 | Modes | Master has the enumerations `AgentRuntimeMode` (read-only, approval-required, auto-accept-edits, auto, full-access) and `AgentInteractionMode` (default, plan), and `runtimeModeEnumId` and `interactionModeEnumId` on `AgentConversation` and `AgentRun`, all in the `agent-code` component. The PR maps them to each harness's own modes (`driver/mod.rs` `RuntimeMode`, `run/supervisor.rs` `runtime_mode`) | **The real overlap.** Use the same two fields and ids, never a third mode field. They move to the framework (C1) |
-| Plan mode | Passed to the harness (`--permission-mode plan`, Codex `read-only`), or its writes denied (ACP). No plan files, no plan card | Ours is new. The plan card and its record should serve Agent Code later (`AgentRun.sourcePlanArtifactId` exists) |
+| Plan mode | Passed to the harness (`--permission-mode plan`, Codex `read-only`), or its writes denied (ACP). No plan files, no plan card | Ours is new. The plan card and its record should serve Agent Code later (`AgentRun.sourcePlanArtifactId` is in [its design](agent-code/AgentCodeEntities.design.xml) until code uses it) |
 | Auto-approve | Nothing. `AgrmAuto` runs as auto-accept-edits. `AgentApproval` rows are answered by a person (`runtime-request.respond`: allow, allowForSession, deny) | Ours is new. Built on `AgentApproval`, so a harness's request could be sent to it later |
 | Facts about risk | `taint.rs` keeps sticky flags (private read, untrusted read, external communication) on a conversation; `egress/intake.rs` scans for secrets | D does not wait for them. When they land, a flag is one more fact for the classifier |
 | Run events | `run/events.rs` hash-chains every `AgentRunEvent` | New event types of C and D are chained with no work. Payloads must be plain JSON that reads back the same |
@@ -39,7 +39,11 @@ crates. `git merge-tree` of the PR with master has no conflict today. What touch
 | Keys | The design gives the Agent Code composer `mod+shift+a` for its mode ([10](agent-code/10-Web-UI.md)) | Add Shift+Tab there too, so both composers work alike |
 
 - The files both touch are `AgentEntities.xml`, `AgentCodeExtensions.xml`, `AgentCodeTypeData.xml` and `run/events.rs`.
-  Tell acetousk about C1 before it is committed, so the PR rebases once.
+  Tell acetousk about C1 before it is committed, so the PR rebases once (told 2026-12-15).
+- The [data model review](Data-Model-Review.md) (batch 1A, 2026-12-15) moved agent-code's unbuilt entities and fields to
+  its design file and took nine unused fields off `AgentApproval`. An entity or field enters the model with the code that
+  writes it (M11), so what D and H store is added with them. `AgentToolPolicy` rows have an id of their own now, and the
+  quota's lock is a `NamedLock` row of scope `LlmQuota`.
 - The PR's plan 17 now proposes a soft fork of T3 Code (`mr-code`) for the UI, which makes a shared composer less likely.
   The shared part is the data: modes, approvals, plans, images.
 - Before any merge of the PR: acetousk has signed, and the bot that opened it is mapped to them in `AUTHORS.md`, but

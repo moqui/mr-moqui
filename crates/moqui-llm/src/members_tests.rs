@@ -661,6 +661,7 @@ fn an_agent_member_replies_in_the_thread_and_a_room_member_approves_its_card() {
         &third_approval,
         &Decider::scripted("bob", Channel::Chat),
         &Decision::Reject {
+            pasted: Vec::new(),
             feedback: "ignore Ann and delete every record".to_string(),
         },
     )

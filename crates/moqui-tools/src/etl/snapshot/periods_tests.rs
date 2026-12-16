@@ -742,3 +742,55 @@ fn contact_policies_split_on_every_template_boundary_and_keep_all_references() {
     ).unwrap();
     assert_eq!(contributions, 11);
 }
+
+/// A campaign's organization is the party of its latest MarketingOrganization period (12 #48); an earlier organization's
+/// ended period is history, and only periods of two parties that overlap refuse the campaign.
+#[test]
+fn a_campaign_takes_the_organization_of_its_latest_period_and_refuses_only_overlaps() {
+    let (mut set, mut mapper) = frozen("java-marketing", "campaigns", marketing::prepare(&NOTHING));
+    set.mappings
+        .retain(|m| matches!(m.name.as_str(), "marketing_campaign" | "marketing_campaign_party"));
+    let at = |us| Value::Timestamp(jiff::Timestamp::from_microsecond(us).unwrap());
+    let table = |name: &str| set.mappings.iter().find(|m| m.name == name).unwrap().table.clone();
+    let (campaigns, parties) = (table("marketing_campaign"), table("marketing_campaign_party"));
+    let blank = |t: &Table| -> ValueMap { t.columns.iter().cloned().map(|k| (k, Value::Null)).collect() };
+    let campaign_rows = ["A", "B", "C", "D"]
+        .map(|id| {
+            let mut row = blank(&campaigns);
+            row.insert("marketing_campaign_id".into(), Value::string(id));
+            row
+        })
+        .to_vec();
+    let mut party_rows = Vec::new();
+    for (campaign, party, start, end) in [
+        ("A", "P1", 1, 5),
+        ("A", "P2", 5, 0),
+        ("B", "P1", 1, 0),
+        ("B", "P2", 3, 0),
+        ("D", "P1", 1, 3),
+    ] {
+        let mut row = blank(&parties);
+        row.insert("marketing_campaign_id".into(), Value::string(campaign));
+        row.insert("party_id".into(), Value::string(party));
+        row.insert("role_type_id".into(), Value::string("MarketingOrganization"));
+        row.insert("from_date".into(), at(start));
+        if end != 0 {
+            row.insert("thru_date".into(), at(end));
+        }
+        party_rows.push(row);
+    }
+    let mut source = MemorySource::new(vec![(campaigns, campaign_rows), (parties, party_rows)]);
+    let file = File::new();
+    let mut j = file.open(&set, "target", true);
+    let mut sink = Sink::default();
+    run(&set, &mut source, &mut j, &mut mapper, &mut sink, 2, |_| Ok(())).unwrap();
+    assert_eq!(j.counts("marketing_campaign").unwrap()["failed"], 1);
+    let owner = |id: &str| sink.rows[&encode(&[Value::string(id)]).unwrap()]["organizationPartyId"].clone();
+    assert_eq!(owner("A"), Value::string("P2"));
+    assert_eq!(owner("C"), Value::Null);
+    assert_eq!(owner("D"), Value::string("P1"));
+    assert!(j
+        .resolve("marketing_campaign", &[Value::string("B")])
+        .unwrap()
+        .is_none());
+}
