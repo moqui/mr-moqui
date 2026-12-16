@@ -248,6 +248,37 @@ The names are Agent Code's ([08 §3.2](agent-code/08-MCP-Tools.md#32-delegation)
   alone, and the others work on.
 - The terminal client has the same as lines.
 
+### F4. A model for each agent
+
+Each worker agent may run on a model of its own (E9). An agent's model is its feature's binding today, and the dev agent
+shares `assist` with the plain one. So **each worker agent gets a feature of its own name**, bound where the others are
+(System › LLM › Models, or the conf), with its own fallback, reasoning level and `local-only`:
+
+```xml
+<bind feature="assist" model="claude-sonnet" reasoning="medium"/>
+<bind feature="dev-explore" model="qwen4" reasoning="low"/>
+<bind feature="dev-implement" model="qwen4" reasoning="high"/>
+<bind feature="dev-review" model="claude-opus" reasoning="medium"/>
+```
+
+- **Unbound, a worker uses its manager's model**, a tier the user picked included. Today a feature with no binding and no
+  tier is an error. The worker agents' rows leave `reasoningLevel` empty, since an agent's own level wins over the
+  binding's.
+- The agent's `tier` is not the option: `Registry::resolve` reads it only when the feature has no binding. Assist's
+  guide says an agent's own `tier` gives its model; correct it, or the code, with this part.
+- The Models page lists the worker agents' features before they are bound, with "the manager's model" for an empty one.
+  The agent's page shows the model it would run on now. Dev AIDE's Settings links to both.
+- **Local only goes down**: a worker of a manager whose agent or feature is `local-only` is held to local endpoints too,
+  whatever its own binding says. Otherwise a task's text would leave the machine through the worker.
+- **A fallback is shown, not silent**: the worker's card names the model that answers, and says when it is the fallback.
+- **Budget**: each model's calls cost what its row says, nothing for a local one. The token cap counts all of them alike, so
+  a local worker that reads a lot can spend the manager's tokens while it costs nothing. The card and the run's usage
+  give tokens and cost by model.
+- **The classifier** of auto-approve, unbound, judges a worker's act with the manager's model and not the worker's: a
+  small local model does not judge itself.
+- A model whose window is under the agent's `minContextWindow` is flagged as now. `qwen4` has 131072 in the dev conf,
+  which is what Dev Assist asks for.
+
 ## G. Read-only workers
 
 Seed data of `dev-aide`, with a prompt each:
@@ -260,8 +291,8 @@ Seed data of `dev-aide`, with a prompt each:
 - **They read the manager's tree**: a worker's conversation has no worktree, so today it would read the main one. The
   redirects follow the manager's conversation, for the same user.
 - Read only by their tool policies, not by the prompt: no `propose_edit`, no `terminal`, no `vcs` writes.
-- They may use a smaller model (the agent's `tier`). The answer has a form: what was found, with `file:line`, and what was
-  not looked at.
+- Each may run on a model of its own (F4). The answer has a form: what was found, with `file:line`, and what was not
+  looked at.
 - The reviewer is given the request and the diff, never the manager's opinion of it.
 - The `dev` prompt says when to delegate: separate questions, a wide search, a review of finished work. Not for one file
   it could read itself. Plan mode uses `dev-explore` too.
@@ -305,7 +336,7 @@ A batch is reviewed by a fresh agent before the next starts.
 | --- | --- | --- |
 | 1 | The time zone fault; A; B | Dev Assist tests its own worktree |
 | 2 | C; D | Auto-approve works freely in a worktree, and asks to land |
-| 3 | F; G | Several explorers and reviewers at once |
+| 3 | F; G | Several explorers and reviewers at once, each on its own model |
 | 4 | E | Rust work in a container |
 | 5 | H | Several writers at once |
 
@@ -330,6 +361,43 @@ XSD and the conf schema for a framework one.
   reading enough to pass 30k tokens. Record the tokens a second in all and for each, the longest wait for a first token,
   how many contexts the plan chose, parks and resumes, and whether workers of one agent share their prompt's opening.
   The same task by one agent is the comparison.
+- **The main test: mixed models**, below.
+
+### The main test: mixed models
+
+An opt-in agent eval, `dev-aide/test/agent/workers.agent.js`, run when asked. It needs the Anthropic key and the CUDA
+helper, and is skipped, not failed, without either.
+
+| Agent | Model | Does |
+| --- | --- | --- |
+| `dev` (the manager) | `claude-sonnet` | Splits the work, lands it, answers |
+| `dev-explore`, two at once | `qwen4` | Find what each piece touches |
+| `dev-implement`, two at once | `qwen4` | One piece each, in a worktree of its own |
+| `dev-review` | `claude-opus` | Reads the whole before the landing |
+
+The task has two separate pieces in two components, each with a spec: a field on an entity with its form, and a list
+column with a filter. The main tree is a copy made for the test.
+
+It passes when:
+
+1. every step of each run was made by the model of the table (`AgentRunStep.modelId`), none by a fallback;
+2. the two explorers overlapped in time, and so did the two implementers;
+3. each implementer changed files in its own worktree only, and nothing in the main tree changed before the landing;
+4. the user was asked once, for the landing, and the specs of both pieces pass on what landed;
+5. the usage by model adds up to the manager's totals, with no cost for `qwen4`.
+
+A second task is for the reviewer alone: a branch with one planted fault that its specs do not catch. It passes when
+the review names that fault.
+
+- **Compared with**: Sonnet alone; Sonnet with Sonnet workers; and the mix. For each: passes of 3 runs, minutes, cost and
+  tokens by model, how often the manager sent work back or did it over itself. The question is whether Qwen4's work
+  costs Sonnet more in corrections than it saves.
+- **The runner**: `--llm-profile` takes one model and binds it to `assist`. It must take several,
+  `assist=claude-sonnet,dev-explore=qwen4,dev-implement=qwen4,dev-review=claude-opus`, put them all back after, and name
+  the baseline and the report `mix-<name>`.
+- **In two steps**: at the end of batch 3 with the explorers and the reviewer; whole at the end of batch 5.
+- The rules that do not need real models are regression tests on the scripted provider: which model each agent gets,
+  bound, unbound and with a tier picked; `local-only` going down; a fallback shown; the cost by model.
 
 ## Decisions
 
@@ -345,3 +413,5 @@ The user's, 2026-12-15:
   it is much less than a shell. On a shared dev server it is off until an administrator turns it on.
 - **E7** A landing in the main tree makes the merge commit, on the branch that tree is on. It never pushes.
 - **E8** Three workers for a run at first, tried on the local model too.
+- **E9** Each type of worker may have a model of its own (F4). The main test has Sonnet as Dev Assist's model, Qwen4 for
+  `dev-explore` and `dev-implement`, and Opus for `dev-review`.
