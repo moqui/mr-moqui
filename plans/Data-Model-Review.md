@@ -154,7 +154,8 @@ The final run (December 16, after every batch): `cargo lint`, `cargo lint-min`, 
 Java's legacy names and F3's deprecated references) and the screen lint pass; every workspace test passes (the cluster
 notify test's raw SQL and Auto-approve's table of `moq` tasks were brought up to the renames); `./moq test-framework`:
 1,418 framework specs, 191 client specs and the proofs pass; `./moq test-apps`: 5,854 features and the client specs and
-proofs pass, with one spec setup (mr-pass MarketingPages) failing under load and passing alone twice. Regression time
+proofs pass, with one spec setup (mr-pass MarketingPages) failing in the full run: the party merge spec's `PMP_ORG` was the
+Marketing fixture's organization, so the fixture skipped its site; the merge spec's ids are now `PMRG_`. Regression time
 against the budgets: mr-mantle 891.8 s of 863, mr-boss 452.1 s of 446, mr-pass 26.9 s of 24, framework 40.6 s of 34,
 basic-comms 11.9 s of 11, tools 12.4 s of 9, webroot 77.4 s of 73, framework client 7.4 s of 6, mr-boss client 105.3 s
 of 105; each within 1.5 times its budget, none raised.
