@@ -11,6 +11,7 @@ const ADDED = `<p data-c="no" id="ac-plain">Seen</p>
     <label class="q-field" data-c="no"><input name="street" value="Main 1"></label>
     <div data-assist-self="terminal" data-c="yes">A terminal</div>
     <p data-c="yes">New token: abc123def</p>
+    <label class="q-field" data-c="yes"><input name="notes" value="password: hunter2"></label>
     <iframe title="A print view" srcdoc="x" data-c="yes"></iframe>`
 
 spec({
@@ -32,10 +33,10 @@ spec({
             window.drawn = canvas
             // what is wrong with the covers now: [] while each part is as it says
             window.wrong = (taking) => Array.from(document.querySelectorAll("[data-c]")).filter((el) => {
-                let seen = 1
-                for (let at = el; at; at = at.parentElement) if (getComputedStyle(at).display !== "contents") seen = Math.min(seen, Number(getComputedStyle(at).opacity))
-                return (seen === 0) !== (taking && el.dataset.c === "yes")
+                const css = getComputedStyle(el)
+                return (css.visibility === "hidden" && css.opacity === "0") !== (taking && el.dataset.c === "yes")
             }).map((el) => el.textContent || el.innerHTML)
+            window.seen = (selector) => getComputedStyle(document.querySelector(selector)).visibility === "visible"
             return true
         }, ADDED)
     },
@@ -48,7 +49,7 @@ feature("the Desktop app's picture covers what is kept from AI, and the agent ge
             const before = assist.state.convo.conversationId
             assist.upload = (name, form) => { sent.push([name, form.get("file").type, form.get("conversationId")].join(" ")); return Promise.resolve({ ref: "F12", attachmentId: "12" }) }
             const none = assist.page.picture({})
-            window.moquiDesktop = { capturePage: (clip) => { sent.push({ wrong: wrong(true), clip }); return Promise.resolve({ type: "image/png", data: drawn.toDataURL().split(",")[1] }) } }
+            window.moquiDesktop = { capturePage: (clip) => { sent.push({ wrong: wrong(true), clip, header: seen(".q-header .q-toolbar") }); return Promise.resolve({ type: "image/png", data: drawn.toDataURL().split(",")[1] }) } }
             assist.state.convo.conversationId = "C1"
             const ref = assist.page.outline({ maxChars: 60000 }).text.split("\n").find((line) => line.includes('"street"')).replace(/^.*\[(e\d+)\].*$/, "$1")
             return none.then((none) => assist.page.act({ action: "screenshot" }).then((whole) => assist.page.act({ action: "screenshot", ref }).then((part) => {
@@ -58,7 +59,7 @@ feature("the Desktop app's picture covers what is kept from AI, and the agent ge
                     delete window.moquiDesktop
                     assist.state.convo.conversationId = before
                     assist.upload = upload
-                    return { none, whole, part, refused, sent, left: wrong(false), header: document.querySelector(".q-header").getBoundingClientRect().bottom }
+                    return { none, whole, part, refused, sent, left: wrong(false) }
                 })
             })))
         })
@@ -69,9 +70,9 @@ feature("the Desktop app's picture covers what is kept from AI, and the agent ge
         found.refused.problem == "failed"
         found.sent.filter((one) => typeof one === "string") == ["attachments image/png C1", "attachments image/png C1"]
         found.sent.filter((one) => one.wrong).every((one) => one.wrong.length === 0)
-        // the page without the shell's header, then the one field
-        found.sent[0].clip.y >= found.header - 1
-        found.sent[2].clip.height < 60
+        // the page without the shell's header, then the one field with what is next to it
+        !found.sent[0].header
+        found.sent[2].clip.height < 100 && found.sent[2].clip.height < found.sent[0].clip.height
         found.left == []
     },
 })
@@ -80,9 +81,9 @@ feature("a tab is shared by the user's own click, shown to them first, and attac
     expect() {
         page.evaluate(() => {
             window.asked = []
-            navigator.mediaDevices.getDisplayMedia = (options) => { asked.push(options); window.stream = drawn.captureStream(10); const tick = setInterval(() => drawn.getContext("2d").fillRect(0, 0, 40, 30), 40); setTimeout(() => clearInterval(tick), 4000); return Promise.resolve(stream) }
+            navigator.mediaDevices.getDisplayMedia = (options) => { asked.push(options); window.stream = drawn.captureStream(10); const track = stream.getTracks()[0], stop = track.stop; track.stop = () => { stop.call(track); if (window.ended) window.ended() }; const tick = setInterval(() => drawn.getContext("2d").fillRect(0, 0, 40, 30), 40); setTimeout(() => clearInterval(tick), 4000); return Promise.resolve(stream) }
             const draw = CanvasRenderingContext2D.prototype.drawImage
-            CanvasRenderingContext2D.prototype.drawImage = function (...args) { window.covers = wrong(true); return draw.apply(this, args) }
+            CanvasRenderingContext2D.prototype.drawImage = function (...args) { window.covers = wrong(true); window.framed = seen(".q-header .q-toolbar"); return draw.apply(this, args) }
             window.added = []
             moqui.assist.addFiles = (files) => { added.push(...files) }
             moqui.assist.openDrawer(true)
@@ -92,13 +93,19 @@ feature("a tab is shared by the user's own click, shown to them first, and attac
         page.locator("#m-assist-attach").click()
         page.locator('[data-assist-action="share-tab"]').click()
         page.waitFor(() => { const image = document.querySelector("[data-assist-share] img"); return !!image && image.naturalWidth === 40 })
-        page.evaluate(() => [asked.length, asked[0].audio, covers, stream.getTracks().every((track) => track.readyState === "ended"), added.length]) == [1, false, [], true, 0]
+        page.evaluate(() => [asked.length, asked[0].audio, covers, framed, stream.getTracks().every((track) => track.readyState === "ended"), added.length]) == [1, false, [], true, true, 0]
         // seen again: at the next frame, as the covers fade by the page's own (reduced) transitions
         page.waitFor(() => wrong(false).length === 0)
         page.locator('[data-assist-action="share-cancel"]').click()
         page.waitFor(() => !document.querySelector("[data-assist-share]"))
         page.evaluate(() => added.length) == 0
-        page.evaluate(() => moqui.assist.share.start())
+        // a tab out of sight draws no frames: the picture is taken and the share ends all the same
+        page.evaluate(() => {
+            const frame = window.requestAnimationFrame
+            window.requestAnimationFrame = () => 1
+            window.ended = () => { window.requestAnimationFrame = frame }
+            return moqui.assist.share.start().then((done) => done && window.requestAnimationFrame === frame)
+        })
         page.locator('[data-assist-action="share-attach"]').click()
         page.evaluate(() => added.map((file) => file.name + " " + file.type)) == ["shared-tab.png image/png"]
         // a browser that cannot says so, and the item does nothing

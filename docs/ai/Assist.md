@@ -1312,7 +1312,8 @@ and `go` need Follow on this page (`off` otherwise); `read` and `screenshot` do 
 
 ### Screenshots
 
-A page cannot take its own picture, so the `page` tool's `screenshot` has the server draw it again
+A page cannot take its own picture. In the Desktop app the `page` tool's `screenshot` is [its window's own](#pictures-taken-in-the-users-browser);
+elsewhere, or when that gives none, the server draws the page again
 (`crates/moqui-llm/src/tools/page_picture.rs`). The model is told to read the text first, and to take a picture for layout,
 charts, maps or colors, or for a page whose text does not explain it, not at each step. A model that reads no images
 ([Images](#on-the-server)) is told so, and nothing is drawn. The picture shows in the tool's step, so the user sees what
@@ -1332,7 +1333,7 @@ missing, since the browser reaches this server only.
 
 **What it never shows** is what the outline never reads, told by the same function (`page.reader`). It works the other way
 about: everything on the page is hidden, and only what was looked at and may be seen is shown again
-(`browser_worker/picture.js`). Each part left out is a block of one gray. What comes into the page later is
+(`js/WebrootAssistCover.js`, which the server's browser has from the binary and the user's own from the page). Each part left out is a block of one gray. What comes into the page later is
 hidden too, and the page is checked again after the capture. When that check fails three times, or the page's scripts did not
 run, there is no picture. A screen that is opted out as a whole, and a vault's, give none.
 
@@ -1356,8 +1357,8 @@ localhost. Set it where that does not work: a server behind a proxy that ends TL
 tool's error names the setting then. Stop ends a picture at once. Two pictures are taken at once on a server or worker,
 and eight in a turn at most. The long side is the model's `image-max-side`.
 
-**Another way to take it** goes in one place, `page_picture::take`: a tab that has a picture of its own window names it in its
-answer (`image`, an `F12` of the conversation), and nothing is drawn.
+A tab that has a picture of its own window names it in its answer (`image`, an `F12` of the conversation), and nothing is drawn
+(`page_picture::take` picks the way).
 
 ### How Assist sees screens
 
@@ -1422,17 +1423,17 @@ With something turned off for agents the tab asks the server first whether the s
 
 ### Pictures taken in the user's browser
 
-`js/WebrootAssistPicture.js`. While a picture is taken, what is kept from AI is made invisible in its place: what the reading
-above leaves out, and text that names a secret or looks like a token. If more of that comes into the page in that moment, the
-picture is thrown away and taken once more, then given up.
+`js/WebrootAssistPicture.js`. What may not go to AI is covered as in the server's own pictures, by the same script and the same rule:
+all is hidden but what may be seen, and the secrets in the page's text and fields are found by the server (`POST page` with
+`secrets`). The page looks so for the part of a second that the picture takes, and has its focus back after.
 
 - **The Desktop app** answers the agent's `screenshot` with the exact pixels of its own window, with no prompt
   (`moquiDesktop.capturePage`, [Desktop](../ui/Desktop-Client.md)): the page without the shell's header, menu and Assist, or the
   part at `ref`. The picture is kept with the conversation and the answer names it (`image`). The app takes none while its
-  window is kept out of pictures (a view-once photo). Any other browser answers `failed`.
+  window is kept out of pictures (a view-once photo). With none from the app the server draws the page.
 - **Share this tab with Assist** in the composer's attach menu is the user's own act, never the agent's. The browser asks what to
   share, one frame is taken and the share ends. The user sees the picture and attaches it or not; it goes with their
-  next message as any picture does. The covering works on this page alone: another tab or window is shown as it is. In the Desktop app
+  next message as any picture does. The covers are on this page alone, with the app's header shown and Assist not: another tab or window is shown as it is. In the Desktop app
   there is nothing to choose. A browser that cannot share a tab (most phones) says so in the menu.
 
 ## The drawer

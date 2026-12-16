@@ -14,7 +14,7 @@
 
 //! A session's pictures: the visible part of the page, the element of a ref, or the whole page up to a bound, as a PNG.
 //! Before one of the server's own pages, what may not go to AI is hidden in it and the place of each covered by a flat
-//! block (`picture.js`, which asks the page's own reader); when that cannot be told there is no picture. The whole page as
+//! block (the webroot's `js/WebrootAssistCover.js`, which asks the page's own reader); when that cannot be told there is no picture. The whole page as
 //! its user is [`super::super::picture`].
 
 use std::time::Duration;
@@ -25,7 +25,8 @@ use serde_json::{json, Value};
 use super::{failed, lock, refused, Answer, Session};
 
 /// The script a page is made ready with.
-const SCRIPT: &str = include_str!("picture.js");
+const SCRIPT: &str =
+    include_str!("../../../../runtime/components/base/webroot/screen/webroot/js/WebrootAssistCover.js");
 /// How long one capture may take.
 const SHOT_WAIT: Duration = Duration::from_secs(15);
 /// The most CSS pixels of a whole page's height, as a multiple of its width: more could not be read at the size a model takes.

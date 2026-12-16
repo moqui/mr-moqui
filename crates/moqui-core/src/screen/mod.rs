@@ -433,7 +433,15 @@ fn handle(
         },
         None => None,
     };
-    let _presenter_fence = mark.map(|mark| crate::entity::fence::enter(format!("presenter {mark}")));
+    let _presenter_fence = mark.map(|mark| {
+        let label = format!("presenter {mark}");
+        // a picture only loads its page, so nothing it calls has a write of its own to make
+        if user::session::is_picture(&mark) {
+            crate::entity::fence::enter_firm(label)
+        } else {
+            crate::entity::fence::enter(label)
+        }
+    });
     // what the page asks because of an act of Assist's in it (js/WebrootAssistAct.js marks it): Assist never writes from
     // the user's own page, so the request may only read, whatever the page meant by it
     let assist_act = request

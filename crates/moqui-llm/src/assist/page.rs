@@ -43,6 +43,8 @@ const PAST_CUT: usize = 500;
 const MAX_TITLE: usize = 300;
 /// Why an act was not done, in the tab's words.
 const MAX_DETAIL: usize = 1500;
+/// The bytes of a page's text that is looked through for secrets.
+const MAX_PICTURED: usize = 4_000_000;
 /// The paths one call may ask of, whether they only read.
 const MAX_READS: usize = 200;
 /// The screens loaded in parts of the page that are named.
@@ -59,6 +61,8 @@ pub(crate) fn turn_caps(params: &Params, surface: Surface) -> Vec<String> {
 /// problem, detail, path}, state}`, `state` the page a `go` came to; `forms` names those with unsaved changes. 409 when the request is over or answered, 403 from another tab.
 /// With `reads` (paths of screens and transitions, at most [`MAX_READS`]) it answers, of no run, which of them only read and draw
 /// nothing but the framework's own ([`moqui_core::screen::reads`]): `{reads: {path: bool}}`, what an act's telling goes by.
+/// With `secrets` (`{text}`, all that a page shows) it answers where the secrets in it are, for the covers of a picture taken in
+/// the user's own browser: `{secrets: [[from, to]]}` in UTF-16 units ([`crate::picture::secret_spans`]).
 /// With `may` (screen paths) in place of `answer` it asks before an act whether the user lets agents work those screens, and
 /// answers `{may}`; the request goes on.
 pub(super) fn page(caller: &Caller, params: &Params) -> Answer {
@@ -74,6 +78,16 @@ pub(super) fn page(caller: &Caller, params: &Params) -> Answer {
             })
             .collect();
         return Ok(json!({"reads": told}));
+    }
+    if let Some(text) = params
+        .json("secrets")
+        .and_then(|asked| Some(asked["text"].as_str()?.to_string()))
+    {
+        if text.len() > MAX_PICTURED {
+            return Err(DrawerError::invalid("the text of the page is too long for a picture"));
+        }
+        let llm = crate::facade(&caller.factory);
+        return Ok(json!({"secrets": crate::picture::secret_spans(&text, &llm.conf().content_log.redact_keys)}));
     }
     let run_id = params.required("runId")?;
     let request_id = params.required("requestId")?;

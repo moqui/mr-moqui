@@ -652,8 +652,8 @@ the same as in a browser ([Comms, Boards and the stage](../tools/Comms.md)).
 **A picture of the page for Assist.** Assist sees the page in the app's window as it is, with unsaved input and open dialogs
 ([Assist, Pictures taken in the user's browser](../ai/Assist.md#pictures-taken-in-the-users-browser)).
 `moquiDesktop.capturePage(clip)` (`bridge::capture_page`) gives the page that asks a PNG of its own webview, whole or a part, by
-the DevTools protocol, with no prompt. It has no way to name another page, window or screen. The page covers what is
-kept from AI first. While any reason holds the window's screen protection there is no picture. Share this tab with Assist uses it
+the DevTools protocol, with no prompt. It has no way to name another page, window or screen. The page is covered first as in
+the server's pictures (`js/WebrootAssistCover.js`). While any reason holds the window's screen protection there is no picture. Share this tab with Assist uses it
 too, with no picker, and the user sees the picture before it is attached.
 
 The live checks for each OS are in [Testing-Needed](../../plans/Testing-Needed.md#desktop-and-mobile-apps).

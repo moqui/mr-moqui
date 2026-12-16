@@ -1,7 +1,9 @@
 /* This software is in the public domain under CC0 1.0 Universal plus a Grant of Patent License. */
 /*
- * What a page is made ready with before its picture is taken (docs/ai/Assist.md "Screenshots"; picture.rs and session.rs run
- * it in the page): window.moquiPicture = {ready, restore, frame, cover, hold, check, uncover}.
+ * What a page is made ready with before its picture is taken (docs/ai/Assist.md "Screenshots"):
+ * window.moquiPicture = {ready, restore, frame, cover, hold, check, uncover}. The one way for every picture: the server's browser
+ * runs it in the page it draws (crates/moqui-host/src/browser_worker/screenshot.rs and picture.rs have it in the binary), and the
+ * user's own browser for the Desktop app's window and a tab they share (js/WebrootAssistPicture.js).
  *
  * What may go to AI is told by the page's own reader (moqui.assist.page, js/WebrootAssistPage.js), as for the outline. The
  * picture is made the other way about: everything is hidden, and what was looked at and may be seen is shown again, each
