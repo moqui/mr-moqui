@@ -23,6 +23,7 @@ const LIMITS: ImageLimits = ImageLimits {
     bytes: 1 << 20,
     pixels: 4_000_000,
     side: 30_000,
+    memory: 64 << 20,
     min_tokens: 8,
     max_tokens: 46 * 46,
 };

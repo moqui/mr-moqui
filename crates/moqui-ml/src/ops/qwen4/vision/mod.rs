@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Qwen4's vision tower (plans/Assist-Upgrades.md part F): an image prepared as the model was trained on it, encoded by
+//! Qwen4's vision tower (plans/Assist-Upgrades.md part F): an image prepared as llama.cpp prepares it, encoded by
 //! the `mmproj` file beside the model's GGUF, and given to the decoder in place of its image tokens.
 //!
 //! [`mod@prepare`] makes an image's pixels ready, and [`tower`] encodes them.
@@ -23,10 +23,14 @@
 //! size, so nothing may be found by them alone.
 
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
+mod budget;
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 mod decode;
 #[cfg(any(target_os = "android", target_os = "ios"))]
 #[path = "decode_off.rs"]
 mod decode;
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+mod frame;
 pub mod prepare;
 pub mod tower;
 

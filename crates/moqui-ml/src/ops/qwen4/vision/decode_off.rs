@@ -18,6 +18,6 @@ use super::prepare::{ImageLimits, OP};
 use super::Pixels;
 use crate::error::{Error, Result};
 
-pub(super) fn decode(_: &[u8], _: &ImageLimits) -> Result<Pixels> {
+pub(super) fn decode(_: &[u8], _: &ImageLimits) -> Result<(Pixels, ())> {
     Err(Error::invalid(OP, "this build reads no images"))
 }
