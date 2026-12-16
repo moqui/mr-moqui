@@ -40,6 +40,7 @@ fn request(params: &BTreeMap<String, Value>, _: &EntityFacade) -> Result<BTreeMa
     })
 }
 fn invoke(argv: &[String], input: &Json, timeout: Duration) -> Result<Json, Error> {
+    crate::entity::fence::check_effect(crate::entity::fence::Effect::Process, "an external agent")?;
     let Some((executable, args)) = argv.split_first().filter(|(executable, _)| !executable.is_empty()) else {
         return Err(Error::new("External agent command is empty"));
     };

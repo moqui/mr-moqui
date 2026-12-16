@@ -1556,6 +1556,10 @@ fn execute(
     generic: bool,
     command: bool,
 ) -> Result<BTreeMap<String, Value>, LibError> {
+    // what it does outside the database is refused whole, before a part of it is done
+    if let Some(effect) = def.outside_effect {
+        crate::entity::fence::check_effect(effect, &def.name)?;
+    }
     match def.kind {
         ServiceKind::Rust => match def.rust_fn {
             Some(run) => run(parameters, facade),

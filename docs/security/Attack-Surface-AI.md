@@ -95,6 +95,33 @@ When a step returns an error of its own (a database error, a row that cannot be 
 
 **Screen sessions.** In a screen session (`crates/moqui-host/src/llm/screens.rs`) the agent, as the user, opens any screen the user may open, sets fields and presses elements; a transition is held and becomes an approval. A session is found and used only by its owner; its id is 16 random characters. Every link gets the agent's render origin, the gate and the write fence before its first request, and never logs in. A drop-down's options, a dialog body and a JSON or raw lookup of a rendered screen run through a second link whose gate is open, under the read fence, as the user. An agent render is not interactive, so the session cannot decide an approval. An approved write runs only for the write's owner, with the approval id and the arguments' hash, and a second hold is a refusal.
 
+### The read fence
+
+What only reads is held to it by a guard of the thread, the read fence (`crates/moqui-entity/src/entity/fence.rs`), not by what
+it says of itself. These run in it: an agent's read tools and the renders of its screen session, so also all of Plan mode but
+its plan's file; a Preview of proposed screen text (the card's, and Dev Assist's `preview` tool); the web session that takes a
+picture of a page as its user; and the presenter's content session. A try in the sim is a fence of another kind: it lets the
+sim's copy of the database be written, and nothing else.
+
+It refuses, each time it is tried and whatever caught the error before:
+
+- an entity write, but of the bookkeeping that any request writes (a visit, a sequence bank, an authorization failure) and of
+  the run's own records; SQL that is not a query; rows written by SQL of the server's own (git objects, content blobs,
+  conditional updates), but leases and locks;
+- a write, move or delete by the resource facade, a change set, a data or document export, a zip, a private file, the file
+  manager's files on the disk, a git repository on the disk, and the search index;
+- an HTTP call, SFTP, a git fetch, mail (sent, polled or synced), a print, a notification, an async call, a job, and the rules
+  run at a transaction's commit. A call to a model provider goes out, and a read tool's call to its own remote server;
+- a program of the host, a terminal's input, a command on an instance's host;
+- a service written in Rust that acts outside the database: its definition says how (`outside-effect`), and it is refused
+  whole before any of it runs. These are the component, conf, instance, deploy, listener, certificate, load, local model,
+  telephony, terminal and backup kinds of service. A test (`crates/moqui-host/tests/it/fence_services.rs`) reads every
+  definition and fails for a new one that neither reads only, nor says so, nor is in its list; that list was made by name, and from the code where a name left a doubt.
+
+What it does not hold: the server's caches and other memory that no one else sees, temporary files of a read (a page's PDF, a
+media probe), and work a thread of its own does that was not handed over by an async call. `fence::lift` takes it off for a
+stretch, which the agent runtime does for its own records and for an approved write; a script cannot reach that.
+
 ### Turning things off for agents
 
 A user may turn off, for agents, tools, permissions they hold and artifact groups they are authorized through

@@ -46,7 +46,7 @@ along with this software (see the LICENSE.md file). If not, see
         </out-parameters>
     </service>
     <service verb="reset" noun="QueryStats" type="rust" location="moqui_tools::service::reset_query_stats"
-            transaction="ignore">
+            transaction="ignore" outside-effect="process">
         <description>Forget the entity facade's statement stats of this instance (entity-facade@query-stats), as
             ec.entity.clearQueryStats() does. Needs the DATABASE_ADMIN permission, and writes a DbaStatsReset
             DatabaseAudit row.</description>
@@ -161,7 +161,7 @@ along with this software (see the LICENSE.md file). If not, see
     <!-- A DatabaseJob is only a plan the server made (plan#SchemaChanges, plan#TableMaintenance, plan#LoadWrap): no
         service takes statement text, so a job is no way around the SQL runner's own permission. -->
     <service verb="run" noun="DatabaseJob" type="rust" location="moqui_tools::jobs::run_database_job"
-            transaction="ignore">
+            transaction="ignore" outside-effect="sql">
         <description>Run the plan job jobId, or run it again: queued on a service worker (out queued), or with wait here
             (out statusId and the counts). Its statements not Done run in order, each on a connection of its own outside a
             transaction that is closed after it, with no statement timeout, its backendPid and backendStart on its row.
@@ -186,7 +186,7 @@ along with this software (see the LICENSE.md file). If not, see
         </out-parameters>
     </service>
     <service verb="cancel" noun="DatabaseJob" type="rust" location="moqui_tools::jobs::cancel_database_job"
-            transaction="ignore">
+            transaction="ignore" outside-effect="process">
         <description>Cancel the job jobId. A Pending one (a plan not run, or one queued) is marked DbjsCancelled and
             does not run (how notStarted). A Running one is marked DbjsCancelled so no further statement starts, and its
             running statement is cancelled, with the canceller of this instance when it runs here (how local), else by
@@ -291,7 +291,7 @@ along with this software (see the LICENSE.md file). If not, see
         </out-parameters>
     </service>
     <service verb="cancel" noun="DatabaseSession" type="rust" location="moqui_tools::activity::cancel_database_session"
-            transaction="ignore">
+            transaction="ignore" outside-effect="process">
         <description>Cancel the statement of session pid (pg_cancel_backend, KILL QUERY). The pid must be a client
             session of this database (Postgres pg_stat_activity of current_database(), MySQL the PROCESSLIST), not a
             server worker; this app's own sessions (its application_name: the framework's, a database job's) need force.
@@ -305,7 +305,7 @@ along with this software (see the LICENSE.md file). If not, see
         <out-parameters><parameter name="signalled" type="Boolean"/></out-parameters>
     </service>
     <service verb="terminate" noun="DatabaseSession" type="rust"
-            location="moqui_tools::activity::terminate_database_session" transaction="ignore">
+            location="moqui_tools::activity::terminate_database_session" transaction="ignore" outside-effect="process">
         <description>End session pid (pg_terminate_backend, KILL), with the checks and force of
             cancel#DatabaseSession. Needs DATABASE_ADMIN; writes a DbaTerminate DatabaseAudit row with force.</description>
         <in-parameters>
@@ -397,7 +397,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="timedOut" type="Boolean"/>
         </out-parameters>
     </service>
-    <service verb="cancel" noun="SqlRun" type="rust" location="moqui_tools::sql_service::cancel_sql_run" transaction="ignore">
+    <service verb="cancel" noun="SqlRun" type="rust" location="moqui_tools::sql_service::cancel_sql_run" transaction="ignore" outside-effect="process">
         <description>Cancel the run runId: the user's own, or any with DATABASE_ADMIN. On this instance through its
             connection's canceller; a run on another instance is found by its running audit row and cancelled with
             pg_cancel_backend or KILL QUERY, once the session is checked to be the one the row recorded (Postgres
@@ -465,7 +465,7 @@ along with this software (see the LICENSE.md file). If not, see
         </out-parameters>
     </service>
     <service verb="reset" noun="DatabaseStatements" type="rust" location="moqui_tools::sql_service::reset_database_statements"
-            transaction="ignore">
+            transaction="ignore" outside-effect="process">
         <description>Reset the database's own statement stats: pg_stat_statements_reset(), or a TRUNCATE of the digest
             table. Needs DATABASE_ADMIN; refused under the read fence; writes a DbaStatsReset audit row.</description>
         <in-parameters><parameter name="db"/></in-parameters>
@@ -620,7 +620,7 @@ along with this software (see the LICENSE.md file). If not, see
         <out-parameters><parameter name="options" type="List"/></out-parameters>
     </service>
     <service verb="save" noun="DataGridChanges" type="rust" location="moqui_tools::grid_service::save_data_grid_changes"
-            transaction="ignore">
+            transaction="ignore" outside-effect="sql">
         <description>Save the grid's changes to entityName in one transaction: updates [{pk, stamp, fields}] (only the
             edited fields), creates [{fields}], deletes [{pk, stamp}], each through the entity's update#, create# or
             delete# (its authorization, validation, ECA rules and audit log apply). stamp is the row's _stamp, required
@@ -721,7 +721,7 @@ along with this software (see the LICENSE.md file). If not, see
         <in-parameters><parameter name="connectionId" required="true"/></in-parameters>
     </service>
     <service verb="test" noun="DatabaseConnection" type="rust" location="moqui_tools::ext::test_database_connection"
-            transaction="ignore">
+            transaction="ignore" outside-effect="remote-call">
         <description>Open the connection and read the server's version: connected and version, or connected false with
             a short reason (the detail is in the server log).</description>
         <in-parameters><parameter name="connectionId" required="true"/></in-parameters>

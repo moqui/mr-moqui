@@ -18,17 +18,21 @@
 //! them standing in place, which is what a change set's Preview shows. Those are kept as a buffer of the user's
 //! ([`crate::buffers`]) for as long as the pictures take, and nothing is written.
 
+use std::collections::BTreeSet;
+use std::sync::LazyLock;
 use std::time::Instant;
 
-use moqui_lib::node::MNode;
+use moqui_devkit::{Problem, Severity};
 use moqui_lib::sync::lock;
 use moqui_llm::run::context::TurnContext;
 use moqui_llm::tools::format::ToolError;
 use moqui_llm::tools::schema::{object, Property};
 use moqui_llm::tools::{caps, page_looks, AgentTool, Classification, ToolOutcome, ToolSpec};
+use regex::Regex;
 use serde::Deserialize;
 use serde_json::{json, Value as Json};
 
+use super::try_service::sim_refusal;
 use super::{arg, session_context};
 use crate::buffers::{self, BufferFile};
 use crate::tier::Tier;
@@ -97,6 +101,20 @@ impl Drop for Staged {
     }
 }
 
+/// The services a screen's text names where drawing it may call them: outside its transitions, which a press runs. The fence
+/// refuses them when they are called all the same, by whatever name or way; this says so before anything runs.
+fn services_drawn(text: &str) -> BTreeSet<String> {
+    static TRANSITION: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"(?s)<!--.*?-->|<transition\b[^>]*?[^/]>.*?</transition>").expect("a pattern"));
+    static SERVICE: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"\b[a-z]\w*(?:\.\w+)*\.[A-Z]\w*\.[a-z]\w*#\w+").expect("a pattern"));
+    let drawn = TRANSITION.replace_all(text, "");
+    SERVICE
+        .find_iter(&drawn)
+        .map(|name| name.as_str().to_string())
+        .collect()
+}
+
 fn run(ctx: &mut TurnContext<'_>, args: &Json) -> Result<ToolOutcome, ToolError> {
     let path = arg(args, "path").ok_or_else(|| ToolError::new("no_path", "Name the page to look at."))?;
     let files = proposal(args);
@@ -130,9 +148,27 @@ fn run(ctx: &mut TurnContext<'_>, args: &Json) -> Result<ToolOutcome, ToolError>
     })?;
     let proposed = crate::try_overlay::proposed_files(&context, &set)
         .map_err(|err| ToolError::new("does_not_apply", err.to_string()))?;
-    for file in proposed.iter().filter(|file| file.location.ends_with(".xml")) {
-        MNode::parse_text(&file.location, &file.text)
-            .map_err(|err| ToolError::new("does_not_parse", format!("{}: {err}", file.location)))?;
+    // what would not draw is said here: the page itself would only not finish loading
+    let problems: Vec<Problem> = proposed
+        .iter()
+        .flat_map(|file| super::check::problems_of(&context, &file.path, &file.text))
+        .filter(|problem| problem.severity == Severity::Error)
+        .collect();
+    if !problems.is_empty() {
+        return Ok(super::json(&json!({
+            "pictures": 0,
+            "instruction": "No picture was taken: fix these problems and look again.",
+            "problems": problems,
+        })));
+    }
+    for file in &proposed {
+        if let Some(why) = services_drawn(&file.text).iter().find_map(|name| sim_refusal(name)) {
+            return Err(
+                ToolError::new("not_in_preview", format!("{}: {why}", file.location)).hint(
+                    "A page that is only drawn calls nothing that acts: call it from a transition, which a press runs.",
+                ),
+            );
+        }
     }
     let staged: Vec<BufferFile> = proposed
         .into_iter()
@@ -161,3 +197,18 @@ fn run(ctx: &mut TurnContext<'_>, args: &Json) -> Result<ToolOutcome, ToolError>
 }
 
 moqui_llm::submit_tool!(PreviewTool);
+
+#[cfg(test)]
+mod tests {
+    use super::services_drawn;
+
+    /// What drawing a screen calls, and not what a press does.
+    #[test]
+    fn the_services_of_a_transition_are_not_drawn() {
+        let text = r#"<screen><transition name="a"><service-call name="x.Y.save#File"/></transition>
+            <transition name="b"/><!-- x.Y.old#Thing --><actions><service-call name="org.x.Y.save#ConfFile"/>
+            <script>ec.service.sync().name('org.x.Y.remove#Component').call()</script></actions></screen>"#;
+        let names: Vec<String> = services_drawn(text).into_iter().collect();
+        assert_eq!(names, ["org.x.Y.remove#Component", "org.x.Y.save#ConfFile"]);
+    }
+}

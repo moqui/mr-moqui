@@ -543,15 +543,15 @@
         <out-parameters><parameter name="sync" type="Map"/></out-parameters>
     </service>
     <service verb="list" noun="DefinitionGitSyncs" type="rust" location="moqui_core::report::list_git_syncs"><out-parameters><parameter name="syncs" type="List"/></out-parameters></service>
-    <service verb="push" noun="DefinitionGitSync" type="rust" transaction="ignore" location="moqui_core::report::push_git_sync">
+    <service verb="push" noun="DefinitionGitSync" type="rust" transaction="ignore" location="moqui_core::report::push_git_sync" outside-effect="remote-call">
         <in-parameters><parameter name="syncId" required="true"/></in-parameters>
         <out-parameters><parameter name="written" type="Integer"/><parameter name="unchanged" type="Integer"/></out-parameters>
     </service>
-    <service verb="pull" noun="DefinitionGitSync" type="rust" transaction="ignore" location="moqui_core::report::pull_git_sync">
+    <service verb="pull" noun="DefinitionGitSync" type="rust" transaction="ignore" location="moqui_core::report::pull_git_sync" outside-effect="remote-call">
         <in-parameters><parameter name="syncId" required="true"/></in-parameters>
         <out-parameters><parameter name="saved" type="List"/><parameter name="unchanged" type="Integer"/><parameter name="failed" type="List"/><parameter name="missing" type="List"/></out-parameters>
     </service>
-    <service verb="pull" noun="DefinitionGitSyncs" type="rust" allow-remote="false" transaction="ignore" location="moqui_core::report::pull_git_syncs">
+    <service verb="pull" noun="DefinitionGitSyncs" type="rust" allow-remote="false" transaction="ignore" location="moqui_core::report::pull_git_syncs" outside-effect="remote-call">
         <description>For the gitECA of a push or fetch: pull every enabled sync of the repository when its default branch changed.</description>
         <in-parameters><parameter name="repositoryId" required="true"/><parameter name="isDefaultBranch" type="Boolean"/></in-parameters>
         <out-parameters><parameter name="pulled" type="Integer"/></out-parameters>

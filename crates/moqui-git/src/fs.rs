@@ -86,8 +86,18 @@ impl FsStore {
     }
 }
 
+/// A repository on the disk is not written from what only reads, nor in a sim, whose copy it is not part of.
+fn not_fenced() -> Result<(), Error> {
+    moqui_core::entity::fence::check_effect(
+        moqui_core::entity::fence::Effect::Resource,
+        "a git repository on the disk",
+    )?;
+    Ok(())
+}
+
 /// Point `HEAD` of a bare repository at `branch`, so `git clone` of it checks that branch out.
 pub(crate) fn set_head(path: &Path, branch: &str) -> Result<(), Error> {
+    not_fenced()?;
     std::fs::write(path.join("HEAD"), format!("ref: refs/heads/{branch}\n"))
         .map_err(|err| git_error("cannot write HEAD of", path, err))
 }
@@ -131,6 +141,7 @@ impl GitStore for FsStore {
     }
 
     fn write(&self, kind: Kind, data: &[u8]) -> Result<ObjectId, Error> {
+        not_fenced()?;
         self.local()
             .objects
             .write_buf(kind, data)
@@ -196,6 +207,7 @@ impl GitStore for FsStore {
     /// An atomic update is one gix transaction (every ref locked, then all written); otherwise each edit is its own.
     /// A failed transaction is stale when a ref no longer points where its edit expects; anything else is an error.
     fn update_refs(&self, edits: &[RefEdit], atomic: bool) -> Result<Vec<RefOutcome>, Error> {
+        not_fenced()?;
         let groups: Vec<Vec<usize>> = if atomic {
             vec![(0..edits.len()).collect()]
         } else {

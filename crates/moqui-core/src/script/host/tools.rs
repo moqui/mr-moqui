@@ -2835,6 +2835,8 @@ fn run_sql_count_conf(call: &mut Call<'_>) -> Result<Ret, HostError> {
 /// and return the rows it changed.
 fn run_sql_update_conf(call: &mut Call<'_>) -> Result<Ret, HostError> {
     sql_allowed()?;
+    crate::entity::fence::check_effect(crate::entity::fence::Effect::Sql, "another database")
+        .map_err(|refused| HostError::message(refused.message()))?;
     let sql = call.text_or_empty(0);
     let conf = call.value_or_null(1);
     let mut conn = conf_connection(&conf)?;

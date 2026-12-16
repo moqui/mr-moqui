@@ -146,7 +146,7 @@ along with this software (see the LICENSE.md file). If not, see
     </service>
 
     <service verb="pair" noun="EdgeNode" type="rust" location="moqui_core::service::edge::pair_edge_node"
-            allow-remote="false" transaction="ignore">
+            allow-remote="false" transaction="ignore" outside-effect="remote-call">
         <description>Pair this local node with the edge node at url, using the one-use code its operator made: make this
             node's key, have the edge node pin it, pin the edge node's link key (refused when expectFingerprint, the
             fingerprint check#EdgeNode showed, is given and differs), write edge/node@url, edge/node@key and edge/node@pin to
@@ -175,7 +175,7 @@ along with this software (see the LICENSE.md file). If not, see
     </service>
 
     <service verb="unpair" noun="EdgeNode" type="rust" location="moqui_core::service::edge::unpair_edge_node"
-            allow-remote="false" transaction="ignore">
+            allow-remote="false" transaction="ignore" outside-effect="remote-call">
         <description>Tell the edge node to revoke this node's key (when the link is up), close the link and remove
             edge/node@url, edge/node@key and edge/node@pin from runtime/.env. With front true, the front pairing's
             instead (front_node_*, plans/archive/Edge-Node2.md §4.7); a node paired with a front alone unpairs it either way.</description>
@@ -298,7 +298,7 @@ along with this software (see the LICENSE.md file). If not, see
     </service>
 
     <service verb="ping" noun="EdgeClient" type="rust" location="moqui_core::service::edge::ping_edge_client"
-            allow-remote="false" transaction="ignore">
+            allow-remote="false" transaction="ignore" outside-effect="remote-call">
         <description>On an edge node: a Ping down a linked local node's down connection, of its member instanceId
             when given (whatever its state), else of a member that takes work; rttMs is its round trip.</description>
         <in-parameters>
@@ -697,7 +697,7 @@ along with this software (see the LICENSE.md file). If not, see
     </service>
 
     <service verb="apply" noun="EdgeSetup" type="rust" location="moqui_core::service::edge::apply_edge_setup"
-            allow-remote="false" transaction="ignore">
+            allow-remote="false" transaction="ignore" outside-effect="process">
         <description>On a paired local node, the wizard's Apply. The whole setup is checked first (the host names, mail
             domains, ids and the PASS callback); when any is not input nothing changes. Then the edge node's part goes
             (Link.Configure); when it is not taken nothing changes on this node either. Then the local rows and settings
@@ -805,7 +805,7 @@ along with this software (see the LICENSE.md file). If not, see
     </service>
 
     <service verb="test" noun="EdgeSetup" type="rust" location="moqui_core::service::edge::test_edge_setup"
-            allow-remote="false" transaction="ignore">
+            allow-remote="false" transaction="ignore" outside-effect="remote-call">
         <description>On a paired local node, the wizard's Test: the link is up; with mailOn, a round trip on the queue in
             which the edge node checks that it takes mail for mailAddress (else a hosted or shared account's; not
             checked when there is none; the answer comes back as inbound mail does), and one in which it takes this

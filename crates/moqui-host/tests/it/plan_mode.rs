@@ -851,7 +851,8 @@ impl moqui_llm::picture::PagePictures for Looks {
 fn a_screen_is_looked_at_in_plan(factory: &Arc<ExecutionContextFactory>) {
     let file = "component://my-site/screen/Look.xml";
     let call = |files: Option<&str>| {
-        let mut parameters = json!({"path": "/apps/tools/Home?a=1"});
+        // the fragment is not sent, and takes nothing with it
+        let mut parameters = json!({"path": "/apps/tools/Home?a=1#top"});
         if let Some(text) = files {
             parameters["files"] = json!([{"file": file, "text": text}]);
         }
@@ -876,7 +877,15 @@ fn a_screen_is_looked_at_in_plan(factory: &Arc<ExecutionContextFactory>) {
     };
     verdict(moqui_llm::registry::Verdict::Yes);
     let screen = "<screen><widgets><label text=\"Look\"/></widgets></screen>";
-    let asked = [call(None), call(Some(screen)), call(Some("<screen><widgets>"))];
+    let script = |code: &str| format!("<screen><actions><script>{code}</script></actions><widgets/></screen>");
+    let saves = script("ec.service.sync().name('org.moqui.dev.ComponentServices.save#ConfFile').call()");
+    let asked = [
+        call(None),
+        call(Some(screen)),
+        call(Some("<screen><widgets>")),
+        call(Some(&script("const a = ;"))),
+        call(Some(&saves)),
+    ];
     let (_, _, said) = planning(factory, vec![calls(&asked), Reply::text("I looked.")]);
     moqui_llm::picture::clear_page_pictures();
     verdict(moqui_llm::registry::Verdict::No);
@@ -886,7 +895,18 @@ fn a_screen_is_looked_at_in_plan(factory: &Arc<ExecutionContextFactory>) {
     );
     assert!(said[0].contains("light, dark, 390 px wide"), "{said:?}");
     assert!(said[1].contains("the proposed screens in place"), "{said:?}");
-    assert!(said[2].contains("Look.xml"), "what does not parse is said: {said:?}");
+    for at in [2, 3] {
+        assert!(
+            said[at].contains("Look.xml"),
+            "what does not parse is said: {}",
+            said[at]
+        );
+    }
+    assert!(
+        said[4].contains("not_in_preview") && said[4].contains("save#ConfFile"),
+        "what a page that is drawn may not call is said: {}",
+        said[4]
+    );
     let seen = looks.0.lock().unwrap();
     let [(saved, none), (proposed, stood)] = seen.as_slice() else {
         panic!("{seen:?}");
@@ -907,6 +927,32 @@ fn a_screen_is_looked_at_in_plan(factory: &Arc<ExecutionContextFactory>) {
         after.is_none_or(|overlay| overlay.is_empty()),
         "the proposal is gone after"
     );
+
+    // and the server refuses it all the same when such a page calls it by a way that was not seen: no file is written
+    let conf = factory
+        .components()
+        .iter()
+        .find(|component| component.name == "my-site")
+        .unwrap()
+        .location
+        .join("MoquiConf.xml");
+    let parameters = std::collections::BTreeMap::from([
+        ("fileIndex".to_string(), Value::I64(0)),
+        ("text".to_string(), Value::string("<moqui-conf/>")),
+        ("expectedHash".to_string(), Value::string("x")),
+    ]);
+    let before = std::fs::read(&conf).ok();
+    let guard = moqui_core::entity::fence::enter("a preview of proposed screen text");
+    let _authz = context.disable_authz();
+    let answered = moqui_core::service::sync("org.moqui.dev.ComponentServices.save#ConfFile", &parameters);
+    let said = format!("{answered:?} {}", context.message().errors().join("; "));
+    context.message().clear_errors();
+    assert!(
+        said.contains("read fence:") && said.contains("save#ConfFile"),
+        "{said} {:?}",
+        guard.violations()
+    );
+    assert_eq!(std::fs::read(&conf).ok(), before);
 }
 
 #[test]

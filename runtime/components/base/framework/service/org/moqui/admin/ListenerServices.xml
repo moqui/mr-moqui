@@ -58,7 +58,7 @@ along with this software (see the LICENSE.md file). If not, see
         </out-parameters>
     </service>
     <service verb="set" noun="Listener" type="rust" location="moqui_core::service::listeners::set_listener"
-            allow-remote="false" transaction="ignore">
+            allow-remote="false" transaction="ignore" outside-effect="process">
         <description>Turn one listener on or off, and optionally move it (port, host) or set its own settings (access,
             SSH's: open, login or key); or, with service, turn one service carried on it on or off in its place
             (plans/archive/Runtime-Config.md 3.8: a name of its subServiceList, as notws, dav or mcp), which writes that service's

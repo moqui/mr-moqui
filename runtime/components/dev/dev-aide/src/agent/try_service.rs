@@ -135,6 +135,13 @@ pub fn sim_refusal(service: &str) -> Option<String> {
             "{service} is a Terminal service that starts programs on the host: the sim cannot hold that"
         ));
     }
+    // one that says so itself, which the fence refuses before it runs (`outside-effect` of its definition)
+    let outside = text("outsideEffect");
+    if !outside.is_empty() && outside != "null" {
+        return Some(format!(
+            "{service} acts outside the database ({outside}): the sim cannot hold that"
+        ));
+    }
     // the framework's development tools that write the host with the file system or restart it (save#ConfFile,
     // remove#Component, apply#XmlOps, restart#Server), which no fence holds: only their reads run in a sim (SEC-DEV-81)
     let verb = service

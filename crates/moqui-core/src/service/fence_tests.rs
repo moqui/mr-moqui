@@ -40,6 +40,14 @@ const SERVICES: &str = r#"<services>
         <actions><script>found = ec.entity.find("moqui.test.TestEntity").condition("testId", id).one() != null ? "Y" : "N"</script></actions>
     </service>
     <service verb="ping" noun="Remote" type="remote-rest" authenticate="false" location="http://127.0.0.1:1/no-such-remote"/>
+    <service verb="change" noun="Outside" authenticate="false" outside-effect="resource">
+        <in-parameters><parameter name="id"/></in-parameters>
+        <actions>
+            <entity-make-value entity-name="moqui.test.TestEntity" value-field="made"/>
+            <script>made.set("testId", id); made.set("testMedium", "ran");</script>
+            <entity-create value-field="made"/>
+        </actions>
+    </service>
     <service verb="read" noun="WithCommitRule" authenticate="false" read-only="true">
         <in-parameters><parameter name="id"/></in-parameters>
     </service>
@@ -283,4 +291,74 @@ fn script_http_and_sql_that_may_write_are_refused_under_the_fence() {
         effects,
         [Effect::RemoteCall, Effect::RemoteCall, Effect::RemoteCall, Effect::Sql]
     );
+}
+
+/// A service that says it acts outside the database (`outside-effect`) is refused before any of it runs, under the read
+/// fence and in a sim, whose copy holds the database only; a lift lets it through, as an approved write.
+#[test]
+fn a_service_that_acts_outside_the_database_is_refused_whole() {
+    let (facade, ctx) = fence_context("outside");
+    let _entered = ctx.enter();
+    let _authz = ctx.disable_authz();
+    for case in ["READ", "SIM"] {
+        let guard = match case {
+            "READ" => fence::enter("a preview"),
+            _ => fence::enter_sim("a try"),
+        };
+        let answered = super::sync("change#Outside", &id(case));
+        let error = format!("{answered:?} {}", take_errors(&ctx));
+        assert!(
+            error.contains(FENCE_ERROR) && error.contains("change#Outside"),
+            "{case}: {error}"
+        );
+        assert!(matches!(
+            guard.violations().as_slice(),
+            [Violation::Effect {
+                effect: Effect::Resource,
+                ..
+            }]
+        ));
+        drop(guard);
+        assert_eq!(medium(&facade, case), None);
+    }
+    let _guard = fence::enter("a render");
+    let _lifted = fence::lift();
+    super::sync("change#Outside", &id("LIFTED")).unwrap();
+    assert_eq!(medium(&facade, "LIFTED").as_deref(), Some("ran"));
+}
+
+/// What a script can reach that changes something outside the database: each is refused under the read fence.
+#[test]
+fn the_host_functions_that_act_are_refused_under_the_fence() {
+    let (_facade, ctx) = fence_context("host");
+    let _entered = ctx.enter();
+    let _authz = ctx.disable_authz();
+    let at = "runtime://tmp/fence-test/a.txt";
+    ctx.factory().resource().write_bytes(at, b"x").unwrap();
+    let acts = [
+        format!("ec.resource.getLocationReference('{at}').putText('x')"),
+        format!("ec.resource.getLocationReference('{at}').putBytes(new Uint8Array(2))"),
+        format!("ec.resource.getLocationReference('{at}').delete()"),
+        format!("ec.resource.getLocationReference('{at}').move('{at}.b')"),
+        format!("ec.resource.putContent('{at}', 'x')"),
+        "ec.resource.makeChangeSet('runtime://tmp/fence-test').write('a.txt', 'x').commit().failures.map((one) => { \
+         throw new Error(one.error) })"
+            .to_string(),
+        "ec.resource.writePrivateFile('x', 'txt')".to_string(),
+        format!("ec.resource.writeZip('{at}.zip', [])"),
+        "ec.entity.makeDataWriter().entityName('moqui.test.TestEntity').file('fence-test.xml')".to_string(),
+        "ec.entity.makeDataWriter().entityName('moqui.test.TestEntity').directory('fence-test')".to_string(),
+        "ec.service.rest().uri('http://127.0.0.1:1/').method('POST').call()".to_string(),
+        "ec.service.async().name('read#Only').parameters({id: 'X'}).call()".to_string(),
+        "ec.makeNotificationMessage().topic('FenceTest').userIds(['X']).message({}).send()".to_string(),
+    ];
+    for act in &acts {
+        let guard = fence::enter("a render");
+        let answered = crate::script::run_script(act);
+        let said = format!("{answered:?} {}", take_errors(&ctx));
+        assert!(
+            said.contains(FENCE_ERROR) && !guard.violations().is_empty(),
+            "{act} was not refused: {said}"
+        );
+    }
 }

@@ -18,7 +18,7 @@
         <description>Roll minute metrics into hours and hours into days, with deterministic document ids for safe retries.</description>
         <out-parameters><parameter name="written" type="Long"/><parameter name="failed" type="Long"/></out-parameters>
     </service>
-    <service verb="scrape" noun="Targets" type="rust" location="moqui_core::telemetry::scrape_targets" transaction="ignore">
+    <service verb="scrape" noun="Targets" type="rust" location="moqui_core::telemetry::scrape_targets" transaction="ignore" outside-effect="remote-call">
         <description>Scrape each enabled moqui.monitor.ScrapeTarget whose interval has passed into otel_metrics, or targetId now.
             A failed target is logged and recorded on its row, and the others are still scraped.</description>
         <in-parameters><parameter name="targetId"/></in-parameters>

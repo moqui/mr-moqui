@@ -102,7 +102,7 @@ along with this software (see the LICENSE.md file). If not, see
     </service>
 
     <service verb="edit" noun="ConstitutionDocument" type="rust"
-            location="moqui_llm::constitution::services::edit_constitution_document" transaction="ignore">
+            location="moqui_llm::constitution::services::edit_constitution_document" transaction="ignore" outside-effect="resource">
         <description>One edit of documentText, nothing stored: setDocumentText, setDefaultLocale, addRule, setRuleText,
             removeRule, moveRule, addReference, setReference, removeReference, moveReference, removeLocale; a rule's
             group and level (setRuleOptions: groupId and enforcement, the same in every language, an empty value
@@ -158,7 +158,7 @@ along with this software (see the LICENSE.md file). If not, see
     </service>
 
     <service verb="store" noun="Constitution" type="rust" location="moqui_llm::constitution::services::store_constitution"
-            transaction="ignore">
+            transaction="ignore" outside-effect="resource">
         <description>Save documentText as this instance's Constitution (runtime/conf/Constitution.json), when
             expectedHash is the global document's hash now (globalHash of get#Constitution). Refuses an invalid document,
             a new or changed reference URL of an untrusted origin, or a stale hash, and leaves the file as it was. The
@@ -175,14 +175,14 @@ along with this software (see the LICENSE.md file). If not, see
     </service>
 
     <service verb="create" noun="ConstitutionCustomization" type="rust"
-            location="moqui_llm::constitution::services::create_constitution_customization" transaction="ignore">
+            location="moqui_llm::constitution::services::create_constitution_customization" transaction="ignore" outside-effect="resource">
         <description>Start this instance's own Constitution as a copy of the shipped default. Refused when there is one
             already. Needs ADMIN_CONSTITUTION_GLOBAL.</description>
         <out-parameters><parameter name="contentHash"/></out-parameters>
     </service>
 
     <service verb="reset" noun="Constitution" type="rust" location="moqui_llm::constitution::services::reset_constitution"
-            transaction="ignore">
+            transaction="ignore" outside-effect="resource">
         <description>Remove this instance's own Constitution, when expectedHash is its hash now, so the shipped default
             applies again. Organizations' own documents and the trusted reference origins are left as they are. Needs
             ADMIN_CONSTITUTION_GLOBAL.</description>
@@ -290,7 +290,7 @@ along with this software (see the LICENSE.md file). If not, see
     </service>
 
     <service verb="store" noun="ReferenceOrigins" type="rust"
-            location="moqui_llm::constitution::services::store_reference_origins" transaction="ignore">
+            location="moqui_llm::constitution::services::store_reference_origins" transaction="ignore" outside-effect="resource">
         <description>Replace the trusted reference origins with origins (a list, or text with one per line), when
             expectedRevision is the current revision: exact https:// origins on the default port, no wildcards. A
             Constitution reset leaves them as they are. Needs ADMIN_CONSTITUTION_GLOBAL.</description>

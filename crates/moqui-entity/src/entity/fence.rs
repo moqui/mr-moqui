@@ -29,6 +29,10 @@
 //! the notification message's send; so are an SFTP connection (system messages, backups, scripts), a mail server
 //! connection, the embedded database's backup and a program a script runs ([`Effect::Process`]).
 //!
+//! A service that acts outside the database says so in its definition (`outside-effect`), and is refused whole before it
+//! runs (`moqui_core::service::call`). `moqui-host`'s `fence_services` test reads every Rust service's definition, so one
+//! that says nothing must be in its list of those with no such effect or with a check of their own.
+//!
 //! A refusal is an error whose message starts with [`FENCE_ERROR`], and it is kept on the fence
 //! ([`FenceGuard::violations`]), so a caller learns of it even when the code under the fence caught the error. A fence
 //! is entered with [`enter`] and lifted for a stretch with [`lift`] (an approved write inside a fenced render); both
@@ -106,7 +110,8 @@ pub enum Effect {
     Resource,
     /// Publishing a notification (to sockets, the cluster, alerts).
     Notify,
-    /// Running a program of the host.
+    /// Running a program of the host, or changing what this server runs: its conf, a listener, a loaded component, a
+    /// model in memory.
     Process,
 }
 
@@ -120,8 +125,36 @@ impl Effect {
             Effect::Sql => "SQL that may write",
             Effect::Resource => "a resource write",
             Effect::Notify => "a notification",
-            Effect::Process => "running a program",
+            Effect::Process => "running a program or changing what the server runs",
         }
+    }
+
+    /// Its name as a service's `outside-effect` gives it.
+    pub fn name(self) -> &'static str {
+        match self {
+            Effect::AsyncCall => "async-call",
+            Effect::RemoteCall => "remote-call",
+            Effect::Print => "print",
+            Effect::Mail => "mail",
+            Effect::Sql => "sql",
+            Effect::Resource => "resource",
+            Effect::Notify => "notify",
+            Effect::Process => "process",
+        }
+    }
+
+    /// The effect a service's `outside-effect` names.
+    pub fn parse(name: &str) -> Option<Self> {
+        [
+            Effect::RemoteCall,
+            Effect::Print,
+            Effect::Mail,
+            Effect::Sql,
+            Effect::Resource,
+            Effect::Process,
+        ]
+        .into_iter()
+        .find(|effect| effect.name() == name)
     }
 }
 

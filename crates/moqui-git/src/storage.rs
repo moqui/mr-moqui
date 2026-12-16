@@ -103,6 +103,7 @@ fn directory_bytes(dir: &Path) -> u64 {
 /// Delete the rows of `entity_name` that match, in one statement: these tables are not cached, and a repository's
 /// objects are far too many to read and delete one by one.
 fn delete_where(entity: &EntityFacade, entity_name: &str, condition: &Condition) -> Result<u64, Error> {
+    moqui_core::entity::fence::check_write(entity_name, "delete")?;
     if !entity.table_ready(entity_name) {
         return Ok(0);
     }

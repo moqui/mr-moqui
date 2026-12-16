@@ -249,6 +249,9 @@ pub struct ServiceDef {
     /// `read-only`: the service only reads (and may set the user's context), so a server-static screen's always-actions
     /// may call it. MR Moqui only.
     pub read_only: bool,
+    /// `outside-effect`: what the service does outside the database, which the read fence and a sim refuse before it runs
+    /// ([`crate::entity::fence`]). MR Moqui only.
+    pub outside_effect: Option<crate::entity::fence::Effect>,
     pub timeout: Option<Duration>,
     pub semaphore: SemaphoreMode,
     pub semaphore_name: Option<String>,
@@ -297,6 +300,7 @@ impl ServiceDef {
             transaction_declared: false,
             no_tx_cache: false,
             read_only: false,
+            outside_effect: None,
             timeout: None,
             semaphore: SemaphoreMode::None,
             semaphore_name: None,
@@ -1711,6 +1715,7 @@ fn load_service(prefix: &str, node: &MNode, failures: &mut Vec<String>) -> Optio
         transaction_declared: node.attribute("transaction").is_some_and(|value| !value.is_empty()),
         no_tx_cache: bool_attr(node, "no-tx-cache", false),
         read_only: bool_attr(node, "read-only", false),
+        outside_effect: outside_effect_of(node),
         timeout,
         semaphore: semaphore_of(node),
         semaphore_name: node.attribute("semaphore-name"),
@@ -1762,6 +1767,16 @@ fn kind_of(type_name: &str, location: &str) -> ServiceKind {
 fn is_groovy_location(location: &str) -> bool {
     let path = location.split(['?', '#']).next().unwrap_or(location);
     path.to_ascii_lowercase().ends_with(".groovy")
+}
+
+/// The `outside-effect` of a service. A value that is none of them is logged and taken as a program of the host, so a
+/// misspelled one refuses rather than lets through.
+fn outside_effect_of(node: &MNode) -> Option<crate::entity::fence::Effect> {
+    let value = node.attribute("outside-effect").filter(|value| !value.is_empty())?;
+    Some(crate::entity::fence::Effect::parse(&value).unwrap_or_else(|| {
+        tracing::error!("outside-effect={value:?} of a service is not resource, process, sql, remote-call, mail or print");
+        crate::entity::fence::Effect::Process
+    }))
 }
 
 fn authenticate_of(node: &MNode) -> Authenticate {

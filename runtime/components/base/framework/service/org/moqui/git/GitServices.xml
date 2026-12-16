@@ -133,7 +133,7 @@ along with this software (see the LICENSE.md file). If not, see
                 local ref refused, a branch a rule refused</description></parameter>
         </out-parameters>
     </service>
-    <service verb="init" noun="GitRepository" type="rust" location="moqui_git::service::init_repository">
+    <service verb="init" noun="GitRepository" type="rust" location="moqui_git::service::init_repository" outside-effect="resource">
         <description>Make a repository ready: create the bare repository of a local kind (a local repository is also
             created on its first use), fetch a remote kind for the first time. A db kind needs nothing. With
             contentRepository it needs the update right, as setup#GitLfs.</description>
@@ -155,7 +155,7 @@ along with this software (see the LICENSE.md file). If not, see
         </in-parameters>
         <out-parameters><parameter name="commitId"><description>Empty when it had them all</description></parameter></out-parameters>
     </service>
-    <service verb="export" noun="GitRepository" type="rust" location="moqui_git::service::export_repository">
+    <service verb="export" noun="GitRepository" type="rust" location="moqui_git::service::export_repository" outside-effect="resource">
         <description>Write a db kind repository as a bare repository on disk, with its branch and HEAD, so it can be
             cloned and pushed with the git command line. Object ids are the same as in the database. Needs the delete
             right on the repository, or authorization disabled.</description>
@@ -364,7 +364,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="mergeRequestCreated" type="Boolean"/>
         </out-parameters>
     </service>
-    <service verb="fork" noun="GitRepository" type="rust" location="moqui_git::service::review::fork_repository">
+    <service verb="fork" noun="GitRepository" type="rust" location="moqui_git::service::review::fork_repository" outside-effect="resource">
         <description>Make repositoryId a fork of sourceRepositoryId, a local or db repository the current user may view:
             a new repository of the same kind, in the source's fork network (forkNetworkId, the root's id, set on the
             source too when it had none; forkOfRepositoryId names the source), with the source's branches and tags as
@@ -425,7 +425,7 @@ along with this software (see the LICENSE.md file). If not, see
 
     <!-- The storage of db and local repositories (docs/interfaces/Git-Hosting.md, Storage) -->
     <service verb="gc" noun="GitRepositories" type="rust" location="moqui_git::service::gc_repositories"
-            transaction="ignore">
+            transaction="ignore" outside-effect="resource">
         <description>Delete the objects of db kind repositories that no ref reaches (and no change in progress or of
             the last git-server gc-reflog-days days needs) and that were not written or referenced in the last
             git-server gc-prune-days days; then repack: store the versions of each path as deltas of each other, the newest
@@ -788,13 +788,13 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="conflictPaths" type="List"/>
         </out-parameters>
     </service>
-    <service verb="archive" noun="GitRepository" type="rust" location="moqui_git::service::hosting::archive_repository">
+    <service verb="archive" noun="GitRepository" type="rust" location="moqui_git::service::hosting::archive_repository" outside-effect="resource">
         <description>Archive a repository: read only from now (pushes, ref writes, merges and writes refused), its open
             merge requests closed, left out of find#GitRepositories unless asked. Needs delete.</description>
         <in-parameters><parameter name="repositoryId" required="true"/></in-parameters>
         <out-parameters><parameter name="closedMergeRequestCount" type="Integer"/></out-parameters>
     </service>
-    <service verb="unarchive" noun="GitRepository" type="rust" location="moqui_git::service::hosting::unarchive_repository">
+    <service verb="unarchive" noun="GitRepository" type="rust" location="moqui_git::service::hosting::unarchive_repository" outside-effect="resource">
         <description>Make an archived repository writable again. Needs delete.</description>
         <in-parameters><parameter name="repositoryId" required="true"/></in-parameters>
     </service>
@@ -809,7 +809,7 @@ along with this software (see the LICENSE.md file). If not, see
         </in-parameters>
     </service>
     <service verb="delete" noun="GitRepository" type="rust" location="moqui_git::service::repository::delete_repository"
-            transaction-timeout="1800">
+            transaction-timeout="1800" outside-effect="resource">
         <description>Delete a repository and everything the framework keeps of it: its refs and objects (the rows of a
             db kind, the directory of a local or remote kind), its Git LFS objects and locks, its push log
             (GitUpdate), commit statuses, webhooks, branch rules, merge requests and their reviewers, its pipeline
@@ -1299,7 +1299,7 @@ along with this software (see the LICENSE.md file). If not, see
             ]]></script>
         </actions>
     </service>
-    <service verb="send" noun="GitWebhookDelivery" type="rust" location="moqui_git::service::hosting::send_webhook_delivery">
+    <service verb="send" noun="GitWebhookDelivery" type="rust" location="moqui_git::service::hosting::send_webhook_delivery" outside-effect="remote-call">
         <description>The send service of SystemMessage type GitWebhook: POST the message's JSON to its webhook's URL
             with X-Moqui-Event, X-Moqui-Delivery and, with a secret, X-Hub-Signature-256 (sha256= the HMAC-SHA256 of
             the body). Internal addresses are refused unless git-server webhook-private-network. A status that is not

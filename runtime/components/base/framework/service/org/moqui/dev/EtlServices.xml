@@ -32,7 +32,7 @@ along with this software (see the LICENSE.md file). If not, see
         load#SpreadsheetEntity reads a location from the same places. No Java counterpart. -->
 
     <service verb="run" noun="EtlMapping" type="rust" location="moqui_tools::etl::service::run_etl_mapping"
-            transaction="ignore">
+            transaction="ignore" outside-effect="sql">
         <description>Run a mapping: a job on the worker pool (out runId, statusId EtlrPending), or here with wait. The
             source's rows go through the mapping's fields into the target, an entity (loadModeEnumId) or a service (one
             call per row). With no batch size the run is one transaction: any error rolls it back, the extract and
@@ -194,7 +194,7 @@ along with this software (see the LICENSE.md file). If not, see
         </out-parameters>
     </service>
     <service verb="rerun" noun="EtlRun" type="rust" location="moqui_tools::etl::service::rerun_etl_run"
-            transaction="ignore">
+            transaction="ignore" outside-effect="sql">
         <description>Run runId's saved mapping again from where it stopped: startRow is the run's nextStartRow, and a
             file source reads the run's sourceLocation, the location as that run expanded it (so ${yesterday} is still
             that run's day). For the run's user or a DATABASE_ADMIN holder (to anyone else there is no such run); the
@@ -280,7 +280,7 @@ along with this software (see the LICENSE.md file). If not, see
         </out-parameters>
     </service>
     <service verb="clean" noun="GridUploads" type="rust" location="moqui_tools::files::clean_grid_uploads"
-            authenticate="false" transaction="ignore">
+            authenticate="false" transaction="ignore" outside-effect="resource">
         <description>Delete the grid's uploads older than seven days and its export files (runtime://tmp/grid-export/)
             older than a day: the daily ServiceJob clean_GridUploads_daily.</description>
         <out-parameters><parameter name="deleted" type="Long"/></out-parameters>
