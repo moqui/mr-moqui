@@ -58,8 +58,10 @@ For a request to a screen path (`render.rs` `render_screens`):
    too, from the third screen of the path on.
 4. An error that steps 2 and 3 left is the request's refusal: the first screen to render writes it in place of its
    widgets and no screen's `actions` run, so an `ignore-error` call or a `clearErrors()` in them cannot take it back
-   (Big-Reviews1 NEW-1). An error held before step 2 (a failed login of the request, which goes on anonymous) is not
-   one: it stops nothing here.
+   (Big-Reviews1 NEW-1). An error held before step 2 (a failed login of the request: an anonymous request stays
+   anonymous, a signed-in session stays signed in) is no refusal of the path; it stays an error, so services do not
+   run while it stands and the sections show it. An error the path adds counts even after a `clearErrors()` (the mark
+   counts adds, not the errors held).
 5. A `required` screen parameter that is still empty is an error, "Required parameter missing".
 6. The first screen to render renders: its root section's `condition`, then its `actions`, then its `widgets`, or
    `fail-widgets` when the condition is false.
@@ -101,7 +103,7 @@ For a request to a transition (`render.rs` `run_transition_steps`), in one trans
 1. `always-actions` of every screen on the path, as for a render: once one leaves an error, the screens below run none
    of theirs. An error they left refuses the transition: neither its `<service-call>` nor its `<actions>` run, and the
    `error-response` (or the `default-response`) is used. (The `actions` transition and `scanResolve` answer the errors
-   as JSON.) An error held before them (a failed login) is not one.
+   as JSON.) An error held before them (a failed login) is no refusal of the path, so a REST body still answers it 401.
 2. The transition's `path-parameter` names take the extra path segments, and the `parameter` elements of the screen
    and of the transition are set in the context: `from` as an expression, `value` as text, else the context or
    request value. A missing `required` parameter answers 400.

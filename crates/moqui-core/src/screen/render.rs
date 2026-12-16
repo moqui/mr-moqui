@@ -2580,15 +2580,15 @@ pub(super) fn send_refusal_if_errors() -> bool {
     true
 }
 
-/// A mark of the errors held now, for [`path_error_since`].
-fn error_mark() -> crate::context::ErrorMark {
-    ExecutionContext::with_current(|ctx| ctx.message().error_mark()).unwrap_or_default()
+/// A mark of the errors added so far, for [`path_error_since`]: a count that only grows.
+fn error_mark() -> u64 {
+    ExecutionContext::with_current(|ctx| ctx.message().errors_added()).unwrap_or_default()
 }
 
-/// Whether the path's actions added an error since `mark` (a guard's refusal), as against one the request held before
-/// they ran (a failed login: the request goes on anonymous and REST answers it 401).
-fn path_error_since(mark: crate::context::ErrorMark) -> bool {
-    ExecutionContext::with_current(|ctx| ctx.message().has_error_since(mark)).unwrap_or(false)
+/// Whether the path's actions added an error after `mark` that is still held (a guard's refusal), as against one the
+/// request held before they ran (a failed login, which REST answers 401). A `clearErrors()` between does not hide it.
+fn path_error_since(mark: u64) -> bool {
+    ExecutionContext::with_current(|ctx| ctx.message().holds_error_added_after(mark)).unwrap_or(false)
 }
 
 /// Java's `messageFacade.hasError()` on the screen path: the error list or a validation error.

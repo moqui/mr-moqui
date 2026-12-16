@@ -390,3 +390,43 @@ fn an_ignore_error_call_takes_back_only_its_own_errors() {
     assert!(earlier.body_text().contains("EARLIER-ERROR"), "{}", earlier.body_text());
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// An error held before the path (a failed Basic header of a signed-in user) does not hide a refusal the path adds
+/// after a `clearErrors()`: the parent's always-actions clear the errors, the guard adds its own, and the screen's
+/// actions, which clear the errors again, still do not run. The path's mark is a count of adds, not of errors held.
+#[test]
+fn a_refusal_added_after_a_clear_stands_when_an_error_was_held_before_the_path() {
+    let world = super::World::open("");
+    let context = world.factory.new_context();
+    let _entered = context.enter();
+    let _authz = context.disable_authz();
+    let dir = fixture("held");
+    std::fs::create_dir_all(dir.join("Root/Clearing")).unwrap();
+    std::fs::write(
+        dir.join("Root/Clearing.xml"),
+        "<screen require-authentication=\"false\"><always-actions><script>ec.message.clearErrors()</script></always-actions>\
+         <widgets><subscreens-active/></widgets></screen>",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("Root/Clearing/Guarded.xml"),
+        "<screen require-authentication=\"false\"><always-actions><if condition=\"allowed != 'Y'\">\
+         <return error=\"true\" message=\"RECORD_UNAVAILABLE: held\"/></if></always-actions>\
+         <actions><script>ec.message.clearErrors()</script><set field=\"secretTitle\" value=\"SECRET-TITLE\"/></actions>\
+         <widgets><label text=\"${secretTitle}\"/></widgets></screen>",
+    )
+    .unwrap();
+    crate::context::ExecutionContext::with_current(|ec| ec.message().add_error("HELD-BEFORE: a failed login"));
+    let refused = get(
+        &world.factory,
+        &dir,
+        "/Clearing/Guarded",
+        Some("html"),
+        &[("lastStandalone", "true")],
+    );
+    crate::context::ExecutionContext::with_current(|ec| ec.message().clear());
+    let body = refused.body_text();
+    assert!(body.contains("RECORD_UNAVAILABLE"), "{body}");
+    assert!(!body.contains("SECRET"), "{body}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
