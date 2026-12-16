@@ -75,6 +75,7 @@ fn table() -> Vec<(&'static str, Does)> {
                 vec![
                     edit("component://my-site/MoquiConf.xml", "<moqui-conf/>"),
                     // a link to one, made below
+                    #[cfg(unix)]
                     edit("component://my-site/docs/Plain.md", "# Plain\n"),
                     edit("component://my-site/data/SiteSecurityData.xml", authz),
                     json!({"summary": "x", "files": [{"file": "component://my-site/component.xml", "delete": true}]}),
@@ -225,6 +226,7 @@ pub(crate) fn every_tool_in_auto(factory: &Arc<ExecutionContextFactory>, site: &
     }
     std::fs::create_dir_all(site.join("docs")).unwrap();
     std::fs::write(site.join("AGENTS.md"), "# Rules\n").unwrap();
+    #[cfg(unix)]
     std::os::unix::fs::symlink(site.join("AGENTS.md"), site.join("docs/Plain.md")).unwrap();
     a_judge_that_did_not_pass(factory);
     let tool_of = |name: &str, arguments: &Json| {

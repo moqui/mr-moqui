@@ -307,9 +307,12 @@ fn rows(factory: &Arc<ExecutionContextFactory>, entity: &str, field: &str, value
 fn plan_files(factory: &Arc<ExecutionContextFactory>, site: &std::path::Path) {
     std::fs::create_dir_all(site.join("plan")).unwrap();
     std::fs::write(site.join("plan/Mine.md"), "# Mine\n").unwrap();
-    std::os::unix::fs::symlink(site.join("component.xml"), site.join("plan/link.md")).unwrap();
-    std::os::unix::fs::symlink(site.join("new.xml"), site.join("plan/dangling.md")).unwrap();
-    std::os::unix::fs::symlink(site.join("nowhere"), site.join("plan/away")).unwrap();
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(site.join("component.xml"), site.join("plan/link.md")).unwrap();
+        std::os::unix::fs::symlink(site.join("new.xml"), site.join("plan/dangling.md")).unwrap();
+        std::os::unix::fs::symlink(site.join("nowhere"), site.join("plan/away")).unwrap();
+    }
     let propose = |file: &str, change: Json| {
         let mut change = change;
         change["file"] = json!(file);
@@ -327,12 +330,15 @@ fn plan_files(factory: &Arc<ExecutionContextFactory>, site: &std::path::Path) {
             true,
         ),
         (propose("component://my-site/plan/../screen/Orders.md", text()), false),
+        #[cfg(unix)]
         (propose("component://my-site/plan/link.md", text()), false),
+        #[cfg(unix)]
         (propose("component://my-site/plan/dangling.md", text()), false),
         (propose("component://my-site/plan/Orders.xml", text()), false),
         (propose("component://my-site/screen/Orders.md", text()), false),
         (propose("component://upstream-app/plan/Orders.md", text()), false),
         (propose("component://my-site/plans/../plan.md", text()), false),
+        #[cfg(unix)]
         (propose("component://my-site/plan/away/Orders.md", text()), false),
         // a name with no folder goes to the folder of the plans made here, which is not there yet
         (propose("Short.md", text()), true),
