@@ -611,3 +611,7 @@ pub fn expire(entity: &EntityFacade, now: i64) -> Result<Expired, Error> {
     }
     Ok(expired)
 }
+
+#[cfg(test)]
+#[path = "artifact_tests.rs"]
+mod tests;

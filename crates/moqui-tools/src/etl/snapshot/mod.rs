@@ -17,15 +17,20 @@
 
 mod approvals;
 mod audit;
+mod boms;
 mod classifications;
 mod contact_consent;
 mod content;
+mod convert;
+mod dimensions;
 mod events;
 mod files;
+mod gateways;
 mod grants;
 mod identifications;
 mod invoices;
 mod journal;
+mod ledger;
 mod ledger_config;
 mod marketing;
 mod notes;
@@ -36,12 +41,14 @@ mod party_points;
 mod payments;
 mod people;
 mod periods;
+mod preferences;
 mod prices;
 mod proof;
 mod rates;
 mod registry;
 mod sequences;
 mod shared;
+mod shipments;
 pub mod source;
 mod writer;
 mod zone;
@@ -57,6 +64,8 @@ use journal::{db, decode, encode};
 pub use registry::{Inputs, Prepared, SetDef, SetOption, SETS};
 use source::{SnapshotSource, Table, MAX_PAGE_SIZE};
 pub use writer::{audit_secret, java_secret, EntityTarget};
+pub use convert::Converting;
+pub use source::Zones;
 pub use zone::check_time_zone;
 
 #[derive(Clone, Debug)]

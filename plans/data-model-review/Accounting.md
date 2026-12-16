@@ -277,6 +277,10 @@ published the line; the term stays shared), and the two fields added to `BankMat
 reason of `thruDate` in the audit log. `CustomerCreditPolicy`'s save keeps a setting not sent (told by its presence among the
 parameters, since one not passed reads as empty) and clears one sent empty.
 
+`InvoiceMatch` when a bill moves to another buyer (December 15, `InvoiceScope.js` `matchesFollow`): an ended match and its
+lines follow the bill to its new payable book; an applied match, whose lines bill the first buyer's order lines and
+receipts, is refused (`MATCH_APPLIED`) until it is unapplied.
+
 | Entity | Key | Scope fields | Dated | Change fields | Differs from the one form |
 |---|---|---|---|---|---|
 | `PartyAcctgPreference` (legacy) | `[organizationPartyId]` | | no | audit log on the new fields | the whole shape: one undated row, 45 fields |

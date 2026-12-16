@@ -53,7 +53,10 @@ fn seller_orders_retain_a_payment_lead_and_their_original_item_keys() {
         let mut add = |values: &[(&str, &str)]| {
             let mut row: ValueMap = table.columns.iter().map(|c| (c.clone(), Value::Null)).collect();
             for &(k, v) in values {
-                let value = if matches!(k, "fraction_digits" | "grand_total" | "unit_amount" | "part_total") {
+                let value = if matches!(
+                    k,
+                    "fraction_digits" | "grand_total" | "unit_amount" | "part_total" | "amount"
+                ) {
                     Value::Decimal(v.parse().unwrap())
                 } else {
                     Value::string(v)
@@ -169,16 +172,58 @@ fn seller_orders_retain_a_payment_lead_and_their_original_item_keys() {
                         ("amount_uom_id", "USD"),
                     ]);
                 }
-                // two through a gateway, of which Java had captured one
-                for (id, status) in [("split_held", "PmntAuthorized"), ("split_taken", "PmntDelivered")] {
+                // through a gateway, in key order: captured in two currencies, not captured, taken with no capture, one
+                // capture below zero, captured past its amount, posted once and captured twice, captured short of all of
+                // it, captured in two, and voided after a capture
+                for (id, status, reconciled) in [
+                    ("split_euro", "PmntDelivered", "PmtrNot"),
+                    ("split_held", "PmntAuthorized", "PmtrNot"),
+                    ("split_missing", "PmntDelivered", "PmtrNot"),
+                    ("split_neg", "PmntAuthorized", "PmtrNot"),
+                    ("split_over", "PmntAuthorized", "PmtrNot"),
+                    ("split_posted", "PmntDelivered", "PmtrRec"),
+                    ("split_short", "PmntDelivered", "PmtrNot"),
+                    ("split_taken", "PmntDelivered", "PmtrNot"),
+                    ("split_void", "PmntVoid", "PmtrNot"),
+                ] {
                     add(&[
                         ("payment_id", id),
                         ("order_id", "split"),
                         ("from_party_id", "buyer"),
                         ("to_party_id", "B"),
+                        ("amount", "90"),
                         ("amount_uom_id", "USD"),
                         ("payment_gateway_config_id", "gateway"),
                         ("status_id", status),
+                        ("reconcile_status_id", reconciled),
+                    ]);
+                }
+            }
+            "payment_gateway_response" => {
+                for (id, payment, operation, amount, currency, success) in [
+                    ("cap1", "split_taken", "PgoCapture", "54", "USD", "Y"),
+                    ("cap2", "split_taken", "PgoAuthAndCapture", "36", "USD", "Y"),
+                    ("cap3", "split_taken", "PgoCapture", "36", "USD", "N"),
+                    ("euro1", "split_euro", "PgoCapture", "54", "USD", "Y"),
+                    ("euro2", "split_euro", "PgoCapture", "36", "EUR", "Y"),
+                    ("ghost", "gone", "PgoCapture", "1", "USD", "Y"),
+                    ("neg1", "split_neg", "PgoCapture", "-10", "USD", "Y"),
+                    ("over1", "split_over", "PgoCapture", "60", "USD", "Y"),
+                    ("over2", "split_over", "PgoCapture", "40", "USD", "Y"),
+                    ("posted1", "split_posted", "PgoCapture", "54", "USD", "Y"),
+                    ("posted2", "split_posted", "PgoCapture", "36", "USD", "Y"),
+                    ("short1", "split_short", "PgoCapture", "50", "USD", "Y"),
+                    ("short2", "split_short", "PgoCapture", "10", "USD", "Y"),
+                    ("void1", "split_void", "PgoCapture", "90", "USD", "Y"),
+                ] {
+                    add(&[
+                        ("payment_gateway_response_id", id),
+                        ("payment_id", payment),
+                        ("payment_gateway_config_id", "gateway"),
+                        ("payment_operation_enum_id", operation),
+                        ("amount", amount),
+                        ("amount_uom_id", currency),
+                        ("result_success", success),
                     ]);
                 }
             }
@@ -319,10 +364,54 @@ fn seller_orders_retain_a_payment_lead_and_their_original_item_keys() {
     };
     assert_eq!(book("B")["legRole"].as_str(), Some("incoming"));
     assert!(!book("A").contains_key("legRole"), "the money came to the lead");
-    // A capture is a movement of its own and is not imported yet: one not made has none, one made is reported.
+    // A capture is a movement of its own: a payment with none has no leg yet, one captured moves once for each capture,
+    // with its gateway response kept, and captures that are not all of a taken payment, or in another currency, fail.
     assert_eq!(reason(&j, "leg_in", &["split_held"]), "shared_payment_not_captured");
-    assert_eq!(reason(&j, "leg_in", &["split_taken"]), "shared_capture_not_imported");
+    assert_eq!(reason(&j, "leg_in", &["split_taken"]), "moves_per_capture");
     assert_eq!(reason(&j, "payment_in", &["split_taken"]), "written");
+    let capture = |id: &str| {
+        let leg = j.resolve("capture_leg_in", &[Value::string(id)]).unwrap().unwrap();
+        sink.rows[&encode(&leg).unwrap()].clone()
+    };
+    for (id, amount) in [("cap1", 54), ("cap2", 36)] {
+        let leg = capture(id);
+        assert_eq!(leg["paymentGatewayResponseId"].as_str(), Some(id));
+        assert_eq!(leg["amount"].as_decimal().unwrap(), amount.into());
+        assert_eq!(leg["organizationPartyId"].as_str(), Some("B"));
+        assert_eq!(leg["legRole"].as_str(), Some("incoming"));
+        assert!(leg["paymentLegId"].as_str().unwrap().starts_with("JAVA_PL_"));
+    }
+    assert_ne!(capture("cap1")["paymentLegId"], capture("cap2")["paymentLegId"]);
+    assert_eq!(reason(&j, "capture_leg_in", &["cap3"]), "not_a_capture");
+    assert_eq!(reason(&j, "capture_leg_out", &["cap1"]), "no_movement");
+    // the captures are checked together: one wrong fails them all, and the payment's own leg, never its whole amount
+    for (captures, payment, why) in [
+        (&["short1", "short2"][..], "split_short", "capture_amount_conflict"),
+        (&["euro1", "euro2"], "split_euro", "capture_currency_conflict"),
+        (&["neg1"], "split_neg", "capture_amount_invalid"),
+        (&["over1", "over2"], "split_over", "capture_exceeds_payment"),
+    ] {
+        for capture in captures {
+            assert_eq!(reason(&j, "capture_leg_in", &[capture]), why, "{capture}");
+        }
+        assert_eq!(reason(&j, "leg_in", &[payment]), why, "{payment}");
+    }
+    // posted once and captured twice: which capture the posting was is unknown
+    assert_eq!(reason(&j, "capture_leg_in", &["posted1"]), "capture_posting_ambiguous");
+    assert_eq!(reason(&j, "leg_in", &["split_posted"]), "capture_posting_ambiguous");
+    // taken with no capture to show is not given its whole amount
+    assert_eq!(reason(&j, "leg_in", &["split_missing"]), "shared_capture_missing");
+    // a voided payment's capture moved nothing, and the payment stays as Java had it
+    assert_eq!(reason(&j, "capture_leg_in", &["void1"]), "captures_of_untaken_payment");
+    assert_eq!(reason(&j, "leg_in", &["split_void"]), "shared_payment_not_captured");
+    // each response is kept, scoped by its payment's parties; one of a payment the source does not hold fails
+    let response = &sink.rows[&encode(&[Value::string("cap3")]).unwrap()];
+    assert_eq!(response["scopeToPartyId"].as_str(), Some("B"));
+    assert_eq!(
+        reason(&j, "payment_gateway_response", &["ghost"]),
+        "response_payment_unknown"
+    );
+    assert_eq!(reason(&j, "capture_leg_in", &["ghost"]), "payment_moves_once");
 }
 
 #[test]

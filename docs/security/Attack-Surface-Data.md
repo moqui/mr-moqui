@@ -180,7 +180,7 @@ sealed under the SecretValue data key), or memory only.
 
 ### Encrypted fields
 
-`encrypt="true"` is on 65 field elements outside XML comments in `runtime/components`, which are 64 fields: `PartyIdentification.idValue` is declared in the entity and again in an `extend-entity`. No component other than these three has one. One more, `UserLoginHistory.passwordUsed`, is inside a comment.
+`encrypt="true"` is on 61 field elements outside XML comments in `runtime/components`, which are 60 fields: `PartyIdentification.idValue` is declared in the entity and again in an `extend-entity`. No component other than these three has one. One more, `UserLoginHistory.passwordUsed`, is inside a comment.
 
 - Base framework, 43 (`runtime/components/base/framework/entity/`):
   - `AgentEntities.xml`: `AgentPushConfig.token`, `.authenticationJson`, `AgentRemoteA2a.authJson`, `AgentMcpServer.authJson`, `AgentMcpUserToken.tokenJson`.
@@ -194,14 +194,14 @@ sealed under the SecretValue data key), or memory only.
   - `ServiceEntities.xml`: `SystemMessageRemote.password`, `.privateKey`, `.sharedSecret`, `.sendSharedSecret`.
   - `VaultEntities.xml`: `VaultDeviceMemory.memorySecret`. No other vault column is one: they hold ciphertext and signed records already.
   - `VoiceEntities.xml`: `VoiceTrunk.authJson`, `SipDeviceVerifier.ha1`. `XmppEntities.xml`: `XmppFastToken.token`, `XmppPushRegistration.optionsJson`.
-- mr-mantle, 16 (`runtime/components/addon/mr-mantle/entity/`):
-  - `account/MethodEntities.xml`: `BankAccount.accountNumber` (a plain number stored before is encrypted by `migrate#BankAccountNumbers` at a seed load), `CreditCard.cardNumber`, `.cardSecurityCode`, `GiftCard.cardNumber`, `.pinNumber`, `GiftCardFulfillment.cardNumber`, `.pinNumber`, `PaymentGatewayAccessToken.accessToken`. `account/BillingAndFinancialEntities.xml`: `FinancialAccount.finAccountCode`, `.finAccountPin`.
+- mr-mantle, 12 (`runtime/components/addon/mr-mantle/entity/`):
+  - `account/MethodEntities.xml`: `BankAccount.accountNumber` (a plain number stored before is encrypted by `migrate#BankAccountNumbers` at a seed load), `CreditCard.cardNumber`, `.cardSecurityCode`, `PaymentGatewayAccessToken.accessToken`. `account/BillingAndFinancialEntities.xml`: `FinancialAccount.finAccountCode`, `.finAccountPin`.
   - `humanres/AbilityEntities.xml`: `PartyQualification.referenceNumber`. `humanres/PayrollEntities.xml`: `PayrollTaxProfile.profileValues`. `party/PartyEntities.xml`: `Person.mothersMaidenName`, `PartyIdentification.idValue` (again in `party/PartyAndAgreementExtensions.xml`). `work/CalendarEntities.xml`: `CalendarShare.publishToken`. `work/MeasurementAndRegistrationEntities.xml`: `EventRegistrationOffer.entryCodeKey`.
 - dev-aide, 5 (`runtime/components/dev/dev-aide/entity/DevAideEntities.xml`): `DevAideServer.envPriorJson`, `.gatewayKey`, `.pendingVerifier`, `DevAideCredential.token`, `DevAideTaskSource.token`.
 
 Seven of them also have `enable-audit-log="update"`, so a change writes the old and the new value to `EntityAuditLog`, each encrypted again: `SystemMessageRemote.password`, `.privateKey`, `.sharedSecret`, `.sendSharedSecret`, `EmailServer.mailPassword`, `.smtpPassword` and `PartyIdentification.idValue`. Each copy is `v2` bound to `audit:<entity>`, the field, the audit row's own key (taken before the copy is sealed) and its side, old or new, so a copy put back into the live row, into another audit row or into the other column does not open; a copy longer than the column takes is never clipped, which would leave a ciphertext that opens to nothing: the row holds `_ENCRYPTED_VALUE_NOT_KEPT_:` and the copy's length (`field_rw.rs`, `audit_text`; plans/archive/Sealed-Secrets.md §3.2).
 
-Fields that hold a bank or tax identifier or a token and are neither encrypted nor hashed: `BankAccount.routingNumber`, `TaxAuthorityParty.partyTaxId`, `Employee.taxAccountNumbers` and `Employment.taxAccountNumbers`, `PartyCarrierAccount.accountNumber`, `PayPalAccount.expressCheckoutToken` (mr-mantle); `UserAccount.passwordHint`, `HttpSession.sessionToken`, `ResourceLock.lockToken` and `RecoveryAction.leaseToken` (base framework).
+Fields that hold a bank or tax identifier or a token and are neither encrypted nor hashed: `BankAccount.routingNumber`, `TaxAuthorityParty.partyTaxId`, `Employee.taxAccountNumbers` and `Employment.taxAccountNumbers` (mr-mantle); `UserAccount.passwordHint`, `HttpSession.sessionToken`, `ResourceLock.lockToken` and `RecoveryAction.leaseToken` (base framework).
 
 ### Where a decrypted value goes
 

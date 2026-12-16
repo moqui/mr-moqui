@@ -193,7 +193,10 @@ The domain has no `*Note` entity; nothing to convert. (BOSS shows notes on an as
 
 As built (December 14): the organization is a field, the author is `createdByUserId`, filled by the engine, and
 `changeReason` says why a row started. Ending a row leaves its reason alone: why it ended is the change reason of
-`thruDate` in the audit log, which also has who changed a row that is edited in place.
+`thruDate` in the audit log, which also has who changed a row that is edited in place. The older writers that put the end's
+reason in `changeReason` (price lists, price rules and prices, BOM lines, standard costs, inspection items, store feeds,
+work center rates, capacities and alternates, page redirects, supplier risks) end through `EntityLib.endRow`, which writes
+`thruDate` with `thruDate_changeReason` (December 15; spec `PolicyEnds`).
 
 | Entity | Key now | Differs from the one form |
 |---|---|---|
@@ -313,6 +316,13 @@ kit. For those rows the user chooses: (a) the ETL does what `import#LegacyBom` d
 could be in the ETL's own map and off `ProductBom` and `ProductBomItem`. Whether the legacy run services stay is the
 work read's question.
 
+Built (#44, the recommendation): the import set `java-boms` converts the rows that convert cleanly, the lines in effect
+at the cutoff, into a draft BOM per product of its owner organization and method `MAIN`. Each line's `legacyAssocKey` is
+the id `java-merchandising` gives its `ProductAssoc` row, which stays as history, so `import#LegacyBom` passes over it.
+A line that does not convert fails for review in the journal and is listed in the BOM's `legacyImportIssuesJson`
+(`legacyImportComplete` N); the per-product action handles it. A product of no internal owner, of no quantity unit or
+with a `MAIN` BOM installed keeps all its lines for the action ([docs/tools/Database.md](../../docs/tools/Database.md#the-java-import-sets)).
+
 ### Standard cost
 
 | Side | Entities | Written by | Read by |
@@ -403,6 +413,14 @@ B4 moved shipping weight to `ProductWeights.js` with a fallback to `ProductDimen
 (`mr-boss/service/ironstone/products/Catalog.js:148`), and the REST paths write them. Move Marble's form
 and demo data to `ProductUomDimension` (#43). Map the twelve legacy dimension types, resolve conflicting
 values or units and check weight and rating parity before dropping the fallback and legacy definitions.
+The import set `java-product-dimensions` converts Java's rows: the twelve legacy types are `UomDimensionType` ids, a
+row the same as Java's own unit dimension of the product and type is excluded and one with another value or unit fails
+for review (`dimension-conflict`).
+Built (#43): Marble's form, the demo data, `clone#Product`, the catalog check, BOSS's product view and the sales data
+documents use `ProductUomDimension`; the fallback, `ProductDimension`, `ProductDimensionType`, their view and REST paths
+are gone. An MR database made before this change that holds `ProductDimension` rows (from Marble's old form, say) is
+disposable (R28): its weights are not carried over, and shipping reads no weight for those products until they are
+entered again as unit dimensions.
 Keep `AssetMeter` despite its deprecation note (`entity/product/MaintenanceAndSubscriptionEntities.xml:115`).
 Maintenance services use it for meter readings.
 
@@ -485,7 +503,7 @@ sourceId` is `text-long` for an id. `StoreRecurringOffer.changedByUserId` is `id
 
 | Java entity and key | MR entity and key | How a row maps |
 |---|---|---|
-| `ProductAssoc [productId, toProductId, productAssocTypeEnumId, fromDate]` | `ProductAssoc [productAssocId]` | Every row kept, an id generated. Rows of type `PatMfgBom` on a product that is not a pick assembly: as the BOM decision says ([4](#4-parallel-legacy-and-new-models)); with (a) also a draft `ProductBom` and `ProductBomItem` rows. |
+| `ProductAssoc [productId, toProductId, productAssocTypeEnumId, fromDate]` | `ProductAssoc [productAssocId]` | Every row kept, an id generated. Rows of type `PatMfgBom` on a product that is not a pick assembly, in effect at the cutoff, also a draft `ProductBom` and its `ProductBomItem` rows where they convert cleanly (`java-boms`, [4](#4-parallel-legacy-and-new-models)); the rest stay for the per-product action. |
 | `ProductCategoryMember`, `ProductFeatureAppl`, `ProductCategoryRollup`, `ProductStoreCategory`, `ProductSubscriptionResource`, `AssetPartyAssignment` (key with `fromDate`) | The same entity, a sequenced id named for it | Every row kept (all periods), an id generated, the old key's fields ordinary fields with a non-unique index. |
 | `ProductStoreProduct [productStoreId, productId]` | `ProductStoreProduct [productStoreProductId]` | One row each, an id generated; `fromDate` the Java row's stamp, no `publicationKindEnumId` ("a row with no kind is published", `entity/product/StoreEntities.xml:299`). |
 | `ProductStoreSetting [productStoreId, settingTypeEnumId, fromDate]`, `ProductStoreEmail [productStoreId, emailTypeEnumId, fromDate]` | `[productStoreSettingId]`, `[productStoreEmailId]` | Every row kept, an id generated. |
@@ -494,7 +512,7 @@ sourceId` is `text-long` for an id. `StoreRecurringOffer.changedByUserId` is `id
 | `AssetIdentification [assetId, identificationTypeEnumId]` | `[assetIdentificationId]` | An id generated. |
 | `AssetMeter [assetId, readingDate]` | `[assetMeterId]` | An id generated. |
 | `AssetMaintenanceContent [assetMaintenanceId, contentDate]` | `RecordContent` | `recordEntityName` the maintenance entity, `recordId` its id, the five fields copied. |
-| `ProductDimension [productId, dimensionTypeId]`, `ProductDimensionType` | `ProductUomDimension [productUomDimensionId]` | One row each after reconciliation, `dimensionTypeId` mapped to a `UomDimensionType`, `value` and `valueUomId` copied. |
+| `ProductDimension [productId, dimensionTypeId]`, `ProductDimensionType` | `ProductUomDimension [productUomDimensionId]` | One row each after reconciliation (`java-product-dimensions`): `dimensionTypeId` is the `UomDimensionType` of the same id, `value` and `valueUomId` copied; a row Java's own unit dimension has already is excluded, another value or unit fails for review. `ProductDimensionType` is not imported. |
 | `AssetReceipt`, `AssetIssuance`, `AssetDetail`, `PhysicalInventory`, `Subscription`, `ProductReview` | The same, with `organizationPartyId` | Derived: the asset's owner where it is an internal organization, else the facility's owner; the store's organization. |
 | `AssetStandardCost`, `SubscriptionDelivery`, `ProductWorkEffort`, `AssetPaymentMethod`, `ProductCategoryParty`, `ProductGeo`, `ProductDbForm`, `ProductCalculatedInfo`, the five `ProductClass*`, the five `ProductParameter*` | Retire under R2 | Report excluded rows. |
 | `AssetIssuanceParty` | Keep | Preserve source links to issuance and party. |

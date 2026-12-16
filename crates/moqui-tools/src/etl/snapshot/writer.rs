@@ -21,7 +21,7 @@ use moqui_core::transaction::TransactionAttribute;
 use moqui_lib::error::Error;
 use moqui_lib::object::{Value, ValueMap};
 
-use super::{sequences::SEQUENCE, shared::number, Mapping, Target, Write};
+use super::{preferences::COUNTERS, sequences::SEQUENCE, shared::number, Mapping, Target, Write};
 
 /// A mapping field explicitly marked as encrypted must decrypt. Returning an error lets the mapping
 /// quarantine just this row. Never pass undeciphered data to the target encryption layer.
@@ -163,11 +163,48 @@ impl Target for EntityTarget<'_> {
                     ("communication_event_links", "mantle.party.communication.CommunicationEvent") => {
                         &["parentCommEventId", "rootCommEventId"]
                     }
+                    ("shipment_links", "mantle.shipment.Shipment") => {
+                        &["shipWorkEffortId", "receiveWorkEffortId", "assemblyWorkEffortId"]
+                    }
                     _ => &[],
                 };
                 let link = !links.is_empty();
                 // A sequence is only ever raised: the target can have given out ids of its own.
                 let raise = m.entity == SEQUENCE;
+                // an organization's document counters are raised to Java's, as a sequence is, never lowered
+                let counters: &[&str] = if m.name == COUNTERS {
+                    &["invoiceLastNumber", "orderLastNumber", "invoiceLastRestartDate"]
+                } else {
+                    &[]
+                };
+                if !counters.is_empty() {
+                    let mut lookup = facade.find(&m.entity)?.use_cache(false).for_update(true);
+                    for (name, value) in keys.iter().zip(&input.key) {
+                        lookup = lookup.eq(name, value.clone());
+                    }
+                    let mut existing = lookup
+                        .one()?
+                        .ok_or_else(|| Error::new("Original row missing while raising its counters"))?;
+                    let mut changed = false;
+                    for field in counters {
+                        let given = row.get(field).cloned().unwrap_or(Value::Null);
+                        let saved = existing.get(field).cloned().unwrap_or(Value::Null);
+                        let higher = match (&saved, &given) {
+                            (_, Value::Null) => false,
+                            (Value::Null, _) => true,
+                            (Value::Timestamp(a), Value::Timestamp(b)) => b > a,
+                            (a, b) => number(b) > number(a),
+                        };
+                        if higher {
+                            existing.set(*field, given);
+                            changed = true;
+                        }
+                    }
+                    if changed {
+                        existing.update(facade)?;
+                    }
+                    continue;
+                }
                 if link || raise || input.replay {
                     let mut lookup = facade.find(&m.entity)?.use_cache(false).for_update(true);
                     for (name, value) in keys.iter().zip(&input.key) {

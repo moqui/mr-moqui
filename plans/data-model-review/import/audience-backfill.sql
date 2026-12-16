@@ -51,7 +51,7 @@ WITH events AS (
       (SELECT bool_and(client_visible IS NOT DISTINCT FROM 'Y') FROM work_effort_update WHERE communication_event_id=e.id) AS posted
     FROM events e
 ), decisions AS (
-    SELECT id, on_case, on_project, private,
+    SELECT id, kind, status_id, on_case, on_project, private,
       CASE WHEN private OR coalesce(kind,'') IN ('','Comment') THEN false
         WHEN on_case AND kind IN ('Message','StatusUpdate') THEN false
         WHEN on_project AND status_id='CeCancelled' THEN false
@@ -61,9 +61,13 @@ WITH events AS (
         ELSE outside AND kind<>'StatusUpdate' END AS visible
     FROM flags
 )
-UPDATE communication_event e SET audience_enum_id=CASE WHEN visible THEN 'RecExternal' ELSE 'RecInternal' END,
-    audience_review_code=CASE WHEN on_case AND on_project THEN 'shared'
-        WHEN NOT visible AND NOT private THEN 'check_visibility' END
+UPDATE communication_event e SET audience_enum_id=CASE WHEN d.visible THEN 'RecExternal' ELSE 'RecInternal' END,
+    -- the review codes of Request.md "The audience on existing events", as the notes importer writes them (notes.rs)
+    audience_review_code=CASE WHEN d.on_case AND d.on_project THEN 'shared'
+        WHEN d.visible OR d.private THEN NULL
+        WHEN d.on_case THEN CASE WHEN coalesce(d.kind,'')='' THEN 'case' END
+        WHEN d.on_project THEN CASE WHEN d.status_id='CeCancelled' OR coalesce(d.kind,'')<>'Comment' THEN 'project' END
+        ELSE 'participants' END
 FROM decisions d WHERE e.communication_event_id=d.id;
 UPDATE work_effort_update u SET audience_enum_id=coalesce(
     (SELECT audience_enum_id FROM communication_event WHERE communication_event_id=u.communication_event_id),'RecInternal')

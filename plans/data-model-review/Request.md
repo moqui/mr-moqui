@@ -82,7 +82,7 @@ policies). One event is keyed by its time:
 | `ServiceRoute`, `ServiceAssignmentRule`, `ServiceKnowledgeSource` | sequenced ids, the scope as fields | The same form (a source by the longest `pagePathPrefix`, `SupEnt:575-576`). | As is. |
 | `ServiceLevelTarget` | `[serviceLevelTargetId]`, with `serviceLevelPolicyId` and `priorityBandEnumId` | One target per band of a policy row (`targetOf` takes the first, `req/Sla.js:163`). | `[serviceLevelPolicyId, priorityBandEnumId]` would be the honest key; left, since a sequenced id is safe. Its own `fromDate` and `thruDate` repeat its policy row's ("dated with it") and can go. |
 | `ServiceAssignmentCursor` | `[rootRuleId]` | An extension keyed by a rule's first row. | The key is an `assignmentRuleId` under another name: see K3. |
-| `PlanSchedule` | `[planScheduleId]`, once `[organizationPartyId]` | `PlanningRun` is per organization and facility set, so a second schedule for another plant was a key change. | Done (#6): `organizationPartyId` a field. A facility is the schedule's that names it, else of the one that names its nearest parent, else of the one that names none (the rest), so it is in one whatever is moved. `PlanningRunFacility` has every facility a run netted and the run that took it over, so it is in one current plan. |
+| `PlanSchedule` | `[planScheduleId]`, once `[organizationPartyId]` | `PlanningRun` is per organization and facility set, so a second schedule for another plant was a key change. | Done (#6): `organizationPartyId` a field. A facility is the schedule's that names it, else of the one that names its nearest parent, else of the one that names none (the rest), so it is in one whatever is moved. `PlanningRunFacility` has every facility a run netted and the run that took it over, so it is in one current plan. A closed facility (its `closedDate` reached) is planned no more; a run reads the released methods it nets as the plan's own (`Boms.js` `planningExplosion`), so a runner without `METHOD_VIEW` no longer turns another plan's makes into exceptions (December 15). |
 
 ### Key names shared with an unrelated entity (K3)
 
@@ -234,6 +234,21 @@ customers and clients. Fill it once, before any reader changes, for the imported
    `AudExternal` where such a party is not internal.
 5. What no rule settles is `AudInternal` and reported with its record.
 
+**The review codes** (`audienceReviewCode`), one set for the backfill of an existing database
+([audience-backfill.sql](import/audience-backfill.sql)) and the importer of a Java snapshot
+(`crates/moqui-tools/src/etl/snapshot/notes.rs`). An event with no code was settled by a rule.
+
+| Code | Event | Audience given |
+|---|---|---|
+| `shared` | on a case and a project (rule 3), a confidential one too | external only where both rules allow it |
+| `case` | of a case, with no type the case rule reads (rule 1 unsettled) | internal |
+| `project` | of a project, that no client rule proves visible and not a `Comment`, or cancelled (rule 2 unsettled) | internal |
+| `participants` | of neither, with no outside party proven (rules 4 and 5) | internal |
+| `note_flag` | a converted note of a record outside parties read, with no internal flag in Java | internal |
+
+A regression spec holds the backfill to the client's view: `mr-mantle/test/party/AudienceBackfill.spec.js` reads which
+events a customer and a client see, applies the backfill to the same events with their audience cleared, and compares.
+
 `WorkEffortUpdate.clientVisible` is the same fact under another name: whether a status update is for the client
 (`work/ProjectServices.xml:364`, `:2575`, `:2835`). It becomes the audience of the update and of its event.
 
@@ -365,6 +380,24 @@ the permission of a move where the framework has it, and gives one list of flows
 policy, else the default (`Cases:225`), and kept from then on, as `CaseProfile` keeps it. A request that is no case
 has an empty field and the `Default` flow, so a move that only a case flow has is refused for it. `notifyCustomer` is
 dropped unless a reader is written.
+
+Built (December 16): a workflow is a `StatusFlow` with `statusTypeId` `Request` (`CwfDefault` seeded, `save#CaseWorkflow`
+makes one; the `CaseWorkflow` enumeration is gone). `Request` has `status-flow-field="statusFlowId"`, so the engine checks a
+status change in that flow only, `Default` when empty. The framework requires the field to be create-only, so it is set by
+`create#Request` when the request is a case from its start (`SupportCases.js` `caseFlowOf`: submitted and the case rule
+finds its organization; the type's workflow, else the policy's, else `CwfDefault`), never from the caller's parameter; a
+request that becomes a case later keeps the `Default` flow, and `CaseProfile.caseWorkflowId` is the request's flow when it
+has one. Each workflow's `StatusFlowTransition` rows are kept by `syncFlow`, run by every save of a move: its current moves, the
+`Default` flow's moves from every status it has no current move from (the system's own writers fall back per status: a
+customer's reply reopening a resolved case, the end of a customer wait), and every open status to Cancelled (a merge's
+cancel); `transition#Case` still allows a person only the workflow's own moves. The default's rows are seeded beside its
+`CaseTransition` rows. No upgrade converts the old `CaseWorkflow` enumeration rows: MR databases made before this batch are
+disposable (R28), and the Java import has no case workflows (Java has no `CaseProfile`; its requests load with an empty
+`statusFlowId`, the `Default` flow). The labels and
+flags stay on `CaseStatusMapping` and `CaseTransition`, as the flow's extensions under their dated ids and with
+`caseWorkflowId` naming the flow: the natural-key, undated extensions above, `caseWorkflowId` renamed `statusFlowId` and
+`manageRequired` as the transition's `userPermissionId` are not built (a permission on the transition would refuse the
+system's own moves of a case, such as a merge's cancel, and the dated rows keep the history `startRow` gives).
 
 ### Approvals and decisions (M5, Q4, R4)
 
@@ -510,7 +543,10 @@ The rule for `Request.organizationPartyId`:
    out. Decided (#28): empty, with `PeopleCase` holding it as now.
 4. The `OrgInternal` `RequestParty` and `RequirementParty` rows are then a second record of the same fact. Proposed:
    the field is the record and the services stop writing the role rows; the party merge and the visibility rule
-   read the field.
+   read the field. Built: no service writes either row (the request and requirement writers set
+   `organizationPartyId`; `SupportCases.spec.js` and `PurchaseRequests.spec.js` check that no role row is made), the
+   record visibility rule reads `Request.organizationPartyId` and leaves the role rows out, and the party merge refuses
+   a party that owns requests, requirements or work by the field (`PartyMerge.js`).
 5. ETL: a Java request has no `OrgInternal` convention. The field is filled from the store's organization, the
    facility's owner or the project's owner, and stays empty otherwise.
 
