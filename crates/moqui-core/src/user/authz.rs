@@ -446,6 +446,11 @@ fn authorize_own_as(artifact_type: &str, name: &str, action: &str, is_access: bo
 /// whatever mount they came through: the System screens' instance administrator sections under another app's root,
 /// whose inheritable always-allow would answer [`authorize`] for everyone (plans/archive/Admin-Screens-Down.md).
 ///
+/// It is asked with authorization required, whatever a caller disabled (a `disableAuthz()` call, a job, a script's
+/// `disableAuthz()`): a question of the user's own grant has the same answer there, so a deny or no record refuses
+/// (Big-Reviews1 2.4). A job runs as its run-as user, whose grant is asked; a call with no user (a job with none,
+/// `runAsSystem`) has no grant of its own, so only the records of every user (`ALL_USERS`) can allow it.
+///
 /// # Errors
 ///
 /// Returns an error when the user's authorization records cannot be read.
@@ -453,17 +458,15 @@ pub fn permitted_own(artifact_type: &str, name: &str, action: &str) -> Result<bo
     if !context_entered() {
         return Ok(true);
     }
-    let StackAuthz {
-        authz_disabled: disabled,
-        ..
-    } = ExecutionContext::with_current(|ec| ec.stack_authz_state()).unwrap_or(StackAuthz::NO_CONTEXT);
+    // the caller's state comes back when the scope drops, whatever an authorization service run here toggles
+    let _required = ExecutionContext::with_current(ExecutionContext::require_authz);
     let (permitted, _) = is_permitted(
         artifact_type,
         name,
         action,
         &Permit {
             requires_authz: true,
-            authz_disabled: disabled,
+            authz_disabled: false,
             count_tarpit: false,
             is_access: false,
             parameters: None,

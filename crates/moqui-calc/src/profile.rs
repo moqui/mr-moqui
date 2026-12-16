@@ -109,12 +109,10 @@ impl Profile {
             return Err(Error::new(NOT_AVAILABLE));
         }
         let artifact = format!("{PROFILE_PREFIX}{id}");
-        let _required = ExecutionContext::with_current(ExecutionContext::require_authz);
         if !moqui_core::user::permitted_own("AT_SERVICE", &artifact, "view").unwrap_or(false) {
             tracing::info!(profile = id, "Refused a CalcGrid profile");
             return Err(Error::new(NOT_AVAILABLE));
         }
-        drop(_required);
         let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
         let groups = profile_groups(facade, &artifact)?;
         let mut offers = Vec::new();
@@ -167,7 +165,6 @@ impl Profile {
                 .map(|member| field(member, "artifactName"))
                 .collect()
         };
-        let _required = ExecutionContext::with_current(ExecutionContext::require_authz);
         Ok(names
             .into_iter()
             .filter(|artifact| moqui_core::user::permitted_own("AT_SERVICE", artifact, "view").unwrap_or(false))
@@ -350,6 +347,5 @@ impl Drop for Entered {
 /// Whether the caller authors documents (update on [`DOCUMENT_ARTIFACT`]), checked whatever the caller disabled.
 #[must_use]
 pub fn may_author() -> bool {
-    let _required = ExecutionContext::with_current(ExecutionContext::require_authz);
     moqui_core::user::permitted_own("AT_SERVICE", DOCUMENT_ARTIFACT, "update").unwrap_or(false)
 }
