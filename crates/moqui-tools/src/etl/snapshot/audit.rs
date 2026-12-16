@@ -53,8 +53,20 @@ pub(super) const MOVED: &[(&str, &[&str])] = &[
     ("java-aliases", &["screen_path_alias"]),
     ("java-party-facts", &["party_badge_scan", "party_dimension"]),
     ("java-party-points", &["party_geo_point"]),
+    (
+        "java-identifications",
+        &[
+            "party_identification",
+            "asset_identification",
+            "product_identification",
+            "product_other_identification",
+        ],
+    ),
     ("java-classifications", &["party_classification_appl"]),
     ("java-party-contacts", &["party_contact_mech"]),
+    // the contact consent set reads the same rows into PartyConsent; their audit history keeps java-party-contacts' keys
+    // (the first entry of a table is the one the audit translates by)
+    ("java-contact-consent", &["party_contact_mech"]),
     (
         "java-facility-links",
         &["facility_group_member", "facility_contact_mech", "facility_party"],
@@ -163,6 +175,7 @@ pub(super) const MOVED: &[(&str, &[&str])] = &[
             "order_item_work_effort",
         ],
     ),
+    ("java-approvals", &["order_decision", "budget_review"]),
     (
         "java-files",
         &["db_resource", "db_resource_file", "db_resource_file_history"],

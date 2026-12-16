@@ -390,6 +390,18 @@ Mapping to the one model:
   different eligible approver by default. Only explicit policy for the organization may allow an authorized
   assessor to approve their own exception. Record the policy and actors. An absent approver follows M5's
   fallback chain. Never infer a second decision from a legacy `approvedByUserId`.
+  Built: a goodwill decision, or a covered or partial one whose coverage end is set to cover what the lookup found
+  ended, is marked `WarrantyDecision.isException` Y and asks an `Approval` of kind `RqkWarrantyException` on the claim
+  (`Request`), its revision the claim revision and the current decision (`r<claimRevision>:<warrantyDecisionId>`), so a
+  new decision or new evidence asks again and voids an earlier approval. The assessor may ask it whatever their
+  permission; another holder of `WARRANTY_APPROVE` decides it (`decide#WarrantyException`), and the assessor's own is
+  refused (`SELF_APPROVAL`) unless the organization's `ServicePolicy.warrantyExceptionSelfApproval` is Y (the switch
+  beside `orderChangeSelfApproval` and `returnExceptionSelfApproval`, chosen over a rule because the domain's two other
+  separations are kept there; a rule of the kind with `selfApprovalAllowed` Y works as well), when it is approved at
+  once and marked self-approved. The exception takes effect only while its approval holds, read at the action
+  (`link#WarrantyWork`, `check#WarrantyRepair`; the claim's state `exceptionPending` meanwhile). Who approved is read
+  from the decision: `approvedByUserId` is gone. The hook is `Warranty.js` (`WarrantyServices.answer#ApprovalKind`),
+  the notice `WarrantyExceptionApproval`. Evidence: `test/request/SupportWarranty.spec.js`.
 - `ArticleFeedback`'s review is a triage of a report: stays as columns.
 - Purchase requests are decided through the order domain's `PurchaseApprovalDecision` with the request as source
   (`req/PurchaseRequests.js`; not read here).
@@ -609,7 +621,8 @@ Not counted: the files that read `RequestParty` through the views `RequestAndPar
 
 1. Count `RequestParty` assignments by start (K1).
 2. Use external for outside parties of the record and default to internal (R12).
-3. Keep `WarrantyDecision` separate. Require separation by default for goodwill and coverage overrides (#36).
+3. Keep `WarrantyDecision` separate. Require separation by default for goodwill and coverage overrides (#36). Built
+   (kind `RqkWarrantyException`, above).
 4. Set `Request.statusFlowId` when a case opens, and check by it with F9 (R15).
 5. Set the organization once except for confidential cases. Retire only redundant roles (#28).
 6. Retire `WorkRequirementFulfillment` with its writer (`SupplyPlanning.js:1640–1657`) and duplicate

@@ -43,7 +43,6 @@ owner_packages = {
     "budget_item": "mantle.other.budget",
     "budget_item_detail": "mantle.other.budget",
     "budget_party": "mantle.other.budget",
-    "budget_review": "mantle.other.budget",
     "budget_revision": "mantle.other.budget",
     "budget_revision_impact": "mantle.other.budget",
     "budget_scenario_application": "mantle.other.budget",
@@ -100,6 +99,7 @@ if notes:
                            "communication_event_purpose"]}
 assert audit or prices or notes or content or orders or invoices or owners or store or people or business or marketing or len(sys.argv) == 2
 marketing_packages = {
+    "marketing_campaign": "mantle.marketing.campaign",
     "marketing_campaign_party": "mantle.marketing.campaign",
     "contact_list_party": "mantle.marketing.contact",
     "market_segment_party": "mantle.marketing.segment",
@@ -214,7 +214,6 @@ store_parents = """<entity-facade-xml type="install">
 marketing_parents = """<entity-facade-xml type="install">
 <mantle.party.Party partyId="PROOF_ORG" partyTypeEnumId="PtyOrganization"/>
 <mantle.party.Party partyId="PROOF_PARTY" partyTypeEnumId="PtyPerson"/>
-<mantle.marketing.campaign.MarketingCampaign marketingCampaignId="PROOF_CAMPAIGN" organizationPartyId="PROOF_ORG"/>
 <mantle.marketing.contact.ContactList contactListId="PROOF_LIST"/>
 <mantle.marketing.segment.MarketSegment marketSegmentId="PROOF_SEGMENT"/>
 <mantle.marketing.tracking.TrackingCode trackingCodeId="PROOF_CODE"/>
@@ -638,6 +637,8 @@ def load(name):
 
 
 def check_marketing(rows):
+    # the campaign's organization is its field alone, from its MarketingOrganization row, which stays as history (12 #48)
+    assert [r["organization_party_id"] for r in rows["marketing_campaign"]] == ["PROOF_ORG"]
     assert len(rows["marketing_campaign_party"]) == 1
     assert len(rows["tracking_code_visit"]) == 2
     assert len(rows["market_segment_party"]) == 1 and rows["market_segment_party"][0]["from_date"] is None

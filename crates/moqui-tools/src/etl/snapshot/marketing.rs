@@ -15,6 +15,10 @@
 //! Java lists have individual template bindings. Materialize the policy in force after each
 //! change, including a template ending while another stays active. Each source has at most
 //! two boundaries. Exactly one input owns each emitted period. Keep every contributing key.
+//! A campaign's organization is its `organizationPartyId` alone (plans/Data-Model-Review.md 12 #48): the import derives it
+//! from the campaign's MarketingOrganization party rows (the period that starts last), which stay as its history (the
+//! campaign's parties leave the retired role out), and refuses a campaign whose rows name two organizations at once. A campaign with no such row stays unowned,
+//! for adoption.
 
 use super::{
     db, encode,
@@ -35,9 +39,26 @@ const END: &str = "contact_list_email_end";
 const VISIT: &str = "tracking_code_visit";
 const MEMBER: &str = "market_segment_party";
 const POLICY: &str = "mantle.marketing.contact.ContactListPolicy";
+const CAMPAIGN: &str = "marketing_campaign";
+const CAMPAIGN_PARTY: &str = "marketing_campaign_party";
+const ORGANIZATION_ROLE: &str = "MarketingOrganization";
 
 pub(super) fn prepare(target: &dyn Installed) -> (Vec<Mapping>, impl Mapper + '_) {
-    let (mut mappings, links) = periods::marketing(target);
+    let (links_mappings, links) = periods::marketing(target);
+    // the campaigns first: their parties name them
+    let mut mappings = vec![Mapping {
+        name: CAMPAIGN.into(),
+        entity: "mantle.marketing.campaign.MarketingCampaign".into(),
+        role: "primary".into(),
+        table: table(
+            CAMPAIGN,
+            "marketing_campaign_id",
+            "parent_campaign_id status_id campaign_name campaign_summary budgeted_cost actual_cost estimated_cost cost_uom_id
+             from_date thru_date is_active converted_leads expected_response_percent expected_revenue num_sent start_date
+             created_by_user_id last_updated_stamp",
+        ),
+    }];
+    mappings.extend(links_mappings);
     for (name, entity, keys, fields) in [
         (
             MEMBER,
@@ -248,6 +269,59 @@ fn calendar(tx: &rusqlite::Transaction<'_>, list: &str, table: &Table, rows: &[V
     Ok(())
 }
 
+// Each campaign's organization from its MarketingOrganization rows: the party of the period that starts last, an earlier
+// organization's ended period being history; two parties whose periods overlap a conflict. Read whole before the first
+// write, from the frozen source only.
+fn owners(parties: &Table, source: &mut dyn SnapshotSource, journal: &mut Journal, limit: usize) -> Result<(), Error> {
+    let instant = |value: &Value| match value {
+        Value::Timestamp(at) => Some(at.as_microsecond()),
+        _ => None,
+    };
+    let mut found: BTreeMap<String, Vec<(String, i64, i64)>> = BTreeMap::new();
+    let mut pages = Pages::new(parties, limit);
+    while let Some(page) = pages.next(source)? {
+        for row in page {
+            if row["role_type_id"].as_str() != Some(ORGANIZATION_ROLE) {
+                continue;
+            }
+            let (Some(campaign), Some(party)) = (row["marketing_campaign_id"].as_str(), row["party_id"].as_str())
+            else {
+                continue;
+            };
+            let start = instant(&row["from_date"]).unwrap_or(i64::MIN);
+            let end = instant(&row["thru_date"]).unwrap_or(i64::MAX);
+            found
+                .entry(campaign.to_string())
+                .or_default()
+                .push((party.to_string(), start, end));
+        }
+    }
+    let tx = journal.conn.transaction().map_err(db)?;
+    tx.execute_batch(
+        "DROP TABLE IF EXISTS temp.campaign_owners;
+         CREATE TEMP TABLE campaign_owners (campaign TEXT PRIMARY KEY, owner TEXT, conflict INTEGER);",
+    )
+    .map_err(db)?;
+    for (campaign, periods) in found {
+        let overlap = periods.iter().enumerate().any(|(i, (party, start, end))| {
+            periods[i + 1..]
+                .iter()
+                .any(|(other, from, thru)| other != party && start < thru && from < end)
+        });
+        let owner = periods
+            .iter()
+            .max_by_key(|(_, start, end)| (*start, *end))
+            .map(|(party, ..)| party.clone());
+        let (owner, conflict) = if overlap { (None, 1) } else { (owner, 0) };
+        tx.execute(
+            "INSERT INTO campaign_owners VALUES (?,?,?)",
+            params![campaign, owner, conflict],
+        )
+        .map_err(db)?;
+    }
+    tx.commit().map_err(db)
+}
+
 impl<P: Mapper> Mapper for Marketing<'_, P> {
     fn preflight(
         &mut self,
@@ -267,6 +341,9 @@ impl<P: Mapper> Mapper for Marketing<'_, P> {
             .cloned()
             .collect::<Vec<_>>();
         self.links.preflight(&dated, source, journal, limit)?;
+        if let Some(parties) = mappings.iter().find(|m| m.name == CAMPAIGN_PARTY) {
+            owners(&parties.table, source, journal, limit)?;
+        }
         let Some(email) = mappings.iter().find(|m| m.name == EMAIL) else {
             return Ok(());
         };
@@ -329,6 +406,29 @@ impl<P: Mapper> Mapper for Marketing<'_, P> {
         use rusqlite::OptionalExtension;
         let key = m.table.key(row)?;
         match m.name.as_str() {
+            CAMPAIGN => {
+                if !key.iter().all(is_id) {
+                    return Ok(Outcome::Failed("invalid-marketing-key"));
+                }
+                let owner = journal
+                    .conn
+                    .query_row(
+                        "SELECT owner,conflict FROM campaign_owners WHERE campaign=?",
+                        [key[0].as_str().unwrap_or_default()],
+                        |r| Ok((r.get::<_, Option<String>>(0)?, r.get::<_, i64>(1)?)),
+                    )
+                    .optional()
+                    .map_err(db)?;
+                if owner.as_ref().is_some_and(|(_, conflict)| *conflict != 0) {
+                    return Ok(Outcome::Failed("campaign-owner-ambiguous"));
+                }
+                let mut out = project_columns(row);
+                out.insert(
+                    "organizationPartyId".into(),
+                    owner.and_then(|(party, _)| party).map_or(Value::Null, Value::string),
+                );
+                Ok(Outcome::Write { key, row: out })
+            }
             MEMBER | VISIT => {
                 if !(if m.name == MEMBER {
                     key.iter().all(is_id)

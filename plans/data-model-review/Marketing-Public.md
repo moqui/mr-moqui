@@ -203,6 +203,13 @@ and inclusion of one's own posts from the selected mail group. Save or clear eit
 Automatic topic tracking must preserve a mail-only row. Test a watched topic inheriting a weekly category
 digest, a topic opt-out, a reset and a site-wide stop. Keep consent and suppression independent under R11.
 
+Built (December 15): `ForumDeliveryPreference` is merged into `ForumPreference` on the same key, the watch group
+(`watchLevel`) and the email group (`emailMode`, `digestPeriod`, `includeOwn`) each empty until set, resolved on its own
+(`DeliveryWorker.js` `effective`). `setPreferences` saves either group and clears either with `clearWatch` or `clearEmail`;
+a row with both empty stays and inherits both, so its revision never goes back. Automatic tracking adds the level to a
+mail-only topic row. `suppressed` and `optOutAt` are gone: the stop is consent and the block is suppression (§3). The
+forum has no Java source, so there is no import set.
+
 ## 3. Merges
 
 ### Content (M1, Q2)
@@ -266,7 +273,7 @@ What the forum would need from `CommunicationEvent.audienceEnumId`:
 | `ForumMailRoute`, `ForumHeldMail`, `ForumLegacyUrl`, `ForumImportMap`, `SmithyImportMap` | `targetType`, `targetId` | a category, an `issue`, a topic, whatever an import made | The pair for the first three; an import map's target is an importer's own reference and stays, as `*Code` and id. |
 | `ForumPreference`, `ForumDeliveryPreference`, `ForumOptOut` | `scopeType`, `scopeId` | the site, a category (`contactListId`), a topic (`rootCommEventId`) | A scope, in a key: stays a code and an id (K2). |
 | `CampaignAssociation` | `associationKindEnumId`, `sourceId` | a `ContactList`, `MarketSegment`, `ProductStorePromotion` or `FormPublication` | `recordEntityName`, `recordId` filled from the kind, so a list merge finds the row. |
-| `MarketingDecision` | `targetKindEnumId`, `targetId` | a campaign, a send, an automation, a page | The approval model's subject (M5). |
+| `MarketingDecision` | `targetKindEnumId`, `targetId` | a campaign, a send, an automation, a page | The approval model's subject (M5). Built: the entity is gone; each target is an `Approval`'s `recordEntityName`, `recordId`, one kind per entity (below). |
 | `MarketingLeadRule`, `MarketingLeadCapture`, `AutomationSourceEvent` | `sourceKindEnumId`, `sourceId`; `sourceKey` | a `FormPublication`, a `FormSubmission`, a registration | The pair, the kind kept. |
 | `ResourceTrash` (mr-boss extension) | `attachmentRecordEntity`, `attachmentRecordId` | the record a removed file belonged to | `recordEntityName`, `recordId` (above). |
 
@@ -329,6 +336,27 @@ Other decisions in the domain, with a proposal for each:
 So the one approval model takes `MarketingDecision` and nothing else here. The public side shows its limit: an
 approval whose approvers are a site's roles, not an organization's permissions, is outside it.
 
+**What is built** (M5). `MarketingDecision`, its `targetVersionName` extension and the enumerations
+`MarketingDecisionTarget` and `MarketingDecisionType` are gone. Each target is a kind of approval on its own entity:
+`MakCampaign` (`MarketingCampaign`), `MakSend` (`CampaignSend`), `MakAutomation` (`MarketingAutomation`, registered
+reference-only) and `MakPage` (`PublicSitePage`), seeded with `MarketingPolicy`, their topics the ones the domain had.
+`marketing/MarketingApprovals.js` is the adapter and the hook (`CampaignServices.answer#ApprovalKind`): the revision is
+the target's own counter (a page's count of saved versions), a target's authors (every user who wrote it since its last
+approval, as `ApprovalContributor` rows written at each material change, or for a page the wiki's savers since then; with
+the current revision's maker, and the creator until the first approval) are the contributors of every step (the hook's
+`contributorsByPolicy`), the requester is the engine's self, and
+`MarketingPolicy.selfApprovalAllowed` is the kind's self-approval where no rule says otherwise, answered only for a
+campaign and for a send under 500 recipients (counted now), never an automation or a page: the partial refusal stays the
+hook's. The approvers are the holders of `MARKETING_APPROVE` who work for the target's organization (notified), and a
+holder the Marketing service admitted (`mayDecide`). A decision is the engine's (`isSelfApproved` replaces `selfApproval`);
+`recipientCount`, `marketingPolicyId` and `policyFromDate` had no reader and are not kept, so no fact extension was
+needed. A material change calls `recordChanged` (a waiting request superseded, an approved one voided), and a campaign's
+start, a send's release, resume and winner release, and an automation's activation re-evaluate the approval
+(`engine.holds`: a rule added after it asks again). `CampaignSend.releaseDecisionId` and
+`MarketingAutomation.activationDecisionId` name the `ApprovalDecision`. An organization may add `ApprovalPolicy` rows of
+the kinds (a quorum, steps); with none, the kind's default step is one approver. Evidence:
+`test/marketing/MarketingApprovals.spec.js`, `Sends`, `Automations`, `test/public/SitePages.spec.js`.
+
 ### Operation keys (M6)
 
 | Entity | Field | Type | Unique index | How a retry is made safe | Race |
@@ -387,10 +415,35 @@ the ledger lacks for this: the threading headers (a reply's `In-Reply-To` is the
 (`toAddress` is text, so it fits). Cost: 12 service files, 21 tests. The forum's two other direct sends
 (`forum/Forum.js:5168`, `:5785`; `forum/ForumLists.js:973`) were not read.
 
+Built (December 15, R11): the fan-out (`DeliveryWorker.js` `prepare`, `prepareDigest`) writes the in-app notice as
+`ForumDelivery` (now the in-app rows only, `providerId` gone) and queues each member's email on the ledger in the page's
+transaction: sources `MdsrcForumNotice` and `MdsrcForumDigest`, event key `forum:` or `forumDigest:` and the outbox,
+`recordEntityName` `mantle.forum.ForumOutbox`, the site's notice template, the site and no organization, promotional
+with the purpose `PcpForumNotice` sent unless withdrawn (`consentOptOut`). `build#ForumNotice` and `build#ForumDigest` make
+the message at each attempt: the audience again (suppressed when it no longer holds), the verified address (suppressed),
+the settings, host and mounts (an error fails the delivery), a fresh `ForumOptOut` token, the `List-*` headers and the
+thread from the member's earlier delivery of the root and parent post (`providerMessageId`). The ledger records the
+attempt before the hand-off, checks the site stop and every organization's blocks (the forum's own S5 check is gone),
+retries refusals with backoff and keeps an uncertain send for review; the forum's `dispatch` attempts its due mail a site
+at a time in turn, and `run#Deliveries` takes what a missed run left. A site's staff reconcile its mail on the Mail page
+(`resolveDelivery`: a failed one queued again, an uncertain one settled by the provider's evidence). Bounces: a hard bounce
+of a forum mail is the delivery's `MdrHardBounce` receipt; the third to the same address writes a `MessageSuppression` of
+every organization. This is fault S5's accepted rule (SEC-PFS-106: a report is no authenticated sender's word, so one report
+marks its delivery alone), counted by the address the deliveries went to, so a member's old address that bounced never
+blocks the new one. The forum no longer registers a
+mail outcome owner: the ledger owns its attempts. Not built: the `in-app` rows as `NotificationMessage` (they stay
+`ForumDelivery`); retention of the forum's mail rows (the ledger keeps them, as it keeps every source's).
+
 **The legacy list send.** `send#ContactListEmail` (`marketing/ContactListServices.xml:693-910`) mails each member
 through `send#EmailTemplate` outside the ledger and writes a `ContactListCommStatus` row; mr-boss's demo and one spec
 call it (`mr-boss/service/ironstone/comms/ConsentDemoServices.xml:163`, `test/marketing/ContactListSend.spec.js`).
 Section 4.
+
+Built (December 15, #47): nothing writes `ContactListCommStatus`: Marketing's dispatch and its sweep, and the legacy
+`send#ContactListEmail`, whose token per message already holds the list, party, address, event and Message-ID. An
+unsubscribe by Message-ID (`create#UnsubscribeToken`) finds them in the ledger's delivery that went out with it (its
+consent's list and address, its send's event), else in a list send's token (indexed by `messageId`), else in a
+`ContactListCommStatus` row of the Java history, which the entity stays for.
 
 ### Consent and suppression (M9)
 
@@ -413,6 +466,13 @@ A hard bounce writes `MessageSuppression` by destination. An unsubscribe records
 `None` preference and `PartyConsent` withdrawal for forum notifications (R11). Support site and purpose
 as well as narrower scope where applicable. A watch change, reset or narrower preference cannot clear a
 broader withdrawal or a delivery block. Check current authority and suppression immediately before handoff.
+
+Built (December 15): `PartyConsent.siteId` and the purpose `PcpForumNotice`; `get#PartyConsentState` with `siteId` answers a
+site's row for that site only, a global withdrawal winning. A stop of the whole site (the unsubscribe link at or widened to
+the site, the site's email mode None, an erasure) records the member's withdrawal for the site with the scope's `None`; a
+category or topic unsubscribe is the scoped `None` preference alone (the consent row is the site's scope; a narrower stop
+stays a preference). Choosing a mode for the site again records a grant; a narrower mode never lifts the site's stop, and
+nothing in the forum ends a block.
 
 ### The framework's small mechanisms (M8) and other reuse (M9)
 
@@ -443,7 +503,7 @@ names `ContactListParty`, `ContactListEmail`, `ContactListCommStatus`, `MarketSe
 | Tracking: the link | `TrackingCode` (legacy, 10 fields added: organization, site, public code, destination, UTM) | The same entity | It is the record | Still the record. `redirectUrl`, `fromDate`, `thruDate`, `trackableLifetime` are in use; `billableLifetime`, `groupId`, `subgroupId` were not checked. |
 | A message to a list | `send#ContactListEmail` with `ContactListCommStatus` (`marketing/ContactListServices.xml:693-910`) | `CampaignSend`, `CampaignRecipient`, `MessageDelivery` | The new dispatch also writes `ContactListCommStatus` (`marketing/MarketingDispatch.js:729-736`, `:755-790`), so that an unsubscribe by Message-ID finds its list and party (`party/ConsentServices.xml:1341-1347`) | The legacy send goes, or queues deliveries. `ContactListCommStatus` is then a copy of what the delivery holds (`providerMessageId`, the consent list, the recipient and address): history only, the lookup moved to `MessageDelivery`. |
 | A segment's rule | `MarketSegmentClassification`, `MarketSegmentGeo`, `MarketSegmentDimension` (native rule rows) | `MarketSegmentFilter.filterJson` | Both are read and joined in one evaluation (`marketing/MarketingSegments.js:725-786`, `:810-826`) | Both still the record. The native rows are the typed-rows form D3 prefers. |
-| A campaign's organization | The `MarketingOrganization` row of `MarketingCampaignParty` | `MarketingCampaign.organizationPartyId`, "an audit-logged copy" kept equal by the services (`CampaignEnt`; `MarketingCampaigns.js:303`, `:414-435`) | Yes | Use the field (#48). Reconcile existing role periods and preserve source history before retiring that role. |
+| A campaign's organization | The `MarketingOrganization` row of `MarketingCampaignParty` | `MarketingCampaign.organizationPartyId`, "an audit-logged copy" kept equal by the services (`CampaignEnt`; `MarketingCampaigns.js:303`, `:414-435`) | Yes | Use the field (#48). Reconcile existing role periods and preserve source history before retiring that role. Built (December 15): the services and adoption write the field alone; `java-marketing` imports `marketing_campaign` with the field from the organization of its latest period (`campaign-owner-ambiguous` only for overlapping periods of two parties) and keeps the rows as history, which the campaign's parties leave out; a new row of the role is refused (`ROLE_RETIRED`). |
 | A list's templates | `ContactListEmail` by type (subscribe notice, unsubscribe verify and notice, outgoing) | `ContactListPolicy.confirmEmailTemplateId`, `noticeEmailTemplateId` | The unsubscribe path reads the legacy rows (`party/ConsentServices.xml:836`, `:916`), the subscribe path the policy | Move the dated templates to `ContactListPolicy` (#10). Preserve all effective boundaries and update both paths. |
 | A list's public offer | `ContactList.isPublic` | `ContactListPolicy.publicOffer` with a site and an interval; "`isPublic` alone publishes nothing" (`MktExt`) | No | The legacy field is dead for Marketing lists; whether mailboxes read it was not checked. |
 | A campaign's counts | `MarketingCampaign.convertedLeads` (typed `id`), `isActive`, `startDate` | `qualifiedLeadCount`, `numSent` with `summaryDate` | No ("not the legacy id-typed convertedLeads", `MktExt`) | Preserve legacy values and rebuild the summary separately under D4. |
@@ -508,7 +568,7 @@ data (nine data files, 208 rows) and read by `mr-boss/service/ironstone/insights
 
 | Field | Written by | Proposed |
 |---|---|---|
-| `MarketingCampaign.numSent`, `qualifiedLeadCount`, `summaryDate` | Reporting job (`MarketingReports.js:1184–1226`) | Move all three to `MarketingCampaignSummary [marketingCampaignId]`. Rebuild independently and leave the campaign edit stamp untouched. |
+| `MarketingCampaign.numSent`, `qualifiedLeadCount`, `summaryDate` | Reporting job (`MarketingReports.js:1184–1226`) | Move all three to `MarketingCampaignSummary [marketingCampaignId]`. Rebuild independently and leave the campaign edit stamp untouched. Built (December 15): `sentCount`, `qualifiedLeadCount` and `summaryDate` on the summary, the never computed first; the legacy `numSent` stays as source data and is not written. The summary has no organization of its own (a campaign's can change): only the report services read it, after the campaign's scope check. |
 | `MarketingCampaign.actualCost` | "The sum of a campaign's rows, kept by CampaignServices" (`CampaignEnt`, `CampaignCost`) | A running total in the writer's transaction: keep. |
 | `MarketingReportWatermark [watermarkKey]` | The attribution and reporting jobs (`MarketingAttribution.js:347`, `MarketingReports.js:1240`) | A job's own row, keyed by a code-owned name: keep. It is a third "job state" form beside `ForumDigestState` and the cursors on `MarketingAutomation` (`admissionCursorDate`); none is on a row a user edits except the automation's. |
 | `MarketingAutomation.admissionCursorDate` and the like | The admission job | On the automation's row beside its audited definition: a companion row, or left. Low priority. |
@@ -674,7 +734,8 @@ build entity and field names from literals, so a rename there is a search by str
 - **M8.** `ForumJobRun` does not repeat `ServiceJobRun`; three of the domain's tokens are keyed by their hash.
 - **M9.** `MarketingVocabulary` is an organization's view of an enumeration for two of its kinds only. List
   subscriptions already write `PartyConsent`; the forum is the sender that does not.
-- **M5.** `MarketingDecision` holds the request and the decision in one entity, with one step; the public side's
+- **M5.** `MarketingDecision` held the request and the decision in one entity, with one step (now on the one model:
+  kinds `MakCampaign`, `MakSend`, `MakAutomation`, `MakPage`); the public side's
   decisions (a group request, an import's two approvals, an erasure) have a site's roles as approvers and do not fit
   an organization's approval model.
 - **D1.** `PublicSite` has no organization; a site's app mounts target one each. `siteId` behaves as a scope column

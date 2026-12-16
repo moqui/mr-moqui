@@ -1,3 +1,5 @@
+INSERT INTO marketing_campaign (marketing_campaign_id, campaign_name, status_id)
+VALUES ('PROOF_CAMPAIGN', 'Proof campaign', 'MKTG_CAMP_PLANNED');
 INSERT INTO marketing_campaign_party (marketing_campaign_id, party_id, role_type_id, from_date)
 VALUES ('PROOF_CAMPAIGN', 'PROOF_ORG', 'MarketingOrganization', '2024-01-01');
 INSERT INTO contact_list_party (contact_list_id, party_id, from_date, thru_date, status_id)

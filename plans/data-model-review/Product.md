@@ -111,6 +111,17 @@ schedule under the owner lock before changing a boundary. Preserve the pricing d
 | `ProductStoreCategory` | `storeCategoryTypeEnumId` in the key | One category may have several roles in a store. | Goes with the sequenced id above. |
 | `ProductStorePaymentGateway [productStoreId, paymentInstrumentEnumId]`, `ProductStoreShippingGateway [productStoreId, carrierPartyId]`, `ProductStoreShipOption`, `ProductStoreDataDocument [productStoreId, typeEnumId]`, `ProductGlAppl`, `AssetGlAppl`, `ProductFeatureIactn`, `AssetDepreciation [assetId, timePeriodId]` (legacy) | a type or second id | Yes in each; the payment gateway binding is "not dated" on purpose (`entity/product/StoreEntities.xml:284-285`). | Keep. |
 
+Built (December 15): one `ProductIdentification [productIdentificationId]` with `productStoreId`, `marketSegmentId`,
+`parentProductId` and `isOther`. The product's own identifier of a type is its row with `isOther` empty, one per type and
+unscoped (the check of `store#ProductIdentifier`, `Identifiers.js` `own`); every other row, scoped, a further code of the
+type, a slug, or a former value a renumbering keeps for scans, has `isOther` Y. `isOther` is the merge's marker, accepted in review: one unscoped row per type could not
+hold beside the former values and unscoped further codes the port already writes, so the legacy split became a field. The
+REST path creates and changes a row through `store#ProductIdentifier`, so an own row is never scoped
+(`IDENTIFIER_SCOPE_OTHER`). A row keeps its product and type (`IDENTIFIER_TYPE_FIXED`). The service parameter
+`productOtherIdentId` is `productIdentificationId`; `ProductParameterOption.productOtherIdentId` (legacy) keeps its name and
+refers to the merged entity. `delete#Product` removes every identification. `AssetIdentification [assetIdentificationId]`.
+Java's rows import with `java-identifications` (an other one's old id stays in the journal's key map).
+
 `ProductPriceRule`, `ProductStoreShippingRate`, `FixedAssetClass`, `InspectionTemplate` and `ProductStandardCost`
 are match tables with a sequenced id and the dimensions as fields: the right form.
 
@@ -137,6 +148,12 @@ are match tables with a sequenced id and the dimensions as fields: the right for
 | `Asset` | `bookable`, `warrantyThruDate`, `warrantyPartyId` (new, equipment only) | Keep on `Asset` | Maintenance and booking | Three fields; leave. |
 | `ProductBom`, `ProductBomItem` | `legacyImportComplete`, `legacyImportIssuesJson`, `legacyAssocKey` | The ETL's own map, if the ETL does the conversion ([4](#4-parallel-legacy-and-new-models)) | `product/Boms.js:204`, `:334`, `:748-775` | Depends on the BOM decision. |
 | `ProductPrice` | The supplier fields (`quantityIncrement`, `quantityIncluded`, `preferredOrderEnumId`, `supplierRatingTypeEnumId`, `standardLeadTimeDays`, `canDropShip`) and `sourceOrderId`, `sourceOrderItemSeqId` (new) | `SupplierProductPrice [productPriceId]` | Sourcing, awards, planning | Not proposed (legacy, 383 mentions); noted because the two new fields follow the same split. |
+
+Built (December 15): `InventoryCount [physicalInventoryId]` holds the 22 fields (`blindIndicator` stored as `isBlind`, Q9;
+the services keep the parameter), `PhysicalInventoryAndCount` reads a count whole, and `InventoryCounts.js` `writeCount`
+splits a change between the two rows. The extension has no organization of its own: outside the count services it is read
+only through the view, whose `PhysicalInventory` member the organization filters bound, so K5's protection is carried by
+the parent's filter.
 
 ## 3. Merges
 
@@ -198,6 +215,9 @@ As built (December 14): the organization is a field, the author is `createdByUse
 
 The standard cost approval is the one that belongs in `Approval` and `ApprovalDecision`: it already has the policy
 switch and the separation rule. The count review is a step of the count's own workflow and can stay as columns.
+**Built (December 15, R43):** the kind `AakStandardCost` on `ProductStandardCost`, its authors contributors,
+`ProductCatalogSetting.allowCostSelfApproval` its self-approval policy; `approvedByUserId` left the entity
+([Accounting 3.5](Accounting.md#35-approvals-and-decisions-m5-q4)).
 
 ### Operation keys (M6)
 

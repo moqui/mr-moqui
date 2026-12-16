@@ -106,6 +106,14 @@ successor inserted since the form loaded.
 | `OrderItem` | `promisedDate`, `promisedQuantity`, `salesOrderId`, `salesOrderItemSeqId` (purchase lines) | None proposed | 9 Mantle and 5 BOSS service files, 4 PASS screens | Stay: read with the line in every purchase list. |
 | `ShipmentPackageRouteSeg` | 61 fields, 51 legacy, including parallel outbound and return groups | `ShipmentPackageLabel` with a sequenced id per issuance | 47 service mentions in the original inventory | Keep routing, package movement and delivery proof on the segment. Retain `ShippingGatewayRequest` per gateway request. |
 
+Built (December 15): `OrderRecurrence [orderId]` (`one-nofk` to the order and the agreement) with the twelve, their audit
+flags kept; `OrderHeaderAndRecurrence` is a base as the worker and Sales read it. `update#OrderRecur` and Shop's base make
+the row; `get#OrderDisplayInfo` answers it as `orderRecurrence`. The extension has no organization of its own (an order is
+filtered by its seller or buyer): outside the order services it is read only through `OrderHeaderAndRecurrence`, whose
+`OrderHeader` member the organization filters bound, so K5's protection is carried by the order's filter. `java-orders`
+writes a row for each Java header with a cadence on the order that keeps the Java id; a base the import splits by seller
+fails its other orders' recurrence for review (`recurrence_seller_split`).
+
 **Label history.** `Shipping.js:710–730,771–790` clears a refunded outbound label before replacement.
 Changing carriers can also detach a return label without a refund. Keep both facts. Link each issuance
 to its segment, direction, carrier, tracking, cost, gateway ids, files and request history. Use M1 for
@@ -177,6 +185,40 @@ scope by scope, since a narrower row there sets only some values, and putaway ru
 `shipment/CarrierServices.xml:1053`. Left to the product read.
 
 ### Approvals and decisions (M5, Q4)
+
+**Built (December 15)** on `mantle.approval` ([People 3.5, What is built](People.md#what-is-built)); the table below is the
+record of the forms before it. Where the build chose:
+
+- **Purchase.** `PasOrder`, `PasRequest`, `PasAward`, `PasSupplier` and a fifth kind, `PasAgreement` (one kind, one
+  entity): an organization with no `PasAgreement` rule approves its agreements by its `PasOrder` rules (the kind's
+  `ruleKindEnumId`), and one with no rule of either kind by one purchase approver. A rule is an `ApprovalPolicy` with
+  `PurchaseApprovalRule` (category, facility: the most specific rank wins, and both are part of the rule's meaning); a rule's currency fits only its currency, with an amount band or without one; a user
+  is `AprUser`, a group `AprGroup`, else `AprPermission` with `PURCHASE_APPROVE`. With rules in effect none of which fits,
+  the request is refused as a missing policy; a rule's empty self-approval is the buying policy's. A source is asked as
+  itself (`systemRequest`) when it is placed, filed or submitted; its authors (enterer, placers and submitters from the
+  audit log, the authors of its current revision as `ApprovalContributor` rows in place of
+  `OrderHoldReason.changedByUserIds`) are every step's contributors. A revision supersedes a waiting approval and voids an
+  approved one; the gate reads `holds`. `PurchaseApprovalFact` keeps the buying policy row. The supplier's record is its
+  profile row in effect.
+- **Sales.** `SapQuote` and `SapOrder` on the order, bound to `orderRevision`. A rule is an `ApprovalPolicy` with
+  `SalesApprovalRule` (type, discount, floor margin, part of its meaning), all of `sequenceNum` 1, its threshold
+  `fromAmount`. The manual-price rule with no quote rule is the kind's default step. Each rule's contributors are the
+  quote's owner and its own line authors and editors since the last approval, so one person may decide another rule's
+  step. A rule added while an approval waits is asked for at once on the same revision; after a refusal, asking again at
+  the same revision asks only the refused rule and the unmet ones, the other rules' approvals standing (the engine's
+  `reask`); only the requester's `request#QuoteApproval` asks again, and a decision of a refused approval is refused
+  (`REFUSED`), so an approver does not undo a refusal. A permission step goes to its holders who work in the seller as Sales' scope reads it (the hook's `approvers`);
+  a `SALES_ALL_ORGANIZATIONS` approver decides through `mayDecide` without being notified. An order meeting no rule gets its approver's decision recorded (`record`), which keeps the sight
+  the approver had. `SalesApprovalFact` keeps the order status and the evaluation time. `OrderDecision` and
+  `OrderDecisionReason` are gone.
+- **Order change.** `OakOrderChange` on the change request, bound to the proposal's revision, decided until
+  `orderChangeApprovalDays`; the policy's immediate cancel is a recorded `AdsPolicy` decision; `OrderChangeApprovalFact`
+  keeps the order revision and the policy row; apply reads `holds`. Who filed or saved a proposal are contributors
+  (`Request.changeSavedByUserIds` is gone). Deciders are the organization's staff.
+- **Return.** `RakReturnException` with `ReturnExceptionRequest`; `ServicePolicy.returnExceptionSelfApproval` lifts the
+  requester and the enterer, who may otherwise neither approve nor refuse. The rest of `ReturnAuthorizationDecision` is
+  `ReturnEvent` (`RdAuthorized`, `RdCancelled`, `RdRemainderClosed`). A return's credit memo is approved as its
+  organization approves its invoices ([Accounting 3.5](Accounting.md#35-approvals-and-decisions-m5-q4)).
 
 | What | Subject | Revision | Policy and step | Outcome | Who, when, why | No place in the one model |
 |---|---|---|---|---|---|---|

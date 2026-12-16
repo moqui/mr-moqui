@@ -532,12 +532,12 @@ fn every_table_of_the_registry_is_listed_as_moved_or_keeps_its_keys() {
     const KEPT: &str = "sequence_value_item entity_audit_log user_group_member user_group_permission uom_conversion
         product_price_modify product_price_modify_parameter product_price employment_pay_detail
         invoice invoice_item invoice_party order_item_billing shipment_item_source order_content
-        work_effort budget budget_item budget_item_detail budget_party budget_review budget_revision
+        work_effort budget budget_item budget_item_detail budget_party budget_revision
         budget_revision_impact budget_scenario_application tax_statement return_header return_contact_mech return_item
         return_item_billing return_system_message request requirement asset_receipt asset_issuance physical_inventory
         physical_inventory_count asset_detail product_review subscription payment payment_application acctg_trans
         acctg_trans_entry payment_method_trans communication_event communication_event_party request_comm_event
-        work_effort_comm_event order_communication_event communication_event_purpose";
+        work_effort_comm_event order_communication_event communication_event_purpose marketing_campaign";
     let facade = moqui_core::testing::open();
     let folder = Folder::new();
     for def in SETS.iter().filter(|def| def.name != "java-proof") {
