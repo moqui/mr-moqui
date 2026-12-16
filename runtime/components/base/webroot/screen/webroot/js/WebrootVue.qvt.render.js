@@ -1812,7 +1812,7 @@
               ]))
             }
         } },
-        "m-assist-composer": { hash: "b2834bdc", make: function (Vue) {
+        "m-assist-composer": { hash: "1558445b", make: function (Vue) {
             const { toDisplayString: _toDisplayString, openBlock: _openBlock, createElementBlock: _createElementBlock, createCommentVNode: _createCommentVNode, resolveComponent: _resolveComponent, createVNode: _createVNode, renderList: _renderList, Fragment: _Fragment, createTextVNode: _createTextVNode, withCtx: _withCtx, createBlock: _createBlock, createElementVNode: _createElementVNode } = Vue
 
             return function render(_ctx, _cache) {
@@ -4065,7 +4065,7 @@
               ]))
             }
         } },
-        "m-assist-thread": { hash: "3e975478", make: function (Vue) {
+        "m-assist-thread": { hash: "2cc56c76", make: function (Vue) {
             const { resolveComponent: _resolveComponent, createVNode: _createVNode, openBlock: _openBlock, createElementBlock: _createElementBlock, createCommentVNode: _createCommentVNode, toDisplayString: _toDisplayString, renderList: _renderList, Fragment: _Fragment, createTextVNode: _createTextVNode, withCtx: _withCtx, createBlock: _createBlock, createElementVNode: _createElementVNode, withModifiers: _withModifiers, withKeys: _withKeys } = Vue
 
             return function render(_ctx, _cache) {
@@ -4458,7 +4458,7 @@
                                       : _createCommentVNode("", true),
                                     (_ctx.modesOn)
                                       ? (_openBlock(), _createBlock(_component_m_assist_step_mode, {
-                                          key: 2,
+                                          key: 3,
                                           "tool-call-id": row.toolCallId,
                                           approval: _ctx.approvalsByCall[row.toolCallId]
                                         }, null, 8, ["tool-call-id", "approval"]))
