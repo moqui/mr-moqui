@@ -43,6 +43,8 @@ pub struct ContainerInfo {
     pub status: String,
     pub running: bool,
     pub exit_code: Option<i64>,
+    /// The kernel killed a process of it for the memory limit.
+    pub oom_killed: bool,
     /// `starting`, `healthy` or `unhealthy`, when it has a health check.
     pub health: Option<String>,
     /// The id of its image (`sha256:...`), the digest of the image's configuration.
@@ -61,7 +63,7 @@ pub struct VolumeInfo {
     pub labels: BTreeMap<String, String>,
 }
 
-fn string_map(value: &serde_json::Value) -> BTreeMap<String, String> {
+pub(super) fn string_map(value: &serde_json::Value) -> BTreeMap<String, String> {
     value
         .as_object()
         .map(|map| {
@@ -247,6 +249,7 @@ impl DockerHost {
             status: state["Status"].as_str().unwrap_or_default().to_string(),
             running: state["Running"].as_bool().unwrap_or(false),
             exit_code: state["ExitCode"].as_i64(),
+            oom_killed: state["OOMKilled"].as_bool().unwrap_or(false),
             health: state["Health"]["Status"]
                 .as_str()
                 .filter(|health| !health.is_empty())

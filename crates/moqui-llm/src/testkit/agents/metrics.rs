@@ -27,6 +27,23 @@ use serde_json::{json, Value as Json};
 /// Tokens past the baseline by this share are a regression.
 pub const TOKEN_GROWTH: f64 = 0.2;
 
+/// What the calls of one model spent.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct ModelSpend {
+    pub calls: u64,
+    /// Input and output.
+    pub tokens: u64,
+    pub cost: f64,
+}
+
+impl ModelSpend {
+    pub fn add(&mut self, other: &ModelSpend) {
+        self.calls += other.calls;
+        self.tokens += other.tokens;
+        self.cost += other.cost;
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct TaskMetrics {
@@ -47,6 +64,8 @@ pub struct TaskMetrics {
     pub drift: u64,
     /// What the model calls cost at the model's prices (`LlmCall.cost`), in its currency; 0 for a model with none.
     pub cost: f64,
+    /// The tokens and cost by model id, the workers' included.
+    pub models: BTreeMap<String, ModelSpend>,
 }
 
 impl TaskMetrics {
@@ -69,6 +88,9 @@ impl TaskMetrics {
         self.wall_ms += other.wall_ms;
         self.drift += other.drift;
         self.cost += other.cost;
+        for (model, spend) in &other.models {
+            self.models.entry(model.clone()).or_default().add(spend);
+        }
     }
 }
 
@@ -171,6 +193,9 @@ pub struct Summary {
     /// Mean tokens of a task run.
     pub tokens: u64,
     pub totals: TaskMetrics,
+    /// The models of a mix by feature ([`super::Profile::mix`]).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub mix: BTreeMap<String, String>,
     /// The tasks of each role apart (nav, dev, analysis).
     #[serde(default)]
     pub roles: BTreeMap<String, RoleSummary>,
@@ -322,6 +347,16 @@ impl Summary {
                 t.cost / (u64::from(self.tasks_run.max(1)) * runs) as f64
             ));
         }
+        if t.models.len() > 1 {
+            for (model, spend) in &t.models {
+                text.push_str(&format!(
+                    "model {model}: {} calls, {} tokens, cost {:.2}\n",
+                    spend.calls,
+                    group(spend.tokens),
+                    spend.cost
+                ));
+            }
+        }
         if self.roles.len() > 1 {
             for (name, role) in &self.roles {
                 text.push_str(&format!(
@@ -359,10 +394,26 @@ impl Summary {
                 )
             })
             .collect();
-        json!({"profile": self.profile, "runs": self.runs, "passAt1": round(self.pass_at1), "tokens": self.tokens,
+        let mut baseline = json!({"profile": self.profile, "runs": self.runs, "passAt1": round(self.pass_at1), "tokens": self.tokens,
             "wrongCalls": round(self.wrong_call_share()), "invented": self.totals.invented, "cacheHit": round(self.cache_hit),
-            "tasks": tasks})
+            "tasks": tasks});
+        if !self.mix.is_empty() {
+            baseline["mix"] = json!(self.mix);
+        }
+        baseline
     }
+}
+
+/// Why a run of `mix` is not compared with `baseline`: that is of other models under the same name.
+pub fn of_other_models(mix: &BTreeMap<String, String>, baseline: &Json) -> Option<String> {
+    let of = baseline.get("mix").cloned().unwrap_or_else(|| json!({}));
+    (of != json!(mix)).then(|| {
+        format!(
+            "it is of other models ({of}) than these ({}); give them another --mix-name, or write it anew with \
+             --write-baseline",
+            json!(mix)
+        )
+    })
 }
 
 /// The regressions of `summary` against `baseline` (a baseline file's JSON): a task, or the suite, with lower success,

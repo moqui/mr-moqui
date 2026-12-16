@@ -1548,6 +1548,14 @@ mod cluster {
         !postmaster_live(data_dir)
     }
 
+    /// [`stop_postmaster`] of a postmaster this process owns, cleanly, as its cluster's drop does: for a process that
+    /// ends by a signal. One another process owns keeps running.
+    pub fn stop_own_postmaster(data_dir: &Path, install_dir: &Path) {
+        if owner_of(data_dir) == Some(Owner::this_image()) && stop_postmaster(data_dir, install_dir, "fast") {
+            remove_owner(data_dir);
+        }
+    }
+
     /// `CREATE_NEW_PROCESS_GROUP`. Ctrl-C in this console does not reach the child. Not `DETACHED_PROCESS`,
     /// `CREATE_NO_WINDOW`, or `CREATE_NEW_CONSOLE`: `pg_ctl` shares this console, which it needs to signal the
     /// postmaster, and a new console enables Ctrl-C again.
@@ -1810,7 +1818,7 @@ mod cluster {
 #[cfg(all(feature = "embedded-postgres", unix))]
 pub use cluster::remove_scratch_socket;
 #[cfg(feature = "embedded-postgres")]
-pub use cluster::{archive, process_live, stop_postmaster, unpack_install};
+pub use cluster::{archive, process_live, stop_own_postmaster, stop_postmaster, unpack_install};
 #[cfg(feature = "embedded-postgres")]
 pub use cluster::{
     database_dump_path, load_save, load_save_with, save_db, save_db_to, shared_install_dir, sibling_dumps, ClusterRole,

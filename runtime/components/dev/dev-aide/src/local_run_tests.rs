@@ -14,12 +14,12 @@
 
 use std::path::Path;
 
-#[cfg(unix)]
-use super::{copy_tree, TreeCopy};
 use super::{
-    digest, digest_refusal, engine_sockets, image_refusal, image_run, jobs_of, pick, quoted, script, script_in,
-    valid_run_name, with_time_limit, ImageLimits, Place, LABEL_ROOT, LABEL_USER,
+    digest, digest_refusal, image_refusal, image_run, jobs_of, pick, quoted, script, script_in, valid_run_name,
+    with_time_limit, ImageLimits, Place, LABEL_ROOT, LABEL_USER,
 };
+#[cfg(unix)]
+use crate::container_run::tree::{tests::git_in, TreeCopy};
 
 const LIMITS: ImageLimits = ImageLimits {
     memory_mb: 2048,
@@ -143,6 +143,7 @@ fn in_the_image_the_same_steps_run_from_the_mounted_tree() {
     let run = image_run(
         unit,
         &tree,
+        &tree,
         "EX_ANN",
         "my-site",
         "moqui-devaide-dev-abc123",
@@ -155,7 +156,10 @@ fn in_the_image_the_same_steps_run_from_the_mounted_tree() {
     assert_eq!(run.image, "moqui-build");
     assert_eq!(run.command[..2], ["sh".to_string(), "-c".to_string()]);
     assert_eq!(run.command[2], text);
-    assert_eq!(run.tree, tree);
+    assert!(run.pull && run.chromium_seccomp.is_none());
+    assert_eq!(run.mounts.len(), 1);
+    assert_eq!(run.mounts[0].source, tree);
+    assert_eq!(run.mounts[0].target, "/workspace");
     let label = |name: &str| {
         run.labels
             .iter()
@@ -173,71 +177,20 @@ fn in_the_image_the_same_steps_run_from_the_mounted_tree() {
     );
 }
 
-/// The engine is looked for where Docker and Podman put their sockets, DOCKER_HOST's first; a run is named only as a
-/// local run's container is.
+/// A run is named only as a local run's container is.
 #[test]
-fn the_engine_is_found_by_its_socket_and_a_run_by_its_name() {
-    let sockets = engine_sockets(
-        Some("unix:///home/ann/.docker/run/docker.sock"),
-        Some("/run/user/1000"),
-        Some(1000),
-    );
-    let sockets: Vec<String> = sockets.iter().map(|path| path.display().to_string()).collect();
-    assert_eq!(
-        sockets,
-        [
-            "/home/ann/.docker/run/docker.sock",
-            "/var/run/docker.sock",
-            "/run/user/1000/podman/podman.sock",
-            "/run/podman/podman.sock"
-        ]
-    );
-    let plain = engine_sockets(Some("tcp://10.0.0.2:2375"), None, None);
-    assert_eq!(
-        plain[0],
-        Path::new("/var/run/docker.sock"),
-        "only a unix socket of DOCKER_HOST"
-    );
+fn a_run_is_known_by_its_name() {
     assert!(valid_run_name("moqui-devaide-team.example.com-a1b2c3"));
     for bad in [
         "moqui-devaide-",
         "moqui-ci-x-1",
+        "moqui-agent-x-1",
         "moqui-devaide-a/../b",
         "moqui-devaide-a?b",
         "other",
     ] {
         assert!(!valid_run_name(bad), "{bad}");
     }
-}
-
-/// git in `dir`, isolated from the desktop's config and credential helpers.
-#[cfg(unix)]
-fn git_in(dir: &Path, args: &[&str]) -> String {
-    let out = std::process::Command::new("git")
-        .args([
-            "-c",
-            "credential.helper=",
-            "-c",
-            "user.name=Test",
-            "-c",
-            "user.email=test@example.com",
-        ])
-        .args(args)
-        .current_dir(dir)
-        .env("GIT_CONFIG_GLOBAL", "/dev/null")
-        .env("GIT_CONFIG_NOSYSTEM", "1")
-        .env("GIT_TERMINAL_PROMPT", "0")
-        .env("GIT_ASKPASS", "false")
-        .env("SSH_ASKPASS", "false")
-        .env_remove("XDG_CONFIG_HOME")
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "git {args:?}: {}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    String::from_utf8_lossy(&out.stdout).into_owned()
 }
 
 /// Every path under `dir` (no link followed) with a file's text: what a run must leave as it was.
@@ -316,9 +269,9 @@ fn in_a_real_engine_a_job_runs_on_a_copy_of_the_tree() {
         .filter(|path| !path.is_empty())
         .map(str::to_string)
         .collect();
-    let copy = TreeCopy(base.join("copy"));
-    copy_tree(&tree, &listed, &copy.0, LIMITS.copy_bytes).unwrap();
-    assert!(std::fs::symlink_metadata(copy.0.join("rootlink"))
+    let mut copy = TreeCopy::new(base.join("copy"), LIMITS.copy_bytes, "local-run-copy-mb").unwrap();
+    copy.add(&tree, listed.iter().map(String::as_str), "").unwrap();
+    assert!(std::fs::symlink_metadata(copy.dir.join("rootlink"))
         .unwrap()
         .file_type()
         .is_symlink());
@@ -327,7 +280,8 @@ fn in_a_real_engine_a_job_runs_on_a_copy_of_the_tree() {
     let name = format!("moqui-devaide-test-{}", std::process::id());
     let run = image_run(
         job,
-        &copy.0,
+        &copy.dir,
+        &base,
         "EX_TEST",
         "test",
         &name,
@@ -335,7 +289,7 @@ fn in_a_real_engine_a_job_runs_on_a_copy_of_the_tree() {
         &LIMITS,
         false,
     );
-    let id = moqui_git::ci::driver::docker::start_local(&host, &run, &hardening).unwrap();
+    let id = moqui_git::ci::driver::docker::start_local(&host, &run, &hardening, &|| false).unwrap();
     let started = std::time::Instant::now();
     let info = loop {
         let info = host.inspect(&id).unwrap().unwrap();
@@ -350,7 +304,7 @@ fn in_a_real_engine_a_job_runs_on_a_copy_of_the_tree() {
     };
     let log = host.logs(&id, 200).unwrap();
     host.remove(&id).unwrap();
-    let copy_path = copy.0.clone();
+    let copy_path = copy.dir.clone();
     drop(copy);
     let after = snapshot(&tree);
     let escaped = Path::new(&escape).exists();
@@ -375,66 +329,6 @@ fn in_a_real_engine_a_job_runs_on_a_copy_of_the_tree() {
     assert_eq!(after, before, "the working tree is as it was");
     assert!(!escaped, "a write through a link to / stays in the container");
     assert!(!copy_path.exists(), "the copy is deleted");
-}
-
-/// A working tree's copy has the files git lists and nothing else: no `.git` part, no path through a link out of the
-/// tree, a link as a link, no directory; one over its size is refused, and the copy goes when it is dropped.
-#[cfg(unix)]
-#[test]
-fn a_runs_copy_has_the_files_git_sees_and_no_git() {
-    let base = std::env::temp_dir().join(format!("dev-aide-copy-{}", std::process::id()));
-    let tree = base.join("site");
-    let outside = base.join("outside");
-    for dir in [
-        tree.join(".git"),
-        tree.join("sub"),
-        tree.join("module"),
-        outside.clone(),
-    ] {
-        std::fs::create_dir_all(dir).unwrap();
-    }
-    std::fs::write(tree.join("a.txt"), "a\n").unwrap();
-    std::fs::write(tree.join(".git/config"), "[core]\n").unwrap();
-    std::fs::write(tree.join("sub/.git"), "gitdir: x\n").unwrap();
-    std::fs::write(tree.join("sub/b.txt"), "b\n").unwrap();
-    std::fs::write(outside.join("x"), "outside\n").unwrap();
-    std::os::unix::fs::symlink("/", tree.join("rootlink")).unwrap();
-    std::os::unix::fs::symlink(&outside, tree.join("linkdir")).unwrap();
-    let listed: Vec<String> = [
-        "a.txt",
-        ".git/config",
-        "sub/.git",
-        "sub/b.txt",
-        "rootlink",
-        "linkdir/x",
-        "module",
-        "../a.txt",
-    ]
-    .iter()
-    .map(|path| (*path).to_string())
-    .collect();
-    let copy = TreeCopy(base.join("copy"));
-    let copied = copy_tree(&tree, &listed, &copy.0, 1024).unwrap();
-    assert_eq!(copied, 4);
-    let mut found = snapshot(&copy.0);
-    found.sort();
-    assert_eq!(
-        found,
-        [
-            ("a.txt".to_string(), "a\n".to_string()),
-            ("rootlink".to_string(), "-> /".to_string()),
-            ("sub".to_string(), String::new()),
-            ("sub/b.txt".to_string(), "b\n".to_string()),
-        ]
-    );
-    let path = copy.0.clone();
-    drop(copy);
-    assert!(!path.exists(), "dropped, the copy is gone");
-    let small = TreeCopy(base.join("small"));
-    let refused = copy_tree(&tree, &listed, &small.0, 2).unwrap_err();
-    assert!(refused.contains("local-run-copy-mb"), "{refused}");
-    drop(small);
-    let _ = std::fs::remove_dir_all(&base);
 }
 
 /// A run in the image needs TERMINAL_HOST, a root the run may write, and never copies a tree that holds the runtime; a
@@ -466,6 +360,7 @@ fn a_run_in_the_image_is_refused_a_tree_it_may_not_write() {
     let run = image_run(
         unit,
         &elsewhere,
+        &runtime,
         "EX_ANN",
         "my-site",
         "moqui-devaide-x-1",
@@ -477,6 +372,7 @@ fn a_run_in_the_image_is_refused_a_tree_it_may_not_write() {
     let plain = image_run(
         unit,
         &site,
+        &runtime,
         "EX_ANN",
         "site",
         "moqui-devaide-x-2",
@@ -498,7 +394,7 @@ fn a_run_in_the_image_stops_itself_past_its_time() {
     assert_eq!(lines.next(), Some("#!/bin/sh"));
     let watchdog = lines.next().unwrap();
     assert!(
-        watchdog.starts_with("( sleep 3600;") && watchdog.ends_with("kill -TERM -1 ) &"),
+        watchdog.starts_with("( sleep 3600;") && watchdog.ends_with("kill -TERM -1; sleep 5; kill -KILL -1 ) &"),
         "{watchdog}"
     );
     assert!(text.ends_with("exit \"$moqui_status\"\n"), "{text}");

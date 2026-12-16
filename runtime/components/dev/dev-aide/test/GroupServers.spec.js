@@ -103,6 +103,8 @@ feature("Settings shows the group servers and the plan of one", {
         page.output.includes("Task apps") && page.output.includes("Spec Render Tracker")
         page.output.includes("Remove the task app Spec Render Tracker?")
         page.output.includes("Add task app")
+        // and whether agents' runs have a container here
+        page.output.includes("Container for agents") && page.output.includes("Check the image")
     }
 })
 

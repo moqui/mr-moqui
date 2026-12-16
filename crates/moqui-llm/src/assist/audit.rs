@@ -331,6 +331,20 @@ fn run_view(facade: &EntityFacade, run_id: &str, reason: &str, extra: &[String])
     out.insert("audited".to_string(), Value::Bool(audited));
     let steps = list(facade, "moqui.agent.AgentRunStep", "agentRunId", run_id, &["stepSeq"])?;
     out.insert("stepList".to_string(), Value::List(steps.iter().map(row_map).collect()));
+    let spent = run::spend::by_model(facade, run_id)?;
+    let spent = spent.iter().map(|(model, spend)| {
+        let count = |value: u64| Value::I64(i64::try_from(value).unwrap_or(i64::MAX));
+        let fields = [
+            ("modelId".to_string(), Value::string(model)),
+            ("calls".to_string(), count(spend.calls)),
+            ("inputTokens".to_string(), count(spend.input)),
+            ("cachedInputTokens".to_string(), count(spend.cached)),
+            ("outputTokens".to_string(), count(spend.output)),
+            ("cost".to_string(), Value::Decimal(spend.cost)),
+        ];
+        Value::Map(fields.into_iter().collect())
+    });
+    out.insert("spendList".to_string(), Value::List(spent.collect()));
     let calls = list(
         facade,
         run::TOOL_CALL,

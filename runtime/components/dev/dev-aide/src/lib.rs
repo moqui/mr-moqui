@@ -29,6 +29,7 @@ mod buffers;
 mod changeset;
 mod coedit;
 pub mod confine;
+mod container_run;
 mod data_load;
 mod dbform;
 mod docs;
@@ -96,6 +97,7 @@ fn register(registry: &mut NativeRegistry) -> Result<(), Error> {
     hosting::register(registry)?;
     worktree::register(registry)?;
     local_run::register(registry)?;
+    container_run::register(registry)?;
     rebuild::register(registry)?;
     overview::register(registry)?;
     tasks::register(registry)

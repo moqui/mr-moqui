@@ -28,6 +28,7 @@
 //! keeps the default [`PdfEngine::preview`], which reports that previews are not supported.
 
 use std::borrow::Cow;
+use std::cell::RefCell;
 use std::collections::HashSet;
 use std::sync::{Arc, OnceLock, RwLock};
 
@@ -48,6 +49,11 @@ pub trait PdfEngine: Send + Sync {
     ///
     /// Returns an error when the browser fails, exits, or the render passes its timeout.
     fn render(&self, html_print_document: &str) -> Result<Vec<u8>, Error>;
+
+    /// Whether its browser runs or may start: false once a start failed. The default takes an engine as able.
+    fn able(&self) -> bool {
+        true
+    }
 
     /// Capture a completed self-contained HTML report as PNG under the same isolation as PDF.
     fn render_png(&self, _html_document: &str) -> Result<Vec<u8>, Error> {
@@ -201,6 +207,63 @@ pub fn remove_pdf_engine(engine: Option<&Arc<dyn PdfEngine>>) {
     }
 }
 
+thread_local! {
+    /// The data file whose service this thread runs ([`loading`]).
+    static LOADING: RefCell<Option<String>> = const { RefCell::new(None) };
+}
+
+/// This thread runs a service of the data file at `location`, until the guard is dropped.
+pub(crate) fn loading(location: &str) -> impl Drop {
+    struct Loading(Option<String>);
+    impl Drop for Loading {
+        fn drop(&mut self) {
+            LOADING.with(|loading| *loading.borrow_mut() = self.0.take());
+        }
+    }
+    Loading(LOADING.with(|loading| loading.borrow_mut().replace(location.to_string())))
+}
+
+/// What a document is when no browser can print it: `err`, or in the load of a demo data file [`blank_pdf`].
+fn not_printed(err: Error) -> Result<Vec<u8>, Error> {
+    let demo = LOADING.with(|loading| loading.borrow().clone()).filter(|location| {
+        let path = ExecutionContext::with_current(|ec| {
+            let reference = ec.factory().resource().get(location).ok()?;
+            reference.file_path().map(std::path::Path::to_path_buf)
+        });
+        path.flatten()
+            .is_some_and(|path| crate::entity::load_feed::data_types_of(&path).iter().any(|kind| kind == "demo"))
+    });
+    let Some(location) = demo else {
+        return Err(err);
+    };
+    tracing::error!("A document of the demo data of {location} was not printed, a blank page stands for it: {err}");
+    Ok(blank_pdf())
+}
+
+/// A PDF of one page that says it was not printed.
+fn blank_pdf() -> Vec<u8> {
+    let text = "BT /F1 12 Tf 72 720 Td (Not printed: this server had no browser to print with) Tj ET";
+    let objects = [
+        "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_string(),
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>"
+            .to_string(),
+        format!("<< /Length {} >>\nstream\n{text}\nendstream", text.len()),
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_string(),
+    ];
+    let mut pdf = String::from("%PDF-1.4\n");
+    let mut table = String::from("0000000000 65535 f \n");
+    for (index, object) in objects.iter().enumerate() {
+        table.push_str(&format!("{:010} 00000 n \n", pdf.len()));
+        pdf.push_str(&format!("{} 0 obj\n{object}\nendobj\n", index + 1));
+    }
+    let (count, at) = (objects.len() + 1, pdf.len());
+    pdf.push_str(&format!(
+        "xref\n0 {count}\n{table}trailer\n<< /Size {count} /Root 1 0 R >>\nstartxref\n{at}\n%%EOF\n"
+    ));
+    pdf.into_bytes()
+}
+
 /// The PDF renderer: the installed engine.
 pub struct PdfRenderer;
 
@@ -223,14 +286,23 @@ impl PdfRenderer {
     ///
     /// # Errors
     ///
-    /// Returns [`PDF_UNAVAILABLE`] (or the installed reason) when there is no engine, else the engine's error.
+    /// Returns [`PDF_UNAVAILABLE`] (or the installed reason) when there is no engine, else the engine's error. Not in the
+    /// load of a demo data file ([`loading`]) on a machine with no browser able to start: that logs an error and has a page
+    /// that says so, so the rest of the file's rows are there.
     pub fn render(html_print_document: &str) -> Result<Vec<u8>, Error> {
         let engine = match &*read(slot()) {
-            Some(Installed::Engine(engine)) => Arc::clone(engine),
-            Some(Installed::Unavailable(reason)) => return Err(Error::new(reason.clone())),
-            None => return Err(Error::new(PDF_UNAVAILABLE)),
+            Some(Installed::Engine(engine)) => Ok(Arc::clone(engine)),
+            Some(Installed::Unavailable(reason)) => Err(Error::new(reason.clone())),
+            None => Err(Error::new(PDF_UNAVAILABLE)),
         };
-        engine.render(&inline_images(&inline_print_fonts(html_print_document)))
+        let engine = match engine {
+            Ok(engine) => engine,
+            Err(err) => return not_printed(err),
+        };
+        match engine.render(&inline_images(&inline_print_fonts(html_print_document))) {
+            Err(err) if !engine.able() => not_printed(err),
+            rendered => rendered,
+        }
     }
 
     /// A preview of `pdf` from the installed engine: page 1 drawn to fit `max_size` pixels when `image` is set, and up

@@ -258,7 +258,7 @@
         const last = turns[turns.length - 1] || {};
         const all = (key) => turns.reduce((list, turn) => list.concat(turn[key] || []), []);
         return Object.assign({}, last, { calls: all("calls"), held: all("held"), questions: all("questions"),
-            invented: all("invented"), turns });
+            invented: all("invented"), runs: all("runs"), turns });
     };
 
     A.check = (index, observedJson) => {

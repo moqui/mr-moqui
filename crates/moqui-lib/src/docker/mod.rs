@@ -92,6 +92,16 @@ pub struct Listed {
     pub created: i64,
 }
 
+/// What the host says of an image.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ImageInfo {
+    /// The digest of its configuration (`sha256:...`).
+    pub id: String,
+    /// The paths it declares as a `VOLUME`.
+    pub volumes: Vec<String>,
+    pub labels: BTreeMap<String, String>,
+}
+
 /// What `POST /containers/create` answered.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Created {
@@ -197,6 +207,13 @@ impl DockerHost {
         }
     }
 
+    /// [`Self::unix`] for a socket whose engine is known, which is not asked then.
+    pub fn unix_of(socket: impl Into<std::path::PathBuf>, engine: Engine) -> Self {
+        let host = Self::unix(socket);
+        let _ = host.engine.set(engine);
+        host
+    }
+
     /// Which engine serves this host: Podman when `GET /version` names the component "Podman Engine", else Docker.
     /// Asked once.
     ///
@@ -290,14 +307,12 @@ impl DockerHost {
         Ok(())
     }
 
-    /// The paths image `image` declares as a `VOLUME` (`GET /images/{name}/json`, its `Config.Volumes`), where the
-    /// engine makes an anonymous volume on the host's disk unless the container mounts something there. `None` when
-    /// the host does not have the image.
+    /// What the host says of image `image` (`GET /images/{name}/json`); `None` when it does not have it.
     ///
     /// # Errors
     ///
     /// When the host refuses the inspection for another reason.
-    pub fn image_volumes(&self, image: &str) -> Result<Option<Vec<String>>, Error> {
+    pub fn image(&self, image: &str) -> Result<Option<ImageInfo>, Error> {
         let response = self.send(
             Method::Get,
             &format!("/images/{}/json", encode(image)),
@@ -312,12 +327,24 @@ impl DockerHost {
         }
         let inspected = serde_json::from_str::<serde_json::Value>(response.body())
             .map_err(|err| Error::new(format!("inspecting image {image}: the answer is not JSON: {err}")))?;
-        Ok(Some(
-            inspected["Config"]["Volumes"]
+        Ok(Some(ImageInfo {
+            id: inspected["Id"].as_str().unwrap_or_default().to_string(),
+            volumes: inspected["Config"]["Volumes"]
                 .as_object()
                 .map(|volumes| volumes.keys().cloned().collect())
                 .unwrap_or_default(),
-        ))
+            labels: container::string_map(&inspected["Config"]["Labels"]),
+        }))
+    }
+
+    /// The paths image `image` declares as a `VOLUME`, where the engine makes an anonymous volume on the host's disk
+    /// unless the container mounts something there. `None` when the host does not have the image.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::image`].
+    pub fn image_volumes(&self, image: &str) -> Result<Option<Vec<String>>, Error> {
+        Ok(self.image(image)?.map(|image| image.volumes))
     }
 
     /// One `POST /containers/create` of `body` as the container `name`.

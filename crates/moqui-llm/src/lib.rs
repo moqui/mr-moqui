@@ -41,6 +41,7 @@ pub mod constitution;
 pub mod conversation;
 pub mod embed;
 pub mod facts;
+pub mod feedback;
 pub mod gateway;
 pub mod images;
 pub mod json_mode;
@@ -55,7 +56,6 @@ pub mod provider;
 pub mod registry;
 pub mod remote;
 pub mod remote_member;
-pub mod feedback;
 pub mod retention;
 pub mod run;
 pub mod screen;
@@ -69,8 +69,8 @@ pub mod task_file;
 pub mod testkit;
 pub mod tokens;
 pub mod tools;
-pub mod turns;
 pub mod trigger;
+pub mod turns;
 pub mod ui;
 pub mod usage;
 pub mod window;
@@ -175,7 +175,8 @@ impl LlmFacade {
         }
     }
 
-    /// Where a call for `want` goes.
+    /// Where a call for `want` goes. One made for an agent's run (a service its tool calls, its words embedded for a
+    /// search) keeps to local endpoints when the run does, its manager's rule included ([`run::model::run_keeps_local`]).
     ///
     /// # Errors
     ///
@@ -184,7 +185,13 @@ impl LlmFacade {
         if !self.conf.enabled {
             return Err(Error::new("the llm-facade is disabled"));
         }
-        self.registry(facade).resolve(want)
+        let registry = self.registry(facade);
+        let local_only = want.local_only
+            || run::model::context_run().is_some_and(|run_id| run::model::run_keeps_local(&registry, facade, &run_id));
+        registry.resolve(&Want {
+            local_only,
+            ..want.clone()
+        })
     }
 
     /// The model bound to `feature`, else its fallback.
@@ -228,6 +235,24 @@ impl LlmFacade {
         self.run_complete(facade, ask, prepared, None, None)
     }
 
+    /// [`Self::complete`] on the feature's binding, else (none, or one whose model cannot take a call) on the request's
+    /// tier. What the feature keeps to holds for that too: a feature bound as local only gets a local model or none.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::complete`], naming both reasons.
+    pub fn complete_or_by_tier(&self, facade: &EntityFacade, ask: &CompleteRequest) -> Result<Completion, Error> {
+        self.complete(facade, ask).or_else(|first| {
+            let by_tier = CompleteRequest {
+                feature: None,
+                local_only: self.registry(facade).local_only(ask.feature.as_deref(), ask.local_only),
+                ..ask.clone()
+            };
+            self.complete(facade, &by_tier)
+                .map_err(|second| Error::new(format!("{first}; by tier: {second}")))
+        })
+    }
+
     /// The checks and the request of a [`Self::complete`], before the model is called: the user, the model, the quota
     /// and the schema. [`Self::run_complete`] makes the call. Apart, so a caller that runs code while the text comes in
     /// (`ec.llm.stream`) can make these reads, which may run nested scripts, in a step of their own.
@@ -243,7 +268,7 @@ impl LlmFacade {
                 feature: ask.feature.as_deref(),
                 tier: ask.tier,
                 reasoning: ask.reasoning,
-                local_only: false,
+                local_only: ask.local_only,
             },
         )?;
         let mut request = ModelRequest {
@@ -461,6 +486,8 @@ pub struct CompleteRequest {
     pub model: Option<String>,
     pub feature: Option<String>,
     pub tier: Option<Tier>,
+    /// Only endpoints marked local take the call, whatever the feature's binding says.
+    pub local_only: bool,
     pub system: Option<String>,
     pub prompt: Option<String>,
     /// Earlier messages, before the prompt.
@@ -489,6 +516,7 @@ impl Default for CompleteRequest {
             model: None,
             feature: None,
             tier: None,
+            local_only: false,
             system: None,
             prompt: None,
             messages: Vec::new(),
