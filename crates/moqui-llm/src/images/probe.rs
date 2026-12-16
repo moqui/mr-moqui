@@ -27,9 +27,12 @@ const PICTURE: &[u8] = include_bytes!("probe.png");
 const WORD: &str = "harbor";
 const NUMBER: &str = "47";
 
-/// Why `target` is not asked: the built-in engine takes no images yet, which is no verdict on the model.
-pub fn not_asked(target: &Target) -> Option<&'static str> {
-    (target.endpoint.protocol == ProtocolId::Local).then_some("the built-in engine takes no images yet")
+/// Why `target` is not asked: a model on the built-in engine that sees none now (its vision file is not here, or is
+/// turned off), which is no verdict on the model.
+pub fn not_asked(target: &Target) -> Option<String> {
+    (target.endpoint.protocol == ProtocolId::Local)
+        .then(|| crate::local::blind(target))
+        .flatten()
 }
 
 /// The request: the picture itself, stored nowhere.

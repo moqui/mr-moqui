@@ -614,6 +614,7 @@ pub(super) fn get(_parameters: &Parameters, facade: &EntityFacade) -> Out {
             ("filesText", Value::string(here.files_text(&entry.id))),
         ];
         fields.extend(fit_fields(fit.as_ref()));
+        fields.extend(vision_fields(&here, entry));
         catalog_list.push(map(fields));
     }
     for row in all_rows.iter().filter(|row| row.is_hand()) {
@@ -913,6 +914,38 @@ pub(super) fn confirm(parameters: &Parameters, facade: &EntityFacade) -> Out {
     ]))
 }
 
+/// A catalog model's vision tower on its row: `visionText` (its size and how it stands; empty for a model with none) and
+/// `canDownloadVision`, offered once the model itself is here.
+fn vision_fields(here: &Here, entry: &CatalogEntry) -> [(&'static str, Value); 3] {
+    let tower = entry.of_vision();
+    let size = tower
+        .as_ref()
+        .map(|tower| size_text(tower.download_bytes()))
+        .unwrap_or_default();
+    let engine = here.engine.as_ref().ok();
+    let fetch = engine.and_then(|engine| engine.fetch_state(&engine::vision_key(&entry.id)));
+    let (text, offered) = match tower.as_ref().map(|tower| (here.store.status(tower), fetch)) {
+        None => (String::new(), false),
+        Some((Status::Present, _)) => ("Sees images".to_string(), false),
+        Some((_, Some(FetchState::Running(progress)))) => {
+            let percent = progress.map_or(0, |p| p.done.saturating_mul(100).checked_div(p.total).unwrap_or(0));
+            (format!("Its vision file is downloading ({percent}% of {size})"), false)
+        }
+        Some((_, Some(FetchState::Failed { message, .. }))) => {
+            (format!("Its vision file's download failed: {message}"), true)
+        }
+        Some((_, None)) => (format!("Can see images with its vision file ({size})"), true),
+    };
+    let offered = offered
+        && here.store.status(entry) == Status::Present
+        && here.settings.download != moqui_ml_proto::types::DownloadPolicy::Never;
+    [
+        ("visionText", Value::string(text)),
+        ("visionSize", Value::string(size)),
+        ("canDownloadVision", Value::Bool(offered)),
+    ]
+}
+
 pub(super) fn download(parameters: &Parameters, _facade: &EntityFacade) -> Out {
     let Some(here) = Here::of_current() else {
         return Ok(BTreeMap::new());
@@ -936,7 +969,11 @@ pub(super) fn download(parameters: &Parameters, _facade: &EntityFacade) -> Out {
             return Ok(BTreeMap::new());
         }
     };
-    match engine.start_download(&id) {
+    let started = match matches!(parameters.get("vision"), Some(Value::Bool(true))) {
+        true => engine.start_vision_download(&id),
+        false => engine.start_download(&id),
+    };
+    match started {
         Ok(state) => Ok(out([("stateText", Value::string(state))])),
         Err(why) => {
             add_error(why);

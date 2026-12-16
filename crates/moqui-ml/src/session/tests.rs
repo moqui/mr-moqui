@@ -508,6 +508,7 @@ fn an_ask_to_stop_lets_the_script_answer_where_a_stop_interrupts() {
     let generate = || Request::Generate {
         messages: serde_json::json!([]),
         options: serde_json::json!({}),
+        images: Vec::new(),
     };
     let mut pending = session.send(generate());
     assert!(matches!(pending.next(), Some(Event::Chunk(_))));
@@ -665,6 +666,7 @@ fn voice_activity_classification_and_chat_contracts() {
     let pending = session.send(Request::Generate {
         messages: serde_json::json!([{"role": "user", "content": "hi"}]),
         options: serde_json::json!({"max_tokens": 8}),
+        images: Vec::new(),
     });
     let events: Vec<Event> = pending.collect();
     let tokens: Vec<serde_json::Value> = events
@@ -1354,6 +1356,7 @@ fn steps(n: u64) -> Request {
     Request::Generate {
         messages: serde_json::json!([]),
         options: serde_json::json!({"steps": n}),
+        images: Vec::new(),
     }
 }
 
@@ -1469,6 +1472,7 @@ fn a_stop_reaches_a_call_in_its_prompt() {
         let pending = a.send(Request::Generate {
             messages: serde_json::json!([]),
             options: serde_json::json!({"prompt": 500, "steps": 3}),
+            images: Vec::new(),
         });
         std::thread::sleep(Duration::from_millis(100));
         a.stop();

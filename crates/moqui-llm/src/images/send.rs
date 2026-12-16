@@ -37,9 +37,13 @@ const MAX_REQUEST_BASE64: u64 = 24_000_000;
 
 impl Target {
     /// Whether the model takes images: an administrator's (or a probe's) verdict on its `vision` capability, else by
-    /// its name: every Claude model does. The built-in engine takes none yet.
+    /// its name: every Claude model does. A model on the built-in engine sees when its vision tower is there and on
+    /// ([`crate::local::blind`]), whatever a verdict says but no.
     pub fn sees_images(&self) -> bool {
-        self.endpoint.protocol != ProtocolId::Local && self.model.behavior.vision.unwrap_or_else(|| self.is_claude())
+        if self.endpoint.protocol == ProtocolId::Local {
+            return self.model.behavior.vision != Some(false) && crate::local::blind(self).is_none();
+        }
+        self.model.behavior.vision.unwrap_or_else(|| self.is_claude())
     }
 
     pub(super) fn is_claude(&self) -> bool {
@@ -61,6 +65,8 @@ impl Limits {
         let count = match target.endpoint.protocol {
             ProtocolId::AnthropicMessages if target.model.context_window.is_some_and(|window| window > 200_000) => 600,
             ProtocolId::AnthropicMessages => 100,
+            // the helper's protocol's (moqui-ml-proto `image::MAX_IMAGES`)
+            ProtocolId::Local => 100,
             _ => 500,
         };
         Self {
@@ -261,6 +267,10 @@ pub fn resolve(
 
 /// Why a call with a picture is not made to a model that sees none.
 pub(crate) fn blind(target: &Target) -> Error {
+    if target.endpoint.protocol == ProtocolId::Local && target.model.behavior.vision != Some(false) {
+        let why = crate::local::blind(target).unwrap_or_default();
+        return Error::new(format!("the model {} does not read images: {why}", target.model.id));
+    }
     Error::new(format!(
         "the model {} does not read images: use one that does, or have an administrator turn on its vision capability \
          (System > LLM > Models)",

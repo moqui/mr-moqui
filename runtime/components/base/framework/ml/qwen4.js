@@ -50,9 +50,11 @@
 //   are kept, in `parked_mb` with the parked conversations. Without `cache_prefix`, or with `cache_whole` (the
 //   gateway's callers), nothing of another conversation is used, so no caller learns from `cached` or the time what
 //   another's prompt was.
-// - **Images.** A message's content may be a list of parts, `{type: "text", text}` and `{type: "image", image}`, where
-//   `image` is a `Qwen4Image` (`ec.ml.Qwen4`), or what the model's `encode(part)` makes one of. Each takes its tokens in
-//   the prompt (`usage.input` counts them) and its place among them. Two images of a size have the same tokens, so what
+// - **Images.** With the vision tower among the files (`mmproj-*.gguf`, optional; the `vision` setting false leaves it
+//   out) the model sees: a message's content may be a list of parts, `{type: "text", text}` and `{type: "image", image}`,
+//   where `image` is the place of its file in `options.images` (each a `Uint8Array`: PNG, JPEG, GIF or WebP), or a
+//   `Qwen4Image` (`ec.ml.Qwen4`). `info`'s `vision` says where the tower is (docs/ai/Built-In-Models.md). Each image takes
+//   its tokens in the prompt (`usage.input` counts them) and its place among them. Two images of a size have the same tokens, so what
 //   a kept conversation or opening shares with a prompt is asked of its context (`common`), which knows its images by
 //   their hashes: never found by the tokens alone, and never a part of an image. A call stopped inside an image keeps
 //   nothing of that prompt.
@@ -82,6 +84,9 @@ const {given, pick} = C
 // of recurrent state whatever its length.
 const PREFIX_FROM = 1024
 
+// The vision tower's file.
+const MMPROJ = /(^|\/)mmproj[^/]*\.gguf$/
+
 // The template's tokens for images and video, which an assistant's own text has no part in.
 const MEDIA = ["<|vision_start|>", "<|vision_end|>", "<|image_pad|>", "<|video_pad|>"]
 
@@ -99,8 +104,10 @@ function load(weights, conf) {
     const context = pick("max_tokens", {}, c, 8192)
     const drafts = pick("mtp_drafts", {}, c, 2)
     const asked = pick("contexts", {}, c, null)
+    const mmproj = c.vision === false ? undefined : Object.keys(weights.files || {}).find(n => MMPROJ.test(n))
     const q = new ec.ml.Qwen4(body, engram, {
         device: c.device,
+        vision: mmproj && weights.files[mmproj],
         second_device: c.second_device,
         context,
         contexts: given(asked) ? Math.max(1, Math.floor(asked)) : undefined,
@@ -134,6 +141,8 @@ function load(weights, conf) {
         mapped_bytes: q.mapped_bytes,
         eos,
         media: MEDIA,
+        // a `Qwen4Image` of an image's file; null for a model with no vision tower
+        encode: q.vision ? bytes => q.encode(bytes) : null,
         context,
         drafts,
         architecture: "qwen4",
@@ -157,6 +166,7 @@ function info(model) {
         architecture: model.architecture,
         vocab: model.tok.vocab_size,
         plan: model.q.plan,
+        vision: model.q.vision || null,
         caches: {
             conversations: model.conversations.size,
             resident: model.slots.filter(slot => slot.key !== null).length,
@@ -223,16 +233,31 @@ function drop_prefix(model, prefix) {
     model.parked_bytes -= prefix.bytes
 }
 
+// The image of a message's part: itself, or its file's among `files` named by the tower.
+function image_of(model, part, files) {
+    if (part.image && typeof part.image.tokens === "number") return part.image
+    const refused = why => new Error(`image refused: ${why}`)
+    if (!model.encode) throw refused("the model was loaded with no vision tower")
+    const bytes = files && files[part.image]
+    if (!bytes) throw refused(`the request has no image ${part.image}`)
+    try {
+        return model.encode(bytes)
+    } catch (e) {
+        const said = String((e && e.message) || e)
+        throw said.includes("image refused: ")
+            ? refused(`image ${part.image + 1}: ${said.slice(said.indexOf("image refused: ") + 15)}`)
+            : e
+    }
+}
+
 // The messages with each image part left bare for the template, and the images in order.
-function images_of(model, messages) {
+function images_of(model, messages, files) {
     const images = []
     const bare = messages.map(m => {
         if (!m || !Array.isArray(m.content) || !m.content.some(part => part && part.type === "image")) return m
         const content = m.content.map(part => {
             if (!part || part.type !== "image") return part
-            const ready = part.image && typeof part.image.tokens === "number"
-            if (!ready && !model.encode) throw new Error("qwen4: the model was loaded without what encodes images")
-            images.push(ready ? part.image : model.encode(part))
+            images.push(image_of(model, part, files))
             return {type: "image"}
         })
         return Object.assign({}, m, {content})
@@ -392,7 +417,7 @@ function start(model, messages, opts, onToken) {
     const effort = pick("reasoning_effort", o, c, null)
     const thinking = given(effort) ? effort !== "off" : pick("enable_thinking", o, c, false)
     const extra = given(effort) ? {reasoning_effort: effort} : {}
-    const said = images_of(model, messages || [])
+    const said = images_of(model, messages || [], o.images)
     const prompt = C.prompt_of(model, said.messages, tools, thinking, o.neutral_assistant === true, true, extra)
     const {ids, images, at: placed} = place_images(model, Array.from(prompt.ids), said.images)
     const base = placed(prompt.base)

@@ -153,6 +153,11 @@ impl Context {
         common_prefix(&self.tokens, self.images(), tokens, &images)
     }
 
+    /// [`Self::common`] for a prompt whose images are named and not encoded.
+    pub fn common_held(&self, tokens: &[u32], images: &[HeldImage]) -> usize {
+        common_prefix(&self.tokens, self.images(), tokens, images)
+    }
+
     /// Whether `other` is a beginning of this context, images and all.
     fn begins_with(&self, other: &Context) -> bool {
         common_prefix(&other.tokens, other.images(), &self.tokens, self.images()) == other.tokens.len()

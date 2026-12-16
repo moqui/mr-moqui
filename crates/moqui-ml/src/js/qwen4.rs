@@ -32,8 +32,10 @@
 //! parked with it, where that holds it), and `parked.resume(slot)` writes it back into the caches of `slot`, a context,
 //! giving a context that shares them as a snapshot does.
 //!
-//! An image is a `Qwen4Image`: the decoder's rows for its tokens and its identity (`hash`, `rows`, `cols`, `tokens`),
-//! from the tower, or `model.image(embeds, {rows, cols, hash})`. A prompt with images has the image token
+//! An image is a `Qwen4Image`: its identity (`hash`, `rows`, `cols`, `tokens`) and the decoder's rows for its tokens. With
+//! the option `vision`, the `mmproj` file, `model.encode(bytes)` gives one, named and sized at once and encoded only when
+//! a prompt that has it is run or queued (`model.vision` says where its tower is; null without one); or
+//! `model.image(embeds, {rows, cols, hash})`, of rows made elsewhere. A prompt with images has the image token
 //! (`model.image_token`) as many times as each has tokens, and `prefill(ids, images)` and `queue(ids, images)` take
 //! where they are, `[{start, image}]`. The tokens of two images of a size are the same, so whether a prompt goes on from
 //! a context or a parked one is asked of it: `common(ids, images)`, the tokens they share, with no part of an image.
@@ -50,7 +52,7 @@ use std::sync::Arc;
 
 use candle_core::quantized::gguf_file::{Content, Value as GgufValue};
 
-use quickjs_oxide::engine::api::core::{Context as JsContext, JsResult, ObjectRef, Scope, Value};
+use quickjs_oxide::engine::api::core::{Context as JsContext, JsResult, ObjectRef, Scope, TypedArrayKind, Value};
 
 use super::convert::{
     arg_string, arg_tensor, arg_usize, array_items, get, get_bool, get_num, get_string, is_array, is_nullish,
@@ -58,16 +60,20 @@ use super::convert::{
 };
 use super::generate::sample_options;
 use super::tensor::wrap;
-use super::{class, func, getter, weights, Fail, Ml, Res};
-use crate::ops::qwen4::vision::{EncodedImage, ImageSpan};
-use crate::ops::qwen4::{Context, HeldImage, KvCache, Parked, PlacementConfig, Qwen4};
+use super::{class, func, getter, weights, Fail, LogLevel, Ml, Res};
+use crate::ops::qwen4::vision::{EncodedImage, ImageSpan, Prepared, Vision};
+use crate::ops::qwen4::{Context, HeldImage, KvCache, Parked, PlacementConfig, Qwen4, VisionPlace, VisionSizes};
 
 const MIB: u64 = 1024 * 1024;
 
 /// A loaded model, with what its plan said.
 struct Model {
-    model: Rc<Qwen4>,
+    /// Borrowed for each call, and to change only when an image takes the room of some experts.
+    model: Rc<RefCell<Qwen4>>,
     plan: String,
+    vision: Option<Rc<Vision>>,
+    /// Where its tower is, in words.
+    vision_text: Option<String>,
     context: usize,
     /// The contexts the plan left room for on the device.
     contexts: usize,
@@ -77,14 +83,82 @@ struct Model {
 
 /// A context and its model.
 struct Sequence {
-    model: Rc<Qwen4>,
+    model: Rc<RefCell<Qwen4>>,
     context: RefCell<Context>,
 }
 
 /// A parked context and its model.
 struct ParkedSequence {
-    model: Rc<Qwen4>,
+    model: Rc<RefCell<Qwen4>>,
     parked: Parked,
+}
+
+/// An image: what it is, and its embeddings or what makes them.
+struct Image {
+    hash: [u8; 32],
+    grid: (usize, usize),
+    rows: RefCell<Rows>,
+}
+
+enum Rows {
+    Encoded(Arc<EncodedImage>),
+    /// Encoded by the model's tower at its first use; its pixels too where naming it decoded them.
+    Bytes {
+        bytes: Vec<u8>,
+        prepared: Option<Prepared>,
+        vision: Rc<Vision>,
+        model: Rc<RefCell<Qwen4>>,
+    },
+}
+
+impl Image {
+    fn held(&self, start: usize) -> HeldImage {
+        HeldImage {
+            start,
+            grid: self.grid,
+            hash: self.hash,
+        }
+    }
+
+    /// Its embeddings, made now where they are not yet. One the tower makes is not kept: a call queues it once, and it
+    /// takes 17 MB for a screenshot.
+    fn encoded(&self, ml: &Ml) -> Res<Arc<EncodedImage>> {
+        let mut rows = self.rows.borrow_mut();
+        let (bytes, prepared, vision, model) = match &mut *rows {
+            Rows::Encoded(image) => return Ok(Arc::clone(image)),
+            Rows::Bytes {
+                bytes,
+                prepared,
+                vision,
+                model,
+            } => (bytes, prepared, vision, model),
+        };
+        let started = std::time::Instant::now();
+        let mut moved = 0;
+        let image = vision.encode(bytes, prepared.take(), &mut |device, need| {
+            moved = model.borrow_mut().make_room(device, need)?;
+            Ok(())
+        })?;
+        if moved > 0 {
+            (ml.env.logger)(
+                LogLevel::Warn,
+                &format!(
+                    "Qwen4: an image took the GPU's room of {moved} layers' experts, which are in RAM from now on: \
+                     replies are slower by about 7% a layer until the model loads again (the vision setting turns images \
+                     off)"
+                ),
+            );
+        }
+        let (rows, cols) = image.grid;
+        (ml.env.logger)(
+            LogLevel::Debug,
+            &format!(
+                "Qwen4: an image of {cols} by {rows} tokens encoded in {:?}",
+                started.elapsed()
+            ),
+        );
+        Ok(Arc::new(image))
+    }
 }
 
 fn this_model(s: &mut Scope<'_>, what: &str) -> Res<Rc<Model>> {
@@ -163,7 +237,7 @@ fn ids_at(s: &mut Scope<'_>, i: usize, what: &str) -> Res<Vec<u32>> {
 }
 
 /// Where a prompt's images are, from an array of `{start, image}`; none when not given.
-fn images_at(s: &mut Scope<'_>, i: usize, what: &str) -> Res<Vec<ImageSpan>> {
+fn images_at(s: &mut Scope<'_>, i: usize, what: &str) -> Res<Vec<(usize, Rc<Image>)>> {
     let value = s.arg(i);
     if is_nullish(&value) {
         return Ok(Vec::new());
@@ -177,7 +251,7 @@ fn images_at(s: &mut Scope<'_>, i: usize, what: &str) -> Res<Vec<ImageSpan>> {
         let o = options_of(s, item)?;
         let start = get_num(s, o.as_ref(), "start")?;
         let image = match get(s, o.as_ref(), "image")? {
-            Value::Object(image) => s.host_data::<Arc<EncodedImage>>(&image)?,
+            Value::Object(image) => s.host_data::<Image>(&image)?,
             _ => None,
         };
         let (Some(start), Some(image)) = (start, image) else {
@@ -185,17 +259,28 @@ fn images_at(s: &mut Scope<'_>, i: usize, what: &str) -> Res<Vec<ImageSpan>> {
                 "{what}: an image is not {{start, image: a Qwen4Image}}"
             )));
         };
-        spans.push(ImageSpan {
-            start: usize_of(start, what)?,
-            image: Arc::clone(&image),
-        });
+        spans.push((usize_of(start, what)?, image));
     }
     Ok(spans)
 }
 
-/// `image` as a script has it.
-pub(crate) fn image_value(s: &mut Scope<'_>, ml: &Ml, image: Arc<EncodedImage>) -> Res<Value> {
-    let bytes = image.embeds.elem_count() * image.embeds.dtype().size_in_bytes();
+/// [`images_at`], encoded to run: those not yet are now, one at a time.
+fn spans_at(s: &mut Scope<'_>, ml: &Ml, i: usize, what: &str) -> Res<Vec<ImageSpan>> {
+    let span = |(start, image): (usize, Rc<Image>)| {
+        let image = image.encoded(ml)?;
+        Ok(ImageSpan { start, image })
+    };
+    images_at(s, i, what)?.into_iter().map(span).collect()
+}
+
+/// [`images_at`] by their names alone.
+fn held_at(s: &mut Scope<'_>, i: usize, what: &str) -> Res<Vec<HeldImage>> {
+    let images = images_at(s, i, what)?;
+    Ok(images.iter().map(|(start, image)| image.held(*start)).collect())
+}
+
+/// `image` as a script has it, which keeps `bytes` alive.
+fn image_value(s: &mut Scope<'_>, ml: &Ml, image: Image, bytes: usize) -> Res<Value> {
     Ok(Value::Object(s.new_host_object_sized(
         image,
         Some(&ml.protos.qwen4_image),
@@ -203,13 +288,27 @@ pub(crate) fn image_value(s: &mut Scope<'_>, ml: &Ml, image: Arc<EncodedImage>) 
     )?))
 }
 
-fn this_image(s: &mut Scope<'_>, what: &str) -> Res<Arc<EncodedImage>> {
-    match s.this_host_data::<Arc<EncodedImage>>()? {
-        Some(image) => Ok(Arc::clone(&image)),
-        None => Err(Fail::Type(format!(
-            "Qwen4Image.{what}: the receiver is not a Qwen4Image"
-        ))),
-    }
+fn this_image(s: &mut Scope<'_>, what: &str) -> Res<Rc<Image>> {
+    s.this_host_data::<Image>()?
+        .ok_or_else(|| Fail::Type(format!("Qwen4Image.{what}: the receiver is not a Qwen4Image")))
+}
+
+/// The bytes of a typed array.
+fn bytes_at(s: &mut Scope<'_>, i: usize, what: &str) -> Res<Vec<u8>> {
+    let view = match s.arg(i) {
+        Value::Object(o) => s.typed_array_view(&o)?,
+        _ => None,
+    };
+    let Some((view, length)) = view
+        .filter(|v| v.kind == TypedArrayKind::Uint8)
+        .and_then(|v| Some((v.length?, v)))
+        .map(|(length, v)| (v, length))
+    else {
+        return Err(Fail::Type(format!("{what}: the image is not a Uint8Array")));
+    };
+    let range = view.byte_offset..view.byte_offset + length;
+    s.with_array_buffer_bytes(&view.buffer, |bytes| bytes.get(range).map(<[u8]>::to_vec))?
+        .ok_or_else(|| Fail::Range(format!("{what}: the array is outside its buffer")))
 }
 
 fn hex(hash: &[u8; 32]) -> String {
@@ -247,7 +346,19 @@ pub(crate) fn install(context: &mut JsContext, ml: &Rc<Ml>, target: &ObjectRef) 
         let body = weights::inside(ml, &weights::resolve(ml, &arg_string(s, 0, "Qwen4 body")?))?;
         let engram = weights::inside(ml, &weights::resolve(ml, &arg_string(s, 1, "Qwen4 engram")?))?;
         let o = opts_at(s, 2)?;
-        let config = placement(s, ml, o.as_ref())?;
+        let mut config = placement(s, ml, o.as_ref())?;
+        let mmproj = match get_string(s, o.as_ref(), "vision")? {
+            Some(file) => Some(weights::inside(ml, &weights::resolve(ml, &file))?),
+            None => None,
+        };
+        // a tower that does not read or load is said and left out: the model answers text without it
+        let without = |why: crate::Error| {
+            let message = format!("Qwen4's vision tower is left out, so it sees no images: {why}");
+            (ml.env.logger)(LogLevel::Error, &message);
+        };
+        if let Some(file) = &mmproj {
+            config.vision = VisionSizes::read(file).map_err(without).ok();
+        }
         let meta = std::fs::File::open(&body)
             .map_err(|e| crate::Error::Io {
                 path: body.clone(),
@@ -259,12 +370,20 @@ pub(crate) fn install(context: &mut JsContext, ml: &Rc<Ml>, target: &ObjectRef) 
             .collect();
         let (model, plan) = Qwen4::load_with(&body, &engram, &config, ml.env.map_weights)?;
         let contexts = plan.contexts;
+        let place: Option<VisionPlace> = plan.vision.as_ref().map(|(place, _)| place.clone());
+        let vision_text = plan.vision_text();
+        let vision = match (mmproj, place) {
+            (Some(file), Some(place)) => Vision::load(&file, place).map_err(without).ok(),
+            _ => None,
+        };
         let plan = plan.describe();
-        (ml.env.logger)(super::LogLevel::Info, &format!("Qwen4 on {}: {plan}", config.device));
+        (ml.env.logger)(LogLevel::Info, &format!("Qwen4 on {}: {plan}", config.device));
         Ok(Value::Object(s.new_host_object_sized(
             Model {
-                model: Rc::new(model),
+                model: Rc::new(RefCell::new(model)),
                 plan,
+                vision_text: vision_text.filter(|_| vision.is_some()),
+                vision: vision.map(Rc::new),
                 context: config.context,
                 contexts,
                 meta,
@@ -282,7 +401,7 @@ pub(crate) fn install(context: &mut JsContext, ml: &Rc<Ml>, target: &ObjectRef) 
             Some(seed) => seed as u64,
             None => (ml.rng.borrow_mut().next_f64() * 9.0e15) as u64,
         };
-        let context = m.model.context(m.context, seed)?;
+        let context = m.model.borrow().context(m.context, seed)?;
         Ok(Value::Object(s.new_host_object_sized(
             Sequence {
                 model: Rc::clone(&m.model),
@@ -355,7 +474,7 @@ pub(crate) fn install(context: &mut JsContext, ml: &Rc<Ml>, target: &ObjectRef) 
             .zip(&opts)
             .map(|(c, (o, d))| (&mut **c, o, *d))
             .collect();
-        let out = Context::step_many(&m.model, &mut steps)?;
+        let out = Context::step_many(&m.model.borrow(), &mut steps)?;
         drop(steps);
         drop(contexts);
         let mut values = Vec::with_capacity(out.len());
@@ -369,10 +488,12 @@ pub(crate) fn install(context: &mut JsContext, ml: &Rc<Ml>, target: &ObjectRef) 
     })?;
     // what its load mapped (the engine's admission counts it held: session/worker.rs, `mapped_bytes`)
     getter(context, ml, &model_proto, "mapped_bytes", |s, _| {
-        Ok(Value::from(this_model(s, "mapped_bytes")?.model.mapped_bytes as f64))
+        Ok(Value::from(
+            this_model(s, "mapped_bytes")?.model.borrow().mapped_bytes as f64,
+        ))
     })?;
     getter(context, ml, &model_proto, "image_token", |s, _| {
-        let token = this_model(s, "image_token")?.model.image_token;
+        let token = this_model(s, "image_token")?.model.borrow().image_token;
         Ok(token.map_or(Value::Null, |id| Value::from(id as f64)))
     })?;
     func(context, ml, &model_proto, "image", 2, |s, ml| {
@@ -388,7 +509,43 @@ pub(crate) fn install(context: &mut JsContext, ml: &Rc<Ml>, target: &ObjectRef) 
             .as_deref()
             .and_then(hash_of)
             .ok_or_else(|| Fail::Range("Qwen4.image: the hash is not 64 hexadecimal digits".to_string()))?;
-        image_value(s, ml, Arc::new(EncodedImage::new(hash, grid, embeds)?))
+        let bytes = embeds.elem_count() * embeds.dtype().size_in_bytes();
+        let encoded = Arc::new(EncodedImage::new(hash, grid, embeds)?);
+        let rows = RefCell::new(Rows::Encoded(encoded));
+        image_value(s, ml, Image { hash, grid, rows }, bytes)
+    })?;
+    func(context, ml, &model_proto, "encode", 1, |s, ml| {
+        let m = this_model(s, "encode")?;
+        let vision = m
+            .vision
+            .as_ref()
+            .ok_or_else(|| Fail::Error("Qwen4.encode: the model was loaded with no vision tower".to_string()))?;
+        let bytes = bytes_at(s, 0, "Qwen4.encode")?;
+        let named = vision.name(&bytes).map_err(|e| match e {
+            // the image's own fault, said so that its request alone is refused
+            crate::Error::Invalid { message, .. } => {
+                Fail::Range(format!("{}{message}", moqui_ml_proto::image::REFUSED))
+            }
+            e => e.into(),
+        })?;
+        let held = bytes.len() + named.prepared.as_ref().map_or(0, |p| p.rgb().2.len());
+        let image = Image {
+            hash: named.hash,
+            grid: named.grid,
+            rows: RefCell::new(Rows::Bytes {
+                bytes,
+                prepared: named.prepared,
+                vision: Rc::clone(vision),
+                model: Rc::clone(&m.model),
+            }),
+        };
+        image_value(s, ml, image, held)
+    })?;
+    getter(context, ml, &model_proto, "vision", |s, _| {
+        match &this_model(s, "vision")?.vision_text {
+            Some(text) => super::string(text),
+            None => Ok(Value::Null),
+        }
     })?;
     let image_proto = ml.protos.qwen4_image.clone();
     getter(context, ml, &image_proto, "hash", |s, _| {
@@ -401,10 +558,11 @@ pub(crate) fn install(context: &mut JsContext, ml: &Rc<Ml>, target: &ObjectRef) 
         Ok(Value::from(this_image(s, "cols")?.grid.1 as f64))
     })?;
     getter(context, ml, &image_proto, "tokens", |s, _| {
-        Ok(Value::from(this_image(s, "tokens")?.tokens() as f64))
+        let (rows, cols) = this_image(s, "tokens")?.grid;
+        Ok(Value::from((rows * cols) as f64))
     })?;
     getter(context, ml, &model_proto, "mtp", |s, _| {
-        Ok(Value::Bool(this_model(s, "mtp")?.model.mtp.is_some()))
+        Ok(Value::Bool(this_model(s, "mtp")?.model.borrow().mtp.is_some()))
     })?;
 
     let made_snapshot = sequence_proto.clone();
@@ -420,25 +578,27 @@ pub(crate) fn install(context: &mut JsContext, ml: &Rc<Ml>, target: &ObjectRef) 
             0,
         )?))
     })?;
-    func(context, ml, &sequence_proto, "prefill", 2, |s, _| {
+    func(context, ml, &sequence_proto, "prefill", 2, |s, ml| {
         let q = this_sequence(s, "prefill")?;
         let ids = ids_at(s, 0, "Qwen4Context.prefill")?;
-        let images = images_at(s, 1, "Qwen4Context.prefill")?;
-        q.context.borrow_mut().prefill_images(&q.model, &ids, &images)?;
+        let images = spans_at(s, ml, 1, "Qwen4Context.prefill")?;
+        q.context
+            .borrow_mut()
+            .prefill_images(&q.model.borrow(), &ids, &images)?;
         Ok(Value::Undefined)
     })?;
-    func(context, ml, &sequence_proto, "queue", 2, |s, _| {
+    func(context, ml, &sequence_proto, "queue", 2, |s, ml| {
         let q = this_sequence(s, "queue")?;
         let ids = ids_at(s, 0, "Qwen4Context.queue")?;
-        let images = images_at(s, 1, "Qwen4Context.queue")?;
+        let images = spans_at(s, ml, 1, "Qwen4Context.queue")?;
         q.context.borrow_mut().queue_images(&ids, &images)?;
         Ok(Value::Undefined)
     })?;
     func(context, ml, &sequence_proto, "common", 2, |s, _| {
         let q = this_sequence(s, "common")?;
         let ids = ids_at(s, 0, "Qwen4Context.common")?;
-        let images = images_at(s, 1, "Qwen4Context.common")?;
-        let common = q.context.borrow().common(&ids, &images);
+        let images = held_at(s, 1, "Qwen4Context.common")?;
+        let common = q.context.borrow().common_held(&ids, &images);
         Ok(Value::from(common as f64))
     })?;
     getter(context, ml, &sequence_proto, "images", |s, _| {
@@ -463,12 +623,12 @@ pub(crate) fn install(context: &mut JsContext, ml: &Rc<Ml>, target: &ObjectRef) 
         let opts = sample_options(s, o.as_ref())?;
         crate::ops::sample::check(&opts)?;
         let drafts = get_num(s, o.as_ref(), "drafts")?.map_or(0, |d| d.max(0.0) as usize);
-        let out = q.context.borrow_mut().step(&q.model, &opts, drafts)?;
+        let out = q.context.borrow_mut().step(&q.model.borrow(), &opts, drafts)?;
         ids_value(s, &out)
     })?;
     func(context, ml, &sequence_proto, "logits", 0, |s, ml| {
         let q = this_sequence(s, "logits")?;
-        let logits = q.context.borrow_mut().logits(&q.model)?;
+        let logits = q.context.borrow_mut().logits(&q.model.borrow())?;
         let n = logits.len();
         let t = candle_core::Tensor::from_vec(logits, (n,), &candle_core::Device::Cpu)
             .map_err(|e| Fail::Error(format!("Qwen4Context.logits: {e}")))?;
@@ -478,7 +638,7 @@ pub(crate) fn install(context: &mut JsContext, ml: &Rc<Ml>, target: &ObjectRef) 
     func(context, ml, &sequence_proto, "accept", 1, |s, _| {
         let q = this_sequence(s, "accept")?;
         let id = arg_usize(s, 0, "Qwen4Context.accept id")?;
-        q.context.borrow_mut().accept(&q.model, id as u32)?;
+        q.context.borrow_mut().accept(&q.model.borrow(), id as u32)?;
         Ok(Value::Undefined)
     })?;
     func(context, ml, &sequence_proto, "drop_pending", 0, |s, _| {
@@ -520,7 +680,10 @@ pub(crate) fn install(context: &mut JsContext, ml: &Rc<Ml>, target: &ObjectRef) 
     func(context, ml, &sequence_proto, "park", 1, move |s, _| {
         let q = this_sequence(s, "park")?;
         let sharing = s.arg_host_data::<ParkedSequence>(0)?;
-        let parked = q.context.borrow().park(&q.model, sharing.as_ref().map(|p| &p.parked))?;
+        let parked = q
+            .context
+            .borrow()
+            .park(&q.model.borrow(), sharing.as_ref().map(|p| &p.parked))?;
         let shared = sharing.as_ref().is_some_and(|p| parked.shares_caches(&p.parked));
         let bytes = parked.bytes() + if shared { 0 } else { parked.cache_bytes() };
         Ok(Value::Object(s.new_host_object_sized(
@@ -538,7 +701,7 @@ pub(crate) fn install(context: &mut JsContext, ml: &Rc<Ml>, target: &ObjectRef) 
         let slot = s
             .arg_host_data::<Sequence>(0)?
             .ok_or_else(|| Fail::Type("Qwen4Parked.resume: the slot is not a Qwen4Context".to_string()))?;
-        let context = p.parked.resume(&p.model, &slot.context.borrow())?;
+        let context = p.parked.resume(&p.model.borrow(), &slot.context.borrow())?;
         Ok(Value::Object(s.new_host_object_sized(
             Sequence {
                 model: Rc::clone(&p.model),
@@ -556,8 +719,8 @@ pub(crate) fn install(context: &mut JsContext, ml: &Rc<Ml>, target: &ObjectRef) 
     func(context, ml, &parked_proto, "common", 2, |s, _| {
         let p = this_parked(s, "common")?;
         let ids = ids_at(s, 0, "Qwen4Parked.common")?;
-        let images = images_at(s, 1, "Qwen4Parked.common")?;
-        Ok(Value::from(p.parked.common(&ids, &images) as f64))
+        let images = held_at(s, 1, "Qwen4Parked.common")?;
+        Ok(Value::from(p.parked.common_held(&ids, &images) as f64))
     })?;
     getter(context, ml, &parked_proto, "images", |s, _| {
         let images = this_parked(s, "images")?.parked.images().to_vec();

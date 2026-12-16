@@ -230,22 +230,11 @@ fn a_prompt_dropped_inside_an_image_goes_no_further() {
     assert_eq!((c.queued(), c.tokens().len()), (0, 0));
 }
 
-/// `ml/qwen4.js` with an encoder of made-up images: an image part's `name` is its picture and `rows` and `cols` its
-/// size. A call's `stop_after` ends it at that step, as a caller that goes away does.
+/// `ml/qwen4.js`, whose call with a `stop_after` ends at that step, as a caller that goes away does.
 const SCRIPT: &str = r#"
-const hash_of = name => Array.from(name.padEnd(32, "."), c => c.charCodeAt(0).toString(16).padStart(2, "0")).join("")
-return {
-    load(weights, conf) {
-        const model = M.load(weights, conf)
-        model.encode = part => {
-            let seed = 7
-            for (const c of part.name) seed = seed * 31 + c.charCodeAt(0)
-            const embeds = ec.ml.randn(part.rows * part.cols, 32, {seed})
-            return model.q.image(embeds, {rows: part.rows, cols: part.cols, hash: hash_of(part.name)})
-        }
-        return model
-    },
-    info: M.info,
+return Object.assign({}, M, {
+    start: undefined,
+    step: undefined,
     generate(model, messages, opts, onToken) {
         let steps = 0
         const stop = opts.stop_after
@@ -255,9 +244,8 @@ return {
             steps++
             if (result) return result
         }
-    },
-    reset: M.reset
-}
+    }
+})
 })()"#;
 
 fn session(dir: &Path) -> (Engine, Session) {
@@ -287,7 +275,7 @@ fn session(dir: &Path) -> (Engine, Session) {
         settings: json!({"max_tokens": 4096, "contexts": 1, "prefill_chunk": 64, "temperature": 0,
             "presence_penalty": 0, "engram_cache_mb": 0}),
         dir: dir.to_path_buf(),
-        files: tiny::FILES.map(String::from).to_vec(),
+        files: [tiny::FILES[0], tiny::FILES[1], tiny::TOWER].map(String::from).to_vec(),
         file_sha256: Vec::new(),
         file_loads: Vec::new(),
         need: Need {
@@ -303,25 +291,48 @@ fn session(dir: &Path) -> (Engine, Session) {
     (engine, session)
 }
 
-/// A reply's text, the tokens it took from what was kept, and its result.
-fn ask(session: &Session, messages: &Value, options: Value) -> (String, u64, Value) {
+/// A reply's text, the tokens it took from what was kept, and its result; or why it was refused. A part of `messages`
+/// that is a picture ([`picture`]) goes as its file.
+fn try_ask(session: &Session, messages: &Value, options: Value) -> Result<(String, u64, Value), String> {
     let mut options = options;
     options["max_tokens"] = json!(12);
-    let messages = messages.clone();
-    for event in session.send(Request::Generate { messages, options }) {
+    let (mut messages, mut images) = (messages.clone(), Vec::new());
+    for part in messages.as_array_mut().unwrap().iter_mut().flat_map(|m| {
+        let parts = m["content"].as_array_mut();
+        parts.into_iter().flatten()
+    }) {
+        if let Some([seed, rows, cols]) = part["picture"]
+            .as_array()
+            .map(|p| [0, 1, 2].map(|i| p[i].as_u64().unwrap() as usize))
+        {
+            *part = moqui_ml_proto::image::part(images.len());
+            images.push(tiny::png(seed as u8, rows, cols));
+        }
+    }
+    for event in session.send(Request::Generate {
+        messages,
+        options,
+        images,
+    }) {
         if let Event::Done(done) = event {
-            let Ok(Response::Generated { result, .. }) = done else {
-                panic!("{done:?}")
+            return match done {
+                Ok(Response::Generated { result, .. }) => {
+                    let text = result["text"].as_str().unwrap().to_string();
+                    Ok((text, result["usage"]["cached"].as_u64().unwrap(), result))
+                }
+                other => Err(format!("{other:?}")),
             };
-            let text = result["text"].as_str().unwrap().to_string();
-            return (text, result["usage"]["cached"].as_u64().unwrap(), result);
         }
     }
     panic!("no reply")
 }
 
+fn ask(session: &Session, messages: &Value, options: Value) -> (String, u64, Value) {
+    try_ask(session, messages, options).unwrap()
+}
+
 fn picture(name: &str, rows: usize, cols: usize) -> Value {
-    json!({"type": "image", "name": name, "rows": rows, "cols": cols})
+    json!({"picture": [name.as_bytes()[0], rows, cols]})
 }
 
 #[test]
@@ -392,4 +403,45 @@ fn an_opening_is_shared_with_its_images_or_not_at_all() {
     let (text, shared, _) = ask(&session, &opening("b", "two"), mine("3"));
     assert_eq!(shared, 0);
     assert_eq!(text, ask(&session, &opening("b", "two"), json!({})).0);
+}
+
+/// An image that is none, or none the request has, refuses its own request, saying which it is; the next goes on.
+#[test]
+fn a_bad_image_refuses_its_request_alone() {
+    let dir = scratch("bad");
+    let (_engine, session) = session(&dir);
+    let info = session.call(Request::Info).unwrap();
+    assert!(
+        matches!(&info, Response::Info(info) if info["vision"].is_string()),
+        "{info:?}"
+    );
+    let good = json!([{"role": "user", "content": [picture("a", 4, 4)]}]);
+    let said = ask(&session, &good, json!({"cache": "k"})).0;
+    let send = |images: Vec<Vec<u8>>| {
+        let content: Vec<Value> = (0..2).map(moqui_ml_proto::image::part).collect();
+        let events = session.send(Request::Generate {
+            messages: json!([{"role": "user", "content": content}]),
+            options: json!({"max_tokens": 4}),
+            images,
+        });
+        match events.last() {
+            Some(Event::Done(Err(error))) => error.to_string(),
+            other => panic!("{other:?}"),
+        }
+    };
+    let refused = |error: String| moqui_ml_proto::image::refusal(&error).map(str::to_string);
+    let not = refused(send(vec![tiny::png(1, 2, 2), b"GIF89a, they said".to_vec()])).unwrap();
+    assert!(not.starts_with("image 2: "), "{not}");
+    let huge = {
+        // a PNG's header of 60,000 by 60,000 pixels and nothing after it
+        let mut png = tiny::png(1, 1, 1);
+        png[16..24].copy_from_slice(&[0, 0, 0xea, 0x60, 0, 0, 0xea, 0x60]);
+        png
+    };
+    assert!(refused(send(vec![huge, tiny::png(1, 2, 2)]))
+        .unwrap()
+        .starts_with("image 1: "));
+    let missing = refused(send(vec![tiny::png(1, 2, 2)])).unwrap();
+    assert!(missing.contains("no image 1"), "{missing}");
+    assert_eq!(ask(&session, &good, json!({})).0, said);
 }

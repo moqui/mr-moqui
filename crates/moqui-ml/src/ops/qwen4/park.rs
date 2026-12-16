@@ -310,6 +310,11 @@ impl Parked {
         self.context.common(tokens, images)
     }
 
+    /// [`Context::common_held`] of the parked context.
+    pub fn common_held(&self, tokens: &[u32], images: &[HeldImage]) -> usize {
+        self.context.common_held(tokens, images)
+    }
+
     /// The token it had decided after them.
     pub fn pending(&self) -> Option<u32> {
         self.context.pending()

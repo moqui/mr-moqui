@@ -27,13 +27,16 @@ use moqui_ml_proto::types::PlanReport;
 use serde_json::Value;
 
 use super::model::Qwen4;
-use super::placement::{KvCache, ModelSizes, PlacementConfig, Plan};
+use super::placement::{KvCache, ModelSizes, PlacementConfig, Plan, VisionSizes};
 use crate::error::{Error, Result};
 
 const MIB: u64 = 1024 * 1024;
 
 /// The body's name pattern `ml/qwen4.js` looks for when its settings name none.
 const BODY_SUFFIX: &str = "-00001-of-00002.gguf";
+
+/// How the vision tower's file is named, beside the body.
+const VISION_PREFIX: &str = "mmproj";
 
 /// A GPU besides `device` for the first layers: the first other CUDA GPU that opens, for `second_device` `auto`.
 pub fn second_gpu(device: &str) -> Option<String> {
@@ -109,6 +112,18 @@ pub(crate) fn body_of(dir: &Path, files: &[String], settings: &Value) -> Option<
     found.map(|file| dir.join(file))
 }
 
+/// The vision tower's file among a model's `files`, unless its `vision` setting is false: the model then loads without it.
+pub(crate) fn vision_of(dir: &Path, files: &[String], settings: &Value) -> Option<PathBuf> {
+    if settings.get("vision").and_then(Value::as_bool) == Some(false) {
+        return None;
+    }
+    let named = |file: &&String| {
+        let name = file.rsplit('/').next().unwrap_or(file);
+        name.starts_with(VISION_PREFIX) && name.ends_with(".gguf")
+    };
+    files.iter().find(named).map(|file| dir.join(file))
+}
+
 /// The sizes of `body`, read once while the file's length and time are those it was read at: a page that shows the
 /// plan reads the header (with its tokenizer) at most once per file.
 fn sizes_of(body: &Path) -> Result<ModelSizes> {
@@ -147,7 +162,9 @@ pub fn plan_of(
 ) -> Option<Result<(Plan, PlacementConfig)>> {
     let body = body_of(dir, files, settings)?;
     Some((|| {
-        let config = PlacementConfig::of_settings(settings, device)?;
+        let mut config = PlacementConfig::of_settings(settings, device)?;
+        // a tower that does not read is left out, as the load leaves it
+        config.vision = vision_of(dir, files, settings).and_then(|file| VisionSizes::read(&file).ok());
         // the header read once per file; the plan made again each time, against the devices' free memory now
         let plan = Qwen4::plan_with(sizes_of(&body)?, &config)?;
         Ok((plan, config))
@@ -201,6 +218,7 @@ pub fn report(plan: &Plan, config: &PlacementConfig) -> PlanReport {
         device_free: plan.device_free(),
         second_free: plan.second_free().unwrap_or(0),
         kv_cache: kv_cache.to_string(),
+        vision: plan.vision_text(),
         text: plan.describe(),
         refused: None,
     }

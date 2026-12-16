@@ -344,3 +344,106 @@ fn an_image_answers_as_llama_cpps_does() {
     assert_eq!(resumed.common(tokens, images), tokens.len());
     assert_eq!(answer(&model, &mut resumed, n + 20, 2), on);
 }
+
+/// `ml/qwen4.js` with its tower through the session engine, with the catalog's settings (and `MOQUI_QWEN4_SETTINGS`, a JSON
+/// object, over them): where the plan puts the tower, what a text reply's speed is with no tower, with one, and after an
+/// image, and how long an image takes. `MOQUI_QWEN4_PICTURE` names the picture (the repository's small one), and
+/// `MOQUI_QWEN4_ASK` the question.
+#[test]
+#[ignore = "needs the Qwen4 GGUFs and its mmproj (38 GB), and a GPU"]
+fn sees_through_the_script_on_gpu() {
+    use moqui_ml::session::{Engine, EngineConfig, EngineHooks, Event, Mode, ModelSpec, Request, Response, Session};
+    use moqui_ml::store::need::Need;
+    use serde_json::{json, Value};
+    use std::time::Duration;
+
+    let ml_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../runtime/components/base/framework/ml");
+    let dir = std::env::var("MOQUI_QWEN4_GGUF").unwrap_or("/mnt/bigdisk/models/unsloth/Qwen4-35B-A3B-GGUF".into());
+    let picture = std::env::var_os("MOQUI_QWEN4_PICTURE").map_or(testdata().join("vision_small.png"), PathBuf::from);
+    let picture = std::fs::read(picture).unwrap();
+    let ask = std::env::var("MOQUI_QWEN4_ASK").unwrap_or("What does this picture show? One short sentence.".into());
+    let over: Value = std::env::var("MOQUI_QWEN4_SETTINGS").map_or(json!({}), |s| serde_json::from_str(&s).unwrap());
+    let device = std::env::var("MOQUI_QWEN4_DEVICE").unwrap_or("cuda:0".into());
+    let shard = |n| format!("Qwen4-35B-A3B-UD-Q4_K_XL-0000{n}-of-00002.gguf");
+    let reply = |session: &Session, content: Value, images: Vec<Vec<u8>>| -> Value {
+        let request = Request::Generate {
+            messages: json!([{"role": "user", "content": content}]),
+            options: json!({"temperature": 0, "max_tokens": 200}),
+            images,
+        };
+        match session.send(request).last() {
+            Some(Event::Done(Ok(Response::Generated { result, .. }))) => result,
+            other => panic!("{other:?}"),
+        }
+    };
+    let speed =
+        |r: &Value| r["usage"]["output"].as_f64().unwrap() * 1000.0 / r["timings"]["decode_ms"].as_f64().unwrap();
+    let text = |session: &Session, when: &str| {
+        let story = json!("Write two paragraphs about the sea and the people who work on it.");
+        let best = (0..4).map(|_| speed(&reply(session, story.clone(), Vec::new())));
+        println!("  text {when}: {:.1} tok/s", best.fold(0.0, f64::max));
+    };
+    // one a process: `MOQUI_QWEN4_VISION` 0 for no tower
+    let vision = std::env::var("MOQUI_QWEN4_VISION").as_deref() != Ok("0");
+    {
+        let mut settings = json!({"places_itself": true, "max_tokens": 131_072, "mtp_drafts": 2, "vision": vision,
+            "enable_thinking": false, "batches": true});
+        for (key, value) in over.as_object().unwrap() {
+            settings[key] = value.clone();
+        }
+        let spec = ModelSpec {
+            id: "qwen4".to_string(),
+            mode: Mode::Chat,
+            script: ml_dir.join("qwen4.js"),
+            script_sha256: None,
+            settings,
+            dir: PathBuf::from(&dir),
+            files: vec![shard(1), shard(2), "mmproj-F32.gguf".to_string()],
+            file_sha256: Vec::new(),
+            file_loads: Vec::new(),
+            need: Need {
+                weights_bytes: 36 << 30,
+                working_bytes: 8 << 30,
+                exact: true,
+            },
+            dtype: None,
+            device: None,
+            lib_roots: vec![ml_dir.clone()],
+        };
+        let logger = |_: &str, _: moqui_ml::js::LogLevel, text: &str| println!("  log: {text}");
+        let engine = Engine::new(
+            EngineConfig {
+                max_concurrent: 1,
+                device: moqui_ml::device::DeviceKind::parse(&device).unwrap(),
+                call_timeout: Duration::from_secs(600),
+                ..EngineConfig::default()
+            },
+            EngineHooks {
+                logger: Arc::new(logger),
+                ..EngineHooks::default()
+            },
+        );
+        let session = engine.open(&spec, "test", json!({})).expect("open");
+        let Ok(Response::Info(info)) = session.call(Request::Info) else {
+            panic!("info")
+        };
+        println!("vision {vision}: {}\n  {}", info["vision"], info["plan"]);
+        reply(&session, json!("Hello."), Vec::new());
+        text(&session, "before any image");
+        for _ in 0..2 * u8::from(vision) {
+            let started = std::time::Instant::now();
+            let content = json!([{"type": "image", "image": 0}, {"type": "text", "text": ask}]);
+            let r = reply(&session, content, vec![picture.clone()]);
+            println!(
+                "  image: {:.2} s in all, first token {} ms, usage {}: {}",
+                started.elapsed().as_secs_f32(),
+                r["timings"]["first_token_ms"],
+                r["usage"],
+                r["text"]
+            );
+        }
+        if vision {
+            text(&session, "after an image");
+        }
+    }
+}

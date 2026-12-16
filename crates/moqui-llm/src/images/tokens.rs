@@ -52,6 +52,8 @@ pub struct ImageRule {
     patch: u32,
     /// The most tokens of one image.
     cap: u64,
+    /// The built-in engine's own rule, which sizes an image to whole tokens itself.
+    engine: bool,
     pub limits: Limits,
 }
 
@@ -70,6 +72,7 @@ impl ImageRule {
             side,
             patch,
             cap,
+            engine: crate::local::is_local(target),
             limits: Limits::of(target),
         }
     }
@@ -91,11 +94,19 @@ impl ImageRule {
     /// The tokens of an image a gateway's client sends as it is: the provider scales it down itself, at most to
     /// [`STORED_SIDE`], the largest any takes.
     pub fn as_sent(&self, width: u32, height: u32) -> u64 {
+        if self.engine {
+            return self.patches(width, height);
+        }
         let (width, height) = fitted(width, height, STORED_SIDE);
         self.patches(width, height)
     }
 
     fn patches(&self, width: u32, height: u32) -> u64 {
+        #[cfg(feature = "ml")]
+        if self.engine {
+            // with the two tokens around it
+            return moqui_ml_proto::image::tokens(width, height) + 2;
+        }
         let patches = u64::from(width.div_ceil(self.patch)) * u64::from(height.div_ceil(self.patch));
         patches.min(self.cap)
     }

@@ -42,6 +42,7 @@ pub mod answer;
 pub mod audio;
 pub mod chat;
 pub mod embeddings;
+mod images;
 pub mod models;
 pub mod request;
 pub mod rerank;

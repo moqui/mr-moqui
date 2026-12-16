@@ -15,7 +15,8 @@
 //! Qwen4's vision tower (plans/Assist-Upgrades.md part F): an image prepared as the model was trained on it, encoded by
 //! the `mmproj` file beside the model's GGUF, and given to the decoder in place of its image tokens.
 //!
-//! [`mod@prepare`] makes an image's pixels ready, and [`tower`] encodes them.
+//! [`mod@prepare`] makes an image's pixels ready, and [`tower`] encodes them; [`held`] is a model's tower where the plan
+//! put it.
 //!
 //! What the tower and the decoder agree on is here. A prompt is token ids, with the image token once for each of an
 //! image's embeddings between the vision start and end tokens, and [`ImageSpan`]s that say which image each run of them
@@ -27,9 +28,11 @@ mod decode;
 #[cfg(any(target_os = "android", target_os = "ios"))]
 #[path = "decode_off.rs"]
 mod decode;
+pub mod held;
 pub mod prepare;
 pub mod tower;
 
+pub use held::Vision;
 pub use prepare::{prepare, prepare_rgb, ImageLimits, Prepared};
 pub use tower::{Tower, TowerOptions};
 

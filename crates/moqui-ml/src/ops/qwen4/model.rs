@@ -296,6 +296,23 @@ pub struct Qwen4 {
     /// The bytes of its weights borrowed from the body's map (the experts left on the CPU, or every quantized tensor of
     /// a model on the CPU alone or on Metal): file pages, which the engine's admission counts held (its slot's `mapped`).
     pub mapped_bytes: u64,
+    /// The threads of [`Self::decode_pool`], for layers moved to RAM later ([`Self::make_room`]).
+    decode_threads: usize,
+    /// The body's file and whether it is mapped, to read such a layer from.
+    body: (PathBuf, bool),
+}
+
+/// A pool of `threads` for a decode step's CPU work; none for 0.
+fn decode_pool(threads: usize) -> Result<Option<Arc<rayon::ThreadPool>>> {
+    if threads == 0 {
+        return Ok(None);
+    }
+    let pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(threads)
+        .thread_name(|i| format!("qwen4-decode-{i}"))
+        .build()
+        .map_err(|e| Error::op(OP, &[], e.to_string()))?;
+    Ok(Some(Arc::new(pool)))
 }
 
 /// Where a load puts the weights.
@@ -604,17 +621,13 @@ impl Qwen4 {
             d,
             device: placement.device.clone(),
             prefill_chunk: 0,
-            decode_pool: match (placement.cpu_expert_layers, placement.decode_threads) {
-                (1.., threads @ 1..) => Some(std::sync::Arc::new(
-                    rayon::ThreadPoolBuilder::new()
-                        .num_threads(threads)
-                        .thread_name(|i| format!("qwen4-decode-{i}"))
-                        .build()
-                        .map_err(|e| Error::op(OP, &[], e.to_string()))?,
-                )),
-                _ => None,
+            decode_pool: match placement.cpu_expert_layers {
+                0 => None,
+                _ => decode_pool(placement.decode_threads)?,
             },
             mapped_bytes: g.mapped_bytes,
+            decode_threads: placement.decode_threads,
+            body: (body.to_path_buf(), placement.map_weights),
         })
     }
 
@@ -753,6 +766,7 @@ impl Qwen4 {
                     * contexts as u64,
                 reserve_others: 0,
                 contexts_limit: None,
+                vision: None,
             }
         } else {
             let free = crate::device::gpu_memory(&device).and_then(|m| m.available_bytes);
@@ -791,7 +805,60 @@ impl Qwen4 {
                 None => Plan::new(config, &sizes, free)?,
             }
         };
+        let plan = plan.with_vision(config, &sizes, shares_system_memory(&device));
         Ok((device, second, plan))
+    }
+
+    /// Moves layers' experts from `device`, the first that has any and on, to RAM until `need` bytes of its memory are
+    /// free: for an image's encoding there, once, as a layer moved stays. Gives how many moved.
+    ///
+    /// # Errors
+    ///
+    /// Moving all of them would not free as much, or the body does not read: those moved before stay moved.
+    pub fn make_room(&mut self, device: &Device, need: u64) -> Result<usize> {
+        let free = || {
+            device.synchronize().op(OP, &[])?;
+            let free = crate::device::gpu_memory(device).and_then(|m| m.available_bytes);
+            free.ok_or_else(|| Error::Device("the GPU's free memory is not known".to_string()))
+        };
+        let mut moved = 0;
+        while free()? < need {
+            let on = |l: &Layer| matches!(l.moe.experts, Experts::Stacked { on_cpu: false, .. });
+            let next = self
+                .layers
+                .iter()
+                .position(|l| on(l) && l.device.same_device(device))
+                .ok_or_else(|| {
+                    Error::Device(format!(
+                        "the GPU has no {:.1} GB free for an image",
+                        need as f64 / (1u64 << 30) as f64
+                    ))
+                })?;
+            self.experts_to_ram(next)?;
+            moved += 1;
+        }
+        Ok(moved)
+    }
+
+    /// Layer `il`'s experts read from the body again, for the CPU, in place of those on its GPU.
+    fn experts_to_ram(&mut self, il: usize) -> Result<()> {
+        let (body, map_weights) = &self.body;
+        let mut g = Gguf::open(body, &Device::Cpu, *map_weights)?;
+        let p = |name: &str| format!("blk.{il}.{name}");
+        let experts = Experts::Stacked {
+            gate: g.stacked(&p("ffn_gate_exps.weight"), &Device::Cpu)?,
+            up: g.stacked(&p("ffn_up_exps.weight"), &Device::Cpu)?,
+            down: g.stacked(&p("ffn_down_exps.weight"), &Device::Cpu)?,
+            on_cpu: true,
+        };
+        let router = Linear::dense(g.dense_on(&p("ffn_gate_inp.weight"), &Device::Cpu)?, None);
+        let moe = &mut self.layers[il].moe;
+        (moe.experts, moe.router_host) = (experts, Some(router));
+        self.mapped_bytes += g.mapped_bytes;
+        if self.decode_pool.is_none() {
+            self.decode_pool = decode_pool(self.decode_threads)?;
+        }
+        Ok(())
     }
 
     /// [`Self::forward`], showing `trace` the intermediate tensors under llama.cpp's names for them (`hc_mixed-0`,

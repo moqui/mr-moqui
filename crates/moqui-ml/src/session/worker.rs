@@ -33,7 +33,7 @@ use quickjs_oxide::engine::api::core::{
 };
 
 use super::convert::{
-    exception_text, f32s_to_js, get, i16s_to_js, js_array, js_f32s, js_to_json, json_to_js, kind_of, string,
+    exception_text, f32s_to_js, get, i16s_to_js, js_array, js_f32s, js_to_json, json_to_js, kind_of, set_files, string,
     texts_to_js, type_error, Scale,
 };
 use super::reply::{Reply, Sent};
@@ -789,8 +789,18 @@ fn arguments(
             string(cx, text)?,
             opts(cx, serde_json::json!({"voice": voice, "rate": rate}))?,
         ],
-        Request::Generate { messages, options: own } => {
-            vec![model, json_to_js(cx, messages)?, opts(cx, own.clone())?]
+        Request::Generate {
+            messages,
+            options: own,
+            images,
+        } => {
+            let options = opts(cx, own.clone())?;
+            if !images.is_empty() {
+                // checked again here, for a caller in this process
+                moqui_ml_proto::image::check(images.iter().map(Vec::len))?;
+                set_files(cx, &options, "images", images)?;
+            }
+            vec![model, json_to_js(cx, messages)?, options]
         }
         Request::Labels | Request::Voices | Request::Info => vec![model],
         Request::Push { .. } | Request::Finish => Vec::new(),

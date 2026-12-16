@@ -719,7 +719,7 @@ fn probe_one(
             }
         }
         "vision" => match images::probe::not_asked(target) {
-            Some(why) => (None, why.to_string()),
+            Some(why) => (None, why),
             None => images::probe::judge(&call(&images::probe::request()), target),
         },
         other => (None, format!("there is no probe for {other}")),

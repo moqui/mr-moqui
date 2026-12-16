@@ -17,7 +17,8 @@
 //!
 //! - **The request** ([`encode`]): the facade's [`ModelRequest`] as a chat model script takes it, Hugging Face's chat
 //!   messages (the system text first; an assistant's `tool_calls` with object `arguments`; a tool result's
-//!   `tool_call_id` and `name`), Chat Completions' tool list, and the options: `max_tokens` (the request's output
+//!   `tool_call_id` and `name`; the images of a user's message or a tool's result as parts of its content, each naming
+//!   one of the body's `images`, `data:` URLs read back into bytes before the engine has them), Chat Completions' tool list, and the options: `max_tokens` (the request's output
 //!   limit, else the model's), the request's reasoning level's options (the model's `<reasoning level=...>`, such as
 //!   Qwen4's `reasoning_effort`), `enable_thinking` (a reasoning level of medium or more, unless the level's options or
 //!   the model's `api-config` say, by `enable_thinking` or a `reasoning_effort` other than `off`), `schema` (a response schema, held by the script's grammar) and `cache` (the user and the
@@ -59,6 +60,7 @@ use moqui_ml_api::tool_text::Piece;
 /// The chat body the `local` protocol sends itself: the messages, the tools and the options a chat script takes.
 pub fn encode(request: &ModelRequest, target: &Target) -> Json {
     let mut messages = Vec::new();
+    let mut images: Vec<String> = Vec::new();
     let system = request.system_text();
     if !system.is_empty() {
         messages.push(json!({"role": "system", "content": system}));
@@ -67,7 +69,7 @@ pub fn encode(request: &ModelRequest, target: &Target) -> Json {
         let text = request.text_of(index);
         let item = match message.role {
             Role::User if message.note && crate::provider::join_note(&mut messages, &text) => continue,
-            Role::User => json!({"role": "user", "content": text}),
+            Role::User => json!({"role": "user", "content": content_of(request, index, &text, &mut images)}),
             Role::Assistant => {
                 let content = message.raw.as_deref().unwrap_or(&text);
                 let mut item = json!({"role": "assistant", "content": content});
@@ -87,7 +89,7 @@ pub fn encode(request: &ModelRequest, target: &Target) -> Json {
             }
             Role::Tool => json!({
                 "role": "tool",
-                "content": text,
+                "content": content_of(request, index, &text, &mut images),
                 "tool_call_id": message.tool_call_id,
                 "name": message.tool_name,
             }),
@@ -145,13 +147,46 @@ pub fn encode(request: &ModelRequest, target: &Target) -> Json {
         // the user's conversations with the same system text and tools may share having run them (`ml/qwen4.js`)
         options.insert("cache_prefix".to_string(), json!(user));
     }
-    json!({
+    let mut body = json!({
         "model": target.model.name,
         "messages": messages,
         "options": options,
         "caller": user,
         "stream": true,
-    })
+    });
+    if !images.is_empty() {
+        body["images"] = json!(images);
+    }
+    body
+}
+
+/// Message `index`'s content: its text, or with images shown a list of the images and then the text, which names them.
+fn content_of(request: &ModelRequest, index: usize, text: &str, images: &mut Vec<String>) -> Json {
+    let mut parts: Vec<Json> = Vec::new();
+    for (_, picture) in request.pictures_of(index) {
+        parts.push(json!({"type": "image", "image": images.len()}));
+        images.push(picture.data_url());
+    }
+    if parts.is_empty() {
+        return json!(text);
+    }
+    parts.push(json!({"type": "text", "text": text}));
+    Json::Array(parts)
+}
+
+/// The body's images as their files.
+fn images_of(body: &Json) -> Result<Vec<Vec<u8>>, String> {
+    use base64::Engine as _;
+    let given = body.get("images").and_then(Json::as_array).into_iter().flatten();
+    given
+        .enumerate()
+        .map(|(index, url)| {
+            url.as_str()
+                .and_then(|url| url.split_once(";base64,"))
+                .and_then(|(_, data)| base64::engine::general_purpose::STANDARD.decode(data).ok())
+                .ok_or_else(|| format!("image {} of the request is not a data: URL", index + 1))
+        })
+        .collect()
 }
 
 /// The engine's chat as the fake protocol's event stream, read as the call's response body.
@@ -163,7 +198,15 @@ pub fn open_stream(
     abort: &Abort,
 ) -> OpenResponse {
     let (sender, receiver) = mpsc::sync_channel::<Vec<u8>>(64);
+    let images = match images_of(body) {
+        Ok(images) => images,
+        Err(why) => {
+            let refused = event(&json!({"type": "local_error", "code": "invalid", "message": why}));
+            return response(Box::new(std::io::Cursor::new(refused)));
+        }
+    };
     let request = ChatRequest {
+        images,
         messages: body.get("messages").cloned().unwrap_or_else(|| json!([])),
         options: body.get("options").cloned().unwrap_or_else(|| json!({})),
         affinity: body

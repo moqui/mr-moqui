@@ -337,6 +337,9 @@ async fn call(state: Arc<State>, kind: Option<Kind>, request: Request<Incoming>,
                 "the body is application/json",
             ));
         }
+        Some(Kind::Chat | Kind::Responses) if state.models.iter().any(|model| model.sees) => {
+            state.limits.image_body.max(state.limits.json_body)
+        }
         _ => state.limits.json_body,
     };
     let body = match read_body(&state, request, limit).await {

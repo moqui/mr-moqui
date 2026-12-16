@@ -19,11 +19,12 @@
 //! - PNG, JPEG, GIF (its first frame) and WebP are read. Other formats, HEIC among them, are the caller's to convert.
 //! - An image is upright, its EXIF orientation applied, and what is transparent is white. llama.cpp's command line does
 //!   neither; a phone's photo would lie on its side there, and a transparent drawing be black on black.
-//! - The size rule is transformers' `smart_resize` as llama.cpp computes it (in f32, halves to even): each side to the
+//! - The size rule is the protocol's ([`image::grid`]), since the server counts an image's tokens by it: each side to the
 //!   nearest 32 pixels, then both scaled to hold at least the least and at most the most tokens.
 //! - The resampling is Pillow's bicubic (a = -0.5, widened when it shrinks, 22 bit fixed-point weights, rows first),
 //!   which gives the reference's pixels byte for byte.
 
+use moqui_ml_proto::image;
 use rayon::prelude::*;
 use sha2::{Digest, Sha256};
 
@@ -33,7 +34,7 @@ use crate::error::{Error, Result};
 pub(super) const OP: &str = "qwen4.vision image";
 
 /// The side of a token in pixels: a 2 by 2 merge of 16 pixel patches.
-pub const TOKEN_SIDE: usize = 32;
+pub const TOKEN_SIDE: usize = image::TOKEN_SIDE;
 
 /// The most tokens an image may have whatever its limits say: what llama.cpp takes the model to support.
 pub const MOST_TOKENS: usize = 4096;
@@ -52,14 +53,14 @@ pub struct ImageLimits {
 }
 
 impl Default for ImageLimits {
-    /// The tokens are llama.cpp's defaults for this tower: 8, and 46 by 46, which a 1920 by 1080 screenshot fits whole.
+    /// The protocol's ([`moqui_ml_proto::image`]), which the server and the helper's API hold an image to too.
     fn default() -> Self {
         ImageLimits {
-            bytes: 20 << 20,
-            pixels: 64_000_000,
-            side: 30_000,
-            min_tokens: 8,
-            max_tokens: 46 * 46,
+            bytes: image::MAX_IMAGE_BYTES,
+            pixels: image::MAX_PIXELS,
+            side: image::MAX_SIDE,
+            min_tokens: image::MIN_TOKENS,
+            max_tokens: image::MAX_TOKENS,
         }
     }
 }
@@ -136,43 +137,12 @@ pub fn prepare_rgb(rgb: Vec<u8>, width: usize, height: usize, limits: &ImageLimi
 }
 
 pub(super) fn check_size(width: u64, height: u64, limits: &ImageLimits) -> Result<()> {
-    if width == 0 || height == 0 {
-        return Err(Error::invalid(OP, "the image is empty"));
-    }
-    let side = u64::from(limits.side);
-    if width > side || height > side || width * height > limits.pixels {
-        let most = limits.pixels / 1_000_000;
-        let message = format!("{width} by {height} pixels is too large: at most {most} megapixels, {side} on a side");
-        return Err(Error::invalid(OP, message));
-    }
-    Ok(())
+    image::check_size_within(width, height, limits.pixels, limits.side).map_err(|why| Error::invalid(OP, why))
 }
 
-/// The rows and columns of tokens an image of `width` by `height` pixels is sized to.
+/// The rows and columns of tokens an image of `width` by `height` pixels is sized to ([`image::grid`]).
 pub fn target_grid(width: usize, height: usize, limits: &ImageLimits) -> (usize, usize) {
-    const SIDE: f32 = TOKEN_SIDE as f32;
-    const AREA: usize = TOKEN_SIDE * TOKEN_SIDE;
-    let most = limits.max_tokens.clamp(1, MOST_TOKENS);
-    let least = limits.min_tokens.min(most);
-    let (w, h) = (width as f32, height as f32);
-    let nearest = |x: f32| ((x / SIDE).round_ties_even() as usize).max(1);
-    let (mut rows, mut cols) = (nearest(h), nearest(w));
-    if rows * cols > most {
-        let beta = (h * w / (most * AREA) as f32).sqrt();
-        let down = |x: f32| ((x / beta / SIDE).floor() as usize).max(1);
-        (rows, cols) = (down(h), down(w));
-    } else if rows * cols < least {
-        let beta = ((least * AREA) as f32 / (h * w)).sqrt();
-        let up = |x: f32| ((x * beta / SIDE).ceil() as usize).max(1);
-        (rows, cols) = (up(h), up(w));
-    }
-    // A strip so narrow that its short side was raised to a token can still be over: its long side gives way. The
-    // reference has no such bound.
-    if rows >= cols {
-        (rows.min((most / cols).max(1)), cols)
-    } else {
-        (rows, cols.min((most / rows).max(1)))
-    }
+    image::grid(width, height, limits.min_tokens, limits.max_tokens.min(MOST_TOKENS))
 }
 
 /// The fractional bits of a resampling weight.

@@ -14,7 +14,7 @@
 
 //! A tiny Qwen4 as a GGUF's two shards, on made-up weights: three layers (two linear, the second with the n-gram
 //! embedding, and one of full attention whose indexer picks from about 20 tokens on) and the multi-token prediction
-//! block, a byte-level tokenizer and a chat template that takes images. Its answers mean nothing and are always the
+//! block, a byte-level tokenizer and a chat template that takes images; and its vision tower of one block. Its answers mean nothing and are always the
 //! same, and any token or image before them changes them.
 
 use std::path::Path;
@@ -31,6 +31,7 @@ const HC: usize = 2;
 const LOW_RANK: usize = 8;
 
 pub const FILES: [&str; 2] = ["tiny-00001-of-00002.gguf", "tiny-00002-of-00002.gguf"];
+pub const TOWER: &str = "mmproj-F32.gguf";
 
 const TEMPLATE: &str = "{%- for m in messages -%}<|im_start|>{{ m.role }}\n{% if m.content is string %}{{ m.content }}\
 {% else %}{% for p in m.content %}{% if p.type == 'image' %}<|vision_start|><|image_pad|><|vision_end|>{% else %}\
@@ -245,4 +246,66 @@ pub fn write_model(dir: &Path) {
     write(&dir.join(FILES[0]), &meta, &t);
     let engram = tensor("per_layer_token_embd.weight", &[152, 8], f32);
     write(&dir.join(FILES[1]), &[], &[engram]);
+    write_tower(&dir.join(TOWER));
+}
+
+fn write_tower(path: &Path) {
+    const V: usize = 16;
+    let f32 = GgmlDType::F32;
+    let mut t = vec![
+        tensor("v.patch_embd.weight", &[V, 3, 16, 16], f32),
+        tensor("v.patch_embd.weight.1", &[V, 3, 16, 16], f32),
+        tensor("v.patch_embd.bias", &[V], f32),
+        tensor("v.position_embd.weight", &[9, V], f32),
+    ];
+    let norm = |name: &str| ["weight", "bias"].map(|part| tensor(&format!("{name}.{part}"), &[V], f32));
+    let linear = |name: &str, out: usize, inputs: usize| {
+        [
+            tensor(&format!("{name}.weight"), &[out, inputs], f32),
+            tensor(&format!("{name}.bias"), &[out], f32),
+        ]
+    };
+    t.extend(norm("v.blk.0.ln1"));
+    t.extend(linear("v.blk.0.attn_qkv", 3 * V, V));
+    t.extend(linear("v.blk.0.attn_out", V, V));
+    t.extend(norm("v.blk.0.ln2"));
+    t.extend(linear("v.blk.0.ffn_up", 24, V));
+    t.extend(linear("v.blk.0.ffn_down", V, 24));
+    t.extend(norm("v.post_ln"));
+    t.extend(linear("mm.0", 4 * V, 4 * V));
+    t.extend(linear("mm.2", D, 4 * V));
+    let halves = || G::Array(vec![G::F32(0.5); 3]);
+    let mut meta = vec![
+        (
+            "clip.projector_type".to_string(),
+            G::String("qwen3vl_merger".to_string()),
+        ),
+        ("clip.vision.attention.layer_norm_epsilon".into(), G::F32(1e-6)),
+        ("clip.vision.image_mean".into(), halves()),
+        ("clip.vision.image_std".into(), halves()),
+    ];
+    for (key, n) in [
+        ("patch_size", 16),
+        ("spatial_merge_size", 2),
+        ("embedding_length", V),
+        ("attention.head_count", 2),
+        ("feed_forward_length", 24),
+        ("projection_dim", D),
+        ("block_count", 1),
+    ] {
+        meta.push((format!("clip.vision.{key}"), G::U32(n as u32)));
+    }
+    write(path, &meta, &t);
+}
+
+/// A PNG of `cols` by `rows` tokens of 32 pixels, of a pattern `seed` makes.
+pub fn png(seed: u8, rows: usize, cols: usize) -> Vec<u8> {
+    let of = |x: u32, y: u32| {
+        let n = (x / 8 * 31 + y / 8 * 17) as u8;
+        image::Rgb([n.wrapping_mul(seed), n ^ seed, n.wrapping_add(seed)])
+    };
+    let picture = image::RgbImage::from_fn(cols as u32 * 32, rows as u32 * 32, of);
+    let mut out = std::io::Cursor::new(Vec::new());
+    picture.write_to(&mut out, image::ImageFormat::Png).unwrap();
+    out.into_inner()
 }

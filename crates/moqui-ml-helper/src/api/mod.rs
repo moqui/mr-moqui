@@ -55,6 +55,8 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 pub struct Limits {
     /// The most bytes of a JSON body.
     pub json_body: usize,
+    /// A chat's, where a model served sees images: they are in it as base64.
+    pub image_body: usize,
     /// The most bytes of a transcription's audio (the server's `max-audio-bytes` default); its form may be
     /// [`FORM_OVERHEAD`] more.
     pub audio_bytes: u64,
@@ -90,6 +92,7 @@ impl Default for Limits {
     fn default() -> Self {
         Limits {
             json_body: 8 * 1024 * 1024,
+            image_body: 32 * 1024 * 1024,
             audio_bytes: 10 * 1024 * 1024,
             connections: 64,
             pending_grace: Duration::from_secs(3),
@@ -127,6 +130,8 @@ struct Offered {
     spec: ModelSpec,
     reasoning: Option<serde_json::Map<String, serde_json::Value>>,
     info: Mutex<Option<ChatInfo>>,
+    /// Whether it sees images: its vision tower is here and on.
+    sees: bool,
 }
 
 /// A chat script's `info`.
@@ -229,6 +234,7 @@ pub fn run(setup: Setup, shutdown: impl Future<Output = ()> + Send + 'static) ->
         .into_iter()
         .map(|spec| Offered {
             reasoning: reasoning.remove(&spec.id),
+            sees: spec.sees(),
             spec: spec.into(),
             info: Mutex::new(None),
         })

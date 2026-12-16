@@ -1012,6 +1012,9 @@ fn call(
             _ => local_chat::read_responses(&prepared.fields),
         }
         .map_err(|error| Answer::Reply(error.into()))?;
+        #[cfg(feature = "ml")]
+        moqui_ml_proto::image::check(ask.images.iter().map(Vec::len))
+            .map_err(|why| Answer::Reply(invalid(Some("messages"), "invalid_image", &why)))?;
         ask.max_tokens = moqui_ml_api::chat::output_limit(
             asked_output(&prepared.fields),
             target.model.max_output.map(u64::from),
@@ -1347,7 +1350,12 @@ impl Upstream<'_> {
                     .as_ref()
                     .map_or("", |client| client.client_id.as_str());
                 let conversation = format!("gateway:{client}:{}", ask.conversation());
-                local_chat::body(ask, &self.target.model.name, &self.caller.user_id, &conversation)
+                let mut body = local_chat::body(ask, &self.target.model.name, &self.caller.user_id, &conversation);
+                if !ask.images.is_empty() {
+                    let url = |bytes: &Vec<u8>| crate::images::send::Picture::new("image/*", bytes).data_url();
+                    body["images"] = ask.images.iter().map(url).collect();
+                }
+                body
             }
             (None, Kind::Speech) => speech_body(self.prepared, self.target),
             // the form's text fields as sent (no api-config: that is a chat model's)

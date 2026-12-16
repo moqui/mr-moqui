@@ -92,7 +92,11 @@ along with this software (see the LICENSE.md file). If not, see
         <description>Starts the download of a catalog model in the background, its progress on the page; a failed
             download is tried again at once. Refused for a model in no catalog, with ml@download never, and while the
             engine is not running.</description>
-        <in-parameters><parameter name="localModelId" required="true"/></in-parameters>
+        <in-parameters>
+            <parameter name="localModelId" required="true"/>
+            <parameter name="vision" type="Boolean" default-value="false"><description>Its vision file alone, with which
+                it sees images; a model's own download leaves it out.</description></parameter>
+        </in-parameters>
         <out-parameters><parameter name="stateText"/></out-parameters>
     </service>
 

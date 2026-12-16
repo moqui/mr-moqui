@@ -503,7 +503,13 @@ fn chat_spec(dir: &Path, settings: Value) -> ModelSpec {
 
 /// One `generate`: the pieces streamed and the result.
 fn generate(session: &Session, messages: Value, options: Value) -> (Vec<String>, Value) {
-    let events: Vec<Event> = session.send(Request::Generate { messages, options }).collect();
+    let events: Vec<Event> = session
+        .send(Request::Generate {
+            messages,
+            options,
+            images: Vec::new(),
+        })
+        .collect();
     let mut pieces = Vec::new();
     for event in events {
         match event {

@@ -213,6 +213,43 @@ impl Tower {
         })
     }
 
+    /// The same tower with its weights copied to `device`, at the dtype it has: one kept in RAM at f16, for an image.
+    pub fn copied_to(&self, device: &Device) -> Result<Tower> {
+        let copy = |t: &Tensor| t.to_device(device).op(OP, &[("weight", t)]);
+        let linear = |l: &Linear| -> Result<Linear> {
+            let weight = l
+                .dense_weight()
+                .ok_or_else(|| Error::op(OP, &[], "a quantized weight"))?;
+            Ok(Linear::dense(copy(weight)?, l.bias.as_ref().map(copy).transpose()?))
+        };
+        let norm = |n: &Norm| -> Result<Norm> {
+            Ok(Norm {
+                weight: copy(&n.weight)?,
+                bias: copy(&n.bias)?,
+            })
+        };
+        let block = |b: &Block| -> Result<Block> {
+            Ok(Block {
+                norm1: norm(&b.norm1)?,
+                qkv: linear(&b.qkv)?,
+                out: linear(&b.out)?,
+                norm2: norm(&b.norm2)?,
+                up: linear(&b.up)?,
+                down: linear(&b.down)?,
+            })
+        };
+        Ok(Tower {
+            patch: linear(&self.patch)?,
+            positions: copy(&self.positions)?,
+            blocks: self.blocks.iter().map(block).collect::<Result<_>>()?,
+            post_norm: norm(&self.post_norm)?,
+            merge_in: linear(&self.merge_in)?,
+            merge_out: linear(&self.merge_out)?,
+            device: device.clone(),
+            ..self.clone()
+        })
+    }
+
     /// The image's identity, known before it is encoded: the key to look an encoded one up by.
     pub fn hash(&self, image: &Prepared) -> [u8; 32] {
         image.hash(&self.id)

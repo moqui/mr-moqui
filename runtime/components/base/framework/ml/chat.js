@@ -260,6 +260,7 @@ function prefill(model, cache, ids, chunk) {
 
 function generate(model, messages, opts, onToken) {
     const o = opts || {}
+    if (o.images && o.images.length) throw new Error("image refused: the model reads text only")
     const c = model.conf
     const started = Date.now()
     const tools = Array.isArray(o.tools) ? o.tools : []

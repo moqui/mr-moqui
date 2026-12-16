@@ -24,12 +24,14 @@
 //!   model spec and the engine's settings. They mirror `moqui_ml::session`'s (whose conversions are `moqui_ml::wire`,
 //!   so this crate has no candle); the model's mode, its memory need, how a file loads, device names and host memory
 //!   are moqui-ml-meta's own types.
+//! - [`image`]: the images of a chat request: their limits, in one place for both sides, and the tokens one makes.
 //! - [`message`]: the envelope (a call id that a request's answer, its chunks and a cancel of it carry, and a session
 //!   id), the message bodies, the helper's hello (protocol versions, its version, engine, build, devices and host
 //!   memory), status, log records, and the version agreement: a helper whose versions do not meet the server's is
 //!   refused and exits with [`EXIT_VERSION`].
 
 pub mod frame;
+pub mod image;
 pub mod message;
 pub mod types;
 
@@ -45,8 +47,13 @@ pub use moqui_helper::proto::EXIT_VERSION;
 /// session on its device's engine when the configure said `per_device`, which no server says since there is one
 /// engine (plans/archive/ML-Burn-Engine.md). Version 3 reads the configure's
 /// `files_locations` ([`FILES_LOCATIONS`]); a helper before it cannot read a model kept in one. Version 4 says its
-/// status once its engine is ready after the configure ([`READY_STATUS`]), with an integrated GPU's probe.
-pub const PROTOCOL: (u32, u32) = (1, 4);
+/// status once its engine is ready after the configure ([`READY_STATUS`]), with an integrated GPU's probe. Version 5
+/// takes images with a chat request ([`IMAGES`]).
+pub const PROTOCOL: (u32, u32) = (1, 5);
+
+/// The first protocol version whose helper takes the images of a chat request (`types::Request::Generate`). The server
+/// sends an earlier one none, and says so to the caller ([`message::takes_images`]).
+pub const IMAGES: u32 = 5;
 
 /// The first protocol version whose helper reads the configure's `files_locations`, the catalog models' own files
 /// locations ([`message::reads_files_locations`]).
