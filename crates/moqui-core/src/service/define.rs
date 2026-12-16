@@ -691,6 +691,20 @@ fn note_lookup(name: &str) {
     });
 }
 
+/// The verbs of a service that only reads by its name. `setup` is not one: a setup service may write (a personal key,
+/// an ACME name), and one that only fills the context says `read-only="true"` (Big-Reviews1 B1-8).
+const READING_VERBS: [&str; 3] = ["get", "find", "search"];
+
+/// Whether a call of the service `name` only reads: its verb is get, find or search, or its definition says
+/// `read-only="true"`. What a server-static screen's report takes for no side effect, and what Assist may open
+/// (`screen::reads`).
+pub fn reads_only(name: &str) -> bool {
+    // `a.b.Services.get#Thing` and the entity-auto `find#a.b.Thing` both have their verb before the `#`
+    let head = name.split_once('#').map_or(name, |(head, _)| head);
+    let verb = head.rsplit('.').next().unwrap_or(head);
+    READING_VERBS.contains(&verb) || find(name).is_some_and(|def| def.read_only)
+}
+
 /// A service of the entered context's factory, or of the service overlay held on this thread (`super::overlay`).
 /// `None` when it is not defined or no context is entered.
 pub fn find(name: &str) -> Option<Arc<ServiceDef>> {

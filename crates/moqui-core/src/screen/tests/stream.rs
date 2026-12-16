@@ -194,6 +194,53 @@ fn a_client_component_past_the_threshold_is_sent_whole_with_its_headers() {
     assert!(seen.head.is_none() && seen.body.is_empty() && !seen.finished);
 }
 
+/// A merged qvt render past the threshold is one user's render: it is not sent as it is written (a vue mode keeps its
+/// response whole), so it goes with `X-Moqui-Qvt: merged-fragment` and `Cache-Control: private, no-store`, as a small one
+/// does (Big-Reviews1 batch 1B's lead: a streamed one would have had neither).
+#[test]
+fn a_merged_qvt_render_past_the_threshold_is_sent_whole_and_uncached() {
+    let world = World::open(SMALL_THRESHOLD);
+    world.user("ann", None);
+    let screen = rows_screen(400, false);
+    let root = r#"<screen require-authentication="false"><widgets><subscreens-active/></widgets></screen>"#;
+    let site = Site::new("qvt", root, &[("Site/Big.xml", &screen)]);
+    let seen = Arc::new(Mutex::new(Seen::default()));
+    let sink = Box::new(Sink(Arc::clone(&seen)));
+    let mut signed_in = request("GET", "/Big.qvt?lastStandalone=true");
+    signed_in.set_header("authorization", super::basic("ann"));
+    let page = serve_at_to(&world.factory, signed_in, &site.root, Some(sink));
+    let text = page.body_text();
+    assert_eq!(page.status, 200, "{text}");
+    assert!(text.len() > 4000 && text.contains("row 399"), "{}", text.len());
+    assert_eq!(
+        page.header("X-Moqui-Qvt"),
+        Some("merged-fragment"),
+        "{:?}",
+        page.headers
+    );
+    assert_eq!(
+        page.header("Cache-Control"),
+        Some("private, no-store"),
+        "{:?}",
+        page.headers
+    );
+    assert!(seen.lock().unwrap().head.is_none(), "a qvt render is not streamed");
+    // the same screen's html render streams, and its head carries the conf's screen-render no-store
+    let streamed = Arc::new(Mutex::new(Seen::default()));
+    let sink = Box::new(Sink(Arc::clone(&streamed)));
+    let mut html = html_request("/Big");
+    html.set_header("authorization", super::basic("ann"));
+    let _ignored = serve_at_to(&world.factory, html, &site.root, Some(sink));
+    let streamed = streamed.lock().unwrap();
+    let head = streamed.head.as_ref().expect("the html render streamed");
+    assert!(
+        head.header("cache-control")
+            .is_some_and(|value| value.contains("no-store")),
+        "{:?}",
+        head.headers
+    );
+}
+
 #[test]
 fn a_failure_after_the_head_writes_where_it_stopped_and_ends_the_body_abnormally() {
     let world = World::open(SMALL_THRESHOLD);

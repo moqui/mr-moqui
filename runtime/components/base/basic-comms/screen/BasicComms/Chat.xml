@@ -968,7 +968,9 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
         <default-response type="none"/>
     </transition>
-    <transition name="viewOnceFile" method="get">
+    <!-- a POST with the session token, never a GET: get#ViewOnceFile counts each download (3 at most), so a link or another
+        site's page must not spend one (Big-Reviews1 A2-4 review) -->
+    <transition name="viewOnceFile">
         <actions><script><![CDATA[
             const out = ec.service.sync().name('org.moqui.chat.ChatExpiryServices.get#ViewOnceFile').parameter('chatAttachmentId', chatAttachmentId || '')
                     .requireNewTransaction(true).call() || {}

@@ -52,21 +52,28 @@ For a request to a screen path (`render.rs` `render_screens`):
 
 1. The request parameters are put in a context frame, and the saved find the request names (or the user's default
    one for the target screen) is applied.
-2. `always-actions` run for every screen on the path, the root first.
-3. `pre-actions` run for each screen from the first one rendered down. In a render mode the conf marks
-   `always-standalone` (`qvt`, `qvue`, `qjs`, `csv`, `html-print`), the parents' `pre-actions` run too, from the third
-   screen of the path on.
-4. A `required` screen parameter that is still empty is an error, "Required parameter missing".
-5. The first screen to render renders: its root section's `condition`, then its `actions`, then its `widgets`, or
+2. `always-actions` run for every screen on the path, the root first. Once one leaves an error (a record-scope guard's
+   `<return error="true">`), the screens below run none of theirs.
+3. `pre-actions` run for each screen from the first one rendered down, unless steps 2 or 3 left an error. In a render
+   mode the conf marks `always-standalone` (`qvt`, `qvue`, `qjs`, `csv`, `html-print`), the parents' `pre-actions` run
+   too, from the third screen of the path on.
+4. An error that steps 2 and 3 left is the request's refusal: the first screen to render writes it in place of its
+   widgets and no screen's `actions` run, so an `ignore-error` call or a `clearErrors()` in them cannot take it back
+   (Big-Reviews1 NEW-1). An error held before step 2 (a failed login of the request: an anonymous request stays
+   anonymous, a signed-in session stays signed in) is no refusal of the path; it stays an error, so services do not
+   run while it stands and the sections show it. An error the path adds counts even after a `clearErrors()` (the mark
+   counts adds, not the errors held).
+5. A `required` screen parameter that is still empty is an error, "Required parameter missing".
+6. The first screen to render renders: its root section's `condition`, then its `actions`, then its `widgets`, or
    `fail-widgets` when the condition is false.
-6. Each screen below renders where its parent's widgets have `subscreens-active` or `subscreens-panel`, the same
+7. Each screen below renders where its parent's widgets have `subscreens-active` or `subscreens-panel`, the same
    way: condition, actions, widgets. A parent's `actions` therefore run before its child's.
 
 - A section is the same three steps (`sri/sections.rs` `render_single`). When its actions leave an error, the errors
   are written in place of its widgets.
 - A subscreen rendered on its own (a tab loaded by the client, a `lastStandalone` render) runs its parents'
   `always-actions` and not their `actions`.
-- A screen stopped at step 4 runs none of its actions; the errors are written in place of the first rendered screen's
+- A screen stopped at step 5 runs none of its actions; the errors are written in place of the first rendered screen's
   widgets (the stopped screen's own, when it is the first).
 - A screen's own `condition` (its root section's, before `actions`) with no `fail-widgets` says whether the screen is
   offered here. When it is false the screen is left out of the menu data (the browser's tabs and menus) and of
@@ -94,14 +101,17 @@ For a request to a screen path (`render.rs` `render_screens`):
 For a request to a transition (`render.rs` `run_transition_steps`), in one transaction unless the transition has
 `begin-transaction="false"`:
 
-1. `always-actions` of every screen on the path.
+1. `always-actions` of every screen on the path, as for a render: once one leaves an error, the screens below run none
+   of theirs. An error they left refuses the transition: neither its `<service-call>` nor its `<actions>` run, and the
+   `error-response` (or the `default-response`) is used. (The `actions` transition and `scanResolve` answer the errors
+   as JSON.) An error held before them (a failed login) is no refusal of the path, so a REST body still answers it 401.
 2. The transition's `path-parameter` names take the extra path segments, and the `parameter` elements of the screen
    and of the transition are set in the context: `from` as an expression, `value` as text, else the context or
    request value. A missing `required` parameter answers 400.
 3. The transition's `<condition>`. When it fails, an error is added, nothing runs, and the `error-response` (or the
    `default-response`) is used.
 4. The `<service-call>`, only when there is no error so far.
-5. The `<actions>`, always, so they can handle an error.
+5. The `<actions>`, also after an error of the `<service-call>`, so they can handle it.
 6. The response.
 
 The `service-call` of a transition has defaults a `service-call` in actions does not: `in-map="true"` (the whole
