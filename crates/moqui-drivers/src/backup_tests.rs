@@ -113,6 +113,20 @@ fn a_backup_while_another_holds_the_directory_fails_and_leaves_its_partial() {
     assert!(partial.exists(), "the other run's partial was removed");
 }
 
+/// A child process that starts as a backup ends holds the lock's file for a moment; the directory is free all the same.
+#[test]
+fn a_backup_that_ended_leaves_its_directory_free_though_another_process_has_the_lock_file_open() {
+    let dir = temp_dir();
+    std::fs::create_dir_all(&dir).unwrap();
+    let held = lock_backup_dir(&dir).unwrap().unwrap();
+    let as_a_child_has_it = held.0.try_clone().unwrap();
+    assert!(lock_backup_dir(&dir).is_err());
+    drop(held);
+    lock_backup_dir(&dir).unwrap();
+    drop(as_a_child_has_it);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[cfg(unix)]
 #[test]
 fn dump_round_trip_rotates_the_same_week_and_incremental_when_the_tools_exist() {
