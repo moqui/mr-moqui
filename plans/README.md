@@ -52,9 +52,10 @@ results. The [shared review protocol](ui-review-shared-gallery.md#common-review-
   Constitution, wiki pages, drive files and report panels) and MCP Apps (the `ui://` report chart and record card) are
   built: [MCP-Resources-Prompts-Apps](archive/MCP-Resources-Prompts-Apps.md) (MP1 to MA2, Dec 11, 2026) is archived,
   its live checks in [Testing-Needed](Testing-Needed.md).
-- [Assist-Upgrades2.md](Assist-Upgrades2.md): Dev Assist's commands and specs in a container on the session's worktree,
-  fewer approvals there with landing always asked, then workers at the same time, read-only ones first; a large local
-  model that makes room on the GPU for others; and what the first plan left. Plan of 2026-12-15, nothing built. The first,
+- [Assist-Upgrades2.md](Assist-Upgrades2.md): tools that a screen defines for agents, first for whiteboards, then sheets,
+  calendars, dashboards and chat; then Dev Assist's commands and specs in a container on the session's worktree, fewer
+  approvals there with landing always asked, and workers at the same time, read-only ones first; a large local model that
+  makes room on the GPU for others; and what the first plan left. Plan of 2026-12-15, revised 2026-12-16, nothing built. The first,
   [Assist-Upgrades](archive/Assist-Upgrades.md) (plan mode, Auto-approve, tool lines, the watched terminal, image input and
   Qwen4's vision, the page view, screenshots), is built and archived (2026-12-16).
 - [agent-code/](agent-code/README.md): the features and UI of T3 Code (a coding-agent workbench) on the agent runtime
