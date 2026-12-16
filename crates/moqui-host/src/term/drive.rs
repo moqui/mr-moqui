@@ -434,8 +434,12 @@ pub fn wait_terminal_session(parameters: &BTreeMap<String, Value>, _facade: &Ent
         Ok(until) => until,
         Err(why) => return refuse("badWait", &why),
     };
-    let Some(_slot) = WaitSlot::take(&session.username) else {
-        return refuse("limit", "At most 4 waits on terminal sessions at once");
+    // one look holds nothing up
+    let _slot = match WaitSlot::take(&session.username) {
+        None if !(timeout_of(parameters).is_zero()) => {
+            return refuse("limit", "At most 4 waits on terminal sessions at once")
+        }
+        slot => slot,
     };
     let deadline = Instant::now() + timeout_of(parameters);
     let mut watch = Watch::begin(&session, count_of(parameters, "fromCount"));

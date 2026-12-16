@@ -27,6 +27,10 @@
 //! In Plan (`moqui_llm::approval::mode`) a session is only read: `run`, `send`, `open` and `end` are refused, also in a
 //! session approved earlier in the run, since they ask for no approval then. A first read still asks, and its approval
 //! covers reading alone, so typing there once Plan has ended asks again.
+//!
+//! A `run` or a `wait` that is not over when its time in place is pauses the run (`moqui_llm::run::waits`), in the drawer
+//! and the terminal client, until it is: the wait's key is the session and the count of its output the wait began at,
+//! which both outlive a restart of the server. `leaveRunning` answers at the timeout instead.
 
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
@@ -35,10 +39,11 @@ use moqui_lib::object::Value;
 use moqui_llm::approval::{self, mode, ApprovalRequest, ChangeRow, Requested, Resumed, TargetKind};
 use moqui_llm::provider::pump::CancelToken;
 use moqui_llm::run::context::TurnContext;
+use moqui_llm::run::waits;
 use moqui_llm::tools::format::ToolError;
 use moqui_llm::tools::live::{exit_brief, LiveLine};
 use moqui_llm::tools::schema::{object, Property};
-use moqui_llm::tools::{caps, AgentTool, Classification, ToolInput, ToolOutcome, ToolSpec};
+use moqui_llm::tools::{caps, AgentTool, Classification, ToolInput, ToolOutcome, ToolSpec, Waited};
 use serde_json::{json, Value as Json};
 
 use super::arg;
@@ -72,7 +77,10 @@ impl Default for TerminalTool {
             "The user's terminal sessions (command lines and shells on the server). list: the sessions you may drive \
              (id, kind, title, status). run (sessionId, text, timeoutSeconds): the way to run a command: types the one \
              line at the shell's prompt, waits for its end and answers its exit status and its own output; with no text \
-             it goes on waiting for the last one. read (sessionId, scope: visible, scrollback or last, lines): the \
+             it goes on waiting for the last one. A long one is waited for by itself (30 minutes or so), so run a build \
+             or the tests and take the answer. For what does not end by itself (a server, a watch) give leaveRunning: \
+             true and a short timeoutSeconds: it answers then with what was written and the command goes on; wait for \
+             its pattern or read it later. read (sessionId, scope: visible, scrollback or last, lines): the \
              screen as text. send (sessionId, text, keys: Enter, Tab, Esc, Up, C-c, M-x, ...): type into a program, or \
              in a shell run cannot use. wait (sessionId, and one of status: idle,done,..., pattern: a regular expression \
              on what was written since your last send, prompt: true, quietMs, ended: true; timeoutSeconds): until it \
@@ -93,7 +101,8 @@ impl Default for TerminalTool {
                 Property::optional("prompt", "boolean", "wait: until the shell shows a prompt"),
                 Property::optional("quietMs", "integer", "wait: until the output is quiet this long"),
                 Property::optional("ended", "boolean", "wait: until the session ends"),
-                Property::optional("timeoutSeconds", "integer", "run and wait: at most this long (120 by default, 300 at most)"),
+                Property::optional("timeoutSeconds", "integer", "run and wait: how long to wait at once (120 by default, 300 at most)"),
+                Property::optional("leaveRunning", "boolean", "run and wait: true to answer after timeoutSeconds though it goes on, for what does not end by itself"),
                 Property::optional("after", "integer", "events: the number of the last event seen (0 for all)"),
                 Property::optional("profileName", "string", "open: the host profile (shell by default)"),
                 Property::optional("directory", "string", "open: where it starts, in a Dev AIDE root (the checkout by default)"),
@@ -175,7 +184,25 @@ impl AgentTool for TerminalTool {
         matches!(arg(args, "action"), Some("list" | "read" | "wait" | "events"))
     }
 
-    fn resume(&self, ctx: &mut TurnContext<'_>, _args: Json, _input: &ToolInput) -> ToolOutcome {
+    /// A look at what a paused `run` or `wait` waits for: its end, or what the wait names.
+    fn waited(&self, args: &Json, key: &str) -> Waited {
+        match look(args, key) {
+            Ok(out) if out["timedOut"] == true => Waited::Going(last_lines(&out)),
+            Ok(out) => Waited::Over(json!({"matched": out["matched"]})),
+            Err(error) => Waited::Gone(error.instruction),
+        }
+    }
+
+    fn resume(&self, ctx: &mut TurnContext<'_>, args: Json, input: &ToolInput) -> ToolOutcome {
+        // a wait that ended comes after the session's approval, which was carried out when its line was typed
+        if let Some(ended) = waits::Ended::of(input) {
+            let args = match approval::for_call(ctx) {
+                Ok(view) => view.map_or(args, |view| view.args),
+                Err(error) => return ToolOutcome::Failed(error.to_string()),
+            };
+            let _lifted = moqui_core::entity::fence::lift();
+            return outcome(waited_for(ctx, &args, &ended));
+        }
         let view = match approval::for_call(ctx) {
             Ok(Some(view)) => view,
             Ok(None) => return ToolOutcome::Failed("the approval is not there".into()),
@@ -448,6 +475,117 @@ fn seconds_of(args: &Json) -> u64 {
     args["timeoutSeconds"].as_u64().unwrap_or(WAIT).clamp(1, WAIT_MAX)
 }
 
+/// What a `wait` waits for, as the service's parameters.
+fn until(args: &Json) -> Vec<(&'static str, String)> {
+    ["status", "pattern", "prompt", "quietMs", "ended"]
+        .into_iter()
+        .map(|name| (name, text_of(args, name)))
+        .collect()
+}
+
+/// The end of a `run`: the next prompt, or the session's end.
+fn line_end() -> Vec<(&'static str, String)> {
+    vec![("prompt", "true".to_string()), ("ended", "true".to_string())]
+}
+
+/// The pause of a `run` or `wait` still going from count `from`, unless the model leaves it running or the run cannot
+/// pause.
+fn wait_on(ctx: &TurnContext<'_>, args: &Json, session_id: &str, from: &Json) -> Option<ToolOutcome> {
+    if args["leaveRunning"] == true {
+        return None;
+    }
+    waits::pause(ctx, &format!("{session_id}:{}", from.as_u64()?)).map(ToolOutcome::Pause)
+}
+
+/// The session and the count of a wait's key ([`wait_on`]).
+fn key_parts(key: &str) -> (String, String) {
+    let (session_id, from) = key.rsplit_once(':').unwrap_or((key, ""));
+    (session_id.to_string(), from.to_string())
+}
+
+/// One look at what a paused call waits for, which waits for nothing.
+fn look(args: &Json, key: &str) -> Result<Json, ToolError> {
+    let (session_id, from) = key_parts(key);
+    let mut parameters = if arg(args, "action") == Some("wait") {
+        until(args)
+    } else {
+        line_end()
+    };
+    parameters.extend([
+        ("sessionId", session_id),
+        ("fromCount", from),
+        ("timeoutSeconds", "0".to_string()),
+    ]);
+    service("wait#TerminalSession", &parameters)
+}
+
+/// What a paused `run` or `wait` came to.
+fn waited_for(ctx: &TurnContext<'_>, args: &Json, ended: &waits::Ended) -> Result<ToolOutcome, ToolError> {
+    let (session_id, from) = key_parts(&ended.key);
+    let note = match ended.why {
+        waits::Why::Over => "",
+        waits::Why::Time => " That was the longest wait.",
+        waits::Why::Message => {
+            " The wait stopped because the user wrote: read that first, then wait on if it is still wanted."
+        }
+        waits::Why::Lost => {
+            return Ok(ToolOutcome::text(format!(
+                "Session {session_id} is gone, so what became of it is not known: {}",
+                ended.found.as_str().unwrap_or_default()
+            )))
+        }
+    };
+    if arg(args, "action") == Some("wait") {
+        let mut out = look(args, &ended.key)?;
+        if ended.why == waits::Why::Over {
+            // what the watcher saw, which may have passed by now
+            out["matched"] = ended.found["matched"].clone();
+            out["timedOut"] = json!(false);
+        }
+        let what = format!("The wait on session {session_id}, after {} s.{note}", ended.seconds);
+        return Ok(ToolOutcome::text(as_data(&what, &out)));
+    }
+    let out = service(
+        "run#TerminalCommand",
+        &[
+            ("sessionId", session_id.clone()),
+            ("fromCount", from),
+            ("maxChars", room(ctx).to_string()),
+            ("timeoutSeconds", "0".to_string()),
+        ],
+    )?;
+    let said = ran(&out, &session_id, ended.seconds, false, note);
+    Ok(ToolOutcome::text(said).with_brief(brief_of(&out, ended.seconds)))
+}
+
+/// The most characters of a run's output the model's result has room for.
+fn room(ctx: &TurnContext<'_>) -> usize {
+    match ctx.spill.result_cap {
+        0 => OUTPUT,
+        cap => cap.saturating_sub(ABOUT_OUTPUT).min(OUTPUT),
+    }
+}
+
+/// The short result of a run.
+fn brief_of(out: &Json, seconds: u64) -> Option<String> {
+    match out["exitStatus"].as_i64() {
+        Some(status) if out["finished"] == true => Some(exit_brief(status, seconds)),
+        _ if out["finished"] != true && out["started"] == true => Some("still running".to_string()),
+        _ => None,
+    }
+}
+
+/// The screen's last lines in an answer of the service.
+fn last_lines(out: &Json) -> String {
+    let lines: Vec<&str> = out["lines"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Json::as_str)
+        .collect();
+    lines.join("\n")
+}
+
 /// `wait#TerminalSession` with `parameters`, in slices that go on from one another, until it matched, `seconds` passed
 /// or the run was canceled. `look` gets the screen's last lines after each.
 fn wait_in_slices(
@@ -472,13 +610,7 @@ fn wait_in_slices(
         if out["timedOut"] != true || Instant::now() >= deadline {
             return Ok(out);
         }
-        let lines: Vec<&str> = out["lines"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(Json::as_str)
-            .collect();
-        look(&lines.join("\n"));
+        look(&last_lines(&out));
         from = text_of(&out, "from");
     }
 }
@@ -487,11 +619,7 @@ fn wait_in_slices(
 fn run_line(ctx: &mut TurnContext<'_>, args: &Json, session_id: &str) -> Result<ToolOutcome, ToolError> {
     let id = ("sessionId", session_id.to_string());
     let seconds = seconds_of(args);
-    let room = match ctx.spill.result_cap {
-        0 => OUTPUT,
-        cap => cap.saturating_sub(ABOUT_OUTPUT).min(OUTPUT),
-    };
-    let max = ("maxChars", room.to_string());
+    let max = ("maxChars", room(ctx).to_string());
     let started = Instant::now();
     let deadline = started + Duration::from_secs(seconds);
     let mut out = service(
@@ -505,11 +633,8 @@ fn run_line(ctx: &mut TurnContext<'_>, args: &Json, session_id: &str) -> Result<
     )?;
     if out["finished"] != true {
         let left = deadline.saturating_duration_since(Instant::now()).as_secs();
-        let until = [
-            id.clone(),
-            ("prompt", "true".to_string()),
-            ("ended", "true".to_string()),
-        ];
+        let mut until = line_end();
+        until.push(id.clone());
         let mut live = LiveLine::of(ctx);
         let (cancel, events) = (ctx.cancel, &mut *ctx.events);
         let ended = wait_in_slices(cancel, &until, left, out["from"].as_u64(), |lines| {
@@ -531,12 +656,15 @@ fn run_line(ctx: &mut TurnContext<'_>, args: &Json, session_id: &str) -> Result<
             Err(error) => return Ok(ToolOutcome::text(typed_but(&error.instruction))),
         };
     }
-    let brief = match out["exitStatus"].as_i64() {
-        Some(status) if out["finished"] == true => Some(exit_brief(status, started.elapsed().as_secs())),
-        _ if out["finished"] != true && out["started"] == true => Some("still running".to_string()),
-        _ => None,
-    };
-    Ok(ToolOutcome::text(ran(&out, session_id, seconds, arg(args, "text").is_some())).with_brief(brief))
+    let typed = arg(args, "text").is_some();
+    // a line that started no command is told at once: nothing may come of it
+    if out["finished"] != true && (out["started"] == true || !typed) {
+        if let Some(paused) = wait_on(ctx, args, session_id, &out["from"]) {
+            return Ok(paused);
+        }
+    }
+    let brief = brief_of(&out, started.elapsed().as_secs());
+    Ok(ToolOutcome::text(ran(&out, session_id, seconds, typed, "")).with_brief(brief))
 }
 
 /// A run whose wait failed once its line was typed: the model must not type it again.
@@ -547,8 +675,9 @@ fn typed_but(why: &str) -> String {
     )
 }
 
-/// What a run came to, for the model; `typed` when this call typed its line.
-fn ran(out: &Json, session_id: &str, seconds: u64, typed: bool) -> String {
+/// What a run came to, for the model; `typed` when this call typed its line, `note` what else there is to say of one
+/// that goes on.
+fn ran(out: &Json, session_id: &str, seconds: u64, typed: bool, note: &str) -> String {
     let status = out["exitStatus"].as_i64();
     let mut about = match (out["finished"] == true, status) {
         (true, Some(status)) if out["state"] == "ended" => {
@@ -557,7 +686,8 @@ fn ran(out: &Json, session_id: &str, seconds: u64, typed: bool) -> String {
         (true, Some(status)) => format!("It finished with exit status {status}."),
         (true, None) => "The shell is at its prompt again and gave no exit status (the line started no command).".into(),
         (false, _) if out["started"] == true || !typed => format!(
-            "It is still running after {seconds} s. Call run with no text to go on waiting, or send keys C-c to stop it."
+            "It is still running after {seconds} s.{note} Call run with no text to go on waiting, or send keys C-c to stop \
+             it."
         ),
         (false, _) => format!(
             "The shell started no command in {seconds} s: an open quote or another program may hold the line. Read the \
@@ -603,20 +733,16 @@ fn execute(ctx: &mut TurnContext<'_>, args: &Json) -> Result<ToolOutcome, ToolEr
         "wait" => {
             let mut live = LiveLine::of(ctx);
             let (cancel, events) = (ctx.cancel, &mut *ctx.events);
-            let out = wait_in_slices(
-                cancel,
-                &[
-                    id,
-                    ("status", text_of(args, "status")),
-                    ("pattern", text_of(args, "pattern")),
-                    ("prompt", text_of(args, "prompt")),
-                    ("quietMs", text_of(args, "quietMs")),
-                    ("ended", text_of(args, "ended")),
-                ],
-                seconds_of(args),
-                None,
-                |lines| live.show(events, lines),
-            )?;
+            let mut parameters = until(args);
+            parameters.push(id);
+            let out = wait_in_slices(cancel, &parameters, seconds_of(args), None, |lines| {
+                live.show(events, lines)
+            })?;
+            if out["timedOut"] == true {
+                if let Some(paused) = wait_on(ctx, args, &session_id, &out["from"]) {
+                    return Ok(paused);
+                }
+            }
             as_data(&format!("The wait on session {session_id}"), &out)
         }
         "events" => {
@@ -733,6 +859,7 @@ mod tests {
             "s1",
             120,
             true,
+            "",
         );
         assert!(
             done.contains("exit status 101") && done.contains("<untrusted from=\"terminal\">1 failed"),
@@ -743,6 +870,7 @@ mod tests {
             "s1",
             120,
             true,
+            "",
         );
         assert!(running.contains("still running after 120 s"), "{running}");
         let comment = ran(
@@ -750,6 +878,7 @@ mod tests {
             "s1",
             120,
             true,
+            "",
         );
         // waiting on after an answer sent into a running program: its start was before
         let went_on = ran(
@@ -757,6 +886,7 @@ mod tests {
             "s1",
             120,
             false,
+            "",
         );
         assert!(went_on.contains("still running"), "{went_on}");
         assert!(comment.contains("gave no exit status"), "{comment}");

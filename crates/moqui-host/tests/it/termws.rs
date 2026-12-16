@@ -1882,11 +1882,11 @@ fn an_administrator_lists_and_ends_another_users_session() {
 
 /// The fake model and Assist bound to it, with the Dev AIDE's security, for a run of the dev tools' `terminal` tool.
 #[cfg(feature = "devtools")]
-const TOOL_ENDPOINT: &str = "termws-tool-fake";
+pub(crate) const TOOL_ENDPOINT: &str = "termws-tool-fake";
 
 /// A run of `john.doe`'s dev agent on the fake model, waited on until it pauses or ends.
 #[cfg(feature = "devtools")]
-fn tool_run(
+pub(crate) fn tool_run(
     factory: &std::sync::Arc<moqui_core::context::ExecutionContextFactory>,
     replies: Vec<moqui_llm::provider::fake::Reply>,
 ) -> (String, moqui_llm::run::state::RunState) {
@@ -1907,7 +1907,7 @@ fn tool_run(
 
 /// The `terminal` tool called with `parameters`, as the model's reply.
 #[cfg(feature = "devtools")]
-fn terminal_call(id: &str, parameters: serde_json::Value) -> moqui_llm::provider::fake::Reply {
+pub(crate) fn terminal_call(id: &str, parameters: serde_json::Value) -> moqui_llm::provider::fake::Reply {
     moqui_llm::provider::fake::Reply::steps(vec![
         moqui_llm::provider::fake::Step::Tool {
             id: id.to_string(),
@@ -1921,7 +1921,7 @@ fn terminal_call(id: &str, parameters: serde_json::Value) -> moqui_llm::provider
 
 /// What the model read back from its tool calls, for a failure's message.
 #[cfg(feature = "devtools")]
-fn tool_results() -> Vec<String> {
+pub(crate) fn tool_results() -> Vec<String> {
     moqui_llm::provider::fake::requests(TOOL_ENDPOINT)
         .last()
         .and_then(|sent| sent["messages"].as_array().cloned())
@@ -1934,7 +1934,7 @@ fn tool_results() -> Vec<String> {
 
 /// The approval a paused run waits on.
 #[cfg(feature = "devtools")]
-fn waiting_on(
+pub(crate) fn waiting_on(
     factory: &moqui_core::context::ExecutionContextFactory,
     run_id: &str,
 ) -> moqui_llm::approval::ApprovalView {
@@ -1963,7 +1963,7 @@ fn approvals_of(factory: &moqui_core::context::ExecutionContextFactory, run_id: 
 #[cfg(feature = "devtools")]
 impl Page {
     /// A decision on an approval card from this page, as the drawer posts it.
-    fn decide(&self, approval_id: &str, decision: &str) {
+    pub(crate) fn decide(&self, approval_id: &str, decision: &str) {
         self.assist(
             "decide",
             &serde_json::json!({"approvalId": approval_id, "decision": decision, "feedback": "not that one"}),
@@ -1990,17 +1990,9 @@ impl Page {
     }
 }
 
-/// The dev tools' `terminal` tool (plans/archive/Terminal-Fancy2.md §4.3, D4): a run's first read of a session asks once, with
-/// a card that names the session; approved, the run types and waits there with no other card; another session asks
-/// again, and refused it is not read; ending a session asks though it was approved; and a new run asks again.
+/// A server with the Dev AIDE, its agent and tool policy, and the fake model, with a plain sh and an integrated bash.
 #[cfg(feature = "devtools")]
-#[test]
-fn the_terminal_tool_asks_once_per_session_in_a_run() {
-    use moqui_llm::run::state::RunState;
-    use serde_json::json;
-    if !crate::common::own_process() {
-        return;
-    }
+pub(crate) fn tool_gate(name: &str) -> crate::common::Gate {
     let helper = helper_property();
     // the dev agent and its tool policy, from the component's seed
     let agent = include_str!("../../../../runtime/components/dev/dev-aide/data/DevAideAgentData.xml");
@@ -2020,15 +2012,29 @@ fn the_terminal_tool_asks_once_per_session_in_a_run() {
         "/../../runtime/components/dev/dev-aide"
     ))
     .unwrap();
-    let gate = crate::common::start_with_conf_files_and_links(
-        "termws-tool",
+    crate::common::start_with_conf_files_and_links(
+        name,
         Some(&security),
         r#"<terminal><host-profile name="plain" title="Plain sh" command="sh"/>
             <host-profile name="ib" command="bash" integration="true"/></terminal>"#,
         &[("moqui_conf__instance__purpose", "dev"), (helper.0, &helper.1)],
         &[],
         &[(dev_aide.to_str().unwrap(), "components/dev/dev-aide")],
-    );
+    )
+}
+
+/// The dev tools' `terminal` tool (plans/archive/Terminal-Fancy2.md §4.3, D4): a run's first read of a session asks once, with
+/// a card that names the session; approved, the run types and waits there with no other card; another session asks
+/// again, and refused it is not read; ending a session asks though it was approved; and a new run asks again.
+#[cfg(feature = "devtools")]
+#[test]
+fn the_terminal_tool_asks_once_per_session_in_a_run() {
+    use moqui_llm::run::state::RunState;
+    use serde_json::json;
+    if !crate::common::own_process() {
+        return;
+    }
+    let gate = tool_gate("termws-tool");
     let factory = std::sync::Arc::clone(gate.server.factory());
     let page = Page::signed_in(gate.server.address(), "john.doe");
     factory.flush_sessions().unwrap();

@@ -378,10 +378,12 @@ pub enum PauseKind {
     Budget,
     /// A worker agent's child run the run waits on (plans/archive/LLM-A2A-Assist2.md AS30): `pauseRef` is its run.
     Worker,
+    /// Something outside the run that goes on by itself, as a command in a terminal ([`crate::run::waits`]).
+    Wait,
 }
 
 impl PauseKind {
-    pub const ALL: [PauseKind; 7] = [
+    pub const ALL: [PauseKind; 8] = [
         PauseKind::Approval,
         PauseKind::Question,
         PauseKind::Handoff,
@@ -389,6 +391,7 @@ impl PauseKind {
         PauseKind::Auth,
         PauseKind::Budget,
         PauseKind::Worker,
+        PauseKind::Wait,
     ];
 
     pub fn enum_id(self) -> &'static str {
@@ -400,6 +403,7 @@ impl PauseKind {
             PauseKind::Auth => "AgpsAuth",
             PauseKind::Budget => "AgpsBudget",
             PauseKind::Worker => "AgpsWorker",
+            PauseKind::Wait => "AgpsWait",
         }
     }
 
@@ -425,6 +429,17 @@ pub struct Pause {
     /// Epoch milliseconds.
     pub expires: Option<i64>,
     pub event: Option<(String, Json)>,
+}
+
+/// What a call that paused to wait has come to ([`AgentTool::waited`]).
+#[derive(Clone, Debug, PartialEq)]
+pub enum Waited {
+    /// It goes on; the last of its output, for the line the user sees.
+    Going(String),
+    /// It is over; what the call's resume needs to know of it.
+    Over(Json),
+    /// It was not found here, and why.
+    Gone(String),
 }
 
 /// Input that arrived for a paused tool call: an answer, a decision or a remote agent's reply.
@@ -461,6 +476,12 @@ pub trait AgentTool: Send + Sync {
     /// file. Any other write is refused there before it runs.
     fn plans(&self) -> bool {
         false
+    }
+
+    /// What the call with `args` waits on, when it paused with [`crate::run::waits::pause`] (`key` as it gave it). Asked
+    /// about once a second, as the run's user and outside the run: it looks, and neither waits nor changes anything.
+    fn waited(&self, _args: &Json, _key: &str) -> Waited {
+        Waited::Gone(format!("{} waits on nothing", self.spec().name))
     }
 
     /// The call paused and `input` came for it: what the model reads now. By default the input's text.
@@ -503,6 +524,18 @@ macro_rules! submit_tool {
 pub fn runs_again(tool: &dyn AgentTool, args: &Json) -> bool {
     let args = repair::repair(args, &tool.spec().parameters).args;
     schema::check_arguments(&args, &tool.spec().parameters).is_ok() && tool.runs_again(&args)
+}
+
+/// The registered tool a stored call of `name` runs and its arguments, repaired as the call's are: a call of `run_tool`
+/// is one of the tool it names.
+pub(crate) fn registered_call(name: &str, args: &Json) -> Option<(Arc<dyn AgentTool>, Json)> {
+    let find = |name: &str| registered().iter().find(|tool| tool.spec().name == name);
+    let (tool, args) = match lazy::named(name, args) {
+        Some((inner, parameters)) => (find(&inner)?, parameters),
+        None => (find(name)?, args.clone()),
+    };
+    let args = repair::repair(&args, &tool.spec().parameters).args;
+    Some((Arc::clone(tool), args))
 }
 
 /// Every registered Rust tool, sorted by name; a second tool of a name is logged and left out.

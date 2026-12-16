@@ -629,6 +629,12 @@ fn parameters_of(args: &Json) -> Option<Json> {
     }
 }
 
+/// The tool a call of `run_tool` names and its parameters; `None` for another tool's call.
+pub(super) fn named(tool: &str, args: &Json) -> Option<(String, Json)> {
+    let name = args["name"].as_str().filter(|_| tool == RUN)?;
+    Some((name.trim().to_string(), parameters_of(args)?))
+}
+
 /// The entry `args` name and its parameters as an object, or the error the model reads: no name, not in the catalog,
 /// not one this agent may run.
 fn prepare(ctx: &TurnContext<'_>, args: &Json) -> Result<(Entry, Json), ToolError> {

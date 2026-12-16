@@ -25,7 +25,7 @@ use serde_json::Value;
 use super::{encode, shell, Intent, MenuAct, MenuEntry, Overlay, Prompt, PromptThen, Session, Timer};
 use crate::assist::plan;
 use crate::assist::settings::Settings;
-use crate::assist::state::{is_ended, is_paused, Effect, Follow};
+use crate::assist::state::{is_ended, Effect, Follow};
 use crate::assist::{answered_error, error_text, Act, Area, Assist, Bootstrap, Card, Thread};
 use crate::edit::{self, Edited, Limits};
 use crate::forms;
@@ -799,7 +799,7 @@ impl Session {
         let Some(run) = self.assist.thread.active().cloned() else {
             return;
         };
-        if is_paused(&run.state) && !force {
+        if run.waits_for_user() && !force {
             return;
         }
         let after = self.assist.thread.seq.get(&run.run_id).copied().unwrap_or(0);
@@ -820,7 +820,7 @@ impl Session {
             .assist
             .thread
             .active()
-            .is_some_and(|run| !is_paused(&run.state) && !is_ended(&run.state));
+            .is_some_and(|run| !run.waits_for_user() && !is_ended(&run.state));
         if waits && !self.lanes.busy(&Purpose::Assist("events".to_string())) {
             self.set_timer(Timer::Assist, Instant::now() + Duration::from_millis(POLL_MILLIS));
         }

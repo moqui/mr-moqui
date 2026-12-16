@@ -75,7 +75,7 @@
             retry: "Retry", followHere: "Follow here", followingElsewhere: "Following in another tab", followOn: "Follow on this page",
             skip: "Skip", handoff: "{name} filled the form. Review it, then Save.", handoffSaved: "Saved", handoffFailed: "The save was refused; fix it and Save again",
             letAssistSave: "Let {name} save it", returnEdited: "{name} saves what it proposed; Save the form yourself to keep your edits.", saveAnyway: "{name} saves its values",
-            working: "Working", waitingApproval: "Waiting for your approval", waitingAnswer: "Waiting for your answer", waitingHandoff: "Waiting for your save", waitingWorker: "Waiting for a worker agent",
+            working: "Working", waitingApproval: "Waiting for your approval", waitingAnswer: "Waiting for your answer", waitingHandoff: "Waiting for your save", waitingWorker: "Waiting for a worker agent", waitingCommand: "Waiting for the command to end",
             thought: "Thought", step: "step", steps: "steps", tokens: "tokens", seconds: "s", cost: "cost", conflict: "changed since this was proposed",
             reviewAgain: "Review again", show: "Show", opened: "{name} opened", filled: "{name} filled", noConversations: "No conversations",
             searchConversations: "Search conversations", archive: "Archive", restore: "Restore", archived: "Archived", waiting: "Waiting for you", running: "Running", failed: "Failed", recentlyDone: "Recently done",
@@ -455,6 +455,8 @@
         // ---- the store: a conversation and its run events ----
 
         isPaused(state) { return PAUSED.indexOf(state) >= 0; },
+        // a run paused for its user; one that waits for a command (wait) goes on by itself, and its stream with it
+        waitsForUser(run) { return !!run && assist.isPaused(run.state) && run.pauseKind !== "AgpsWait" && run.pauseKind !== "wait"; },
         isEnded(state) { return ENDED.indexOf(state) >= 0; },
         emptyState() {
             return { conversationId: null, title: "", agentId: null, items: [], results: {}, output: {}, runs: {}, activeRunId: null, seq: {}, floor: {},
@@ -676,7 +678,7 @@
                         effects.push({ kind: "ended", runId: id });
                     } else {
                         if (!state.activeRunId) state.activeRunId = id;
-                        if (assist.isPaused(run.state)) effects.push({ kind: "paused", runId: id });
+                        if (assist.waitsForUser(run)) effects.push({ kind: "paused", runId: id });
                     }
                     break;
                 }
@@ -929,6 +931,7 @@
                 if (run.pauseKind === "AgpsApproval" || run.pauseKind === "approval" || run.state === "TASK_STATE_AUTH_REQUIRED") return labels.waitingApproval;
                 if (run.pauseKind === "AgpsHandoff" || run.pauseKind === "handoff") return labels.waitingHandoff;
                 if (run.pauseKind === "AgpsWorker" || run.pauseKind === "worker") return labels.waitingWorker;
+                if (!assist.waitsForUser(run)) return labels.waitingCommand;
                 return labels.waitingAnswer;
             }
             const live = Object.keys(state.live).map((key) => state.live[key]).find((entry) => entry.tool);
@@ -2354,7 +2357,7 @@
             const doc = root.document;
             if (!runId || (doc && doc.visibilityState === "hidden")) return;
             const run = convo.runs[runId];
-            if (!force && run && assist.isPaused(run.state) && assist.stream === null) {
+            if (!force && assist.waitsForUser(run) && assist.stream === null) {
                 // a paused run's events up to now (cards made while this tab was away)
                 assist.catchUp(runId);
                 return;
@@ -2406,7 +2409,7 @@
             S().streaming = false;
             const convo = S().convo;
             const run = convo.runs[stream.runId];
-            if (convo.activeRunId !== stream.runId || !run || assist.isPaused(run.state) || assist.isEnded(run.state)) return;
+            if (convo.activeRunId !== stream.runId || !run || assist.waitsForUser(run) || assist.isEnded(run.state)) return;
             stream.attempts += 1;
             if ((err && (err.status === 503 || err.status === 0 || err.status === undefined)) || stream.attempts > 3) assist.startPolling(stream.runId);
             else if (err && err.status === 404) assist.refresh();
@@ -2425,7 +2428,7 @@
                 const convo = S().convo;
                 const run = convo.runs[runId];
                 const doc = root.document;
-                if (convo.activeRunId !== runId || !run || assist.isEnded(run.state) || assist.isPaused(run.state) || (doc && doc.visibilityState === "hidden")) { stop(); return; }
+                if (convo.activeRunId !== runId || !run || assist.isEnded(run.state) || assist.waitsForUser(run) || (doc && doc.visibilityState === "hidden")) { stop(); return; }
                 const before = Number(convo.seq[runId]) || 0;
                 assist.catchUp(runId).then(() => {
                     if (!assist.pollTimer) return;
@@ -3488,7 +3491,7 @@
             agentOptions() { return this.agents.map((agent) => ({ label: agent.name || agent.agentId, value: agent.agentId })); },
             // the page actions of the apps (page-action) whose agent this user has
             pageActions() { const ids = this.agents.map((agent) => agent.agentId); return (st().prompts.pageActions || []).filter((action) => action.screen || ids.indexOf(action.agent) >= 0); },
-            paused() { const run = this.convo.activeRunId ? this.convo.runs[this.convo.activeRunId] : null; return !!run && assist.isPaused(run.state); },
+            paused() { const run = this.convo.activeRunId ? this.convo.runs[this.convo.activeRunId] : null; return assist.waitsForUser(run); },
             elsewhere() { const follow = this.convo.follow; return !!(this.convo.conversationId && follow.clientId && follow.clientId !== assist.clientId); },
             approvals() { return Object.keys(this.convo.approvals).map((key) => this.convo.approvals[key]); },
             // the status line goes to the approval the run waits on (issue 206)

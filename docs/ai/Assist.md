@@ -669,7 +669,8 @@ The tasks pane, across every surface: `{"waiting": [...], "running": [...], "fai
 "counts": {"waiting": 2, "running": 1}}`. A waiting item is `{"kind": "approval|question|budget|handoff", the card's id
 (approvalId, questionId or handoffId), runId, conversationId, conversationTitle, surface, summary, createdDate,
 expiresAt}`; a run item is `{"kind": "run", runId, agentId, conversationId, conversationTitle, surface, state,
-pauseKind, submittedDate, endedDate, errorCode, errorText}`. `failed` covers the last 7 days, `done` the last day;
+pauseKind, submittedDate, endedDate, errorCode, errorText}`. A run in a [long wait](#long-waits) is
+a running one, here and in the conversations' `running` filter. `failed` covers the last 7 days, `done` the last day;
 `inbox` (threads started by triggered agents) comes with phase 13.9. `counts.waiting` is the badge.
 
 ### `GET prompts`
@@ -910,8 +911,8 @@ locked; a learned one never takes the name of a site or file skill.
 the server does not allow 403; more than 256 streams on a node 503 with `Retry-After`). It replays the stored events
 after `Last-Event-ID` (or `?after=`), then follows the run live. A stored event is `id: <seq>`, `event: <type>`, `data:
 {"seq", "type", "payload"}`; a live one has no `id:` and `seq` null. `retry: 2000` comes first, `: ping` every 15 s. The
-stream ends after `run.done`, or after a `run.state` that pauses the run (INPUT_REQUIRED or AUTH_REQUIRED): open it
-again from the last id after the user acts. `GET /assist/runs/{runId}/events.json?after=` is the catch-up of a client
+stream ends after `run.done`, or after a `run.state` that pauses the run for its user (INPUT_REQUIRED or AUTH_REQUIRED):
+open it again from the last id after the user acts. A [long wait](#long-waits) (`pauseKind` `AgpsWait`) does not end it. `GET /assist/runs/{runId}/events.json?after=` is the catch-up of a client
 that polls: `{"events": [{"seq", "type", "payload"}], "lastEventSeq", "statusId", "state"}` (at most 1000).
 
 The events (`crates/moqui-llm/src/run/events.rs` is the sink; the payloads are built where each is emitted):
@@ -983,10 +984,31 @@ The server makes the line, so the drawer, the terminal client and the history ag
 - **While it works**, `tools/live.rs` (`LiveLine`) sends the last line of a tool's output as `tool.output`, at most two a
   second, for the drawer to show under the line. `run_specs` and the
   `terminal` tool's `run` and `wait` do so. It is live only, so the terminal client, which
-  reads the stored events, has none.
+  reads the stored events, has none. A run in a [long wait](#long-waits) goes on sending it.
 - **After it**, a tool's short result ends the line (`32 passed`, `180 lines`, `25 of 100 rows`):
   `ToolOutcome::with_brief`, at most 40 characters, in the `tool.result` event and the stored part. The model does not
   get it. Both are redacted as the line is.
+
+### Long waits
+
+A command in a terminal can take longer than an agent waits in place (`timeoutSeconds`, 120 s by default and 300 at
+most). On the drawer and the terminal client the run then pauses until the command ends (`PauseKind::Wait`,
+`crates/moqui-llm/src/run/waits.rs`), and holds no worker and no lease meanwhile. Elsewhere (MCP, jobs, chat) the model
+reads that it still runs, as it does when it asked to leave it running (`leaveRunning`).
+
+- **The watcher.** One thread of the node looks at each waiting run about once a second, as its user: it asks the tool
+  (`AgentTool::waited`), which looks and does not wait, so it takes none of the user's 4 waits. It shows the last output
+  line under the step. When the wait is over the call resumes and reads the rest itself; no output is stored with the
+  wait.
+- **How it ends**: what it waited for came; `llm-facade/limits@long-wait-seconds` passed (1800; 0 turns long waits off)
+  and the model reads that it still runs; or what it waited on is gone, as a closed session is.
+- **A message** ends the wait: the model reads that the command still runs, then the message, and may wait on.
+- **Stop** ends the run at once. The command goes on in its terminal, where you can stop it, and the step says
+  `left running`.
+- **A restart.** `pauseRef` is the tool's key of the wait (for a terminal the session and the count of its output) and
+  when it began, so the recovery sweep takes it up again. In a cluster the node that has the session sees its end.
+- **Another tool** that waits on something outside its run pauses with `waits::pause(ctx, key)` and gives `waited` and a
+  `resume` that reads `waits::Ended`.
 
 ## Follow
 
@@ -1661,7 +1683,8 @@ as untrusted data; a merge request, comment or reply is an EXTERNAL approval; ne
 or signature; [Dev-AIDE](../tools/Dev-AIDE.md#group-servers)) and `terminal` (lazy, also over MCP; the user's command lines and
 shells read, typed into, waited on and ended through the framework's driving services: `run` types one command line and
 answers its exit status and its own output, from the shell's marks, where `send`, `wait` and `read` work any program; a
-`run` or a `wait` takes 120 s by default and 300 at most, in short slices, so Stop ends it at once; and a `run` or a
+`run` or a `wait` waits in place for 120 s by default and 300 at most, in short slices, so Stop ends it at once, then as a
+[long wait](#long-waits), unless `leaveRunning` is true (a server, a watch); and a `run` or a
 `send` left running by a node that stopped is never repeated (`AgentTool::runs_again`): the model is told it may have
 run. The first use of a session in a run is an EXTERNAL approval naming the session, which then covers that session for the rest of the run
 (an executed approval of target `terminal:<sessionId>`, `approval::executed_in_run`); ending one is a DESTRUCTIVE

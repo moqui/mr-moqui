@@ -29,6 +29,10 @@ use crate::tools::tests::{calls, TEST_CAP};
 use moqui_core::context::{ExecutionContext, ExecutionContextFactory};
 use moqui_core::entity::EntityFacade;
 
+/// The runs that wait on a command ([`super::waits`]).
+#[path = "waits_tests.rs"]
+mod waits_tests;
+
 const USER: &str = "run.tester";
 const WAIT: Duration = Duration::from_secs(15);
 

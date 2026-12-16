@@ -91,6 +91,13 @@ pub struct Run {
     pub done: bool,
 }
 
+impl Run {
+    /// Paused for its user; one that waits for a command goes on by itself.
+    pub fn waits_for_user(&self) -> bool {
+        is_paused(&self.state) && !matches!(self.pause_kind.as_str(), "wait" | "AgpsWait")
+    }
+}
+
 /// One "Field: current → proposed" line of an approval.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Change {
@@ -688,7 +695,7 @@ impl Thread {
                     run.state = state;
                 }
                 run.pause_kind = text(&p, "pauseKind");
-                let (ended, paused) = (is_ended(&run.state), is_paused(&run.state));
+                let (ended, paused) = (is_ended(&run.state), run.waits_for_user());
                 run.done |= ended;
                 if ended {
                     self.end(run_id);
@@ -975,7 +982,7 @@ impl Thread {
         self.tool = None;
     }
 
-    /// The active run and whether it waits for the user.
+    /// The active run.
     pub fn active(&self) -> Option<&Run> {
         self.active_run.as_ref().and_then(|id| self.runs.get(id))
     }
@@ -989,6 +996,7 @@ impl Thread {
             return match run.pause_kind.as_str() {
                 "approval" | "AgpsApproval" => "Waiting for your approval",
                 "handoff" | "AgpsHandoff" => "Waiting for your save",
+                "wait" | "AgpsWait" => "Waiting for the command to end",
                 _ if run.state == "TASK_STATE_AUTH_REQUIRED" => "Waiting for your approval",
                 _ => "Waiting for your answer",
             }

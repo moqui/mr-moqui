@@ -701,6 +701,38 @@ pub(crate) fn close_open_calls_with(
     Ok(())
 }
 
+/// The call a paused run waits in ([`super::waits`]): its id, tool and arguments.
+pub(super) fn waiting_call(facade: &EntityFacade, run_id: &str) -> Result<Option<(String, String, Json)>, Error> {
+    Ok(last_calls(facade, run_id)?
+        .into_iter()
+        .find(|call| call.status == "AgtcAwaiting")
+        .map(|call| (call.tool_call_id, call.name, call.arguments)))
+}
+
+/// Close the call a run that ended was waiting in: it ran, and what it waited on goes on without the run.
+pub(super) fn close_waiting_call(facade: &EntityFacade, run: &RunRow, sink: &mut EventSink) -> Result<(), Error> {
+    let Some(call) = last_calls(facade, &run.run_id)?
+        .into_iter()
+        .find(|call| call.status == "AgtcAwaiting")
+    else {
+        return Ok(());
+    };
+    store_result_with(
+        facade,
+        run,
+        &call,
+        "The run ended while it waited. What it waited on may still be running: a command goes on in its terminal until \
+         it ends or the user stops it there. Look before you start it again.",
+        Some("left running"),
+        &[],
+        true,
+        "AgtcFailed",
+        sink,
+        Hold::LeaseOrNone,
+        None,
+    )
+}
+
 /// Whether the call's result is stored (a tool message names it).
 fn has_result(facade: &EntityFacade, tool_call_id: &str) -> Result<bool, Error> {
     Ok(facade
@@ -3241,6 +3273,7 @@ impl Turn {
             self.sink.emit(event_type, payload.clone());
         }
         let to = crate::approval::pause_state(pause.kind, self.run.surface);
+        let waits_on = (pause.kind == tools::PauseKind::Wait).then(|| pause.reference.clone());
         quietly(|| {
             transition(
                 &facade,
@@ -3254,6 +3287,9 @@ impl Turn {
             )
         })?;
         super::engine(&self.factory).forget_if(&run_id, &self.local);
+        if let Some(reference) = waits_on {
+            super::waits::arm(&self.factory, &run_id, &reference);
+        }
         Ok(ToolsEnd::Paused)
     }
 }

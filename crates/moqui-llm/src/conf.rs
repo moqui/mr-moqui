@@ -468,6 +468,8 @@ pub struct LimitsConf {
     pub event_text_flush_ms: u32,
     /// `limits@user-open-runs`: the most runs of one user waiting or working at once (SEC-AI-89); 0 is no limit.
     pub user_open_runs: u32,
+    /// `limits@long-wait-seconds`: the longest a run waits for a command to end with no worker held; 0 is not at all.
+    pub long_wait_seconds: u32,
 }
 
 impl Default for LimitsConf {
@@ -486,6 +488,7 @@ impl Default for LimitsConf {
             heartbeat_seconds: 15,
             event_text_flush_ms: 300,
             user_open_runs: 4,
+            long_wait_seconds: 1800,
         }
     }
 }
@@ -861,6 +864,7 @@ impl LlmConf {
                 heartbeat_seconds: number(&limits, "heartbeat-seconds").unwrap_or(base.heartbeat_seconds),
                 event_text_flush_ms: number(&limits, "event-text-flush-ms").unwrap_or(base.event_text_flush_ms),
                 user_open_runs: number(&limits, "user-open-runs").unwrap_or(base.user_open_runs),
+                long_wait_seconds: number(&limits, "long-wait-seconds").unwrap_or(base.long_wait_seconds),
             }
         });
         let content_log = child("content-log").map_or_else(ContentLogConf::default, |log| ContentLogConf {

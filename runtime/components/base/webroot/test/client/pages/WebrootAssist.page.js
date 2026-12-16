@@ -261,6 +261,11 @@ test("card lifecycles: an approval requested and decided, a question asked and a
     assert.equal(state.activeRunId, "R1", "a paused run is still the active one");
     next("approval.decided", { approvalId: "AP1", toolCallId: "T1", decision: "approve", status: "approved", channel: "drawer" });
     assert.equal(state.approvals.AP1.status, "approved");
+    // a run that waits for a command goes on by itself: its stream stays open, and its last line comes meanwhile
+    assert.deepEqual(next("run.state", { state: "TASK_STATE_INPUT_REQUIRED", pauseKind: "AgpsWait", pauseRef: "s1:40@1" }), []);
+    assert.equal(state.status, assist.labels.waitingCommand);
+    assist.apply(state, "R1", { seq: null, type: "tool.output", payload: { toolCallId: "T1", line: "Compiling moqui" } }, ctx);
+    assert.equal(state.output.T1, "Compiling moqui");
     next("run.state", { state: "TASK_STATE_WORKING" });
     next("tool.result", { toolCallId: "T1", name: "screen", status: "done", text: "saved" });
     assert.equal(assist.stepOf(state, "T1").status, "done");

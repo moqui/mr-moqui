@@ -271,7 +271,7 @@ apps session cannot be driven.
   (scope visible, scrollback or last, as text or escape sequences); `send#TerminalInput` (text as typed, a line end
   is Enter, several lines one paste to a program that asked for bracketed paste; then named keys such as `Enter`,
   `Up`, `C-c`, `M-x`, in the program's cursor mode; at most 64 KiB); `wait#TerminalSession` (until a status, a pattern,
-  a prompt mark, quiet output or the end; 300 s at most, 4 at once for a user); `run#TerminalCommand` (one line run at
+  a prompt mark, quiet output or the end; 300 s at most, 4 at once for a user, and 0 for one look, which counts as none); `run#TerminalCommand` (one line run at
   the prompt, below); `find#TerminalEvents`
   (the last 256 events: title, directory, status, prompt, a command's end with its status, bell, notification,
   attach, detach, end). The checks are an attach's (above), and input from a program never renews your HTTP session.
@@ -301,8 +301,9 @@ apps session cannot be driven.
 - **An agent** drives them with the dev tools' `terminal` tool ([Assist](../ai/Assist.md#development-tools)): its first
   use of a session in a run is an approval that names the session, after which the run reads and types there until it
   ends; ending a session asks every time. What a screen shows reaches the model as untrusted data.
-  For a command it uses `run`, which needs no end markers and nothing cleared, so what you watch stays. Stop ends its
-  wait at once and leaves the command running; keystrokes of a call that a crash cut off are never typed again.
+  For a command it uses `run`, which needs no end markers and nothing cleared, so what you watch stays. A command
+  that takes long pauses the agent until it ends, 30 minutes at most ([long waits](../ai/Assist.md#long-waits)). Stop ends
+  its wait at once and leaves the command running; keystrokes of a call that a crash cut off are never typed again.
   It may ask to open a shell (a host profile, in a Dev AIDE root): the card's Approve opens it from your page, as New
   does here, so the checks below are yours, and the run then drives it with no second approval. The session is in
   your list like any other.

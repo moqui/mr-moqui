@@ -70,6 +70,7 @@ pub(super) fn pause_code(kind: PauseKind) -> &'static str {
         PauseKind::Auth => "auth",
         PauseKind::Budget => "budget",
         PauseKind::Worker => "worker",
+        PauseKind::Wait => "wait",
     }
 }
 
@@ -335,7 +336,8 @@ pub(super) fn conversations(caller: &Caller, params: &Params) -> Answer {
         "all" => {}
         "running" | "waiting" => {
             let states: Vec<RunState> = if filter == "running" {
-                vec![RunState::Submitted, RunState::Working]
+                // and one that waits for a command, which is at work
+                vec![RunState::Submitted, RunState::Working, RunState::InputRequired]
             } else {
                 vec![RunState::InputRequired, RunState::AuthRequired]
             };
@@ -353,6 +355,7 @@ pub(super) fn conversations(caller: &Caller, params: &Params) -> Answer {
             let ids: Vec<Value> = active
                 .values()
                 .iter()
+                .filter(|row| RunRow::of(row).waits_for_user() == (filter == "waiting"))
                 .filter_map(|row| text_of(row, "runId"))
                 .map(Value::string)
                 .collect();
@@ -415,7 +418,7 @@ pub(super) fn conversations(caller: &Caller, params: &Params) -> Answer {
                 "statusId": text_of(row, "statusId"),
                 "activeRunId": active.map(|run| run.run_id.clone()),
                 "activeRunState": active.map(|run| run.state.wire()),
-                "waiting": active.is_some_and(|run| run.state.is_paused()),
+                "waiting": active.is_some_and(|run| run.waits_for_user()),
                 "lastMessageDate": millis(row, "lastMessageDate"),
                 "createdDate": millis(row, "createdDate"),
                 "recordEntityName": text_of(row, "recordEntityName"),
@@ -1054,6 +1057,12 @@ pub(super) fn tasks(caller: &Caller) -> Answer {
     let failed = recent(vec![RunState::Failed], Some(now - 7 * 86_400_000), 20)?;
     let done = recent(vec![RunState::Completed], Some(now - 86_400_000), 20)?;
     let waiting_runs = recent(vec![RunState::InputRequired, RunState::AuthRequired], None, 100)?;
+    // one that waits for a command goes on by itself: it is at work
+    let commands: Vec<&EntityValue> = waiting_runs
+        .values()
+        .iter()
+        .filter(|row| RunRow::of(row).pause_kind == Some(PauseKind::Wait))
+        .collect();
 
     let mut run_ids: Vec<String> = Vec::new();
     for rows in [&approvals, &questions, &handoffs] {
@@ -1113,9 +1122,8 @@ pub(super) fn tasks(caller: &Caller) -> Answer {
         item["surface"] = surface;
         waiting.push(item);
     }
-    let run_items = |rows: &moqui_core::entity::EntityList| -> Vec<Json> {
-        rows.values()
-            .iter()
+    let run_items = |rows: &[&EntityValue]| -> Vec<Json> {
+        rows.iter()
             .map(|row| {
                 let run = RunRow::of(row);
                 let (conversation_id, title, surface) = context(Some(run.run_id.clone()));
@@ -1130,14 +1138,15 @@ pub(super) fn tasks(caller: &Caller) -> Answer {
             .collect()
     };
     let count = waiting.len();
+    let at_work: Vec<&EntityValue> = running.values().iter().chain(commands).collect();
     Ok(json!({
         "waiting": waiting,
-        "running": run_items(&running),
-        "failed": run_items(&failed),
-        "done": run_items(&done),
+        "running": run_items(&at_work),
+        "failed": run_items(&failed.values().iter().collect::<Vec<_>>()),
+        "done": run_items(&done.values().iter().collect::<Vec<_>>()),
         // threads started by triggered agents come with phase 13.9
         "inbox": Json::Array(Vec::new()),
-        "counts": {"waiting": count, "running": running.values().len()},
+        "counts": {"waiting": count, "running": at_work.len()},
     }))
 }
 

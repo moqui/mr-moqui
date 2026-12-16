@@ -286,7 +286,7 @@ impl run::stream::Reader for AssistReader<'_> {
         Ok(run::load_run(facade, run_id)
             .ok()
             .flatten()
-            .is_none_or(|run| run.state.is_terminal() || run.state.is_paused()))
+            .is_none_or(|run| run.state.is_terminal() || run.waits_for_user()))
     }
 }
 

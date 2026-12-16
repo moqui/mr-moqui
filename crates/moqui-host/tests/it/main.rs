@@ -156,6 +156,8 @@ mod telemetry_rollup;
 mod termws;
 #[cfg(feature = "devtools")]
 mod termws_run;
+#[cfg(feature = "devtools")]
+mod termws_wait;
 mod test_client;
 mod tool_components;
 mod tools_screens;
