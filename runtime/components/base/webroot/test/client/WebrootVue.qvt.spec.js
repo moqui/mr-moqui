@@ -17,7 +17,7 @@ feature("Material confirmations cancel cleanly and approve the original validate
             window.requests=[];window.nativeConfirmCalls=0;
             window.confirm=()=>{nativeConfirmCalls++;throw new Error('native confirmation must not run');};
             const realFetch=window.fetch;window.fetch=async(url,init)=>{
-                if(String(url)==='/confirmed-save'){requests.push(Object.fromEntries(init.body.entries()));return new Response(JSON.stringify({messageInfos:['Saved']}),{status:200});}
+                if(String(url)==='/confirmed-save'){requests.push(Object.fromEntries(init.body.entries()));return new Response(JSON.stringify({messageInfos:['Saved']}),{status:200,headers:{'Content-Type':'application/json'}});}
                 return realFetch(url,init);
             };
             const app=Vue.createApp({data(){return {appRootPath:'',moquiSessionToken:'fixture-token',loading:0};},
@@ -68,7 +68,7 @@ feature("quick-create success links wait for modal hide and refusals keep the dr
             const realFetch=window.fetch;window.fetch=async(url,init)=>{
                 if(String(url)==='/quick-note'){saves.push(Object.fromEntries(init.body.entries()));return new Response(JSON.stringify({
                     messageInfos:[{message:'Note saved',type:'success',link:'/qapps/Commons/Notes?wikiPageId=review-note'}]
-                }),{status:200});}return realFetch(url,init);
+                }),{status:200,headers:{'Content-Type':'application/json'}});}return realFetch(url,init);
             };
             const closeMethods=moqui.qvt.components['m-shell-quick-create'].methods;
             const app=Vue.createApp({data(){return {appRootPath:'',moquiSessionToken:'fixture-token',loading:0,quickCreateShow:true,submitted:0};},

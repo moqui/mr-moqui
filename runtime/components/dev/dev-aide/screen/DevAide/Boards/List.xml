@@ -134,8 +134,8 @@ along with this software (see the LICENSE.md file). If not, see
             <!-- each linked item by its label, with the references as the cell's tooltip (Boards.js linksLine) -->
             <field name="linksText"><default-field title="Links to" tooltip="The HEMP items and artifacts its shapes link to">
                 <render-mode>
-                    <text type="qvt"><![CDATA[<span title="${WebUtilities.encodeHtml(linkCount ? linksTitle : '').split(String.fromCharCode(123)).join('&#123;')}">${
-                        WebUtilities.encodeHtml(linkCount ? linksText : (noteText || 'nothing yet')).split(String.fromCharCode(123)).join('&#123;')}</span>]]></text>
+                    <text type="qvt"><![CDATA[<span title="${WebUtilities.encodeHtml(linkCount ? linksTitle : '')}">${
+                        WebUtilities.encodeHtml(linkCount ? linksText : (noteText || 'nothing yet'))}</span>]]></text>
                     <text type="tui"><![CDATA[${JSON.stringify({t: "text", text: linkCount ? linksText : (noteText || 'nothing yet')})}]]></text>
                     <text type="html"><![CDATA[<span title="${WebUtilities.encodeHtml(linkCount ? linksTitle : '')}">${
                         WebUtilities.encodeHtml(linkCount ? linksText : (noteText || 'nothing yet'))}</span>]]></text>

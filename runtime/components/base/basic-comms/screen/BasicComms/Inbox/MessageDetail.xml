@@ -109,7 +109,7 @@ along with this software (see the LICENSE.md file). If not, see
                     + '&renderMode=html-print' : null
             statusColor = !detail ? 'grey-7' : (/BOUNCED|CANCEL/.test(detail.statusId || '') ? 'negative' : (/SENT|RECEIVED|VIEWED/.test(detail.statusId || '') ? 'info'
                     : (detail.statusId === 'ES_DRAFT' ? 'grey-7' : 'primary')))
-            statusHtml = String((detail && detail.statusText) || '').replace(/[<>&"]/g, (ch) => ({'<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;'})[ch])
+            statusHtml = WebUtilities.encodeHtml((detail && detail.statusText) || '')
             fileList = detail ? detail.attachmentList : []
             commEventList = detail ? detail.commEventList : []
             linkList = detail ? detail.linkList : []

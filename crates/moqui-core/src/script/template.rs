@@ -34,7 +34,8 @@ const MAX_COMPILED: usize = 4096;
 const LOCKED_TIME_LIMIT: Duration = Duration::from_secs(5);
 const LOCKED_MEMORY_LIMIT: usize = 32 * 1024 * 1024;
 
-/// How `${expr}` output is encoded. `Html` also serves XML: both escape `& < > " '`.
+/// How `${expr}` output is encoded. `Html` also serves XML: both escape `& < > " '`, and `{` as `&#123;`, as
+/// `WebUtilities.encodeHtml` does, so a stored value's `{{ }}` in a qvt page is not an expression of its Vue template.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Escape {
     None,
@@ -634,8 +635,8 @@ impl Token {
 /// names (`<#assign String = ...>`, a `var` of the function) does not change its escaping or its lists.
 const INTRINSICS: &str = "const $String = String, $Array = Array, $Object = Object, $Symbol = Symbol;\n";
 
-const PRELUDE: &str = r#"const $escAny = /[&<>"']/, $escAll = /[&<>"']/g;
-const $esc = (v) => { const s = $String(v); return $escAny.test(s) ? s.replace($escAll, (c) => c === "&" ? "&amp;" : c === "<" ? "&lt;" : c === ">" ? "&gt;" : c === '"' ? "&quot;" : "&#39;") : s; };
+const PRELUDE: &str = r#"const $escAny = /[&<>"'{]/, $escAll = /[&<>"'{]/g;
+const $esc = (v) => { const s = $String(v); return $escAny.test(s) ? s.replace($escAll, (c) => c === "&" ? "&amp;" : c === "<" ? "&lt;" : c === ">" ? "&gt;" : c === '"' ? "&quot;" : c === "{" ? "&#123;" : "&#39;") : s; };
 class $Raw { constructor(s) { this.s = s; } }
 const $s = (v) => v instanceof $Raw ? v.s : v == null ? "" : $String(v);
 const $h = (v) => v instanceof $Raw ? v.s : v == null ? "" : $esc(v);

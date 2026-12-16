@@ -183,7 +183,7 @@ feature("render#WikiPage chooses the renderer by the page's type and the space, 
     then(r) {
         r.md.error == "" && r.md.renderedAs == "markdown" && r.md.pageHtml.includes("<h1>Pushed</h1>")
         !r.md.pageHtml.includes("<script") && !r.md.pageHtml.includes("onclick") && !r.md.pageHtml.includes("javascript")
-        r.planted.renderedAs == "text" && r.planted.pageHtml.includes("${1 + 1} &lt;b&gt;")
+        r.planted.renderedAs == "text" && r.planted.pageHtml.includes("$&#123;1 + 1} &lt;b&gt;")
         r.ftl.renderedAs == "text" && r.ftl.pageHtml.includes("&lt;script&gt;")
         r.txt.renderedAs == "text" && r.txt.pageHtml.includes("&lt;script&gt;") && r.txt.pageText.includes("<script>")
         r.any.pageHtml.includes("<script>alert(1)</script>")
