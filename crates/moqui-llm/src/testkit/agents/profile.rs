@@ -73,8 +73,8 @@ pub struct Target {
     pub settings: Json,
     /// The conf's `api-config` patch, when the protocol takes a seed (Chat Completions).
     pub seed_base: Option<Json>,
-    /// Whether it is sent images ([`crate::registry::Target::sees_images`]): a task that attaches one needs it.
-    pub sees: bool,
+    /// Why it is sent no images ([`crate::registry::Target::sees_images`]): a task that attaches one needs them.
+    pub blind: Option<String>,
 }
 
 /// What [`live`] found.
@@ -125,10 +125,21 @@ pub fn live(factory: &ExecutionContextFactory, profile: &str) -> Result<Live, Er
         settings: settings(&model),
         seed_base: (endpoint.protocol == ProtocolId::ChatCompletions)
             .then(|| model.api_config.clone().unwrap_or_else(|| json!({}))),
-        sees: registry
+        blind: registry
             .resolve_model(&model.id, ReasoningLevel::None)
-            .is_ok_and(|target| target.sees_images()),
+            .map_or_else(|error| Some(error.to_string()), |target| why_blind(&target)),
     }))
+}
+
+/// Why `target` is sent no images; `None` when it is.
+fn why_blind(target: &crate::registry::Target) -> Option<String> {
+    if target.sees_images() {
+        return None;
+    }
+    let local = (target.endpoint.protocol == ProtocolId::Local)
+        .then(|| crate::local::blind(target))
+        .flatten();
+    Some(local.unwrap_or_else(|| "its vision is off".to_string()))
 }
 
 /// The rows the harness wrote, each kept as it was first, to put back.

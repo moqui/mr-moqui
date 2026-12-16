@@ -478,10 +478,9 @@ pub trait LocalEngine: Send + Sync {
     }
 
     /// Why chat model `model` sees no images here now, `None` when it does: whether its vision tower is here and on, and
-    /// the engine takes images. Does not load the model.
-    fn blind(&self, _model: &ModelConf) -> Option<String> {
-        Some("it reads text only".to_string())
-    }
+    /// the engine takes images. Does not load the model. No answer stands for an engine that gives none: one that only
+    /// passes calls on would keep every model from seeing.
+    fn blind(&self, model: &ModelConf) -> Option<String>;
 
     /// The mode of `model` here (`embed`, `classify`, `stt`, `tts`, `vad`, `chat`), when the engine knows it.
     fn mode(&self, _model: &ModelConf) -> Option<String> {

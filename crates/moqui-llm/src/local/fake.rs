@@ -170,6 +170,10 @@ fn spread(text: &str, seconds: f32) -> Vec<Timing> {
 }
 
 impl LocalEngine for FakeEngine {
+    fn blind(&self, _model: &ModelConf) -> Option<String> {
+        Some("it reads text only".to_string())
+    }
+
     fn status(&self, _model: &ModelConf) -> ModelStatus {
         ModelStatus {
             built_in: true,

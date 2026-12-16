@@ -338,6 +338,13 @@ impl LocalEngine for Dispatch {
         Self::engine(model).ok()?.tool_format(model, request, call)
     }
 
+    fn blind(&self, model: &ModelConf) -> Option<String> {
+        match Self::engine(model) {
+            Ok(engine) => engine.blind(model),
+            Err(error) => Some(error.message().to_string()),
+        }
+    }
+
     fn resolved(&self, name: &str) -> Option<String> {
         active().ok()?.resolution(name).map(|resolved| resolved.model)
     }
