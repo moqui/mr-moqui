@@ -57,9 +57,12 @@ with PyTorch's layouts and meaning; an `Error` names the operation, its operands
 - `src/ops/qwen4`: Qwen4 (`qwen4exp`, Qwen4-35B-A3B) from a GGUF: the n-gram hash and its engram table read a row
   at a time, hyper-connections, the per-layer n-gram embedding, Gated DeltaNet, gated attention and the experts
   (stacked, on a GPU or the CPU per layer: `Placement`; whole on a Mac's GPU), and the whole text model (`model.rs`).
-  Images (`positions.rs`): their tokens' three-part positions, their embeddings in a prompt, and what a context holds,
+  Images in a prompt (`positions.rs`): their tokens' three-part positions, their embeddings, and what a context holds,
   its tokens and its images' hashes. It needs candle at moqui's fork ([Build-Test,
   Forks](../../docs/Build-Test.md#forks)).
+- `src/ops/qwen4/vision`: the images of a Qwen4 prompt: one decoded, sized and resampled as llama.cpp does
+  (`prepare`, within `ImageLimits`), the vision tower of the `mmproj` GGUF (`Tower`, f16 on a GPU), and the encoded image
+  and its place in a prompt, which the decoder takes ([Qwen4-Local](../../plans/Qwen4-Local.md#8-vision)).
 - `src/ops` also has what candle lacks that `ec.ml` needs: `einsum`, `topk`, `sort` and `cumsum` along any dim,
   `tril`/`triu`, `pad`'s modes, `interpolate`, an LSTM, batch norm, weight norm, seeded `randn` and `multinomial`.
   For the speech codecs' vocoders: a `conv1d` without candle's im2col (dense and depthwise, stride 1) and
@@ -88,6 +91,7 @@ cargo test -p moqui-ml --release --test decoder_bench -- --ignored --nocapture  
 cargo test -p moqui-ml --test qwen4_tiny                # Qwen4's contexts and script with images, on made-up weights
 MOQUI_QWEN4_GGUF=<dir> cargo test -p moqui-ml --release --test qwen4 -- --ignored --nocapture # Qwen4 against llama.cpp
 MOQUI_QWEN4_GGUF=<dir> cargo test -p moqui-ml --release --test qwen4_images -- --ignored --nocapture # and with an image
+MOQUI_QWEN4_MMPROJ=<file> cargo test -p moqui-ml --release --test qwen4_vision agrees -- --ignored --nocapture # its tower
 ```
 
 The catalog, store, session and engine design and settings, and the framework's model scripts
