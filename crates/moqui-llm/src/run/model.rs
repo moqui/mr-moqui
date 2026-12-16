@@ -115,9 +115,9 @@ fn conversation_of(facade: &EntityFacade, conversation_id: &str) -> Result<(Opti
 
 /// Whether a run made by `request` from the current context holds its conversation to local models: the context works
 /// for a run that keeps to them, whose words the request carries. Not a worker's, which follows its manager as that
-/// is; nor the site's own automation (a trigger, a job) or a chat room's agent, which answer what is there for all.
+/// is; nor one that answers what is there for all ([`StartRequest::answers_all`]).
 pub(crate) fn started_local(llm: &crate::LlmFacade, facade: &EntityFacade, request: &StartRequest) -> bool {
-    let exempt = request.parent_run_id.is_some() || request.run_as_agent_user || request.surface == Surface::Chat;
+    let exempt = request.parent_run_id.is_some() || request.answers_all;
     !exempt && context_run().is_some_and(|run_id| run_keeps_local(&llm.registry(facade), facade, &run_id))
 }
 
@@ -186,7 +186,8 @@ pub(crate) fn of_run(
             return error;
         }
         Error::new(format!(
-            "this conversation has words of an agent that keeps to local models, so it keeps to them too: {error}"
+            "this conversation has words of an agent that keeps to local models, so it keeps to them too: start a \
+             new conversation ({error})"
         ))
     })?;
     Ok((target, local_only))

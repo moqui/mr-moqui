@@ -507,6 +507,10 @@ pub struct StartRequest {
     /// The tools run as the agent's `runAsUserId` instead of the user: for internal callers only (a trigger or a
     /// scheduled job), never from a service a user calls.
     pub run_as_agent_user: bool,
+    /// It answers what is there for all, not words its caller gives it: a trigger's record, a message of a chat room. So
+    /// a run that keeps to local models and brought it about does not hold it to them ([`model::started_local`]). Set by
+    /// the adapter that read those itself, never from a service's parameter.
+    pub answers_all: bool,
     /// The tier the client chose (the drawer's Fast, Balanced, Thorough); an agent that names its own keeps it, and a
     /// message queued to an active run leaves that run's as it is.
     pub tier: Option<Tier>,

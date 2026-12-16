@@ -653,7 +653,8 @@ fn a_later_turn_in_a_workers_conversation_starts_no_workers() {
 }
 
 /// A run another run's tool starts, in a new conversation or one that is there, carries its words: from one that keeps
-/// to local models it is held to them, and so is its conversation after. A trigger's run and a chat room's are not.
+/// to local models it is held to them, and so is its conversation after. One an adapter marks as answering what is
+/// there for all is not; a surface its caller names is no such mark.
 #[test]
 fn a_run_started_from_a_local_run_is_held_as_it_is() {
     let bed = bed(
@@ -700,21 +701,21 @@ fn a_run_started_from_a_local_run_is_held_as_it_is() {
         surface: Surface::Chat,
         ..ask(None)
     };
-    let job = StartRequest {
-        surface: Surface::Job,
-        run_as_agent_user: true,
-        ..ask(None)
+    let marked = StartRequest {
+        answers_all: true,
+        ..chat.clone()
     };
-    assert_eq!(
-        (asked("from-a"), go(chat).0, go(job).0),
-        (1, RunState::Completed, RunState::Completed)
-    );
+    assert_eq!(go(chat).0, RunState::Failed);
+    assert_eq!((asked("from-a"), go(marked).0), (1, RunState::Completed));
     // the user's own turn there, later
     origin(None);
     for conversation_id in [fresh.conversation_id, there.conversation_id] {
-        assert_eq!(go(ask(Some(conversation_id))).0, RunState::Failed);
+        let (state, started) = go(ask(Some(conversation_id)));
+        assert_eq!(state, RunState::Failed);
+        let told = text_of(&rows(&bed, RUN, "agentRunId", &started.run_id)[0], "errorText").unwrap();
+        assert!(told.contains("start a new conversation"), "{told}");
     }
-    assert_eq!(asked("from-a"), 3);
+    assert_eq!(asked("from-a"), 2);
 }
 
 /// The MCP server's agent calls no model, so a feature bound as local only for others does not hold its tools' calls.

@@ -2788,7 +2788,8 @@ says so), and a skill worded from it. A conversation such a run starts with anot
 from then on (`AgentConversation.localOnly`). What it leaves for all to see is not: the site's own index embeds a record
 it saved as it does any other, and a trigger on that record or an agent in a chat room it wrote to answers on its own
 model. Local models only is about models: the outside agents and MCP servers an agent may call are named for it on their
-own pages. With no local model usable the call fails and
+own pages. Nor does it hold an Agent Code thread, whose harness calls its own models, or a tool's own HTTP call to the
+gateway, which goes by the alias's model or feature binding. With no local model usable the call fails and
 says so. A call that names only a model (`ec.llm.complete({model})`) is for no feature, so no binding limits it.
 
 The capability `vision` says whether the model is sent images ([On the server](#on-the-server), Images). With no verdict a

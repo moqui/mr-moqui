@@ -124,6 +124,12 @@ fn start_chat_command_assist(parameters: &Parameters, facade: &EntityFacade) -> 
         return not_started("noModel", "No model is reachable for assist here.");
     }
     let conversation_id = crate::chat::conversation_of(facade, &room_id, None, &user_id, &agent.agent_id)?;
+    // what the line in the room asks, and not a text of the caller's own
+    let in_room = match seq.parse() {
+        Ok(seq) => crate::chat::room_message(facade, &room_id, seq)?
+            .is_some_and(|message| message.body_text.trim().ends_with(text.trim())),
+        Err(_) => false,
+    };
     let request_id = format!("chatcmd:{room_id}:{seq}");
     let request = run::StartRequest {
         user_id: user_id.clone(),
@@ -133,6 +139,7 @@ fn start_chat_command_assist(parameters: &Parameters, facade: &EntityFacade) -> 
         text: text.clone(),
         client_request_id: Some(request_id.clone()),
         client_message_id: Some(request_id),
+        answers_all: in_room,
         defer_submit: true,
         ..run::StartRequest::default()
     };
