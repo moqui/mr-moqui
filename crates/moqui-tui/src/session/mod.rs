@@ -1431,6 +1431,9 @@ impl Session {
     /// Pasted text, as one event: into the focused text field through its limits. A newline in a one-line field is a
     /// space, so a paste never submits a form.
     pub fn paste(&mut self, text: &str) {
+        if self.assist_paste(text) {
+            return;
+        }
         self.forget_placed();
         if self.component_paste(text) {
             return;

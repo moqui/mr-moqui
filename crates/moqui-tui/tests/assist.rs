@@ -1128,9 +1128,15 @@ fn auto_approve_is_explained_once_and_a_denied_call_is_allowed_once() {
         ],
         "TASK_STATE_WORKING",
     );
-    typed(&mut view, "Run the tests");
+    typed(&mut view, "Run ");
+    view.session_mut().paste("the tests\r\nof orders");
     press(&mut view, Key::Enter);
-    assert_eq!(assist_calls(&link, "turn")[0]["mode"], "auto");
+    let turn = assist_calls(&link, "turn").remove(0);
+    assert_eq!(
+        (turn["text"].as_str(), turn["typed"].as_str(), turn["pasted"].as_str()),
+        ("Run the tests\nof orders", "true", r#"["the tests\nof orders"]"#)
+    );
+    assert_eq!(turn["mode"], "auto");
     let shown = view.screen_text(120, 60);
     for part in [
         "auto: You asked for the tests.",
@@ -1147,7 +1153,10 @@ fn auto_approve_is_explained_once_and_a_denied_call_is_allowed_once() {
     typed(&mut view, "/allow");
     press(&mut view, Key::Enter);
     let shown = view.screen_text(120, 60);
-    assert!(shown.contains("through, once?"), "{shown}");
+    assert!(
+        shown.contains("through, once?") && shown.contains("denied run curl"),
+        "{shown}"
+    );
     assert!(assist_calls(&link, "allowOnce").is_empty());
     press(&mut view, Key::Right);
     press(&mut view, Key::Enter);

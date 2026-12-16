@@ -1953,10 +1953,10 @@
             S().webContext = { url, title: String(d.title || "").slice(0, 300), text: String(d.text || "").slice(0, 65536) };
             assist.openDrawer(true);
         },
-        // the palette's Ask: open the drawer and send the text
-        ask(text) {
+        // the palette's Ask, and a button's: open the drawer and send the text; `typed` when the user wrote it
+        ask(text, typed) {
             assist.openDrawer(true);
-            if (String(text || "").trim()) assist.send(String(text));
+            if (String(text || "").trim()) assist.send(String(text), typed);
         },
         newConversation() {
             assist.closeStream();
@@ -2141,13 +2141,13 @@
 
         // ---- sending ----
 
-        // The composer's text: a / command, else a turn (queued on the server while the run works). `notTyped` for one a button
-        // made, which is not the user's own words.
-        send(text, notTyped) {
+        // A message: a / command, else a turn (queued on the server while the run works). `typed` only for what the user wrote
+        // (the composer, their own speech): a button's text is not their words, and says nothing of itself.
+        send(text, typed) {
             const value = String(text || "").trim();
             if (!value) return Promise.resolve(null);
             const command = assist.parseCommand(value, { admin: assist.isAdmin() });
-            if (command) return Promise.resolve(assist.runCommand(command));
+            if (command) return Promise.resolve(assist.runCommand(Object.assign(command, { typed: !!typed })));
             const limits = assist.limits();
             if (value.length > limits.maxMessageChars) { S().error = "At most " + limits.maxMessageChars + " characters"; return Promise.resolve(null); }
             if (S().attachments.some((file) => file.status === "uploading")) { S().error = assist.labels.waitUploads; return Promise.resolve(null); }
@@ -2157,7 +2157,7 @@
             S().webContext = null;
             const clientMessageId = assist.newId("m-");
             assist.addOutgoing(S().convo, clientMessageId, value, files);
-            if (notTyped) S().convo.items[S().convo.items.length - 1].notTyped = true;
+            if (typed) S().convo.items[S().convo.items.length - 1].typed = true;
             return assist.sendTurn(clientMessageId, value, files.map((file) => file.attachmentId), web);
         },
         sendTurn(clientMessageId, text, attachmentIds, webContext) {
@@ -2218,6 +2218,7 @@
                     const text = "@" + parts[0].replace(/^@/, "") + (parts.length > 1 ? " " + parts.slice(1).join(" ") : "");
                     const clientMessageId = assist.newId("m-");
                     assist.addOutgoing(convo, clientMessageId, text);
+                    if (command.typed) convo.items[convo.items.length - 1].typed = true;
                     return assist.sendTurn(clientMessageId, text);
                 }
                 case "prompt": go("/qapps/system/Llm/PromptPreview"); break;
@@ -2838,6 +2839,7 @@
             const choice = assist.promptChoice(prompt, S().draft);
             if (choice.send) return assist.send(choice.text);
             S().draft = choice.draft;
+            if (assist.auto) assist.auto.pasted(choice.text || choice.draft);
             assist.focusComposer();
             return Promise.resolve(null);
         },
@@ -3009,7 +3011,7 @@
                 listen.state = "waiting";
                 clearTimeout(assist.followTimer);
                 assist.listenAnswer = { askedAt: Date.now() };
-                assist.send(request);
+                assist.send(request, true);
             }, () => { listen.state = was === "following" && Date.now() < listen.followUntil ? "following" : "waiting"; })
                 .finally(() => { assist.listenBusy = false; });
         },
@@ -3179,7 +3181,7 @@
         // a queued message's Edit (op edit, text) or Cancel; one the run folded in already (409) reads the conversation again
         changeQueued(inputId, op, text) {
             const convo = S().convo;
-            return assist.busy("queued:" + inputId, assist.call("queued", assist.queuedParams(inputId, op, text), "POST").then((json) => {
+            return assist.busy("queued:" + inputId, assist.call("queued", assist.auto ? assist.auto.toEdit(assist.queuedParams(inputId, op, text)) : assist.queuedParams(inputId, op, text), "POST").then((json) => {
                 assist.queuedAnswered(convo, inputId, json);
                 return json;
             }, (err) => {
@@ -3875,6 +3877,7 @@
             runCode(action, row) { const block = this.codeOf(row); if (block) action.run(block.code, block.language, row); },
             saveSkill(row) { assist.draftSkill(row.runId); },
             busyQueued(row) { return !!st().busy["queued:" + row.inputId]; },
+            pasteQueued(event) { if (assist.auto && event.clipboardData) assist.auto.pasted(event.clipboardData.getData("text/plain")); },
             editQueued(row) { this.editing = row.key; this.editText = row.text; },
             saveQueued(row) {
                 const text = this.editText;
@@ -3945,7 +3948,7 @@
                     '</div>' +
                     '<div v-else-if="row.kind === \'queued\'" class="m-assist-user m-assist-queued q-mb-sm" data-assist-item="queued" :data-input-id="row.inputId">' +
                         '<div v-if="editing === row.key" class="m-assist-queued-edit">' +
-                            '<q-input v-model="editText" type="textarea" autogrow dense outlined autofocus data-assist-queued-text @keydown.enter.exact.prevent="saveQueued(row)" @keydown.esc.prevent.stop="editing = null"></q-input>' +
+                            '<q-input v-model="editText" type="textarea" autogrow dense outlined autofocus data-assist-queued-text @paste="pasteQueued" @keydown.enter.exact.prevent="saveQueued(row)" @keydown.esc.prevent.stop="editing = null"></q-input>' +
                             '<div class="row justify-end q-gutter-xs q-mt-xs"><q-btn flat dense no-caps size="sm" :label="labels.cancel" @click="editing = null"></q-btn>' +
                                 '<q-btn unelevated dense no-caps size="sm" color="primary" :label="labels.save" :loading="busyQueued(row)" :disable="!editText.trim()" data-assist-action="queued-save" @click="saveQueued(row)"></q-btn></div>' +
                         '</div>' +
@@ -4302,7 +4305,11 @@
                 if (event.key === "ArrowUp" && !this.draft) {
                     const mine = st().convo.items.filter((item) => item.role === "user");
                     const last = mine[mine.length - 1];
-                    if (last) { event.preventDefault(); this.draft = last.parts.filter((part) => part.kind === "text").map((part) => part.text).join("\n"); }
+                    if (last) {
+                        event.preventDefault();
+                        this.draft = last.parts.filter((part) => part.kind === "text").map((part) => part.text).join("\n");
+                        if (assist.auto) assist.auto.recalled(last, this.draft);
+                    }
                 }
             },
             onInput(value) {
@@ -4340,7 +4347,7 @@
                 const text = this.draft;
                 if (!String(text).trim()) return;
                 this.draft = "";
-                assist.send(text);
+                assist.send(text, true);
             },
             stop() { assist.stop(); },
             choosePrompt(prompt) { assist.choosePrompt(prompt); },
@@ -4351,6 +4358,7 @@
             hasFiles(data) { return !!(data && ((data.files && data.files.length) || Array.from(data.types || []).indexOf("Files") >= 0)); },
             onDragOver(event) { if (this.attachOn && this.hasFiles(event.dataTransfer)) event.preventDefault(); },
             onDrop(event) {
+                if (assist.auto && event.dataTransfer && event.dataTransfer.getData) assist.auto.pasted(event.dataTransfer.getData("text/plain"));
                 if (!this.attachOn || !event.dataTransfer || !event.dataTransfer.files || !event.dataTransfer.files.length) return;
                 event.preventDefault();
                 assist.addFiles(event.dataTransfer.files);

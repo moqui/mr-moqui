@@ -11437,7 +11437,7 @@
             open(row, event) {
                 if (row && row.ask) {
                     this.$root.paletteOpen = false;
-                    if (moqui.assist) moqui.assist.ask(row.text);
+                    if (moqui.assist) moqui.assist.ask(row.text, true);
                     return;
                 }
                 // a client action: its function (a copy of the row keeps it)

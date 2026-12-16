@@ -185,7 +185,7 @@
             if (!command.arg) { modes.choose("plan"); return null; }
             modes.choose("plan", true);
             // one turn with its mode; a text not sent (too long, a file still uploading) leaves the choice to say alone
-            const sent = assist.send(command.arg);
+            const sent = assist.send(command.arg, command.typed);
             modes.tell(S().convo);
             return sent;
         },
@@ -485,8 +485,7 @@
             // another than the conversation's last is named, so the agent takes that one
             goOn() {
                 const last = S().convo.plan;
-                // the plan's title is the agent's
-                assist.send(this.labels.planGoOn + (last && last.artifactId === this.plan.artifactId ? "" : ": " + this.plan.title), true);
+                assist.send(this.labels.planGoOn + (last && last.artifactId === this.plan.artifactId ? "" : ": " + this.plan.title));
             },
             copy() { if (root.navigator && root.navigator.clipboard) root.navigator.clipboard.writeText(modes.document(this.plan)); },
             keep(action) { assist.runResponseAction(action, modes.document(this.plan)); }
