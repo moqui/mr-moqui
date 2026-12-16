@@ -467,10 +467,30 @@ feature("a refusal of the readiness services and of their providers is a 403, an
             archives: provider("org.moqui.maps.MapSourceServices.check#ArchiveReadiness", "maps.archives"),
             profile: provider("org.moqui.maps.MapServices.check#Readiness", "maps.profile"),
             providers: provider("org.moqui.maps.MapServices.check#Readiness", "maps.providers"),
-            radios: provider("org.moqui.chat.MeshRadioServices.check#RadioReadiness", "chat.meshRadios")
+            radios: provider("org.moqui.chat.MeshRadioServices.check#RadioReadiness", "chat.meshRadios"),
+            // the Rust providers
+            clock: provider("org.moqui.chat.MeshClockServices.check#ClockReadiness", "chat.meshClock"),
+            presenter: provider("org.moqui.agent.PresenterServices.check#PresenterReadiness", "agent.presenterWorkers"),
+            localModels: provider("org.moqui.agent.AgentAdminServices.check#LocalModelReadiness", "llm.localModels"),
+            media: provider("org.moqui.media.MediaServices.check#MediaReadiness", "media.helper")
         }
     },
-    then({overview, instanceSetup, refreshDenied, refreshUnknown, geoData, overture, archives, profile, providers, radios}) {
+    then({
+        overview,
+        instanceSetup,
+        refreshDenied,
+        refreshUnknown,
+        geoData,
+        overture,
+        archives,
+        profile,
+        providers,
+        radios,
+        clock,
+        presenter,
+        localModels,
+        media
+    }) {
         overview == 403
         instanceSetup == 403
         refreshDenied == 403
@@ -481,6 +501,10 @@ feature("a refusal of the readiness services and of their providers is a 403, an
         profile == 403
         providers == 403
         radios == 403
+        clock == 403
+        presenter == 403
+        localModels == 403
+        media == 403
     }
 })
 
