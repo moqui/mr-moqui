@@ -197,6 +197,18 @@ Other type-in-key entities of the domain, read in their definitions only: `Payme
 
 `GiftCardFulfillment.fulfillmentId` is legacy and keeps its name (the product domain's `StoreItemFulfillment` renames).
 
+Built (December 16, K3 batch 4D): every row of the table but `PostingOperation`, with the children that share the key
+(`AccountingSetupBalance.accountingSetupRunId`, `AccountingPeriodRunResult.accountingPeriodRunId`,
+`DunningNoticeInvoice.dunningNoticeSeqId`). The prefixed references keep their names and their key-maps follow
+(`Invoice.openingSetupRunId`, `supersededByRunId`, `reversedByRunId`, `reverseOfRunId`). `PaymentLifecycleEvent` holds no
+review key. `PostingOperation.previewId` stays: a copy of whichever preview a posting confirmed (journal, inventory
+revaluation), left with `operationKey` for M6; `EntityLib.confirmPosting` takes the preview's id from the operation, as
+each preview now names its key for itself. Service parameters, screen parameters and answers keep their names, mapped
+where the row is read or written (`previewId`, `rateProposalId`, `importId`, `submissionId`, `setupRunId`, `closeRunId`,
+`periodRunId` and `resultSeqId`, `noticeSeqId`, `scheduleSeqId` in a schedule's portions, `entrySeqId` of a template's
+lines); no REST resource holds these keys. None has a Java source, so no import set changes. A database made before this
+change is cleaned and loaded again (R28).
+
 ### 2.5 Extensions (K5)
 
 In use and right: `CollectionActivity [workEffortId]`, `PortalPaymentAttempt [paymentId]`, `BankReconciliationLine

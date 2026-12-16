@@ -374,7 +374,7 @@ impl Boms<'_> {
             value => value.clone(),
         };
         let mut row = ValueMap::default();
-        row.insert("bomItemId".into(), line_id(key)?);
+        row.insert("productBomItemId".into(), line_id(key)?);
         row.insert("productBomId".into(), bom);
         row.insert("productId".into(), source["to_product_id"].clone());
         row.insert("roleEnumId".into(), Value::string("BmirConsume"));

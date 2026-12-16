@@ -114,6 +114,19 @@ decision's `expectedFromDate` and `expectedThruDate` as the span reviewed (`work
 | `ProductionScheduleChange` | `scheduleChangeId` | `productionScheduleChangeId` | |
 | `WorkEffortExecutionAmendment` | `executionAmendmentId` | `workEffortExecutionAmendmentId` | `WorkEffortCheck`, `WorkEffortWaiver` |
 
+Built (December 16, K3 batch 4D): every key of the table but the offer's (already `eventRegistrationOfferId`) is renamed,
+with its children: `EventRegistration.eventReservationId` and `eventTicketTypeId`, `EventAttendance` keyed by
+`eventRegistrationId` as its extension with `eventTicketTypeId`, `EventRegistrationAction.eventRegistrationId`, and the
+work effort check's and waiver's `workEffortExecutionAmendmentId`. `EventAttendance.deviceId` follows the framework's
+`DeviceCredential` key as `deviceCredentialId`, with its `one-nofk` relationship. The organization rule of an action, the
+Chatter and files check of a registration, the external access of a reservation, the marketing leads, automations,
+engagement and party merge, BOSS's Marketing and Manufacturing readers and the seed and demo rows read the new names.
+Service parameters, screen parameters, notification messages and answers keep the old names (`registrationId`,
+`reservationId`, `ticketTypeId`, `scheduleId`, `actionId`, `applicabilityId`, `scheduleChangeId`,
+`executionAmendmentId`), mapped at the boundary; the CalDAV collection id stays `projected-{id}`, and a projection's owner
+service still receives `projectionId`. No REST path holds one of these keys (R34 applies to none). None is a Java entity,
+so no import set changes. A database made before this change is cleaned and loaded again (R28).
+
 ### Extensions (K5)
 
 `WorkEffort` has 100 fields, 53 added by the port. Four are general and stay: `sequenceNum`, `estimatedPoints`,

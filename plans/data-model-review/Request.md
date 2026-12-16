@@ -81,7 +81,7 @@ policies). One event is keyed by its time:
 | `ServiceLevelPolicy` (new) | `[serviceLevelPolicyId]`; dimensions `requestCategoryId`, `requestTypeEnumId`, `customerPartyId`, `agreementId` as fields | The one real "most specific row" table of the domain, and already in the proposed form: `selectPolicy` filters the rows in effect and ranks them (`req/Sla.js:150-161`). | As is. |
 | `ServiceRoute`, `ServiceAssignmentRule`, `ServiceKnowledgeSource` | sequenced ids, the scope as fields | The same form (a source by the longest `pagePathPrefix`, `SupEnt:575-576`). | As is. |
 | `ServiceLevelTarget` | `[serviceLevelTargetId]`, with `serviceLevelPolicyId` and `priorityBandEnumId` | One target per band of a policy row (`targetOf` takes the first, `req/Sla.js:163`). | `[serviceLevelPolicyId, priorityBandEnumId]` would be the honest key; left, since a sequenced id is safe. Its own `fromDate` and `thruDate` repeat its policy row's ("dated with it") and can go. |
-| `ServiceAssignmentCursor` | `[rootRuleId]` | An extension keyed by a rule's first row. | The key is an `assignmentRuleId` under another name: see K3. |
+| `ServiceAssignmentCursor` | `[rootAssignmentRuleId]` (was `rootRuleId`) | An extension keyed by a rule's first row. | The key is an `assignmentRuleId` under another name: see K3. |
 | `PlanSchedule` | `[planScheduleId]`, once `[organizationPartyId]` | `PlanningRun` is per organization and facility set, so a second schedule for another plant was a key change. | Done (#6): `organizationPartyId` a field. A facility is the schedule's that names it, else of the one that names its nearest parent, else of the one that names none (the rest), so it is in one whatever is moved. `PlanningRunFacility` has every facility a run netted and the run that took it over, so it is in one current plan. A closed facility (its `closedDate` reached) is planned no more; a run reads the released methods it nets as the plan's own (`Boms.js` `planningExplosion`), so a runner without `METHOD_VIEW` no longer turns another plan's makes into exceptions (December 15). |
 
 ### Key names shared with an unrelated entity (K3)
@@ -99,6 +99,13 @@ Not shared, but not named for the entity: `InventoryRequestAllocation.allocation
 `FeedbackDeliveryPolicy.feedbackPolicyId` to `feedbackDeliveryPolicyId`, `ServiceAssignmentCursor.rootRuleId` to
 `rootAssignmentRuleId` (and the same field on `ServiceAssignmentRule`, with `previousRuleId` to
 `previousAssignmentRuleId`; `ServiceLevelPolicy.previousPolicyId` to `previousServiceLevelPolicyId`).
+
+Built (December 16, K3 batch 4D): all of them, with the cursor's and the rule's `rootAssignmentRuleId`, and
+`FeedbackFollowUp.formInvitationId` beside the Party domain's rename of `FormInvitation`'s key. The services, BOSS's
+Customer Service readers and the demo rule and cursor read the new names; service parameters and answers keep the old
+ones (`conditionSeqId`, `followUpId`, `feedbackPolicyId`, `participationId`, the inventory request's `allocationId`
+links, a rule's conditions in BOSS's list), mapped at the boundary. No REST path holds one of these keys (R34 applies to
+none), and none is a Java entity. A database made before this change is cleaned and loaded again (R28).
 
 ### Extensions (K5)
 

@@ -194,6 +194,8 @@ fn the_clean_manufacturing_lines_of_a_product_are_its_draft_bom_and_the_rest_are
     assert!(issues[0]["message"].is_string());
 
     let first = &sink.rows[&encode(&[boms::line_id(&mixed).unwrap()]).unwrap()];
+    // the line's key is named for its entity (K3)
+    assert_eq!(first["productBomItemId"], boms::line_id(&mixed).unwrap());
     assert_eq!(first["productBomId"], bom_id);
     assert_eq!(first["productId"], Value::string("CMP1"));
     assert_eq!(first["roleEnumId"], Value::string("BmirConsume"));

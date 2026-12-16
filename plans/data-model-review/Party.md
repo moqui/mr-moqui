@@ -136,6 +136,21 @@ to `messageSuppressionId`, `MessageSendingProfile.sendingProfileId` to `messageS
 `SupplierScorecardAction.scorecardActionId` to `supplierScorecardActionId`. `RecordLinkType`, `ConfidentialRecordType`
 and `FormPurpose` are registries keyed by a code-owned name (K6) and keep their keys.
 
+Built (December 16, K3 batch 4D): every rename of the two lists, with the same-named references that follow the keys:
+`MessageDeliveryAttempt`, `MessageDeliveryReceipt` and `MessageDeliveryReport` take `messageDeliveryId` (the receipt
+`messageDeliveryReportId`), the delivery and Marketing's `CampaignSend`, `MarketingAutomation` and Work's
+`EventRegistrationOffer` take `messageSendingProfileId`, `FormSubmission` and `FormInvitation` take `formPublicationId` and
+`formInvitationId` (with People's `PersonTrainingResult` and `PerformanceReviewStep.formInvitationId`, Marketing's
+`MarketingLeadCapture.formPublicationId`), `UserLifecycleOperationStep` and People's `ChecklistStep` take
+`userLifecycleOperationId`, `SupplierScorecard` takes `supplierScorecardActionId`, and the capability links of
+`SupplierPortalResponse`, `SalesQuoteResponse`, `PortalPaymentAttempt` and `SupplierBillSubmission` take
+`externalAccessCapabilityId`. Role fields with a prefix keep their names and their key-maps follow (`boundCapabilityId`,
+`verificationDeliveryId`); Sales' `acknowledgementDeliveryId` is a service answer, not a field, and keeps its name. Service parameters, JSON answers, screen parameters,
+bodyParameters stored in a delivery, the forum's PASS route `mail/deliveries/{deliveryId}/resolution` and the CSV export's
+columns keep the old names, mapped at the boundary; the Marketing delivery data document (`BossMarketingDelivery`) and its
+reports index the new names. No resource of the REST API holds one of these keys, so R34 changes no path. All new
+entities: no Java import set changes. A database made before this change is cleaned and loaded again (R28).
+
 ### Extensions (K5)
 
 Already in the form: `GeoPointProvenance [geoPointId]`, `CommunicationEventGitAnchor [communicationEventId]`,

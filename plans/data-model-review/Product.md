@@ -138,6 +138,24 @@ are match tables with a sequenced id and the dimensions as fields: the right for
 | `ProductPriceList`, `ProductPriceRule`, `ProductBomItem`, `ProductCostCalculation`, `ProductStoreShippingRate`, `ProductStoreFeedBuild`, `StoreDownloadGrant` | `priceListId`, `priceRuleId`, `bomItemId`, `calculationId`, `shippingRateId`, `feedBuildId`, `downloadGrantId` | The entity's name in full (`productPriceListId` and so on) | `OrderItem.priceListId`, `.priceRuleId`; `PurchasePolicy`, `ProductPricingSetting` (`defaultPriceListId`); `ProductionRunLine.bomItemId`; `ProductStandardCost.calculationId`; `ProductStoreShippingRate.previousRateId` |
 | `ProductCatalogOperation` | `operationKey` | See M6 | |
 
+Built (December 16, K3 batch 4D): every row of the table but `ProductCatalogOperation` (left for M6) is renamed, with the referrers it
+names: `StoreDownloadGrant.storeItemFulfillmentId`, `PortalPaymentAttempt.storeRenewalOccurrenceId` (it is this entity's: purpose
+`PapShopRenewal`), `StoreRenewalOccurrence.storeRecurringContractId`, `StoreRecurringContract.storeRecurringOfferId`,
+`StoreCheckout.storeRecurringOfferId` and `.renewStoreRecurringContractId` (the fields were `recurringOfferId` and `renewContractId`, not
+`offerId` and `contractId`), `ProductPriceListParty` and `ProductPriceRule.productPriceListId`, `OrderItem.productPriceListId` and
+`.productPriceRuleId`, `PurchasePolicy.productPriceListId`, `ProductPricingSetting.defaultProductPriceListId`,
+`ProductionRunLine.productBomItemId`, `ProductStandardCost.productCostCalculationId`,
+`ProductStoreShippingRate.previousProductStoreShippingRateId`, the `ProductStoreFeed.activeBuildId` key-map, and the framework
+extension field `SystemMessageRemote.storeConnectorId`, now `storeChannelConnectorId`, the field named for its entity (no role). The
+prefixed `ProductPriceRule.basePriceListId` and `ProductBomItem.replacesBomItemId` keep their names. `PostingOperation.previewId`
+keeps its name: it names a journal or an asset revaluation preview (M6). Service parameters and answers keep the former names: the
+price list services map at the boundary (`PriceLists.js` `input` and `answer`), the BOM detail's lines carry `bomItemId` beside
+their key, the cost estimate answers `calculationId`, the catalog import kind keeps `kindId` in its configuration, the purchase
+policy keeps its field `priceListId` (its column `productPriceListId`), and the BOSS feed build data document keeps
+`feedBuildId` (`fieldNameAlias`). `store#ProductPriceList`, `store#ProductPriceRule`, `store#PricingSettings` and `store#BomItem`,
+whose parameters come from their entities, declare the former names. The `java-boms` set writes `productBomItemId`. A database made
+before this change is cleaned and loaded again (R28).
+
 ### Extensions (K5)
 
 | Parent | Fields | Extension | Readers and writers | Recommendation |

@@ -95,6 +95,16 @@ successor inserted since the form loaded.
 
 `Delivery.deliveryId` and `SalesOpportunityStage.opportunityStageId` are legacy and keep their names.
 
+Built (December 16, K3 batch 4D): the keys of the table are named for their entities, with `SalesQuoteResponse.salesQuoteIssueId`,
+`PortalPaymentAttempt.storeCheckoutId`, `StoreCheckout.storeCartAccessId`, `StoreCartAccess.mergedToStoreCartAccessId`,
+`ShipmentPickException`'s key-map from `Request.pickExceptionId` and `ReturnPolicy.previousReturnPolicyId`. The service parameters,
+the answers (`issueId`, `responseId`, `exceptionId`, the short pick notice's payload, `find#Policies`' `previousPolicyId`), the
+stored operation results and the BOSS checkout and payment attempt data documents (`fieldNameAlias="checkoutId"`) keep the former
+names. `OrderItem.priceListId` and `.priceRuleId` (port-added) are `productPriceListId` and `productPriceRuleId` (Product's K3);
+`create#OrderItem` and `update#OrderItem` keep `priceListId` and `priceRuleId` as parameters. No REST path holds any of these keys
+(R34 has nothing to change). All the entities are new or port-added: no Java import set changes. A database made before this
+change is cleaned and loaded again (R28).
+
 ### Extensions (K5)
 
 | Parent | Fields | Extension | Readers and writers | Recommendation |

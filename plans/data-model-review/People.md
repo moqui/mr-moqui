@@ -66,10 +66,18 @@ correction or expiry. Map the legacy date parameter to exactly one period or rep
 
 | Entity | Key now | Finding |
 |---|---|---|
-| `KioskDeviceNotice` | `deviceId` | Not a collision: it is an extension of the framework's `moqui.security.DeviceCredential [deviceId]` (the kiosk is a registered shared device, `hr/KioskIdentity.js:558-560`), holding when a burst of refusals was last told. Keep the name; add the `one-nofk` relationship to `DeviceCredential` so the model says so. It is also the companion entity D4 asks for. |
+| `KioskDeviceNotice` | `deviceCredentialId` | Not a collision: it is an extension of the framework's `moqui.security.DeviceCredential [deviceCredentialId]` (the kiosk is a registered shared device, `hr/KioskIdentity.js:558-560`), holding when a burst of refusals was last told. It takes its parent's key name (the framework renamed it in K3 batch 4A) and has the `one-nofk` relationship to `DeviceCredential`. It is also the companion entity D4 asks for. |
 | `EmploymentApplicationContent` | `applicationContentId` | Goes with the merge into `RecordContent`. |
 | `AttendanceImportRow`, `PayrollExchangeRow` | second part `rowSeqId` | The generic second part the first pass names: `attendanceImportRowSeqId`, `payrollExchangeRowSeqId`, or stay as children of one header each. Low value; the script's list. |
 | `ChecklistStep.operationId` | a `UserLifecycleOperation` id | A foreign key named as an operation key: `userLifecycleOperationId` (the relationship already says so, `ent/Approval...Entities.xml:220`). The same on `EmploymentChange.accessOperationId`: fine, it has a prefix. |
+
+Built (December 16, K3 batch 4D): `KioskDeviceNotice [deviceCredentialId]` with its `one-nofk` relationship to
+`DeviceCredential`; `AttendancePunch.deviceId` and `KioskAttempt.deviceId` to `deviceCredentialId`;
+`PayrollExchangeBatch.transferId` to `transferBatchId` (it names `moqui.server.TransferBatch`); `ChecklistStep.operationId`
+to `userLifecycleOperationId`; `PersonTrainingResult` and `PerformanceReviewStep.invitationId` to `formInvitationId` (Party's
+`FormInvitation` rename). The services' parameters and answers keep `deviceId`, `transferId`, `operationId` and
+`invitationId`. Left: the `rowSeqId` second parts (not decided: "low value"), and `EmploymentApplicationContent`, gone with the `RecordContent` merge (an
+application's files are its `RecordContent` rows). A database made before this change is cleaned and loaded again (R28).
 
 ### 2.5 Extensions (K5)
 
