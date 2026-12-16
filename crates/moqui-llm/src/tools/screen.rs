@@ -286,7 +286,7 @@ fn told_of(
     conversation_id: &str,
     answer: &ScreenAnswer,
     go: bool,
-) -> Option<screen_note::Told> {
+) -> Option<Box<screen_note::Told>> {
     let page = ScreenBinding::new(&answer.path, &answer.parameters)?;
     let before = || {
         let facade = factory.entity()?;

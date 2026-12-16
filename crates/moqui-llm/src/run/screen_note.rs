@@ -281,7 +281,7 @@ fn user_page(history: &History) -> Option<(String, ScreenBinding)> {
 
 /// What the answer of a `go` to `page` ends with: the tools of that screen, or their names when the conversation has the
 /// block. None for a screen with no tools for this user and agent.
-pub(crate) fn on_go(ctx: &TurnContext<'_>, page: &ScreenBinding) -> Option<Told> {
+pub(crate) fn on_go(ctx: &TurnContext<'_>, page: &ScreenBinding) -> Option<Box<Told>> {
     let factory = crate::tools::apps::factory().ok()?;
     // most screens have none: nothing else is read for them
     if page.tools(&factory).ok()?.tools.is_empty() {
@@ -312,6 +312,7 @@ pub(crate) fn on_go(ctx: &TurnContext<'_>, page: &ScreenBinding) -> Option<Told>
     told()
         .map_err(|error| tracing::error!("the tools of the page {} could not be told: {error}", page.url()))
         .ok()
+        .map(Box::new)
 }
 
 /// The screen's words, then each tool: at most [`MAX_TOOLS`] of them and [`MAX_CHARACTERS`] in all, as `moqui check` holds a
