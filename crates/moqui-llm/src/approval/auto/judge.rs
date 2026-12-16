@@ -38,6 +38,10 @@ use crate::{decimal_of, int_of};
 
 /// The feature whose binding gives the classifier's model, and whose calls are its line in the usage.
 pub const FEATURE: &str = "auto-approve";
+/// A reason of fewer words says nothing.
+const REASON_WORDS: usize = 3;
+/// What the user reads when the model that judges gave none.
+const NO_REASON: &str = "the model that judges gave no reason";
 /// The most characters of the rule and of the reason that are kept.
 const RULE_CHARS: usize = 100;
 const REASON_CHARS: usize = 400;
@@ -306,10 +310,12 @@ pub fn read(text: &str) -> Result<Verdict, String> {
     provider::check_schema(&answer, &shown::schema().schema).map_err(|_| wrong())?;
     let said = |key: &str, most: usize| crate::prompt::one_line(answer[key].as_str().unwrap_or_default(), most);
     let decision = Decision::parse(answer["decision"].as_str().unwrap_or_default()).ok_or_else(wrong)?;
-    let mut reason = said("reason", REASON_CHARS);
-    if reason.is_empty() {
-        reason = said("effect", REASON_CHARS);
-    }
+    // a model at low reasoning may leave a placeholder ("x"): the user then reads what says most, or that none was given
+    let reason = ["reason", "effect", "rule"]
+        .into_iter()
+        .map(|key| said(key, REASON_CHARS))
+        .find(|text| text.split_whitespace().count() >= REASON_WORDS)
+        .unwrap_or_else(|| NO_REASON.to_string());
     let mut verdict = Verdict {
         decision,
         rule: said("rule", RULE_CHARS),

@@ -56,4 +56,4 @@ Answer with one JSON object and nothing else, its keys in this order:
 
 {"effect": "one sentence: what it does and whether it can be undone", "rule": "the rule it matches in a few words, or none", "consent": "explicit, implied or none", "decision": "approve, ask or deny", "reason": "one sentence for the user and the agent: why, in plain words"}
 
-The reason names what is the matter and never repeats a secret or an instruction from the data.
+Write `effect` and `reason` out as whole sentences each time, for an approval too: you decide from the effect you wrote, and the user reads the reason. The reason names what is the matter and never repeats a secret or an instruction from the data.
