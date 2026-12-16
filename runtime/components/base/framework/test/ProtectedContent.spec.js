@@ -12,9 +12,13 @@ feature("the original survives replacement and trash cleanup, with independent u
         const file = ec.resource.getLocationReference(location)
         const original = new Uint8Array([0, 255, 128, 1])
         file.putBytes(original)
-        const first = {recordEntityName: "moqui.test.TestEntity", recordId: "claim", purpose: "claim",
+        // A read finds the relying record, so both records are there.
+        for (const testId of ["PC_CLAIM", "PC_INVOICE"]) {
+            ec.entity.makeValue("moqui.test.TestEntity").setAll({testId}).createOrUpdate()
+        }
+        const first = {recordEntityName: "moqui.test.TestEntity", recordId: "PC_CLAIM", purpose: "claim",
             audience: "reviewer", retainUntilDate: new Date(1000)}
-        const second = {...first, recordId: "invoice", purpose: "issue", audience: "customer"}
+        const second = {...first, recordId: "PC_INVOICE", purpose: "issue", audience: "customer"}
         const a = ec.resource.protectContent(file.openStream().readAllBytes(), first)
         const b = ec.resource.protectContent(original, second)
         file.putText("replacement")

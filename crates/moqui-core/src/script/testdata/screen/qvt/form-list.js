@@ -9,6 +9,7 @@ if (sri.doBoundaryComments()) sri.write("<!-- BEGIN form-list[@name=Rows] -->\n"
             "headerStyle": "",
             "orderBy": "true",
             "sub": false,
+            "aiOff": true,
             "input": false,
             "inputRows": [],
             "submit": false,
@@ -48,6 +49,7 @@ if (sri.doBoundaryComments()) sri.write("<!-- BEGIN form-list[@name=Rows] -->\n"
             "headerStyle": "",
             "orderBy": "",
             "sub": false,
+            "aiOff": true,
             "input": true,
             "inputRows": [],
             "submit": false,
@@ -232,8 +234,8 @@ if (sri.doBoundaryComments()) sri.write("<!-- BEGIN form-list[@name=Rows] -->\n"
         {"name": "b", "title": () => ec.l10n.localize("Do"), "summary": null}
     ],
     "summaryFields": [
-        {"name": "id", "title": () => ec.l10n.localize("ID"), "summary": () => {  let $t = ""; sri.pushContext(); try {  $t += $v.valueText({"name":"text-find","attrs":{},"parent":{"name":"header-field","attrs":{"show-order-by":"true"},"parent":{"name":"field","attrs":{"name":"id","ai-opt-out":"true"},"parent":{"name":"form-list","attrs":{"name":"Rows"}}}}}); } finally { sri.popContext(); } return $t.trim(); }},
-        {"name": "title", "title": () => ec.l10n.localize("The Title"), "summary": null},
+        {"name": "id", "title": () => ec.l10n.localize("ID"), "aiOff": true, "summary": () => {  let $t = ""; sri.pushContext(); try {  $t += $v.valueText({"name":"text-find","attrs":{},"parent":{"name":"header-field","attrs":{"show-order-by":"true"},"parent":{"name":"field","attrs":{"name":"id","ai-opt-out":"true"},"parent":{"name":"form-list","attrs":{"name":"Rows"}}}}}); } finally { sri.popContext(); } return $t.trim(); }},
+        {"name": "title", "title": () => ec.l10n.localize("The Title"), "aiOff": true, "summary": null},
         {"name": "qty", "title": () => ec.l10n.localize("Qty"), "summary": null},
         {"name": "amt", "title": () => ec.l10n.localize("Amt"), "summary": null},
         {"name": "status", "title": () => ec.l10n.localize("Status"), "summary": null},

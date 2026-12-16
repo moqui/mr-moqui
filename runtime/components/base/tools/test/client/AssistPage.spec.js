@@ -49,13 +49,14 @@ feature("the outline has what the screen shows, by role and name, and nothing th
         const found = page.evaluate(() => read())
         const text = found.text
         found.ok
-        // the screen's own: a titled box, a heading, fields of Quasar, the list with its header and a row with its link
+        // the screen's own: a titled box, a heading, fields of Quasar, the list with its header and a row with its link (the
+        // first row is whichever enumeration sorts first in the components loaded, so the row's ID is read, not named)
         /\* \[e\d+\] group "Archetype 3\.2 List"/.test(text)
         /\* \[e\d+\] heading "Enumerations" level=5/.test(text)
         /\[e\d+\] combobox "Type" collapsed/.test(text)
         /\[e\d+\] textbox "Description"/.test(text)
         /row ".*ID \| Description.*" header/.test(text)
-        /\* \[e\d+\] row ".*AgsfA2a \| A2A \|.*"( \w+)*(\n.*){1,3}\n\s*\* \[e\d+\] link "AgsfA2a"/.test(text)
+        /\* \[e\d+\] row "\| (\w+) \| [^"|]+ \|.*"( \w+)*(\n.*){1,3}\n\s*\* \[e\d+\] link "\1"/.test(text)
         // the header and the page's 20 rows, those under the window with no mark
         text.split("\n").filter((line) => /\] row /.test(line)).length == 21
         /^\s+\[e\d+\] row /m.test(text)
