@@ -988,6 +988,12 @@ fn deliver_signal(message: &TopicMessage) {
                     crate::rtc::recorder::control(&factory, body);
                     return;
                 }
+                // Assist asks the page of the leg whose screen is shared for a picture, or every leg is told that it looked
+                // (CallAssistLook.js; docs/ai/Assist.md, A shared screen)
+                Some("assistLook") => Command::ToRoom {
+                    room: room.clone(),
+                    frame: body.get("frame").cloned().unwrap_or(Json::Null),
+                },
                 // the Assist presenter's notice to every leg, kept for later ones until it ends, and whether guests get
                 // its video (plans/archive/Assist-Presenter.md §2.10)
                 Some("presenterNotice") => {

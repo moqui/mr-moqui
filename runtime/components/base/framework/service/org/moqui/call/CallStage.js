@@ -63,6 +63,8 @@ function present(session,stage,leg,kind,pageId) {
         delete stage.inkEmbedded
         if (kind === 'screen' || kind === 'browser') stage.inkEpoch = Number(session.revision || 0) + 1
         else delete stage.inkEpoch
+        delete stage.assistLook
+        if (kind === 'screen' && mayLook(session, leg)) stage.assistLook = 'on'
     }
     let data={}
     if (kind==='board') {
@@ -92,6 +94,25 @@ const one = (entity, fields) => ec.entity.find('moqui.call.' + entity).condition
 function personOf(legId) {
     const leg = one('CallLeg', {callLegId:legId})
     return leg?.statusId === 'ClsAnswered' ? one('CallParticipant', {callParticipantId:leg.callParticipantId}) : null
+}
+/**
+ * Whether Assist may look at what a leg shares (docs/ai/Assist.md, A shared screen): a host let it, and the share is of
+ * someone signed in, from their own page (a phone's share and a guest's are never looked at).
+ */
+function mayLook(session, legId) {
+    const captions = one('CallCaptions', {callSessionId:session.callSessionId})
+    if (captions?.assistOn !== 'Y' || captions.assistLookOn !== 'Y') return false
+    const person = personOf(legId)
+    return !!person?.userId && person.identityKindEnumId !== 'CikGuest' && person.roleEnumId !== 'CprGuest' &&
+        one('CallLeg', {callLegId:legId})?.legTypeEnumId === 'CltWeb'
+}
+/** Whether Assist may look changed: the share on the stage says so to everyone. A sharer's own no stays. */
+function lookChanged(session) {
+    const stage = read(session)
+    const look = stage.kind === 'screen' && stage.callLegId && mayLook(session, stage.callLegId)
+    if (!look) delete stage.assistLook
+    else if (!stage.assistLook) stage.assistLook = 'on'
+    return store(session, stage)
 }
 function setMode(session, mode) {
     const stage = read(session)
@@ -154,6 +175,12 @@ function change(p, engine) {
         } else {
             stage.inkEmbedded = p.embedded === true
         }
+    } else if (p.action === 'assistLook') {
+        // the sharer's own switch, at any time: a host turns it on for the call and never for another's share
+        if (stage.kind !== 'screen' || stage.callLegId !== leg || !stage.assistLook)
+            return engine.refuse('notAllowed','Only the one who shares a screen says whether Assist may look at it')
+        if (!['on','off'].includes(p.mode)) return engine.refuse('badRequest','Unknown choice')
+        stage.assistLook = p.mode
     } else if (p.action === 'lower') {
         if (target !== leg && !host) return engine.refuse('notAllowed', 'Only a host may dismiss another request')
         stage.requests = stage.requests.filter(id => id !== target)
@@ -175,4 +202,4 @@ function change(p, engine) {
     }
     return {stage:current, stageRevision:Number(session.revision), shareModeEnumId:mode}
 }
-;({read, end, leave, rebound, setMode, change, recurring, presentFor})
+;({read, end, leave, rebound, setMode, change, recurring, presentFor, lookChanged})

@@ -345,7 +345,7 @@ pub(crate) fn forget(factory: &ExecutionContextFactory, facade: &EntityFacade, p
     store::forget(factory.resource(), facade, &ids);
 }
 
-/// The room's files a run was given as pictures, by name, for the answer's card: every client that shows the room names
+/// The room's files a run was given as pictures, and the shared screens of its call, by name, for the answer's card: every client that shows the room names
 /// them.
 pub(crate) fn names_of_run(facade: &EntityFacade, run_id: &str) -> Vec<String> {
     let named = quietly(|| -> Result<Vec<String>, Error> {
@@ -375,10 +375,12 @@ pub(crate) fn names_of_run(facade: &EntityFacade, run_id: &str) -> Vec<String> {
             .map(|name| one_line(&name, 80))
             .collect())
     });
-    named.unwrap_or_else(|error| {
+    let mut named = named.unwrap_or_else(|error| {
         tracing::error!("the pictures of agent run {run_id} were not read, so its answer names none: {error}");
         Vec::new()
-    })
+    });
+    named.extend(crate::call_look::names_of_run(facade, run_id));
+    named
 }
 
 /// Say in the room that the agent's model reads no images: once in a room, whoever sends how many pictures.

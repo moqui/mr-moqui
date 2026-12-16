@@ -32,6 +32,7 @@ pub mod approval;
 pub mod assist;
 pub mod browser;
 pub mod call_assist;
+mod call_look;
 pub mod chat;
 pub mod chat_command;
 mod chat_pictures;
@@ -100,6 +101,7 @@ fn register_services(
 ) -> Result<(), String> {
     services::register(map)?;
     call_assist::register(map)?;
+    call_look::register(map)?;
     mcp::oauth::register_services(map)?;
     assist::register(map)
 }

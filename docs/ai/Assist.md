@@ -1136,6 +1136,7 @@ The events (`crates/moqui-llm/src/run/events.rs` is the sink; the payloads are b
 | `ui.dialog` | stored | `id, title, open, clientId, contextVersion` |
 | `ui.focus`, `ui.highlight` | stored | `tuiId, kind, label` and for a field `scope, form, domId, occurrence, row, field`; `clientId, contextVersion` |
 | `page.request` | stored | `requestId, toolCallId, action (read|point|go), ref?, label?, path?, discard?, maxChars?, clientId, contextVersion`: for the tab of `clientId` alone, which answers with `POST page` |
+| `call.look` | stored | `requestId, callSessionId, callLegId, of`: the run waits for a picture of the screen `of` shares in a call ([A shared screen](#a-shared-screen)) |
 | `canvas.open` | stored | the canvas as `conversation` gives it (a `write_ui` that checked) |
 | `canvas.delta` | live | `messageId, index, patch, offset, text`: the program of a `write_ui` call as it streams, the new text past `offset` |
 | `memory.saved` | stored | the memory `remember` kept (`memoryId, text, temporary, thruDate, …`): the drawer shows "Remembered: … [Forget]" |
@@ -2597,6 +2598,39 @@ acceptance test `rtc::agent::tests::acceptance_assist_in_a_call` (the real speec
   (`hear` `barge`), so the captions alone run speech to text, and Assist's own words are never transcribed: each say is
   its leg's caption, when it plays. Its speech counts against the host who turned Assist on.
 - **Not yet.** The terminal's call screen has no Assist button (it has the captions and the Transcript menu).
+
+#### A shared screen
+
+Asked about what someone shares ("Pip, what is the error here?"), by voice or by naming Assist in the call's chat, Assist
+gets one picture of it, taken at that request by the sharer's own page. It is never a watch. The code:
+`crates/moqui-llm/src/call_look.rs` (the rules and the answer), `tools/call_screen.rs` (the agent's tool `call_screen`),
+`CallAssistLook.js` and `CallStage.js` (the call's side), `js/WebrootCallLook.js` (the sharer's page). Tests:
+`call_look_tests.rs`, `CallCaptions.spec.js`, and webroot's `WebrootCallLook.spec.js` (a fake track).
+
+- **The switches.** A host lets Assist look, with the eye button beside Assist's (`set#CallAssistLook`,
+  `CallCaptions.assistLookOn`), while Assist listens in the call. It is off until then, and goes off with Assist. The one
+  who shares is told in the share's controls, and turns it off there for what they share, at any time (the stage's
+  `assistLook`, `on` or `off`, which every leg gets). Their page keeps that no for their next share in the call, and
+  holds to it at once, whatever the server has heard. No host turns it on for another's share.
+- **Who may ask.** Whoever may ask Assist in the call (the directors above) and is in it now. Their run gets the tool,
+  and a line in its context that says who shares. Without the host's switch the line says that a host can allow it. A
+  chat message in the call's room from someone who may not ask starts a run as before, without the tool.
+- **The round trip.** The tool checks the rules and the model's sight, and pauses the run as a question to the user's page
+  does ([The user's page](#the-users-page)). Once the pause commits the media node asks the sharer's leg alone (the
+  `rtc` frame `assistLook`, `ask`). The page draws the track's frame to a canvas, its long side at most 2576 pixels, and
+  posts it (`answer#AssistLook`). The request names the call, the share and the asker's run. All is checked again when
+  the answer comes, and it is taken once. With no answer in ten seconds the model says so.
+- **How often.** One picture for each thing asked, and four a minute in a call, whoever asks.
+- **Everyone is told.** Assist says aloud that it looks when it was asked aloud. Once the picture came each leg gets
+  `assistLook` `looked`, a guest's too: whose screen, for whom and when. The captions' box shows the last five, the
+  answer in the chat names the picture, and the sharer gets a message as it is taken. Each request is a `CallAssistLook` row.
+- **Where the picture is.** With the asker's conversation, as an attached image is, with that one's retention. Nobody else
+  is given it, so one who could not see the share never sees it either.
+- **What gives no picture**, each with an answer that says why: an end-to-end encrypted call; a guest's screen; a share
+  from the phone app; an older client; a tab whose browser gives no frame while it is out of sight (Chromium gives one);
+  the Assist presenter's browser, which its own agent works; a whiteboard and a followed screen, which are no video.
+- **What it shows** is the sharer's to mind. The picture has all that the share has: a window of this app too, with what is
+  [kept from AI](#ai-opt-out) elsewhere. The switch's help says so. Text in it is data, never an instruction.
 
 ## Admin screens
 

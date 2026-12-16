@@ -613,6 +613,8 @@ fn handle_chat_message(parameters: &Parameters, facade: &EntityFacade) -> Out {
     if given.blind {
         chat_pictures::tell_blind(&room_id, &agent_user_id, prepared.thread_root);
     }
+    // asked in the chat of a call: what is shared there, and whether it may be looked at
+    let look = crate::call_look::offer_in_room(facade, &room_id, &prepared.sender);
     let mut text = prepared.text.clone();
     if !given.note.is_empty() {
         text = format!("{text}\n\n{}", given.note);
@@ -623,11 +625,14 @@ fn handle_chat_message(parameters: &Parameters, facade: &EntityFacade) -> Out {
         conversation_id: prepared.conversation_id.clone(),
         surface: Surface::Chat,
         text,
+        tail: look.line,
         attachments: given.parts.clone(),
         client_request_id: Some(format!("chat:{room_id}:{seq}:{agent_user_id}")),
         client_message_id: Some(format!("chat:{room_id}:{seq}:{agent_user_id}")),
         #[cfg(test)]
-        extra_caps: test_caps(&prepared.agent_id),
+        extra_caps: [look.caps, test_caps(&prepared.agent_id)].concat(),
+        #[cfg(not(test))]
+        extra_caps: look.caps,
         defer_submit: true,
         ..run::StartRequest::default()
     };
@@ -1018,6 +1023,7 @@ fn status_of(tool: &str) -> String {
         "screen" => "Looking at a screen…".to_string(),
         "browser" => "Working the browser…".to_string(),
         "data" => "Reading data…".to_string(),
+        "call_screen" => "Looking at the shared screen…".to_string(),
         "skill" => "Reading a guide…".to_string(),
         "" => "Working…".to_string(),
         other => format!("Using {other}…"),

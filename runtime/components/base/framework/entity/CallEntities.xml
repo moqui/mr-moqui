@@ -678,6 +678,9 @@ along with this software (see the LICENSE.md file). If not, see
             (hear#CallAssist, call_assist.rs route): taken by the first hearing, and by another member when that one is
             not live; what another member is given is sent there, so one node keeps the call's "Yes?" turns and
             speaking order. Cleared when Assist goes off</description></field>
+        <field name="assistLookOn" type="text-indicator"><description>Y: a host lets Assist look at a shared screen when
+            someone who may ask it asks (set#CallAssistLook): one picture a request, from the sharer's own page, who may
+            turn it off for their share (the stage's assistLook). Off when Assist goes off</description></field>
         <field name="transcriptOn" type="text-indicator"><description>Y: a host keeps a transcript of the call
             (start#CallTranscript, or the room's keepCallTranscript when its call starts; plans/archive/Machine-Learning.md §2.9):
             the captions are kept as CallTranscript rows while every current leg allows it. Off with the captions.</description></field>
@@ -734,6 +737,27 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="untilDate" type="date-time"><description>When the window ends: the name alone and ten seconds</description></field>
         <relationship type="one-nofk" related="moqui.call.CallSession" short-alias="session"/>
         <relationship type="one-nofk" related="moqui.call.CallLeg" short-alias="leg"/>
+    </entity>
+
+    <entity entity-name="CallAssistLook" package="moqui.call" use="transactional" cache="never">
+        <description>Assist asked for a picture of a screen shared in a call (docs/ai/Assist.md, A shared screen): whose
+            share (callLegId, callParticipantId), at whose request, in which run and when, and when the picture came (none
+            when it did not). Everyone in the call is told of one that came. The picture is the asker's conversation's, in
+            the agent runtime (AgentArtifact, with its retention), never here.</description>
+        <field name="callAssistLookId" type="id" is-pk="true"/>
+        <field name="callSessionId" type="id"/>
+        <field name="callLegId" type="id"/>
+        <field name="callParticipantId" type="id"/>
+        <field name="askedByUserId" type="id"/>
+        <field name="runId" type="id"/>
+        <field name="askedDate" type="date-time"/>
+        <field name="takenDate" type="date-time"/>
+        <relationship type="one-nofk" related="moqui.call.CallSession" short-alias="session"/>
+        <relationship type="one-nofk" related="moqui.call.CallParticipant" short-alias="participant"/>
+        <relationship type="one-nofk" title="AskedBy" related="moqui.security.UserAccount" short-alias="askedBy">
+            <key-map field-name="askedByUserId" related="userId"/></relationship>
+        <index name="CALL_ASSIST_LOOK_SES"><index-field name="callSessionId"/><index-field name="askedDate"/></index>
+        <index name="CALL_ASSIST_LOOK_RUN"><index-field name="runId"/></index>
     </entity>
 
     <entity entity-name="CallTranscript" package="moqui.call" use="transactional" cache="never">
