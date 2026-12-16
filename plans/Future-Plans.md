@@ -176,9 +176,9 @@ After them:
   routing, a status flow), starting with the comparison of a bound Excalidraw board against Vue Flow, maxGraph and
   diagram-js on two models; it needs a plan of its own (a proposal first). Dev-HEMP's stories on a board wait for it.
 - End-to-end encrypted boards: Yjs updates sealed with a room key, the server keeping only ciphertext and no preview.
-- Board templates (a retrospective, a flow, a week's plan) in a templates space; Assist writing Mermaid for a board as a
-  kept-source frame; a presenter's timer and voting; export to PDF with the page's print layout; share and annotation
-  on iOS.
+- Board templates (a retrospective, a flow, a week's plan) in a templates space; a presenter's timer and voting; export to
+  PDF with the page's print layout; share and annotation on iOS. Assist drawing on a board, Mermaid included, is in
+  [Assist-Upgrades2](Assist-Upgrades2.md#j4-whiteboards).
 - Several shares on the stage at once (one at a time with take over is built).
 - A board drawn in place in IronStone Knowledge (it opens Comms' board editor now).
 - The Android screen share keeps its crypto device for the share: a page that registers its device again mid-call
@@ -528,11 +528,15 @@ the interrupt of a blocked upstream call, and the `a2a` and `mcp` scopes of `Llm
 
 ## Assist after the upgrades
 
-Left by [Assist-Upgrades](archive/Assist-Upgrades.md), archived 2026-12-16; a revision of these is planned, the drawing
-tools first. Its next work is in [Assist-Upgrades2](Assist-Upgrades2.md). Guide [Assist](../docs/ai/Assist.md).
-- **Tools that draw** (its D13): whiteboards, boards and calendars each with tools of their own, which work on their data on
-  the server with the usual approvals, and not by clicks in the page. An act in the page stays an allow list of the
-  framework's own controls.
+Left by [Assist-Upgrades](archive/Assist-Upgrades.md), archived 2026-12-16. Its next work is in
+[Assist-Upgrades2](Assist-Upgrades2.md), the tools that draw first: a screen defines tools for agents (its
+[part J](Assist-Upgrades2.md#j-screen-tools)), for whiteboards, sheets, calendars, dashboards and chat. Guide
+[Assist](../docs/ai/Assist.md).
+- **More screens with tools of their own**, when those have shown their worth, by what a user would ask there:
+  - the timeline (one contract for Projects' Timeline, the production schedule and the shift roster): move an item, add a
+    dependency, say what is overbooked;
+  - the backlog (rank, plan a sprint to its capacity) and the team planner (who can take this work);
+  - My time (fill the week from the calendar), the skills matrix, pages of Knowledge and Notes, and maps.
 - **Writes from the user's own page** (its D5): today Assist never sends one. A button that would is shown to the user, or
   the change is made with `screen`.
 - **A picture already read** answers the next question on it at once: on Qwen4 each new conversation encodes its pictures
