@@ -55,7 +55,7 @@ pub(super) fn prepare(target: &dyn Installed) -> (Vec<Mapping>, impl Mapper + '_
             "marketing_campaign_id",
             "parent_campaign_id status_id campaign_name campaign_summary budgeted_cost actual_cost estimated_cost cost_uom_id
              from_date thru_date is_active converted_leads expected_response_percent expected_revenue num_sent start_date
-             created_by_user_id last_updated_stamp",
+             last_updated_stamp",
         ),
     }];
     mappings.extend(links_mappings);

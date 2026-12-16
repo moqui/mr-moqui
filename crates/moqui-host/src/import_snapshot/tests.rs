@@ -89,7 +89,8 @@ fn closed_registry_and_explicit_journal_creation() {
 fn source_binding_keeps_credentials_separate_from_arguments_and_errors() {
     let text = r#"{"snapshot":"frozen","db_type":"postgres","host":"/tmp/sock","port":5434,
         "time_zone":"UTC","server_time_zone":"Etc/UTC","database":"snap","user":"reader","password":"private","crypt":{"pass":"secret","salt":"12345678","iterations":10,"algorithm":"PBE"}}"#;
-    let (conf, crypt, zones) = decode(text, "frozen").unwrap();
+    let (conf, crypt, zones, hash_type) = decode(text, "frozen").unwrap();
+    assert!(hash_type.is_none());
     assert_eq!(conf.port, "5434");
     assert_eq!(crypt.unwrap().iterations, 10);
     assert!(zones.database == jiff::tz::TimeZone::UTC && zones.server == jiff::tz::TimeZone::UTC);
@@ -102,7 +103,7 @@ fn source_binding_keeps_credentials_separate_from_arguments_and_errors() {
         };
         let refused = |text: String| decode(&text, "frozen").map(drop).unwrap_err().message().to_string();
         assert!(refused(text.replace(given, "")).contains(name));
-        let (_, _, zones) = decode(&text.replace(given, &format!("\"{name}\":\"{other}\",")), "frozen").unwrap();
+        let (_, _, zones, _) = decode(&text.replace(given, &format!("\"{name}\":\"{other}\",")), "frozen").unwrap();
         let zone = if name == "time_zone" {
             zones.database
         } else {
@@ -158,4 +159,23 @@ fn a_journal_of_a_source_in_another_zone_belongs_to_its_zones() {
     let chicago = super::zoned("java-ledger-1", "America/Chicago", "America/Chicago");
     assert_eq!(chicago, "java-ledger-1-zones-America/Chicago-America/Chicago");
     assert_ne!(chicago, super::zoned("java-ledger-1", "America/Chicago", "UTC"));
+}
+
+#[test]
+fn a_password_hash_type_mr_verifies_is_taken_and_another_is_refused_by_name() {
+    let text = r#"{"snapshot":"frozen","db_type":"postgres","host":"h","database":"snap","user":"reader",
+        "time_zone":"UTC","server_time_zone":"UTC","password_hash_type":"KIND"}"#;
+    for kind in ["SHA-256", "sha", "argon2"] {
+        let (.., hash_type) = decode(&text.replace("KIND", kind), "frozen").unwrap();
+        assert_eq!(hash_type.as_deref(), Some(kind));
+    }
+    let (.., none) = decode(&text.replace("KIND", " "), "frozen").unwrap();
+    assert!(none.is_none());
+    let said = decode(&text.replace("KIND", "SHA-512"), "frozen")
+        .map(drop)
+        .unwrap_err();
+    assert!(
+        said.message().contains("SHA-512") && said.message().contains("password_hash_type"),
+        "{said}"
+    );
 }

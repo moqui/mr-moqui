@@ -50,6 +50,8 @@ pub(super) const MOVED: &[(&str, &[&str])] = &[
         "java-events",
         &["user_password_history", "entity_sync_history", "system_message_error"],
     ),
+    ("java-logins", &["user_login_history"]),
+    ("java-agents", &["llm_skill", "llm_lesson"]),
     ("java-aliases", &["screen_path_alias"]),
     ("java-party-facts", &["party_badge_scan", "party_dimension"]),
     ("java-party-points", &["party_geo_point"]),

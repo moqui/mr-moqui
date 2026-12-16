@@ -24,6 +24,9 @@ use moqui_lib::object::{to_plain_string, Value, ValueMap};
 
 pub const MAX_PAGE_SIZE: usize = 4096;
 
+/// The password hash type of Moqui Java's default conf (`MoquiDefaultConf.xml`, `password/@encrypt-hash-type`).
+pub const JAVA_PASSWORD_HASH: &str = "SHA-256";
+
 /// Names are the snapshot database's actual identifiers, including their case.
 #[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd)]
 pub struct Table {
@@ -105,6 +108,12 @@ pub trait SnapshotSource {
     /// The zones the rows are read in.
     fn zones(&self) -> Zones {
         Zones::default()
+    }
+
+    /// The hash type Java's conf gave a password it stored with none (`password/@encrypt-hash-type`): Moqui Java's
+    /// default, SHA-256, unless the source settings name another ([`super::Converting::with_password_hash_type`]).
+    fn password_hash_type(&self) -> String {
+        JAVA_PASSWORD_HASH.into()
     }
 
     /// The columns of a table's projection that keep no zone, whose wall time the reader gives as UTC. A fixture's are

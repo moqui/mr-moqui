@@ -168,7 +168,12 @@ pub(super) fn zoned(revision: &str, database: &str, server: &str) -> String {
 }
 
 /// The source's connection, the key of its encrypted fields and the zones Java wrote and printed its instants in.
-pub(super) type Source = (ConfDb, Option<CryptConfig>, Zones);
+/// The hash type of Java's passwords, as the settings name it, when they do (Java's conf `password@encrypt-hash-type`).
+pub(super) type Source = (ConfDb, Option<CryptConfig>, Zones, Option<String>);
+
+/// The password hash types MR verifies a stored password by (moqui-core's `user/password.rs`): SimpleHash's SHA-256 and
+/// SHA-1, and argon2. Java's others (SHA-512, MD5, ...) would leave every imported password unable to sign in.
+const PASSWORD_HASH_TYPES: [&str; 6] = ["SHA-256", "SHA256", "SHA", "SHA-1", "SHA1", "argon2"];
 
 pub(super) fn source(path: &Path, snapshot: &str) -> Result<Source, Error> {
     let mut text = Zeroizing::new(String::new());
@@ -221,6 +226,21 @@ fn decode(text: &str, snapshot: &str) -> Result<Source, Error> {
     }
     let server = zones.pop().ok_or_else(invalid)?;
     let database = zones.pop().ok_or_else(invalid)?;
+    let hash_type = read(&mut settings, "password_hash_type", false)?;
+    let hash_type = hash_type.trim();
+    let password_hash_type = if hash_type.is_empty() {
+        None
+    } else if PASSWORD_HASH_TYPES
+        .iter()
+        .any(|known| known.eq_ignore_ascii_case(hash_type))
+    {
+        Some(hash_type.to_string())
+    } else {
+        return Err(Error::new(format!(
+            "The source's password_hash_type is {hash_type}, which MR cannot verify a password by: it verifies \
+             SHA-256, SHA-1 and argon2, so no imported password of that type would sign in"
+        )));
+    };
     let conf = ConfDb {
         db_type: read(&mut settings, "db_type", true)?,
         host: read(&mut settings, "host", true)?,
@@ -262,7 +282,7 @@ fn decode(text: &str, snapshot: &str) -> Result<Source, Error> {
     {
         return Err(invalid());
     }
-    Ok((conf, crypt, Zones { database, server }))
+    Ok((conf, crypt, Zones { database, server }, password_hash_type))
 }
 
 #[cfg(test)]

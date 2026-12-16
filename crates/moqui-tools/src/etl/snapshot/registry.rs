@@ -19,9 +19,10 @@ use moqui_lib::error::Error;
 use std::path::Path;
 
 use super::{
-    approvals, audit, boms, classifications, contact_consent, content, dimensions, events, files, gateways, grants,
-    identifications, invoices, ledger, ledger_config, marketing, notes, orders, owners, party_points, payments, people,
-    periods, preferences, prices, proof, rates, sequences, shipments, source::SnapshotSource, Mapper, Mapping, Set,
+    agents, approvals, audit, boms, classifications, contact_consent, content, copy, dimensions, events, files,
+    gateways, grants, identifications, invoices, ledger, ledger_config, marketing, notes, orders, owners, party_points,
+    payments, people, periods, preferences, prices, proof, rates, sequences, shipments, source::SnapshotSource, Mapper,
+    Mapping, Set,
 };
 
 /// An option of the command that only some sets take.
@@ -153,7 +154,7 @@ const fn set(name: &'static str, revision: &'static str, covers: &'static str, p
 }
 
 /// In the order to run them: each refers to what the target or a set above it holds.
-pub static SETS: [SetDef; 41] = [
+pub static SETS: [SetDef; 45] = [
     SetDef {
         verify: Some(proof::verify),
         ..set(
@@ -174,6 +175,25 @@ pub static SETS: [SetDef; 41] = [
         |i| Ok(sequences::prepare(i.target).into()),
     ),
     set(
+        "java-copy",
+        "java-copy-2",
+        "the tables that kept their shape (parties, products, accounts, facilities, users, types and the rest) under \
+         their Java keys, before every set that names them",
+        |i| Ok(copy::early(i.target, i.target, i.crypt).into()),
+    ),
+    set(
+        "java-logins",
+        "java-logins-1",
+        "the sign-in history of the accounts, after java-copy",
+        |_| Ok(events::logins().into()),
+    ),
+    set(
+        "java-agents",
+        "java-agents-1",
+        "the agent skills a person wrote and the lessons, as MR's agent skills and lessons",
+        |i| Ok(agents::prepare(i.target).into()),
+    ),
+    set(
         "java-grants",
         "java-grants-1",
         "group members and permissions, with their audit log",
@@ -181,7 +201,7 @@ pub static SETS: [SetDef; 41] = [
     ),
     set(
         "java-events",
-        "java-events-1",
+        "java-events-3",
         "password, entity sync and system message histories",
         |_| Ok(events::prepare().into()),
     ),
@@ -310,13 +330,13 @@ pub static SETS: [SetDef; 41] = [
     ),
     set(
         "java-marketing",
-        "java-marketing-3",
+        "java-marketing-4",
         "contact lists and their templates, campaigns with their organization, segments and tracking visits",
         |i| Ok(marketing::prepare(i.target).into()),
     ),
     set(
         "java-acctg-preferences",
-        "java-acctg-preferences-1",
+        "java-acctg-preferences-2",
         "each organization's accounting preference, an installed one compared",
         |i| Ok(preferences::prepare(i.target).into()),
     ),
@@ -427,6 +447,19 @@ pub static SETS: [SetDef; 41] = [
         "communication events and dated notes, with their audience",
         |_| Ok(notes::prepare().into()),
     ),
+    SetDef {
+        options: &[SetOption::KeyMaps],
+        ..set(
+            "java-copy-late",
+            "java-copy-late-2",
+            "the copied tables that are detail of the records of the sets above, and the references java-copy left \
+             to them in the rows its journal (in --key-maps) says it wrote",
+            |i| {
+                let key_maps = i.key_maps.ok_or_else(|| Error::new("Missing the directory of java-copy's journal"))?;
+                Ok(copy::late(i.target, i.target, i.crypt, key_maps).into())
+            },
+        )
+    },
     SetDef {
         options: &[SetOption::KeyMaps],
         ..set(

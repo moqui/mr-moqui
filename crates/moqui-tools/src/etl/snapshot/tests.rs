@@ -23,11 +23,14 @@ struct File(PathBuf);
 
 impl File {
     fn new() -> Self {
+        // the clock alone can give two tests starting at once one name (a microsecond clock, as macOS's)
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let nanos = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        Self(std::env::temp_dir().join(format!("moqui-import-{}-{nanos}.sqlite", std::process::id())))
+        Self(std::env::temp_dir().join(format!("moqui-import-{}-{nanos}-{n}.sqlite", std::process::id())))
     }
 
     fn open(&self, set: &Set, target: &str, create: bool) -> Journal {
@@ -589,3 +592,12 @@ mod dimensions_tests;
 
 #[path = "boms_tests.rs"]
 mod boms_tests;
+
+#[path = "schema_tests.rs"]
+mod schema_tests;
+
+#[path = "copy_tests.rs"]
+mod copy_tests;
+
+#[path = "agents_tests.rs"]
+mod agents_tests;

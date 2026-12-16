@@ -46,7 +46,8 @@ const IMPORTED: [(&str, &str); 5] = [
     ("shipment", "shipment_id"),
     ("work_effort", "work_effort_id"),
 ];
-/// The ones no set imports, by their entity and key field: the target must hold the record already.
+/// The ones `java-copy` imports before this set (or the target installed), by their entity and key field: the target
+/// must hold the record already.
 const INSTALLED: [(&str, &str, &str); 6] = [
     ("asset", "mantle.product.asset.Asset", "assetId"),
     (

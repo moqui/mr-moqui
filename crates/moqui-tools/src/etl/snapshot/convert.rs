@@ -46,6 +46,8 @@ pub struct Converting<S> {
     zoneless: BTreeMap<Table, BTreeSet<String>>,
     /// The rows with a value in an autumn's repeated hour, by table and column: their source keys.
     repeated: BTreeMap<(String, String), BTreeSet<String>>,
+    /// The source settings' `password_hash_type`, when they give one.
+    hash_type: Option<String>,
 }
 
 impl<S: SnapshotSource> Converting<S> {
@@ -56,7 +58,15 @@ impl<S: SnapshotSource> Converting<S> {
             zones,
             zoneless: BTreeMap::new(),
             repeated: BTreeMap::new(),
+            hash_type: None,
         }
+    }
+
+    /// The hash type Java's conf gave a password it stored with none, as the source settings name it.
+    #[must_use]
+    pub fn with_password_hash_type(mut self, kind: &str) -> Self {
+        self.hash_type = Some(kind.trim().to_string()).filter(|kind| !kind.is_empty());
+        self
     }
 
     /// How many values of each table and column were in the hour an autumn change repeats, each read as the later of
@@ -167,6 +177,12 @@ impl<S: SnapshotSource> SnapshotSource for Converting<S> {
 
     fn count(&mut self, table: &Table) -> Result<i64, Error> {
         self.inner.count(table)
+    }
+
+    fn password_hash_type(&self) -> String {
+        self.hash_type
+            .clone()
+            .unwrap_or_else(|| self.inner.password_hash_type())
     }
 
     fn zones(&self) -> Zones {

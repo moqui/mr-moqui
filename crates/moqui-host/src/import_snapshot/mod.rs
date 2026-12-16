@@ -55,7 +55,7 @@ pub(super) fn dispatch(args: &[String]) -> Result<(), Error> {
         },
     )?;
     // No server startup, init_tools, scheduler, queue consumer, search or outgoing transport.
-    let (mut source, crypt, zones) = options::source(&options.source, &options.snapshot)?;
+    let (mut source, crypt, zones, password_hash_type) = options::source(&options.source, &options.snapshot)?;
     if !options.create {
         options::private_file(&options.journal)?;
     }
@@ -90,6 +90,10 @@ pub(super) fn dispatch(args: &[String]) -> Result<(), Error> {
         let named = |zone: &jiff::tz::TimeZone| zone.iana_name().unwrap_or("UTC").to_string();
         let (database, server) = (named(&zones.database), named(&zones.server));
         let mut reader = Converting::new(connection?, zones);
+        // Java's password hash type, where the settings name one other than its default
+        if let Some(kind) = &password_hash_type {
+            reader = reader.with_password_hash_type(kind);
+        }
         match snapshot::check_time_zone(&mut reader, options.page_size)? {
             0 => println!("time zone: the source has no audited date to compare with its column"),
             agreed => println!(

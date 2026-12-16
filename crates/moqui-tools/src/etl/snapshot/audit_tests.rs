@@ -566,7 +566,12 @@ fn every_table_of_the_registry_is_listed_as_moved_or_keeps_its_keys() {
             let moved = audit::MOVED
                 .iter()
                 .any(|(name, tables)| *name == def.name && tables.contains(&table));
-            let kept = KEPT.split_whitespace().any(|kept| kept == table);
+            // the copy sets' tables keep their keys, as their list was reviewed to
+            let copied = copy::tables::EARLY
+                .iter()
+                .chain(&copy::tables::LATE)
+                .any(|t| t.table == table);
+            let kept = KEPT.split_whitespace().any(|kept| kept == table) || copied;
             assert!(moved != kept, "{} {table}", def.name);
         }
     }
