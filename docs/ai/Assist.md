@@ -119,7 +119,8 @@ statements, review text. It goes on a form field (`form-single` and `form-list`)
   data-ai-field="<name>"` and wrap a section or screen in `<div class="m-ai-opt-out" data-ai-opt-out="section|screen">`
   (`display: contents`). `m-rich-text` offers no text actions inside one (or with its `ai-opt-out` prop, for a `.qvue`
   screen), the drawer leaves those fields out of `forms` and never fills them (`follow.locate` answers `aiOff`), and
-  it does not dictate while a screen opted out is on the page.
+  it does not dictate while a screen opted out is on the page. [The outline of the page](#the-users-page) names their
+  place and reads nothing of them.
 
 Not covered: text a screen shows other than through its fields and sections (a label outside an opted-out section, a
 menu or title), a service tool's result (`AgentToolExposure`; expose no service whose result holds such text), the
@@ -593,7 +594,9 @@ fixes its tier), `mode` (one of the conversation's `modes`: its mode from this m
 new one is Manual), `shownMode` (the mode the client shows for the conversation; 409 `mode_changed` when it is in another
 now and no `mode` is sent; a client that sends none is refused in Auto-approve), `typed` (`true` when the user wrote `text` in the client's
 composer) with `pasted` (a JSON list of what they pasted into it), which say what of it is the user's own words
-([Auto-approve](#auto-approve); nothing is when a client leaves them out), `contextVersion` (the tab's page version), `state` (the page).
+([Auto-approve](#auto-approve); nothing is when a client leaves them out), `contextVersion` (the tab's page version), `state` (the page),
+`pageView` (the version of what the tab answers for [the user's page](#the-users-page): 1 reads, points and goes; none,
+and the run has no `page` tool).
 
 ```json
 {"conversationId": "100050", "runId": "100051", "state": "TASK_STATE_SUBMITTED", "statusId": "AgrSubmitted",
@@ -691,6 +694,8 @@ room's); 404 for another user's. Before there is a conversation the first `turn`
 Runs the conversation's last user message again after its run failed or was stopped: `conversationId`,
 `clientMessageId` (a new one), `clientId` (required), `shownMode`, `tier`, `contextVersion`, `state` (optional; the stored tail is used
 without it). The message is sent again, so it shows twice in the history. 409 while a run is active or when there is no
+`clientMessageId` (a new one), `clientId` (required), `tier`, `contextVersion`, `pageView`, `state` (optional; the stored
+tail is used without it). The message is sent again, so it shows twice in the history. 409 while a run is active or when there is no
 message. Answers as `turn`.
 
 ### `POST follow`
@@ -706,6 +711,15 @@ The user navigated (or changed the page) while a conversation is open: `conversa
 does) the server keeps the version and syncs the page into the session, so the agent goes on from where the user went;
 from another tab nothing changes (the owner is checked and claimed under one lock). `{"conversationId", "applied",
 "follow": {"clientId", "contextVersion"}}`; the tab's own version is at least the answer's.
+
+### `POST page`
+
+The tab's answer to a `page.request` ([The user's page](#the-users-page)): `runId`, `requestId`, `clientId`,
+`contextVersion` (its page's version now), `answer`, and after a `go` the `state` of the page it came to, which syncs as
+`context`'s does. `answer` is `{"ok": true, "path", "title", "text", "elements", "parts"}` (`parts` are the screens loaded
+in dialogs and panels of the page) or `{"ok": false, "problem"}`, one of `gone`, `hidden`, `closed`, `off`, `path` and
+`failed`. Answers `{"runId", "taken": true}`. 409 when the request is over or was answered; 403 from a tab that was not
+asked. An answer at another version, or from a tab that follows no more, ends the request and is not read.
 
 ### `POST submitted`
 
@@ -1032,7 +1046,8 @@ the server does not allow 403; more than 256 streams on a node 503 with `Retry-A
 after `Last-Event-ID` (or `?after=`), then follows the run live. A stored event is `id: <seq>`, `event: <type>`, `data:
 {"seq", "type", "payload"}`; a live one has no `id:` and `seq` null. `retry: 2000` comes first, `: ping` every 15 s. The
 stream ends after `run.done`, or after a `run.state` that pauses the run for its user (INPUT_REQUIRED or AUTH_REQUIRED):
-open it again from the last id after the user acts. A [long wait](#long-waits) (`pauseKind` `AgpsWait`) does not end it. `GET /assist/runs/{runId}/events.json?after=` is the catch-up of a client
+open it again from the last id after the user acts. A [long wait](#long-waits) (`pauseKind` `AgpsWait`) and a
+question to [the user's page](#the-users-page) (`AgpsPage`) do not end it. `GET /assist/runs/{runId}/events.json?after=` is the catch-up of a client
 that polls: `{"events": [{"seq", "type", "payload"}], "lastEventSeq", "statusId", "state"}` (at most 1000).
 
 The events (`crates/moqui-llm/src/run/events.rs` is the sink; the payloads are built where each is emitted):
@@ -1071,6 +1086,7 @@ The events (`crates/moqui-llm/src/run/events.rs` is the sink; the payloads are b
 | `ui.fill` | stored | `scope (page|dialog|find), form, domId, occurrence, row, dialog?, field, part, value, label, tuiId, handoffId?, clientId, contextVersion` |
 | `ui.dialog` | stored | `id, title, open, clientId, contextVersion` |
 | `ui.focus`, `ui.highlight` | stored | `tuiId, kind, label` and for a field `scope, form, domId, occurrence, row, field`; `clientId, contextVersion` |
+| `page.request` | stored | `requestId, toolCallId, action (read|point|go), ref?, label?, path?, maxChars?, clientId, contextVersion`: for the tab of `clientId` alone, which answers with `POST page` |
 | `canvas.open` | stored | the canvas as `conversation` gives it (a `write_ui` that checked) |
 | `canvas.delta` | live | `messageId, index, patch, offset, text`: the program of a `write_ui` call as it streams, the new text past `offset` |
 | `memory.saved` | stored | the memory `remember` kept (`memoryId, text, temporary, thruDate, …`): the drawer shows "Remembered: … [Forget]" |
@@ -1152,6 +1168,66 @@ began, so:
 On the server the conversation keeps the owner and the version (`AgentConversation.clientId`, `contextVersion`), and the
 screen session takes the owner's page at each turn and `context` (`llm::screen::sync_in`, checked against the
 conversation's owner), so the agent continues from where the user is.
+
+## The user's page
+
+The `screen` tool works a text rendering of its own on the server. The `page` tool (`crates/moqui-llm/src/tools/page.rs`)
+reads the page the user really has open, in their browser, with what a text rendering lacks: `.qvue` screens, boards,
+calendars, charts, open dialogs and what they have typed. It is in the tool catalog (`run_tool`), so it costs no
+prompt tokens, only on the drawer, and only for a client that answers (`pageView`). It is a read, so Plan has it too.
+
+| `action` | Does |
+| --- | --- |
+| `read` (`ref`, `max_chars`) | The page as text, or the part at `ref` |
+| `point` (`ref`, `label`) | Shows the user an element, with a few words by it |
+| `go` (`path`, `max_chars`) | Takes the user's page to a screen and answers with its text |
+
+It presses and fills nothing. A write goes through `screen`, where it waits for approval, or is the user's own.
+
+**The question and its answer.** The call pauses the run (`PauseKind::Page`, `run/waits.rs`), so no worker waits and any
+node takes the answer. The request goes out as `page.request` once the pause is stored. The follow owner's tab answers with
+`POST page`, once, for the version of the page that was asked about. These end it without an answer, and the model reads
+which: 10 seconds with none (the tab is closed, out of sight, loaded again or of an older client), another page, another
+tab that follows, a message of the user's. Stop ends the run. With no tab that follows nothing is asked. In each case where the
+page cannot be reached the model is told to use `screen`. A request that comes to the tab late (it was out of sight) does
+nothing: the tab looks first whether the run still waits on it.
+
+**The outline** (`js/WebrootAssistPage.js`, `moqui.assist.page`) has one indented line for each element that matters, in
+the format of the presenter's `browser`:
+
+```
+url: /apps/gallery/List
+title: List
+* [e1] main
+  * [e3] heading "Enumerations" level=5
+  * [e6] combobox "Type" collapsed
+  * [e33] grid
+    * [e34] row "ID | Description | State" header
+    * [e51] row "AgsfA2a | A2A | Ordered"
+      * [e53] link "AgsfA2a"
+    … 15 more lines in e33; read ref e33 for more
+  (left out: field "API token", a secret)
+```
+
+- A `*` marks what is in the window now. Open dialogs and menus come first, then what Assist may reach (`assistReach`: the
+  page, the tray, the floats; not the header or the menu).
+- **Names** are the accessible ones: `aria-labelledby`, `aria-label`, the label, the caption, the text, then the title or
+  the placeholder. A row or a small card is one line with its text, and under it what can be pressed. A chart gives
+  its data.
+- **The budget** is 12,000 characters, or less when the model's result cap is less (`max_chars`, 60,000 at most). Over it
+  the large parts are cut evenly, what is in the window first, each with how to read the rest.
+- **A ref** stays with its element while that is in the page. When the page draws it again the old ref answers `gone`.
+  Numbers go on after a reload, so an old ref never names another element.
+
+**Never read**, and only named as left out: Assist itself and terminals (`data-assist-self`), what is
+[opted out of AI](#ai-opt-out), encrypted chat rooms, view-once messages and vaults (`data-ai-sealed`, or a screen whose
+path has `/Vault…` or `/RecoveryKeys`), frames, and secret fields: passwords, codes and cards by their type, their
+`autocomplete` or their masked text, and fields with a secret name or label (`bootstrap.secretFields`). What the page
+does not show is not read and not named. A screen with decrypted or secret content of its own marks it with
+`data-ai-sealed`.
+
+**What the user turned off for agents** holds here too. Their page shows what they may see, so the server checks the
+page's screen and the screens loaded in parts of it as it checks the agent's own, and reads none of it when one is refused.
 
 ## The drawer
 

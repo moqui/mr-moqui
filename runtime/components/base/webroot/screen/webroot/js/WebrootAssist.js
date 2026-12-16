@@ -455,8 +455,8 @@
         // ---- the store: a conversation and its run events ----
 
         isPaused(state) { return PAUSED.indexOf(state) >= 0; },
-        // a run paused for its user; one that waits for a command (wait) goes on by itself, and its stream with it
-        waitsForUser(run) { return !!run && assist.isPaused(run.state) && run.pauseKind !== "AgpsWait" && run.pauseKind !== "wait"; },
+        // a run paused for its user; one that waits for a command (wait) or this page (page) goes on by itself, and its stream with it
+        waitsForUser(run) { return !!run && assist.isPaused(run.state) && ["AgpsWait", "wait", "AgpsPage", "page"].indexOf(run.pauseKind) < 0; },
         isEnded(state) { return ENDED.indexOf(state) >= 0; },
         emptyState() {
             return { conversationId: null, title: "", agentId: null, items: [], results: {}, output: {}, runs: {}, activeRunId: null, seq: {}, floor: {},
@@ -866,6 +866,8 @@
                     else if (seq !== null && seq > (Number(state.floor[id]) || 0)) assist.addChip(state, event);
                     break;
                 }
+                // what the agent asks of the user's page: for the tab that was asked (js/WebrootAssistPage.js)
+                case "page.request": if (assist.page && assist.page.mine(state, id, event, ctx)) effects.push({ kind: "follow", runId: id, event }); break;
                 default: break;
             }
             if (assist.modes) effects.push(...assist.modes.apply(state, id, event));
@@ -931,6 +933,7 @@
                 if (run.pauseKind === "AgpsApproval" || run.pauseKind === "approval" || run.state === "TASK_STATE_AUTH_REQUIRED") return labels.waitingApproval;
                 if (run.pauseKind === "AgpsHandoff" || run.pauseKind === "handoff") return labels.waitingHandoff;
                 if (run.pauseKind === "AgpsWorker" || run.pauseKind === "worker") return labels.waitingWorker;
+                if (run.pauseKind === "AgpsPage" || run.pauseKind === "page") return labels.working;
                 if (!assist.waitsForUser(run)) return labels.waitingCommand;
                 return labels.waitingAnswer;
             }
@@ -1280,6 +1283,7 @@
             const i = input || {};
             const params = { text: i.text, clientMessageId: i.clientMessageId, clientId: i.clientId, conversationId: i.conversationId || null,
                 contextVersion: i.contextVersion, state: i.state || {} };
+            if (assist.page) params.pageView = assist.page.version;
             if (!i.conversationId && i.agentId) params.agentId = i.agentId;
             if (i.tier) params.tier = i.tier;
             // a web page handed over: the server gives it to the agent as untrusted content from the web
@@ -2248,6 +2252,7 @@
             const params = { conversationId: convo.conversationId, clientMessageId: assist.newId("m-"), clientId: assist.clientId, contextVersion: convo.contextVersion,
                 shownMode: convo.mode, state: assist.currentPageState() };
             if (S().tier) params.tier = S().tier;
+            if (assist.page) params.pageView = assist.page.version;
             return assist.call("retry", params, "POST").then((json) => {
                 assist.turnAnswered(convo, params.clientMessageId, json, assist.ctx());
                 assist.refresh();
@@ -2704,6 +2709,7 @@
             if (!next) return;
             assist.followBusy = true;
             assist.settled().then(() => {
+                if (next.event.type === "page.request") return assist.page.answer(next.runId, next.event);
                 // the user may have moved meanwhile: the event must still be this page's
                 if (!assist.follow.applies(S().convo, next.runId, next.event, assist.ctx())) return null;
                 return assist.applyFollow(next.event);

@@ -1,0 +1,627 @@
+/* This software is in the public domain under CC0 1.0 Universal plus a Grant of Patent License. */
+/*
+ * moqui.assist.page: the user's page for the agent's `page` tool (docs/ai/Assist.md "The user's page").
+ *
+ *   - outline: the page as text, one indented line for each element that matters, in the format of the presenter's browser
+ *     (crates/moqui-host/src/browser_worker/axtree.rs): [e<id>] role "name" value="…" states, with a * before what is in the
+ *     window now. The open dialogs and menus come first, then what Assist may reach of the page (the root's assistReach).
+ *     Over its budget the parts are cut evenly, each with how many lines it has more, to be read by its ref.
+ *   - refs: an element keeps its number while it stays in the page; an element drawn again has another, and the old one
+ *     answers "gone". The numbers go on after a reload, so an old ref never names another element.
+ *   - never read, only named as left out: Assist and terminals (data-assist-self), what is opted out of AI
+ *     (data-ai-opt-out), encrypted rooms and vaults (data-ai-sealed, the vault screens), secret fields, and frames. What the
+ *     page does not show is not read either.
+ *   - answer: what the server asked of this tab (page.request, crates/moqui-llm/src/tools/page.rs), by POST /assist/page.
+ *
+ * Loaded after WebrootAssist.js (qapps.xml); without it the tool is not offered (pageView).
+ */
+(function (root) {
+    "use strict";
+    const moqui = root.moqui = root.moqui || {};
+    const assist = moqui.assist = moqui.assist || {};
+    // the version of what this tab answers, sent with each turn (pageView): 1 reads and goes
+    const page = assist.page = { version: 1 };
+
+    const MAX_CHARS = 12000;
+    // the longest name or text of a line, of a row's line, and of a line in a part read by its ref
+    const MAX_NAME = 200, MAX_ROW = 400, MAX_LONG = 2000;
+    const MAX_DEPTH = 24;
+    // the most elements looked at for one outline
+    const MAX_ELEMENTS = 20000;
+    const REF_KEY = "moqui.assist.pageRef";
+
+    const SELF = "[data-assist-self]";
+    // Assist's and the terminals' own menus and dialogs, which Quasar puts at the end of the body
+    const OWN = '.m-assist-popup, #m-palette, #m-keys-help, ' + SELF;
+    const OWN_PARTS = '[id^="m-assist"], [data-assist-action], [data-assist-mode], [class*="m-term-"], #m-palette, #m-keys-help, ' + SELF;
+    // the screens of vaults and recovery keys: their content is decrypted in the page and is no one else's
+    const SEALED_PATH = /\/(Vault[A-Za-z]*|RecoveryKeys)(\/|$)/;
+    // what is drawn as a card: a part of its own, with the card's title for its name
+    const CARD = ".q-card, .m-board-card, .m-record-card";
+    const SKIPPED_TAGS = ["SCRIPT", "STYLE", "TEMPLATE", "NOSCRIPT", "LINK", "META", "HEAD", "SOURCE", "TRACK", "WBR", "PARAM", "DATALIST"];
+    const FRAMES = ["IFRAME", "FRAME", "OBJECT", "EMBED", "PORTAL", "FENCEDFRAME"];
+    // what a person works: shown in a row or an item whose own line has its text
+    const CONTROLS = ["link", "button", "checkbox", "radio", "switch", "textbox", "searchbox", "combobox", "spinbutton", "slider", "tab", "menuitem",
+        "menuitemcheckbox", "menuitemradio", "option", "treeitem"];
+    // named by their text
+    const NAMED_BY_TEXT = ["link", "button", "heading", "tab", "menuitem", "menuitemcheckbox", "menuitemradio", "option", "checkbox", "radio", "switch",
+        "treeitem", "tooltip", "row", "listitem", "columnheader", "rowheader", "cell", "gridcell", "caption"];
+    const FIELDS = ["textbox", "searchbox", "combobox", "spinbutton", "slider"];
+    // only its children: an element with no meaning of its own
+    const LIFTED = ["none", "presentation", "generic", "paragraph", "rowgroup", "term", "definition", "strong", "emphasis", "code", "time", "document", "application",
+        "status", "log", "timer"];
+    const TAG_ROLES = { A: "link", BUTTON: "button", SUMMARY: "button", TEXTAREA: "textbox", NAV: "navigation", MAIN: "main", ASIDE: "complementary", TABLE: "table",
+        TR: "row", TH: "columnheader", TD: "cell", UL: "list", OL: "list", LI: "listitem", DIALOG: "dialog", FIELDSET: "group", FIGURE: "figure", PROGRESS: "progressbar",
+        METER: "meter", OPTION: "option", ARTICLE: "article", H1: "heading", H2: "heading", H3: "heading", H4: "heading", H5: "heading", H6: "heading",
+        VIDEO: "video", AUDIO: "audio" };
+    const INPUT_ROLES = { checkbox: "checkbox", radio: "radio", number: "spinbutton", range: "slider", button: "button", submit: "button", reset: "button", image: "button",
+        search: "searchbox" };
+    const SECRET_AUTOCOMPLETE = ["current-password", "new-password", "one-time-code", "cc-number", "cc-csc", "cc-exp", "webauthn"];
+    const SECRET_PARTS = ["passwd", "passcode", "cardnumber", "securitycode"];
+    const SECRET_WORDS = /^(otp|totp|cvv\d?|cvc\d?|pin)$/;
+
+    // ---- refs ----
+
+    const numbers = new WeakMap();
+    const elements = new Map();
+    let last = 0;
+    const store = () => { try { return root.sessionStorage || null; } catch (err) { return null; } };
+    // the number after which this page's begin: past any that a page before a reload gave
+    const begin = () => {
+        if (last) return;
+        try { last = Number(store() && store().getItem(REF_KEY)) || 0; } catch (err) { last = 0; }
+    };
+    const keepLast = () => { try { if (store()) store().setItem(REF_KEY, String(last)); } catch (err) { /* the numbers begin again after a reload */ } };
+    const refOf = (el) => {
+        let id = numbers.get(el);
+        if (!id) {
+            begin();
+            id = ++last;
+            numbers.set(el, id);
+            elements.set(id, new root.WeakRef(el));
+        }
+        return "e" + id;
+    };
+    // the element of a ref while it is in the page, else null
+    page.elementOf = (ref) => {
+        const match = /^\[?e(\d+)\]?$/.exec(String(ref || "").trim());
+        const held = match ? elements.get(Number(match[1])) : null;
+        const el = held ? held.deref() : null;
+        return el && el.isConnected ? el : null;
+    };
+    const prune = () => elements.forEach((held, id) => { const el = held.deref(); if (!el || !el.isConnected) { elements.delete(id); if (el) numbers.delete(el); } });
+
+    // ---- what is out of reach ----
+
+    const oneLine = (text) => String(text || "").replace(/\s+/g, " ").trim();
+    const clip = (text, max) => {
+        const line = oneLine(text);
+        return (line.length > max ? line.slice(0, max).trimEnd() + "…" : line).replace(/"/g, '\\"');
+    };
+    // Why an element and all in it is never read, in words for its place; "" for one that may be.
+    page.closed = (el) => {
+        const self = el.getAttribute("data-assist-self");
+        if (self !== null) return self === "terminal" ? "a terminal" : "Assist";
+        if (el.hasAttribute("data-ai-sealed")) return "encrypted content";
+        const off = el.getAttribute("data-ai-opt-out");
+        if (off !== null || el.hasAttribute("data-ai-field")) {
+            const field = el.getAttribute("data-ai-field");
+            return (field ? "field " + oneLine(field) : off === "screen" ? "this screen" : "a part of the page") + ", kept from AI";
+        }
+        if (FRAMES.indexOf(el.tagName) >= 0) return "a frame" + (oneLine(el.getAttribute("title")) ? " \"" + clip(el.getAttribute("title"), 80) + '"' : "");
+        return "";
+    };
+    // the same of an element by what it is in
+    const closedIn = (el) => {
+        for (let at = el; at; at = at.parentElement || (at.getRootNode && at.getRootNode().host) || null) {
+            const why = page.closed(at);
+            if (why) return why;
+        }
+        return "";
+    };
+    // Whether a field's value never leaves the browser: a password, a code or a card by its type, what it is filled with or
+    // how it is drawn, or a secret by its name or its label.
+    page.secret = (el, label) => {
+        if (String(el.type || "").toLowerCase() === "password") return true;
+        const fills = String(el.getAttribute("autocomplete") || "").toLowerCase().split(/\s+/);
+        if (fills.some((token) => SECRET_AUTOCOMPLETE.indexOf(token) >= 0)) return true;
+        const drawn = root.getComputedStyle(el).webkitTextSecurity;
+        if (drawn && drawn !== "none") return true;
+        const secrets = assist.secretFields ? assist.secretFields() : null;
+        return [el.getAttribute("name"), el.id, el.getAttribute("data-field"), label].some((name) => {
+            const words = String(name || "").replace(/([a-z0-9])([A-Z])/g, "$1 $2").toLowerCase().split(/[^a-z0-9]+/).filter((word) => word);
+            const plain = words.join("");
+            return !!plain && (assist.isSecret(plain, secrets) || words.some((word) => SECRET_WORDS.test(word)) || SECRET_PARTS.some((part) => plain.indexOf(part) >= 0));
+        });
+    };
+
+    // ---- what is shown ----
+
+    // Whether an element is drawn: 2 it and its text, 1 only what is in it (visibility, which a child may set again), 0 nothing.
+    const drawn = (el, style) => {
+        if (style.display === "none" || Number(style.opacity) === 0) return 0;
+        if (style.display !== "contents" && typeof el.checkVisibility === "function" && !el.checkVisibility()) return 0;
+        return style.visibility === "visible" ? 2 : 1;
+    };
+    const offscreen = (rect, style) => {
+        if (style.position !== "absolute" && style.position !== "fixed") return false;
+        // drawn for screen readers alone, or moved off the page
+        return (rect.width <= 1 && rect.height <= 1) || rect.right + root.scrollX < 0 || rect.bottom + root.scrollY < 0;
+    };
+    // whether the element and all it is in are drawn
+    page.shown = (el) => {
+        if (!el || !el.isConnected) return false;
+        for (let at = el; at && at.nodeType === 1; at = at.parentElement || (at.getRootNode && at.getRootNode().host) || null) {
+            const how = drawn(at, root.getComputedStyle(at));
+            if (!how || (at === el && how !== 2)) return false;
+        }
+        const rect = el.getBoundingClientRect();
+        return rect.width > 0 && rect.height > 0;
+    };
+    const childrenOf = (el) => {
+        if (el.shadowRoot) return Array.from(el.shadowRoot.childNodes);
+        if (el.tagName === "SLOT" && el.assignedNodes) { const given = el.assignedNodes(); if (given.length) return given; }
+        return Array.from(el.childNodes);
+    };
+
+    // ---- names (the accessible name in practice) ----
+
+    // The text an element shows, on one line: no icons, nothing hidden or out of reach. Text for screen readers alone counts
+    // in a name (spoken).
+    const textOf = (el, spoken, max) => {
+        let out = "";
+        const limit = max || 1000;
+        const add = (node) => {
+            if (out.length > limit) return;
+            if (node.nodeType === 3) { out += node.data; return; }
+            if (node.nodeType !== 1 || SKIPPED_TAGS.indexOf(node.tagName) >= 0) return;
+            if (node.getAttribute("aria-hidden") === "true" || node.classList.contains("q-icon") || page.closed(node)) return;
+            const style = root.getComputedStyle(node);
+            const how = drawn(node, style);
+            if (!how || (!spoken && offscreen(node.getBoundingClientRect(), style))) return;
+            if (node.tagName === "IMG" || node.tagName.toLowerCase() === "svg") { out += " " + (node.getAttribute("alt") || node.getAttribute("aria-label") || "") + " "; return; }
+            if (/^(INPUT|SELECT|TEXTAREA)$/.test(node.tagName)) return;
+            const apart = style.display.indexOf("inline") !== 0 && style.display !== "contents";
+            if (apart) out += " ";
+            if (how === 2) childrenOf(node).forEach(add);
+            else Array.from(node.children).forEach(add);
+            if (apart) out += " ";
+        };
+        childrenOf(el).forEach(add);
+        return oneLine(out);
+    };
+    const byIds = (el, ids) => oneLine(String(ids || "").split(/\s+/).map((id) => {
+        const other = id ? (el.getRootNode().getElementById ? el.getRootNode().getElementById(id) : root.document.getElementById(id)) : null;
+        return other && !closedIn(other) ? textOf(other, true) : "";
+    }).join(" "));
+    const iconOf = (el) => {
+        const icon = el.classList.contains("q-icon") ? el : el.querySelector(".q-icon");
+        const name = icon ? oneLine(icon.textContent).replace(/^sym_[ors]_/, "") : "";
+        return /^[a-z0-9_]{2,40}$/.test(name) ? "icon " + name.replace(/_/g, " ") : "";
+    };
+    page.nameOf = (el, role) => {
+        const field = FIELDS.indexOf(role) >= 0;
+        const given = byIds(el, el.getAttribute("aria-labelledby")) || oneLine(el.getAttribute("aria-label"));
+        if (given) return given;
+        const labels = el.labels ? Array.from(el.labels).filter((label) => !closedIn(label)) : [];
+        if (field) {
+            // Quasar's field is a label around all it has: its name is the label's own element
+            const box = el.closest(".q-field");
+            const own = box ? box.querySelector(".q-field__label") : null;
+            if (own && oneLine(own.textContent)) return oneLine(own.textContent);
+        }
+        const label = oneLine(labels.filter((one) => !one.classList.contains("q-field")).map((one) => textOf(one, true)).join(" "));
+        if (label) return label;
+        if (el.tagName === "IMG" || (el.tagName === "INPUT" && el.type === "image")) return oneLine(el.getAttribute("alt") || el.getAttribute("title"));
+        if (el.tagName === "INPUT" && /^(button|submit|reset)$/.test(el.type)) return oneLine(el.value || el.getAttribute("title") || el.type);
+        if (el.tagName === "FIELDSET" || el.tagName === "TABLE" || el.tagName === "FIGURE") {
+            const head = Array.from(el.children).find((one) => /^(LEGEND|CAPTION|FIGCAPTION)$/.test(one.tagName));
+            if (head && textOf(head, true)) return textOf(head, true);
+        }
+        if (NAMED_BY_TEXT.indexOf(role) >= 0) {
+            const text = textOf(el, true);
+            if (text) return text;
+        }
+        const held = oneLine(el.getAttribute("title") || el.getAttribute("placeholder") || el.getAttribute("alt"));
+        if (held) return held;
+        if (field) return oneLine(el.getAttribute("name") || "");
+        return CONTROLS.indexOf(role) >= 0 ? iconOf(el) : "";
+    };
+
+    // ---- roles, values and states ----
+
+    const roleOf = (el) => {
+        const given = oneLine(el.getAttribute("role")).toLowerCase().split(" ")[0];
+        const clickable = el.classList.contains("q-item--clickable") || (el.classList.contains("cursor-pointer") && el.getAttribute("tabindex") === "0");
+        if (given && LIFTED.indexOf(given) < 0) return clickable && given === "listitem" ? (el.tagName === "A" ? "link" : "button") : given;
+        if (el.tagName === "INPUT") {
+            const type = String(el.type || "text").toLowerCase();
+            if (type === "hidden") return "";
+            return INPUT_ROLES[type] || (el.getAttribute("list") ? "combobox" : "textbox");
+        }
+        if (el.tagName === "SELECT") return el.multiple || el.size > 1 ? "listbox" : "combobox";
+        if (el.tagName === "A") return el.hasAttribute("href") || el.getAttribute("tabindex") === "0" ? "link" : "";
+        if (el.tagName === "IMG") return oneLine(el.getAttribute("alt")) ? "img" : "";
+        if (el.tagName === "SECTION") return oneLine(el.getAttribute("aria-label") || el.getAttribute("aria-labelledby")) ? "region" : "";
+        if (el.tagName === "FORM") return "form";
+        if (el.matches(CARD)) return "group";
+        if (given) return "";
+        if (TAG_ROLES[el.tagName]) return TAG_ROLES[el.tagName];
+        if (el.isContentEditable && !(el.parentElement && el.parentElement.isContentEditable)) return "textbox";
+        return clickable ? "button" : "";
+    };
+    // the title a card has: a box's own, else the first that is drawn as one
+    const titleOf = (card) => Array.from(card.querySelectorAll(".m-box-title, h1, h2, h3, h4, h5, h6, .text-h4, .text-h5, .text-h6, .text-subtitle1, .text-subtitle2"))
+        .find((one) => one.closest(CARD) === card && !one.closest("form, table") && page.shown(one) && !closedIn(one)) || null;
+    const valueOf = (el, role, max) => {
+        if (el.tagName === "SELECT") return Array.from(el.selectedOptions || []).map((option) => oneLine(option.textContent)).join(", ");
+        if (role === "combobox") {
+            // Quasar's select shows what is chosen beside its input
+            const box = el.closest(".q-field");
+            const native = box ? box.querySelector(".q-field__native") : null;
+            const chosen = native ? Array.from(native.children).filter((one) => one !== el && !one.contains(el)).map((one) => textOf(one)).filter((text) => text).join(", ") : "";
+            return chosen || oneLine(el.value || "");
+        }
+        if (el.isContentEditable) return textOf(el, false, max);
+        if (FIELDS.indexOf(role) >= 0 || role === "progressbar" || role === "meter") {
+            const told = el.getAttribute("aria-valuetext") || el.getAttribute("aria-valuenow");
+            return String((el.value !== undefined && el.value !== null && el.value !== "" ? el.value : told) || "");
+        }
+        return "";
+    };
+    const statesOf = (el, role) => {
+        const out = [];
+        const flag = (name) => el.getAttribute("aria-" + name);
+        const checks = ["checkbox", "radio", "switch", "menuitemcheckbox", "menuitemradio"].indexOf(role) >= 0;
+        const checked = checks ? (el.tagName === "INPUT" ? String(el.checked) : flag("checked")) : null;
+        if (checked) out.push(checked === "true" ? "checked" : checked === "mixed" ? "checked=mixed" : "unchecked");
+        if (flag("selected") === "true" || (el.tagName === "OPTION" && el.selected)) out.push("selected");
+        const expanded = el.tagName === "SUMMARY" ? String(!!(el.parentElement && el.parentElement.open)) : flag("expanded");
+        if (expanded) out.push(expanded === "true" ? "expanded" : "collapsed");
+        if (el.disabled === true || flag("disabled") === "true" || el.classList.contains("disabled")) out.push("disabled");
+        if (el.required === true || flag("required") === "true") out.push("required");
+        if ((el.readOnly === true && role !== "combobox") || flag("readonly") === "true") out.push("readonly");
+        if (root.document.activeElement === el) out.push("focused");
+        if (role === "heading") out.push("level=" + (flag("level") || (/^H\d$/.test(el.tagName) ? el.tagName.slice(1) : "2")));
+        if (flag("invalid") && flag("invalid") !== "false") out.push("invalid");
+        if (flag("pressed") === "true") out.push("pressed");
+        if (flag("current") && flag("current") !== "false") out.push("current");
+        return out;
+    };
+
+    // ---- the tree ----
+
+    const inside = (rect, area) => Math.min(rect.right, area.right) - Math.max(rect.left, area.left) > 1 && Math.min(rect.bottom, area.bottom) - Math.max(rect.top, area.top) > 1;
+    const meet = (one, other) => ({ left: Math.max(one.left, other.left), top: Math.max(one.top, other.top), right: Math.min(one.right, other.right), bottom: Math.min(one.bottom, other.bottom) });
+    const windowArea = () => ({ left: 0, top: 0, right: root.document.documentElement.clientWidth || root.innerWidth, bottom: root.innerHeight });
+    // the window without the shell's header and footer, which the page scrolls under
+    const pageArea = () => {
+        const area = windowArea();
+        const bar = (selector) => { const el = root.document.querySelector(selector); return el && page.shown(el) ? el.getBoundingClientRect() : null; };
+        const header = bar(".q-header"), footer = bar(".q-footer");
+        if (header) area.top = Math.max(area.top, header.bottom);
+        if (footer) area.bottom = Math.min(area.bottom, footer.top);
+        return area;
+    };
+    // where an element can be seen now: within what scrolls it, and the window
+    const areaOf = (el) => {
+        const body = root.document.body;
+        let area = el.closest(".q-dialog, .q-menu, dialog") ? windowArea() : pageArea();
+        for (let at = el.parentElement; at && at !== body; at = at.parentElement) {
+            const style = root.getComputedStyle(at);
+            if (style.position === "fixed") break;
+            if (style.display !== "contents" && (style.overflowX !== "visible" || style.overflowY !== "visible")) area = meet(area, at.getBoundingClientRect());
+        }
+        return area;
+    };
+
+    // A number or a text of a chart's data.
+    const point = (value) => {
+        if (value === null || value === undefined) return "";
+        if (typeof value === "number") return String(Math.round(value * 100) / 100);
+        if (typeof value === "object") return value.x !== undefined ? point(value.x) + ": " + point(value.y) : point(value.y !== undefined ? value.y : value.r);
+        return oneLine(value);
+    };
+    // What a chart draws, as lines of text: Chart.js keeps its data beside the canvas.
+    const chartLines = (canvas) => {
+        const chart = root.Chart && root.Chart.getChart ? root.Chart.getChart(canvas) : null;
+        if (!chart || !chart.data) return null;
+        const options = chart.options || {};
+        const title = options.plugins && options.plugins.title && options.plugins.title.display ? options.plugins.title.text : "";
+        const labels = (chart.data.labels || []).map(point);
+        const lines = (chart.data.datasets || []).slice(0, 20).filter((set, index) => !chart.isDatasetVisible || chart.isDatasetVisible(index)).map((set) => {
+            const data = Array.isArray(set.data) ? set.data : [];
+            const shown = data.slice(0, 60).map((value, at) => (labels[at] ? labels[at] + ": " : "") + point(value)).join(", ");
+            return (set.label ? point(set.label) + ": " : "") + shown + (data.length > 60 ? ", and " + (data.length - 60) + " more" : "");
+        });
+        return { title: oneLine(Array.isArray(title) ? title.join(" ") : title), type: oneLine(chart.config && chart.config.type), lines };
+    };
+
+    // The tree of what is in el: nodes of an element ({el, role, name, value, states, seen, kids}), of text ({text, seen}) and of a
+    // part left out ({left, seen}).
+    const tree = (el, options) => {
+        const opts = options || {};
+        let count = 0;
+        const addText = (out, text, ctx, node) => {
+            if (ctx.quiet || !text.trim()) { if (out.length && out[out.length - 1].open && /\s/.test(text)) out[out.length - 1].text += " "; return; }
+            const before = out[out.length - 1];
+            if (before && before.open) { before.text += text; return; }
+            const rect = node.getBoundingClientRect();
+            out.push({ text, open: true, seen: inside(rect.width ? rect : node.parentElement ? node.parentElement.getBoundingClientRect() : rect, ctx.area), kids: [] });
+        };
+        const end = (out) => { if (out.length) out[out.length - 1].open = false; };
+        const walk = (node, ctx, out) => {
+            if (node.nodeType === 3) { addText(out, node.data, ctx, node.parentElement || node.parentNode.host); return; }
+            if (node.nodeType !== 1 || SKIPPED_TAGS.indexOf(node.tagName) >= 0 || ++count > MAX_ELEMENTS) return;
+            const style = root.getComputedStyle(node);
+            const how = drawn(node, style);
+            if (!how) return;
+            const rect = node.getBoundingClientRect();
+            const area = style.position === "fixed" ? windowArea() : ctx.area;
+            const seen = inside(rect, area);
+            const why = page.closed(node);
+            if (why) { end(out); if (!out.some((one) => one.left === why)) out.push({ left: why, seen, kids: [] }); return; }
+            if (node.getAttribute("aria-hidden") === "true" && !node.contains(root.document.activeElement)) return;
+            if (offscreen(rect, style) && !ctx.spoken) return;
+            const apart = style.display.indexOf("inline") !== 0 && style.display !== "contents";
+            const clips = style.overflowX !== "visible" || style.overflowY !== "visible";
+            const inner = Object.assign({}, ctx, { area: clips && style.display !== "contents" ? meet(area, rect) : area });
+            const into = (next, list) => {
+                if (apart) end(list);
+                (how === 2 ? childrenOf(node) : Array.from(node.children)).forEach((child) => walk(child, next, list));
+                if (apart) end(list);
+            };
+            if (node.tagName === "CANVAS" || node.tagName.toLowerCase() === "svg") { end(out); picture(node, seen, ctx, out); return; }
+            if (node.classList.contains("q-icon") && roleOf(node) !== "button") return;
+            // a box's title is its name, and an open box needs no word of its fold
+            if (ctx.titles && ctx.titles.has(node)) return;
+            if (node.classList.contains("m-box-toggle") && node.getAttribute("aria-expanded") === "true") return;
+            // a field's label is the name of the field
+            if (node.classList.contains("q-field__label") || (node.tagName === "LABEL" && node.control && !node.classList.contains("q-field") && node.control !== node.querySelector("input, select, textarea"))) return;
+            const role = roleOf(node);
+            if (ctx.quiet && CONTROLS.indexOf(role) < 0) { into(inner, out); return; }
+            if (!role) {
+                // what a field shows of its value is read with its control
+                into(node.classList.contains("q-field__native") && node.querySelector("input, textarea, select, [contenteditable], [role=combobox]") ? Object.assign(inner, { quiet: true }) : inner, out);
+                return;
+            }
+            if (LIFTED.indexOf(role) >= 0 || role === "tooltip") { if (role !== "tooltip") into(inner, out); return; }
+            end(out);
+            const made = { el: node, role, name: page.nameOf(node, role), value: "", states: [], seen, kids: [] };
+            if (role === "textbox" || role === "combobox" || role === "searchbox" || role === "spinbutton") {
+                if (page.secret(node, made.name)) { out.push({ left: "field \"" + clip(made.name || "secret", 80) + "\", a secret", seen, kids: [] }); return; }
+                if (String(node.type || "").toLowerCase() === "file") made.states.push("file");
+            }
+            made.value = made.states.indexOf("file") >= 0 ? "" : valueOf(node, role, opts.long ? MAX_LONG : MAX_NAME);
+            made.states = made.states.concat(statesOf(node, role));
+            out.push(made);
+            if (FIELDS.indexOf(role) >= 0 || role === "video" || role === "audio" || (role === "img" && made.name)) return;
+            if (role === "row") {
+                const cells = Array.from(node.children).filter((cell) => drawn(cell, root.getComputedStyle(cell)));
+                const texts = cells.map((cell) => textOf(cell));
+                made.name = texts.join(" | ").replace(/(\s*\|\s*)+$/, "");
+                if (cells.length && cells.every((cell) => roleOf(cell) === "columnheader")) made.states.push("header");
+                made.long = true;
+                into(Object.assign(inner, { quiet: true }), made.kids);
+                return;
+            }
+            if (role === "listitem" || role === "cell" || role === "gridcell") {
+                // a long item is no line of its own but a place of what is in it
+                if (made.name.length > MAX_NAME || node.querySelector("table, ul, ol, p, h1, h2, h3, h4, h5, h6, [role=list], [role=table]")) { made.name = ""; into(inner, made.kids); return; }
+                into(Object.assign(inner, { quiet: true }), made.kids);
+                return;
+            }
+            if (role === "group" && node.matches(CARD) && !made.name) {
+                // a small card (of a board, say) is one line with what can be pressed in it
+                const text = node.querySelector(CARD + ", table, form, ul, ol, canvas") ? "" : textOf(node);
+                if (text && text.length <= MAX_NAME) { made.name = text; into(Object.assign(inner, { quiet: true }), made.kids); return; }
+                const title = titleOf(node);
+                if (title) { made.name = textOf(title); inner.titles = new Set(ctx.titles || []).add(title); }
+            }
+            into(NAMED_BY_TEXT.indexOf(role) >= 0 ? Object.assign(inner, { quiet: true }) : inner, made.kids);
+        };
+        const picture = (node, seen, ctx, out) => {
+            if (ctx.quiet) return;
+            const name = oneLine(node.getAttribute("aria-label")) || byIds(node, node.getAttribute("aria-labelledby"));
+            const map = node.tagName === "CANVAS" && !name && !!node.closest(".maplibregl-map");
+            const chart = node.tagName === "CANVAS" && !map ? chartLines(node) : null;
+            const made = { el: node, role: "img", name: map ? "map" : name, value: "", states: [], seen, kids: [] };
+            if (chart) {
+                made.role = "figure";
+                made.name = name || chart.title;
+                made.states.push("chart" + (chart.type ? "=" + chart.type : ""));
+                made.kids = chart.lines.map((text) => ({ text, seen, kids: [] }));
+            } else if (node.tagName !== "CANVAS") {
+                const words = Array.from(node.querySelectorAll("text, foreignObject")).map((one) => oneLine(one.textContent)).filter((text) => text);
+                if (!name && !words.length) return;
+                made.name = name || oneLine((node.querySelector("title") || {}).textContent);
+                if (words.length) made.kids = [{ text: words.join("; "), seen, kids: [] }];
+            }
+            out.push(made);
+        };
+        const out = [];
+        const start = opts.area || windowArea();
+        (opts.whole ? [el] : childrenOf(el)).forEach((node) => walk(node, { area: start, quiet: false }, out));
+        return tidy(out);
+    };
+    // without empty texts, the groups that hold nothing or say nothing, and a button drawn within a link of the same name
+    const lifts = (node) => {
+        if (node.role === "group" || node.role === "form") return !node.name && (node.role === "group" || node.kids.length < 2);
+        return node.role === "listitem" && node.kids.length === 1 && node.kids[0].name === node.name;
+    };
+    const tidy = (nodes) => nodes.flatMap((node) => (lifts(node) ? tidy(node.kids) : [node])).filter((node) => {
+        node.kids = tidy(node.kids);
+        if (node.name && CONTROLS.indexOf(node.role) >= 0) node.kids = node.kids.filter((kid) => kid.name !== node.name || kid.kids.length);
+        if (node.text !== undefined) { node.text = oneLine(node.text); return !!node.text; }
+        if (node.left || node.name || node.kids.length || node.value) return true;
+        return CONTROLS.indexOf(node.role) >= 0 || node.role === "img" || node.role === "figure";
+    });
+
+    // ---- the text ----
+
+    const lineOf = (node, long) => {
+        if (node.left) return "(left out: " + node.left + ")";
+        if (node.text !== undefined) return 'text "' + clip(node.text, long ? MAX_LONG : MAX_NAME) + '"';
+        const name = clip(node.name, long && !node.long ? MAX_LONG : node.long ? MAX_ROW : MAX_NAME);
+        const value = clip(node.value, long ? MAX_LONG : MAX_NAME);
+        return "[" + refOf(node.el) + "] " + node.role + (name ? ' "' + name + '"' : "") + (value && value !== name ? ' value="' + value + '"' : "") +
+            (node.states.length ? " " + node.states.join(" ") : "");
+    };
+    // the line of each node and the characters it takes with all it has
+    const measure = (node, depth, long) => {
+        node.line = "  ".repeat(Math.min(depth, MAX_DEPTH)) + (node.seen ? "* " : "") + lineOf(node, long);
+        node.lines = 1;
+        node.size = node.line.length + 1;
+        node.kids.forEach((kid) => { measure(kid, depth + 1, long); node.lines += kid.lines; node.size += kid.size; });
+    };
+    const NOTE = 70;
+    // Nodes within budget characters: all when they fit; else the same share to each that is larger than it, those in the
+    // window first, with what is left out said at its place.
+    const write = (nodes, budget, depth, out, ref) => {
+        const whole = (node) => { out.push(node.line); node.kids.forEach(whole); };
+        const total = nodes.reduce((sum, node) => sum + node.size, 0);
+        if (total <= budget) { nodes.forEach(whole); return; }
+        const least = (node) => Math.min(node.size, node.line.length + 1 + (node.kids.length ? NOTE : 0));
+        // those that get a line: the ones in the window, then the others as they come
+        let left = budget - NOTE;
+        const kept = new Set();
+        nodes.filter((node) => node.seen).concat(nodes.filter((node) => !node.seen)).some((node) => {
+            if (least(node) > left) return true;
+            left -= least(node);
+            kept.add(node);
+            return false;
+        });
+        // what is over goes round, the smallest needs first
+        const share = new Map();
+        const wanting = Array.from(kept).sort((one, other) => (one.size - least(one)) - (other.size - least(other)));
+        wanting.forEach((node, index) => {
+            const more = Math.min(node.size - least(node), Math.floor(left / (wanting.length - index)));
+            left -= more;
+            share.set(node, least(node) + more);
+        });
+        const indent = "  ".repeat(Math.min(depth, MAX_DEPTH));
+        let missing = 0;
+        const said = () => {
+            if (missing) out.push(indent + "… " + missing + " more lines" + (ref ? " in " + ref : "") + (ref ? "; read ref " + ref + " for more" : "; read with a larger max_chars"));
+            missing = 0;
+        };
+        nodes.forEach((node) => {
+            if (!kept.has(node)) { missing += node.lines; return; }
+            said();
+            if (share.get(node) >= node.size) { whole(node); return; }
+            out.push(node.line);
+            write(node.kids, share.get(node) - node.line.length - 1, depth + 1, out, node.el ? refOf(node.el) : ref);
+        });
+        said();
+    };
+
+    // ---- the page ----
+
+    const docOf = () => root.document;
+    // What is open over the page, the last opened first: dialogs and menus, never Assist's or a terminal's own.
+    page.popups = () => Array.from(docOf().querySelectorAll(".q-dialog, .q-menu, dialog[open]"))
+        .filter((el) => !el.parentElement.closest(".q-dialog, .q-menu") && !el.matches(OWN) && !el.querySelector(OWN_PARTS) && !closedIn(el) &&
+            drawn(el, root.getComputedStyle(el)) && el.getBoundingClientRect().height > 0).reverse();
+    // what Assist may reach of the page: the open dialogs and menus, then the areas the root names
+    page.areas = () => {
+        const reach = (assist.vm && assist.vm.assistReach) || [];
+        return page.popups().concat(reach.map((id) => docOf().getElementById(id)).filter((el) => el));
+    };
+    const sealedPath = () => SEALED_PATH.test(String((assist.vm && assist.vm.currentPath) || (root.location && root.location.pathname) || ""));
+
+    // The outline: {ok, text, elements}, or {ok: false, problem}. options: ref (only that part), maxChars, areas (the elements to
+    // read, the page's by default).
+    page.outline = (options) => {
+        const opts = options || {};
+        const budget = Math.max(200, Number(opts.maxChars) || MAX_CHARS);
+        const areas = opts.areas || page.areas();
+        prune();
+        begin();
+        let nodes = [];
+        let long = false;
+        if (opts.ref) {
+            const el = page.elementOf(opts.ref);
+            if (!el) return { ok: false, problem: "gone" };
+            if (!areas.some((area) => area.contains(el)) || closedIn(el) || (sealedPath() && !page.popups().some((area) => area.contains(el)))) return { ok: false, problem: "closed" };
+            if (!page.shown(el)) return { ok: false, problem: "hidden" };
+            long = true;
+            nodes = tree(el, { whole: true, long: true, area: areaOf(el) });
+        } else {
+            const popups = page.popups();
+            areas.forEach((area) => {
+                const popup = popups.indexOf(area) >= 0;
+                if (closedIn(area)) { nodes.push({ left: closedIn(area), seen: true, kids: [] }); return; }
+                if (!popup && sealedPath()) { nodes.push({ left: "encrypted content", seen: true, kids: [] }); return; }
+                nodes = nodes.concat(popup && area.classList.contains("q-menu") ? menu(area) : tree(area, { area: popup ? windowArea() : pageArea() }));
+            });
+        }
+        nodes.forEach((node) => measure(node, 0, long));
+        const out = [];
+        write(nodes, budget, 0, out, "");
+        keepLast();
+        const text = out.join("\n");
+        return { ok: true, text: text || "(nothing is shown here)", elements: (text.match(/^\s*(\* )?\[e\d+\] /gm) || []).length };
+    };
+    // a menu of Quasar's has no role: what it holds is put under one
+    const menu = (el) => {
+        const kids = tree(el);
+        return el.getAttribute("role") ? tree(el, { whole: true }) : [{ el, role: "menu", name: page.nameOf(el, "menu"), value: "", states: [], seen: true, kids }];
+    };
+
+    // The screens loaded in parts of the page (a dialog or a panel with a screen of its own), as paths: the server checks them
+    // when the user turned something off for agents.
+    page.parts = () => {
+        const containers = (assist.vm && assist.vm.activeContainers) || {};
+        const out = [];
+        Object.keys(containers).forEach((id) => {
+            const one = containers[id];
+            const url = one ? one.loadedUrl || one.curUrl : "";
+            const path = typeof url === "string" ? url.split(/[?#]/)[0] : "";
+            if (/^\/(q?apps)(\/|$)/.test(path) && out.indexOf(path) < 0) out.push(path);
+        });
+        return out.slice(0, 50);
+    };
+
+    // ---- answering the agent ----
+
+    // a page.request for this tab, and not from before it was loaded
+    page.mine = (state, runId, event, ctx) => {
+        const p = (event && event.payload) || {};
+        return !!(ctx && ctx.clientId && p.clientId === ctx.clientId && Number(event.seq) > (Number(state.floor[runId]) || 0));
+    };
+    const about = (found) => Object.assign({ path: (assist.vm && assist.vm.screenContext && assist.vm.screenContext.path) || root.location.pathname,
+        title: (assist.vm && assist.vm.ScreenTitle) || docOf().title }, found);
+    const read = (p) => {
+        if (assist.canvasShown()) return { ok: true, text: "(the canvas that Assist shows is over the page, so the user does not see it)", elements: 0 };
+        return Object.assign(page.outline({ ref: p.ref, maxChars: p.maxChars }), { parts: page.parts() });
+    };
+    // what a request comes to: {ok: true, text, elements, …} or {ok: false, problem}
+    page.act = (p) => {
+        if (p.action === "read") return Promise.resolve(read(p));
+        // the user's page is moved and marked only while it follows
+        if (!assist.state.followOn) return Promise.resolve({ ok: false, problem: "off" });
+        if (p.action !== "go") return Promise.resolve({ ok: false, problem: "failed" });
+        const checked = assist.safePath(p.path, null, { linkBase: (assist.vm && assist.vm.linkBasePath) || "/qapps" });
+        if (!checked.ok) return Promise.resolve({ ok: false, problem: "path" });
+        assist.applyFollow({ type: "ui.navigate", payload: { path: p.path } });
+        return assist.settled().then(() => new Promise((resolve) => setTimeout(resolve, 150))).then(() => read({ maxChars: p.maxChars }));
+    };
+    // Answer a request the run still waits on; one that is over (no answer came in time, the user wrote) does nothing to the page.
+    page.answer = (runId, event) => {
+        const p = event.payload || {};
+        const convo = assist.state.convo;
+        const run = convo.runs[runId];
+        if (!run || !assist.isPaused(run.state) || run.pauseRef !== p.requestId) return Promise.resolve(null);
+        const version = Number(convo.contextVersion);
+        const asked = version === Number(p.contextVersion);
+        return (asked ? Promise.resolve().then(() => page.act(p)) : Promise.resolve({ ok: false, problem: "failed" })).catch((err) => {
+            console.warn("Assist's request to the page failed", err);
+            return { ok: false, problem: "failed" };
+        }).then((found) => {
+            const params = { runId, requestId: p.requestId, clientId: assist.clientId, contextVersion: Number(convo.contextVersion), answer: found.ok ? about(found) : found };
+            if (p.action === "go" && found.ok) params.state = assist.currentPageState();
+            // a request that is over is refused, and nothing is to be done about it
+            return assist.call("page", params, "POST").catch((err) => { if (err.status !== 409) console.info("Assist's page was not answered for", err.errors); });
+        });
+    };
+})(typeof window !== "undefined" ? window : globalThis);

@@ -621,6 +621,8 @@ along with this software (see the LICENSE.md file). If not, see
         footer_scripts.add('/js/WebrootAssistModes.js')
         // and Auto-approve, what it did with a step and its first use (moqui.assist.auto)
         footer_scripts.add('/js/WebrootAssistAuto.js')
+        // the page as the agent reads and points at it (moqui.assist.page)
+        footer_scripts.add('/js/WebrootAssistPage.js')
         // the pictures of its conversations (moqui.assist.images)
         footer_scripts.add('/js/WebrootAssistImages.js')
         // the Constitution's reading view, reference dialog and the drawer's Rules pane (moqui.constitution)
