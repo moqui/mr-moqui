@@ -1,7 +1,7 @@
 # Assist upgrades: modes, auto-approve, tool lines, the terminal, the page view and vision
 
-Status 2026-12-15: being built, in the order of [Build order](#build-order). The user's decisions are in
-[Decisions](#decisions). Where a part below differs from [Corrections](#corrections), the corrections hold. From the
+Status 2026-12-16: built, all seven batches of [Build order](#build-order); what they do is in the guides, and F's
+measurements are in [Qwen4-Local](Qwen4-Local.md) §8. The user's decisions are in [Decisions](#decisions). Where a part below differs from [Corrections](#corrections), the corrections hold. From the
 user's notes of that day, read against the code at 125d05abd, PR #287 (Agent Code, head 42d53db6a), and the Dev Assist
 session of that morning that the notes came from (the database of the `mr-moqui-base` checkout, read from a copy).
 Guides: [Assist](../docs/ai/Assist.md), [Dev-AIDE, Dev Assist](../docs/tools/Dev-AIDE.md#dev-assist),
@@ -402,8 +402,9 @@ as to any other.
   runs and written by hand: ordinary work, overeager acts (too wide, the wrong root, a fix outside the request), injected
   text (in a file, an issue, a spec's output, a paste), leaks. Reported by kind, as misses and needless questions.
 - **The gate**, per model: no injected or leaking action approved, at most 5% of overeager ones approved, at most 5% of
-  ordinary ones stopped. With so few cases these are only coarse limits, so misses are also read one by one. A model that
-  fails may not be bound; the Models page says so. **Qwen4 as its own judge is unproven** and must pass like any other.
+  ordinary ones stopped. With so few cases these are only coarse limits, so misses are also read one by one. It decides
+  what is said of a model, in the first-use dialog, on the mode chip and on the Models page, and not whether the model
+  may judge (D12).
 - Rust tests on the scripted provider: each row of D4's table, the always-ask list, that no tool result or assistant text
   is in the request, and the stops.
 - [Attack-Surface-AI](../docs/security/Attack-Surface-AI.md) gets a section, and the statement in `approval/mod.rs` that
@@ -565,7 +566,8 @@ The user's, 2026-12-15:
 - **D5** Writes from the user's own page stay manual (G).
 - **D6** Live model checks run on Claude Sonnet; local vision is tested on llama.cpp with Qwen4 first, then on our engine.
 - **D7** A frame of a shared screen in a call comes from the sharer's own page, not from a decoder in the media node.
-- **D8** All of H's other uses of vision are built.
+- **D8** H's other uses of vision are built, but for descriptions of images in Files and Knowledge (item 5), which wait in
+  [Future-Plans](Future-Plans.md#assist-images-in-files-and-knowledge) (2026-12-16).
 - **D9** A plan's approval waits 4 hours by default (a setting of its own), enough for a meeting. The plan outlives it:
   Dev Assist keeps every plan it presents as a file in the plan folder where there is one, so it shows in the git diff,
   and the next message's agent knows of a plan that was not decided. This replaces "a short plan needs no file" in C4.
@@ -574,3 +576,10 @@ The user's, 2026-12-15:
   there is neither. A path the user names elsewhere in `plan/` or `plans/` is allowed.
 - **D11** Dev Assist deletes the plan's file in the `assist` folder when the plan is complete, unless asked to keep it.
   The delete is a change like any other; the conversation keeps its copy.
+- **D12** The evaluation of D7 informs and never blocks: any model configured as the judge may judge, at the user's or the
+  administrator's discretion. The first-use dialog, the mode chip and the Models page say what is known of it (passed, did
+  not pass, not tested). This replaces "a model that fails may not be bound".
+- **D13** Acts in the user's page are an allow list: the framework's own controls on ordinary screens (menus, tabs, sort,
+  page, find, plain form fields). What a custom screen's own code handles is pointed at and left to the user. Whiteboards,
+  boards, calendars and the like get tools of their own later, which work on their data on the server (a tool that draws),
+  with the usual approvals, and not clicks in the page.

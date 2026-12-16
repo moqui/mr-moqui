@@ -106,7 +106,10 @@
         // transcript (plans/archive/Machine-Learning.md §2.9): its notice {keptBy, ackRequired, state, pauseReason}, whether this
         // user may keep one (a host), and this leg's answer {acknowledged, withdrawn}
         captions: { allowed: false, on: false, provider: "", local: false, unavailable: null, lines: [], assist: false, assistAllowed: false,
-            transcript: null, transcriptAllowed: false, myTranscript: null },
+            transcript: null, transcriptAllowed: false, myTranscript: null, assistLook: false },
+        // Assist's pictures of shared screens in this call ({id, leg, of, by, at}, the last few), and that this user just
+        // turned them off here, until the server has it (docs/ai/Assist.md, A shared screen)
+        looks: [], lookOff: false,
         // a voice agent's legs in the current call (docs/interfaces/Call-Agent.md), by legId: its played clock
         // {playedMs, queuedMs, at (performance.now() when it came)} and whether it speaks now
         agents: {},
@@ -381,22 +384,22 @@
                 const still = view && (view.participants || []).some((p) => p.admission === "waiting");
                 if (!still && state.lobbyNotice && state.lobbyNotice.callSessionId === data.callSessionId) state.lobbyNotice = null;
             }
+            // a tab in the background shows the ring as a notification too (a closed one gets the Web Push)
+            if (data.action === "ring") call.tellOutside(t("Call from") + " " + ((data.from && data.from.name) || ""), "call-" + data.callSessionId, data.callSessionId);
+        },
+        // A notification outside the page while its user does not see it, when they allow those: an app around the page
+        // (window.moquiDesktop) shows a native one, with the call's screen as its link; the desktop client's app windows
+        // leave it to the main window. The user does not see a tab in the background, or the desktop app's window unfocused
+        // or hidden to the tray (its host tells it, moquiDesktop.windowSeen).
+        tellOutside(title, tag, callSessionId) {
             const host = root.moquiDesktop;
-            // the user does not see this page: a tab in the background, or the desktop app's window unfocused or hidden to
-            // the tray (its host tells it, moquiDesktop.windowSeen)
             const unseen = host && typeof host.windowSeen === "function" ? !host.windowSeen() : !!(root.document && root.document.hidden);
-            if (data.action === "ring" && unseen && !call.inAppWindow() && ((host && host.notify) || (root.Notification && root.Notification.permission === "granted"))) {
-                // a tab in the background shows the ring as a notification too (a closed one gets the Web Push); an app
-                // around the page (window.moquiDesktop) shows a native one; the desktop client's app windows leave it to
-                // the main window
-                try {
-                    const title = t("Call from") + " " + ((data.from && data.from.name) || "");
-                    // its link, the call's screen: the desktop client shows it in its main window
-                    if (host && host.notify) host.notify({ title, tag: "call-" + data.callSessionId, link: call.callUrl(data.callSessionId) });
-                    else new root.Notification(title, { tag: "call-" + data.callSessionId });
-                } catch (e) {
-                    /* not allowed here */
-                }
+            if (!unseen || call.inAppWindow()) return;
+            try {
+                if (host && host.notify) host.notify({ title, tag, link: call.callUrl(callSessionId) });
+                else if (root.Notification && root.Notification.permission === "granted") new root.Notification(title, { tag });
+            } catch (e) {
+                /* not allowed here */
             }
         },
 
@@ -1030,6 +1033,8 @@
             state.current = toCallSessionId;
             state.remotes = {};
             state.agents = {};
+            state.looks = [];
+            state.lookOff = false;
             call.trackSources = {};
             call.tracks = {};
             state.phase = "joining";
@@ -1429,6 +1434,9 @@
                     break;
                 case "presenter":
                     call.presenterFrame(frame);
+                    break;
+                case "assistLook":
+                    call.lookFrame(frame);
                     break;
                 case "caption":
                 case "captions":
@@ -1899,6 +1907,11 @@
             if (state.stage.callLegId === state.legId && state.sharing && call.screenStream) {
                 const onStage = ["screen","follow","browser"].includes(state.stage.kind);
                 call.screenStream.getTracks().forEach(track=>{ track.enabled=onStage; });
+            }
+            // the sharer said no here: the server has it, or is told again
+            if (state.lookOff && state.stage.callLegId === state.legId && state.stage.assistLook) {
+                if (state.stage.assistLook === "off") state.lookOff = false;
+                else call.setLook(false);
             }
             if (call.native) call.nativeStageFrame();
             // the presenter's call tab keeps its capture of the content tab off the stage: a host's Stop pauses the agent,
@@ -2472,7 +2485,9 @@
             Object.assign(state, { current: null, legId: null, phase: "idle", localStream: null, remotes: {}, agents: {}, muted: false, talking: false, talkHint: false, cameraOff: false,
                 quality: null, startedAt: 0, speaker: null, sharing: false, hand: false, myReaction: null, path: null, network: null });
             state.captions = { allowed: false, on: false, provider: "", local: false, unavailable: null, lines: [], assist: false, assistAllowed: false,
-                transcript: null, transcriptAllowed: false, myTranscript: null };
+                transcript: null, transcriptAllowed: false, myTranscript: null, assistLook: false };
+            state.looks = [];
+            state.lookOff = false;
             call.trackSources = {};
             call.tracks = {};
             call.sentLayers = {};
@@ -2567,9 +2582,10 @@
                 if (state.current !== callSessionId) return json;
                 const c = json.captions || {};
                 Object.assign(state.captions, { allowed: !!c.allowed, on: !!c.on, provider: c.providerLabel || state.captions.provider, local: !!c.local,
-                    assist: !!c.assist, assistAllowed: !!c.assistAllowed, transcript: c.transcript || null, transcriptAllowed: !!c.transcriptAllowed,
+                    assist: !!c.assist, assistAllowed: !!c.assistAllowed, assistLook: !!c.assistLook, transcript: c.transcript || null, transcriptAllowed: !!c.transcriptAllowed,
                     myTranscript: json.myTranscriptConsent || null });
                 if (!c.on) Object.assign(state.captions, { unavailable: null, lines: [] });
+                (json.assistLooks || []).forEach((one) => call.noteLook(one));
                 return json;
             }, () => null);
         },
@@ -2594,11 +2610,58 @@
             if (!id) return Promise.resolve({});
             return call.request(state.captions.assist ? "stopCallAssist" : "startCallAssist", { callSessionId: id }).then((json) => {
                 if (json.captions && state.current === id) {
-                    Object.assign(state.captions, { on: !!json.captions.on, assist: !!json.captions.assist });
+                    Object.assign(state.captions, { on: !!json.captions.on, assist: !!json.captions.assist, assistLook: !!json.captions.assistLook });
                     if (json.captions.providerLabel) state.captions.provider = json.captions.providerLabel;
                 }
                 return json;
             });
+        },
+        // ---- Assist looks at a shared screen when asked (docs/ai/Assist.md, A shared screen): a host lets it, the sharer may
+        // turn it off for what they share, and everyone is told of each picture ----
+        toggleAssistLook() {
+            const id = state.current;
+            if (!id) return Promise.resolve({});
+            return call.request("setAssistLook", { callSessionId: id, look: !state.captions.assistLook }).then((json) => {
+                if (json.captions && state.current === id) state.captions.assistLook = !!json.captions.assistLook;
+                return json;
+            });
+        },
+        // this user's own switch, which the server keeps for all they share in the call; a no holds here at once
+        setLook(on) {
+            state.lookOff = !on;
+            call.stageCommand("assistLook", { mode: on ? "on" : "off" });
+        },
+        lookFrame(frame) {
+            if (frame.action === "looks") (frame.looks || []).forEach((one) => call.noteLook(one));
+            else if (frame.action === "looked" && call.noteLook(frame)) call.tellLook(frame);
+            if (frame.action !== "ask" || call.guest || frame.leg !== state.legId) return null;
+            return moqui.loadScript("/js/WebrootCallLook.js", null, () => !!moqui.callLook).then(() => moqui.callLook.answer(frame))
+                .catch((err) => console.warn("call: a picture Assist asked for was not answered", err));
+        },
+        // A picture just taken. The one whose screen it is of is told until they say they read it, and outside the page
+        // when they do not see it, as one who shows another window does not.
+        tellLook(one) {
+            const message = call.lookText(one), notify = root.Quasar?.Notify;
+            if (one.leg !== state.legId || !notify) {
+                moqui.notifyMessages?.([{ type: "info", message }]);
+                return;
+            }
+            call.tellOutside(message, "call-look-" + one.id, state.current);
+            // one notice, with how many of them were not read yet
+            const earlier = call.unreadLooks, count = (earlier?.count || 0) + 1, unread = (call.unreadLooks = { count });
+            earlier?.dismiss();
+            unread.dismiss = notify.create({ type: "info", message, caption: count > 1 ? t("{count} pictures since you last said OK").replace("{count}", count) : undefined,
+                timeout: 0, closeBtn: t("OK"), classes: "m-call-look-notice", onDismiss: () => { if (call.unreadLooks === unread) call.unreadLooks = null; } });
+        },
+        noteLook(one) {
+            if (!one.id || state.looks.some((old) => old.id === one.id)) return false;
+            state.looks = state.looks.concat([{ id: one.id, leg: one.leg, of: one.of, by: one.by, at: one.at }]).slice(-5);
+            return true;
+        },
+        lookText(one) {
+            const text = one.leg === state.legId ? t("{time}: Assist looked at your screen, {by} asked") : t("{time}: Assist looked at the screen of {name}, {by} asked");
+            return text.replace("{time}", new Date(Number(one.at)).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }))
+                .replace("{name}", one.of || t("Someone")).replace("{by}", one.by || t("Someone"));
         },
         setAssistDirector(callSessionId, callParticipantId, director) {
             return call.request("setAssistDirector", { callSessionId, callParticipantId, director: !!director });
@@ -3217,6 +3280,7 @@
         methods:{
             t, name:call.nameOf, command:call.stageCommand, ask:call.requestPresentation, capture:call.shareScreen, stop:call.stopShare,
             shareNative:call.shareNative,
+            setLook:call.setLook,
             setFollowing:call.setFollowing,
             openPresenterPage:call.openPresenterPage,
             drawInk:call.drawInk,
@@ -3367,6 +3431,13 @@
                 <q-toggle v-model="motion" :label="motion?t('Optimize for video'):t('Optimize for text')"/>
                 <q-btn unelevated color="primary" :disable="call.picking" :label="t('This tab')" @click="capture('tab',motion)"/>
                 <q-btn outline :disable="call.picking" :label="t('A window or screen')" @click="capture('window',motion)"/>
+            </div>
+            <div v-if="sharing && call.stage.assistLook && call.captions.assist" class="m-call-look-switch q-py-xs">
+                <template v-if="mine">
+                    <q-toggle dense :model-value="call.stage.assistLook==='on' && !call.lookOff" :label="t('Assist may look at what I share when someone asks it')" @update:model-value="setLook"/>
+                    <p class="text-caption q-mb-none">{{t('It gets one picture each time, as your screen is then, and everyone in the call is told. Mind what you show: in a window of this app too, the picture has the parts that Assist is otherwise kept from.')}}</p>
+                </template>
+                <span v-else class="text-caption"><q-icon :name="call.stage.assistLook==='on'?'sym_o_visibility':'sym_o_visibility_off'" class="q-mr-xs"/>{{call.stage.assistLook==='on' ? t('Assist may look at this screen when someone asks it') : t('Assist does not look at this screen')}}</span>
             </div>
             <div v-if="browserStage" role="status" class="m-call-presenter-banner row items-center q-gutter-xs text-caption">
                 <q-icon name="sym_o_smart_toy"/><span>{{presenterBanner}}</span>
@@ -4343,6 +4414,7 @@
             '<q-btn round unelevated :color="call.hand ? \'warning\' : \'grey-8\'" icon="sym_o_back_hand" :aria-label="t(\'Raise your hand\')" @click="moquiCall().toggleHand()"><q-tooltip>{{call.hand ? t(\'Lower your hand\') : t(\'Raise your hand\')}}</q-tooltip></q-btn>' +
             '<q-btn v-if="call.captions.allowed || call.captions.on" round unelevated :color="call.captions.on ? \'primary\' : \'grey-8\'" icon="sym_o_closed_caption" :aria-label="call.captions.on ? t(\'Turn off captions\') : t(\'Turn on captions\')" @click="moquiCall().toggleCaptions()"><q-tooltip>{{call.captions.on ? t(\'Turn off captions\') : t(\'Turn on captions\')}}</q-tooltip></q-btn>' +
             '<q-btn v-if="isHost && (call.captions.assistAllowed || call.captions.assist)" round unelevated :color="call.captions.assist ? \'primary\' : \'grey-8\'" icon="sym_o_assistant" :aria-label="call.captions.assist ? t(\'Stop Assist listening\') : t(\'Let Assist listen\')" @click="moquiCall().toggleAssist()"><q-tooltip>{{call.captions.assist ? t(\'Stop Assist listening\') : t(\'Let Assist listen: you, and the members you choose, ask it by name\')}}</q-tooltip></q-btn>' +
+            '<q-btn v-if="isHost && call.captions.assist" round unelevated :color="call.captions.assistLook ? \'primary\' : \'grey-8\'" :icon="call.captions.assistLook ? \'sym_o_visibility\' : \'sym_o_visibility_off\'" class="m-call-assist-look" :aria-label="t(\'Let Assist look at shared screens\')" :aria-pressed="call.captions.assistLook ? \'true\' : \'false\'" @click="moquiCall().toggleAssistLook()"><q-tooltip max-width="20rem">{{call.captions.assistLook ? t(\'Stop Assist looking at shared screens\') : t(\'Let Assist look at a shared screen when someone asks it about what is shown: one picture each time, never a watch. Who shares can turn it off.\')}}</q-tooltip></q-btn>' +
             // a kept transcript (plans/archive/Machine-Learning.md §2.9): a host keeps one, and saves it where they
             // pick
             '<q-btn v-if="isHost && (call.captions.transcriptAllowed || call.captions.transcript)" round unelevated :color="call.captions.transcript ? \'primary\' : \'grey-8\'" icon="sym_o_description" class="m-call-transcript" :aria-label="t(\'Transcript\')"><q-tooltip>{{t(\'Transcript\')}}</q-tooltip><q-menu><div class="column q-pa-sm" style="min-width:240px">' +
@@ -4428,7 +4500,8 @@
             hasPhone() { return (this.view.participants || []).some((p) => p.identity === "phone"); },
             keys() { return ["1", "2", "3", "4", "5", "6", "7", "8", "9", "*", "0", "#"]; },
             captionLines() { return this.call.captions.lines.filter((line) => this.now - line.at < 10000); },
-            captionNotice() { return captionNotice(this.call.captions); }
+            captionNotice() { return captionNotice(this.call.captions); },
+            isHost() { return (this.view.participants || []).some((p) => p.userId && p.userId === moqui.call.me && p.role === "host"); }
         },
         mounted() { this.timer = setInterval(() => (this.now = Date.now()), 1000); },
         beforeUnmount() { clearInterval(this.timer); },
@@ -4491,6 +4564,8 @@
             '<q-btn round unelevated color="grey-8" icon="sym_o_more_vert" :aria-label="t(\'More\')"><q-menu><q-list dense style="min-width:220px">' +
             '<q-item clickable v-close-popup @click="moquiCall().toggleHand()"><q-item-section avatar><q-icon name="sym_o_back_hand" :color="call.hand ? \'warning\' : undefined"></q-icon></q-item-section><q-item-section>{{call.hand ? t(\'Lower your hand\') : t(\'Raise your hand\')}}</q-item-section></q-item>' +
             '<q-item v-if="call.captions.allowed || call.captions.on" clickable v-close-popup @click="moquiCall().toggleCaptions()"><q-item-section avatar><q-icon name="sym_o_closed_caption"></q-icon></q-item-section><q-item-section>{{call.captions.on ? t(\'Turn off captions\') : t(\'Turn on captions\')}}</q-item-section></q-item>' +
+            '<q-item v-if="isHost && (call.captions.assistAllowed || call.captions.assist)" clickable v-close-popup class="m-call-assist" @click="moquiCall().toggleAssist()"><q-item-section avatar><q-icon name="sym_o_assistant" :color="call.captions.assist ? \'primary\' : undefined"></q-icon></q-item-section><q-item-section>{{call.captions.assist ? t(\'Stop Assist listening\') : t(\'Let Assist listen\')}}</q-item-section></q-item>' +
+            '<q-item v-if="isHost && call.captions.assist" clickable v-close-popup class="m-call-assist-look" @click="moquiCall().toggleAssistLook()"><q-item-section avatar><q-icon :name="call.captions.assistLook ? \'sym_o_visibility\' : \'sym_o_visibility_off\'" :color="call.captions.assistLook ? \'primary\' : undefined"></q-icon></q-item-section><q-item-section>{{call.captions.assistLook ? t(\'Stop Assist looking at shared screens\') : t(\'Let Assist look at shared screens\')}}</q-item-section></q-item>' +
             '<q-item v-if="!panel" clickable v-close-popup @click="moquiCall().minimize()"><q-item-section avatar><q-icon name="sym_o_close_fullscreen"></q-icon></q-item-section><q-item-section>{{t(\'Back to the app\')}}</q-item-section></q-item>' +
             '</q-list></q-menu></q-btn>' +
             '<q-btn round unelevated color="negative" icon="sym_o_call_end" size="lg" :aria-label="t(\'Leave\')" @click="moquiCall().leave()"><q-tooltip>{{t(\'Leave\')}}</q-tooltip></q-btn>' +
@@ -4638,8 +4713,9 @@
     }
     // The captions box: the notice while they are on, why they are unavailable, and each speaker's last lines
     function captionsBox(shown, lines) {
-        return '<div v-if="' + shown + ' && (call.captions.on || call.captions.unavailable)" class="m-call-captions q-pa-sm rounded-borders" style="background:rgba(0,0,0,.78);color:#fff" aria-live="polite">' +
-            '<div class="text-caption" style="opacity:.85"><q-icon name="sym_o_closed_caption" class="q-mr-xs"></q-icon>{{captionNotice}}</div>' +
+        return '<div v-if="' + shown + ' && (call.captions.on || call.captions.unavailable || call.looks.length)" class="m-call-captions q-pa-sm rounded-borders" style="background:rgba(0,0,0,.78);color:#fff" aria-live="polite">' +
+            '<div v-if="call.captions.on || call.captions.unavailable" class="text-caption" style="opacity:.85"><q-icon name="sym_o_closed_caption" class="q-mr-xs"></q-icon>{{captionNotice}}</div>' +
+            '<div v-for="one in call.looks" :key="one.id" class="m-call-look text-caption"><q-icon name="sym_o_visibility" class="q-mr-xs"></q-icon>{{moquiCall().lookText(one)}}</div>' +
             '<div v-if="call.captions.unavailable" class="text-caption text-warning"><q-icon name="sym_o_warning" class="q-mr-xs"></q-icon>{{t(\'Captions are unavailable\')}}: {{call.captions.unavailable}}</div>' +
             '<div v-for="line in ' + lines + '" :key="line.key" class="text-body2"><span class="text-weight-bold">{{line.name}}:</span> <span :style="line.gap ? \'opacity:.6\' : \'\'">{{line.text}}</span></div></div>';
     }

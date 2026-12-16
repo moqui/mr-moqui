@@ -16,7 +16,8 @@
 //! S4): every session's generate calls run at once, the script stepping their tokens together. A call is started by the
 //! script's `start(model, messages, opts, onToken)` (its prompt run in, a job of the script's own given back), then
 //! each step is `step(model, jobs)` over every running call's job, which streams each call's tokens through its own
-//! `onToken` and answers, aligned with the jobs, a finished call's result or `null` for one that goes on. Calls past
+//! `onToken` and answers, aligned with the jobs, a finished call's result or `null` for one that goes on; a result of
+//! `{error}` alone fails that call and no other, where a step that throws fails them all. Calls past
 //! `batch` running wait for one to finish; other requests (`info`) run between steps.
 //!
 //! A call's stop or deadline reaches it alone: its `onToken` answers `false` and the script ends it at the next step
@@ -204,6 +205,8 @@ pub(super) fn run(mut session: Loaded, start: &Start, control: &Arc<Control>, in
                             job.channel.borrow_mut().take();
                             let response = if job.late.get() {
                                 Err(ErrorKind::Interrupted("the call's deadline passed".to_string()))
+                            } else if let Some(error) = failed_alone(&result) {
+                                Err(ErrorKind::Script(error))
                             } else {
                                 Ok(Response::Generated {
                                     tokens: job.tokens.get(),
@@ -264,7 +267,8 @@ fn begin(session: &mut Loaded, control: &Arc<Control>, w: &Waiting) -> Result<Jo
     let mut cx = session.context.clone();
     let contract = |text: String| ErrorKind::Contract(text);
     let callable = function(&mut cx, &session.script, "start").map_err(contract)?;
-    let mut args = arguments(&mut cx, &w.request, &w.options, session.model.clone()).map_err(contract)?;
+    let mut args =
+        arguments(&mut cx, &w.request, &w.options, session.model.clone(), Some(w.timeout)).map_err(contract)?;
     let tokens = Rc::new(Cell::new(0usize));
     let stopped = Rc::new(Cell::new(false));
     let late = Rc::new(Cell::new(false));
@@ -284,6 +288,12 @@ fn begin(session: &mut Loaded, control: &Arc<Control>, w: &Waiting) -> Result<Jo
         late,
         channel,
     })
+}
+
+/// The error of a call the script ended by itself (`{error}`).
+fn failed_alone(result: &serde_json::Value) -> Option<String> {
+    let only = result.as_object().filter(|result| result.len() == 1)?;
+    only.get("error")?.as_str().map(str::to_string)
 }
 
 /// The script's `step(model, jobs)`: each job's result, or `None` for one that goes on.

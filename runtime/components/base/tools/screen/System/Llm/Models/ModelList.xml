@@ -45,6 +45,10 @@ along with this software (see the LICENSE.md file). If not, see
             </box-body></container-box>
         </widgets></section>
 
+        <section name="JudgeSection" condition="judgeNotice"><widgets>
+            <label text="${judgeNotice}" type="p" style="text-info"/>
+        </widgets></section>
+
         <container-box><box-header title="Endpoints"/><box-toolbar>
             <container-dialog id="CreateEndpointDialog" button-text="Add Endpoint">
                 <form-single name="CreateEndpoint" transition="createEndpoint">
@@ -93,7 +97,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <field name="priceInput"><default-field title="In /M"><display/></default-field></field>
                 <field name="priceOutput"><default-field title="Out /M"><display/></default-field></field>
                 <field name="usable"><default-field><display/></default-field></field>
-                <field name="autoApprove"><default-field title="Auto-approve" tooltip="Whether it passed the evaluation of Auto-approve with the policy as it is now. One that did not may not judge there: each write asks"><display/></default-field></field>
+                <field name="autoApprove"><default-field title="Auto-approve" tooltip="How it did in our test as the judge of Auto-approve. Any model may judge; a result only tells how well"><display/></default-field></field>
                 <field name="source"><default-field><display/></default-field></field>
             </form-list>
         </box-body></container-box>

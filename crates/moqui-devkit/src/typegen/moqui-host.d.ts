@@ -1758,9 +1758,17 @@ interface MoquiLlmFacade {
     summarize(text: string, options?: { maxWords?: number; allowInTransaction?: boolean | "Y" }): string;
     /** The label of `text` among `labels` (the `classify` AI task). */
     classify(text: string, labels: string[], options?: { allowInTransaction?: boolean | "Y" }): string;
-    /** The values of `fields` (name to description) found in `text` (the `extract` AI task). */
+    /**
+     * The values of `fields` (name to description) found in `text`, or in `file` (the `extract` AI task): an image or a
+     * PDF, as the `driveId` and `path` of a file in Files that the current user may see, an uploaded file, or bytes.
+     * `pages` are the PDF's pages to read (`"2"`, `"1-3"`; five at most).
+     */
     extract(
-        text: string, fields: { [name: string]: string }, options?: { allowInTransaction?: boolean | "Y" },
+        text: string | null, fields: { [name: string]: string },
+        options?: {
+            file?: { driveId: string; path: string } | Uint8Array | MoquiUploadedFile; pages?: string | number;
+            allowInTransaction?: boolean | "Y";
+        },
     ): MoquiMap;
     /** Starts a background agent run of `agentId` with `text` as the current user (needs AgentUse and AgentAdmin); its run id. */
     startRun(agentId: string, text: string): string;
@@ -2401,6 +2409,24 @@ interface MoquiMlQwen4 {
     readonly mapped_bytes: number;
     /** Whether it has its multi-token prediction block. */
     readonly mtp: boolean;
+    /** Where its vision tower is, in words, or null without one. */
+    readonly vision: string | null;
+    /** The token a prompt has once for each of an image's, or null where the body takes no images. */
+    readonly image_token: number | null;
+    /**
+     * An image from its embeddings `(rows * cols, width)`, one row for each of its tokens, and its identity: `hash`, 64
+     * hexadecimal digits that no other image has.
+     */
+    image(embeds: MoquiTensor, options: { rows: number; cols: number; hash: string }): MoquiMlQwen4Image;
+    /**
+     * An image of a PNG, JPEG, GIF or WebP file, named and sized now and encoded by the vision tower (the option
+     * `vision`, its file) when a prompt that has it is run or queued. Throws `image refused: ...` for one it does not read.
+     */
+    encode(bytes: Uint8Array): MoquiMlQwen4Image;
+    /** About the seconds an image of `tokens` takes to encode where the tower runs on the CPU; null on a GPU. */
+    vision_seconds(tokens: number): number | null;
+    /** Whether `value` is a `Qwen4Image`: an object that only looks like one is not. */
+    is_image(value: unknown): boolean;
     /** A value of the body's GGUF metadata. */
     meta(key: string): unknown;
     /** The body's tokenizer. */
@@ -2417,6 +2443,24 @@ interface MoquiMlQwen4 {
     ): number[][];
 }
 
+/** An image as Qwen4's decoder takes it. */
+interface MoquiMlQwen4Image {
+    /** Its identity: two images of a size have the same tokens, so nothing is found by the tokens alone. */
+    readonly hash: string;
+    readonly rows: number;
+    readonly cols: number;
+    /** The image tokens it takes in a prompt: `rows * cols`. */
+    readonly tokens: number;
+    /** A turn of about `ms` at encoding it (all of it with none given): whether it is encoded. */
+    run(ms?: number): boolean;
+}
+
+/** Where a prompt's images are: each one's first token, its place in the prompt's ids. */
+type MoquiMlQwen4ImageSpans = { start: number; image: MoquiMlQwen4Image }[];
+
+/** An image a context holds: its place in the context's tokens, its size in tokens and its identity. */
+type MoquiMlQwen4HeldImage = { start: number; rows: number; cols: number; hash: string };
+
 /** A sequence of a Qwen4 model: the tokens run, and the one decided after them. */
 interface MoquiMlQwen4Context {
     /** The tokens run. */
@@ -2429,10 +2473,26 @@ interface MoquiMlQwen4Context {
     readonly stats: { steps: number; drafted: number; accepted: number };
     /** The queued prompt's tokens not run yet. */
     readonly queued: number;
-    /** Runs tokens after the context's (what is queued first). */
-    prefill(ids: ArrayLike<number>): void;
-    /** Queues tokens after the context's: a prompt its steps run a piece at a time. */
-    queue(ids: ArrayLike<number>): void;
+    /** The images among `tokens`; with them, what the context holds. */
+    readonly images: MoquiMlQwen4HeldImage[];
+    /** Whether its prompt was dropped inside an image: nothing goes on from it. */
+    readonly inside_image: boolean;
+    /**
+     * Runs tokens after the context's (what is queued first), `images` among them. Refuses an image token that is no
+     * image's, and an image whose tokens are not there.
+     */
+    prefill(ids: ArrayLike<number>, images?: MoquiMlQwen4ImageSpans): void;
+    /** Queues tokens after the context's, as `prefill` takes them: a prompt its steps run a piece at a time. */
+    queue(ids: ArrayLike<number>, images?: MoquiMlQwen4ImageSpans): void;
+    /** Throws what `queue` would of a whole prompt, before its first piece is queued. */
+    check(ids: ArrayLike<number>, images?: MoquiMlQwen4ImageSpans): void;
+    /**
+     * How many of its `tokens` the prompt `ids` with `images` starts with, images and all, never a part of one. The
+     * prompt goes on from the context when that is all of them.
+     */
+    common(ids: ArrayLike<number>, images?: MoquiMlQwen4ImageSpans): number;
+    /** Lets go of its states and its hold on the caches; it takes no token after. */
+    dispose(): void;
     /** Drops the queued tokens (a call stopped in its prompt). */
     drop_queued(): void;
     /** Decides the next tokens: one, or the kept drafts and the token after them. */
@@ -2452,6 +2512,10 @@ interface MoquiMlQwen4Context {
 /** A Qwen4 context parked in host memory. */
 interface MoquiMlQwen4Parked {
     readonly tokens: number[];
+    /** The images among them. */
+    readonly images: MoquiMlQwen4HeldImage[];
+    /** As its context's `common`. */
+    common(ids: ArrayLike<number>, images?: MoquiMlQwen4ImageSpans): number;
     readonly pending: number | null;
     readonly length: number;
     /** Host bytes of its own: its states, pending pairs and logits. */

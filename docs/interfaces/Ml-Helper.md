@@ -75,7 +75,7 @@ break one. The supervisor reads the helper's output as bytes (`Framing::Bytes`) 
   2. Otherwise the server answers `welcome` with the version agreed (the highest both speak), which the helper checks is
   one of its own, then `configure`. A helper whose version or revision is not the server's (one left from another
   build) is used all the same; the server logs a warning naming both builds and how to rebuild it, once a process.
-- **The versions are 1 to 4** (each side speaks each). A new device or engine name reads (kept as it came, passed
+- **The versions are 1 to 5** (each side speaks each). A new device or engine name reads (kept as it came, passed
   over by a server that does not know it); a changed message or a changed meaning is a new version. Fields and messages
   added within version 1 (H-6: `ask_place`/`placed` and its `note`, a device's `bf16`, an admission refusal's `gpu`;
   `placed`'s `plan`) are optional on both sides. **Version 2** (H-7, plans/archive/ML-Helper.md H7) added a device's
@@ -90,7 +90,10 @@ break one. The supervisor reads the helper's output as bytes (`Framing::Bytes`) 
   Vulkan GPU is the only GPU, kept in the kernel cache's `device-probe.json`). The server waits for that status (as long
   as for the hello) before it takes the helper as ready, and takes `beats_cpu` into the hello's devices, so its
   placement takes the integrated GPU where the helper's `auto` does. Welcomed to version 3 or earlier, the helper says
-  no such status and the server does not wait for one.
+  no such status and the server does not wait for one. **Version 5** is a helper that takes the images of a chat
+  request ([Images](#images)). To one welcomed to version 4 or earlier the server sends none: it says so to the caller,
+  naming the helper's build and `./moq build`, and text goes on as before: the server's scripts ask for what is new before
+  they use it.
 
 ## Calls
 
@@ -153,6 +156,28 @@ the header's `blob`. Past 64 MiB (a whole transcription's input reaches 115 MB) 
 directory, the runtime's `tmp/ml-helper` (made 0700): written without following a link, read only from that
 directory, and removed by the reader whether it reads the message or refuses it, and by the sender when the frame was
 not written.
+
+## Images
+
+A chat's `call` may have images (`moqui_ml_proto::image`). Their files cross as they are, one after another in the
+frame's payload, with each one's length in the header's `blob` (kind `bytes`), never as base64 in the JSON. A message's
+content is then a list of parts, `{"type": "text", "text"}` and `{"type": "image", "image": n}`, `n` the image's place in
+the request.
+
+- **Limits**, in that one module for the server, the helper's API, the frame's reader and the vision tower: 100 images a
+  request, 20 MiB each and 23 MiB together, checked by both sides before anything is decoded; 64 megapixels and 30,000
+  pixels a side, checked from the file's header before its pixels are. As base64, 23 MiB is what a body of 32 MiB holds,
+  the most a chat's may be to the helper's API; through the server's gateway a body is at most 16 MiB, about 11 MiB of images.
+- **Nothing is an image by its shape.** Before a script runs, a part that is an image or has one must name a file of its
+  own request by a whole number, and what a request's options call `images` is dropped. A script's own image is a host
+  object that no JSON makes.
+- **The waiting.** Images are read and encoded on their model's thread, one at a time and in turns with the steps of the
+  other calls, and a stop is looked at between turns. A call's deadline runs by the clock meanwhile
+  ([Built-In-Models, Images](../ai/Built-In-Models.md#images) says how long that is, and what a tower on the CPU refuses).
+- **A bad image is its request's fault.** It is decoded in the helper's sandbox. One that does not
+  read is answered as invalid, saying which it is; the calls beside it go on.
+- **Its tokens** are the engine's own rule, which the server counts a window by too (`image::tokens`): about one for
+  each 32 by 32 pixels, 8 to 2,116 an image. A 1920 by 1080 screenshot is 2,040.
 
 ## Errors and the end
 
@@ -237,7 +262,7 @@ moqui-ml-helper serve --listen 0.0.0.0:8090 --models /srv/models --model qwen3-4
   | Route | Mode | |
   | --- | --- | --- |
   | `GET /v1/models`, `GET /v1/models/{id}` | any | a chat model's `context_length` once its script's `info` said it |
-  | `POST /v1/chat/completions`, `POST /v1/responses` | chat | whole or streamed, as the gateway's chat on the built-in engine; the request's effort gives the model its options for that level ([A server on a remote helper](#a-server-on-a-remote-helper)), else thinks at medium or more, none asked none; the output limit the request's, else 1,024, at most the script's context |
+  | `POST /v1/chat/completions`, `POST /v1/responses` | chat | whole or streamed, as the gateway's chat on the built-in engine; the request's effort gives the model its options for that level ([A server on a remote helper](#a-server-on-a-remote-helper)), else thinks at medium or more, none asked none; the output limit the request's, else 1,024, at most the script's context; images as below |
   | `POST /v1/embeddings` | embed | text input, `float` or `base64`, `dimensions` only the model's own |
   | `POST /v1/audio/transcriptions` | stt | a `multipart/form-data` form, WAV or Ogg Opus, at most 10 minutes |
   | `POST /v1/audio/speech` | tts | `wav` (the default) and `opus` whole, `pcm` streamed as it is spoken |
@@ -274,7 +299,12 @@ moqui-ml-helper serve --listen 0.0.0.0:8090 --models /srv/models --model qwen3-4
 
   There is no cap per address on connections past the key: a server calling from one address uses as many as its
   calls.
-- **Limits** (`src/api/mod.rs` `Limits`): moqui-ml-api's bounds on every route; a JSON body at most 8 MiB and a
+- **Images**: an `image_url` part (Chat Completions) or an `input_image` (Responses), in a user's message or a tool's
+  result, for a model whose vision file is here ([Standalone](#standalone)). The image is in the request, as a `data:`
+  URL of a PNG, JPEG, GIF or WebP in base64. Nothing is fetched and no file is read: another URL is a 400
+  `unsupported_image_url`, and one that does not read a 400 `invalid_image`. [Images](#images) has the limits.
+- **Limits** (`src/api/mod.rs` `Limits`): moqui-ml-api's bounds on every route; a JSON body at most 8 MiB (a chat's 32
+  MiB where a model served sees images) and a
   transcription's audio 10 MiB (413 past either, by `Content-Length` before a byte is read); a pending connection's
   first request that passes its key within 10 s (its TLS handshake within that, and within 10 s itself); each request's
   head within 30 s, which also closes a keep-alive connection idle that long; its body within 120 s (408). A client

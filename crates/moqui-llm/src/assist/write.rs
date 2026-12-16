@@ -184,7 +184,7 @@ pub(crate) fn off_items(user_id: &str) -> Vec<String> {
 }
 
 /// The tail of a message sent from `state`'s page now, with the skills that may fit it when the conversation's frozen
-/// catalog does not list them (plan 7.5, answered question 7).
+/// catalog does not list them (plan 7.5, answered question 7). `answers`: the tab answers for its page (the `page` tool).
 pub(crate) fn tail_of(
     caller: &Caller,
     state: Option<&DrawerState>,
@@ -192,6 +192,7 @@ pub(crate) fn tail_of(
     conversation_id: Option<&str>,
     text: &str,
     surface: Surface,
+    answers: bool,
 ) -> String {
     let locale = moqui_core::l10n::locale();
     let mut spec = state
@@ -216,6 +217,10 @@ pub(crate) fn tail_of(
     spec.skills = skills::tail_skills(&caller.facade, &index, conversation_id, text);
     if crate::run::narrow::narrows(surface) {
         spec.off = off_items(&caller.user_id);
+    }
+    if answers {
+        let path = spec.page.as_ref().map(|(path, _)| path.as_str());
+        spec.sees = crate::sees::line(&caller.factory, &caller.user_id, path);
     }
     build_tail(&spec)
 }
@@ -408,6 +413,7 @@ pub(super) fn turn(caller: &Caller, params: &Params) -> Answer {
         conversation_id.as_deref(),
         &text,
         surface,
+        !super::page::turn_caps(params, surface).is_empty(),
     );
     if let Some(web) = web {
         tail.push_str(&web);
@@ -623,6 +629,7 @@ pub(super) fn retry(caller: &Caller, params: &Params) -> Answer {
             Some(&conversation_id),
             &text,
             surface,
+            !super::page::turn_caps(params, surface).is_empty(),
         )),
         None => stored["tail"].as_str().map(str::to_string),
     };

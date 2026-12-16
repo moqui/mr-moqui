@@ -711,7 +711,7 @@ dependencies = [
 [[package]]
 name = "candle-core"
 version = "0.11.1"
-source = "git+https://github.com/moqui/candle?rev=b014f5c13e1d3007c92954700520f4378df5e494#b014f5c13e1d3007c92954700520f4378df5e494"
+source = "git+https://github.com/moqui/candle?rev=ba749e047f918b4f56a65fe975a7a2e3cc3cd3c1#ba749e047f918b4f56a65fe975a7a2e3cc3cd3c1"
 dependencies = [
  "accelerate-src",
  "ash",
@@ -746,7 +746,7 @@ dependencies = [
 [[package]]
 name = "candle-kernels"
 version = "0.11.1"
-source = "git+https://github.com/moqui/candle?rev=b014f5c13e1d3007c92954700520f4378df5e494#b014f5c13e1d3007c92954700520f4378df5e494"
+source = "git+https://github.com/moqui/candle?rev=ba749e047f918b4f56a65fe975a7a2e3cc3cd3c1#ba749e047f918b4f56a65fe975a7a2e3cc3cd3c1"
 dependencies = [
  "cudaforge",
 ]
@@ -754,7 +754,7 @@ dependencies = [
 [[package]]
 name = "candle-metal-kernels"
 version = "0.11.1"
-source = "git+https://github.com/moqui/candle?rev=b014f5c13e1d3007c92954700520f4378df5e494#b014f5c13e1d3007c92954700520f4378df5e494"
+source = "git+https://github.com/moqui/candle?rev=ba749e047f918b4f56a65fe975a7a2e3cc3cd3c1#ba749e047f918b4f56a65fe975a7a2e3cc3cd3c1"
 dependencies = [
  "block2",
  "half",
@@ -769,7 +769,7 @@ dependencies = [
 [[package]]
 name = "candle-nn"
 version = "0.11.1"
-source = "git+https://github.com/moqui/candle?rev=b014f5c13e1d3007c92954700520f4378df5e494#b014f5c13e1d3007c92954700520f4378df5e494"
+source = "git+https://github.com/moqui/candle?rev=ba749e047f918b4f56a65fe975a7a2e3cc3cd3c1#ba749e047f918b4f56a65fe975a7a2e3cc3cd3c1"
 dependencies = [
  "accelerate-src",
  "candle-core",
@@ -788,7 +788,7 @@ dependencies = [
 [[package]]
 name = "candle-vulkan-kernels"
 version = "0.11.1"
-source = "git+https://github.com/moqui/candle?rev=b014f5c13e1d3007c92954700520f4378df5e494#b014f5c13e1d3007c92954700520f4378df5e494"
+source = "git+https://github.com/moqui/candle?rev=ba749e047f918b4f56a65fe975a7a2e3cc3cd3c1#ba749e047f918b4f56a65fe975a7a2e3cc3cd3c1"
 
 [[package]]
 name = "castaway"
@@ -5923,6 +5923,7 @@ dependencies = [
  "bytemuck",
  "candle-core",
  "candle-nn",
+ "image",
  "memmap2",
  "minijinja",
  "minijinja-contrib",

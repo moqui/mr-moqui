@@ -646,6 +646,7 @@ impl DbStore {
 
     /// Delete those of `ids` stamped before `cutoff` (milliseconds), in one transaction. How many were deleted.
     pub(crate) fn delete_unreferenced(&self, ids: &[ObjectId], cutoff: i64) -> Result<u64, Error> {
+        moqui_core::entity::fence::check_write("moqui.resource.GitObject", "delete")?;
         let _rows = super::rows_guard();
         if ids.is_empty() {
             return Ok(0);
@@ -671,6 +672,7 @@ impl DbStore {
 
     /// Store the object `id` as `rewrite`: the same content, which the caller checked.
     pub(crate) fn rewrite(&self, id: ObjectId, rewrite: Rewrite) -> Result<(), Error> {
+        moqui_core::entity::fence::check_write("moqui.resource.GitObject", "update")?;
         let _rows = super::rows_guard();
         let (storage, base, depth, delta_size, data) = match rewrite {
             Rewrite::Whole { data } => (Storage::Zlib, None, 0, None, data),
@@ -978,6 +980,7 @@ impl DbStore {
 
     /// Insert `chunk`, base before delta, and freshen the old rows of the objects already stored. How many were new.
     fn insert_chunk(&self, chunk: Vec<NewRow>, statements: &Statements) -> Result<usize, Error> {
+        moqui_core::entity::fence::check_write("moqui.resource.GitObject", "create")?;
         if chunk.is_empty() {
             return Ok(0);
         }

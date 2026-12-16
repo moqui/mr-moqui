@@ -16,6 +16,8 @@
 //! no answer (an error, a timeout, a refusal, a used-up quota, text that does not fit the schema). Nothing here approves
 //! for want of an answer.
 
+use std::collections::BTreeSet;
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use moqui_core::context::ExecutionContextFactory;
@@ -25,9 +27,10 @@ use moqui_lib::object::Value;
 use serde_json::{json, Value as Json};
 
 use super::shown::{self, Shown};
-use super::{act_of, passed, Act};
+use super::{act_of, Act};
 use crate::approval::ApprovalRequest;
 use crate::conf::ReasoningLevel;
+use crate::provider::classify::ErrorClass;
 use crate::provider::{self, CallOptions, Finish, ModelRequest, Recorder, Reply};
 use crate::registry::{Registry, Target, Verdict as Can, Want};
 use crate::run::context::TurnContext;
@@ -38,6 +41,10 @@ use crate::{decimal_of, int_of};
 
 /// The feature whose binding gives the classifier's model, and whose calls are its line in the usage.
 pub const FEATURE: &str = "auto-approve";
+/// A reason of fewer words says nothing.
+const REASON_WORDS: usize = 3;
+/// What the user reads when the model that judges gave none.
+const NO_REASON: &str = "the model that judges gave no reason";
 /// The most characters of the rule and of the reason that are kept.
 const RULE_CHARS: usize = 100;
 const REASON_CHARS: usize = 400;
@@ -169,7 +176,6 @@ fn classify(
         tracing::error!("{error}");
         "its policy is not there".to_string()
     })?;
-    passed::may_judge(factory, &target, reasoning, &policy)?;
     let shown = Shown {
         place: shown::place(ctx, conf.auto_approve.environment.as_deref()),
         messages: quietly(|| shown::messages(facade, &run, keys)).map_err(unread)?,
@@ -198,7 +204,7 @@ fn classify(
         options.length_retry = false;
         options.quota = Some("agent");
         options.recorder = Some(Recorder { llm: &llm, facade });
-        provider::call(&target, &asked, &mut options)
+        call(&target, &mut asked, &mut options)
     };
     spend(ctx, facade, &run, &reply);
     if ctx.cancel.is_canceled() && reply.finish != Finish::Stop {
@@ -217,6 +223,34 @@ pub(crate) fn fit(facade: &EntityFacade, target: &Target, asked: &mut ModelReque
     if cannot {
         asked.response_schema = None;
     }
+}
+
+/// The models, by endpoint and name, that refused a request for its schema in this process.
+static NO_SCHEMA: Mutex<BTreeSet<(String, String)>> = Mutex::new(BTreeSet::new());
+
+/// Ask the model of `target`. One that refuses the request with its schema is asked again without, as the policy tells the
+/// form too, and from then on at once so: many models behind a router take none, and nothing said so before.
+pub(crate) fn call(target: &Target, asked: &mut ModelRequest, options: &mut CallOptions<'_>) -> Reply {
+    let key = (target.endpoint.id.clone(), target.model.name.clone());
+    if moqui_lib::sync::lock(&NO_SCHEMA).contains(&key) {
+        asked.response_schema = None;
+    }
+    let refused = |reply: &Reply| {
+        reply
+            .finish
+            .error()
+            .is_some_and(|error| error.class == ErrorClass::BadRequest)
+    };
+    let reply = provider::call(target, asked, options);
+    if asked.response_schema.is_none() || !refused(&reply) {
+        return reply;
+    }
+    asked.response_schema = None;
+    let again = provider::call(target, asked, options);
+    if !refused(&again) {
+        moqui_lib::sync::lock(&NO_SCHEMA).insert(key);
+    }
+    again
 }
 
 /// The verdict of a whole answer, checked ([`read`]).
@@ -265,6 +299,20 @@ pub(crate) fn target(
     };
     let (top, its_agent) = manager.as_ref().map_or((run, agent), |(run, agent)| (run, agent));
     let local = keeps_local(registry, agent) || keeps_local(registry, its_agent);
+    resolve(registry, its_agent, top.tier, local)
+}
+
+/// The model that judges for a conversation of `agent` at the `tier` its user picked, and its reasoning level.
+///
+/// # Errors
+///
+/// Why there is none.
+pub(crate) fn resolve(
+    registry: &Registry,
+    agent: &AgentDef,
+    tier: Option<crate::conf::Tier>,
+    local: bool,
+) -> Result<(Target, ReasoningLevel), String> {
     let bound = registry.bindings.contains_key(FEATURE);
     let found = if bound {
         registry.resolve(&Want {
@@ -274,10 +322,10 @@ pub(crate) fn target(
         })
     } else {
         // an unbound feature with no tier is an error to the registry, so the fallback is here
-        target_of_agent(registry, its_agent, top.tier)
+        target_of_agent(registry, agent, tier)
     };
     let mut target = found.map_err(|error| {
-        tracing::error!("Auto-approve has no model to judge with: {error}");
+        tracing::warn!("Auto-approve has no model to judge with: {error}");
         "there is no model to judge it".to_string()
     })?;
     if local && !target.endpoint.local {
@@ -306,10 +354,12 @@ pub fn read(text: &str) -> Result<Verdict, String> {
     provider::check_schema(&answer, &shown::schema().schema).map_err(|_| wrong())?;
     let said = |key: &str, most: usize| crate::prompt::one_line(answer[key].as_str().unwrap_or_default(), most);
     let decision = Decision::parse(answer["decision"].as_str().unwrap_or_default()).ok_or_else(wrong)?;
-    let mut reason = said("reason", REASON_CHARS);
-    if reason.is_empty() {
-        reason = said("effect", REASON_CHARS);
-    }
+    // a model at low reasoning may leave a placeholder ("x"): the user then reads what says most, or that none was given
+    let reason = ["reason", "effect", "rule"]
+        .into_iter()
+        .map(|key| said(key, REASON_CHARS))
+        .find(|text| text.split_whitespace().count() >= REASON_WORDS)
+        .unwrap_or_else(|| NO_REASON.to_string());
     let mut verdict = Verdict {
         decision,
         rule: said("rule", RULE_CHARS),

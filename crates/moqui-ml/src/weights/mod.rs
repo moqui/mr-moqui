@@ -50,6 +50,7 @@ use crate::error::{Error, OpContext, Result};
 use crate::ops::linear::LinearWeight;
 use crate::tensor::{DType, Device, Tensor};
 
+pub(crate) use cache::file_sha256;
 pub use cache::{cached_count, Verify};
 #[cfg(test)]
 pub(crate) use cache::{is_cached, reads};

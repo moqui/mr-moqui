@@ -149,6 +149,23 @@ along with this software (see the LICENSE.md file). If not, see
             </xs:attribute>
             <xs:attribute name="no-tx-cache" type="boolean" default="false"><xs:annotation><xs:documentation>
                 If true and a TransactionCache is active flush and remove it before calling the service.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="outside-effect"><xs:annotation><xs:documentation>
+                What the service does outside the database: writes or removes files (resource), runs a program or changes
+                what the server runs, such as its conf, a listener or a component (process), calls another system
+                (remote-call), changes a database other than through the entity facade (sql), or sends mail or prints. It is refused, before it runs, where nothing may be changed: an
+                agent's read tools and screen renders, a preview of proposed text, a picture of a page, an act of Assist's in
+                the user's page, and a try in the sim, which holds changes to the database only. A service whose own code
+                does such a thing in Rust declares it. One that writes through the Resource Facade, the mail or the HTTP
+                tools need not, as those refuse themselves. MR Moqui only; Java Moqui ignores it.</xs:documentation></xs:annotation>
+                <xs:simpleType><xs:restriction base="xs:token">
+                    <xs:enumeration value="resource"/>
+                    <xs:enumeration value="process"/>
+                    <xs:enumeration value="remote-call"/>
+                    <xs:enumeration value="sql"/>
+                    <xs:enumeration value="mail"/>
+                    <xs:enumeration value="print"/>
+                </xs:restriction></xs:simpleType>
+            </xs:attribute>
             <xs:attribute name="read-only" type="boolean" default="false"><xs:annotation><xs:documentation>
                 The service writes nothing and sends nothing: it only reads, and may set values in the user's context. A
                 server-static screen may call it in its always-actions and pre-actions, which the form request runs

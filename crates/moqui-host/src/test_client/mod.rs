@@ -123,6 +123,9 @@ pub struct ClientArgs {
     pub headed: bool,
     /// `--offline`: run only specs with `server: false`, and do not check or start a server.
     pub offline: bool,
+    /// `--with-parent`: end when standard input closes, which the process that started this one holds (Dev Assist's
+    /// `run_specs`).
+    pub with_parent: bool,
     /// `--video`: record each spec's pages into `<out>/video/<Spec>.webm`, with `<Spec>.timeline.json`.
     pub video: bool,
     /// A request's limit when its own `timeout` does not set one, in seconds: 60 when not given (`moqui test-load
@@ -251,6 +254,7 @@ pub fn parse_client_args(args: &[String]) -> Result<ClientArgs, Error> {
             "--chromium" => parsed.chromium = Some(value("--chromium")?),
             "--headed" => parsed.headed = true,
             "--offline" => parsed.offline = true,
+            "--with-parent" => parsed.with_parent = true,
             "--video" => parsed.video = true,
             other if other.starts_with("--") => {
                 return Err(Error::new(format!(
@@ -297,7 +301,58 @@ pub fn dispatch_test_client(args: &[String]) -> Result<(), Error> {
     };
     // Console only: no log file is attached, so `runtime/log/moqui.log` is never opened.
     crate::logging::install_with_console(Some(console));
+    stop_on_signals(parsed.with_parent, parsed.out.clone());
     run(&parsed, &mut |line| println!("{line}"))
+}
+
+/// Ctrl-C or SIGTERM ends the run and its browsers, each in a process group of its own that the signal does not reach, and
+/// removes the directories where its servers say they are ready. A server that `--serve` started stops when this process is
+/// gone. With `with_parent` the end of the process that started this one ends it too, and the files in `out`, which that one
+/// would have read, go.
+fn stop_on_signals(with_parent: bool, out: Option<PathBuf>) {
+    async fn signaled() -> std::io::Result<i32> {
+        #[cfg(unix)]
+        {
+            let mut terminate = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
+            tokio::select! {
+                pressed = tokio::signal::ctrl_c() => pressed.map(|()| 130),
+                _ = terminate.recv() => Ok(143),
+            }
+        }
+        #[cfg(not(unix))]
+        tokio::signal::ctrl_c().await.map(|()| 130)
+    }
+    fn leave(status: i32) -> ! {
+        // first: once its browser is gone the run ends on its own, maybe before this is done
+        serve::remove_ready_dirs();
+        cdp::kill_open();
+        std::process::exit(status);
+    }
+    if with_parent {
+        crate::test_cmd::when_parent_is_gone(move || {
+            serve::remove_ready_dirs();
+            cdp::kill_open();
+            if let Some(out) = out {
+                let _ = std::fs::remove_dir_all(out);
+            }
+            leave(143)
+        });
+    }
+    let watched = std::thread::Builder::new()
+        .name("moqui-test-client-signals".to_string())
+        .spawn(|| {
+            let ended = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .and_then(|runtime| runtime.block_on(signaled()));
+            match ended {
+                Ok(status) => leave(status),
+                Err(err) => tracing::warn!("Not watching for signals, an interrupted run may leave its browser: {err}"),
+            }
+        });
+    if let Err(err) = watched {
+        tracing::warn!("Not watching for signals, an interrupted run may leave its browser: {err}");
+    }
 }
 
 /// Run the client specs `args` selects, each line of the report to `print`. Logging is the caller's.

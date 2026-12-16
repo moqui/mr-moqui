@@ -65,6 +65,7 @@ is its publisher's own at a pinned revision: no mirror, no conversion, no script
 | `settings` | A JSON object: the `conf` the script's `load(weights, conf)` gets. One script serves a family with different settings. |
 | `repository`, `revision` | The Hugging Face repository and a 40-hex commit (never a branch). A file's URL is then `https://huggingface.co/<repository>/resolve/<revision>/<path>`. |
 | `files` | Each file's `path` (relative to the model's directory, the repository's own path), `sha256` (lower case hex), `size` in bytes, and `url` when it is not made from the repository (https only). Only safetensors, GGUF and JSON or text files of at most 64 MiB (`.json`, `.txt`, `.jinja`, `.md`, `.model`, `.tiktoken`); a pickle (`.bin`, `.pth`, `.pt`, `.ckpt`, `.pkl`) is code and is refused. A weight file may say how its script loads it, for the memory need: `only` (the tensors under a name prefix: Qwen3-TTS's codec decoder), `quantize: false` (loaded dense, without the settings' `quantize`), and where its dtype is not `ec.ml.load`'s own rule (the dtype asked, else f32 on a CPU and the file's own on a GPU, f32 for bf16 on a GPU without it): `dtype` (always that: Qwen3-TTS's codec at `f32`), `dtype_instead` (a dtype asked and the one loaded: `{"f16": "f32"}`) and `dtype_on` (with none asked, on a device class: `{"vulkan-integrated": "f32"}`; the classes are `cpu`, `cuda`, `metal`, `vulkan` and `vulkan-integrated`). |
+| `vision` | For `chat`, optional: the model's vision tower, one GGUF given as a file of `files` is. The model answers text without it and sees images with it. No download of the model takes it along; it is asked for by itself ([Images](#images)). |
 | `licence` | `code` and `weights`, both required, shown before a download. |
 | `attribution` | The credit the licence asks for, shown in System and in the app's notices. |
 | `notice` | A publisher's request shown with the model (Kyutai's on its voices). |
@@ -282,6 +283,43 @@ GGUF's load, time to the first token of a 500-token prompt, prefill and decode t
 Speed is measured in a release build (`--release`):
 the dev profile builds gemm with debug assertions, which make its matmul about eight times slower.
 
+## Images
+
+A chat model sees images with a vision tower, a second, smaller model that turns an image into tokens of the prompt. The
+Qwen4 entries have one (`vision`: Unsloth's `mmproj-F16.gguf`, 0.9 GB, 0.84 GiB loaded). It is optional:
+Vision file on System's Built-in page, `moqui models fetch <id> --vision` or a standalone helper's `pull <id> --vision`
+downloads it, and nothing else does. The `vision` setting on the model's Set up page turns images off with the file here.
+
+- **Which images.** PNG, JPEG, GIF (the first picture) and WebP, in a user's message and in a tool's result, from the
+  assistant, `ec.llm` and the gateway. [The helper's protocol](../interfaces/Ml-Helper.md#images) has their limits. An
+  image takes about a token for each 32 by 32 pixels, at most 2,116; a larger one is scaled down to that.
+- **Where the tower goes.** The plan places the model first, as it does without a tower, then the tower in what that
+  leaves: kept on the second GPU, else on the first, where 1.6 GiB is free (its weights and the largest image); else in
+  RAM, copied to the GPU for each image; else on the CPU, where a large image takes about half a minute. The plan's line
+  on the Set up page, `info`'s `vision` and the log say which.
+- **What it costs text.** Nothing while the tower has room of its own: on two GPUs of 16 GB UD-Q4_K_XL answers at 114 tokens
+  a second with the tower, before and after an image, as without it, and no layer moves. On one such GPU, which the model
+  fills, it answers at 70 until the first image, which moves the experts of two layers to RAM (a larger one may move more):
+  58 from then on, until the model loads again. The log says so when it happens.
+- **What it costs the others.** Images are read and encoded one at a time on the model's own thread, in turns of about a
+  tenth of a second with the other callers' steps between them, so their replies go on, slower meanwhile: beside ten
+  1920 by 1080 images, which took 31 s, another's reply on two GPUs came at 11 pieces a second and stood still for 1.5 s at
+  the longest. Two waits are longer. Where the tower runs on the CPU a turn is one of its 27 parts, up to a second for a large image. Where it is
+  copied to a full GPU for each image, the image is done in one turn of 1 to 4 seconds. A stopped call ends at its next
+  turn.
+- **The time a call has** is by the clock from its start, its wait for the others' turns with it: the deadline the server
+  gives each call, 120 seconds for the API of a helper. A call whose images would take a tower on the CPU longer than that
+  (26 seconds each for a 1920 by 1080 screenshot on the reference box) is refused as it starts, saying so.
+- **When a model does not see.** The Images column and the model's `vision` probe say why: its vision file is not here or
+  its setting is off; its helper is of an older build; the file came while calls ran on the loaded model, which takes it as
+  soon as no call runs; or the file did not load, and the log says why. A damaged vision file never stops text: the model
+  loads without it.
+- **An image again.** A conversation's next turn goes on from what is kept, so its earlier images are not encoded again.
+  Two images are the same only when their pixels are: a conversation never goes on from another picture of the same size.
+- **In memory.** An image's embeddings wait in RAM (up to 17 MB each) and go up with the piece of the prompt that has
+  them, within the working area the plan keeps; they are let go when the prompt has run.
+- **A model added from disk** sees with an `mmproj*.gguf` beside its files.
+
 ## Performance
 
 Measured on an M1 Pro (6 performance cores, 32 GB) in release builds, one model per process
@@ -459,7 +497,9 @@ one shared load). A session's runtime holds every load
 its script made until the runtime is dropped, so a script may keep the layers it built and drop the state dict: what
 the layers use stays the cache's one copy, and another session's `load` of the same files finds it (a load of files
 since changed takes the old one's place). A load is freed when the runtime of the last session holding it is dropped
-(idle unload, unload, shutdown, a failed reset or load), and the memory returns.
+(idle unload, unload, shutdown, a failed reset or load), and the memory returns: the session's thread waits for the
+GPUs as it ends, since CUDA's driver keeps freed memory in its pool, taken by every reading, until the GPU is next
+waited for. An unload answers, and a load in an unloaded model's place begins, once that is done.
 
 The session's interface is messages: open (model, mode, options), a request, chunks back and the response on the
 request's own channel, and stop. The options given at open are every call's defaults under its own. A pending request
@@ -912,6 +952,7 @@ server reads them):
 | --- | --- |
 | `moqui models list` | Each catalog model: mode, size, state (present, partial, missing), licence; each family with its variants' devices and what a binding of it would open here with nothing loaded (on the GPU the helper `ml@helper` chooses reports, the helper started to ask it, so a Mac's CPU helper reports Metal; else the CPU); then the store's directories no catalog lists. |
 | `moqui models fetch <id>` | Shows the licence, attribution and any notice, then downloads with its progress; resumes a stopped download. Refused while `ml@download` is `never`. |
+| `moqui models fetch <id> --vision` | Downloads the model's vision file alone, with which it sees images ([Images](#images)). `list` shows it under its model with its size and state. |
 | `moqui models verify [--remove] [<id>]` | Checks the files of one model, or of every model with files here, by size and SHA-256, and reports what does not match; nothing is changed. With `--remove` a file that does not match is removed. |
 | `moqui models remove <id>` | Removes the model's directory. |
 | `moqui models hardware [--json]` | The hardware report below, with the hello of the helper `ml@helper` chooses (started to read it). |
@@ -957,6 +998,8 @@ System › LLM and Agents › Models › Built-in (`tools/screen/System/Llm/Mode
   the model downloads.
 - **Download** starts the engine's background fetch (the path `ml@download` `auto` uses), whatever `ml@download` but
   `never`; a failed one is forgotten and tried at once. Refresh the page to see its progress.
+- **Vision file**, on a chat model that can see and is downloaded without it, shows the file's size and what it changes,
+  and downloads it alone. The Images column says whether the model sees.
 - **Remove** unloads the model and deletes a catalog model's files (its settings stay; in its own files location only
   the files whose SHA-256 is the catalog's, naming any left); it is refused while the model downloads. For a model added
   from disk it deletes its rows (`LlmLocalModel`, its `LlmModel` rows on the local endpoint and their

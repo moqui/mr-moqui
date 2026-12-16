@@ -715,7 +715,7 @@ along with this software (see the LICENSE.md file). If not, see
     </service>
 
     <service verb="lookup" noun="BridgeNumber" type="rust" location="moqui_core::service::chat_bridge::lookup_bridge_number"
-            allow-remote="false" transaction="ignore">
+            allow-remote="false" transaction="ignore" outside-effect="remote-call">
         <description>Internal (SmsSpamServices judge#SmsText, plans/archive/Comms-Messaging.md §18.3 phase 11): what the provider of
             bridge chatBridgeId knows of phoneNumber, through its adapter's number lookup (Twilio Lookup v2's line type; a
             paid request, asked only when the spam filter's lookup is on): lineType (the provider's name: mobile, landline,
@@ -1150,7 +1150,7 @@ along with this software (see the LICENSE.md file). If not, see
     </service>
 
     <service verb="send" noun="BridgeTyping" type="rust" location="moqui_core::service::chat_bridge::provider::send_bridge_typing"
-            allow-remote="false" transaction="ignore">
+            allow-remote="false" transaction="ignore" outside-effect="remote-call">
         <description>Internal (ChatServices.signal#Typing, asynchronously; plans/archive/Comms-Messaging.md §18.3 phase 13): show the
             other side of each outbound bridge of room chatRoomId that a user of ours is typing, where the network has a
             typing indicator (business RCS: ChatBridgeAdapter::typing). At most once in 15 seconds for a room on this node;
@@ -1167,7 +1167,7 @@ along with this software (see the LICENSE.md file). If not, see
     </service>
 
     <service verb="send" noun="BridgeRead" type="rust" location="moqui_core::service::chat_bridge::provider::send_bridge_read"
-            allow-remote="false" transaction="ignore">
+            allow-remote="false" transaction="ignore" outside-effect="remote-call">
         <description>Internal (ChatServices.mark#Read, asynchronously; plans/archive/Comms-Messaging2.md §1): user userId read room
             chatRoomId up to eventSeq; each outbound bridge of the room whose network takes a business's read receipts (Sinch's
             RCS: ChatBridgeAdapter::read) is told that the latest message from the other side was read, only when eventSeq
@@ -1187,7 +1187,7 @@ along with this software (see the LICENSE.md file). If not, see
     </service>
 
     <service verb="clean" noun="ProviderContent" type="rust" location="moqui_core::service::chat_bridge::provider::clean_provider_content"
-            allow-remote="false" transaction="ignore">
+            allow-remote="false" transaction="ignore" outside-effect="remote-call">
         <description>Internal (the delivery worker, once a day): delete the contents adapters made at their networks for sends
             (ChatBridgeDelivery.providerContentId: a Twilio Content resource) still named on deliveries made more than 2 days
             before nowMillis (a receipt that never came), each through its adapter; one that fails is logged and kept for
@@ -1200,7 +1200,7 @@ along with this software (see the LICENSE.md file). If not, see
     </service>
 
     <service verb="send" noun="BridgeDirect" type="rust" location="moqui_core::service::chat_bridge::web::send_bridge_direct"
-            allow-remote="false" transaction="ignore">
+            allow-remote="false" transaction="ignore" outside-effect="remote-call">
         <description>Internal (SmsServices.send#SmsMessage): one message straight to a bridge's adapter, to externalRoomId,
             outside any room: no delivery row, no retry, nothing kept. The caller has checked what the network's rules need.
             rich (plans/archive/Comms-Messaging2.md §1): a text with buttons or a card, as send#Rich takes it, checked by
@@ -1227,7 +1227,7 @@ along with this software (see the LICENSE.md file). If not, see
     </service>
 
     <service verb="run" noun="BridgeDeliveries" type="rust" location="moqui_core::service::chat_bridge::run_bridge_deliveries"
-            allow-remote="false" transaction="ignore">
+            allow-remote="false" transaction="ignore" outside-effect="remote-call">
         <description>Internal: one round of the delivery worker now (at nowMillis: a test's clock): start the bridges, work the
             waiting input, send what is due. Out: sent, failed, retried, waiting.</description>
         <in-parameters><parameter name="nowMillis" type="Long"/></in-parameters>

@@ -1950,7 +1950,11 @@ fn chat_on_gpu() {
     let generate = |messages: Value, options: Value| -> (String, Value) {
         let started = Instant::now();
         let mut pieces = String::new();
-        for event in session.send(Request::Generate { messages, options }) {
+        for event in session.send(Request::Generate {
+            messages,
+            options,
+            images: Vec::new(),
+        }) {
             match event {
                 Event::Chunk(Chunk::Token { token }) => pieces.push_str(token.as_str().expect("a text piece")),
                 Event::Chunk(other) => panic!("a chunk {other:?}"),
@@ -2196,6 +2200,7 @@ return {{load, info, generate, reset}}
     for event in session.send(Request::Generate {
         messages: json!([]),
         options: json!({}),
+        images: Vec::new(),
     }) {
         match event {
             Event::Done(Ok(Response::Generated { result, .. })) => text = result["text"].as_str().map(String::from),
@@ -2286,6 +2291,7 @@ fn serves_sessions_together_on_gpu() {
     let ask = |i: usize| Request::Generate {
         messages: json!([{"role": "user", "content": format!("Write a paragraph about {}.", topics[i % 8].0)}]),
         options: json!({"temperature": 0, "max_tokens": 160, "cache": format!("topic-{i}")}),
+        images: Vec::new(),
     };
     let reply = |r: Result<Response, _>| -> Value {
         match r {
@@ -2395,6 +2401,7 @@ fn long_prompt_beside_a_reply_on_gpu() {
     let ask = |content: String, max_tokens: usize, cache: Option<&str>| Request::Generate {
         messages: json!([{"role": "user", "content": content}]),
         options: json!({"temperature": 0, "max_tokens": max_tokens, "cache": cache}),
+        images: Vec::new(),
     };
     let long_ask = || {
         ask(

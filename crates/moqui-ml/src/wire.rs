@@ -236,7 +236,15 @@ impl From<Request> for w::Request {
             Request::Voices => w::Request::Voices,
             Request::Speak { text, voice, rate } => w::Request::Speak { text, voice, rate },
             Request::Info => w::Request::Info,
-            Request::Generate { messages, options } => w::Request::Generate { messages, options },
+            Request::Generate {
+                messages,
+                options,
+                images,
+            } => w::Request::Generate {
+                messages,
+                options,
+                images,
+            },
         }
     }
 }
@@ -265,7 +273,15 @@ impl From<w::Request> for Request {
             w::Request::Voices => Request::Voices,
             w::Request::Speak { text, voice, rate } => Request::Speak { text, voice, rate },
             w::Request::Info => Request::Info,
-            w::Request::Generate { messages, options } => Request::Generate { messages, options },
+            w::Request::Generate {
+                messages,
+                options,
+                images,
+            } => Request::Generate {
+                messages,
+                options,
+                images,
+            },
         }
     }
 }

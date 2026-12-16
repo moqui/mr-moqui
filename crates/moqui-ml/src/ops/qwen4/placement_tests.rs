@@ -464,3 +464,82 @@ fn the_working_area_holds_a_chunk_and_each_contexts_step_beside_it() {
     assert_eq!(at(512, 1) - at(0, 1), WORK_PER_TOKEN * (512 + rows));
     assert_eq!(at(512, 4) - at(512, 1), WORK_PER_TOKEN * 3 * rows);
 }
+
+/// A tower of a quarter of a GiB: 1.0 with the largest image.
+fn seeing(config: PlacementConfig) -> PlacementConfig {
+    PlacementConfig {
+        vision: Some(VisionSizes { weights: GIB / 4 }),
+        ..config
+    }
+}
+
+fn vision_place(plan: &Plan) -> &VisionPlace {
+    &plan.vision.as_ref().expect("a tower").0
+}
+
+#[test]
+fn the_vision_tower_takes_only_what_the_decoder_leaves() {
+    let two = seeing(PlacementConfig {
+        second_device: Some("cuda:1".to_string()),
+        ..config(GIB * 7 / 2 + RUNTIME)
+    });
+    let plan = |config: &PlacementConfig, second| {
+        let text = Plan::split(config, &sizes(), None, Some(second)).unwrap();
+        let both = text.clone().with_vision(config, &sizes(), false);
+        // the decoder is where it was
+        assert_eq!(
+            (both.second_layers, both.cpu_expert_layers, both.contexts),
+            (text.second_layers, text.cpu_expert_layers, text.contexts)
+        );
+        both
+    };
+    // the second GPU has room beside its layers
+    let kept = plan(&two, 5 * GIB);
+    assert_eq!(*vision_place(&kept), VisionPlace::Kept("cuda:1".to_string()));
+    assert!(
+        kept.describe().ends_with("; the vision tower on cuda:1 (0.2 GiB)"),
+        "{}",
+        kept.describe()
+    );
+    // it does not, nor the device: in RAM, and copied to the device
+    let copied = plan(&two, GIB * 7 / 2);
+    assert!(
+        matches!(vision_place(&copied), VisionPlace::Copied { device, .. } if *device == two.device),
+        "{copied:?}"
+    );
+    // a device with room to spare keeps it
+    let roomy = seeing(config(8 * GIB));
+    let plan = Plan::new(&roomy, &sizes(), None)
+        .unwrap()
+        .with_vision(&roomy, &sizes(), false);
+    assert_eq!(*vision_place(&plan), VisionPlace::Kept(roomy.device.clone()));
+}
+
+#[test]
+fn an_image_on_a_full_gpu_moves_the_layers_it_needs_and_the_plan_says_so() {
+    // every expert on the device and nothing to spare: the room comes of the first two layers'
+    let full = seeing(PlacementConfig {
+        reserve: 0,
+        ..config(6 * GIB + RUNTIME)
+    });
+    let plan = Plan::new(&full, &sizes(), None)
+        .unwrap()
+        .with_vision(&full, &sizes(), false);
+    assert!(
+        matches!(vision_place(&plan), VisionPlace::Copied { moves: 2, .. }),
+        "{plan:?}"
+    );
+    assert!(
+        plan.describe().contains("moves the experts of 2 layers to RAM"),
+        "{}",
+        plan.describe()
+    );
+    // a GPU that shares the RAM has nowhere to copy from, and a model on the CPU no GPU
+    let shared = Plan::new(&full, &sizes(), None)
+        .unwrap()
+        .with_vision(&full, &sizes(), true);
+    assert_eq!(*vision_place(&shared), VisionPlace::Cpu);
+    // no tower, no word of one
+    let blind = Plan::new(&config(8 * GIB), &sizes(), None).unwrap();
+    assert!(blind.vision_text().is_none() && !blind.describe().contains("vision"));
+}

@@ -3,8 +3,8 @@
 /*
  * Auto-approve in the drawer (moqui.assist.auto; docs/ai/Assist.md "Auto-approve" is the contract), the mode in which a
  * classifier approves, asks or denies each write:
- *   - what it is, said in a dialog the first time it is chosen on this device (by the chip, its menu, the keys, /mode or a plan's
- *     Approve, auto-approve);
+ *   - what it is, which model judges and how that did in our test, said in a dialog the first time it is chosen on this device (by
+ *     the chip, its menu, the keys, /mode or a plan's Approve, auto-approve), and again for another model;
  *   - the line under a step (m-assist-step-auto): a small "auto" mark with the reason on one it let through, the reason and
  *     Allow once on one it denied. A card it asks with shows the reason itself (m-assist-card);
  *   - the notice when its denials put the conversation back in Manual;
@@ -41,12 +41,38 @@
     const SEEN = "moqui.assist.autoSeen";
     const storage = () => { try { return root.localStorage || null; } catch (err) { return null; } };
     const PASTES = 50;
+    const JUDGES = 20;
+    const JUDGE_ICONS = { passed: "sym_o_verified", failed: "sym_o_warning", earlier: "sym_o_history", untested: "sym_o_help", none: "sym_o_block" };
 
     const auto = {
         // ---- the first use ----
 
-        seen() { const store = storage(); try { return !!store && store.getItem(SEEN) === "1"; } catch (err) { return false; } },
-        markSeen() { const store = storage(); try { if (store) store.setItem(SEEN, "1"); } catch (err) { /* asked again */ } },
+        // The model that judges here, by the agent and the tier the user picked: {modelId, name, state, short, text}, the words the
+        // server's. Any model may judge; the state (passed, failed, earlier, untested, none) only tells how well.
+        judge() {
+            const agent = modes.agent() || {};
+            const tier = S().tier;
+            return (tier && agent.judgeByTier && agent.judgeByTier[tier]) || agent.judge || null;
+        },
+        judgeIcon(judge) { return JUDGE_ICONS[judge && judge.state] || JUDGE_ICONS.untested; },
+        // the judges the user was told of on this device
+        told() {
+            const store = storage();
+            try { const told = JSON.parse((store && store.getItem(SEEN)) || "[]"); return Array.isArray(told) ? told : []; } catch (err) { return []; }
+        },
+        judgeId() { const judge = auto.judge(); return (judge && judge.modelId) || "-"; },
+        seen() { return auto.told().indexOf(auto.judgeId()) >= 0; },
+        markSeen() {
+            const store = storage();
+            const told = auto.told().filter((id) => id !== auto.judgeId()).concat(auto.judgeId()).slice(-JUDGES);
+            try { if (store) store.setItem(SEEN, JSON.stringify(told)); } catch (err) { /* asked again */ }
+        },
+        // another tier, so maybe another judge, in a conversation that is in the mode: said now, and Manual when they would rather not
+        tierPicked() {
+            if (modes.now() !== "auto" || auto.seen()) return;
+            const convo = S().convo;
+            auto.explain(() => {}, () => { if (S().convo === convo) modes.choose("manual"); });
+        },
         // Says what it is before the first use: `go` on the user's yes, `not` on anything else. Where no dialog can be shown it goes on.
         explain(go, not) {
             const vm = moqui.webrootVue;
@@ -55,7 +81,9 @@
             const labels = assist.namedLabels();
             const esc = (text) => String(text).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
             const items = [labels.autoRuns, labels.autoAsksOn, labels.autoDenies, labels.autoWords].map((text) => "<li>" + esc(text) + "</li>").join("");
-            open({ title: esc(labels.autoTitle), html: true, message: "<div data-assist-auto-intro>" + esc(labels.autoIntro) + "<ul>" + items + "</ul>" + esc(labels.autoLimits) + "</div>",
+            const judge = auto.judge();
+            const judged = judge ? '<p data-assist-auto-judge="' + esc(judge.state) + '">' + esc(judge.text) + ".</p>" : "";
+            open({ title: esc(labels.autoTitle), html: true, message: "<div data-assist-auto-intro>" + esc(labels.autoIntro) + "<ul>" + items + "</ul>" + judged + esc(labels.autoLimits) + "</div>",
                 ok: { label: labels.autoTurnOn, color: "primary", unelevated: true, noCaps: true }, cancel: { label: labels.cancel, flat: true, noCaps: true } })
                 .onOk(() => { auto.markSeen(); go(); }).onCancel(() => { if (not) not(); });
         },

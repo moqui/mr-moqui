@@ -39,7 +39,7 @@ pub(crate) const SCRIPT: &str = include_str!("bridge.js");
 
 /// The permissions of the node's origin: the app commands of `build.rs` (`allow-` and the command with `-` for `_`),
 /// and the notification plugin's permission check, which its `window.Notification` stand-in asks on every page.
-const PERMISSIONS: [&str; 15] = [
+const PERMISSIONS: [&str; 16] = [
     "allow-notify",
     "allow-notify-clear",
     "allow-set-counts",
@@ -52,6 +52,7 @@ const PERMISSIONS: [&str; 15] = [
     "allow-capture-overlay",
     "allow-capture-ink",
     "allow-capture-overlay-close",
+    "allow-capture-page",
     "allow-call-state",
     "allow-call-status",
     "notification:allow-is-permission-granted",
@@ -114,6 +115,7 @@ pub(crate) fn setup(builder: tauri::Builder) -> tauri::Builder {
             crate::capture::capture_overlay,
             crate::capture::capture_ink,
             crate::capture::capture_overlay_close,
+            capture_page,
             crate::splash::restart_node,
             crate::splash::node_unlock_shown,
             crate::splash::node_unlock_answer,
@@ -496,6 +498,43 @@ pub(crate) fn secure_screen(app: AppHandle, webview: Webview, reason: String, on
         return false;
     }
     held && SCREEN_PROTECTION
+}
+
+/// A picture of the asking page's own webview as it shows now, for Assist (js/WebrootAssistPicture.js, which covers what is
+/// kept from AI first): the visible part of the page, or `clip` of it in the page's own CSS pixels. No prompt, as the page
+/// can read all it shows; never another page's, another window's or the screen's. Out: `{type, data}`, base64. Refused
+/// while the window's screen protection is held ([`secure_screen`]): what it protects is in no picture.
+#[tauri::command(async)]
+pub(crate) fn capture_page(
+    app: AppHandle,
+    webview: Webview,
+    clip: Option<serde_json::Value>,
+) -> Result<serde_json::Value, String> {
+    let held = moqui_lib::sync::lock(&app.state::<Bridge>().secured)
+        .get(webview.window().label())
+        .is_some_and(|reasons| !reasons.is_empty());
+    if held {
+        return Err("The window is kept out of pictures now".to_string());
+    }
+    let mut params = serde_json::json!({ "format": "png", "fromSurface": true });
+    if let Some(clip) = clip.as_ref().filter(|clip| !clip.is_null()) {
+        params["clip"] = page_clip(clip).ok_or("Not a part of the window")?;
+    }
+    let made = crate::browser::fill::page_devtools(&app, webview)?.call("Page.captureScreenshot", params)?;
+    let data = made["data"].as_str().ok_or("The page made no picture")?;
+    Ok(serde_json::json!({ "type": "image/png", "data": data }))
+}
+
+/// `clip` as DevTools takes it: a place and a size in the page, each a plain number, at most 50,000.
+pub(crate) fn page_clip(clip: &serde_json::Value) -> Option<serde_json::Value> {
+    let number = |key: &str| {
+        clip[key]
+            .as_f64()
+            .filter(|value| value.is_finite() && (0.0..=50_000.0).contains(value))
+    };
+    let (x, y, width, height) = (number("x")?, number("y")?, number("width")?, number("height")?);
+    (width >= 1.0 && height >= 1.0)
+        .then(|| serde_json::json!({ "x": x, "y": y, "width": width, "height": height, "scale": 1 }))
 }
 
 /// `reason` held or let go in `reasons`; whether any reason holds the protection now.

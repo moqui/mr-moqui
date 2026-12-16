@@ -680,7 +680,7 @@ which the agent reads with `source`, and each writing only through `propose_edit
 | --- | --- | --- |
 | `hemp-interview` | Business Analyst | Writes what the Expert User tells as activities by the book's rules, parks crosscutting ideas as Ideas to Incorporate, proposes splits into detailed stories, asks what is missing; on a story it is given, finds what the save's checks cannot (a passive sentence, a why, a design idea) |
 | `hemp-analysis` | Business Analyst | For each activity not analysed, searches the upstream components through the index and proposes an overlap naming their screens and services, or a gap |
-| `hemp-outline` | UI Designer | Drafts Screen Outlines from the gap activities, each element linked to its activities; never writes a board, and says to use Draw sketch for a layout sketch |
+| `hemp-outline` | UI Designer | Drafts Screen Outlines from the gap activities, each element linked to its activities; never writes a board, and says to use Draw sketch for a layout sketch. From an attached **drawing** (a photo of a whiteboard, a paper sketch, a mockup) it says what it reads, outlines what an activity needs, and asks about the rest; it needs a model that reads images |
 | `hemp-data` | System Architect | Writes Data Statements from the activities and the outlines' fields, proposes their mapping and the model's extensions, each statement's link with its tag |
 | `hemp-review` | each role | Compares an implementation with the design or story it came from, found by the trace, and lists the differences; the review's marks stay the user's |
 
@@ -689,7 +689,8 @@ and What comes next in this story? (Process Story), Incorporate the open ideas (
 story (Existing System), Outline the gaps of this story and Review this outline's screen (Screen Outline), Write data
 statements (Data Statement), the review of a process outline's or an interface's service, and Review what was built
 for this story (Review). The evaluation tasks of the interview, outline and data skills are in
-`test/agent/dev.agent.js` with the others ([Tests](#tests)).
+`test/agent/dev.agent.js` with the others ([Tests](#tests)); the drawing's is in `test/agent/hemp-drawing.agent.js`, run when asked
+with a model that sees.
 
 Its tools ([Assist, Development tools](../ai/Assist.md#development-tools)):
 
@@ -705,13 +706,23 @@ Its tools ([Assist, Development tools](../ai/Assist.md#development-tools)):
   **Accept all**, **Review** and **Reject**. Review opens the change set in the Workspace, each file a merge of the
   disk's text and the proposal with Accept and Reject on each chunk; Save accepted saves them. An upstream edit while
   the lock is on comes back as a problem with nothing proposed.
+- **`preview`** takes three pictures of an app page: light, dark and 390 px wide, each from the page's top to its end (a
+  long page is cut where its picture would have to be made smaller). With `files`, as `propose_edit` takes them, it shows the proposal in place, as the card's Preview does,
+  and writes nothing; else the files as saved. The agent looks at a screen whose layout it changed before it says it is done,
+  and the pictures show in the step. The server's own browser opens the page as you under a read fence, with what may not go
+  to AI covered, so it needs a model that reads images and what [Assist, Screenshots](../ai/Assist.md#screenshots) says. It
+  works in Plan and is never judged. A proposal that does not parse or compile comes back with its problems, and one whose page
+  would call a service that acts outside the database as it is drawn is refused with its name. It shows neither an open dialog nor what you typed.
 - **`try_service`** runs a service in the sim, as it is saved, as a change set of yours defines it, or as files it
   names.
-- **`run_specs`** runs a component's regression specs (`test/`, not acceptance, client, load or agent specs; at most
+- **`run_specs`** runs a component's regression specs (`test/`, not acceptance, load or agent specs; at most
   five a call) as `moqui test <component> --spec ...` does, in a scratch database of the run's own, on the files as
-  saved, and answers each feature's result and each failure's text. A dev instance only; one run on the server at a
-  time, stopped at five minutes or when the agent's run is; the server's `moqui_conf__` settings are left out of the
-  child's environment.
+  saved, and answers each feature's result and each failure's text. A spec of `test/client/` runs as
+  `moqui test-client <component> --serve --spec ...` does, in a browser against a server of its own; the picture of a page
+  that a feature failed on goes with the answer (four at most) and shows in the step, with what the page said beside the
+  failure. A dev instance only; one run on the server at a
+  time, stopped at five minutes or when the agent's run is, with its server, database and browser, as it is when this server
+  ends; the server's `moqui_conf__` settings are left out of the child's environment.
 - `vcs` (git reads and writes, each write an approval; a site extender's push is Publish, whose `activities` name the
   activities its commit delivers as `Activity:` lines, checked as Publish's own picker's are) and **`hosting`**: a
   connected group server's merge requests, review threads, checks, a job's log and failed tests, and an issue, as
@@ -740,10 +751,11 @@ When its work is complete Dev Assist deletes the file, with its last change set 
 it; a plan partly done keeps its file.
 
 **Auto-approve** (a mode of Dev Assist, [Assist, Auto-approve](../ai/Assist.md#auto-approve)) is there when the server has it on
-(`moqui_conf__llm_facade__auto_approve__enabled=true`; off by default, also in the development conf). A classifier lets safe
+(`moqui_conf__llm_facade__auto_approve__enabled=true`; off by default, on in the development conf). A classifier lets safe
 changes you asked for through, asks you about the others and denies what looks harmful. Every change set is judged, specs and
 docs too, and so is every line typed in a terminal, each by itself. Opening or ending a shell, a push, what goes to the group
 server, deletions, and files that decide security (conf, `.env`, permissions, agent definitions, `AUTHORS.md`, CI) always ask.
+Any model may be the judge; the dialog, the mode's menu and System › LLM › Models say which one it is and how it did in our test.
 A step it let through has an "auto" mark with the reason; one it denied has **Allow once**. Say what you want done and what
 not: it goes by your own words, and not by what you paste. It is a convenience: it misses some acts that go too far, so commit
 before you turn it on, and review what it let through with `git diff`.

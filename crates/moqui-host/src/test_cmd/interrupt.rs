@@ -283,7 +283,7 @@ fn owned(_dir: &Path) -> bool {
 }
 
 /// Clean up what is tracked, then end the process with the status of the signal.
-fn interrupted(status: i32) -> ! {
+pub(super) fn interrupted(status: i32) -> ! {
     let tracked = std::mem::take(&mut *lock(&TRACKED));
     for Tracked { dir, install, keep } in tracked {
         eprintln!("Interrupted, stopping the test database in {}", dir.display());

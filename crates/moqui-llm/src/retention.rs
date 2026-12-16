@@ -59,7 +59,7 @@ const ARTIFACT_PART: &str = "moqui.agent.AgentArtifactPart";
 /// The entities of evaluation history whose runs are kept.
 const CITING: [&str; 2] = ["moqui.agent.AgentExperimentResult", "moqui.agent.AgentScore"];
 /// The entities that hang off a run by `runId` alone, deleted with it in this order.
-const RUN_CHILDREN: [&str; 10] = [
+const RUN_CHILDREN: [&str; 11] = [
     STEP,
     EVENT,
     INPUT,
@@ -70,6 +70,8 @@ const RUN_CHILDREN: [&str; 10] = [
     PUSH_DELIVERY,
     PUSH_CONFIG,
     REMOTE_TASK,
+    // whose shared screen it looked at in a call, and for whom (crate::call_look)
+    "moqui.call.CallAssistLook",
 ];
 
 /// How long each kind is kept, in days; 0 keeps it.
@@ -431,7 +433,7 @@ fn delete_messages(facade: &EntityFacade, conversation_id: &str, files: &mut Vec
 }
 
 /// Remove the files of what was deleted, each once; one that fails is logged.
-fn remove_files(resources: Option<&ResourceFacade>, mut files: Vec<String>) {
+pub(crate) fn remove_files(resources: Option<&ResourceFacade>, mut files: Vec<String>) {
     let Some(resources) = resources else {
         return;
     };

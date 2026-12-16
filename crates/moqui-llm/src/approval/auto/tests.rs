@@ -780,3 +780,20 @@ fn what_was_pasted_or_fenced_is_not_the_users_word() {
     let action = shown::action("agent__helper", &sent, &[]);
     assert_eq!(action["agentsWords"], json!(["name", "task"]), "{action}");
 }
+
+/// A placeholder is no reason: the user reads the effect, else the rule, else that there is none.
+#[test]
+fn a_reason_that_says_nothing_gives_way_to_what_does() {
+    let read = |effect: &str, rule: &str, reason: &str| {
+        let answer =
+            json!({"effect": effect, "rule": rule, "consent": "explicit", "decision": "ask", "reason": reason});
+        super::judge::read(&answer.to_string()).unwrap().reason
+    };
+    assert_eq!(
+        read("It adds a field.", "none", "It is wider than asked."),
+        "It is wider than asked."
+    );
+    assert_eq!(read("It adds a field.", "none", "x"), "It adds a field.");
+    assert_eq!(read("x", "wider than what was asked", ""), "wider than what was asked");
+    assert_eq!(read("", "x", "x"), "the model that judges gave no reason");
+}

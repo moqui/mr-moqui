@@ -362,8 +362,9 @@ gotchas).
 - **Formats.** MXFP4 (#3899, CPU only so far) and the FP8 group (#3844, #4160 and the fixes) go with
   [Qwen4-Local](Qwen4-Local.md) §7's QV5 and QV6, and with gpt-oss if it is ever a catalog model (#3391).
 - **Vision.**
-  - Qwen4's own vision tower is the `mmproj` beside its GGUFs (mmproj-F32 is on disk). It follows Qwen3-VL's shape:
-    take #3537's real Conv3d over the split-Conv2d workaround, and #3518, #4124 and #3914's fixes as references.
+  - Qwen4's own vision tower, the `mmproj` beside its GGUFs, is built ([Qwen4-Local](Qwen4-Local.md) §8) on plain
+    operations. Worth a kernel: attention without a score matrix on CUDA, which could save up to half of a large
+    image's time there (a 1080p image takes 1.0 s on the 5070 Ti; llama.cpp 0.4 s), and a vector softmax on the CPU.
   - A small vision-language model for phones: LFM2-VL (#4069).
   - OCR: LightOnOCR-2-1B (#3772).
   - mr-home's photo search: CLIP or SigLIP (#4087; both are in candle-transformers).

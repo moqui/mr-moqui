@@ -138,7 +138,7 @@ pub const VISITOR_COOKIE_NAME: &str = "moqui.visitor";
 
 const HTTP_SESSION: &str = "moqui.server.HttpSession";
 const VISITOR: &str = "moqui.server.Visitor";
-const VISIT: &str = "moqui.server.Visit";
+pub(super) const VISIT: &str = "moqui.server.Visit";
 const USER_ACCOUNT: &str = "moqui.security.UserAccount";
 const SAVED: &str = "moqui.saved.parameters";
 const ERROR_PARAMETERS: &str = "moqui.error.parameters";
@@ -1335,9 +1335,92 @@ pub fn set_session_attribute_json(name: &str, value: Option<Json>) {
 }
 
 /// The session attribute that marks a presenter's web session (plans/archive/Assist-Presenter.md §2.3): `content:<id>`
-/// for the content tab, whose every request runs in the read fence, `call:<id>` for the call tab. Only
+/// for the content tab, whose every request runs in the read fence, `call:<id>` for the call tab, and
+/// `picture:<thru>:<id>` for the browser that takes a picture of a page as its user ([`picture_mark`]). Only
 /// [`set_presenter_mark`] sets it: the attribute setters app code reaches leave it alone.
 pub const PRESENTER_MARK: &str = "moqui.presenter";
+
+/// How long the web session of a picture may be used, from when its key was made: a turn to wait for and the page
+/// in several looks take over a minute at the most (`moqui-host`'s `browser_worker/picture.rs`), and one whose browser or
+/// server crashed leaves a session that ends by itself.
+const PICTURE_MILLIS: i64 = 90_000;
+
+/// The mark of the web session that takes the picture `id` of a page as its user (docs/ai/Assist.md, "Screenshots"): its
+/// requests run in the read fence, with what the user turned off for agents withheld, and are refused past the time in it.
+#[must_use]
+pub fn picture_mark(id: &str) -> String {
+    format!("picture:{}:{id}", now_millis() + PICTURE_MILLIS)
+}
+
+/// Whether `mark` is a [`picture_mark`].
+pub(crate) fn is_picture(mark: &str) -> bool {
+    mark.starts_with("picture:")
+}
+
+/// Whether `mark` is of a [`picture_mark`] past its time.
+pub(crate) fn picture_over(mark: &str) -> bool {
+    mark.strip_prefix("picture:").is_some_and(|rest| {
+        let thru = rest.split(':').next().and_then(|thru| thru.parse::<i64>().ok());
+        thru.is_none_or(|thru| thru <= now_millis())
+    })
+}
+
+/// Whether a session with `mark` only reads: a presenter's content tab, and a picture of a page. Its screen requests run
+/// in the read fence, and what checks the session cookie outside them refuses it.
+#[must_use]
+pub fn mark_only_reads(mark: &str) -> bool {
+    mark.starts_with("content:") || is_picture(mark)
+}
+
+/// End the web sessions of `user_id` that have `mark`, as [`end_user_sessions`] ends them, and the sign-in key made for
+/// it when it was not taken; how many sessions were ended.
+///
+/// # Errors
+///
+/// As [`end_user_sessions`], and when the sessions cannot be read.
+pub fn end_marked_sessions(user_id: &str, mark: &str) -> Result<usize, Error> {
+    let factory = ExecutionContext::with_current(|ec| Arc::clone(ec.factory()))
+        .ok_or_else(|| Error::new("no execution context"))?;
+    let facade = factory.entity().ok_or_else(|| Error::new("no entity facade"))?;
+    let marked = |attributes: &BTreeMap<String, Json>| {
+        attribute_text(attributes.get(PRESENTER_MARK)).is_some_and(|found| found == mark)
+    };
+    let mut visits: BTreeSet<String> = lock_sessions(&factory)
+        .sessions
+        .values()
+        .filter(|live| marked(&live.attributes))
+        .filter_map(|live| live.columns.visit_id.clone())
+        .collect();
+    let rows = {
+        let _authz = without_authz();
+        facade
+            .find("moqui.security.UserLoginKey")
+            .map_err(Error::from)?
+            .eq("userId", Value::string(user_id))
+            .eq("scope", Value::string(super::PRESENTER_KEY_SCOPE))
+            .eq("description", Value::string(mark))
+            .delete_all()
+            .map_err(Error::from)?;
+        facade
+            .find(HTTP_SESSION)
+            .map_err(Error::from)?
+            .eq("userId", Value::string(user_id))
+            .list()
+            .map_err(Error::from)?
+    };
+    let text = |row: &EntityValue, field: &str| row.get(field).and_then(Value::as_str).map(str::to_string);
+    visits.extend(
+        rows.iter()
+            .filter(|row| {
+                text(row, "attributes").is_some_and(|text| parse_attributes(&text).is_ok_and(|found| marked(&found)))
+            })
+            .filter_map(|row| text(row, "visitId")),
+    );
+    if visits.is_empty() {
+        return Ok(0);
+    }
+    end_user_sessions(user_id, Some(&visits.into_iter().collect::<Vec<_>>()))
+}
 
 /// Mark the bound web session as a presenter's ([`PRESENTER_MARK`]).
 pub fn set_presenter_mark(mark: &str) {
@@ -2500,7 +2583,7 @@ fn refresh_from_account() -> Result<(), Error> {
         .and_then(Value::as_str)
         .is_some_and(|flag| flag == "Y");
     // a logout elsewhere, or an account disabled for good or past its end date (impl-admin F4, F6): the login ends here
-    if logged_out || super::login::account_closed(&account, super::login::now_millis()) {
+    if logged_out || super::login::account_closed(&account, now_millis()) {
         clear_login();
         return Ok(());
     }

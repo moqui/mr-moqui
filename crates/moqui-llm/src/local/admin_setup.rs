@@ -171,6 +171,9 @@ pub fn plan_lines(plan: &PlanReport) -> Vec<String> {
         size_text(plan.cache),
         plan.kv_cache
     ));
+    if let Some(vision) = &plan.vision {
+        lines.push(format!("Images: {vision}"));
+    }
     lines
 }
 

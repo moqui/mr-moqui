@@ -1231,6 +1231,7 @@ fn the_runtime_registers_its_rust_services() {
         "moqui_llm::ai_task::run_summarize",
         "moqui_llm::ai_task::run_translate",
         "moqui_llm::call_assist::hear_call_assist",
+        "moqui_llm::call_look::answer_assist_look",
         "moqui_llm::chat::decide_chat_card",
         "moqui_llm::chat::decide_mesh_approval",
         "moqui_llm::chat::handle_chat_message",

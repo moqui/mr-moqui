@@ -603,6 +603,11 @@ pub(crate) fn start(
     } else {
         None
     };
+    let look = crate::call_look::offer(facade, &request.call, &request.user);
+    let mut context = context_of(request, &speaker);
+    if let Some(line) = look.line {
+        context = format!("{context} {line}");
+    }
     let client_id = format!("call:{}:{}:{}", request.call, request.leg, run::now_millis());
     let start = run::StartRequest {
         user_id: request.user.clone(),
@@ -610,7 +615,8 @@ pub(crate) fn start(
         conversation_id: conversation_id.clone(),
         surface: Surface::Chat,
         text: request.text.clone(),
-        tail: Some(context_of(request, &speaker)),
+        tail: Some(context),
+        extra_caps: look.caps,
         client_request_id: Some(client_id.clone()),
         client_message_id: Some(client_id),
         defer_submit: true,
@@ -826,6 +832,16 @@ fn floor_enter(factory: &Arc<ExecutionContextFactory>, agent_leg: &str, run_id: 
     floor_change(factory, agent_leg, |floor| floor.enter(run_id));
 }
 
+/// Says `text` on `agent_leg` in its turn, for what no answer says: what was asked in the chat of a call that people are in
+/// by phone.
+pub(crate) fn announce(factory: &Arc<ExecutionContextFactory>, agent_leg: &str, id: &str, text: &str) {
+    floor_change(factory, agent_leg, |floor| {
+        floor.enter(id);
+        floor.line(id, id.to_string(), text.to_string());
+        floor.leave(id);
+    });
+}
+
 /// "Yes?" on `agent_leg` in its turn ([`Floor::reply`]): whether it will be said (false: an answer is being said).
 fn reply(factory: &Arc<ExecutionContextFactory>, agent_leg: &str, id: &str) -> bool {
     let replied = floor_change(factory, agent_leg, |floor| {
@@ -1008,6 +1024,12 @@ impl Voice {
                 says.extend(self.line("I have put it on your screen for you to decide."));
                 says
             }
+            // heard by everyone in the call, a phone too, whose screen shows nothing
+            crate::call_look::REQUEST => {
+                let mut says = self.sentences(true);
+                says.extend(self.line("I am looking at the shared screen."));
+                says
+            }
             "run.done" => self.sentences(true),
             _ => Vec::new(),
         }
@@ -1165,4 +1187,4 @@ impl Reader for VoiceReader {
 
 #[cfg(test)]
 #[path = "call_assist_tests.rs"]
-mod tests;
+pub(crate) mod tests;

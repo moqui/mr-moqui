@@ -723,7 +723,7 @@ along with this software (see the LICENSE.md file). If not, see
     </service>
 
     <service verb="send" noun="MediaControl" type="rust" location="moqui_core::service::call_media::send_media_control"
-            authenticate="false" allow-remote="false" transaction="ignore">
+            authenticate="false" allow-remote="false" transaction="ignore" outside-effect="process">
         <description>Internal: tell the media node of a call to close a leg ({action: 'closeLeg', callSessionId, callLegId}) or
             the call ({action: 'closeRoom', callSessionId}), or a leg node (W7) to link the call's room there to the
             call's node ({action: 'link', callSessionId, originNodeId}), on the rtc-signal cluster topic to that node only,

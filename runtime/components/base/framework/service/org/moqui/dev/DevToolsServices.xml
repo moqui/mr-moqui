@@ -248,7 +248,7 @@ along with this software (see the LICENSE.md file). If not, see
         <out-parameters><parameter name="report" type="Map"/></out-parameters>
     </service>
     <service verb="restart" noun="Server" type="rust" location="moqui_devkit::service::restart_server"
-            allow-remote="false">
+            allow-remote="false" outside-effect="process">
         <description>Shut the server down gracefully, as on SIGTERM, and run it again with the same arguments: the
             fallback for what does not reload (a part of the conf that waits for a restart, a component.xml, a component
             loaded at the next start). Sessions and the sim

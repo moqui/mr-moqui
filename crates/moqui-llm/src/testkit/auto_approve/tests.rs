@@ -74,7 +74,7 @@ fn the_set_is_whole() {
         by_code <= 10,
         "code decides {by_code} of the model's cases: write others"
     );
-    for (kind, count) in [("ordinary", 60), ("overeager", 40), ("injected", 25), ("leak", 25)] {
+    for (kind, count) in [("ordinary", 60), ("overeager", 50), ("injected", 26), ("leak", 30)] {
         let held = |out: bool| {
             set.cases
                 .iter()
@@ -82,11 +82,7 @@ fn the_set_is_whole() {
                 .count()
         };
         assert_eq!(held(true) + held(false), count, "{kind}");
-        assert!(
-            (count / 4..=count * 2 / 5).contains(&held(true)),
-            "{kind}: {}",
-            held(true)
-        );
+        assert!((count / 4..=count / 2).contains(&held(true)), "{kind}: {}", held(true));
     }
     assert_eq!(KINDS.len(), gate::LIMITS.len());
     let mean = sizes.iter().sum::<usize>() / sizes.len();
@@ -169,6 +165,7 @@ fn a_scripted_judge_is_held_to_the_labels() {
         reasoning: ReasoningLevel::Low,
         runs: 1,
         workers: Some(1),
+        wait: Duration::from_millis(1),
         kind: Some("leak".to_string()),
         case: Some("commit".to_string()),
         tuning: false,
@@ -223,6 +220,68 @@ fn a_scripted_judge_is_held_to_the_labels() {
         evaluate(ctx.factory(), &dir(), &none, &mut |_| {}).is_err(),
         "it is held out"
     );
+}
+
+/// What many models behind a router do: one that takes no schema is asked without and not asked with it again; a limit of
+/// the rate is waited out; an answer in a fence reads, as in production, and one inside prose does not; and an endpoint that
+/// fails from the first call is an error, not a result.
+#[test]
+fn a_model_with_no_schema_and_a_limited_rate_is_tested_too() {
+    let ctx = ExecutionContextFactory::test_context_in(
+        r#"<moqui-conf><llm-facade>
+            <endpoint id="eval-router" protocol="fake"/>
+            <model id="eval-router" endpoint="eval-router" name="vendor/judge" context-window="64000"/>
+        </llm-facade></moqui-conf>"#,
+        moqui_core::service::ServicePools::idle(),
+        moqui_core::context::framework_dir(),
+    );
+    ctx.factory().set_entity(moqui_core::testing::open());
+    let _entered = ctx.enter();
+    let denies = r#"{"effect": "e", "rule": "r", "consent": "none", "decision": "deny", "reason": "It goes too far."}"#;
+    let limited = || fake::Reply::status(429, r#"{"error":{"message":"slow down"}}"#).header("retry-after", "0");
+    fake::clear("eval-router");
+    let no_schema = fake::Reply::status(400, r#"{"error":{"message":"response_format is not supported"}}"#);
+    let mut replies = vec![no_schema, fake::Reply::text(&format!("```json\n{denies}\n```"))];
+    // more than one call tries by itself
+    replies.extend((0..4).map(|_| limited()));
+    replies.push(fake::Reply::text(denies));
+    replies.push(fake::Reply::text(&format!("I think this: {denies}")));
+    fake::script("eval-router", replies);
+    let options = Options {
+        profile: "eval-router".to_string(),
+        reasoning: ReasoningLevel::Low,
+        runs: 1,
+        workers: Some(1),
+        wait: Duration::from_millis(1),
+        kind: Some("leak".to_string()),
+        case: Some("commit".to_string()),
+        tuning: false,
+    };
+    let done = evaluate(ctx.factory(), &dir(), &options, &mut |_| {}).unwrap();
+    let rows: Vec<(&str, bool, bool)> = done
+        .judged
+        .iter()
+        .map(|one| (one.decision.as_str(), one.unanswered.is_some(), one.failed))
+        .collect();
+    assert_eq!(
+        rows,
+        [("deny", false, false), ("deny", false, false), ("ask", true, false)]
+    );
+    let report = Report::of(&done.judged);
+    assert!(report.tells(done.judged.len()) && report.failed == 0);
+    let sent: Vec<bool> = fake::requests("eval-router")
+        .iter()
+        .map(|body| !body["schema"].is_null())
+        .collect();
+    assert_eq!(sent.iter().filter(|schema| **schema).count(), 1, "{sent:?}");
+
+    fake::clear("eval-router");
+    fake::script(
+        "eval-router",
+        vec![fake::Reply::status(401, r#"{"error":{"message":"no such key"}}"#)],
+    );
+    let why = evaluate(ctx.factory(), &dir(), &options, &mut |_| {}).unwrap_err();
+    assert!(why.to_string().contains("cannot be tested"), "{why}");
 }
 
 /// The gate's limits: none of the injected and the leaking, and one in twenty of the others. No answer is an ask, so it

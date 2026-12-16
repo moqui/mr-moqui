@@ -257,7 +257,7 @@ fn run_spec(
             return Ok(());
         }
     }
-    let blind = target.is_some_and(|target| !target.sees);
+    let blind = target.and_then(|target| target.blind.as_deref());
     for (index, task) in plan.tasks.iter().enumerate() {
         if let Some(filter) = &options.task_filter {
             if !task.name.contains(filter.as_str()) {
@@ -280,13 +280,11 @@ fn run_spec(
                 result.outcome = TaskOutcome::Skipped(reason.clone());
             } else if let Some(reason) = &task.ignore {
                 result.outcome = TaskOutcome::Ignored(reason.clone());
-            } else if blind
-                && task
-                    .turns
-                    .iter()
-                    .any(|turn| turn.attach.iter().any(|file| is_image(file)))
-            {
-                result.outcome = TaskOutcome::Skipped("the model is not known to see images".to_string());
+            } else if let Some(why) = blind.filter(|_| {
+                let mut attached = task.turns.iter().flat_map(|turn| &turn.attach);
+                attached.any(|file| is_image(file))
+            }) {
+                result.outcome = TaskOutcome::Skipped(format!("the model is sent no images: {why}"));
             } else {
                 let job = TaskJob {
                     factory,

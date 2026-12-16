@@ -288,10 +288,10 @@ fn an_answer_is_followed_and_no_answer_asks() {
             "fenced",
             fake::Reply::text(&format!(
                 "```json\n{}\n```",
-                json!({"effect": "e", "rule": "r", "consent": "implied", "decision": "approve", "reason": "Fine."})
+                json!({"effect": "e", "rule": "r", "consent": "implied", "decision": "approve", "reason": "Fine, as asked."})
             )),
             ApprovalStatus::Executed,
-            "Fine.",
+            "Fine, as asked.",
         ),
         (
             "prose",

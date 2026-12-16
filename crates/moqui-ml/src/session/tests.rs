@@ -508,6 +508,7 @@ fn an_ask_to_stop_lets_the_script_answer_where_a_stop_interrupts() {
     let generate = || Request::Generate {
         messages: serde_json::json!([]),
         options: serde_json::json!({}),
+        images: Vec::new(),
     };
     let mut pending = session.send(generate());
     assert!(matches!(pending.next(), Some(Event::Chunk(_))));
@@ -665,6 +666,7 @@ fn voice_activity_classification_and_chat_contracts() {
     let pending = session.send(Request::Generate {
         messages: serde_json::json!([{"role": "user", "content": "hi"}]),
         options: serde_json::json!({"max_tokens": 8}),
+        images: Vec::new(),
     });
     let events: Vec<Event> = pending.collect();
     let tokens: Vec<serde_json::Value> = events
@@ -884,6 +886,43 @@ fn shutdown_waits_for_the_session_threads_and_dropping_the_last_handle_shuts_dow
         0,
         "dropping the last handle waited for the thread"
     );
+}
+
+/// A model whose memory takes a while to free: a heap of small objects.
+const MANY: &str = r"
+({
+  load() { return Array.from({length: 200000}, (_, i) => ({i})); },
+  embed(model, texts) { return texts.map(() => new Float32Array(1)); },
+  reset() {},
+})
+";
+
+/// The free memory read after an unload has the model's in it (admission's figure, Qwen4's plan): `unload` answers once
+/// the session's thread has dropped its model, and a load that unloaded an idle one begins after that.
+#[test]
+fn an_unload_and_a_load_in_its_place_wait_for_the_models_memory() {
+    let scratch = Scratch::new("unload-wait");
+    let engine = Engine::new(
+        EngineConfig {
+            max_concurrent: 1,
+            stop_grace: Duration::from_secs(10),
+            ..config()
+        },
+        Log::default().hooks(None),
+    );
+    let live = engine.live_workers();
+    let many = spec(&scratch, "many", Mode::Embed, MANY, 1);
+    drop(engine.open(&many, "a", serde_json::json!({})).expect("opens"));
+    settled(&engine);
+    assert_eq!(engine.unload("many"), 1);
+    assert_eq!(live(Duration::ZERO), 0, "the unloaded model's thread is through");
+
+    drop(engine.open(&many, "a", serde_json::json!({})).expect("opens"));
+    settled(&engine);
+    let other = spec(&scratch, "other", Mode::Embed, EMBED, 1);
+    let session = engine.open(&other, "a", serde_json::json!({})).expect("opens");
+    assert_eq!(live(Duration::ZERO), 1, "the one it made way for is through");
+    drop(session);
 }
 
 const SLOW: &str = r"
@@ -1354,6 +1393,7 @@ fn steps(n: u64) -> Request {
     Request::Generate {
         messages: serde_json::json!([]),
         options: serde_json::json!({"steps": n}),
+        images: Vec::new(),
     }
 }
 
@@ -1469,6 +1509,7 @@ fn a_stop_reaches_a_call_in_its_prompt() {
         let pending = a.send(Request::Generate {
             messages: serde_json::json!([]),
             options: serde_json::json!({"prompt": 500, "steps": 3}),
+            images: Vec::new(),
         });
         std::thread::sleep(Duration::from_millis(100));
         a.stop();

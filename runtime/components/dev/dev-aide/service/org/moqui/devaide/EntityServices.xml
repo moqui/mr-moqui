@@ -49,7 +49,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="tableName"/>
         </out-parameters>
     </service>
-    <service verb="run" noun="EntityDdl" type="rust" location="dev_aide::entities::run_entity_ddl" allow-remote="false">
+    <service verb="run" noun="EntityDdl" type="rust" location="dev_aide::entities::run_entity_ddl" allow-remote="false" outside-effect="sql">
         <description>Run a planned change when confirmTable is the table's name typed back; each statement audited. The full tier.</description>
         <in-parameters>
             <parameter name="entityName" required="true"/>

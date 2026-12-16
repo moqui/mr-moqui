@@ -178,7 +178,7 @@ along with this software (see the LICENSE.md file). If not, see
     </service>
 
     <service verb="store" noun="EdgeCallAudio" type="rust" location="moqui_core::service::call_media::store_edge_call_audio"
-            allow-remote="false">
+            allow-remote="false" outside-effect="resource">
         <description>On an edge node, the queue kind callAudio: a greeting or prompt of its local node (the item's
             content), for a location under dbresource://moqui/call/voicemail/greeting/ or dbresource://moqui/call/prompt/
             (payload location), kept at the same path under dbresource://moqui/edge-node/(pairedNodeId)/, apart from
@@ -608,7 +608,7 @@ along with this software (see the LICENSE.md file). If not, see
     </service>
 
     <service verb="send" noun="SipControl" type="rust" location="moqui_core::service::call_media::send_sip_control"
-            authenticate="false" allow-remote="false" transaction="ignore">
+            authenticate="false" allow-remote="false" transaction="ignore" outside-effect="process">
         <description>Internal: tell the SIP engine of a node (instanceId) what to do: {action: 'dial', callSessionId, callLegId,
             voiceTrunkId, toNumber, fromNumber, fromName, destinationClass, emergency, callbackNumber, locationReference, userId},
             {action: 'answer' | 'hangup' | 'hold' | 'resume', callSessionId, callLegId}, {action: 'dtmf', callSessionId, callLegId,

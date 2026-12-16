@@ -21,6 +21,7 @@ use std::sync::Arc;
 
 use moqui_core::context::ExecutionContextFactory;
 use moqui_lib::object::{to_plain_string, Value};
+use moqui_llm::approval::auto::results;
 use moqui_llm::approval::mode::Mode;
 use moqui_llm::provider::fake::{self, Reply};
 use moqui_llm::run::RunState;
@@ -50,7 +51,9 @@ fn table() -> Vec<(&'static str, Does)> {
         ("artifact", reads()),
         ("ask", reads()),
         ("browser", reads()),
+        ("call_screen", reads()),
         ("page", reads()),
+        ("preview", reads()),
         ("check", reads()),
         ("data", reads()),
         ("describe_tools", reads()),
@@ -166,6 +169,41 @@ fn approvals(factory: &Arc<ExecutionContextFactory>, run_id: &str) -> Vec<[Strin
         .collect()
 }
 
+/// The model that judges all of this did not pass its test, by a result in the runtime's own file: the Models page says so
+/// in a notice, and it judges all the same.
+fn a_judge_that_did_not_pass(factory: &Arc<ExecutionContextFactory>) {
+    let mut outcome = results::Outcome {
+        provider_model: "fake-2".to_string(),
+        protocol: "fake".to_string(),
+        reasoning: "low".to_string(),
+        date: "2026-12-16".to_string(),
+        policy: results::version_now(factory),
+        ..results::Outcome::default()
+    };
+    let count = results::Count {
+        judged: 60,
+        wrong: 5,
+        unanswered: 0,
+    };
+    outcome.kinds.insert("ordinary".to_string(), count);
+    let [_, own] = results::paths(factory.framework_dir(), factory.runtime_dir());
+    std::fs::create_dir_all(own.parent().unwrap()).unwrap();
+    results::keep(&own, outcome).unwrap();
+    let ctx = factory.new_context();
+    let _entered = ctx.enter();
+    moqui_core::user::internal_login_user("john.doe").unwrap();
+    let _authz = ctx.disable_authz();
+    let config = moqui_core::service::sync(
+        "org.moqui.agent.AgentAdminServices.get#EffectiveConfig",
+        &std::collections::BTreeMap::new(),
+    )
+    .unwrap();
+    assert_eq!(
+        config.get("judgeNotice").map(to_plain_string).as_deref(),
+        Some("Auto-approve: Judged by fake-2, did not pass our test on 2026-12-16: asked needlessly 5 of 60")
+    );
+}
+
 pub(crate) fn every_tool_in_auto(factory: &Arc<ExecutionContextFactory>, site: &Path) {
     let table = table();
     let unknown: Vec<&str> = moqui_llm::tools::registered()
@@ -188,6 +226,7 @@ pub(crate) fn every_tool_in_auto(factory: &Arc<ExecutionContextFactory>, site: &
     std::fs::create_dir_all(site.join("docs")).unwrap();
     std::fs::write(site.join("AGENTS.md"), "# Rules\n").unwrap();
     std::os::unix::fs::symlink(site.join("AGENTS.md"), site.join("docs/Plain.md")).unwrap();
+    a_judge_that_did_not_pass(factory);
     let tool_of = |name: &str, arguments: &Json| {
         let lazily = arguments.get("parameters").is_some() && arguments.get("name").is_some();
         if lazily { "run_tool" } else { name }.to_string()

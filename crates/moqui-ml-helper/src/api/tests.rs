@@ -22,7 +22,7 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use moqui_ml_proto::message::{Configure, DeviceInfo};
-use moqui_ml_proto::types::{DeviceKind, EngineConfig, Mode};
+use moqui_ml_proto::types::{DeviceKind, EngineConfig, Mode, ModelSpec};
 use serde_json::{json, Value as Json};
 
 use super::{run, Config, Keys, Limits, Setup};
@@ -134,9 +134,21 @@ fn serve(
     engine: impl FnOnce(&mut EngineConfig),
     limits: impl FnOnce(&mut Limits),
 ) -> Served {
+    serve_with(name, keys, tls, engine, limits, |_| Vec::new())
+}
+
+/// [`serve`] with `more` models after its own.
+fn serve_with(
+    name: &str,
+    keys: Option<&str>,
+    tls: Option<std::sync::Arc<rustls::ServerConfig>>,
+    engine: impl FnOnce(&mut EngineConfig),
+    limits: impl FnOnce(&mut Limits),
+    more: impl FnOnce(&std::path::Path) -> Vec<ModelSpec>,
+) -> Served {
     let scratch = Scratch(scratch(&format!("api-{name}")));
     let dir = scratch.0.clone();
-    let models = vec![
+    let mut models = vec![
         spec(&dir, "chat", Mode::Chat, CHAT),
         spec(&dir, "embed", Mode::Embed, EMBED),
         spec(&dir, "stt", Mode::Stt, STT),
@@ -144,6 +156,7 @@ fn serve(
         spec(&dir, "rerank", Mode::Classify, RERANK),
         spec(&dir, "slow-load", Mode::Chat, SLOW_LOAD),
     ];
+    models.extend(more(&dir));
     let mut config = EngineConfig {
         models_location: dir.clone(),
         idle_unload_minutes: 0,
@@ -1137,4 +1150,72 @@ fn off_loopback_it_serves_only_confined() {
     // on loopback, or told to: said and served
     assert_eq!(super::confined(false, no_landlock), Ok(()));
     assert_ne!(super::EXIT_UNCONFINED, super::cli::EXIT_USAGE);
+}
+
+/// Says what images it was given, and refuses one that begins with `!` as the tower does.
+const EYES: &str = r"
+;({
+  load() { return {}; },
+  info(model) { return {context: 4096, tool_format: 'hermes'}; },
+  generate(model, messages, options, onToken) {
+    const images = options.images || [];
+    if (images.some(i => i[0] === 33)) throw new Error('image refused: image 1: not a picture');
+    if (images.some(i => i[0] === 34)) throw new Error('too many images are being read now: try again in a moment');
+    onToken(messages[0].content.map(p => p.type === 'image' ? 'image of ' + images[p.image].length : p.text).join(', '));
+    return {text: '', finish: 'stop', usage: {input: 1, output: 1}};
+  },
+})
+";
+
+/// A model with its vision file takes an image of more than a text request's size; a bad one refuses its own request
+/// with a 400, and a model without the file says what it lacks.
+#[test]
+fn an_image_goes_to_a_model_that_sees() {
+    let served = serve_with(
+        "eyes",
+        None,
+        None,
+        |_| {},
+        |limits| limits.json_body = 64 * 1024,
+        |dir| {
+            let mut eyes = spec(dir, "eyes", Mode::Chat, EYES);
+            std::fs::write(eyes.dir.join("mmproj-F16.gguf"), b"tower").unwrap();
+            eyes.files.push("mmproj-F16.gguf".to_string());
+            vec![eyes]
+        },
+    );
+    let ask = |model: &str, url: &str| {
+        let content = json!([{"type": "image_url", "image_url": {"url": url}}, {"type": "text", "text": "what is it"}]);
+        served.post(
+            "/v1/chat/completions",
+            &json!({"model": model, "messages": [{"role": "user", "content": content}]}),
+        )
+    };
+    // 90,000 bytes
+    let large = format!("data:image/png;base64,{}", "AAAA".repeat(30_000));
+    let said = ask("eyes", &large);
+    assert_eq!(said.status, 200, "{}", said.text());
+    assert_eq!(
+        said.json()["choices"][0]["message"]["content"],
+        "image of 90000, what is it"
+    );
+    for (model, url, code) in [
+        ("eyes", "data:image/png;base64,IQ==", "invalid_image"),
+        ("eyes", "data:image/png;base64,", "invalid_image"),
+        ("eyes", "https://example.com/a.png", "unsupported_image_url"),
+        ("chat", "data:image/png;base64,AAAA", "unsupported_content"),
+    ] {
+        let refused = ask(model, url);
+        assert_eq!(
+            (refused.status, &refused.json()["error"]["code"]),
+            (400, &json!(code)),
+            "{url}"
+        );
+    }
+    // no memory to read one in now: the caller may try again
+    let busy = ask("eyes", "data:image/png;base64,Ig==");
+    assert_eq!(
+        (busy.status, &busy.json()["error"]["code"]),
+        (503, &json!("model_busy"))
+    );
 }

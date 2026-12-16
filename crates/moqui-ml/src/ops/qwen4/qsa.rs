@@ -18,7 +18,9 @@
 //! - The positions are taken in blocks of `block` (4, the GGUF's `compress_ratios`). A block's key is the mean of its
 //!   positions' raw indexer keys (`k_proj` of the layer's input, 128 wide), RMS-normalized (`k_norm`) and rotated to
 //!   the block's first position; a token's query is `q_proj`'s 4 heads of 128, each normalized (`q_norm`) and rotated
-//!   to its own position. The rotation is the attention's (NeoX's over the first 64 dims).
+//!   to its own position. The rotation is the attention's (NeoX's over the first 64 dims), by an image token's three
+//!   parts too ([`super::positions`]); the blocks go by the tokens' places in the cache, so one may hold the end of a
+//!   text and the start of an image.
 //! - A token at position `p` sees the `(p + 1) / block` blocks that end at or before it. Each scores
 //!   `sum over the heads of relu(q . k) / sqrt(128)`; the token attends to the positions of its `top_k / block` (512)
 //!   best blocks and to those of its own incomplete block (the tail, up to `block - 1`).
@@ -30,6 +32,8 @@
 //! scores in one call (`qsa_scores`; a prompt's by the engine's product, a chunk of tokens at a time), and each
 //! token's best picked where the scores are (`qsa_select`: a radix select a token on CUDA).
 
+use super::positions::{Turn, Turns};
+use super::qk_norm_turn;
 use crate::error::{Error, OpContext, Result};
 use crate::ops::linear::Linear;
 use crate::tensor::{DType, Device, Tensor};
@@ -93,10 +97,10 @@ impl Indexer {
         })
     }
 
-    /// The indexer over `x` `(T, d)`, whose tokens follow the state's: the state moved on, and each token's positions
+    /// The indexer over `x` `(T, d)`, whose tokens follow the state's and turn by `turns`: the state moved on, and each token's positions
     /// to attend to `(T, n)` u32 (`u32::MAX` for none) on `x`'s device, or `None` where every token sees all of its
     /// positions. Gives too the rows a step back reads ([`IndexerState::after`]).
-    pub fn select(&self, x: &Tensor, state: &mut IndexerState) -> Result<(Option<Tensor>, Tensor)> {
+    pub fn select(&self, x: &Tensor, state: &mut IndexerState, turns: &Turns<'_>) -> Result<(Option<Tensor>, Tensor)> {
         let (t, _) = x.dims2().op(OP, &[("x", x)])?;
         let (block, dim) = (self.block, self.dim);
         let len0 = state.len;
@@ -112,16 +116,26 @@ impl Indexer {
                 .ok_or_else(|| Error::op(OP, &[("x", x)], "needs candle's tensors"))
         };
         if complete > 0 {
-            candle_nn::fused::qsa_pool(
-                &c(&rows)?,
-                &c(&state.blocks)?,
-                len0 / block,
-                complete,
-                block,
-                &c(&self.k_norm)?,
-                &c(&self.inv_freq)?,
-                eps,
-            )
+            let (rows_c, blocks, k_norm) = (c(&rows)?, c(&state.blocks)?, c(&self.k_norm)?);
+            let first = len0 / block;
+            match turns.blocks(first, complete, block, &x.device())? {
+                Turn::From(_) => candle_nn::fused::qsa_pool(
+                    &rows_c,
+                    &blocks,
+                    first,
+                    complete,
+                    block,
+                    &k_norm,
+                    &c(&self.inv_freq)?,
+                    eps,
+                ),
+                Turn::By(cos, sin) => (|| {
+                    let of_block = rows_c.narrow(0, 0, complete * block)?;
+                    let means = of_block.reshape((complete, block, dim))?.mean(1)?;
+                    let keys = norm_turn(&means, &k_norm, &on(&cos)?, &on(&sin)?, 1, eps)?;
+                    blocks.slice_set(&keys.reshape((complete, dim))?, 0, first)
+                })(),
+            }
             .map_err(|e| Error::op(OP, &[("rows", &rows), ("blocks", &state.blocks)], e))?;
         }
         state.tail = (|| {
@@ -137,14 +151,13 @@ impl Indexer {
             return Ok((None, rows));
         }
         let raw_q = self.q.forward(x)?;
-        let q = candle_nn::fused::qsa_query(
-            &c(&raw_q)?,
-            self.heads,
-            &c(&self.q_norm)?,
-            &c(&self.inv_freq)?,
-            len0,
-            eps,
-        )
+        let (raw_qc, q_norm) = (c(&raw_q)?, c(&self.q_norm)?);
+        let q = match turns.tokens(len0, t, &x.device())? {
+            Turn::From(position) => {
+                candle_nn::fused::qsa_query(&raw_qc, self.heads, &q_norm, &c(&self.inv_freq)?, position, eps)
+            }
+            Turn::By(cos, sin) => norm_turn(&raw_qc, &q_norm, &c(&cos)?, &c(&sin)?, self.heads, eps),
+        }
         .map_err(|e| Error::op(OP, &[("q", &raw_q)], e))
         .and_then(|q| Tensor::from_candle(q).op(OP, &[]))?;
         let keys = state.blocks.narrow(0, 0, seen).op(OP, &[("blocks", &state.blocks)])?;
@@ -185,6 +198,27 @@ impl Indexer {
         };
         Ok((Some(sel), rows))
     }
+}
+
+/// `t` as candle's tensor, inside a chain of candle's own.
+fn on(t: &Tensor) -> candle_core::Result<candle_core::Tensor> {
+    t.as_candle()
+        .cloned()
+        .ok_or_else(|| candle_core::Error::msg("needs candle's tensors"))
+}
+
+/// The heads of `x` `(T, heads * dim)` normalized and turned by their token's angles, `(T, heads, dim)`. The fused
+/// operation takes queries and keys together: the keys are the first head again, and not read.
+fn norm_turn(
+    x: &candle_core::Tensor,
+    norm: &candle_core::Tensor,
+    cos: &candle_core::Tensor,
+    sin: &candle_core::Tensor,
+    heads: usize,
+    eps: f32,
+) -> candle_core::Result<candle_core::Tensor> {
+    let first = x.narrow(1, 0, norm.dims1()?)?;
+    Ok(qk_norm_turn(x, &first, norm, norm, cos, sin, heads, 1, eps)?.0)
 }
 
 #[cfg(test)]

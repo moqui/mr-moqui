@@ -115,7 +115,7 @@ along with this software (see the LICENSE.md file). If not, see
         </out-parameters>
     </service>
 
-    <service verb="transcode" noun="Media" type="rust" location="moqui_host::media::services::transcode_media" transaction="ignore">
+    <service verb="transcode" noun="Media" type="rust" location="moqui_host::media::services::transcode_media" transaction="ignore" outside-effect="resource">
         <description>A file made by a preset and stored at outputLocation (an export to someone's files, a phone prompt),
             which only a caller with authorization disabled names, having checked where the file may go (a drive's quota,
             its write access). web-video is WebM (VP9, Opus) and web-audio MP3, or MP4 and M4A with media@web-format mp4
@@ -207,7 +207,7 @@ along with this software (see the LICENSE.md file). If not, see
         <out-parameters><parameter name="checks" type="List"/></out-parameters>
     </service>
 
-    <service verb="expire" noun="MediaVariants" type="rust" location="moqui_host::media::services::expire_media_variants">
+    <service verb="expire" noun="MediaVariants" type="rust" location="moqui_host::media::services::expire_media_variants" outside-effect="resource">
         <description>Remove the variants and thumbnails under media@variant-location made more than media@variant-days
             ago (made again when next asked for), their temporary names and the job directories under the helpers' roots
             (runtime/tmp/media/w*) a crash left, a day old, and the variants' folders left empty. Only the names the media
@@ -217,7 +217,7 @@ along with this software (see the LICENSE.md file). If not, see
         <out-parameters><parameter name="removedCount" type="Integer"/></out-parameters>
     </service>
 
-    <service verb="compose" noun="Recording" type="rust" location="moqui_host::media::services::compose_recording" transaction="ignore">
+    <service verb="compose" noun="Recording" type="rust" location="moqui_host::media::services::compose_recording" transaction="ignore" outside-effect="resource">
         <description>A call recording composed by the media helper (plans/archive/Media.md §2.4; Media-Helper.md, compose) and
             stored at outputLocation; only for a caller with authorization disabled, which checked the recording's access
             and where the file goes (CallRecordingServices run#RecordingExport). manifest is JSON: periods in order, each
@@ -262,7 +262,7 @@ along with this software (see the LICENSE.md file). If not, see
         </out-parameters>
     </service>
 
-    <service verb="remove" noun="MediaVariants" type="rust" location="moqui_host::media::services::remove_media_variants" transaction="ignore">
+    <service verb="remove" noun="MediaVariants" type="rust" location="moqui_host::media::services::remove_media_variants" transaction="ignore" outside-effect="resource">
         <description>Remove the variants get#MediaVariant made of a source's current version with the presets of
             presetList (web-audio and web-video by default) and their default parameters, in either web format: a call
             recording's playback variants, removed before its files are deleted. removedCount. Nothing to remove in a
@@ -276,7 +276,7 @@ along with this software (see the LICENSE.md file). If not, see
         </out-parameters>
     </service>
 
-    <service verb="drain" noun="RecordingExports" type="rust" location="moqui_host::media::services::drain_recording_exports">
+    <service verb="drain" noun="RecordingExports" type="rust" location="moqui_host::media::services::drain_recording_exports" outside-effect="resource">
         <description>Wake the call recordings' exports drain (moqui-host src/media/drain.rs), started on a thread of its
             own when it is not running: it claims the waiting exports oldest first (CallRecordingServices
             claim#RecordingExport, one running for each user) and runs each on a framework thread as its requester

@@ -565,7 +565,7 @@ Follow the style guide's archetype for each screen, as the Projects app does. In
 
 ### Text that AI may not read
 
-Assist reads the page the user has open and renders screens of its own. Mark with `ai-opt-out="true"` what no model may have,
+Assist reads and works the page the user has open and renders screens of its own. Mark with `ai-opt-out="true"` what no model may have,
 on the field, the `section` or the `screen` ([Assist, AI opt-out](../ai/Assist.md#ai-opt-out)); in a `.qvue` put
 `data-ai-opt-out="section"` on the element. The mark holds for the dialogs and menus made in it.
 
@@ -579,6 +579,12 @@ on the field, the `section` or the `screen` ([Assist, AI opt-out](../ai/Assist.m
 - Show such a secret on the page after the redirect (`ec.web.sessionAttributes`, removed as it is read), not in a message:
   an agent that makes the request reads its messages.
 - A secret the user types goes in a `password` widget, or its field has the mark.
+
+Assist acts on the lists and forms of XML screens by itself. In a `.qvue` it does no act on a control with a handler of the
+screen's, as it cannot tell a toggle from a save. `data-ai-act="view"` on the element around a control says that it only changes what
+is shown and never sends anything, `data-ai-act="view opens"` that so does all it opens
+([Assist, Acts in the page](../ai/Assist.md#acts-in-the-page)). A dialog or a find is one it may use only when the screen it
+loads reads alone: put what writes in a transition, not in the actions of a screen.
 
 ### Hygiene
 

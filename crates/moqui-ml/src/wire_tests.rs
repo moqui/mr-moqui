@@ -80,6 +80,7 @@ fn requests_round_trip() {
         Request::Generate {
             messages: json!([{"role": "system", "content": "Be brief."}]),
             options: json!({"tools": [], "seed": 18446744073709551615u64}),
+            images: Vec::new(),
         },
     ];
     for request in requests {

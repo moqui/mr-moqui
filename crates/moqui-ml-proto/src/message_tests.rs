@@ -175,9 +175,15 @@ fn calls() -> Vec<Body> {
             request: Request::Generate {
                 messages: json!([{"role": "user", "content": "hi"}]),
                 options: json!({"max_tokens": 64, "temperature": 0.7}),
+                images: Vec::new(),
             },
             timeout: None,
         },
+        call(Request::Generate {
+            messages: json!([{"role": "user", "content": [crate::image::part(0), crate::image::part(1)]}]),
+            options: json!({}),
+            images: vec![vec![0x89, b'P', 0, 255], vec![7; 3]],
+        }),
         Body::Chunk(Chunk::Frame {
             pcm: (0..1920).map(|n| (n as f32 * 0.01).sin()).collect(),
             timings: json!({"words": [{"text": "Good", "start": 0.0}]}),
@@ -539,13 +545,15 @@ fn the_handshake_refuses_versions_that_do_not_meet() {
 /// A helper of each version this side speaks is agreed with at its own, and what it does is told by the version.
 #[test]
 fn a_helper_of_an_older_version_is_agreed_with_at_its_own() {
-    assert_eq!(PROTOCOL, (1, 4));
+    assert_eq!(PROTOCOL, (1, 5));
     let current = Hello::new("0.0.1");
     assert_eq!(current.engine, EngineName::Candle);
-    assert_eq!(agree(&current), Ok(crate::READY_STATUS));
+    assert_eq!(agree(&current), Ok(crate::IMAGES));
     assert!(reads_files_locations(&current));
     // a helper of version 4 says its status once ready (plans/Candle-Vulkan.md V6); one welcomed before it does not
     assert!(says_ready_status(crate::READY_STATUS) && !says_ready_status(crate::FILES_LOCATIONS));
+    // one of version 4 takes no images
+    assert!(takes_images(crate::IMAGES) && !takes_images(crate::READY_STATUS));
     // a helper of version 2 does not read the files locations
     let two = Hello {
         protocol: (1, 2),
@@ -837,4 +845,23 @@ fn a_configure_names_candle_and_one_from_before_the_engine_choice_reads() {
     let read: ModelSpec = serde_json::from_value(old).expect("reads");
     assert_eq!(read, spec());
     assert!(serde_json::to_value(spec()).expect("JSON").get("engine").is_none());
+}
+
+/// A request's images are held to their limits before they are sent, and as they are read.
+#[test]
+fn a_chats_images_past_the_limits_are_not_sent() {
+    let request = |images| {
+        Envelope::new(Body::Call {
+            request: Request::Generate {
+                messages: json!([]),
+                options: json!({}),
+                images,
+            },
+            timeout: None,
+        })
+    };
+    let mut sent = Vec::new();
+    let many = vec![vec![1]; crate::image::MAX_IMAGES + 1];
+    assert!(write_message(&mut sent, &request(many), None).is_err() && sent.is_empty());
+    assert!(write_message(&mut sent, &request(vec![vec![1], Vec::new()]), None).is_err());
 }

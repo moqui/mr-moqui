@@ -152,12 +152,6 @@ pub fn script(endpoint_id: &str, replies: Vec<Reply>) {
     });
 }
 
-/// Whether replies were queued for the endpoint since it was last cleared, in this process: a test wrote what it says. An
-/// unscripted one follows the request, and would answer yes to anything asked of it.
-pub fn scripted(endpoint_id: &str) -> bool {
-    with_state(|state| state.scripts.contains_key(endpoint_id))
-}
-
 /// Drop the endpoint's queued replies, the bodies it was sent and the prompt in its slot.
 pub fn clear(endpoint_id: &str) {
     with_state(|state| {

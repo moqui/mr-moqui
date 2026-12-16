@@ -264,12 +264,19 @@ async fn serve(mut client: TcpStream, policy: &Policy) -> Result<(), String> {
         tracing::info!(%host, port, "presenter proxy refused: an internal address");
         return refuse(&mut client, "this name has an internal address").await;
     }
-    let Some(address) = addresses.first().copied() else {
+    if addresses.is_empty() {
         return refuse(&mut client, "this name has no address").await;
-    };
-    let mut upstream = match tokio::time::timeout(HEAD_WAIT, TcpStream::connect(address)).await {
-        Ok(Ok(stream)) => stream,
-        _ => return refuse(&mut client, "the site did not answer").await,
+    }
+    // each in turn: localhost may name ::1 first where the server listens on IPv4 alone
+    let mut upstream = None;
+    for address in addresses {
+        if let Ok(Ok(stream)) = tokio::time::timeout(HEAD_WAIT, TcpStream::connect(address)).await {
+            upstream = Some(stream);
+            break;
+        }
+    }
+    let Some(mut upstream) = upstream else {
+        return refuse(&mut client, "the site did not answer").await;
     };
     match target {
         Target::Tunnel { .. } => {

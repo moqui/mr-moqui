@@ -299,6 +299,7 @@ fn start_presenter_session(parameters: &Parameters, facade: &EntityFacade) -> Ou
         "signIn": { "path": "/presenter/signin", "key": key },
         "home": home,
         "actPreviewMs": settings.act_preview_ms,
+        "redactKeys": moqui_llm::facade(&factory).conf().content_log.redact_keys,
     });
     let worker_id = worker.worker_id.clone();
     let reply = presenter.request(&worker_id, start, START_WAIT);

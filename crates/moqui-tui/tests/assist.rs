@@ -1082,10 +1082,16 @@ fn an_answer_about_the_conversation_before_says_nothing_of_the_new_one() {
 /// step it let through has its reason, a denied one may be allowed once with `/allow`, and its stop is said.
 #[test]
 fn auto_approve_is_explained_once_and_a_denied_call_is_allowed_once() {
-    let agent = json!({"agentId": "dev", "name": "Dev Assist", "modes": ["manual", "plan", "auto"]});
+    let agent = json!({"agentId": "dev", "name": "Dev Assist", "modes": ["manual", "plan", "auto"],
+        "judge": {"modelId": "m1", "name": "judge-1", "state": "untested", "short": "not tested",
+            "text": "Judged by judge-1, not tested: how well it judges is not known"}});
     let (mut view, link, _) = asked_of(agent, "/mode auto");
     press(&mut view, Key::Enter);
     let shown = view.screen_text(100, 40);
+    assert!(
+        shown.contains("judge-1, not tested: how well it judges"),
+        "who judges: {shown}"
+    );
     assert!(
         shown.contains("Turn on Auto-approve?") && shown.contains("starts in Manual."),
         "all of it: {shown}"
@@ -1096,7 +1102,11 @@ fn auto_approve_is_explained_once_and_a_denied_call_is_allowed_once() {
     press(&mut view, Key::Enter);
     press(&mut view, Key::Right);
     press(&mut view, Key::Enter);
-    assert!(view.screen_text(100, 40).contains("Auto-approve ▸"));
+    let on = view.screen_text(140, 40);
+    assert!(
+        on.contains("Auto-approve ▸") && on.contains("judge-1: not tested"),
+        "{on}"
+    );
     let call = |seq: u64, id: &str, title: &str| {
         event(
             seq,

@@ -1,0 +1,175 @@
+/*
+ * This software is in the public domain under CC0 1.0 Universal plus a
+ * Grant of Patent License.
+ *
+ * To the extent possible under law, the author(s) have dedicated all
+ * copyright and related and neighboring rights to this software to the
+ * public domain worldwide. This software is distributed without any
+ * warranty.
+ *
+ * You should have received a copy of the CC0 Public Domain Dedication
+ * along with this software (see the LICENSE.md file). If not, see
+ * <http://creativecommons.org/publicdomain/zero/1.0/>.
+ */
+
+//! Contexts of the tiny model (tests/common/qwen4.rs): the drafting block's own rows, which no answer shows, and the
+//! bits of text.
+
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use super::*;
+use crate::ops::qwen4::positions::Images;
+use crate::ops::qwen4::vision::EncodedImage;
+use crate::ops::qwen4::Placement;
+use crate::tensor::Device;
+
+#[allow(dead_code)]
+#[path = "../../../tests/common/qwen4.rs"]
+mod tiny;
+
+struct Files(PathBuf);
+
+impl Drop for Files {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// The tiny model with its block; `sections` false for a file that names none.
+fn model(name: &str, sections: bool) -> (Files, Qwen4) {
+    let dir = std::env::temp_dir().join(format!("moqui-ml-context-{name}-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    tiny::write_body(&dir, sections);
+    let placement = Placement {
+        mtp: true,
+        ..Placement::cpu()
+    };
+    let model = Qwen4::load_on(&dir.join(tiny::FILES[0]), &dir.join(tiny::FILES[1]), &placement).unwrap();
+    (Files(dir), model)
+}
+
+fn image(model: &Qwen4, seed: u8, grid: (usize, usize)) -> Arc<EncodedImage> {
+    let n = grid.0 * grid.1 * model.d;
+    let values: Vec<f32> = (0..n).map(|i| ((i * 7 + 13 * seed as usize) as f32).sin()).collect();
+    let embeds = Tensor::from_vec(values, (grid.0 * grid.1, model.d), &Device::Cpu).unwrap();
+    Arc::new(EncodedImage::new([seed; 32], grid, embeds).unwrap())
+}
+
+/// The block's cache at the places it has read.
+fn block(c: &Context) -> Vec<f32> {
+    let attn = &c.mtp.as_ref().unwrap().attn;
+    let cache = attn.cache.narrow(2, 0, attn.len).unwrap().contiguous().unwrap();
+    cache.flatten_all().unwrap().to_vec1::<f32>().unwrap()
+}
+
+/// The block reads an image's own rows at its own positions: what it holds of a prompt is what it makes of the main
+/// model's residuals with them, which another image's rows, none, or the positions of text change.
+#[test]
+fn the_drafting_block_reads_an_image_where_it_is() {
+    let (_files, model) = model("block", true);
+    let token = model.image_token.unwrap();
+    let prompt: Vec<u32> = [vec![97, 98], vec![token; 12], vec![99, 100, 101]].concat();
+    let spans = |seed| {
+        vec![ImageSpan {
+            start: 2,
+            image: image(&model, seed, (3, 4)),
+        }]
+    };
+    let ours = spans(1);
+    let mut c = model.context(64, 1).unwrap();
+    c.prefill_images(&model, &prompt, &ours).unwrap();
+    let got = block(&c);
+
+    // the same residuals, the block alone
+    let mut state = model.state(64).unwrap();
+    let (h, _) = model.forward_hidden(&prompt, &ours, &mut state).unwrap();
+    let first = Tensor::zeros((1, model.hc, model.d), DType::F32, &Device::Cpu).unwrap();
+    let before = Tensor::cat(&[first, h.narrow(0, 0, prompt.len() - 1).unwrap()], 0).unwrap();
+    let mut reader = model.context(64, 1).unwrap();
+    let mut alone = |images: &[ImageSpan], held: &Images| {
+        let mut state = model.mtp_state(64).unwrap();
+        model
+            .mtp_forward_many(&mut [MtpSeq {
+                h: before.clone(),
+                tokens: prompt.clone(),
+                images,
+                held,
+                state: &mut state,
+            }])
+            .unwrap();
+        reader.mtp = Some(state);
+        block(&reader)
+    };
+    let apart = |a: &[f32], b: &[f32]| a.iter().zip(b).map(|(a, b)| (a - b).abs()).fold(0.0, f32::max);
+    let held = state.images.clone();
+    assert!(apart(&got, &alone(&ours, &held)) < 1e-4);
+    for (what, other) in [
+        ("another image's rows", alone(&spans(2), &held)),
+        ("no rows of an image", alone(&[], &held)),
+        ("the positions of text", alone(&ours, &Images::default())),
+    ] {
+        assert!(apart(&got, &other) > 1e-2, "{what}: {}", apart(&got, &other));
+    }
+}
+
+/// However many tokens were decided with no drafts, the pending one can be dropped: the block has not read its pair.
+#[test]
+fn a_dropped_pending_token_leaves_the_block_where_the_context_is() {
+    let (_files, model) = model("pending", true);
+    let greedy = SampleOptions {
+        temperature: 0.0,
+        ..SampleOptions::default()
+    };
+    let mut c = model.context(256, 1).unwrap();
+    c.prefill(&model, &[97, 98, 99]).unwrap();
+    let mut read = 0;
+    for _ in 0..2 * PAIRS_HELD + 2 {
+        c.step(&model, &greedy, 0).unwrap();
+        let mut dropped = c.snapshot().unwrap();
+        dropped.drop_pending();
+        read = dropped.mtp.as_ref().unwrap().attn.len;
+        assert_eq!(read + dropped.pend_t.len(), dropped.tokens.len());
+    }
+    assert!(read > PAIRS_HELD, "the block read some on the way: {read}");
+}
+
+/// Text takes the same bits whether the model's file knows of images or not, through pieces, a batch, drafts and a
+/// park, and a file that does not refuses an image.
+#[test]
+fn text_has_the_same_bits_where_the_model_takes_images() {
+    let (_with, sees) = model("sees", true);
+    let (_without, blind) = model("blind", false);
+    let greedy = SampleOptions {
+        temperature: 0.0,
+        ..SampleOptions::default()
+    };
+    let run = |model: &Qwen4| {
+        let mut bits: Vec<u32> = Vec::new();
+        let (mut a, mut b) = (model.context(256, 1).unwrap(), model.context(256, 2).unwrap());
+        let prompt: Vec<u32> = (0..90).map(|i| 97 + i * 7 % 26).collect();
+        a.prefill(model, &prompt[..50]).unwrap();
+        b.queue(&prompt[30..]).unwrap();
+        for _ in 0..12 {
+            let mut steps = [(&mut a, &greedy, 2), (&mut b, &greedy, 0)];
+            bits.extend(Context::step_many(model, &mut steps).unwrap().concat());
+        }
+        let slot = model.context(256, 3).unwrap();
+        let mut a = a.park(model, None).unwrap().resume(model, &slot).unwrap();
+        a.prefill(model, &prompt[50..]).unwrap();
+        for c in [&mut a, &mut b] {
+            bits.extend(c.logits(model).unwrap().iter().map(|v| v.to_bits()));
+            bits.extend(block(c).iter().map(|v| v.to_bits()));
+        }
+        bits
+    };
+    assert!(run(&sees) == run(&blind), "text's bits are not the same");
+
+    let images = [ImageSpan {
+        start: 0,
+        image: image(&blind, 1, (1, 2)),
+    }];
+    let mut c = blind.context(64, 1).unwrap();
+    let refused = c.queue_images(&[sees.image_token.unwrap(); 2], &images).unwrap_err();
+    assert!(refused.to_string().contains("reads text only"), "{refused}");
+}

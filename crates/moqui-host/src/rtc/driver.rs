@@ -1135,6 +1135,10 @@ impl Driver<'_> {
             if frame["rtc"] == "follow" && !r.member_screen {
                 continue;
             }
+            // the sharer's page alone is asked for a picture of its share
+            if frame["rtc"] == "assistLook" && frame["action"] == "ask" && frame["leg"].as_str() != Some(&key.leg) {
+                continue;
+            }
             if frame["rtc"] == "ink"
                 && frame["action"] == "snapshot"
                 && self

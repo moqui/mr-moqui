@@ -247,3 +247,20 @@ fn a_named_lock_row_lock_is_allowed_by_its_scope_not_by_the_entity() {
     drop(sim);
     assert!(!active());
 }
+
+/// What a request marked as an act of Assist's in the user's page calls may lift the fence for an agent's records: not this one.
+#[test]
+fn a_firm_fence_is_not_lifted() {
+    let fence = enter_firm("an act");
+    let _read = enter("a render in it");
+    let _lifted = lift();
+    let _permit = enter_remote("a tool", "https://mcp.example");
+    assert!(active());
+    assert_eq!(firm_label().as_deref(), Some("an act"));
+    assert!(check_write("moqui.agent.AgentMemory", "create").is_err());
+    assert!(check_write("moqui.agent.AgentRun", "create").is_err(), "no run starts");
+    assert!(check_write("moqui.server.Visit", "create").is_ok());
+    assert!(check_remote("https://mcp.example", "a tool").is_err());
+    assert!(check_effect(Effect::Notify, "a topic").is_err());
+    assert_eq!(fence.violations().len(), 4, "kept on the fence itself");
+}

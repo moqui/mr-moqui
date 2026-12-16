@@ -17,12 +17,12 @@
 //!
 //! - The query projection gives each head its query and its gate side by side (`[q(256) | gate(256)]` per head); keys
 //!   and values have 2 heads of 256.
-//! - Queries and keys are RMS-normalized per head, then rotated in GPT-NeoX's style over their first 64 dims (the
-//!   `IMROPE` of a text token: its three positions are equal, so the sections do not matter).
+//! - Queries and keys are RMS-normalized per head, then rotated in GPT-NeoX's style over their first 64 dims by their
+//!   token's position, whose three parts an image's tokens have apart ([`super::positions`]).
 //! - The output of each head is multiplied by `sigmoid(gate)` before the output projection.
 //!
 //! After the projections it is three fused calls of `candle_nn::fused` (our candle fork): the norms and rotation
-//! (`qk_norm_rope`), the keys and values written into a cache sized for the context (`kv_write`), and causal attention
+//! (`qk_norm_rope`; `qk_norm_rope_cos_sin` where a call has an image's tokens), the keys and values written into a cache sized for the context (`kv_write`), and causal attention
 //! with the gate (`attention_gated`).
 //!
 //! The model's sparse attention (QSA, [`super::qsa`]): an indexer picks the cached positions each token attends to,
@@ -34,8 +34,9 @@ use crate::error::{Error, OpContext, Result};
 use crate::ops::linear::Linear;
 use crate::tensor::{DType, Device, Tensor};
 
+use super::positions::{Turn, Turns};
 use super::qsa::{Indexer, IndexerState};
-use super::{fused, on_candle};
+use super::{fused, on_candle, qk_norm_turn};
 
 const OP: &str = "qwen4.attention";
 
@@ -64,8 +65,7 @@ pub struct Attention {
     pub indexer: Option<Indexer>,
 }
 
-/// The keys and values so far: a cache `(2, kv_heads, capacity, head_dim)` (keys, then values) and the positions
-/// filled.
+/// The keys and values so far: a cache `(2, kv_heads, capacity, head_dim)` (keys, then values) and the places filled.
 #[derive(Debug, Clone)]
 pub struct AttentionState {
     pub cache: Tensor,
@@ -83,7 +83,7 @@ impl Attention {
         Tensor::from_vec(inv, rope_dims / 2, device).op(OP, &[])
     }
 
-    /// An empty cache of `capacity` positions on `device`, of `dtype` (f32; on CUDA f16 too).
+    /// An empty cache of `capacity` places on `device`, of `dtype` (f32; on CUDA f16 too).
     pub fn state(&self, capacity: usize, device: &Device, dtype: DType) -> Result<AttentionState> {
         let cache = Tensor::zeros((2, self.kv_heads, capacity, self.head_dim), dtype, device).op(OP, &[])?;
         let index = match &self.indexer {
@@ -93,13 +93,18 @@ impl Attention {
         Ok(AttentionState { cache, len: 0, index })
     }
 
-    /// The layer's output for `x` `(T, d)`, whose tokens follow the state's.
-    pub fn forward(&self, x: &Tensor, state: &mut AttentionState) -> Result<Tensor> {
-        Ok(self.forward_recorded(x, state)?.0)
+    /// The layer's output for `x` `(T, d)`, whose tokens follow the state's and turn by `turns`, their sequence's.
+    pub fn forward(&self, x: &Tensor, state: &mut AttentionState, turns: &Turns<'_>) -> Result<Tensor> {
+        Ok(self.forward_recorded(x, state, turns)?.0)
     }
 
     /// [`Self::forward`], with the indexer's rows a step back reads ([`IndexerState::after`]), for a layer with one.
-    pub fn forward_recorded(&self, x: &Tensor, state: &mut AttentionState) -> Result<(Tensor, Option<Tensor>)> {
+    pub fn forward_recorded(
+        &self,
+        x: &Tensor,
+        state: &mut AttentionState,
+        turns: &Turns<'_>,
+    ) -> Result<(Tensor, Option<Tensor>)> {
         let (t, _) = x.dims2().op(OP, &[("x", x)])?;
         let (hk, dh) = (self.kv_heads, self.head_dim);
         let capacity = state.cache.dim(2).op(OP, &[("cache", &state.cache)])?;
@@ -112,7 +117,7 @@ impl Attention {
         // The indexer reads the layer's input first, as llama.cpp's graph orders it.
         let (sel, rows) = match (&self.indexer, state.index.as_mut()) {
             (Some(ix), Some(index)) => {
-                let (sel, rows) = ix.select(x, index)?;
+                let (sel, rows) = ix.select(x, index, turns)?;
                 (sel, Some(rows))
             }
             _ => (None, None),
@@ -129,16 +134,18 @@ impl Attention {
             rot: self.rope_dims,
         };
         let (qgc, kc) = (on_candle(OP, &qg)?, on_candle(OP, &k)?);
-        let (q, k) = candle_nn::fused::qk_norm_rope(
-            &qgc,
-            &kc,
-            &on_candle(OP, &self.q_norm)?,
-            &on_candle(OP, &self.k_norm)?,
-            &on_candle(OP, &self.inv_freq)?,
-            shape,
-            state.len,
-            self.eps as f32,
-        )
+        let (q_norm, k_norm) = (on_candle(OP, &self.q_norm)?, on_candle(OP, &self.k_norm)?);
+        let eps = self.eps as f32;
+        let (q, k) = match turns.tokens(state.len, t, &x.device())? {
+            Turn::From(position) => {
+                let inv_freq = on_candle(OP, &self.inv_freq)?;
+                candle_nn::fused::qk_norm_rope(&qgc, &kc, &q_norm, &k_norm, &inv_freq, shape, position, eps)
+            }
+            Turn::By(cos, sin) => {
+                let (cos, sin) = (on_candle(OP, &cos)?, on_candle(OP, &sin)?);
+                qk_norm_turn(&qgc, &kc, &q_norm, &k_norm, &cos, &sin, self.heads, hk, eps)
+            }
+        }
         .map_err(fail)?;
         let v = on_candle(OP, &v)?.reshape((t, hk, dh)).map_err(fail)?;
         let cache = on_candle(OP, &state.cache)?;

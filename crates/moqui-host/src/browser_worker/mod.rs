@@ -24,6 +24,7 @@
 
 pub(crate) mod axtree;
 pub(crate) mod overlay;
+pub mod picture;
 pub mod protocol;
 pub(crate) mod proxy;
 pub(crate) mod session;
@@ -59,6 +60,8 @@ pub struct WorkerOptions {
     pub max_sessions: usize,
     pub chromium: Option<PathBuf>,
     pub temp: PathBuf,
+    /// End when standard input closes: a child's, held open by the server that started it, so it never outlives that.
+    pub with_parent: bool,
 }
 
 impl WorkerOptions {
@@ -73,6 +76,7 @@ impl WorkerOptions {
         let mut max_sessions = MAX_SESSIONS;
         let mut chromium = None;
         let mut temp = std::env::temp_dir();
+        let mut with_parent = false;
         let mut rest = args.iter();
         while let Some(arg) = rest.next() {
             let mut value = || rest.next().cloned().ok_or_else(|| format!("{arg} needs a value"));
@@ -108,6 +112,7 @@ impl WorkerOptions {
                 }
                 "--chromium" => chromium = Some(PathBuf::from(value()?)),
                 "--temp" => temp = PathBuf::from(value()?),
+                "--with-parent" => with_parent = true,
                 other => return Err(format!("unknown option {other}")),
             }
         }
@@ -124,6 +129,7 @@ impl WorkerOptions {
             max_sessions,
             chromium,
             temp,
+            with_parent,
         })
     }
 }
@@ -137,7 +143,7 @@ pub fn main(args: &[String]) -> i32 {
             eprintln!("moqui browser-worker: {why}");
             eprintln!(
                 "usage: moqui browser-worker --listen ADDR (--token-file FILE | --token-env NAME) [--max-sessions N] \
-                 [--chromium PATH] [--temp DIR]"
+                 [--chromium PATH] [--temp DIR] [--with-parent]"
             );
             return 2;
         }
@@ -166,6 +172,10 @@ pub struct Worker {
     /// `ok`, or why sessions are refused.
     sandbox: String,
     sessions: Mutex<Slots>,
+    /// The pictures taken at once, beside the sessions.
+    pictures: tokio::sync::Semaphore,
+    /// The pictures being taken, by name, to stop one.
+    stops: Mutex<HashMap<String, Arc<tokio::sync::Notify>>>,
 }
 
 #[derive(Default)]
@@ -201,6 +211,8 @@ impl Worker {
             binary,
             sandbox,
             sessions: Mutex::new(Slots::default()),
+            pictures: tokio::sync::Semaphore::new(picture::AT_ONCE),
+            stops: Mutex::new(HashMap::new()),
         })
     }
 
@@ -256,8 +268,52 @@ impl Worker {
         }
     }
 
+    /// A picture of a page as its user.
+    async fn picture(&self, message: &Value) -> session::Answer {
+        if self.sandbox != "ok" {
+            return Err(("sandbox", self.sandbox.clone()));
+        }
+        let binary = self.binary.clone().map_err(|why| ("sandbox", why))?;
+        let name = message["picture"].as_str().unwrap_or_default().to_string();
+        let stop = Arc::new(tokio::sync::Notify::new());
+        lock(&self.stops).insert(name.clone(), Arc::clone(&stop));
+        let taken = async {
+            let _permit = picture::turn(&self.pictures).await?;
+            picture::take(&binary, &self.options.temp, message).await
+        };
+        // left half way, its browser is killed
+        let answer = tokio::select! {
+            answer = taken => answer,
+            () = stop.notified() => Err(("stopped", "stopped".to_string())),
+        };
+        lock(&self.stops).remove(&name);
+        answer
+    }
+
+    fn stop_picture(&self, name: &str) {
+        if let Some(stop) = lock(&self.stops).get(name) {
+            stop.notify_one();
+        }
+    }
+
     fn session(&self, id: &str) -> Option<Arc<Session>> {
         lock(&self.sessions).live.get(id).cloned()
+    }
+
+    /// End every session and picture, their browsers and profiles with them.
+    async fn end_all(&self) {
+        for stop in lock(&self.stops).values() {
+            stop.notify_one();
+        }
+        let sessions: Vec<String> = lock(&self.sessions).live.keys().cloned().collect();
+        for session in sessions {
+            self.end(&session).await;
+        }
+        // the pictures' browsers are killed as their tasks end
+        let until = Instant::now() + Duration::from_secs(5);
+        while !lock(&self.stops).is_empty() && Instant::now() < until {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
     }
 
     /// End session `id`; false when it is not here.
@@ -312,8 +368,38 @@ pub async fn serve(options: WorkerOptions) -> Result<(), Error> {
         .map_err(|err| Error::new(format!("could not listen on {}: {err}", options.listen)))?;
     let worker = Worker::new(options).await;
     tracing::info!(address = %listener.local_addr().map(|a| a.to_string()).unwrap_or_default(), "browser worker listening");
+    if worker.options.with_parent {
+        let closed = parent_gone();
+        tokio::select! {
+            () = serve_on(listener, Arc::clone(&worker)) => {}
+            () = closed => tracing::info!("browser worker: the server that started it is gone"),
+        }
+        worker.end_all().await;
+        return Ok(());
+    }
     serve_on(listener, worker).await;
     Ok(())
+}
+
+/// Ready once standard input closes. A thread of its own reads it, which the process does not wait for.
+async fn parent_gone() {
+    let (closed, gone) = tokio::sync::oneshot::channel();
+    let reader = std::thread::Builder::new()
+        .name("moqui-browser-parent".to_string())
+        .spawn(move || {
+            let mut buffer = [0_u8; 64];
+            while std::io::Read::read(&mut std::io::stdin(), &mut buffer).is_ok_and(|read| read > 0) {}
+            let _ = closed.send(());
+        });
+    match reader {
+        Ok(_) => {
+            let _ = gone.await;
+        }
+        Err(err) => {
+            tracing::error!("browser worker: standard input is not watched: {err}");
+            std::future::pending::<()>().await;
+        }
+    }
 }
 
 /// How long a connection may take to send its handshake, before which it holds no session.
@@ -450,6 +536,7 @@ async fn connection(
     // the node is gone: its sessions end with it
     let sessions: Vec<String> = lock(&owned).drain(..).collect();
     for session in sessions {
+        worker.stop_picture(&session);
         worker.end(&session).await;
         tracing::info!(session, "browser worker: session ended, its node {reason}");
     }
@@ -471,6 +558,10 @@ async fn handle(
     let session_id = message.get("session").and_then(Value::as_str).unwrap_or("").to_string();
     let reply = match type_of(&message) {
         "ping" => return,
+        "stop" => {
+            worker.stop_picture(message["picture"].as_str().unwrap_or_default());
+            return;
+        }
         "start" => {
             lock(owned).push(session_id.clone());
             match worker.start(&message, events).await {
@@ -479,6 +570,16 @@ async fn handle(
                     lock(owned).retain(|owned| *owned != session_id);
                     refusal(&id, error, &why)
                 }
+            }
+        }
+        "picture" => {
+            let name = message["picture"].as_str().unwrap_or_default().to_string();
+            lock(owned).push(name.clone());
+            let taken = worker.picture(&message).await;
+            lock(owned).retain(|owned| *owned != name);
+            match taken {
+                Ok(answer) => protocol::answer(&id, answer),
+                Err((error, why)) => refusal(&id, error, &why),
             }
         }
         "command" if !lock(owned).contains(&session_id) => refusal(&id, "notFound", "no such session here"),

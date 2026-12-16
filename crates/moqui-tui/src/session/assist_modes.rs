@@ -44,7 +44,7 @@ impl Session {
             .modes()
             .iter()
             .map(|mode| MenuEntry {
-                label: format!("{}: {}", plan::label(mode, for_assist), plan::note(mode)),
+                label: format!("{}: {}", plan::label(mode, for_assist), self.mode_note(mode)),
                 act: MenuAct::Assist(Act::Mode(mode.clone())),
             })
             .collect();
@@ -79,7 +79,16 @@ impl Session {
         } else {
             ""
         };
-        self.set_message(format!("{name}: {}{when}", plan::note(mode)), false);
+        let note = self.mode_note(mode);
+        self.set_message(format!("{name}: {note}{when}"), false);
+    }
+
+    /// What a mode does, and for Auto-approve who judges and how that did in our test.
+    fn mode_note(&self, mode: &str) -> String {
+        match self.assist.judge().filter(|_| mode == plan::AUTO) {
+            Some(judge) => format!("{} ({})", plan::note(mode), judge.line),
+            None => plan::note(mode).to_string(),
+        }
     }
 
     /// The server hears of a choice it does not have. One lane for each conversation: while a choice is on its way only the

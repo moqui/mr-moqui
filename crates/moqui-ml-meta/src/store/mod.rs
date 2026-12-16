@@ -22,6 +22,9 @@
 //! - [`Store::fetch`] a catalog entry's files through a [`Fetch`] the host supplies (the server's HTTP client): the free
 //!   disk space is checked first, each file is streamed into `<file>.part`, resumed from where it stopped with a
 //!   `Range` request, and renamed into place only when its SHA-256 matches; a mismatch is removed and refused.
+//! - A model's vision tower (`vision`) is optional: [`Store::status`] and [`Store::fetch`] of the entry know nothing of
+//!   it, and take [`CatalogEntry::of_vision`] for it; [`Store::verify`] and [`Store::remove_entry`] take it along where it
+//!   is there ([`Store::has_vision`]).
 //! - Only safetensors, GGUF and small JSON and text files are fetched; a pickle never is.
 //! - Every path is held to `ml@models-location` and `ml@model-roots`, symbolic links resolved.
 //! - **A catalog model's own files location** ([`Store::set_files_location`], its `LlmLocalModel.filesLocation`): its
@@ -400,7 +403,12 @@ impl Store {
         let own = location.map(|location| match location {
             Ok(OwnLocation { dir, mount }) => Own::At {
                 dir,
-                files: entry.files.iter().map(|file| file.path.clone()).collect(),
+                files: entry
+                    .files
+                    .iter()
+                    .chain(&entry.vision)
+                    .map(|file| file.path.clone())
+                    .collect(),
                 mount,
             },
             Err(why) => Own::Refused(why),
@@ -552,6 +560,13 @@ impl Store {
         }
     }
 
+    /// Whether `entry`'s vision tower is here, whole by its size.
+    pub fn has_vision(&self, entry: &CatalogEntry) -> bool {
+        entry
+            .of_vision()
+            .is_some_and(|tower| self.status(&tower) == Status::Present)
+    }
+
     /// How `entry` stands in its directory in the store, whatever its own files location: what is left there.
     pub fn status_in_store(&self, entry: &CatalogEntry) -> Status {
         match catalog::check_id(&entry.id) {
@@ -605,8 +620,12 @@ impl Store {
         let mut missing = Vec::new();
         let mut removed = Vec::new();
         let mut kept = Vec::new();
-        for file in &entry.files {
+        for file in entry.files.iter().chain(&entry.vision) {
             let path = self.file_path(&entry.id, &file.path)?;
+            if entry.vision.as_ref() == Some(file) && fs::symlink_metadata(&path).is_err() {
+                // the vision tower is optional
+                continue;
+            }
             if own && fs::symlink_metadata(&path).is_ok_and(|meta| meta.file_type().is_symlink()) {
                 kept.push((
                     file.path.clone(),
@@ -697,7 +716,7 @@ impl Store {
             Err(e) if e.kind() != io::ErrorKind::NotFound => Err(io_error(path)(e)),
             _ => Ok(()),
         };
-        for file in &entry.files {
+        for file in entry.files.iter().chain(&entry.vision) {
             let path = self.file_path(&entry.id, &file.path)?;
             if let Some(parent) = path.parent().filter(|parent| parent.exists()) {
                 self.held(parent, &own)?;

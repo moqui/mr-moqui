@@ -44,6 +44,10 @@ pub fn update_where(
     condition: &Condition,
     commit: Commit,
 ) -> Result<u64, Error> {
+    // a lease or a lock of this server's own work is no change of anyone's data
+    if entity_name != super::lock::ENTITY {
+        crate::entity::fence::check_write(entity_name, "update")?;
+    }
     let (statement, tx, stamped) = entity.with_group(entity_name, |definition, dialect, _, tx| {
         let stamped = definition.has_field("lastUpdatedStamp");
         let mut names: Vec<&str> = fields.iter().map(|(name, _)| *name).collect();

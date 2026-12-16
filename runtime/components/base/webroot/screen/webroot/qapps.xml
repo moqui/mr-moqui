@@ -623,6 +623,12 @@ along with this software (see the LICENSE.md file). If not, see
         footer_scripts.add('/js/WebrootAssistAuto.js')
         // the page as the agent reads and points at it (moqui.assist.page)
         footer_scripts.add('/js/WebrootAssistPage.js')
+        // what covers a page while a picture of it is taken (window.moquiPicture)
+        footer_scripts.add('/js/WebrootAssistCover.js')
+        // pictures of it: the Desktop app's window for the agent, and the tab the user shares (moqui.assist.share)
+        footer_scripts.add('/js/WebrootAssistPicture.js')
+        // what the agent may do in that page, and the marks that keep it from writing
+        footer_scripts.add('/js/WebrootAssistAct.js')
         // the pictures of its conversations (moqui.assist.images)
         footer_scripts.add('/js/WebrootAssistImages.js')
         // the Constitution's reading view, reference dialog and the drawer's Rules pane (moqui.constitution)

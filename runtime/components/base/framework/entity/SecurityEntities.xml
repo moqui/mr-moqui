@@ -643,10 +643,19 @@ along with this software (see the LICENSE.md file). If not, see
             password is often a typo of the right one, or the user's password for another system).
         <field name="passwordUsed" type="text-medium" encrypt="true"/> -->
         <field name="successfulLogin" type="text-indicator"/>
+        <field name="madeForEnumId" type="id"><description>A sign-in the server made for itself as the user, not the person:
+            what for. Empty for the person's own.</description></field>
         <relationship type="one-nofk" related="moqui.security.UserAccount" short-alias="user">
             <description>No FK in order to allow externally authenticated users.</description></relationship>
         <relationship type="one" related="moqui.server.Visit" short-alias="visit"/>
+        <relationship type="one" title="LoginMadeFor" related="moqui.basic.Enumeration" short-alias="madeForEnum">
+            <key-map field-name="madeForEnumId"/></relationship>
         <index name="USER_LOGIN_HIST_USER"><index-field name="userId"/><index-field name="fromDate"/></index>
+        <seed-data>
+            <moqui.basic.EnumerationType enumTypeId="LoginMadeFor" description="Sign-in Made by the Server For"/>
+            <moqui.basic.Enumeration enumId="LmfScreenshot" enumTypeId="LoginMadeFor" description="A screenshot for Assist"/>
+            <moqui.basic.Enumeration enumId="LmfPresenter" enumTypeId="LoginMadeFor" description="The Assist presenter"/>
+        </seed-data>
     </entity>
     <entity entity-name="UserPasswordHistory" package="moqui.security" use="nontransactional" cache="never">
         <field name="userPasswordHistoryId" type="id" is-pk="true"

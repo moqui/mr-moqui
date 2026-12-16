@@ -36,15 +36,31 @@ fn only_a_regression_spec_of_the_component_is_named() {
             "test/Insights/InsightsSettings.spec.js",
             "test/acceptance/PartyWalk.spec.js",
             "test/client/PartyClient.spec.js",
+            "test/client/PartyDuplicates.spec.js",
+            "test/client/process/PartyProcess.spec.js",
+            "test/acceptance/client/PartyTour.spec.js",
             "test/agent/analysis.agent.js",
         ],
     );
     let asked = |names: &[&str]| spec_names(&names.iter().map(|name| (*name).to_string()).collect::<Vec<_>>(), &dir);
+    let found = asked(&["PartyDuplicates", "InsightsSettings.spec.js"]).unwrap();
+    assert_eq!(found.server, ["PartyDuplicates", "InsightsSettings"]);
+    // the client spec of that name too, and one that is a client spec only; each against a server unless all need none
     assert_eq!(
-        asked(&["PartyDuplicates", "InsightsSettings.spec.js"]).unwrap(),
-        ["PartyDuplicates", "InsightsSettings"]
+        (found.client, found.offline),
+        (vec!["PartyDuplicates".to_string()], false)
     );
-    for refused in [&["PartyWalk"][..], &["PartyClient"], &["../x"], &["a b"], &[]] {
+    std::fs::write(dir.join("test/client/PartyClient.spec.js"), "spec({ server: false })").unwrap();
+    let found = asked(&["PartyClient"]).unwrap();
+    assert_eq!((found.server.len(), found.client.len(), found.offline), (0, 1, true));
+    for refused in [
+        &["PartyWalk"][..],
+        &["PartyTour"],
+        &["PartyProcess"],
+        &["../x"],
+        &["a b"],
+        &[],
+    ] {
         assert!(asked(refused).is_err(), "{refused:?}");
     }
     assert!(asked(&["PartyDuplicates"; 6]).is_err(), "at most five");
@@ -109,20 +125,72 @@ FAILED PartyDuplicates > a user without the right is refused
     assert!(broken["tail"].as_str().unwrap().contains("SyntaxError"));
 }
 
+/// The picture that a failed client spec leaves goes with the answer, and what its page said is beside the failure's text;
+/// a file that is not of the run's own folder is not read. Two runs of a call are one answer.
+#[test]
+fn a_failures_picture_goes_with_the_answer() {
+    let out = component("out", &["failed-a-1.png", "other.png"]);
+    let elsewhere = component("elsewhere", &["failed-a-1.png"]);
+    std::fs::write(
+        out.join("failed-a-1.txt"),
+        "URL: https://localhost/qapps/x\n\nText:\nNo orders",
+    )
+    .unwrap();
+    let (out_at, elsewhere_at) = (out.display(), elsewhere.display());
+    let output = format!(
+        "FAILED Orders > a\n    [assertion in expect]\n    count == 1\n      attachment: {out_at}/failed-a-1.png\n      \
+         attachment: {out_at}/failed-a-1.txt\n      attachment: {elsewhere_at}/failed-a-1.png\n\n\
+         2 features: 1 passed, 1 failed, 0 ignored, 0 skipped; 1 specs in 3s\n"
+    );
+    let mut answer = read_output(&output);
+    let mut images = Vec::new();
+    attach(&mut answer, &out, &mut images);
+    assert_eq!(images.len(), 1, "{images:?}");
+    let failure = &answer["failures"][0];
+    assert_eq!(failure["picture"], "image 1 of this answer");
+    assert!(failure["page"].as_str().unwrap().contains("No orders"), "{failure}");
+    let detail = failure["detail"].as_str().unwrap();
+    assert!(
+        detail.contains("count == 1") && !detail.contains("attachment"),
+        "{detail}"
+    );
+    let server = read_output("3 features: 3 passed, 0 failed, 0 ignored, 0 skipped; 1 specs in 2s\n");
+    let both = merged(vec![server, answer]);
+    assert_eq!(
+        (both["passed"].clone(), brief_of(&both)),
+        (json!(false), "1 failed, 4 passed".to_string())
+    );
+    for dir in [&out, &elsewhere] {
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}
+
 /// A child that does not end by itself is stopped when the run is, and at the time limit.
 #[test]
 fn a_run_stopped_with_the_agents_run_ends_its_child() {
     let mut command = Command::new("sleep");
     command.arg("30");
     let started = Instant::now();
-    let (_, ended) = run_child(command, || true, |_| ()).unwrap();
+    let (_, ended) = run_child(command, TIMEOUT, || true, |_| ()).unwrap();
     assert_eq!(ended, Ended::Canceled);
     assert!(started.elapsed() < Duration::from_secs(5));
     let mut quick = Command::new("sh");
     quick.args(["-c", "echo out; echo err >&2; exit 3"]);
-    let (output, ended) = run_child(quick, || false, |_| ()).unwrap();
+    let (output, ended) = run_child(quick, TIMEOUT, || false, |_| ()).unwrap();
     assert_eq!(ended, Ended::Exited(3));
     assert!(output.contains("out") && output.contains("err"), "{output}");
+}
+
+/// A child reads the end of its standard input when this process is gone, so that it ends too (`--with-parent`).
+#[cfg(unix)]
+#[test]
+fn a_childs_standard_input_is_open_while_this_process_runs() {
+    let mut command = Command::new("sh");
+    command.args(["-c", "timeout 0.6 cat; [ $? = 124 ] && echo open"]);
+    let (output, _) = run_child(command, TIMEOUT, || false, |_| ()).unwrap();
+    assert!(output.contains("open"), "{output}");
+    let command = command_of("example", &["A".to_string()], None, true).unwrap();
+    assert!(command.get_args().any(|arg| arg == "--with-parent"));
 }
 
 /// What a child prints is seen while it runs, not only at its end: it waits for the file made when its line came.
@@ -141,6 +209,7 @@ fn a_childs_output_is_seen_while_it_runs() {
     let mut seen = Vec::new();
     let (output, ended) = run_child(
         command,
+        TIMEOUT,
         || started.elapsed() > Duration::from_secs(10),
         |line| {
             seen.push(line.to_string());

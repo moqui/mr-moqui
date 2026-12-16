@@ -22,8 +22,9 @@ use std::sync::Arc;
 use serde_json::{json, Value as Json};
 
 use super::schema::{object, Property};
-use super::{caps, AgentTool, Classification, ToolOutcome, ToolResult, ToolSpec};
+use super::{caps, page_picture, AgentTool, Classification, ToolOutcome, ToolResult, ToolSpec};
 use crate::browser::{self, BrowserCommand, BrowserError};
+use crate::images::ToolImage;
 use crate::prompt::untrusted;
 use crate::run::context::TurnContext;
 use crate::screen;
@@ -40,19 +41,26 @@ impl Default for BrowserTool {
             "Work the browser people in the call are watching. action: open (url: a screen path or a web URL), read \
              (the page as text, each element with a ref), act (ref from the last read; kind click, type, select, \
              check, scroll or press; value), point (ref, label: show people an element), back, forward, find (text), \
-             size (a preset 390, 1024, 1440, 1920, with -tall, or WIDTHxHEIGHT). Never types passwords or codes.",
+             size (a preset 390, 1024, 1440, 1920, with -tall, or WIDTHxHEIGHT), screenshot (a picture of what is shown, \
+             of a ref, or with full of the whole page: for layout, charts, maps or colors; read first). Never types \
+             passwords or codes.",
             object(&[
                 Property::required(
                     "action",
                     "string",
-                    "open, read, act, point, back, forward, find or size",
+                    "open, read, act, point, back, forward, find, size or screenshot",
                 ),
                 Property::optional(
                     "url",
                     "string",
                     "For open: a screen path (/qapps/...) or an http(s) URL",
                 ),
-                Property::optional("ref", "string", "For act and point: an element ref from the last read"),
+                Property::optional(
+                    "ref",
+                    "string",
+                    "For act, point and screenshot: an element ref from the last read",
+                ),
+                Property::optional("full", "boolean", "For screenshot: the whole page, up to a bound"),
                 Property::optional("kind", "string", "For act: click, type, select, check, scroll or press"),
                 Property::optional("value", "string", "For act: text, option, key, up/down, true/false"),
                 Property::optional("label", "string", "For point: a few words shown by the pointer"),
@@ -91,10 +99,24 @@ impl AgentTool for BrowserTool {
         let Some(run) = ctx.run else {
             return ToolOutcome::Failed("the browser tool runs only in a presenter request's run".to_string());
         };
-        let command = match BrowserCommand::parse(&args) {
+        let mut command = match BrowserCommand::parse(&args) {
             Ok(command) => command,
             Err(problem) => return ToolOutcome::Failed(problem),
         };
+        if let BrowserCommand::Screenshot { side, .. } = &mut command {
+            let Some((factory, facade)) = ExecutionContext::with_current(|ec| Arc::clone(ec.factory()))
+                .and_then(|factory| factory.entity().map(|facade| (factory, facade)))
+            else {
+                return ToolOutcome::Failed("the browser tool runs only in a run's context".to_string());
+            };
+            match page_picture::sight(ctx, &factory, &facade).and_then(|side| {
+                page_picture::count(&run.run_id)?;
+                Ok(side)
+            }) {
+                Ok(most) => *side = most,
+                Err(why) => return ToolOutcome::Failed(why),
+            }
+        }
         if let BrowserCommand::Open { url } = &command {
             if let Some(problem) = refused_open(url) {
                 return ToolOutcome::Failed(problem);
@@ -108,6 +130,14 @@ impl AgentTool for BrowserTool {
                 ToolOutcome::Done(ToolResult {
                     text,
                     data: Some(json!({ "url": answer.url, "title": answer.title, "action": command.action() })),
+                    images: answer
+                        .picture
+                        .map(|bytes| ToolImage::Taken {
+                            name: crate::prompt::one_line(&answer.title, 80),
+                            bytes: bytes.into(),
+                        })
+                        .into_iter()
+                        .collect(),
                     ..ToolResult::default()
                 })
             }

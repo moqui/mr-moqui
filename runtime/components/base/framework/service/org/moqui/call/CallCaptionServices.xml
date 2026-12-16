@@ -63,6 +63,8 @@ along with this software (see the LICENSE.md file). If not, see
         <out-parameters>
             <parameter name="captions" type="Map"/>
             <parameter name="myTranscriptConsent" type="Map"/>
+            <parameter name="assistLooks" type="List"><description>The last pictures Assist took of shared screens:
+                id, leg, of, by, at</description></parameter>
             <parameter name="reasonCode"/>
         </out-parameters>
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/call/CallCaptions.js').execute('getState', context))</script></actions>
@@ -111,6 +113,65 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="reasonCode"/>
         </out-parameters>
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/call/CallCaptions.js').execute('setAssistDirector', context))</script></actions>
+    </service>
+
+    <!-- Assist looks at a shared screen when asked (docs/ai/Assist.md, A shared screen; CallAssistLook.js, and
+        moqui-llm call_look.rs, which has the agent's tool) -->
+    <service verb="set" noun="CallAssistLook">
+        <description>A host lets Assist look at a screen shared in the call when someone who may ask it asks, or no more
+            (look). It is one picture a request, from the sharer's own page, and never a watch. The sharer is told, and may
+            turn it off for their share (change#CallStage assistLook). Off again when Assist goes off. Refused: notAllowed
+            (not a host), notListening (Assist is not on in the call), and as the captions are.</description>
+        <in-parameters>
+            <parameter name="callSessionId" required="true"/>
+            <parameter name="look" type="Boolean" required="true"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="captions" type="Map"/>
+            <parameter name="reasonCode"/>
+        </out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/call/CallCaptions.js').execute('setAssistLook', context))</script></actions>
+    </service>
+    <service verb="answer" noun="AssistLook" type="rust" location="moqui_llm::call_look::answer_assist_look"
+            transaction="ignore" outside-effect="resource">
+        <description>The sharer's page answers what Assist asked of it (the rtc frame assistLook, ask): one picture of what it
+            shares (frameFile), or why there is none (problem: off, gone, hidden or failed). Taken once, while run runId waits on
+            requestId, from the user whose share was asked for, and only while that share is on the stage, a host lets
+            Assist look and the sharer has not turned it off. Out: taken; false when the request is over.</description>
+        <in-parameters>
+            <parameter name="runId" required="true"/>
+            <parameter name="requestId" required="true"/>
+            <parameter name="frameFile" type="FileItem"/>
+            <parameter name="problem"/>
+        </in-parameters>
+        <out-parameters><parameter name="taken" type="Boolean"/></out-parameters>
+    </service>
+    <service verb="tell" noun="AssistLook" authenticate="false" allow-remote="false">
+        <description>Internal (after a commit): whether Assist may look at shared screens changed in the call, so the share on
+            the stage says so to every leg.</description>
+        <in-parameters><parameter name="callSessionId" required="true"/></in-parameters>
+        <actions><script>ec.resource.script('component://framework/service/org/moqui/call/Calls.js').execute('lookChanged', context)</script></actions>
+    </service>
+    <service verb="ask" noun="AssistLook" authenticate="false" allow-remote="false">
+        <description>Internal (moqui-llm call_look.rs, once the asking run waits): asks the page of leg callLegId for one picture
+            of what it shares, and keeps that it was asked (CallAssistLook).</description>
+        <in-parameters>
+            <parameter name="callSessionId" required="true"/>
+            <parameter name="callLegId" required="true"/>
+            <parameter name="runId" required="true"/>
+            <parameter name="requestId" required="true"/>
+            <parameter name="askedByUserId" required="true"/>
+        </in-parameters>
+        <actions><script>ec.resource.script('component://framework/service/org/moqui/call/CallAssistLook.js').ask(context)</script></actions>
+    </service>
+    <service verb="note" noun="AssistLooked" authenticate="false" allow-remote="false">
+        <description>Internal (answer#AssistLook): the picture run runId asked for came, so everyone in the call is told whose
+            screen Assist looked at, when and at whose request.</description>
+        <in-parameters>
+            <parameter name="callSessionId" required="true"/>
+            <parameter name="runId" required="true"/>
+        </in-parameters>
+        <actions><script>ec.resource.script('component://framework/service/org/moqui/call/CallAssistLook.js').looked(context)</script></actions>
     </service>
 
     <!-- A kept transcript (plans/archive/Machine-Learning.md §2.9, D7, D20; docs/interfaces/Call-Recording.md, Transcripts): a host

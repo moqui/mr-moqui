@@ -22,15 +22,16 @@ along with this software (see the LICENSE.md file). If not, see
         <description>The endpoints, models and feature bindings in effect: the llm-facade conf with the LlmEndpoint,
             LlmModel and LlmFeatureBinding rows over it (a row's fields replace the conf's by id). Keys are masked. Each
             entry says where it came from (source: conf, database, or conf and database); a model says whether it can take
-            a call (usable: yes, or why not) and whether it passed the evaluation of Auto-approve (autoApprove), and a
-            binding which model it resolves to. problemList names the conf entries and rows that did not read, and a model
-            bound to auto-approve that may not judge.</description>
+            a call (usable: yes, or why not) and how it did in our test as the judge of Auto-approve (autoApprove), and a
+            binding which model it resolves to. problemList names the conf entries and rows that did not read. judgeNotice
+            says it when the model bound to auto-approve did not pass that test or was not tested; it judges all the same.</description>
         <out-parameters>
             <parameter name="enabled" type="Boolean"/>
             <parameter name="endpointList" type="List"/>
             <parameter name="modelList" type="List"/>
             <parameter name="bindingList" type="List"/>
             <parameter name="problemList" type="List"/>
+            <parameter name="judgeNotice"/>
             <parameter name="limits" type="Map"/>
             <parameter name="contentLog" type="Map"/>
         </out-parameters>

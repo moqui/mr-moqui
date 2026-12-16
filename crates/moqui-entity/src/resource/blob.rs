@@ -326,6 +326,7 @@ impl BlobStore {
     }
 
     fn delete_chunks(&self, key: &str) -> Result<(), Error> {
+        crate::entity::fence::check_write(CONTENT_BLOB_CHUNK, "delete")?;
         let _guard = guard();
         let condition = Condition::equals("storageKey", Value::string(key));
         let statement = self.entity.with_entity(CONTENT_BLOB_CHUNK, |definition, dialect, _| {
@@ -369,6 +370,9 @@ impl BlobStore {
     /// `gc#ContentBlobs`: delete the blobs no row refers to that were not written or referenced since `cutoff`
     /// (milliseconds), and the chunks of uploads abandoned for a day.
     pub fn collect(&self, cutoff: i64, dry_run: bool) -> Result<BlobGc, Error> {
+        if !dry_run {
+            crate::entity::fence::check_write(CONTENT_BLOB, "delete")?;
+        }
         let _guard = guard();
         let references = self.references();
         let mut gc = BlobGc::default();

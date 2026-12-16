@@ -52,6 +52,10 @@ rayon = { workspace = true }
 # A GGUF's CPU tensors borrowed from a map of the file, not copied (src/weights/gguf.rs).
 memmap2 = { workspace = true }
 
+[target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
+# An image in a Qwen4 prompt, decoded for the vision tower (src/ops/qwen4/vision); a phone runs no model that sees.
+image = { workspace = true }
+
 [target.'cfg(unix)'.dependencies]
 # On Linux a compute thread's lower priority (its thread id's nice value).
 rustix = { workspace = true, features = ["process", "thread"] }

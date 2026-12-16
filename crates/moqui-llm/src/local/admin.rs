@@ -426,6 +426,7 @@ pub fn try_model(
             let request = super::ChatRequest {
                 messages: serde_json::json!([{"role": "user", "content": message}]),
                 options: serde_json::json!({"max_tokens": TRY_CHAT_TOKENS, "enable_thinking": false}),
+                images: Vec::new(),
                 affinity: None,
                 caller: None,
             };
@@ -996,7 +997,8 @@ pub(crate) fn confirm_local_model_script(parameters: &Parameters, facade: &Entit
 }
 
 /// `download#LocalModel`: starts the download of catalog model `localModelId` in the background (AgentAdmin and
-/// ML_MODEL_ADMIN); refused for a model in no catalog and with `ml@download` `never`. Out: `stateText`.
+/// ML_MODEL_ADMIN), or with `vision` its vision file alone; refused for a model in no catalog and with `ml@download`
+/// `never`. Out: `stateText`.
 pub(crate) fn download_local_model(parameters: &Parameters, facade: &EntityFacade) -> Out {
     if !manager() {
         return Ok(BTreeMap::new());

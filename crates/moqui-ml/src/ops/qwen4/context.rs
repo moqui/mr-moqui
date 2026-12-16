@@ -37,9 +37,17 @@
 //! call of the main model as the other contexts' tokens (plans/Qwen4-Local.md §6, "A long prompt holds up the others'
 //! replies"): a step's prompt rows are the model's prefill chunk less the others' rows, so the others keep getting a
 //! token about every chunk's time, and a context alone runs its prompt in the chunks [`Context::prefill`] would.
+//!
+//! **Images.** A prompt's images come with it ([`Context::prefill_images`], [`Context::queue_images`]) and their
+//! embeddings go once they have run; what is kept of one is its place, its grid and its hash ([`Context::images`]). What
+//! a context holds is its tokens and those, so whether a prompt goes on from it is asked of it
+//! ([`Context::common`]), never of its tokens alone. A piece may end inside an image, and nothing else may: a context
+//! whose prompt was dropped there ([`Context::inside_image`]) goes no further and shares nothing.
 
 use super::model::{MixerState, Qwen4, Qwen4State, Seq};
 use super::mtp::{DraftStats, MtpSeq, MtpState};
+use super::positions::{common_prefix, HeldImage};
+use super::vision::{check_held, check_spans, ImageSpan};
 use crate::error::{Error, OpContext, Result};
 use crate::ops::sample::{
     draw_sparse, penalized, sparse_probabilities, sparse_probabilities_of, speculate, SampleOptions, Sampler,
@@ -48,6 +56,10 @@ use crate::tensor::{DType, Tensor};
 
 const OP: &str = "qwen4.context";
 
+/// Why a model takes no images at all.
+pub const NO_IMAGES: &str = "the model's file has no image token or no sections for an image's positions, so it reads \
+                             text only";
+
 #[path = "park.rs"]
 mod park;
 pub use park::Parked;
@@ -55,7 +67,8 @@ pub use park::Parked;
 /// The most tokens the block drafts a step.
 pub const MAX_DRAFTS: usize = 8;
 
-/// The unread pairs past which a run of single steps has the block read them.
+/// The unread pairs past which a run of single steps has the block read them, before the next pending token's is added:
+/// that one stays unread, so that it can be dropped ([`Context::drop_pending`]).
 const PAIRS_HELD: usize = 64;
 
 /// The most candidates a row's top-k on the device gives (the top-k and the tokens the penalties count); past them the
@@ -73,6 +86,12 @@ pub struct Context {
     pending: Option<u32>,
     /// A prompt's tokens not run yet, after the pending token ([`Self::queue`]).
     queued: Vec<u32>,
+    /// The images not run whole yet, by their places in the context.
+    queued_images: Vec<ImageSpan>,
+    /// The model's image token ([`Qwen4::image_token`]).
+    image_token: Option<u32>,
+    /// The model's width, an image's embeddings' too.
+    d: usize,
     /// The next token's logits `(1, vocab)` on the device, once worked out: after a prompt, or the pending token run.
     logits: Option<Tensor>,
     /// The residual `(1, hc, d)` of the last token run, with the block.
@@ -101,6 +120,9 @@ impl Qwen4 {
             generated: Vec::new(),
             pending: None,
             queued: Vec::new(),
+            queued_images: Vec::new(),
+            image_token: self.image_token,
+            d: self.d,
             logits: None,
             last_h: None,
             pend_h: Vec::new(),
@@ -117,6 +139,33 @@ impl Context {
     /// The tokens the main model has run.
     pub fn tokens(&self) -> &[u32] {
         &self.tokens
+    }
+
+    /// The images among them; the last one's tokens may not all have run ([`Self::inside_image`]).
+    pub fn images(&self) -> &[HeldImage] {
+        self.state.images.as_slice()
+    }
+
+    /// Whether the context stopped inside an image: nothing can go on from it.
+    pub fn inside_image(&self) -> bool {
+        self.state.images.splits(self.tokens.len())
+    }
+
+    /// The tokens it has run that the prompt `tokens` with `images` starts with, no image of the two's in part. A prompt
+    /// goes on from this context when that is all of them.
+    pub fn common(&self, tokens: &[u32], images: &[ImageSpan]) -> usize {
+        let images: Vec<HeldImage> = images.iter().map(HeldImage::from).collect();
+        common_prefix(&self.tokens, self.images(), tokens, &images)
+    }
+
+    /// [`Self::common`] for a prompt whose images are named and not encoded.
+    pub fn common_held(&self, tokens: &[u32], images: &[HeldImage]) -> usize {
+        common_prefix(&self.tokens, self.images(), tokens, images)
+    }
+
+    /// Whether `other` is a beginning of this context, images and all.
+    fn begins_with(&self, other: &Context) -> bool {
+        common_prefix(&other.tokens, other.images(), &self.tokens, self.images()) == other.tokens.len()
     }
 
     /// The token decided after them, not yet run.
@@ -138,14 +187,77 @@ impl Context {
     /// ([`Self::step_many`]); a step of a context with tokens queued decides none. [`Self::prefill`] and
     /// [`Self::logits`] run what is queued first.
     pub fn queue(&mut self, tokens: &[u32]) -> Result<()> {
-        self.full(usize::from(self.pending.is_some()) + self.queued.len() + tokens.len())?;
+        self.queue_images(tokens, &[])
+    }
+
+    /// [`Self::queue`] of tokens with `images` among them, by their places in `tokens`. Refuses an image token that is
+    /// no image's, and an image whose tokens are not there ([`check_spans`]).
+    pub fn queue_images(&mut self, tokens: &[u32], images: &[ImageSpan]) -> Result<()> {
+        let before = usize::from(self.pending.is_some()) + self.queued.len();
+        self.full(before + tokens.len())?;
+        self.whole()?;
+        match self.image_token {
+            Some(image) => check_spans(tokens, images, image)?,
+            None if images.is_empty() => {}
+            None => return Err(Error::op(OP, &[], NO_IMAGES)),
+        }
+        // said here, not by a step that runs others' tokens too
+        for image in images {
+            let embeds = &image.image.embeds;
+            if embeds.dims() != [image.image.tokens(), self.d] {
+                let message = format!("an image's embeddings do not fit the decoder's {}", self.d);
+                return Err(Error::op(OP, &[("embeds", embeds)], message));
+            }
+        }
+        let first = self.tokens.len() + before;
         self.queued.extend_from_slice(tokens);
+        self.queued_images.extend(images.iter().map(|i| ImageSpan {
+            start: first + i.start,
+            image: i.image.clone(),
+        }));
         Ok(())
     }
 
-    /// The queued tokens dropped (a call stopped in its prompt): the context stands where its last piece left it.
+    /// The queued tokens dropped (a call stopped in its prompt): the context stands where its last piece left it, which
+    /// may be inside an image ([`Self::inside_image`]).
     pub fn drop_queued(&mut self) {
         self.queued.clear();
+        self.queued_images.clear();
+    }
+
+    /// What [`Self::queue_images`] would refuse of a whole prompt, its images by their names: for a caller that queues
+    /// it in pieces, before the first.
+    pub fn check_prompt(&self, tokens: &[u32], images: &[HeldImage]) -> Result<()> {
+        match self.image_token {
+            Some(image) => check_held(tokens, images, image),
+            None if images.is_empty() => Ok(()),
+            None => Err(Error::op(OP, &[], NO_IMAGES)),
+        }
+    }
+
+    /// Refuses to go on from inside an image whose rest is not queued.
+    fn whole(&self) -> Result<()> {
+        if self.queued.is_empty() && self.inside_image() {
+            return Err(Error::op(OP, &[], "the context stopped inside an image"));
+        }
+        Ok(())
+    }
+
+    /// Lets go of all it holds, its caches' tensors and its states; it takes no token after.
+    pub fn release(&mut self) {
+        self.drop_queued();
+        self.state.mixers.clear();
+        self.state.ple.clear();
+        self.state.checkpoint = None;
+        self.mtp = None;
+        self.logits = None;
+        self.last_h = None;
+        self.pend_h.clear();
+        self.pend_t.clear();
+        self.pending = None;
+        self.tokens = Vec::new();
+        self.generated = Vec::new();
+        self.max_len = 0;
     }
 
     pub fn is_empty(&self) -> bool {
@@ -185,6 +297,9 @@ impl Context {
     pub fn drop_pending(&mut self) {
         if self.pending.take().is_some() {
             self.generated.pop();
+            for image in &mut self.queued_images {
+                image.start -= 1;
+            }
             if self.mtp.is_some() {
                 self.pend_h.pop();
                 self.pend_t.pop();
@@ -218,40 +333,47 @@ impl Context {
         }
     }
 
-    /// The block reads the unread pairs.
-    fn read_pairs(&mut self, model: &Qwen4) -> Result<()> {
+    /// The block reads the unread pairs, with the images among them.
+    fn read_pairs(&mut self, model: &Qwen4, images: &[ImageSpan]) -> Result<()> {
         let Some(mtp) = self.mtp.as_mut() else {
             return Ok(());
         };
         if self.pend_t.is_empty() {
             return Ok(());
         }
-        let rows = Tensor::cat(&self.pend_h, 0).op(OP, &[])?;
-        model.mtp_forward(&rows, &self.pend_t, mtp)?;
+        let h = Tensor::cat(&self.pend_h, 0).op(OP, &[])?;
+        model.mtp_forward_many(&mut [MtpSeq {
+            h,
+            tokens: std::mem::take(&mut self.pend_t),
+            images,
+            held: &self.state.images,
+            state: mtp,
+        }])?;
         self.pend_h.clear();
-        self.pend_t.clear();
         Ok(())
     }
 
     /// Runs `tokens` after the context's (the pending token and the queued first), a piece of the model's prefill chunk
     /// at a time, the block reading their pairs after each. The penalties count from here.
     pub fn prefill(&mut self, model: &Qwen4, tokens: &[u32]) -> Result<()> {
-        self.full(usize::from(self.pending.is_some()) + self.queued.len() + tokens.len())?;
-        let mut run: Vec<u32> = self.pending.into_iter().collect();
-        run.append(&mut self.queued);
-        run.extend_from_slice(tokens);
-        if run.is_empty() {
+        self.prefill_images(model, tokens, &[])
+    }
+
+    /// [`Self::prefill`] of tokens with `images` among them, as [`Self::queue_images`] takes them.
+    pub fn prefill_images(&mut self, model: &Qwen4, tokens: &[u32], images: &[ImageSpan]) -> Result<()> {
+        self.queue_images(tokens, images)?;
+        if self.pending.is_none() && self.queued.is_empty() {
             return Ok(());
         }
         let chunk = if model.prefill_chunk == 0 {
-            run.len()
+            usize::MAX
         } else {
             model.prefill_chunk
         };
-        for piece in run.chunks(chunk) {
-            let pending = self.pending.take().is_some();
-            let (h, logits) = model.forward_hidden(piece, &mut self.state)?;
-            self.ran(model, piece, pending, &h, logits)?;
+        while self.pending.is_some() || !self.queued.is_empty() {
+            let (piece, pending) = self.take_piece(chunk);
+            let (h, logits) = model.forward_hidden(&piece, &self.queued_images, &mut self.state)?;
+            self.ran(model, &piece, pending, &h, logits)?;
         }
         self.generated.clear();
         Ok(())
@@ -283,9 +405,14 @@ impl Context {
                 before = h.narrow(0, i, 1).op(OP, &[("h", h)])?;
             }
             self.last_h = Some(before);
-            self.read_pairs(model)?;
+            let images = std::mem::take(&mut self.queued_images);
+            self.read_pairs(model, &images)?;
+            self.queued_images = images;
         }
         self.tokens.extend_from_slice(piece);
+        // an image run whole needs its embeddings no more
+        let ran = self.tokens.len();
+        self.queued_images.retain(|i| i.range().end > ran);
         self.logits = Some(logits);
         Ok(())
     }
@@ -300,9 +427,10 @@ impl Context {
         if !self.queued.is_empty() {
             self.prefill(model, &[])?;
         }
+        self.whole()?;
         if let Some(token) = self.pending {
             self.full(1)?;
-            let (h, logits) = model.forward_hidden(&[token], &mut self.state)?;
+            let (h, logits) = model.forward_hidden(&[token], &[], &mut self.state)?;
             self.pending = None;
             self.tokens.push(token);
             if self.mtp.is_some() {
@@ -325,6 +453,9 @@ impl Context {
 
     /// `token` decided after the last token run: its pair taken, it pending.
     fn decide(&mut self, model: &Qwen4, token: u32) -> Result<()> {
+        if self.pend_t.len() >= PAIRS_HELD {
+            self.read_pairs(model, &[])?;
+        }
         if self.mtp.is_some() {
             self.pend_h.push(self.before(model)?);
             self.pend_t.push(token);
@@ -332,9 +463,6 @@ impl Context {
         self.pending = Some(token);
         self.logits = None;
         self.generated.push(token);
-        if self.pend_t.len() >= PAIRS_HELD {
-            self.read_pairs(model)?;
-        }
         Ok(())
     }
 
@@ -367,6 +495,7 @@ impl Context {
                 calls.push(Some(Call::Waiting));
                 continue;
             }
+            c.whole()?;
             let room = c.max_len.saturating_sub(c.tokens.len() + 1);
             let want = (*drafts).min(MAX_DRAFTS).min(room);
             match (c.pending, c.mtp.as_ref()) {
@@ -432,8 +561,10 @@ impl Context {
                 c.full(tokens.len())?;
                 // a check can step back and wants every row's logits; a pending token or a prompt's piece the last's
                 let check = matches!(call, Call::Check { .. });
+                let c: &mut Context = c;
                 seqs.push(Seq {
                     tokens,
+                    images: &c.queued_images,
                     state: &mut c.state,
                     record: check,
                     all: check,
@@ -488,8 +619,15 @@ impl Context {
                 for (at, (c, _, _)) in steps.iter_mut().enumerate() {
                     if ats.contains(&at) {
                         let (h, tokens) = inputs.next().expect("an input a context");
-                        let state = c.mtp.as_mut().expect("the block");
-                        seqs.push(MtpSeq { h, tokens, state });
+                        let c: &mut Context = c;
+                        // pairs of decided tokens and drafts: an image's were read with its prompt
+                        seqs.push(MtpSeq {
+                            h,
+                            tokens,
+                            images: &[],
+                            held: &c.state.images,
+                            state: c.mtp.as_mut().expect("the block"),
+                        });
                     }
                 }
                 model.mtp_forward_many(&mut seqs)?
@@ -787,3 +925,7 @@ fn argmax_rows(logits: &Tensor) -> Result<Vec<u32>> {
     }
     (|| c.argmax(candle_core::D::Minus1)?.to_vec1::<u32>())().map_err(fail)
 }
+
+#[cfg(test)]
+#[path = "context_tests.rs"]
+mod tests;

@@ -68,6 +68,71 @@ pub fn store(
     )
 }
 
+/// [`store`] of a picture a chat room's file holds, which goes when that file does (`AgentArtifact.chatAttachmentId`,
+/// ChatServices remove#AttachmentFile).
+///
+/// # Errors
+///
+/// As [`store`].
+pub fn store_of_chat(
+    resources: &ResourceFacade,
+    facade: &EntityFacade,
+    place: &Place<'_>,
+    chat_attachment_id: &str,
+    name: &str,
+    bytes: &[u8],
+) -> Result<ImageRef, Error> {
+    let image = model_image::render(bytes, STORED_SIDE)?;
+    quietly(|| {
+        in_tx(facade, || {
+            // the file's row is held till this commits, as its removal holds it: a copy is either seen by the removal, or
+            // not made of a file that went meanwhile
+            facade
+                .find("moqui.chat.ChatAttachment")?
+                .eq("chatAttachmentId", Value::string(chat_attachment_id))
+                .for_update(true)
+                .disable_authz()
+                .one()?
+                .ok_or_else(|| Error::new("the chat file was removed meanwhile"))?;
+            let stored = store_made(resources, facade, place, name, &image)?;
+            facade
+                .find(ARTIFACT)?
+                .eq("agentArtifactId", Value::string(&stored.artifact_id))
+                .disable_authz()
+                .update_all([("chatAttachmentId".to_string(), Value::string(chat_attachment_id))])?;
+            Ok(stored)
+        })
+    })
+}
+
+/// Delete the images of the artifacts `artifact_ids` with their files: what was stored for a message or an answer that
+/// was not taken. One that fails is logged.
+pub fn forget(resources: &ResourceFacade, facade: &EntityFacade, artifact_ids: &[&str]) {
+    for id in artifact_ids {
+        let files = quietly(|| {
+            in_tx(facade, || -> Result<Vec<String>, Error> {
+                let parts = facade
+                    .find(ARTIFACT_PART)?
+                    .eq("agentArtifactId", Value::string(*id))
+                    .disable_authz();
+                let files = parts.clone().list()?;
+                let files = files.iter().filter_map(|part| text_of(part, "fileLocation")).collect();
+                parts.delete_all()?;
+                facade
+                    .find(ARTIFACT)?
+                    .eq("agentArtifactId", Value::string(*id))
+                    .disable_authz()
+                    .delete_all()?;
+                Ok(files)
+            })
+        });
+        match files {
+            Ok(files) => crate::retention::remove_files(Some(resources), files),
+            Err(error) => tracing::error!("the image {id}, of no use now, was not deleted: {error}"),
+        }
+    }
+}
+
 fn store_made(
     resources: &ResourceFacade,
     facade: &EntityFacade,

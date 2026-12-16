@@ -429,6 +429,34 @@ test("Auto-approve says what it is before its first use: not turned on, the keys
     assert.equal(s.convo.mode, "auto", "and it was explained");
 });
 
+test("Auto-approve says who judges and how it did in our test, again for another judge, and by a word and an icon in the menu", async () => {
+    localStorage.setItem("moqui.assist.autoSeen", "1");
+    const judge = (modelId, state, short) => ({ modelId, name: "n-" + modelId, state, short, text: "Judged by n-" + modelId + ", " + short });
+    await open(Object.assign({}, AUTO, { judge: judge("m1", "untested", "not tested"), judgeByTier: { fast: judge("m2", "failed", "did not pass our test") } }));
+    modes.choose("auto");
+    await settle();
+    assert.equal(dialog().querySelector('[data-assist-auto-judge="untested"]').textContent, "Judged by n-m1, not tested.");
+    dialogButton("Turn on").click();
+    await gone();
+    assert.equal(s.convo.mode, "auto", "a model that was not tested judges all the same");
+    assert.ok($("#m-assist-mode [data-assist-action=mode-next]").getAttribute("aria-label").indexOf("Judged by n-m1, not tested") > 0);
+    // another tier has another judge: said once, and Manual for who would rather not
+    s.tier = "fast";
+    assist.auto.tierPicked();
+    await settle();
+    assert.ok(dialog().querySelector('[data-assist-auto-judge="failed"]').textContent.indexOf("did not pass our test") > 0);
+    dialogButton("Cancel").click();
+    await gone();
+    assert.equal(s.convo.mode, "manual");
+    $("#m-assist-mode [data-assist-action=mode-menu]").click();
+    await settle();
+    const line = document.querySelector('[data-assist-judge="failed"]');
+    assert.ok(line.querySelector(".q-icon") && line.textContent.indexOf("n-m2: did not pass our test") >= 0, line.textContent);
+    s.tier = "";
+    modes.choose("auto");
+    assert.equal(s.convo.mode, "auto", "the first judge was told of already");
+});
+
 test("a message says the mode its page shows, that the user wrote it and what they pasted; a button's says nothing; one refused for the mode reads the conversation again", async () => {
     await open(AUTO);
     read("dev", { mode: "auto", run: null });

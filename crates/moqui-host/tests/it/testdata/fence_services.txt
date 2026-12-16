@@ -1,0 +1,81 @@
+# The Rust services that fence_services.rs finds with no outside-effect and no read verb, a line for each file: judged
+# by its name, and by its code where the name left a doubt. A line of the first part has services whose code does act outside the database, or writes through what does, and
+# refuses that itself where it happens: the resource facade, mail, printing, git on the disk, HTTP, the terminals, SQL. What
+# media and speech keep of a file they read is a cache of their own.
+org.moqui.agent.RemoteAgentServices: deliver#ChatTurn store#AgentMcpServer store#AgentMcpServerTool store#AgentRemoteA2a store#AgentRemoteEndpoint test#AgentMcpServer test#AgentRemoteA2a
+org.moqui.call.SpeechServices: prepare#SpeechAudio speak#Text stream#Speech transcribe#Audio
+org.moqui.chat.ChatPushServices: queue#ReadClear run#ChatPush wake#ChatPush
+org.moqui.chat.ChatServices: extract#LinkUrls fetch#LinkPage forget#AttachmentMedia make#AttachmentMedia make#AttachmentRendition push#Signal wake#BridgeDelivery
+org.moqui.dev.DatabaseServices: classify#Sql delete#DatabaseConnection delete#GridView delete#SavedQuery export#DataGrid purge#DatabaseAudit run#Sql store#DatabaseConnection store#GridView store#SavedQuery
+org.moqui.git.GitCiServices: approve#PipelineRun cancel#GitDeployment cancel#PipelineRun create#RunnerPoolToken decide#GitDeployment delete#CiEnvironment delete#CiSecret delete#RepositoryRuns delete#RunnerPool end#OverdueJobRuns expire#RunData queue#MergeRequestRuns queue#PushRuns queue#ScheduledRuns request#GitDeployment rerun#PipelineRun retry#JobRun revoke#Runner run#Pipeline send#RunArtifact set#RunArtifactKeep start#QueuedJobRuns store#CiEnvironment store#CiSecret store#RunnerPool
+org.moqui.git.GitRestServices: approve#PipelineRun cancel#Deployment cancel#PipelineRun close#MergeRequest create#CommitStatus create#MergeRequest create#Ref create#ReviewComment decide#Deployment delete#Ref merge#MergeRequest reopen#MergeRequest request#Deployment rerun#PipelineRun retry#JobRun run#Pipeline set#MergeRequestReviewers submit#MergeRequestReview update#MergeRequest
+org.moqui.git.GitReviewServices: detach#MergeRequestSource merge#MergeRequest set#MergeRequestHidden sync#MergeRequestHead
+org.moqui.git.GitServices: commit#GitFiles create#GitCommitStatus create#GitRef delete#GitRef delete#GitRepositoryMirror fetch#AllGitRepositories fetch#GitRefs fetch#GitRepository fsck#GitRepository import#GitRepository merge#GitRefs process#GitUpdate process#PendingGitUpdates push#GitRepositoryMirror queue#GitRepositoryMirrorPushes queue#GitWebhookEvent queue#GitWebhookPush run#GitRepositoryMirrors set#GitRepositoryPath setup#GitLfs store#GitRepositoryMirror test#GitWebhook update#GitRepository
+org.moqui.impl.EntitySyncServices: internalRun#EntitySync put#EntitySyncData run#EntitySync
+org.moqui.impl.PrintServices: print#Document print#ResourceDocument print#ScreenDocument send#PrintJobInternal
+org.moqui.impl.ServerServices: backup#EmbeddedDatabase
+org.moqui.impl.SystemMessageServices: send#SystemMessageRest
+org.moqui.mail.EmailClientServices: complete#OAuthSignIn discover#EmailServer export#EmailMessage filter#ContactAddresses import#EmailMessages push#RemoteChanges revoke#OAuthSignIn revoke#OAuthToken start#OAuthSignIn sync#DueEmailAccounts sync#EmailAccount
+org.moqui.mail.EmailServices: deliver#EdgeMail deliver#EdgeOutboundMail fail#EdgeMail fail#EdgeOutboundMail note#EdgeMailStatus poll#EmailServer roll#DkimKey send#Email send#EmailMessage send#EmailTemplate test#EmailServer
+org.moqui.media.MediaServices: make#Thumbnail probe#Media
+org.moqui.report.ReportServices: audit#Export copy#Definition create#Annotation create#BusinessDataset create#Schedule delete#Definition evaluate#Alerts export#Definitions import#Definitions index#BusinessDataset pause#OwnedAlertRules pause#OwnedSchedules pause#Schedule query#Documents reconcile#ReportRecipient restore#Definition retry#ReportRecipients run#Query run#ScheduledReport save#Definition send#Report store#BusinessDataset store#BusinessDatasetConditions store#BusinessDatasetFields store#DefinitionGitSync store#Schedule transfer#AlertRuleOwner transfer#DefinitionOwner versions#Definition
+org.moqui.resource.CollabServices: append#CollabMarkdown recheck#MeetingBoards save#CollabDocument save#MeetingBoard
+org.moqui.resource.DavServices: serve#DavRequest
+org.moqui.resource.ElFinderServices: run#Command
+org.moqui.sftp.SftpMessageServices: poll#SystemMessageSftp send#SystemMessageSftp
+org.moqui.terminal.TerminalServices: expire#TerminalOsAccount open#TerminalSession revoke#TerminalSessionShare share#TerminalSession store#TerminalOsAccount update#TerminalSession wait#TerminalSession
+org.moqui.ui.NotificationServices: ack#Push delete#WebPushSubscription forget#UserWebPush register#PushDevice send#TestPush send#WebPush store#WebPushSubscription unregister#PushDevice
+# These change the database only, or memory of this server that no one else sees, or ask a model (a call the fence lets out).
+org.moqui.CounterServices: adjust#BucketCounter
+org.moqui.admin.AuditServices: purge#SecretAccessLog
+org.moqui.admin.ConstitutionServices: record#ConstitutionChange
+org.moqui.admin.IdentityServices: fill#CanonicalUsernames
+org.moqui.admin.OperationServices: lift#WebBan
+org.moqui.agent.AgentAdminServices: cancel#AgentRun clean#AgentData clean#LlmCallContent make#LlmApiClientKey probe#Model review#AgentLesson rollup#LlmUsage set#ModelCapability store#AgentDefinition store#AgentSkill store#AgentToolExposure store#LlmApiClient sync#AgentSkills test#Endpoint
+org.moqui.agent.AgentEvalServices: record#UserFeedback
+org.moqui.agent.AgentServices: abandon#AgentHandoff cancel#AgentRun decide#AgentApproval decide#ChatCard decide#MeshApproval handle#ChatMessage record#AgentRunUsage start#AgentRun start#ChatCommandAssist submit#AgentInput
+org.moqui.agent.AgentTriggerServices: delete#TriggerDocument fire#AgentTrigger receive#TriggerDocuments reset#AgentTriggerBreaker store#AgentTrigger
+org.moqui.agent.AiTaskServices: execute#AiTask propose#AiFieldValue run#AiTask run#Classify run#Extract run#Generate run#Summarize run#Translate
+org.moqui.agent.AssistServices: call#Drawer
+org.moqui.agent.LocalModelServices: bind#LocalModel confirm#LocalModelScript create#LocalModelAgentModel
+org.moqui.agent.McpOAuthServices: clean#McpOAuth decide#Authorize delete#McpOAuthClient revoke#McpOAuthGrant show#Authorize
+org.moqui.agent.PresenterServices: ask#Presenter cancel#PresenterRequest decide#PresenterAsk drop#PresenterRequest grant#PresenterDirector legLeft#Presenter pause#PresenterSession raise#PresenterCap rebound#Presenter request#Presenter resume#PresenterSession revoke#PresenterDirector signIn#Presenter stageFreed#Presenter stageLost#Presenter update#PresenterSession
+org.moqui.calc.CalcServices: close#CalcDocument edit#CalcDocument export#CalcDocument open#CalcDocument refresh#CalcDocument revert#CalcDocument save#CalcDocument set#CalcProfile
+org.moqui.call.CallCaptionServices: hear#CallAssist transcribe#CaptionAudio
+org.moqui.call.CallServices: make#IceServers
+org.moqui.call.CallTranscriptServices: drain#FileTranscripts drain#RecordingTranscripts
+org.moqui.call.SipDeviceServices: claim#SipDigestNonce compute#SipDigestResponse make#SipCredential
+org.moqui.call.SmsServices: receive#JmpStanza
+org.moqui.call.VoicemailServices: convert#GreetingAudio
+org.moqui.chat.ChatBridgeServices: apply#EdgeWebhook replay#RefusedWebhooks store#BridgeMedia store#EdgeMedia
+org.moqui.chat.ChatCommandServices: handle#NodeLine queue#NodeLine run#Help run#Status
+org.moqui.chat.ChatExpiryServices: wake#ChatExpiry
+org.moqui.chat.ChatKeyServices: derive#ChatStoreKey
+org.moqui.chat.ChatScheduleServices: queue#ReminderPush run#AsSender
+org.moqui.chat.MeshAdminServices: accept#Line create#CommandKey disable#AddressAdmin enable#AddressAdmin end#AdminTrust grant#AdminTrust lock#AllAddresses lock#Session unlock#Session
+org.moqui.chat.MeshClockServices: store#RadioClock
+org.moqui.chat.XmppServices: receive#QueuedStanza
+org.moqui.code.CommandServices: dispatch#Command dispatch#InternalCommand
+org.moqui.code.EffectServices: clean#AgentCodeFeed
+org.moqui.code.SettingsServices: update#Settings
+org.moqui.dev.ComponentServices: load#ComponentData scan#Components
+org.moqui.dev.DevToolsServices: rebuild#ArtifactIndex
+org.moqui.dev.EtlServices: copy#EtlMapping delete#EtlMapping delete#EtlValueMap match#EtlFields store#EtlMapping store#EtlValueMap
+org.moqui.dev.InstanceLinkServices: approve#InstanceUnseal confirm#InstanceLinkAddress confirm#InstanceRecoveryShare confirm#InstanceUnsealProofKey create#InstancePairingCode forget#InstanceUnsealProofKey revoke#InstanceLink update#InstanceApprovers
+org.moqui.dev.InstanceServices: approve#InstanceDeploy cancel#InstanceRecovery cleanup#RunsFake create#AppInstance prepare#GitDeployment remove#RunFake request#InstanceAction request#InstanceDeploy request#InstanceRotation start#RunFake store#DatabaseHost store#InstanceCluster store#InstanceEnvironment store#InstanceHost store#InstanceImage
+org.moqui.dev.SimServices: run#Steps
+org.moqui.edge.EdgeServices: add#EdgeHost add#EdgePort approve#EdgeMember clear#EdgeTakeover create#PairingCode deliver#ItemsAgain drain#EdgeMember enqueue#Item forget#EdgeMember hold#NewMembers pause#QueueDelivery receive#EdgeEcho recheck#ReplicaConflicts remove#EdgeHost remove#EdgePort resume#EdgeClient resync#Replication revoke#EdgeClient update#EdgeClient
+org.moqui.impl.EntityServices: rewrap#EncryptedFields send#DataDocumentNotifications
+org.moqui.impl.ExpressionServices: evaluate#DecimalExpression
+org.moqui.impl.ImageServices: convert#Image
+org.moqui.impl.UserServices: create#UserAccessToken create#UserAppPassword create#UserScopedKey create#UserSshKey delete#UserSshKey renew#UserDeviceKey revoke#UserAccessToken revoke#UserAppPassword revoke#UserDeviceKey revoke#UserHeldKey
+org.moqui.maps.GeoDataServices: cancel#GeoDataImport normalize#PostalCode remove#GeoData
+org.moqui.maps.MapSourceServices: convert#Overlay generalize#Overlay
+org.moqui.monitor.MonitorServices: add#IncidentNote approve#RecoveryDecision cancel#RecoveryAction create#Incident create#IngestKey detect#Regressions receive#BrowserReplay receive#BrowserTelemetry refuse#RecoveryDecision revoke#IngestKey set#RecoveryStop store#RecoveryAdapter store#RecoveryPolicy update#Incident update#Regression
+org.moqui.monitor.TelemetryServices: clean#TelemetryData partition#TelemetryTables rollup#Metrics run#Checks
+org.moqui.resource.ResourceServices: gc#ContentBlobs migrate#DbResourceBlobs upload#RichTextImage
+org.moqui.resource.SpreadsheetServices: calculate#Spreadsheet load#SpreadsheetEntity
+org.moqui.security.VaultServices: ack#VaultKeyVersion add#VaultMember approve#VaultLease ask#VaultLease ask#VaultMachineAccess cancel#VaultRecovery complete#VaultRecovery create#Vault create#VaultItem create#VaultRecoveryKey delete#Vault delete#VaultItem deliver#VaultRecoveryShare file#VaultDelivery forget#VaultDeviceMemory record#VaultItemUse remember#VaultDeviceMemory remove#VaultMember replace#PersonalKey reveal#VaultItem revoke#VaultLease revoke#VaultMachineAccess rewrap#PersonalKey send#VaultDelivery set#VaultDepositKey set#VaultItemRotation setup#PersonalKey start#VaultRecovery store#KeyCheck take#VaultDeposit update#VaultHeader update#VaultItem update#VaultSecretWrap
+org.moqui.sso.AuthServices: confirm#AppLogin exchange#AppCode handle#Callback issue#AppCode login#User logout#User start#AppLogin
+org.moqui.sso.RecentAuthServices: reauthenticate#User require#RecentAuth send#ReauthCode send#ReauthEmailCode
+org.moqui.ui.ShellServices: call#Providers publish#ShellCounts set#UserScreenTheme

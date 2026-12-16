@@ -149,7 +149,7 @@ along with this software (see the LICENSE.md file). If not, see
         </in-parameters>
         <out-parameters><parameter name="issue" type="Map"/></out-parameters>
     </service>
-    <service verb="open" noun="MergeRequest" type="rust" location="dev_aide::hosting::review::open_merge_request" allow-remote="false">
+    <service verb="open" noun="MergeRequest" type="rust" location="dev_aide::hosting::review::open_merge_request" allow-remote="false" outside-effect="remote-call">
         <description>Open a merge request of a pushed branch (the current one by default) into the target (the
             repository's default branch by default), titled by the head commit unless given, on the server as the user.
             The extend tier, for site components.</description>
@@ -199,7 +199,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="restart" type="Boolean"/>
         </out-parameters>
     </service>
-    <service verb="fork" noun="Repository" type="rust" location="dev_aide::hosting::review::fork_repository" allow-remote="false">
+    <service verb="fork" noun="Repository" type="rust" location="dev_aide::hosting::review::fork_repository" allow-remote="false" outside-effect="remote-call">
         <description>The user's fork of the hosted repository, made by the server where it offers forks (an application
             such as Smithy), added as the remote fork.</description>
         <in-parameters><parameter name="rootId" required="true"/></in-parameters>
@@ -270,7 +270,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="threads" type="List"/>
         </out-parameters>
     </service>
-    <service verb="create" noun="ReviewComment" type="rust" location="dev_aide::hosting::threads::create_review_comment" allow-remote="false">
+    <service verb="create" noun="ReviewComment" type="rust" location="dev_aide::hosting::threads::create_review_comment" allow-remote="false" outside-effect="remote-call">
         <description>A comment on the server as the user (an EXTERNAL write): a reply (threadId), a new thread on a line
             of a file (path with newLine, or oldLine for the old side), or on the merge request. From a session only.
             held when it waits for a moderator.</description>
@@ -303,7 +303,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="resolved" type="Boolean"/>
         </out-parameters>
     </service>
-    <service verb="submit" noun="Review" type="rust" location="dev_aide::hosting::threads::submit_review" allow-remote="false">
+    <service verb="submit" noun="Review" type="rust" location="dev_aide::hosting::threads::submit_review" allow-remote="false" outside-effect="remote-call">
         <description>A review of a merge request on the server: approve, comment or request_changes, with its text. From
             a session only.</description>
         <in-parameters>
@@ -368,7 +368,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="finished" type="Boolean"/>
         </out-parameters>
     </service>
-    <service verb="rerun" noun="Check" type="rust" location="dev_aide::hosting::checks::rerun_check" allow-remote="false">
+    <service verb="rerun" noun="Check" type="rust" location="dev_aide::hosting::checks::rerun_check" allow-remote="false" outside-effect="remote-call">
         <description>A pipeline run again (runNum), or one of its jobs (jobRunId, with its runNum), on the server as the
             user, who may: through the framework's REST, or for a repository an application keeps through its
             operations (Smithy's rerunPipelineRun and retryJobRun). From a session only.</description>
@@ -405,7 +405,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="line"/>
         </out-parameters>
     </service>
-    <service verb="sign" noun="Agreement" type="rust" location="dev_aide::hosting::agreement::sign_agreement" allow-remote="false">
+    <service verb="sign" noun="Agreement" type="rust" location="dev_aide::hosting::agreement::sign_agreement" allow-remote="false" outside-effect="remote-call">
         <description>The user's signature added under both lists of the working tree's AUTHORS.md and committed alone,
             by the user: "- Written in [years] by [legalName] - [username]" (the account on the server by default).
             Refused while AUTHORS.md has changes of its own, and from a header login: a person signs, no agent.</description>
@@ -424,7 +424,7 @@ along with this software (see the LICENSE.md file). If not, see
 
     <!-- ========== issues (21.6) ========== -->
 
-    <service verb="create" noun="RootIssue" type="rust" location="dev_aide::hosting::issues::create_root_issue" allow-remote="false">
+    <service verb="create" noun="RootIssue" type="rust" location="dev_aide::hosting::issues::create_root_issue" allow-remote="false" outside-effect="remote-call">
         <description>Quick create on a working tree's hosted repository: an issue filed in its tracker (the offer's
             tasks.issuesPath, Mantle's gitRepositories/{repositoryId}/issues) on the server as the user, a task of the
             project projectId or of the first the repository is linked to. Out: issue (taskId, number, key: #12 where

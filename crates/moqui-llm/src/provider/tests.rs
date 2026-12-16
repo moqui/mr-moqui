@@ -492,7 +492,7 @@ fn every_wire_carries_images_in_messages_and_tool_results() {
     }
 }
 
-/// A model sees by its name until there is a verdict, and the built-in engine never does.
+/// A model sees by its name until there is a verdict, and one on the built-in engine only where the engine says so.
 #[test]
 fn a_claude_model_sees_and_a_verdict_wins() {
     let mut claude = target("claude", ProtocolId::AnthropicMessages, "https://api.anthropic.com");
@@ -504,6 +504,36 @@ fn a_claude_model_sees_and_a_verdict_wins() {
     assert!(!claude.sees_images() && other.sees_images());
     other.endpoint.protocol = ProtocolId::Local;
     assert!(!other.sees_images());
+}
+
+/// The built-in engine's own wire: each image a part that names its place in the body's list, before its message's text.
+#[test]
+fn the_local_wire_carries_images_beside_its_messages() {
+    let mut local = target("local", ProtocolId::Local, "");
+    local.model.name = "qwen".to_string();
+    let body = crate::local::chat::encode(&image_request(&local, true), &local);
+    let urls: Vec<&str> = body["images"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|url| url.as_str().unwrap())
+        .collect();
+    assert_eq!(urls.len(), 3);
+    assert!(urls[0].starts_with("data:image/png;base64,"), "{urls:?}");
+    let seen: Vec<(&str, u64)> = body["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|m| Some((m["role"].as_str()?, m["content"][0]["image"].as_u64()?)))
+        .collect();
+    assert_eq!(seen, [("user", 0), ("tool", 1), ("tool", 2)]);
+    let blind = crate::local::chat::encode(&image_request(&local, false), &local);
+    assert!(blind.get("images").is_none());
+    assert!(blind["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|m| m["content"].is_string()));
 }
 
 /// In JSON tool mode the images stay with the user message their text goes in, and their lines are added once.

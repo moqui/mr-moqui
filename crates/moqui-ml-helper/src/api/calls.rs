@@ -53,6 +53,7 @@ use moqui_ml_api::request::{self as api_request, Kind};
 use moqui_ml_api::rerank::{self, Rerank};
 use moqui_ml_api::script::{self, CallIds, Generated, ScriptText};
 use moqui_ml_api::{embeddings, ApiError};
+use moqui_ml_proto::image;
 use serde_json::{json, Value as Json};
 use tokio::sync::mpsc;
 
@@ -325,6 +326,12 @@ fn server_error(message: &str) -> ApiError {
 /// 503 `model_not_available`, a call past its time 504; the rest 500. Its detail (which may name the model's files) is
 /// logged, not answered.
 fn engine_error(error: &SessionError) -> ApiError {
+    if let Some(why) = image::refusal(&error.to_string()) {
+        return bad_image(why, "messages");
+    }
+    if error.to_string().contains(image::BUSY) {
+        return ApiError::new(503, "server_error", Some("model_busy"), None, image::BUSY);
+    }
     tracing::warn!(model = %error.model, "a call failed: {error:?}");
     let model = &error.model;
     match &error.kind {
@@ -555,6 +562,11 @@ impl ChatAnswer {
     }
 }
 
+/// The refusal of a request for an image of it.
+fn bad_image(why: &str, field: &str) -> ApiError {
+    ApiError::invalid(Some(field), "invalid_image", why)
+}
+
 /// `POST /v1/chat/completions` and `POST /v1/responses`.
 fn chat_call(state: &State, model: &Offered, request: &api_request::Request, caller: &str, reply: &Reply) {
     let read: Result<Ask, ApiError> = match request.kind {
@@ -565,6 +577,23 @@ fn chat_call(state: &State, model: &Offered, request: &api_request::Request, cal
         Ok(ask) => ask,
         Err(error) => return reply.refuse(&error),
     };
+    let field = chat::messages_field(request.kind);
+    if !ask.images.is_empty() {
+        if !model.sees {
+            return reply.refuse(&ApiError::invalid(
+                Some(field),
+                "unsupported_content",
+                &format!(
+                    "model {} sees no images here: its vision file is not downloaded (moqui-ml-helper pull --vision), or \
+                     is turned off, or it has none",
+                    model.spec.id
+                ),
+            ));
+        }
+        if let Err(why) = image::check(ask.images.iter().map(Vec::len)) {
+            return reply.refuse(&bad_image(&why, field));
+        }
+    }
     ask.reason(request.effort, model.reasoning.as_ref());
     let conversation = ask.conversation();
     // the engine's session that keeps this conversation's cache, as the chat body's `cache` names it
@@ -588,7 +617,11 @@ fn chat_call(state: &State, model: &Offered, request: &api_request::Request, cal
         pieces: Vec::new(),
         ids: CallIds::new(),
     };
-    let generate = Request::Generate { messages, options };
+    let generate = Request::Generate {
+        messages,
+        options,
+        images: std::mem::take(&mut ask.images),
+    };
     let result = run_call(state, &session, generate, reply, true, &mut |chunk| {
         let Chunk::Token { token } = chunk else {
             return true;
@@ -615,7 +648,13 @@ fn chat_call(state: &State, model: &Offered, request: &api_request::Request, cal
             answer.end(finish, reply);
         }
         Ok(other) => answer.fail(&unexpected(model, &other), reply),
-        Err(error) => answer.fail(&engine_error(&error), reply),
+        Err(error) => {
+            let refused = match image::refusal(&error.to_string()) {
+                Some(why) => bad_image(why, field),
+                None => engine_error(&error),
+            };
+            answer.fail(&refused, reply);
+        }
     }
 }
 

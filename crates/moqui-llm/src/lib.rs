@@ -32,8 +32,10 @@ pub mod approval;
 pub mod assist;
 pub mod browser;
 pub mod call_assist;
+mod call_look;
 pub mod chat;
 pub mod chat_command;
+mod chat_pictures;
 pub mod conf;
 pub mod constitution;
 pub mod conversation;
@@ -46,6 +48,7 @@ pub mod local;
 pub mod mcp;
 pub mod memory;
 pub mod name;
+pub mod picture;
 pub mod presenter;
 pub mod prompt;
 pub mod provider;
@@ -57,10 +60,12 @@ pub mod retention;
 pub mod run;
 pub mod screen;
 mod script;
+pub mod sees;
 pub(crate) mod services;
 pub mod skills;
 pub mod speak;
 pub mod speech;
+pub mod task_file;
 pub mod testkit;
 pub mod tokens;
 pub mod tools;
@@ -98,6 +103,7 @@ fn register_services(
 ) -> Result<(), String> {
     services::register(map)?;
     call_assist::register(map)?;
+    call_look::register(map)?;
     mcp::oauth::register_services(map)?;
     assist::register(map)
 }
@@ -230,14 +236,7 @@ impl LlmFacade {
     ///
     /// As [`Self::complete`], for the checks.
     pub fn prepare_complete(&self, facade: &EntityFacade, ask: &CompleteRequest) -> Result<PreparedComplete, Error> {
-        let user_id = moqui_core::user::current_user_id().ok().flatten();
-        // an external user (EXTERNAL_USER: a client contact) gets nothing from a model, by any app's call either
-        if user_id.as_deref().is_some_and(moqui_core::user::is_external_user) {
-            return Err(Error::new(
-                "the LLM call is refused: the models are not available to this user",
-            ));
-        }
-        let target = self.resolve(
+        let (target, user_id) = self.admitted(
             facade,
             &Want {
                 model: ask.model.as_deref(),
@@ -247,18 +246,6 @@ impl LlmFacade {
                 local_only: false,
             },
         )?;
-        if let Some(user_id) = &user_id {
-            let status = usage::check_quota(
-                facade,
-                &self.conf.limits,
-                user_id,
-                "api",
-                jiff::Timestamp::now().as_millisecond(),
-            )?;
-            if let Some(reason) = status.exceeded {
-                return Err(Error::new(format!("the LLM call is refused: {reason}")));
-            }
-        }
         let mut request = ModelRequest {
             system: ask.system.iter().filter(|text| !text.is_empty()).cloned().collect(),
             history: ask.messages.clone(),
@@ -267,7 +254,13 @@ impl LlmFacade {
             ..ModelRequest::default()
         };
         if let Some(prompt) = ask.prompt.as_ref().filter(|prompt| !prompt.is_empty()) {
-            request.history.push(Message::user(prompt.clone()));
+            let mut message = Message::user(prompt.clone());
+            if !ask.images.is_empty() {
+                let (images, pictures) = images::send::inline(&target, &ask.images)?;
+                message.images = images;
+                request.pictures = Some(pictures);
+            }
+            request.history.push(message);
         }
         if request.history.is_empty() {
             return Err(Error::new("ec.llm.complete needs a prompt or messages"));
@@ -294,6 +287,35 @@ impl LlmFacade {
             request,
             user_id,
         })
+    }
+
+    /// The model of a completion for `want`, and the current user it is for, when they may make one now.
+    ///
+    /// # Errors
+    ///
+    /// The user is an external one or over their quota, or nothing asked for can take a call.
+    pub(crate) fn admitted(&self, facade: &EntityFacade, want: &Want<'_>) -> Result<(Target, Option<String>), Error> {
+        let user_id = moqui_core::user::current_user_id().ok().flatten();
+        // an external user (EXTERNAL_USER: a client contact) gets nothing from a model, by any app's call either
+        if user_id.as_deref().is_some_and(moqui_core::user::is_external_user) {
+            return Err(Error::new(
+                "the LLM call is refused: the models are not available to this user",
+            ));
+        }
+        let target = self.resolve(facade, want)?;
+        if let Some(user_id) = &user_id {
+            let status = usage::check_quota(
+                facade,
+                &self.conf.limits,
+                user_id,
+                "api",
+                jiff::Timestamp::now().as_millisecond(),
+            )?;
+            if let Some(reason) = status.exceeded {
+                return Err(Error::new(format!("the LLM call is refused: {reason}")));
+            }
+        }
+        Ok((target, user_id))
     }
 
     /// The model call of a prepared [`Self::complete`]. With `on_text`, it is called on this thread with the whole text
@@ -443,6 +465,8 @@ pub struct CompleteRequest {
     pub prompt: Option<String>,
     /// Earlier messages, before the prompt.
     pub messages: Vec<Message>,
+    /// Pictures that go with the prompt, each with a name: for a model that reads images. They are kept nowhere.
+    pub images: Vec<(String, std::sync::Arc<[u8]>)>,
     /// A JSON schema the reply must follow.
     pub schema: Option<serde_json::Value>,
     pub schema_name: Option<String>,
@@ -468,6 +492,7 @@ impl Default for CompleteRequest {
             system: None,
             prompt: None,
             messages: Vec::new(),
+            images: Vec::new(),
             schema: None,
             schema_name: None,
             reasoning: None,

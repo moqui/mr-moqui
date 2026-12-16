@@ -596,6 +596,16 @@ menus, queues and transfers are `org.moqui.call.IvrServices`, `CallQueueServices
   (`calls/captions@store`). An end-to-end encrypted call has no captions. In the terminal a call shows whether captions
   are on, who turned them on and which service hears them, with Turn on and Turn off; the lines show in the browser. See
   [WebRTC, Captions](../interfaces/WebRTC.md#captions).
+- **Assist and a shared screen.** With Assist listening in the call, a host can press the eye button to let it look at what
+  someone shares. Ask it about that by voice, or name it in the call's chat ("@Assist what is the error here?"), and it
+  gets one picture of the share, taken then. Everyone in the call reads whose screen it looked at, for whom and when. If
+  you share, **Assist may look at what I share when someone asks it** is under your share: turn it off at any time,
+  for the rest of the call. A notice stays until you press OK each time it looked at yours. The picture has all that
+  you show, in a window of this app too, so mind what is on it. It never looks at the screen of a guest or of a phone,
+  nor in an end-to-end encrypted call ([Assist, A shared screen](../ai/Assist.md#a-shared-screen)).
+- **Pictures for Assist in a chat.** Attach a picture to a message that names Assist, or reply to a message that has
+  one and name Assist, and it sees that picture. It takes no other picture of the room, and none from a disappearing,
+  view-once or encrypted message. Its answer names the pictures it was given.
 - **Transcripts.** A host can keep a transcript of a call: the Transcript button, Keep a transcript (a room's owner or
   moderator can have every call of the room keep one from its start: room settings, Keep a transcript of each call).
   Captions come on with it, and everyone in the call is told that its hosts keep it; where the server asks for it

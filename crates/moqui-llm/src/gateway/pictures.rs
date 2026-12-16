@@ -104,7 +104,7 @@ fn inline_images(fields: &Map<String, Json>) -> Vec<&str> {
 
 /// Why a call's content does not go to `target`, under the alias `alias`: some of it is not inline, or it has an image
 /// and a verdict says that the model does not see. With no verdict it goes: the caller chose the model, and its server
-/// answers for it. The built-in engine says itself what it does not take.
+/// answers for it. A model on the built-in engine says itself whether it sees.
 pub(super) fn refusal(prepared: &Prepared, target: &Target, alias: &str) -> Option<Reply> {
     let refused = |message: &str| {
         let param = if prepared.fields.contains_key("messages") {
@@ -120,11 +120,15 @@ pub(super) fn refusal(prepared: &Prepared, target: &Target, alias: &str) -> Opti
             named.chars().take(100).collect::<String>()
         ));
     }
-    let blind = target.model.behavior.vision == Some(false) && !crate::local::is_local(target);
-    if blind && !inline_images(&prepared.fields).is_empty() {
-        return refused(&format!("model {alias} does not see images"));
+    let local = crate::local::is_local(target);
+    if !(local || target.model.behavior.vision == Some(false)) || inline_images(&prepared.fields).is_empty() {
+        return None;
     }
-    None
+    let why = match target.model.behavior.vision {
+        Some(false) => String::new(),
+        _ => format!(": {}", crate::local::blind(target)?),
+    };
+    refused(&format!("model {alias} does not see images{why}"))
 }
 
 /// The tokens of the request's inline images by `target`'s rule ([`ImageRule`]). One whose size cannot be read counts

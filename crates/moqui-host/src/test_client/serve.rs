@@ -251,12 +251,23 @@ fn pdf_browser(args: &ClientArgs) -> Option<PathBuf> {
     crate::chromium::find_test_browser(Some(&crate::runtime_framework_dirs().0), configured).ok()
 }
 
+/// The directories of the ready files of this run, for an end with no drop.
+static READY_DIRS: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
+
+/// Remove the ready files' directories: a run ended by a signal does not come to [`ServeChild::stop`].
+pub(super) fn remove_ready_dirs() {
+    for dir in std::mem::take(&mut *moqui_lib::sync::lock(&READY_DIRS)) {
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
 fn start(server: &SuiteServer, log: &Path, index: usize, args: &ClientArgs) -> Result<ServeChild, Error> {
     let names = server.components.join(", ");
     // in a new directory of this user, so no file another local user planted is taken for the server's address
     // (SEC-DEV-84)
     let ready_dir = moqui_lib::private_fs::new_dir_in(&std::env::temp_dir(), "moqui-serve")
         .map_err(|err| Error::new("could not make the server's ready directory").with_source(err))?;
+    moqui_lib::sync::lock(&READY_DIRS).push(ready_dir.clone());
     let ready_file = ready_dir.join(format!("{}.url", index + 1));
     if let Some(dir) = log.parent() {
         std::fs::create_dir_all(dir)

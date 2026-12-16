@@ -162,8 +162,16 @@ fn an_old_conversation_goes_with_what_it_wrote_and_the_audit_and_lessons_stay() 
     let facade = moqui_core::testing::open();
     conversation(&facade, "RT_OLD", 400, "AgrCompleted");
     conversation(&facade, "RT_NEW", 10, "AgrCompleted");
+    for (id, run) in [("RT_LOOK", "RT_OLD_R"), ("RT_LOOK_NEW", "RT_NEW_R")] {
+        row(
+            &facade,
+            "moqui.call.CallAssistLook",
+            &[("callAssistLookId", s(id)), ("agentRunId", s(run))],
+        );
+    }
     let cleaned = run_clean(&facade, DEFAULTS);
     assert_eq!((cleaned.conversations, cleaned.runs, cleaned.failed), (1, 1, 0));
+    assert!(exists(&facade, "moqui.call.CallAssistLook", "agentRunId", "RT_NEW_R"));
     assert!(!exists(
         &facade,
         "moqui.agent.AgentConversation",
@@ -175,6 +183,7 @@ fn an_old_conversation_goes_with_what_it_wrote_and_the_audit_and_lessons_stay() 
         ("moqui.agent.AgentRunStep", "agentRunId", "RT_OLD_R"),
         ("moqui.agent.AgentRunEvent", "agentRunId", "RT_OLD_R"),
         ("moqui.agent.AgentToolCall", "agentRunId", "RT_OLD_R"),
+        ("moqui.call.CallAssistLook", "agentRunId", "RT_OLD_R"),
         ("moqui.agent.AgentApproval", "agentRunId", "RT_OLD_R"),
         ("moqui.agent.AgentMessage", "conversationId", "RT_OLD"),
         ("moqui.agent.AgentMessagePart", "agentMessageId", "RT_OLD_M"),

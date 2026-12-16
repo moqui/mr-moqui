@@ -136,6 +136,8 @@ fn agent_args_parse() {
     )
     .unwrap();
     assert!(judge.auto_approve && judge.tuning && judge.workers_explicit);
+    let kept = parse_test_args(&["--write-baseline=conf/own.json"].map(String::from)).unwrap();
+    assert!(kept.write_baseline && kept.baseline_file.as_deref() == Some(std::path::Path::new("conf/own.json")));
     assert_eq!(judge.kind.as_deref(), Some("leak"));
     for bad in [
         ["--runs", "0"],

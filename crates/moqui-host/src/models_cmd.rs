@@ -100,7 +100,8 @@ mod built_in {
         let usage = || crate::usage::command_usage("models");
         match args {
             [sub] if sub == "list" => list(&models()?),
-            [sub, id] if sub == "fetch" => fetch(&models()?, id),
+            [sub, id] if sub == "fetch" => fetch(&models()?, id, false),
+            [sub, id, flag] if sub == "fetch" && flag == "--vision" => fetch(&models()?, id, true),
             [sub, rest @ ..] if sub == "verify" && rest.len() <= 2 => {
                 let remove = rest.iter().any(|arg| arg == "--remove");
                 let ids: Vec<&String> = rest.iter().filter(|arg| *arg != "--remove").collect();
@@ -192,6 +193,15 @@ mod built_in {
                     entry.licence.code,
                     entry.licence.weights
                 ));
+                if let Some(tower) = entry.of_vision() {
+                    out.push_str(&format!(
+                        "{:<32} {:<9} {:>12}  {:<10} optional, to see images: fetch --vision\n",
+                        "",
+                        "+ vision",
+                        mib(tower.download_bytes()),
+                        state(models.store.status(&tower))
+                    ));
+                }
             }
         }
         out.push_str(&families(models));
@@ -276,8 +286,19 @@ mod built_in {
         out
     }
 
-    fn fetch(models: &Models, id: &str) -> Result<(), Error> {
-        let entry = entry(models, id)?;
+    /// Downloads model `id`, or with `vision` its vision tower alone.
+    fn fetch(models: &Models, id: &str, vision: bool) -> Result<(), Error> {
+        let model = entry(models, id)?;
+        let tower = model.of_vision();
+        let entry = match (vision, &tower) {
+            (false, _) => model,
+            (true, Some(tower)) => tower,
+            (true, None) => {
+                return Err(Error::new(format!(
+                    "{id} has no vision file in the catalog: it reads text only"
+                )))
+            }
+        };
         if models.settings.download == DownloadPolicy::Never {
             return Err(Error::new(format!(
                 "ml@download is never on this runtime (air-gapped): copy the files of {id} into {}, then `moqui models \
@@ -324,13 +345,24 @@ mod built_in {
             .fetch(entry, &HttpFetch::default(), &mut progress)
             .map_err(|error| Error::new(error.to_string()))?;
         println!("{id}: downloaded to {}", models.store.location().join(id).display());
+        if let Some(tower) = tower.filter(|tower| !vision && models.store.status(tower) != Status::Present) {
+            println!(
+                "To have it see images too: moqui models fetch {id} --vision ({})",
+                mib(tower.download_bytes())
+            );
+        }
         Ok(())
     }
 
     /// What is wrong with `entry`'s files in the store, each named with why; nothing is changed.
     fn check(models: &Models, entry: &CatalogEntry) -> Result<Vec<String>, Error> {
         let mut problems = Vec::new();
-        for file in &entry.files {
+        // the vision tower is checked where it is here
+        let tower = entry.of_vision();
+        let tower = tower
+            .iter()
+            .filter(|tower| models.store.status(tower) != Status::Missing);
+        for file in entry.files.iter().chain(tower.flat_map(|tower| &tower.files)) {
             let path = models
                 .store
                 .file_path(&entry.id, &file.path)

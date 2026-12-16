@@ -34,14 +34,14 @@ use moqui_core::entity::EntityFacade;
 const WAIT: Duration = Duration::from_secs(10);
 const AGENT_USER: &str = "_AGENT_ASSIST_";
 
-struct Bed {
-    ctx: ExecutionContext,
-    factory: Arc<ExecutionContextFactory>,
-    facade: EntityFacade,
-    endpoint: String,
+pub(crate) struct Bed {
+    pub(crate) ctx: ExecutionContext,
+    pub(crate) factory: Arc<ExecutionContextFactory>,
+    pub(crate) facade: EntityFacade,
+    pub(crate) endpoint: String,
 }
 
-fn bed(name: &str) -> Bed {
+pub(crate) fn bed(name: &str) -> Bed {
     let endpoint = format!("call-assist-{name}");
     let conf = format!(
         r#"<moqui-conf><llm-facade>
@@ -67,7 +67,7 @@ fn bed(name: &str) -> Bed {
 }
 
 /// The framework's service files the tests call, in the entered context.
-fn install() {
+pub(crate) fn install() {
     let framework = moqui_core::context::framework_dir().join("service/org/moqui");
     let paths = vec![
         framework.join("chat/ChatServices.xml"),
@@ -79,7 +79,7 @@ fn install() {
     assert!(failures.is_empty(), "{failures:?}");
 }
 
-fn row(facade: &EntityFacade, entity: &str, fields: &[(&str, &str)]) {
+pub(crate) fn row(facade: &EntityFacade, entity: &str, fields: &[(&str, &str)]) {
     let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
     let mut value = facade.make_value(entity).unwrap();
     for (field, text) in fields {
@@ -93,7 +93,7 @@ fn row(facade: &EntityFacade, entity: &str, fields: &[(&str, &str)]) {
     value.create(facade).unwrap();
 }
 
-fn set(facade: &EntityFacade, entity: &str, key: (&str, &str), field: &str, to: &str) {
+pub(crate) fn set(facade: &EntityFacade, entity: &str, key: (&str, &str), field: &str, to: &str) {
     let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
     facade
         .find(entity)
@@ -103,12 +103,12 @@ fn set(facade: &EntityFacade, entity: &str, key: (&str, &str), field: &str, to: 
         .unwrap();
 }
 
-fn login(user_id: &str) {
+pub(crate) fn login(user_id: &str) {
     let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
     moqui_core::user::internal_login_user(user_id).unwrap();
 }
 
-fn call(name: &str, parameters: &[(&str, Value)]) -> BTreeMap<String, Value> {
+pub(crate) fn call(name: &str, parameters: &[(&str, Value)]) -> BTreeMap<String, Value> {
     let parameters: BTreeMap<String, Value> = parameters
         .iter()
         .map(|(key, value)| ((*key).to_string(), value.clone()))
@@ -124,14 +124,14 @@ fn call(name: &str, parameters: &[(&str, Value)]) -> BTreeMap<String, Value> {
     out
 }
 
-fn field(out: &BTreeMap<String, Value>, key: &str) -> String {
+pub(crate) fn field(out: &BTreeMap<String, Value>, key: &str) -> String {
     out.get(key).map(to_plain_string).unwrap_or_default()
 }
 
 /// Users with AgentUse; Assist's chat user and agent; a room of ann, bob, carl and Assist; call `call` in it with ann
 /// its host, bob and carl members, gus a guest (switched on, as a row could be), each on a leg `<call>-<user>`, and
 /// the Assist leg `<call>-AG`; Assist listening. Carl calls his assistant Pip. Out: the room.
-fn call_with_assist(facade: &EntityFacade, call_id: &str) -> String {
+pub(crate) fn call_with_assist(facade: &EntityFacade, call_id: &str) -> String {
     row(facade, "moqui.security.UserGroup", &[("userGroupId", "CALLERS")]);
     row(
         facade,

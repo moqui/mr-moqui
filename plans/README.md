@@ -49,8 +49,8 @@ results. The [shared review protocol](ui-review-shared-gallery.md#common-review-
   its live checks in [Testing-Needed](Testing-Needed.md).
 - [Assist-Upgrades.md](Assist-Upgrades.md): plan mode for Dev Assist and Assist, auto-approve by a classifier for Dev
   Assist, tool lines that name their files and commands, a watched terminal that keeps its output, image input and
-  Qwen4's vision, the page view in place of the TUI, screenshots; with the overlap with PR #287. Plan of 2026-12-15,
-  nothing built.
+  Qwen4's vision, the page view in place of the TUI, screenshots; with the overlap with PR #287. Built
+  (2026-12-16).
 - [Assist-Upgrades2.md](Assist-Upgrades2.md): for after it: Dev Assist's commands and specs in a container on the
   session's worktree, fewer approvals there with landing always asked, then workers at the same time, read-only ones
   first. Plan of 2026-12-15, nothing built.

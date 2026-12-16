@@ -309,6 +309,7 @@ fn the_built_helper_serves_every_mode_cancels_and_is_started_again_after_a_kill(
     let generate = Request::Generate {
         messages: json!([{"role": "user", "content": "a b c"}]),
         options: json!({}),
+        images: Vec::new(),
     };
     let tokens: Vec<String> = chat
         .send(generate)

@@ -47,7 +47,8 @@ const PHONE_LEGS = ['CltPstn', 'CltSipDevice']
 /** The agent that answers in calls: the system Assist, by its chat user. */
 const ASSIST_AGENT = 'assist'
 /** Assist off: the fields of CallCaptions that say it is on (assistStartedDate stays, so a start after it is later). */
-const ASSIST_OFF = { assistOn: 'N', assistLegId: null, assistStartedByUserId: null, assistAddedMember: null, assistNodeId: null }
+const ASSIST_OFF = { assistOn: 'N', assistLegId: null, assistStartedByUserId: null, assistAddedMember: null, assistNodeId: null,
+  assistLookOn: 'N' }
 
 /** The media protection captions work with: hop-by-hop DTLS-SRTP through the SFU. Anything else is end to end. */
 const SERVER_READABLE = ['', 'dtls-srtp']
@@ -94,6 +95,8 @@ function state(session) {
     startedByUserId: on ? row.startedByUserId || null : null,
     // Assist listens through the captions (§2.8)
     assist: on && row.assistOn === 'Y',
+    // and may look at a shared screen when asked (CallAssistLook.js)
+    assistLook: on && row.assistOn === 'Y' && row.assistLookOn === 'Y',
     // a host keeps a transcript (§2.9)
     transcript: on && row.transcriptOn === 'Y' ? transcriptNotice(row) : null,
   }
@@ -271,6 +274,13 @@ function removeAssistMember(roomId) {
   }
 }
 
+/** Assist goes off while it may look at a shared screen: the share on the stage says so once this commits. */
+function tellLook(callSessionId, row) {
+  if (row.assistLookOn === 'Y') {
+    ec.service.special().name('org.moqui.call.CallCaptionServices.tell#AssistLook').parameters({ callSessionId }).registerOnCommit()
+  }
+}
+
 /**
  * Assist off in the call (row: its CallCaptions, Assist on): its fields cleared first, so its leg's leaving below finds
  * it off (assistLeft), then its leg leaves (failure tolerant: a leg already gone is fine) and the room membership
@@ -278,6 +288,7 @@ function removeAssistMember(roomId) {
  */
 function assistOff(session, row) {
   const legId = row.assistLegId
+  tellLook(session.callSessionId, row)
   const added = row.assistAddedMember === 'Y'
   row.setFields(ASSIST_OFF, true, null, null)
   row.update()
@@ -399,6 +410,24 @@ function setAssistDirector({ callSessionId, callParticipantId, director }) {
   return { assistDirector: on }
 }
 
+/** set#CallAssistLook: a host lets Assist look at a shared screen when asked, or not, while it listens in the call. */
+function setAssistLook({ callSessionId, look }) {
+  const checked = check(callSessionId, true)
+  if (checked.refusal) return checked.refusal
+  const { session, userId } = checked
+  if (!isHost(session, userId)) return refuse('notAllowed', 'Only a host lets Assist look at shared screens')
+  const row = one(CAPTIONS, { callSessionId })
+  if (!row || row.captionsOn !== 'Y' || row.assistOn !== 'Y') return refuse('notListening', 'Turn Assist on in the call first')
+  const on = look === true || look === 'true' || look === 'Y'
+  if ((row.assistLookOn === 'Y') !== on) {
+    row.set('assistLookOn', on ? 'Y' : 'N')
+    row.update()
+    pushState(session, state(session))
+    ec.service.special().name('org.moqui.call.CallCaptionServices.tell#AssistLook').parameters({ callSessionId }).registerOnCommit()
+  }
+  return { captions: state(session) }
+}
+
 /** What the user's call view shows: whether the CC button is there (allowed), and whether captions are on. */
 function getState({ callSessionId }) {
   const userId = ec.user.userId
@@ -416,6 +445,7 @@ function getState({ callSessionId }) {
   const leg = current.transcript ? myLeg(session, userId) : null
   return {
     captions: Object.assign({ allowed: !reasonCode, assistAllowed, transcriptAllowed }, current),
+    assistLooks: ec.resource.script('component://framework/service/org/moqui/call/CallAssistLook.js').taken(callSessionId),
     myTranscriptConsent: leg && row ? consentView(currentConsent(row, leg.callLegId)) : null,
     reasonCode,
   }
@@ -432,6 +462,7 @@ function assistLeft({ callSessionId, callLegId }) {
   const session = one(SESSION, { callSessionId })
   ec.logger.info(`Assist in call ${callSessionId}: its leg ${callLegId} left the call, so Assist is off`)
   const added = row.assistAddedMember === 'Y'
+  tellLook(callSessionId, row)
   row.setFields(ASSIST_OFF, true, null, null)
   row.update()
   clearNamed(callSessionId)
@@ -827,7 +858,7 @@ function setRoomTranscript({ chatRoomId, keep }) {
   return { keep: flag === 'Y' }
 }
 
-const operations = { start, stop, getState, legJoined, startAssist, stopAssist, setAssistDirector, assistLeft, tellNode,
+const operations = { start, stop, getState, legJoined, startAssist, stopAssist, setAssistDirector, setAssistLook, assistLeft, tellNode,
   startTranscript, stopTranscript, ackTranscript, withdrawTranscript, legAckTranscript, transcriptChange, setRoomTranscript,
   storeCaption }
 

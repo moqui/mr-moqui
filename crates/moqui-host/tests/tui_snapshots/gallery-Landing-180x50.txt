@@ -7,7 +7,7 @@
      360                 │ ┃ work-item entity; the status chips are tonal anchor-button links until the m-tonal chip exists.                                                      │
      Task                │ └──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
      Board               │ ┌─ All enumerations ───┐ ┌─ Screen Theme Resour─┐ ┌─ Vault event ────────┐ ┌─ DB Form Field Type ─┐ ┌─ Map Layer Format ───┐ ┌─ Chat Bridge Type ───┐
-     Calendar            │ │ 820                  │ │ 35                   │ │ 35                   │ │ 20                   │ │ 19                   │ │ 17                   │
+     Calendar            │ │ ###                  │ │ 35                   │ │ 35                   │ │ 20                   │ │ 19                   │ │ 17                   │
      Split               │ └──────────────────────┘ └──────────────────────┘ └──────────────────────┘ └──────────────────────┘ └──────────────────────┘ └──────────────────────┘
      Settings            │ ┌─ Assigned to me ─────────────────────────────────────────────────────────────────────┐ ┌─ Shortcuts ────────────────────────────────────────────────┐
      Wizard              │ │ All enumerations                                                                     │ │ New enumeration  Find enumerations  Theme type detail      │

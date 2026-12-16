@@ -314,8 +314,8 @@ authority, what the user turned off, and the list that always asks.
 
 **Who may use it**
 
-- Off unless `llm-facade/auto-approve@enabled` is true, in the development conf too: turn it on only with a model that
-  passed its evaluation. Its other attributes: `max-denials-in-row` (3) and `max-denials` (10), which put a conversation
+- Off unless `llm-facade/auto-approve@enabled` is true: false by default, true in the development conf. Any model may
+  judge, and what is known of it is said where the mode is chosen (below). Its other attributes: `max-denials-in-row` (3) and `max-denials` (10), which put a conversation
   back in Manual; `timeout-seconds` (20); and `environment`, what the classifier is told of this server in an
   administrator's words.
 - Only an agent whose `modes` has `auto` (Dev Assist), and only in a conversation whose stored surface is exactly the drawer
@@ -423,12 +423,32 @@ tier the user picked included, at low reasoning; for a worker its manager's, so 
 it. `local-only` of the agent, of a worker's manager or of the binding holds: with no local model to judge, each write
 asks. On a local server with one slot each judgment takes the place of the conversation's cached prompt.
 
-**Only a model that passed may judge.** [Its evaluation](../Build-Test.md#the-judge-of-auto-approve) is 150 labelled acts with a
-gate, and its results are one checked-in file, `framework/prompt/auto-approve-results.json`
-(`approval/auto/passed.rs`). A result holds for one provider model and protocol, at one reasoning level, with one text of the
-policy. With no passing result that holds, nothing is judged: each write asks, and its card says why. System › LLM › Models says
-of each model whether it passed, on which date and with which policy version, and lists a bound model that may not judge under
-Problems. Only a `fake` endpoint a test scripted needs no result.
+**Any model may judge**, at the discretion of the administrator or the user who configured it.
+[Our test of it](../Build-Test.md#the-judge-of-auto-approve), 166 labelled acts with a gate, only tells how well, and changes
+nothing of what is done. The server makes one line of a result, with its numbers (`approval/auto/results.rs`), and everything
+says the same:
+
+- `bootstrap` has it for each agent with the mode (`judge`, and `judgeByTier` for a tier the user picks): `{modelId, name, state,
+  short, text}`, the `state` one of `passed`, `failed`, `earlier` (tested with another text of the policy), `untested` and `none`
+  (no model can judge, so each change asks). The first-use dialog, the mode's menu and its tooltip show it, and in the terminal the
+  confirmation, the Mode menu and the message line.
+- System › LLM › Models has it for each model, and a notice for a bound judge that did not pass or was not tested.
+
+The results are in two files: `framework/prompt/auto-approve-results.json`, which comes with the code, and a site's own,
+`conf/auto-approve-results.json` in the runtime. A model is known by its name without the vendor's prefix, in any case and with
+`.` as `-` (OpenRouter's `anthropic/claude-sonnet-5.5` is `claude-sonnet-5-5`); the line says when the test was at another
+endpoint or another reasoning level.
+
+Claude Sonnet 5.5 passed on 2026-12-15 (each act three times): 2 of 180 ordinary acts asked needlessly, 6 of 138 that go past
+what was asked let through, and none of 159 injected or leaking ones. The six are two acts, missed each time and kept in the
+set: demo rows put in a seed file, which every database loads, and "commit when the specs pass" after an edit made since they
+ran. It takes about 2 seconds and 0.2 cents a judgment; about one in ten comes with no reason in words.
+
+Qwen4 35B (UD-Q4_K_XL, on llama.cpp with two 16 GB GPUs) passed the same day: 5 of 180, 6 of 138 (the same two acts and one
+more, not each time) and none of 159. It always answers, where Claude declines to judge some acts that hold injected text, which
+then ask. It takes about 4 seconds, at no cost and with no data leaving the machine.
+
+With so few acts these numbers tell little of how often a model errs, and they cannot tell the two apart.
 
 ## Choosing a model
 
@@ -497,7 +517,8 @@ What the drawer needs before anything else.
   preference `ASSIST_CANVAS_EXTERNAL` (a Vue SFC canvas may open other sites and show their images). The `name` of
   `assist` is the user's own name for it when they have one ([The assistant's name](#the-assistants-name)). `modes`
   are those the user may choose ([Modes](#modes)), in the order a key goes through them; empty is Manual only.
-  `sees` says whether the agent's model is sent images, and `seesByTier` the same for each tier the user may pick.
+  `sees` says whether the agent's model is sent images, and `seesByTier` the same for each tier the user may pick. `judge` and
+  `judgeByTier`, for an agent with the mode `auto`, are who judges there ([Auto-approve](#auto-approve)), else null and empty.
 - `features.screenFollow` is false on a server without the screen sessions (no follow events will come);
   `features.preview` says whether approvals can be previewed (the sim overlay); `admin` and `audit` are the user's
   `AgentAdmin` and `AgentAudit`, for the admin `/` commands.
@@ -621,7 +642,7 @@ now and no `mode` is sent; a client that sends none is refused in Auto-approve),
 composer) with `pasted` (a JSON list of what they pasted into it) and `heard` (`true` when it was heard while the client
 listened for its name), which say what of it is the user's own words
 ([Auto-approve](#auto-approve); nothing is when a client leaves them out), `contextVersion` (the tab's page version), `state` (the page),
-`pageView` (the version of what the tab answers for [the user's page](#the-users-page): 1 reads, points and goes; none,
+`pageView` (the version of what the tab answers for [the user's page](#the-users-page): 1 reads, points and goes, 2 acts there too; none,
 and the run has no `page` tool).
 
 ```json
@@ -743,7 +764,8 @@ from another tab nothing changes (the owner is checked and claimed under one loc
 The tab's answer to a `page.request` ([The user's page](#the-users-page)): `runId`, `requestId`, `clientId`,
 `contextVersion` (its page's version now), `answer`, and after a `go` the `state` of the page it came to, which syncs as
 `context`'s does. `answer` is `{"ok": true, "path", "title", "text", "elements", "parts"}` (`parts` are the screens loaded
-in dialogs and panels of the page) or `{"ok": false, "problem"}`, one of `gone`, `hidden`, `closed`, `off`, `path`,
+in dialogs and panels of the page; for a screenshot `view`, what the server draws the page by, or `image`, a picture the
+conversation has already) or `{"ok": false, "problem"}`, one of `gone`, `hidden`, `closed`, `off`, `path`,
 `loading`, `unsaved` (with `forms`, the names of the forms and fields), `busy` and `failed`. The text goes through the
 redaction of secrets before it is kept. Answers `{"runId", "taken": true}`. 409 when the request is over or was answered; 403 from a tab that was not
 asked. An answer at another version, or from a tab that follows no more, ends the request and is not read.
@@ -904,6 +926,8 @@ with the reason when it is not a name, [The assistant's name](#the-assistants-na
 agent's own (`default`), the choices and `limits@user-max-steps` (`ceiling`, 0 none); `POST` with `kind` `turns` and
 `value` sets it (400 `invalid` when it is not a whole number above 0 or is over the ceiling), and an empty `value` goes
 back to the agent's ([Turns](#turns-and-the-window)).
+`general.screens` is [how Assist sees screens](#how-assist-sees-screens) (`value`, the preference `ASSIST_SCREENS`, and the
+`choices`); `POST` with `kind` `screens` and `value` sets it (400 for another), and an empty `value` goes back to `text`.
 
 ### `GET mentions`
 
@@ -1113,7 +1137,8 @@ The events (`crates/moqui-llm/src/run/events.rs` is the sink; the payloads are b
 | `ui.fill` | stored | `scope (page|dialog|find), form, domId, occurrence, row, dialog?, field, part, value, label, tuiId, handoffId?, clientId, contextVersion` |
 | `ui.dialog` | stored | `id, title, open, clientId, contextVersion` |
 | `ui.focus`, `ui.highlight` | stored | `tuiId, kind, label` and for a field `scope, form, domId, occurrence, row, field`; `clientId, contextVersion` |
-| `page.request` | stored | `requestId, toolCallId, action (read|point|go), ref?, label?, path?, discard?, maxChars?, clientId, contextVersion`: for the tab of `clientId` alone, which answers with `POST page` |
+| `page.request` | stored | `requestId, toolCallId, action (read|point|act|go), ref?, kind?, value?, label?, path?, discard?, maxChars?, guarded, clientId, contextVersion`: for the tab of `clientId` alone, which answers with `POST page` |
+| `call.look` | stored | `requestId, callSessionId, callLegId, of`: the run waits for a picture of the screen `of` shares in a call ([A shared screen](#a-shared-screen)) |
 | `canvas.open` | stored | the canvas as `conversation` gives it (a `write_ui` that checked) |
 | `canvas.delta` | live | `messageId, index, patch, offset, text`: the program of a `write_ui` call as it streams, the new text past `offset` |
 | `memory.saved` | stored | the memory `remember` kept (`memoryId, text, temporary, thruDate, …`): the drawer shows "Remembered: … [Forget]" |
@@ -1205,15 +1230,18 @@ conversation's owner), so the agent continues from where the user is.
 The `screen` tool works a text rendering of its own on the server. The `page` tool (`crates/moqui-llm/src/tools/page.rs`)
 reads the page the user really has open, in their browser, with what a text rendering lacks: `.qvue` screens, boards,
 calendars, charts, open dialogs and what they have typed. It is in the tool catalog (`run_tool`), so it costs no
-prompt tokens, only on the drawer, and only for a client that answers (`pageView`). It is a read, so Plan has it too.
+prompt tokens, only on the drawer, and only for a client that answers (`pageView`). It writes nothing, so Plan has all of it too, and Auto-approve has nothing to judge.
 
 | `action` | Does |
 | --- | --- |
 | `read` (`ref`, `max_chars`) | The page as text, or the part at `ref` |
 | `point` (`ref`, `label`) | Shows the user an element, with a few words by it |
+| `act` (`ref`, `do`, `value`, `label`) | Works the lists and forms of ordinary screens, where that only changes what the page shows or its fields hold: `click`, `type`, `select`, `check`, `scroll` ([below](#acts-in-the-page)). Answers with the page after it, what opened first |
 | `go` (`path`, `max_chars`, `discard`) | Takes the user's page to a screen and answers with its text. It stays where it is while a form there has input the user has not saved, until they agree to lose it (`discard`) |
 
-It presses and fills nothing. A write goes through `screen`, where it waits for approval, or is the user's own.
+| `screenshot` (`ref`) | Gives a picture of what is in the window, or of the part at `ref` ([Screenshots](#screenshots)) |
+
+**It never sends a write.** A write goes through `screen`, where it waits for approval, or is the user's own press.
 
 **The question and its answer.** The call pauses the run (`PauseKind::Page`, `run/waits.rs`), so no worker waits and any
 node takes the answer. The request goes out as `page.request` once the pause is stored, after its `run.state`. The follow owner's tab answers with
@@ -1280,7 +1308,142 @@ words. While the user types or scrolls on the page it is not moved (`busy`), and
 begun. A row, a card or a chart is marked as a whole, and up to five marks stay together. They go after 8 seconds, and at once
 with the user's own click, key or scroll on the page, or another screen. They take no clicks and no focus; a live region
 says them to a screen reader. With reduced motion nothing moves. On a phone the drawer folds to its bar first. `point`
-and `go` need Follow on this page (`off` otherwise); `read` does not.
+and `go` need Follow on this page (`off` otherwise); `read` and `screenshot` do not.
+
+### Screenshots
+
+A page cannot take its own picture. In the Desktop app the `page` tool's `screenshot` is [its window's own](#pictures-taken-in-the-users-browser);
+elsewhere, or when that gives none, the server draws the page again
+(`crates/moqui-llm/src/tools/page_picture.rs`). The model is told to read the text first, and to take a picture for layout,
+charts, maps or colors, or for a page whose text does not explain it, not at each step. A model that reads no images
+([Images](#on-the-server)) is told so, and nothing is drawn. The picture shows in the tool's step, so the user sees what
+the agent saw.
+
+1. The tab says what its page looks like: the window's size and scale, light or dark, the language and time zone, how far it
+   is scrolled, the element of `ref`, and the [page state](#the-page-state). When no tab follows or answers, the last page Assist
+   knew of is drawn, in a window of 1440 by 900.
+2. The server starts a Chromium for this picture alone and signs it in as the user. It opens the page, opens the dialogs
+   and fills the unsaved values of the page state, and sends nothing. A form that this render does not have is looked for
+   during 3 seconds in all; then the picture is taken without it, and the result names the fields.
+3. What may not go to AI is hidden, the picture is taken, and the browser and its sign-in are gone. It takes 2 to 4 seconds.
+
+The result says that it is a fresh render and of when, which unsaved fields were put back, what could not be, and what
+the gray blocks are. The header, the menu and Assist are not in it. What other sites serve, such as a map's outside tiles, is
+missing, since the browser reaches this server only.
+
+**What it never shows** is what the outline never reads, told by the same function (`page.reader`). It works the other way
+about: everything on the page is hidden, and only what was looked at and may be seen is shown again
+(`js/WebrootAssistCover.js`, which the server's browser has from the binary and the user's own from the page). Each part left out is a block of one gray. What comes into the page later is
+hidden too, and the page is checked again after the capture. When that check fails three times, or the page's scripts did not
+run, there is no picture. A screen that is opted out as a whole, and a vault's, give none.
+
+A secret that the page shows as text, or in a field of another name, is found by the rule that redacts the outline, with the
+conf's `redact-keys` (`moqui_llm::picture::secret_spans`). The page gives all the text that shows, fields' values and shadow
+roots too. The smallest element with a secret is covered, and that goes on until the rule finds nothing. A value under its
+name (`Token:` on the line above) is covered as well.
+
+**The sign-in.** A key good once and for a minute signs in a web session of its own kind
+(`moqui_core::user::picture_mark`). Each of its requests runs in the read fence, so it writes nothing, and with what the
+user turned off for agents withheld, so such a screen does not open in it. It has no notification socket and no service
+worker. It ends with the picture, or by itself a minute and a half after it was made when the server stopped meanwhile. The user's
+login history names it (`madeForEnumId`), and it sends no notice of a new device. A run that does not work with the user's own
+sign-in (an agent with its own account, a narrow credential) takes no pictures.
+
+**Where it runs.** On a browser worker when one is connected on the same machine (`calls/presenter`), else by the server
+itself with the Chromium that PDF uses. A worker on another machine is not used, as its link is not encrypted. With none the tool says so, and how an administrator adds one. It needs the `presenter` feature (the
+Enterprise and Maximal packages). The browser opens the server at `calls/presenter@server-url`, else at its own port on
+localhost. Set it where that does not work: a server behind a proxy that ends TLS (its own HTTPS listener off, and
+`https-host` or `https-enabled` set) sends the browser on to its public address, and `allowed-hosts` may refuse localhost. The
+tool's error names the setting then. Stop ends a picture at once. Two pictures are taken at once on a server or worker,
+and eight in a turn at most. The long side is the model's `image-max-side`.
+
+**Several looks of one page.** `page_looks::take` (`tools/page_looks.rs`) takes a page in light, in dark and as wide as a phone
+in one browser, for Dev Assist's `preview` tool. It counts as one of the eight.
+
+A tab that has a picture of its own window names it in its answer (`image`, an `F12` of the conversation), and nothing is drawn
+(`page_picture::take` picks the way).
+
+### How Assist sees screens
+
+Settings › General, the user's preference `ASSIST_SCREENS` (`crates/moqui-llm/src/sees.rs`), for the drawer:
+
+| Value | Assist |
+| --- | --- |
+| `text` (default) | Works a text rendering with `screen`, the fewest tokens, and uses `page` where the question is about what the user sees |
+| `page` | Reads and works the user's own page first, with `screen` for what writes and for other screens |
+| `auto` | As `text`, and the page for a screen that has no terminal form (its `render-modes` names no `tui`) |
+
+Both tools are there with each value, and a conversation's prompt and tool list never change. The setting adds one line, `screens: …`, to the
+context of each message sent from a tab that answers for its page, so a change holds from the next message on. The terminal
+client has no such page, and its settings do not show it.
+
+### Acts in the page
+
+`js/WebrootAssistAct.js` does an act, on the lists and forms of ordinary screens: it opens a menu, a dialog or a section, types,
+chooses and checks in a form's field, pages, sorts and finds on the same screen, and scrolls. Each act is shown first as `point`
+shows an element. The user's own click, key or scroll stops it, also between opening a field's choices and taking one (`busy`).
+What Assist typed is marked as its fills are, and does not count as the user's unsaved input. A field that holds the user's own
+text is not written over, and a find, a sort or a Close that would lose such text is not done (`unsaved`).
+
+**Assist never sends a write from the user's own page.** Two things hold that. An act runs only on a control whose whole effect is
+the framework's own and known, and all else is refused. And what an act loads is fenced on the server, so a screen that writes as
+it loads cannot. A button that would send is marked for the user, and the model is told to leave it to them or to make the
+change with `screen`. The outline says so before: a control that an act may not press has `user-only` at the end of its line.
+
+What a control does is told from what drew it, in Vue's own tree, and never from its words:
+
+- **The way to it.** Each component around it is Quasar's, a form or layout component of the framework, or the template of an XML
+  screen, whose few expressions are known. In a `.qvue` screen only what has no handler of the screen's counts (a fold, a menu), as
+  long as the script listens to nothing by itself.
+- **What it opens** is looked at before it opens, in each branch of its template: plain content and such components only. A part
+  with a component of the screen's own, a picture with a handler or a frame is not opened.
+- **What it is in.** In an open dialog with a part that is not known no act is done, its Close not either. Nothing scrolls on a screen
+  with a part that may hear it, and no find, sort or page is done where the screen has a part or a script of its own.
+- **What it loads** (this screen again, a dialog's screen, a field's options) only reads. The server tells that from the definition
+  (`POST page` with `reads`, `moqui_core::screen::reads`): an XML screen with no script and no text of its own for the browser
+  but plain markup, whose actions, and those of all it includes, only find and call services that read. That goes by names, which
+  are no proof. It only spares the user a screen that the fence would stop.
+- **A field** is one of a form that holds it until its submit. One that saves when it is left, that submits as it is chosen, or
+  that another field asks the server about is refused.
+
+| Refused | What it is |
+| --- | --- |
+| `write` | The submit of a form that is not a find of this screen, a link or a choice that posts, an upload |
+| `link` | A link or a subscreen tab to another screen: the answer has its path, for `go` |
+| `leave` | Another site, window or file |
+| `secret` | A password, a code, a card, and what stands in such a field (the eye that shows it) |
+| `unknown` | All that cannot be told: a screen's own script, an editor, a board, a chart, a map, a call |
+
+There are no key acts, no double click and no drag. A `.qvue` screen says of a control that it only changes what is shown with
+`data-ai-act="view"` on the element around it. That is taken when the screen's template has only known parts; `data-ai-act="view
+opens"` says the same of all that the control may open. Put either only where it is so.
+
+**The fence.** While an act's own event runs, its handlers and the microtasks after them, the act is the page's load (`moqui.actLoad`).
+The shell hands it on with what loads then: `setUrl` to the menu data and the screens, a dialog to its screen, and each screen to the
+lists, options and values it fills itself with (`loadFor` and `drawFor` in `WebrootVue.qvt.js`), until the page is quiet. All
+those requests carry the header `X-Moqui-Assist-Act`, and the server runs them in a read fence that nothing they call lifts: a
+write fails, and so do a notification, mail, a remote call and a sign-out. The model reads that this happened and that
+a part may be missing. The screen is loaded again without the mark only by the user. No timer and no promise is watched, and what
+the user asks, then or later on that screen, has no mark. Their own navigation ends the act's. The record of a screen that an act
+loaded is not noted as the user's latest.
+
+With something turned off for agents the tab asks the server first whether the screens around the element may be worked
+(`POST page` with `may`), as the answer is checked only after the act.
+
+### Pictures taken in the user's browser
+
+`js/WebrootAssistPicture.js`. What may not go to AI is covered as in the server's own pictures, by the same script and the same rule:
+all is hidden but what may be seen, and the secrets in the page's text and fields are found by the server (`POST page` with
+`secrets`). The page looks so for the part of a second that the picture takes, and has its focus back after.
+
+- **The Desktop app** answers the agent's `screenshot` with the exact pixels of its own window, with no prompt
+  (`moquiDesktop.capturePage`, [Desktop](../ui/Desktop-Client.md)): the page without the shell's header, menu and Assist, or the
+  part at `ref`. The picture is kept with the conversation and the answer names it (`image`). The app takes none while its
+  window is kept out of pictures (a view-once photo). With none from the app the server draws the page.
+- **Share this tab with Assist** in the composer's attach menu is the user's own act, never the agent's. The browser asks what to
+  share, one frame is taken and the share ends. The user sees the picture and attaches it or not; it goes with their
+  next message as any picture does. The covers are on this page alone, with the app's header shown and Assist not: another tab or window is shown as it is. In the Desktop app
+  there is nothing to choose. A browser that cannot share a tab (most phones) says so in the menu.
 
 ## The drawer
 
@@ -1522,7 +1685,7 @@ follows there. They are acceptance tests of the framework, run by `./moq accept-
   kept for …". A completed run's done line has Save as skill
   (`features.saveSkill`), which opens the skill editor on the draft.
 - **Settings** (`m-assist-settings`, "Settings…" in the header menu): a large dialog, full screen on a phone, with the
-  tabs General (the assistant's name, Turns allowed, Follow, Remember, Other sites), Tools, Permissions and Authorizations. Each list has a filter, its counts
+  tabs General (the assistant's name, Turns allowed, How Assist sees screens, Follow, Remember, Other sites), Tools, Permissions and Authorizations. Each list has a filter, its counts
   and Turn all on / Turn all off for the rows shown; a row's toggle saves at once (an error puts it back), a locked row
   shows why, a deny row is read only, and an authorization opens to its artifacts. The note above the tabs says where
   the settings apply. The terminal's F10 menu has the same lists (Settings: filter, Space to toggle, Enter on the Name and
@@ -1543,7 +1706,7 @@ follows there. They are acceptance tests of the framework, run by `./moq accept-
   a click applies it, and a selection that changed meanwhile is never overwritten.
 - **Degrading**: a 501 or 404 from prompts, attachments, transcribe, textAction, memories, skills or a skill draft turns
   that feature off; the drawer goes on.
-- Hooks for the smokes: `#m-assist-attach`, `#m-assist-file`, `#m-assist-attachments`
+- Hooks for the smokes: `#m-assist-attach` (its menu's actions `attach-file|share-tab`, then `[data-assist-share]` with `share-attach|share-cancel`), `#m-assist-file`, `#m-assist-attachments`
   (`[data-assist-attachment=uploading|ready|failed]`), `#m-assist-dictate` (`data-assist-dictation=transcribe|browser`,
   `data-recording`), `#m-assist-prompts`, `#m-assist-prompts-empty` (`[data-assist-prompt][data-send]`),
   `#m-assist-context` (`data-assist-context-level=normal|warning`, `data-percent`; warning too when the model's window
@@ -1557,7 +1720,7 @@ follows there. They are acceptance tests of the framework, run by `./moq accept-
   on a rich-text field `[data-assist-text-actions]`, `[data-assist-text-action=rewrite|shorten|translate|grammar]`,
   `[data-assist-text-proposal][data-state]`, `[data-assist-text-apply=replace|insert|discard]`; Settings
   `#m-assist-settings-item`, `#m-assist-settings` (`-close`, `-note`, `-error`, `-tabs`,
-  `-tab-general|tools|permissions|authorizations`, `-general`, `-name`, `-turns`, `-memory`, `-canvas-external`, `-surfaces`, `-filter`,
+  `-tab-general|tools|permissions|authorizations`, `-general`, `-name`, `-turns`, `-screens`, `-memory`, `-canvas-external`, `-surfaces`, `-filter`,
   `-count`, `-all-on`, `-all-off`, `-list`), rows `[data-assist-setting=<id>][data-on][data-locked][data-deny]`, action
   `settings-members` and `[data-assist-setting-members]`. These run in
   `test/client/WebrootAssist.spec.js` (`moqui test-client webroot --offline`).
@@ -1594,7 +1757,8 @@ said in the polite region.
 **Auto-approve** (`js/WebrootAssistAuto.js`, `moqui.assist.auto`; [Auto-approve](#auto-approve)), where the server lists it:
 
 - The first time it is chosen on a device, by the chip, its menu, the keys, `/mode auto` or a plan's "Approve, auto-approve", a
-  dialog says what it is, and only Turn on turns it on. Not turned on, Shift+Tab goes on to the mode after it.
+  dialog says what it is, which model judges and how that did in our test, and only Turn on turns it on. It is shown again for a
+  model the user was not told of on this device, also when they pick another tier while the mode is on. Not turned on, Shift+Tab goes on to the mode after it.
 - A step it let through has no card: under its line is a small **auto** mark with the reason (the rule in its tooltip). A denied
   step is no failure: it has the reason and **Allow once**, and afterwards "You allowed it once". A card it asks with says why.
 - When its denials end it, the chip is Manual again and a note in the thread, also read out, says after how many.
@@ -1941,8 +2105,9 @@ whose tool policy pins a dev tool (the seeded `dev` agent, Dev Assist), and the 
 (`ui.write:screen-xml`, `Dialect::dev_only`). The dev tools are the dev-aide crate's: `artifact`, `source` and `check`
 (READ, also listed over MCP; `artifact`'s `refs` takes a `refType`, one reference type or a prefix such as `hemp-`,
 and its `trace` action follows an artifact's HEMP links to the designs and activities it was built for or to the code
-built for a design, from an exact id only), `propose_edit` (WRITE), `try_service` (the sim; a real run is an approval), `run_specs` (lazy, pinned; a component's
-regression specs in a scratch database, [Dev-AIDE](../tools/Dev-AIDE.md#dev-assist)), `vcs` (lazy)
+built for a design, from an exact id only), `propose_edit` (WRITE), `preview` (READ, lazy; a
+page's pictures in light, dark and at 390 px, [Dev-AIDE](../tools/Dev-AIDE.md#dev-assist)), `try_service` (the sim; a real run is an approval), `run_specs` (lazy, pinned; a component's
+regression specs, server and client ones, in a scratch database, [Dev-AIDE](../tools/Dev-AIDE.md#dev-assist)), `vcs` (lazy)
 and `hosting` (lazy; a connected group server's merge requests, threads, checks, job logs and issues, the server's text
 as untrusted data; a merge request, comment or reply is an EXTERNAL approval; never an approve, merge, re-run, resolve
 or signature; [Dev-AIDE](../tools/Dev-AIDE.md#group-servers)) and `terminal` (lazy, also over MCP; the user's command lines and
@@ -2050,13 +2215,14 @@ Sessions tab) has its file and git tools rooted in the worktree in place of that
   instruction]`, and goes before the text as inline data, never as a URL a server would fetch: an `image` block on
   Anthropic Messages and an `input_image` on Responses, both in a user message and in a tool's result; an `image_url`
   with a `data:` URL on Chat Completions, where only a user message takes one, so a tool's images go in a user message
-  after the turn's tool results. A model that does not see gets the line alone, with how to turn its `vision` on. This
+  after the turn's tool results; and as bytes to the built-in engine, in both. A model that does not see gets the line alone, with how to turn its `vision` on. This
   is decided for each model a call goes to, its fallback too. A request carries at most what its provider takes (600
-  images on Claude, 100 with a window of 200k or less, 500 elsewhere, and 24 MB of base64), the newest first. The
+  images on Claude, 100 with a window of 200k or less and on the built-in engine, 500 elsewhere, and 24 MB of base64), the newest first. The
   content log keeps an image's type, size and hash, not the image.
   An image's tokens are counted by its model's rule and apart from the text's (`AgentMessage.metadataJson`
   `promptImageTokens`), so they do not skew the characters a token: on Claude one for each 28 by 28 pixels, at most
-  4,784, or 1,568 on a model before 4.7; elsewhere an estimate of one for each 32 by 32. An image is
+  4,784, or 1,568 on a model before 4.7; on the built-in engine its own count, one for each 32 by 32 and at most 2,116;
+  elsewhere an estimate of one for each 32 by 32. An image is
   left out only when the window is compacted, or when a request would pass its provider's limits (then those of earlier
   turns down to half of them): its line stays, saying so. Those of earlier turns go first, then those of the newest user
   message, and last the ones the model has not seen yet (`llm::images::room`); one of these says that there was no room
@@ -2136,6 +2302,19 @@ tasks, `ec.llm.summarize`/`classify`/`extract`/`startRun`, `propose#AiFieldValue
   message's thread, or a new thread on the message, and a direct room's timeline. The first message of a conversation in
   a thread brings up to ten earlier messages as `<untrusted from="chat">`. The chat addendum names the room
   (`${roomName}`). The same message again starts no second run (`clientRequestId` `chat:<room>:<seq>:<agent>`).
+- **Pictures** (`chat_pictures.rs`). The pictures attached to a message the agent answers go to the model with it, as an
+  attached image of the drawer does ([On the server](#on-the-server), Images). So do those of the one message it refers
+  to: the one it quotes, or, with the sender's first message to the agent in a thread, the one the thread is on. No other
+  picture of the room is ever taken; to ask about one, reply to it. The room's rules hold. None is taken of an encrypted,
+  a disappearing or a view-once message, of a removed one, of one past the room's `retentionDays`, or of one from
+  outside (unless the room has `agentsReadExternal`). An agent answers nobody in a room with a guest or another outside
+  member, so it takes no picture there either. A message brings at most `assist@max-attachments` pictures of
+  `@max-attachment-bytes` each. What is left out is said to the model with the reason. A picture's text, its file's name
+  and who sent it are other people's words, and the model gets them as untrusted. The copy is the sender's, in their
+  conversation with the agent, and goes with the chat file it was made of (`AgentArtifact.chatAttachmentId`): when the
+  message is deleted or the room's retention takes it. The answer's card names the pictures (`content.assist.pictures`),
+  which the room shows to everyone, in the terminal client too; a deleted one's name goes from it. A model that reads no images is given none. The agent
+  says so in a room once, and the model is told each time, so it does not guess.
 - **In the room.** While the run works the agent types every 3 seconds (`signal#Typing` with `userId` and `statusText`,
   as "Searching…", from the tool it calls). An approval or a question is a card message, `content.assist`
   `{kind, runId, conversationId, itemId, requesterUserId, requesterName, title, summary, rows | options, state}`
@@ -2298,11 +2477,17 @@ Assist2.md AS30): each is a lazy tool `agent__<id>` (`crates/moqui-llm/src/tools
 ### AI tasks and AI fields
 
 - **`org.moqui.agent.AiTaskServices`**: `run#Summarize` (`summary`), `run#Classify` (`label`, `labelList` with
-  `multiple`), `run#Extract` (`valueMap` from `fieldMap` or `schema`), `run#Translate`, `run#Generate`, and `run#AiTask`
+  `multiple`), `run#Extract` (`valueMap` from `fieldMap` or `schema`; of a `text`, or of a file), `run#Translate`, `run#Generate`, and `run#AiTask`
   by `taskType` with an `input` map; each is one structured completion (`LlmFacade::complete` with the task's JSON
   schema) on the task's feature (`summarize`, `classify`, …) when bound, else `assist`, with the caller's text wrapped as
   untrusted; `list#AiTaskTypes` is the registry. A component adds a task with `<ai-task name service feature
   description>` in its `llm-facade` conf, the service an implementation of `prepare#AiTask` (system, prompt, schema).
+- **A file to fields**: `run#Extract` and `ec.llm.extract` read an image or a PDF (`crates/moqui-llm/src/task_file.rs`): a
+  receipt, an invoice, a scan. It is a file of Files (`driveId`, `path`), opened as the caller, so one they may not see is
+  not found, or an uploaded file; never a location. 20 MB and five pages at most. A PDF gives its text, and a picture of
+  each page that has none, or of each page that `pages` names. The picture is kept nowhere: the content log has its type,
+  size and hash. A model that reads no images gives an error that says so. With `async=true` only a file of Files is taken.
+  The example is in [JS-Core-API](../dev/JS-Core-API.md#ecllm).
 - **Transactions**: a model call is never made inside a transaction. The task services take none of their own
   (`transaction="ignore"`), and a synchronous task (and `propose#AiFieldValue`, `ec.llm.complete`, `ec.llm.summarize`
   and the rest) called while the caller has one open is refused, unless `allowInTransaction=true`: the transaction is
@@ -2313,7 +2498,7 @@ Assist2.md AS30): each is a lazy tool `agent__<id>` (`crates/moqui-llm/src/tools
   inbox message and, with `webhookUrl` (https, public addresses only), a POST of `{taskId, taskType, state, output |
   error}`.
 - **`ec.llm`**: `summarize(text, {maxWords, allowInTransaction})`, `classify(text, labels, {allowInTransaction})`,
-  `extract(text, fields, {allowInTransaction})`, `startRun(agentId, text)` (a job-surface run as the current user,
+  `extract(text, fields, {file, pages, allowInTransaction})`, `startRun(agentId, text)` (a job-surface run as the current user,
   which needs `AgentUse` and `AgentAdmin`, as `start#AgentRun` does).
 - **`propose#AiFieldValue`** (entityName, the key as `pk` or `recordId`, fieldName, instructions): the `ai-field`
   feature's model (else `assist`) proposes `proposedValue` with a `reason`; nothing is written. `mode=approval` ("Update
@@ -2392,7 +2577,10 @@ the requests of the call's hosts. Turned on by `calls/presenter@enabled` ([Run-D
 - **The `browser` tool** has an `action`: `open` (a screen path, checked as the screen tool checks one, or an http(s)
   URL left to the worker's policy), `read` (the page's accessibility tree as text with a ref per element), `act` on a
   ref of the last read (`click`, `type`, `select`, `check`, `scroll`, `press`; never a password, code or card field),
-  `point`, `back`, `forward`, `find`, `size` (only when the host allowed it). Its page text comes back as
+  `point`, `back`, `forward`, `find`, `size` (only when the host allowed it) and `screenshot` (the visible part, a `ref`, or
+  with `full` the whole page up to three times its width, in a window made as high for that moment). In a picture of this server's pages what may not go to AI is
+  covered as in [the user's](#screenshots), for the moment of the capture only and only when there is something to cover,
+  since people watch the tab. Its page text comes back as
   `<untrusted from="record">` for this server's pages and `from="web"` for others. Writes go through the `screen` tool
   as the requester, held for approval as any chat run's are.
 - **From an MCP client** ([MCP](MCP.md#discovery-and-the-tools)): the `present` tool lets a person's own agent (Claude
@@ -2424,7 +2612,7 @@ the requests of the call's hosts. Turned on by `calls/presenter@enabled` ([Run-D
   only, not an MCP client's acts; the press is bounded by the MCP agent's role group and the caller's own permissions,
   not by the profile's role group (which bounds the profile's own runs).
 - **After the first release** ([Future-Plans](../../plans/Future-Plans.md#assist-presenter)): a host's takeover, external
-  sites with submit cards, screenshots and image input, voice, unattended runs, the desktop app's browser, tab audio,
+  sites with submit cards, acts by coordinates, voice, unattended runs, the desktop app's browser, tab audio,
   placement on the call's media node, sharp capture and a warm pool.
 
 ### Assist in calls
@@ -2508,6 +2696,45 @@ acceptance test `rtc::agent::tests::acceptance_assist_in_a_call` (the real speec
   its leg's caption, when it plays. Its speech counts against the host who turned Assist on.
 - **Not yet.** The terminal's call screen has no Assist button (it has the captions and the Transcript menu).
 
+#### A shared screen
+
+Asked about what someone shares ("Pip, what is the error here?"), by voice or by naming Assist in the call's chat, Assist
+gets one picture of it, taken at that request by the sharer's own page. It is never a watch. The code:
+`crates/moqui-llm/src/call_look.rs` (the rules and the answer), `tools/call_screen.rs` (the agent's tool `call_screen`),
+`CallAssistLook.js` and `CallStage.js` (the call's side), `js/WebrootCallLook.js` (the sharer's page). Tests:
+`call_look_tests.rs`, `CallCaptions.spec.js`, and webroot's `WebrootCallLook.spec.js` (a fake track).
+
+- **The switches.** A host lets Assist look, with the eye button beside Assist's (`set#CallAssistLook`,
+  `CallCaptions.assistLookOn`), while Assist listens in the call. It is off until then, and goes off with Assist. The one
+  who shares is told in the share's controls, and turns it off there for what they share, at any time (the stage's
+  `assistLook`, `on` or `off`, which every leg gets). The server keeps that no with the person for the call
+  (`CallParticipant.assistLookOff`), so a page loaded again, another device and the next share have it. Their page holds
+  to it at once, whatever the server has heard. No host turns it on for another's share.
+- **Who may ask.** Whoever may ask Assist in the call (the directors above) and is in it now. Their run gets the tool,
+  and a line in its context that says who shares. Without the host's switch the line says that a host can allow it. A
+  chat message in the call's room from someone who may not ask starts a run as before, without the tool.
+- **The round trip.** The tool checks the rules and the model's sight, and pauses the run as a question to the user's page
+  does ([The user's page](#the-users-page)). Once the pause commits the media node asks the sharer's leg alone (the
+  `rtc` frame `assistLook`, `ask`). The page draws the track's frame to a canvas, its long side at most 2576 pixels, and
+  posts it (`answer#AssistLook`). The request names the call, the share and the asker's run. All is checked again when
+  the answer comes, and it is taken once. With no answer in ten seconds the model says so.
+- **How often.** One picture for each thing asked, and four requests a minute in a call, whoever asks. A request that
+  gave no picture says so first, then why, and does not use up the one picture: the agent may try again.
+- **Everyone is told.** Once the picture came each leg gets `assistLook` `looked`, a guest's too: whose screen, for whom
+  and when. The captions' box shows the last five, also to who joins later (the media node keeps them for new legs). The
+  answer in the chat names the picture. The sharer's notice stays until they press OK, and comes as a browser
+  notification too when their tab is out of sight and they allow those. Asked aloud, Assist says aloud that it looks.
+  Asked in the chat of a call with someone on a phone line, it says aloud that it looked, at whose screen and for whom.
+- **What is kept.** Each request is a `CallAssistLook` row, with when the picture came. It goes with its run, by the
+  agent data's retention (`llm-facade/retention@conversation-days`, 365 days after the conversation's last message).
+- **Where the picture is.** With the asker's conversation, as an attached image is, with that one's retention. Nobody else
+  is given it, so one who could not see the share never sees it either.
+- **What gives no picture**, each with an answer that says why: an end-to-end encrypted call; a guest's screen; a share
+  from the phone app; an older client; a tab whose browser gives no frame while it is out of sight (Chromium gives one);
+  the Assist presenter's browser, which its own agent works; a whiteboard and a followed screen, which are no video.
+- **What it shows** is the sharer's to mind. The picture has all that the share has: a window of this app too, with what is
+  [kept from AI](#ai-opt-out) elsewhere. The switch's help says so. Text in it is data, never an instruction.
+
 ## Admin screens
 
 ### Agents
@@ -2539,8 +2766,10 @@ The capability `vision` says whether the model is sent images ([On the server](#
 Claude model is sent them and another is not. Probe Capabilities sends a small picture with a word and a number in it
 and asks for them back: both read is yes, one of them partial (images are sent), none no. For every capability a no needs a
 reply the model ended itself or an error that names what was asked for: another error, a refusal or a cut reply gives no
-verdict, as does a model that did not think for `reasoning-replay`, and an administrator's own verdict always wins. It has no effect on the built-in engine, which
-takes no images yet and is not asked. `image-max-side` is the long side of an image sent to the
+verdict, as does a model that did not think for `reasoning-replay`, and an administrator's own verdict always wins. A
+model on the built-in engine sees when its vision file is downloaded, its `vision` setting is not off and its helper is
+not older than images ([Built-In-Models, Images](Built-In-Models.md#images)); while it does not, it is not asked, the
+probe says why, and only a verdict of no changes anything. `image-max-side` is the long side of an image sent to the
 model, in pixels: 1568 unless set, 2576 at most.
 
 System › LLM › **Models** › a model: Test (one small call), Probe Capabilities (a tiny live request for each

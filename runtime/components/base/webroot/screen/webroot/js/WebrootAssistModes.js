@@ -343,7 +343,10 @@
             options() { return modes.list().map((name) => ({ name, label: modes.label(name), note: modes.note(name), icon: modes.icon(name) })); },
             label() { return modes.label(this.mode); },
             icon() { return modes.icon(this.mode); },
-            tip() { return modes.note(this.mode) + " · " + this.labels.modeKeys; },
+            tip() { return modes.note(this.mode) + (this.mode === "auto" && this.judge ? " · " + this.judge.text : "") + " · " + this.labels.modeKeys; },
+            // who judges in Auto-approve, with how it did in our test
+            judge() { return (assist.auto && modes.list().indexOf("auto") >= 0 && assist.auto.judge()) || null; },
+            judgeIcon() { return assist.auto.judgeIcon(this.judge); },
             waits() { return modes.waitsForStep(this.convo); },
             progress() { return modes.progress(this.convo); },
             progressText() { return this.labels.planProgress.replace("{done}", this.progress.done).replace("{count}", this.progress.count); }
@@ -363,7 +366,8 @@
                             '<q-item v-for="option in options" :key="option.name" clickable v-close-popup role="menuitemradio" :aria-checked="option.name === mode ? \'true\' : \'false\'"' +
                                 ' :active="option.name === mode" active-class="m-assist-mode-active" :data-assist-mode="option.name" @click="choose(option.name)">' +
                                 '<q-item-section side><q-icon :name="option.icon" size="xs" :class="\'m-assist-mode--\' + option.name"></q-icon></q-item-section>' +
-                                '<q-item-section><q-item-label>{{option.label}}</q-item-label><q-item-label caption>{{option.note}}</q-item-label></q-item-section>' +
+                                '<q-item-section><q-item-label>{{option.label}}</q-item-label><q-item-label caption>{{option.note}}</q-item-label>' +
+                                    '<q-item-label v-if="option.name === \'auto\' && judge" caption lines="2" :title="judge.text" :data-assist-judge="judge.state"><q-icon :name="judgeIcon" size="xs"></q-icon> {{judge.name ? judge.name + \': \' : \'\'}}{{judge.short}}</q-item-label></q-item-section>' +
                                 '<q-item-section side><q-icon v-if="option.name === mode" name="sym_o_check" size="xs"></q-icon></q-item-section></q-item>' +
                         '</q-list></q-menu></q-btn>' +
                 '</span>' +

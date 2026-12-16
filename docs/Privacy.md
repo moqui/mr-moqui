@@ -25,6 +25,11 @@ their own.
   people who share a room or a call with you see: on the phone its model, on the desktop "MR Moqui desktop on" its
   operating system. You can rename it.
 - **Calls.** A call's audio and video go to your server and the other people in the call, only while it lasts.
+  When a host lets Assist look at shared screens, and someone in the call asks it about yours, your app takes one
+  picture of what you share then and sends it to your server, which gives it to the AI model your organization uses.
+  The app tells you each time, and you can turn it off for what you share, which holds for the rest of the call. The
+  picture, and the note of whose screen it was, who asked and when, are kept with the conversation of the person who
+  asked: for 365 days after its last message, unless your organization sets another time.
 - **Location.** Only when you share a place in a chat (the place you choose, sent to your server as a message), and
   while a live share you started is on (in Maps, in a chat room, or on a record such as a work order's Share my
   location with the customer): its position, at most every few seconds (every minute for an approximate one, rounded

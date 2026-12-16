@@ -127,7 +127,7 @@ along with this software (see the LICENSE.md file). If not, see
         </out-parameters>
     </service>
 
-    <service verb="run" noun="Command" type="rust" location="moqui_channels::jmp_commands::run_jmp_command" allow-remote="false">
+    <service verb="run" noun="Command" type="rust" location="moqui_channels::jmp_commands::run_jmp_command" allow-remote="false" outside-effect="remote-call">
         <description>Run a JMP account command (XEP-0050) for the number of JMP bridge chatBridgeId: action (execute, next,
             prev, complete, cancel) of command node in session sessionId (none to start), with the form's fieldMap (var to
             value, or a list of values). Its answer: status (executing, completed, canceled), sessionId, actionList, noteList

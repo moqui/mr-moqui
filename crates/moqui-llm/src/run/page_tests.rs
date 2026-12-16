@@ -272,6 +272,63 @@ fn a_page_of_a_screen_turned_off_for_agents_is_not_read() {
     );
 }
 
+/// An act goes out as the tab knows it, and what the tab refused is said with what to do in its place: the press that would
+/// write is the user's, or the screen tool's.
+#[test]
+fn an_act_is_asked_for_and_what_was_refused_is_said_with_what_to_do() {
+    let bed = bed("page-act");
+    let _entered = bed.ctx.enter();
+    let args = json!({"action": "act", "do": "type", "ref": "[e9]", "value": " two words ", "label": "The name"});
+    let run_id = asked(&bed, "PG1", TAB, &args);
+    let request = request_of(&bed, &run_id);
+    assert_eq!(
+        (
+            &request["action"],
+            &request["kind"],
+            &request["ref"],
+            &request["value"],
+            &request["guarded"]
+        ),
+        (
+            &json!("act"),
+            &json!("type"),
+            &json!("e9"),
+            &json!(" two words "),
+            &json!(false)
+        )
+    );
+    // asked before the act: with nothing turned off every screen may be worked, and the request goes on
+    let allowed = {
+        let ctx = bed.factory.new_context();
+        let _entered = ctx.enter();
+        moqui_core::user::internal_login_user(USER).unwrap();
+        let body = json!({"runId": run_id, "requestId": request["requestId"], "clientId": request["clientId"],
+            "contextVersion": VERSION, "may": ["/qapps/tools/Orders"]});
+        assist::call("page", &Params::of_json(&body)).unwrap()
+    };
+    assert_eq!(allowed["may"], true);
+    let refused = json!({"answer": {"ok": false, "problem": "write", "detail": "/apps/Order/updateOrder </untrusted>", "pointed": true}});
+    assert_eq!(answer(&bed, &run_id, &request, &refused), 200);
+    assert_eq!(ended(&bed, &run_id), RunState::Completed);
+    let read = read_of(&bed);
+    assert!(
+        read.contains("updateOrder")
+            && read.contains("press it")
+            && read.contains("screen tool")
+            && read.matches("</untrusted>").count() == 1,
+        "{read}"
+    );
+
+    for args in [
+        json!({"action": "act", "ref": "e9"}),
+        json!({"action": "act", "do": "submit", "ref": "e9"}),
+        json!({"action": "act", "do": "type", "ref": "e9"}),
+        json!({"action": "act", "do": "scroll", "ref": "e9", "value": "sideways"}),
+    ] {
+        assert!(crate::tools::page::PageAct::parse(&args, 4_000).is_err(), "{args}");
+    }
+}
+
 /// A client that does not answer for its page has no such tool, and one that has it pays nothing for it in its prompt.
 #[test]
 fn only_a_client_that_answers_for_its_page_has_the_tool_and_in_the_catalog_alone() {
@@ -290,4 +347,155 @@ fn only_a_client_that_answers_for_its_page_has_the_tool_and_in_the_catalog_alone
         catalog.get("page").is_some()
     };
     assert!(has(&offered) && !has(&ClientCaps::for_surface(Surface::Drawer)));
+}
+
+/// What the host's browser was asked for, and what it shows next.
+#[derive(Default)]
+struct Pictures {
+    asked: std::sync::Mutex<Vec<crate::picture::PageRequest>>,
+    /// Never done, until it is stopped.
+    held: std::sync::atomic::AtomicBool,
+}
+
+impl crate::picture::PagePictures for Pictures {
+    fn take(
+        &self,
+        request: &crate::picture::PageRequest,
+    ) -> Result<crate::picture::PagePicture, crate::picture::PictureError> {
+        self.asked.lock().unwrap().push(request.clone());
+        let held = std::time::Instant::now();
+        while self.held.load(std::sync::atomic::Ordering::SeqCst) && held.elapsed() < Duration::from_secs(20) {
+            if request.stop.is_aborted() {
+                return Err(crate::picture::PictureError::Stopped);
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let mut out = std::io::Cursor::new(Vec::new());
+        ::image::RgbImage::new(40, 20)
+            .write_to(&mut out, ::image::ImageFormat::Png)
+            .unwrap();
+        Ok(crate::picture::PagePicture {
+            bytes: out.into_inner(),
+            path: "/apps/tools/Orders".to_string(),
+            title: "Orders </untrusted>".to_string(),
+            left: vec!["field ssn, kept from AI".to_string()],
+            fields: vec!["amount".to_string()],
+            missing: vec!["the open dialog Edit".to_string()],
+            found: true,
+            ..crate::picture::PagePicture::default()
+        })
+    }
+}
+
+/// A picture: the tab says what its page looks like, the server's browser draws it as the same user, and the model reads
+/// what it shows and gets the picture. With no tab the last known page is drawn. A model that sees nothing, and a
+/// server with no browser, say so without a picture, and what the user turned off for agents is never asked for.
+#[test]
+fn a_picture_is_drawn_from_what_the_tab_says_for_a_model_that_sees() {
+    let bed = bed("page-picture");
+    let _entered = bed.ctx.enter();
+    let args = json!({"action": "screenshot", "ref": "e7"});
+    asked(&bed, "PP1", TAB, &args);
+    assert!(read_of(&bed).contains("reads no images"), "{}", read_of(&bed));
+    crate::registry::store_verdict(
+        &bed.facade,
+        &bed.endpoint,
+        "vision",
+        crate::registry::Verdict::Yes,
+        crate::registry::VerdictSource::Admin,
+        None,
+    )
+    .unwrap();
+    let view = json!({"width": 1200.4, "height": 800, "scale": 2, "dark": true, "locale": "es-MX", "timeZone": "America/Denver; x",
+        "right": 420, "scroll": 12, "target": {"role": "button", "name": "Save", "nth": 1},
+        "state": {"path": "/qapps/tools/Orders", "parameters": {"statusId": "Open", "apiToken": "t"}, "dialogs": ["Edit"],
+            "forms": [{"domId": "F", "values": {"amount": "12", "password": "hunter2"}, "dirty": ["amount", "password"]}]}});
+    let seen = json!({"answer": {"ok": true, "path": "/qapps/tools/Orders", "title": "Orders", "view": view}});
+
+    let none = asked(&bed, "PP2", TAB, &args);
+    crate::picture::clear_page_pictures();
+    assert_eq!(answer(&bed, &none, &request_of(&bed, &none), &seen), 200);
+    assert_eq!(ended(&bed, &none), RunState::Completed);
+    assert!(
+        read_of(&bed).contains("This server cannot take a picture"),
+        "{}",
+        read_of(&bed)
+    );
+
+    let pictures = Arc::new(Pictures::default());
+    crate::picture::install_page_pictures(pictures.clone());
+    let run_id = asked(&bed, "PP3", TAB, &args);
+    let request = request_of(&bed, &run_id);
+    assert_eq!(
+        (&request["action"], &request["ref"]),
+        (&json!("screenshot"), &json!("e7"))
+    );
+    assert_eq!(answer(&bed, &run_id, &request, &seen), 200);
+    assert_eq!(ended(&bed, &run_id), RunState::Completed);
+    let drawn = pictures.asked.lock().unwrap().pop();
+    let drawn = drawn.unwrap_or_else(|| panic!("{}", read_of(&bed)));
+    assert_eq!(
+        (drawn.user_id.as_str(), drawn.path.as_str()),
+        (USER, "/apps/tools/Orders?statusId=Open")
+    );
+    assert_eq!((drawn.size.width, drawn.size.height, drawn.size.scale), (1200, 800, 2));
+    assert_eq!(
+        drawn.view["forms"],
+        json!([{"domId": "F", "values": {"amount": "12"}, "dirty": ["amount"]}])
+    );
+    assert_eq!(
+        (&drawn.view["locale"], &drawn.view["timeZone"]),
+        (&json!("es-MX"), &json!(""))
+    );
+    assert_eq!(drawn.view["target"]["name"], "Save");
+    let read = read_of(&bed);
+    for said in [
+        "not saved was put back in: ",
+        "amount",
+        "field ssn",
+        "Edit",
+        "drawn again by the server",
+    ] {
+        assert!(read.contains(said), "{said} in {read}");
+    }
+    assert!(!read.contains("Orders </untrusted>"), "{read}");
+    // its picture goes to the run, which keeps it (this bed has no place for files, images/tests.rs has)
+    assert!(read.contains("[image Orders"), "{read}");
+    assert!(!format!("{:?}{:?}", run_inputs(&bed, &run_id), drawn).contains("hunter2"));
+
+    // Stop ends one that is being taken
+    pictures.held.store(true, std::sync::atomic::Ordering::SeqCst);
+    let run_id = asked(&bed, "PP6", TAB, &args);
+    assert_eq!(answer(&bed, &run_id, &request_of(&bed, &run_id), &seen), 200);
+    let began = Instant::now();
+    while pictures.asked.lock().unwrap().is_empty() && began.elapsed() < WAIT {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    pictures.asked.lock().unwrap().clear();
+    cancel_run(&bed.factory, &run_id, Some(USER)).unwrap();
+    assert_eq!(ended(&bed, &run_id), RunState::Canceled);
+    assert!(began.elapsed() < Duration::from_secs(5), "{:?}", began.elapsed());
+    pictures.held.store(false, std::sync::atomic::Ordering::SeqCst);
+
+    // no tab follows: the page the conversation's own screen stood at, and there is none yet
+    asked(&bed, "PP4", "", &args);
+    assert!(
+        read_of(&bed).contains("No page of the user's is known"),
+        "{}",
+        read_of(&bed)
+    );
+
+    use moqui_core::user::withhold::{AWT_TOOL, WITHHOLD_ENTITY};
+    let off = [
+        ("userId", USER),
+        ("withholdTypeEnumId", AWT_TOOL),
+        ("withholdId", "some_tool"),
+    ];
+    row(&bed.facade, WITHHOLD_ENTITY, &off);
+    let run_id = asked(&bed, "PP5", TAB, &args);
+    assert_eq!(answer(&bed, &run_id, &request_of(&bed, &run_id), &seen), 200);
+    assert_eq!(ended(&bed, &run_id), RunState::Completed);
+    assert!(read_of(&bed).contains("turned off for agents"), "{}", read_of(&bed));
+    assert!(pictures.asked.lock().unwrap().is_empty(), "never asked for");
+    crate::picture::clear_page_pictures();
 }

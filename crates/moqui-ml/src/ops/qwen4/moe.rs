@@ -76,6 +76,20 @@ pub enum Experts {
     },
 }
 
+impl Experts {
+    /// The bytes of their quantized weights, stacked.
+    pub fn bytes(&self) -> u64 {
+        let of = |m: &QMatMul| match m {
+            QMatMul::QTensor(q) => q.storage_size_in_bytes() as u64,
+            QMatMul::Tensor(t) | QMatMul::TensorF16(t) => (t.elem_count() * t.dtype().size_in_bytes()) as u64,
+        };
+        match self {
+            Experts::Split(_) => 0,
+            Experts::Stacked { gate, up, down, .. } => of(gate) + of(up) + of(down),
+        }
+    }
+}
+
 /// The fewest tokens a call runs through the grouped expert GEMM on a GPU (candle-nn's `moe_gemm_gguf`, on f16 tensor
 /// cores), with experts held on the CPU copied up for it where the CPU has no prompt kernel for them; fewer go through
 /// a product per (token, expert).

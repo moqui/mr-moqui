@@ -919,6 +919,28 @@ function noticePresenter(p) {
   return {}
 }
 
+/**
+ * Internal (tell#AssistLook, after a commit): a host let Assist look at shared screens or not, or Assist went off: the
+ * share on the stage now says it to every leg.
+ */
+function lookChanged(p) {
+  const session = p.callSessionId ? lockSession(p.callSessionId) : null
+  if (!session || session.statusId === 'CssEnded' || !stageRules.lookChanged(session)) return {}
+  const published = bump(session)
+  session.update()
+  if (!published) publishStage(session)
+  return {}
+}
+
+/** Internal (CallAssistLook.js): a frame of Assist's looking, for the leg whose share it is (callLegId) or every leg. */
+function lookFrame(p) {
+  const session = p.callSessionId ? one(SESSION, { callSessionId: p.callSessionId }) : null
+  if (!session || session.statusId === 'CssEnded') return {}
+  mediaControl(session, Object.assign({ action: 'assistLook', frame: Object.assign({ rtc: 'assistLook' }, p.frame) },
+    p.callLegId ? { callLegId: p.callLegId } : {}))
+  return {}
+}
+
 /** Internal (leave#BrowserLeg): the presenter's call tab leaves (its session ended); the call goes on. */
 function leaveBrowser(p) {
   const leg = p.callLegId ? one(LEG, { callLegId: p.callLegId }) : null
@@ -3279,7 +3301,7 @@ const operations = {
   addPhoneLeg, offerUsers, closeUserLegs, closePhoneLeg, transferLeave, setHeld, setKind, mergeInto, context,
   startFromDevice, deviceCaller, ringStep, closeOffers, closeForward,
   refusedTargets: (p) => ({ refusedUserIdList: refusedTargets(Array.from(p.userIdList || [])) }),
-  joinAgent, sendAgent, leaveAgent, joinBrowser, leaveBrowser, presentBrowser, noticePresenter,
+  joinAgent, sendAgent, leaveAgent, joinBrowser, leaveBrowser, presentBrowser, noticePresenter, lookChanged, lookFrame,
   start, startPhone, phoneEvent, phoneToVoicemail, answer, decline, join, leave, end, move, holdOwn, bind, heartbeat, release, mediaEvent, expire, expireItem, get, active,
   registerNode, capabilities, history, countMissed, markMissedSeen, createLink, findLinks, revokeLink, checkToken, openLink,
   guestJoin, guestState, guestBind, guestLeave, admit: (p) => admitOrDeny(p, true), deny: (p) => admitOrDeny(p, false),

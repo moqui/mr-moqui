@@ -42,7 +42,7 @@ use super::{Client, APP_ORIGIN, SHELL_ORIGIN};
 /// The shell's commands, as `allow-<command>` (build.rs), the sockets, the node page bridge's, the offline map
 /// packages' (plans/archive/Maps-Offline.md §2.4), speech on the device (plans/archive/Machine-Learning.md §2.10), and
 /// the notification plugin's check its `window.Notification` makes.
-const SHELL_PERMISSIONS: [&str; 56] = [
+const SHELL_PERMISSIONS: [&str; 57] = [
     "allow-client-state",
     "allow-client-sign-in",
     "allow-client-send-code",
@@ -80,6 +80,7 @@ const SHELL_PERMISSIONS: [&str; 56] = [
     "allow-capture-overlay",
     "allow-capture-ink",
     "allow-capture-overlay-close",
+    "allow-capture-page",
     "allow-push-check",
     "allow-push-test",
     "allow-set-counts",
@@ -104,7 +105,7 @@ const SHELL_PERMISSIONS: [&str; 56] = [
 /// An app window's: the sockets of its page, the screen share picker of a call in it (capture.rs), the outbox and drafts of its account (which reach nothing its requests do
 /// not), the vault module the app runs for its account (V5), and the notification plugin's check its
 /// `window.Notification` makes.
-const APP_PERMISSIONS: [&str; 23] = [
+const APP_PERMISSIONS: [&str; 24] = [
     "allow-socket-open",
     "allow-socket-send",
     "allow-socket-close",
@@ -127,6 +128,7 @@ const APP_PERMISSIONS: [&str; 23] = [
     "allow-capture-overlay",
     "allow-capture-ink",
     "allow-capture-overlay-close",
+    "allow-capture-page",
     "notification:allow-is-permission-granted",
 ];
 

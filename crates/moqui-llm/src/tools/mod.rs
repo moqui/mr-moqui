@@ -33,6 +33,7 @@
 pub mod apps;
 pub mod ask;
 pub mod browser;
+pub mod call_screen;
 pub mod catalog;
 pub mod data;
 pub mod dates;
@@ -43,6 +44,8 @@ pub mod lazy;
 pub mod live;
 pub mod mcp_client;
 pub mod page;
+pub mod page_looks;
+pub(crate) mod page_picture;
 pub mod plan;
 mod plan_try;
 pub mod present;
@@ -159,6 +162,9 @@ pub mod caps {
     /// The user may turn Plan on ([`crate::approval::mode`]): the agent may present a plan (`present_plan`), in every
     /// mode, so its tool list does not change with the mode.
     pub const PLAN: &str = "plan";
+    /// The run was asked in a call whose host lets Assist look at a shared screen ([`crate::call_look`]); `call:<id>` beside
+    /// it names the call.
+    pub const CALL_LOOK: &str = "call.look";
 }
 
 /// The capabilities in effect for a run: the surface's, lowered by what the client says it can do. A client may lower

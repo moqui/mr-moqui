@@ -209,7 +209,9 @@
     const capture = Object.assign({
         captureOverlay: (bounds) => invoke("capture_overlay", { bounds: bounds || {} }).then((shown) => shown === true),
         captureInk: (strokes) => invoke("capture_ink", { strokes: Array.isArray(strokes) ? strokes : [] }),
-        captureOverlayClose: () => invoke("capture_overlay_close")
+        captureOverlayClose: () => invoke("capture_overlay_close"),
+        // a picture of this page alone, for Assist (WebrootAssistPicture.js): {type, data}; clip {x, y, width, height} in the page
+        capturePage: (clip) => ask("capture_page", { clip: clip || null })
     }, /\bMac OS X\b|\bMacintosh\b/.test(navigator.userAgent || "") ? {
         captureSources: () => ask("capture_sources"),
         captureChoose: (id) => ask("capture_choose", { id: String(id || "") })

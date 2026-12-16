@@ -829,11 +829,22 @@ fn kill_group(child: &mut std::process::Child) {
 /// The file a backup holds an exclusive lock on for its run, in the backup directory.
 const DIR_LOCK: &str = ".backup.lock";
 
-/// An exclusive lock on the backup directory's [`DIR_LOCK`] for one run, released when the file drops. A run that
+/// A backup directory's lock while it is held. It is given up by name: a child process that starts at that moment has the
+/// file open too until its own program runs, and closing this one alone would leave the directory locked until then.
+#[derive(Debug)]
+struct DirLock(std::fs::File);
+
+impl Drop for DirLock {
+    fn drop(&mut self) {
+        let _ = self.0.unlock();
+    }
+}
+
+/// An exclusive lock on the backup directory's [`DIR_LOCK`] for one run, released when it drops. A run that
 /// finds it held fails: two backups in one directory remove each other's unfinished archives and retire each other's
 /// tiers. The job's `ServiceJobRunLock` keeps the schedule and a run asked for apart; this also covers a run that took
 /// no job lock. A file system that cannot lock is logged and the run goes on.
-fn lock_backup_dir(dir: &Path) -> Result<Option<std::fs::File>, Error> {
+fn lock_backup_dir(dir: &Path) -> Result<Option<DirLock>, Error> {
     let path = dir.join(DIR_LOCK);
     let file = std::fs::OpenOptions::new()
         .read(true)
@@ -843,7 +854,7 @@ fn lock_backup_dir(dir: &Path) -> Result<Option<std::fs::File>, Error> {
         .open(&path)
         .map_err(|err| Error::new(format!("open the backup lock {}", path.display())).with_source(err))?;
     match file.try_lock() {
-        Ok(()) => Ok(Some(file)),
+        Ok(()) => Ok(Some(DirLock(file))),
         Err(std::fs::TryLockError::WouldBlock) => Err(Error::new(format!(
             "another backup is running in {} (it holds {DIR_LOCK}); this one was not started",
             dir.display()

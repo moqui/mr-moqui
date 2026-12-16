@@ -299,9 +299,9 @@ along with this software (see the LICENSE.md file). If not, see
         history row is written by a worker after the sign-in itself (crates/moqui-core/src/user/login.rs save_history, at
         most one row a minute for a user), with its visit; the notice is decided and stored then, in a transaction of its
         own, and goes out (socket, email, push) once that commits, an email that cannot be sent being logged. It never fails
-        the row: a failure is logged. -->
+        the row: a failure is logged. A sign-in the server made for itself (madeForEnumId) is no device of the user's. -->
     <eeca id="UserLoginHistoryNewDevice" entity="moqui.security.UserLoginHistory" on-create="true">
-        <condition><expression>successfulLogin == 'Y' &amp;&amp; !!visitId</expression></condition>
+        <condition><expression>successfulLogin == 'Y' &amp;&amp; !!visitId &amp;&amp; !madeForEnumId</expression></condition>
         <actions><script><![CDATA[
             ec.message.pushErrors()
             try {

@@ -237,15 +237,17 @@ impl ModelSpec {
         moqui_ml_proto::types::ModelSpec::from_catalog(entry, store, script, on).map(ModelSpec::from)
     }
 
-    /// Sessions are reused only for the same model, script, settings, device and dtype.
+    /// Sessions are reused only for the same model, script, settings, device, dtype and files (a vision tower that came
+    /// since).
     fn key(&self) -> String {
         format!(
-            "{}\u{1}{}\u{1}{}\u{1}{:?}\u{1}{:?}",
+            "{}\u{1}{}\u{1}{}\u{1}{:?}\u{1}{:?}\u{1}{:?}",
             self.id,
             self.script.display(),
             self.settings,
             self.device,
-            self.dtype
+            self.dtype,
+            self.files
         )
     }
 }
@@ -581,25 +583,38 @@ fn lock_map<T>(map: &Mutex<T>) -> MutexGuard<'_, T> {
     map.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// The session threads still running, counted until each has dropped its runtime and tensors, so that a shutdown can
-/// wait for them: a thread still on a GPU when the process exits crashes it on NVIDIA's Vulkan driver, and an engine
-/// opened next would load its weights beside the ones not yet freed (plans/archive/ML-Burn-Engine.md §7).
+/// The session threads still running, by their slots' ids, each until it has dropped its runtime and tensors and given
+/// their memory back, so that a shutdown can wait for them: a thread still on a GPU when the process exits crashes it
+/// on NVIDIA's Vulkan driver, and an engine opened next would load its weights beside the ones not yet freed
+/// (plans/archive/ML-Burn-Engine.md §7). An unload waits for the threads it ended, and a load for those whose slots
+/// went to make room for it: a free memory read before they are through (admission's, Qwen4's plan) counts their
+/// models in.
 #[derive(Default)]
 struct Workers {
-    live: Mutex<usize>,
+    live: Mutex<HashSet<u64>>,
     ended: Condvar,
 }
 
 impl Workers {
-    fn count(&self) -> MutexGuard<'_, usize> {
+    fn live(&self) -> MutexGuard<'_, HashSet<u64>> {
         self.live.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Waits until no session thread runs, for at most `limit`; the threads still running.
     fn wait(&self, limit: Duration) -> usize {
+        self.wait_while(limit, |live| !live.is_empty())
+    }
+
+    /// Waits until the threads of `slots` have ended, for at most `limit`.
+    fn wait_for(&self, slots: &[u64], limit: Duration) {
+        self.wait_while(limit, |live| slots.iter().any(|id| live.contains(id)));
+    }
+
+    /// Waits while `running` says so of the live threads, for at most `limit`; how many are live then.
+    fn wait_while(&self, limit: Duration, running: impl Fn(&HashSet<u64>) -> bool) -> usize {
         let deadline = Instant::now() + limit;
-        let mut live = self.count();
-        while *live > 0 {
+        let mut live = self.live();
+        while running(&live) {
             let left = deadline.saturating_duration_since(Instant::now());
             if left.is_zero() {
                 break;
@@ -610,24 +625,23 @@ impl Workers {
                 .unwrap_or_else(PoisonError::into_inner)
                 .0;
         }
-        *live
+        live.len()
     }
 }
 
-/// Held by a session thread for its whole run, the last thing it drops: it counts the thread as ended.
-struct WorkerGuard(Arc<Workers>);
+/// Held by the thread of a slot (its id) for its whole run, the last thing it drops: it says the thread ended.
+struct WorkerGuard(Arc<Workers>, u64);
 
 impl WorkerGuard {
-    fn new(workers: &Arc<Workers>) -> WorkerGuard {
-        *workers.count() += 1;
-        WorkerGuard(Arc::clone(workers))
+    fn new(workers: &Arc<Workers>, slot: u64) -> WorkerGuard {
+        workers.live().insert(slot);
+        WorkerGuard(Arc::clone(workers), slot)
     }
 }
 
 impl Drop for WorkerGuard {
     fn drop(&mut self) {
-        let mut live = self.0.count();
-        *live = live.saturating_sub(1);
+        self.0.live().remove(&self.1);
         self.0.ended.notify_all();
     }
 }
@@ -911,10 +925,13 @@ impl Engine {
         });
         let index = st.slots.len() - 1;
         st.serve(index, bounds.affinity);
+        // the threads of slots that went (idle ones unloaded for this load's room among them)
+        let mut leaving: Vec<u64> = inner.workers.live().iter().copied().collect();
+        leaving.retain(|live| !st.slots.iter().any(|s| s.id == *live));
         drop(st);
         // on Metal what it maps is the GPU's, whose figure counts it (device::gpu_memory)
         let maps_on_host = !device.is_metal();
-        let started = Inner::spawn(inner, spec, id, Arc::clone(&control), &need, device);
+        let started = Inner::spawn(inner, spec, id, Arc::clone(&control), &need, device, leaving);
         let mut st = inner.lock();
         match started {
             Ok((tx, made)) => {
@@ -1120,15 +1137,23 @@ impl Engine {
         self.inner.lock().queues.get(&mode).map_or(0, VecDeque::len)
     }
 
-    /// Unloads the idle sessions of `model` (System's Unload); a busy one stays until its caller lets it go. Answers
-    /// how many were unloaded.
+    /// Unloads the idle sessions of `model` (System's Unload); a busy one stays until its caller lets it go and its
+    /// model has a fresh state. Waits for their memory to be given back (for at most `stop_grace`; a tenth of
+    /// a second or so for a model that fills two GPUs). Answers how many were unloaded.
     pub fn unload(&self, model: &str) -> usize {
         let mut st = self.inner.lock();
-        let before = st.slots.len();
-        st.slots.retain(|s| s.busy || s.model != model);
-        let gone = before - st.slots.len();
+        let mut gone = Vec::new();
+        st.slots.retain(|s| {
+            let stays = s.busy || s.model != model;
+            if !stays {
+                gone.push(s.id);
+            }
+            stays
+        });
         self.inner.dispatch(&mut st);
-        gone
+        drop(st);
+        self.inner.workers.wait_for(&gone, self.inner.config.stop_grace);
+        gone.len()
     }
 
     /// Unloads the sessions idle since before `now` less `ml@idle-unload-minutes` (the unloader calls it).
@@ -1754,7 +1779,8 @@ impl Inner {
     }
 
     /// Starts slot `id`'s session thread for `spec` and waits for its load (for at most the load's deadline and the
-    /// stop grace: a load stuck outside the script is closed and refused).
+    /// stop grace: a load stuck outside the script is closed and refused). The load begins once the threads of the slots
+    /// `leaving` have given their models' memory back (or after the stop grace), which its own plan may read.
     fn spawn(
         self: &Arc<Self>,
         spec: &ModelSpec,
@@ -1762,6 +1788,7 @@ impl Inner {
         control: Arc<Control>,
         need: &Need,
         device: Device,
+        leaving: Vec<u64>,
     ) -> Result<(Sender<ToWorker>, worker::LoadedAs), SessionError> {
         let fail = |kind| SessionError::new(&spec.id, spec.mode, kind);
         let heap = script_heap_bytes(self.config.heap_floor_mb, need);
@@ -1794,16 +1821,17 @@ impl Inner {
             }),
         };
         let thread_control = Arc::clone(&control);
-        let guard = WorkerGuard::new(&self.workers);
+        let guard = WorkerGuard::new(&self.workers, id);
+        let grace = self.config.stop_grace;
         std::thread::Builder::new()
             .name(format!("ml-{}", spec.id))
             .stack_size(worker::STACK)
             .spawn(move || {
-                let _guard = guard;
-                let device = start.device.clone();
+                let guard = guard;
+                guard.0.wait_for(&leaving, grace);
                 // the session's runtime and tensors are dropped in the run
                 worker::run(start, thread_control, loaded_tx, inbox);
-                crate::device::give_back(&device);
+                crate::device::give_back();
             })
             .map_err(|e| fail(ErrorKind::Load(format!("the session thread did not start: {e}"))))?;
         let limit = self.config.load_timeout.saturating_add(self.config.stop_grace);

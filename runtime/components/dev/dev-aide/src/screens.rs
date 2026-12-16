@@ -501,7 +501,7 @@ fn get_screen_children(
 
 /// The URL path under the shell where the screen at `location` renders: a walk of the tree from the apps, at most a
 /// few hundred screens deep enough for an app's pages.
-fn path_of(factory: &ExecutionContextFactory, location: &str) -> Option<String> {
+pub(crate) fn path_of(factory: &ExecutionContextFactory, location: &str) -> Option<String> {
     let mut queue = std::collections::VecDeque::from([(APPS.to_string(), APPS_PATH.to_string(), 0usize)]);
     let mut seen = 0usize;
     while let Some((at, path, depth)) = queue.pop_front() {

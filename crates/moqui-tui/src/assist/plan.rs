@@ -42,13 +42,14 @@ pub fn note(mode: &str) -> &'static str {
     }
 }
 
-/// What Auto-approve is, before its first use in a session.
-pub fn auto_intro(agent: &str) -> String {
+/// What Auto-approve is, before its first use in a session, with the server's line of the model that judges.
+pub fn auto_intro(agent: &str, judge: Option<&str>) -> String {
+    let judge = judge.map_or_else(String::new, |judge| format!("{judge}. "));
     format!(
         "Turn on Auto-approve? A model then checks each change {agent} wants to make, in your place. What you asked for \
          and can be undone is done at once. Shells, pushes, deletions, configuration and permissions, and whatever is \
          unclear still ask you. What looks harmful is denied; /allow lets that one call through once. It goes by what \
-         you write yourself, so say what you want done and what not. It is a convenience and not a guard: it can let \
+         you write yourself, so say what you want done and what not. {judge}It is a convenience and not a guard: it can let \
          through more than you meant, so commit first and look at what it changed. It turns itself off after several \
          denials, and a new conversation starts in Manual."
     )

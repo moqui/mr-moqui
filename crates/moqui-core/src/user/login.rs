@@ -499,6 +499,11 @@ fn authenticate(
 /// stored. The one row a minute also bounds what automation logging in with a key on every request writes; if those
 /// volumes grow, key logins may be recorded differently.
 fn save_history(user_id: &str, successful: bool) {
+    save_history_as(user_id, successful, None);
+}
+
+/// [`save_history`] of a sign-in that was not the person's own: `made_for` (a `LoginMadeFor` enumId) says what for.
+fn save_history_as(user_id: &str, successful: bool, made_for: Option<&str>) {
     if user_id.is_empty() || !policy::login_history_store() {
         return;
     }
@@ -516,6 +521,9 @@ fn save_history(user_id: &str, successful: bool) {
         .filter(|id| !id.is_empty());
     if let Some(visit_id) = &visit_id {
         fields.insert("visitId".to_string(), Value::string(visit_id));
+    }
+    if let Some(made_for) = made_for {
+        fields.insert("madeForEnumId".to_string(), Value::string(made_for));
     }
     let Some(factory) = ExecutionContext::with_current(|ctx| Arc::clone(ctx.factory())) else {
         tracing::warn!("UserLoginHistory create failed: no execution context");
@@ -537,12 +545,36 @@ fn save_history(user_id: &str, successful: bool) {
     ) else {
         return;
     };
-    factory.service_pools().spawn("UserLoginHistory create", move || {
-        let stored = store_history(&claim.user_id, &kind, claim.from_date, fields);
-        // a failure releases the minute (the claim's drop), so a later login is recorded
-        claim.keep(stored.is_ok());
-        stored
-    });
+    let pools = Arc::clone(&factory);
+    let write = move || {
+        pools.service_pools().spawn("UserLoginHistory create", move || {
+            let stored = store_history(&claim.user_id, &kind, claim.from_date, fields);
+            // a failure releases the minute (the claim's drop), so a later login is recorded
+            claim.keep(stored.is_ok());
+            stored
+        });
+    };
+    // the row names the Visit, which a sign-in may have started in the transaction it runs in: written once that ended,
+    // however it did (a failed login is recorded all the same)
+    let tx = entity_facade()
+        .and_then(|facade| facade.transactions_for(session::VISIT).map_err(Error::from))
+        .ok()
+        .filter(crate::transaction::TransactionManager::in_transaction);
+    let Some(tx) = tx else {
+        return write();
+    };
+    let write = Arc::new(Mutex::new(Some(write)));
+    let after = || {
+        let write = Arc::clone(&write);
+        move || {
+            if let Some(write) = moqui_lib::sync::lock(&write).take() {
+                write();
+            }
+        }
+    };
+    if let Err(err) = tx.on_commit(after()).and_then(|()| tx.on_rollback(after())) {
+        tracing::error!("UserLoginHistory not scheduled after the sign-in: {err}");
+    }
 }
 
 /// Above this many users the claims older than a minute are pruned.
@@ -651,6 +683,17 @@ fn store_history(
         return Ok(());
     }
     fields.insert("fromDate".to_string(), stamp_value(from_date));
+    // a Visit whose transaction was rolled back is none
+    if let Some(visit_id) = fields.get("visitId").cloned() {
+        let visit = entity_facade()?
+            .find(session::VISIT)?
+            .eq("visitId", visit_id)
+            .use_cache(false)
+            .one()?;
+        if visit.is_none() {
+            fields.remove("visitId");
+        }
+    }
     create_history(&fields)
 }
 
@@ -2040,8 +2083,8 @@ pub const PRESENTER_KEY_SCOPE: &str = "presenter";
 /// How long a presenter's sign-in key may wait to be taken.
 const PRESENTER_KEY_MILLIS: i64 = 60_000;
 
-/// A one-time key that signs the presenter's browser in as `user_id` (a presenter profile's run-as or chat user), good
-/// for a minute: [`sign_in_presenter_key`] takes it once and marks the web session with `mark`
+/// A one-time key that signs a browser of the server's in as `user_id` (a presenter profile's run-as or chat user, or
+/// the user a page is pictured for, [`super::picture_mark`]), good for a minute: [`sign_in_presenter_key`] takes it once and marks the web session with `mark`
 /// ([`super::session::set_presenter_mark`]). The key itself is returned once and stored hashed.
 ///
 /// # Errors
@@ -2107,7 +2150,18 @@ pub fn sign_in_presenter_key(key: &str) -> Result<String, Error> {
     let Some(account) = find_user_id(&facade, &user_id)? else {
         return Err(refused_credential());
     };
-    recorded_login(&text_field(&account, "username"), false, Credential::Key)?;
+    // the server signs itself in here, so the history says what for
+    let made_for = if session::is_picture(&mark) {
+        "LmfScreenshot"
+    } else {
+        "LmfPresenter"
+    };
+    let username = text_field(&account, "username");
+    let (known, result) = internal_login(&username, false, false, Address::Required, Credential::Key);
+    if let Some(user_id) = known {
+        save_history_as(&user_id, result.is_ok(), Some(made_for));
+    }
+    result?;
     session::set_presenter_mark(&mark);
     Ok(mark)
 }
@@ -2222,6 +2276,13 @@ pub fn logout_local() -> Result<(), Error> {
 ///
 /// Returns an error when the account row cannot be updated. The session is cleared either way.
 pub fn logout() -> Result<(), Error> {
+    // a request that may only read ends no session: the session would go although the account could not be written
+    if crate::web::current_request().is_some() && crate::entity::fence::active() {
+        return Err(Error::new(format!(
+            "{} a sign-out is not allowed here",
+            crate::entity::fence::FENCE_ERROR
+        )));
+    }
     // As Java's `logoutLocal`, a web logout runs the webapp's before-logout actions while the user is still there.
     if crate::web::current_request().is_some() {
         if let Some(factory) = ExecutionContext::with_current(|ec| Arc::clone(ec.factory())) {

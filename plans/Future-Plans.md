@@ -526,6 +526,27 @@ the interrupt of a blocked upstream call, and the `a2a` and `mcp` scopes of `Llm
   server and JWTs from an external identity provider through the general JWT tooling SSO will need; cluster-wide
   gateway limits need a shared store, and the first plan chose none.
 
+## Assist: images in Files and Knowledge
+
+Left out of [Assist-Upgrades](Assist-Upgrades.md) (H, item 5) by the user, 2026-12-16, since it adds to the file entities
+the [data model review](Data-Model-Review.md) is changing. Assist describes a picture, for search and as its alternative
+text. What was found, read at a339aea8a:
+
+- **When**: on request (a button and a service); for new pictures by a setting, off by default, in a job with a daily limit
+  that runs as the uploader (`upload#Resource`, `capture#File`, `upload#WikiPageAttachment`).
+- **Where it is kept**: no field fits, since `DbResource` has none and a git drive's file has no row. So an entity by path,
+  as `ResourceFavorite` and `ResourceTagMember` are: `moqui.resource.ResourceDescription` with the location and its hash, the
+  description, whether AI made it (no longer once a person edits it) and the version it describes. Not by the bytes' hash:
+  one user's words would show on another's equal file.
+- **It follows its file**: `move#DriveMetadata` and `remove#DriveMetadata` for drives; `move#WikiPage`,
+  `copy#WikiPageFiles`, `delete#WikiPageAttachment` and the trash for pages.
+- **Used in**: the `MoquiDriveFile` search document (`extractedText` is null for an image, so no new field); the alt text of
+  `render#WikiPage` where a picture has none; the lists of files and attachments.
+- **To decide**: what `ai-opt-out` is for a file. Today it is of screens, forms and fields; the proposal is a flag on the
+  drive and on the wiki space. Left out in any case: records drives, mirrors, the trash, vaults and encrypted places.
+- **The button** is mr-boss's (`screen/Commons/Files.qvue`, `Knowledge.qvue`). The model call is a completion with images and
+  a schema, as `ec.llm.extract` makes; a model that does not see is refused with the reason.
+
 ## Assist presenter
 
 From [Assist-Presenter](archive/Assist-Presenter.md), archived 2026-12-02 with AP0 run and AP1 to AP3 built and
@@ -542,11 +563,9 @@ archived plan:
   check or CAPTCHA detected in the worker (today only the prompt says to stop), and a check that an untrusted page
   cannot reach the content tab's WebRTC. It waits for [Release-Checks](Release-Checks.md) RC1's watch of the server's
   Chromium and a Stable or distribution Chromium (a snapshot misses Stable's security merges).
-- **AP6, vision** (§2.7, D7): image input in the gateway and the runtime, `browser.screenshot`, a provider's
-  computer-use tool, acts by coordinates; a screenshot of each act kept with the run (`@act-screenshots` again).
-  The same image input would serve a capture of the user's page for Assist (a screenshot, or its sanitized DOM), opt in
-  per user and under the permissions of the page. `vision` is already a model capability an administrator sets
-  (2026-12-15); nothing reads it yet.
+- **AP6, vision** (§2.7, D7): image input and the `browser` tool's `screenshot` are built
+  ([Assist-Upgrades](Assist-Upgrades.md) E and H). Left: a provider's computer-use tool, acts by coordinates, and a
+  screenshot of each act kept with the run (`@act-screenshots` again).
 - **AP7, voice** (§2.13, D14): requests from directors' captions, the `speak` binding and the speech worker. Taken
   over and widened by [Machine-Learning §2.8](archive/Machine-Learning.md#28-assist-in-calls).
 - **AP8, unattended runs** (§2.14): triggers of presenter profiles with kept screenshots and inbox approvals.

@@ -230,6 +230,10 @@ along with this software (see the LICENSE.md file). If not, see
             or N lets or stops the agent making memories here whatever the user's ASSIST_MEMORY preference (the permanent
             gate) says; empty follows the preference. Existing memories are used either way.</description></field>
         <field name="createdDate" type="date-time"/>
+        <relationship type="one" title="AgentRuntimeMode" related="moqui.basic.Enumeration" short-alias="runtimeMode">
+            <key-map field-name="runtimeModeEnumId"/></relationship>
+        <relationship type="one" title="AgentInteractionMode" related="moqui.basic.Enumeration" short-alias="interactionMode">
+            <key-map field-name="interactionModeEnumId"/></relationship>
         <relationship type="one-nofk" related="moqui.security.UserAccount" short-alias="user"/>
         <relationship type="one-nofk" related="moqui.agent.AgentDefinition" short-alias="agent"/>
         <relationship type="one" title="AgentSurface" related="moqui.basic.Enumeration" short-alias="surface">
@@ -320,6 +324,10 @@ along with this software (see the LICENSE.md file). If not, see
             (AgentConstitutionSnapshot)</description></field>
         <field name="localeCode" type="text-short"><description>The normalized locale of the run's Constitution section:
             the requester's (a job's run-as user's), else the document's default</description></field>
+        <relationship type="one" title="AgentRuntimeMode" related="moqui.basic.Enumeration" short-alias="runtimeMode">
+            <key-map field-name="runtimeModeEnumId"/></relationship>
+        <relationship type="one" title="AgentInteractionMode" related="moqui.basic.Enumeration" short-alias="interactionMode">
+            <key-map field-name="interactionModeEnumId"/></relationship>
         <relationship type="one-nofk" related="moqui.agent.AgentConversation" short-alias="conversation"/>
         <relationship type="one-nofk" related="moqui.agent.AgentDefinition" short-alias="agent"/>
         <relationship type="one-nofk" related="moqui.security.UserAccount" short-alias="user"/>
@@ -595,10 +603,14 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="versionNum" type="number-integer"/>
         <field name="createdDate" type="date-time"/>
         <field name="lastUpdatedDate" type="date-time"/>
+        <field name="chatAttachmentId" type="id"><description>The chat file this picture was made of (a message that asked
+            the agent in a room): it goes when that file does (ChatServices remove#AttachmentFile)</description></field>
         <relationship type="one-nofk" related="moqui.agent.AgentRun" short-alias="run"/>
+        <relationship type="one-nofk" related="moqui.chat.ChatAttachment" short-alias="chatAttachment"/>
         <relationship type="many" related="moqui.agent.AgentArtifactPart" short-alias="parts">
             <key-map field-name="agentArtifactId"/></relationship>
         <index name="AGENT_ART_CONV"><index-field name="conversationId"/></index>
+        <index name="AGENT_ART_CHAT"><index-field name="chatAttachmentId"/></index>
     </entity>
 
     <entity entity-name="AgentArtifactPart" package="moqui.agent" use="transactional" cache="never">
@@ -786,6 +798,10 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="interactionModeEnumId" type="id"><description>As runtimeModeEnumId</description></field>
         <field name="failureLimit" type="number-integer"/>
         <field name="paused" type="text-indicator"/>
+        <relationship type="one" title="AgentRuntimeMode" related="moqui.basic.Enumeration" short-alias="runtimeMode">
+            <key-map field-name="runtimeModeEnumId"/></relationship>
+        <relationship type="one" title="AgentInteractionMode" related="moqui.basic.Enumeration" short-alias="interactionMode">
+            <key-map field-name="interactionModeEnumId"/></relationship>
         <relationship type="one-nofk" related="moqui.agent.AgentDefinition" short-alias="agent"/>
         <relationship type="one" title="AgentTriggerType" related="moqui.basic.Enumeration" short-alias="triggerType">
             <key-map field-name="triggerTypeEnumId"/></relationship>

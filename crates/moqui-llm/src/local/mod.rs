@@ -265,6 +265,8 @@ pub struct Voice {
 pub struct ChatRequest {
     pub messages: Json,
     pub options: Json,
+    /// The files of the images the messages name, each by its place here.
+    pub images: Vec<Vec<u8>>,
     /// The session this conversation last used is taken first, where its key/value cache is kept.
     pub affinity: Option<String>,
     /// The key of the engine's fair share (the user), when the call is made off the user's thread.
@@ -475,6 +477,11 @@ pub trait LocalEngine: Send + Sync {
         None
     }
 
+    /// Why chat model `model` sees no images here now, `None` when it does: whether its vision tower is here and on, and
+    /// the engine takes images. Does not load the model. No answer stands for an engine that gives none: one that only
+    /// passes calls on would keep every model from seeing.
+    fn blind(&self, model: &ModelConf) -> Option<String>;
+
     /// The mode of `model` here (`embed`, `classify`, `stt`, `tts`, `vad`, `chat`), when the engine knows it.
     fn mode(&self, _model: &ModelConf) -> Option<String> {
         None
@@ -521,6 +528,14 @@ pub fn revision(model: &ModelConf) -> String {
         .ok()
         .and_then(|engine| engine.revision(model))
         .unwrap_or_default()
+}
+
+/// Why `target`, a model on the built-in engine, sees no images now ([`LocalEngine::blind`]); `None` when it does.
+pub fn blind(target: &Target) -> Option<String> {
+    match engine_for(&target.model) {
+        Ok(engine) => engine.blind(&target.model),
+        Err(error) => Some(error.message().to_string()),
+    }
 }
 
 /// Whether `name` (a model's provider name) is the fake engine's: `fake`, or `fake:` and anything.

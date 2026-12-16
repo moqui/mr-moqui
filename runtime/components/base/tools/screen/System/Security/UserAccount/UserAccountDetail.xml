@@ -412,6 +412,7 @@ along with this software (see the LICENSE.md file). If not, see
                         <default-field><display/></default-field>
                     </field>
                     <field name="successfulLogin"><default-field title="Successful"><display/></default-field></field>
+                    <field name="madeForEnumId"><default-field title="Made by the server for"><display-entity entity-name="moqui.basic.Enumeration"/></default-field></field>
                     <field name="visitId"><default-field title="Visit">
                         <link url="visitDetail" text="${visitId}" link-type="anchor" condition="visitId"/>
                     </default-field></field>

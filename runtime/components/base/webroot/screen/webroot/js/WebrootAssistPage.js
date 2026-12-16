@@ -14,6 +14,8 @@
  *     menu whose owner is not found, a part of the page whose screen is not known, a page that still loads.
  *   - point: a pointer that moves to an element, a ring around it and a few words, gone with the user's own click, key
  *     or scroll, or after a while.
+ *   - pictures of the page are in js/WebrootAssistPicture.js.
+ *   - acts in the page (click, type, select, check, scroll) are in js/WebrootAssistAct.js.
  *   - answer: what the server asked of this tab (page.request, crates/moqui-llm/src/tools/page.rs), by POST /assist/page.
  *
  * Loaded after WebrootAssist.js (qapps.xml); without it the tool is not offered (pageView).
@@ -271,6 +273,8 @@
         if (el.isContentEditable && !(el.parentElement && el.parentElement.isContentEditable)) return "textbox";
         return clickable ? "button" : "";
     };
+    page.roleOf = roleOf;
+    page.controls = CONTROLS;
     // the title a card has: a box's own, else the first that is drawn as one
     const titleOf = (card) => Array.from(card.querySelectorAll(".m-box-title, h1, h2, h3, h4, h5, h6, .text-h4, .text-h5, .text-h6, .text-subtitle1, .text-subtitle2"))
         .find((one) => one.closest(CARD) === card && !one.closest("form, table") && page.shown(one) && !closedIn(one)) || null;
@@ -324,6 +328,7 @@
         if (footer) area.bottom = Math.min(area.bottom, footer.top);
         return area;
     };
+    page.pageArea = pageArea;
     // where an element can be seen now: within what scrolls it, and the window
     const areaOf = (el) => {
         const body = root.document.body;
@@ -503,6 +508,8 @@
 
     // ---- the text ----
 
+    // while an outline is written: its controls that an act may not press are said to be the user's (js/WebrootAssistAct.js)
+    let marking = false;
     const lineOf = (node, long) => {
         if (node.left) return "(left out: " + node.left + ")";
         if (node.note) return "(" + node.note + ")";
@@ -510,7 +517,7 @@
         const name = clip(node.name, long && !node.long ? MAX_LONG : node.long ? MAX_ROW : MAX_NAME);
         const value = clip(node.value, long ? MAX_LONG : MAX_NAME);
         return "[" + refOf(node.el) + "] " + node.role + (name ? ' "' + name + '"' : "") + (value && value !== name ? ' value="' + value + '"' : "") +
-            (node.states.length ? " " + node.states.join(" ") : "");
+            (node.states.length ? " " + node.states.join(" ") : "") + (marking && CONTROLS.indexOf(node.role) >= 0 && page.userOnly(node.el, node.role) ? " user-only" : "");
     };
     // the line of each node and the characters it takes with all it has
     const measure = (node, depth, long) => {
@@ -612,6 +619,8 @@
     // the screens of vaults and recovery keys (vault@screen-names): what they decrypt in the page is no one else's
     const vaultPath = (path) => !!(moqui.isVaultPath && moqui.isVaultPath(path)) || /\/(Vaults?|VaultKey|VaultContacts|RecoveryKeys)(\/|$)/.test(String(path || ""));
     const pagePath = () => String((assist.vm && assist.vm.currentPath) || root.location.pathname || "");
+    page.pathOf = screenPath;
+    page.pagePath = pagePath;
 
     // the areas the root names, those in a dialog (quick create) first
     const reached = () => ((assist.vm && assist.vm.assistReach) || []).map((id) => docOf().getElementById(id)).filter((el) => el)
@@ -706,7 +715,7 @@
         });
     };
 
-    // The outline: {ok, text, elements, screens}, or {ok: false, problem}. options: ref (only that part), maxChars. screens are
+    // The outline: {ok, text, elements, screens}, or {ok: false, problem}. options: ref (only that part), maxChars, marked (say user-only). screens are
     // the paths of the screens loaded in what was read, beside the page's own.
     page.outline = (options) => {
         const opts = options || {};
@@ -735,7 +744,9 @@
                 nodes = nodes.concat(area.el.classList.contains("q-menu") ? menu(area.el) : tree(area.el, { area: start }));
             });
         }
-        nodes.forEach((node) => measure(node, 0, long));
+        const lines = () => nodes.forEach((node) => measure(node, 0, long));
+        marking = !!page.userOnly && !!opts.marked;
+        try { if (marking) page.looking(lines); else lines(); } finally { marking = false; }
         const out = [];
         write(nodes, budget, 0, out, "");
         keepLast();
@@ -756,12 +767,17 @@
         if (!fills.has(form)) fills.set(form, {});
         fills.get(form)[name] = assist.valueText(form.fields[name]);
     };
-    // The forms of the page that hold what the user typed and did not save, in words: the form's name and the fields', without
-    // those that are secret or kept from AI. A find's fields are no loss.
-    page.unsaved = () => assist.gatherForms().filter((form) => form.kind !== "link" && !form.el.closest(SELF) && form.el.closest("#m-canvas, " + POPUPS)).map((form) => {
-        const now = form.values || {}, before = form.original || {}, put = fills.get(form.vm) || {};
+    // whether a field holds what the user typed and did not save
+    const changedBy = (now, before, put, name) => {
         const text = (value) => { const out = assist.valueText(value); return out === null ? JSON.stringify(value) : out; };
-        const changed = Object.keys(now).filter((name) => !/^(moqui|_)/.test(name) && text(now[name]) !== text(before[name]) && text(now[name]) !== put[name]);
+        return text(now[name]) !== text(before[name]) && text(now[name]) !== put[name];
+    };
+    page.typed = (form, name) => changedBy(form.fields || {}, form.fieldsOriginal || {}, fills.get(form) || {}, name);
+    // The forms of the page (or of one dialog) that hold what the user typed and did not save, in words: the form's name and the
+    // fields', without those that are secret or kept from AI. A find's fields are no loss.
+    page.unsaved = (area) => assist.gatherForms().filter((form) => form.kind !== "link" && !form.el.closest(SELF) && (area ? area.contains(form.el) : form.el.closest("#m-canvas, " + POPUPS))).map((form) => {
+        const now = form.values || {}, before = form.original || {}, put = fills.get(form.vm) || {};
+        const changed = Object.keys(now).filter((name) => !/^(moqui|_)/.test(name) && changedBy(now, before, put, name));
         if (!changed.length) return "";
         const named = changed.filter((name) => !assist.isSecret(name, assist.secretFields()) && !assist.isAiOff(form, name));
         return form.name + (named.length ? ": " + named.slice(0, 5).join(", ") : "");
@@ -781,7 +797,8 @@
     }, { capture: true, passive: true }));
     // the marks on the page: one layer over it, which takes no clicks, and the words for a screen reader
     const marks = { layer: null, live: null, pointer: null, at: null, list: [], timer: null, frame: null, off: null };
-    const reduced = () => !!(root.matchMedia && root.matchMedia("(prefers-reduced-motion: reduce)").matches);
+    page.workedAt = () => workedAt;
+    const reduced = page.reduced = () => !!(root.matchMedia && root.matchMedia("(prefers-reduced-motion: reduce)").matches);
     const make = (cls, parent, tag) => {
         const el = docOf().createElement(tag || "div");
         el.className = cls;
@@ -881,6 +898,15 @@
         };
         look();
     });
+    // an element as the outline has it, without what is in it
+    const nodeOf = (el) => Object.assign(tree(el, { whole: true }).find((one) => one.el === el) || { el, role: roleOf(el) || "element", name: "", value: "", states: [] }, { kids: [] });
+    page.lineFor = (el) => lineOf(nodeOf(el), false);
+    // the mark of one element taken away, the others left
+    page.unmark = (el) => marks.list.filter((mark) => mark.el === el).forEach((mark) => {
+        mark.ring.remove();
+        mark.tag.remove();
+        marks.list = marks.list.filter((one) => one !== mark);
+    });
     // Show the user an element with a few words: {ok: true, text, elements} once the pointer is there, or {ok: false, problem}.
     page.point = (ref, label) => {
         const el = page.elementOf(ref);
@@ -891,8 +917,7 @@
         if (assist.isPhone() && assist.state.open && !assist.floatOf()) assist.fold();
         const agent = assist.agentName();
         const words = oneLine(label);
-        // as the outline has it, without what is in it
-        const node = Object.assign(tree(el, { whole: true }).find((one) => one.el === el) || { el, role: roleOf(el) || "element", name: "", value: "", states: [] }, { kids: [] });
+        const node = nodeOf(el);
         const line = lineOf(node, false);
         return broughtIn(el).then((there) => {
             if (!there) return { ok: false, problem: "busy" };
@@ -926,6 +951,34 @@
         });
     };
 
+    // ---- a picture of the page ----
+
+    // An element as another render of the page has it: its role and name, and which one of those that are alike. elementAt is the
+    // element that has them there, or null.
+    const alike = (role, name) => page.areas().filter((area) => !area.left).flatMap((area) => [area.el].concat(Array.from(area.el.querySelectorAll("*"))))
+        .filter((el) => (roleOf(el) || el.tagName) === role && page.shown(el) && clip(page.nameOf(el, role), MAX_NAME) === name && !closedIn(el));
+    page.placeOf = (el) => {
+        const role = roleOf(el) || el.tagName, name = clip(page.nameOf(el, role), MAX_NAME);
+        return { role, name, nth: Math.max(0, alike(role, name).indexOf(el)) };
+    };
+    page.elementAt = (place) => { const found = alike(String(place.role || ""), String(place.name || "")); return found[Number(place.nth) || 0] || null; };
+    // What the server draws the page again by, to take its picture (crates/moqui-host/src/browser_worker/picture.rs): the window, the
+    // page's place in it, and what the user typed and opened (state, as a turn has it). The one place to hand in a picture that
+    // was taken here instead: image, the name (F12) of one the conversation has.
+    page.view = (p) => {
+        const el = p.ref ? page.elementOf(p.ref) : null;
+        if (p.ref && !el) return { ok: false, problem: "gone" };
+        if (el && page.reader().why(el)) return { ok: false, problem: "closed" };
+        if (el && !page.shown(el)) return { ok: false, problem: "hidden" };
+        const canvas = docOf().getElementById("m-canvas");
+        const quasar = assist.vm && assist.vm.$q;
+        return { ok: true, text: "", elements: 0, view: {
+            width: root.innerWidth, height: root.innerHeight, scale: root.devicePixelRatio || 1, dark: !!(quasar && quasar.dark && quasar.dark.isActive),
+            locale: (root.navigator && root.navigator.language) || "", timeZone: root.Intl ? root.Intl.DateTimeFormat().resolvedOptions().timeZone : "",
+            right: canvas ? Math.max(0, Math.round(root.innerWidth - canvas.getBoundingClientRect().right + (parseFloat(root.getComputedStyle(canvas).paddingRight) || 0))) : 0,
+            scroll: Math.round(root.scrollY || 0), target: el ? page.placeOf(el) : null, state: assist.currentPageState() } };
+    };
+
     // ---- answering the agent ----
 
     // a page.request for this tab, and not from before it was loaded
@@ -935,19 +988,24 @@
     };
     const about = (found) => Object.assign({ path: screenPath(pagePath()), title: (assist.vm && assist.vm.ScreenTitle) || docOf().title }, found, { parts: found.screens || [], screens: undefined });
     // how long a screen may take to load, within the server's 10 seconds
-    const READ_WAIT = 6000, GO_WAIT = 8000;
-    const read = (p) => {
+    const READ_WAIT = 6000, GO_WAIT = 8000, ACT_WAIT = 2000;
+    const read = page.read = (p) => {
         if (assist.canvasShown()) return { ok: true, text: "(the canvas that Assist shows is over the page, so the user does not see it)", elements: 0 };
-        return page.outline({ ref: p.ref, maxChars: p.maxChars });
+        // what the controls would load is asked of the server first, to say which are the user's alone
+        return Promise.resolve(page.learn ? page.learn() : null).then(() => page.outline({ ref: p.ref, maxChars: p.maxChars, marked: true }));
     };
     // what a request comes to: {ok: true, text, elements, screens} or {ok: false, problem, forms}. Nothing is read while the
     // screen shown is not the address's: an old one would pass for the new.
     page.act = (p) => {
         const loaded = (ms, then) => page.ready(ms).then((path) => (path ? then() : { ok: false, problem: "loading" }));
         if (p.action === "read") return loaded(READ_WAIT, () => read(p));
+        // the Desktop app's own capture when it is there (js/WebrootAssistPicture.js), else what the server draws the page by
+        if (p.action === "screenshot") return loaded(READ_WAIT, () => (page.picture ? page.picture(p) : Promise.resolve({ ok: false, problem: "failed" })).then((found) => (found.problem === "failed" ? page.view(p) : found)));
         // the user's page is moved and marked only while it follows
         if (!assist.state.followOn) return Promise.resolve({ ok: false, problem: "off" });
         if (p.action === "point") return loaded(READ_WAIT, () => page.point(p.ref, p.label));
+        // js/WebrootAssistAct.js
+        if (p.action === "act" && page.perform) return loaded(ACT_WAIT, () => page.perform(p));
         if (p.action !== "go") return Promise.resolve({ ok: false, problem: "failed" });
         const checked = assist.safePath(p.path, null, { linkBase: (assist.vm && assist.vm.linkBasePath) || "/qapps" });
         if (!checked.ok) return Promise.resolve({ ok: false, problem: "path" });
@@ -966,12 +1024,12 @@
         if (!run || !assist.isPaused(run.state) || run.pauseRef !== p.requestId) return Promise.resolve(null);
         const version = Number(convo.contextVersion);
         const asked = version === Number(p.contextVersion);
-        return (asked ? Promise.resolve().then(() => page.act(p)) : Promise.resolve({ ok: false, problem: "failed" })).catch((err) => {
+        return (asked ? Promise.resolve().then(() => page.act(Object.assign({ asked: { runId, requestId: p.requestId, clientId: assist.clientId, contextVersion: version } }, p))) : Promise.resolve({ ok: false, problem: "failed" })).catch((err) => {
             console.warn("Assist's request to the page failed", err);
             return { ok: false, problem: "failed" };
         }).then((found) => {
             const params = { runId, requestId: p.requestId, clientId: assist.clientId, contextVersion: Number(convo.contextVersion), answer: found.ok ? about(found) : found };
-            if (p.action === "go" && found.ok) params.state = assist.currentPageState();
+            if ((p.action === "go" || p.action === "act") && found.ok) params.state = assist.currentPageState();
             // a request that is over is refused, and nothing is to be done about it
             return assist.call("page", params, "POST").catch((err) => { if (err.status !== 409) console.info("Assist's page was not answered for", err.errors); });
         });

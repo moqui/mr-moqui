@@ -503,7 +503,13 @@ fn chat_spec(dir: &Path, settings: Value) -> ModelSpec {
 
 /// One `generate`: the pieces streamed and the result.
 fn generate(session: &Session, messages: Value, options: Value) -> (Vec<String>, Value) {
-    let events: Vec<Event> = session.send(Request::Generate { messages, options }).collect();
+    let events: Vec<Event> = session
+        .send(Request::Generate {
+            messages,
+            options,
+            images: Vec::new(),
+        })
+        .collect();
     let mut pieces = Vec::new();
     for event in events {
         match event {
@@ -761,7 +767,13 @@ function context(tokens, pending, queue) {
         get queued() { return c.q.length },
         drop_queued() { c.q = [] },
         snapshot: () => context(c.tokens.slice(), c.pending, c.q.slice()),
+        get length() { return c.tokens.length + (c.pending === null ? 0 : 1) },
+        common(ids) {
+            const parts = c.tokens.findIndex((t, i) => t !== ids[i])
+            return parts < 0 ? c.tokens.length : parts
+        },
         run() { if (c.pending !== null) c.tokens.push(c.pending); c.pending = null },
+        check() {},
         prefill(ids) { c.run(); c.tokens.push(...ids); c.made = 0 },
         next(end) {
             c.run()
@@ -773,7 +785,7 @@ function context(tokens, pending, queue) {
         park() {
             const kept = c.snapshot()
             return {
-                tokens: kept.tokens, pending: kept.pending, bytes: MIB, cache_bytes: 0,
+                tokens: kept.tokens, length: kept.length, common: kept.common, pending: kept.pending, bytes: MIB, cache_bytes: 0,
                 shares_caches: () => true, resume: () => kept.snapshot()
             }
         }
@@ -784,7 +796,7 @@ ec.ml.Qwen4 = function (body) {
     const sd = ec.ml.load(body)
     const end = sd.meta("tokenizer.ggml.eos_token_id")
     return {
-        mtp: false, plan: "fake", contexts: 1,
+        mtp: false, plan: "fake", contexts: 1, image_token: null, is_image: () => false,
         tokenizer: () => ec.ml.tokenizer(sd),
         meta: name => sd.meta(name),
         context: () => context([], null),
@@ -799,14 +811,30 @@ return ec.ml.require("qwen4.js")
 /// `cache_whole` caller's are never used, and the ones kept are held to a count and to `parked_mb`.
 #[test]
 fn a_conversation_starts_from_the_opening_another_of_its_scope_ran() {
-    let dir = scratch("opening");
+    openings("opening", FAKE_QWEN4);
+}
+
+/// The same, and so all that text needs, on a helper of protocol 4, whose `ec.ml.Qwen4` has nothing of images; one is
+/// refused with the reason.
+#[test]
+fn the_script_runs_text_on_a_helper_from_before_images() {
+    let mut old = FAKE_QWEN4.to_string();
+    for new in ["common:", "common(", "check()", "image_token:", "is_image:"] {
+        assert!(old.contains(new), "{new}");
+        old = old.replace(new, &format!("not_yet_{new}"));
+    }
+    openings("older", &old);
+}
+
+fn openings(name: &str, fake: &str) {
+    let dir = scratch(name);
     let gguf = chat_model(&dir, false);
     let files = ["tiny-00001-of-00002.gguf", "tiny-00002-of-00002.gguf"];
     for file in files {
         std::fs::copy(&gguf, dir.join(file)).unwrap();
     }
     let script = dir.join("fake_qwen4.js");
-    std::fs::write(&script, FAKE_QWEN4).unwrap();
+    std::fs::write(&script, fake).unwrap();
     let engine = engine(common::tiny_device());
     let open = |settings: Value| {
         let mut spec = spec("tiny-qwen4", Mode::Chat, script.clone(), &dir, &files, settings);

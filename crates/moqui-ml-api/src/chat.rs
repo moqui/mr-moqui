@@ -16,7 +16,8 @@
 //! "Chat on the built-in engine"), and the local protocol's chat body made of it.
 //!
 //! - **The request** ([`read_chat`], [`read_responses`]) is read into an [`Ask`]: the messages as a chat script takes
-//!   them (Hugging Face's, text only: a content part that is not text is refused), the function tools, the tool
+//!   them (Hugging Face's; an image in a user's message or a tool's result is given whole, as a `data:` URL, and any
+//!   other part that is not text is refused), the function tools, the tool
 //!   choice, a response schema and the sampling settings the script has (`temperature`, `top_p`, `seed`, `stop`). The
 //!   penalties, `logit_bias` and Responses' `truncation` are taken and not applied; `prompt_cache_key` and `user` only
 //!   keep conversations apart ([`Ask::conversation`]); `logprobs` is refused. Bounds: [`MAX_MESSAGES`],
@@ -39,6 +40,7 @@ use std::collections::HashMap;
 
 use serde_json::{json, Map, Value as Json};
 
+use crate::images::Images;
 use crate::request::{Effort, Kind};
 use crate::ApiError;
 
@@ -83,8 +85,12 @@ pub enum Choice {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Ask {
     /// Hugging Face's chat messages: `role` (`system`, `user`, `assistant`, `tool`) and `content` text, an assistant's
-    /// `tool_calls` with object `arguments`, a tool result's `tool_call_id` and `name`.
+    /// `tool_calls` with object `arguments`, a tool result's `tool_call_id` and `name`. The content of a user's message
+    /// or a tool's result with images is a list of parts, `{"type": "text", "text"}` and `{"type": "image", "image"}`
+    /// with the image's place in [`Ask::images`].
     pub messages: Vec<Json>,
+    /// The images' files, not decoded nor held to any limit here.
+    pub images: Vec<Vec<u8>>,
     /// Chat Completions' function tools: `{"type": "function", "function": {"name", "description", "parameters"}}`.
     pub tools: Vec<Json>,
     pub choice: Choice,
@@ -351,6 +357,30 @@ fn plain_name(name: &str) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-')
 }
 
+/// The content of a user's message or a tool's result: its text as [`text_of`] has it, or with images a list of its
+/// parts, the images' bytes put in `images`.
+fn content_of(content: Option<&Json>, at: &str, images: &mut Images) -> Result<Json, ApiError> {
+    let is_image = |part: &Json| matches!(part["type"].as_str(), Some("image_url" | "input_image"));
+    let parts = content
+        .and_then(Json::as_array)
+        .filter(|parts| parts.iter().any(is_image));
+    let Some(parts) = parts else {
+        return Ok(json!(text_of(content, at)?));
+    };
+    let mut out = Vec::new();
+    for part in parts {
+        if is_image(part) {
+            out.push(images.take(part, at)?);
+            continue;
+        }
+        let text = text_of(Some(&json!([part])), at)?;
+        if !text.is_empty() {
+            out.push(json!({"type": "text", "text": text}));
+        }
+    }
+    Ok(Json::Array(out))
+}
+
 /// The text of a message's content: a string, null, or a list of text parts (`text`, `input_text`, `output_text`,
 /// `refusal`), joined.
 fn text_of(content: Option<&Json>, at: &str) -> Result<String, ApiError> {
@@ -369,8 +399,9 @@ fn text_of(content: Option<&Json>, at: &str) -> Result<String, ApiError> {
                             Some("messages"),
                             "unsupported_content",
                             &format!(
-                                "{at} has a content part of type {kind:?}: the built-in engine's chat models read text only"
-                            ),
+                            "{at} has a content part of type {kind:?}: the built-in engine's chat models read text, \
+                                 and images in a user's message or a tool's result"
+                        ),
                         ))
                     }
                 };
@@ -609,7 +640,7 @@ fn call_names(messages: &[Json]) -> HashMap<String, String> {
 }
 
 /// A tool result's message, its tool's name from the call it answers.
-fn tool_result(id: &str, content: String, messages: &[Json]) -> Json {
+fn tool_result(id: &str, content: Json, messages: &[Json]) -> Json {
     let name = call_names(messages).remove(id);
     json!({"role": "tool", "content": content, "tool_call_id": id, "name": name})
 }
@@ -634,10 +665,14 @@ pub fn read_chat(fields: &Map<String, Json>) -> Result<Ask, ApiError> {
         .unwrap_or_default();
     check_size(given.len(), prompt_chars)?;
     let mut messages: Vec<Json> = Vec::new();
+    let mut images = Images::default();
     for (index, message) in given.iter().enumerate() {
         let at = format!("messages[{index}]");
         let role = message.get("role").and_then(Json::as_str).unwrap_or_default();
-        let content = text_of(message.get("content"), &at)?;
+        let content = match role {
+            "user" | "tool" => content_of(message.get("content"), &at, &mut images)?,
+            _ => json!(text_of(message.get("content"), &at)?),
+        };
         let item = match role {
             "system" | "developer" => json!({"role": "system", "content": content}),
             "user" => json!({"role": "user", "content": content}),
@@ -689,6 +724,7 @@ pub fn read_chat(fields: &Map<String, Json>) -> Result<Ask, ApiError> {
     let choice = choice_of(fields, &tools)?;
     Ok(Ask {
         messages,
+        images: images.bytes,
         choice,
         schema: schema_of(fields.get("response_format"), "response_format")?,
         sampling: sampling_of(fields)?,
@@ -710,8 +746,32 @@ pub fn read_chat(fields: &Map<String, Json>) -> Result<Ask, ApiError> {
 ///
 /// The 400 naming what the built-in engine does not take.
 pub fn read_responses(fields: &Map<String, Json>) -> Result<Ask, ApiError> {
+    responses_ask(fields).map_err(|error| ApiError {
+        // what reads a message's parts names Chat Completions' field
+        param: error.param.map(|param| {
+            if param == "messages" {
+                "input".to_string()
+            } else {
+                param
+            }
+        }),
+        ..error
+    })
+}
+
+/// The field of a request of `kind` that its messages are in, which an error about one names.
+pub fn messages_field(kind: Kind) -> &'static str {
+    if kind == Kind::Responses {
+        "input"
+    } else {
+        "messages"
+    }
+}
+
+fn responses_ask(fields: &Map<String, Json>) -> Result<Ask, ApiError> {
     let prompt_chars = crate::request::prompt_chars(Kind::Responses, fields);
     let mut messages: Vec<Json> = Vec::new();
+    let mut images = Images::default();
     if let Some(instructions) = fields.get("instructions").and_then(Json::as_str) {
         messages.push(json!({"role": "system", "content": instructions}));
     }
@@ -727,7 +787,6 @@ pub fn read_responses(fields: &Map<String, Json>) -> Result<Ask, ApiError> {
                     .unwrap_or(if item.get("role").is_some() { "message" } else { "" });
                 match kind {
                     "message" => {
-                        let content = text_of(item.get("content"), &at)?;
                         let role = match item.get("role").and_then(Json::as_str).unwrap_or_default() {
                             "system" | "developer" => "system",
                             "user" => "user",
@@ -738,6 +797,10 @@ pub fn read_responses(fields: &Map<String, Json>) -> Result<Ask, ApiError> {
                                     &format!("{at}'s role {other:?} is not system, developer, user or assistant"),
                                 ))
                             }
+                        };
+                        let content = match role {
+                            "user" => content_of(item.get("content"), &at, &mut images)?,
+                            _ => json!(text_of(item.get("content"), &at)?),
                         };
                         messages.push(json!({"role": role, "content": content}));
                     }
@@ -763,7 +826,7 @@ pub fn read_responses(fields: &Map<String, Json>) -> Result<Ask, ApiError> {
                         if id.is_empty() {
                             return Err(bad("input", &format!("{at} needs a call_id")));
                         }
-                        let content = text_of(item.get("output"), &at)?;
+                        let content = content_of(item.get("output"), &at, &mut images)?;
                         let result = tool_result(id, content, &messages);
                         messages.push(result);
                     }
@@ -784,6 +847,7 @@ pub fn read_responses(fields: &Map<String, Json>) -> Result<Ask, ApiError> {
     let choice = choice_of(fields, &tools)?;
     Ok(Ask {
         messages,
+        images: images.bytes,
         choice,
         schema: schema_of(fields.get("text").and_then(|text| text.get("format")), "text.format")?,
         sampling: sampling_of(fields)?,

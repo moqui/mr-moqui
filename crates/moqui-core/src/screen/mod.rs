@@ -39,6 +39,7 @@ pub mod overlay;
 mod pdf;
 mod public_site;
 mod qvue_bundle;
+pub mod reads;
 pub use public_site::hosts as public_site_hosts;
 pub use public_site::is_site_host as is_public_site_host;
 pub use public_site::screen_path_names;
@@ -96,8 +97,8 @@ pub use gate::{
 pub use pdf::pdf_test_lock;
 pub use pdf::{
     clear_pdf_engine, install_pdf_engine, install_pdf_unavailable, pdf_engine_installed, remove_pdf_engine, PdfEngine,
-    PdfLibrary, PdfPage, PdfPageRange, PdfPreview, PdfPreviewRequest, PdfRenderer, PdfStop,
-    PDFJS_LOCATION, PDFJS_WORKER_LOCATION, PDF_UNAVAILABLE, PREVIEW_UNSUPPORTED,
+    PdfLibrary, PdfPage, PdfPageRange, PdfPreview, PdfPreviewRequest, PdfRenderer, PdfStop, PDFJS_LOCATION,
+    PDFJS_WORKER_LOCATION, PDF_UNAVAILABLE, PREVIEW_UNSUPPORTED,
 };
 pub(crate) use render::{active_depth, proposed_running};
 pub use render::{
@@ -111,6 +112,11 @@ pub use urls::{PathDecision, PathRefusal};
 
 /// The default root screen, `webroot.xml`.
 pub const ROOT_SCREEN: &str = "component://webroot/screen/webroot.xml";
+
+/// What marks a request the page makes because of an act of Assist's in it (js/WebrootAssistAct.js; docs/ai/Assist.md
+/// "The user's page"): it runs in a read fence that nothing it calls lifts. The answer carries it too, as `read`, or
+/// `refused` when the request tried to write.
+pub const ASSIST_ACT_HEADER: &str = "X-Moqui-Assist-Act";
 
 /// Where a path landed.
 #[derive(Clone, Debug)]
@@ -414,9 +420,34 @@ fn handle(
     };
     // a presenter's content tab (plans/archive/Assist-Presenter.md §2.3, D22): every request of its web session runs in
     // the read fence, so whatever its account's groups allow, it writes nothing and reaches nothing outside
-    let _presenter_fence = user::session::presenter_mark()
-        .filter(|mark| mark.starts_with("content:"))
-        .map(|mark| crate::entity::fence::enter(format!("presenter {mark}")));
+    let mark = user::session::presenter_mark().filter(|mark| user::mark_only_reads(mark));
+    // a picture of a page as its user (docs/ai/Assist.md, "Screenshots") shows what their agents may see, and only now
+    let _picture = match mark.as_deref().filter(|mark| user::session::is_picture(mark)) {
+        Some(mark) => match picture_narrowing(mark) {
+            Ok(narrowed) => Some(narrowed),
+            Err(err) => {
+                let mut response = web::json_error(401, err.message());
+                stamp_http_log(&mut response);
+                return Ok(response);
+            }
+        },
+        None => None,
+    };
+    let _presenter_fence = mark.map(|mark| {
+        let label = format!("presenter {mark}");
+        // a picture only loads its page, so nothing it calls has a write of its own to make
+        if user::session::is_picture(&mark) {
+            crate::entity::fence::enter_firm(label)
+        } else {
+            crate::entity::fence::enter(label)
+        }
+    });
+    // what the page asks because of an act of Assist's in it (js/WebrootAssistAct.js marks it): Assist never writes from
+    // the user's own page, so the request may only read, whatever the page meant by it
+    let assist_act = request
+        .header(ASSIST_ACT_HEADER)
+        .is_some_and(|mark| !mark.is_empty())
+        .then(|| crate::entity::fence::enter_firm("an act of Assist in the user's page"));
     // A session that did not come with the request was made for it, and its token was never sent to the client.
     let new_session = presented.as_deref() != Some(guard.session_id().as_str());
     let scripts = factory.webapp_scripts();
@@ -479,6 +510,18 @@ fn handle(
         Err(err) if !web::output_sent() && outcome.is_ok() => web::json_error_of(&err),
         _ => outcome?,
     };
+    // so that the page can tell Assist that its act would have written
+    let mut response = response;
+    if let Some(fence) = assist_act {
+        let found = if fence.violations().is_empty() {
+            "read"
+        } else {
+            "refused"
+        };
+        response
+            .headers
+            .push((ASSIST_ACT_HEADER.to_string(), found.to_string()));
+    }
     let mut response = if choice.discard || choice.declined {
         response
     } else {
@@ -1163,6 +1206,20 @@ fn peek_token() -> Option<String> {
     user::session::peek_csrf_token()
 }
 
+/// The narrowing of a request of the web session that takes a picture, marked `mark`: what its user turned off for agents.
+/// Refused past the mark's time, when the session is signed out too.
+fn picture_narrowing(mark: &str) -> Result<user::withhold::WithheldGuard, Error> {
+    if user::session::picture_over(mark) {
+        user::logout_local()?;
+        return Err(Error::new("The time of this picture is over"));
+    }
+    let user_id = user::current_user_id()?
+        .filter(|id| !id.is_empty())
+        .ok_or_else(|| Error::new("This picture has no user"))?;
+    let withheld = user::withhold::load_withheld(&user_id)?;
+    Ok(user::withhold::scoped_withheld(Some(Arc::new(withheld))))
+}
+
 /// The login error, if any, and whether this request logged a user in from its own credentials
 /// (`api_key`, `login_key`, Basic, or `authUsername`). Such a request carries no ambient cookie
 /// authority, so it skips the session-token check as it does in the Java `ScreenRenderImpl`.
@@ -1263,6 +1320,24 @@ pub fn locate(factory: &ExecutionContextFactory, root: &str, path: &str) -> Resu
             .map(|def| def.location.clone())
             .unwrap_or_default(),
     })
+}
+
+/// Whether the screen at `path` under `root` renders in `render_mode` (its `render-modes`).
+///
+/// # Errors
+///
+/// Returns an error when there is no such screen.
+pub fn allows_render_mode(
+    factory: &ExecutionContextFactory,
+    root: &str,
+    path: &str,
+    render_mode: &str,
+) -> Result<bool, Error> {
+    let info = ScreenUrlInfo::parse(factory, root, path, 0)?;
+    Ok(info
+        .path_defs
+        .last()
+        .is_none_or(|def| def.allows_render_mode(render_mode)))
 }
 
 /// Whether the current user may run the transition (or open the screen) at `path` under `root`: the screens of its path,

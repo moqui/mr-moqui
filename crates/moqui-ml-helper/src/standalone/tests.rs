@@ -648,7 +648,7 @@ fn pull_downloads_hash_checked_resumes_and_refuses_a_mismatch() {
     std::fs::create_dir_all(models.join("tiny-embed")).unwrap();
     std::fs::write(models.join("tiny-embed/model.safetensors.part"), &weights[..10]).unwrap();
     let mut said = Vec::new();
-    let got = pull::pull(&standalone, "tiny-embed", &fetch, &mut said).unwrap();
+    let got = pull::pull(&standalone, "tiny-embed", false, &fetch, &mut said).unwrap();
     assert_eq!(got, models.join("tiny-embed"));
     let said = String::from_utf8(said).unwrap();
     assert!(
@@ -666,18 +666,18 @@ fn pull_downloads_hash_checked_resumes_and_refuses_a_mismatch() {
         ]
     );
     // once there, a pull again checks it and fetches nothing
-    pull::pull(&standalone, "tiny-embed", &fetch, &mut Vec::new()).unwrap();
+    pull::pull(&standalone, "tiny-embed", false, &fetch, &mut Vec::new()).unwrap();
     assert_eq!(server.seen.lock().unwrap().len(), 2);
     assert!(pull::line(&standalone, standalone.catalog.get("tiny-embed").unwrap(), true).contains("present, verified"));
 
     // bytes that are not the catalog's are refused and never put in place
-    let refused = pull::pull(&standalone, "tiny-bad", &fetch, &mut Vec::new()).unwrap_err();
+    let refused = pull::pull(&standalone, "tiny-bad", false, &fetch, &mut Vec::new()).unwrap_err();
     assert!(refused.contains("SHA-256"), "{refused}");
     assert!(!models.join("tiny-bad/model.safetensors").exists());
     assert!(!models.join("tiny-bad/model.safetensors.part").exists());
-    let gone = pull::pull(&standalone, "tiny-gone", &fetch, &mut Vec::new()).unwrap_err();
+    let gone = pull::pull(&standalone, "tiny-gone", false, &fetch, &mut Vec::new()).unwrap_err();
     assert!(gone.contains("answered 404 Not Found"), "{gone}");
-    let unknown = pull::pull(&standalone, "nothing-such", &fetch, &mut Vec::new()).unwrap_err();
+    let unknown = pull::pull(&standalone, "nothing-such", false, &fetch, &mut Vec::new()).unwrap_err();
     assert!(unknown.contains("in no catalog"), "{unknown}");
     assert!(pull::line(&standalone, standalone.catalog.get("tiny-bad").unwrap(), false).contains("missing"));
 }

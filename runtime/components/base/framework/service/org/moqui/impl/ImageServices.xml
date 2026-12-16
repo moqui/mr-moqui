@@ -46,7 +46,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="contentLocationThumbnail"><description>Destination string that was saved with the converted image with pixelWidthThumbnail width.</description></parameter>
         </out-parameters>
     </service>
-    <service verb="write" noun="Image" type="rust" location="moqui_core::service::images::write_image_service">
+    <service verb="write" noun="Image" type="rust" location="moqui_core::service::images::write_image_service" outside-effect="resource">
         <description>Write an image in another format. Java took a decoded IIOImage; here image is the encoded bytes
             (any readable format), or a resource location as text. A format with no alpha (jpg, bmp) gets the image on
             white; when the writer still refuses it and retryIfFail holds, it is written in inputImageFormat with that
