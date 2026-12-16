@@ -43,6 +43,7 @@ pub mod lazy;
 pub mod live;
 pub mod mcp_client;
 pub mod page;
+pub(crate) mod page_picture;
 pub mod plan;
 mod plan_try;
 pub mod present;

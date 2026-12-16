@@ -542,11 +542,9 @@ archived plan:
   check or CAPTCHA detected in the worker (today only the prompt says to stop), and a check that an untrusted page
   cannot reach the content tab's WebRTC. It waits for [Release-Checks](Release-Checks.md) RC1's watch of the server's
   Chromium and a Stable or distribution Chromium (a snapshot misses Stable's security merges).
-- **AP6, vision** (§2.7, D7): image input in the gateway and the runtime, `browser.screenshot`, a provider's
-  computer-use tool, acts by coordinates; a screenshot of each act kept with the run (`@act-screenshots` again).
-  The same image input would serve a capture of the user's page for Assist (a screenshot, or its sanitized DOM), opt in
-  per user and under the permissions of the page. `vision` is already a model capability an administrator sets
-  (2026-12-15); nothing reads it yet.
+- **AP6, vision** (§2.7, D7): image input and the `browser` tool's `screenshot` are built
+  ([Assist-Upgrades](Assist-Upgrades.md) E and H). Left: a provider's computer-use tool, acts by coordinates, and a
+  screenshot of each act kept with the run (`@act-screenshots` again).
 - **AP7, voice** (§2.13, D14): requests from directors' captions, the `speak` binding and the speech worker. Taken
   over and widened by [Machine-Learning §2.8](archive/Machine-Learning.md#28-assist-in-calls).
 - **AP8, unattended runs** (§2.14): triggers of presenter profiles with kept screenshots and inbox approvals.

@@ -17,8 +17,9 @@
 //!
 //! An answer goes to one request once: the run still waits on it, the tab that was asked answers and still owns the
 //! follow, and its page is at the version that was asked about. It is the browser's own report of its page, so it is
-//! kept as data: capped, its paths read as any page state's, and its failures only by code. A picture of the page (a later
-//! action) goes by the same call as an uploaded file, kept with the conversation's images, with its id in what is found.
+//! kept as data: capped, its paths read as any page state's, and its failures only by code. For a picture it says what the
+//! server draws the page by (`view`), or names one that was taken there and is kept with the conversation's images already
+//! (`image`, as `F12`); which of the two is used is [`crate::tools::page_picture`]'s.
 
 use serde_json::{json, Value as Json};
 
@@ -136,6 +137,8 @@ fn found_of(answer: &Json, redact_keys: &[String]) -> Result<Json, DrawerError> 
         "text": clean(plain(text("text"), MAX_CHARS + PAST_CUT)),
         "elements": answer.get("elements").and_then(Json::as_u64).map_or(Json::Null, |count| json!(count)),
         "parts": parts,
+        "view": crate::tools::page_picture::view_of(answer, redact_keys),
+        "image": answer.get("image").and_then(Json::as_str).map(|name| plain(name, 60)),
     }))
 }
 

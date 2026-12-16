@@ -15,7 +15,7 @@
 //! The `page` tool (docs/ai/Assist.md "The user's page"): the page the user has open, read and pointed at in their own
 //! browser, where `screen` works a text rendering of its own on the server. It reads the outline of the page
 //! (`js/WebrootAssistPage.js` makes it, in the format of the presenter's `browser`), points at an element of it, and goes
-//! to another screen. It presses and fills nothing.
+//! to another screen, and it takes a picture of the page ([`super::page_picture`]). It presses and fills nothing.
 //!
 //! The tool only asks: the run pauses ([`PauseKind::Page`](super::PauseKind::Page), `run/waits.rs`), so no worker is held
 //! and any node takes the answer, and the request goes out as a [`REQUEST`] event when the pause commits. The tab that
@@ -32,7 +32,7 @@ use std::sync::Arc;
 use serde_json::{json, Value as Json};
 
 use super::schema::{object, Property};
-use super::{caps, AgentTool, Classification, ToolInput, ToolOutcome, ToolResult, ToolSpec};
+use super::{caps, page_picture, AgentTool, Classification, ToolInput, ToolOutcome, ToolResult, ToolSpec};
 use crate::assist::follow_stamp;
 use crate::prompt::untrusted;
 use crate::run::context::TurnContext;
@@ -60,13 +60,15 @@ impl Default for PageTool {
              own). action: read (the page as text, each element with a ref; what is in the window now is marked with a *; \
              ref: only that part), point (ref, label: show the user an element, with a few words by it), go (path: take \
              the user's page to a screen; answers with its text; refused while they have unsaved input there, until they agree \
-             to lose it). It presses and fills nothing: use screen for that. Parts kept from agents are named as left out.",
+             to lose it), screenshot (a picture of what is in the window, or of a ref; text first: take one for layout, \
+             charts, maps, colors, or a page whose text does not explain it, not at each step). It presses and fills \
+             nothing: use screen for that. Parts kept from agents are named as left out.",
             object(&[
-                Property::required("action", "string", "read, point or go"),
+                Property::required("action", "string", "read, point, go or screenshot"),
                 Property::optional(
                     "ref",
                     "string",
-                    "An element ref from the last read: for point, and for read of only that part",
+                    "An element ref from the last read: for point, and for read or screenshot of only that part",
                 ),
                 Property::optional("label", "string", "For point: a few words shown by the pointer"),
                 Property::optional("path", "string", "For go: a screen path (/apps/...), with ?query"),
@@ -103,6 +105,9 @@ pub(crate) enum PageAct {
         path: String,
         discard: bool,
         max_chars: usize,
+    },
+    Screenshot {
+        reference: Option<String>,
     },
 }
 
@@ -142,7 +147,8 @@ impl PageAct {
                 discard: args.get("discard").and_then(Json::as_bool).unwrap_or(false),
                 max_chars,
             }),
-            _ => Err("action is read, point or go".to_string()),
+            Some("screenshot") => Ok(Self::Screenshot { reference }),
+            _ => Err("action is read, point, go or screenshot".to_string()),
         }
     }
 
@@ -156,6 +162,7 @@ impl PageAct {
                 discard,
                 max_chars,
             } => json!({"action": "go", "path": path, "discard": discard, "maxChars": max_chars}),
+            Self::Screenshot { reference } => json!({"action": "screenshot", "ref": reference}),
         }
     }
 }
@@ -196,6 +203,8 @@ impl AgentTool for PageTool {
         Some(match (text("action")?, text("ref"), text("label"), text("path")) {
             ("read", None, ..) => "read the page".to_string(),
             ("read", Some(_), ..) => "read a part of the page".to_string(),
+            ("screenshot", None, ..) => "take a picture of the page".to_string(),
+            ("screenshot", Some(_), ..) => "take a picture of a part of the page".to_string(),
             ("point", _, Some(label), _) => format!("point: {label}"),
             ("go", _, _, Some(path)) => format!("go to {path}"),
             (action, ..) => action.to_string(),
@@ -224,7 +233,16 @@ impl AgentTool for PageTool {
                 return ToolOutcome::Failed(problem);
             }
         }
+        let pictured = matches!(act, PageAct::Screenshot { .. });
+        if pictured {
+            if let Some(problem) = page_picture::refused(ctx, &factory, &facade) {
+                return ToolOutcome::Failed(problem);
+            }
+        }
         let stamp = follow_stamp(&facade, &run.conversation_id);
+        if pictured && stamp.client_id.is_none() {
+            return page_picture::take(ctx, &args, None);
+        }
         let Some(client_id) = stamp.client_id.clone() else {
             return ToolOutcome::Failed(format!(
                 "No tab of the user's browser follows this conversation now, so their page cannot be reached. {USE_SCREEN}"
@@ -242,12 +260,15 @@ impl AgentTool for PageTool {
     }
 
     /// What the tab answered, or why nothing came.
-    fn resume(&self, _ctx: &mut TurnContext<'_>, args: Json, input: &ToolInput) -> ToolOutcome {
+    fn resume(&self, ctx: &mut TurnContext<'_>, args: Json, input: &ToolInput) -> ToolOutcome {
         let Some(ended) = waits::Ended::of(input) else {
             return ToolOutcome::Failed("no answer came from the user's page".to_string());
         };
+        let pictured = args["action"] == "screenshot";
         match ended.why {
             waits::Why::Over => {}
+            // the server draws the page without the tab too
+            waits::Why::Time | waits::Why::Lost if pictured => return page_picture::take(ctx, &args, None),
             waits::Why::Message => {
                 return ToolOutcome::Failed(
                     "The user wrote before their page answered: read that first, then ask the page again if it is still \
@@ -265,6 +286,10 @@ impl AgentTool for PageTool {
         }
         let found = &ended.found;
         if let Some(problem) = found["problem"].as_str() {
+            // another tab now, or one from before it could answer this
+            if pictured && matches!(problem, "elsewhere" | "failed") {
+                return page_picture::take(ctx, &args, None);
+            }
             return ToolOutcome::Failed(problem_text(problem, &found["forms"]));
         }
         if let Some(refused) = withheld_screen(found) {
@@ -277,6 +302,9 @@ impl AgentTool for PageTool {
                 "The user's page shows {what}, so it was not read. Do not work around it; tell the user, who can turn it back \
                  on in Assist settings."
             ));
+        }
+        if pictured {
+            return page_picture::take(ctx, &args, Some(found));
         }
         let field = |key: &str| found[key].as_str().unwrap_or_default();
         let action = args
@@ -296,7 +324,7 @@ impl AgentTool for PageTool {
     }
 }
 
-const USE_SCREEN: &str =
+pub(super) const USE_SCREEN: &str =
     "Use the screen tool, which works a page of its own, and tell the user in words where to look.";
 
 /// What the tab could not do ([`crate::assist::page`] lets only these codes in), for the model.
@@ -372,13 +400,16 @@ fn may_open(factory: &Arc<ExecutionContextFactory>, path: &str) -> bool {
 /// The first screen of the page that the user turned off for agents: its own, or one loaded in a part of it. With
 /// nothing turned off the user's own access has decided already, so nothing is checked.
 fn withheld_screen(found: &Json) -> Option<String> {
+    let screens = std::iter::once(&found["path"]).chain(found["parts"].as_array().into_iter().flatten());
+    withheld_among(screens.filter_map(Json::as_str))
+}
+
+/// The first of the screens `paths` that the user turned off for agents; one that is not known (an empty path) counts as
+/// such when anything is turned off.
+pub(super) fn withheld_among<'a>(mut paths: impl Iterator<Item = &'a str>) -> Option<String> {
     moqui_core::user::withhold::withheld()?;
     let factory = ExecutionContext::with_current(|ec| Arc::clone(ec.factory()))?;
-    let screens = std::iter::once(&found["path"]).chain(found["parts"].as_array().into_iter().flatten());
-    screens
-        .filter_map(Json::as_str)
-        .find(|path| !may_open(&factory, path))
-        .map(str::to_string)
+    paths.find(|path| !may_open(&factory, path)).map(str::to_string)
 }
 
 crate::submit_tool!(PageTool);

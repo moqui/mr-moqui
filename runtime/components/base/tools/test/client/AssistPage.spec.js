@@ -84,6 +84,37 @@ feature("the outline has what the screen shows, by role and name, and nothing th
     },
 })
 
+feature("for a picture the tab says what its page looks like, and names an element as another render has it", {
+    expect() {
+        const said = page.evaluate(() => {
+            const assist = moqui.assist
+            const ask = (ref) => assist.page.act({ action: "screenshot", ref })
+            const links = Array.from(document.querySelectorAll("#m-canvas .tbody .tr a"))
+            const second = links.filter((el) => el.textContent.trim() === links[0].textContent.trim())[0]
+            const input = document.getElementById("ap-b")
+            return Promise.all([ask(), ask(refOf('textbox "City"')), ask("e999999")]).then(([whole, part, gone]) => ({
+                whole: whole.view,
+                part: part.view.target,
+                gone: gone.problem,
+                text: JSON.stringify([whole, part]),
+                again: assist.page.elementAt(part.view.target) === input,
+                row: assist.page.elementAt(assist.page.placeOf(second)) === second,
+                none: assist.page.elementAt({ role: "button", name: "Not on this page", nth: 0 }),
+            }))
+        })
+        said.whole.width == 1280
+        said.whole.height == 800
+        said.whole.state.path == "/apps/gallery/List" || said.whole.state.path == "/qapps/gallery/List"
+        said.whole.target == null
+        said.part == { role: "textbox", name: "City", nth: 0 }
+        said.gone == "gone"
+        said.again
+        said.row
+        said.none == null
+        !said.text.includes("SEEN-NOT")
+    },
+})
+
 feature("a ref stays with its element through a new drawing of the page, and fails clearly once that is gone", {
     expect() {
         const refs = page.evaluate(() => {

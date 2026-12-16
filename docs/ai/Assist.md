@@ -760,7 +760,8 @@ from another tab nothing changes (the owner is checked and claimed under one loc
 The tab's answer to a `page.request` ([The user's page](#the-users-page)): `runId`, `requestId`, `clientId`,
 `contextVersion` (its page's version now), `answer`, and after a `go` the `state` of the page it came to, which syncs as
 `context`'s does. `answer` is `{"ok": true, "path", "title", "text", "elements", "parts"}` (`parts` are the screens loaded
-in dialogs and panels of the page) or `{"ok": false, "problem"}`, one of `gone`, `hidden`, `closed`, `off`, `path`,
+in dialogs and panels of the page; for a screenshot `view`, what the server draws the page by, or `image`, a picture the
+conversation has already) or `{"ok": false, "problem"}`, one of `gone`, `hidden`, `closed`, `off`, `path`,
 `loading`, `unsaved` (with `forms`, the names of the forms and fields), `busy` and `failed`. The text goes through the
 redaction of secrets before it is kept. Answers `{"runId", "taken": true}`. 409 when the request is over or was answered; 403 from a tab that was not
 asked. An answer at another version, or from a tab that follows no more, ends the request and is not read.
@@ -1230,6 +1231,8 @@ prompt tokens, only on the drawer, and only for a client that answers (`pageView
 | `point` (`ref`, `label`) | Shows the user an element, with a few words by it |
 | `go` (`path`, `max_chars`, `discard`) | Takes the user's page to a screen and answers with its text. It stays where it is while a form there has input the user has not saved, until they agree to lose it (`discard`) |
 
+| `screenshot` (`ref`) | Gives a picture of what is in the window, or of the part at `ref` ([Screenshots](#screenshots)) |
+
 It presses and fills nothing. A write goes through `screen`, where it waits for approval, or is the user's own.
 
 **The question and its answer.** The call pauses the run (`PauseKind::Page`, `run/waits.rs`), so no worker waits and any
@@ -1297,7 +1300,49 @@ words. While the user types or scrolls on the page it is not moved (`busy`), and
 begun. A row, a card or a chart is marked as a whole, and up to five marks stay together. They go after 8 seconds, and at once
 with the user's own click, key or scroll on the page, or another screen. They take no clicks and no focus; a live region
 says them to a screen reader. With reduced motion nothing moves. On a phone the drawer folds to its bar first. `point`
-and `go` need Follow on this page (`off` otherwise); `read` does not.
+and `go` need Follow on this page (`off` otherwise); `read` and `screenshot` do not.
+
+### Screenshots
+
+A page cannot take its own picture, so the `page` tool's `screenshot` has the server draw it again
+(`crates/moqui-llm/src/tools/page_picture.rs`). The model is told to read the text first, and to take a picture for layout,
+charts, maps or colors, or for a page whose text does not explain it, not at each step. A model that reads no images
+([Images](#on-the-server)) is told so, and nothing is drawn. The picture shows in the tool's step, so the user sees what
+the agent saw.
+
+1. The tab says what its page looks like: the window's size and scale, light or dark, the language and time zone, how far it
+   is scrolled, the element of `ref`, and the [page state](#the-page-state). When no tab follows or answers, the last page Assist
+   knew of is drawn, in a window of 1440 by 900.
+2. The server starts a Chromium for this picture alone and signs it in as the user. It opens the page, opens the dialogs
+   and fills the unsaved values of the page state, and sends nothing.
+3. What may not go to AI is hidden, the picture is taken, and the browser and its sign-in are gone. It takes 2 to 4 seconds.
+
+The result says that it is a fresh render and of when, which unsaved fields were put back, what could not be, and what
+the gray blocks are. The header, the menu and Assist are not in it. What other sites serve, such as a map's outside tiles, is
+missing, since the browser reaches this server only.
+
+**What it never shows** is what the outline never reads, told by the same function (`page.reader`). It works the other way
+about: everything on the page is hidden, and only what was looked at and may be seen is shown again
+(`browser_worker/picture.js`). Each part left out is a block of one gray. What comes into the page later is
+hidden too, and the page is checked again after the capture. When that check fails three times, or the page's scripts did not
+run, there is no picture. A screen that is opted out as a whole, and a vault's, give none. Text that names a secret
+(`token: …`) or has the shape of a token is covered too.
+
+**The sign-in.** A key good once and for a minute signs in a web session of its own kind
+(`moqui_core::user::picture_mark`). Each of its requests runs in the read fence, so it writes nothing, and with what the
+user turned off for agents withheld, so such a screen does not open in it. It has no notification socket and no service
+worker. It ends with the picture, or by itself a minute after it was made when the server stopped meanwhile. The user's
+login history names it (`madeFor`), and it sends no notice of a new device. A run that does not work with the user's own
+sign-in (an agent with its own account, a narrow credential) takes no pictures.
+
+**Where it runs.** On a browser worker when one is connected on the same machine (`calls/presenter`), else by the server
+itself with the Chromium that PDF uses. A worker on another machine is not used, as its link is not encrypted. With none the tool says so, and how an administrator adds one. It needs the `presenter` feature (the
+Enterprise and Maximal packages). The browser opens the server at `calls/presenter@server-url`, else at its own port on
+localhost: set it where localhost is not served, as with `allowed-hosts`. Two pictures are taken at once on a server or worker,
+and eight in a turn at most. The long side is the model's `image-max-side`.
+
+**Another way to take it** goes in one place, `page_picture::take`: a tab that has a picture of its own window names it in its
+answer (`image`, an `F12` of the conversation), and nothing is drawn.
 
 ## The drawer
 
@@ -2410,7 +2455,10 @@ the requests of the call's hosts. Turned on by `calls/presenter@enabled` ([Run-D
 - **The `browser` tool** has an `action`: `open` (a screen path, checked as the screen tool checks one, or an http(s)
   URL left to the worker's policy), `read` (the page's accessibility tree as text with a ref per element), `act` on a
   ref of the last read (`click`, `type`, `select`, `check`, `scroll`, `press`; never a password, code or card field),
-  `point`, `back`, `forward`, `find`, `size` (only when the host allowed it). Its page text comes back as
+  `point`, `back`, `forward`, `find`, `size` (only when the host allowed it) and `screenshot` (the visible part, a `ref`, or
+  with `full` the whole page up to three times its width). In a picture of this server's pages what may not go to AI is
+  covered as in [the user's](#screenshots), for the moment of the capture only and only when there is something to cover,
+  since people watch the tab. Its page text comes back as
   `<untrusted from="record">` for this server's pages and `from="web"` for others. Writes go through the `screen` tool
   as the requester, held for approval as any chat run's are.
 - **From an MCP client** ([MCP](MCP.md#discovery-and-the-tools)): the `present` tool lets a person's own agent (Claude
@@ -2442,7 +2490,7 @@ the requests of the call's hosts. Turned on by `calls/presenter@enabled` ([Run-D
   only, not an MCP client's acts; the press is bounded by the MCP agent's role group and the caller's own permissions,
   not by the profile's role group (which bounds the profile's own runs).
 - **After the first release** ([Future-Plans](../../plans/Future-Plans.md#assist-presenter)): a host's takeover, external
-  sites with submit cards, screenshots and image input, voice, unattended runs, the desktop app's browser, tab audio,
+  sites with submit cards, acts by coordinates, voice, unattended runs, the desktop app's browser, tab audio,
   placement on the call's media node, sharp capture and a warm pool.
 
 ### Assist in calls
