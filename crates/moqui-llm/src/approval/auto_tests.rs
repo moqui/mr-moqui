@@ -446,6 +446,28 @@ fn the_classifier_is_shown_no_text_from_outside_and_none_of_the_agents_own() {
     run::wait_for(&bed.factory, &started.run_id, WAIT).unwrap();
     let result = results(&bed).remove(0);
     let conversation = started.conversation_id.as_str();
+    // a plan the user approved: theirs to have done, with no word of why from the agent
+    let plan =
+        json!({"title": "Office names", "summary": "PLAN-SUMMARY", "steps": ["Rename it"], "text": "In Settings."});
+    row(
+        &bed.facade,
+        APPROVAL,
+        &[
+            ("approvalId", "PLAN1"),
+            ("runId", &started.run_id),
+            ("userId", USER),
+            ("targetKind", "plan"),
+            ("statusId", "AgaExecuted"),
+            ("decisionUserId", USER),
+            ("argumentsJson", &plan.to_string()),
+        ],
+    );
+    // a worker's task is its manager's words, so what is shown for it is the manager's user
+    let mut worker = run::load_run(&bed.facade, &started.run_id).unwrap().unwrap();
+    worker.parent_run_id = Some(std::mem::replace(&mut worker.run_id, "worker".to_string()));
+    worker.conversation_id = "another".to_string();
+    let heard = auto::shown::messages(&bed.facade, &worker, &[]).unwrap();
+    assert!(json!(heard).to_string().contains("Rename the office"), "{heard:?}");
     // a message a button made, whose text is the agent's
     fake::script(&bed.endpoint, vec![fake::Reply::text("Yes.")]);
     let button = StartRequest {
@@ -488,6 +510,8 @@ fn the_classifier_is_shown_no_text_from_outside_and_none_of_the_agents_own() {
         "a message that a button or the page made",
         "\"tool\":\"test_read\"",
         "auto-shown-read",
+        "approvedPlan",
+        "Office names",
     ] {
         assert!(body.contains(shown), "{shown}: {body}");
     }
@@ -498,6 +522,7 @@ fn the_classifier_is_shown_no_text_from_outside_and_none_of_the_agents_own() {
         "AGENT-PROSE",
         "AGENT-ANSWER",
         "BUTTON-TEXT",
+        "PLAN-SUMMARY",
         "sk-abcdefghijklmnopqrstuvwxyz012345",
         "Done.",
         result.as_str(),

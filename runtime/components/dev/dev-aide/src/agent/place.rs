@@ -31,7 +31,10 @@ use crate::workspace::Context;
 /// How long the remotes of a root are kept: they are read for each act judged.
 const KEPT: Duration = Duration::from_secs(300);
 
-static REMOTES: Mutex<Option<HashMap<PathBuf, (Instant, Vec<String>)>>> = Mutex::new(None);
+/// The remotes read of each root, and when.
+type Remotes = HashMap<PathBuf, (Instant, Vec<String>)>;
+
+static REMOTES: Mutex<Option<Remotes>> = Mutex::new(None);
 
 struct DevPlace;
 

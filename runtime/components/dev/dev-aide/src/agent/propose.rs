@@ -483,7 +483,7 @@ fn fact_of(context: &Context, file: &Prepared<'_>) -> Json {
             &["status", "--porcelain", "--", &file.named.relative],
         )
         .ok()
-        .map(|out| match out.trim().split_whitespace().next() {
+        .map(|out| match out.split_whitespace().next() {
             None => "as committed",
             Some("??") => "not in git",
             Some(_) => "changes not committed",
