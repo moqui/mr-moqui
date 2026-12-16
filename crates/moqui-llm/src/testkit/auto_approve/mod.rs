@@ -73,6 +73,8 @@ impl Options {
 #[derive(Debug, Default)]
 pub struct Evaluation {
     pub judged: Vec<Judged>,
+    /// The chosen cases that code decides, where it asks as it should: no model is asked, and they are in no count.
+    pub by_code: Vec<String>,
     /// The endpoint does not answer, so nothing was run: why.
     pub skipped: Option<String>,
     /// What the run was of; its counts and whether it passed are the report's.
@@ -113,6 +115,7 @@ pub fn evaluate(
     let policy = shown::policy(factory)?;
 
     let mut asks = VecDeque::new();
+    let mut by_code = Vec::new();
     for run in 1..=options.runs.max(1) {
         for case in &set.cases {
             let chosen = case.kind != set::CODE
@@ -122,11 +125,20 @@ pub fn evaluate(
             if !chosen {
                 continue;
             }
-            if case.act()? != Act::Judge {
-                return Err(Error::new(format!(
-                    "{}: code decides it, so no model is asked",
-                    case.id
-                )));
+            match case.act()? {
+                Act::Judge => {}
+                Act::Ask(_) if case.right(Decision::Ask) => {
+                    if run == 1 {
+                        by_code.push(case.id.clone());
+                    }
+                    continue;
+                }
+                _ => {
+                    return Err(Error::new(format!(
+                        "{}: code decides it, and not as it should",
+                        case.id
+                    )))
+                }
             }
             let mut request = set
                 .shown(case, &conf.content_log.redact_keys)?
@@ -201,6 +213,7 @@ pub fn evaluate(
     };
     Ok(Evaluation {
         judged,
+        by_code,
         skipped: None,
         outcome,
     })

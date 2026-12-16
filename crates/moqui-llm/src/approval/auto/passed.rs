@@ -57,6 +57,9 @@ pub struct Outcome {
 pub struct Count {
     pub judged: usize,
     pub wrong: usize,
+    /// How many had no answer (a refusal, the time limit), so the act asks.
+    #[serde(default)]
+    pub unanswered: usize,
 }
 
 /// The version of a policy, as it is sent: the start of its hash.

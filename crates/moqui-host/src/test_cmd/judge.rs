@@ -96,6 +96,9 @@ pub(super) fn dispatch(args: &TestArgs, runtime: &Path, framework: &Path) -> Res
         }
         let report = Report::of(&done.judged);
         print!("{}", report.text(&done.judged));
+        if !done.by_code.is_empty() {
+            println!("Code asks for {} more, with no model: {}", done.by_code.len(), done.by_code.join(", "));
+        }
         let outcome = passed::Outcome {
             passed: report.problems.is_empty(),
             problems: report.problems.clone(),
