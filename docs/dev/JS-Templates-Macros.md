@@ -215,7 +215,7 @@ Writing and the render:
 | Method | |
 |---|---|
 | `write(text)` | Writes to the output: a string as it is, anything else as its plain text |
-| `encodeHtml(value)` | The value HTML-encoded; `null` and `undefined` are empty text |
+| `encodeHtml(value)` | The value HTML-encoded as `WebUtilities.encodeHtml` encodes it, `{` as `&#123;` too; `null` and `undefined` are empty text |
 | `getRenderMode()` | The mode's name, `html-print` for `xsl-fo` |
 | `isAgentRender()` | Whether the render is an agent's (an Assist screen session, the data tool, the canvas read proxy, `agent-apps`) or runs inside one; the `tui` macros then write a placeholder for an `ai-opt-out` field, section or screen ([Assist, AI opt-out](../ai/Assist.md#ai-opt-out)) |
 | `isOverlaid()` | Whether the screen rendering now stands at a preview's proposed text (an overlay: a dev-aide change set or a `screen-xml` canvas, its file or a screen-extend of it); the macros then write a placeholder for its render-mode text, qvt and templates, so model-written client code does not run in the application's origin (plans/archive/Security-Review-Medium.md SEC-AI-82) |

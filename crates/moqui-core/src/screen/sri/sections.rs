@@ -85,24 +85,14 @@ fn failure_text(label: &str, err: &Error) -> String {
     }
 }
 
-/// `text` encoded to stand between the tags of a page of `kind`. It may quote what the request sent, and a Vue page is
-/// a template the client compiles, so there a brace is a character reference and `{{ }}` is not an expression to run.
-fn encode_text(kind: OutputKind, text: &str) -> String {
-    let encoded = encode_html(text);
-    if kind == OutputKind::Vue {
-        encoded.replace('{', "&#123;")
-    } else {
-        encoded
-    }
-}
-
 /// Write an error's text in place of what it stopped, as the output kind needs it (see [`guarded`]): an `error` node in
-/// a JSON document, else [`encode_text`].
+/// a JSON document, else [`encode_html`]. The text may quote what the request sent, and a Vue page is a template the
+/// client compiles: the encoding writes a brace as a character reference, so `{{ }}` is not an expression to run.
 fn write_error_text(state: &RenderState, text: &str) {
     let body = if state.output_kind == OutputKind::Json {
         json_error_array(text)
     } else {
-        encode_text(state.output_kind, text)
+        encode_html(text)
     };
     write(state, &body);
 }
@@ -621,7 +611,7 @@ fn write_not_offered(state: &RenderState, def: &ScreenDef) {
         let encoded = serde_json::to_string(&strip_controls(&text)).unwrap_or_else(|_| "\"\"".to_string());
         write(state, &format!(r#"[{{"t":"text","text":{encoded}}}]"#));
     } else {
-        let encoded = encode_text(state.output_kind, &text);
+        let encoded = encode_html(&text);
         write(state, &format!("<p class=\"text-grey\">{encoded}</p>"));
     }
 }

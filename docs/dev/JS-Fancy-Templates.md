@@ -85,8 +85,10 @@ it ends, so a `}` in a string, a template literal, a comment or a regular expres
 
 ## Escaping
 
-The renderer decides whether `${}` output is HTML-escaped. The escape replaces `&`, `<`, `>`, `"` and `'`, so it
-serves XML and attribute values too.
+The renderer decides whether `${}` output is HTML-escaped. The escape replaces `&`, `<`, `>`, `"`, `'` and `{`, so it
+serves XML and attribute values too. `{` is `&#123;`: the template's output may be part of a qvt page, a Vue template the
+client compiles, where `{{ }}` in a stored value would otherwise be an expression. A `<style>` or `<script>` element does
+not read references, so CSS or script that a template writes there is text of the template, not `${}` output.
 
 | Renderer | `${}` output |
 |---|---|
