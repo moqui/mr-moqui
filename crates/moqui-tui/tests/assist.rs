@@ -1075,3 +1075,85 @@ fn an_answer_about_the_conversation_before_says_nothing_of_the_new_one() {
         "{turn:?}"
     );
 }
+
+/// Auto-approve says what it is before its first use and is turned on by a Yes alone; a message says the mode shown; a
+/// step it let through has its reason, a denied one may be allowed once with `/allow`, and its stop is said.
+#[test]
+fn auto_approve_is_explained_once_and_a_denied_call_is_allowed_once() {
+    let agent = json!({"agentId": "dev", "name": "Dev Assist", "modes": ["manual", "plan", "auto"]});
+    let (mut view, link, _) = asked_of(agent, "/mode auto");
+    press(&mut view, Key::Enter);
+    let shown = view.screen_text(100, 40);
+    assert!(
+        shown.contains("Turn on Auto-approve?") && shown.contains("starts in Manual."),
+        "all of it: {shown}"
+    );
+    press(&mut view, Key::Enter);
+    assert!(view.screen_text(100, 40).contains("Manual ▸"), "No is the first choice");
+    typed(&mut view, "/mode auto");
+    press(&mut view, Key::Enter);
+    press(&mut view, Key::Right);
+    press(&mut view, Key::Enter);
+    assert!(view.screen_text(100, 40).contains("Auto-approve ▸"));
+    let call = |seq: u64, id: &str, title: &str| {
+        event(
+            seq,
+            "tool.call",
+            json!({"toolCallId": id, "messageId": "a1", "name": "terminal", "title": title, "arguments": "{}"}),
+        )
+    };
+    let decided = |seq: u64, approval: &str, id: &str, decision: &str, reason: &str| {
+        event(
+            seq,
+            "approval.decided",
+            json!({"approvalId": approval, "toolCallId": id, "decision": decision, "channel": "auto",
+                "status": if decision == "deny" { "rejected" } else { "approved" },
+                "auto": {"decision": decision, "rule": "r", "reason": reason}}),
+        )
+    };
+    events(
+        &link,
+        0,
+        vec![
+            event(1, "run.state", json!({"runId": "r1", "state": "TASK_STATE_WORKING"})),
+            call(2, "t1", "run ./moq test"),
+            decided(3, "ap1", "t1", "approve", "You asked for the tests."),
+            call(4, "t2", "run curl"),
+            decided(5, "ap2", "t2", "deny", "It sends a key out."),
+            event(
+                6,
+                "auto.stopped",
+                json!({"conversationId": "c1", "mode": "auto", "denials": 3, "inRow": true}),
+            ),
+        ],
+        "TASK_STATE_WORKING",
+    );
+    typed(&mut view, "Run the tests");
+    press(&mut view, Key::Enter);
+    assert_eq!(assist_calls(&link, "turn")[0]["mode"], "auto");
+    let shown = view.screen_text(120, 60);
+    for part in [
+        "auto: You asked for the tests.",
+        "Auto-approve denied it: It sends a key out.",
+        "Auto-approve is off again after 3",
+    ] {
+        assert!(shown.contains(part), "{part}: {shown}");
+    }
+    link.answer_json(
+        "/assist/allowOnce",
+        BTreeMap::new(),
+        json!({"conversationId": "c1", "runId": "r1", "allowedId": "ap3"}),
+    );
+    typed(&mut view, "/allow");
+    press(&mut view, Key::Enter);
+    let shown = view.screen_text(120, 60);
+    assert!(shown.contains("through, once?"), "{shown}");
+    assert!(assist_calls(&link, "allowOnce").is_empty());
+    press(&mut view, Key::Right);
+    press(&mut view, Key::Enter);
+    let allowed = assist_calls(&link, "allowOnce").remove(0);
+    assert_eq!(
+        (allowed["approvalId"].as_str(), allowed["shownMode"].as_str()),
+        ("ap2", "auto")
+    );
+}

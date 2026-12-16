@@ -150,7 +150,10 @@ pub fn draw(paint: &mut Painter, session: &Session, breakpoints: &Breakpoints, c
             Overlay::Confirm(confirm) => {
                 let (title, mut lines) = match &confirm.kind {
                     ConfirmKind::Leave => ("Confirm", vec!["Leave without saving the changes?".to_string()]),
-                    ConfirmKind::Ask(text) => ("Confirm", vec![text.clone()]),
+                    ConfirmKind::Ask(text) => {
+                        let width = usize::from(canvas.width).saturating_sub(6).min(76);
+                        ("Confirm", crate::layout::wrap(text, width))
+                    }
                     ConfirmKind::Approval(card) if card.plan.is_some() => ("Review the plan", card.lines.clone()),
                     ConfirmKind::Approval(card) => ("Assist asks to", card.lines.clone()),
                 };

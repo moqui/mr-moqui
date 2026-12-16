@@ -23,7 +23,7 @@ use serde_json::Value;
 use super::{shell, MenuAct, MenuEntry, Session};
 use crate::assist::plan::{self, Command};
 use crate::assist::{Act, Asked, Thread};
-use crate::state::Purpose;
+use crate::state::{Purpose, Then};
 
 impl Session {
     /// Shift+Tab in the composer.
@@ -52,6 +52,10 @@ impl Session {
     }
 
     pub(super) fn choose_mode(&mut self, mode: &str) {
+        let offered = self.assist.modes().iter().any(|one| one == mode);
+        if offered && !self.explained(mode, Then::AssistAuto) {
+            return;
+        }
         self.set_mode(mode);
         self.tell_mode();
     }
@@ -220,6 +224,7 @@ impl Session {
         let modes = self.assist.modes().to_vec();
         match command {
             Command::New => self.run_assist_act(Act::New),
+            Command::Allow => self.ask_to_allow(),
             Command::Help => self.assist.thread.note(plan::help(&modes)),
             Command::Plan(_) | Command::Mode(_) if modes.is_empty() => {
                 self.set_message(format!("{} has no modes to choose.", self.assist.agent_name()), true);

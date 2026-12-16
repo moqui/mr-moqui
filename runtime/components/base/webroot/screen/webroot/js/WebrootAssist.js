@@ -2057,7 +2057,7 @@
             assist.addOutgoing(convo, clientMessageId, shown);
             const item = convo.items.find((other) => !other.messageId && other.clientMessageId === clientMessageId);
             if (item) item.local = "sending";
-            return assist.canvasCall(name, Object.assign({ clientMessageId, clientId: assist.clientId, contextVersion: convo.contextVersion }, params)).then((json) => {
+            return assist.canvasCall(name, Object.assign({ clientMessageId, clientId: assist.clientId, contextVersion: convo.contextVersion, shownMode: convo.mode }, params)).then((json) => {
                 assist.turnAnswered(convo, clientMessageId, json, assist.ctx());
                 if (json.queued || json.existing) assist.refresh();
                 assist.ensureStream();
@@ -2133,7 +2133,7 @@
             const canvas = S().convo.canvas;
             if (!canvas || !problems || !problems.length) return;
             canvas.reported = problems;
-            assist.canvasCall("canvasProblems", { problems, clientId: assist.clientId }).then((json) => {
+            assist.canvasCall("canvasProblems", { problems, clientId: assist.clientId, shownMode: S().convo.mode }).then((json) => {
                 if (S().convo.canvas && S().convo.canvas.artifactId === canvas.artifactId) S().convo.canvas.problems = json.problems || [];
                 if (json.revalidation) { assist.refresh(); assist.ensureStream(); }
             }, () => {});
@@ -2141,8 +2141,9 @@
 
         // ---- sending ----
 
-        // The composer's text: a / command, else a turn (queued on the server while the run works).
-        send(text) {
+        // The composer's text: a / command, else a turn (queued on the server while the run works). `notTyped` for one a button
+        // made, which is not the user's own words.
+        send(text, notTyped) {
             const value = String(text || "").trim();
             if (!value) return Promise.resolve(null);
             const command = assist.parseCommand(value, { admin: assist.isAdmin() });
@@ -2156,6 +2157,7 @@
             S().webContext = null;
             const clientMessageId = assist.newId("m-");
             assist.addOutgoing(S().convo, clientMessageId, value, files);
+            if (notTyped) S().convo.items[S().convo.items.length - 1].notTyped = true;
             return assist.sendTurn(clientMessageId, value, files.map((file) => file.attachmentId), web);
         },
         sendTurn(clientMessageId, text, attachmentIds, webContext) {
@@ -2167,6 +2169,7 @@
             const item = convo.items.find((other) => !other.messageId && other.clientMessageId === clientMessageId);
             if (item) item.local = "sending";
             const mode = assist.modes ? assist.modes.toTurn(convo, params) : null;
+            if (assist.auto) assist.auto.toTurn(item, params);
             const key = convo.key;
             return assist.call("turn", params, "POST").then((json) => {
                 if (convo.key !== key) return json;
@@ -2184,6 +2187,7 @@
                 if (convo.key !== key) return null;
                 assist.turnFailed(convo, clientMessageId, err.errors);
                 if (assist.modes) assist.modes.turnFailed(convo, params);
+                if (assist.auto) assist.auto.changed(err);
                 S().error = err.errors;
                 return null;
             });
@@ -2241,13 +2245,13 @@
             const convo = S().convo;
             if (!convo.conversationId) return Promise.resolve(null);
             const params = { conversationId: convo.conversationId, clientMessageId: assist.newId("m-"), clientId: assist.clientId, contextVersion: convo.contextVersion,
-                state: assist.currentPageState() };
+                shownMode: convo.mode, state: assist.currentPageState() };
             if (S().tier) params.tier = S().tier;
             return assist.call("retry", params, "POST").then((json) => {
                 assist.turnAnswered(convo, params.clientMessageId, json, assist.ctx());
                 assist.refresh();
                 return json;
-            }, (err) => { S().error = err.errors; });
+            }, (err) => { S().error = err.errors; if (assist.auto) assist.auto.changed(err); });
         },
         feedback(messageId, rating, note) {
             return assist.call("feedback", { messageId, rating: rating || "", note: note || "" }, "POST").then((json) => {
@@ -3763,10 +3767,10 @@
                 Object.keys(this.convo.approvals).forEach((key) => { const card = this.convo.approvals[key]; if (card.toolCallId) out[card.toolCallId] = card; });
                 return out;
             },
-            // what Plan approved itself (a plan's file) has no card: its step says it
+            // what Plan approved itself (a plan's file), and what Auto-approve did, has no card: its step says it
             cardsByCall() {
                 const out = {};
-                Object.keys(this.approvalsByCall).forEach((key) => { const card = this.approvalsByCall[key]; if (card.decisionChannel !== "mode") out[key] = card; });
+                Object.keys(this.approvalsByCall).forEach((key) => { const card = this.approvalsByCall[key]; if (card.decisionChannel !== "mode" && !(card.auto && card.decisionChannel === "auto") && !card.once) out[key] = card; });
                 return out;
             },
             loose() {
@@ -4192,6 +4196,7 @@
                             '<q-badge v-if="!pending" outline :color="badge.color" data-assist-card-status>{{badge.label}}</q-badge></div>' +
                         '<div v-if="card.record && card.record.label" class="q-mt-xs"><q-chip dense square size="sm" icon="sym_o_link">{{card.record.label}}</q-chip></div>' +
                         '<div v-if="card.risk && card.risk.risk" class="text-caption q-mt-xs" :class="card.risk.risk === \'irreversible\' ? \'text-negative\' : \'m-muted\'" data-assist-risk>{{labels.risk}}: {{card.risk.risk}} ({{labels.riskFrom}} {{card.risk.skill}})</div>' +
+                        '<div v-if="pending && card.auto && card.auto.reason" class="text-caption q-mt-xs" data-assist-auto-reason>{{labels.autoAsks}}: {{card.auto.reason}}</div>' +
                         '<component v-if="renderer" :is="renderer" :card="card" :pending="pending" class="q-mt-xs" @arguments="customArgs = $event"></component>' +
                         '<table v-else-if="(card.changes || []).length && (pending || status === \'conflict\')" class="m-assist-changes q-mt-xs"><tbody>' +
                             '<tr v-for="change in card.changes" :key="change.field" :data-field="change.field"><td class="text-weight-medium">{{change.label || change.field}}</td>' +
@@ -4350,9 +4355,10 @@
                 event.preventDefault();
                 assist.addFiles(event.dataTransfer.files);
             },
-            // a pasted file (an image from the clipboard) is attached; pasted text stays text
+            // a pasted file (an image from the clipboard) is attached; pasted text stays text, and is told as pasted
             onPaste(event) {
                 const data = event.clipboardData;
+                if (assist.auto && data && data.getData) assist.auto.pasted(data.getData("text/plain"));
                 if (!this.attachOn || !data || !data.files || !data.files.length) return;
                 event.preventDefault();
                 assist.addFiles(data.files);

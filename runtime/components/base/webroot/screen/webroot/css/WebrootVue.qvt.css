@@ -1377,6 +1377,7 @@ a.m-assist-plan-file { color:var(--m-link); }
 .m-assist-plan-file .q-icon, .m-assist-plan-try .q-icon { margin-right:4px; }
 .m-assist-plan-edit { font-family:var(--m-font-mono); font-size:12px; }
 .m-assist-step-mode { padding-left:18px; color:var(--m-text); }
+.m-assist-auto-mark { padding:0 4px; border:1px solid currentColor; border-radius:4px; font-size:.85em; color:var(--m-warning-text); }
 .m-assist-image { display:inline-block; padding:2px 6px; border:1px dashed rgba(127,127,127,0.6); border-radius:4px; font-size:0.85em; }
 .m-markdown-body a.m-assist-external::after { content:" (" attr(title) ")"; font-size:0.85em; opacity:0.7; }
 .m-markdown-body a.m-assist-chip { display:inline-block; padding:0 6px; border-radius:4px; background:color-mix(in srgb, var(--q-primary) 12%, transparent); }

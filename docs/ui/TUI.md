@@ -854,6 +854,12 @@ that it holds from the next step. A mode chosen before the first message goes wi
 another client chose one. The composer takes `/new` and `/help`
 too, and shows the commands while one is typed.
 
+**Auto-approve** (docs/ai/Assist.md "Auto-approve"; `session/assist_auto.rs`), where the server lists it: a confirmation says what it
+is before its first use in a session, and only Yes turns it on. Under a step it let through is `auto:` with the reason, and under a
+denied one why; `/allow` shows the call denied last and, on a Yes, lets exactly that one through once (over `moqui tui
+--server` with the password, as a decision). A card it asks with has the reason, and a line says when its denials ended it. The
+composer takes no bracketed paste, so a message here is what the user typed.
+
 A plan that waits is in the thread as written, with its card under it. Enter reviews it: **Approve, ask for each change** (for
 Assist **Approve, show me each step**), **Approve, auto-approve** where the server offers it, or **Keep planning**, which asks
 what should change. Approved, its steps end the thread, `[x]` for one that is done. A plan is edited in its file or in the

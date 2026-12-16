@@ -394,3 +394,95 @@ test("a write Plan refused says so and is no failure; a plan file it wrote opens
     await settle();
     assert.equal(document.querySelector('[data-assist-plan-file]').tagName, "SPAN");
 });
+
+// Auto-approve (js/WebrootAssistAuto.js)
+const AUTO = Object.assign({}, DEV, { modes: ["manual", "plan", "auto"] });
+const dialog = () => document.querySelector(".q-dialog");
+const dialogButton = (label) => Array.from(dialog().querySelectorAll(".q-btn")).find((one) => one.textContent.trim() === label);
+// the dialog's transition takes it out of the page a moment after
+const gone = async () => { for (let i = 0; i < 100 && dialog(); i++) await new Promise((resolve) => setTimeout(resolve, 20)); };
+
+test("Auto-approve says what it is before its first use: not turned on, the keys go on past it; turned on, it is not asked again", async () => {
+    localStorage.removeItem("moqui.assist.autoSeen");
+    await open(AUTO);
+    modes.choose("plan");
+    tab(input());
+    await settle();
+    assert.equal(s.convo.mode, "plan", "nothing is chosen yet");
+    const text = dialog().querySelector("[data-assist-auto-intro]").textContent;
+    for (const part of ["Dev Assist", "still ask you", "not a guard", "starts in Manual"]) assert.ok(text.indexOf(part) > 0, part + ": " + text);
+    dialogButton("Cancel").click();
+    await gone();
+    assert.equal(s.convo.mode, "manual");
+    await assist.send("/mode auto");
+    await settle();
+    dialogButton("Turn on").click();
+    await gone();
+    assert.equal(s.convo.mode, "auto");
+    assert.equal($("#m-assist-mode").dataset.mode, "auto");
+    assist.newConversation();
+    assert.equal(s.convo.mode, "manual", "a new conversation is Manual");
+    modes.choose("auto");
+    assert.equal(s.convo.mode, "auto", "and it was explained");
+});
+
+test("a message says the mode its page shows, what was pasted into it, and that a button made it; one refused for the mode reads the conversation again", async () => {
+    await open(AUTO);
+    read("dev", { mode: "auto", run: null });
+    answers.turn = () => ({ conversationId: "C1", runId: "R2", state: "TASK_STATE_SUBMITTED", queued: false, mode: "auto" });
+    const paste = (text) => assist.auto.pasted(text);
+    paste("Orders");
+    paste("the first pasted line\nthe second pasted line");
+    paste("another paste\nthat was taken out again");
+    await assist.send("Rename Orders. See:\nthe first pasted line, edited\nthe second pasted line");
+    await assist.send("And go on", true);
+    const [typed, pressed] = made("turn");
+    assert.equal(typed.shownMode, "auto");
+    assert.deepEqual(typed.pasted, ["the first pasted line\nthe second pasted line"]);
+    assert.equal(typed.notTyped, undefined);
+    assert.deepEqual([pressed.notTyped, pressed.pasted], [true, undefined]);
+    // the same marks go with it when it is sent again
+    answers.turn = () => Promise.reject({ status: 409, json: { code: "mode_changed", errors: "in manual mode now" }, errors: "in manual mode now" });
+    paste("a\nb that is long enough");
+    await assist.send("Do a\nb that is long enough");
+    for (let i = 0; i < 50 && !made("conversation").length; i++) await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.ok(made("conversation").length > 0, "the conversation is read again");
+    const failed = s.convo.items.find((item) => item.local === "failed");
+    await assist.resend(failed.clientMessageId);
+    const turns = made("turn");
+    assert.deepEqual(turns[turns.length - 1].pasted, ["a\nb that is long enough"]);
+});
+
+test("a step Auto-approve let through has its mark and reason and no card; a denied one the reason and Allow once, for that call alone", async () => {
+    const by = (id, call, status, auto) => ({ approvalId: id, runId: "R1", toolCallId: call, targetKind: "file", targetName: "x", status, decisionChannel: "auto", auto });
+    const steps = [step("T5", "propose_edit", { approval: by("P5", "T5", "executed", { decision: "approve", rule: "none", reason: "You asked for it." }) }),
+        step("T6", "terminal", { approval: by("P6", "T6", "rejected", { decision: "deny", rule: "leaks data", reason: "It sends a key out." }) })];
+    const results = [{ toolCallId: "T6", name: "terminal", isError: true, text: '{"error":"auto_denied","instruction":"denied"}' }];
+    await open(AUTO);
+    read("dev", { mode: "auto", steps, results });
+    await settle();
+    const rows = document.querySelectorAll('[data-assist-item="step"]');
+    assert.equal(rows[0].querySelector('[data-assist-auto="approve"]').textContent.trim(), "auto You asked for it.");
+    assert.equal(rows[1].dataset.status, "denied");
+    assert.equal(document.querySelectorAll('[data-assist-card="approval"]').length, 0);
+    answers.allowOnce = () => ({ conversationId: "C1", runId: "R1", state: "TASK_STATE_WORKING", queued: true, mode: "auto", allowedId: "P7" });
+    const allow = button(rows[1], "allow-once");
+    assert.ok(rows[1].textContent.indexOf("It sends a key out.") > 0);
+    allow.click();
+    await settle();
+    assert.deepEqual(made("allowOnce").map((one) => [one.approvalId, one.shownMode]), [["P6", "auto"]]);
+    assert.ok(rows[1].querySelector("[data-assist-auto-allowed]") && !button(rows[1], "allow-once"));
+});
+
+test("a card it asks with gives the reason; after too many denials the conversation is Manual again and says so", async () => {
+    await open(AUTO);
+    const asked = { approvalId: "P8", runId: "R1", toolCallId: "T1", targetKind: "tool", targetName: "git commit", summary: "Commit", status: "pending", auto: { decision: "ask", rule: "r", reason: "Not clear that you want it." } };
+    read("dev", { mode: "auto", steps: [step("T1", "vcs")], approvals: [asked] });
+    await settle();
+    assert.ok(card("P8").querySelector("[data-assist-auto-reason]").textContent.indexOf("Not clear that you want it.") > 0);
+    s.convo.seq.R1 = 10;
+    assist.apply(s.convo, "R1", { seq: 11, type: "auto.stopped", payload: { conversationId: "C1", mode: "manual", denials: 3, inRow: true } }, assist.ctx());
+    await settle();
+    assert.equal($("#m-assist-mode").dataset.mode, "manual");
+    assert.ok(s.convo.notes.some((note) => /off again after 3 denials in a row/.test(note.text)), JSON.stringify(s.convo.notes));
+});

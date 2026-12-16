@@ -1,0 +1,160 @@
+/* This software is in the public domain under CC0 1.0 Universal plus a Grant of Patent License. */
+
+/*
+ * Auto-approve in the drawer (moqui.assist.auto; docs/ai/Assist.md "Auto-approve" is the contract), the mode in which a
+ * classifier approves, asks or denies each write:
+ *   - what it is, said in a dialog the first time it is chosen on this device (by the chip, its menu, the keys, /mode or a plan's
+ *     Approve, auto-approve);
+ *   - the line under a step (m-assist-step-auto): a small "auto" mark with the reason on one it let through, the reason and
+ *     Allow once on one it denied. A card it asks with shows the reason itself (m-assist-card);
+ *   - the notice when its denials put the conversation back in Manual;
+ *   - what a message says of itself: what was pasted into it, and that a button made it, as neither is the user's own words.
+ *
+ * Loaded after WebrootAssistModes.js and before WebrootVue.qvt.js (qapps.xml). The store's part is pure and tested without a page.
+ */
+(function (root) {
+    "use strict";
+
+    const moqui = root.moqui;
+    const assist = moqui && moqui.assist;
+    const modes = assist && assist.modes;
+    if (!modes) return;
+    const S = () => assist.state;
+
+    // localized with the drawer's own when Assist starts (assist.localizeLabels)
+    Object.assign(assist.labels, {
+        autoMark: "auto", autoAsks: "Auto-approve asks you", autoDenied: "Auto-approve denied it",
+        autoAllowOnce: "Allow once", autoAllowOnceNote: "Lets exactly this call through, one time", autoAllowed: "You allowed it once",
+        autoStoppedRow: "Auto-approve is off again after {count} denials in a row. Each change asks you.",
+        autoStoppedAll: "Auto-approve is off again after {count} denials. Each change asks you.",
+        autoTitle: "Turn on Auto-approve?", autoTurnOn: "Turn on",
+        autoIntro: "A model then checks each change {name} wants to make, in your place:",
+        autoRuns: "What you asked for and can be undone is done at once, with an \"auto\" mark on its step.",
+        autoAsksOn: "Some changes still ask you: shells, pushes, deletions, configuration and permissions, and whatever is unclear.",
+        autoDenies: "What looks harmful is denied. You can allow that one call once.",
+        autoWords: "It goes by what you write yourself, so say what you want done and what not. What you paste does not count.",
+        autoLimits: "It is a convenience and not a guard: it can let through more than you meant. Commit first, and look at what it changed. "
+            + "It turns itself off after several denials, and a new conversation starts in Manual."
+    });
+
+    const SEEN = "moqui.assist.autoSeen";
+    const storage = () => { try { return root.localStorage || null; } catch (err) { return null; } };
+    // what a paste must have to be kept out of the user's own words: several lines, or more than a name or an address
+    const PASTE_CHARS = 80;
+    const PASTES = 20;
+
+    const auto = {
+        // ---- the first use ----
+
+        seen() { const store = storage(); try { return !!store && store.getItem(SEEN) === "1"; } catch (err) { return false; } },
+        markSeen() { const store = storage(); try { if (store) store.setItem(SEEN, "1"); } catch (err) { /* asked again */ } },
+        // Says what it is before the first use: `go` on the user's yes, `not` on anything else. Where no dialog can be shown it goes on.
+        explain(go, not) {
+            const vm = moqui.webrootVue;
+            const open = vm && vm.$q && vm.$q.dialog ? (o) => vm.$q.dialog(o) : root.Quasar && root.Quasar.Dialog ? (o) => root.Quasar.Dialog.create(o) : null;
+            if (auto.seen() || !open) { go(); return; }
+            const labels = assist.namedLabels();
+            const esc = (text) => String(text).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+            const items = [labels.autoRuns, labels.autoAsksOn, labels.autoDenies, labels.autoWords].map((text) => "<li>" + esc(text) + "</li>").join("");
+            open({ title: esc(labels.autoTitle), html: true, message: "<div data-assist-auto-intro>" + esc(labels.autoIntro) + "<ul>" + items + "</ul>" + esc(labels.autoLimits) + "</div>",
+                ok: { label: labels.autoTurnOn, color: "primary", unelevated: true, noCaps: true }, cancel: { label: labels.cancel, flat: true, noCaps: true } })
+                .onOk(() => { auto.markSeen(); go(); }).onCancel(() => { if (not) not(); });
+        },
+
+        // ---- what a message says of itself ----
+
+        // pasted text of some size, as it comes into the composer
+        pasted(text) {
+            const value = String(text || "");
+            if (!/\n/.test(value.trim()) && value.length <= PASTE_CHARS) return;
+            S().pasted = (S().pasted || []).concat(value).slice(-PASTES);
+        },
+        // The turn's own marks. They stay on the item, so a message sent again after a failure has them too.
+        toTurn(item, params) {
+            if (!item) return;
+            if (!item.pasted) {
+                const lines = (text) => text.split("\n").map((line) => line.trim()).filter((line) => line.length >= 12);
+                const left = (text) => params.text.indexOf(text.trim()) >= 0 || lines(text).some((line) => params.text.indexOf(line) >= 0);
+                item.pasted = (S().pasted || []).filter(left);
+                S().pasted = [];
+            }
+            if (item.pasted.length) params.pasted = item.pasted;
+            if (item.notTyped) params.notTyped = true;
+        },
+
+        // ---- the store (pure: what the events say) ----
+
+        // Answers whether the event ended the mode.
+        apply(state, event, fresh) {
+            const p = event.payload || {};
+            if (event.type === "approval.decided") {
+                const card = state.approvals[p.approvalId];
+                if (card && p.auto) card.auto = p.auto;
+                if (card && p.once) card.once = true;
+            }
+            if (event.type !== "auto.stopped" || !fresh) return false;
+            const text = auto.stoppedText(p);
+            state.notes.push({ key: "note:auto:" + event.seq, text });
+            S().announce = text;
+            return true;
+        },
+        stoppedText(p) { return assist.labels[p.inRow ? "autoStoppedRow" : "autoStoppedAll"].replace("{count}", p.denials); },
+        // how Auto-approve decided a call by itself: "approve", "deny" or null
+        decided(approval) {
+            const made = approval && approval.decisionChannel === "auto" && approval.auto;
+            return made && (made.decision === "approve" || made.decision === "deny") ? made.decision : null;
+        },
+
+        // ---- Allow once ----
+
+        // Lets exactly the denied call through, once: the server tells the agent to make it again, which is a turn.
+        allowOnce(approval) {
+            const convo = S().convo;
+            const key = "allow:" + approval.approvalId;
+            if (S().busy[key] || approval.allowedOnce) return Promise.resolve(null);
+            S().busy = Object.assign({}, S().busy, { [key]: true });
+            const params = { approvalId: approval.approvalId, clientMessageId: assist.newId("m-"), clientId: assist.clientId, shownMode: convo.mode,
+                contextVersion: convo.contextVersion, state: assist.currentPageState() };
+            return assist.call("allowOnce", params, "POST").then((json) => {
+                approval.allowedOnce = true;
+                if (S().convo !== convo) return json;
+                assist.turnAnswered(convo, params.clientMessageId, json, assist.ctx());
+                assist.refresh();
+                assist.ensureStream();
+                return json;
+            }, (err) => { S().error = err.errors; auto.changed(err); return null; }).finally(() => { S().busy = Object.assign({}, S().busy, { [key]: false }); });
+        },
+        // a message refused as the page shows another mode than the conversation's: read again, so the user sees which
+        changed(err) { if (err && err.json && err.json.code === "mode_changed") assist.refresh(); }
+    };
+    assist.auto = auto;
+
+    // ---- the components ----
+
+    const components = {};
+
+    // What Auto-approve did with a step, under its line.
+    components["m-assist-step-auto"] = {
+        name: "mAssistStepAuto",
+        props: { approval: Object },
+        computed: {
+            labels() { return assist.labels; },
+            decided() { return auto.decided(this.approval); },
+            reason() { return (this.approval.auto && this.approval.auto.reason) || ""; },
+            rule() { return (this.approval.auto && this.approval.auto.rule) || ""; },
+            busy() { return !!S().busy["allow:" + this.approval.approvalId]; }
+        },
+        methods: { allow() { auto.allowOnce(this.approval); } },
+        template: '<div v-if="decided === \'approve\'" class="m-assist-step-mode" data-assist-auto="approve"><span class="m-assist-auto-mark" :title="rule">{{labels.autoMark}}</span> {{reason}}</div>' +
+            '<div v-else-if="decided === \'deny\'" class="m-assist-step-mode" data-assist-auto="deny"><q-icon name="sym_o_block" size="xs"></q-icon> {{labels.autoDenied}}: {{reason}}' +
+                ' <span v-if="approval.allowedOnce" class="m-muted" data-assist-auto-allowed>{{labels.autoAllowed}}</span>' +
+                '<q-btn v-else flat dense no-caps size="sm" :label="labels.autoAllowOnce" :loading="busy" data-assist-action="allow-once" @click="allow"><q-tooltip>{{labels.autoAllowOnceNote}}</q-tooltip></q-btn></div>' +
+            '<div v-else-if="approval.once" class="m-assist-step-mode" data-assist-auto="once">{{labels.autoAllowed}}</div>'
+    };
+
+    // Before WebrootVue.qvt.js its registry takes them; after it they are registered late on the running application.
+    const qvt = moqui.qvt;
+    const registry = moqui.qvtComponents = moqui.qvtComponents || {};
+    Object.keys(components).forEach((name) => { if (qvt && qvt.registerLate) qvt.registerLate(name, components[name]); else registry[name] = components[name]; });
+    Object.assign(assist.components, components);
+})(globalThis);

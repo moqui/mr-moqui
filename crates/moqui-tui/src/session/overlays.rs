@@ -104,6 +104,15 @@ impl Session {
             Then::Quit => self.quit = true,
             Then::Submit(id) => self.submit_form_of(&id, None, true),
             Then::FollowLink(id) => self.follow_link_now(&id),
+            Then::AssistAuto => {
+                self.assist.auto_explained = true;
+                self.choose_mode(crate::assist::plan::AUTO);
+            }
+            Then::AssistPlanAuto(id) => {
+                self.assist.auto_explained = true;
+                self.assist_decide(&id, crate::assist::plan::APPROVE_AUTO);
+            }
+            Then::AssistAllow(id) => self.allow_once(&id),
             Then::Nothing => {}
         }
     }

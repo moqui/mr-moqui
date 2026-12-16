@@ -1445,6 +1445,17 @@ said in the polite region.
 - A write Plan refused (`plan_mode`) is a step that says "Not done: Plan is on, so nothing was changed", not a failure. A
   plan file written with no card (`decisionChannel` `mode`) is a step with a link that opens the file in Dev AIDE.
 
+**Auto-approve** (`js/WebrootAssistAuto.js`, `moqui.assist.auto`; [Auto-approve](#auto-approve)), where the server lists it:
+
+- The first time it is chosen on a device, by the chip, its menu, the keys, `/mode auto` or a plan's "Approve, auto-approve", a
+  dialog says what it is, and only Turn on turns it on. Not turned on, Shift+Tab goes on to the mode after it.
+- A step it let through has no card: under its line is a small **auto** mark with the reason (the rule in its tooltip). A denied
+  step is no failure: it has the reason and **Allow once**, and afterwards "You allowed it once". A card it asks with says why.
+- When its denials end it, the chip is Manual again and a note in the thread, also read out, says after how many.
+- Each turn, retry and canvas turn sends `shownMode`; one refused with `mode_changed` has the conversation read again, and the
+  message stays with Retry. The composer keeps what is pasted into it, several lines or over 80 characters, and sends it as
+  `pasted`; "Go on with the plan" is `notTyped`.
+
 **The plan's card** (`m-assist-plan`, the card body of the kind `plan`, with buttons of its own: `assist.approvalCards`).
 While it waits it has the plan as Markdown, rendered as an answer is, in a box that scrolls (Show all of it); its summary and
 steps where the text does not say them; what was tried first with nothing kept (`present_plan`'s try, `try_service`,

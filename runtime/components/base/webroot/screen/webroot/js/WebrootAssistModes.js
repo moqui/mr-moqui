@@ -6,7 +6,8 @@
  *     Auto-approve where the server lists it. The chip under the composer (m-assist-mode) shows it, and a click, its menu,
  *     Shift+Tab in the composer, /plan and /mode change it;
  *   - the plan's card (m-assist-plan, an approval of the kind "plan"): the plan, its decisions, and its steps as they are done;
- *   - what Plan says of a step (m-assist-step-mode): a write it refused, and a plan file it wrote, which opens in Dev AIDE.
+ *   - what the mode says of a step (m-assist-step-mode): a write Plan refused, a plan file it wrote, which opens in Dev AIDE,
+ *     and what Auto-approve did with it (js/WebrootAssistAuto.js).
  *
  * Loaded after WebrootAssist.js and before WebrootVue.qvt.js (qapps.xml), whose registry takes its components. The drawer
  * works without it: an agent then has no modes to choose. The store's part is pure and tested without a page.
@@ -76,9 +77,14 @@
         // The mode shown is the conversation's on the server (modeTold). A choice is the user's until the server has it
         // (modeUnsent, modePosting), and belongs to the conversation it was made in: a new one keeps it for its first message.
         // modeSeq counts what is newer than a read of the conversation already asked for.
-        choose(mode, withNext) {
+        // Auto-approve says what it is before its first use; `not` follows when the user would rather not.
+        choose(mode, withNext, not) {
             const convo = S().convo;
             if (modes.list().indexOf(mode) < 0 || convo.mode === mode) return;
+            if (mode === "auto" && assist.auto && !assist.auto.seen()) {
+                assist.auto.explain(() => { if (S().convo === convo) { assist.auto.markSeen(); modes.choose(mode, withNext); } }, not);
+                return;
+            }
             convo.mode = mode;
             convo.modeSeq++;
             convo.modeUnsent = convo.modePosting || mode !== convo.modeTold;
@@ -101,7 +107,10 @@
         },
         next() {
             const list = modes.list();
-            if (list.length) modes.choose(list[(list.indexOf(modes.now()) + 1) % list.length]);
+            const after = (mode) => list[(list.indexOf(mode) + 1) % list.length];
+            const next = after(modes.now());
+            // not turned on, the keys go on past it
+            if (list.length) modes.choose(next, false, () => modes.choose(after(next)));
         },
         // POST mode, one at a time: a choice made meanwhile follows with the latest, and a refusal puts the server's back.
         tell(convo) {
@@ -133,8 +142,10 @@
         },
         // a turn carries a choice the server does not have yet (the first message's, /plan <text>); one not sent keeps it for its Retry
         // (while an earlier choice is on its way it is told again after it, as either may arrive last)
+        // any other says which mode it shows, and is refused when the conversation is in another (a tab that missed a change)
         toTurn(convo, params) {
             if (convo.modeUnsent) params.mode = convo.mode;
+            else if (convo.conversationId) params.shownMode = convo.mode;
             convo.modeUnsent = convo.modeUnsent && convo.modePosting;
             return { mode: convo.mode, seq: convo.modeSeq };
         },
@@ -201,11 +212,13 @@
         apply(state, runId, event) {
             const p = event.payload || {};
             const id = String(runId);
-            const mode = event.type === "mode.changed" || event.type === "approval.decided" ? p.mode : null;
+            const mode = event.type === "mode.changed" || event.type === "approval.decided" || event.type === "auto.stopped" ? p.mode : null;
+            const fresh = !(Number(event.seq) <= (Number(state.floor[id]) || 0));
+            if (assist.auto && assist.auto.apply(state, event, fresh) && !state.modeUnsent && !state.modePosting) modes.said(state, p.mode);
             if (mode) state.runMode[id] = mode;
             if (event.type === "tool.result") modes.markRefused(state.results[p.toolCallId]);
             // what a reload replays is older than the conversation as it was read
-            if (Number(event.seq) <= (Number(state.floor[id]) || 0)) return [];
+            if (!fresh) return [];
             const plan = event.type === "plan.update" ? p : event.type === "approval.requested" && p.plan ? Object.assign({ status: "presented" }, p.plan) : null;
             if (plan) modes.takePlan(state, plan);
             return mode && mode !== state.mode && !state.modeUnsent && !state.modePosting ? [{ kind: "refresh" }] : [];
@@ -218,12 +231,13 @@
             if (known.status !== "superseded") state.plan = known;
             else if (state.plan && state.plan.artifactId === known.artifactId) state.plan = null;
         },
-        // a write refused in Plan (the error code plan_mode): not a failure, so not drawn as one
+        // a write refused in Plan (the error code plan_mode) or denied by Auto-approve: not a failure, so not drawn as one
         markRefused(result) {
-            if (!result || !result.isError || !/^(Error: )?\{"error":\s*"plan_mode"/.test(result.text || "")) return;
+            const refused = result && result.isError && /^(?:Error: )?\{"error":\s*"(plan_mode|auto_denied)"/.exec(result.text || "");
+            if (!refused) return;
             result.status = "denied";
             result.isError = false;
-            result.planRefused = true;
+            result.planRefused = refused[1] === "plan_mode";
         },
 
         // ---- a plan and its card ----
@@ -378,7 +392,8 @@
             '<span v-else class="m-assist-plan-file" :title="file" :data-assist-plan-file="file"><q-icon name="sym_o_description" size="xs"></q-icon>{{short}}</span>'
     };
 
-    // What Plan says of a step, under its line: that it refused the write, or the plan file it wrote.
+    // What the mode says of a step, under its line: that Plan refused the write, the plan file it wrote, or what Auto-approve
+    // did with it.
     components["m-assist-step-mode"] = {
         name: "mAssistStepMode",
         props: { toolCallId: String, approval: Object },
@@ -388,7 +403,8 @@
             files() { return /^Deleted: /.test(this.result.text || "") ? [] : modes.filesOf(this.approval); }
         },
         template: '<div v-if="result.planRefused" class="m-assist-step-mode" data-assist-plan-refused>{{labels.modeRefused}}</div>' +
-            '<div v-else-if="files.length" class="m-assist-step-mode"><m-assist-plan-file v-for="file in files" :key="file" :file="file"></m-assist-plan-file></div>'
+            '<div v-else-if="files.length" class="m-assist-step-mode"><m-assist-plan-file v-for="file in files" :key="file" :file="file"></m-assist-plan-file></div>' +
+            '<m-assist-step-auto v-else-if="approval && (approval.auto || approval.once)" :approval="approval"></m-assist-step-auto>'
     };
 
     // The plan on its card, with its own buttons. While it waits: the plan as text, what was tried, the approvals the server
@@ -454,7 +470,8 @@
                     const { title, summary, file } = this.card.plan;
                     extra.arguments = { title, summary, steps: this.editedSteps, text: this.text, file };
                 }
-                this.decide("approve", extra);
+                if (mode === "auto" && assist.auto) assist.auto.explain(() => this.decide("approve", extra));
+                else this.decide("approve", extra);
             },
             keepPlanning() { this.decide("reject", { feedback: this.feedback }); },
             edit() {
@@ -468,7 +485,8 @@
             // another than the conversation's last is named, so the agent takes that one
             goOn() {
                 const last = S().convo.plan;
-                assist.send(this.labels.planGoOn + (last && last.artifactId === this.plan.artifactId ? "" : ": " + this.plan.title));
+                // the plan's title is the agent's
+                assist.send(this.labels.planGoOn + (last && last.artifactId === this.plan.artifactId ? "" : ": " + this.plan.title), true);
             },
             copy() { if (root.navigator && root.navigator.clipboard) root.navigator.clipboard.writeText(modes.document(this.plan)); },
             keep(action) { assist.runResponseAction(action, modes.document(this.plan)); }

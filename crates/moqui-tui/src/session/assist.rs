@@ -202,6 +202,9 @@ impl Session {
             Some(Card::Approval(at)) => {
                 let card = self.assist.thread.approvals[at].clone();
                 let mut lines = vec![card.summary.clone()];
+                if !card.auto.is_empty() {
+                    lines.extend(crate::layout::wrap(&format!("Auto-approve asks you: {}", card.auto), 72));
+                }
                 let plan = card.plan.as_ref().map(|plan| {
                     lines.push(plan.count());
                     plan::choices(
@@ -510,6 +513,9 @@ impl Session {
             }
             _ => return,
         };
+        if choice == plan::APPROVE_AUTO && !self.explained(plan::AUTO, Then::AssistPlanAuto(approval_id.to_string())) {
+            return;
+        }
         let mut params = self.assist_ids();
         params.insert("approvalId".to_string(), approval_id.to_string());
         params.insert("decision".to_string(), decision.to_string());
@@ -664,7 +670,7 @@ impl Session {
     ) {
         // a decision carries the decider ticket while one holds, and is kept to send again should it be refused for
         // want of one (over `moqui tui --server`, plans/archive/LLM-A2A-Assist2.md AS18)
-        if matches!(call, "decide" | "submitted" | "returnHandoff") {
+        if matches!(call, "decide" | "allowOnce" | "submitted" | "returnHandoff") {
             if let Some(ticket) = &self.assist.decider_ticket {
                 parameters.insert("deciderTicket".to_string(), ticket.clone());
             }
@@ -715,7 +721,7 @@ impl Session {
     }
 
     /// The client's id and page version, which every turn, follow, context and decision carries.
-    fn assist_ids(&mut self) -> BTreeMap<String, String> {
+    pub(super) fn assist_ids(&mut self) -> BTreeMap<String, String> {
         BTreeMap::from([
             ("clientId".to_string(), self.assist.client_id()),
             (
@@ -726,7 +732,7 @@ impl Session {
     }
 
     /// The screen as the turn's `state`: its path and parameters, as JSON text.
-    fn page_state(&self) -> String {
+    pub(super) fn page_state(&self) -> String {
         serde_json::json!({"path": self.path(), "parameters": self.parameters(), "title": self.model().screen.title})
             .to_string()
     }
@@ -788,6 +794,10 @@ impl Session {
             params.insert("agentId".to_string(), agent);
         } else {
             params.insert("conversationId".to_string(), conversation);
+            // refused when the conversation is in another mode than the one shown here
+            if !params.contains_key("mode") {
+                params.insert("shownMode".to_string(), self.assist.thread.mode().to_string());
+            }
         }
         self.assist_call(&format!("turn:{message_id}"), "turn", "post", params);
     }
@@ -837,7 +847,7 @@ impl Session {
             Ok(value) => value,
             Err(error) => {
                 let call = lane.split(':').next().unwrap_or(lane);
-                if matches!(call, "decide" | "submitted" | "returnHandoff")
+                if matches!(call, "decide" | "allowOnce" | "submitted" | "returnHandoff")
                     && result_code.as_deref() == Some("decider_ticket")
                 {
                     // the key this terminal signs in by is a program's: the user confirms who they are once
@@ -856,6 +866,10 @@ impl Session {
                 if let Some(message_id) = lane.strip_prefix("turn:") {
                     self.assist.thread.turn_failed(message_id, &error);
                     self.turn_not_taken(lane);
+                }
+                if result_code.as_deref() == Some("mode_changed") {
+                    let id = self.assist.thread.conversation_id.clone();
+                    self.read_conversation(&id);
                 }
                 if call == "mode" {
                     self.mode_refused(lane);
@@ -885,7 +899,7 @@ impl Session {
             self.decider_confirmed(&value);
             return;
         }
-        if matches!(call, "decide" | "submitted" | "returnHandoff") {
+        if matches!(call, "decide" | "allowOnce" | "submitted" | "returnHandoff") {
             let decided = self.assist.decider_pending.take();
             self.plan_decided(lane, decided, &value);
         }
@@ -945,6 +959,7 @@ impl Session {
             "mode" => {
                 self.mode_answered(lane, &value);
             }
+            "allowOnce" => self.allowed_once(),
             "follow" | "context" => {
                 if let Some(follow) = value.get("follow").filter(|follow| follow.is_object()) {
                     self.assist.thread.take_follow(follow, &client);

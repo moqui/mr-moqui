@@ -319,6 +319,12 @@ pub enum Then {
     Submit(String),
     /// Run a transition link by its node id.
     FollowLink(String),
+    /// Turn on Auto-approve, now that the user read what it is.
+    AssistAuto,
+    /// Approve the plan of this approval and go on in Auto-approve, likewise.
+    AssistPlanAuto(String),
+    /// Let the call this approval denied through, once.
+    AssistAllow(String),
     /// Only close: an Esc that leaves the form's edits.
     Nothing,
 }
