@@ -140,6 +140,32 @@ impl TowerOptions {
 /// up, on a CPU, where a large image takes seconds).
 pub type Watch<'a> = &'a mut dyn FnMut(&str, &Tensor) -> Result<()>;
 
+/// [`Tower::check_body`] for the tower of the file `mmproj`, called `name`, its output `width` wide.
+fn of_body(mmproj: &Path, name: Option<&str>, width: usize, body: &Body) -> Result<()> {
+    let called = |name: Option<&str>| name.map_or("of no name".to_string(), |n| format!("of {n}"));
+    let unnamed = name.is_none() || body.names.is_empty();
+    let matches = |tower: &str| body.names.iter().any(|name| same_model(tower, name));
+    if width == body.width && (unnamed || name.is_some_and(matches)) {
+        return Ok(());
+    }
+    let message = format!(
+        "{} is the vision tower {} ({} wide), not of the model {}, {} ({} wide)",
+        mmproj.display(),
+        called(name),
+        width,
+        body.path.display(),
+        called(body.names.first().map(String::as_str)),
+        body.width
+    );
+    Err(Error::invalid(OP, message))
+}
+
+/// [`Tower::room`] for a tower at `dtype`, which a plan needs before it loads one.
+pub fn room(tokens: usize, dtype: DType) -> u64 {
+    let scores = (SCORES * dtype.size_in_bytes() * 2) as u64;
+    scores + (128 << 20) + tokens as u64 * (256 << 10)
+}
+
 impl Tower {
     /// Loads the tower of the `mmproj` GGUF at `path`.
     pub fn load(path: &Path, options: &TowerOptions) -> Result<Tower> {
@@ -191,11 +217,7 @@ impl Tower {
         if !eps.is_finite() || eps < 0.0 {
             return Err(file.fail(format!("a layer norm's epsilon of {eps}")));
         }
-        let name = file
-            .content
-            .metadata
-            .get("general.name")
-            .and_then(|v| v.to_string().ok().cloned());
+        let name = file.name();
         let id = crate::weights::file_sha256(path)?;
 
         let kernel = |file: &mut Mmproj, name: &str| file.dense(name, &[d, 3, PATCH, PATCH]);
@@ -278,22 +300,13 @@ impl Tower {
     /// Refuses the tower of another model than `body`'s: one of another width cannot be its tower, and one of the same
     /// width (Qwen3.6-35B-A3B's is) would encode images into something the model does not read.
     pub fn check_body(&self, body: &Body) -> Result<()> {
-        let called = |name: Option<&str>| name.map_or("of no name".to_string(), |n| format!("of {n}"));
-        let unnamed = self.name.is_none() || body.names.is_empty();
-        let matches = |tower: &String| body.names.iter().any(|name| same_model(tower, name));
-        if self.width == body.width && (unnamed || self.name.as_ref().is_some_and(matches)) {
-            return Ok(());
-        }
-        let message = format!(
-            "{} is the vision tower {} ({} wide), not of the model {}, {} ({} wide)",
-            self.path.display(),
-            called(self.name.as_deref()),
-            self.width,
-            body.path.display(),
-            called(body.names.first().map(String::as_str)),
-            body.width
-        );
-        Err(Error::invalid(OP, message))
+        of_body(&self.path, self.name.as_deref(), self.width, body)
+    }
+
+    /// [`Self::check_body`] of the tower in the GGUF `mmproj`, from its header alone: for one that loads later.
+    pub fn check_file(mmproj: &Path, body: &Body) -> Result<()> {
+        let file = Mmproj::open(mmproj, &Device::Cpu, DType::F32)?;
+        of_body(mmproj, file.name().as_deref(), file.usize("projection_dim")?, body)
     }
 
     /// The image's identity, known before it is encoded: the key to look an encoded one up by. A tower at f16 does not
@@ -367,8 +380,7 @@ impl Tower {
     /// enough on CUDA, at f16 and at f32 (160 MiB for 300 tokens, 592 for 2,116 and 1,000 for 4,096 at f16;
     /// `room_is_enough` of tests/qwen4_vision.rs), and about a third more.
     pub fn room(&self, tokens: usize) -> u64 {
-        let scores = (SCORES * self.dtype.size_in_bytes() * 2) as u64;
-        scores + (128 << 20) + tokens as u64 * (256 << 10)
+        room(tokens, self.dtype)
     }
 
     /// `x` at the dtype of attention.
@@ -628,6 +640,12 @@ impl Mmproj {
     fn any(&self, key: &str) -> bool {
         let values = self.content.metadata.get(key).and_then(|v| v.to_vec().ok());
         values.is_some_and(|v| v.iter().any(|b| b.to_bool().unwrap_or(false)))
+    }
+
+    /// The model it says it is of.
+    fn name(&self) -> Option<String> {
+        let name = self.content.metadata.get("general.name")?;
+        name.to_string().ok().cloned()
     }
 
     /// The tensor `name`, of `dims`, at `dtype` on the tower's device; converted there, where that is quick.

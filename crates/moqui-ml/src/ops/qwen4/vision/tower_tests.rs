@@ -365,6 +365,12 @@ fn another_models_tower_is_refused() {
         error.contains("of Qwen3.6-35B-A3B (5 wide), not of the model"),
         "{error}"
     );
+    // and from the file's header alone
+    let file = mmproj("header", |m| {
+        m.push(("general.name", Value::String("Qwen3.6-35B-A3B".into())))
+    });
+    Tower::check_file(&file, &body(&["Qwen3.6-35B-A3B"], WIDTH)).unwrap();
+    assert!(Tower::check_file(&file, &body(&["Qwen4-35B-A3B"], WIDTH)).is_err());
     assert!(
         tower.check_body(&body(&["Qwen4-35B-A3B"], WIDTH + 1)).is_err(),
         "another width"

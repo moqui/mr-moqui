@@ -1160,6 +1160,7 @@ const EYES: &str = r"
   generate(model, messages, options, onToken) {
     const images = options.images || [];
     if (images.some(i => i[0] === 33)) throw new Error('image refused: image 1: not a picture');
+    if (images.some(i => i[0] === 34)) throw new Error('too many images are being read now: try again in a moment');
     onToken(messages[0].content.map(p => p.type === 'image' ? 'image of ' + images[p.image].length : p.text).join(', '));
     return {text: '', finish: 'stop', usage: {input: 1, output: 1}};
   },
@@ -1211,4 +1212,10 @@ fn an_image_goes_to_a_model_that_sees() {
             "{url}"
         );
     }
+    // no memory to read one in now: the caller may try again
+    let busy = ask("eyes", "data:image/png;base64,Ig==");
+    assert_eq!(
+        (busy.status, &busy.json()["error"]["code"]),
+        (503, &json!("model_busy"))
+    );
 }

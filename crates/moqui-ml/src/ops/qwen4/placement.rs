@@ -36,6 +36,7 @@ use candle_core::quantized::gguf_file::Content;
 use candle_core::quantized::GgmlDType;
 
 use crate::error::{Error, Result};
+use crate::tensor::DType;
 
 const GIB: u64 = 1 << 30;
 
@@ -170,13 +171,15 @@ pub struct VisionSizes {
     pub weights: u64,
 }
 
-/// What encoding an image takes beside the tower's weights on a GPU of `tokens` (plans/Qwen4-Local.md §8: 160 MiB at 300
-/// tokens, 416 at 2,074, 672 at 4,080); on Vulkan, which frees what is dropped later, about 1.4 GiB at the most.
+/// What encoding an image of `tokens` takes on a GPU beside the tower's weights at f16 ([`super::vision::Tower::room`]);
+/// on Vulkan, which frees what is dropped later, 1.5 GiB at the least.
 pub fn image_work(tokens: usize, vulkan: bool) -> u64 {
+    let room = super::vision::tower::room(tokens, DType::F16);
     if vulkan {
-        return GIB * 3 / 2;
+        room.max(GIB * 3 / 2)
+    } else {
+        room
     }
-    (128 << 20) + tokens as u64 * (140 << 10)
 }
 
 /// GPU memory left free beside an image being encoded there.

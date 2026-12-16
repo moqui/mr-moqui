@@ -357,18 +357,20 @@ pub(crate) fn install(context: &mut JsContext, ml: &Rc<Ml>, target: &ObjectRef) 
             let message = format!("Qwen4's vision tower is left out, so it sees no images: {why}");
             (ml.env.logger)(LogLevel::Error, &message);
         };
-        if let Some(file) = &mmproj {
-            config.vision = VisionSizes::read(file).map_err(without).ok();
-        }
         let meta = std::fs::File::open(&body)
             .map_err(|e| crate::Error::Io {
                 path: body.clone(),
                 source: e,
             })
             .and_then(|mut file| Content::read(&mut file).map_err(|e| crate::Error::format(&body, e)))?
-            .metadata
-            .into_iter()
-            .collect();
+            .metadata;
+        if let Some(file) = &mmproj {
+            let sizes = crate::ops::qwen4::vision::Body::of(&body, &meta)
+                .and_then(|body| Vision::check(file, &body))
+                .and_then(|()| VisionSizes::read(file));
+            config.vision = sizes.map_err(without).ok();
+        }
+        let meta: BTreeMap<String, GgufValue> = meta.into_iter().collect();
         let (model, plan) = Qwen4::load_with(&body, &engram, &config, ml.env.map_weights)?;
         let contexts = plan.contexts;
         let place: Option<VisionPlace> = plan.vision.as_ref().map(|(place, _)| place.clone());

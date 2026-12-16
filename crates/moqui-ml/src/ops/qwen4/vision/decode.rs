@@ -106,10 +106,8 @@ fn decode_within<'a>(
         return Err(Error::invalid(OP, message));
     }
     let Some(permit) = budget.take(need, wait) else {
-        return Err(Error::invalid(
-            OP,
-            "too many images are being read now: try again in a moment",
-        ));
+        // no fault of the image's
+        return Err(Error::op(OP, &[], moqui_ml_proto::image::BUSY));
     };
 
     bounds.max_alloc = Some(need);

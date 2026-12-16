@@ -465,7 +465,7 @@ fn the_working_area_holds_a_chunk_and_each_contexts_step_beside_it() {
     assert_eq!(at(512, 4) - at(512, 1), WORK_PER_TOKEN * 3 * rows);
 }
 
-/// A tower of a quarter of a GiB: 0.7 with the largest image.
+/// A tower of a quarter of a GiB: 1.0 with the largest image.
 fn seeing(config: PlacementConfig) -> PlacementConfig {
     PlacementConfig {
         vision: Some(VisionSizes { weights: GIB / 4 }),
@@ -517,7 +517,7 @@ fn the_vision_tower_takes_only_what_the_decoder_leaves() {
 
 #[test]
 fn an_image_on_a_full_gpu_moves_the_layers_it_needs_and_the_plan_says_so() {
-    // every expert on the device and nothing to spare: the room comes of the first layer's
+    // every expert on the device and nothing to spare: the room comes of the first two layers'
     let full = seeing(PlacementConfig {
         reserve: 0,
         ..config(6 * GIB + RUNTIME)
@@ -526,11 +526,11 @@ fn an_image_on_a_full_gpu_moves_the_layers_it_needs_and_the_plan_says_so() {
         .unwrap()
         .with_vision(&full, &sizes(), false);
     assert!(
-        matches!(vision_place(&plan), VisionPlace::Copied { moves: 1, .. }),
+        matches!(vision_place(&plan), VisionPlace::Copied { moves: 2, .. }),
         "{plan:?}"
     );
     assert!(
-        plan.describe().contains("moves the experts of a layer to RAM"),
+        plan.describe().contains("moves the experts of 2 layers to RAM"),
         "{}",
         plan.describe()
     );

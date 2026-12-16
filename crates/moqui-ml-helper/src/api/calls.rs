@@ -329,6 +329,9 @@ fn engine_error(error: &SessionError) -> ApiError {
     if let Some(why) = image::refusal(&error.to_string()) {
         return bad_image(why);
     }
+    if error.to_string().contains(image::BUSY) {
+        return ApiError::new(503, "server_error", Some("model_busy"), None, image::BUSY);
+    }
     tracing::warn!(model = %error.model, "a call failed: {error:?}");
     let model = &error.model;
     match &error.kind {

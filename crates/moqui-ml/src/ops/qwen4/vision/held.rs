@@ -23,7 +23,7 @@ use sha2::{Digest, Sha256};
 
 use super::prepare::{prepare, ImageLimits, Prepared};
 use super::tower::{Tower, TowerOptions};
-use super::EncodedImage;
+use super::{Body, EncodedImage};
 use crate::error::{Error, OpContext, Result};
 use crate::ops::qwen4::placement::{image_work, VisionPlace};
 use crate::tensor::{DType, Device};
@@ -69,6 +69,11 @@ impl Vision {
             vision.tower()?;
         }
         Ok(vision)
+    }
+
+    /// Refuses a tower of another model than `body`'s, before either loads.
+    pub fn check(path: &Path, body: &Body) -> Result<()> {
+        Tower::check_file(path, body)
     }
 
     pub fn place(&self) -> &VisionPlace {

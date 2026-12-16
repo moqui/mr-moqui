@@ -41,6 +41,10 @@ pub const MAX_TOKENS: usize = 46 * 46;
 /// caller's mistake and not the engine's failure ([`refusal`]).
 pub const REFUSED: &str = "image refused: ";
 
+/// What an error says when there is no memory to read an image in now: no fault of the request's, which may be made
+/// again.
+pub const BUSY: &str = "too many images are being read now: try again in a moment";
+
 /// Whether the images of these sizes may go in one request.
 ///
 /// # Errors
