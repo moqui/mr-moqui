@@ -302,8 +302,9 @@ downloads it, and nothing else does. The `vision` setting on the model's Set up 
   fills, it answers at 70 until the first image, which moves the experts of two layers to RAM (a larger one may move more):
   58 from then on, until the model loads again. The log says so when it happens.
 - **What it costs the others.** Images are read and encoded one at a time on the model's own thread, in turns of about a
-  tenth of a second with the other callers' steps between them, so their replies go on, slower meanwhile. Two waits are
-  longer. Where the tower runs on the CPU a turn is one of its 27 parts, up to a second for a large image. Where it is
+  tenth of a second with the other callers' steps between them, so their replies go on, slower meanwhile: beside ten
+  1920 by 1080 images, which took 31 s, another's reply on two GPUs came at 11 pieces a second and stood still for 1.5 s at
+  the longest. Two waits are longer. Where the tower runs on the CPU a turn is one of its 27 parts, up to a second for a large image. Where it is
   copied to a full GPU for each image, the image is done in one turn of 1 to 4 seconds. A stopped call ends at its next
   turn.
 - **The time a call has** is by the clock from its start, its wait for the others' turns with it: the deadline the server
