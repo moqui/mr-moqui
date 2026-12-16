@@ -167,10 +167,12 @@ fn bed(name: &str, binds: &str) -> Bed {
     let conf = format!(
         r#"<moqui-conf><llm-facade>
             <endpoint id="NAME-a" protocol="fake"/><endpoint id="NAME-b" protocol="fake"/><endpoint id="NAME-c" protocol="fake"/>
+            <endpoint id="NAME-near" protocol="fake" local="true"/>
             <model id="NAME-a" endpoint="NAME-a" name="a" context-window="32768" price-input="2" price-output="8"/>
             <model id="NAME-b" endpoint="NAME-b" name="b" context-window="32768"/>
             <model id="NAME-c" endpoint="NAME-c" name="c" context-window="32768" price-input="1" price-output="1"/>
-            <model id="NAME-off" endpoint="NAME-a" name="off" disabled="true"/>{binds}
+            <model id="NAME-near" endpoint="NAME-near" name="near" context-window="32768"/>
+            <model id="NAME-off" endpoint="NAME-a" name="off" context-window="32768" disabled="true"/>{binds}
         </llm-facade></moqui-conf>"#
     )
     .replace("NAME", name);
@@ -182,7 +184,7 @@ fn bed(name: &str, binds: &str) -> Bed {
     let facade = moqui_core::testing::open();
     facade.assume_db_tables();
     ctx.factory().set_entity(facade.clone());
-    for endpoint in ["a", "b", "c"] {
+    for endpoint in ["a", "b", "c", "near"] {
         fake::clear(&format!("{name}-{endpoint}"));
     }
     row(
@@ -228,20 +230,60 @@ fn calls_worker(worker: &str) -> fake::Reply {
     ])
 }
 
-/// Run assist to its end, the waits for its workers included.
-fn run(bed: &Bed) -> String {
+fn start(bed: &Bed) -> String {
     let request = StartRequest {
         user_id: USER.to_string(),
         text: "Do it".to_string(),
         ..StartRequest::default()
     };
-    let run_id = start_run(&bed.factory, &request).unwrap().run_id;
+    start_run(&bed.factory, &request).unwrap().run_id
+}
+
+/// Wait for a run's end, its waits for its workers included.
+fn ended(bed: &Bed, run_id: &str) -> RunState {
+    until(|| load_run(&bed.facade, run_id).unwrap().unwrap().state.is_terminal());
+    wait_for(&bed.factory, run_id, WAIT).unwrap()
+}
+
+fn until(done: impl Fn() -> bool) {
     let deadline = std::time::Instant::now() + WAIT;
-    while !load_run(&bed.facade, &run_id).unwrap().unwrap().state.is_terminal() {
-        assert!(std::time::Instant::now() < deadline, "the run did not end");
+    while !done() {
+        assert!(std::time::Instant::now() < deadline, "it did not come to that");
         std::thread::sleep(Duration::from_millis(20));
     }
-    assert_eq!(wait_for(&bed.factory, &run_id, WAIT).unwrap(), RunState::Completed);
+}
+
+/// Change a row's field.
+fn set(bed: &Bed, entity: &str, key: (&str, &str), field: &str, value: &str) {
+    let mut row = bed.facade.make_value(entity).unwrap();
+    row.set(key.0, Value::string(key.1));
+    row.set(field, Value::string(value));
+    row.create_or_update(&bed.facade).unwrap();
+}
+
+/// How many calls an endpoint had.
+fn asked(endpoint: &str) -> usize {
+    fake::requests(endpoint).len()
+}
+
+/// An endpoint that takes no call, through every retry.
+fn down() -> Vec<fake::Reply> {
+    vec![fake::Reply::steps(vec![Step::Cut]); 20]
+}
+
+/// A worker's answer that comes once the gate opens.
+fn behind(gate: &str) -> fake::Reply {
+    fake::Reply::steps(vec![
+        Step::Gate(gate.to_string()),
+        Step::Text("Found".to_string()),
+        Step::Finish("stop".to_string()),
+    ])
+}
+
+/// Run assist to its end.
+fn run(bed: &Bed) -> String {
+    let run_id = start(bed);
+    assert_eq!(ended(bed, &run_id), RunState::Completed);
     run_id
 }
 
@@ -275,7 +317,7 @@ fn worker_run(bed: &Bed, manager: &str, worker: &str) -> String {
         .unwrap()
 }
 
-/// How often a run said it fell back, and from and to what.
+/// What a run said of its fallbacks: from and to what, the end of one as `from` ended.
 fn fallbacks(bed: &Bed, run_id: &str) -> Vec<(String, String)> {
     events::stored_after(&bed.facade, run_id, 0, 10_000)
         .unwrap()
@@ -283,7 +325,8 @@ fn fallbacks(bed: &Bed, run_id: &str) -> Vec<(String, String)> {
         .filter(|event| event.event_type == "model.fallback")
         .map(|event| {
             let name = |key: &str| event.payload[key].as_str().unwrap().to_string();
-            (name("from"), name("to"))
+            let ended = if event.payload["ended"] == true { " ended" } else { "" };
+            (name("from") + ended, name("to"))
         })
         .collect()
 }
@@ -391,4 +434,156 @@ fn the_ways_an_agent_is_run_and_the_features_of_workers() {
         .map(|(feature, of)| (feature.as_str(), of.managers.len()))
         .collect();
     assert_eq!(named, [("explore", 1), ("review", 1)]);
+}
+
+const AGENT: &str = "moqui.agent.AgentDefinition";
+const MODEL: &str = "moqui.llm.LlmModel";
+
+#[test]
+fn a_worker_of_a_local_manager_never_calls_elsewhere_nor_does_a_later_turn_in_its_conversation() {
+    let bed = bed(
+        "held",
+        r#"<bind feature="assist" model="NAME-near" fallback="NAME-c"/><bind feature="explore" model="NAME-b"/>"#,
+    );
+    let _entered = bed.ctx.enter();
+    set(&bed, AGENT, ("agentId", "assist"), "localOnly", "Y");
+    let near = |replies: Vec<fake::Reply>| fake::script("held-near", replies);
+    near(vec![
+        calls_worker("explore"),
+        fake::Reply::text("Found"),
+        fake::Reply::text("Done"),
+        fake::Reply::text("Found more"),
+    ]);
+    let run_id = run(&bed);
+    let worker = load_run(&bed.facade, &worker_run(&bed, &run_id, "explore"))
+        .unwrap()
+        .unwrap();
+    // the user's own turn in the worker's conversation, which has the manager's task in it
+    let turn = StartRequest {
+        user_id: USER.to_string(),
+        agent_id: "explore".to_string(),
+        conversation_id: Some(worker.conversation_id),
+        text: "And now?".to_string(),
+        ..StartRequest::default()
+    };
+    let turn = start_run(&bed.factory, &turn).unwrap().run_id;
+    assert_eq!(ended(&bed, &turn), RunState::Completed);
+    let step = [("held-near".to_string(), Some("held-b".to_string()))];
+    assert_eq!(steps(&bed, &worker.run_id), step);
+    assert_eq!(steps(&bed, &turn), step);
+
+    // the local endpoint down: the worker's run fails, though the manager's binding has a fallback elsewhere
+    fake::clear("held-near");
+    near(std::iter::once(calls_worker("explore")).chain(down()).collect());
+    let run_id = start(&bed);
+    assert_eq!(ended(&bed, &run_id), RunState::Failed);
+    let worker = worker_run(&bed, &run_id, "explore");
+    assert_eq!(load_run(&bed.facade, &worker).unwrap().unwrap().state, RunState::Failed);
+    assert_eq!((asked("held-b"), asked("held-c")), (0, 0));
+}
+
+#[test]
+fn a_run_held_to_local_models_meanwhile_leaves_a_fallback_elsewhere() {
+    let bed = bed(
+        "later",
+        r#"<bind feature="assist" model="NAME-near" fallback="NAME-b"/><bind feature="explore" model="NAME-c"/>"#,
+    );
+    let _entered = bed.ctx.enter();
+    fake::script("later-near", down());
+    fake::script("later-b", vec![calls_worker("explore")]);
+    fake::script("later-c", vec![behind("later-gate")]);
+    let run_id = start(&bed);
+    until(|| asked("later-c") == 1);
+    set(&bed, AGENT, ("agentId", "assist"), "localOnly", "Y");
+    fake::clear("later-near");
+    fake::script("later-near", vec![fake::Reply::text("Done")]);
+    fake::open_gate("later-gate");
+    assert_eq!(ended(&bed, &run_id), RunState::Completed);
+    let near = "later-near".to_string();
+    assert_eq!(
+        steps(&bed, &run_id),
+        [("later-b".to_string(), Some(near.clone())), (near, None)]
+    );
+    assert_eq!(asked("later-b"), 1);
+}
+
+#[test]
+fn a_run_says_when_its_fallback_changes_and_when_its_own_model_answers_again() {
+    let bed = bed(
+        "turns",
+        r#"<bind feature="assist" model="NAME-off" fallback="NAME-b"/><bind feature="explore" model="NAME-c"/>"#,
+    );
+    let _entered = bed.ctx.enter();
+    let mut replies = vec![calls_worker("explore")];
+    replies.extend(down());
+    fake::script("turns-b", replies);
+    fake::script("turns-near", vec![calls_worker("explore")]);
+    fake::script("turns-c", vec![fake::Reply::text("Found"), behind("turns-gate")]);
+    let run_id = start(&bed);
+    until(|| asked("turns-c") == 2);
+    set(&bed, MODEL, ("modelId", "turns-off"), "disabled", "N");
+    fake::open_gate("turns-gate");
+    assert_eq!(ended(&bed, &run_id), RunState::Completed);
+    let off = || Some("turns-off".to_string());
+    assert_eq!(
+        steps(&bed, &run_id),
+        [
+            ("turns-b".to_string(), off()),
+            ("turns-near".to_string(), off()),
+            ("turns-off".to_string(), None)
+        ]
+    );
+    let said = |from: &str, to: &str| (from.to_string(), to.to_string());
+    assert_eq!(
+        fallbacks(&bed, &run_id),
+        [
+            said("turns-off", "turns-b"),
+            said("turns-off", "turns-near"),
+            said("turns-off ended", "turns-off")
+        ]
+    );
+}
+
+/// A call beside a run's steps keeps to what the run does, and one that goes by tier to what its feature does.
+#[test]
+fn the_calls_made_for_a_run_keep_to_its_rule() {
+    let bed = bed(
+        "beside",
+        r#"<bind feature="assist" model="NAME-near"/><bind feature="summarize" model="NAME-a"/>
+            <bind feature="embed" model="NAME-a"/><bind feature="text-action" model="NAME-off" local-only="true"/>"#,
+    );
+    let _entered = bed.ctx.enter();
+    let llm = crate::facade(&bed.factory);
+    let run_id = run(&bed);
+    let summarize = || {
+        llm.resolve_feature(&bed.facade, "summarize")
+            .map(|target| target.model.id)
+    };
+    bed.ctx.set_agent_origin(Some(moqui_core::context::AgentOrigin {
+        agent_id: "assist".to_string(),
+        run_id: Some(run_id),
+        withheld: None,
+        floor_scope: None,
+        mesh_session: None,
+    }));
+    assert_eq!(summarize().unwrap(), "beside-a");
+    set(&bed, AGENT, ("agentId", "assist"), "localOnly", "Y");
+    assert!(summarize().unwrap_err().to_string().contains("not local"));
+    assert!(
+        crate::embed::bound_embedder(&bed.factory).is_none(),
+        "nor the words of a search"
+    );
+    bed.ctx.set_agent_origin(None);
+    assert_eq!(summarize().unwrap(), "beside-a");
+    assert!(crate::embed::bound_embedder(&bed.factory).is_some());
+
+    let before = asked("beside-a");
+    let ask = crate::CompleteRequest {
+        feature: Some("text-action".to_string()),
+        tier: Some(Tier::Fast),
+        prompt: Some("Shorten it".to_string()),
+        ..crate::CompleteRequest::default()
+    };
+    let answer = llm.complete_or_by_tier(&bed.facade, &ask).unwrap();
+    assert_eq!((answer.model_id.as_str(), asked("beside-a")), ("beside-near", before));
 }

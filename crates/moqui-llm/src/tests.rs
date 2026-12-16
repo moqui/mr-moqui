@@ -1900,20 +1900,29 @@ fn a_run_keeps_to_the_fallback_of_an_endpoint_it_found_down() {
     let hosted = registry.resolve_feature("assist").unwrap();
     let local = registry.unreachable_fallback(&hosted, false).unwrap();
     let down = crate::run::step::DownEndpoints::default();
-    assert!(down.recall("R1", &hosted).is_none());
+    assert!(down.recall("R1", &hosted, false).is_none());
     down.remember("R1", &hosted.endpoint.id, &local);
-    let kept = down.recall("R1", &hosted).unwrap();
+    let kept = down.recall("R1", &hosted, false).unwrap();
     assert_eq!(kept.model.id, "local-small");
     assert_eq!(kept.fell_back_from.as_deref(), Some("hosted-big"));
     // the fallback model's own window, for the steps that follow
     assert_eq!(kept.model, local.model);
-    assert!(down.recall("R2", &hosted).is_none());
-    assert!(down.recall("R1", &local).is_none());
+    assert!(down.recall("R2", &hosted, false).is_none());
+    assert!(down.recall("R1", &local, false).is_none());
+    // a run held to local models since does not go to a fallback elsewhere
+    assert!(down.recall("R1", &hosted, true).is_some(), "the fallback is local");
+    down.remember("R3", &local.endpoint.id, &hosted);
+    assert!(down.recall("R3", &local, true).is_none());
+    // another model bound to the endpoint meanwhile: the fallback stands in for that one
+    let mut rebound = hosted.clone();
+    rebound.model.id = "hosted-new".to_string();
+    let kept = down.recall("R1", &rebound, false).unwrap();
+    assert_eq!(kept.fell_back_from.as_deref(), Some("hosted-new"));
     // the fallback found down too: the first endpoint is not tried again, and the run goes on to the next fallback
     let mut further = local.clone();
     further.endpoint.id = "further".to_string();
     further.model.id = "further-model".to_string();
     down.remember("R1", &local.endpoint.id, &further);
-    assert_eq!(down.recall("R1", &hosted).unwrap().model.id, "further-model");
-    assert_eq!(down.recall("R1", &local).unwrap().model.id, "further-model");
+    assert_eq!(down.recall("R1", &hosted, false).unwrap().model.id, "further-model");
+    assert_eq!(down.recall("R1", &local, false).unwrap().model.id, "further-model");
 }

@@ -15,7 +15,8 @@
 //! The model an agent's run calls: its feature's binding, or the tier its user picked, and for a worker's run (one a
 //! manager's run called, [`super::workers`]) the manager's model where the worker's own feature is not bound.
 //!
-//! A worker's feature is its `featureId`, else one of its own name. Keeping to local endpoints goes down: a worker of a
+//! A worker's conversation stays its manager's for good: a later turn in it, the user's too, is a worker's run. A
+//! worker's feature is its `featureId`, else one of its own name. Keeping to local endpoints goes down: a worker of a
 //! manager whose agent or feature does is held to them whatever its own binding says, as the manager's task would leave
 //! the machine through it. One bound to a model elsewhere then takes its binding's fallback when that is local, else the
 //! manager's model, and says so as any fallback does (`fell_back_from`); with no local model the run fails, naming why.
@@ -24,11 +25,13 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use moqui_core::entity::EntityFacade;
 use moqui_lib::error::Error;
+use moqui_lib::object::Value;
 
-use super::{load_run, quietly, AgentDef, RunRow};
+use super::{load_run, quietly, AgentDef, RunRow, CONVERSATION};
 use crate::conf::Tier;
 use crate::prompt::Surface;
 use crate::registry::{Registry, Target, Want};
+use crate::text_of;
 
 /// The feature of an agent that names none, on its own.
 const DEFAULT_FEATURE: &str = "assist";
@@ -50,18 +53,27 @@ pub(crate) struct Manager {
 }
 
 impl Manager {
-    /// The manager of `run`; `None` for a run no other called.
+    /// The manager of `run`, by the run or its conversation; `None` for a run in a conversation no other run made.
     ///
     /// # Errors
     ///
     /// Returns an error when the rows cannot be read, or the manager or its agent is gone: what it keeps to is not
     /// known then.
     pub(crate) fn of(facade: &EntityFacade, run: &RunRow) -> Result<Option<Self>, Error> {
-        let Some(parent) = &run.parent_run_id else {
+        let parent = match &run.parent_run_id {
+            Some(parent) => Some(parent.clone()),
+            None => facade
+                .find(CONVERSATION)?
+                .eq("conversationId", Value::string(&run.conversation_id))
+                .disable_authz()
+                .one()?
+                .and_then(|row| text_of(&row, "parentRunId")),
+        };
+        let Some(parent) = parent else {
             return Ok(None);
         };
         let gone = || Error::new("the run that called this one is gone");
-        let run = load_run(facade, parent)?.ok_or_else(gone)?;
+        let run = load_run(facade, &parent)?.ok_or_else(gone)?;
         let agent = AgentDef::load(facade, &run.agent_id)?.ok_or_else(gone)?;
         Ok(Some(Self { run, agent }))
     }
@@ -96,11 +108,38 @@ pub(crate) fn of_run(
 ) -> Result<(Target, bool), Error> {
     let manager = quietly(|| Manager::of(facade, run))?;
     let target = match &manager {
-        Some(manager) => of_worker(registry, agent, &manager.agent, manager.run.tier),
+        Some(manager) => {
+            let found = of_worker(registry, agent, &manager.agent, manager.run.tier);
+            // a tier picked in the worker's own conversation is for its own runs
+            let local_only = keeps_local_under(registry, agent, Some(&manager.agent));
+            at_tier(registry, agent, run.tier, local_only, found)
+        }
         None => of_agent(registry, agent, run.tier),
     }?;
     let local_only = keeps_local_under(registry, agent, manager.as_ref().map(|manager| &manager.agent));
     Ok((target, local_only))
+}
+
+/// Whether the model calls made for run `run_id` outside its own steps (a service its tool calls, the words it searches
+/// by) keep to local endpoints, as its steps do. One that cannot be read counts as keeping to them.
+pub(crate) fn run_keeps_local(registry: &Registry, facade: &EntityFacade, run_id: &str) -> bool {
+    let read = quietly(|| -> Result<bool, Error> {
+        let gone = || Error::new("the run or its agent is gone");
+        let run = load_run(facade, run_id)?.ok_or_else(gone)?;
+        let agent = AgentDef::load(facade, &run.agent_id)?.ok_or_else(gone)?;
+        let manager = Manager::of(facade, &run)?;
+        Ok(keeps_local_under(
+            registry,
+            &agent,
+            manager.as_ref().map(|manager| &manager.agent),
+        ))
+    });
+    read.unwrap_or_else(|error| {
+        tracing::warn!(
+            "what agent run {run_id} keeps to could not be read, so its calls keep to local models: {error}"
+        );
+        true
+    })
 }
 
 /// The model of an agent on its own: its feature's binding, or with none its tier; when the user `chose` a tier the
@@ -132,6 +171,17 @@ pub(crate) fn of_agent_held(
         local_only,
         ..Want::default()
     });
+    at_tier(registry, agent, chose, local_only, bound)
+}
+
+/// `bound`, or when the user `chose` a tier `agent` leaves open and it is of another, the first usable model of that.
+fn at_tier(
+    registry: &Registry,
+    agent: &AgentDef,
+    chose: Option<Tier>,
+    local_only: bool,
+    bound: Result<Target, Error>,
+) -> Result<Target, Error> {
     let Some(tier) = chose.filter(|_| agent.tier.is_none()) else {
         return bound;
     };

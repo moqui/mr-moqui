@@ -344,8 +344,9 @@ impl DownEndpoints {
     }
 
     /// Where `run_id` goes for `target`: the fallback of its endpoint when the run found that down, and on along the
-    /// fallbacks found down; None when `target`'s endpoint is not one of them.
-    pub(crate) fn recall(&self, run_id: &str, target: &Target) -> Option<Target> {
+    /// fallbacks found down; None when `target`'s endpoint is not one of them, or the fallback is not local and the
+    /// run's calls are to be now (`local_only`). It stands in for what `target` is now, not for what it was then.
+    pub(crate) fn recall(&self, run_id: &str, target: &Target, local_only: bool) -> Option<Target> {
         let runs = moqui_lib::sync::lock(&self.runs);
         let RunDown { at, found } = runs.get(run_id)?;
         if at.elapsed() >= DOWN_KEEP {
@@ -365,7 +366,13 @@ impl DownEndpoints {
                 _ => break,
             }
         }
-        Some(current.clone())
+        if local_only && !current.endpoint.local {
+            return None;
+        }
+        let mut found = current.clone();
+        let first = target.fell_back_from.as_ref().unwrap_or(&target.model.id);
+        found.fell_back_from = Some(first.clone()).filter(|first| *first != found.model.id);
+        Some(found)
     }
 }
 
@@ -1782,12 +1789,8 @@ impl Turn {
         let facade = self.facade.clone();
         let run_id = self.run.run_id.clone();
         // an endpoint this run found down: its fallback at once, with its window, not the timeouts again
-        let remembered = down_endpoints(&self.factory).recall(&run_id, target);
+        let remembered = down_endpoints(&self.factory).recall(&run_id, target, self.local_only);
         let target = remembered.as_ref().unwrap_or(target);
-        // a fallback the model was resolved to, said once
-        if target.fell_back_from.is_some() && target.fell_back_from != self.run.fell_back_from {
-            self.note_fallback(target);
-        }
         let (mut request, mut history, frozen) = self.build_request(target)?;
         if target.model.behavior.intent_hint && self.intent_hint(target, &mut history) {
             request = request_from(&frozen, &history, target, &self.run.conversation_id);
@@ -1987,9 +1990,7 @@ impl Turn {
             down_endpoints(&self.factory).remember(&run_id, &target.endpoint.id, fallback);
         }
         let target = fallback.as_ref().unwrap_or(target);
-        if let Some(fallback) = &fallback {
-            self.note_fallback(fallback);
-        }
+        self.note_fallback(target);
         if let Some(outcome) = overflowed.take() {
             compactions.push(outcome);
             request = request_from(&frozen, &history, target, &self.run.conversation_id);
@@ -2219,14 +2220,36 @@ impl Turn {
         }
     }
 
-    /// This step goes to `fallback` because its model cannot take a call or could not be reached: the run says so
-    /// (`AgentRun.fellBackFromModelId`, the event `model.fallback`). A row that cannot be written is logged.
-    fn note_fallback(&mut self, fallback: &Target) {
-        let from = fallback.fell_back_from.clone().unwrap_or_default();
-        self.sink.emit(
-            "model.fallback",
-            json!({"stepSeq": self.run_ref.step_seq, "from": from, "to": fallback.model.id}),
-        );
+    /// Say it when the model that answers in another's place changes: the event `model.fallback` as one begins, as
+    /// another takes over, and with `ended` as the run's own model answers again; and the run's
+    /// `fellBackFromModelId`, the last one stood in for. `target` is where this step's call went; the step before
+    /// says what was told already, so a restart repeats nothing. A row that cannot be read or written is logged.
+    fn note_fallback(&mut self, target: &Target) {
+        let before = self
+            .run
+            .fell_back_from
+            .is_some()
+            .then(|| self.last_fallback())
+            .flatten();
+        let now = target
+            .fell_back_from
+            .clone()
+            .map(|from| (from, target.model.id.clone()));
+        if now == before {
+            return;
+        }
+        let step_seq = self.run_ref.step_seq;
+        let Some((from, to)) = now else {
+            if let Some((from, _)) = before {
+                self.sink.emit(
+                    "model.fallback",
+                    json!({"stepSeq": step_seq, "from": from, "to": target.model.id, "ended": true}),
+                );
+            }
+            return;
+        };
+        self.sink
+            .emit("model.fallback", json!({"stepSeq": step_seq, "from": from, "to": to}));
         let facade = self.facade.clone();
         let run_id = self.run.run_id.clone();
         let holder = self.sink.holder().clone();
@@ -2240,6 +2263,28 @@ impl Turn {
         if let Err(error) = noted {
             tracing::error!("agent run {run_id}: its fallback from model {from} was not recorded: {error}");
         }
+    }
+
+    /// The fallback of the step before this one: the model stood in for, and the one that answered.
+    fn last_fallback(&self) -> Option<(String, String)> {
+        let read = quietly(|| {
+            self.facade
+                .find("moqui.agent.AgentRunStep")?
+                .eq("agentRunId", Value::string(&self.run.run_id))
+                .eq("stepSeq", Value::I64(self.run_ref.step_seq - 1))
+                .disable_authz()
+                .one()
+        });
+        let row = read
+            .inspect_err(|error| {
+                tracing::error!(
+                    "the last step of agent run {} could not be read: {error}",
+                    self.run.run_id
+                );
+            })
+            .ok()
+            .flatten()?;
+        Some((text_of(&row, "fellBackFromModelId")?, text_of(&row, "modelId")?))
     }
 
     /// Count what the side calls spent in the run's budget and its totals (`AgentRun` tokens and cost), under the lease.

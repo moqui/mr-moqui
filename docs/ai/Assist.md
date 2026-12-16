@@ -1124,7 +1124,7 @@ The events (`crates/moqui-llm/src/run/events.rs` is the sink; the payloads are b
 | `input.folded` | stored | `inputId, kind`: a queued message became part of the history |
 | `mode.changed` | stored | `conversationId, mode`: the run works in this mode from here on, and the model was told |
 | `usage` | stored | `stepSeq, modelId, input, cachedInput, cacheRatio, output, reasoning, cost` (`cacheRatio`, the share of the prompt read from the provider's cache, is the cache-hit ratio of the call) |
-| `model.fallback` | stored | `stepSeq, from, to`: model `to` answers from this step on in place of `from`, which cannot take a call or be reached ([On the server](#on-the-server)) |
+| `model.fallback` | stored | `stepSeq, from, to, ended`: model `to` answers from this step on in place of `from`, the run's own, which cannot take a call or be reached ([On the server](#on-the-server)); another when a third model takes over, and one with `ended` true when the run's own model, `to`, answers again |
 | `compaction` | stored | `stepSeq, stages, beforeTokens, afterTokens, images, digested, summarized, summaryFallback, full`: the window was compacted before the step's call (plan 7.8); `stages` are those applied, of `images, digests, reasoning, canvas, tails, summary, current, newest-images`; `full` ends the run `context_full` |
 | `answer.references` | stored | `messageId, invented, text`: links no tool returned, to show plain |
 | `answer.chips` | stored | `messageId, chips`: the reply's record chips by `Entity:id` (`label`, `url`), for records a tool showed |
@@ -2175,8 +2175,8 @@ Sessions tab) has its file and git tools rooted in the worktree in place of that
   usable model of another endpoint marked `local="true"` (the same tier first; `Registry::unreachable_fallback`), and
   the run keeps to it. **A fallback is recorded**, this one and one chosen when the model was resolved (the bound model is
   disabled, say): each step it answered names the model it stood in for (`AgentRunStep.fellBackFromModelId`, beside
-  `modelId`), and the run the last one (`AgentRun.fellBackFromModelId`), with the event `model.fallback`
-  `{stepSeq, from, to}` when it begins. An error status
+  `modelId`), and the run the last one (`AgentRun.fellBackFromModelId`). The event `model.fallback` comes once the model
+  has answered, only when that changes: nothing is said again after a restart. An error status
   of the model, or a reply that began, is never sent elsewhere. Chat commands' `assist` relies on it to reach a local
   model when the internet is down ([Chat-Commands](../tools/Chat-Commands.md#assist)).
 - **The tail.** `llm::assist::state::DrawerState::tail_spec` and `llm::prompt::build_tail`: the user's local time and
@@ -2450,7 +2450,8 @@ Assist2.md AS30): each is a lazy tool `agent__<id>` (`crates/moqui-llm/src/tools
   manager's model**, a tier the user picked included. Its own `reasoningLevel`, when set, comes before the binding's or
   the manager's. The worker agents' features are on System › LLM › Models before they are bound.
 - **Local only goes down.** A worker of a manager that keeps to local endpoints, by its agent or its feature, keeps to
-  them too, whatever its own binding says: a binding elsewhere gives way to its fallback when that is local, else to the
+  them too, whatever its own binding says, and so does every later turn in the worker's conversation, the user's own
+  too, as the manager's task is in it: a binding elsewhere gives way to its fallback when that is local, else to the
   manager's model, and is recorded as a fallback. With no local model the worker's run fails and says why, which the
   manager reads.
 - **The spend by model.** `run/spend.rs` adds up the tokens and cost of a run by model, with its side calls and its
@@ -2779,7 +2780,9 @@ A shipped agent (`isSystem`) can be changed; loading the seed again puts its val
 only** keeps its runs to those endpoints, and a feature binding's **Local Only** (`bind@local-only`,
 `LlmFeatureBinding.localOnly`) keeps every call for that feature to them: its model, its fallback, the endpoint tried
 when one is down, and a tier the user picks for an agent on that feature. It goes down to the workers of such an agent
-([Workers](#workers)). With no local model usable the call fails and
+([Workers](#workers)), and holds for the calls made beside a run's own: a service its tool calls (`ec.llm`, an AI
+task), the words it searches by (a remote embedder is not asked, and words alone rank), and a skill worded from it. The
+site's own index embeds a record an agent saved as it does any other. With no local model usable the call fails and
 says so. A call that names only a model (`ec.llm.complete({model})`) is for no feature, so no binding limits it.
 
 The capability `vision` says whether the model is sent images ([On the server](#on-the-server), Images). With no verdict a

@@ -198,7 +198,7 @@ along with this software (see the LICENSE.md file). If not, see
 
         <section name="AgentModelsSection" condition="agentAdmin"><widgets>
             <container-box id="DevAideAgentModelsBox"><box-header title="Dev Assist's models"/><box-body>
-                <label type="p" text="Each agent's model is the one bound to its feature. A worker agent whose feature is bound to none has the model of the agent that calls it."/>
+                <label type="p" text="Each agent's model is the one bound to its feature. A worker agent whose feature is bound to none has the model of its own tier when it names one, else that of the agent that calls it."/>
                 <link url="/qapps/system/Llm/Models/ModelList" url-type="plain" text="Models and bindings" icon="sym_o_tune"/>
                 <link url="/qapps/system/Llm/Agents/AgentDetail?agentId=dev" url-type="plain" text="Dev Assist" icon="sym_o_smart_toy"/>
             </box-body></container-box>
