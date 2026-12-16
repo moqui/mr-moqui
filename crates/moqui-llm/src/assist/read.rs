@@ -892,7 +892,7 @@ pub(super) fn conversation(caller: &Caller, params: &Params) -> Answer {
             "memoryCreate": text_of(&row, "memoryCreate").map(|flag| flag == "Y"),
             // the user asked for its earlier messages to be summarized by the next run (POST summarize)
             "summarizeNext": text_of(&row, "summarizeNext").as_deref() == Some("Y"),
-            "mode": approval::mode::Mode::of(&row).as_str(),
+            "mode": super::mode::now(caller, &row)?,
             "modes": super::mode::of_conversation(caller, &row),
         },
         "activeRun": active,

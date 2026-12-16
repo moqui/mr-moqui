@@ -37,6 +37,8 @@ pub mod steps;
 pub mod ticket;
 
 #[cfg(test)]
+mod auto_tests;
+#[cfg(test)]
 pub(crate) mod plan_tests;
 #[cfg(test)]
 mod tests;

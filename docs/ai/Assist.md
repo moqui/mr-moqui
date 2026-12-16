@@ -45,6 +45,7 @@ provider, the full run → stream → decide → resume flow, and the audit log)
   | 403 | `refused` | No `AgentUse`; a decision not from a browser session with its token; a call from inside a run |
   | 404 | `not_found` | Not the user's, or none |
   | 409 | `conflict` | The thing is not in a state that takes this: decided already, expired, the run ended or is active |
+  | 409 | `mode_changed` | The conversation is in another mode than the `shownMode` sent ([Modes](#modes)): read it, then send again |
   | 429 | `tarpit` | The AT_LLM tarpit (too many runs); `Retry-After` has the seconds |
   | 500 | `failed` | Anything else (logged on the server) |
   | 501 | `not_available` | `transcribe` with no model bound to the `transcribe` feature |
@@ -221,7 +222,7 @@ choice. Only the drawer's and the terminal's conversations have modes.
 | --- | --- | --- |
 | `manual`, the default | `AgimDefault`, `AgrmApproval` | Reads run; each write asks |
 | `plan` | `AgimPlan`, `AgrmApproval` | Reads run; nothing is changed until the user approves a plan |
-| `auto` | `AgimDefault`, `AgrmAuto` | Not accepted yet: choosing it is refused with a message that says so |
+| `auto` | `AgimDefault`, `AgrmAuto` | Reads run; a classifier approves, asks or denies each write ([Auto-approve](#auto-approve)). Off unless the conf turns it on |
 
 - **Where it is.** The conversation holds the chosen mode and the run the one it started with, in the fields Agent Code
   uses too. A run works in its conversation's mode as it is at each step, so a change applies from the next step
@@ -294,6 +295,28 @@ choice. Only the drawer's and the terminal's conversations have modes.
   Dev Assist (files, data, designs, tests, commits, risks).
 - **A skill of kind `plan`** says what a plan for some work must give (a period close, a price change). It is named in
   Plan's note alone, never in the catalog.
+
+### Auto-approve
+
+A classifier, one model call for each write, answers **approve**, **ask** or **deny** in the user's place. **It is a
+convenience, not a security boundary**: such systems are known to let about one overeager act in six to ten pass
+([Attack-Surface-AI](../security/Attack-Surface-AI.md#auto-approve)). What must hold stays in code: the agent's policy, the user's
+authority, what the user turned off, and the list that always asks.
+
+**Who may use it**
+
+- Off unless `llm-facade/auto-approve@enabled` is true, in the development conf too: turn it on only with a model that
+  passed its evaluation. Its other attributes: `max-denials-in-row` (3) and `max-denials` (10), which put a conversation
+  back in Manual; `timeout-seconds` (20); and `environment`, what the classifier is told of this server in an
+  administrator's words.
+- Only an agent whose `modes` has `auto` (Dev Assist), and only in a conversation whose stored surface is exactly the drawer
+  or the terminal client, where someone can be asked. Not over MCP or A2A, in chat or in a job. A mode stored on any other
+  row, as an Agent Code thread's is, works in Manual here, and so does a conversation once the conf or its agent has the
+  mode no more.
+- The mode is the conversation's: a new one is Manual again. A worker works in it only when its own agent has the mode and
+  its manager is in it now.
+- A client sends the mode it shows with each message (`shownMode`), and a message from a page that shows another is
+  refused: a tab that missed a change neither runs in Auto-approve unseen nor thinks it is in Manual.
 
 ## Choosing a model
 
@@ -480,8 +503,9 @@ messages before that sequence, for an earlier page).
 The user's message. Parameters: `text` (required, at most `limits.maxMessageChars`), `clientMessageId` (required),
 `clientId` (required), `conversationId` (none starts a new conversation), `agentId` (for a new conversation; `assist`
 by default; an existing conversation keeps its agent), `tier` (`fast`, `balanced`, `thorough`; ignored when the agent
-fixes its tier), `mode` (`manual` or `plan`: the conversation's from this message on; none leaves it as it is, and a
-new one is Manual), `contextVersion` (the tab's page version), `state` (the page).
+fixes its tier), `mode` (one of the conversation's `modes`: its mode from this message on; none leaves it as it is, and a
+new one is Manual), `shownMode` (the mode the client shows for the conversation; 409 `mode_changed` when it is in another
+now and no `mode` is sent; a client that sends none is refused in Auto-approve), `contextVersion` (the tab's page version), `state` (the page).
 
 ```json
 {"conversationId": "100050", "runId": "100051", "state": "TASK_STATE_SUBMITTED", "statusId": "AgrSubmitted",
@@ -571,13 +595,13 @@ The mode of a conversation of the user's ([Modes](#modes)): `conversationId` and
 "mode", "modes", "running"}`: with `running` a run works or waits, and takes the mode up at its next step, when its
 event `mode.changed` says so. The user's other tabs get the signal `{event: "mode.chosen", conversationId, mode}` at once,
 with no run at work too, and for a mode a turn carries. 400 for a
-mode the agent does not have, for `auto`, and for a conversation that has no modes (a chat room's); 404 for another
-user's. Before there is a conversation the first `turn` carries it.
+mode the agent does not have, for `auto` while the server has it off, and for a conversation that has no modes (a chat
+room's); 404 for another user's. Before there is a conversation the first `turn` carries it.
 
 ### `POST retry`
 
 Runs the conversation's last user message again after its run failed or was stopped: `conversationId`,
-`clientMessageId` (a new one), `clientId` (required), `tier`, `contextVersion`, `state` (optional; the stored tail is used
+`clientMessageId` (a new one), `clientId` (required), `shownMode`, `tier`, `contextVersion`, `state` (optional; the stored tail is used
 without it). The message is sent again, so it shows twice in the history. 409 while a run is active or when there is no
 message. Answers as `turn`.
 

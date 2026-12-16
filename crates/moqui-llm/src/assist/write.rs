@@ -288,7 +288,7 @@ fn turn_answer(caller: &Caller, started: &Started) -> Answer {
         "queued": started.queued,
         "existing": started.existing,
         // the conversation's, which another tab may have changed
-        "mode": approval::mode::Mode::of(&conversation).as_str(),
+        "mode": super::mode::now(caller, &conversation)?,
         "lastEventSeq": run_row.as_ref().and_then(|row| int_of(row, "lastEventSeq")).unwrap_or(0),
         "follow": {
             "clientId": text_of(&conversation, "clientId"),
@@ -322,7 +322,15 @@ fn start(caller: &Caller, request: &StartRequest) -> Result<Started, DrawerError
             let again = quietly(|| {
                 run::existing_message(&caller.facade, &caller.user_id, request.client_message_id.as_deref())
             })?;
-            again.ok_or_else(|| DrawerError::of(&error))
+            again.ok_or_else(|| {
+                // another tab chose a mode between this turn's own check and the start
+                match moqui_core::context::ErrorKind::of(&error) {
+                    moqui_core::context::ErrorKind::Conflict if request.shown_mode.is_some() => {
+                        DrawerError::new(409, "mode_changed", error.message())
+                    }
+                    _ => DrawerError::of(&error),
+                }
+            })
         }
     }
 }
@@ -372,7 +380,8 @@ pub(super) fn turn(caller: &Caller, params: &Params) -> Answer {
         Some(other) => return Err(DrawerError::invalid(format!("surface {other} is not drawer or tui"))),
     };
     let agent = turn_agent(caller, conversation.as_ref(), params.text("agentId"), surface)?;
-    let mode = super::mode::of_turn(params, &agent)?;
+    let mode = super::mode::of_turn(params, &agent, conversation.as_ref())?;
+    let shown_mode = super::mode::shown_of(caller, params, conversation.as_ref())?;
     let state = state_of(caller, params);
     let attachment_ids: Vec<String> = match params.json("attachments") {
         Some(Json::Array(ids)) => ids
@@ -416,6 +425,7 @@ pub(super) fn turn(caller: &Caller, params: &Params) -> Answer {
         defer_submit: true,
         attachments: attachments.clone(),
         mode,
+        shown_mode,
         ..StartRequest::default()
     };
     // a turn refused (the tarpit, a bad conversation) moves neither follow nor the page; one taken makes the tab the follow
@@ -553,6 +563,7 @@ pub(super) fn retry(caller: &Caller, params: &Params) -> Answer {
         .filter(|surface| surface == Surface::Tui.enum_id())
         .map_or(Surface::Drawer, |_| Surface::Tui);
     let agent = turn_agent(caller, Some(&conversation), None, surface)?;
+    let shown_mode = super::mode::shown_of(caller, params, Some(&conversation))?;
     let state = state_of(caller, params);
     let version = params.int("contextVersion");
     let tail = match &state {
@@ -577,6 +588,7 @@ pub(super) fn retry(caller: &Caller, params: &Params) -> Answer {
         client_message_id: Some(client_message_id),
         tier,
         defer_submit: true,
+        shown_mode,
         ..StartRequest::default()
     };
     let started = start(caller, &request)?;

@@ -520,6 +520,9 @@ pub struct StartRequest {
     /// The mode the user chose with this message, which becomes the conversation's; `None` leaves it as it is (Manual for
     /// a new one). The caller has checked it ([`crate::approval::mode::choosable`]).
     pub mode: Option<crate::approval::mode::Mode>,
+    /// The mode the client that sends the message shows for its conversation: the start is refused when the conversation
+    /// is in another now, unless the message brings a `mode` of its own. `None` is not checked.
+    pub shown_mode: Option<crate::approval::mode::Mode>,
 }
 
 /// What [`start_run`] did.
@@ -888,6 +891,11 @@ fn begin_run(
             }
             if let Some(mode) = request.mode {
                 crate::approval::mode::choose(facade, conversation_id, mode)?;
+            } else if let Some(told) = request.shown_mode {
+                // under the conversation's lock, so no choice of another tab comes between
+                if let Some(why) = crate::approval::mode::stale(facade, &row, Some(told))? {
+                    return Err(crate::refused(moqui_core::context::ErrorKind::Conflict, why));
+                }
             }
             if let Some(active) = text_of(&row, "activeRunId") {
                 let state = load_run(facade, &active)?.map(|run| run.state);

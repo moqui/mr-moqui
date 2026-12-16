@@ -12,12 +12,18 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 //! How an agent works in a conversation (docs/ai/Assist.md, Modes): **Manual**, where each write asks the user, **Plan**,
-//! where nothing is changed until the user approves a plan, and **Auto-approve**, which is not offered yet.
+//! where nothing is changed until the user approves a plan, and **Auto-approve**, where a classifier approves, asks or
+//! denies each write ([`super::auto`]).
 //!
 //! The user chooses the mode of a conversation (`AgentConversation.runtimeModeEnumId` and `interactionModeEnumId`, the
 //! fields Agent Code uses too), among those its agent has (`AgentDefinition.modes`). A run keeps the mode it started
 //! with, but works in the conversation's as it is at each step ([`of_run`]), so a change applies from the next one. A
 //! worker's run is never wider than the run that called it.
+//!
+//! Auto-approve works only where a person can be asked and only while it is allowed: `llm-facade/auto-approve@enabled` is
+//! true, the agent's `modes` still has it, and the row's own surface is the drawer's or the terminal client's. A surface
+//! this module does not know (an Agent Code thread's) is not one of them, whatever it is read as elsewhere. Anything
+//! else that is stored as Auto works in Manual.
 //!
 //! In Plan every write is refused when the call is made, with the code `plan_mode` and what to do instead, whatever the
 //! agent was told: a tool classed as a write before it runs ([`before`]), what a tool asks to have approved in
@@ -31,11 +37,13 @@ use moqui_lib::object::Value;
 use serde_json::{json, Value as Json};
 
 use super::ApprovalRequest;
+use crate::prompt::Surface;
 use crate::run::context::TurnContext;
 use crate::run::{AgentDef, RunRow, CONVERSATION, RUN};
 use crate::text_of;
 use crate::tools::format::ToolError;
 use crate::tools::{caps, AgentTool, ToolOutcome};
+use moqui_core::context::ExecutionContext;
 use moqui_core::entity::{EntityFacade, EntityValue};
 
 /// The mode of a conversation or a run, the narrowest first.
@@ -46,7 +54,7 @@ pub enum Mode {
     /// Reads run, and each write asks.
     #[default]
     Manual,
-    /// Reads run, and a classifier approves, asks or denies each write (plans/Assist-Upgrades.md, D). Not accepted yet.
+    /// Reads run, and a classifier approves, asks or denies each write ([`super::auto`]).
     Auto,
 }
 
@@ -81,13 +89,14 @@ impl Mode {
         }
     }
 
-    /// The mode of a conversation's or a run's row; Manual when it has none.
+    /// The mode a conversation's or a run's row has stored; Manual when it has none, and for Auto on a surface that has
+    /// no one at it. What it works in is [`shown`] and [`of_run`], which also ask whether Auto is allowed now.
     pub fn of(row: &EntityValue) -> Self {
         if text_of(row, "interactionModeEnumId").as_deref() == Some("AgimPlan") {
             return Mode::Plan;
         }
         match text_of(row, "runtimeModeEnumId").as_deref() {
-            Some("AgrmAuto") => Mode::Auto,
+            Some("AgrmAuto") if attended(row) => Mode::Auto,
             _ => Mode::Manual,
         }
     }
@@ -100,12 +109,31 @@ impl Mode {
     }
 }
 
+/// Whether the row's stored surface is exactly the drawer's or the terminal client's. Read from the row: an unknown one
+/// is read as the drawer's elsewhere ([`RunRow::of`]).
+fn attended(row: &EntityValue) -> bool {
+    let surface = text_of(row, "surfaceEnumId");
+    [Surface::Drawer, Surface::Tui]
+        .iter()
+        .any(|known| surface.as_deref() == Some(known.enum_id()))
+}
+
+/// Whether this server has Auto-approve on (`llm-facade/auto-approve@enabled`).
+pub fn auto_enabled() -> bool {
+    ExecutionContext::with_current(|ec| crate::facade(ec.factory()).conf().auto_approve.enabled).unwrap_or(false)
+}
+
 /// The modes a user may choose for `agent`: those its definition names that this server accepts, Manual first; none when
 /// it names no other (the agent is Manual only, and a client shows no chip).
 pub fn offered(agent: &AgentDef) -> Vec<Mode> {
+    offered_with(agent, auto_enabled())
+}
+
+fn offered_with(agent: &AgentDef, auto: bool) -> Vec<Mode> {
     let modes: Vec<Mode> = Mode::ALL
         .into_iter()
-        .filter(|mode| *mode != Mode::Auto && (*mode == Mode::Manual || agent.modes.contains(mode)))
+        .filter(|mode| *mode != Mode::Auto || auto)
+        .filter(|mode| *mode == Mode::Manual || agent.modes.contains(mode))
         .collect();
     if modes.len() > 1 {
         modes
@@ -120,10 +148,13 @@ pub fn offered(agent: &AgentDef) -> Vec<Mode> {
 ///
 /// Why not, for the user.
 pub fn choosable(agent: &AgentDef, mode: Mode) -> Result<(), String> {
-    if mode == Mode::Auto {
-        return Err("Auto-approve is not available on this server yet; choose manual or plan".to_string());
+    let auto = auto_enabled();
+    if mode == Mode::Auto && !auto {
+        return Err(
+            "Auto-approve is off on this server (llm-facade/auto-approve@enabled); choose manual or plan".to_string(),
+        );
     }
-    if mode == Mode::Manual || offered(agent).contains(&mode) {
+    if mode == Mode::Manual || offered_with(agent, auto).contains(&mode) {
         return Ok(());
     }
     let name = if agent.name.is_empty() {
@@ -153,13 +184,55 @@ pub(crate) fn choose(facade: &EntityFacade, conversation_id: &str, mode: Mode) -
         .map(|_| ())
 }
 
+/// `stored` as it is now for the agent `agent_id`: Auto only while the server has it on and the agent still has it.
+fn allowed(facade: &EntityFacade, stored: Mode, agent_id: &str) -> Result<Mode, Error> {
+    if stored != Mode::Auto {
+        return Ok(stored);
+    }
+    let has =
+        auto_enabled() && AgentDef::load(facade, agent_id)?.is_some_and(|agent| agent.modes.contains(&Mode::Auto));
+    Ok(if has { Mode::Auto } else { Mode::Manual })
+}
+
+/// The mode a conversation's row works in now, which is the one a client shows.
+///
+/// # Errors
+///
+/// Returns an error when its agent cannot be read.
+pub(crate) fn shown(facade: &EntityFacade, row: &EntityValue) -> Result<Mode, Error> {
+    allowed(facade, Mode::of(row), &text_of(row, "agentId").unwrap_or_default())
+}
+
 fn of_conversation(facade: &EntityFacade, conversation_id: &str) -> Result<Option<Mode>, Error> {
-    Ok(facade
+    facade
         .find(CONVERSATION)?
         .eq("conversationId", Value::string(conversation_id))
         .disable_authz()
         .one()?
-        .map(|row| Mode::of(&row)))
+        .map(|row| shown(facade, &row))
+        .transpose()
+}
+
+/// What is wrong when a client that shows `told` sends to the conversation of `row`: its mode is another now, so a tab
+/// that did not hear of it never works in a mode its user does not see.
+///
+/// # Errors
+///
+/// Returns an error when the conversation's agent cannot be read.
+pub(crate) fn stale(facade: &EntityFacade, row: &EntityValue, told: Option<Mode>) -> Result<Option<String>, Error> {
+    let now = shown(facade, row)?;
+    let same = match told {
+        Some(told) => told == now,
+        // a client that says nothing of modes shows none, which is right for all but Auto
+        None => now != Mode::Auto,
+    };
+    Ok((!same).then(|| {
+        format!(
+            "this conversation is in {} mode now, which this page did not show, so the message was not sent; look at the \
+             mode and send it again",
+            now.as_str()
+        )
+    }))
 }
 
 /// The mode `run` works in now: its conversation's, and for a worker's run no wider than that of the run that called
@@ -169,16 +242,18 @@ fn of_conversation(facade: &EntityFacade, conversation_id: &str) -> Result<Optio
 ///
 /// Returns an error when a row cannot be read: the step does not go on in a mode it does not know.
 pub(crate) fn of_run(facade: &EntityFacade, run: &RunRow) -> Result<Mode, Error> {
-    let mut mode = of_conversation(facade, &run.conversation_id)?.unwrap_or(run.mode);
+    let own = allowed(facade, run.mode, &run.agent_id)?;
+    let mut mode = of_conversation(facade, &run.conversation_id)?.unwrap_or(own);
     let mut parent = run.parent_run_id.clone();
     for _ in 0..MAX_PARENTS {
         let Some(parent_id) = parent.take() else {
             break;
         };
         let Some(manager) = crate::run::load_run(facade, &parent_id)? else {
-            return Ok(mode.min(run.mode));
+            return Ok(mode.min(own));
         };
-        mode = mode.min(of_conversation(facade, &manager.conversation_id)?.unwrap_or(manager.mode));
+        let managers = allowed(facade, manager.mode, &manager.agent_id)?;
+        mode = mode.min(of_conversation(facade, &manager.conversation_id)?.unwrap_or(managers));
         parent = manager.parent_run_id;
     }
     Ok(mode)

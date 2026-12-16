@@ -11,7 +11,7 @@
  * along with this software (see the LICENSE.md file). If not, see
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
-use super::{choosable, offered, Mode};
+use super::{choosable, offered, offered_with, Mode};
 use crate::run::AgentDef;
 
 fn agent(modes: &[Mode]) -> AgentDef {
@@ -33,14 +33,19 @@ fn plan_is_narrower_than_manual_and_manual_than_auto() {
     }
 }
 
-/// An agent offers the modes it names, none (no chip) when it names only Manual, and Auto-approve to nobody yet, with an
-/// error that says so.
+/// An agent offers the modes it names, none (no chip) when it names only Manual, and Auto-approve only where the server
+/// has it on, with an error that says so.
 #[test]
 fn an_agent_offers_the_modes_it_names_that_this_server_accepts() {
     let dev = agent(&[Mode::Manual, Mode::Plan, Mode::Auto]);
     assert_eq!(offered(&dev), [Mode::Manual, Mode::Plan]);
+    assert_eq!(offered_with(&dev, true), [Mode::Manual, Mode::Plan, Mode::Auto]);
+    let assist = agent(&[Mode::Manual, Mode::Plan]);
+    assert_eq!(offered_with(&assist, true), [Mode::Manual, Mode::Plan]);
     assert_eq!(choosable(&dev, Mode::Plan), Ok(()));
-    assert!(choosable(&dev, Mode::Auto).unwrap_err().contains("not available"));
+    assert!(choosable(&dev, Mode::Auto)
+        .unwrap_err()
+        .contains("is off on this server"));
     let plain = agent(&[]);
     assert!(offered(&plain).is_empty());
     assert_eq!(choosable(&plain, Mode::Manual), Ok(()));

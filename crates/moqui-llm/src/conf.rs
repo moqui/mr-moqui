@@ -493,6 +493,31 @@ impl Default for LimitsConf {
     }
 }
 
+/// Auto-approve (`auto-approve`, [`crate::approval::auto`]): whether the mode is offered, when its denials put a
+/// conversation back in Manual, how long the classifier has, and what an administrator tells it of this server.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AutoApproveConf {
+    pub enabled: bool,
+    /// Denials in a row that end it; 0 is none.
+    pub max_denials_in_row: u32,
+    /// Denials in all that end it; 0 is none.
+    pub max_denials: u32,
+    pub timeout_seconds: u32,
+    pub environment: Option<String>,
+}
+
+impl Default for AutoApproveConf {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            max_denials_in_row: 3,
+            max_denials: 10,
+            timeout_seconds: 20,
+            environment: None,
+        }
+    }
+}
+
 /// Whether the content of calls is kept in `LlmCall`, redacted, and for how long.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ContentLogConf {
@@ -730,6 +755,7 @@ pub struct LlmConf {
     pub models: Vec<ModelConf>,
     pub binds: Vec<BindConf>,
     pub limits: LimitsConf,
+    pub auto_approve: AutoApproveConf,
     pub content_log: ContentLogConf,
     pub screen_sessions: ScreenSessionsConf,
     /// The entities `data` reads directly.
@@ -865,6 +891,16 @@ impl LlmConf {
                 event_text_flush_ms: number(&limits, "event-text-flush-ms").unwrap_or(base.event_text_flush_ms),
                 user_open_runs: number(&limits, "user-open-runs").unwrap_or(base.user_open_runs),
                 long_wait_seconds: number(&limits, "long-wait-seconds").unwrap_or(base.long_wait_seconds),
+            }
+        });
+        let auto_approve = child("auto-approve").map_or_else(AutoApproveConf::default, |auto| {
+            let base = AutoApproveConf::default();
+            AutoApproveConf {
+                enabled: flag(&auto, "enabled", false),
+                max_denials_in_row: number(&auto, "max-denials-in-row").unwrap_or(base.max_denials_in_row),
+                max_denials: number(&auto, "max-denials").unwrap_or(base.max_denials),
+                timeout_seconds: number(&auto, "timeout-seconds").unwrap_or(base.timeout_seconds),
+                environment: attr(&auto, "environment"),
             }
         });
         let content_log = child("content-log").map_or_else(ContentLogConf::default, |log| ContentLogConf {
@@ -1049,6 +1085,7 @@ impl LlmConf {
             models,
             binds,
             limits,
+            auto_approve,
             content_log,
             screen_sessions,
             data_entities,
