@@ -639,6 +639,7 @@ LLM tasks, agent runs, approvals, triggers, skills and the administration of mod
 | `AgentTriggerServices.store#AgentTrigger`, `fire#AgentTrigger` | `agentId`, `triggerTypeEnumId`, `cronExpression`, `dataDocumentId`, `instructions` → `triggerId`; `runId` |
 | `AgentAdminServices.check#LlmQuota` | `userId`, `scope` → `withinQuota`, `reason`, `usedTokens`, `maxTokens` |
 | `AgentAdminServices.get#EffectiveConfig`, `test#Endpoint` | → `enabled`, `endpointList`, `modelList`, `bindingList`; `ok`, `latencyMs` |
+| `AgentAdminServices.get#AgentModels` | `agentId*` → `modelList`: the model the agent would run on now, on its own and as a worker of each agent that calls it |
 
 Each `run#` task also takes `async` (answers `taskId`), `webhookUrl` and `allowInTransaction`. `AgentServices.get#UserFacts` is the interface of a user-facts provider. `AgentEvalServices` scores runs and runs experiments over datasets; `RemoteAgentServices` stores remote A2A agents and MCP servers.
 

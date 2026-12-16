@@ -138,9 +138,7 @@ pub fn target(factory: &ExecutionContextFactory, feature: &str) -> Result<Target
     // the summary's model: its binding, else the fallback a summary would use (a chat model)
     if feature.trim() == SUMMARIZE_FEATURE {
         let facade = run::facade_of(factory).map_err(|error| SpeechError::new("notConfigured", error.message()))?;
-        let registry = quietly(|| llm.registry(&facade));
-        return registry
-            .resolve_feature(SUMMARIZE_FEATURE)
+        return quietly(|| llm.resolve_feature(&facade, SUMMARIZE_FEATURE))
             .map_err(|error| SpeechError::new("notConfigured", error.message()));
     }
     let asked = if feature.trim() == crate::speak::FEATURE {
@@ -156,8 +154,7 @@ pub fn target(factory: &ExecutionContextFactory, feature: &str) -> Result<Target
             format!("no model is bound to the {asked} feature"),
         ));
     };
-    registry
-        .resolve_feature(feature)
+    quietly(|| llm.resolve_feature(&facade, feature))
         .map_err(|error| SpeechError::new("notConfigured", error.message()))
 }
 

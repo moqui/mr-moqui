@@ -120,11 +120,12 @@ pub fn lexical_query(request: &SearchRequest, options: &HybridOptions) -> Query 
     }
 }
 
-/// A hybrid search. `embed_text` is what the semantic branch embeds: the text with the model's query prefix.
+/// A hybrid search. `embed_text` is what the semantic branch embeds: the text with the model's query prefix. An embedder
+/// that fails, or may not have the text, is logged, and the word branches stand.
 ///
 /// # Errors
 ///
-/// Returns an error when a branch fails or the embedder cannot run.
+/// Returns an error when a branch fails.
 pub fn search(
     backend: &dyn SearchBackend,
     mappings: &[Arc<DocumentMapping>],
@@ -155,9 +156,14 @@ pub fn search(
         counted.push(fuzzy);
     }
     if let Some(embedder) = embedder.filter(|_| !text.is_empty() && have.contains(&Capability::Semantic)) {
-        let vector = embedder.embed(&[embed_text.to_string()])?.pop().unwrap_or_default();
-        let hits = backend.semantic_search(mappings, &vector, embedder.model(), request.filter.as_ref(), k)?;
-        branches.push((options.weights.semantic, hits));
+        match embedder.embed_quick(&[embed_text.to_string()]) {
+            Ok(mut vectors) => {
+                let vector = vectors.pop().unwrap_or_default();
+                let hits = backend.semantic_search(mappings, &vector, embedder.model(), request.filter.as_ref(), k)?;
+                branches.push((options.weights.semantic, hits));
+            }
+            Err(error) => tracing::warn!("a hybrid search goes by words only, as its text was not embedded: {error}"),
+        }
     }
 
     let fused = fuse(branches, mappings, options.quality_boost);
@@ -184,7 +190,7 @@ pub fn semantic_search(
     embed_text: &str,
 ) -> Result<SearchPage, Error> {
     let k = branch_window(request, options);
-    let vector = embedder.embed(&[embed_text.to_string()])?.pop().unwrap_or_default();
+    let vector = embedder.embed_quick(&[embed_text.to_string()])?.pop().unwrap_or_default();
     let hits = backend.semantic_search(mappings, &vector, embedder.model(), request.filter.as_ref(), k)?;
     let total = u64::try_from(hits.len()).unwrap_or(u64::MAX);
     Ok(page_of(

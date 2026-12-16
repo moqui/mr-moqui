@@ -14,7 +14,8 @@ along with this software (see the LICENSE.md file). If not, see
 -->
 <!-- The endpoints, models and feature bindings in effect: the llm-facade conf with the database rows over it. A row
     overrides the conf entry with its id field by field, so saving a conf entry here makes a row that changes only what
-    is set in it. -->
+    is set in it. A worker agent's feature that nothing binds is listed too, with the manager's model, so one can be
+    picked for it. -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Models" default-menu-index="1">
 
@@ -24,8 +25,13 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="../EndpointDetail" parameter-map="{endpointId:llmEndpointId}"/></transition>
     <transition name="createModel"><service-call name="store#moqui.llm.LlmModel"/>
         <default-response url="../ModelDetail" parameter-map="{modelId:modelId}"/></transition>
-    <transition name="storeBinding"><service-call name="store#moqui.llm.LlmFeatureBinding"/>
-        <default-response url="."/></transition>
+    <transition name="storeBinding">
+        <actions>
+            <if condition="!modelId"><return error="true" message="Pick the model to bind to the feature"/></if>
+            <service-call name="store#moqui.llm.LlmFeatureBinding" in-map="{featureId: featureId, modelId: modelId,
+                fallbackModelId: fallbackModelId, reasoningLevel: reasoningLevel, localOnly: localOnly}"/>
+        </actions>
+        <default-response url="."/><error-response url="."/></transition>
     <transition name="deleteBinding"><service-call name="delete#moqui.llm.LlmFeatureBinding"/>
         <default-response url="."/></transition>
 
@@ -121,18 +127,26 @@ along with this software (see the LICENSE.md file). If not, see
         </box-toolbar><box-body>
             <form-list name="BindingList" list="bindingList" transition="storeBinding">
                 <field name="featureId"><default-field title="Feature"><display/></default-field></field>
-                <field name="modelId"><default-field title="Model"><drop-down>
-                    <list-options list="modelList" key="${modelId}" text="${modelId}"/></drop-down></default-field></field>
+                <field name="workers"><default-field title="Workers" tooltip="The worker agents whose model it is"><display/></default-field></field>
+                <field name="modelId">
+                    <conditional-field condition="source === 'unbound'" title="Model"><drop-down>
+                        <option key="" text="${unboundModel}"/>
+                        <list-options list="modelList" key="${modelId}" text="${modelId}"/></drop-down></conditional-field>
+                    <default-field title="Model"><drop-down>
+                        <list-options list="modelList" key="${modelId}" text="${modelId}"/></drop-down></default-field></field>
                 <field name="fallbackModelId"><default-field title="Fallback"><drop-down allow-empty="true">
                     <list-options list="modelList" key="${modelId}" text="${modelId}"/></drop-down></default-field></field>
-                <field name="reasoningLevel"><default-field title="Reasoning"><drop-down>
+                <field name="reasoningLevel">
+                    <conditional-field condition="source === 'unbound'" title="Reasoning"><drop-down allow-empty="true">
+                        <option key="none"/><option key="low"/><option key="medium"/><option key="high"/><option key="max"/></drop-down></conditional-field>
+                    <default-field title="Reasoning"><drop-down>
                     <option key="none"/><option key="low"/><option key="medium"/><option key="high"/><option key="max"/></drop-down></default-field></field>
                 <field name="localOnly"><default-field title="Local Only" tooltip="Only endpoints marked local take this feature's calls, fallbacks included">
                     <drop-down><option key="N" text="No"/><option key="Y" text="Yes"/></drop-down></default-field></field>
-                <field name="resolvedModelId"><default-field title="Resolves To"><display text="${resolvedModelId ?? resolveError ?? ''}"/></default-field></field>
+                <field name="resolvedModelId"><default-field title="Resolves To"><display text="${resolvedModelId ?? resolveError ?? unboundModel ?? ''}"/></default-field></field>
                 <field name="source"><default-field><display/></default-field></field>
                 <field name="submitButton"><default-field title="Save"><submit/></default-field></field>
-                <field name="deleteLink"><default-field title=""><link url="deleteBinding" text="Remove Row" condition="source !== 'conf'"
+                <field name="deleteLink"><default-field title=""><link url="deleteBinding" text="Remove Row" condition="source !== 'conf' &amp;&amp; source !== 'unbound'"
                         confirmation="Remove the database row of this binding? A conf binding of the feature applies again."
                         parameter-map="{featureId:featureId}"/></default-field></field>
             </form-list>

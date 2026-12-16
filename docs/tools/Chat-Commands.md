@@ -120,7 +120,7 @@ comes back ([below](#admin-over-a-mesh)).
 - **The model.** With the agents off or no model that can take a call, one line says no model is reachable. A model
   whose endpoint cannot be reached at call time (a connect error or a timeout, nothing answered) is tried once more on
   its binding's `fallback`, else on a model of an endpoint marked `local="true"` (the same tier first); the run records
-  it (`AgentRun.fellBackFromModelId`, the event `model.fallback`) and keeps to the fallback, with its context window,
+  it ([Assist, On the server](../ai/Assist.md#on-the-server), A fallback is recorded) and keeps to the fallback, with its context window,
   for the rest of the run on that node. A 4xx or 5xx is the model's answer and is not tried elsewhere.
 - **From a bridge** it is an admin command: only inside an unlocked admin session ([below](#admin-over-a-mesh)).
 

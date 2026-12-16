@@ -19,9 +19,9 @@ use std::collections::BTreeMap;
 
 use serde_json::json;
 
-use super::metrics::{group, regressions, summarize, TaskMetrics, TaskOutcome, TaskResult};
+use super::metrics::{group, of_other_models, regressions, summarize, TaskMetrics, TaskOutcome, TaskResult};
 use super::observe::{held_transition, is_error_text, ModelReply, ReplyCall};
-use super::profile::endpoint_answers;
+use super::profile::{endpoint_answers, key_is_there, Profile};
 use super::spec;
 use super::transcript::{drift, normalize, reply_of, Recording};
 use crate::conf::{EndpointConf, ProtocolId};
@@ -393,4 +393,77 @@ fn an_endpoint_that_does_not_answer_is_found_before_the_run() {
         "the fake always answers"
     );
     assert!(endpoint_answers(&EndpointConf::new("x", ProtocolId::ChatCompletions, "localhost")).is_err());
+}
+
+#[test]
+fn an_endpoint_with_no_key_is_found_before_the_run() {
+    let mut endpoint = EndpointConf::new("far", ProtocolId::AnthropicMessages, "https://api.example.com");
+    assert_eq!(
+        key_is_there(&endpoint),
+        Err("endpoint far has no key: set one, or mark it local if it takes none".to_string())
+    );
+    endpoint.local = true;
+    assert_eq!(
+        key_is_there(&endpoint),
+        Ok(()),
+        "a server on the site's own network may take none"
+    );
+    endpoint.local = false;
+    endpoint.headers = vec![("X-Site".to_string(), "main".to_string())];
+    assert!(key_is_there(&endpoint).is_err(), "a header that names no key is none");
+    endpoint.headers = vec![("X-Api-Key".to_string(), "k".to_string())];
+    assert_eq!(key_is_there(&endpoint), Ok(()));
+    endpoint.headers.clear();
+    endpoint.api_key = Some(crate::conf::Secret("k".to_string()));
+    assert_eq!(key_is_there(&endpoint), Ok(()));
+    let near = EndpointConf::new("near", ProtocolId::ChatCompletions, "http://127.0.0.1:1234");
+    assert_eq!(key_is_there(&near), Ok(()));
+}
+
+#[test]
+fn a_profile_is_a_model_or_a_named_mix_of_them() {
+    let one = Profile::parse("claude-sonnet", None).unwrap();
+    assert_eq!(
+        (one.label().as_str(), &one),
+        ("claude-sonnet", &Profile::One("claude-sonnet".to_string()))
+    );
+    let mix = Profile::parse("assist=claude-sonnet, dev-explore=qwen4:high,x=a:b", Some("near")).unwrap();
+    assert_eq!(mix.label(), "mix-near");
+    // its baseline is of these models, under whatever name
+    let mut summary = summarize("mix-near", 1, &[]);
+    summary.mix = mix.mix();
+    assert_eq!(
+        summary.baseline()["mix"],
+        json!({"assist": "claude-sonnet", "dev-explore": "qwen4:high", "x": "a:b"})
+    );
+    assert_eq!(of_other_models(&summary.mix, &summary.baseline()), None);
+    assert_eq!(of_other_models(&one.mix(), &json!({"tasks": {}})), None);
+    let other = Profile::parse("assist=claude-opus", Some("near")).unwrap();
+    let why = of_other_models(&other.mix(), &summary.baseline()).unwrap();
+    assert!(why.contains("claude-opus") && why.contains("--mix-name"), "{why}");
+    let Profile::Mix { models, .. } = mix else { panic!() };
+    let said: Vec<_> = models
+        .iter()
+        .map(|bound| (bound.feature.as_str(), bound.model.as_str(), bound.reasoning))
+        .collect();
+    let high = Some(crate::conf::ReasoningLevel::High);
+    assert_eq!(
+        said,
+        [
+            ("assist", "claude-sonnet", None),
+            ("dev-explore", "qwen4", high),
+            ("x", "a:b", None)
+        ]
+    );
+    for (text, name, says) in [
+        ("assist=a", None, "needs --mix-name"),
+        ("a", Some("x"), "--mix-name goes with"),
+        ("assist=a", Some("../x"), "letters, digits"),
+        ("assist=a,assist=b", Some("x"), "names feature assist twice"),
+        ("assist=a,b", Some("x"), "\"b\" is not feature=model"),
+        ("assist=", Some("x"), "is not feature=model"),
+    ] {
+        let why = Profile::parse(text, name).unwrap_err();
+        assert!(why.contains(says), "{text}: {why}");
+    }
 }

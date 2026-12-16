@@ -1531,11 +1531,14 @@ moqui test tools --agents --llm-profile local-qwen --runs 3 --seed 7   # a model
 moqui test tools --agents --replay runtime/components/base/tools/test/agent/replay   # no model
 moqui test tools --agents --replay runtime/components/base/tools/test/agent/replay-small   # a small model in JSON tool mode
 moqui test tools --agents --llm-profile local-qwen --feature "approval" --db snapshot
+moqui test dev-aide --agents --spec dev --mix-name haiku-judge --llm-profile assist=claude-sonnet,auto-approve=claude-haiku:low
 ```
 
 | Option | |
 |---|---|
-| `--llm-profile model` | The model the agent runs on: a `model` id of the `llm-facade` conf or an `LlmModel` row. The agent's feature (`assist`) is bound to it for the run and put back after. When the model's endpoint does not take a connection the run is skipped, not failed. An unknown id is an error |
+| `--llm-profile model` | The model the agent runs on: a `model` id of the `llm-facade` conf or an `LlmModel` row. The agent's feature (`assist`) is bound to it for the run and put back after. When the model is not there to answer (its endpoint takes no connection, or is reached over https with no key and not marked local; a built-in model is not downloaded or has no engine, the model helper has no GPU of the kind it wants, or it has no room at its settings as the run starts) the run is skipped, not failed. An unknown id is an error |
+| `--llm-profile feature=model[:level],...` | A model for each feature named, an agent's and its [workers'](ai/Assist.md#workers), each at the reasoning level given (the feature's agents run at it whatever their own `reasoningLevel`) or, with none, as they would (an agent's own level, else its feature's, low when that is bound to none), all put back after. The feature of each spec's agent must be one of them, or its tasks fail; a worker's feature left out keeps its binding, or has the manager's model. One model that is not there skips the run. Needs `--mix-name` |
+| `--mix-name name` | The name of the profile of several models: `mix-<name>` in reports, the run directory and the baseline (`baseline-mix-<name>.json`). The baseline keeps the models, and a run of others under the same name is refused before it starts, unless it writes the baseline anew |
 | `--replay dir` | No model: the model replies recorded in `<dir>/<spec>/<task>-<n>.jsonl` (else `<task>-1.jsonl`) are played by the scripted fake provider, with the recorded model's settings, and the tools run live. The replay model makes no side call (`sideCalls` N: no intent hint, the deterministic compaction summary, no schema repair call), since a recording holds only the steps' replies. The directory is a profile's set: `replay/` is the profile `replay`, another `replay-<name>/` (or `<name>/`) the profile `replay-<name>`, with its own baseline; a task the set has no recording of is skipped |
 | `--runs N` | Runs of each task, for pass@1 and pass^N. 1 by default |
 | `--seed S` | Run n sends `seed` S + n - 1 to a Chat Completions model (in the model row's `apiConfigJson`; other protocols take none) |
@@ -1543,6 +1546,12 @@ moqui test tools --agents --llm-profile local-qwen --feature "approval" --db sna
 | `--write-baseline` | Write `test/agent/baseline-<profile>.json` (`baseline-replay.json`, `baseline-replay-small.json` for the replay sets) from this run |
 | `--reasoning level` | A live run's agents at this reasoning level (`none`, `low`, `medium`, `high`, `max`) over their own `reasoningLevel`, put back after; the profile is `<model>-<level>` in reports, the run directory and the baseline's name |
 | `--compare dir` | Runs nothing: the summaries of earlier runs (each a `runtime/log/agent-eval/<run>` directory; the option once for each) side by side, a table for each component with each task's pass@1, mean tokens and mean cost by profile, its rows by role, and each role's and the suite's line at its foot; printed and written to `runtime/log/agent-eval/compare-<stamp>.md` |
+
+What a run changes in the database (the features' bindings, an agent's reasoning level, a model's seed, a quota row
+`AGENT_EVAL_NO_LIMIT`) is put back as it ends, also when it panics and, with `--db existing`, on Ctrl-C or a
+termination signal, its open agent run canceled first. A process that is killed outright leaves them: look at System ›
+LLM › Models, Feature Bindings, and at Runs. The room of each built-in model is asked by itself, so two large ones in one
+mix may each fit and not both: the second's load is then refused, and its calls fail.
 
 `--spec` picks agent spec files by name (without `.agent.js`), `--feature` tasks by name, and `--db` works as for the
 specs. A live profile is a model of the conf, such as the commented `local-qwen` example of `MoquiDefaultConf.xml` (Qwen
@@ -1554,7 +1563,8 @@ Qwen4 35B-A3B on the built-in engine (the `local` endpoint, the catalog's `qwen4
 `runtime/models`; the CUDA helper, `./moq build --ml-helper cuda`, on two 16 GB GPUs): `--llm-profile qwen4`; and
 `qwen4-iq4`, its UD-IQ4_NL file on a Mac with 32 GB (Metal, in the helper every macOS build has; about 20 minutes for
 the tools component's tasks, once each), `qwen4-q3`, its UD-Q3_K_XL there in 2 GB less, and `qwen4-iq3`, ISTA-DASLab's
-GSQ-RCO IQ3_S in 5 GB less; and
+GSQ-RCO IQ3_S in 5 GB less (`qwen4-iq3-128k` is the same with the window Dev Assist asks for; its comment says what the
+built-in model must be set to first); and
 `qwen4-remote`, the same model served by a `moqui-ml-helper serve` on `127.0.0.1:8090`
 ([Ml-Helper, A server on a remote helper](interfaces/Ml-Helper.md#a-server-on-a-remote-helper), with the helper's
 settings). The
@@ -1577,7 +1587,7 @@ the questions, the answer and the screen, and the result with its measures. The 
 summary per component, also written as `summary-<component>.json`: pass@1, pass^k, model and tool calls, wrong calls,
 argument repairs, invented references, held writes against the expectation, the wrong calls' share of the tool calls, prompt, completion and cached tokens, the
 cache-hit ratio, the prompt prefix size, compactions and wall time; the cost of the model calls at the model's prices
-(`LlmCall.cost`, in its currency); and the same pass rates, tokens and cost for each role of the tasks (`nav`, `dev`,
+(`LlmCall.cost`, in its currency), with a worker's calls among its manager's and, when several models answered, the calls, tokens and cost of each; and the same pass rates, tokens and cost for each role of the tasks (`nav`, `dev`,
 `analysis`, [Agent specs](dev/JS-Testkit.md#agent-specs)), so models can be compared by the work they would do.
 
 A transcript is also a recording: `--replay` takes its `model` lines (a line's `raw`, the text a model wrote in JSON tool
