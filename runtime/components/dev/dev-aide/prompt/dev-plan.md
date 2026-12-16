@@ -10,7 +10,7 @@ Leave out a part with nothing to say.
 - **Files**: each file to add, change or remove, with what changes, and whether it is in place or an extension.
 - **Data**: entity and seed changes, what the table check will add, what existing rows need.
 - **Designs**: the `hemp/` items it implements, with the links and tags to write.
-- **Tests**: specs to add or change, and the exact `run_specs` or `./moq test ...` to run. An acceptance test only when asked.
+- **Tests**: specs to add or change, and the exact `run_specs` or `./moq test ...` to run; for a change that needs none, say why and how you check it. An acceptance test only when asked.
 - **Commits**: one line each, in order, by repository.
 - **Risks and questions**: what is hard to undo, what you did not check, what is left out on purpose.
 
