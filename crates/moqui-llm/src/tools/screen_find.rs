@@ -20,7 +20,7 @@
 use std::sync::Arc;
 
 use super::catalog::{Catalog, Entry};
-use super::discover::{query_of, score, Place, Reach};
+use super::discover::{query_of, score, Judge, Place, Reach};
 use super::screen_tool::ScreenBinding;
 use super::ToolPolicy;
 use moqui_core::context::ExecutionContextFactory;
@@ -28,27 +28,15 @@ use moqui_core::screen::index::{screen_index, ScreenIndex};
 
 /// The most screens one search asks for their tools.
 const ASKED: usize = 12;
-/// The most screens named for a tool; past them they are counted.
+/// The most screens named for a tool.
 const PATHS: usize = 3;
 
 /// A tool of screens the user may open.
 pub(super) struct Found {
     pub entry: Entry,
-    /// The screens that have it, at most [`PATHS`], and how many more matched.
+    /// The screens that have it, at most [`PATHS`].
     pub paths: Vec<String>,
-    pub more: usize,
     pub score: i64,
-}
-
-impl Found {
-    /// `/apps/hr/Calendar, /apps/comms/Calendar (+2 more)`.
-    pub fn places(&self) -> String {
-        let more = match self.more {
-            0 => String::new(),
-            more => format!(" (+{more} more)"),
-        };
-        format!("{}{more}", self.paths.join(", "))
-    }
 }
 
 /// Who asks, and where the screens are.
@@ -57,6 +45,18 @@ pub(super) struct Search<'a> {
     pub place: Place<'a>,
     pub policy: &'a ToolPolicy,
     pub role_groups: &'a [String],
+}
+
+impl<'a> Search<'a> {
+    /// The search of the agent `judge` bounds; None for one that may not go to a screen and run the tools it has there.
+    pub fn of(judge: &Judge<'a>, factory: &'a Arc<ExecutionContextFactory>, place: Place<'a>) -> Option<Self> {
+        judge.searches_screens().then_some(Self {
+            factory,
+            place,
+            policy: judge.policy,
+            role_groups: judge.role_groups,
+        })
+    }
 }
 
 impl Search<'_> {
@@ -110,11 +110,7 @@ impl Search<'_> {
                 continue;
             }
             let known = asked.iter().position(|(one, _)| *one == path);
-            let full = at.is_some_and(|at| out[at].paths.len() >= PATHS) || (known.is_none() && asked.len() >= ASKED);
-            if full {
-                if let Some(at) = at {
-                    out[at].more += 1;
-                }
+            if at.is_some_and(|at| out[at].paths.len() >= PATHS) || (known.is_none() && asked.len() >= ASKED) {
                 continue;
             }
             let known = known.unwrap_or_else(|| {
@@ -129,7 +125,6 @@ impl Search<'_> {
                 None => out.push(Found {
                     entry: entry.clone(),
                     paths: vec![path.to_string()],
-                    more: 0,
                     score,
                 }),
             }

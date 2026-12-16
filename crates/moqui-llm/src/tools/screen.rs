@@ -227,13 +227,10 @@ impl AgentTool for ScreenTool {
         } else {
             Some(None)
         };
-        let came_from = path_before(&factory, &conversation_id);
+        let told = (answer.held.is_none())
+            .then(|| told_of(ctx, &factory, &conversation_id, &answer, command.go.is_some()))
+            .flatten();
         keep_state(ctx, &factory, &conversation_id, &answer.state);
-        // the tools of the screen it came to, by a go or by a press that led there
-        let told = (answer.held.is_none() && (command.go.is_some() || came_from.as_deref() != Some(&answer.path)))
-            .then(|| ScreenBinding::new(&answer.path, &answer.parameters))
-            .flatten()
-            .and_then(|page| screen_note::on_go(ctx, &page));
         // the lessons of the screen it went to (plan 7.5): the approved ones and the user's own, wrapped as untrusted
         if command.go.is_some() && answer.held.is_none() {
             add_lessons(ctx, &mut answer.text, &answer.path);
@@ -281,13 +278,24 @@ impl AgentTool for ScreenTool {
     }
 }
 
-/// The path the conversation's screen was on before this call.
-fn path_before(factory: &ExecutionContextFactory, conversation_id: &str) -> Option<String> {
-    let facade = factory.entity()?;
-    crate::run::quietly(|| screen::load_state(&facade, conversation_id))
-        .ok()
+/// The tools of the page an answer came to, by a `go` or since the conversation's screen was on another page before (a press
+/// led there): asked before this answer's state is kept.
+fn told_of(
+    ctx: &TurnContext<'_>,
+    factory: &ExecutionContextFactory,
+    conversation_id: &str,
+    answer: &ScreenAnswer,
+    go: bool,
+) -> Option<screen_note::Told> {
+    let page = ScreenBinding::new(&answer.path, &answer.parameters)?;
+    let before = || {
+        let facade = factory.entity()?;
+        let state = crate::run::quietly(|| screen::load_state(&facade, conversation_id)).ok()??;
+        ScreenBinding::new(&state.path, &state.parameters)
+    };
+    (go || before().as_ref() != Some(&page))
+        .then(|| screen_note::on_go(ctx, &page))
         .flatten()
-        .map(|state| state.path)
 }
 
 /// Keep the session's state for the conversation: a step writes it only while its node holds the run's lease, a
@@ -639,7 +647,9 @@ fn execute(ctx: &mut TurnContext<'_>, factory: &ExecutionContextFactory, view: &
                 answer.ok,
                 &json!({"ok": answer.ok, "path": answer.path, "text": super::format::cut(&answer.text, 2000)}),
             );
+            let mut told = None;
             if let Some(conversation_id) = ctx.screen.as_deref().map(|handle| handle.conversation_id.clone()) {
+                told = told_of(ctx, factory, &conversation_id, &answer, false);
                 keep_state(ctx, factory, &conversation_id, &answer.state);
             }
             if ctx.caps.has(caps::SCREEN_FOLLOW) {
@@ -657,6 +667,7 @@ fn execute(ctx: &mut TurnContext<'_>, factory: &ExecutionContextFactory, view: &
                     json!({"ok": answer.ok, "path": answer.path, "parameters": answer.parameters, "title": answer.title,
                     "approval": if answer.ok { "executed" } else { "failed" }, "approvalId": grant.approval_id}),
                 ),
+                told,
                 ..ToolResult::default()
             })
         }

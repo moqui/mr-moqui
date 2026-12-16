@@ -179,25 +179,17 @@ fn screens_text(ctx: &TurnContext<'_>, facade: &EntityFacade, catalog: &Catalog,
         return String::new();
     };
     let role_groups = ctx.agent.role_groups();
-    if text.is_empty() || !super::discover::Judge::of(ctx, &policy, &role_groups).searches_screens() {
-        return String::new();
-    }
+    let judge = super::discover::Judge::of(ctx, &policy, &role_groups);
     let root = crate::screen::root_screen(&factory);
-    let search = super::screen_find::Search {
-        factory: &factory,
-        place: super::discover::Place {
-            root: &root,
-            top: super::discover::APPS,
-            under: "",
-        },
-        policy: &policy,
-        role_groups: &role_groups,
+    let place = super::discover::Place::apps(&root);
+    let Some(search) = super::screen_find::Search::of(&judge, &factory, place).filter(|_| !text.is_empty()) else {
+        return String::new();
     };
     let lines: Vec<String> = search
         .matching(text, SCREEN_TOOLS)
         .iter()
         .filter(|found| catalog.get(&found.entry.name).is_none())
-        .map(|found| format!("{} has {}", found.places(), found.entry.line()))
+        .map(|found| format!("{} has {}", found.paths.join(", "), found.entry.line()))
         .collect();
     if lines.is_empty() {
         return String::new();

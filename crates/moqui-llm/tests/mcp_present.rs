@@ -161,7 +161,8 @@ impl BrowserSessions for FakeBrowser {
     }
 }
 
-/// Screen sessions whose press of Save is held, as the transition gate holds a write.
+/// Screen sessions whose press of Save is held, as the transition gate holds a write, and whose press of Board leads to
+/// the board.
 struct FakeScreens;
 
 impl ScreenSessions for FakeScreens {
@@ -174,7 +175,8 @@ impl ScreenSessions for FakeScreens {
     }
 
     fn command(&self, _id: &str, owner: &str, command: &ScreenCommand) -> Result<ScreenAnswer, ScreenError> {
-        let path = command.go.clone().unwrap_or_else(|| "/Thing".to_string());
+        let led = (command.press.as_deref() == Some("Board")).then(|| "/Board?wikiPageId=P1".to_string());
+        let path = command.go.clone().or(led).unwrap_or_else(|| "/Thing".to_string());
         let held = (command.press.as_deref() == Some("Save")).then(|| PendingWrite {
             owner: owner.to_string(),
             agent_id: command.agent_id.clone(),
@@ -706,10 +708,15 @@ fn a_screens_tools_run_on_the_page_named_and_each_write_asks() {
     };
     let (_, read) = run("board_read", url_caps());
     assert!(text(&read).contains(r#""result":{"shapes":2}"#), "{read}");
-    // the answer of a go to the screen ends with them, whole each time: the client keeps a context of its own
+    // the answer of a go to the screen, or of a press that leads there, ends with them, whole each time: the client keeps a
+    // context of its own
     let mut session = Json::Null;
-    for _ in 0..2 {
-        let mut arguments = json!({"go": "/Board?wikiPageId=P1"});
+    for steps in [
+        json!({"do": "Board"}),
+        json!({"go": "/Board?wikiPageId=P1"}),
+        json!({"go": "/Board?wikiPageId=P1"}),
+    ] {
+        let mut arguments = steps;
         if !session.is_null() {
             arguments["session"] = session.clone();
         }

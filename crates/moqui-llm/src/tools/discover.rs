@@ -65,7 +65,7 @@ const MAX_LIMIT: usize = 25;
 /// The most characters of a summary.
 pub const SUMMARY_CAP: usize = 1500;
 /// The top of the agent's screens.
-pub(super) const APPS: &str = "/apps";
+const APPS: &str = "/apps";
 /// The tools that use a screen: `screen` opens, fills and presses; `data` reads a screen's list.
 const SCREEN_TOOL: &str = "screen";
 const DATA_TOOL: &str = "data";
@@ -278,16 +278,7 @@ impl AgentTool for Discover {
                 match what {
                     What::Services => {
                         let root = crate::screen::root_screen(&factory);
-                        let search = judge.searches_screens().then(|| Search {
-                            factory: &factory,
-                            place: Place {
-                                root: &root,
-                                top: APPS,
-                                under: "",
-                            },
-                            policy: judge.policy,
-                            role_groups: judge.role_groups,
-                        });
+                        let search = Search::of(&judge, &factory, Place::apps(&root));
                         services_text(&catalog, &judge, dev.as_ref(), search.as_ref(), &text, limit)
                     }
                     What::Rest => rest_text(&catalog, &judge, &text, &under, limit),
@@ -1119,8 +1110,8 @@ pub(super) fn services_text(
                     let line = Found {
                         status: entry_status_for(&found.entry, judge).0,
                         head: found.entry.name.clone(),
-                        title: entry_title(&found.entry),
-                        why: format!("a tool of {}: screen go there first", found.places()),
+                        title: entry_title(&found.entry).trim_end_matches('.').to_string(),
+                        why: format!("a tool of {}: screen go there first", found.paths.join(", ")),
                     };
                     (found.score, line)
                 }),
@@ -1285,7 +1276,16 @@ pub(crate) struct Place<'a> {
     pub under: &'a str,
 }
 
-impl Place<'_> {
+impl<'a> Place<'a> {
+    /// All the agent's screens.
+    pub fn apps(root: &'a str) -> Self {
+        Self {
+            root,
+            top: APPS,
+            under: "",
+        }
+    }
+
     /// Whether `path` is at or below the prefix.
     pub fn within(&self, path: &str) -> bool {
         self.under.is_empty() || path == self.under || path.starts_with(&format!("{}/", self.under))
@@ -1388,12 +1388,9 @@ fn screens_text(
         hits.into_iter().map(|hit| hit.path).collect()
     };
     // a screen whose own tools are what was asked for keeps a place though its title says nothing of it
-    let tools = (kind == Kind::Screens && judge.searches_screens()).then(|| Search {
-        factory,
-        place: Place { ..*place },
-        policy: judge.policy,
-        role_groups: judge.role_groups,
-    });
+    let tools = (kind == Kind::Screens)
+        .then(|| Search::of(judge, factory, Place { ..*place }))
+        .flatten();
     if let Some(tools) = tools.as_ref().filter(|_| !text.is_empty()) {
         for found in tools.matching(text, BETTER_PLACES) {
             for path in found.paths {

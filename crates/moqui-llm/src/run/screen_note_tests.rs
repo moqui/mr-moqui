@@ -509,7 +509,7 @@ fn the_tools_of_other_screens_are_found_by_words_with_where_to_go() {
         &[caps::SCREEN],
     );
     assert!(
-        services.contains("[approval] board_draw — Add shapes.; a tool of /apps/Board: screen go there first"),
+        services.contains("[approval] board_draw — Add shapes; a tool of /apps/Board: screen go there first"),
         "{services}"
     );
 }
