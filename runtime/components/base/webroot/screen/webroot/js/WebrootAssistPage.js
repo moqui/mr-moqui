@@ -24,6 +24,7 @@
     const assist = moqui.assist = moqui.assist || {};
     // the version of what this tab answers, sent with each turn (pageView): 1 reads, points and goes
     const page = assist.page = { version: 1 };
+    // (reader, near the end, is the one answer to "may this go to AI": the outline, the page state of a turn and the fills ask it)
     const T = (text) => (moqui.l10n && typeof moqui.l10n.localize === "function" ? moqui.l10n.localize(String(text)) : String(text));
 
     const MAX_CHARS = 12000;
@@ -44,6 +45,8 @@
     // what is drawn as a card: a part of its own, with the card's title for its name
     const CARD = ".q-card, .m-board-card, .m-record-card";
     const SKIPPED_TAGS = ["SCRIPT", "STYLE", "TEMPLATE", "NOSCRIPT", "LINK", "META", "HEAD", "SOURCE", "TRACK", "WBR", "PARAM", "DATALIST"];
+    // what Quasar puts at the end of the body, or at the end of the dialog it was opened in, away from where it was made
+    const POPUPS = ".q-dialog, .q-menu";
     const FRAMES = ["IFRAME", "FRAME", "OBJECT", "EMBED", "PORTAL", "FENCEDFRAME"];
     // what a person works: shown in a row or an item whose own line has its text
     const CONTROLS = ["link", "button", "checkbox", "radio", "switch", "textbox", "searchbox", "combobox", "spinbutton", "slider", "tab", "menuitem",
@@ -64,6 +67,9 @@
     const SECRET_AUTOCOMPLETE = ["current-password", "new-password", "one-time-code", "cc-number", "cc-csc", "cc-exp", "webauthn"];
     const SECRET_PARTS = ["passwd", "passcode", "cardnumber", "securitycode", "pairingcode", "recoverycode", "singleusecode", "onetimecode"];
     const SECRET_WORDS = /^(otp|totp|cvv\d?|cvc\d?|pin)$/;
+    // a field named code is mostly an ordinary one; in these forms (the account's authenticators, a password's change) it is typed
+    // from an authenticator or a message
+    const CODE_FORMS = /(AuthcFactor|ChangePassword|SecondFactor|ReAuth)/i;
 
     // ---- refs ----
 
@@ -138,6 +144,10 @@
         if (fills.some((token) => SECRET_AUTOCOMPLETE.indexOf(token) >= 0)) return true;
         const drawn = root.getComputedStyle(el).webkitTextSecurity;
         if (drawn && drawn !== "none") return true;
+        if (el.getAttribute("name") === "code") {
+            const form = el.closest("form");
+            if (CODE_FORMS.test([el.id, form && form.id, form && form.getAttribute("name")].join(" ")) || /authenticat|single.use|one.time|verification/i.test(label || page.nameOf(el, "textbox"))) return true;
+        }
         const secrets = assist.secretFields ? assist.secretFields() : null;
         return [el.getAttribute("name"), el.id, el.getAttribute("data-field"), label].some((name) => {
             const words = String(name || "").replace(/([a-z0-9])([A-Z])/g, "$1 $2").toLowerCase().split(/[^a-z0-9]+/).filter((word) => word);
@@ -186,7 +196,7 @@
             if (out.length > limit) return;
             if (node.nodeType === 3) { out += node.data; return; }
             if (node.nodeType !== 1 || SKIPPED_TAGS.indexOf(node.tagName) >= 0) return;
-            if (node.getAttribute("aria-hidden") === "true" || node.classList.contains("q-icon") || page.closed(node)) return;
+            if (node.getAttribute("aria-hidden") === "true" || node.classList.contains("q-icon") || node.matches(POPUPS) || page.closed(node)) return;
             const style = root.getComputedStyle(node);
             const how = drawn(node, style);
             if (!how || (!spoken && offscreen(node.getBoundingClientRect(), style))) return;
@@ -385,6 +395,8 @@
                 if (count === MAX_ELEMENTS + 1) { end(out); out.push({ note: "not read from here on: the page is too large; read a part of it by its ref", seen: false, kids: [] }); }
                 return;
             }
+            // a menu or a dialog opened in another is put in its element; it is read, or left out, as one of its own
+            if (node !== el && node.matches(POPUPS)) return;
             const style = root.getComputedStyle(node);
             const how = drawn(node, style);
             if (!how) return;
@@ -571,7 +583,13 @@
             if (vnode.component) {
                 const instance = vnode.component;
                 const name = instance.type && instance.type.name;
-                if (name === "mDynamicContainer" || name === "mDynamicDialog") out.containers.push({ made: instance, url: instance.proxy.shownUrl, els: elementsOf(instance.subTree) });
+                if (name === "mDynamicContainer" || name === "mDynamicDialog") {
+                    // one that shows nothing yet (a dialog not opened) has no screen to know
+                    const proxy = instance.proxy;
+                    const empty = !proxy.shownUrl && proxy.curComponent === moqui.EmptyComponent;
+                    // the elements of a dialog's component are its button, in the page; its content is a popup's
+                    out.containers.push({ made: instance, url: proxy.shownUrl, empty, dialog: name === "mDynamicDialog", els: elementsOf(instance.subTree) });
+                }
                 visit(instance.subTree, instance);
                 return;
             }
@@ -595,62 +613,73 @@
     const vaultPath = (path) => !!(moqui.isVaultPath && moqui.isVaultPath(path)) || /\/(Vaults?|VaultKey|VaultContacts|RecoveryKeys)(\/|$)/.test(String(path || ""));
     const pagePath = () => String((assist.vm && assist.vm.currentPath) || root.location.pathname || "");
 
-    const POPUPS = ".q-dialog, .q-menu";
     // the areas the root names, those in a dialog (quick create) first
     const reached = () => ((assist.vm && assist.vm.assistReach) || []).map((id) => docOf().getElementById(id)).filter((el) => el)
         .sort((one, other) => (other.closest(POPUPS) ? 1 : 0) - (one.closest(POPUPS) ? 1 : 0));
-    // Why an open dialog or menu is not read, and the screens it is of. Its owner is where it was made: that place must be one
-    // that may be read, and so must all the screens above it.
-    const ofPopup = (el, known, reach, depth) => {
-        const portal = known.portals.find((one) => one.els.some((top) => top === el || el.contains(top) || top.contains(el)));
-        const place = portal && portal.at.isConnected ? portal.at.parentElement || (portal.at.parentNode && portal.at.parentNode.host) : null;
-        if (!place || depth > 8) return { left: "a dialog or a menu that is not known to be the page's", screens: [] };
-        const why = closedIn(place);
-        if (why) return { left: why, screens: [] };
-        // what a secret field offers is as secret as its value
-        const field = place.closest(".q-field");
-        const control = field ? field.querySelector("input, textarea, select") : null;
-        if (control && page.secret(control, page.nameOf(control, "combobox"))) return { left: "the choices of a secret field", screens: [] };
-        const screens = [];
-        for (let at = portal.owner; at; at = at.parent) {
-            const container = known.containers.find((one) => one.made === at);
-            if (container) screens.push(screenPath(container.url));
-        }
-        if (screens.some((path) => !path)) return { left: UNKNOWN, screens: [] };
-        if (screens.some(vaultPath)) return { left: "encrypted content", screens: [] };
-        if (reach.some((area) => holds(area, place))) return { left: "", screens };
-        const over = place.closest(POPUPS);
-        const above = over ? ofPopup(over, known, reach, depth + 1) : { left: "a menu or a dialog of the page's frame", screens: [] };
-        return above.left ? above : { left: "", screens: screens.concat(above.screens) };
-    };
-    // What is open over the page, the last opened first: dialogs and menus, never Assist's or a terminal's own. One that holds an
-    // area the root names (quick create) is read as that.
-    const popups = (known, reach) => Array.from(docOf().querySelectorAll(POPUPS))
-        .filter((el) => !el.parentElement.closest(POPUPS) && !el.matches(OWN) && !el.querySelector(OWN_PARTS) && !reach.some((area) => el.contains(area)) &&
-            drawn(el, root.getComputedStyle(el)) && el.getBoundingClientRect().height > 0).reverse()
-        .map((el) => Object.assign({ el, popup: true }, ofPopup(el, known, reach, 0)));
-    const visible = (el) => el.getClientRects().length > 0;
-    // What Assist may reach of the page: [{el, popup, left, screens}], left why one is not read. The screens loaded in parts of an
-    // area come from the containers in it that show; one whose screen is not known is left out (page.closed), and a whole area
-    // but the page's own canvas needs one that is.
-    page.areas = () => {
+    // The one answer to whether an element may go to AI: for the outline, the pointer, the forms of the page state and the fills.
+    // It is asked of the page as it is now: {why(el), screens(el), reach, known}. why is "" for one that may, else what its place
+    // is left out as. An element is followed to the top of the page, and from a dialog or a menu to the place that was made
+    // in; on the way nothing may be closed, and the way must lead through an area the root names.
+    const OUTSIDE = "a part of the page's frame";
+    page.reader = () => {
         const known = made();
-        unknown = new WeakSet();
         const reach = reached();
+        const sealed = vaultPath(pagePath());
+        unknown = new WeakSet();
         known.containers.forEach((one) => {
             one.path = screenPath(one.url);
-            if (!one.path || vaultPath(one.path)) one.els.forEach((el) => unknown.add(el));
+            if (!one.dialog && !one.empty && (!one.path || vaultPath(one.path))) one.els.forEach((el) => unknown.add(el));
         });
-        const sealed = vaultPath(pagePath());
-        const list = popups(known, reach).map((area) => (sealed ? Object.assign(area, { left: "encrypted content" }) : area))
-            .concat(reach.map((el) => ({ el, popup: !!el.closest(POPUPS), left: closedIn(el), screens: [] })));
+        // its own one, not that of a dialog it was put in
+        const portalOf = (el) => known.portals.find((one) => one.els.some((top) => top === el || el.contains(top)));
+        // the containers that a portal was made in, whose screens it is of
+        const above = (portal) => { const out = []; for (let at = portal.owner; at; at = at.parent) { const one = known.containers.find((other) => other.made === at); if (one && !one.empty) out.push(one); } return out; };
+        const way = (el) => {
+            const screens = [];
+            let named = false, moved = 0;
+            for (let at = el; at;) {
+                const why = page.closed(at);
+                if (why) return { why, screens };
+                if (reach.indexOf(at) >= 0) { named = true; if (sealed && at.id === "m-canvas") return { why: "encrypted content", screens }; }
+                if (!at.matches(POPUPS)) { at = outer(at); continue; }
+                if (named) return { why: "", screens };
+                const portal = portalOf(at);
+                const place = portal && portal.at.isConnected ? portal.at.parentElement || (portal.at.parentNode && portal.at.parentNode.host) : null;
+                if (!place || ++moved > 8) return { why: "a dialog or a menu that is not known to be the page's", screens };
+                if (sealed) return { why: "encrypted content", screens };
+                // what a secret field offers is as secret as its value
+                const field = place.closest(".q-field");
+                const control = field ? field.querySelector("input, textarea, select") : null;
+                if (control && page.secret(control, page.nameOf(control, "combobox"))) return { why: "the choices of a secret field", screens };
+                const containers = above(portal);
+                if (containers.some((one) => !one.path)) return { why: UNKNOWN, screens };
+                if (containers.some((one) => vaultPath(one.path))) return { why: "encrypted content", screens };
+                containers.forEach((one) => screens.push(one.path));
+                at = place;
+            }
+            return { why: named ? "" : OUTSIDE, screens };
+        };
+        return { known, reach, sealed, why: (el) => way(el).why, screens: (el) => way(el).screens };
+    };
+    // the fields kept from AI that the page names, also where none of their values shows
+    page.offNames = () => Array.from(new Set(Array.from(docOf().querySelectorAll("[data-ai-field], [data-ai-name]")).map((el) => el.getAttribute("data-ai-field") || el.getAttribute("data-ai-name"))));
+
+    const visible = (el) => el.getClientRects().length > 0;
+    // What is read of the page: [{el, popup, left, screens}], left why one is not: the open dialogs and menus, the last opened
+    // first (never Assist's or a terminal's own; one that holds an area the root names is read as that), then those areas. The
+    // screens loaded in parts of an area come from the containers in it that show, and a whole area but the page's own canvas
+    // needs one that is known.
+    page.areas = () => {
+        const reader = page.reader();
+        const list = Array.from(docOf().querySelectorAll(POPUPS)).filter((el) => !el.matches(OWN) && !el.querySelector(OWN_PARTS) &&
+            !reader.reach.some((area) => el.contains(area)) && drawn(el, root.getComputedStyle(el)) && el.getBoundingClientRect().height > 0).reverse()
+            .map((el) => ({ el, popup: true, left: reader.why(el), screens: reader.screens(el) }))
+            .concat(reader.reach.map((el) => ({ el, popup: !!el.closest(POPUPS), left: reader.why(el), screens: [] })));
         list.forEach((area) => {
             if (area.left) return;
-            const inIt = known.containers.filter((one) => one.els.some((el) => holds(area.el, el) && visible(el)));
+            const inIt = reader.known.containers.filter((one) => !one.dialog && one.els.some((el) => holds(area.el, el) && visible(el)));
             area.screens = Array.from(new Set(area.screens.concat(inIt.map((one) => one.path).filter((path) => path))));
-            if (area.popup && area.el.closest(POPUPS) === area.el) return;
-            if (area.el.id === "m-canvas") { if (sealed) area.left = "encrypted content"; } else if (!area.screens.length) area.left = UNKNOWN;
-            area.containers = inIt;
+            if (!area.el.matches(POPUPS) && area.el.id !== "m-canvas" && !area.screens.length) area.left = UNKNOWN;
         });
         return list;
     };
@@ -691,8 +720,9 @@
         if (opts.ref) {
             const el = page.elementOf(opts.ref);
             if (!el) return { ok: false, problem: "gone" };
-            const area = areas.find((one) => !one.left && holds(one.el, el));
-            if (!area || closedIn(el)) return { ok: false, problem: "closed" };
+            // the innermost: a menu in a dialog is an area of its own
+            const area = areas.filter((one) => holds(one.el, el)).sort((one, other) => (holds(one.el, other.el) ? 1 : -1))[0];
+            if (!area || area.left || page.reader().why(el)) return { ok: false, problem: "closed" };
             if (!page.shown(el)) return { ok: false, problem: "hidden" };
             long = true;
             screens = area.screens;
@@ -855,7 +885,7 @@
     page.point = (ref, label) => {
         const el = page.elementOf(ref);
         if (!el) return Promise.resolve({ ok: false, problem: "gone" });
-        if (!page.areas().some((area) => !area.left && holds(area.el, el)) || closedIn(el)) return Promise.resolve({ ok: false, problem: "closed" });
+        if (page.reader().why(el)) return Promise.resolve({ ok: false, problem: "closed" });
         if (!page.shown(el) || assist.canvasShown()) return Promise.resolve({ ok: false, problem: "hidden" });
         // on a phone the drawer is over the page: it folds to its bar, as when the agent opens a screen
         if (assist.isPhone() && assist.state.open && !assist.floatOf()) assist.fold();

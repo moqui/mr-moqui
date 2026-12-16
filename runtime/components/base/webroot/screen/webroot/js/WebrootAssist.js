@@ -77,7 +77,8 @@
             letAssistSave: "Let {name} save it", returnEdited: "{name} saves what it proposed; Save the form yourself to keep your edits.", saveAnyway: "{name} saves its values",
             working: "Working", waitingApproval: "Waiting for your approval", waitingAnswer: "Waiting for your answer", waitingHandoff: "Waiting for your save", waitingWorker: "Waiting for a worker agent", waitingCommand: "Waiting for the command to end",
             thought: "Thought", step: "step", steps: "steps", tokens: "tokens", seconds: "s", cost: "cost", conflict: "changed since this was proposed",
-            reviewAgain: "Review again", show: "Show", opened: "{name} opened", filled: "{name} filled", heldUnsaved: "{name} went on, and your page stays here: it has changes you have not saved", noConversations: "No conversations",
+            reviewAgain: "Review again", show: "Show", opened: "{name} opened", filled: "{name} filled", heldUnsaved: "{name} went on, and your page stays here: it has changes you have not saved",
+            editUnsaved: "This page has changes you have not saved. Save or clear them, then choose Edit in screen again.", noConversations: "No conversations",
             searchConversations: "Search conversations", archive: "Archive", restore: "Restore", archived: "Archived", waiting: "Waiting for you", running: "Running", failed: "Failed", recentlyDone: "Recently done",
             open: "Open", answer: "Answer", continueRun: "Continue", stopRun: "Stop", copy: "Copy", image: "Image", unavailable: "Assist is not available",
             empty: "Ask about this page, or tell {name} what to do.", earlier: "Earlier messages", recommended: "recommended", other: "Other",
@@ -140,12 +141,12 @@
             return id;
         },
         // Whether a field of a gathered form is opted out of AI (design-people PE-21): every field of a form in an ai-opt-out section
-        // or screen (aiOffAll), else a name in its aiOff list, or that name with a multi row's _<n>.
+        // or screen (aiOffAll), else a name in its aiOff list, or that name with a multi row's _<n> or a find's _op, _from and the like.
         isAiOff(form, name) {
             if (!form || !name) return false;
             if (form.aiOffAll) return true;
             const text = String(name);
-            return (form.aiOff || []).some((off) => text === off || (text.startsWith(off + "_") && /^\d+$/.test(text.slice(off.length + 1))));
+            return (form.aiOff || []).some((off) => text === off || (text.startsWith(off + "_") && /^(\d+|op|not|ic|from|thru|period|poffset|pdate)$/.test(text.slice(off.length + 1))));
         },
         // Whether the page shows a screen opted out of AI: the drawer then does not dictate.
         pageAiOff(doc) {
@@ -1106,7 +1107,7 @@
                 if (!found.inReach) return { ok: false, reason: "reach" };
                 if (found.aiOffAll) return { ok: false, reason: "aiOff" };
                 if (!field) return { ok: true, form: found, index: found.index, field: "" };
-                if (assist.isSecret(field, secretFields) || assist.isSecret(t.field, secretFields)) return { ok: false, reason: "secret" };
+                if (assist.isSecret(field, secretFields) || assist.isSecret(t.field, secretFields) || (found.secret || []).indexOf(field) >= 0) return { ok: false, reason: "secret" };
                 if (assist.isAiOff(found, field) || assist.isAiOff(found, t.field)) return { ok: false, reason: "aiOff" };
                 const type = (found.types || {})[field];
                 if (type && CLOSED_TYPES.indexOf(String(type).toLowerCase()) >= 0) return { ok: false, reason: "closed" };
@@ -1129,7 +1130,7 @@
                     const original = form.original || {};
                     Object.keys(now).forEach((name) => {
                         if (dirty.length >= caps.maxFormValues) return;
-                        if (META_FIELDS.indexOf(name) >= 0 || assist.isSecret(name, secretFields) || assist.isAiOff(form, name)) return;
+                        if (META_FIELDS.indexOf(name) >= 0 || assist.isSecret(name, secretFields) || (form.secret || []).indexOf(name) >= 0 || assist.isAiOff(form, name)) return;
                         const type = (form.types || {})[name];
                         if (type && CLOSED_TYPES.indexOf(String(type).toLowerCase()) >= 0) return;
                         const text = assist.valueText(now[name]);
@@ -2292,6 +2293,8 @@
         },
         // a decision: approve (with edited arguments), reject with feedback, or edit (Edit in screen: this tab follows the hand-off)
         decide(card, decision, extra) {
+            // the form opens in this page, which holds what the user has not saved: they save or clear that first
+            if (decision === "edit" && assist.page && assist.page.unsaved().length) { S().error = assist.labels.editUnsaved; return Promise.resolve(null); }
             const params = Object.assign({ approvalId: card.approvalId, decision }, extra);
             if (decision === "edit") { params.clientId = assist.clientId; params.contextVersion = S().convo.contextVersion; }
             return assist.busy("approval:" + card.approvalId, assist.call("decide", params, "POST").then((json) => {
@@ -2601,7 +2604,14 @@
             const vm = assist.vm;
             if (!vm) return {};
             const forms = assist.gatherForms();
-            return assist.pageState(vm.screenContext, { title: vm.ScreenTitle, forms: assist.follow.unsaved(forms, assist.secretFields(), assist.limits()),
+            // what is found by is as confidential as what is shown: a parameter or a filter of a field kept from AI stays here
+            const kept = { aiOff: assist.page ? assist.page.offNames() : [] };
+            const open = (values) => Object.fromEntries(Object.entries(values || {}).filter(([name]) => !assist.isAiOff(kept, name)));
+            const context = Object.assign({}, vm.screenContext);
+            context.parameters = open(context.parameters);
+            if (Array.isArray(context.filters)) context.filters = context.filters.map((filter) => Object.assign({}, filter, { parameters: open(filter.parameters) }))
+                .filter((filter) => Object.keys(filter.parameters).length);
+            return assist.pageState(context, { title: vm.ScreenTitle, forms: assist.follow.unsaved(forms, assist.secretFields(), assist.limits()),
                 dialogs: assist.openDialogs() });
         },
         // The registered forms of the page and its open dialogs, in DOM order, as follow.locate and follow.unsaved read them.
@@ -2609,7 +2619,9 @@
             const vm = assist.vm;
             const doc = root.document;
             if (!vm || !doc) return [];
-            const reach = (vm.assistReach || []).map((id) => doc.getElementById(id)).filter((el) => el);
+            // Whether a form may go to AI is told as for the outline of the page, by one function (js/WebrootAssistPage.js): its
+            // place, a dialog's own place too. Without that nothing is in reach.
+            const reader = assist.page ? assist.page.reader() : null;
             const out = [];
             (moqui.screenForms || []).forEach((form) => {
                 const el = form.$refs && form.$refs.qForm ? form.$refs.qForm.$el : form.$el;
@@ -2621,23 +2633,25 @@
                 if (!name) return;
                 const dialogEl = el.closest(".q-dialog");
                 const types = {};
+                const secret = [];
                 el.querySelectorAll("input[name], textarea[name], select[name]").forEach((input) => {
                     const fieldName = input.getAttribute("name");
+                    if (fieldName && reader && assist.page.secret(input) && secret.indexOf(fieldName) < 0) secret.push(fieldName);
                     if (fieldName && !types[fieldName]) types[fieldName] = String(input.type || input.tagName || "").toLowerCase();
                 });
                 const fields = Object.keys(form.fields || {});
                 Object.keys(types).forEach((fieldName) => { if (fields.indexOf(fieldName) < 0) fields.push(fieldName); });
                 // ai-opt-out (the macros' data-ai-opt-out): a form in an opted-out section or screen, and the opted-out fields' names
-                const aiOffAll = !!el.closest("[data-ai-opt-out]");
+                const why = reader ? reader.why(el) : "not known";
+                const aiOffAll = !!why;
                 const aiOff = [];
                 el.querySelectorAll("[data-ai-field]").forEach((box) => {
                     const fieldName = box.getAttribute("data-ai-field");
                     if (fieldName && aiOff.indexOf(fieldName) < 0) aiOff.push(fieldName);
                 });
-                // never Assist's own content, wherever it is (data-assist-self, below)
-                const inReach = !el.closest(SELF) && (reach.some((area) => area.contains(el)) ||
-                    (!!dialogEl && !dialogEl.querySelector("#m-palette, #m-keys-help")));
-                out.push({ name, id: el.id || String(attrs.id || name), dialog: dialogEl ? assist.dialogIdOf(dialogEl) : null, inReach, fields, types, aiOff, aiOffAll,
+                // never Assist's own content, wherever it is (data-assist-self)
+                const inReach = !why || /kept from AI$/.test(why);
+                out.push({ name, id: el.id || String(attrs.id || name), dialog: dialogEl ? assist.dialogIdOf(dialogEl) : null, inReach, fields, types, secret, aiOff, aiOffAll,
                     multi: !!(form.fields && form.fields._isMulti === "true"), kind: type === "mFormLink" ? "link" : type === "mFormList" ? "list" : "form",
                     values: form.fields || {}, original: form.fieldsOriginal || {}, action: form.action || attrs.action || "", vm: form, el });
             });
@@ -2735,7 +2749,14 @@
                 // what the user typed and did not save is never thrown away: the page stays, and a chip leads there
                 const held = !event.agreed && !!assist.page && assist.page.unsaved().length > 0;
                 S().convo.followHeld = held;
-                if (held) { assist.addChip(S().convo, event); S().announce = labels.heldUnsaved; return null; }
+                if (held) {
+                    assist.addChip(S().convo, event);
+                    S().announce = labels.heldUnsaved;
+                    // a hand-off's form is not filled then: the run is told so and goes on, rather than wait for a save
+                    const handoff = p.handoffId ? S().convo.handoffs[p.handoffId] : null;
+                    if (handoff) { S().error = assist.labels.editUnsaved; assist.abandonHandoff(handoff, "their page holds other changes they have not saved, so the form was not opened or filled"); }
+                    return null;
+                }
                 assist.agentNav = true;
                 assist.agentNavAt = Date.now();
                 try { vm.setUrl(checked.url); } finally { assist.agentNav = false; }

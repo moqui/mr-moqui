@@ -12,7 +12,7 @@ browser.runInPage({
 browser.runInPage({
     styles: ["/libs/quasar/quasar.prod.css", "/css/WebrootVue.qvt.css"],
     scripts: ["/libs/vue/vue.global.prod.js", "/libs/quasar/quasar.umd.prod.js", "/js/MoquiLib.js", "/js/MoquiL10n.js", "/js/WebrootFloats.js", "/js/WebrootAssist.js",
-        "/js/WebrootVue.qvt.js", "/libs/marked/marked.umd.min.js"],
+        "/js/WebrootAssistPage.js", "/js/WebrootVue.qvt.js", "/libs/marked/marked.umd.min.js"],
     test: "/files/component/webroot/test/client/pages/WebrootAssist.float.page.js",
 })
 

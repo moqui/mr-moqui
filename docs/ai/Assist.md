@@ -119,8 +119,10 @@ statements, review text. It goes on a form field (`form-single` and `form-list`)
   data-ai-field="<name>"` and wrap a section or screen in `<div class="m-ai-opt-out" data-ai-opt-out="section|screen">`
   (`display: contents`). `m-rich-text` offers no text actions inside one (or with its `ai-opt-out` prop, for a `.qvue`
   screen), the drawer leaves those fields out of `forms` and never fills them (`follow.locate` answers `aiOff`), and
-  it does not dictate while a screen opted out is on the page. [The outline of the page](#the-users-page) names their
-  place and reads nothing of them.
+  it does not dictate while a screen opted out is on the page. One function says whether an element may go to AI
+  (`moqui.assist.page.reader`), for the forms of the page state, the fills and [the outline of the page](#the-users-page)
+  alike. It follows a dialog or a menu to the place it was made in. The find field of an opted-out column is marked too, and
+  the page state leaves out the parameters and filters of its name.
 
 **Secrets shown once** (an access token, an app password, single-use codes, a pairing code, the key of an authenticator)
 are opted out too, as whoever reads one can sign in with it. The framework's: the codes of a user account and its
@@ -1169,7 +1171,8 @@ began, so:
 3. When the user navigates in the owner tab (the URL listener, not a navigation the agent caused) or opens a page
    with a conversation in the drawer, the tab raises its `contextVersion` and posts `context` with the page state.
    An agent's navigation never throws away what the user typed and has not saved: the page stays, a chip in the drawer
-   leads to where the agent went, and the events for that other page are not applied. The next message or navigation of the
+   leads to where the agent went, and the events for that other page are not applied. Edit in screen is not begun then, and
+   the drawer says why; a hand-off that had begun is given back, and the model reads that the form was not filled. The next message or navigation of the
    user's ends that. What Assist filled does not count.
 4. The tab applies a `ui.*` event only when `payload.clientId` is its own, follow is on, `payload.contextVersion`
    equals its own, the event is past its applied sequence and no load is running; it never applies `ui.*` events on a
@@ -1237,7 +1240,8 @@ title: List
 **Never read**, and only named as left out: Assist itself and terminals (`data-assist-self`), what is
 [opted out of AI](#ai-opt-out) (encrypted chat rooms, view-once messages, vaults and secrets shown once among it), the vault
 screens (`vault@screen-names`), frames, and secret fields: passwords, codes and cards by their type, their `autocomplete` or
-their masked text, and fields with a secret name or label (`bootstrap.secretFields`). What the page does not show is not
+their masked text, and fields with a secret name or label (`bootstrap.secretFields`). A field named `code` is one in the
+forms of authenticators and of a password's change, and elsewhere an ordinary field. What the page does not show is not
 read and not named. **What cannot be told to be safe is left out too**:
 
 - A dialog, a menu or the choices of a select stand at the end of the document, away from the place they were made in. That

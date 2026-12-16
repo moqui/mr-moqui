@@ -366,3 +366,104 @@ feature("a pointer does not move the page while the user works on it", {
         busy == { scrolling: "busy", marks: 0, typing: "busy", stayed: true }
     },
 })
+
+// A screen of the test's own in the place of the page's, so that its dialogs and menus are the page's: what is kept from AI is
+// kept from the outline and from the state of the page that goes with each turn alike.
+feature("what is kept from AI is in neither the outline nor the page's state, in a dialog or a menu of its place too", {
+    expect() {
+        const kept = page.evaluate(() => {
+            const assist = moqui.assist, vm = assist.vm
+            const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+            const form = (name, field) => '<m-form name="' + name + '" id="' + name + '" action="x" :fields-initial="{' + field + ": ''}" + '" v-slot:default="f"><input name="' + field + '" id="' + name + "_" + field +
+                '" aria-label="' + field + '" v-model="f.fields.' + field + '"></m-form>'
+            const screen = Vue.markRaw({ name: "ApScreen", data: () => ({ own: false, plain: false, marked: false, v: null, w: null }), mounted() { window.ap = this }, template: '<div>' +
+                '<div data-ai-opt-out="section"><q-dialog v-model="own"><q-card>SEEN-NOT' + form("Withdraw", "reason") + '</q-card></q-dialog></div>' +
+                '<q-dialog v-model="marked" data-ai-opt-out="section"><q-card>SEEN-NOT</q-card></q-dialog>' +
+                '<q-dialog v-model="plain"><q-card><p>Plain dialog</p>' + form("Plain", "subject") +
+                    '<div data-ai-opt-out="field" data-ai-field="grade"><q-select ref="off" v-model="v" :options="[\'SEEN-NOT 1\', \'SEEN-NOT 2\']" label="Grade"></q-select></div>' +
+                    '<q-select ref="on" v-model="w" :options="[\'Fine 1\', \'Fine 2\']" label="Okay"></q-select></q-card></q-dialog>' +
+                '<m-dynamic-dialog id="ApDynamic" url="/apps/gallery/Detail" button-text="Look at it" title="Look"></m-dynamic-dialog>' +
+                '<div data-ai-name="pay">Pay</div>' + form("ChangePassword", "code") + form("Country", "code") + '</div>' })
+            const level = vm.activeSubscreens[vm.currentPathList.length - 1], before = level.activeComponent, parameters = vm.currentParameters
+            const text = () => read().text
+            const state = () => JSON.stringify(assist.currentPageState())
+            const out = {}
+            level.activeComponent = screen
+            level.useKey++
+            vm.currentParameters = { pay: "SEEN-NOT", pay_op: "SEEN-NOT", country: "CA" }
+            return wait(150).then(() => {
+                const type = (name, field, value) => { moqui.screenForms.find((one) => (one.$attrs.id || "") === name).fields[field] = value }
+                out.button = /button "Look at it"/.test(text())
+                type("ChangePassword", "code", "SEEN-NOT")
+                type("Country", "code", "CA-7")
+                return wait(50).then(() => {
+                    out.codes = [/left out: field "code", a secret/.test(text()), /textbox "code" value="CA-7"/.test(text())]
+                    out.parameters = assist.currentPageState().parameters
+                    out.state = state()
+                    out.fill = ["ChangePassword", "Country"].map((name) => assist.follow.locate({ scope: "page", form: name, field: "code" }, assist.gatherForms(), assist.secretFields()).reason || "ok")
+                    ap.own = true
+                    return wait(450)
+                }).then(() => {
+                    type("Withdraw", "reason", "SEEN-NOT")
+                    return wait(50)
+                }).then(() => {
+                    out.own = [document.querySelector(".q-dialog").innerText.includes("SEEN-NOT"), text().includes("SEEN-NOT"), state().includes("SEEN-NOT")]
+                    out.ownFill = assist.follow.locate({ scope: "dialog", form: "Withdraw", field: "reason" }, assist.gatherForms(), assist.secretFields()).reason
+                    ap.own = false
+                    ap.marked = true
+                    return wait(450)
+                }).then(() => {
+                    out.marked = text().includes("SEEN-NOT")
+                    ap.marked = false
+                    ap.plain = true
+                    return wait(450)
+                }).then(() => {
+                    type("Plain", "subject", "for all")
+                    return wait(50)
+                }).then(() => {
+                    out.plain = [/Plain dialog/.test(text()), state().includes("for all")]
+                    ap.$refs.off.showPopup()
+                    return wait(350)
+                }).then(() => {
+                    out.off = [document.querySelectorAll(".q-menu .q-item").length, text().includes("SEEN-NOT")]
+                    ap.$refs.off.hidePopup()
+                    return wait(350)
+                }).then(() => { ap.$refs.on.showPopup(); return wait(350) }).then(() => {
+                    out.on = /option "Fine 2"/.test(text())
+                    // an edit in the screen is not begun over what the user typed, and one that began is given back to the run
+                    const call = assist.call, made = []
+                    assist.call = (name, params) => { made.push(name + " " + (params.abandoned ? "abandoned" : params.decision)); return Promise.resolve({}) }
+                    const convo = assist.state.convo
+                    return assist.decide({ approvalId: "A1" }, "edit").then(() => {
+                        out.edit = [made.length, /not saved/.test(assist.state.error)]
+                        convo.handoffs.H1 = { handoffId: "H1", status: "watching" }
+                        assist.applyFollow({ type: "ui.navigate", payload: { path: "/apps/gallery/Detail", handoffId: "H1" } })
+                        out.handoff = made
+                        assist.call = call
+                        delete convo.handoffs.H1
+                        Object.assign(assist.state, { error: "" })
+                        Object.assign(convo, { chips: [], followHeld: false })
+                        level.activeComponent = before
+                        level.useKey++
+                        vm.currentParameters = parameters
+                        return out
+                    })
+                })
+            })
+        })
+        kept.button
+        kept.codes == [true, true]
+        kept.parameters == { country: "CA" }
+        !kept.state.includes("SEEN-NOT")
+        kept.state.includes("CA-7")
+        kept.fill == ["secret", "ok"]
+        kept.own == [true, false, false]
+        kept.ownFill == "aiOff"
+        !kept.marked
+        kept.plain == [true, true]
+        kept.off == [2, false]
+        kept.on
+        kept.edit == [0, true]
+        kept.handoff == ["submitted abandoned"]
+    },
+})
