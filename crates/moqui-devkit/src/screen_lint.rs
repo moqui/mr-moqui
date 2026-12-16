@@ -973,6 +973,12 @@ fn scan_transition_reads(root: &MNode, file: &mut FileReport) {
         let name = transition.attribute("name").unwrap_or_default();
         let mut calls = Vec::new();
         collect_named(&transition, "service-call", &mut calls);
+        let mut scripts = Vec::new();
+        collect_named(&transition, "script", &mut scripts);
+        let mut entity_writes = Vec::new();
+        for element in ENTITY_WRITES {
+            collect_named(&transition, element, &mut entity_writes);
+        }
         let has_actions = !calls.is_empty() || transition.first_named("actions").is_some();
         let read_only = transition.attribute_is("read-only", "true")
             || transition
@@ -981,24 +987,61 @@ fn scan_transition_reads(root: &MNode, file: &mut FileReport) {
         if has_actions && !read_only {
             writes.insert(name.to_string());
         }
-        if let [call] = calls.as_slice() {
-            let service = call.attribute("name").unwrap_or_default();
-            let verb = service_verb(&service);
-            if read_only && WRITING_VERBS.contains(&verb) {
-                file.transition_reads.push((
-                    transition.line(),
-                    format!(
-                        "transition {name} is read-only (read-only=\"true\" or method=\"get\") but its service {service} \
-                         writes: a GET with its parameters on the URL, which a link or another site may start, runs it"
-                    ),
-                ));
-            }
+        if !read_only {
+            continue;
+        }
+        // the services it calls: its service-call elements and the literal names of its scripts' service calls (a name
+        // built at run time is not resolved)
+        let mut services: Vec<String> = calls
+            .iter()
+            .map(|call| call.attribute("name").unwrap_or_default())
+            .collect();
+        for script in &scripts {
+            let text = script.text().unwrap_or_default();
+            services.extend(SCRIPT_SERVICE.captures_iter(&text).map(|found| found[1].to_string()));
+        }
+        // an entity write always writes; a service by its verb, when it is the transition's only one
+        let write = entity_writes
+            .first()
+            .map(|element| {
+                let entity = element
+                    .attribute("value-field")
+                    .or_else(|| element.attribute("entity-name"))
+                    .unwrap_or_default();
+                format!("its {} {entity}", element.name())
+            })
+            .or_else(|| match services.as_slice() {
+                [service] if WRITING_VERBS.contains(&service_verb(service)) => Some(format!("its service {service}")),
+                _ => None,
+            });
+        if let Some(write) = write {
+            file.transition_reads.push((
+                transition.line(),
+                format!(
+                    "transition {name} is read-only (read-only=\"true\" or method=\"get\") but {write} writes: a GET \
+                     with its parameters on the URL, which a link or another site may start, runs it"
+                ),
+            ));
         }
     }
     if !writes.is_empty() {
         scan_write_anchors(root, &writes, file);
     }
 }
+
+/// The action elements that write an entity row.
+const ENTITY_WRITES: [&str; 4] = [
+    "entity-create",
+    "entity-update",
+    "entity-delete",
+    "entity-delete-by-condition",
+];
+
+/// A script's service call with a literal name: `ec.service.sync().name("a.b.Services.update#Thing")`.
+static SCRIPT_SERVICE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+    regex::Regex::new(r#"service\s*\.\s*(?:sync|async)\(\s*\)\s*\.\s*name\(\s*['"]([\w.#]+)['"]\s*\)"#)
+        .expect("the script service pattern")
+});
 
 /// Each `link` under `node` of link-type `anchor` or `anchor-button` to one of `writes`, this file's transitions with
 /// actions that are not read-only.
