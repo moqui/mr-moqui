@@ -93,6 +93,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <field name="priceInput"><default-field title="In /M"><display/></default-field></field>
                 <field name="priceOutput"><default-field title="Out /M"><display/></default-field></field>
                 <field name="usable"><default-field><display/></default-field></field>
+                <field name="autoApprove"><default-field title="Auto-approve" tooltip="Whether it passed the evaluation of Auto-approve with the policy as it is now. One that did not may not judge there: each write asks"><display/></default-field></field>
                 <field name="source"><default-field><display/></default-field></field>
             </form-list>
         </box-body></container-box>

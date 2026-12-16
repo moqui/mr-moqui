@@ -234,6 +234,10 @@ fn the_llm_tables_the_registry_the_usage_and_the_screens_on_postgres() {
             .unwrap();
         assert_eq!(gate_model.get("usable").map(to_plain_string).as_deref(), Some("yes"));
         assert_eq!(
+            gate_model.get("autoApprove").map(to_plain_string).as_deref(),
+            Some("not evaluated")
+        );
+        assert_eq!(
             gate_model.get("source").map(to_plain_string).as_deref(),
             Some("database")
         );

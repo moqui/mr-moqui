@@ -36,6 +36,8 @@ mod coverage;
 mod fixture;
 #[cfg(feature = "embedded-postgres")]
 mod interrupt;
+#[cfg(all(feature = "llm", feature = "embedded-postgres"))]
+mod judge;
 pub(crate) mod report;
 #[cfg(feature = "embedded-postgres")]
 mod serve;
@@ -104,6 +106,7 @@ pub struct TestArgs {
     pub acceptance: bool,
     /// `--workers N`: run the specs in N child processes, each on its own copy of the `--db snapshot` database.
     pub workers: usize,
+    pub workers_explicit: bool,
     /// `--results-json file`: write the results here as JSON, for the parent of a worker.
     pub results_json: Option<PathBuf>,
     pub db: DbMode,
@@ -118,6 +121,12 @@ pub struct TestArgs {
     pub coverage_report: Option<PathBuf>,
     /// `--agents`: run the agent evaluation tasks of `test/agent/*.agent.js` instead of the specs.
     pub agents: bool,
+    /// `--auto-approve`: with `--agents`, evaluate the model that judges in Auto-approve instead of the agents.
+    pub auto_approve: bool,
+    /// `--kind name`: only the cases of this kind.
+    pub kind: Option<String>,
+    /// `--tuning`: only the cases the policy may be tuned on, none of those held out.
+    pub tuning: bool,
     /// `--llm-profile model`: the model the agents run on.
     pub llm_profile: Option<String>,
     /// `--replay dir`: the recorded model replies to play instead of a model.
@@ -150,6 +159,7 @@ pub fn parse_test_args(args: &[String]) -> Result<TestArgs, Error> {
         feature: None,
         acceptance: false,
         workers: 1,
+        workers_explicit: false,
         results_json: None,
         db: DbMode::Fresh,
         db_explicit: false,
@@ -159,6 +169,9 @@ pub fn parse_test_args(args: &[String]) -> Result<TestArgs, Error> {
         coverage: false,
         coverage_report: None,
         agents: false,
+        auto_approve: false,
+        kind: None,
+        tuning: false,
         llm_profile: None,
         replay: None,
         runs: 1,
@@ -193,6 +206,7 @@ pub fn parse_test_args(args: &[String]) -> Result<TestArgs, Error> {
                     .ok()
                     .filter(|workers| *workers > 0)
                     .ok_or_else(|| Error::new("--workers is a whole number of at least 1"))?;
+                parsed.workers_explicit = true;
             }
             "--results-json" => parsed.results_json = Some(PathBuf::from(value("--results-json")?)),
             "--db" => {
@@ -208,6 +222,9 @@ pub fn parse_test_args(args: &[String]) -> Result<TestArgs, Error> {
                 parsed.coverage_report = Some(PathBuf::from(value("--coverage-report")?));
             }
             "--agents" => parsed.agents = true,
+            "--auto-approve" => parsed.auto_approve = true,
+            "--kind" => parsed.kind = Some(value("--kind")?),
+            "--tuning" => parsed.tuning = true,
             "--skills" => parsed.skills = true,
             "--llm-profile" => parsed.llm_profile = Some(value("--llm-profile")?),
             "--replay" => parsed.replay = Some(PathBuf::from(value("--replay")?)),
@@ -741,9 +758,18 @@ pub fn dispatch_test(args: &[String]) -> Result<(), Error> {
             "moqui test --skills: this build has no agents (the llm feature)",
         ));
     }
+    if !(args.agents && args.auto_approve) && (args.auto_approve || args.kind.is_some() || args.tuning) {
+        return Err(Error::new(
+            "--auto-approve goes with --agents, and --kind and --tuning with both\nRun 'moqui help test' for details.",
+        ));
+    }
     if args.agents {
         if args.db == DbMode::None {
             return Err(Error::new("--agents needs a database; it does not go with --db none"));
+        }
+        #[cfg(all(feature = "llm", feature = "embedded-postgres"))]
+        if args.auto_approve {
+            return judge::dispatch(&args, &runtime, &framework);
         }
         #[cfg(all(feature = "llm", feature = "embedded-postgres"))]
         return agents::dispatch(&args, &runtime, &framework);

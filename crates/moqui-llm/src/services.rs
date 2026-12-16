@@ -25,6 +25,7 @@ use moqui_lib::object::{is_empty, to_plain_string, Value};
 
 use moqui_db::sql::Condition;
 
+use super::approval::auto::{judge, passed, shown};
 use super::conf::{mask_secret, ReasoningLevel};
 use super::images;
 use super::provider::{self, CallOptions, Finish, Message, ModelRequest, Recorder, ToolSpec};
@@ -155,6 +156,7 @@ fn get_effective_config(_parameters: &Parameters, facade: &EntityFacade) -> Out 
         return Ok(BTreeMap::new());
     };
     let registry = llm.registry(facade);
+    let judges = judges(&registry);
     let endpoint_list = registry
         .endpoints
         .values()
@@ -214,6 +216,7 @@ fn get_effective_config(_parameters: &Parameters, facade: &EntityFacade) -> Out 
                         Err(unusable) => unusable.reason,
                     }),
                 ),
+                ("autoApprove", opt(judges.says.get(&conf.id))),
             ])
         })
         .collect();
@@ -252,6 +255,7 @@ fn get_effective_config(_parameters: &Parameters, facade: &EntityFacade) -> Out 
         .problems
         .iter()
         .chain(registry.problems.iter())
+        .chain(judges.problem.iter())
         .map(Value::string)
         .collect();
     let limits = &conf.limits;
@@ -284,6 +288,44 @@ fn get_effective_config(_parameters: &Parameters, facade: &EntityFacade) -> Out 
             ]),
         ),
     ]))
+}
+
+/// What the evaluation of Auto-approve says of each model ([`passed`]), and why the one bound to judge may not.
+#[derive(Default)]
+struct Judges {
+    says: BTreeMap<String, String>,
+    problem: Option<String>,
+}
+
+fn judges(registry: &registry::Registry) -> Judges {
+    let read = ExecutionContext::with_current(|ec| {
+        let policy = shown::policy(ec.factory()).ok()?;
+        Some((passed::outcomes(ec.factory()), passed::version(&policy)))
+    });
+    let Some((outcomes, version)) = read.flatten() else {
+        return Judges::default();
+    };
+    let judge = |model_id: &str| {
+        let model = &registry.models.get(model_id)?.conf;
+        let protocol = registry.endpoints.get(&model.endpoint)?.conf.protocol;
+        Some(passed::Judge {
+            id: &model.id,
+            endpoint: &model.endpoint,
+            name: &model.name,
+            protocol,
+        })
+    };
+    let says = registry
+        .models
+        .keys()
+        .filter_map(|id| Some((id.clone(), passed::says(&outcomes, judge(id)?, &version))))
+        .collect();
+    let problem = registry.bindings.get(judge::FEATURE).and_then(|binding| {
+        let bound = judge(&binding.conf.model)?;
+        let why = passed::check(&outcomes, bound, binding.conf.reasoning, &version).err()?;
+        Some(format!("feature {}: {why}; every write asks", judge::FEATURE))
+    });
+    Judges { says, problem }
 }
 
 /// The target of `modelId` (or of `endpointId`'s first model), or an error message and `None`.
