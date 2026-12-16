@@ -2476,11 +2476,17 @@ Assist2.md AS30): each is a lazy tool `agent__<id>` (`crates/moqui-llm/src/tools
 ### AI tasks and AI fields
 
 - **`org.moqui.agent.AiTaskServices`**: `run#Summarize` (`summary`), `run#Classify` (`label`, `labelList` with
-  `multiple`), `run#Extract` (`valueMap` from `fieldMap` or `schema`), `run#Translate`, `run#Generate`, and `run#AiTask`
+  `multiple`), `run#Extract` (`valueMap` from `fieldMap` or `schema`; of a `text`, or of a file), `run#Translate`, `run#Generate`, and `run#AiTask`
   by `taskType` with an `input` map; each is one structured completion (`LlmFacade::complete` with the task's JSON
   schema) on the task's feature (`summarize`, `classify`, …) when bound, else `assist`, with the caller's text wrapped as
   untrusted; `list#AiTaskTypes` is the registry. A component adds a task with `<ai-task name service feature
   description>` in its `llm-facade` conf, the service an implementation of `prepare#AiTask` (system, prompt, schema).
+- **A file to fields**: `run#Extract` and `ec.llm.extract` read an image or a PDF (`crates/moqui-llm/src/task_file.rs`): a
+  receipt, an invoice, a scan. It is a file of Files (`driveId`, `path`), opened as the caller, so one they may not see is
+  not found, or an uploaded file; never a location. 20 MB and five pages at most. A PDF gives its text, and a picture of
+  each page that has none, or of each page that `pages` names. The picture is kept nowhere: the content log has its type,
+  size and hash. A model that reads no images gives an error that says so. With `async=true` only a file of Files is taken.
+  The example is in [JS-Core-API](../dev/JS-Core-API.md#ecllm).
 - **Transactions**: a model call is never made inside a transaction. The task services take none of their own
   (`transaction="ignore"`), and a synchronous task (and `propose#AiFieldValue`, `ec.llm.complete`, `ec.llm.summarize`
   and the rest) called while the caller has one open is refused, unless `allowInTransaction=true`: the transaction is
@@ -2491,7 +2497,7 @@ Assist2.md AS30): each is a lazy tool `agent__<id>` (`crates/moqui-llm/src/tools
   inbox message and, with `webhookUrl` (https, public addresses only), a POST of `{taskId, taskType, state, output |
   error}`.
 - **`ec.llm`**: `summarize(text, {maxWords, allowInTransaction})`, `classify(text, labels, {allowInTransaction})`,
-  `extract(text, fields, {allowInTransaction})`, `startRun(agentId, text)` (a job-surface run as the current user,
+  `extract(text, fields, {file, pages, allowInTransaction})`, `startRun(agentId, text)` (a job-surface run as the current user,
   which needs `AgentUse` and `AgentAdmin`, as `start#AgentRun` does).
 - **`propose#AiFieldValue`** (entityName, the key as `pk` or `recordId`, fieldName, instructions): the `ai-field`
   feature's model (else `assist`) proposes `proposedValue` with a `reason`; nothing is written. `mode=approval` ("Update

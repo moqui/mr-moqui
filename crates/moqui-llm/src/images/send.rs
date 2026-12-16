@@ -259,6 +259,46 @@ pub fn resolve(
     Ok((pictures, lost))
 }
 
+/// Pictures that go with one request and are kept nowhere, each with its name, scaled for `target`: what its message names
+/// ([`ImageRef`]s of no stored image) and the bytes.
+///
+/// # Errors
+///
+/// The model does not see, there are too many, or one is no image the server reads.
+pub fn inline(target: &Target, images: &[(String, Arc<[u8]>)]) -> Result<(Vec<ImageRef>, Pictures), Error> {
+    if !target.sees_images() {
+        return Err(Error::new(format!(
+            "the model {} does not read images: use one that does, or have an administrator turn on its vision capability \
+             (System > LLM > Models)",
+            target.model.id
+        )));
+    }
+    let side = side_of(target.model.behavior.image_max_side);
+    let (mut named, mut pictures) = (Vec::new(), Pictures::default());
+    for (index, (name, bytes)) in images.iter().enumerate() {
+        let made = moqui_core::service::model_image::render(bytes, side)
+            .map_err(|error| Error::new(format!("{name} cannot be shown to a model: {error}")))?;
+        let image = ImageRef {
+            artifact_id: (index + 1).to_string(),
+            part_seq: 1,
+            name: crate::prompt::one_line(name, 200),
+            media_type: made.media_type.to_string(),
+            width: made.width,
+            height: made.height,
+            size: made.bytes.len() as u64,
+            sha256: moqui_core::resource::blob::blob_id(&made.bytes),
+            gone: None,
+        };
+        pictures.show(&image, Picture::new(made.media_type, &made.bytes));
+        named.push(image);
+    }
+    let all: Vec<&ImageRef> = named.iter().collect();
+    if Limits::of(target).newest_that_fit(&all) < all.len() {
+        return Err(Error::new("the pictures are too large together for one request"));
+    }
+    Ok((named, pictures))
+}
+
 /// A request's body for the content log: each inline file as its type, size and SHA-256 (the [`ImageRef`]'s own when it
 /// was sent at its stored size), never its bytes.
 pub fn logged(body: &Json) -> Json {

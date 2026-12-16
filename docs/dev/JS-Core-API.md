@@ -1337,8 +1337,30 @@ call to the time the transaction has left.
 | `embed(texts, options)` | One vector per text, in the order of `texts` (a list, or one string), from the model's `/v1/embeddings`: `{model, feature, allowInTransaction}` gives `{vectors, dimension, modelId, modelName}`. The model is `model`, else the binding of `feature`. A text that is blank, or not a string or a number, throws, naming its index. An empty list returns no vectors and does not call the model. A call that cannot embed throws |
 | `summarize(text, options)` | A summary; `options` `{maxWords, allowInTransaction}` |
 | `classify(text, labels, options)` | One of the labels; `options` `{allowInTransaction}` |
-| `extract(text, fields, options)` | A value for each field of `{name: description}`; `options` `{allowInTransaction}` |
+| `extract(text, fields, options)` | A value for each field of `{name: description}`, from the text, or from `file`: an image or a PDF (a receipt, an invoice, a scan); `options` `{file, pages, allowInTransaction}`. See below |
 | `startRun(agentId, text)` | Starts a background agent run as the current user; its run id |
+
+**`extract` with a file.** `file` is one of these, at most 20 MB:
+
+- `{driveId, path}` of a file in Files, opened as the current user: one they may not see is not found;
+- an uploaded file (`ec.web.parameters.receipt`);
+- bytes (a `Uint8Array`) that the code read itself, with its own check of who may see them.
+
+A location is refused, since nothing would check whose file it is. Give `text` too for what goes with the file, or null. A
+PDF's first five pages are read, or those of `pages` (`"2"`, `"1-3"`, five at most): their text, and as a picture each page
+with no text of its own. Pages that you name are all pictures too. An image, or such a page, needs a model that reads images:
+bind the `extract` feature to one, else the call throws and says so. What is written in a picture is data and never an
+instruction: the answer is the fields asked for and nothing else. Check it as you would check typing: a field that cannot
+be read is `""`, and a digit may be read wrong, so show the values in a form and let the user save it.
+
+```js
+// a transition that fills an expense from the receipt just uploaded; begin-transaction="false", since a model answers
+const read = ec.llm.extract(null, {
+    vendor: "The seller's name", date: "The date of the purchase, as yyyy-MM-dd",
+    total: "The total paid, digits with a decimal point", currency: "The currency's ISO code"
+}, { file: ec.web.parameters.receipt })
+ec.web.sendJsonResponse({ vendor: read.vendor, date: read.date, total: read.total, currency: read.currency })
+```
 
 ## `ec.vault`
 

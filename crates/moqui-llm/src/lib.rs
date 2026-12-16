@@ -65,6 +65,7 @@ pub(crate) mod services;
 pub mod skills;
 pub mod speak;
 pub mod speech;
+pub mod task_file;
 pub mod testkit;
 pub mod tokens;
 pub mod tools;
@@ -272,7 +273,13 @@ impl LlmFacade {
             ..ModelRequest::default()
         };
         if let Some(prompt) = ask.prompt.as_ref().filter(|prompt| !prompt.is_empty()) {
-            request.history.push(Message::user(prompt.clone()));
+            let mut message = Message::user(prompt.clone());
+            if !ask.images.is_empty() {
+                let (images, pictures) = images::send::inline(&target, &ask.images)?;
+                message.images = images;
+                request.pictures = Some(pictures);
+            }
+            request.history.push(message);
         }
         if request.history.is_empty() {
             return Err(Error::new("ec.llm.complete needs a prompt or messages"));
@@ -448,6 +455,8 @@ pub struct CompleteRequest {
     pub prompt: Option<String>,
     /// Earlier messages, before the prompt.
     pub messages: Vec<Message>,
+    /// Pictures that go with the prompt, each with a name: for a model that reads images. They are kept nowhere.
+    pub images: Vec<(String, std::sync::Arc<[u8]>)>,
     /// A JSON schema the reply must follow.
     pub schema: Option<serde_json::Value>,
     pub schema_name: Option<String>,
@@ -473,6 +482,7 @@ impl Default for CompleteRequest {
             system: None,
             prompt: None,
             messages: Vec::new(),
+            images: Vec::new(),
             schema: None,
             schema_name: None,
             reasoning: None,

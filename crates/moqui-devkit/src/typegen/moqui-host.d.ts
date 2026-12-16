@@ -1758,9 +1758,17 @@ interface MoquiLlmFacade {
     summarize(text: string, options?: { maxWords?: number; allowInTransaction?: boolean | "Y" }): string;
     /** The label of `text` among `labels` (the `classify` AI task). */
     classify(text: string, labels: string[], options?: { allowInTransaction?: boolean | "Y" }): string;
-    /** The values of `fields` (name to description) found in `text` (the `extract` AI task). */
+    /**
+     * The values of `fields` (name to description) found in `text`, or in `file` (the `extract` AI task): an image or a
+     * PDF, as the `driveId` and `path` of a file in Files that the current user may see, an uploaded file, or bytes.
+     * `pages` are the PDF's pages to read (`"2"`, `"1-3"`; five at most).
+     */
     extract(
-        text: string, fields: { [name: string]: string }, options?: { allowInTransaction?: boolean | "Y" },
+        text: string | null, fields: { [name: string]: string },
+        options?: {
+            file?: { driveId: string; path: string } | Uint8Array | MoquiUploadedFile; pages?: string | number;
+            allowInTransaction?: boolean | "Y";
+        },
     ): MoquiMap;
     /** Starts a background agent run of `agentId` with `text` as the current user (needs AgentUse and AgentAdmin); its run id. */
     startRun(agentId: string, text: string): string;

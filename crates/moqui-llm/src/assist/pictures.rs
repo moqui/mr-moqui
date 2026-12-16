@@ -246,7 +246,7 @@ pub fn read_attached(
 }
 
 /// `3` or `6-10`, as its first and last page.
-fn page_range(pages: &str) -> Option<(u32, u32)> {
+pub(crate) fn page_range(pages: &str) -> Option<(u32, u32)> {
     let number = |text: &str| text.trim().parse::<u32>().ok().filter(|page| *page > 0);
     match pages.split_once('-') {
         Some((from, to)) => Some((number(from)?, number(to)?)).filter(|(from, to)| from <= to),
