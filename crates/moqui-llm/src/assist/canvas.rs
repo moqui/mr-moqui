@@ -245,7 +245,8 @@ fn consume(canvas: &Canvas, nonce: &str) -> bool {
     found.get()
 }
 
-fn signal(caller: &Caller, payload: &Json) {
+/// A signal to the user's tabs, whether or not a run works.
+pub(super) fn signal(caller: &Caller, payload: &Json) {
     crate::run::events::send_signal(&Arc::downgrade(&caller.factory), &caller.user_id, payload);
 }
 

@@ -27,6 +27,8 @@ app.config.globalProperties.moqui = moqui;
 assist.vm = app.mount(host);
 assist.clientId = "tab-a";
 assist.ensureStream = () => {};
+// the drawer gives the composer the focus a moment after it opens
+assist.focusComposer = () => {};
 s.off = { prompts: true };
 s.available = true;
 
@@ -63,11 +65,12 @@ const read = (agentId, given) => assist.snapshot(s.convo, {
     activeRun: given.run === null ? null : Object.assign({ runId: "R1", state: "TASK_STATE_WORKING", lastEventSeq: 10, mode: given.mode || "plan" }, given.run), runs: [],
     items: [{ messageId: "M1", seq: 1, role: "assistant", runId: "R1", parts: given.steps || [step("T1", "present_plan")] },
         { messageId: "M2", seq: 2, role: "tool", runId: "R1", parts: (given.results || []).map((one) => Object.assign({ kind: "tool-result" }, one)) }],
-    pending: { approvals: given.approvals || [] }, plan: given.plan === undefined ? null : given.plan }, { clientId: "tab-a" });
+    pending: { approvals: given.approvals || [] }, plan: given.plan === undefined ? null : given.plan, openPlans: given.openPlans }, { clientId: "tab-a" });
 const waiting = (plan) => ({ approvalId: "P1", runId: "R1", toolCallId: "T1", targetKind: "plan", targetName: "plan A1", summary: "Plan: Order dates", status: "pending", plan: Object.assign({}, CARD, plan) });
 const decided = (id, call, status) => ({ approvalId: id, runId: "R1", toolCallId: call, targetKind: "plan", targetName: "plan A1", summary: "Plan: Order dates", status });
 const card = (id) => $('[data-approval-id="' + (id || "P1") + '"]');
 const labels = (el, selector) => Array.from(el.querySelectorAll(selector)).map((one) => one.textContent.replace(/\s+/g, " ").trim());
+const press = (el) => { el.focus(); el.click(); };
 const button = (el, action) => el.querySelector('[data-assist-action="' + action + '"]');
 const type = async (selector, text) => { const el = $(selector); el.value = text; el.dispatchEvent(new Event("input", { bubbles: true })); await settle(); };
 
@@ -170,6 +173,112 @@ test("while a run works a change waits for its next step, which says when; an ev
     assert.equal($("[data-assist-mode-waits]"), null);
 });
 
+// what GET conversation answers, for the tests that read it again
+const conversation = (id, mode, more) => Object.assign({ conversation: { conversationId: id, agentId: "dev", mode, modes: ["manual", "plan"] }, runs: [], items: [],
+    pending: {}, plan: null }, more);
+const until = async (check, what) => {
+    for (let i = 0; i < 100; i++) { if (check()) return; await new Promise((resolve) => setTimeout(resolve, 10)); }
+    throw new Error("timed out waiting for " + what);
+};
+
+test("a mode picked for a new conversation is not an old one's: opened from History it shows the server's, and the next message changes nothing", async () => {
+    for (const [picked, theirs] of [["plan", "manual"], ["manual", "plan"]]) {
+        await open(DEV);
+        if (picked === "plan") modes.choose("plan");
+        answers.conversation = () => conversation("C7", theirs);
+        answers.turn = () => ({ conversationId: "C7", runId: "R7", mode: theirs });
+        await assist.load("C7");
+        assert.equal(s.convo.mode, theirs);
+        await assist.send("Go on");
+        assert.equal(made("turn")[0].mode, undefined);
+        assert.equal(made("mode").length, 0);
+    }
+});
+
+test("a first message answered after the user opened another conversation is not that one's, nor is its mode", async () => {
+    await open(DEV);
+    let answer;
+    answers.turn = () => new Promise((resolve) => { answer = resolve; });
+    const sent = assist.send("/plan Close July");
+    answers.conversation = () => conversation("C7", "manual");
+    await assist.load("C7");
+    answer({ conversationId: "C9", runId: "R9", mode: "plan" });
+    await sent;
+    assert.deepEqual([s.convo.conversationId, s.convo.mode, s.convo.items.length], ["C7", "manual", 0]);
+});
+
+test("another tab's choice: read at once though this tab streams the run, in either direction; this tab's own is not undone by an older read", async () => {
+    for (const [before, now] of [["plan", "manual"], ["manual", "plan"]]) {
+        await open(DEV);
+        read("dev", { mode: before });
+        answers.conversation = () => conversation("C1", now);
+        assist.stream = { runId: "R1" };
+        assist.onSignal({ message: { event: "mode.chosen", conversationId: "C1", mode: now } });
+        await until(() => s.convo.mode === now, "the mode read again");
+        assist.stream = null;
+        // asked for before this tab's choice, answered after it
+        let answer;
+        answers.conversation = () => new Promise((resolve) => { answer = resolve; });
+        answers.mode = (params) => ({ mode: params.mode });
+        const reading = assist.load("C1");
+        await settle();
+        modes.next();
+        await settle();
+        answer(conversation("C1", now));
+        await reading;
+        assert.equal(s.convo.mode, before, "the choice stands");
+    }
+});
+
+test("a turn's answer says the conversation's mode, and a run's event that names another has the conversation read", async () => {
+    await open(DEV);
+    read("dev", { mode: "plan", run: null });
+    answers.turn = () => ({ conversationId: "C1", runId: "R2", mode: "manual" });
+    await assist.send("Go on");
+    assert.equal(s.convo.mode, "manual", "its message did not run in Plan, so the chip does not say it");
+    const effects = assist.apply(s.convo, "R2", { seq: 1, type: "mode.changed", payload: { mode: "plan" } }, assist.ctx());
+    assert.deepEqual(effects, [{ kind: "refresh" }]);
+    assert.equal(s.convo.mode, "manual", "a later choice may have passed the event");
+});
+
+test("a read of the conversation keeps the plan's editor open with what was typed", async () => {
+    await open(DEV);
+    const live = [step("T1", "present_plan")];
+    read("dev", { approvals: [waiting()], steps: live });
+    await settle();
+    press(button(card(), "plan-edit"));
+    await settle();
+    assert.equal(document.activeElement, $('[data-assist-plan-edit="text"]'), "Edit puts the focus in the text");
+    await type('[data-assist-plan-edit="text"]', "# Mine");
+    // the stored message has a part the streamed one lacked
+    read("dev", { approvals: [waiting()], steps: [{ part: 1, kind: "reasoning", text: "Hm" }, Object.assign({}, live[0], { part: 2 })] });
+    await settle();
+    assert.equal($('[data-assist-plan-edit="text"]').value, "# Mine");
+    press(button(card(), "plan-edit-discard"));
+    await settle();
+    assert.equal(document.activeElement, button(card(), "plan-edit"));
+    press(button(card(), "reject"));
+    await settle();
+    press(button(card(), "reject-cancel"));
+    await settle();
+    assert.equal(document.activeElement, button(card(), "reject"));
+});
+
+test("read again, an older plan not decided has its text and can be gone on with by its name", async () => {
+    await open(DEV);
+    const stored = (id, title, status) => Object.assign({}, CARD, { artifactId: id, title, status, steps: [{ text: "One", done: false }] });
+    const old = Object.assign(decided("P1", "T1", "expired"), { summary: "Plan: Prices", targetName: "plan A0" });
+    read("dev", { run: null, plan: stored("A1", "Order dates", "expired"), openPlans: [stored("A1", "Order dates", "expired"), stored("A0", "Prices", "expired")],
+        steps: [step("T1", "present_plan", { approvalId: "P1", approval: old }), step("T2", "present_plan", { approvalId: "P2", approval: decided("P2", "T2", "rejected") })] });
+    await settle();
+    button(card("P1"), "plan-show").click();
+    await settle();
+    assert.ok(card("P1").querySelector("[data-assist-plan-text]"));
+    assert.ok(button(card("P2"), "plan-go-on"), "one sent back and left too");
+    button(card("P1"), "plan-go-on").click();
+    assert.equal(made("turn")[0].text, "Go on with the plan: Prices");
+});
+
 test("the plan's card: its text once, what was tried, a button for each mode the server offers, and the decision with it", async () => {
     await open(DEV);
     read("dev", { approvals: [waiting({ next: ["manual", "auto"] })], steps: [step("T0", "run_specs", { title: "run_specs · my-site" }), step("T1", "present_plan")],
@@ -223,8 +332,13 @@ test("an approved plan shows its steps as they are done, on its card and by the 
     read("dev", { approvals: [waiting()] });
     s.convo.seq.R1 = 10;
     const send = (seq, type, payload) => assist.apply(s.convo, "R1", { seq, type, payload }, assist.ctx());
-    send(11, "approval.decided", { approvalId: "P1", toolCallId: "T1", decision: "approve", status: "approved", mode: "manual" });
+    answers.decide = () => ({ status: "approved" });
+    await settle();
+    press(button(card(), "approve"));
+    await settle();
     assert.equal(s.convo.mode, "manual", "approving a plan ends Plan");
+    assert.equal(document.activeElement, card().querySelector("[data-assist-plan]"), "the focus stays at the card");
+    send(11, "approval.decided", { approvalId: "P1", toolCallId: "T1", decision: "approve", status: "approved", mode: "manual" });
     const steps = (done) => CARD.steps.map((text, at) => ({ text, done: at < done }));
     send(12, "plan.update", { artifactId: "A1", version: 1, title: CARD.title, status: "approved", steps: steps(1), file: CARD.file });
     await settle();

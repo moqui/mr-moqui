@@ -377,6 +377,12 @@ impl Confirm {
         }
     }
 
+    /// The columns a box with the widest choice on a line of its own takes.
+    pub fn least_width(&self) -> usize {
+        let widest = self.choices().iter().map(|choice| crate::layout::display_width(choice));
+        widest.max().unwrap_or(0) + 8
+    }
+
     pub fn choice(&self) -> &'static str {
         self.choices().get(self.at).copied().unwrap_or("Stay")
     }

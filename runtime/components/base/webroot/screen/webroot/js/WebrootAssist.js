@@ -462,7 +462,9 @@
                 follow: { clientId: null, contextVersion: 0, following: false }, contextVersion: 0, hasEarlier: false, status: "",
                 canvas: null, canvasDraft: null, context: null, memory: null, summarizeNext: false,
                 // the mode chosen, those there are, what the server was told, and the conversation's plan (js/WebrootAssistModes.js)
-                mode: "manual", modes: null, modeTold: "manual", modeUnsent: false, modePosting: false, runMode: {}, plan: null, plans: {} };
+                mode: "manual", modes: null, modeTold: "manual", modeUnsent: false, modePosting: false, modeSeq: 0, runMode: {}, plan: null, plans: {},
+                // this very conversation: what answers after another took its place is not for it
+                key: {} };
         },
         // the store's view of a run (the conversation's activeRun and runs shape, and what run.state, usage and run.done add)
         runOf(state, runId) {
@@ -593,7 +595,7 @@
                     following: !!data.follow.clientId && data.follow.clientId === (ctx && ctx.clientId) };
                 state.contextVersion = Math.max(Number(state.contextVersion) || 0, state.follow.contextVersion);
             }
-            if (assist.modes) assist.modes.snapshot(state, data);
+            if (assist.modes) assist.modes.snapshot(state, data, ctx);
             state.status = assist.statusOf(state);
             return state;
         },
@@ -864,7 +866,7 @@
                 }
                 default: break;
             }
-            if (assist.modes) assist.modes.apply(state, id, event);
+            if (assist.modes) effects.push(...assist.modes.apply(state, id, event));
             state.status = assist.statusOf(state);
             return effects;
         },
@@ -981,7 +983,8 @@
                         } else if (part.kind === "reasoning") rows.push({ key: partKey, kind: "reasoning", text: part.text });
                         else if (part.kind === "tool-call") {
                             const result = state.results[part.toolCallId] || null;
-                            rows.push({ key: partKey, kind: "step", toolCallId: part.toolCallId, name: part.name, title: part.title || assist.stepTitle(part.name, part.arguments),
+                            // by its call: the stored message has parts the streamed one lacks, and its card keeps what the user types
+                            rows.push({ key: "step:" + part.toolCallId, kind: "step", toolCallId: part.toolCallId, name: part.name, title: part.title || assist.stepTitle(part.name, part.arguments),
                                 arguments: part.arguments || "", status: result ? result.status : assist.stepStatus(part.status), result: result ? result.text : "",
                                 brief: result ? result.brief : "", images: result ? result.images || [] : [], output: result ? "" : state.output[part.toolCallId] || "",
                                 isError: !!(result && result.isError), approvalId: part.approvalId || null });
@@ -1966,10 +1969,13 @@
         load(conversationId, options) {
             if (!conversationId) return Promise.resolve();
             const opts = options || {};
+            const modeSeq = S().convo.modeSeq;
             return assist.call("conversation", { conversationId, clientId: assist.clientId }).then((json) => {
                 const convo = S().convo;
                 if (opts.onlyIf && convo.conversationId !== opts.onlyIf) return;
-                assist.snapshot(convo, json, assist.ctx());
+                // in place of another, or of a new one not made yet: nothing of that one stays, the mode picked for it above all
+                if (convo.conversationId !== String(conversationId)) Object.assign(convo, assist.emptyState());
+                assist.snapshot(convo, json, Object.assign({ modeSeq }, assist.ctx()));
                 keep("sessionStorage", "moqui.assist.conversation", convo.conversationId);
                 S().pane = opts.pane || S().pane;
                 // a watch of this page: its form's Save ringed (again, as a page drawn since lost the mark)
@@ -2158,7 +2164,9 @@
             const item = convo.items.find((other) => !other.messageId && other.clientMessageId === clientMessageId);
             if (item) item.local = "sending";
             const mode = assist.modes ? assist.modes.toTurn(convo, params) : null;
+            const key = convo.key;
             return assist.call("turn", params, "POST").then((json) => {
+                if (convo.key !== key) return json;
                 assist.turnAnswered(convo, clientMessageId, json, assist.ctx());
                 if (assist.modes) assist.modes.turnAnswered(convo, params, json, mode);
                 keep("sessionStorage", "moqui.assist.conversation", convo.conversationId);
@@ -2170,6 +2178,7 @@
                 assist.ensureStream();
                 return json;
             }, (err) => {
+                if (convo.key !== key) return null;
                 assist.turnFailed(convo, clientMessageId, err.errors);
                 if (assist.modes) assist.modes.turnFailed(convo, params);
                 S().error = err.errors;
@@ -2484,12 +2493,16 @@
             const convo = S().convo;
             if (!convo.conversationId) return;
             const ours = (payload.conversationId && String(payload.conversationId) === convo.conversationId) || (payload.runId && convo.runs[String(payload.runId)]);
+            // another tab chose a mode: the conversation is read, whatever this tab streams
+            if (ours && payload.event === "mode.chosen" && assist.modes) { if (assist.modes.heard(convo, payload.mode)) assist.refresh(); return; }
             if (ours && !(assist.stream && assist.stream.runId === String(payload.runId))) assist.refresh();
         },
         onVisibility() {
             const doc = root.document;
             if (doc && doc.visibilityState === "hidden") { assist.closeStream(); return; }
             if (S().convo.activeRunId) assist.catchUp(S().convo.activeRunId).then(() => assist.ensureStream());
+            // the mode may have changed elsewhere while no signal came here
+            if (S().convo.conversationId && assist.modes && assist.modes.list().length) assist.refresh();
             assist.refreshTasks();
         },
         refreshTasks() {

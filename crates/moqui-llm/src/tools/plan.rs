@@ -573,6 +573,18 @@ pub(crate) fn of_conversation(facade: &EntityFacade, conversation_id: &str) -> J
     }
 }
 
+/// The conversation's plans the user has not decided, those the agent can present again, as `GET conversation` answers
+/// them.
+pub(crate) fn open_of_conversation(facade: &EntityFacade, conversation_id: &str) -> Json {
+    quietly(|| Stored::list(facade, conversation_id, CONTEXT_PLANS, Stored::is_open)).map_or_else(
+        |error| {
+            tracing::error!("the plans of agent conversation {conversation_id} could not be read: {error}");
+            json!([])
+        },
+        |plans| plans.iter().map(Stored::to_json).collect(),
+    )
+}
+
 /// The plans of the conversation there is something left to do with, as lines of the next message's context: those the
 /// user has not decided, and the approved one whose steps are not all done.
 pub(crate) fn context_lines(facade: &EntityFacade, conversation_id: &str) -> Vec<String> {
@@ -757,6 +769,46 @@ fn data_of(plan: &Presented, status: Status, hash: Option<&str>) -> Map<String, 
     ])
 }
 
+/// The run before this one, when its user sent a plan back there and said nothing more: the agent asks what they want
+/// changed, and its question may end that run, so the plan of this one is that plan, changed.
+fn asked_in(ctx: &TurnContext<'_>) -> Option<String> {
+    let (run, facade) = (ctx.run?, crate::skills::facade()?);
+    let read = || -> Result<Option<String>, Error> {
+        let runs = facade
+            .find(run::RUN)?
+            .eq("conversationId", Value::string(&run.conversation_id))
+            .order_by("submittedDate", true)
+            .order_by("runId", true)
+            .limit(2)
+            .disable_authz()
+            .list()?;
+        let before = runs.values().iter().filter_map(|row| text_of(row, "runId"));
+        let Some(before) = before.into_iter().find(|id| *id != run.run_id) else {
+            return Ok(None);
+        };
+        let decided = facade
+            .find(approval::APPROVAL)?
+            .eq("runId", Value::string(&before))
+            .eq("targetKind", Value::string(TargetKind::Plan.as_str()))
+            .order_by("createdDate", true)
+            .limit(1)
+            .disable_authz()
+            .list()?;
+        let asked = decided.values().first().is_some_and(|row| {
+            let view = ApprovalView::of(row);
+            view.status == ApprovalStatus::Rejected && view.feedback.is_none_or(|text| text.trim().is_empty())
+        });
+        Ok(asked.then_some(before))
+    };
+    quietly(read).unwrap_or_else(|error| {
+        tracing::error!(
+            "the plan sent back before agent run {} could not be read: {error}",
+            run.run_id
+        );
+        None
+    })
+}
+
 /// A plan is presented only in Plan.
 fn planning(ctx: &TurnContext<'_>) -> Result<(), ToolError> {
     if mode::planning(ctx) {
@@ -849,8 +901,10 @@ fn present(ctx: &mut TurnContext<'_>, args: &Json) -> Result<ToolOutcome, ToolEr
         .map(|name| pick(ctx, Some(name), Stored::is_open, NONE_WAITS))
         .transpose()?;
     let run_id = ctx.run.map(|run| run.run_id.clone()).unwrap_or_default();
+    let asked_in = asked_in(ctx);
     let same = |stored: &Stored| {
-        let sent_back = stored.run_id == run_id && stored.status() == Status::Presented.as_str();
+        let here = stored.run_id == run_id || asked_in.as_deref() == Some(stored.run_id.as_str());
+        let sent_back = here && stored.status() == Status::Presented.as_str();
         let its_file = plan.file.is_some() && stored.file() == plan.file.as_deref();
         stored.is_open() && (its_file || sent_back)
     };
@@ -872,7 +926,19 @@ fn read(ctx: &TurnContext<'_>, args: &Json) -> Result<ToolOutcome, ToolError> {
     let now = text_now(ctx, &stored);
     let mut text = format!("# {} ({}, {})\n\n", stored.title, stored.artifact_id, stored.status());
     let edited = now.as_deref().filter(|now| was_edited(&stored, now));
+    let steps: Vec<String> = stored
+        .steps()
+        .iter()
+        .enumerate()
+        .map(|(at, step)| {
+            let done = if step["done"] == json!(true) { " (done)" } else { "" };
+            format!("{}. {}{done}", at + 1, step["text"].as_str().unwrap_or_default())
+        })
+        .collect();
     if let (Some(file), Some(now)) = (stored.file(), edited) {
+        if !stored.is_open() {
+            text.push_str(&format!("Its steps, as approved:\n{}\n\n", steps.join("\n")));
+        }
         text.push_str(&format!(
             "{file} was edited since the plan was presented. It says now:\n{now}"
         ));
@@ -883,15 +949,6 @@ fn read(ctx: &TurnContext<'_>, args: &Json) -> Result<ToolOutcome, ToolError> {
         }
         return Ok(ToolOutcome::text(text));
     }
-    let steps: Vec<String> = stored
-        .steps()
-        .iter()
-        .enumerate()
-        .map(|(at, step)| {
-            let done = if step["done"] == json!(true) { " (done)" } else { "" };
-            format!("{}. {}{done}", at + 1, step["text"].as_str().unwrap_or_default())
-        })
-        .collect();
     text.push_str(&format!(
         "{}\n\n{}",
         stored.data["summary"].as_str().unwrap_or_default(),

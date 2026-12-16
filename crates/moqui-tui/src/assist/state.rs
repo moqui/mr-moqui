@@ -816,7 +816,7 @@ impl Thread {
                     None => effects.push(Effect::Refresh),
                 }
             }
-            "mode.changed" => self.mode_is(&text(&p, "mode")),
+            "mode.changed" => effects.extend(self.other_mode(&text(&p, "mode"))),
             "plan.update" => {
                 let plan = Plan::over(self.plan.as_ref(), &p, run_id);
                 // a plan another replaced is not the conversation's any more
@@ -844,9 +844,7 @@ impl Thread {
                     .filter(|s| !s.is_empty())
                     .unwrap_or(text(&p, "decision"));
                 let mode = text(&p, "mode");
-                if !mode.is_empty() {
-                    self.mode_is(&mode);
-                }
+                effects.extend(self.other_mode(&mode));
                 let card = self.approvals.iter().find(|card| card.approval_id == id);
                 let summary = card.map(|card| card.summary.clone()).unwrap_or_default();
                 let planned = card.is_some_and(|card| card.plan.is_some());
@@ -944,6 +942,11 @@ impl Thread {
     pub fn mode_is(&mut self, mode: &str) {
         self.mode = mode.to_string();
         self.mode_told = mode.to_string();
+    }
+
+    /// An event of the run that names another mode: the conversation is read, as a later choice may have passed the event.
+    fn other_mode(&self, mode: &str) -> Option<Effect> {
+        (!mode.is_empty() && mode != self.mode()).then_some(Effect::Refresh)
     }
 
     /// The mode chosen.

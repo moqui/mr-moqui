@@ -904,6 +904,7 @@ pub(super) fn conversation(caller: &Caller, params: &Params) -> Answer {
         },
         "canvas": super::canvas::conversation_canvas(caller, &conversation_id),
         "plan": crate::tools::plan::of_conversation(facade, &conversation_id),
+        "openPlans": crate::tools::plan::open_of_conversation(facade, &conversation_id),
         "context": context_meter(caller, &run_ids, text_of(&row, "agentId").as_deref()),
         "memory": memory_gate(caller, &conversation_id),
         "follow": {

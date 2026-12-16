@@ -73,15 +73,31 @@
             const works = run ? convo.runMode[convo.activeRunId] || run.mode : null;
             return !!works && works !== convo.mode;
         },
-        // The user's choice, said to screen readers. With a conversation the server is told at once, else the first message says it.
+        // The mode shown is the conversation's on the server (modeTold). A choice is the user's until the server has it
+        // (modeUnsent, modePosting), and belongs to the conversation it was made in: a new one keeps it for its first message.
+        // modeSeq counts what is newer than a read of the conversation already asked for.
         choose(mode, withNext) {
             const convo = S().convo;
             if (modes.list().indexOf(mode) < 0 || convo.mode === mode) return;
             convo.mode = mode;
+            convo.modeSeq++;
             convo.modeUnsent = convo.modePosting || mode !== convo.modeTold;
             const says = assist.labels.mode + ": " + modes.label(mode) + ". " + modes.note(mode);
             S().announce = says + (modes.waitsForStep(convo) ? " (" + assist.labels.modeNextStep + ")" : "");
             if (!withNext) modes.tell(convo);
+        },
+        // the server's own word, from an answer to this tab
+        said(convo, mode) {
+            if (!mode) return;
+            convo.modeSeq++;
+            convo.modeTold = mode;
+            if (!convo.modeUnsent && !convo.modePosting) convo.mode = mode;
+        },
+        // Another tab's choice was signaled: whether the conversation is to be read again. While this tab's own is on its way
+        // it is read after that one's answer.
+        heard(convo, mode) {
+            if (convo.modePosting) { convo.modeHeard = true; return false; }
+            return mode !== convo.mode;
         },
         next() {
             const list = modes.list();
@@ -90,23 +106,29 @@
         // POST mode, one at a time: a choice made meanwhile follows with the latest, and a refusal puts the server's back.
         tell(convo) {
             if (!convo.modeUnsent || !convo.conversationId || convo.modePosting) return Promise.resolve();
-            const { conversationId, mode } = convo;
+            const { conversationId, mode, key } = convo;
             convo.modeUnsent = false;
             if (mode === convo.modeTold) return Promise.resolve();
             convo.modePosting = true;
-            const here = () => convo.conversationId === conversationId;
+            const here = () => convo.key === key;
+            const done = () => {
+                convo.modePosting = false;
+                if (convo.modeHeard) assist.refresh();
+                convo.modeHeard = false;
+            };
             return assist.call("mode", { conversationId, mode }, "POST").then((json) => {
                 if (!here()) return undefined;
-                convo.modePosting = false;
-                convo.modeTold = json.mode || mode;
-                if (!convo.modeUnsent) convo.mode = convo.modeTold;
+                done();
+                modes.said(convo, json.mode || mode);
                 return modes.tell(convo);
             }, (err) => {
                 if (!here()) return;
-                convo.modePosting = false;
+                done();
                 convo.modeUnsent = false;
-                convo.mode = convo.modeTold;
+                modes.said(convo, convo.modeTold);
                 S().error = err.errors;
+                // a call that failed on its way may have been done
+                assist.refresh();
             });
         },
         // a turn carries a choice the server does not have yet (the first message's, /plan <text>); one not sent keeps it for its Retry
@@ -114,11 +136,13 @@
         toTurn(convo, params) {
             if (convo.modeUnsent) params.mode = convo.mode;
             convo.modeUnsent = convo.modeUnsent && convo.modePosting;
-            return convo.mode;
+            return { mode: convo.mode, seq: convo.modeSeq };
         },
-        turnAnswered(convo, params, json, mode) {
-            if (params.mode) convo.modeTold = params.mode;
-            if (json.runId && !json.queued) convo.runMode[String(json.runId)] = mode;
+        // the answer's mode is the conversation's, unless this tab's user chose since
+        turnAnswered(convo, params, json, at) {
+            if (convo.modeSeq === at.seq) modes.said(convo, json.mode || params.mode);
+            else if (json.mode || params.mode) convo.modeTold = json.mode || params.mode;
+            if (json.runId && !json.queued) convo.runMode[String(json.runId)] = json.mode || at.mode;
             modes.tell(convo);
         },
         turnFailed(convo, params) {
@@ -157,16 +181,23 @@
 
         // ---- the store (pure: what GET conversation and the events say) ----
 
-        snapshot(state, data) {
+        snapshot(state, data, ctx) {
             const conversation = data.conversation || {};
             if (Array.isArray(conversation.modes)) state.modes = conversation.modes;
-            // a choice on its way is newer than what was read
-            if (conversation.mode && !state.modePosting) state.modeTold = conversation.mode;
-            if (conversation.mode && !state.modeUnsent && !state.modePosting) state.mode = conversation.mode;
+            // read before this tab's last choice or answer: that is newer
+            const older = !!ctx && ctx.modeSeq !== undefined && ctx.modeSeq < state.modeSeq;
+            if (conversation.mode && !state.modePosting && !older) {
+                state.modeTold = conversation.mode;
+                if (!state.modeUnsent) state.mode = conversation.mode;
+            }
+            // the plans the user has not decided, the oldest first, then the conversation's
+            (data.openPlans || []).slice().reverse().forEach((plan) => modes.takePlan(state, plan));
             if (data.plan) modes.takePlan(state, data.plan);
             else if (data.plan === null) state.plan = null;
             Object.keys(state.results).forEach((id) => modes.markRefused(state.results[id]));
         },
+        // Answers the effects of the event. A mode it names is the run's; the conversation's is read when it is another, as a later
+        // choice may have passed the event.
         apply(state, runId, event) {
             const p = event.payload || {};
             const id = String(runId);
@@ -174,13 +205,10 @@
             if (mode) state.runMode[id] = mode;
             if (event.type === "tool.result") modes.markRefused(state.results[p.toolCallId]);
             // what a reload replays is older than the conversation as it was read
-            if (Number(event.seq) <= (Number(state.floor[id]) || 0)) return;
-            if (mode) {
-                if (!state.modePosting) state.modeTold = mode;
-                if (!state.modeUnsent && !state.modePosting) state.mode = mode;
-            }
+            if (Number(event.seq) <= (Number(state.floor[id]) || 0)) return [];
             const plan = event.type === "plan.update" ? p : event.type === "approval.requested" && p.plan ? Object.assign({ status: "presented" }, p.plan) : null;
             if (plan) modes.takePlan(state, plan);
+            return mode && mode !== state.mode && !state.modeUnsent && !state.modePosting ? [{ kind: "refresh" }] : [];
         },
         // A plan as the server has it now, over what is known of it. The conversation's is the last one changed that no
         // newer one replaced.
@@ -229,7 +257,7 @@
             const approved = ["approved", "executing", "executed"].indexOf(status) >= 0;
             const name = approved ? (known && known.status === "done" ? "completed" : "approved")
                 : !latest || (known && known.status === "superseded") ? "superseded" : status === "rejected" ? "sent-back" : status;
-            return { state: name, plan, tracked: !!known && approved, canGoOn: name === "expired" && !!state.plan && state.plan.artifactId === artifactId && !state.activeRunId };
+            return { state: name, plan, tracked: !!known && approved, canGoOn: (name === "expired" || name === "sent-back") && !!known && !state.activeRunId };
         },
         badge(state, card) {
             const labels = assist.labels;
@@ -400,7 +428,25 @@
             // a refusal (edits that are no plan) is said on the card, which stays open with them
             decide(decision, extra) {
                 this.error = "";
-                return assist.decide(this.card, decision, extra).then((json) => { if (!json) { this.error = S().error; S().error = ""; } });
+                const convo = S().convo;
+                const key = convo.key;
+                return assist.decide(this.card, decision, extra).then((json) => {
+                    if (!json) { this.error = S().error; S().error = ""; }
+                    // approved, the conversation goes on in that mode
+                    else if (extra.mode && convo.key === key && json.status !== "pending") modes.said(convo, extra.mode);
+                    this.focusOn("");
+                });
+            },
+            // The focus after a button that goes away: what took its place, else the card, so a keyboard user stays at it.
+            // Never taken from where the user went meanwhile.
+            focusOn(selector) {
+                this.$nextTick(() => {
+                    const el = this.$el;
+                    const at = root.document && root.document.activeElement;
+                    if (!el || !el.querySelector || (at && at !== root.document.body && !(selector && el.contains(at)))) return;
+                    const next = (selector && el.querySelector(selector)) || el;
+                    if (next.focus) next.focus({ preventScroll: next === el });
+                });
             },
             approve(mode) {
                 const extra = { mode };
@@ -415,13 +461,20 @@
                 this.text = this.card.plan.text || "";
                 this.steps = this.plan.steps.map((step) => step.text).join("\n");
                 this.editing = true;
+                this.focusOn('[data-assist-plan-edit="text"]');
             },
-            goOn() { assist.send(this.labels.planGoOn); },
+            discard() { this.editing = false; this.focusOn('[data-assist-action="plan-edit"]'); },
+            stopAsking() { this.asking = false; this.focusOn('[data-assist-action="reject"]'); },
+            // another than the conversation's last is named, so the agent takes that one
+            goOn() {
+                const last = S().convo.plan;
+                assist.send(this.labels.planGoOn + (last && last.artifactId === this.plan.artifactId ? "" : ": " + this.plan.title));
+            },
             copy() { if (root.navigator && root.navigator.clipboard) root.navigator.clipboard.writeText(modes.document(this.plan)); },
             keep(action) { assist.runResponseAction(action, modes.document(this.plan)); }
         },
         template:
-            '<div class="m-assist-plan" data-assist-plan :data-state="state">' +
+            '<div class="m-assist-plan" tabindex="-1" data-assist-plan :data-state="state">' +
                 '<div v-if="state === \'expired\'" class="text-caption q-mb-xs">{{labels.planExpiredNote}}</div>' +
                 '<template v-if="plan">' +
                     '<m-assist-markdown v-if="summary" :text="summary" class="q-mb-xs" data-assist-plan-summary></m-assist-markdown>' +
@@ -453,10 +506,10 @@
                                 ' data-assist-action="approve" :data-mode="choice.mode" @click="approve(choice.mode)"></q-btn>' +
                             '<q-btn flat no-caps dense :label="labels.planKeep" :disable="busy" data-assist-action="reject" @click="asking = true"></q-btn>' +
                             '<q-btn v-if="plan && plan.file && !editing" flat no-caps dense :label="labels.planEdit" :disable="busy" data-assist-action="plan-edit" @click="edit"></q-btn>' +
-                            '<q-btn v-if="editing" flat no-caps dense :label="labels.planDiscardEdits" :disable="busy" data-assist-action="plan-edit-discard" @click="editing = false"></q-btn>' +
+                            '<q-btn v-if="editing" flat no-caps dense :label="labels.planDiscardEdits" :disable="busy" data-assist-action="plan-edit-discard" @click="discard"></q-btn>' +
                         '</template>' +
                         '<template v-else><q-btn unelevated no-caps dense color="primary" :label="labels.planKeep" :loading="busy" data-assist-action="reject-send" @click="keepPlanning"></q-btn>' +
-                            '<q-btn flat no-caps dense :label="labels.cancel" :disable="busy" data-assist-action="reject-cancel" @click="asking = false"></q-btn></template>' +
+                            '<q-btn flat no-caps dense :label="labels.cancel" :disable="busy" data-assist-action="reject-cancel" @click="stopAsking"></q-btn></template>' +
                     '</div></template>' +
                 '<q-btn v-if="view.canGoOn" unelevated no-caps dense color="primary" class="q-mt-xs" :label="labels.planGoOn" data-assist-action="plan-go-on" @click="goOn"></q-btn>' +
             '</div>'

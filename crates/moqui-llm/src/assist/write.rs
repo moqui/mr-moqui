@@ -287,6 +287,8 @@ fn turn_answer(caller: &Caller, started: &Started) -> Answer {
         "statusId": state.status_id(),
         "queued": started.queued,
         "existing": started.existing,
+        // the conversation's, which another tab may have changed
+        "mode": approval::mode::Mode::of(&conversation).as_str(),
         "lastEventSeq": run_row.as_ref().and_then(|row| int_of(row, "lastEventSeq")).unwrap_or(0),
         "follow": {
             "clientId": text_of(&conversation, "clientId"),
@@ -430,6 +432,9 @@ pub(super) fn turn(caller: &Caller, params: &Params) -> Answer {
         claimed?;
     }
     if !started.existing {
+        if let Some(mode) = mode {
+            super::mode::tell_tabs(caller, &started.conversation_id, mode);
+        }
         note_text(caller, &started.conversation_id, &text);
         super::files::bind(caller, &attachments, &started.conversation_id);
     }

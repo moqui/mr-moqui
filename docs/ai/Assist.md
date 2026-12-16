@@ -267,7 +267,8 @@ choice. Only the drawer's and the terminal's conversations have modes.
   far. `action: "read"` gives one as it is now, in every mode, so an approved plan's steps outlast a compaction, and
   `action: "again"` presents one that was not decided (`plan` names it by its id or title, else the last changed). When
   its file was edited since, `again` asks the agent for a summary and steps that say what it says now.
-- **Several plans.** A plan presented again in the run it was sent back in, or by its file, is the same plan, changed. Any
+- **Several plans.** A plan presented again in the run it was sent back in, or by its file, is the same plan, changed; so is
+  one sent back with nothing said, presented in the run after the agent asked what to change. Any
   other has an artifact and a file of its own, and the one before stays undecided, unless the agent says the new one
   `replaces` it: it is then `superseded`, its file kept.
 - **Where a plan is kept.** For a run with the development tools, in a file wherever the user has a place for it: a plan
@@ -459,6 +460,7 @@ messages before that sequence, for an earlier page).
   label, type, required?, options?, search?}], freeText, kind (ask|budget), status, createdDate, expiresAt}`. A budget
   question ("This run reached its limit of 100 turns. Continue?") has the options `continue` and `stop`; Continue adds
   the run's turns again ([Turns](#turns-and-the-window)).
+- `openPlans` are the plans the user has not decided, the last changed first, at most three, each as `plan` is.
 - `plan` is the conversation's newest plan, null when it has none: `{artifactId, runId, title, version, summary, steps:
   [{text, done}], status (presented|expired|superseded|approved|done), file, text, updatedDate}`; `expired` is one whose wait ran
   out, which the agent can present again.
@@ -483,7 +485,7 @@ new one is Manual), `contextVersion` (the tab's page version), `state` (the page
 
 ```json
 {"conversationId": "100050", "runId": "100051", "state": "TASK_STATE_SUBMITTED", "statusId": "AgrSubmitted",
- "queued": false, "existing": false, "lastEventSeq": 1,
+ "queued": false, "existing": false, "mode": "manual", "lastEventSeq": 1,
  "follow": {"clientId": "tab-a", "contextVersion": 1}, "eventsPath": "/assist/runs/100051/events"}
 ```
 
@@ -567,7 +569,8 @@ be summarized with your next message" with Undo while it waits. `{"conversationI
 
 The mode of a conversation of the user's ([Modes](#modes)): `conversationId` and `mode` (required). `{"conversationId",
 "mode", "modes", "running"}`: with `running` a run works or waits, and takes the mode up at its next step, when its
-event `mode.changed` says so; the user's other tabs get the signal `{event: "mode.chosen", mode}` at once. 400 for a
+event `mode.changed` says so. The user's other tabs get the signal `{event: "mode.chosen", conversationId, mode}` at once,
+with no run at work too, and for a mode a turn carries. 400 for a
 mode the agent does not have, for `auto`, and for a conversation that has no modes (a chat room's); 404 for another
 user's. Before there is a conversation the first `turn` carries it.
 
@@ -955,8 +958,8 @@ The events (`crates/moqui-llm/src/run/events.rs` is the sink; the payloads are b
 The low-rate signals go to every tab of the user over `/notws` as non-stored notifications of topic `AgentRun`: a run
 started or changed state (the `run.state` payload), `{runId, conversationId, approvalId, event: "approval.requested",
 summary}`, `{runId, approvalId, event: "approval.decided", status}`, `{runId, approvalId, handoffId, event:
-"handoff.started"}`, `{runId, handoffId, event: "handoff.done", outcome}`, `{runId, conversationId, event:
-"mode.chosen", mode}`, and for a canvas `{event: "canvas.closed" |
+"handoff.started"}`, `{runId, handoffId, event: "handoff.done", outcome}`, `{conversationId, event:
+"mode.chosen", mode}` (a run works or not), and for a canvas `{event: "canvas.closed" |
 "canvas.problems", conversationId, artifactId, version, problems?}` and a click's `{event: "approval.decided",
 approvalId, status, channel: "canvas", conversationId}` (no run carries these: a canvas is used after its run ended).
 A tab that is not streaming reads
@@ -1301,7 +1304,12 @@ said in the polite region.
 
 - The mode is the conversation's, and a new one starts in Manual. Chosen before the first message it goes with that
   turn (`mode`); after it, `POST mode` tells the server, one call at a time with the latest choice last, and a refusal puts the
-  server's back. While a run works in another mode the line says "from the next step" until its `mode.changed`.
+  server's back.
+- **The mode shown is the conversation's on the server**: what `conversation`, a turn's answer and `POST mode` say. A choice
+  another tab made (`mode.chosen`), an event that names another mode, and a tab that becomes visible have the conversation read
+  again; a read or an answer asked for before this tab's last choice does not undo it. One picked for a conversation not made
+  yet is dropped when another is opened.
+- While a run works in another mode the line says "from the next step" until its `mode.changed`.
 - While an approved plan is worked on, the line says how far it is ("2 of 5 steps done"), which goes to its card.
 - The store keeps `mode`, `modes` and `plan` of the conversation (`modes.snapshot`, `modes.apply`); an event a reload
   replays changes none of them.
@@ -1319,9 +1327,12 @@ Dev Assist.
   **Edit the plan**, for one in a file, has its Markdown and its steps, one a line, and approves them as edited; a refusal of the
   edits shows on the card, which stays open with them.
 - Decided, the card is its steps with their state, and the text folds. It reads Approved, Completed, Changes asked,
-  Replaced by a newer plan, or Expired with **Go on with the plan**, which asks the agent to present it again.
-- Copy, Download and the apps' response actions (saving to Files or Knowledge where an app has one) take the whole plan as
-  one document.
+  Replaced by a newer plan, or Expired. One not decided has **Go on with the plan** while no run works, after a reload too
+  (`openPlans`): it asks the agent to present it again, by its title when it is not the conversation's last.
+- A card keeps what the user types over a read of the conversation (its step is keyed by the tool call), and after a button that
+  goes away the focus is on what took its place, else on the card.
+- It has Copy, Download as Markdown and the apps' response actions, as an answer has, each with the whole plan as one document.
+  It has no Save to Files or Knowledge of its own.
 
 **Labels.** The drawer's labels (`moqui.assist.labels`) are English in the script and localized once when Assist starts,
 through the page's l10n catalog (`moqui.l10n.localize`, [Qvt-Client](../ui/Qvt-Client.md)), as the chat card's are; the

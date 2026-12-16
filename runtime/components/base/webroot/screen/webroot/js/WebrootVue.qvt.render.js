@@ -2912,7 +2912,7 @@
               ], 8, ["data-mode"]))
             }
         } },
-        "m-assist-plan": { hash: "9355b23c", make: function (Vue) {
+        "m-assist-plan": { hash: "e4d592bc", make: function (Vue) {
             const { toDisplayString: _toDisplayString, openBlock: _openBlock, createElementBlock: _createElementBlock, createCommentVNode: _createCommentVNode, resolveComponent: _resolveComponent, createBlock: _createBlock, renderList: _renderList, Fragment: _Fragment, normalizeClass: _normalizeClass, createElementVNode: _createElementVNode, createVNode: _createVNode, createTextVNode: _createTextVNode, withCtx: _withCtx } = Vue
 
             return function render(_ctx, _cache) {
@@ -2925,6 +2925,7 @@
 
               return (_openBlock(), _createElementBlock("div", {
                 class: "m-assist-plan",
+                tabindex: "-1",
                 "data-assist-plan": "",
                 "data-state": _ctx.state
               }, [
@@ -3209,7 +3210,7 @@
                                     label: _ctx.labels.planDiscardEdits,
                                     disable: _ctx.busy,
                                     "data-assist-action": "plan-edit-discard",
-                                    onClick: $event => (_ctx.editing = false)
+                                    onClick: _ctx.discard
                                   }, null, 8, ["label", "disable", "onClick"]))
                                 : _createCommentVNode("", true)
                             ], 64))
@@ -3231,7 +3232,7 @@
                                 label: _ctx.labels.cancel,
                                 disable: _ctx.busy,
                                 "data-assist-action": "reject-cancel",
-                                onClick: $event => (_ctx.asking = false)
+                                onClick: _ctx.stopAsking
                               }, null, 8, ["label", "disable", "onClick"])
                             ], 64))
                       ])

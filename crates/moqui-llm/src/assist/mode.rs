@@ -21,7 +21,7 @@ use serde_json::{json, Value as Json};
 use super::{Answer, Caller, DrawerError, Params};
 use crate::approval::mode::{self, Mode};
 use crate::prompt::Surface;
-use crate::run::{self, in_tx, quietly, AgentDef, EventSink};
+use crate::run::{self, in_tx, quietly, AgentDef};
 use crate::text_of;
 
 /// The names of the modes a user may choose for `agent`, for a client.
@@ -66,6 +66,15 @@ pub(super) fn of_turn(params: &Params, agent: &AgentDef) -> Result<Option<Mode>,
     asked(params, agent)
 }
 
+/// The user's other tabs show the conversation's new mode at once, whether a run works or not; a run says so itself
+/// when it takes it up.
+pub(super) fn tell_tabs(caller: &Caller, conversation_id: &str, mode: Mode) {
+    super::canvas::signal(
+        caller,
+        &json!({"conversationId": conversation_id, "event": "mode.chosen", "mode": mode.as_str()}),
+    );
+}
+
 /// `POST mode`: choose the mode (`manual` or `plan`) of a conversation of the user's. `{conversationId, mode, modes,
 /// running}`: with `running` a run works or waits, and takes it up at its next step.
 pub(super) fn mode(caller: &Caller, params: &Params) -> Answer {
@@ -85,15 +94,7 @@ pub(super) fn mode(caller: &Caller, params: &Params) -> Answer {
         Some(run_id) => quietly(|| run::load_run(&caller.facade, &run_id))?.filter(|run| !run.state.is_terminal()),
         None => None,
     };
-    if let Some(run) = &active {
-        // the user's other tabs show it at once; the run says so itself when it takes it up
-        let mut sink = EventSink::new(&caller.factory, &caller.facade, &run.run_id, &caller.user_id);
-        sink.signal(
-            json!({"runId": run.run_id, "conversationId": conversation_id, "event": "mode.chosen",
-            "mode": chosen.as_str()}),
-        );
-        sink.flush_logged();
-    }
+    tell_tabs(caller, &conversation_id, chosen);
     Ok(json!({
         "conversationId": conversation_id,
         "mode": chosen.as_str(),

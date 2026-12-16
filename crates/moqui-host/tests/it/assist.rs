@@ -328,6 +328,37 @@ fn the_drawer_calls_over_http_on_postgres() {
         rows(&factory, "moqui.agent.AgentRun", "conversationId", &conversation_id).len(),
         1
     );
+    // with no run at work the user's other tabs hear of a mode too, and a turn's answer says the conversation's
+    assert_eq!(again["mode"], "manual");
+    let heard = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let listener = {
+        let heard = heard.clone();
+        move |message: &moqui_core::notify::TopicMessage| {
+            let text = message.body.to_string();
+            if text.contains("mode.chosen") {
+                heard.lock().unwrap().push(text);
+            }
+        }
+    };
+    let subscription =
+        moqui_core::notify::subscribe(moqui_core::notify::NOTIFICATION_MESSAGE, Arc::new(listener)).unwrap();
+    let chosen = john.post("mode", &json!({"conversationId": conversation_id, "mode": "plan"}));
+    assert_eq!(
+        (chosen.0, chosen.1["running"].as_bool()),
+        (200, Some(false)),
+        "{chosen:?}"
+    );
+    {
+        let heard = heard.lock().unwrap();
+        assert!(
+            heard.len() == 1 && heard[0].contains(&conversation_id) && heard[0].contains("plan"),
+            "{heard:?}"
+        );
+    }
+    drop(subscription);
+    let (_, again) = john.post("turn", &turn);
+    assert_eq!(again["mode"], "plan");
+    john.post("mode", &json!({"conversationId": conversation_id, "mode": "manual"}));
 
     // the conversation: its items, runs and follow owner; another user's is not found
     let (status, read) = john.get(

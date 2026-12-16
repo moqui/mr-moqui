@@ -511,6 +511,39 @@ fn a_plan_is_kept_in_a_file(factory: &Arc<ExecutionContextFactory>, site: &std::
         |note: &str| note.starts_with("<mode name=\"manual\">") && note.contains(&format!("delete its file {kept_at}"));
     assert!(closes(&note()), "{}", note());
 
+    // edited once more, an approved plan is read with its steps and those done, which the file does not say
+    std::fs::write(&file, "# Order dates\n\nMine now.\n").unwrap();
+    fake::script(
+        ENDPOINT,
+        vec![
+            calls(&[
+                ("present_plan".to_string(), json!({"action": "done", "step": 1})),
+                (
+                    "present_plan".to_string(),
+                    json!({"action": "read", "plan": "Order dates"}),
+                ),
+            ]),
+            Reply::text("Read."),
+        ],
+    );
+    let read = run::start_run(
+        factory,
+        &StartRequest {
+            user_id: "EX_JOHN_DOE".to_string(),
+            agent_id: "dev".to_string(),
+            conversation_id: Some(next.conversation_id.clone()),
+            text: "Where are we?".to_string(),
+            ..StartRequest::default()
+        },
+    )
+    .unwrap();
+    run::wait_for(factory, &read.run_id, WAIT).unwrap();
+    let sent = fake::requests(ENDPOINT).last().unwrap()["messages"].to_string();
+    assert!(
+        sent.contains("1. Add both fields (done)") && sent.contains("Mine now."),
+        "{sent}"
+    );
+
     // and a compaction long after says it again
     for turn in 1..=4 {
         if turn == 4 {

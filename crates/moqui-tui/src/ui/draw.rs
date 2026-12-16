@@ -169,9 +169,14 @@ pub fn draw(
         message_line(&mut paint, session, height - 2, width);
         key_line(&mut paint, session, height - 1, width);
     }
-    // The overlays keep to the canvas left of the pane.
+    // The overlays keep to the canvas left of the pane; a review whose choices would be cut there goes over the pane.
+    let cut = |at: &crate::assist::draw::PaneAt| {
+        let room = usize::from(at.x.saturating_sub(canvas_x));
+        session.confirm().is_some_and(|confirm| confirm.least_width() > room)
+    };
     let canvas_width = assist
         .as_ref()
+        .filter(|at| !cut(at))
         .map_or(framed.canvas, |at| at.x.saturating_sub(canvas_x).max(10));
     let canvas = Rect::new(canvas_x, body_top, canvas_width, body_bottom - body_top);
     overlays::draw(&mut paint, session, breakpoints, canvas, framed.class);

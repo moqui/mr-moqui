@@ -147,6 +147,15 @@ impl Bootstrap {
     }
 }
 
+/// When a call was made: in which conversation ([`Assist::serial`]), after which choice ([`Assist::mode_clock`]), and for
+/// a turn that carries a mode what the server had been told before.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Asked {
+    pub serial: u64,
+    pub clock: u64,
+    pub told: Option<String>,
+}
+
 /// The pane's state in the session.
 #[derive(Clone, Debug, Default)]
 pub struct Assist {
@@ -159,6 +168,14 @@ pub struct Assist {
     /// The card the Cards area is on, and the option of a question card.
     pub card_at: usize,
     pub option_at: usize,
+    /// Counts the conversations the pane has shown, so an answer for one before is known.
+    pub serial: u64,
+    /// Counts the choices of a mode and the server's answers to them: a read asked for before the last one is older.
+    pub mode_clock: u64,
+    /// What each call that says a mode was made with, by its lane.
+    pub asked: BTreeMap<String, Asked>,
+    /// Another client chose a mode while this one's choice was on its way: the conversation is read after it.
+    pub mode_heard: bool,
     /// Rows the transcript is scrolled up from its end.
     pub scroll: usize,
     pub thread: Thread,

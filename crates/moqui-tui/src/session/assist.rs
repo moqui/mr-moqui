@@ -321,6 +321,7 @@ impl Session {
                 let version = self.assist.thread.context_version;
                 self.assist.thread = Thread::default();
                 self.assist.thread.context_version = version;
+                self.assist.serial += 1;
                 self.assist.queue.clear();
                 self.timers.remove(&Timer::Assist);
                 self.assist.focused = true;
@@ -730,9 +731,10 @@ impl Session {
             .to_string()
     }
 
-    fn read_conversation(&mut self, id: &str) {
+    pub(super) fn read_conversation(&mut self, id: &str) {
         let mut params = BTreeMap::from([("conversationId".to_string(), id.to_string())]);
         params.insert("clientId".to_string(), self.assist.client_id());
+        self.asked("conversation", None);
         self.assist_call("conversation", "conversation", "get", params);
     }
 
@@ -763,11 +765,16 @@ impl Session {
             ("state".to_string(), self.page_state()),
         ]);
         // a mode chosen before the first message goes with it, and /plan's with its text
-        if self.assist.thread.mode_untold() {
-            let mode = self.assist.thread.mode().to_string();
+        let carried = self
+            .assist
+            .thread
+            .mode_untold()
+            .then(|| self.assist.thread.mode().to_string());
+        let told = carried.map(|mode| {
             params.insert("mode".to_string(), mode.clone());
-            self.assist.thread.mode_told = mode;
-        }
+            std::mem::replace(&mut self.assist.thread.mode_told, mode)
+        });
+        self.asked(&format!("turn:{message_id}"), told);
         let conversation = self.assist.thread.conversation_id.clone();
         if conversation.is_empty() {
             let agent = if self.assist.agent_id.is_empty() {
@@ -848,10 +855,10 @@ impl Session {
                 }
                 if let Some(message_id) = lane.strip_prefix("turn:") {
                     self.assist.thread.turn_failed(message_id, &error);
-                    self.assist.thread.mode_told.clear();
+                    self.turn_not_taken(lane);
                 }
-                if lane == "mode" {
-                    self.mode_refused();
+                if call == "mode" {
+                    self.mode_refused(lane);
                 }
                 if lane == "bootstrap" {
                     self.assist.bootstrap = Some(Bootstrap {
@@ -879,7 +886,8 @@ impl Session {
             return;
         }
         if matches!(call, "decide" | "submitted" | "returnHandoff") {
-            self.assist.decider_pending = None;
+            let decided = self.assist.decider_pending.take();
+            self.plan_decided(lane, decided, &value);
         }
         match call {
             "bootstrap" => {
@@ -894,18 +902,17 @@ impl Session {
             }
             "turn" => {
                 let message_id = lane.strip_prefix("turn:").unwrap_or_default();
+                // the user went on to another conversation: this one is in History
+                let Some(asked) = self.asked_here(lane) else {
+                    return;
+                };
                 self.assist.thread.turn_answered(message_id, &value, &client);
+                self.server_mode(&asked, &shell::json_text(&value, "mode"));
                 self.tell_mode();
                 self.assist_poll(true);
             }
             "conversation" => {
-                let chosen = self.mode_on_its_way();
-                self.assist.thread.snapshot(&value, &client);
-                if let Some(mode) = chosen {
-                    self.assist.thread.mode = mode;
-                }
-                self.assist.card_at = 0;
-                self.assist.scroll = 0;
+                self.take_conversation(&value, &client);
                 self.assist_poll(false);
             }
             "events" => {
@@ -936,8 +943,7 @@ impl Session {
                 self.assist_poll(true);
             }
             "mode" => {
-                let mode = shell::json_text(&value, "mode");
-                self.assist.thread.mode_is(&mode);
+                self.mode_answered(lane, &value);
             }
             "follow" | "context" => {
                 if let Some(follow) = value.get("follow").filter(|follow| follow.is_object()) {
@@ -1047,8 +1053,10 @@ impl Session {
             return;
         }
         if shell::json_text(&push.message, "event") == "mode.chosen" {
-            if self.mode_on_its_way().is_none() {
-                self.assist.thread.mode_is(&shell::json_text(&push.message, "mode"));
+            if self.mode_on_its_way() {
+                self.assist.mode_heard = true;
+            } else if shell::json_text(&push.message, "mode") != self.assist.thread.mode() {
+                self.read_conversation(&id);
             }
             return;
         }

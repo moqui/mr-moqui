@@ -850,7 +850,8 @@ type an answer" when the question takes text.
 **The mode and plans** (docs/ai/Assist.md "Modes"; `assist/plan.rs`, `session/assist_modes.rs`). For an agent with modes
 the composer's line begins with the mode, `Plan ▸ `. Shift+Tab in the composer goes to the next, and so do F10 › Mode, `/mode
 manual|plan` and `/plan`; `/plan <text>` also sends the text. The message line says what the mode does, and while a run works
-that it holds from the next step. A mode chosen before the first message goes with it. The composer takes `/new` and `/help`
+that it holds from the next step. A mode chosen before the first message goes with it. The mode shown is the conversation's on the server, read again when
+another client chose one. The composer takes `/new` and `/help`
 too, and shows the commands while one is typed.
 
 A plan that waits is in the thread as written, with its card under it. Enter reviews it: **Approve, ask for each change** (for

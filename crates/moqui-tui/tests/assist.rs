@@ -887,6 +887,14 @@ fn a_plan_is_read_in_the_thread_approved_with_a_mode_and_its_steps_shown_as_they
     );
     let working = view.screen_text(100, 40);
     assert!(working.contains("Manual ▸"), "approving a plan ends Plan: {working}");
+    assert!(
+        working.contains("Manual: looks on its own; asks before each change"),
+        "the message line says it too: {working}"
+    );
+    assert!(
+        assist_calls(&link, "conversation").is_empty(),
+        "its event says nothing new"
+    );
     golden("assist-plan-steps-100x40", &working);
 }
 
@@ -911,4 +919,159 @@ fn keep_planning_asks_what_should_change() {
         ("reject", "Leave August out")
     );
     assert!(!decided.contains_key("mode"));
+}
+
+/// Conversation `id` as `GET conversation` answers it, in this mode and with no run at work.
+fn conversation(link: &FakeLink, id: &str, mode: &str) {
+    link.answer_json(
+        "/assist/conversation",
+        BTreeMap::new(),
+        json!({"conversation": {"conversationId": id, "agentId": "dev", "title": id, "mode": mode, "modes": ["manual", "plan"]},
+               "items": [], "runs": [], "pending": {}}),
+    );
+}
+
+fn mode_answered(link: &FakeLink, mode: &str) {
+    link.answer_json(
+        "/assist/mode",
+        BTreeMap::new(),
+        json!({"conversationId": "c1", "mode": mode, "modes": ["manual", "plan"], "running": false}),
+    );
+}
+
+/// Conversation `c1` in `mode`, its first run ended and the composer with the keys.
+fn ended_in(mode: &str) -> (AppView, FakeLink) {
+    let text = if mode == "plan" { "/plan Add it" } else { "Add it" };
+    let (mut view, link, _) = asked_of(dev_assist(), text);
+    let done = json!({"runId": "r1", "state": "TASK_STATE_COMPLETED"});
+    events(
+        &link,
+        0,
+        vec![event(1, "run.state", done.clone()), event(2, "run.done", done)],
+        "TASK_STATE_COMPLETED",
+    );
+    conversation(&link, "c1", mode);
+    press(&mut view, Key::Enter);
+    (view, link)
+}
+
+fn shows(view: &mut AppView, mode: &str) {
+    let shown = view.screen_text(100, 40);
+    let mark = if mode == "plan" { "Plan ▸" } else { "Manual ▸" };
+    assert!(shown.contains(mark), "{mode}: {shown}");
+}
+
+fn refuse(link: &FakeLink, call: &str) {
+    link.answer_json(
+        &format!("/assist/{call}"),
+        BTreeMap::new(),
+        json!({"errorCode": 503, "errors": "busy"}),
+    );
+}
+
+#[test]
+fn after_a_failed_turn_the_mode_shown_is_the_servers_and_a_change_is_told() {
+    for (before, after) in [("plan", "manual"), ("manual", "plan")] {
+        let (mut view, link) = ended_in(before);
+        refuse(&link, "turn");
+        typed(&mut view, "more");
+        press(&mut view, Key::Enter);
+        shows(&mut view, before);
+        mode_answered(&link, after);
+        press(&mut view, Key::BackTab);
+        assert_eq!(assist_calls(&link, "mode").last().unwrap()["mode"], after);
+        shows(&mut view, after);
+    }
+    // a turn that carried the mode and was refused: the choice is told by itself, and refused too it is undone
+    let (mut view, link) = ended_in("manual");
+    refuse(&link, "turn");
+    refuse(&link, "mode");
+    typed(&mut view, "/plan more");
+    press(&mut view, Key::Enter);
+    assert_eq!(assist_calls(&link, "mode")[0]["mode"], "plan");
+    shows(&mut view, "manual");
+}
+
+#[test]
+fn a_mode_picked_for_a_new_conversation_is_not_an_old_ones() {
+    let (mut view, link, _) = asked_of(dev_assist(), "");
+    press(&mut view, Key::BackTab);
+    shows(&mut view, "plan");
+    conversation(&link, "c7", "manual");
+    link.answer_json(
+        "/assist/conversations",
+        BTreeMap::new(),
+        json!({"conversations": [{"conversationId": "c7", "title": "July"}]}),
+    );
+    press(&mut view, Key::F(10));
+    press(&mut view, Key::Down);
+    press(&mut view, Key::Enter);
+    press(&mut view, Key::Enter);
+    shows(&mut view, "manual");
+    typed(&mut view, "Go on");
+    press(&mut view, Key::Enter);
+    let turn = &assist_calls(&link, "turn")[0];
+    assert_eq!(turn["conversationId"], "c7");
+    assert!(!turn.contains_key("mode"), "{turn:?}");
+}
+
+#[test]
+fn another_clients_mode_is_read_and_a_turns_answer_says_the_conversations() {
+    for (before, after) in [("plan", "manual"), ("manual", "plan")] {
+        let (mut view, link) = ended_in(before);
+        conversation(&link, "c1", after);
+        view.session_mut().on_push(&Push {
+            topic: "AgentRun".to_string(),
+            message: json!({"event": "mode.chosen", "conversationId": "c1", "mode": after}),
+            ..Push::default()
+        });
+        view.run_requests();
+        shows(&mut view, after);
+    }
+    let (mut view, link) = ended_in("plan");
+    link.answer_json(
+        "/assist/turn",
+        BTreeMap::new(),
+        json!({"conversationId": "c1", "runId": "r2", "state": "TASK_STATE_SUBMITTED", "queued": false, "mode": "manual"}),
+    );
+    typed(&mut view, "Go on");
+    press(&mut view, Key::Enter);
+    shows(&mut view, "manual");
+}
+
+#[test]
+fn the_choices_of_a_plans_review_are_whole_at_every_width() {
+    for (width, height) in [(100, 40), (80, 24), (60, 20), (40, 20)] {
+        let (mut view, link, _) = asked_of(dev_assist(), "/plan Add a due date");
+        events(&link, 0, plan_presented(), "TASK_STATE_INPUT_REQUIRED");
+        press(&mut view, Key::Enter);
+        press(&mut view, Key::Tab);
+        press(&mut view, Key::Enter);
+        let shown = view.screen_text(width, height);
+        for choice in ["[ Approve, ask for each change ]", "[ Keep planning ]"] {
+            assert!(shown.contains(choice), "{width}x{height}: {shown}");
+        }
+    }
+}
+
+#[test]
+fn an_answer_about_the_conversation_before_says_nothing_of_the_new_one() {
+    let (mut view, link) = ended_in("plan");
+    mode_answered(&link, "manual");
+    // the call is out while the user starts a new conversation and picks Plan for it
+    view.session_mut().on_key(&KeyPress::plain(Key::BackTab));
+    view.session_mut().on_key(&KeyPress::plain(Key::F(10)));
+    view.session_mut().on_key(&KeyPress::plain(Key::Enter));
+    view.session_mut().on_key(&KeyPress::plain(Key::BackTab));
+    view.run_requests();
+    assert_eq!(assist_calls(&link, "mode")[0]["mode"], "manual");
+    shows(&mut view, "plan");
+    typed(&mut view, "Close July");
+    press(&mut view, Key::Enter);
+    let turns = assist_calls(&link, "turn");
+    let turn = turns.last().unwrap();
+    assert!(
+        turn["mode"] == "plan" && !turn.contains_key("conversationId"),
+        "{turn:?}"
+    );
 }
