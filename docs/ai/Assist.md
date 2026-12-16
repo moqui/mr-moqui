@@ -1314,7 +1314,8 @@ the agent saw.
    is scrolled, the element of `ref`, and the [page state](#the-page-state). When no tab follows or answers, the last page Assist
    knew of is drawn, in a window of 1440 by 900.
 2. The server starts a Chromium for this picture alone and signs it in as the user. It opens the page, opens the dialogs
-   and fills the unsaved values of the page state, and sends nothing.
+   and fills the unsaved values of the page state, and sends nothing. A form that this render does not have is looked for
+   during 3 seconds in all; then the picture is taken without it, and the result names the fields.
 3. What may not go to AI is hidden, the picture is taken, and the browser and its sign-in are gone. It takes 2 to 4 seconds.
 
 The result says that it is a fresh render and of when, which unsaved fields were put back, what could not be, and what
@@ -1325,8 +1326,12 @@ missing, since the browser reaches this server only.
 about: everything on the page is hidden, and only what was looked at and may be seen is shown again
 (`browser_worker/picture.js`). Each part left out is a block of one gray. What comes into the page later is
 hidden too, and the page is checked again after the capture. When that check fails three times, or the page's scripts did not
-run, there is no picture. A screen that is opted out as a whole, and a vault's, give none. Text that names a secret
-(`token: …`) or has the shape of a token is covered too.
+run, there is no picture. A screen that is opted out as a whole, and a vault's, give none.
+
+A secret that the page shows as text, or in a field of another name, is found by the rule that redacts the outline, with the
+conf's `redact-keys` (`moqui_llm::picture::secret_spans`). The page gives all the text that shows, fields' values and shadow
+roots too. The smallest element with a secret is covered, and that goes on until the rule finds nothing. A value under its
+name (`Token:` on the line above) is covered as well.
 
 **The sign-in.** A key good once and for a minute signs in a web session of its own kind
 (`moqui_core::user::picture_mark`). Each of its requests runs in the read fence, so it writes nothing, and with what the
@@ -1338,7 +1343,9 @@ sign-in (an agent with its own account, a narrow credential) takes no pictures.
 **Where it runs.** On a browser worker when one is connected on the same machine (`calls/presenter`), else by the server
 itself with the Chromium that PDF uses. A worker on another machine is not used, as its link is not encrypted. With none the tool says so, and how an administrator adds one. It needs the `presenter` feature (the
 Enterprise and Maximal packages). The browser opens the server at `calls/presenter@server-url`, else at its own port on
-localhost: set it where localhost is not served, as with `allowed-hosts`. Two pictures are taken at once on a server or worker,
+localhost. Set it where that does not work: a server behind a proxy that ends TLS (its own HTTPS listener off, and
+`https-host` or `https-enabled` set) sends the browser on to its public address, and `allowed-hosts` may refuse localhost. The
+tool's error names the setting then. Stop ends a picture at once. Two pictures are taken at once on a server or worker,
 and eight in a turn at most. The long side is the model's `image-max-side`.
 
 **Another way to take it** goes in one place, `page_picture::take`: a tab that has a picture of its own window names it in its

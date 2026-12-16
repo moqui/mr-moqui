@@ -19,7 +19,7 @@
 
 use std::sync::Arc;
 
-use moqui_lib::sync::InstallSlot;
+use moqui_lib::sync::{Abort, InstallSlot};
 use serde_json::Value as Json;
 
 use crate::browser::BrowserSize;
@@ -37,6 +37,10 @@ pub struct PageRequest {
     /// What the user's tab said of their page: `{dark, locale, timeZone, right, scroll, dialogs, forms, target}`
     /// (`moqui-host`'s `browser_worker/picture.rs` reads it).
     pub view: Json,
+    /// The conf's `redact-keys`, for [`secret_spans`] where the conf is not.
+    pub redact_keys: Vec<String>,
+    /// Ends it at once when the user pressed Stop.
+    pub stop: Abort,
 }
 
 /// The picture, and what it shows.
@@ -68,7 +72,60 @@ pub enum PictureError {
     NoBrowser(String),
     /// Others are being taken.
     Busy,
+    /// The server's browser did not get to the page as the user.
+    Unopened(String),
+    /// The user pressed Stop.
+    Stopped,
     Failed(String),
+}
+
+/// A page's text as its outline gives it to an agent, with the secrets it names or shows replaced.
+#[must_use]
+pub fn as_read(text: &str, redact_keys: &[String]) -> String {
+    crate::tools::title::without_secrets(text, redact_keys)
+}
+
+/// The parts of a page's text that hold a secret, by the one rule for what a page shows (`without_secrets`, which the
+/// outline of a page goes through): from and to, in UTF-16 units as the page counts. None exactly when the rule changes
+/// nothing in the text, and also where a line ends with a secret's name and the next has its value (`Token:` over it).
+#[must_use]
+pub fn secret_spans(text: &str, redact_keys: &[String]) -> Vec<(usize, usize)> {
+    let clean = |line: &str| as_read(line, redact_keys);
+    let units = |text: &str| text.encode_utf16().count();
+    let mut spans = Vec::new();
+    let (mut at, mut named) = (0, false);
+    for line in text.split('\n') {
+        let length = units(line);
+        let cleaned = clean(line);
+        if cleaned != line {
+            // from the first character that the rule changes to the last
+            let ahead = |(one, other): &(char, char)| one == other;
+            let same = line.chars().zip(cleaned.chars()).take_while(ahead).count();
+            let after = line.chars().rev().zip(cleaned.chars().rev()).take_while(ahead).count();
+            let count = line.chars().count();
+            let (from, to) = if same + after < count {
+                (same, count - after)
+            } else {
+                // the marker's own characters at an end of the value: what is around it too
+                (
+                    same.min(count - after).saturating_sub(1),
+                    (same.max(count - after) + 1).min(count),
+                )
+            };
+            let unit = |chars: usize| line.chars().take(chars).map(char::len_utf16).sum::<usize>();
+            spans.push((at + unit(from), at + unit(to)));
+        }
+        let shown = line.trim();
+        if !shown.is_empty() {
+            if named && cleaned == line && !shown.starts_with(crate::usage::REDACTED) {
+                spans.push((at, at + length));
+            }
+            let probe = format!("{} probe", line.trim_end());
+            named = cleaned == line && clean(&probe) != probe;
+        }
+        at += length + 1;
+    }
+    spans
 }
 
 /// The server's browser for pictures of pages (the host's `presenter/picture.rs`).
@@ -97,3 +154,7 @@ pub fn clear_page_pictures() {
 pub fn pictures() -> Option<Arc<dyn PagePictures>> {
     PICTURES.get()
 }
+
+#[cfg(test)]
+#[path = "picture_tests.rs"]
+mod tests;

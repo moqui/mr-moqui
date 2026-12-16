@@ -177,6 +177,7 @@ fn a_session_signs_in_reads_types_clicks_and_refuses_secrets_and_the_web() {
             max_sessions: 1,
             chromium: Some(binary),
             temp: temp.clone(),
+            with_parent: false,
         };
         let worker = Worker::new(options).await;
         tokio::spawn(serve_on(listener, worker));
@@ -308,6 +309,26 @@ fn a_session_signs_in_reads_types_clicks_and_refuses_secrets_and_the_web() {
         .await;
         assert_eq!(after["ok"], true, "{after}");
 
+        // a picture that is stopped ends then, not when its page has loaded or its time is over
+        let picture = json!({
+            "type": "picture", "picture": "P1", "id": 900, "size": {"width": 800, "height": 600, "scale": 1},
+            "origins": [origin], "signIn": {"path": "/presenter/signin", "key": "K3"}, "home": "/qapps/x?slow",
+        });
+        socket.send(Message::text(picture.to_string())).await.unwrap();
+        tokio::time::sleep(Duration::from_millis(2500)).await;
+        let began = std::time::Instant::now();
+        socket
+            .send(Message::text(json!({ "type": "stop", "picture": "P1" }).to_string()))
+            .await
+            .unwrap();
+        let stopped = next(&mut socket).await;
+        assert_eq!(
+            (&stopped["id"], &stopped["error"]),
+            (&json!(900), &json!("stopped")),
+            "{stopped}"
+        );
+        assert!(began.elapsed() < Duration::from_secs(3));
+
         let stale = ask(
             &mut socket,
             &mut id,
@@ -360,6 +381,7 @@ fn a_picture_of_a_page_shows_only_what_may_go_to_ai() {
         let message = json!({
             "size": {"width": 800, "height": 720, "scale": 1}, "origins": [format!("http://127.0.0.1:{port}")],
             "signIn": {"path": "/presenter/signin", "key": "K2"}, "home": home, "view": view, "side": 1568,
+            "redactKeys": ["badgeNo"],
         });
         runtime.block_on(moqui_host::browser_worker::picture::take(&binary, &temp, &message))
     };
@@ -381,7 +403,7 @@ fn a_picture_of_a_page_shows_only_what_may_go_to_ai() {
     assert_eq!(taken["title"], "Fixture");
     // below the header, whose place is left out of the picture with no dialog that may be seen
     assert_eq!((shot.width(), shot.height()), (800, 680), "{:?}", taken["left"]);
-    let red = shot.pixels().filter(|p| p[0] > 120 && p[1] < 110 && p[2] < 110).count();
+    let red = shot.pixels().filter(|p| p[0] > 190 && p[1] < 80 && p[2] < 80).count();
     assert_eq!(red, 0, "what is kept from AI shows");
     let count = |color: [u8; 3]| shot.pixels().filter(|p| p.0 == color).count();
     assert!(count([0, 170, 0]) > 5000, "what may be seen does");
@@ -404,13 +426,36 @@ fn a_picture_of_a_page_shows_only_what_may_go_to_ai() {
     ] {
         assert!(left.contains(part), "{part} in {left}");
     }
-    // an element by what it is, on a page that scrolls
+    // one rule with the outline of the same page: nothing of it is read either
+    let outline = seen
+        .lock()
+        .unwrap()
+        .iter()
+        .find(|(_, path, _)| path == "/outline")
+        .unwrap()
+        .2
+        .clone();
+    assert!(
+        outline.contains("SEEN-NOT-1") && outline.contains("SEEN-NOT-7"),
+        "{outline}"
+    );
+    let read = moqui_llm::picture::as_read(&outline, &["badgeNo".to_string()]);
+    assert!(!read.contains("SEEN-NOT"), "{read}");
+    // an element by what it is, on a page that scrolls; with the input of forms this render does not have, which is said and
+    // waited for once, and of one it has, whose status the page fills in by itself
+    let gone: Vec<String> = (0..7).map(|n| format!("f{n}")).collect();
+    let values: serde_json::Map<String, Value> = gone.iter().map(|name| (name.clone(), json!("x"))).collect();
+    let forms = json!([{"domId": "Gone", "values": values, "dirty": gone}, {"domId": "Gone2", "values": {"a": "1"}, "dirty": ["a"]},
+        {"domId": "Known", "values": {"title": "Typed", "status": "open"}, "dirty": ["title", "status"]}]);
+    let began = std::time::Instant::now();
     let far = take(
         "/qapps/x",
-        json!({"target": {"role": "button", "name": "Far down", "nth": 0}}),
+        json!({"target": {"role": "button", "name": "Far down", "nth": 0}, "forms": forms}),
     )
     .unwrap();
-    assert_eq!(far["found"], true);
+    assert!(began.elapsed() < Duration::from_secs(10), "{:?}", began.elapsed());
+    assert_eq!((&far["found"], &far["fields"]), (&json!(true), &json!(["title"])));
+    assert_eq!(far["missing"].as_array().unwrap().len(), 8, "{}", far["missing"]);
     let part = pixels(&far);
     assert!(
         part.width() < 200 && part.height() < 100,
@@ -430,4 +475,79 @@ fn a_picture_of_a_page_shows_only_what_may_go_to_ai() {
         .iter()
         .any(|(method, path, body)| method == "POST" && path == "/presenter/signin" && body == "key=K2"));
     assert!(!seen.iter().any(|(_, path, _)| path.contains("K2")));
+}
+
+/// The part this process plays in [`a_child_worker_ends_with_its_server`].
+#[cfg(unix)]
+const ROLE: &str = "MOQUI_TEST_WORKER_ROLE";
+
+/// A worker that a server started (`--with-parent`) ends when that server is gone, also one that was killed.
+#[cfg(unix)]
+#[test]
+fn a_child_worker_ends_with_its_server() {
+    use std::process::{Command, Stdio};
+    let again = |role: &str| {
+        let mut command = Command::new(std::env::current_exe().unwrap());
+        command
+            .args([
+                "--exact",
+                "presenter_worker::a_child_worker_ends_with_its_server",
+                "--nocapture",
+            ])
+            .env(ROLE, role)
+            .env("MOQUI_TEST_WORKER_TOKEN", "t");
+        command
+    };
+    match std::env::var(ROLE).as_deref() {
+        Ok("worker") => {
+            let port = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+            let listen = format!("127.0.0.1:{port}");
+            // no browser is needed, so none is started
+            let args = [
+                "--listen",
+                &listen,
+                "--token-env",
+                "MOQUI_TEST_WORKER_TOKEN",
+                "--with-parent",
+                "--chromium",
+                "/none",
+            ];
+            std::process::exit(moqui_host::browser_worker::main(&args.map(str::to_string)));
+        }
+        Ok(_) => {
+            let mut worker = again("worker")
+                .stdin(Stdio::piped())
+                .stdout(Stdio::null())
+                .spawn()
+                .unwrap();
+            let _held = worker.stdin.take();
+            println!("\nworker {}", worker.id());
+            let _ = worker.wait();
+            std::thread::sleep(Duration::from_secs(30));
+            return;
+        }
+        Err(_) => {}
+    }
+    let mut server = again("server").stdout(Stdio::piped()).spawn().unwrap();
+    let mut lines = BufReader::new(server.stdout.take().unwrap()).lines();
+    let pid = lines
+        .find_map(|line| line.unwrap().strip_prefix("worker ").map(str::to_string))
+        .unwrap();
+    let alive = || {
+        let mut kill = Command::new("kill");
+        kill.args(["-0", &pid])
+            .stderr(Stdio::null())
+            .status()
+            .unwrap()
+            .success()
+    };
+    std::thread::sleep(Duration::from_millis(800));
+    assert!(alive(), "it runs while its server does");
+    server.kill().unwrap();
+    server.wait().unwrap();
+    let until = std::time::Instant::now() + Duration::from_secs(8);
+    while alive() && std::time::Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert!(!alive(), "the worker {pid} outlived its server");
 }

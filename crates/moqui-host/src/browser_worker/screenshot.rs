@@ -32,6 +32,8 @@ const SHOT_WAIT: Duration = Duration::from_secs(15);
 const FULL_TIMES: f64 = 3.0;
 /// How often what may be shown is looked at again when the page changed while its picture was taken.
 const TRIES: usize = 3;
+/// How often the text is looked through for secrets, each time with those found before covered.
+const ROUNDS: usize = 12;
 
 /// The browser of a page's user, beside its size.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -212,7 +214,9 @@ impl Session {
         };
         self.prepare().await?;
         let mut wrong = Value::Null;
-        for _ in 0..TRIES {
+        let (mut tries, mut rounds) = (0, 0);
+        while tries < TRIES && rounds < ROUNDS {
+            rounds += 1;
             let covered = self
                 .run(&format!("moquiPicture.cover({loose})"))
                 .await
@@ -220,6 +224,20 @@ impl Session {
             if let Some(kept) = kept(&covered) {
                 return Err(kept);
             }
+            // the secrets in the text that shows, by the rule of the server for a page's text: their elements are covered too,
+            // and the text is looked at again, until there is none
+            let spans = self.secrets_in(&covered);
+            if !spans.is_empty() {
+                let held = self
+                    .run(&format!("moquiPicture.hold({})", json!(spans)))
+                    .await
+                    .map_err(|(_, why)| untold(why))?;
+                if held != true {
+                    return Err(untold("a secret in the text has no place on the page".to_string()));
+                }
+                continue;
+            }
+            tries += 1;
             if covered["ok"] != true {
                 wrong = covered["wrong"].clone();
                 continue;
@@ -232,12 +250,23 @@ impl Session {
             if let Some(kept) = kept(&after) {
                 return Err(kept);
             }
-            if after["ok"] == true && after["path"] == covered["path"] {
+            if !self.secrets_in(&after).is_empty() {
+                wrong = json!("a secret came into the text");
+            } else if after["ok"] == true && after["path"] == covered["path"] {
                 return Ok((shot, after));
+            } else {
+                wrong = after["wrong"].clone();
             }
-            wrong = after["wrong"].clone();
         }
         Err(untold(format!("the page went on changing: {wrong}")))
+    }
+
+    /// The secrets in the text a page gave (`cover`, `check`); all of it when it gave none.
+    fn secrets_in(&self, page: &Value) -> Vec<(usize, usize)> {
+        match page["text"].as_str() {
+            Some(text) => moqui_llm::picture::secret_spans(text, &self.redact_keys),
+            None => vec![(0, usize::MAX)],
+        }
     }
 
     /// Go to `path` of the server's own.

@@ -21,6 +21,7 @@ use std::time::Duration;
 
 use base64::Engine as _;
 use moqui_core::context::ExecutionContext;
+use moqui_lib::sync::Abort;
 use moqui_llm::picture::{PagePicture, PagePictures, PageRequest, PictureError};
 use serde_json::{json, Value as Json};
 use tokio::sync::Semaphore;
@@ -63,6 +64,7 @@ impl PagePictures for Pictures {
         };
         let message = json!({
             "type": "picture",
+            "picture": id,
             "size": request.size.to_json(),
             "origins": [super::server_origin()],
             "certPins": super::server_pins(&factory),
@@ -70,12 +72,22 @@ impl PagePictures for Pictures {
             "home": browser_path(&request.path),
             "view": request.view,
             "side": request.side,
+            "redactKeys": request.redact_keys,
         });
+        let stop = request.stop.clone();
         let answer = match (link, binary) {
             (Some(link), _) => {
-                let reply = crate::edge::block_on(async move { link.request(message, WORKER_WAIT).await })
-                    .map_err(|err| failed(&err))?
-                    .map_err(PictureError::Failed)?;
+                let reply = crate::edge::block_on(async move {
+                    let told = Arc::clone(&link);
+                    tokio::select! {
+                        reply = link.request(message, WORKER_WAIT) => reply.map_err(PictureError::Failed),
+                        () = stopped(stop) => {
+                            told.tell(&json!({ "type": "stop", "picture": id }));
+                            Err(PictureError::Stopped)
+                        }
+                    }
+                })
+                .map_err(|err| failed(&err))??;
                 if reply["ok"] != true {
                     let text = |name: &str| reply[name].as_str().unwrap_or_default().to_string();
                     return Err(refusal(&text("error"), text("message")));
@@ -85,8 +97,15 @@ impl PagePictures for Pictures {
             (None, Some(binary)) => {
                 let temp = factory.runtime_dir().join("tmp");
                 crate::edge::block_on(async move {
-                    let _turn = worker::turn(&TURNS).await?;
-                    worker::take(&binary, &temp, &message).await
+                    let taken = async {
+                        let _turn = worker::turn(&TURNS).await?;
+                        worker::take(&binary, &temp, &message).await
+                    };
+                    // left half way, its browser is killed
+                    tokio::select! {
+                        answer = taken => answer,
+                        () = stopped(stop) => Err(("stopped", String::new())),
+                    }
                 })
                 .map_err(|err| failed(&err))?
                 .map_err(|(error, why)| refusal(error, why))?
@@ -94,6 +113,13 @@ impl PagePictures for Pictures {
             (None, None) => return Err(PictureError::NoBrowser("it has no Chromium".to_string())),
         };
         picture_of(&answer).ok_or_else(|| PictureError::Failed("the browser gave no picture".to_string()))
+    }
+}
+
+/// Ready once `stop` says so.
+async fn stopped(stop: Abort) {
+    while !stop.is_aborted() {
+        tokio::time::sleep(Duration::from_millis(100)).await;
     }
 }
 
@@ -125,6 +151,8 @@ fn refusal(error: &str, why: String) -> PictureError {
         "kept" => PictureError::Kept(why),
         "unproved" => PictureError::Unproved(why),
         "busy" => PictureError::Busy,
+        "unopened" => PictureError::Unopened(why),
+        "stopped" => PictureError::Stopped,
         "sandbox" => PictureError::NoBrowser(why),
         _ => PictureError::Failed(why),
     }

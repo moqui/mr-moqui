@@ -54,6 +54,11 @@ pub(crate) struct WorkerLink {
 }
 
 impl WorkerLink {
+    /// Send `message`, which has no reply.
+    pub(crate) fn tell(&self, message: &Json) {
+        let _ = self.outgoing.send(message.to_string());
+    }
+
     /// Send `message` with a new `id` and wait up to `wait` for its reply.
     pub(crate) async fn request(&self, mut message: Json, wait: Duration) -> Result<Json, String> {
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
@@ -226,7 +231,8 @@ fn start_child(factory: &Arc<ExecutionContextFactory>, presenter: &Arc<Presenter
                     .arg("--temp")
                     .arg(&temp)
                     .env(CHILD_TOKEN_ENV, &token)
-                    .stdin(std::process::Stdio::null());
+                    .arg("--with-parent")
+                    .stdin(std::process::Stdio::piped());
                 command.spawn()
             });
             let mut child = match child {
@@ -237,6 +243,9 @@ fn start_child(factory: &Arc<ExecutionContextFactory>, presenter: &Arc<Presenter
                     continue;
                 }
             };
+            // held open, and taken from the child, whose wait would close it: the child ends when this process does,
+            // however that is
+            let held = child.stdin.take();
             let label = format!("child 127.0.0.1:{port}");
             let task = crate::edge::handle().spawn(dial_loop(
                 presenter.clone(),
@@ -245,6 +254,7 @@ fn start_child(factory: &Arc<ExecutionContextFactory>, presenter: &Arc<Presenter
                 label,
             ));
             let status = child.wait();
+            drop(held);
             task.abort();
             if presenter.upgrade().is_none() {
                 return;

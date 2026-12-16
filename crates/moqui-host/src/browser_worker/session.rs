@@ -82,6 +82,8 @@ pub(crate) struct StartSpec {
     pub(crate) act_preview_ms: u64,
     /// The browser of a picture of a page as its user ([`super::picture`]); none for a presenter's.
     pub(crate) user: Option<UserView>,
+    /// The conf's `redact-keys`, for what a picture covers.
+    pub(crate) redact_keys: Vec<String>,
 }
 
 impl StartSpec {
@@ -136,7 +138,16 @@ impl StartSpec {
             .and_then(Value::as_u64)
             .unwrap_or(ACT_PREVIEW_MS)
             .min(5000);
+        let redact_keys = start
+            .get("redactKeys")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .map(str::to_string)
+            .collect();
         Ok(Self {
+            redact_keys,
             session,
             size,
             policy,
@@ -172,6 +183,7 @@ pub(crate) struct Session {
     size: Mutex<BrowserSize>,
     refs: Mutex<HashSet<i64>>,
     act_preview: Duration,
+    redact_keys: Vec<String>,
     page_events: broadcast::Sender<Value>,
     /// Kept for its drop: the browser stops and its profile goes.
     process: Mutex<Option<ChromiumProcess>>,
@@ -189,6 +201,12 @@ pub(crate) struct Session {
 const NO_WEBRTC: &str = "(() => { for (const name of ['RTCPeerConnection', 'webkitRTCPeerConnection', 'RTCDataChannel', \
     'RTCRtpSender', 'RTCRtpReceiver']) { try { Object.defineProperty(window, name, { value: undefined, configurable: false }) } \
     catch (_) {} } })()";
+
+/// Run there too: every shadow root is an open one, so that what is in it can be looked at before a picture.
+const OPEN_ROOTS: &str =
+    "(() => { const attach = Element.prototype.attachShadow; Object.defineProperty(Element.prototype, \
+    'attachShadow', { configurable: false, writable: false, value: function (init) { \
+    return attach.call(this, Object.assign({}, init, { mode: 'open' })); } }); })()";
 
 /// How long the call tab may take to sign in, open and join the call.
 const CALL_JOIN_WAIT: Duration = Duration::from_secs(45);
@@ -287,6 +305,7 @@ impl Session {
             size: Mutex::new(spec.size),
             refs: Mutex::new(HashSet::new()),
             act_preview: Duration::from_millis(spec.act_preview_ms),
+            redact_keys: spec.redact_keys.clone(),
             page_events: page_events.clone(),
             process: Mutex::new(Some(process)),
             _proxy: proxy,
@@ -321,7 +340,10 @@ impl Session {
         session.page_call("DOM.enable", json!({})).await?;
         session.page_call("Accessibility.enable", json!({})).await?;
         session
-            .page_call("Page.addScriptToEvaluateOnNewDocument", json!({ "source": NO_WEBRTC }))
+            .page_call(
+                "Page.addScriptToEvaluateOnNewDocument",
+                json!({ "source": format!("{NO_WEBRTC};{OPEN_ROOTS}") }),
+            )
             .await?;
         session
             .page_call(
@@ -880,7 +902,7 @@ impl Session {
     }
 
     /// The current page's URL and title.
-    async fn location(&self) -> (String, String) {
+    pub(crate) async fn location(&self) -> (String, String) {
         let Ok(history) = self.page_call("Page.getNavigationHistory", json!({})).await else {
             return (String::new(), String::new());
         };

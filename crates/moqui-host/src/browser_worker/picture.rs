@@ -82,9 +82,15 @@ pub async fn take(binary: &Path, temp: &Path, message: &Value) -> Answer {
     // dropped when its time is over: the session's browser is killed and its profile removed with it
     let taken = async {
         let (events, _none) = mpsc::unbounded_channel();
-        let session = Session::start(binary, temp, spec, events)
-            .await
-            .map_err(|err| ("failed", err.to_string()))?;
+        let session = Session::start(binary, temp, spec, events).await.map_err(|err| {
+            let why = err.to_string();
+            let code = if why.contains("the sign-in failed") {
+                "unopened"
+            } else {
+                "failed"
+            };
+            (code, why)
+        })?;
         let answer = of_page(&session, &home, &view, side).await;
         session.close().await;
         answer
@@ -104,7 +110,12 @@ async fn of_page(session: &Session, home: &str, view: &Value, side: u32) -> Answ
     let ready = session.run(&format!("moquiPicture.ready({READY_MS})")).await?;
     match ready["problem"].as_str() {
         Some("loading") => return Err(("failed", "the page did not finish loading".to_string())),
-        Some(_) => return Err(("unproved", "the page did not open as the user's".to_string())),
+        Some("elsewhere") => {
+            let (url, _) = session.location().await;
+            let at = url.split(['?', '#']).next().unwrap_or_default();
+            return Err(("unopened", format!("it came to {at}")));
+        }
+        Some(_) => return Err(("unproved", "the page's scripts did not run".to_string())),
         None => {}
     }
     let restored = session.run(&format!("moquiPicture.restore({view})")).await?;

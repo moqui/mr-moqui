@@ -296,6 +296,8 @@ fn only_a_client_that_answers_for_its_page_has_the_tool_and_in_the_catalog_alone
 #[derive(Default)]
 struct Pictures {
     asked: std::sync::Mutex<Vec<crate::picture::PageRequest>>,
+    /// Never done, until it is stopped.
+    held: std::sync::atomic::AtomicBool,
 }
 
 impl crate::picture::PagePictures for Pictures {
@@ -304,6 +306,13 @@ impl crate::picture::PagePictures for Pictures {
         request: &crate::picture::PageRequest,
     ) -> Result<crate::picture::PagePicture, crate::picture::PictureError> {
         self.asked.lock().unwrap().push(request.clone());
+        let held = std::time::Instant::now();
+        while self.held.load(std::sync::atomic::Ordering::SeqCst) && held.elapsed() < Duration::from_secs(20) {
+            if request.stop.is_aborted() {
+                return Err(crate::picture::PictureError::Stopped);
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
         let mut out = std::io::Cursor::new(Vec::new());
         ::image::RgbImage::new(40, 20)
             .write_to(&mut out, ::image::ImageFormat::Png)
@@ -396,6 +405,20 @@ fn a_picture_is_drawn_from_what_the_tab_says_for_a_model_that_sees() {
     // its picture goes to the run, which keeps it (this bed has no place for files, images/tests.rs has)
     assert!(read.contains("[image Orders"), "{read}");
     assert!(!format!("{:?}{:?}", run_inputs(&bed, &run_id), drawn).contains("hunter2"));
+
+    // Stop ends one that is being taken
+    pictures.held.store(true, std::sync::atomic::Ordering::SeqCst);
+    let run_id = asked(&bed, "PP6", TAB, &args);
+    assert_eq!(answer(&bed, &run_id, &request_of(&bed, &run_id), &seen), 200);
+    let began = Instant::now();
+    while pictures.asked.lock().unwrap().is_empty() && began.elapsed() < WAIT {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    pictures.asked.lock().unwrap().clear();
+    cancel_run(&bed.factory, &run_id, Some(USER)).unwrap();
+    assert_eq!(ended(&bed, &run_id), RunState::Canceled);
+    assert!(began.elapsed() < Duration::from_secs(5), "{:?}", began.elapsed());
+    pictures.held.store(false, std::sync::atomic::Ordering::SeqCst);
 
     // no tab follows: the page the conversation's own screen stood at, and there is none yet
     asked(&bed, "PP4", "", &args);

@@ -25,7 +25,7 @@ use std::sync::{Arc, Mutex};
 
 use moqui_core::context::{ExecutionContext, ExecutionContextFactory};
 use moqui_core::entity::EntityFacade;
-use moqui_lib::sync::lock;
+use moqui_lib::sync::{lock, Abort};
 use serde_json::{json, Value as Json};
 
 use super::page::{withheld_among, USE_SCREEN};
@@ -235,6 +235,11 @@ pub(super) fn take(ctx: &mut TurnContext<'_>, args: &Json, found: Option<&Json>)
         size: size_of(&view),
         side,
         view,
+        redact_keys: crate::facade(&factory).conf().content_log.redact_keys.clone(),
+        stop: {
+            let cancel = ctx.cancel.clone();
+            Abort::new(move || cancel.is_canceled())
+        },
     };
     if ctx.cancel.is_canceled() {
         return ToolOutcome::Failed("stopped".to_string());
@@ -366,6 +371,13 @@ fn error_text(error: PictureError) -> String {
         PictureError::Busy => {
             "Other pictures are being taken now. Read the page as text, or try again later.".to_string()
         }
+        PictureError::Unopened(why) => format!(
+            "The server's own browser could not open the page as the user: {}. Read the page as text. Tell the user if only a \
+             picture would answer: an administrator can set calls/presenter@server-url to an address at which this server's \
+             browser reaches it.",
+            untrusted("page", &one_line(&why, 300))
+        ),
+        PictureError::Stopped => "stopped".to_string(),
         PictureError::Failed(why) => format!(
             "The picture was not taken: {}. Read the page as text.",
             untrusted("page", &one_line(&why, 300))

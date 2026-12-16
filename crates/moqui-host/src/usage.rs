@@ -1410,7 +1410,7 @@ pub fn command_usage(command: &str) -> Error {
         "test" => "moqui test [component ...] [options]",
         "test-client" => "moqui test-client [component | path ...] [options]",
         "browser-worker" => {
-            "moqui browser-worker --listen ADDR (--token-file FILE | --token-env NAME) [--max-sessions N] [--chromium PATH] [--temp DIR]"
+            "moqui browser-worker --listen ADDR (--token-file FILE | --token-env NAME) [--max-sessions N] [--chromium PATH] [--temp DIR] [--with-parent]"
         }
         "test-load" => "moqui test-load [component | path] [--script Name] [options]",
         "ci-run" => "moqui ci-run [register | poll] [options]",
