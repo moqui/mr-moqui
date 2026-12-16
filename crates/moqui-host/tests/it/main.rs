@@ -123,6 +123,7 @@ mod pdf;
 mod pg_external;
 #[cfg(feature = "devtools")]
 mod auto_mode;
+#[cfg(feature = "devtools")]
 mod plan_mode;
 mod presenter_worker;
 mod query_rest;
