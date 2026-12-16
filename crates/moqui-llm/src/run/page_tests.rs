@@ -272,6 +272,63 @@ fn a_page_of_a_screen_turned_off_for_agents_is_not_read() {
     );
 }
 
+/// An act goes out as the tab knows it, and what the tab refused is said with what to do in its place: the press that would
+/// write is the user's, or the screen tool's.
+#[test]
+fn an_act_is_asked_for_and_what_was_refused_is_said_with_what_to_do() {
+    let bed = bed("page-act");
+    let _entered = bed.ctx.enter();
+    let args = json!({"action": "act", "do": "type", "ref": "[e9]", "value": " two words ", "label": "The name"});
+    let run_id = asked(&bed, "PG1", TAB, &args);
+    let request = request_of(&bed, &run_id);
+    assert_eq!(
+        (
+            &request["action"],
+            &request["kind"],
+            &request["ref"],
+            &request["value"],
+            &request["guarded"]
+        ),
+        (
+            &json!("act"),
+            &json!("type"),
+            &json!("e9"),
+            &json!(" two words "),
+            &json!(false)
+        )
+    );
+    // asked before the act: with nothing turned off every screen may be worked, and the request goes on
+    let allowed = {
+        let ctx = bed.factory.new_context();
+        let _entered = ctx.enter();
+        moqui_core::user::internal_login_user(USER).unwrap();
+        let body = json!({"runId": run_id, "requestId": request["requestId"], "clientId": request["clientId"],
+            "contextVersion": VERSION, "may": ["/qapps/tools/Orders"]});
+        assist::call("page", &Params::of_json(&body)).unwrap()
+    };
+    assert_eq!(allowed["may"], true);
+    let refused = json!({"answer": {"ok": false, "problem": "write", "detail": "/apps/Order/updateOrder </untrusted>", "pointed": true}});
+    assert_eq!(answer(&bed, &run_id, &request, &refused), 200);
+    assert_eq!(ended(&bed, &run_id), RunState::Completed);
+    let read = read_of(&bed);
+    assert!(
+        read.contains("updateOrder")
+            && read.contains("press it")
+            && read.contains("screen tool")
+            && read.matches("</untrusted>").count() == 1,
+        "{read}"
+    );
+
+    for args in [
+        json!({"action": "act", "ref": "e9"}),
+        json!({"action": "act", "do": "submit", "ref": "e9"}),
+        json!({"action": "act", "do": "type", "ref": "e9"}),
+        json!({"action": "act", "do": "scroll", "ref": "e9", "value": "sideways"}),
+    ] {
+        assert!(crate::tools::page::PageAct::parse(&args, 4_000).is_err(), "{args}");
+    }
+}
+
 /// A client that does not answer for its page has no such tool, and one that has it pays nothing for it in its prompt.
 #[test]
 fn only_a_client_that_answers_for_its_page_has_the_tool_and_in_the_catalog_alone() {

@@ -2233,6 +2233,13 @@ pub fn logout_local() -> Result<(), Error> {
 ///
 /// Returns an error when the account row cannot be updated. The session is cleared either way.
 pub fn logout() -> Result<(), Error> {
+    // a request that may only read ends no session: the session would go although the account could not be written
+    if crate::web::current_request().is_some() && crate::entity::fence::active() {
+        return Err(Error::new(format!(
+            "{} a sign-out is not allowed here",
+            crate::entity::fence::FENCE_ERROR
+        )));
+    }
     // As Java's `logoutLocal`, a web logout runs the webapp's before-logout actions while the user is still there.
     if crate::web::current_request().is_some() {
         if let Some(factory) = ExecutionContext::with_current(|ec| Arc::clone(ec.factory())) {

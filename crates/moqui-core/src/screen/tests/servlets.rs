@@ -275,7 +275,7 @@ fn the_lifecycle_actions_and_listeners_run_at_their_points() {
     let ping = scripts.write(
         "Ping.js",
         r#"({ doGet(request, response) {
-            if (request.getParameter("out")) ec.user.logoutUser()
+            if (request.pathInfo === "/out") ec.user.logoutUser()
             response.write("pong")
         } })"#,
     );
@@ -552,6 +552,11 @@ fn a_presenter_content_session_writes_nothing() {
         r#"({ doGet(request, response) {
             let outcome = "wrote"
             try {
+                if (request.pathInfo === "/out") {
+                    response.setContentType("text/plain")
+                    response.write("signed out: " + ec.user.logoutUser())
+                    return
+                }
                 ec.artifactExecution.disableAuthz()
                 const value = ec.entity.makeValue("moqui.basic.EnumerationType")
                 value.setFields({enumTypeId: "PresenterSpec" + Date.now() + Math.random(), description: "x"}, true, null, null)
@@ -593,7 +598,28 @@ fn a_presenter_content_session_writes_nothing() {
     };
     let fenced = write_with(&signed_in(Some("content:P1")));
     assert!(fenced.starts_with(crate::entity::fence::FENCE_ERROR), "{fenced}");
-    assert_eq!(write_with(&signed_in(None)), "wrote");
+    let plain = signed_in(None);
+    assert_eq!(write_with(&plain), "wrote");
+
+    // a request the page makes because of an act of Assist's in it runs so too, and its answer says what came of it, a
+    // sign-out among what is refused
+    let marked = |path: &str| {
+        let mut asked = request("GET", path);
+        asked.set_header("cookie", plain.split(';').next().unwrap());
+        asked.set_header(crate::screen::ASSIST_ACT_HEADER, "1");
+        let answer = serve_at(&world.factory, asked, &root);
+        let found = answer
+            .headers
+            .iter()
+            .find(|(name, _)| name == crate::screen::ASSIST_ACT_HEADER);
+        (answer.body_text(), found.map(|(_, found)| found.clone()))
+    };
+    let (text, found) = marked("/write/it");
+    assert!(text.starts_with(crate::entity::fence::FENCE_ERROR), "{text}");
+    assert_eq!(found.as_deref(), Some("refused"));
+    let (text, found) = marked("/write/out");
+    assert_eq!(text, "signed out: false");
+    assert_eq!(found.as_deref(), Some("read"), "nothing was written");
 }
 
 /// A picture of a page as its user (docs/ai/Assist.md, "Screenshots"): the web session its key signed in is that user's

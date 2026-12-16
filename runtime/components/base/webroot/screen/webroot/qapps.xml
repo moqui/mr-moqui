@@ -623,6 +623,8 @@ along with this software (see the LICENSE.md file). If not, see
         footer_scripts.add('/js/WebrootAssistAuto.js')
         // the page as the agent reads and points at it (moqui.assist.page)
         footer_scripts.add('/js/WebrootAssistPage.js')
+        // what the agent may do in that page, and the marks that keep it from writing
+        footer_scripts.add('/js/WebrootAssistAct.js')
         // the pictures of its conversations (moqui.assist.images)
         footer_scripts.add('/js/WebrootAssistImages.js')
         // the Constitution's reading view, reference dialog and the drawer's Rules pane (moqui.constitution)

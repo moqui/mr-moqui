@@ -565,7 +565,7 @@ Follow the style guide's archetype for each screen, as the Projects app does. In
 
 ### Text that AI may not read
 
-Assist reads the page the user has open and renders screens of its own. Mark with `ai-opt-out="true"` what no model may have,
+Assist reads and works the page the user has open and renders screens of its own. Mark with `ai-opt-out="true"` what no model may have,
 on the field, the `section` or the `screen` ([Assist, AI opt-out](../ai/Assist.md#ai-opt-out)); in a `.qvue` put
 `data-ai-opt-out="section"` on the element. The mark holds for the dialogs and menus made in it.
 
@@ -579,6 +579,10 @@ on the field, the `section` or the `screen` ([Assist, AI opt-out](../ai/Assist.m
 - Show such a secret on the page after the redirect (`ec.web.sessionAttributes`, removed as it is read), not in a message:
   an agent that makes the request reads its messages.
 - A secret the user types goes in a `password` widget, or its field has the mark.
+
+Assist does no act in a `.qvue` that runs the screen's script, as it cannot tell a toggle from a save. `data-ai-act="view"`
+on an element says that the controls in it only change what is shown (a tab, a filter, a fold) and never send anything
+([Assist, Acts in the page](../ai/Assist.md#acts-in-the-page)). XML screens need no mark.
 
 ### Hygiene
 

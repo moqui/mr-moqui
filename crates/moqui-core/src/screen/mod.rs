@@ -96,8 +96,8 @@ pub use gate::{
 pub use pdf::pdf_test_lock;
 pub use pdf::{
     clear_pdf_engine, install_pdf_engine, install_pdf_unavailable, pdf_engine_installed, remove_pdf_engine, PdfEngine,
-    PdfLibrary, PdfPage, PdfPageRange, PdfPreview, PdfPreviewRequest, PdfRenderer, PdfStop,
-    PDFJS_LOCATION, PDFJS_WORKER_LOCATION, PDF_UNAVAILABLE, PREVIEW_UNSUPPORTED,
+    PdfLibrary, PdfPage, PdfPageRange, PdfPreview, PdfPreviewRequest, PdfRenderer, PdfStop, PDFJS_LOCATION,
+    PDFJS_WORKER_LOCATION, PDF_UNAVAILABLE, PREVIEW_UNSUPPORTED,
 };
 pub(crate) use render::{active_depth, proposed_running};
 pub use render::{
@@ -111,6 +111,11 @@ pub use urls::{PathDecision, PathRefusal};
 
 /// The default root screen, `webroot.xml`.
 pub const ROOT_SCREEN: &str = "component://webroot/screen/webroot.xml";
+
+/// What marks a request the page makes because of an act of Assist's in it (js/WebrootAssistAct.js; docs/ai/Assist.md
+/// "The user's page"): it runs in the read fence. The answer carries it too, as `read`, or `refused` when the request
+/// tried to write; the page does no act until it has seen that its marks arrive.
+pub const ASSIST_ACT_HEADER: &str = "X-Moqui-Assist-Act";
 
 /// Where a path landed.
 #[derive(Clone, Debug)]
@@ -428,6 +433,12 @@ fn handle(
         None => None,
     };
     let _presenter_fence = mark.map(|mark| crate::entity::fence::enter(format!("presenter {mark}")));
+    // what the page asks because of an act of Assist's in it (js/WebrootAssistAct.js marks it): Assist never writes from
+    // the user's own page, so the request may only read, whatever the page meant by it
+    let assist_act = request
+        .header(ASSIST_ACT_HEADER)
+        .is_some_and(|mark| !mark.is_empty())
+        .then(|| crate::entity::fence::enter("an act of Assist in the user's page"));
     // A session that did not come with the request was made for it, and its token was never sent to the client.
     let new_session = presented.as_deref() != Some(guard.session_id().as_str());
     let scripts = factory.webapp_scripts();
@@ -490,6 +501,18 @@ fn handle(
         Err(err) if !web::output_sent() && outcome.is_ok() => web::json_error_of(&err),
         _ => outcome?,
     };
+    // so that the page can tell Assist that its act would have written
+    let mut response = response;
+    if let Some(fence) = assist_act {
+        let found = if fence.violations().is_empty() {
+            "read"
+        } else {
+            "refused"
+        };
+        response
+            .headers
+            .push((ASSIST_ACT_HEADER.to_string(), found.to_string()));
+    }
     let mut response = if choice.discard || choice.declined {
         response
     } else {

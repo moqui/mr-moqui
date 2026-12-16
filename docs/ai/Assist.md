@@ -642,7 +642,7 @@ now and no `mode` is sent; a client that sends none is refused in Auto-approve),
 composer) with `pasted` (a JSON list of what they pasted into it) and `heard` (`true` when it was heard while the client
 listened for its name), which say what of it is the user's own words
 ([Auto-approve](#auto-approve); nothing is when a client leaves them out), `contextVersion` (the tab's page version), `state` (the page),
-`pageView` (the version of what the tab answers for [the user's page](#the-users-page): 1 reads, points and goes; none,
+`pageView` (the version of what the tab answers for [the user's page](#the-users-page): 1 reads, points and goes, 2 acts there too; none,
 and the run has no `page` tool).
 
 ```json
@@ -1135,7 +1135,7 @@ The events (`crates/moqui-llm/src/run/events.rs` is the sink; the payloads are b
 | `ui.fill` | stored | `scope (page|dialog|find), form, domId, occurrence, row, dialog?, field, part, value, label, tuiId, handoffId?, clientId, contextVersion` |
 | `ui.dialog` | stored | `id, title, open, clientId, contextVersion` |
 | `ui.focus`, `ui.highlight` | stored | `tuiId, kind, label` and for a field `scope, form, domId, occurrence, row, field`; `clientId, contextVersion` |
-| `page.request` | stored | `requestId, toolCallId, action (read|point|go), ref?, label?, path?, discard?, maxChars?, clientId, contextVersion`: for the tab of `clientId` alone, which answers with `POST page` |
+| `page.request` | stored | `requestId, toolCallId, action (read|point|act|go), ref?, kind?, value?, label?, path?, discard?, maxChars?, guarded, clientId, contextVersion`: for the tab of `clientId` alone, which answers with `POST page` |
 | `call.look` | stored | `requestId, callSessionId, callLegId, of`: the run waits for a picture of the screen `of` shares in a call ([A shared screen](#a-shared-screen)) |
 | `canvas.open` | stored | the canvas as `conversation` gives it (a `write_ui` that checked) |
 | `canvas.delta` | live | `messageId, index, patch, offset, text`: the program of a `write_ui` call as it streams, the new text past `offset` |
@@ -1228,17 +1228,18 @@ conversation's owner), so the agent continues from where the user is.
 The `screen` tool works a text rendering of its own on the server. The `page` tool (`crates/moqui-llm/src/tools/page.rs`)
 reads the page the user really has open, in their browser, with what a text rendering lacks: `.qvue` screens, boards,
 calendars, charts, open dialogs and what they have typed. It is in the tool catalog (`run_tool`), so it costs no
-prompt tokens, only on the drawer, and only for a client that answers (`pageView`). It is a read, so Plan has it too.
+prompt tokens, only on the drawer, and only for a client that answers (`pageView`). It writes nothing, so Plan has all of it too, and Auto-approve has nothing to judge.
 
 | `action` | Does |
 | --- | --- |
 | `read` (`ref`, `max_chars`) | The page as text, or the part at `ref` |
 | `point` (`ref`, `label`) | Shows the user an element, with a few words by it |
+| `act` (`ref`, `do`, `value`, `label`) | Works the page where that only changes what it shows or what its fields hold: `click`, `type`, `select`, `check`, `scroll` ([below](#acts-in-the-page)). Answers with the page after it, what opened first |
 | `go` (`path`, `max_chars`, `discard`) | Takes the user's page to a screen and answers with its text. It stays where it is while a form there has input the user has not saved, until they agree to lose it (`discard`) |
 
 | `screenshot` (`ref`) | Gives a picture of what is in the window, or of the part at `ref` ([Screenshots](#screenshots)) |
 
-It presses and fills nothing. A write goes through `screen`, where it waits for approval, or is the user's own.
+**It never sends a write.** A write goes through `screen`, where it waits for approval, or is the user's own press.
 
 **The question and its answer.** The call pauses the run (`PauseKind::Page`, `run/waits.rs`), so no worker waits and any
 node takes the answer. The request goes out as `page.request` once the pause is stored, after its `run.state`. The follow owner's tab answers with
@@ -1355,6 +1356,43 @@ and eight in a turn at most. The long side is the model's `image-max-side`.
 
 **Another way to take it** goes in one place, `page_picture::take`: a tab that has a picture of its own window names it in its
 answer (`image`, an `F12` of the conversation), and nothing is drawn.
+
+### Acts in the page
+
+`js/WebrootAssistAct.js` does an act. It opens a menu, an in-page tab, a dialog or a section, types, chooses and checks in a
+field, pages, sorts and finds on the same screen, and scrolls. Each act is shown first as `point` shows an element. The user's own
+click, key or scroll before it is done stops it (`busy`). What Assist typed is marked as its fills are, and does not count as the
+user's unsaved input. A field that holds the user's own text is not written over, and a find, a sort or a Close that would lose
+such text is not done (`unsaved`).
+
+**Assist never sends a write from the user's own page.** A press that would is refused, the button is marked for the user, and
+the model is told to leave it to them or to make the change with `screen`. Two things hold that, for where either may fail.
+
+**What an act does is told before it**, from what the page declares and never from its words:
+
+| Refused | What it is |
+| --- | --- |
+| `write` | The submit of a form that is not a find of this screen, a link or a choice that posts, an upload |
+| `link` | A link or a subscreen tab to another screen: the answer has its path, for `go` |
+| `leave` | Another site, window or file |
+| `secret` | A password, a code, a card, and what stands in such a field (the eye that shows it) |
+| `unknown` | All that cannot be told: what runs the script of a `.qvue` screen, an inline script, a field in no form (it may save as it changes), a field that saves when it is left, an editor (it saves by itself), a component whose acts are not known here (a board, a chart, a map, a call) |
+
+The components around the element are found in Vue's own tree: Quasar's and the form and layout components of the framework are
+known, and so are the few expressions that the screen macros write. Of a screen's own script only a plain assignment
+(`open = true`) passes, and not when the script watches what it sets. There are no key acts, no double click and no drag. A
+`.qvue` screen says that the controls of a part only change what is shown with `data-ai-act="view"` on the element around them. Put
+it only where that is so.
+
+**The net.** What the page asks because of an act carries the header `X-Moqui-Assist-Act`, and the server runs such a request in the
+read fence: a write in it fails, and so do a notification, mail, a remote call and a sign-out. The mark follows the act through its
+timers (a debounce) and the answers of its requests, and for a short time every request of the page has it. The user's next key or
+press ends that at once for what is theirs. A message of a socket, a beacon, a native form, another window or site and a desktop
+client's outbox cannot carry the mark, so they are held back while the act's own code runs. The model reads what was refused or held
+back. No act is done (`net`) before the server has answered one marked request, as an old client app may drop the header.
+
+With something turned off for agents the tab asks the server first whether the screens around the element may be worked
+(`POST page` with `may`), as the answer is checked only after the act.
 
 ## The drawer
 

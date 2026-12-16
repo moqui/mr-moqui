@@ -6589,12 +6589,16 @@
                 // a parent of the page: the server answers a level the user may not open alone as the frame of the page below
                 if (!isTarget) urlInfo.pagePath = rootVm_.basePath + "/" + curPathList.join("/");
                 rootVm_.loading++;
-                rootVm_.currentLoadRequest = moqui.loadComponent(urlInfo, (comp) => {
+                // a cached or bundled component is given at once, before there is a request to keep: then none is
+                let given = false;
+                const request = moqui.loadComponent(urlInfo, (comp) => {
+                    given = true;
                     rootVm_.currentLoadRequest = null;
                     this.activeComponent = comp;
                     this.useKey++;
                     rootVm_.loading--;
                 });
+                if (!given) rootVm_.currentLoadRequest = request;
                 return true;
             }
         },
