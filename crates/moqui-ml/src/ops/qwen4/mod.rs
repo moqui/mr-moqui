@@ -33,6 +33,7 @@ pub mod mtp;
 pub mod ngram;
 pub mod placement;
 pub mod ple;
+pub mod positions;
 pub mod preview;
 pub mod qsa;
 pub mod row_cache;
@@ -49,6 +50,7 @@ pub use mtp::{DraftStats, GenerateOptions, Mtp, MtpState};
 pub use ngram::{NgramHash, NgramHistory};
 pub use placement::{ContextsLimit, KvCache, ModelSizes, PlacementConfig, Plan};
 pub use ple::{Ple, PleState};
+pub use positions::{common_prefix, HeldImage, Images, Rope};
 pub use qsa::{Indexer, IndexerState};
 pub use row_cache::{CacheStats, RowCache};
 pub use vision::{check_spans, EncodedImage, ImageSpan};
@@ -71,6 +73,58 @@ pub(crate) fn fused(
 ) -> Result<Tensor> {
     let t = r.map_err(|e| Error::op(op, operands, e))?;
     Tensor::from_candle(t).op(op, operands)
+}
+
+/// Whether candle has no kernel of a fused operation for the tensors' device.
+fn no_kernel(e: &candle_core::Error) -> bool {
+    let e = e.to_string();
+    e.contains("no cuda implementation") || e.contains("no metal implementation")
+}
+
+/// The queries of `q` `(T, heads * width)` (each head's first `d` values, its gate after them where `width` is wider)
+/// and the keys `k` `(T, kv_heads * d)`, each head RMS-normalized and turned by its token's angles `cos` and `sin`
+/// `(T, pairs)`: candle's fused operation, or where it has no kernel (Metal; CUDA before `qk_norm_rope_cos_sin` had
+/// one) the same by plain ones.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn qk_norm_turn(
+    q: &candle_core::Tensor,
+    k: &candle_core::Tensor,
+    q_norm: &candle_core::Tensor,
+    k_norm: &candle_core::Tensor,
+    cos: &candle_core::Tensor,
+    sin: &candle_core::Tensor,
+    heads: usize,
+    kv_heads: usize,
+    eps: f32,
+) -> candle_core::Result<(candle_core::Tensor, candle_core::Tensor)> {
+    match candle_nn::fused::qk_norm_rope_cos_sin(q, k, q_norm, k_norm, cos, sin, heads, kv_heads, eps) {
+        Err(e) if no_kernel(&e) => Ok((
+            norm_turn_plain(q, q_norm, cos, sin, heads, eps)?,
+            norm_turn_plain(k, k_norm, cos, sin, kv_heads, eps)?,
+        )),
+        r => r,
+    }
+}
+
+/// [`qk_norm_turn`] of one operand by plain operations.
+fn norm_turn_plain(
+    x: &candle_core::Tensor,
+    norm: &candle_core::Tensor,
+    cos: &candle_core::Tensor,
+    sin: &candle_core::Tensor,
+    heads: usize,
+    eps: f32,
+) -> candle_core::Result<candle_core::Tensor> {
+    let (t, width) = x.dims2()?;
+    let (d, half) = (norm.dims1()?, cos.dim(1)?);
+    let x = x.reshape((t, heads, width / heads))?.narrow(2, 0, d)?;
+    let rms = (x.sqr()?.mean_keepdim(2)? + eps as f64)?.sqrt()?;
+    let x = x.broadcast_div(&rms)?.broadcast_mul(norm)?;
+    let (cos, sin) = (cos.unsqueeze(1)?, sin.unsqueeze(1)?);
+    let (a, b) = (x.narrow(2, 0, half)?, x.narrow(2, half, half)?);
+    let turned_a = (a.broadcast_mul(&cos)? - b.broadcast_mul(&sin)?)?;
+    let turned_b = (a.broadcast_mul(&sin)? + b.broadcast_mul(&cos)?)?;
+    candle_core::Tensor::cat(&[&turned_a, &turned_b, &x.narrow(2, 2 * half, d - 2 * half)?], 2)
 }
 
 /// The depthwise causal convolution of `x` `(T, C)` after `state` `(hist, C)` with taps `w` `(C, K)` spaced by

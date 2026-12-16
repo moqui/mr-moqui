@@ -19,7 +19,11 @@
 //! (Gated DeltaNet, or full attention every fourth layer) and writes the output back, then the same for the experts; the
 //! second layer first adds the per-layer n-gram embedding. A last mix with no injection is the output norm, and the
 //! output head gives the logits. The MTP block (the GGUF's last `blk`) is loaded where the placement asks for it
-//! ([`super::mtp`]); the vision tower and the sparse attention's indexer are not.
+//! ([`super::mtp`]).
+//!
+//! An image's tokens take the rows of its [`EncodedImage`](super::vision::EncodedImage) for embeddings, and turn by
+//! its rows and columns ([`super::positions`]); a call may hold a part of one, so a prompt's pieces are the same size
+//! with images or without.
 
 use std::fs::File;
 use std::path::{Path, PathBuf};
@@ -37,7 +41,9 @@ use super::mtp::Mtp;
 use super::ngram::{NgramHash, NgramHistory};
 use super::placement::{ModelSizes, PlacementConfig, Plan};
 use super::ple::{Ple, PleState};
+use super::positions::{write_embeds, Images, Rope, Turns};
 use super::qsa::Indexer;
+use super::vision::ImageSpan;
 use crate::error::{Error, OpContext, Result};
 use crate::ops::linear::{Linear, LinearWeight};
 use crate::tensor::{DType, Device, Tensor};
@@ -266,6 +272,11 @@ pub struct Qwen4 {
     pub embed: EngramTable,
     pub engram: EngramTable,
     pub hash: NgramHash,
+    /// The rotation's frequencies, and the sections an image's three-part positions turn.
+    pub rope: Rope,
+    /// The token that stands for an image's, which the n-gram lookups hash (`ple.image_token_id`); none in a file that
+    /// names none, whose model takes no images.
+    pub image_token: Option<u32>,
     pub layers: Vec<Layer>,
     pub head_hc: HyperConnection,
     pub output: Linear,
@@ -351,6 +362,10 @@ pub enum MixerState {
 /// One sequence's state: the n-gram history, the PLE convolution's rows, each layer's recurrent state or cache.
 #[derive(Debug, Clone)]
 pub struct Qwen4State {
+    /// The tokens run: the next one's place in the caches. Its position is [`Images::at`] that.
+    pub len: usize,
+    /// The images among them, the last perhaps not run whole.
+    pub images: Images,
     pub history: NgramHistory,
     pub ple: Vec<Option<PleState>>,
     pub mixers: Vec<MixerState>,
@@ -361,6 +376,8 @@ pub struct Qwen4State {
 /// A recorded call's way back: the history before it and its tokens, and each layer's trail.
 #[derive(Debug, Clone)]
 pub struct Checkpoint {
+    /// [`Qwen4State::len`] before it.
+    pub len: usize,
     pub tokens: Vec<u32>,
     pub history: NgramHistory,
     /// The PLE convolution's rows before the call and the call's own.
@@ -412,6 +429,12 @@ impl Qwen4 {
             g.usize("attention.key_length")?,
         );
         let (rope_dims, rope_theta) = (g.usize("rope.dimension_count")?, g.f64("rope.freq_base")?);
+        // a fourth section, for models with one more part, is 0
+        let sections = g.u64s("rope.dimension_sections")?;
+        let [time, row, column] = match sections.get(..3) {
+            Some(s) if s.iter().sum::<u64>() as usize == rope_dims / 2 => [s[0], s[1], s[2]].map(|n| n as usize),
+            _ => return Err(g.fail(format!("rope sections {sections:?} for {rope_dims} dims"))),
+        };
         // QSA: the indexer's sizes, and each layer's block (0 for none).
         let index_heads = g.usize("attention.indexer.head_count").unwrap_or(0);
         let index_dim = g.usize("attention.indexer.key_length").unwrap_or(0);
@@ -570,6 +593,8 @@ impl Qwen4 {
             )?,
             engram: EngramTable::open(engram)?.with_cache(placement.engram_cache),
             hash,
+            rope: Rope::new(rope_dims, rope_theta, [time, row, column]),
+            image_token: g.usize("ple.image_token_id").ok().map(|t| t as u32),
             head_hc: g.hyper("output", hc, d, low_rank, eps)?,
             output: g.linear("output.weight")?,
             mtp,
@@ -608,6 +633,8 @@ impl Qwen4 {
             });
         }
         Ok(Qwen4State {
+            len: 0,
+            images: Images::default(),
             history: NgramHistory::new(),
             ple,
             mixers,
@@ -617,6 +644,11 @@ impl Qwen4 {
 
     /// The logits `(vocab,)` after `tokens`, which follow the state's.
     pub fn forward(&self, tokens: &[u32], state: &mut Qwen4State) -> Result<Vec<f32>> {
+        self.forward_images(tokens, &[], state)
+    }
+
+    /// [`Self::forward`] of `tokens` with `images` among them, by their places in the sequence.
+    pub fn forward_images(&self, tokens: &[u32], images: &[ImageSpan], state: &mut Qwen4State) -> Result<Vec<f32>> {
         let chunk = if self.prefill_chunk == 0 {
             tokens.len().max(1)
         } else {
@@ -624,7 +656,9 @@ impl Qwen4 {
         };
         let mut logits = Vec::new();
         for piece in tokens.chunks(chunk) {
-            logits = self.on_pool(piece.len(), || self.forward_traced(piece, state, &mut |_, _| {}))?;
+            logits = self.on_pool(piece.len(), || {
+                self.forward_images_traced(piece, images, state, &mut |_, _| {})
+            })?;
         }
         Ok(logits)
     }
@@ -768,21 +802,38 @@ impl Qwen4 {
         state: &mut Qwen4State,
         trace: &mut dyn FnMut(&str, &Tensor),
     ) -> Result<Vec<f32>> {
-        let pass = self.run(tokens, state, trace, false, false)?;
+        self.forward_images_traced(tokens, &[], state, trace)
+    }
+
+    /// [`Self::forward_traced`] of tokens with `images` among them.
+    pub fn forward_images_traced(
+        &self,
+        tokens: &[u32],
+        images: &[ImageSpan],
+        state: &mut Qwen4State,
+        trace: &mut dyn FnMut(&str, &Tensor),
+    ) -> Result<Vec<f32>> {
+        let pass = self.run(tokens, images, state, trace, false)?;
         (|| pass.logits.squeeze(0)?.to_vec1::<f32>())().op(OP, &[("logits", &pass.logits)])
     }
 
     /// The residual after the last layer of each of `tokens` `(T, hc, d)` (what the MTP block reads) and the logits of
-    /// the last `(1, vocab)` on the device. A prompt's piece; the caller splits a long prompt.
-    pub fn forward_hidden(&self, tokens: &[u32], state: &mut Qwen4State) -> Result<(Tensor, Tensor)> {
-        let pass = self.on_pool(tokens.len(), || self.run(tokens, state, &mut |_, _| {}, false, false))?;
+    /// the last `(1, vocab)` on the device. A prompt's piece, with its part of `images`; the caller splits a long
+    /// prompt.
+    pub fn forward_hidden(
+        &self,
+        tokens: &[u32],
+        images: &[ImageSpan],
+        state: &mut Qwen4State,
+    ) -> Result<(Tensor, Tensor)> {
+        let pass = self.on_pool(tokens.len(), || self.run(tokens, images, state, &mut |_, _| {}, false))?;
         Ok((pass.res, pass.logits))
     }
 
     /// A check of drafted tokens: each of `tokens`'s residual `(T, hc, d)` and logits `(T, vocab)`, the state left
     /// able to step back to after any of them ([`Self::rollback`]). The delta rule runs a token at a time.
     pub fn forward_checked(&self, tokens: &[u32], state: &mut Qwen4State) -> Result<(Tensor, Tensor)> {
-        let pass = self.on_pool(tokens.len(), || self.run(tokens, state, &mut |_, _| {}, true, true))?;
+        let pass = self.on_pool(tokens.len(), || self.run(tokens, &[], state, &mut |_, _| {}, true))?;
         Ok((pass.res, pass.logits))
     }
 
@@ -803,6 +854,11 @@ impl Qwen4 {
         if keep == t {
             return Ok(());
         }
+        if state.images.splits(cp.len + keep) {
+            return Err(Error::op(OP, &[], format!("keep {keep} steps back into an image")));
+        }
+        state.len = cp.len + keep;
+        state.images.truncate(state.len);
         state.history = cp.history;
         state.history.rows(&self.hash, &cp.tokens[..keep]);
         for (il, layer) in self.layers.iter().enumerate() {
@@ -825,20 +881,21 @@ impl Qwen4 {
     }
 
     /// The layers over `tokens`: the residual after the last `(T, hc, d)` on the main device, and the logits of every
-    /// token (`all`) or the last, each recording a checkpoint (`record`).
+    /// token recording a checkpoint (`check`) or of the last.
     fn run(
         &self,
         tokens: &[u32],
+        images: &[ImageSpan],
         state: &mut Qwen4State,
         trace: &mut dyn FnMut(&str, &Tensor),
-        record: bool,
-        all: bool,
+        check: bool,
     ) -> Result<Pass> {
         let mut seqs = [Seq {
             tokens,
+            images,
             state,
-            record,
-            all,
+            record: check,
+            all: check,
         }];
         let mut passes = self.run_many(&mut seqs, trace)?;
         Ok(passes.remove(0))
@@ -895,6 +952,11 @@ impl Qwen4 {
         let ids: Vec<u64> = seqs.iter().flat_map(|s| s.tokens.iter().map(|&t| t as u64)).collect();
         let first = self.layers.first().map_or(&self.device, |l| &l.device);
         let emb = self.embed.gather(&ids, first)?;
+        for (i, s) in seqs.iter_mut().enumerate() {
+            s.state.images.enter(s.images, s.state.len, lens[i])?;
+            write_embeds(&emb, starts[i], s.state.len, lens[i], s.images)?;
+        }
+        let turns: Vec<Turns> = seqs.iter().map(|s| Turns::new(&self.rope, &s.state.images)).collect();
         let mut res =
             (|| emb.unsqueeze(1)?.broadcast_as((t, self.hc, self.d))?.contiguous())().op(OP, &[("embed", &emb)])?;
         let mut rows = Vec::new();
@@ -970,7 +1032,7 @@ impl Qwen4 {
                         (Mixer::Linear(net), MixerState::Linear(st)) => net.forward(&x, st)?,
                         (Mixer::Full(attn), MixerState::Full(st)) => {
                             let len = st.len;
-                            let (out, rows) = attn.forward_recorded(&x, st)?;
+                            let (out, rows) = attn.forward_recorded(&x, st, &turns[i])?;
                             if s.record {
                                 trails[i].push(MixerTrail::Full(len, rows));
                             }
@@ -998,12 +1060,14 @@ impl Qwen4 {
         for (i, (s, history)) in seqs.iter_mut().zip(history_before).enumerate() {
             if let Some(history) = history {
                 s.state.checkpoint = Some(Checkpoint {
+                    len: s.state.len,
                     tokens: s.tokens.to_vec(),
                     history,
                     ple: std::mem::take(&mut ple_rows[i]),
                     mixers: std::mem::take(&mut trails[i]),
                 });
             }
+            s.state.len += lens[i];
         }
         let res = res.to_device(&self.device).op(OP, &[("res", &res)])?;
         // The rows whose logits each sequence wants, the head over all of them at once.
@@ -1041,6 +1105,8 @@ impl Qwen4 {
 /// One sequence of a batched call ([`Qwen4::forward_many`]).
 pub struct Seq<'a> {
     pub tokens: &'a [u32],
+    /// The images among the tokens, by their places in the sequence; one may begin before them or end after.
+    pub images: &'a [ImageSpan],
     pub state: &'a mut Qwen4State,
     /// Leave the state able to step back to after any of the tokens ([`Qwen4::rollback`]), as a check of drafts does.
     pub record: bool,
