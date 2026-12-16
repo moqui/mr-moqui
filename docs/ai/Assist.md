@@ -318,6 +318,27 @@ authority, what the user turned off, and the list that always asks.
 - A client sends the mode it shows with each message (`shownMode`), and a message from a page that shows another is
   refused: a tab that missed a change neither runs in Auto-approve unseen nor thinks it is in Manual.
 
+**What always asks**, whatever the classifier would say. The list is in one place, `approval/auto.rs`, a line for each:
+
+- opening a shell (its Approve acts in the user's page) and ending a session;
+- what other people see: a `vcs` push or Publish, a `hosting` write, a presenter's act in a call;
+- a change of a file that decides security: conf files and `runtime/conf`, `.env` and key files, data with permissions,
+  artifact groups, users, agent definitions, tool policies or approval settings in it (as it was or as it would be), an
+  agent's instructions, `AUTHORS.md` and what CI runs; and a service or screen that changes those;
+- a deletion of a file, and a service that may remove rows in bulk (a `delete` with a pattern, a list or no key, a
+  purge);
+- `remember`, `save_skill`, `set_field` and a plan, which a person must answer.
+
+Everything else that writes is judged, specs and documents too, since a saved file is live a moment later. A tool the list
+does not know is judged, never let through unseen. Arrow keys, Esc and Tab in a terminal run nothing, so they need no model.
+
+**The terminal.** Each `run` and each `send` is judged by itself, whatever was approved before in the run, and an approval
+of one covers that line alone. Its plain forms ask as the list says: `git push`, `rm`, `find -delete`, `git clean`,
+`sudo`, a write of one of those files, `gh pr create`, SQL that deletes; in quotes, behind `env` or `nohup`, after `&&`, in
+`sh -c` and `$(...)`, and typed in pieces. A script, a variable or an alias hides what it does from the code
+(`approval/auto/line.rs`), so the classifier has the same list as its rule. Back in Manual one approval covers a run's typing
+again, for sessions the user approved; what Auto-approve let through covers nothing there.
+
 ## Choosing a model
 
 The agent evaluation ([Build-Test, Agent evaluation](../Build-Test.md#agent-evaluation)) runs the same tasks on each

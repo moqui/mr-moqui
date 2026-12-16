@@ -27,7 +27,7 @@ use moqui_devkit::index::{self, extract};
 use moqui_devkit::{Problem, Severity};
 use moqui_lib::node::MNode;
 use moqui_llm::approval::{
-    self, mode, ApprovalRequest, ChangeRow, HandoffTarget, PreviewMode, Requested, Resumed, TargetKind,
+    self, auto, mode, ApprovalRequest, ChangeRow, HandoffTarget, PreviewMode, Requested, Resumed, TargetKind,
 };
 use moqui_llm::run::context::TurnContext;
 use moqui_llm::tools::format::ToolError;
@@ -216,12 +216,21 @@ impl AgentTool for ProposeEditTool {
             Err(error) => return ToolOutcome::Failed(error.to_string()),
         };
         match approval::resumed(&view) {
-            Ok(Resumed::Approved) => write(ctx, &view.approval_id, &view.args, false),
+            Ok(Resumed::Approved) => write(ctx, &view.approval_id, &view.args, By::User),
             Ok(Resumed::Done(text) | Resumed::HandedOff(text)) => ToolOutcome::text(text),
             Ok(Resumed::Waiting(pause)) => ToolOutcome::Pause(pause),
             Err(error) => ToolOutcome::Failed(error.to_string()),
         }
     }
+}
+
+/// Who let a change set through: the user on its card, Plan for its own file, or with no card Auto-approve, an Allow once
+/// or a policy.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum By {
+    User,
+    Plan,
+    Auto,
 }
 
 /// A file of a change set, read and changed.
@@ -438,20 +447,82 @@ fn propose(ctx: &mut TurnContext<'_>, args: &Json) -> Result<ToolOutcome, ToolEr
             fields: Vec::new(),
         }),
         plan_allows,
+        asks: prepared.iter().find_map(|file| {
+            let before = file.current.as_deref().unwrap_or_default();
+            auto::file_asks(&file.named.relative, &[before, &file.new_text])
+                .or_else(|| auto::file_asks(&file.named.shown, &[]))
+        }),
+        facts: if mode::judging(ctx) {
+            json!({"files": prepared.iter().map(|file| fact_of(&context, file)).collect::<Vec<_>>(),
+                "target": set.target, "entities": entities_of(&prepared)})
+        } else {
+            Json::Null
+        },
     };
     Ok(match approval::request(ctx, &request) {
         Requested::Pause(pause) => ToolOutcome::Pause(pause),
         Requested::Approved(grant) => {
-            let by_plan = request.plan_allows == Some(mode::PlanAllows::OwnPlanFile);
-            write(ctx, &grant.approval_id, &request.args, by_plan)
+            let by = if request.plan_allows == Some(mode::PlanAllows::OwnPlanFile) {
+                By::Plan
+            } else {
+                By::Auto
+            };
+            write(ctx, &grant.approval_id, &request.args, by)
         }
         Requested::Refused(why) => ToolOutcome::Failed(why),
     })
 }
 
+/// What the server knows of a file of the change set, for Auto-approve: whose component it is in, whether it is there, what
+/// kind of artifact it is, and whether git has changes of it not committed.
+fn fact_of(context: &Context, file: &Prepared<'_>) -> Json {
+    let status = context
+        .git()
+        .read(
+            &file.named.root.path,
+            &["status", "--porcelain", "--", &file.named.relative],
+        )
+        .ok()
+        .map(|out| match out.trim().split_whitespace().next() {
+            None => "as committed",
+            Some("??") => "not in git",
+            Some(_) => "changes not committed",
+        });
+    json!({
+        "file": file.named.shown,
+        "root": file.named.root.id,
+        "side": file.named.root.side_of(&file.named.relative),
+        "new": file.current.is_none(),
+        "git": status,
+        "kind": format!("{:?}", file.kind),
+    })
+}
+
+/// The entities a change set's entity files define or extend: a saved one changes their tables.
+fn entities_of(prepared: &[Prepared<'_>]) -> Vec<String> {
+    let mut names: Vec<String> = prepared
+        .iter()
+        .filter(|file| file.kind == moqui_devkit::ArtifactKind::Entity)
+        .filter_map(|file| MNode::parse_text("change", &file.new_text).ok())
+        .flat_map(|root| {
+            root.child_iter()
+                .filter(|node| {
+                    ["entity", "view-entity", "extend-entity"]
+                        .iter()
+                        .any(|name| node.has_name(name))
+                })
+                .filter_map(|node| node.attribute("entity-name"))
+                .collect::<Vec<_>>()
+        })
+        .collect();
+    names.sort();
+    names.dedup();
+    names
+}
+
 /// Accept: each file still at its base, or the change still applying to it now, is written through the save pipeline;
-/// nothing is written when one does not. `by_plan`: Plan approved its own file, with no card.
-fn write(ctx: &mut TurnContext<'_>, approval_id: &str, args: &Json, by_plan: bool) -> ToolOutcome {
+/// nothing is written when one does not.
+fn write(ctx: &mut TurnContext<'_>, approval_id: &str, args: &Json, by: By) -> ToolOutcome {
     let set = match ChangeSet::deserialize(args) {
         Ok(set) => set,
         Err(err) => return ToolOutcome::Failed(format!("the approved change set does not read: {err}")),
@@ -557,15 +628,15 @@ fn write(ctx: &mut TurnContext<'_>, approval_id: &str, args: &Json, by_plan: boo
     // in Plan its files are a plan's, its own to write again only when no user decided them ([`plan_files`])
     let result = json!({"written": written, "failed": failed, "plan": mode::planning(ctx)});
     approval::finish(ctx, approval_id, ok, &result);
-    if by_plan && ok {
+    if by == By::Plan && ok {
         return ToolOutcome::text(plan_files::written_text(&written));
     }
     let mut text = format!(
         "{} {} of {} files written.",
-        if by_plan {
-            "The plan's files, which need no approval:"
-        } else {
-            "The user accepted the change set:"
+        match by {
+            By::Plan => "The plan's files, which need no approval:",
+            By::Auto => "The change set was approved with no card:",
+            By::User => "The user accepted the change set:",
         },
         written.len(),
         prepared.len()

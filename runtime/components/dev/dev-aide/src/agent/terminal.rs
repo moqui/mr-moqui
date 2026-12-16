@@ -28,6 +28,10 @@
 //! session approved earlier in the run, since they ask for no approval then. A first read still asks, and its approval
 //! covers reading alone, so typing there once Plan has ended asks again.
 //!
+//! In Auto-approve each `run` and `send` is judged by itself (`moqui_llm::approval::auto`), whatever was approved before in
+//! the run, with an approval of its own that covers that line alone. Back in Manual the rule above holds again for the
+//! sessions the user approved themselves; a read Auto-approve let through covers nothing there.
+//!
 //! A `run` or a `wait` that is not over when its time in place is pauses the run (`moqui_llm::run::waits`), in the drawer
 //! and the terminal client, until it is: the wait's key is the session and the count of its output the wait began at,
 //! which both outlive a restart of the server. `leaveRunning` answers at the timeout instead.
@@ -162,10 +166,27 @@ impl AgentTool for TerminalTool {
             )
             .outcome();
         }
+        // a run with no line types nothing: it waits on for the last one
+        let reads = !TYPES.contains(&action.as_str()) || (action == "run" && arg(&args, "text").is_none());
+        let judged = mode::judging(ctx);
+        if judged && !reads {
+            return match card(&args, &session_id, false) {
+                Ok(request) => ask(ctx, &typed(request, &args, &session_id)),
+                Err(error) => error.outcome(),
+            };
+        }
         // approved once for this session in this run, or opened for it: the run reads and types there until it ends (D4)
-        let reads = !TYPES.contains(&action.as_str());
+        let read_before = || {
+            let target = read_target(&session_id);
+            reads
+                && if judged {
+                    approval::executed_in_run(ctx, &target)
+                } else {
+                    approval::executed_by_user_in_run(ctx, &target)
+                }
+        };
         if approval::executed_in_run(ctx, &target(&session_id))
-            || (reads && approval::executed_in_run(ctx, &read_target(&session_id)))
+            || read_before()
             || opened_for(&approval::executed_args_in_run(ctx, OPEN_TARGET), &session_id)
         {
             // the approval covers the run's typing as it covered the first: the fence a tool runs under is lifted
@@ -173,7 +194,7 @@ impl AgentTool for TerminalTool {
             return outcome(execute(ctx, &args));
         }
         match card(&args, &session_id, false) {
-            Ok(request) if mode::planning(ctx) => ask(ctx, &read_only(request, &session_id)),
+            Ok(request) if mode::planning(ctx) || judged => ask(ctx, &read_only(request, &session_id)),
             Ok(request) => ask(ctx, &request),
             Err(error) => error.outcome(),
         }
@@ -239,6 +260,25 @@ fn read_only(request: ApprovalRequest, session_id: &str) -> ApprovalRequest {
         target_name: read_target(session_id),
         summary: format!("Let this run read the terminal session {title} until it ends, and type nothing"),
         plan_allows: Some(mode::PlanAllows::TerminalRead),
+        ..request
+    }
+}
+
+/// The card of one line typed in Auto-approve: it covers that line alone.
+fn typed(request: ApprovalRequest, args: &Json, session_id: &str) -> ApprovalRequest {
+    let title = request
+        .changes
+        .first()
+        .map_or_else(|| session_id.to_string(), |row| row.proposed.clone());
+    let line = [text_of(args, "text"), text_of(args, "keys")]
+        .iter()
+        .filter(|part| !part.is_empty())
+        .cloned()
+        .collect::<Vec<_>>()
+        .join(", then ");
+    ApprovalRequest {
+        target_name: format!("terminal-type:{session_id}"),
+        summary: format!("Type in the terminal session {title}: {line}"),
         ..request
     }
 }
@@ -462,6 +502,8 @@ fn card(args: &Json, session_id: &str, end: bool) -> Result<ApprovalRequest, Too
         args: kept,
         summary,
         changes,
+        // not its title, which a program writes
+        facts: json!({"session": {"kind": field("kind"), "profile": field("profile"), "directory": field("cwd")}}),
         ..ApprovalRequest::default()
     })
 }

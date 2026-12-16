@@ -277,6 +277,11 @@ pub fn planning(ctx: &TurnContext<'_>) -> bool {
     ctx.approvals.run_mode == Mode::Plan
 }
 
+/// Whether the call being made is made in Auto-approve, where each act is judged by itself.
+pub fn judging(ctx: &TurnContext<'_>) -> bool {
+    ctx.approvals.run_mode == Mode::Auto
+}
+
 /// What the model reads of a write refused in Plan.
 pub fn refusal(ctx: &TurnContext<'_>) -> ToolError {
     let instead = if ctx.caps.has(caps::PLAN) {

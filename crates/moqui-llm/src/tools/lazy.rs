@@ -716,6 +716,7 @@ fn run_add_on(
     if let Some(refused) = input.is_none().then(|| approval::mode::before(ctx, tool)).flatten() {
         return refused;
     }
+    ctx.approvals.inner_tool = Some(entry.name.clone());
     let call = |ctx: &mut TurnContext<'_>| match input {
         Some(input) => tool.resume(ctx, repaired.args.clone(), input),
         None => tool.call(ctx, repaired.args.clone()),
@@ -1113,6 +1114,7 @@ fn approval_request(
         .unwrap_or_else(|| json!({}));
     snapshot["lockVersion"] = json!(exposure.lock_version);
     snapshot["tool"] = json!(entry.name);
+    let facts = json!({"tool": entry.name, "entity": record.as_ref().map(|record| &record.entity), "recordIsThere": record.is_some()});
     ApprovalRequest {
         target_kind: TargetKind::Service,
         target_name: checked.service.name().to_string(),
@@ -1133,6 +1135,8 @@ fn approval_request(
         handoff: None,
         always_asks: false,
         plan_allows: None,
+        asks: None,
+        facts,
     }
 }
 

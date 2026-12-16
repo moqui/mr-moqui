@@ -543,6 +543,8 @@ fn approval_request(answer: &ScreenAnswer, write: &PendingWrite) -> ApprovalRequ
         handoff,
         always_asks: false,
         plan_allows: None,
+        asks: None,
+        facts: json!({"screen": write.path, "transition": transition, "service": write.held.get("service")}),
     }
 }
 

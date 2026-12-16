@@ -365,6 +365,8 @@ fn propose_run(
         handoff: None,
         always_asks: false,
         plan_allows: None,
+        asks: None,
+        facts: Json::Null,
     };
     match approval::request(ctx, &request) {
         Requested::Pause(pause) => ToolOutcome::Pause(pause),

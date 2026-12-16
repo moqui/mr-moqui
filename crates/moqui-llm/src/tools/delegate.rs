@@ -553,6 +553,8 @@ pub(crate) fn request_approval(
         handoff: None,
         always_asks: false,
         plan_allows: None,
+        asks: None,
+        facts: Json::Null,
     };
     match approval::request(ctx, &asked) {
         Requested::Pause(pause) => Err(ToolOutcome::Pause(pause)),

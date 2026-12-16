@@ -29,6 +29,7 @@
 //! runs at most once; one whose step stopped while it was Executing is UnknownOutcome, never run again and never
 //! reported as not run ([`close_for_call`], [`expire_for_run`]). [`preview`] runs a write in the sim overlay on demand, or always for a tool configured so.
 
+pub mod auto;
 pub mod handoff;
 pub(crate) mod learn;
 pub mod mode;
@@ -295,6 +296,11 @@ pub struct ApprovalRequest {
     pub always_asks: bool,
     /// Why it may be asked for in Plan; `None` is a write, refused there ([`mode`]).
     pub plan_allows: Option<mode::PlanAllows>,
+    /// Why the user decides it in Auto-approve, where its tool knows more than the arguments say ([`auto::file_asks`]).
+    pub asks: Option<String>,
+    /// What the server knows of the act, for Auto-approve's classifier ([`auto`]): facts of the tool's own, never a word
+    /// the agent wrote of it.
+    pub facts: Json,
 }
 
 /// What [`request`] came to.
@@ -757,6 +763,17 @@ pub fn load_for_owner(facade: &EntityFacade, approval_id: &str, user_id: &str) -
 /// with no run, and when the rows cannot be read.
 #[must_use]
 pub fn executed_in_run(ctx: &TurnContext<'_>, target_name: &str) -> bool {
+    executed_with(ctx, target_name, &[])
+}
+
+/// [`executed_in_run`], of an approval the user gave: Auto-approve's own covers nothing once the conversation is in
+/// another mode.
+#[must_use]
+pub fn executed_by_user_in_run(ctx: &TurnContext<'_>, target_name: &str) -> bool {
+    executed_with(ctx, target_name, &[Channel::Auto])
+}
+
+fn executed_with(ctx: &TurnContext<'_>, target_name: &str, but: &[Channel]) -> bool {
     let Some(run) = ctx.run else {
         return false;
     };
@@ -769,13 +786,16 @@ pub fn executed_in_run(ctx: &TurnContext<'_>, target_name: &str) -> bool {
             .eq("runId", Value::string(&run.run_id))
             .eq("targetName", Value::string(target_name))
             .eq("statusId", Value::string(ApprovalStatus::Executed.status_id()))
-            .limit(1)
             .disable_authz()
             .list()?
             .values()
-            .is_empty())
+            .iter()
+            .any(|row| {
+                let channel = text_of(row, "decisionChannel");
+                !but.iter().any(|but| channel.as_deref() == Some(but.as_str()))
+            }))
     })
-    .is_ok_and(|none| !none)
+    .unwrap_or(false)
 }
 
 /// The arguments of the run's executed approvals of `target_name`, oldest first: what each grant was for, when the
@@ -1172,6 +1192,8 @@ pub enum Channel {
     Policy,
     /// The conversation's mode ([`mode`]): a plan's file written in Plan.
     Mode,
+    /// Auto-approve ([`auto`]): its classifier, or a rule of its own.
+    Auto,
     /// The user's click on a Button a canvas drew (open question 13: the click is the approval).
     Canvas,
     /// A confirmation number from a registered mesh address inside its unlocked admin session
@@ -1188,6 +1210,7 @@ impl Channel {
             Channel::Link => "link",
             Channel::Policy => "policy",
             Channel::Mode => "mode",
+            Channel::Auto => "auto",
             Channel::Canvas => "canvas",
             Channel::Mesh => "mesh",
         }
