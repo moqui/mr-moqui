@@ -19,7 +19,7 @@ use std::collections::BTreeMap;
 
 use serde_json::json;
 
-use super::metrics::{group, regressions, summarize, TaskMetrics, TaskOutcome, TaskResult};
+use super::metrics::{group, of_other_models, regressions, summarize, TaskMetrics, TaskOutcome, TaskResult};
 use super::observe::{held_transition, is_error_text, ModelReply, ReplyCall};
 use super::profile::{endpoint_answers, key_is_there, Profile};
 use super::spec;
@@ -398,7 +398,10 @@ fn an_endpoint_that_does_not_answer_is_found_before_the_run() {
 #[test]
 fn an_endpoint_with_no_key_is_found_before_the_run() {
     let mut endpoint = EndpointConf::new("far", ProtocolId::AnthropicMessages, "https://api.example.com");
-    assert_eq!(key_is_there(&endpoint), Err("endpoint far has no key".to_string()));
+    assert_eq!(
+        key_is_there(&endpoint),
+        Err("endpoint far has no key: set one, or mark it local if it takes none".to_string())
+    );
     endpoint.local = true;
     assert_eq!(
         key_is_there(&endpoint),
@@ -406,6 +409,11 @@ fn an_endpoint_with_no_key_is_found_before_the_run() {
         "a server on the site's own network may take none"
     );
     endpoint.local = false;
+    endpoint.headers = vec![("X-Site".to_string(), "main".to_string())];
+    assert!(key_is_there(&endpoint).is_err(), "a header that names no key is none");
+    endpoint.headers = vec![("X-Api-Key".to_string(), "k".to_string())];
+    assert_eq!(key_is_there(&endpoint), Ok(()));
+    endpoint.headers.clear();
     endpoint.api_key = Some(crate::conf::Secret("k".to_string()));
     assert_eq!(key_is_there(&endpoint), Ok(()));
     let near = EndpointConf::new("near", ProtocolId::ChatCompletions, "http://127.0.0.1:1234");
@@ -421,6 +429,18 @@ fn a_profile_is_a_model_or_a_named_mix_of_them() {
     );
     let mix = Profile::parse("assist=claude-sonnet, dev-explore=qwen4:high,x=a:b", Some("near")).unwrap();
     assert_eq!(mix.label(), "mix-near");
+    // its baseline is of these models, under whatever name
+    let mut summary = summarize("mix-near", 1, &[]);
+    summary.mix = mix.mix();
+    assert_eq!(
+        summary.baseline()["mix"],
+        json!({"assist": "claude-sonnet", "dev-explore": "qwen4:high", "x": "a:b"})
+    );
+    assert_eq!(of_other_models(&summary.mix, &summary.baseline()), None);
+    assert_eq!(of_other_models(&one.mix(), &json!({"tasks": {}})), None);
+    let other = Profile::parse("assist=claude-opus", Some("near")).unwrap();
+    let why = of_other_models(&other.mix(), &summary.baseline()).unwrap();
+    assert!(why.contains("claude-opus") && why.contains("--mix-name"), "{why}");
     let Profile::Mix { models, .. } = mix else { panic!() };
     let said: Vec<_> = models
         .iter()

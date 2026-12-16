@@ -119,6 +119,19 @@ fn binding_model(factory: &Arc<ExecutionContextFactory>) -> String {
     binding(factory, "assist").map(|(model, _)| model).unwrap_or_default()
 }
 
+/// The assist agent's own reasoning level.
+fn assist_level(factory: &Arc<ExecutionContextFactory>) -> String {
+    let context = factory.new_context();
+    let _entered = context.enter();
+    let _authz = context.disable_authz();
+    let facade = factory.entity().unwrap();
+    let found = facade
+        .find("moqui.agent.AgentDefinition")
+        .unwrap()
+        .eq("agentId", Value::string("assist"));
+    to_plain_string(found.one().unwrap().unwrap().get("reasoningLevel").unwrap())
+}
+
 /// The model and reasoning level of a feature's binding row.
 fn binding(factory: &Arc<ExecutionContextFactory>, feature: &str) -> Option<(String, String)> {
     let context = factory.new_context();
@@ -302,6 +315,26 @@ fn live_on_the_fake(factory: &Arc<ExecutionContextFactory>, out: &std::path::Pat
     assert_eq!(fake::requests("eval-fake").len(), 2);
 }
 
+/// [`LIVE_SPEC`] with a check of who used which model.
+const MIX_SPEC: &str = r#"
+agentSpec({
+    agent: "assist",
+    user: "john.doe",
+    tasks: [{
+        name: "ping",
+        say: "Say pong.",
+        expect: { answer: /pong/ },
+        verify(run) {
+            const seen = run.runs.map((one) => [one.agentId, one.ended >= one.started,
+                one.steps.map((step) => step.modelId + "<" + step.fellBackFrom)])
+            assert(JSON.stringify(seen) === JSON.stringify([
+                ["assist", true, ["eval-fake-model<null", "eval-fake-model<null"]],
+                ["eval-helper", true, ["eval-near-model<null"]]]), JSON.stringify(seen))
+        },
+    }],
+})
+"#;
+
 /// A mix: the agent on one model and its worker on another, whose feature nothing binds before or after. The spend is
 /// told by model, and a spec whose agent the mix names no model for fails, saying so.
 fn live_on_a_model_for_each_agent(factory: &Arc<ExecutionContextFactory>, out: &std::path::Path) {
@@ -341,7 +374,9 @@ fn live_on_a_model_for_each_agent(factory: &Arc<ExecutionContextFactory>, out: &
         profile: Profile::parse(text, Some("near")).unwrap(),
     };
     let mode = mix("assist=eval-fake-model:high,eval-helper=eval-near-model");
-    let evaluation = evaluate(factory, &live_spec(), &options(mode, out), &mut |_| {}).unwrap();
+    let mut spec = live_spec();
+    spec[0].file.source = MIX_SPEC.to_string();
+    let evaluation = evaluate(factory, &spec, &options(mode, out), &mut |_| {}).unwrap();
     let result = &evaluation.results[0];
     assert_eq!(result.outcome, TaskOutcome::Passed, "{:?}", result.notes);
     let calls: Vec<(&str, u64)> = result
@@ -364,6 +399,21 @@ fn live_on_a_model_for_each_agent(factory: &Arc<ExecutionContextFactory>, out: &
         Some(("eval-fake-model".to_string(), "low".to_string()))
     );
     assert_eq!(binding(factory, "eval-helper"), None, "nothing bound it before");
+    assert_eq!(assist_level(factory), "low", "and the agent has its own level again");
+
+    // a run that panics puts the bindings back too
+    let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        fake::script("eval-fake", vec![Reply::text("pong")]);
+        let mode = mix("assist=eval-fake-model:high,eval-helper=eval-near-model");
+        evaluate(factory, &live_spec(), &options(mode, out), &mut |_| {
+            assert!(
+                binding(factory, "eval-helper").is_none(),
+                "bound while the run is under way"
+            );
+        })
+    }));
+    assert!(panicked.is_err());
+    assert_eq!(binding(factory, "eval-helper"), None);
 
     let mode = mix("eval-helper=eval-near-model");
     let evaluation = evaluate(factory, &live_spec(), &options(mode, out), &mut |_| {}).unwrap();

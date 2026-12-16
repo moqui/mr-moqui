@@ -193,6 +193,9 @@ pub struct Summary {
     /// Mean tokens of a task run.
     pub tokens: u64,
     pub totals: TaskMetrics,
+    /// The models of a mix by feature ([`super::Profile::mix`]).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub mix: BTreeMap<String, String>,
     /// The tasks of each role apart (nav, dev, analysis).
     #[serde(default)]
     pub roles: BTreeMap<String, RoleSummary>,
@@ -391,10 +394,26 @@ impl Summary {
                 )
             })
             .collect();
-        json!({"profile": self.profile, "runs": self.runs, "passAt1": round(self.pass_at1), "tokens": self.tokens,
+        let mut baseline = json!({"profile": self.profile, "runs": self.runs, "passAt1": round(self.pass_at1), "tokens": self.tokens,
             "wrongCalls": round(self.wrong_call_share()), "invented": self.totals.invented, "cacheHit": round(self.cache_hit),
-            "tasks": tasks})
+            "tasks": tasks});
+        if !self.mix.is_empty() {
+            baseline["mix"] = json!(self.mix);
+        }
+        baseline
     }
+}
+
+/// Why a run of `mix` is not compared with `baseline`: that is of other models under the same name.
+pub fn of_other_models(mix: &BTreeMap<String, String>, baseline: &Json) -> Option<String> {
+    let of = baseline.get("mix").cloned().unwrap_or_else(|| json!({}));
+    (of != json!(mix)).then(|| {
+        format!(
+            "it is of other models ({of}) than these ({}); give them another --mix-name, or write it anew with \
+             --write-baseline",
+            json!(mix)
+        )
+    })
 }
 
 /// The regressions of `summary` against `baseline` (a baseline file's JSON): a task, or the suite, with lower success,

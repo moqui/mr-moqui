@@ -65,7 +65,7 @@ use moqui_core::context::ExecutionContextFactory;
 use moqui_core::entity::EntityFacade;
 use moqui_devkit::testkit::SpecFile;
 
-pub use metrics::{not_run, regressions, summarize, Summary, TaskMetrics, TaskOutcome, TaskResult};
+pub use metrics::{not_run, of_other_models, regressions, summarize, Summary, TaskMetrics, TaskOutcome, TaskResult};
 pub use profile::Profile;
 pub use spec::ScriptedApproval;
 
@@ -172,23 +172,20 @@ pub fn evaluate(
         },
         Mode::Replay { .. } => None,
     };
-    let mut rows = profile::Rows::default();
+    // put back as this ends, a panic's unwinding included
+    let undo = profile::Undo::begin(factory);
     let mut evaluation = Evaluation::default();
     for spec_file in specs {
         let context = factory.new_context();
         let entered = context.enter();
-        let outcome = run_spec(factory, spec_file, options, cast.as_ref(), &mut rows, &mut |result| {
+        let outcome = run_spec(factory, spec_file, options, cast.as_ref(), &undo, &mut |result| {
             on_result(result);
             evaluation.results.push(result.clone());
         });
         drop(entered);
         drop(context);
-        if let Err(error) = outcome {
-            rows.restore(factory);
-            return Err(error);
-        }
+        outcome?;
     }
-    rows.restore(factory);
     Ok(evaluation)
 }
 
@@ -197,7 +194,7 @@ fn run_spec(
     spec_file: &AgentSpecFile,
     options: &EvalOptions,
     cast: Option<&profile::Cast>,
-    rows: &mut profile::Rows,
+    undo: &profile::Undo,
     on_result: &mut dyn FnMut(&TaskResult),
 ) -> Result<(), Error> {
     let file = &spec_file.file;
@@ -258,11 +255,14 @@ fn run_spec(
     }
     if spec_skip.is_none() {
         if let Some(cast) = cast {
-            cast.bind(rows, factory, &feature)?;
-            rows.lift_quota(factory)?;
-            if let Some(level) = options.reasoning {
-                rows.agent_reasoning(factory, &plan.spec.agent, level)?;
-            }
+            undo.rows(|rows| {
+                cast.bind(rows, factory, &feature)?;
+                rows.lift_quota(factory)?;
+                match options.reasoning {
+                    Some(level) => rows.agent_reasoning(factory, &plan.spec.agent, level),
+                    None => Ok(()),
+                }
+            })?;
         }
         if let Err(error) = spec::phase(None, "setup") {
             fail_all(format!("the spec's setup failed: {error}"), on_result);
@@ -314,7 +314,7 @@ fn run_spec(
                     cast,
                     target,
                 };
-                job.run(rows, &mut result);
+                job.run(undo, &mut result);
             }
             on_result(&result);
             if spec_skip.is_some() || task.ignore.is_some() {
@@ -367,7 +367,7 @@ struct TaskJob<'a> {
 }
 
 impl TaskJob<'_> {
-    fn run(&self, rows: &mut profile::Rows, result: &mut TaskResult) {
+    fn run(&self, undo: &profile::Undo, result: &mut TaskResult) {
         let started = Instant::now();
         let mut failures = Vec::new();
         let transcript_path = self
@@ -397,7 +397,8 @@ impl TaskJob<'_> {
             {
                 Ok(found) => {
                     model = found.model.clone();
-                    if let Err(error) = rows.replay_model(self.factory, &found.model).and_then(|()| {
+                    if let Err(error) = undo.rows(|rows| {
+                        rows.replay_model(self.factory, &found.model)?;
                         let reasoning = found
                             .model
                             .get("reasoningLevel")
@@ -415,13 +416,15 @@ impl TaskJob<'_> {
             Mode::Live { .. } => {
                 if let Some(target) = self.target {
                     model = target.settings.clone();
-                    model["reasoningLevel"] = json!(profile::feature_reasoning(self.factory, self.feature).as_str());
+                    model["reasoningLevel"] =
+                        json!(profile::level_used(self.factory, self.feature, Some(&self.spec.agent)).as_str());
                 }
                 if let Some(profile::Cast::Mix(models)) = self.cast {
                     model["mix"] = models
                         .iter()
                         .map(|(bound, target)| {
-                            let level = profile::feature_reasoning(self.factory, &bound.feature);
+                            let agent = (bound.feature == self.feature).then_some(self.spec.agent.as_str());
+                            let level = profile::level_used(self.factory, &bound.feature, agent);
                             (
                                 bound.feature.clone(),
                                 json!({"modelId": target.model_id, "reasoningLevel": level.as_str()}),
@@ -432,7 +435,7 @@ impl TaskJob<'_> {
                 for target in self.cast.iter().flat_map(|cast| cast.targets()) {
                     if let (Some(base), Some(first)) = (&target.seed_base, self.options.seed) {
                         let value = first.saturating_add(u64::from(self.run - 1));
-                        match rows.seed(self.factory, &target.model_id, base, value) {
+                        match undo.rows(|rows| rows.seed(self.factory, &target.model_id, base, value)) {
                             Ok(()) => seed = Some(value),
                             Err(error) => failures.push(format!("the seed could not be set: {error}")),
                         }

@@ -22,15 +22,19 @@
 //! Chat Completions model as `seed`, through its row's `apiConfigJson` beside the conf's own patch. Every row written is
 //! put back as it was when the run ends ([`Rows::restore`]).
 
+use std::collections::BTreeMap;
 use std::net::{TcpStream, ToSocketAddrs};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use moqui_lib::error::Error;
 use moqui_lib::object::Value;
+use moqui_lib::sync::lock;
 use serde_json::{json, Map, Value as Json};
 
 use crate::conf::{EndpointConf, ModelConf, PromptVariant, ProtocolId, ReasoningLevel, ReasoningReplay, ToolMode};
-use crate::run::{in_tx, quietly};
+use crate::run::model::{feature_of, worker_feature};
+use crate::run::{in_tx, quietly, AgentDef};
 use moqui_core::context::ExecutionContextFactory;
 use moqui_core::entity::{EntityFacade, EntityValue};
 
@@ -133,6 +137,24 @@ impl Profile {
         })
     }
 
+    /// The models of a mix by feature, as they were asked for: what its baseline is of. Empty for one model, which its
+    /// name says.
+    pub fn mix(&self) -> BTreeMap<String, String> {
+        let Self::Mix { models, .. } = self else {
+            return BTreeMap::new();
+        };
+        models
+            .iter()
+            .map(|bound| {
+                let level = bound
+                    .reasoning
+                    .map(|level| format!(":{}", level.as_str()))
+                    .unwrap_or_default();
+                (bound.feature.clone(), format!("{}{level}", bound.model))
+            })
+            .collect()
+    }
+
     /// Its name in reports and the baseline's file name: the model id, or `mix-<name>`.
     pub fn label(&self) -> String {
         match self {
@@ -183,9 +205,16 @@ impl Cast {
     ///
     /// Returns an error when a row cannot be read or written.
     pub fn bind(&self, rows: &mut Rows, factory: &ExecutionContextFactory, feature: &str) -> Result<(), Error> {
-        let mut bind = |feature: &str, target: &Target, level: Option<ReasoningLevel>| {
-            let level = level.unwrap_or_else(|| feature_reasoning(factory, feature));
-            rows.bind(factory, feature, &target.model_id, level.as_str())
+        let mut bind = |feature: &str, target: &Target, given: Option<ReasoningLevel>| -> Result<(), Error> {
+            let level = given.unwrap_or_else(|| feature_reasoning(factory, feature));
+            rows.bind(factory, feature, &target.model_id, level.as_str())?;
+            // an agent's own level comes before its binding's, so the one asked for goes there too
+            for agent in given.map(|_| agents_of(factory, feature)).into_iter().flatten() {
+                if agent.reasoning.is_some() {
+                    rows.agent_reasoning(factory, &agent.agent_id, level)?;
+                }
+            }
+            Ok(())
         };
         match self {
             Self::One(target) => bind(feature, target, None),
@@ -275,7 +304,7 @@ pub fn live(factory: &ExecutionContextFactory, profile: &str) -> Result<Live<Tar
         })?;
     if let Err(reason) = key_is_there(&endpoint)
         .and_then(|()| endpoint_answers(&endpoint))
-        .and_then(|()| files_are_there(&endpoint, &model))
+        .and_then(|()| can_load(&endpoint, &model))
     {
         return Ok(Live::Skip(reason));
     }
@@ -299,6 +328,47 @@ fn why_blind(target: &crate::registry::Target) -> Option<String> {
         .then(|| crate::local::blind(target))
         .flatten();
     Some(local.unwrap_or_else(|| "its vision is off".to_string()))
+}
+
+/// The rows of the run under way, to put back when it ends however it does: at the end of [`Undo`], a panic's unwinding
+/// included, and by [`put_back`] when the process is told to stop.
+static UNDER_WAY: Mutex<Option<(Arc<ExecutionContextFactory>, Rows)>> = Mutex::new(None);
+
+/// Puts the rows of a run back when dropped.
+pub struct Undo(());
+
+impl Undo {
+    /// The rows of a run of `factory`'s begin here.
+    pub fn begin(factory: &Arc<ExecutionContextFactory>) -> Self {
+        put_back();
+        *lock(&UNDER_WAY) = Some((Arc::clone(factory), Rows::default()));
+        Self(())
+    }
+
+    /// Change rows, each kept as it was.
+    ///
+    /// # Errors
+    ///
+    /// `change`'s, or that the process is stopping.
+    pub fn rows<T>(&self, change: impl FnOnce(&mut Rows) -> Result<T, Error>) -> Result<T, Error> {
+        match &mut *lock(&UNDER_WAY) {
+            Some((_, rows)) => change(rows),
+            None => Err(Error::new("the agent evaluation is stopping")),
+        }
+    }
+}
+
+impl Drop for Undo {
+    fn drop(&mut self) {
+        put_back();
+    }
+}
+
+/// Put the rows of the run under way back as they were, if there is one.
+pub fn put_back() {
+    if let Some((factory, mut rows)) = lock(&UNDER_WAY).take() {
+        rows.restore(&factory);
+    }
 }
 
 /// The rows the harness wrote, each kept as it was first, to put back.
@@ -578,6 +648,32 @@ pub fn settings(model: &ModelConf) -> Json {
     })
 }
 
+/// The agents whose feature `feature` is, on their own or as workers.
+fn agents_of(factory: &ExecutionContextFactory, feature: &str) -> Vec<AgentDef> {
+    let read = facade(factory).and_then(|facade| quietly(|| facade.find(AGENT)?.disable_authz().list()));
+    read.map(|rows| rows.values().iter().map(AgentDef::of).collect::<Vec<_>>())
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|agent| worker_feature(agent) == feature || feature_of(agent) == feature)
+        .collect()
+}
+
+/// The reasoning level a feature's calls are made at: that of `agent_id`, or with none of the agents whose feature it
+/// is when they are of one mind, which comes before its binding's ([`feature_reasoning`]).
+pub fn level_used(factory: &ExecutionContextFactory, feature: &str, agent_id: Option<&str>) -> ReasoningLevel {
+    let mut levels: Vec<Option<ReasoningLevel>> = agents_of(factory, feature)
+        .into_iter()
+        .filter(|agent| agent_id.is_none_or(|id| agent.agent_id == id))
+        .map(|agent| agent.reasoning)
+        .collect();
+    levels.dedup();
+    let own = match levels.as_slice() {
+        [level] => *level,
+        _ => None,
+    };
+    own.unwrap_or_else(|| feature_reasoning(factory, feature))
+}
+
 /// The reasoning level of the feature's binding, else low.
 pub fn feature_reasoning(factory: &ExecutionContextFactory, feature: &str) -> ReasoningLevel {
     let Ok(facade) = facade(factory) else {
@@ -591,19 +687,26 @@ pub fn feature_reasoning(factory: &ExecutionContextFactory, feature: &str) -> Re
 }
 
 /// Whether the endpoint has the key it needs: one reached over https that is not marked local and sets no header of its
-/// own, as a provider's is. `Err` says that it has none, for the skip line.
+/// own for one, as a provider's is. `Err` says that it has none, for the skip line.
 pub fn key_is_there(endpoint: &EndpointConf) -> Result<(), String> {
     let scheme = endpoint.url.trim().split("://").next().unwrap_or_default();
-    let keyed = endpoint.resolved_key().is_some() || !endpoint.headers.is_empty();
+    let names_a_key = |name: &str| {
+        let name = name.to_ascii_lowercase();
+        ["auth", "key", "token"].iter().any(|word| name.contains(word))
+    };
+    let keyed = endpoint.resolved_key().is_some() || endpoint.headers.iter().any(|(name, _)| names_a_key(name));
     if keyed || endpoint.local || endpoint.protocol.in_process() || !scheme.eq_ignore_ascii_case("https") {
         return Ok(());
     }
-    Err(format!("endpoint {} has no key", endpoint.id))
+    Err(format!(
+        "endpoint {} has no key: set one, or mark it local if it takes none",
+        endpoint.id
+    ))
 }
 
-/// Whether a model of the built-in engine can be loaded here: the engine is in this build and the model's files are in
-/// its store. `Err` says what is missing, for the skip line.
-fn files_are_there(endpoint: &EndpointConf, model: &ModelConf) -> Result<(), String> {
+/// Whether a model of the built-in engine can be loaded here: the engine is in this build, the model's files are in its
+/// store, and the helper has the GPU it wants and room for it. `Err` says what is missing, for the skip line.
+fn can_load(endpoint: &EndpointConf, model: &ModelConf) -> Result<(), String> {
     if endpoint.protocol != ProtocolId::Local {
         return Ok(());
     }
@@ -611,7 +714,13 @@ fn files_are_there(endpoint: &EndpointConf, model: &ModelConf) -> Result<(), Str
         .map_err(|error| error.message().to_string())?
         .status(model);
     match (status.built_in, status.downloaded) {
-        (true, true) => Ok(()),
+        (true, true) => {
+            #[cfg(feature = "ml")]
+            if let Some(why) = crate::local::admin::cannot_run(&model.name) {
+                return Err(why);
+            }
+            Ok(())
+        }
         (true, false) => Err(format!("model {} is not downloaded", model.name)),
         (false, _) => Err(format!("model {} is in no model catalog", model.name)),
     }

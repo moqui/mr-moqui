@@ -282,8 +282,32 @@ fn owned(_dir: &Path) -> bool {
     false
 }
 
+/// What a run on the runtime's own database puts back there first.
+static BEFORE_EXIT: Mutex<Option<fn()>> = Mutex::new(None);
+
+/// Run `work` when the process gets one of the signals, before it ends.
+#[cfg_attr(not(feature = "llm"), allow(dead_code))]
+pub(super) fn before_exit(work: fn()) {
+    watch_signals();
+    *lock(&BEFORE_EXIT) = Some(work);
+}
+
+/// How long the work before the end may take.
+const BEFORE_EXIT_LIMIT: std::time::Duration = std::time::Duration::from_secs(10);
+
 /// Clean up what is tracked, then end the process with the status of the signal.
 pub(super) fn interrupted(status: i32) -> ! {
+    if let Some(work) = lock(&BEFORE_EXIT).take() {
+        eprintln!("Interrupted, putting back what the run changed in the database");
+        let (done, ended) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            work();
+            let _ = done.send(());
+        });
+        if ended.recv_timeout(BEFORE_EXIT_LIMIT).is_err() {
+            eprintln!("It was not all put back in time: see the LlmFeatureBinding rows");
+        }
+    }
     let tracked = std::mem::take(&mut *lock(&TRACKED));
     for Tracked { dir, install, keep } in tracked {
         eprintln!("Interrupted, stopping the test database in {}", dir.display());

@@ -205,3 +205,34 @@ fn a_model_for_any_device_wants_no_helper_and_the_context_comes_from_the_row() {
     };
     assert_eq!(context_window(&any, Some(&row)), 32768);
 }
+
+#[test]
+fn a_model_with_no_room_says_so_by_its_plan_or_its_need() {
+    let need = moqui_ml_meta::store::need::Need {
+        weights_bytes: 20 * GIB,
+        working_bytes: 4 * GIB,
+        exact: true,
+    };
+    let mut report = FitReport {
+        fit: Fit::TooLarge,
+        device: Some("cuda:0".to_string()),
+        need,
+        free: Some(16 * GIB),
+        total: None,
+        note: None,
+        plan: None,
+    };
+    let why = no_room("Big Chat", &report).unwrap();
+    assert!(why.starts_with("Big Chat does not fit on cuda:0: needs 24"), "{why}");
+    // a model that places itself goes by its plan, which may put part of it in RAM
+    report.plan = Some(PlanReport::default());
+    assert_eq!(no_room("Big Chat", &report), None);
+    report.plan = Some(PlanReport {
+        refused: Some("4 contexts need 30 GiB".to_string()),
+        ..PlanReport::default()
+    });
+    assert_eq!(no_room("Big Chat", &report).as_deref(), Some("4 contexts need 30 GiB"));
+    report.plan = None;
+    report.fit = Fit::Tight;
+    assert_eq!(no_room("Big Chat", &report), None);
+}
