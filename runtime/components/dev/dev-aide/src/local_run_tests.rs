@@ -289,7 +289,7 @@ fn in_a_real_engine_a_job_runs_on_a_copy_of_the_tree() {
         &LIMITS,
         false,
     );
-    let id = moqui_git::ci::driver::docker::start_local(&host, &run, &hardening).unwrap();
+    let id = moqui_git::ci::driver::docker::start_local(&host, &run, &hardening, &|| false).unwrap();
     let started = std::time::Instant::now();
     let info = loop {
         let info = host.inspect(&id).unwrap().unwrap();

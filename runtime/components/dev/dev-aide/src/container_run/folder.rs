@@ -19,12 +19,21 @@
 
 use std::io::{Error, ErrorKind, Result};
 use std::path::Path;
+#[cfg(unix)]
+use std::time::Duration;
+use std::time::Instant;
 
 /// The longest path under the top that is walked: what the system takes in one call.
 pub(super) const PATH_BYTES: usize = 4095;
 /// The most entries a walk looks at, and the most it holds of the paths of folders it has yet to open.
 const ENTRIES: usize = 1_000_000;
 const PENDING_BYTES: usize = 64 * 1024 * 1024;
+/// The most descriptors of a container's processes that are looked at.
+#[cfg(unix)]
+const DESCRIPTORS: usize = 100_000;
+/// How long a deletion may take, which something that goes on writing the folder would keep from ending.
+#[cfg(unix)]
+const REMOVAL: Duration = Duration::from_secs(60);
 
 /// What a walk meets.
 pub(super) enum Met<'a> {
@@ -32,8 +41,18 @@ pub(super) enum Met<'a> {
     Entry(&'a Entry<'a>),
     /// A folder that cannot be listed: no right to, or its path is too long.
     Shut(&'a [u8]),
-    /// More entries than a walk looks at: it ends here.
+    /// More entries than a walk looks at, or its time is over: it ends here.
     TooMany,
+}
+
+/// What the files of a run take on the disk, as far as it was learned.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Size {
+    Bytes(u64),
+    /// Something shuts it: a folder that cannot be listed, a process whose descriptors cannot be seen.
+    Unknown,
+    /// There was more to look at than the time allowed.
+    Late,
 }
 
 #[cfg(unix)]
@@ -51,7 +70,10 @@ mod unix {
     };
     use rustix::io::Errno;
 
-    use super::{Error, ErrorKind, Met, Path, Result, ENTRIES, PATH_BYTES, PENDING_BYTES};
+    use super::{
+        Duration, Error, ErrorKind, Instant, Met, Path, Result, Size, DESCRIPTORS, ENTRIES, PATH_BYTES, PENDING_BYTES,
+        REMOVAL,
+    };
 
     /// An entry of a walk.
     pub(in super::super) struct Entry<'a> {
@@ -99,6 +121,11 @@ mod unix {
                 .unwrap_or(0)
                 .saturating_mul(512)
                 .max(512)
+        }
+
+        /// What tells a file with more names than one from another; `None` for one with a single name.
+        pub(in super::super) fn shared(&self) -> Option<u64> {
+            (self.is_file() && self.stat.st_nlink > 1).then_some(self.stat.st_ino)
         }
 
         /// The file itself, when it still is one.
@@ -163,12 +190,12 @@ mod unix {
         openat(CWD, dir, FOLDER, Mode::empty())
     }
 
-    /// Meet everything under `dir`, until `meets` answers false. What goes away meanwhile is no matter.
+    /// Meet everything under `dir`, until `meets` answers false or `until` comes. What goes away meanwhile is no matter.
     ///
     /// # Errors
     ///
     /// When `dir` itself is not there.
-    pub(in super::super) fn walk(dir: &Path, meets: &mut dyn FnMut(Met<'_>) -> bool) -> Result<()> {
+    pub(in super::super) fn walk(dir: &Path, until: Instant, meets: &mut dyn FnMut(Met<'_>) -> bool) -> Result<()> {
         let top = match open_top(dir) {
             Ok(top) => top,
             Err(Errno::ACCESS) => {
@@ -181,6 +208,10 @@ mod unix {
         let (mut held, mut seen) = (0usize, 0usize);
         while let Some(path) = pending.pop() {
             held -= path.len();
+            if Instant::now() > until {
+                meets(Met::TooMany);
+                return Ok(());
+            }
             let listing = open_under(top.as_fd(), &path, FOLDER).and_then(|fd| Ok((Dir::read_from(&fd)?, fd)));
             let (mut entries, folder) = match listing {
                 Ok(listing) => listing,
@@ -207,7 +238,7 @@ mod unix {
                     continue;
                 };
                 seen += 1;
-                if seen > ENTRIES || held > PENDING_BYTES {
+                if seen > ENTRIES || held > PENDING_BYTES || (seen.is_multiple_of(256) && Instant::now() > until) {
                     meets(Met::TooMany);
                     return Ok(());
                 }
@@ -250,15 +281,19 @@ mod unix {
     }
 
     /// The bytes of the files on `dir`'s disk that the processes of container `id` hold open and have taken out of their
-    /// folders, so that no walk meets them. 0 where the system does not say (only Linux does, of processes this user may
-    /// look at).
-    pub(in super::super) fn unlinked_bytes(dir: &Path, id: &str) -> u64 {
+    /// folders, so that no walk meets them. [`Size::Unknown`] when one of them shuts its descriptors to this user
+    /// (`PR_SET_DUMPABLE`). 0 where the system does not say: only Linux does.
+    pub(in super::super) fn unlinked_bytes(dir: &Path, id: &str, until: Instant) -> Size {
         use std::os::unix::fs::MetadataExt;
         let Ok(disk) = std::fs::metadata(dir).map(|meta| meta.dev()) else {
-            return 0;
+            return Size::Bytes(0);
         };
         let mut files = std::collections::BTreeMap::new();
+        let mut looked = 0usize;
         for process in std::fs::read_dir("/proc").into_iter().flatten().flatten() {
+            if Instant::now() > until {
+                return Size::Late;
+            }
             let number = process.file_name();
             if !number.to_string_lossy().bytes().all(|byte| byte.is_ascii_digit()) {
                 continue;
@@ -267,7 +302,16 @@ mod unix {
             if !std::fs::read_to_string(process.join("cgroup")).is_ok_and(|groups| groups.contains(id)) {
                 continue;
             }
-            for open in std::fs::read_dir(process.join("fd")).into_iter().flatten().flatten() {
+            let open = match descriptors(&process) {
+                Ok(open) => open,
+                Err(err) if err.kind() == ErrorKind::PermissionDenied => return Size::Unknown,
+                Err(_) => continue,
+            };
+            for open in open.flatten() {
+                looked += 1;
+                if looked > DESCRIPTORS || (looked.is_multiple_of(256) && Instant::now() > until) {
+                    return Size::Late;
+                }
                 if let Ok(meta) = std::fs::metadata(open.path()) {
                     if meta.is_file() && meta.nlink() == 0 && meta.dev() == disk {
                         files.insert(meta.ino(), meta.blocks().saturating_mul(512));
@@ -275,7 +319,28 @@ mod unix {
                 }
             }
         }
-        files.values().sum()
+        Size::Bytes(files.values().sum())
+    }
+
+    /// The descriptors of `process` (its folder in `/proc`). One that is ending shuts them for a moment, and one that ended
+    /// and is not waited for yet has none.
+    fn descriptors(process: &Path) -> Result<std::fs::ReadDir> {
+        for _ in 0..3 {
+            match std::fs::read_dir(process.join("fd")) {
+                Err(err) if err.kind() == ErrorKind::PermissionDenied => {}
+                opened => return opened,
+            }
+            // `<pid> (<name>) <state> ...`, where a name may hold anything
+            let stat = String::from_utf8_lossy(&std::fs::read(process.join("stat"))?).into_owned();
+            let state = stat
+                .rsplit_once(')')
+                .and_then(|(_, rest)| rest.trim_start().chars().next());
+            if matches!(state, Some('Z' | 'X') | None) {
+                return Err(ErrorKind::NotFound.into());
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        Err(ErrorKind::PermissionDenied.into())
     }
 
     /// Open folder `name` of `dir`, which a run may have shut to its owner: it is opened to this user first.
@@ -315,38 +380,65 @@ mod unix {
     }
 
     /// Delete `dir` with everything in it. The folders in a folder are moved up to the top before it goes, so no depth takes
-    /// more of the stack, of the descriptors or of a path's length than one level does.
+    /// more of the stack, of the descriptors or of a path's length than one level does. What cannot be deleted does not keep
+    /// the rest.
     ///
     /// # Errors
     ///
-    /// When something in it stays.
+    /// When something in it stays, which the error names, or something goes on writing it.
     pub(in super::super) fn remove(dir: &Path) -> Result<()> {
+        remove_within(dir, REMOVAL)
+    }
+
+    /// [`remove`] with the time it may take.
+    pub(in super::super) fn remove_within(dir: &Path, most: Duration) -> Result<()> {
         let name = CString::new(dir.as_os_str().as_bytes())?;
         let top = open_own(CWD, &name)?;
-        let mut moved = 0u64;
+        let until = Instant::now() + most;
+        let (mut moved, mut idle) = (0u64, 0);
         loop {
             let (mut left, mut gone) = (0usize, 0usize);
-            let mut why = None;
+            let mut stays = None;
             let mut entries = Dir::read_from(&top)?;
             while let Some(entry) = entries.read() {
                 let entry = entry?;
                 if matches!(entry.file_name().to_bytes(), b"." | b"..") {
                     continue;
                 }
+                if Instant::now() > until {
+                    return Err(Error::new(
+                        ErrorKind::TimedOut,
+                        "something goes on writing it, or it holds too much",
+                    ));
+                }
                 left += 1;
                 match remove_level(top.as_fd(), entry.file_name(), &mut moved) {
-                    Ok(()) | Err(Errno::NOENT) => gone += 1,
-                    // a listing may miss what is added or taken while it is read: the next look at it finds that
-                    Err(Errno::NOTEMPTY | Errno::EXIST) => gone += 1,
-                    Err(err) => why = Some(err),
+                    Ok(()) => gone += 1,
+                    Err(stay) if stay.why == Errno::NOENT => gone += 1,
+                    Err(stay) => stays = Some(stay),
                 }
             }
             if left == 0 {
                 return std::fs::remove_dir(dir);
             }
-            if gone == 0 {
-                return Err(why.unwrap_or(Errno::NOTEMPTY).into());
+            // a listing may miss what was moved while it was read, so one look that gets nowhere is not the last
+            idle = if gone == 0 { idle + 1 } else { 0 };
+            if idle == 5 {
+                return Err(stays.map_or_else(|| Errno::NOTEMPTY.into(), Error::from));
             }
+        }
+    }
+
+    /// An entry that could not be deleted, and why.
+    struct Stays {
+        name: CString,
+        why: Errno,
+    }
+
+    impl From<Stays> for Error {
+        fn from(stays: Stays) -> Self {
+            let why = Error::from(stays.why);
+            Error::new(why.kind(), format!("{} stays: {why}", stays.name.to_string_lossy()))
         }
     }
 
@@ -356,26 +448,47 @@ mod unix {
     }
 
     /// Delete `name` of `top`: when it is a folder, its files with it, and its folders moved to `top`.
-    fn remove_level(top: BorrowedFd<'_>, name: &CStr, moved: &mut u64) -> std::result::Result<(), Errno> {
-        if !is_folder(top, name)? {
-            return unlinkat(top, name, AtFlags::empty());
+    fn remove_level(top: BorrowedFd<'_>, name: &CStr, moved: &mut u64) -> std::result::Result<(), Stays> {
+        let itself = |why| Stays {
+            name: name.to_owned(),
+            why,
+        };
+        if !is_folder(top, name).map_err(itself)? {
+            return unlinkat(top, name, AtFlags::empty()).map_err(itself);
         }
-        let folder = open_own(top, name)?;
-        let mut entries = Dir::read_from(&folder)?;
+        let folder = open_own(top, name).map_err(itself)?;
+        let mut entries = Dir::read_from(&folder).map_err(itself)?;
+        let mut stays = None;
         while let Some(entry) = entries.read() {
-            let entry = entry?;
+            let entry = entry.map_err(itself)?;
             let inner = entry.file_name();
             if matches!(inner.to_bytes(), b"." | b"..") {
                 continue;
             }
-            if !is_folder(folder.as_fd(), inner)? {
-                unlinkat(&folder, inner, AtFlags::empty())?;
-            } else if unlinkat(&folder, inner, AtFlags::REMOVEDIR).is_err() {
-                move_up(folder.as_fd(), inner, top, moved)?;
+            let gone = is_folder(folder.as_fd(), inner).and_then(|is_folder| {
+                if !is_folder {
+                    unlinkat(&folder, inner, AtFlags::empty())
+                } else if unlinkat(&folder, inner, AtFlags::REMOVEDIR).is_err() {
+                    move_up(folder.as_fd(), inner, top, moved)
+                } else {
+                    Ok(())
+                }
+            });
+            match gone {
+                Ok(()) | Err(Errno::NOENT) => {}
+                Err(why) => {
+                    stays = Some(Stays {
+                        name: inner.to_owned(),
+                        why,
+                    });
+                }
             }
         }
         drop(entries);
-        unlinkat(top, name, AtFlags::REMOVEDIR)
+        match stays {
+            Some(stays) => Err(stays),
+            None => unlinkat(top, name, AtFlags::REMOVEDIR).map_err(itself),
+        }
     }
 
     /// Move folder `name` of `from` to `top`, under a name nothing there has.
@@ -386,7 +499,7 @@ mod unix {
         moved: &mut u64,
     ) -> std::result::Result<(), Errno> {
         let mut opened = false;
-        loop {
+        for _ in 0..1000 {
             *moved += 1;
             match renameat(from, name, top, format!(".moqui-removed-{moved}")) {
                 Err(Errno::EXIST | Errno::NOTEMPTY | Errno::NOTDIR) => {}
@@ -398,6 +511,7 @@ mod unix {
                 answer => return answer,
             }
         }
+        Err(Errno::EXIST)
     }
 }
 
@@ -409,7 +523,7 @@ pub(super) use other::*;
 mod other {
     use std::fs::{File, Metadata};
 
-    use super::{Error, ErrorKind, Met, Path, Result, ENTRIES, PATH_BYTES, PENDING_BYTES};
+    use super::{Error, ErrorKind, Instant, Met, Path, Result, Size, ENTRIES, PATH_BYTES, PENDING_BYTES};
 
     pub(in super::super) struct Entry<'a> {
         pub path: &'a [u8],
@@ -442,6 +556,10 @@ mod other {
             self.meta.len().max(512)
         }
 
+        pub(in super::super) fn shared(&self) -> Option<u64> {
+            None
+        }
+
         pub(in super::super) fn open(&self) -> Option<File> {
             File::open(self.at).ok()
         }
@@ -451,7 +569,7 @@ mod other {
         }
     }
 
-    pub(in super::super) fn walk(dir: &Path, meets: &mut dyn FnMut(Met<'_>) -> bool) -> Result<()> {
+    pub(in super::super) fn walk(dir: &Path, until: Instant, meets: &mut dyn FnMut(Met<'_>) -> bool) -> Result<()> {
         std::fs::symlink_metadata(dir)?;
         let mut pending = vec![dir.to_path_buf()];
         let (mut held, mut seen) = (0usize, 0usize);
@@ -473,7 +591,7 @@ mod other {
                 };
                 let path = entry.path();
                 seen += 1;
-                if seen > ENTRIES || held > PENDING_BYTES {
+                if seen > ENTRIES || held > PENDING_BYTES || (seen.is_multiple_of(256) && Instant::now() > until) {
                     meets(Met::TooMany);
                     return Ok(());
                 }
@@ -518,8 +636,8 @@ mod other {
         None
     }
 
-    pub(in super::super) fn unlinked_bytes(_dir: &Path, _id: &str) -> u64 {
-        0
+    pub(in super::super) fn unlinked_bytes(_dir: &Path, _id: &str, _until: Instant) -> Size {
+        Size::Bytes(0)
     }
 
     pub(in super::super) fn remove(dir: &Path) -> Result<()> {

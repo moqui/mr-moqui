@@ -22,11 +22,12 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::{Component, Path, PathBuf};
-use std::time::SystemTime;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant, SystemTime};
 
 use sha2::{Digest, Sha256};
 
-use super::folder::{self, Met};
+use super::folder::{self, Met, Size};
 use crate::git::{Git, Mode};
 use crate::roots::git_top;
 
@@ -74,6 +75,8 @@ pub struct Change {
 /// The most changes of a run the server holds, and the most bytes of their paths.
 const MOST_CHANGES: usize = 200_000;
 const MOST_CHANGES_BYTES: usize = 64 * 1024 * 1024;
+/// How long the server looks through what a run left.
+const CHANGES: Duration = Duration::from_secs(30);
 
 /// A folder of copied files, deleted when it is dropped: a run's, from before its start to after its end.
 #[derive(Debug)]
@@ -84,11 +87,22 @@ pub struct TreeCopy {
     limit: &'static str,
     total: u64,
     entries: BTreeMap<String, Entry>,
+    /// A container that may still write it was not seen to end ([`Self::hold`]).
+    held: AtomicBool,
 }
 
 impl Drop for TreeCopy {
     fn drop(&mut self) {
-        remove_folder(&self.dir);
+        if self.held.load(Ordering::Relaxed) {
+            tracing::warn!(
+                "Dev AIDE: the run's folder {} is left to the sweep: its container was not seen to end",
+                self.dir.display()
+            );
+            return;
+        }
+        if remove_folder(&self.dir) {
+            super::unmark(&self.dir);
+        }
     }
 }
 
@@ -154,9 +168,16 @@ impl TreeCopy {
             limit,
             total: 0,
             entries: BTreeMap::new(),
+            held: AtomicBool::new(false),
         };
         set_mode(&copy.dir, 0o700).map_err(|err| format!("{}: {err}", copy.dir.display()))?;
         Ok(copy)
+    }
+
+    /// A container writes it, or may: it is not deleted with this, and the sweep deletes it once the container is gone.
+    /// `false` once the container was seen to end.
+    pub fn hold(&self, held: bool) {
+        self.held.store(held, Ordering::Relaxed);
     }
 
     /// The bytes copied so far.
@@ -318,15 +339,15 @@ impl TreeCopy {
     /// When the run left more than the server looks through.
     pub fn changes(&self) -> Result<Vec<Change>, String> {
         let mut seen: HashSet<&str> = HashSet::new();
-        let mut shut: Vec<String> = Vec::new();
+        let mut shut: HashSet<String> = HashSet::new();
         let mut changes: Vec<Change> = Vec::new();
         let (mut held, mut whole) = (0usize, true);
-        let walked = folder::walk(&self.dir, &mut |met| {
+        let walked = folder::walk(&self.dir, Instant::now() + CHANGES, &mut |met| {
             let change = match met {
                 Met::Entry(entry) => self.change_of(entry, &mut seen),
                 Met::Shut(path) => {
                     let path = String::from_utf8_lossy(path).into_owned();
-                    shut.push(format!("{path}/"));
+                    shut.insert(path.clone());
                     Some(Change {
                         path,
                         what: What::Special,
@@ -348,11 +369,18 @@ impl TreeCopy {
         });
         walked.map_err(|err| format!("the run's folder: {err}"))?;
         if !whole {
-            return Err(format!("the run left more than {MOST_CHANGES} changed files"));
+            return Err(format!(
+                "the run left more than the server looks through ({MOST_CHANGES} changed files, {} seconds)",
+                CHANGES.as_secs()
+            ));
         }
         for path in self.entries.keys() {
             // what is in a folder that cannot be listed is not known to be gone
-            if !seen.contains(path.as_str()) && !shut.iter().any(|dir| dir == "/" || path.starts_with(dir)) {
+            let hidden = || {
+                let folders = path.rmatch_indices('/').map(|(at, _)| &path[..at]);
+                folders.chain([""]).any(|dir| shut.contains(dir))
+            };
+            if !seen.contains(path.as_str()) && (shut.is_empty() || !hidden()) {
                 changes.push(Change {
                     path: path.clone(),
                     what: What::Deleted,
@@ -452,27 +480,41 @@ fn file_hash(mut file: std::fs::File) -> Option<[u8; 32]> {
     Some(hash.finalize().into())
 }
 
-/// Delete `dir` with what is in it, whatever a run made of it.
-pub(crate) fn remove_folder(dir: &Path) {
+/// Delete `dir` with what is in it, whatever a run made of it, and answer whether it is gone. What stays is logged, and is
+/// the sweep's.
+pub(crate) fn remove_folder(dir: &Path) -> bool {
     match folder::remove(dir) {
-        Ok(()) => {}
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
-        Err(err) => tracing::warn!("Dev AIDE: a run's folder {} was not deleted: {err}", dir.display()),
+        Ok(()) => true,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound && !dir.exists() => true,
+        Err(err) => {
+            tracing::warn!("Dev AIDE: a run's folder {} was not deleted: {err}", dir.display());
+            false
+        }
     }
 }
 
-/// The bytes the files under `dir` take on the disk, no link followed, or at least that it is more than `enough`; `None` when
-/// that cannot be known: a folder in it cannot be listed, or a path is too long.
-pub(crate) fn folder_bytes(dir: &Path, enough: u64) -> Option<u64> {
-    let (mut total, mut known) = (0u64, true);
-    let walked = folder::walk(dir, &mut |met| {
-        match met {
-            Met::Entry(entry) => total = total.saturating_add(entry.bytes()),
-            Met::Shut(_) | Met::TooMany => known = false,
+/// What the files under `dir` take on the disk, no link followed and a file with more names than one counted once, or at least
+/// that it is more than `enough`.
+pub(super) fn folder_bytes(dir: &Path, enough: u64, until: Instant) -> Size {
+    let mut size = Size::Bytes(0);
+    let mut shared = HashSet::new();
+    let walked = folder::walk(dir, until, &mut |met| match (met, &mut size) {
+        (Met::Entry(entry), Size::Bytes(total)) => {
+            if entry.shared().is_none_or(|file| shared.insert(file)) {
+                *total = total.saturating_add(entry.bytes());
+            }
+            *total <= enough
         }
-        known && total <= enough
+        (Met::TooMany, size) => {
+            *size = Size::Late;
+            false
+        }
+        (_, size) => {
+            *size = Size::Unknown;
+            false
+        }
     });
-    (walked.is_ok() && known).then_some(total)
+    walked.map_or(Size::Unknown, |()| size)
 }
 
 // ---- the checkout ----
@@ -594,39 +636,74 @@ fn swapped(dir: &Path, swaps: &[Swap]) -> PathBuf {
         .unwrap_or_else(|| dir.to_path_buf())
 }
 
-/// A name that usually holds a secret: an untracked one stays out of a run even when no ignore rule names it.
+/// Whether a file's name is one that usually holds a secret: an untracked one stays out of a run even when no ignore rule
+/// names it. A name that source has too (`CredentialServices.xml`, `secrets.rs`) is not.
 fn secret_name(path: &str) -> bool {
     let name = path.rsplit('/').next().unwrap_or(path).to_ascii_lowercase();
-    let extension = name.rsplit_once('.').map_or("", |(_, extension)| extension);
-    let starts = ["id_rsa", "id_dsa", "id_ecdsa", "id_ed25519", "credentials", "secrets."];
-    name.starts_with(crate::confine::ENV_PREFIX)
-        || starts.iter().any(|start| name.starts_with(start))
+    let extension = name.rsplit_once('.').map(|(_, extension)| extension);
+    let data = extension.is_none_or(|extension| {
+        matches!(
+            extension,
+            "json" | "yml" | "yaml" | "toml" | "ini" | "properties" | "env" | "txt" | "bak" | "old"
+        )
+    });
+    let stem = name.split('.').next().unwrap_or_default();
+    let stems = ["credentials", "secrets", "id_rsa", "id_dsa", "id_ecdsa", "id_ed25519"];
+    name == crate::confine::ENV_PREFIX
+        || name.starts_with(".env.")
+        || (data && stems.contains(&stem))
         || matches!(
             name.as_str(),
-            ".netrc" | "_netrc" | ".pgpass" | ".npmrc" | ".git-credentials"
+            ".envrc" | ".netrc" | "_netrc" | ".pgpass" | ".npmrc" | ".git-credentials"
         )
-        || matches!(
-            extension,
-            "pem" | "key" | "p12" | "pfx" | "jks" | "keystore" | "ppk" | "kdbx"
-        )
+        || extension.is_some_and(|extension| {
+            matches!(
+                extension,
+                "pem" | "key" | "p12" | "pfx" | "jks" | "keystore" | "ppk" | "kdbx"
+            )
+        })
 }
 
-/// What git lists in `dir`, relative to it: its tracked files, and its untracked ones that nothing ignores, less those
-/// with a secret's name.
-pub(crate) fn listed(git: &Git, dir: &Path) -> Result<Vec<String>, String> {
+/// What git lists in a folder, relative to it.
+#[derive(Debug, Default)]
+pub(crate) struct Listed {
+    pub files: Vec<String>,
+    /// The untracked ones with a secret's name, which are not among them.
+    pub left_out: Vec<String>,
+}
+
+impl Listed {
+    /// A line for each file left out, by its path under `place`.
+    pub(crate) fn notes(&self, place: &str) -> Vec<String> {
+        self.left_out.iter().map(|path| left_out(place, path)).collect()
+    }
+}
+
+/// The line that says a file is not in the tree, so a run that misses it is not read as a fault.
+fn left_out(place: &str, path: &str) -> String {
+    let slash = if place.is_empty() { "" } else { "/" };
+    format!("{place}{slash}{path} is not in the tree: git does not track it, and its name is usually a secret's")
+}
+
+/// What git lists in `dir`: its tracked files, and its untracked ones that nothing ignores, those with a secret's name apart.
+pub(crate) fn listed(git: &Git, dir: &Path) -> Result<Listed, String> {
     let out = git
         .read(
             dir,
             &["ls-files", "-z", "-t", "--cached", "--others", "--exclude-standard"],
         )
         .map_err(|err| format!("{}: {err}", dir.display()))?;
+    let mut listed = Listed::default();
     // each is a letter that says how git knows it, a space and the path; `?` is an untracked one
-    Ok(out
-        .split('\0')
-        .filter_map(|line| line.split_once(' '))
-        .filter(|(tag, path)| *tag != "?" || !secret_name(path))
-        .map(|(_, path)| path.to_string())
-        .collect())
+    for (tag, path) in out.split('\0').filter_map(|line| line.split_once(' ')) {
+        let to = if tag == "?" && secret_name(path) {
+            &mut listed.left_out
+        } else {
+            &mut listed.files
+        };
+        to.push(path.to_string());
+    }
+    Ok(listed)
 }
 
 /// The generated files a boot needs, which git ignores: the browser and server libraries that a component's
@@ -698,10 +775,12 @@ pub(crate) fn fill(
     let mut made = Made::default();
     let top = swapped(&checkout.top, swaps);
     let mut framework = listed(git, &top)?;
+    made.notes.extend(framework.notes(""));
     if top == checkout.top {
-        committed_conf(copy, git, &top, &mut framework)?;
+        made.notes
+            .extend(committed_conf(copy, git, &top, &mut framework.files)?);
     }
-    copy.add(&top, framework.iter().map(String::as_str), "")?;
+    copy.add(&top, framework.files.iter().map(String::as_str), "")?;
     let needed = checkout.needed(asked);
     for component in &checkout.loaded {
         if needed
@@ -715,11 +794,12 @@ pub(crate) fn fill(
             let files = if git_top(&component.dir).is_some() {
                 listed(git, &swapped(&component.dir, swaps))?
             } else {
-                Vec::new()
+                Listed::default()
             };
+            made.notes.extend(files.notes(&place));
             copy.add(
                 &swapped(&component.dir, swaps),
-                files.iter().map(String::as_str),
+                files.files.iter().map(String::as_str),
                 &place,
             )?;
             made.components.push(component.name.clone());
@@ -737,7 +817,13 @@ pub(crate) fn fill(
         }
         for path in generated(component) {
             let mut files = files_under(&component.dir, &path);
-            files.retain(|file| !secret_name(file));
+            files.retain(|file| {
+                let keep = !secret_name(file);
+                if !keep {
+                    made.notes.push(left_out(&place, file));
+                }
+                keep
+            });
             copy.add(&component.dir, files.iter().map(String::as_str), &place)?;
         }
     }
@@ -745,8 +831,13 @@ pub(crate) fn fill(
 }
 
 /// Put the conf files that differ from the last commit in `copy` as they were committed, and take the untracked ones out of
-/// `framework`: what a developer wrote in one may be a password.
-fn committed_conf(copy: &mut TreeCopy, git: &Git, top: &Path, framework: &mut Vec<String>) -> Result<(), String> {
+/// `framework`: what a developer wrote in one may be a password. A line for each.
+fn committed_conf(
+    copy: &mut TreeCopy,
+    git: &Git,
+    top: &Path,
+    framework: &mut Vec<String>,
+) -> Result<Vec<String>, String> {
     let run = |args: &[&str]| {
         git.run(top, Mode::Read, args, &[], None)
             .and_then(|out| out.checked(args[0]))
@@ -755,12 +846,20 @@ fn committed_conf(copy: &mut TreeCopy, git: &Git, top: &Path, framework: &mut Ve
     };
     let tracked = run(&["ls-tree", "-r", "-z", "--name-only", "HEAD", "--", CONF])?;
     let tracked: BTreeSet<&str> = tracked.split('\0').filter(|path| !path.is_empty()).collect();
-    framework.retain(|path| !path.starts_with(&format!("{CONF}/")) || tracked.contains(path.as_str()));
+    let mut notes = Vec::new();
+    framework.retain(|path| {
+        let keep = !path.starts_with(&format!("{CONF}/")) || tracked.contains(path.as_str());
+        if !keep {
+            notes.push(format!("{path} is not in the tree: a conf file that is not committed"));
+        }
+        keep
+    });
     let changed = run(&["diff", "--name-only", "-z", "HEAD", "--", CONF])?;
     for path in changed.split('\0').filter(|path| tracked.contains(path)) {
         copy.put(path, run(&["show", &format!("HEAD:{path}")])?.as_bytes())?;
+        notes.push(format!("{path} is as it was committed, without its later changes"));
     }
-    Ok(())
+    Ok(notes)
 }
 
 #[cfg(all(test, unix))]

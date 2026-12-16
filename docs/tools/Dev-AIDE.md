@@ -780,7 +780,7 @@ What an agent's specs and commands run in, where Podman or Docker answers on thi
 - **The tree.** Each run has a whole checkout of its own at `/workspace`: the files git lists (tracked, and untracked but
   not ignored) of mr-moqui and of the components it needs, with the session's worktrees in place of their main trees, and
   the built browser libraries. So `runtime/.env`, the database, the certificates and every `.git` are never in it, nor an
-  untracked file with a key's name; the files of `runtime/conf` are as they were committed. The components are those
+  untracked file with a secret's name (the run's notes name each); the files of `runtime/conf` are as they were committed. The components are those
   the one asked for declares with `depends-on`, or all that are loaded when it declares none.
 - **What it is kept to.** No network, ever; a read-only root; no capability; a user that is not root; the `agent-run-*`
   limits of the [settings](#settings). Runs past `agent-run-limit` wait in line. What a run leaves is compared with the tree

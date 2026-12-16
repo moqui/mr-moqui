@@ -260,16 +260,20 @@ fn the_image_is_asked_whether_the_servers_moqui_runs_in_it() {
     assert!(engine.containers_ever().is_empty());
     assert_eq!(why(check(IMAGE, Ask::Never)), NOT_ASKED);
     // an engine that fails says nothing of the image: what is told is not remembered
-    engine.starts_fail(1);
+    engine.starts_fail(1, "no such device");
     let failed = why(check(IMAGE, Ask::Once));
-    assert!(failed.contains("child's PID"), "{failed}");
+    assert!(failed.contains("no such device"), "{failed}");
+    assert_eq!(why(check(IMAGE, Ask::Never)), NOT_ASKED);
+    engine.every_run_ends(0, "");
+    let silent = why(check(IMAGE, Ask::Once));
+    assert!(silent.contains("said nothing"), "{silent}");
     assert_eq!(why(check(IMAGE, Ask::Never)), NOT_ASKED);
     engine.every_run_ends(1, "moqui: /lib/libc.so.6: version `GLIBC_2.43' not found\n");
     let old = why(check(IMAGE, Ask::Once));
     assert!(old.contains("GLIBC_2.43") && old.contains("--agent-image"), "{old}");
     engine.every_run_ends(0, &format!("{version}\n"));
     assert_eq!(why(check(IMAGE, Ask::Once)), old, "known, so not asked again");
-    assert_eq!(engine.containers_ever().len(), 2);
+    assert_eq!(engine.containers_ever().len(), 3);
     engine.label_image(IMAGE, "moqui.agent.chromium", "/opt/chromium/chrome");
     assert_eq!(
         check(IMAGE, Ask::Again).unwrap().chromium.as_deref(),
@@ -277,7 +281,7 @@ fn the_image_is_asked_whether_the_servers_moqui_runs_in_it() {
     );
     assert!(check(IMAGE, Ask::Never).is_ok());
     let made = engine.containers_ever();
-    assert_eq!(made.len(), 3);
+    assert_eq!(made.len(), 4);
     assert!(made.values().all(|one| one.body["HostConfig"]["NetworkMode"] == "none"));
     engine.every_run_ends(0, "moqui 0.0.9 (maximal)\n");
     let other = why(check(IMAGE, Ask::Again));
@@ -312,7 +316,7 @@ fn in_a_real_engine_an_agents_run_is_kept_in() {
         .cloned();
     let image = Image {
         engine: crate::container_run::LocalEngine {
-            host,
+            host: std::sync::Arc::new(host),
             socket: socket.into(),
             engine,
         },
@@ -411,6 +415,18 @@ fn in_a_real_engine_an_agents_run_is_kept_in() {
     assert_eq!(deep.ended, Ended::NoRoom(NoRoom::Unmeasured));
     crate::container_run::tree::remove_folder(&run.tree.dir.join("folder/d"));
     assert!(!run.tree.dir.join("folder/d").exists());
+    // more to look through than a measurement has time for, and a process that shuts its descriptors, end the run as soon
+    let many = sh(
+        "perl -e 'for (1..100) { next if fork; open F, \">h$$\"; unlink \"h$$\"; my @held; \
+         for (1..50000) { open my $h, \">&F\" or last; push @held, $h } print F \"x\" x 24000000; sleep 60; exit } sleep 60'",
+        false,
+        50,
+    );
+    // where the engine counts the kernel's memory for them, that may come first
+    assert!(matches!(many.ended, Ended::NoRoom(_) | Ended::OutOfMemory), "{many:?}");
+    assert!(many.took < Duration::from_secs(15), "{:?}", many.took);
+    let shut = sh("perl -e 'syscall(157, 4, 0, 0, 0, 0) == 0 or die; sleep 60'", false, 50);
+    assert_eq!(shut.ended, Ended::NoRoom(NoRoom::Unmeasured));
     // a crash leaves nothing on the host: not the dump, and no helper of the host's is started for it
     let crash = sh("perl -e 'kill SEGV => $$'; ulimit -c", false, 50);
     assert!(
@@ -463,7 +479,7 @@ fn in_a_real_engine_runs_started_together_all_start() {
                     let engine = host.engine().unwrap();
                     let image = Image {
                         engine: crate::container_run::LocalEngine {
-                            host,
+                            host: std::sync::Arc::new(host),
                             socket: PathBuf::from(&socket),
                             engine,
                         },
@@ -556,7 +572,7 @@ fn in_a_real_engine_specs_run_on_their_own_trees() {
         let engine = host.engine().unwrap();
         check_on(
             vec![crate::container_run::LocalEngine {
-                host,
+                host: std::sync::Arc::new(host),
                 socket: PathBuf::from(&socket),
                 engine,
             }],

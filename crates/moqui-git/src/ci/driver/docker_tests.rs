@@ -1025,27 +1025,42 @@ fn a_local_run_has_its_mounts_and_limits_and_a_chromium_alone_its_profile() {
     );
 }
 
-/// Podman's starts go one at a time and one that fails is tried once more, with nothing left of the first; Docker's is not.
+/// A Podman start that met another one is tried once more, with nothing left of the first; any other failure is not, nor
+/// Docker's; and one that its user's limits refuse goes on without them.
 #[test]
-fn a_podman_start_that_fails_is_tried_once_more() {
-    let run = super::LocalRun {
-        name: "moqui-agent-x-2".into(),
-        image: "moqui-agent".into(),
-        network_mode: "none".into(),
-        ..super::LocalRun::default()
-    };
+fn a_podman_start_is_tried_again_only_for_what_passes() {
     let podman = moqui_lib::docker::fake::FakeEngine::podman();
-    podman.starts_fail(1);
-    let id = super::start_local(&podman.host(), &run, &Hardening::default()).unwrap();
-    assert_eq!(podman.containers().into_keys().collect::<Vec<_>>(), [id]);
-    podman.starts_fail(2);
-    let again = super::LocalRun {
-        name: "moqui-agent-x-3".into(),
-        ..run.clone()
+    let start = |engine: &moqui_lib::docker::fake::FakeEngine, name: &str| {
+        let run = super::LocalRun {
+            name: name.into(),
+            image: "moqui-agent".into(),
+            network_mode: "none".into(),
+            ..super::LocalRun::default()
+        };
+        super::start_local(&engine.host(), &run, &Hardening::default(), &|| false)
     };
-    assert!(super::start_local(&podman.host(), &again, &Hardening::default()).is_err());
+    let made = |engine: &moqui_lib::docker::fake::FakeEngine| engine.containers_ever().len();
+    let at_once = "crun: can't get final child's PID from pipe: EOF";
+    podman.starts_fail(1, at_once);
+    let id = start(&podman, "at-once").unwrap();
+    assert_eq!(podman.containers().into_keys().collect::<Vec<_>>(), [id]);
+    podman.starts_fail(2, at_once);
+    assert!(start(&podman, "twice").is_err());
+    assert_eq!(made(&podman), 4);
+    podman.starts_fail(1, "no such file");
+    assert!(start(&podman, "other").is_err());
+    assert_eq!(made(&podman), 5, "not tried again");
+    podman.starts_fail(
+        1,
+        "crun: setting rlimit type 4: operation not permitted: OCI permission denied",
+    );
+    let id = start(&podman, "limits").unwrap();
+    assert_eq!(
+        podman.containers()[&id].body["HostConfig"]["Ulimits"],
+        serde_json::json!([])
+    );
     let docker = moqui_lib::docker::fake::FakeEngine::docker();
-    docker.starts_fail(1);
-    assert!(super::start_local(&docker.host(), &run, &Hardening::default()).is_err());
-    assert!(docker.containers().is_empty());
+    docker.starts_fail(1, at_once);
+    assert!(start(&docker, "docker").is_err());
+    assert_eq!((made(&docker), docker.containers().len()), (1, 0));
 }

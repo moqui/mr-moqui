@@ -708,7 +708,8 @@ pub fn local_body(run: &LocalRun, hardening: &Hardening, engine: Engine) -> Resu
         })
         .collect();
     // a core dump goes where the host's core_pattern says, outside every limit of the run: the kernel starts no helper of
-    // the host's for a limit of 1 (for 0 it does), and a file that small is never written
+    // the host's for a limit of 1 (for 0, which a process may lower itself to, it does, and the helper stores none), and a
+    // file that small is never written. An engine whose user may set no such limit leaves it out ([`start_local`])
     let mut ulimits = vec![json!({ "Name": "core", "Soft": 1, "Hard": 1 })];
     if run.file_mb > 0 {
         let bytes = run.file_mb.saturating_mul(1024 * 1024);
@@ -740,30 +741,96 @@ pub fn local_body(run: &LocalRun, hardening: &Hardening, engine: Engine) -> Resu
 }
 
 /// Make and start a [`LocalRun`]'s container on `host`, its image pulled when the run says so and the host does not have
-/// it: its id. A container made that does not start is removed.
+/// it: its id. A container made that does not start is removed. `stopped` ends the wait for Podman's turn.
 ///
 /// # Errors
 ///
-/// When the host refuses a call, does not have the image, or its `VOLUME` cannot be covered.
-pub fn start_local(host: &DockerHost, run: &LocalRun, hardening: &Hardening) -> Result<String, Error> {
-    /// Podman's starts, one at a time: rootless, two at once fail in their user namespaces ("no mapping found for uid 0",
-    /// "can't get final child's PID from pipe").
-    static PODMAN: std::sync::Mutex<()> = std::sync::Mutex::new(());
+/// When the host refuses a call, does not have the image, or its `VOLUME` cannot be covered; or it was stopped while it
+/// waited.
+pub fn start_local(
+    host: &DockerHost,
+    run: &LocalRun,
+    hardening: &Hardening,
+    stopped: &dyn Fn() -> bool,
+) -> Result<String, Error> {
+    /// Whether a Podman starts a container now: rootless, two at once fail in their user namespaces.
+    static PODMAN: std::sync::Mutex<bool> = std::sync::Mutex::new(false);
+    static FREE: std::sync::Condvar = std::sync::Condvar::new();
+    struct Turn;
+    impl Drop for Turn {
+        fn drop(&mut self) {
+            *moqui_lib::sync::lock(&PODMAN) = false;
+            FREE.notify_one();
+        }
+    }
+    /// Podman's user has a hard core limit lower than the one asked for, which holds in its place.
+    static NO_CORE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
     let engine = host.engine()?;
-    let body = local_body(run, hardening, engine)?;
+    let mut body = local_body(run, hardening, engine)?;
     if run.pull && host.image(&run.image)?.is_none() {
         // before the turn: it may take minutes
         host.pull(&run.image)?;
     }
     if engine == Engine::Docker {
-        return create_and_start(host, run, &body, hardening);
+        return create_and_start(host, run, &body, hardening).map_err(|failed| failed.why);
     }
-    let _turn = moqui_lib::sync::lock(&PODMAN);
-    create_and_start(host, run, &body, hardening).or_else(|err| {
-        // the user's own Podman, or another server's, may have been starting one
-        tracing::warn!("the container {} did not start, tried once more: {err}", run.name);
-        create_and_start(host, run, &body, hardening)
-    })
+    let _turn = {
+        let mut starting = moqui_lib::sync::lock(&PODMAN);
+        while *starting {
+            if stopped() {
+                return Err(Error::new(format!(
+                    "container {} was stopped before it started",
+                    run.name
+                )));
+            }
+            starting = FREE
+                .wait_timeout(starting, Duration::from_millis(200))
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .0;
+        }
+        *starting = true;
+        Turn
+    };
+    let without = |body: &mut serde_json::Value, name: &str| {
+        if let Some(limits) = body["HostConfig"]["Ulimits"].as_array_mut() {
+            limits.retain(|limit| limit["Name"] != name);
+        }
+    };
+    if NO_CORE.load(std::sync::atomic::Ordering::Relaxed) {
+        without(&mut body, "core");
+    }
+    let mut again = true;
+    loop {
+        let failed = match create_and_start(host, run, &body, hardening) {
+            Ok(id) => return Ok(id),
+            Err(failed) => failed,
+        };
+        let said = failed.why.message().to_string();
+        if !failed.gone || stopped() {
+            return Err(failed.why);
+        }
+        if said.contains("rlimit type 4") && !NO_CORE.swap(true, std::sync::atomic::Ordering::Relaxed) {
+            tracing::info!("Podman here sets no core limit, its user's own holds: {said}");
+            without(&mut body, "core");
+        } else if again && PODMAN_AT_ONCE.iter().any(|known| said.contains(known)) {
+            // the user's own Podman, or another server's, was starting one
+            tracing::info!("container {} did not start, tried once more: {said}", run.name);
+            again = false;
+        } else {
+            return Err(failed.why);
+        }
+    }
+}
+
+/// What a rootless Podman says of a start that met another one.
+const PODMAN_AT_ONCE: [&str; 2] = ["no mapping found for uid", "final child's PID"];
+
+/// A start that failed.
+struct NotStarted {
+    why: Error,
+    /// No container is left of it.
+    gone: bool,
 }
 
 /// Make and start a local run's container of `body`: its id. One made that does not start is removed.
@@ -772,16 +839,23 @@ fn create_and_start(
     run: &LocalRun,
     body: &serde_json::Value,
     hardening: &Hardening,
-) -> Result<String, Error> {
-    let id = create(host, &run.name, body.clone(), false, hardening)?;
+) -> Result<String, NotStarted> {
+    let id = create(host, &run.name, body.clone(), false, hardening).map_err(|why| NotStarted {
+        // it may have been made all the same, by a create that did not answer
+        gone: matches!(host.inspect(&run.name), Ok(None)),
+        why,
+    })?;
     let started = check_made(host, &id, &run.name, false).and_then(|()| Ok(host.start(&id)?));
-    if let Err(err) = started {
-        if let Err(removed) = host.remove(&id) {
-            tracing::warn!("a local run's container that did not start was not removed: {removed}");
+    started.map(|()| id.clone()).map_err(|why| {
+        let removed = host.remove(&id);
+        if let Err(err) = &removed {
+            tracing::warn!("a local run's container that did not start was not removed: {err}");
         }
-        return Err(err);
-    }
-    Ok(id)
+        NotStarted {
+            why,
+            gone: removed.is_ok(),
+        }
+    })
 }
 
 fn add_error(message: impl Into<String>) {

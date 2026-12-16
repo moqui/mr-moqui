@@ -14,9 +14,9 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use super::{fill, folder_bytes, remove_folder, secret_name, Checkout, Entry, Loaded, Swap, TreeCopy, What};
+use super::{fill, folder_bytes, remove_folder, secret_name, Checkout, Entry, Loaded, Size, Swap, TreeCopy, What};
 use crate::git::Git;
 
 /// git in `dir`, isolated from the desktop's config and credential helpers.
@@ -187,6 +187,17 @@ fn a_runs_tree_has_what_git_lists_and_never_a_secret() {
         assert!(!path.contains("addon/other"), "{path}");
     }
     assert_eq!(made.components, ["stock", "shop"]);
+    for left_out in [
+        "deploy.pem is not in",
+        "runtime/conf/MyConf.xml is not in",
+        "runtime/conf/MoquiDevConf.xml is as it was",
+    ] {
+        assert!(
+            made.notes.iter().any(|note| note.starts_with(left_out)),
+            "{:?}",
+            made.notes
+        );
+    }
     // what is on the disk is what it says it put there
     assert_eq!(tree.changes().unwrap(), []);
     let dir = tree.dir.clone();
@@ -374,12 +385,15 @@ fn a_folders_size_counts_what_is_in_it() {
     scratch.write("huge", &"x".repeat(1_000_000));
     std::os::unix::fs::symlink(scratch.0.join("huge"), scratch.0.join("run/link")).unwrap();
     let run = scratch.0.join("run");
-    let bytes = folder_bytes(&run, u64::MAX).unwrap();
+    let size = || folder_bytes(&run, u64::MAX, Instant::now() + Duration::from_secs(30));
+    let Size::Bytes(bytes) = size() else {
+        panic!("{:?}", size());
+    };
     assert!((100_000 + 20 * 512..500_000).contains(&bytes), "{bytes}");
     // one that cannot be listed hides what is in it
     use std::os::unix::fs::PermissionsExt;
     std::fs::set_permissions(run.join("empty"), std::fs::Permissions::from_mode(0o311)).unwrap();
-    assert_eq!(folder_bytes(&run, u64::MAX), None);
+    assert_eq!(size(), Size::Unknown);
 }
 
 /// Folders nested as deep as a run can make them in a moment take no stack and no more descriptors than one does: they are
@@ -405,7 +419,8 @@ fn fifty_thousand_nested_folders_are_deleted() {
         at = below;
     }
     drop(at);
-    assert_eq!(folder_bytes(&copy.dir, u64::MAX), None, "its size cannot be known");
+    let soon = || Instant::now() + Duration::from_secs(30);
+    assert_eq!(folder_bytes(&copy.dir, u64::MAX, soon()), Size::Unknown);
     let changes = copy.changes().unwrap();
     assert!(
         changes.iter().any(|change| change.what == What::Special),
@@ -422,13 +437,41 @@ fn fifty_thousand_nested_folders_are_deleted() {
         .unwrap();
     assert!(!dir.exists());
     assert!(scratch.0.join("kept.txt").exists(), "nothing a link leads to");
-    remove_folder(&dir);
+    assert!(remove_folder(&dir), "one that is gone is gone");
+}
+
+/// A deletion ends while something goes on writing the folder, and the next one deletes what stayed.
+#[test]
+fn a_deletion_ends_while_something_writes_the_folder() {
+    let scratch = Scratch::new("stays");
+    for name in ["a/1", "a/b/2", "c/3"] {
+        scratch.write(&format!("run/{name}"), "x");
+    }
+    let dir = scratch.0.join("run");
+    let stop = std::sync::atomic::AtomicBool::new(false);
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            let mut n = 0u64;
+            while !stop.load(std::sync::atomic::Ordering::Relaxed) {
+                let _ = std::fs::write(dir.join(format!("w{n}")), "x");
+                n += 1;
+            }
+        });
+        let began = Instant::now();
+        let _ = crate::container_run::folder::remove_within(&dir, Duration::from_millis(300));
+        assert!(began.elapsed() < Duration::from_secs(5));
+        stop.store(true, std::sync::atomic::Ordering::Relaxed);
+    });
+    assert!(!dir.join("a").exists() && !dir.join("c").exists());
+    assert!(remove_folder(&dir));
 }
 
 /// The names that usually hold a secret.
 #[test]
 fn a_secrets_name_is_known() {
     for name in [
+        "credentials",
+        "credentials.prod.json",
         ".env",
         "a/.env.local",
         "id_rsa",
@@ -445,7 +488,16 @@ fn a_secrets_name_is_known() {
     ] {
         assert!(secret_name(name), "{name}");
     }
-    for name in ["env.js", "keyboard.js", "netrc.md", "environment/a.js"] {
+    for name in [
+        "env.js",
+        "keyboard.js",
+        "netrc.md",
+        "CredentialServices.xml",
+        "credentials.spec.js",
+        "secrets.rs",
+        "id_rsa_test.js",
+        "environment/a.js",
+    ] {
         assert!(!secret_name(name), "{name}");
     }
 }

@@ -19,7 +19,8 @@
 
 use std::collections::{BTreeMap, VecDeque};
 use std::path::{Path, PathBuf};
-use std::sync::{Condvar, Mutex};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use moqui_core::context::{Error, ExecutionContext};
@@ -30,6 +31,7 @@ use moqui_lib::error::Error as LibError;
 use moqui_lib::object::Value;
 use moqui_lib::sync::lock;
 
+use self::folder::Size;
 use crate::tier::Tier;
 use crate::workspace::{flag, json_value, Context};
 
@@ -96,7 +98,7 @@ pub(crate) fn run_name(prefix: &str) -> Result<String, LibError> {
 
 /// A container engine on this machine.
 pub(crate) struct LocalEngine {
-    pub host: DockerHost,
+    pub host: Arc<DockerHost>,
     pub socket: PathBuf,
     pub engine: Engine,
 }
@@ -160,9 +162,19 @@ pub(crate) fn engines(runtime: &Path) -> Vec<LocalEngine> {
         .collect()
 }
 
+/// Which engine each socket was seen to be.
+static KNOWN: Mutex<BTreeMap<PathBuf, Engine>> = Mutex::new(BTreeMap::new());
+
+impl LocalEngine {
+    /// Forget which engine this is, after it failed a call: a socket that systemd keeps open for a Podman that does not run
+    /// takes connections too, and it is asked again before it is taken for an engine.
+    fn forget(&self) {
+        lock(&KNOWN).remove(&self.socket);
+    }
+}
+
 /// The engine at `socket`, when one answers there.
 fn engine_at(socket: PathBuf) -> Option<LocalEngine> {
-    static KNOWN: Mutex<BTreeMap<PathBuf, Engine>> = Mutex::new(BTreeMap::new());
     if !answers(&socket) {
         // another may come in its place
         lock(&KNOWN).remove(&socket);
@@ -183,7 +195,7 @@ fn engine_at(socket: PathBuf) -> Option<LocalEngine> {
         },
     };
     Some(LocalEngine {
-        host: DockerHost::unix_of(&socket, engine),
+        host: Arc::new(DockerHost::unix_of(&socket, engine)),
         socket,
         engine,
     })
@@ -203,10 +215,18 @@ fn answers(socket: &Path) -> bool {
 
 /// The engine that runs `image`: the first that holds it, else the first that answers, which may pull it.
 pub(crate) fn engine_for(engines: Vec<LocalEngine>, image: &str) -> Option<LocalEngine> {
-    let holds = engines
-        .iter()
-        .position(|engine| engine.host.image(image).is_ok_and(|found| found.is_some()));
-    engines.into_iter().nth(holds.unwrap_or(0))
+    let mut first = None;
+    for engine in engines {
+        match engine.host.image(image) {
+            Ok(Some(_)) => return Some(engine),
+            Ok(None) => first = first.or(Some(engine)),
+            Err(err) => {
+                tracing::warn!("Dev AIDE: {} was not asked for {image}: {err}", engine.name());
+                engine.forget();
+            }
+        }
+    }
+    first
 }
 
 /// The run `name`'s container on whichever engine has it. An engine that does not say is an error only when no other has it.
@@ -219,7 +239,10 @@ pub(crate) fn find_container(
         match engine.host.inspect(name) {
             Ok(Some(info)) => return Ok(Some((engine, info))),
             Ok(None) => {}
-            Err(err) => failed = Some(err),
+            Err(err) => {
+                engine.forget();
+                failed = Some(err);
+            }
         }
     }
     failed.map_or(Ok(None), Err)
@@ -288,7 +311,7 @@ pub(crate) enum End {
     TimedOut,
     /// Stopped for what it writes.
     NoRoom(NoRoom),
-    /// Asked to stop: its container still runs, for the caller to remove.
+    /// Asked to stop.
     Cancelled,
 }
 
@@ -297,7 +320,8 @@ pub(crate) enum End {
 pub(crate) enum NoRoom {
     /// Its folder, with the files it holds open there and took out of it, takes more than it may.
     Past,
-    /// Its folder cannot be measured: it shut a folder in it, or made paths or files past what is looked through.
+    /// What it wrote cannot be measured: it shut a folder, or the descriptors of a process of it, or made more to look
+    /// through than is looked through.
     Unmeasured,
     /// The disk has less free than one run may take, whoever wrote it.
     DiskFull,
@@ -308,83 +332,233 @@ impl std::fmt::Display for NoRoom {
         f.write_str(match self {
             NoRoom::Past => "it wrote more than a run may (dev-aide agent-run-disk-mb)",
             NoRoom::Unmeasured => {
-                "what it wrote cannot be measured: a folder it made cannot be listed, or a path is too long"
+                "what it wrote cannot be measured: a folder it made cannot be listed, a path is too long, one of its \
+                 processes shuts its open files, or there is too much to look through in a second"
             }
             NoRoom::DiskFull => "this machine's disk has less free than one run may take (dev-aide agent-run-disk-mb)",
         })
     }
 }
 
-/// Whether what container `id` writes in `folder` is within `most` bytes.
-fn room(folder: &Path, most: u64, id: &str) -> Result<(), NoRoom> {
-    let seen = tree::folder_bytes(folder, most).ok_or(NoRoom::Unmeasured)?;
-    if seen.saturating_add(folder::unlinked_bytes(folder, id)) > most {
-        return Err(NoRoom::Past);
+/// What a run writes, and how much of it there may be.
+#[derive(Clone, Copy)]
+pub(crate) struct Writes<'a> {
+    pub folder: &'a Path,
+    /// The most bytes it may take on the disk, and the least that stay free there.
+    pub most: u64,
+}
+
+impl Writes<'_> {
+    /// Whether the disk has less free than a run may take.
+    pub(crate) fn disk_full(&self) -> bool {
+        folder::free_bytes(self.folder).is_some_and(|free| free < self.most)
     }
-    // what neither shows (a file that is only mapped) ends here at the latest
-    if folder::free_bytes(folder).is_some_and(|free| free < most) {
-        return Err(NoRoom::DiskFull);
+
+    /// Whether what container `id` wrote is within the cap, as far as it is learned by `until`: `None` when it is not.
+    fn measured(&self, id: &str, until: Instant) -> Option<Result<(), NoRoom>> {
+        let seen = match tree::folder_bytes(self.folder, self.most, until) {
+            Size::Bytes(seen) if seen > self.most => return Some(Err(NoRoom::Past)),
+            Size::Bytes(seen) => seen,
+            Size::Unknown => return Some(Err(NoRoom::Unmeasured)),
+            Size::Late => return None,
+        };
+        match folder::unlinked_bytes(self.folder, id, until) {
+            Size::Bytes(held) if seen.saturating_add(held) > self.most => Some(Err(NoRoom::Past)),
+            Size::Bytes(_) => Some(Ok(())),
+            Size::Unknown => Some(Err(NoRoom::Unmeasured)),
+            Size::Late => None,
+        }
     }
-    Ok(())
 }
 
 /// What a run is held to while it is followed, besides its container's own limits.
 pub(crate) struct Bounds<'a> {
     pub timeout: Duration,
-    /// The folder it writes, and the most that may take on the disk.
-    pub folder: Option<(&'a Path, u64)>,
+    pub writes: Option<Writes<'a>>,
 }
 
-/// How often a followed run's folder is measured.
+/// How often a followed run's folder is measured, and how long that may take: a second time in a row that it takes longer, what
+/// the run wrote is past measuring.
 const MEASURED: Duration = Duration::from_secs(2);
+const MEASURING: Duration = Duration::from_secs(1);
+/// How often a followed run is looked at for Stop, its time and the disk's free space.
+const LOOK: Duration = Duration::from_millis(200);
 
-/// Follow container `id` of run `name` until it ends or passes its bounds, which stops it. `tick` is asked at each look,
-/// and ends the run when it answers true.
+/// What the threads beside a followed run learn of it: its engine's answers, and the size of what it writes. Either may be
+/// slow, or kept from ending by what the run does, so the thread that holds the run to its bounds waits for neither.
+#[derive(Default)]
+struct Learned {
+    /// The run is followed no more: the threads end.
+    over: AtomicBool,
+    end: Mutex<Option<End>>,
+    /// The newest line it printed.
+    line: Mutex<String>,
+    no_room: Mutex<Option<NoRoom>>,
+    /// When the measurement that goes on now began.
+    measuring: Mutex<Option<Instant>>,
+}
+
+impl Learned {
+    fn over(&self) -> bool {
+        self.over.load(Ordering::Relaxed)
+    }
+
+    /// Ask the engine whether container `id` still runs, and with `lines` what it prints, until it has ended.
+    fn ask(&self, host: &DockerHost, id: &str, lines: bool) {
+        let started = Instant::now();
+        let mut read = Instant::now();
+        while !self.over() {
+            match host.inspect(id) {
+                Ok(Some(info)) if info.running || info.status == "created" => {}
+                Ok(info) => {
+                    let code = info.as_ref().and_then(|info| info.exit_code);
+                    let hungry = info.is_some_and(|info| info.oom_killed) && code != Some(0);
+                    *lock(&self.end) = Some(if hungry {
+                        End::OutOfMemory(code)
+                    } else {
+                        End::Exited(code)
+                    });
+                    return;
+                }
+                Err(err) => tracing::debug!("Dev AIDE: container {id} was not inspected: {err}"),
+            }
+            if lines && read.elapsed() >= Duration::from_secs(1) {
+                read = Instant::now();
+                let newest = host.logs(id, 5).unwrap_or_default();
+                if let Some(line) = newest.lines().rev().find(|line| !line.trim().is_empty()) {
+                    *lock(&self.line) = line.chars().take(LINE_CHARS).collect();
+                }
+            }
+            // a short run's end is seen soon, a long one's is not asked for all the time
+            let soon = started.elapsed() < Duration::from_secs(10);
+            std::thread::sleep(Duration::from_millis(if soon { 200 } else { 1000 }));
+        }
+    }
+
+    /// Measure what container `id` writes, now and then, until it is past its cap.
+    fn measure(&self, writes: Writes<'_>, id: &str) {
+        let (mut measured, mut late) = (Instant::now(), false);
+        while !self.over() {
+            if measured.elapsed() < MEASURED {
+                std::thread::sleep(Duration::from_millis(100));
+                continue;
+            }
+            let now = Instant::now();
+            *lock(&self.measuring) = Some(now);
+            let answer = writes.measured(id, now + MEASURING);
+            *lock(&self.measuring) = None;
+            measured = Instant::now();
+            let why = match answer {
+                Some(Ok(())) => {
+                    late = false;
+                    continue;
+                }
+                Some(Err(why)) => why,
+                // once may be the machine's doing
+                None if !late => {
+                    late = true;
+                    continue;
+                }
+                None => NoRoom::Unmeasured,
+            };
+            *lock(&self.no_room) = Some(why);
+            return;
+        }
+    }
+
+    fn room(&self) -> Result<(), NoRoom> {
+        // one that does not come back from the system is past measuring as well
+        let stuck = lock(&self.measuring).is_some_and(|since| since.elapsed() > 3 * MEASURING);
+        match *lock(&self.no_room) {
+            Some(why) => Err(why),
+            None if stuck => Err(NoRoom::Unmeasured),
+            None => Ok(()),
+        }
+    }
+}
+
+/// The characters of a run's newest line that are told while it runs.
+const LINE_CHARS: usize = 500;
+
+/// Tells the threads of a followed run that it is over.
+struct Over(Arc<Learned>);
+
+impl Drop for Over {
+    fn drop(&mut self) {
+        self.0.over.store(true, Ordering::Relaxed);
+    }
+}
+
+/// Follow container `id` of run `name` until it ends or passes its bounds, or `stopped` says so, which stops it. `live`
+/// hears its newest line as it changes. Stop, the time and the disk's free space are looked at by this thread, which waits
+/// for no answer of the engine and for no measurement.
 pub(crate) fn follow(
-    host: &DockerHost,
+    host: &Arc<DockerHost>,
     id: &str,
     name: &str,
     bounds: &Bounds<'_>,
-    tick: &mut dyn FnMut() -> bool,
+    stopped: &dyn Fn() -> bool,
+    mut live: Option<&mut dyn FnMut(&str)>,
 ) -> End {
     let started = Instant::now();
-    let mut measured = Instant::now();
-    let stop = |why: &str| {
-        if let Err(err) = host.stop(id, Duration::from_secs(5)) {
-            tracing::warn!("Dev AIDE: the run {name} {why} was not stopped: {err}");
+    let learned = Over(Arc::default());
+    {
+        let (learned, host, id) = (Arc::clone(&learned.0), Arc::clone(host), id.to_string());
+        let lines = live.is_some();
+        std::thread::spawn(move || learned.ask(&host, &id, lines));
+    }
+    if let Some(Writes { folder, most }) = bounds.writes {
+        let (learned, folder, id) = (Arc::clone(&learned.0), folder.to_path_buf(), id.to_string());
+        std::thread::spawn(move || learned.measure(Writes { folder: &folder, most }, &id));
+    }
+    let learned = &learned.0;
+    let stop = |grace: u64, end: End| {
+        if let Err(err) = host.stop(id, Duration::from_secs(grace)) {
+            tracing::warn!("Dev AIDE: the run {name} ({end:?}) was not stopped: {err}");
         }
+        end
     };
+    let mut told = String::new();
     loop {
-        if tick() {
-            return End::Cancelled;
+        if stopped() {
+            return stop(0, End::Cancelled);
         }
-        match host.inspect(id) {
-            Ok(Some(info)) if info.running || info.status == "created" => {}
-            Ok(Some(info)) if info.oom_killed && info.exit_code != Some(0) => return End::OutOfMemory(info.exit_code),
-            Ok(info) => return End::Exited(info.and_then(|info| info.exit_code)),
-            Err(err) => tracing::debug!("Dev AIDE: the run {name} was not inspected: {err}"),
+        if let Some(end) = *lock(&learned.end) {
+            return end;
         }
         if started.elapsed() > bounds.timeout {
-            stop("past its time");
-            return End::TimedOut;
+            return stop(5, End::TimedOut);
         }
-        if let Some((folder, most)) = bounds.folder {
-            if measured.elapsed() >= MEASURED {
-                measured = Instant::now();
-                if let Err(why) = room(folder, most, id) {
-                    stop("with no room left");
-                    return End::NoRoom(why);
-                }
+        if let Some(writes) = bounds.writes {
+            // nothing it does hides what is free, so this holds whatever is measured
+            if writes.disk_full() {
+                return stop(0, End::NoRoom(NoRoom::DiskFull));
+            }
+            if let Err(why) = learned.room() {
+                return stop(0, End::NoRoom(why));
             }
         }
-        // a short run's end is seen soon, a long one's is not asked for all the time
-        let wait = if started.elapsed() < Duration::from_secs(10) {
-            200
-        } else {
-            1000
-        };
-        std::thread::sleep(Duration::from_millis(wait));
+        if let Some(live) = &mut live {
+            let line = lock(&learned.line).clone();
+            if line != told {
+                told = line;
+                live(&told);
+            }
+        }
+        std::thread::sleep(LOOK);
     }
+}
+
+/// Whether container `id` was seen to run no more: it ended, or is gone.
+pub(crate) fn seen_to_end(host: &DockerHost, id: &str) -> bool {
+    let ended = |info: &ContainerInfo| {
+        !info.running
+            && !matches!(
+                info.status.as_str(),
+                "created" | "initialized" | "paused" | "restarting" | "stopping"
+            )
+    };
+    matches!(host.inspect(id), Ok(info) if info.as_ref().is_none_or(ended))
 }
 
 /// `script` with a time limit of its own: a watchdog that ends every process of the container's user after `secs`, told
@@ -508,6 +682,7 @@ pub(crate) fn sweep(engines: &[LocalEngine], runtime: &Path) -> usize {
             Ok(listed) => listed,
             Err(err) => {
                 tracing::warn!("Dev AIDE: the runs left on {} were not listed: {err}", engine.name());
+                engine.forget();
                 continue;
             }
         };
@@ -536,7 +711,7 @@ pub(crate) fn sweep(engines: &[LocalEngine], runtime: &Path) -> usize {
         }
     }
     for folder in [copies_dir(runtime), agent::runs_dir(runtime)] {
-        sweep_folders(&folder);
+        sweep_folders(&folder, engines);
     }
     agent::sweep_executables(runtime);
     removed
@@ -548,12 +723,52 @@ pub(crate) fn copies_dir(runtime: &Path) -> PathBuf {
     runtime.join("tmp").join("dev-aide-image")
 }
 
-/// Delete the folders of `dir` that no run of this server is named after.
-pub(crate) fn sweep_folders(dir: &Path) {
+/// Where it is written which container writes the run's `folder`, and on which engine: beside it, from before the container is
+/// made until the folder is gone, so that a later server knows too.
+fn mark_of(folder: &Path) -> PathBuf {
+    let mut name = folder.file_name().unwrap_or_default().to_os_string();
+    name.push(MARK);
+    folder.with_file_name(name)
+}
+
+const MARK: &str = ".container";
+
+/// Write that container `name` on the engine at `socket` writes `folder`.
+pub(crate) fn mark(folder: &Path, socket: &Path, name: &str) -> Result<(), String> {
+    let file = mark_of(folder);
+    std::fs::write(&file, format!("{name}\n{}", socket.display())).map_err(|err| format!("{}: {err}", file.display()))
+}
+
+/// Forget which container wrote `folder`, which is gone.
+fn unmark(folder: &Path) {
+    let _ = std::fs::remove_file(mark_of(folder));
+}
+
+/// Whether the container that writes `folder` was seen to run no more on `engines`; one that none was made for has none.
+fn written_no_more(folder: &Path, engines: &[LocalEngine]) -> bool {
+    let Ok(mark) = std::fs::read_to_string(mark_of(folder)) else {
+        return true;
+    };
+    let (name, socket) = mark.split_once('\n').unwrap_or((&mark, ""));
+    engines
+        .iter()
+        .find(|engine| engine.socket == Path::new(socket))
+        .is_some_and(|engine| seen_to_end(&engine.host, name))
+}
+
+/// Delete the folders of `dir` that no run of this server is named after, but one whose container may still write it.
+pub(crate) fn sweep_folders(dir: &Path, engines: &[LocalEngine]) {
     for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
         let name = entry.file_name().to_string_lossy().to_string();
-        if !lock(followed()).contains_key(&name) {
-            tree::remove_folder(&entry.path());
+        let path = entry.path();
+        if name.ends_with(MARK) {
+            // of a folder that is gone
+            if !path.with_file_name(name.trim_end_matches(MARK)).exists() {
+                let _ = std::fs::remove_file(path);
+            }
+        } else if !lock(followed()).contains_key(&name) && written_no_more(&path, engines) && tree::remove_folder(&path)
+        {
+            unmark(&path);
         }
     }
 }

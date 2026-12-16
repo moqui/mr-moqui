@@ -21,13 +21,13 @@ use moqui_lib::docker::fake::FakeEngine;
 
 use super::{
     copies_dir, engine_for, engine_sockets, find_container, follow, followed, labels, lock, set_phase, sweep, Bounds,
-    End, Engine, Followed, Line, LocalEngine, NoRoom, Phase, LABEL_CONVERSATION,
+    End, Engine, Followed, Line, LocalEngine, NoRoom, Phase, Writes, LABEL_CONVERSATION,
 };
 
 /// A fake engine as one of this machine's.
 pub(crate) fn local(engine: &FakeEngine, kind: Engine) -> LocalEngine {
     LocalEngine {
-        host: engine.host(),
+        host: std::sync::Arc::new(engine.host()),
         socket: PathBuf::from(format!("/fake/{kind:?}")),
         engine: kind,
     }
@@ -109,39 +109,66 @@ fn follows(name: &str, conversation: Option<&str>) {
 fn a_followed_run_is_held_to_its_time_and_its_folder() {
     let scratch = crate::container_run::tree::tests::Scratch::new("follow");
     let engine = FakeEngine::docker();
-    let host = engine.host();
-    let start = |name: &str| start_local(&host, &run(name, &scratch.0, "EX_ANN", None), &Hardening::default()).unwrap();
+    let host = std::sync::Arc::new(engine.host());
+    let start = |name: &str| {
+        start_local(
+            &host,
+            &run(name, &scratch.0, "EX_ANN", None),
+            &Hardening::default(),
+            &|| false,
+        )
+        .unwrap()
+    };
     let hour = Duration::from_secs(3600);
     let id = start("follow-1");
     let bounds = Bounds {
         timeout: Duration::from_millis(1),
-        folder: None,
+        writes: None,
     };
-    assert_eq!(follow(&host, &id, "follow-1", &bounds, &mut || false), End::TimedOut);
+    assert_eq!(follow(&host, &id, "follow-1", &bounds, &|| false, None), End::TimedOut);
     assert_eq!(host.inspect(&id).unwrap().unwrap().status, "exited");
     // the folder grows while it runs
     let id = start("follow-2");
     std::fs::write(scratch.0.join("big"), "x".repeat(50_000)).unwrap();
     let bounds = Bounds {
         timeout: hour,
-        folder: Some((&scratch.0, 10_000)),
+        writes: Some(Writes {
+            folder: &scratch.0,
+            most: 10_000,
+        }),
     };
     assert_eq!(
-        follow(&host, &id, "follow-2", &bounds, &mut || false),
+        follow(&host, &id, "follow-2", &bounds, &|| false, None),
         End::NoRoom(NoRoom::Past)
     );
     assert_eq!(host.inspect(&id).unwrap().unwrap().status, "exited");
     let id = start("follow-3");
     let bounds = Bounds {
         timeout: hour,
-        folder: None,
+        writes: None,
     };
-    assert_eq!(follow(&host, &id, "follow-3", &bounds, &mut || true), End::Cancelled);
-    assert!(host.inspect(&id).unwrap().unwrap().running);
+    assert_eq!(follow(&host, &id, "follow-3", &bounds, &|| true, None), End::Cancelled);
+    assert_eq!(host.inspect(&id).unwrap().unwrap().status, "exited", "stopped by it");
+    // an engine that does not answer keeps neither Stop nor the time waiting
+    let id = start("follow-slow");
+    engine.slow(Duration::from_secs(20));
+    let began = std::time::Instant::now();
+    let soon = || began.elapsed() > Duration::from_millis(400);
+    assert_eq!(follow(&host, &id, "follow-slow", &bounds, &soon, None), End::Cancelled);
+    let short = Bounds {
+        timeout: Duration::from_millis(400),
+        writes: None,
+    };
+    assert_eq!(
+        follow(&host, &id, "follow-slow", &short, &|| false, None),
+        End::TimedOut
+    );
+    assert!(began.elapsed() < Duration::from_secs(5), "{:?}", began.elapsed());
+    engine.slow(Duration::ZERO);
     engine.every_run_ends(3, "");
     let id = start("follow-4");
     assert_eq!(
-        follow(&host, &id, "follow-4", &bounds, &mut || false),
+        follow(&host, &id, "follow-4", &bounds, &|| false, None),
         End::Exited(Some(3))
     );
 }
@@ -214,7 +241,13 @@ fn the_sweep_removes_what_nobody_follows_and_nothing_else() {
         ("sweep-job", &runtime, None),
         ("sweep-theirs", &another, Some("100")),
     ] {
-        start_local(&host, &run(name, whose, "EX_ANN", conversation), &Hardening::default()).unwrap();
+        start_local(
+            &host,
+            &run(name, whose, "EX_ANN", conversation),
+            &Hardening::default(),
+            &|| false,
+        )
+        .unwrap();
     }
     follows("sweep-followed", Some("101"));
     for dir in [copies_dir(&runtime), super::agent::runs_dir(&runtime)] {
@@ -249,6 +282,7 @@ fn a_conversations_runs_are_stopped_together() {
         &docker.host(),
         &run("found", Path::new("/r"), "EX_ANN", None),
         &Hardening::default(),
+        &|| false,
     )
     .unwrap();
     let both = || vec![local(&podman, Engine::Podman), local(&docker, Engine::Docker)];
@@ -257,18 +291,30 @@ fn a_conversations_runs_are_stopped_together() {
     assert!(find_container(both(), "not-there").unwrap().is_none());
 }
 
-/// What a run writes where no walk meets it still stops it: a folder it shut, and here a disk with less free than a run may
-/// take.
+/// What a run writes where no walk meets it counts, and what cannot be measured, or not in time, is no small size.
 #[test]
-fn a_run_that_hides_what_it_writes_is_stopped() {
+fn a_run_that_hides_what_it_writes_is_measured_or_stopped() {
     use std::os::unix::fs::PermissionsExt;
+    use std::time::Instant;
     let scratch = crate::container_run::tree::tests::Scratch::new("hides");
     let dir = scratch.0.join("run");
     std::fs::create_dir_all(dir.join("shut")).unwrap();
-    assert_eq!(super::room(&dir, 1 << 20, "no-container"), Ok(()));
-    assert_eq!(super::room(&dir, u64::MAX, "no-container"), Err(NoRoom::DiskFull));
+    let writes = |most| Writes { folder: &dir, most };
+    let measured = |id: &str| writes(1 << 20).measured(id, Instant::now() + Duration::from_secs(30));
+    assert_eq!(measured("no-container"), Some(Ok(())));
+    assert_eq!(
+        writes(1 << 20).measured("no-container", Instant::now()),
+        None,
+        "its time is over"
+    );
+    assert!(writes(u64::MAX).disk_full() && !writes(1).disk_full());
     std::fs::set_permissions(dir.join("shut"), std::fs::Permissions::from_mode(0o311)).unwrap();
-    assert_eq!(super::room(&dir, 1 << 20, "no-container"), Err(NoRoom::Unmeasured));
+    assert_eq!(measured("no-container"), Some(Err(NoRoom::Unmeasured)));
+    std::fs::set_permissions(dir.join("shut"), std::fs::Permissions::from_mode(0o700)).unwrap();
+    // a file with two names is one
+    std::fs::write(dir.join("one"), [1; 700 << 10]).unwrap();
+    std::fs::hard_link(dir.join("one"), dir.join("two")).unwrap();
+    assert_eq!(measured("no-container"), Some(Ok(())));
     // a file taken out of its folder while it is open, by this very process
     let groups = std::fs::read_to_string("/proc/self/cgroup").unwrap_or_default();
     if let Some(id) = groups.trim().rsplit('/').next().filter(|id| id.len() > 8) {
@@ -276,7 +322,38 @@ fn a_run_that_hides_what_it_writes_is_stopped() {
         std::io::Write::write_all(&mut &file, &[1; 3 << 20]).unwrap();
         file.sync_all().unwrap();
         std::fs::remove_file(dir.join("gone")).unwrap();
-        std::fs::set_permissions(dir.join("shut"), std::fs::Permissions::from_mode(0o700)).unwrap();
-        assert_eq!(super::room(&dir, 1 << 20, id), Err(NoRoom::Past));
+        assert_eq!(measured(id), Some(Err(NoRoom::Past)));
     }
+    // a measurement that does not come back ends the run too
+    let learned = super::Learned::default();
+    assert_eq!(learned.room(), Ok(()));
+    *lock(&learned.measuring) = Instant::now().checked_sub(Duration::from_secs(10));
+    assert_eq!(learned.room(), Err(NoRoom::Unmeasured));
+}
+
+/// A folder whose container was not seen to end is left: by the run that drops it, and by a sweep until the engine it is on
+/// says so.
+#[test]
+fn a_folder_is_deleted_only_once_its_container_ended() {
+    let scratch = crate::container_run::tree::tests::Scratch::new("marked");
+    let engine = FakeEngine::docker();
+    let host = engine.host();
+    let id = start_local(
+        &host,
+        &run("marked-1", &scratch.0, "EX_ANN", None),
+        &Hardening::default(),
+        &|| false,
+    )
+    .unwrap();
+    let dir = scratch.0.join("marked-1");
+    let copy = super::tree::TreeCopy::new(dir.clone(), 1024, "agent-run-disk-mb").unwrap();
+    super::mark(&dir, Path::new("/fake/Docker"), "marked-1").unwrap();
+    copy.hold(true);
+    drop(copy);
+    super::sweep_folders(&scratch.0, &[]);
+    super::sweep_folders(&scratch.0, &[local(&engine, Engine::Docker)]);
+    assert!(dir.exists(), "its container runs, or its engine does not say");
+    host.remove(&id).unwrap();
+    super::sweep_folders(&scratch.0, &[local(&engine, Engine::Docker)]);
+    assert_eq!(std::fs::read_dir(&scratch.0).unwrap().count(), 0, "with its mark");
 }

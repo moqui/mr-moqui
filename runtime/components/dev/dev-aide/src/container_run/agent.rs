@@ -22,7 +22,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use moqui_git::ci::driver::docker::{start_local, DockerHost, Hardening, LocalMount, LocalRun};
@@ -30,7 +30,7 @@ use moqui_lib::sync::lock;
 use serde::Serialize;
 
 use super::tree::{self, Checkout, Made, Swap, TreeCopy};
-use super::{Bounds, End, Followed, Line, LocalEngine, NoRoom, Phase, Turn, LABEL_CONVERSATION};
+use super::{Bounds, End, Followed, Line, LocalEngine, NoRoom, Phase, Turn, Writes, LABEL_CONVERSATION};
 use crate::settings::Settings;
 use crate::workspace::Context;
 
@@ -52,8 +52,6 @@ const SECCOMP: &str = include_str!("../../../../../../podman/chromium-seccomp.js
 /// The most the engine keeps of a run's output, and the lines read of it.
 const LOG_MB: u32 = 16;
 const LOG_LINES: u32 = moqui_lib::docker::MAX_LOG_LINES;
-/// The characters of its newest line that are told while it runs.
-const LIVE_CHARS: usize = 500;
 
 /// The line agents' runs wait in.
 static RUNS: Line = Line::new();
@@ -260,7 +258,7 @@ fn runs_moqui(image: &Image, limits: &Limits, runtime: &Path) -> Result<Result<(
     );
     let bounds = Bounds {
         timeout: Duration::from_secs(60),
-        folder: None,
+        writes: None,
     };
     let outcome = to_its_end(
         &image.engine.host,
@@ -273,8 +271,11 @@ fn runs_moqui(image: &Image, limits: &Limits, runtime: &Path) -> Result<Result<(
     let said = outcome.output.lines().next().unwrap_or_default().trim().to_string();
     let version = concat!("moqui ", env!("CARGO_PKG_VERSION"));
     match outcome.ended {
+        // what it printed may not have been read: no answer is none to keep
+        Ended::Exited(code) if said.is_empty() => {
+            return Err(format!("moqui said nothing in {} (it ended with {code})", image.name))
+        }
         Ended::Exited(0) => {}
-        Ended::Exited(code) if said.is_empty() => return Ok(Err(format!("it ended with {code}"))),
         Ended::Exited(_) => return Ok(Err(said)),
         ended => {
             return Err(format!(
@@ -468,7 +469,7 @@ pub(crate) struct Outcome {
 
 /// Removes a run's container when it is dropped, whatever ended the run.
 struct Started<'a> {
-    host: &'a DockerHost,
+    host: &'a Arc<DockerHost>,
     id: String,
     name: &'a str,
 }
@@ -483,7 +484,7 @@ impl Drop for Started<'_> {
 
 /// Start `run`, follow it to its end, read what it printed and remove it. `live` hears its newest line as it changes.
 fn to_its_end(
-    host: &DockerHost,
+    host: &Arc<DockerHost>,
     run: &LocalRun,
     bounds: &Bounds<'_>,
     canceled: &dyn Fn() -> bool,
@@ -497,29 +498,24 @@ fn to_its_end(
         ..Hardening::default()
     };
     let started = Instant::now();
-    let id = start_local(host, run, &hardening).map_err(|err| err.message().to_string())?;
+    let id = match start_local(host, run, &hardening, canceled) {
+        Ok(id) => id,
+        Err(_) if canceled() => {
+            return Ok(Outcome {
+                ended: Ended::Canceled,
+                output: String::new(),
+                took: started.elapsed(),
+            })
+        }
+        Err(err) => return Err(err.message().to_string()),
+    };
     let made = Started {
         host,
         id,
         name: &run.name,
     };
     super::set_phase(&run.name, Phase::Running);
-    let mut looked = Instant::now();
-    let mut last = String::new();
-    let end = super::follow(host, &made.id, &run.name, bounds, &mut || {
-        if looked.elapsed() >= Duration::from_secs(1) {
-            looked = Instant::now();
-            let newest = host.logs(&made.id, 5).unwrap_or_default();
-            if let Some(line) = newest.lines().rev().find(|line| !line.trim().is_empty()) {
-                let line: String = line.chars().take(LIVE_CHARS).collect();
-                if line != last {
-                    last = line;
-                    live(&last);
-                }
-            }
-        }
-        canceled()
-    });
+    let end = super::follow(host, &made.id, &run.name, bounds, canceled, Some(live));
     let ended = match end {
         End::Exited(Some(code)) => Ended::Exited(code),
         End::Exited(None) if canceled() => Ended::Canceled,
@@ -673,6 +669,13 @@ impl AgentRun {
         progress(Progress::Copying);
         let dir = runs_dir(runtime);
         super::private_dir(&dir).map_err(Refused::Failed)?;
+        let writes = Writes {
+            folder: &dir,
+            most: limits.disk_bytes(),
+        };
+        if writes.disk_full() {
+            return Err(Refused::Failed(NoRoom::DiskFull.to_string()));
+        }
         let mut tree =
             TreeCopy::new(dir.join(&name), limits.disk_bytes(), "agent-run-disk-mb").map_err(Refused::Failed)?;
         let made = fill(&mut tree).map_err(Refused::Failed)?;
@@ -741,10 +744,20 @@ impl AgentRun {
         );
         let bounds = Bounds {
             timeout,
-            folder: Some((&self.tree.dir, self.limits.disk_bytes())),
+            writes: Some(Writes {
+                folder: &self.tree.dir,
+                most: self.limits.disk_bytes(),
+            }),
         };
         let stopped = || canceled() || super::cancelled(&self.name);
-        to_its_end(&self.image.engine.host, &run, &bounds, &stopped, live)
+        let engine = &self.image.engine;
+        super::mark(&self.tree.dir, &engine.socket, &name)?;
+        self.tree.hold(true);
+        let outcome = to_its_end(&engine.host, &run, &bounds, &stopped, live);
+        if super::seen_to_end(&engine.host, &name) {
+            self.tree.hold(false);
+        }
+        outcome
     }
 }
 

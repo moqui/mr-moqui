@@ -606,21 +606,21 @@ pub fn image_refusal(
 }
 
 /// The copy of `root`'s working tree a run (`name`) works on, under the runtime's `tmp`: the files git sees, deleted when
-/// it is dropped.
+/// it is dropped; and a line for each file left out.
 fn make_copy(
     context: &Context,
     root: &crate::roots::Root,
     runtime: &Path,
     name: &str,
     max_bytes: u64,
-) -> Result<TreeCopy, LibError> {
+) -> Result<(TreeCopy, Vec<String>), LibError> {
     let copies = container_run::copies_dir(runtime);
     container_run::private_dir(&copies).map_err(LibError::new)?;
     let listed = container_run::tree::listed(&context.git(), &root.path).map_err(LibError::new)?;
     let mut copy = TreeCopy::new(copies.join(name), max_bytes, "local-run-copy-mb").map_err(LibError::new)?;
-    copy.add(&root.path, listed.iter().map(String::as_str), "")
+    copy.add(&root.path, listed.files.iter().map(String::as_str), "")
         .map_err(LibError::new)?;
-    Ok(copy)
+    Ok((copy, listed.notes("")))
 }
 
 /// The permission a program on this machine needs, a run in the image as the Terminal's host session.
@@ -691,6 +691,7 @@ fn start_in_image(
             running_runs(&engine.host, runtime, &user)
         })
         .sum();
+    container_run::sweep_folders(&container_run::copies_dir(runtime), &engines);
     let engine = container_run::engine_for(engines, &job.image)
         .ok_or_else(|| LibError::new("Neither Docker nor Podman answers on this machine: run it in a terminal"))?;
     let name = container_run::run_name(NAME_PREFIX)?;
@@ -719,11 +720,10 @@ fn start_in_image(
     }
     // the run works on a copy of the files git sees, never the working tree: nothing of it comes back, and git never
     // runs in it. Made once the run is kept, so another start's sweep leaves it; one not made ends the run
-    container_run::sweep_folders(&container_run::copies_dir(runtime));
     let unkept = || {
         lock(followed()).remove(&name);
     };
-    let copy = match make_copy(context, root, runtime, &name, limits.copy_bytes) {
+    let (copy, left_out) = match make_copy(context, root, runtime, &name, limits.copy_bytes) {
         Ok(copy) => copy,
         Err(err) => {
             unkept();
@@ -742,7 +742,12 @@ fn start_in_image(
         context.settings.shared,
     );
     run.command[2] = body;
-    let host = DockerHost::unix(&engine.socket);
+    // it may be written from now on, until its container is seen to end
+    if let Err(err) = container_run::mark(&copy.dir, &engine.socket, &name) {
+        unkept();
+        return Err(LibError::new(err));
+    }
+    let host = std::sync::Arc::clone(&engine.host);
     let thread_name = name.clone();
     if let Err(err) = std::thread::Builder::new()
         .name("dev-aide-local-run".into())
@@ -761,7 +766,8 @@ fn start_in_image(
     let mut out = Parameters::new();
     out.insert("runId".into(), Value::string(&name));
     out.insert("engine".into(), Value::string(engine.name()));
-    out.insert("note".into(), Value::string(IN_THE_IMAGE));
+    let note = std::iter::once(IN_THE_IMAGE.to_string()).chain(left_out);
+    out.insert("note".into(), Value::string(note.collect::<Vec<_>>().join("\n")));
     Ok(out)
 }
 
@@ -770,7 +776,7 @@ fn start_in_image(
 /// ran on is deleted. The container's own watchdog ([`with_time_limit`]) stops it at the same time if this server is
 /// gone, and a later start deletes the copy then.
 fn follow(
-    host: &DockerHost,
+    host: &std::sync::Arc<DockerHost>,
     name: &str,
     run: &LocalRun,
     hardening: &Hardening,
@@ -778,18 +784,26 @@ fn follow(
     copy: TreeCopy,
 ) {
     // the copy goes however the run ends: its log is its output
-    let _copy = copy;
-    let id = match moqui_git::ci::driver::docker::start_local(host, run, hardening) {
+    copy.hold(true);
+    let stopped = || container_run::cancelled(name);
+    let end = || copy.hold(!container_run::seen_to_end(host, name));
+    let id = match moqui_git::ci::driver::docker::start_local(host, run, hardening, &stopped) {
         Ok(id) => id,
+        Err(_) if stopped() => {
+            end();
+            lock(followed()).remove(name);
+            return;
+        }
         Err(err) => {
+            end();
             tracing::warn!("Dev AIDE: the local run {name} did not start: {err}");
             set_phase(name, Phase::Failed(err.message().to_string()));
             return;
         }
     };
     set_phase(name, Phase::Running);
-    let bounds = Bounds { timeout, folder: None };
-    match container_run::follow(host, &id, name, &bounds, &mut || container_run::cancelled(name)) {
+    let bounds = Bounds { timeout, writes: None };
+    match container_run::follow(host, &id, name, &bounds, &stopped, None) {
         End::Cancelled => {
             // Remove may have taken it already: only one still there is worth a word
             if let Err(err) = host.remove(&id) {
@@ -806,6 +820,7 @@ fn follow(
             set_phase(name, Phase::Ended);
         }
     }
+    end();
 }
 
 /// Remove `user`'s local runs that have ended (this server's, by its label): what Remove did not take. One that does

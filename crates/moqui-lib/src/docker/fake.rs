@@ -101,8 +101,10 @@ struct State {
     all_one_shot: bool,
     /// What the images say of their labels, by name.
     image_labels: BTreeMap<String, BTreeMap<String, String>>,
-    /// How many starts fail from now on.
-    failing_starts: usize,
+    /// How many starts fail from now on, and what each says.
+    failing_starts: (usize, String),
+    /// How long a question about a container takes.
+    slow: std::time::Duration,
     /// The containers removed, as they were.
     gone: BTreeMap<String, FakeContainer>,
     /// Every Podman secret made, deleted or not.
@@ -155,9 +157,14 @@ impl FakeEngine {
         state.all_one_shot = true;
     }
 
-    /// The next `count` starts of a container fail, as a rootless Podman's do when two run at once.
-    pub fn starts_fail(&self, count: usize) {
-        lock(&self.state).failing_starts = count;
+    /// The next `count` starts of a container fail, saying `why`.
+    pub fn starts_fail(&self, count: usize, why: &str) {
+        lock(&self.state).failing_starts = (count, why.to_string());
+    }
+
+    /// How long a question about a container takes to answer from now on: its state, its logs, a listing.
+    pub fn slow(&self, each: std::time::Duration) {
+        lock(&self.state).slow = each;
     }
 
     /// The label `name` of image `image`.
@@ -184,7 +191,9 @@ impl FakeEngine {
         let shared = Arc::clone(&state);
         std::thread::spawn(move || {
             for stream in listener.incoming().flatten() {
-                serve(stream, &shared);
+                // each on its own thread, so a slow call keeps no other waiting
+                let shared = Arc::clone(&shared);
+                std::thread::spawn(move || serve(stream, &shared));
             }
         });
         Self { port, state }
@@ -330,6 +339,10 @@ fn serve(stream: impl Read + Write, state: &Mutex<State>) {
         body
     };
     let request = FakeRequest { method, target, body };
+    let slow = lock(state).slow;
+    if !slow.is_zero() && request.method == "GET" && request.path().contains("/containers/") {
+        std::thread::sleep(slow);
+    }
     let (status, content_type, text) = {
         let mut state = lock(state);
         let answer = answer(&mut state, &request);
@@ -571,9 +584,9 @@ fn answer(state: &mut State, request: &FakeRequest) -> Answer {
         }
         ("POST", ["containers", reference, action]) => {
             let (one_shot, all_one_shot) = (state.one_shot.clone(), state.all_one_shot);
-            if *action == "start" && state.failing_starts > 0 {
-                state.failing_starts -= 1;
-                return message(500, "crun: can't get final child's PID from pipe: EOF");
+            if *action == "start" && state.failing_starts.0 > 0 {
+                state.failing_starts.0 -= 1;
+                return message(500, &state.failing_starts.1.clone());
             }
             let Some(container) = find(state, reference) else {
                 return message(404, "No such container");
