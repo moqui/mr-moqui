@@ -37,7 +37,7 @@ use moqui_core::context::ExecutionContextFactory;
 use moqui_devkit::testkit::SpecFile;
 use moqui_lib::object::{to_plain_string, Value};
 use moqui_llm::provider::fake::{self, Reply, Step};
-use moqui_llm::testkit::agents::{evaluate, AgentSpecFile, EvalOptions, Mode, TaskOutcome};
+use moqui_llm::testkit::agents::{evaluate, AgentSpecFile, EvalOptions, Mode, Profile, TaskOutcome};
 
 use crate::common::{start_with_data, temp_dir};
 
@@ -116,18 +116,23 @@ fn model_rows(factory: &Arc<ExecutionContextFactory>, endpoint: &str, protocol: 
 }
 
 fn binding_model(factory: &Arc<ExecutionContextFactory>) -> String {
+    binding(factory, "assist").map(|(model, _)| model).unwrap_or_default()
+}
+
+/// The model and reasoning level of a feature's binding row.
+fn binding(factory: &Arc<ExecutionContextFactory>, feature: &str) -> Option<(String, String)> {
     let context = factory.new_context();
     let _entered = context.enter();
     let _authz = context.disable_authz();
     let facade = factory.entity().unwrap();
-    facade
+    let row = facade
         .find("moqui.llm.LlmFeatureBinding")
         .unwrap()
-        .eq("featureId", Value::string("assist"))
+        .eq("featureId", Value::string(feature))
         .one()
-        .unwrap()
-        .map(|row| to_plain_string(row.get("modelId").unwrap()))
-        .unwrap_or_default()
+        .unwrap()?;
+    let text = |field: &str| row.get(field).map(to_plain_string).unwrap_or_default();
+    Some((text("modelId"), text("reasoningLevel")))
 }
 
 #[test]
@@ -141,6 +146,7 @@ fn the_agent_tasks_replay_with_no_model_and_run_live_or_skip() {
     replayed(&factory, &out);
     live_on_the_fake(&factory, &out);
     live_on_chat_completions(&factory, &out);
+    live_on_a_model_for_each_agent(&factory, &out);
     skipped_when_down(&factory, &out);
     a_plain_user_runs_an_agent(&factory);
     let _ = std::fs::remove_dir_all(&out);
@@ -281,7 +287,7 @@ fn live_on_the_fake(factory: &Arc<ExecutionContextFactory>, out: &std::path::Pat
         ],
     );
     let mode = Mode::Live {
-        profile: "eval-fake-model".to_string(),
+        profile: Profile::One("eval-fake-model".to_string()),
     };
     let evaluation = evaluate(factory, &live_spec(), &options(mode, out), &mut |_| {}).unwrap();
     assert!(evaluation.skipped.is_none());
@@ -294,6 +300,80 @@ fn live_on_the_fake(factory: &Arc<ExecutionContextFactory>, out: &std::path::Pat
     assert_eq!(header["profile"], "eval-fake-model");
     assert_eq!(header["model"]["modelId"], "eval-fake-model");
     assert_eq!(fake::requests("eval-fake").len(), 2);
+}
+
+/// A mix: the agent on one model and its worker on another, whose feature nothing binds before or after. The spend is
+/// told by model, and a spec whose agent the mix names no model for fails, saying so.
+fn live_on_a_model_for_each_agent(factory: &Arc<ExecutionContextFactory>, out: &std::path::Path) {
+    model_rows(factory, "eval-near", "fake", "", "eval-near-model");
+    {
+        let context = factory.new_context();
+        let _entered = context.enter();
+        let _authz = context.disable_authz();
+        let facade = factory.entity().unwrap();
+        for (agent, field, value) in [
+            ("eval-helper", "agentName", "Helper"),
+            ("assist", "allowedWorkers", "eval-helper"),
+        ] {
+            let mut row = facade.make_value("moqui.agent.AgentDefinition").unwrap();
+            row.set("agentId", Value::string(agent));
+            row.set(field, Value::string(value));
+            row.create_or_update(&facade).unwrap();
+        }
+    }
+    let call = Step::Tool {
+        id: "w1".to_string(),
+        name: "run_tool".to_string(),
+        arguments: r#"{"name": "agent__eval-helper", "parameters": {"message": "Say ping"}}"#.to_string(),
+        pieces: 1,
+    };
+    fake::clear("eval-fake");
+    fake::script(
+        "eval-fake",
+        vec![
+            Reply::steps(vec![call, Step::Finish("tool_calls".to_string())]),
+            Reply::text("pong"),
+        ],
+    );
+    fake::clear("eval-near");
+    fake::script("eval-near", vec![Reply::text("ping")]);
+    let mix = |text: &str| Mode::Live {
+        profile: Profile::parse(text, Some("near")).unwrap(),
+    };
+    let mode = mix("assist=eval-fake-model:high,eval-helper=eval-near-model");
+    let evaluation = evaluate(factory, &live_spec(), &options(mode, out), &mut |_| {}).unwrap();
+    let result = &evaluation.results[0];
+    assert_eq!(result.outcome, TaskOutcome::Passed, "{:?}", result.notes);
+    let calls: Vec<(&str, u64)> = result
+        .metrics
+        .models
+        .iter()
+        .map(|(model, spend)| (model.as_str(), spend.calls))
+        .collect();
+    assert_eq!(calls, [("eval-fake-model", 2), ("eval-near-model", 1)]);
+    let text = std::fs::read_to_string(result.transcript.as_ref().unwrap()).unwrap();
+    let header: serde_json::Value = serde_json::from_str(text.lines().next().unwrap()).unwrap();
+    assert_eq!(header["profile"], "mix-near");
+    assert_eq!(
+        header["model"]["mix"],
+        serde_json::json!({"assist": {"modelId": "eval-fake-model", "reasoningLevel": "high"},
+            "eval-helper": {"modelId": "eval-near-model", "reasoningLevel": "low"}})
+    );
+    assert_eq!(
+        binding(factory, "assist"),
+        Some(("eval-fake-model".to_string(), "low".to_string()))
+    );
+    assert_eq!(binding(factory, "eval-helper"), None, "nothing bound it before");
+
+    let mode = mix("eval-helper=eval-near-model");
+    let evaluation = evaluate(factory, &live_spec(), &options(mode, out), &mut |_| {}).unwrap();
+    let TaskOutcome::Failed(why) = &evaluation.results[0].outcome else {
+        panic!("{:?}", evaluation.results[0].outcome)
+    };
+    assert_eq!(
+        why,
+        &["mix-near names no model for assist, the feature of agent assist"]
+    );
 }
 
 /// A live profile on a Chat Completions endpoint: the request carries the seed, the answer comes from its stream, and
@@ -342,7 +422,7 @@ fn live_on_chat_completions(factory: &Arc<ExecutionContextFactory>, out: &std::p
     );
     let mut options = options(
         Mode::Live {
-            profile: "eval-cc-model".to_string(),
+            profile: Profile::One("eval-cc-model".to_string()),
         },
         out,
     );
@@ -409,7 +489,7 @@ fn skipped_when_down(factory: &Arc<ExecutionContextFactory>, out: &std::path::Pa
         "eval-down-model",
     );
     let mode = Mode::Live {
-        profile: "eval-down-model".to_string(),
+        profile: Profile::One("eval-down-model".to_string()),
     };
     let evaluation = evaluate(factory, &live_spec(), &options(mode, out), &mut |_| {}).unwrap();
     let reason = evaluation.skipped.expect("skipped");
@@ -420,7 +500,7 @@ fn skipped_when_down(factory: &Arc<ExecutionContextFactory>, out: &std::path::Pa
         &live_spec(),
         &options(
             Mode::Live {
-                profile: "no-such-model".to_string(),
+                profile: Profile::One("no-such-model".to_string()),
             },
             out,
         ),

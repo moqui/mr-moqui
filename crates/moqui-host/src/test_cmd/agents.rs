@@ -19,7 +19,7 @@
 //! `test/agent/baseline-<profile>.json`, when there is one, flags regressions.
 //!
 //! A replay passes when every task passes. A live run passes when its pass@1 reaches `--min-pass` (0.75, the plan's
-//! 6 of 8) and nothing regressed against the baseline; a live endpoint that does not answer skips the run.
+//! 6 of 8) and nothing regressed against the baseline; a live model that is not there to answer skips the run.
 
 use std::path::{Path, PathBuf};
 use std::time::Instant;
@@ -27,7 +27,7 @@ use std::time::Instant;
 use moqui_core::context::layout;
 use moqui_devkit::testkit::SpecFile;
 use moqui_lib::error::Error;
-use moqui_llm::testkit::agents::{self, AgentSpecFile, EvalOptions, Mode, TaskOutcome, TaskResult};
+use moqui_llm::testkit::agents::{self, AgentSpecFile, EvalOptions, Mode, Profile, TaskOutcome, TaskResult};
 
 use super::{drop_unloaded, fixture, order_by_load, TestArgs, TestComponent};
 
@@ -43,7 +43,8 @@ pub(super) fn dispatch(args: &TestArgs, runtime: &Path, framework: &Path) -> Res
                 .map_err(|err| Error::new(format!("--replay {}: no such directory", dir.display())).with_source(err))?,
         },
         (Some(profile), None) => Mode::Live {
-            profile: profile.clone(),
+            profile: Profile::parse(profile, args.mix_name.as_deref())
+                .map_err(|why| Error::new(format!("{why}\nRun 'moqui help test' for details.")))?,
         },
         (None, None) => {
             return Err(Error::new(

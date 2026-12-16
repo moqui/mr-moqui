@@ -12,9 +12,11 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The model a run of the harness talks to. A live profile is a model of the registry (the `llm-facade` conf merged
-//! with the `LlmModel` rows) whose endpoint must answer (a TCP connect to its host and port), or the run is skipped
-//! ([`live`]); the agent's feature is bound to it with an `LlmFeatureBinding` row. A replay binds the feature to a model
+//! The model a run of the harness talks to. A live profile ([`Profile`]) is a model of the registry (the `llm-facade`
+//! conf merged with the `LlmModel` rows) that must be there to answer (an endpoint's key and a TCP connect to its host
+//! and port, a built-in model's files), or the run is skipped ([`live`]); the agent's feature is bound to it with an
+//! `LlmFeatureBinding` row. A mix names a model for each of several features, an agent's and its workers', and binds
+//! them all. A replay binds the feature to a model
 //! of the scripted `fake` protocol on an endpoint of its own, with the recorded model's settings (prompt variant,
 //! result cap, list limit, screen size), so the tools answer as they did ([`Rows::replay_model`]). `--seed` goes to a
 //! Chat Completions model as `seed`, through its row's `apiConfigJson` beside the conf's own patch. Every row written is
@@ -65,6 +67,135 @@ const SETTINGS: [&str; 15] = [
 /// How long the endpoint's host has to take a connection.
 const PROBE_TIMEOUT: Duration = Duration::from_secs(3);
 
+/// What a live run talks to: `--llm-profile`, and `--mix-name` with several models.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Profile {
+    /// A model by id, for the feature of each spec's agent.
+    One(String),
+    /// A model for each feature named. The feature of each spec's agent must be one of them.
+    Mix { name: String, models: Vec<Bound> },
+}
+
+/// A feature of a mix and its model.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Bound {
+    pub feature: String,
+    pub model: String,
+    /// The level of the feature's binding; none keeps the one it has.
+    pub reasoning: Option<ReasoningLevel>,
+}
+
+impl Profile {
+    /// Read `text`: a model id, or `feature=model[:reasoning],...` with the `name` of the mix.
+    ///
+    /// # Errors
+    ///
+    /// Says what does not read.
+    pub fn parse(text: &str, name: Option<&str>) -> Result<Self, String> {
+        if !text.contains('=') {
+            return match name {
+                None => Ok(Self::One(text.trim().to_string())),
+                Some(_) => Err("--mix-name goes with --llm-profile feature=model,...".to_string()),
+            };
+        }
+        let name =
+            name.ok_or("--llm-profile feature=model,... needs --mix-name, which names its reports and baseline")?;
+        let safe = |c: char| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.');
+        if name.is_empty() || !name.chars().all(safe) {
+            return Err("--mix-name is letters, digits, -, _ and .".to_string());
+        }
+        let mut models: Vec<Bound> = Vec::new();
+        for part in text.split(',') {
+            let (feature, model) = part
+                .split_once('=')
+                .map(|(feature, model)| (feature.trim(), model.trim()))
+                .filter(|(feature, model)| !feature.is_empty() && !model.is_empty())
+                .ok_or_else(|| format!("--llm-profile: {part:?} is not feature=model"))?;
+            if models.iter().any(|bound| bound.feature == feature) {
+                return Err(format!("--llm-profile names feature {feature} twice"));
+            }
+            let (model, reasoning) = match model.rsplit_once(':') {
+                Some((id, level)) => match ReasoningLevel::parse(level) {
+                    Some(level) => (id, Some(level)),
+                    None => (model, None),
+                },
+                None => (model, None),
+            };
+            models.push(Bound {
+                feature: feature.to_string(),
+                model: model.to_string(),
+                reasoning,
+            });
+        }
+        Ok(Self::Mix {
+            name: name.to_string(),
+            models,
+        })
+    }
+
+    /// Its name in reports and the baseline's file name: the model id, or `mix-<name>`.
+    pub fn label(&self) -> String {
+        match self {
+            Self::One(model) => model.clone(),
+            Self::Mix { name, .. } => format!("mix-{name}"),
+        }
+    }
+}
+
+/// The models of a live profile, each found and there to answer.
+#[derive(Clone, Debug)]
+pub enum Cast {
+    One(Target),
+    Mix(Vec<(Bound, Target)>),
+}
+
+impl Cast {
+    /// The model of `feature`; none for a mix that does not name it.
+    pub fn of(&self, feature: &str) -> Option<&Target> {
+        match self {
+            Self::One(target) => Some(target),
+            Self::Mix(models) => models
+                .iter()
+                .find(|(bound, _)| bound.feature == feature)
+                .map(|(_, target)| target),
+        }
+    }
+
+    /// The models, each once.
+    pub fn targets(&self) -> Vec<&Target> {
+        match self {
+            Self::One(target) => vec![target],
+            Self::Mix(models) => {
+                let mut found: Vec<&Target> = Vec::new();
+                for (_, target) in models {
+                    if !found.iter().any(|known| known.model_id == target.model_id) {
+                        found.push(target);
+                    }
+                }
+                found
+            }
+        }
+    }
+
+    /// Bind each feature of the mix to its model, or `feature`, a spec's agent's, to the one model.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when a row cannot be read or written.
+    pub fn bind(&self, rows: &mut Rows, factory: &ExecutionContextFactory, feature: &str) -> Result<(), Error> {
+        let mut bind = |feature: &str, target: &Target, level: Option<ReasoningLevel>| {
+            let level = level.unwrap_or_else(|| feature_reasoning(factory, feature));
+            rows.bind(factory, feature, &target.model_id, level.as_str())
+        };
+        match self {
+            Self::One(target) => bind(feature, target, None),
+            Self::Mix(models) => models
+                .iter()
+                .try_for_each(|(bound, target)| bind(&bound.feature, target, bound.reasoning)),
+        }
+    }
+}
+
 /// A live profile's model.
 #[derive(Clone, Debug)]
 pub struct Target {
@@ -77,19 +208,44 @@ pub struct Target {
     pub blind: Option<String>,
 }
 
-/// What [`live`] found.
-pub enum Live {
-    Ready(Target),
-    /// The endpoint does not answer; the reason.
+/// What [`live`] or [`cast`] found.
+pub enum Live<T> {
+    Ready(T),
+    /// A model is not there to answer (its endpoint takes no connection or has no key, its files are not here); why.
     Skip(String),
 }
 
-/// The registry's model `profile`, after checking its endpoint answers.
+/// The models of `profile` ([`live`]); one that is not there to answer skips it all.
 ///
 /// # Errors
 ///
 /// Returns an error when the facade is off or there is no such model.
-pub fn live(factory: &ExecutionContextFactory, profile: &str) -> Result<Live, Error> {
+pub fn cast(factory: &ExecutionContextFactory, profile: &Profile) -> Result<Live<Cast>, Error> {
+    let models = match profile {
+        Profile::One(model) => {
+            return Ok(match live(factory, model)? {
+                Live::Ready(target) => Live::Ready(Cast::One(target)),
+                Live::Skip(reason) => Live::Skip(reason),
+            })
+        }
+        Profile::Mix { models, .. } => models,
+    };
+    let mut found = Vec::new();
+    for bound in models {
+        match live(factory, &bound.model)? {
+            Live::Ready(target) => found.push((bound.clone(), target)),
+            Live::Skip(reason) => return Ok(Live::Skip(format!("{} of {}: {reason}", bound.model, bound.feature))),
+        }
+    }
+    Ok(Live::Ready(Cast::Mix(found)))
+}
+
+/// The registry's model `profile`, after checking that it is there to answer.
+///
+/// # Errors
+///
+/// Returns an error when the facade is off or there is no such model.
+pub fn live(factory: &ExecutionContextFactory, profile: &str) -> Result<Live<Target>, Error> {
     let facade = facade(factory)?;
     let llm = crate::facade(factory);
     if !llm.enabled() {
@@ -117,7 +273,10 @@ pub fn live(factory: &ExecutionContextFactory, profile: &str) -> Result<Live, Er
                 model.endpoint
             ))
         })?;
-    if let Err(reason) = endpoint_answers(&endpoint) {
+    if let Err(reason) = key_is_there(&endpoint)
+        .and_then(|()| endpoint_answers(&endpoint))
+        .and_then(|()| files_are_there(&endpoint, &model))
+    {
         return Ok(Live::Skip(reason));
     }
     Ok(Live::Ready(Target {
@@ -429,6 +588,33 @@ pub fn feature_reasoning(factory: &ExecutionContextFactory, feature: &str) -> Re
         .bindings
         .get(feature)
         .map_or(ReasoningLevel::Low, |binding| binding.conf.reasoning)
+}
+
+/// Whether the endpoint has the key it needs: one reached over https that is not marked local and sets no header of its
+/// own, as a provider's is. `Err` says that it has none, for the skip line.
+pub fn key_is_there(endpoint: &EndpointConf) -> Result<(), String> {
+    let scheme = endpoint.url.trim().split("://").next().unwrap_or_default();
+    let keyed = endpoint.resolved_key().is_some() || !endpoint.headers.is_empty();
+    if keyed || endpoint.local || endpoint.protocol.in_process() || !scheme.eq_ignore_ascii_case("https") {
+        return Ok(());
+    }
+    Err(format!("endpoint {} has no key", endpoint.id))
+}
+
+/// Whether a model of the built-in engine can be loaded here: the engine is in this build and the model's files are in
+/// its store. `Err` says what is missing, for the skip line.
+fn files_are_there(endpoint: &EndpointConf, model: &ModelConf) -> Result<(), String> {
+    if endpoint.protocol != ProtocolId::Local {
+        return Ok(());
+    }
+    let status = crate::local::engine_for(model)
+        .map_err(|error| error.message().to_string())?
+        .status(model);
+    match (status.built_in, status.downloaded) {
+        (true, true) => Ok(()),
+        (true, false) => Err(format!("model {} is not downloaded", model.name)),
+        (false, _) => Err(format!("model {} is in no model catalog", model.name)),
+    }
 }
 
 /// Whether the endpoint takes a connection: the `fake` and `local` protocols always do; another must accept a TCP connection on

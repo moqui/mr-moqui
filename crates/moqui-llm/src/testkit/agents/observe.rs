@@ -25,7 +25,8 @@ use moqui_lib::object::Value;
 use serde::Serialize;
 use serde_json::{json, Value as Json};
 
-use crate::run::{events, load_run, quietly, RunState};
+use super::metrics::ModelSpend;
+use crate::run::{events, load_run, quietly, spend, RunState};
 use crate::screen::ScreenState;
 use crate::tools::{self, Classification};
 use crate::{int_of, text_of};
@@ -125,13 +126,15 @@ pub struct TurnSeen {
     pub screen: Option<ScreenState>,
     #[serde(skip)]
     pub compactions: u32,
-    /// What every model call of the run spent, its side calls (the intent hint, a summary, a schema repair) among them:
-    /// the `LlmCall` rows.
+    /// What every model call of the run spent, its side calls (the intent hint, a summary, a schema repair) and its
+    /// workers' among them ([`crate::run::spend`]).
     #[serde(skip)]
     pub spent: Usage,
-    /// What those calls cost at the model's prices (`LlmCall.cost`), in the model's currency.
+    /// What those calls cost at the models' prices, in their currency.
     #[serde(skip)]
     pub cost: f64,
+    /// The same by model id.
+    pub models: BTreeMap<String, ModelSpend>,
     /// The system text of the conversation's frozen prefix, in characters (on the last turn).
     #[serde(skip)]
     pub prefix_chars: u64,
@@ -156,6 +159,7 @@ impl TurnSeen {
             "calls": self.calls,
             "held": self.held,
             "questions": self.questions,
+            "models": self.models,
             "screen": screen,
         })
     }
@@ -208,23 +212,23 @@ fn observe_quietly(facade: &EntityFacade, conversation_id: &str, run_id: &str, s
         }
     }
 
-    // every call of the run, the side calls among them
-    for row in facade
-        .find("moqui.llm.LlmCall")?
-        .eq("agentRunId", Value::string(run_id))
-        .disable_authz()
-        .list()?
-        .values()
-    {
-        let count = |field: &str| int_of(row, field).and_then(|n| u64::try_from(n).ok()).unwrap_or(0);
+    // every call of the run, the side calls and its workers' among them
+    for (model, spend) in spend::by_model(facade, run_id)? {
         turn.spent.add(&Usage {
-            input: count("inputTokens"),
-            cached: count("cachedInputTokens"),
-            output: count("outputTokens"),
+            input: spend.input,
+            cached: spend.cached,
+            output: spend.output,
         });
-        turn.cost += crate::decimal_of(row, "cost")
-            .and_then(|cost| cost.to_string().parse::<f64>().ok())
-            .unwrap_or(0.0);
+        let cost = spend.cost.to_string().parse::<f64>().unwrap_or(0.0);
+        turn.cost += cost;
+        turn.models.insert(
+            model,
+            ModelSpend {
+                calls: spend.calls,
+                tokens: spend.input + spend.output,
+                cost,
+            },
+        );
     }
 
     // the steps, for the finish and usage of each reply

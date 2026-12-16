@@ -510,7 +510,7 @@ when the file loads.
 | `approvals` | Scripted answers to the run's approvals, in order: `"approve"`, `{ edit: { field: value } }`, `{ reject: "feedback" }` (or `"reject"`) |
 | `answers` | The answers to the agent's questions, in order |
 | `expect` | The checks over the whole task (below) |
-| `verify(run)` | A function over what the run did (`answer`, `calls`, `held`, `questions`, `screen`, `turns`); `assert` fails it |
+| `verify(run)` | A function over what the run did (`answer`, `calls`, `held`, `questions`, `screen`, `turns`, each turn with the `calls`, `tokens` and `cost` of each model in `models`, its workers' included); `assert` fails it |
 | `setup()`, `cleanup()` | Around the task: the rows it needs, with `ec` and the spec helpers |
 | `timeout`, `ignore` | Seconds for the task, and a reason not to run it |
 

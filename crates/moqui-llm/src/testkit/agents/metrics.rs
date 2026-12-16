@@ -27,6 +27,23 @@ use serde_json::{json, Value as Json};
 /// Tokens past the baseline by this share are a regression.
 pub const TOKEN_GROWTH: f64 = 0.2;
 
+/// What the calls of one model spent.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct ModelSpend {
+    pub calls: u64,
+    /// Input and output.
+    pub tokens: u64,
+    pub cost: f64,
+}
+
+impl ModelSpend {
+    pub fn add(&mut self, other: &ModelSpend) {
+        self.calls += other.calls;
+        self.tokens += other.tokens;
+        self.cost += other.cost;
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct TaskMetrics {
@@ -47,6 +64,8 @@ pub struct TaskMetrics {
     pub drift: u64,
     /// What the model calls cost at the model's prices (`LlmCall.cost`), in its currency; 0 for a model with none.
     pub cost: f64,
+    /// The tokens and cost by model id, the workers' included.
+    pub models: BTreeMap<String, ModelSpend>,
 }
 
 impl TaskMetrics {
@@ -69,6 +88,9 @@ impl TaskMetrics {
         self.wall_ms += other.wall_ms;
         self.drift += other.drift;
         self.cost += other.cost;
+        for (model, spend) in &other.models {
+            self.models.entry(model.clone()).or_default().add(spend);
+        }
     }
 }
 
@@ -321,6 +343,16 @@ impl Summary {
                 t.cost,
                 t.cost / (u64::from(self.tasks_run.max(1)) * runs) as f64
             ));
+        }
+        if t.models.len() > 1 {
+            for (model, spend) in &t.models {
+                text.push_str(&format!(
+                    "model {model}: {} calls, {} tokens, cost {:.2}\n",
+                    spend.calls,
+                    group(spend.tokens),
+                    spend.cost
+                ));
+            }
         }
         if self.roles.len() > 1 {
             for (name, role) in &self.roles {

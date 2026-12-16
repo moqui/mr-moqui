@@ -66,6 +66,7 @@ use moqui_core::entity::EntityFacade;
 use moqui_devkit::testkit::SpecFile;
 
 pub use metrics::{not_run, regressions, summarize, Summary, TaskMetrics, TaskOutcome, TaskResult};
+pub use profile::Profile;
 pub use spec::ScriptedApproval;
 
 /// A turn's limit on a live model, and on a replay, unless the spec or the task gives one.
@@ -75,8 +76,8 @@ pub const REPLAY_TURN_TIMEOUT: Duration = Duration::from_secs(60);
 /// What the model is.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Mode {
-    /// A model of the conf or the `LlmModel` rows, by id.
-    Live { profile: String },
+    /// Models of the conf or the `LlmModel` rows, by id.
+    Live { profile: Profile },
     /// The recorded replies under this directory.
     Replay { dir: PathBuf },
 }
@@ -98,7 +99,7 @@ pub struct EvalOptions {
 }
 
 impl EvalOptions {
-    /// The profile's name in reports and the baseline's file name: the model id, or the replay's ([`replay_label`]),
+    /// The profile's name in reports and the baseline's file name ([`Mode::label`]),
     /// with `-<level>` when `--reasoning` set one, so each level has its own baseline.
     pub fn profile_label(&self) -> String {
         match self.reasoning {
@@ -109,10 +110,11 @@ impl EvalOptions {
 }
 
 impl Mode {
-    /// The profile's name in reports and the baseline's file name: the model id, or the replay's ([`replay_label`]).
+    /// The profile's name in reports and the baseline's file name: the live one's ([`Profile::label`]), or the replay's
+    /// ([`replay_label`]).
     pub fn label(&self) -> String {
         match self {
-            Mode::Live { profile } => profile.clone(),
+            Mode::Live { profile } => profile.label(),
             Mode::Replay { dir } => replay_label(dir),
         }
     }
@@ -134,7 +136,7 @@ pub fn replay_label(dir: &Path) -> String {
 #[derive(Debug, Default)]
 pub struct Evaluation {
     pub results: Vec<TaskResult>,
-    /// The whole run was skipped: why (the endpoint does not answer).
+    /// The whole run was skipped: why (a model is not there to answer).
     pub skipped: Option<String>,
 }
 
@@ -150,7 +152,7 @@ pub struct AgentSpecFile {
 ///
 /// # Errors
 ///
-/// Returns an error when the profile names no model or the model rows cannot be written; a live endpoint that does not
+/// Returns an error when the profile names no model or the model rows cannot be written; a model that is not there to
 /// answer is not an error but [`Evaluation::skipped`].
 pub fn evaluate(
     factory: &Arc<ExecutionContextFactory>,
@@ -158,9 +160,9 @@ pub fn evaluate(
     options: &EvalOptions,
     on_result: &mut dyn FnMut(&TaskResult),
 ) -> Result<Evaluation, Error> {
-    let target = match &options.mode {
-        Mode::Live { profile } => match profile::live(factory, profile)? {
-            profile::Live::Ready(target) => Some(target),
+    let cast = match &options.mode {
+        Mode::Live { profile } => match profile::cast(factory, profile)? {
+            profile::Live::Ready(cast) => Some(cast),
             profile::Live::Skip(reason) => {
                 return Ok(Evaluation {
                     results: Vec::new(),
@@ -175,7 +177,7 @@ pub fn evaluate(
     for spec_file in specs {
         let context = factory.new_context();
         let entered = context.enter();
-        let outcome = run_spec(factory, spec_file, options, target.as_ref(), &mut rows, &mut |result| {
+        let outcome = run_spec(factory, spec_file, options, cast.as_ref(), &mut rows, &mut |result| {
             on_result(result);
             evaluation.results.push(result.clone());
         });
@@ -194,7 +196,7 @@ fn run_spec(
     factory: &Arc<ExecutionContextFactory>,
     spec_file: &AgentSpecFile,
     options: &EvalOptions,
-    target: Option<&profile::Target>,
+    cast: Option<&profile::Cast>,
     rows: &mut profile::Rows,
     on_result: &mut dyn FnMut(&TaskResult),
 ) -> Result<(), Error> {
@@ -241,10 +243,22 @@ fn run_spec(
             missing.join(", ")
         )
     });
+    let target = cast.and_then(|cast| cast.of(&feature));
+    if cast.is_some() && target.is_none() {
+        fail_all(
+            format!(
+                "{} names no model for {feature}, the feature of agent {}",
+                options.mode.label(),
+                plan.spec.agent
+            ),
+            on_result,
+        );
+        reset_context();
+        return Ok(());
+    }
     if spec_skip.is_none() {
-        if let Some(target) = target {
-            let reasoning = profile::feature_reasoning(factory, &feature);
-            rows.bind(factory, &feature, &target.model_id, reasoning.as_str())?;
+        if let Some(cast) = cast {
+            cast.bind(rows, factory, &feature)?;
             rows.lift_quota(factory)?;
             if let Some(level) = options.reasoning {
                 rows.agent_reasoning(factory, &plan.spec.agent, level)?;
@@ -297,6 +311,7 @@ fn run_spec(
                     surface,
                     feature: &feature,
                     options,
+                    cast,
                     target,
                 };
                 job.run(rows, &mut result);
@@ -346,6 +361,8 @@ struct TaskJob<'a> {
     surface: Surface,
     feature: &'a str,
     options: &'a EvalOptions,
+    cast: Option<&'a profile::Cast>,
+    /// The model of the spec's agent.
     target: Option<&'a profile::Target>,
 }
 
@@ -399,6 +416,20 @@ impl TaskJob<'_> {
                 if let Some(target) = self.target {
                     model = target.settings.clone();
                     model["reasoningLevel"] = json!(profile::feature_reasoning(self.factory, self.feature).as_str());
+                }
+                if let Some(profile::Cast::Mix(models)) = self.cast {
+                    model["mix"] = models
+                        .iter()
+                        .map(|(bound, target)| {
+                            let level = profile::feature_reasoning(self.factory, &bound.feature);
+                            (
+                                bound.feature.clone(),
+                                json!({"modelId": target.model_id, "reasoningLevel": level.as_str()}),
+                            )
+                        })
+                        .collect();
+                }
+                for target in self.cast.iter().flat_map(|cast| cast.targets()) {
                     if let (Some(base), Some(first)) = (&target.seed_base, self.options.seed) {
                         let value = first.saturating_add(u64::from(self.run - 1));
                         match rows.seed(self.factory, &target.model_id, base, value) {
@@ -631,7 +662,7 @@ impl TaskJob<'_> {
                         None => Err("the run waits for an approval the task has no scripted answer for".to_string()),
                     },
                     // it goes on by itself
-                    Some(PauseKind::Wait | PauseKind::Page) if Instant::now() < deadline => {
+                    Some(PauseKind::Wait | PauseKind::Page | PauseKind::Worker) if Instant::now() < deadline => {
                         std::thread::sleep(Duration::from_millis(200));
                         Ok(())
                     }
@@ -772,6 +803,9 @@ impl TaskJob<'_> {
             } else {
                 steps
             };
+            for (model, spend) in &turn.models {
+                metrics.models.entry(model.clone()).or_default().add(spend);
+            }
             metrics.prompt_tokens += spent.input;
             metrics.cached_tokens += spent.cached;
             metrics.completion_tokens += spent.output;
