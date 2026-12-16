@@ -1286,12 +1286,14 @@ fn render_screens(state: &RenderState, facade: &ScreenFacade) -> Result<(), Erro
         .collect();
     super::saved_finds::apply_on_render(&info.target_screen.location, &target_parameters, true)?;
     {
-        // always-actions for every screen in the path, each under the frames of the screens above it
+        // always-actions for every screen in the path, each under the frames of the screens above it. Once one leaves an
+        // error (a record-scope guard's `<return error="true">`), the screens below are still entered (and decided) but
+        // run none of theirs, which could take the refusal back (NEW-1).
         let mut frames = Frames::untracked();
         for (index, def) in defs.iter().enumerate() {
             frames.enter_screen(def, index == last)?;
             state.screen_path_index.set(index);
-            if let Some(actions) = &def.always_actions {
+            if let Some(actions) = def.always_actions.as_ref().filter(|_| !screen_has_error()) {
                 let _required = require_if_proposed(def);
                 actions.run()?;
             }
@@ -1337,7 +1339,7 @@ fn render_screens(state: &RenderState, facade: &ScreenFacade) -> Result<(), Erro
             frames.enter_screen(def, index == last)?;
             if index >= first_pre {
                 state.screen_path_index.set(index);
-                if let Some(actions) = &def.pre_actions {
+                if let Some(actions) = def.pre_actions.as_ref().filter(|_| !screen_has_error()) {
                     let _required = require_if_proposed(def);
                     actions.run()?;
                 }
@@ -1346,6 +1348,15 @@ fn render_screens(state: &RenderState, facade: &ScreenFacade) -> Result<(), Erro
     }
     if state.dont_do_render.get() || web::output_sent() {
         return Ok(());
+    }
+    // An error the always-actions or pre-actions of the path left is the request's refusal: the first screen rendered
+    // writes it and no screen's `<actions>` run, so an `ignore-error` call or a `clearErrors()` in them cannot take it
+    // back and show the widgets of a record the guard refused (NEW-1).
+    if screen_has_error() {
+        state
+            .stopped
+            .borrow_mut()
+            .extend(info.render_defs().iter().map(|def| def.location.clone()));
     }
 
     // Past always-actions and pre-actions it is too late to supply a required parameter.
@@ -2265,7 +2276,8 @@ fn run_transition_steps(
         frames.push_screen(def, decided)?;
         frames.apply_anonymous(def)?;
         state.screen_path_index.set(index);
-        if let Some(actions) = &def.always_actions {
+        // once a screen's always-actions leave an error, the screens below run none of theirs (as for a render)
+        if let Some(actions) = def.always_actions.as_ref().filter(|_| !screen_has_error()) {
             let _required = require_if_proposed(def);
             actions.run()?;
         }
@@ -2318,6 +2330,17 @@ fn run_transition_steps(
                 .unwrap_or(&transition.default_response);
             return Ok(Step::Respond(response.clone()));
         }
+    }
+    // An error the path's always-actions left (a record-scope guard's `<return error="true">`) refuses the transition:
+    // it runs neither its service-call nor its `<actions>`, which could take the error back (an `ignore-error` call, a
+    // `clearErrors()`) and go on, and answers with its error-response (NEW-1). The `actions` transition and the scan
+    // resolver answer the refusal themselves, as data reads.
+    if transition.implicit == super::Implicit::None && screen_has_error() {
+        let response = transition
+            .error_response
+            .as_ref()
+            .unwrap_or(&transition.default_response);
+        return Ok(Step::Respond(response.clone()));
     }
 
     match transition.implicit {

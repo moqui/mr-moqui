@@ -1145,10 +1145,12 @@ fn failed_redirect_submits_keep_form_inputs_for_the_following_page() {
     assert!(!errors.contains_key("password"));
 }
 
-/// An error already on the list, or a validation error, skips the service-call and still runs `<actions>`.
-/// An error the service itself adds does not skip the actions. With neither, the service runs and then the actions.
+/// An error the path's always-actions left, or a validation error, is the transition's refusal: it runs neither the
+/// service-call nor `<actions>`, and the error response is chosen (Big-Reviews1 NEW-1: the actions could take a guard's
+/// refusal back). An error the service itself adds does not skip the actions. With neither, the service runs and then
+/// the actions.
 #[test]
-fn a_transition_runs_its_actions_when_there_is_already_an_error() {
+fn a_transition_runs_its_actions_after_its_service_fails_but_none_after_a_path_error() {
     let world = World::open("");
     let dir = std::env::temp_dir().join(format!("moqui-screen-transition-split-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
@@ -1228,10 +1230,10 @@ fn a_transition_runs_its_actions_when_there_is_already_an_error() {
             .render()
             .unwrap()
     };
-    // An error already on the list: the service does not run, the actions do, and the error response is chosen.
-    assert_eq!(location_of(&run("/go", true, false)), Some("/Err?order=actions"));
+    // An error already on the list: neither the service nor the actions run, and the error response is chosen.
+    assert_eq!(location_of(&run("/go", true, false)), Some("/Err"));
     // A validation error already on the facade does the same.
-    assert_eq!(location_of(&run("/go", false, true)), Some("/Err?order=actions"));
+    assert_eq!(location_of(&run("/go", false, true)), Some("/Err"));
     // The service itself adds an error: its result is visible, and the actions still run.
     assert_eq!(
         location_of(&run("/failGo", false, false)),

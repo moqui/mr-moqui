@@ -408,9 +408,13 @@
                 : jsonResponse === "true"
                     ? "ec.web.sendJsonResponse(call_service_result);"
                     : `ec.web.sendJsonResponse(call_service_result == null ? null : call_service_result[${jsString(jsonResponse)}]);`;
-            const errorLines = attr(node, "ignore-error") === "true"
+            // ignore-error takes back only the errors of its own call. With an error standing before it the call does not
+            // run (`Found error(s) before service`), and that earlier error (a guard's refusal) stays (Big-Reviews1 NEW-1).
+            const ignoreError = attr(node, "ignore-error") === "true";
+            const before = ignoreError ? "const mq_error_before = ec.message.hasError();" : "";
+            const errorLines = ignoreError
                 ? js`
-                    if (ec.message.hasError()) {
+                    if (!mq_error_before && ec.message.hasError()) {
                         ec.logger.warn(${jsString(`Ignoring error running service ${name}: `)} + ec.message.getErrorsString());
                         ec.message.clearErrors();
                     }
@@ -419,6 +423,7 @@
             // The JSON goes out before the error check, as in Java, so a failed call answers with its errors.
             return js`
                 if (true) {
+                    ${before}
                     ${callLines}
                     ${sendJson}
                     ${errorLines}

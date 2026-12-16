@@ -226,3 +226,167 @@ fn a_screen_actions_guard_refuses_the_rows_of_a_list_with_its_own_find() {
     assert!(!refused.body_text().contains("SECRET"), "{}", refused.body_text());
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// A refusal of the path's always-actions stands against the actions after it: an `ignore-error` call (skipped by the
+/// error, it took back the error it found), a bare `clearErrors()`, or a child screen's always-actions that clear it
+/// (Marble's `EditRepositories` asked for by itself, NEW-1). The render writes the refusal and runs none of the screen's
+/// actions; a transition runs neither its service-call nor its actions. Allowed, all of them run.
+#[test]
+fn a_guards_refusal_stands_against_actions_that_clear_errors() {
+    let world = super::World::open("");
+    let context = world.factory.new_context();
+    let _entered = context.enter();
+    let _authz = context.disable_authz();
+    let dir = fixture("cleared");
+    let row = |original: &str| {
+        format!(
+            "<service-call name=\"create#moqui.basic.LocalizedMessage\" ignore-error=\"true\" \
+             in-map=\"{{original: '{original}' + (allowed ?? ''), locale: 'default', localized: 'x'}}\"/>"
+        )
+    };
+    let guard = "<always-actions><if condition=\"allowed != 'Y'\">\
+                 <return error=\"true\" message=\"RECORD_UNAVAILABLE: cleared\"/></if></always-actions>";
+    let widgets = "<widgets><label text=\"${secretTitle}\"/></widgets>";
+    for (file, actions) in [
+        ("IgnoreError", row("SECRET-IGNORED")),
+        ("ClearErrors", "<script>ec.message.clearErrors()</script>".to_string()),
+    ] {
+        std::fs::write(
+            dir.join(format!("Root/{file}.xml")),
+            format!(
+                "<screen require-authentication=\"false\">{guard}\
+                 <transition name=\"write\"><actions>{}{}\
+                 <entity-make-value entity-name=\"moqui.basic.LocalizedMessage\" value-field=\"made\" \
+                 map=\"{{original: 'SECRET-{file}-TX' + (allowed ?? ''), locale: 'default', localized: 'x'}}\"/>\
+                 <entity-create value-field=\"made\"/></actions><default-response type=\"none\"/></transition>\
+                 <actions>{actions}<set field=\"secretTitle\" value=\"SECRET-TITLE\"/></actions>{widgets}</screen>",
+                row(&format!("SECRET-{file}-IGN")),
+                if file == "ClearErrors" {
+                    "<script>ec.message.clearErrors()</script>"
+                } else {
+                    ""
+                },
+            ),
+        )
+        .unwrap();
+    }
+    std::fs::write(
+        dir.join("Root/Area/Clears.xml"),
+        format!(
+            "<screen require-authentication=\"false\"><always-actions><script>ec.message.clearErrors()</script></always-actions>\
+             <actions><set field=\"secretTitle\" value=\"SECRET-TITLE\"/></actions>{widgets}</screen>"
+        ),
+    )
+    .unwrap();
+    let exists = |original: &str| {
+        world
+            .facade
+            .find("moqui.basic.LocalizedMessage")
+            .unwrap()
+            .eq("original", Value::string(original))
+            .one()
+            .unwrap()
+            .is_some()
+    };
+    // the context entered here keeps the messages of the requests made in it: each request starts with none
+    let clear = || crate::context::ExecutionContext::with_current(|ec| ec.message().clear());
+    for path in ["/IgnoreError", "/ClearErrors", "/Area/Clears"] {
+        let refused = get(&world.factory, &dir, path, Some("html"), &[("lastStandalone", "true")]);
+        clear();
+        let body = refused.body_text();
+        assert!(body.contains("RECORD_UNAVAILABLE"), "{path}: {body}");
+        assert!(!body.contains("SECRET"), "{path}: {body}");
+        let allowed = get(
+            &world.factory,
+            &dir,
+            path,
+            Some("html"),
+            &[("allowed", "Y"), ("lastStandalone", "true")],
+        );
+        clear();
+        assert!(
+            allowed.body_text().contains("SECRET-TITLE"),
+            "{path}: {}",
+            allowed.body_text()
+        );
+    }
+    for file in ["IgnoreError", "ClearErrors"] {
+        let post = |allowed: Option<&str>| {
+            let mut parameters = BTreeMap::new();
+            if let Some(allowed) = allowed {
+                parameters.insert("allowed".to_string(), Value::string(allowed));
+            }
+            let out = make_render(&world.factory)
+                .root_screen(dir.join("Root.xml").to_string_lossy().into_owned())
+                .screen_path(format!("/{file}/write"))
+                .method("POST")
+                .parameters(parameters)
+                .render()
+                .unwrap();
+            clear();
+            out
+        };
+        let refused = post(None);
+        assert_eq!(refused.status, 400, "{file}: {}", refused.body_text());
+        assert!(
+            refused.body_text().contains("RECORD_UNAVAILABLE"),
+            "{file}: {}",
+            refused.body_text()
+        );
+        assert!(
+            !exists(&format!("SECRET-{file}-TX")),
+            "{file}: the refused transition wrote"
+        );
+        let allowed = post(Some("Y"));
+        assert_eq!(allowed.status, 200, "{file}: {}", allowed.body_text());
+        assert!(
+            exists(&format!("SECRET-{file}-TXY")),
+            "{file}: the allowed transition did not write"
+        );
+        assert!(
+            exists(&format!("SECRET-{file}-IGNY")),
+            "{file}: the allowed call did not write"
+        );
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// An `ignore-error` call takes back only the errors of its own call: its own failure (a duplicate row) is gone, but an
+/// error that stood before it, which kept it from running, still stands and refuses the transition (Big-Reviews1 A2-1).
+#[test]
+fn an_ignore_error_call_takes_back_only_its_own_errors() {
+    let world = super::World::open("");
+    let context = world.factory.new_context();
+    let _entered = context.enter();
+    let _authz = context.disable_authz();
+    let dir = fixture("ignored");
+    let call = "<service-call name=\"create#moqui.basic.LocalizedMessage\" ignore-error=\"true\" \
+                transaction=\"force-new\" in-map=\"{original: 'IGNORED-ROW', locale: 'default', localized: 'x'}\"/>";
+    std::fs::write(
+        dir.join("Root/Ignored.xml"),
+        format!(
+            "<screen require-authentication=\"false\">\
+             <transition name=\"own\"><actions>{call}{call}</actions><default-response type=\"none\"/></transition>\
+             <transition name=\"earlier\"><actions><message error=\"true\">EARLIER-ERROR</message>{call}</actions>\
+             <default-response type=\"none\"/></transition>\
+             <widgets><label text=\"ignored\"/></widgets></screen>"
+        ),
+    )
+    .unwrap();
+    let post = |transition: &str| {
+        let out = make_render(&world.factory)
+            .root_screen(dir.join("Root.xml").to_string_lossy().into_owned())
+            .screen_path(format!("/Ignored/{transition}"))
+            .method("POST")
+            .render()
+            .unwrap();
+        crate::context::ExecutionContext::with_current(|ec| ec.message().clear());
+        out
+    };
+    let own = post("own");
+    assert_eq!(own.status, 200, "{}", own.body_text());
+    let earlier = post("earlier");
+    assert_eq!(earlier.status, 400, "{}", earlier.body_text());
+    assert!(earlier.body_text().contains("EARLIER-ERROR"), "{}", earlier.body_text());
+    let _ = std::fs::remove_dir_all(&dir);
+}

@@ -179,7 +179,8 @@ A service fails in one of three ways, and in each the caller gets a results map 
   empty map at once, with a warning in the log. `.ignorePreviousError(true)` sets the earlier errors aside for the
   call and puts them back after it.
 - **An XML `service-call` returns from the actions** when the call leaves an error (`if (ec.message.hasError())
-  return;`), unless it has `ignore-error="true"`, which logs and clears the errors.
+  return;`), unless it has `ignore-error="true"`, which logs and clears the errors of its own call (an error that stood before
+  it, and kept it from running, stays).
 - **`throwOnError(true)`** makes a failed body throw in the caller instead of only recording the error.
 - **An authorization failure** is always thrown on to the caller.
 - **`softValidate(true)`** turns the validation errors of that call into messages of type `danger`.
