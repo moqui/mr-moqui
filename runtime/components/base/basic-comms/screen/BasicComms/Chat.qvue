@@ -4549,9 +4549,12 @@ const chatRoom = {
             const kept = item.viewOnceFile || null;
             this.post('openViewOnce', { chatRoomId: this.roomId, eventSeq: item.eventSeq }).then((json) => {
                 if (json.errors || !json.chatAttachmentId) { moqui.notifyMessages([{ type: 'warning', message: json.errors || t('This view-once photo is no longer here') }]); return; }
-                const url = this.url('viewOnceFile') + '?chatAttachmentId=' + encodeURIComponent(json.chatAttachmentId);
+                // a POST with the session token: each download is counted (3 at most), so no GET another site could start
+                const form = new FormData();
+                form.append('chatAttachmentId', json.chatAttachmentId);
+                if (moqui.sessionToken) form.append('moquiSessionToken', moqui.sessionToken);
                 const type = kept && kept.contentType ? kept.contentType : json.contentType;
-                const fetched = fetch(url, { credentials: 'same-origin', cache: 'no-store' }).then((response) => {
+                const fetched = fetch(this.url('viewOnceFile'), { method: 'POST', body: form, credentials: 'same-origin', cache: 'no-store' }).then((response) => {
                     if (!response.ok) throw new Error('status ' + response.status);
                     return response.arrayBuffer();
                 }).then((data) => (this.sealed && kept && kept.sealed ? moqui.crypto.decryptFile(data, kept.sealed) : data));

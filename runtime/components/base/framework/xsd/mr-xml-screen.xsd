@@ -310,7 +310,11 @@ along with this software (see the LICENSE.md file). If not, see
         <xs:documentation>These actions always run when this screen appears in a screen path, including
             both screen rendering and transition running. One difference between this and the pre-actions element is
             that this runs before transitions are processed while pre-actions do not. The always-actions also run for
-            all screens in a path while the pre-actions only run for screens that will be rendered.</xs:documentation>
+            all screens in a path while the pre-actions only run for screens that will be rendered. An error these
+            actions add (a record-scope guard's return error="true") is the request's refusal: the screens below run
+            no always-actions or pre-actions, a render writes the error and runs no screen's actions, and a transition
+            runs neither its service-call nor its actions and takes its error-response. MR Moqui only: Java runs the
+            screen's actions, which may clear the error.</xs:documentation>
     </xs:annotation></xs:element>
     <xs:element name="pre-actions" type="screen-actions"><xs:annotation>
         <xs:documentation>These actions run before any of the screens (this screen or any parent screens)
@@ -562,8 +566,11 @@ along with this software (see the LICENSE.md file). If not, see
                 not one already in place.</xs:documentation></xs:annotation>
         </xs:attribute>
         <xs:attribute name="read-only" type="boolean" default="false">
-            <xs:annotation><xs:documentation>Declare that this transition does only read operations to skip the
-                check for insecure parameters.</xs:documentation></xs:annotation>
+            <xs:annotation><xs:documentation>Declare that this transition does only read operations. A read-only
+                transition is answered with its parameters on the URL and over http (the check for insecure
+                parameters is skipped), is not held for approval when an agent starts it, may be opened by Assist,
+                a link to it is an anchor, and its authz-action defaults to view. A transition with method="get"
+                is read-only whatever this says, and so is one with no actions.</xs:documentation></xs:annotation>
         </xs:attribute>
         <xs:attribute name="require-session-token" default="true" type="boolean"><xs:annotation><xs:documentation>
             If not false (default true) moquiSessionToken (from ec.web.sessionToken) must be passed to this

@@ -18,10 +18,12 @@ along with this software (see the LICENSE.md file). If not, see
         require-authentication="true" default-menu-title="@Title@" menu-image="sym_o_construction" menu-image-type="icon">
 
     <transition name="loadTestData"><service-call name="@package@.@Class@MockServices.load#TestData" out-map="loaded"/>
+        <!-- a success message is written only when no error stands: not after the call failed -->
         <actions><message type="success">Loaded ${loaded.recordsLoaded} test records</message></actions>
         <default-response url="."/></transition>
     <transition name="tryMock"><service-call name="@package@.@Class@MockServices.get#Rate" out-map="rate"/>
-        <actions><message type="info">${rate.fromCurrency} to ${rate.toCurrency}: ${rate.rate} (mock)</message></actions>
+        <actions><if condition="!ec.message.hasError()">
+            <message type="info">${rate.fromCurrency} to ${rate.toCurrency}: ${rate.rate} (mock)</message></if></actions>
         <default-response url="."/></transition>
 
     <actions>

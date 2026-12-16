@@ -914,3 +914,106 @@ fn actions_generated_apart_keep_the_callers_deadline() {
     let in_time = generate_apart(&xml, false).unwrap();
     assert!(in_time.contains("f1999"));
 }
+
+/// A success message is not written beside an error (Big-Reviews1 A2-3: "Access token revoked" beside the failure of the
+/// call that would have revoked it): `<message type="success">` and `<return type="success">` add nothing while an error
+/// stands, and a type with `${}` is expanded and tested the same. Another type is written, and with no error a success.
+#[test]
+fn a_success_message_is_not_written_beside_an_error() {
+    clear_context_stack();
+    let ctx = ExecutionContextFactory::test_context();
+    let _guard = ctx.enter();
+    set_context_name("done", Value::Bool(true)).unwrap();
+    let written = |xml: &str| {
+        run_actions(xml).unwrap();
+        ExecutionContext::with_current(|ec| {
+            let mut facade = ec.message();
+            let out: Vec<String> = facade
+                .messages()
+                .iter()
+                .enumerate()
+                .map(|(index, text)| format!("{}:{text}", facade.message_type(index)))
+                .collect();
+            facade.clear();
+            out
+        })
+        .unwrap()
+    };
+    let failed = r#"<message error="true">failed</message>"#;
+    for success in [
+        r#"<message type="success">Revoked</message>"#,
+        r#"<message type="${done ? 'success' : 'warning'}">Revoked</message>"#,
+        r#"<message public="true" type="success">Revoked</message>"#,
+    ] {
+        assert_eq!(
+            written(&format!("<actions>{failed}{success}</actions>")),
+            Vec::<String>::new(),
+            "{success}"
+        );
+        assert_eq!(
+            written(&format!("<actions>{success}</actions>")),
+            vec!["success:Revoked".to_string()],
+            "{success}"
+        );
+    }
+    assert_eq!(
+        written(&format!(
+            r#"<actions>{failed}<return type="success" message="Revoked"/></actions>"#
+        )),
+        Vec::<String>::new()
+    );
+    assert_eq!(
+        written(r#"<actions><return type="success" message="Revoked"/></actions>"#),
+        vec!["success:Revoked".to_string()]
+    );
+    // a type that is not success is written beside the error, its expression expanded
+    assert_eq!(
+        written(&format!(
+            r#"<actions>{failed}<message type="${{done ? 'warning' : 'success'}}">Check</message></actions>"#
+        )),
+        vec!["warning:Check".to_string()]
+    );
+    assert_eq!(
+        written(&format!(
+            r#"<actions>{failed}<message type="info">Noted</message></actions>"#
+        )),
+        vec!["info:Noted".to_string()]
+    );
+    clear_context_stack();
+}
+
+/// `<return error="true"/>` with no message refuses: it adds "This is not available to you" when no error stands, so the
+/// screen it guards stops (Big-Reviews1 A2-9), and nothing when one does, so a refusal already said is not said twice.
+#[test]
+fn a_return_error_with_no_message_adds_a_refusal_only_when_none_stands() {
+    clear_context_stack();
+    let ctx = ExecutionContextFactory::test_context();
+    let _guard = ctx.enter();
+    let errors = |xml: &str| {
+        run_actions(xml).unwrap();
+        ExecutionContext::with_current(|ec| {
+            let mut facade = ec.message();
+            let out = facade.errors().to_vec();
+            facade.clear();
+            out
+        })
+        .unwrap()
+    };
+    assert_eq!(
+        errors(r#"<actions><return error="true"/><set field="after" value="ran"/></actions>"#),
+        vec!["This is not available to you".to_string()]
+    );
+    assert_eq!(crate::script::context_value("after"), None);
+    assert_eq!(
+        errors(
+            r#"<actions><message error="true">Invoiced: '2026-13-01' is not a valid date</message><return error="true"/></actions>"#
+        ),
+        vec!["Invoiced: '2026-13-01' is not a valid date".to_string()]
+    );
+    assert_eq!(
+        errors(r#"<actions><return error="true" message="Report R is not available"/></actions>"#),
+        vec!["Report R is not available".to_string()]
+    );
+    assert!(errors(r#"<actions><return/></actions>"#).is_empty());
+    clear_context_stack();
+}
