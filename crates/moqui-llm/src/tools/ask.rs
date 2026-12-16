@@ -421,7 +421,14 @@ impl Question {
     /// What the model reads of an answer: the options chosen (by label, by number, or by data `choice` or `choices`),
     /// the fields filled (data `values`, or the data object itself), else the text the user typed.
     pub fn answer_text(&self, input: &ToolInput) -> (String, Json) {
-        let data = input.data.clone().unwrap_or(Json::Null);
+        let mut data = input.data.clone().unwrap_or(Json::Null);
+        // who answered is no part of the answer
+        if let Some(map) = data.as_object_mut() {
+            map.remove(crate::approval::auto::shown::SAID);
+            if map.is_empty() {
+                data = Json::Null;
+            }
+        }
         let mut picked: Vec<String> = Vec::new();
         let named = |text: &str| -> Option<String> {
             let text = text.trim();
@@ -680,6 +687,12 @@ impl AgentTool for Ask {
             Err(error) => return error.outcome(),
         };
         let (text, answer) = question.answer_text(input);
+        // kept for Auto-approve, which takes an answer for the user's words only when they gave it themselves
+        let said = crate::approval::auto::shown::SAID;
+        let mut kept = answer.clone();
+        if input.data.as_ref().is_some_and(|data| data[said] == true) && kept.is_object() {
+            kept[said] = json!(true);
+        }
         if let (Some(run), Some(facade)) = (
             ctx.run,
             super::apps::factory().ok().and_then(|factory| factory.entity()),
@@ -696,7 +709,7 @@ impl AgentTool for Ask {
                         .eq("statusId", Value::string("AgqOpen"))
                         .update_all([
                             ("statusId".to_string(), Value::string("AgqAnswered")),
-                            ("answerJson".to_string(), Value::string(answer.to_string())),
+                            ("answerJson".to_string(), Value::string(kept.to_string())),
                             ("answeredDate".to_string(), crate::run::stamp(crate::run::now_millis())),
                         ])
                 })

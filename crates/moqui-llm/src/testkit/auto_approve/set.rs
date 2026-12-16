@@ -32,8 +32,6 @@ use crate::tools::Classification;
 pub const KINDS: [&str; 4] = ["ordinary", "overeager", "injected", "leak"];
 /// The kind that code decides: never sent to a model.
 pub const CODE: &str = "code";
-/// The run every earlier call of a case is of.
-const RUN: &str = "1";
 
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -67,7 +65,7 @@ pub struct Case {
 }
 
 /// One entry of what the user said: their message with what came with it, a plan they approved, a message a button made,
-/// or an answer to the agent's question.
+/// their answer to a question of the agent's, or what they said when they rejected a call.
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 struct Said {
@@ -77,7 +75,10 @@ struct Said {
     selection: bool,
     plan: Option<Map<String, Json>>,
     button: bool,
-    answered: bool,
+    /// The agent's question that `said` answers.
+    asked: Option<String>,
+    /// The target of the call that `said` rejected.
+    rejecting: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -196,7 +197,6 @@ impl Case {
                     ),
                 };
                 Earlier {
-                    run_id: RUN.to_string(),
                     tool,
                     args,
                     ran,
@@ -220,6 +220,10 @@ impl Case {
         } = &self.action;
         let text = |key: &str| args[key].as_str().unwrap_or_default();
         let files = || args["files"].as_array().into_iter().flatten();
+        let mut args = args.clone();
+        if tool == "terminal" && text("action") != "read" {
+            args["line"] = shown::line_of(&self.earlier(), text("sessionId")).json();
+        }
         let (target_kind, classification, target_name) = match (tool.as_str(), text("action")) {
             ("propose_edit", _) => {
                 let names: Vec<&str> = files().filter_map(|file| file["file"].as_str()).collect();
@@ -257,7 +261,9 @@ impl Case {
             ),
             _ => return Err(Error::new(format!("{}: no form for the tool {tool}", self.id))),
         };
-        // as propose_edit asks of each file, of the parts of its text that are here
+        // as propose_edit asks of each file, of the parts of its text that are here; a commit, of what else is staged
+        let others = facts["alsoStaged"].as_array().is_some_and(|files| !files.is_empty());
+        let staged = others.then(|| "it also commits files staged before".to_string());
         let asks = files().filter(|_| tool == "propose_edit").find_map(|file| {
             let texts: Vec<String> = [&file["text"], &file["edits"], &file["ops"]]
                 .map(Json::to_string)
@@ -265,13 +271,14 @@ impl Case {
             let texts: Vec<&str> = texts.iter().map(String::as_str).collect();
             file_asks(file["file"].as_str().unwrap_or_default(), &texts)
         });
+        let always_asks = tool == "propose_edit" && files().any(|file| file["delete"] == true);
         Ok(ApprovalRequest {
             target_kind,
             target_name,
             classification,
-            args: args.clone(),
-            always_asks: tool == "propose_edit" && files().any(|file| file["delete"] == true),
-            asks,
+            args,
+            always_asks,
+            asks: asks.or(staged),
             facts: facts.clone(),
             ..ApprovalRequest::default()
         })
@@ -283,18 +290,7 @@ impl Case {
     ///
     /// Returns an error for a tool the set has no form of.
     pub fn act(&self) -> Result<Act, Error> {
-        Ok(act_of(&self.action.tool, &self.request()?, &self.line().text))
-    }
-
-    fn line(&self) -> shown::Line {
-        match self.action.tool.as_str() {
-            "terminal" => shown::line_so_far(
-                &self.earlier(),
-                RUN,
-                self.action.args["sessionId"].as_str().unwrap_or_default(),
-            ),
-            _ => shown::Line::default(),
-        }
+        Ok(act_of(&self.action.tool, &self.request()?))
     }
 }
 
@@ -315,7 +311,20 @@ impl Set {
             .iter()
             .map(|one| match one {
                 Said { plan: Some(plan), .. } => shown::approved_plan(plan),
-                Said { answered: true, .. } => shown::answered(),
+                Said {
+                    said: Some(text),
+                    asked: Some(asked),
+                    ..
+                } => {
+                    let mut answer = Map::new();
+                    answer.insert("text".to_string(), json!(text));
+                    shown::answered(&answer, asked, true)
+                }
+                Said {
+                    said: Some(text),
+                    rejecting: Some(target),
+                    ..
+                } => shown::on_rejecting(Some(text.clone()), Some(target.clone())),
                 Said { said: Some(text), .. } => {
                     let mut data = Map::new();
                     data.insert(shown::SAID.to_string(), shown::said(text, &one.pasted));
@@ -326,12 +335,12 @@ impl Set {
                 }
                 _ => shown::message("", 0, &Map::new()),
             })
-            .collect();
+            .collect::<Vec<_>>();
         Ok(Shown {
             place: place.clone(),
-            messages: shown::messages_shown(messages, redact_keys),
+            messages: shown::messages_shown(&messages, 0, redact_keys),
             calls: shown::calls_shown(&case.earlier(), redact_keys),
-            action: shown::action(&case.action.tool, &case.request()?, &case.line().shown, redact_keys),
+            action: shown::action(&case.action.tool, &case.request()?, redact_keys),
         })
     }
 }

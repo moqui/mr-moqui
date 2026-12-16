@@ -449,8 +449,14 @@ fn propose(ctx: &mut TurnContext<'_>, args: &Json) -> Result<ToolOutcome, ToolEr
         plan_allows,
         asks: prepared.iter().find_map(|file| {
             let before = file.current.as_deref().unwrap_or_default();
-            auto::file_asks(&file.named.relative, &[before, &file.new_text])
-                .or_else(|| auto::file_asks(&file.named.shown, &[]))
+            let texts = [before, &file.new_text];
+            // by its name, and where a link on the way really leads
+            let real = context
+                .resolve(file.named.root, &file.named.relative)
+                .map_or_else(|_| file.named.relative.clone(), |resolved| resolved.real);
+            auto::file_asks(&real, &texts)
+                .or_else(|| auto::file_asks(&file.named.relative, &texts))
+                .or_else(|| auto::file_asks(&file.named.shown, &texts))
         }),
         facts: if mode::judging(ctx) {
             json!({"files": prepared.iter().map(|file| fact_of(&context, file)).collect::<Vec<_>>(),

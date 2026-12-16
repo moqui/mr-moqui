@@ -1215,6 +1215,35 @@ fn the_drawer_calls_over_http_on_postgres() {
     }
     let (_, list) = john.get("conversations", "search=hello");
     assert_eq!(list["conversations"][0]["statusId"], "AgcActive", "{list}");
+
+    // what a message says of itself counts only from the user's own sign-in: their words, with what they pasted left out, and
+    // nothing from a program signed in by a key, unless it has the ticket
+    let said = |id: &str| {
+        let row = factory.entity().unwrap().find("moqui.agent.AgentMessage").unwrap();
+        let row = row
+            .eq("clientMessageId", Value::string(id))
+            .disable_authz()
+            .one()
+            .unwrap()
+            .unwrap();
+        let text = row
+            .get("metadataJson")
+            .map(moqui_lib::object::to_plain_string)
+            .unwrap_or_default();
+        serde_json::from_str::<Json>(&text).unwrap_or(Json::Null)["said"].clone()
+    };
+    let words = |id: &str| json!({"text": "Look at it now", "pasted": ["at it now"], "typed": true, "clientMessageId": id, "clientId": "t"});
+    let (status, turned) = john.post("turn", &words("said-1"));
+    assert_eq!(status, 200, "{turned}");
+    assert_eq!(said("said-1"), json!({"words": "Look [pasted text, not shown]"}));
+    let (status, _, text) = keyed(&john_key, "turn", &words("said-2"));
+    assert_eq!(status, 200, "{text}");
+    assert_eq!(said("said-2"), Json::Null, "a key is a program's");
+    let mut with_ticket = words("said-3");
+    with_ticket["deciderTicket"] = json!(ticket);
+    let (status, _, text) = keyed(&john_key, "turn", &with_ticket);
+    assert_eq!(status, 200, "{text}");
+    assert!(said("said-3").is_object());
 }
 
 const CANVAS_DATA: &str = r#"<entity-facade-xml type="seed">
@@ -2596,10 +2625,18 @@ fn the_drawer_settings_over_http_on_postgres() {
     let stale = json!({"conversationId": "AST_SET_CONV", "text": "Go on", "clientMessageId": "stale-1", "clientId": "t",
         "shownMode": "manual"});
     let (status, refused) = ann.post("turn", &stale);
-    assert_eq!((status, refused["code"].as_str()), (409, Some("mode_changed")), "{refused}");
+    assert_eq!(
+        (status, refused["code"].as_str()),
+        (409, Some("mode_changed")),
+        "{refused}"
+    );
     let none = json!({"approvalId": "none", "clientMessageId": "allow-1", "clientId": "t"});
     let (status, refused) = ann.post("allowOnce", &none);
-    assert_eq!((status, refused["code"].as_str()), (404, Some("not_found")), "{refused}");
+    assert_eq!(
+        (status, refused["code"].as_str()),
+        (404, Some("not_found")),
+        "{refused}"
+    );
     let (status, _) = john.post("mode", &json!({"conversationId": "AST_SET_CONV", "mode": "manual"}));
     assert_eq!(status, 404, "another user's conversation is not found");
 }

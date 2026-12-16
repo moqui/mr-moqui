@@ -149,7 +149,20 @@ fn run(ctx: &mut TurnContext<'_>, args: &Json) -> Result<ToolOutcome, ToolError>
                     "A commit names its files and a summary.",
                 ));
             }
+            let facts = if approval::mode::judging(ctx) {
+                commit_facts(&context, &root, &files)
+            } else {
+                Json::Null
+            };
+            // git commits all that is staged, not the files named alone
+            let others = facts["alsoStaged"].as_array().map_or(0, Vec::len);
+            let asks = (others > 0).then(|| {
+                let files = title::counted(others, "file");
+                format!("it also commits {files} staged before, which the call does not name")
+            });
             let request = ApprovalRequest {
+                asks,
+                facts,
                 target_kind: TargetKind::Tool,
                 target_name: format!("git commit in {root}"),
                 classification: Classification::Write,
@@ -204,6 +217,27 @@ fn run(ctx: &mut TurnContext<'_>, args: &Json) -> Result<ToolOutcome, ToolError>
             format!("{other}: the action is status, diff, log, commit or push."),
         )),
     }
+}
+
+/// What the server knows of a commit, for Auto-approve: the state of each file named, what is staged beside them, and the
+/// size of the change.
+fn commit_facts(context: &crate::workspace::Context, root: &str, files: &[String]) -> Json {
+    let Ok(root) = context.root(root) else {
+        return Json::Null;
+    };
+    let read = |args: &[&str]| context.git().read(&root.path, args).unwrap_or_default();
+    let named = |file: &str| files.iter().any(|one| one.trim_start_matches("./") == file);
+    let staged = read(&["diff", "--cached", "--name-only"]);
+    let mut args = vec!["status", "--porcelain", "--"];
+    args.extend(files.iter().map(String::as_str));
+    let status: Vec<String> = read(&args).lines().take(200).map(str::to_string).collect();
+    let mut args = vec!["diff", "HEAD", "--shortstat", "--"];
+    args.extend(files.iter().map(String::as_str));
+    json!({
+        "status": status,
+        "alsoStaged": staged.lines().filter(|file| !named(file)).take(200).collect::<Vec<_>>(),
+        "size": read(&args).trim(),
+    })
 }
 
 /// The `activities` of a push, checked before the user is asked as publish#Site checks them ([`crate::vcs::activities`]:

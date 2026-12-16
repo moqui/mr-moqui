@@ -263,7 +263,7 @@ pub struct Thread {
     /// The modes there are, once the server said it; empty for none.
     pub modes: Option<Vec<String>>,
     pub plan: Option<Plan>,
-    /// The call Auto-approve denied last and why: its approval's id and the reason, until it is allowed once.
+    /// The call Auto-approve denied last: its approval's id, and the call's line with the reason, until it is allowed once.
     pub denied: Option<(String, String)>,
 }
 
@@ -489,11 +489,17 @@ impl Thread {
         // the last call Auto-approve denied, unless it was allowed once
         self.denied = list(json, "items")
             .flat_map(|item| list(item, "parts"))
-            .filter_map(|part| part.get("approval"))
-            .filter(|approval| plan::auto_line(approval).is_some() && approval["auto"]["decision"] == "deny")
+            .filter_map(|part| Some((part, part.get("approval")?)))
+            .filter(|(_, approval)| plan::auto_line(approval).is_some() && approval["auto"]["decision"] == "deny")
             .last()
-            .filter(|approval| approval["allowedOnce"] != true)
-            .map(|approval| (text(approval, "approvalId"), text(&approval["auto"], "reason")));
+            .filter(|(_, approval)| approval["allowedOnce"] != true)
+            .map(|(part, approval)| {
+                let reason = text(&approval["auto"], "reason");
+                (
+                    text(approval, "approvalId"),
+                    format!("{}. {reason}", text(part, "title")),
+                )
+            });
         for item in &mut items {
             for part in &mut item.parts {
                 if let Part::Step(step) = part {
@@ -881,7 +887,11 @@ impl Thread {
                 // what Auto-approve did by itself is under its step, and a denied call may be allowed once
                 if let Some(line) = plan::auto_line(&p) {
                     if text(&p, "decision") == "deny" {
-                        self.denied = Some((id, p["auto"]["reason"].as_str().unwrap_or_default().to_string()));
+                        let call = self.step_mut(&text(&p, "toolCallId")).map(|step| step.title.clone());
+                        let call = call
+                            .filter(|title| !title.is_empty())
+                            .unwrap_or_else(|| text(&p, "targetName"));
+                        self.denied = Some((id, format!("{call}. {}", text(&p["auto"], "reason"))));
                     }
                     if let Some(step) = self.step_mut(&text(&p, "toolCallId")) {
                         step.auto = line;

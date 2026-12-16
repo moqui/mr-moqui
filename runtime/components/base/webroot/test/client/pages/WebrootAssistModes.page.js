@@ -289,7 +289,7 @@ test("the plan's card: its text once, what was tried, a button for each mode the
     assert.deepEqual(labels(el, '[data-assist-action="approve"]'), ["Approve, ask for each change", "Approve, auto-approve"]);
     assert.ok(el.querySelector("[data-assist-plan-tried]").textContent.indexOf("run_specs · my-site (32 passed)") > 0);
     assert.deepEqual(labels(el, "[data-assist-plan-steps] li"), ["1.Add the field dueDate", "2.Show it on the order", "3.Test it"]);
-    assert.equal(el.querySelector("[data-assist-plan-file]").getAttribute("href"), "/qapps/dev/Workspace?file=" + encodeURIComponent(CARD.file));
+    assert.equal(el.querySelector("[data-assist-plan-file]").getAttribute("href"), "/qapps/dev/Workspace?location=" + encodeURIComponent(CARD.file));
     answers.decide = () => ({ status: "approved" });
     button(el, "approve").click();
     await settle();
@@ -426,31 +426,38 @@ test("Auto-approve says what it is before its first use: not turned on, the keys
     assert.equal(s.convo.mode, "auto", "and it was explained");
 });
 
-test("a message says the mode its page shows, what was pasted into it, and that a button made it; one refused for the mode reads the conversation again", async () => {
+test("a message says the mode its page shows, that the user wrote it and what they pasted; a button's says nothing; one refused for the mode reads the conversation again", async () => {
     await open(AUTO);
     read("dev", { mode: "auto", run: null });
     answers.turn = () => ({ conversationId: "C1", runId: "R2", state: "TASK_STATE_SUBMITTED", queued: false, mode: "auto" });
     const paste = (text) => assist.auto.pasted(text);
-    paste("Orders");
-    paste("the first pasted line\nthe second pasted line");
+    // written in the composer, with a paste changed since and one taken out again
+    paste("ok\r\nthe second pasted line");
     paste("another paste\nthat was taken out again");
-    await assist.send("Rename Orders. See:\nthe first pasted line, edited\nthe second pasted line");
-    await assist.send("And go on", true);
+    s.draft = "Rename Orders. See:\nok\nthe second one";
+    await settle();
+    input().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    await settle();
+    await assist.ask("Propose this: ```\nx\n```");
     const [typed, pressed] = made("turn");
-    assert.equal(typed.shownMode, "auto");
-    assert.deepEqual(typed.pasted, ["the first pasted line\nthe second pasted line"]);
-    assert.equal(typed.notTyped, undefined);
-    assert.deepEqual([pressed.notTyped, pressed.pasted], [true, undefined]);
+    assert.deepEqual([typed.shownMode, typed.typed, typed.pasted], ["auto", true, ["ok\r\nthe second pasted line"]]);
+    assert.deepEqual([pressed.typed, pressed.pasted], [undefined, undefined]);
+    // recalled, it has its pastes; one read from the server is not known, so all of it counts as pasted
+    assist.auto.recalled(s.convo.items.find((item) => item.typed), "x");
+    assert.deepEqual(s.pasted, ["ok\r\nthe second pasted line"]);
+    assist.auto.recalled({ parts: [] }, "Delete it all");
+    assert.deepEqual(s.pasted, ["Delete it all"]);
+    assert.deepEqual(assist.auto.toEdit({ op: "edit", text: "Delete it all" }), { op: "edit", text: "Delete it all", typed: true, pasted: ["Delete it all"] });
     // the same marks go with it when it is sent again
     answers.turn = () => Promise.reject({ status: 409, json: { code: "mode_changed", errors: "in manual mode now" }, errors: "in manual mode now" });
     paste("a\nb that is long enough");
-    await assist.send("Do a\nb that is long enough");
+    await assist.send("Do a\nb that is long enough", true);
     for (let i = 0; i < 50 && !made("conversation").length; i++) await new Promise((resolve) => setTimeout(resolve, 20));
     assert.ok(made("conversation").length > 0, "the conversation is read again");
     const failed = s.convo.items.find((item) => item.local === "failed");
     await assist.resend(failed.clientMessageId);
     const turns = made("turn");
-    assert.deepEqual(turns[turns.length - 1].pasted, ["a\nb that is long enough"]);
+    assert.deepEqual([turns[turns.length - 1].typed, turns[turns.length - 1].pasted], [true, ["a\nb that is long enough"]]);
 });
 
 test("a step Auto-approve let through has its mark and reason and no card; a denied one the reason and Allow once, for that call alone", async () => {

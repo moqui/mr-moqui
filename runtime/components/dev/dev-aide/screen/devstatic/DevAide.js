@@ -1004,7 +1004,7 @@
             note(message, type) { this.$q.notify({ type: type || "positive", message, timeout: 4000, position: "bottom-right" }); },
             loadRoots() {
                 // a file named by its location (component://…, as an agent names one): the server says its root and path
-                return this.get("roots", this.query && this.query.file ? { file: this.query.file } : null).then((answer) => {
+                return this.get("roots", this.query && this.query.location ? { file: this.query.location } : null).then((answer) => {
                     const query = answer.fileRootId ? Object.assign({}, this.query, { rootId: answer.fileRootId, path: answer.filePath }) : this.query;
                     this.roots = answer.roots || [];
                     this.tier = answer.tier || "view";

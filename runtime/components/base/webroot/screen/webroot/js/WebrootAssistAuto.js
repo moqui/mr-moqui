@@ -8,7 +8,8 @@
  *   - the line under a step (m-assist-step-auto): a small "auto" mark with the reason on one it let through, the reason and
  *     Allow once on one it denied. A card it asks with shows the reason itself (m-assist-card);
  *   - the notice when its denials put the conversation back in Manual;
- *   - what a message says of itself: what was pasted into it, and that a button made it, as neither is the user's own words.
+ *   - what a message says of itself: that the user wrote it, and what of it they pasted. One that says nothing (a button's) is
+ *     not taken for their words.
  *
  * Loaded after WebrootAssistModes.js and before WebrootVue.qvt.js (qapps.xml). The store's part is pure and tested without a page.
  */
@@ -39,9 +40,7 @@
 
     const SEEN = "moqui.assist.autoSeen";
     const storage = () => { try { return root.localStorage || null; } catch (err) { return null; } };
-    // what a paste must have to be kept out of the user's own words: several lines, or more than a name or an address
-    const PASTE_CHARS = 80;
-    const PASTES = 20;
+    const PASTES = 50;
 
     const auto = {
         // ---- the first use ----
@@ -63,23 +62,34 @@
 
         // ---- what a message says of itself ----
 
-        // pasted text of some size, as it comes into the composer
+        // text that came into the composer and was not typed there: pasted, dropped, a suggested prompt
         pasted(text) {
             const value = String(text || "");
-            if (!/\n/.test(value.trim()) && value.length <= PASTE_CHARS) return;
-            S().pasted = (S().pasted || []).concat(value).slice(-PASTES);
+            if (value.trim()) S().pasted = (S().pasted || []).concat(value).slice(-PASTES);
+        },
+        // An earlier message put back in the composer: its own pastes, or all of it where what was pasted is not known any more.
+        recalled(item, text) { S().pasted = item.typed && item.pasted ? item.pasted.slice() : [text]; },
+        // the pastes that are in `text` still, a line of one counted; none is kept for the next message
+        takePasted(text) {
+            const lines = (value) => value.split(/\r\n|\r|\n/).map((line) => line.trim()).filter((line) => line);
+            const own = lines(text);
+            const left = (S().pasted || []).filter((value) => text.indexOf(value.trim()) >= 0
+                || lines(value).some((line) => own.indexOf(line) >= 0 || (line.length >= 12 && text.indexOf(line) >= 0)));
+            S().pasted = [];
+            return left;
         },
         // The turn's own marks. They stay on the item, so a message sent again after a failure has them too.
         toTurn(item, params) {
-            if (!item) return;
-            if (!item.pasted) {
-                const lines = (text) => text.split("\n").map((line) => line.trim()).filter((line) => line.length >= 12);
-                const left = (text) => params.text.indexOf(text.trim()) >= 0 || lines(text).some((line) => params.text.indexOf(line) >= 0);
-                item.pasted = (S().pasted || []).filter(left);
-                S().pasted = [];
-            }
+            if (!item || !item.typed) return;
+            if (!item.pasted) item.pasted = auto.takePasted(params.text);
+            params.typed = true;
             if (item.pasted.length) params.pasted = item.pasted;
-            if (item.notTyped) params.notTyped = true;
+        },
+        // a queued message edited in its place
+        toEdit(params) {
+            if (params.op !== "edit") return params;
+            const pasted = auto.takePasted(params.text);
+            return Object.assign({}, params, { typed: true }, pasted.length ? { pasted } : {});
         },
 
         // ---- the store (pure: what the events say) ----

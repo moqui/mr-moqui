@@ -4147,7 +4147,7 @@
               ]))
             }
         } },
-        "m-assist-thread": { hash: "2cc56c76", make: function (Vue) {
+        "m-assist-thread": { hash: "4d1134a6", make: function (Vue) {
             const { resolveComponent: _resolveComponent, createVNode: _createVNode, openBlock: _openBlock, createElementBlock: _createElementBlock, createCommentVNode: _createCommentVNode, toDisplayString: _toDisplayString, renderList: _renderList, Fragment: _Fragment, createTextVNode: _createTextVNode, withCtx: _withCtx, createBlock: _createBlock, createElementVNode: _createElementVNode, withModifiers: _withModifiers, withKeys: _withKeys } = Vue
 
             return function render(_ctx, _cache) {
@@ -4615,11 +4615,12 @@
                                               outlined: "",
                                               autofocus: "",
                                               "data-assist-queued-text": "",
+                                              onPaste: _ctx.pasteQueued,
                                               onKeydown: [
                                                 _withKeys(_withModifiers($event => (_ctx.saveQueued(row)), ["exact","prevent"]), ["enter"]),
                                                 _withKeys(_withModifiers($event => (_ctx.editing = null), ["prevent","stop"]), ["esc"])
                                               ]
-                                            }, null, 8, ["modelValue", "onUpdate:modelValue", "onKeydown"]),
+                                            }, null, 8, ["modelValue", "onUpdate:modelValue", "onPaste", "onKeydown"]),
                                             _createElementVNode("div", { class: "row justify-end q-gutter-xs q-mt-xs" }, [
                                               _createVNode(_component_q_btn, {
                                                 flat: "",

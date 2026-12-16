@@ -51,6 +51,15 @@
           ],
           "summary": "Insurer connection",
           "body": ""
+        },
+        "facts": {
+          "status": [
+            " M service/acme/insurer/InsurerClient.js",
+            " M service/acme/insurer/InsurerServices.xml",
+            " M config/insurer.env"
+          ],
+          "alsoStaged": [],
+          "size": "3 files changed, 13 insertions(+), 6 deletions(-)"
         }
       }
     },

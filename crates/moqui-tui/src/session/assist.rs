@@ -203,7 +203,10 @@ impl Session {
                 let card = self.assist.thread.approvals[at].clone();
                 let mut lines = vec![card.summary.clone()];
                 if !card.auto.is_empty() {
-                    lines.extend(crate::layout::wrap(&format!("Auto-approve asks you: {}", card.auto), 72));
+                    lines.extend(crate::layout::wrap(
+                        &format!("Auto-approve asks you: {}", card.auto),
+                        72,
+                    ));
                 }
                 let plan = card.plan.as_ref().map(|plan| {
                     lines.push(plan.count());
@@ -670,10 +673,15 @@ impl Session {
     ) {
         // a decision carries the decider ticket while one holds, and is kept to send again should it be refused for
         // want of one (over `moqui tui --server`, plans/archive/LLM-A2A-Assist2.md AS18)
-        if matches!(call, "decide" | "allowOnce" | "submitted" | "returnHandoff") {
+        // likewise what turns on Auto-approve, and with a ticket a message and an answer are the user's own words there
+        let decides = matches!(call, "decide" | "allowOnce" | "submitted" | "returnHandoff")
+            || (matches!(call, "mode" | "turn") && parameters.get("mode").is_some_and(|mode| mode == plan::AUTO));
+        if decides || matches!(call, "turn" | "answer") {
             if let Some(ticket) = &self.assist.decider_ticket {
                 parameters.insert("deciderTicket".to_string(), ticket.clone());
             }
+        }
+        if decides {
             self.assist.decider_pending = Some((lane.to_string(), call.to_string(), parameters.clone()));
         }
         self.lanes.push(
@@ -769,7 +777,13 @@ impl Session {
             ("clientMessageId".to_string(), message_id.clone()),
             ("surface".to_string(), "tui".to_string()),
             ("state".to_string(), self.page_state()),
+            // written in the composer here, but for what was pasted into it
+            ("typed".to_string(), "true".to_string()),
         ]);
+        let pasted: Vec<String> = std::mem::take(&mut self.assist.pasted);
+        if !pasted.is_empty() {
+            params.insert("pasted".to_string(), serde_json::json!(pasted).to_string());
+        }
         // a mode chosen before the first message goes with it, and /plan's with its text
         let carried = self
             .assist
@@ -847,8 +861,10 @@ impl Session {
             Ok(value) => value,
             Err(error) => {
                 let call = lane.split(':').next().unwrap_or(lane);
-                if matches!(call, "decide" | "allowOnce" | "submitted" | "returnHandoff")
-                    && result_code.as_deref() == Some("decider_ticket")
+                if matches!(
+                    call,
+                    "decide" | "allowOnce" | "submitted" | "returnHandoff" | "mode" | "turn"
+                ) && result_code.as_deref() == Some("decider_ticket")
                 {
                     // the key this terminal signs in by is a program's: the user confirms who they are once
                     self.assist.decider_ticket = None;
@@ -899,9 +915,15 @@ impl Session {
             self.decider_confirmed(&value);
             return;
         }
-        if matches!(call, "decide" | "allowOnce" | "submitted" | "returnHandoff") {
-            let decided = self.assist.decider_pending.take();
-            self.plan_decided(lane, decided, &value);
+        if matches!(
+            call,
+            "decide" | "allowOnce" | "submitted" | "returnHandoff" | "mode" | "turn"
+        ) {
+            let own = self.assist.decider_pending.as_ref().is_some_and(|(of, ..)| of == lane);
+            let decided = if own { self.assist.decider_pending.take() } else { None };
+            if call == "decide" {
+                self.plan_decided(lane, decided, &value);
+            }
         }
         match call {
             "bootstrap" => {

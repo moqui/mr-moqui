@@ -66,6 +66,10 @@ fn asked(params: &Params, agent: &AgentDef) -> Result<Option<Mode>, DrawerError>
     }
     let mode = named(params)?;
     mode::choosable(agent, mode).map_err(DrawerError::invalid)?;
+    // it decides in the user's place, so only one who may decide turns it on: never a program by a key
+    if mode == Mode::Auto {
+        super::write::drawer_decider(params)?;
+    }
     Ok(Some(mode))
 }
 
