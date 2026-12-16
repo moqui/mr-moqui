@@ -188,6 +188,8 @@
         // owner: the host of a shadow root, which is covered whole for what is in it
         const visit = (el, owner) => {
             if (SKIPPED.includes(el.tagName) || el === layer || el.tagName === "OPTION") return;
+            // an icon's text is the name of its drawing, which the eye does not see between a name and its value
+            if (el.classList.contains("q-icon")) return;
             if (closed.has(el)) { text += REDACTED; return; }
             const css = getComputedStyle(el);
             if (css.display === "none") return;
