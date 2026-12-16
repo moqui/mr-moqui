@@ -610,6 +610,10 @@ impl Resolver {
                     .or_else(|| self.base_transition(&base, &reference.to_name, Method::Get))
             }),
             ToKind::TransitionAnchor => None,
+            ToKind::AgentTool => self.screen(&reference.to_scope).and_then(|base| {
+                let id = format!("agent-tool:{base}#{}", reference.to_name);
+                self.has(&id).then_some(id)
+            }),
             ToKind::Parameter => self.service_parameter(&reference.to_scope, "in", &reference.to_name),
             ToKind::Rest => {
                 let id = format!("rest:{}", reference.to_name);
@@ -1243,7 +1247,7 @@ impl Resolver {
                         names.push(target.rsplit_once(':').map_or(target, |(name, _)| name).to_string());
                     }
                 }
-                "form" | "anchor" => names.push(artifact.name.clone()),
+                "form" | "anchor" | "agent-tool" => names.push(artifact.name.clone()),
                 "script" | "data" | "skill" => names.push(artifact.name.clone()),
                 // a widget-template-include's location: `<file>#<template>`
                 "widget-template" => {

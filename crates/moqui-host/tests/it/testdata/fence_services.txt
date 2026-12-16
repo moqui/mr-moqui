@@ -1,7 +1,8 @@
 # The Rust services that fence_services.rs finds with no outside-effect and no read verb, a line for each file: judged
 # by its name, and by its code where the name left a doubt. A line of the first part has services whose code does act outside the database, or writes through what does, and
-# refuses that itself where it happens: the resource facade, mail, printing, git on the disk, HTTP, the terminals, SQL. What
+# refuses that itself where it happens: the resource facade, mail, printing, git on the disk, HTTP, the terminals, SQL, an open document. What
 # media and speech keep of a file they read is a cache of their own.
+org.moqui.calc.CalcServices: close#CalcDocument edit#CalcDocument export#CalcDocument open#CalcDocument refresh#CalcDocument revert#CalcDocument save#CalcDocument set#CalcProfile
 org.moqui.agent.RemoteAgentServices: deliver#ChatTurn store#AgentMcpServer store#AgentMcpServerTool store#AgentRemoteA2a store#AgentRemoteEndpoint test#AgentMcpServer test#AgentRemoteA2a
 org.moqui.call.SpeechServices: prepare#SpeechAudio speak#Text stream#Speech transcribe#Audio
 org.moqui.chat.ChatPushServices: queue#ReadClear run#ChatPush wake#ChatPush
@@ -40,7 +41,6 @@ org.moqui.agent.AssistServices: call#Drawer
 org.moqui.agent.LocalModelServices: bind#LocalModel confirm#LocalModelScript create#LocalModelAgentModel
 org.moqui.agent.McpOAuthServices: clean#McpOAuth decide#Authorize delete#McpOAuthClient revoke#McpOAuthGrant show#Authorize
 org.moqui.agent.PresenterServices: ask#Presenter cancel#PresenterRequest decide#PresenterAsk drop#PresenterRequest grant#PresenterDirector legLeft#Presenter pause#PresenterSession raise#PresenterCap rebound#Presenter request#Presenter resume#PresenterSession revoke#PresenterDirector signIn#Presenter stageFreed#Presenter stageLost#Presenter update#PresenterSession
-org.moqui.calc.CalcServices: close#CalcDocument edit#CalcDocument export#CalcDocument open#CalcDocument refresh#CalcDocument revert#CalcDocument save#CalcDocument set#CalcProfile
 org.moqui.call.CallCaptionServices: hear#CallAssist transcribe#CaptionAudio
 org.moqui.call.CallServices: make#IceServers
 org.moqui.call.CallTranscriptServices: drain#FileTranscripts drain#RecordingTranscripts

@@ -47,7 +47,7 @@ mod widget;
 
 pub(crate) use engine::{
     engine_counters, engine_memory, eval_condition, eval_map, eval_text, eval_value, heap_at_max, heap_line, is_lent,
-    release_idle, run_actions, run_script, stats, thread_heap_peaks, Outcome, PreviewRuntime,
+    release_idle, run_actions, run_actions_value, run_script, stats, thread_heap_peaks, Outcome, PreviewRuntime,
 };
 
 #[cfg(test)]

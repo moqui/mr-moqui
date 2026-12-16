@@ -192,6 +192,52 @@ fn screens_transitions_forms_anchors_and_links() {
     );
 }
 
+/// A screen's tools for agents: each an artifact of the screen with the services and entities it names, and an include
+/// names the tool it takes.
+#[test]
+fn agent_tools_and_the_tools_they_include() {
+    let shared = "component://example/screen/Shared.xml";
+    let location = "component://example/screen/Board.xml";
+    let mut files = vec![
+        read(
+            ArtifactKind::Screen,
+            shared,
+            r#"<screen><agent-tool name="board_read" title="Read it"><actions>
+                <entity-find-one entity-name="moqui.example.Example" value-field="example"/></actions></agent-tool></screen>"#,
+        ),
+        read(
+            ArtifactKind::Screen,
+            location,
+            &format!(
+                r#"<screen><agent-tool-include name="board_read" location="{shared}"/>
+                <agent-tool name="board_save"><in-parameters><parameter name="a"/></in-parameters><service-call name="a.b.C.save#Board"/></agent-tool></screen>"#
+            ),
+        ),
+    ];
+    assert_eq!(
+        ids(&files[1]),
+        [
+            format!("screen:{location}"),
+            format!("agent-tool:{location}#board_read"),
+            format!("agent-tool:{location}#board_save"),
+        ]
+    );
+    assert!(files[1]
+        .refs
+        .iter()
+        .any(|row| row.from == format!("agent-tool:{location}#board_save") && row.to_name == "a.b.C.save#Board"));
+    assert!(files[0]
+        .refs
+        .iter()
+        .any(|row| row.from == format!("agent-tool:{shared}#board_read") && row.to_name == "moqui.example.Example"));
+    resolve_together(&mut files);
+    let id = format!("agent-tool:{shared}#board_read");
+    assert_eq!(
+        targets(&files[1], ToKind::AgentTool),
+        [("board_read", Some(id.as_str()))]
+    );
+}
+
 #[test]
 fn screen_extend_names_its_base_and_anchors() {
     let text = r#"<screen-extend>

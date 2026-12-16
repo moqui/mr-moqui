@@ -3,6 +3,10 @@
 <screen default-menu-title="Orders">
     <parameter name="statusId"/>
     <transition name="createOrder"><service-call name="shop.OrderServices.create#Order"/><default-response url="."/></transition>
+    <agent-tool name="orders_add" title="Add an order">
+        <description>Create an order of the shop.</description>
+        <service-call name="shop.OrderServices.create#Order"/>
+    </agent-tool>
     <actions>
         <entity-find entity-name="shop.order.ShopOrder" list="orderList"><econdition field-name="statusId" ignore-if-empty="true"/></entity-find>
     </actions>

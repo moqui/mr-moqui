@@ -46,7 +46,7 @@ const DEPTH: u32 = 4;
 const OF_EVERY_PAGE: usize = 3;
 
 /// Children of a screen that a render of it does not run.
-const NOT_RENDERED: [&str; 8] = [
+const NOT_RENDERED: [&str; 11] = [
     "transition",
     "transition-include",
     "subscreens",
@@ -55,6 +55,9 @@ const NOT_RENDERED: [&str; 8] = [
     "shell-providers",
     "parameter",
     "client-library",
+    "agent-skill",
+    "agent-tool",
+    "agent-tool-include",
 ];
 /// Elements that write, run what is not known, or put something in the page that is not the framework's.
 const WRITES: [&str; 13] = [

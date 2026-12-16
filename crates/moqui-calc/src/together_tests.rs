@@ -196,13 +196,13 @@ fn an_edit_and_a_save_follow_the_log_under_its_lock_and_evaluate_once_after_it()
         json!({"op": "input", "sheet": 1, "row": 1, "column": 1, "value": "=SUM(Orders[amount])"}),
         json!({"op": "input", "sheet": 1, "row": 2, "column": 1, "value": "=A1*2"}),
     ];
-    assert_eq!(edit(&facade, &mut lock(&west), "ann", &summary).unwrap().seq, 1);
+    assert_eq!(edit(&facade, &mut lock(&west), "ann", &summary, false).unwrap().seq, 1);
     assert_eq!(value(&west, 2), "120");
 
     // Otto's edit follows Ann's row and applies his own under the lock, then the room evaluates both, once
     let before = lock(&east).evaluations();
     let otto = [json!({"op": "input", "sheet": 1, "row": 3, "column": 1, "value": "=A2+1"})];
-    let edited = edit(&facade, &mut lock(&east), "otto", &otto).unwrap();
+    let edited = edit(&facade, &mut lock(&east), "otto", &otto, false).unwrap();
     assert_eq!((edited.seq, edited.kind), (2, log::EDIT));
     assert_eq!(
         lock(&east).evaluations(),
@@ -216,9 +216,9 @@ fn an_edit_and_a_save_follow_the_log_under_its_lock_and_evaluate_once_after_it()
         ("300".into(), "600".into(), "601".into())
     );
     // and his undo takes back his own edit with what the room took before it, the summary kept
-    edit(&facade, &mut lock(&east), "otto", &[json!({"op": "undo"})]).unwrap();
+    edit(&facade, &mut lock(&east), "otto", &[json!({"op": "undo"})], false).unwrap();
     assert_eq!((value(&east, 2), value(&east, 3)), ("600".into(), String::new()));
-    edit(&facade, &mut lock(&east), "otto", &[json!({"op": "redo"})]).unwrap();
+    edit(&facade, &mut lock(&east), "otto", &[json!({"op": "redo"})], false).unwrap();
 
     // a save follows Otto's rows with evaluation paused: no evaluation while the log is locked, one after
     let before = lock(&west).evaluations();
@@ -247,8 +247,8 @@ fn an_edit_and_a_save_follow_the_log_under_its_lock_and_evaluate_once_after_it()
 
     // values only, the row followed and the edit: the one evaluation's changed areas hold both
     let input = |row: i32, value: &str| [json!({"op": "input", "sheet": 1, "row": row, "column": 1, "value": value})];
-    edit(&facade, &mut lock(&west), "ann", &input(4, "5")).unwrap();
-    edit(&facade, &mut lock(&east), "otto", &input(5, "6")).unwrap();
+    edit(&facade, &mut lock(&west), "ann", &input(4, "5"), false).unwrap();
+    edit(&facade, &mut lock(&east), "otto", &input(5, "6"), false).unwrap();
     let changed: Vec<Area> = lock(&east)
         .changed()
         .expect("value edits say what they changed")
@@ -275,14 +275,14 @@ fn borders_merges_and_rules_go_through_the_log_and_their_undo_reaches_every_room
         json!({"op": "renameSheet", "sheet": 1, "name": "Summary"}),
         json!({"op": "paste", "sheet": 1, "row": 1, "column": 1, "rows": [["Total", "=SUM(Orders[amount])"], ["Note"]]}),
     ];
-    edit(&facade, &mut lock(&west), "ann", &summary).unwrap();
+    edit(&facade, &mut lock(&west), "ann", &summary, false).unwrap();
     let formats = [
         json!({"op": "border", "sheet": 1, "row": 1, "column": 1, "width": 2, "height": 1, "kind": "outer", "style": "medium"}),
         json!({"op": "merge", "sheet": 1, "row": 2, "column": 1, "width": 2, "height": 1}),
         json!({"op": "addRule", "sheet": 1, "range": "B1", "rule": {"type": "CellIs", "operator": "GreaterThan",
             "formula": "100", "format": {"fill": {"color": "#FFC7CE"}}, "stop_if_true": false}}),
     ];
-    let edited = edit(&facade, &mut lock(&west), "ann", &formats).unwrap();
+    let edited = edit(&facade, &mut lock(&west), "ann", &formats, false).unwrap();
     assert!(edited.refused.is_none());
     assert!(catch_up(&facade, &mut lock(&east)).unwrap());
     let fill = |room: &SharedRoom| {
@@ -304,7 +304,7 @@ fn borders_merges_and_rules_go_through_the_log_and_their_undo_reaches_every_room
     assert!(written.contains("\"merge\"") && !written.contains("300") && !written.contains("customer"));
 
     // Ann's undo takes all three back, in her room and in Otto's
-    edit(&facade, &mut lock(&west), "ann", &[json!({"op": "undo"})]).unwrap();
+    edit(&facade, &mut lock(&west), "ann", &[json!({"op": "undo"})], false).unwrap();
     assert!(catch_up(&facade, &mut lock(&east)).unwrap());
     for room in [&west, &east] {
         let room = lock(room);
@@ -338,7 +338,7 @@ fn an_edit_of_a_formula_over_a_data_sheet_is_logged_with_its_table_and_read_over
         json!({"op": "renameSheet", "sheet": 1, "name": "Summary"}),
         json!({"op": "input", "sheet": 1, "row": 1, "column": 1, "value": "=SUM(Orders[amount])"}),
     ];
-    edit(&facade, &mut lock(&west), "ann", &summary).unwrap();
+    edit(&facade, &mut lock(&west), "ann", &summary, false).unwrap();
     // what the formula bar shows, though the engine keeps west's three rows
     assert_eq!(lock(&west).cell_content(1, 1, 1).unwrap(), "=SUM(Orders[amount])");
     // Ann edits it as a client that showed the engine's cells would send it, and pastes one more over west's cells
@@ -348,7 +348,7 @@ fn an_edit_of_a_formula_over_a_data_sheet_is_logged_with_its_table_and_read_over
             "=MAX(Orders!$B$2:$B$4)", "=MAX(Orders!B2:B4)", "=SUM(Orders!$B$2:$B$6)", "=Orders!$B$2",
         ]]}),
     ];
-    edit(&facade, &mut lock(&west), "ann", &edits).unwrap();
+    edit(&facade, &mut lock(&west), "ann", &edits, false).unwrap();
     let logged = serde_json::to_string(&log::rows_after(&facade, "doc-1", 1).unwrap()[0].ops).unwrap();
     assert!(
         logged.contains("=SUM(Orders[amount])*2") && logged.contains("=MAX(Orders[amount])"),
@@ -384,8 +384,8 @@ fn an_edit_of_a_formula_over_a_data_sheet_is_logged_with_its_table_and_read_over
     );
 
     // undone and redone: the redo is logged with the table too, and east still reads its own rows
-    edit(&facade, &mut lock(&west), "ann", &[json!({"op": "undo"})]).unwrap();
-    edit(&facade, &mut lock(&west), "ann", &[json!({"op": "redo"})]).unwrap();
+    edit(&facade, &mut lock(&west), "ann", &[json!({"op": "undo"})], false).unwrap();
+    edit(&facade, &mut lock(&west), "ann", &[json!({"op": "redo"})], false).unwrap();
     let rows = log::rows_after(&facade, "doc-1", 3).unwrap();
     assert_eq!(rows[0].kind, log::REDO);
     assert!(serde_json::to_string(&rows[0].ops)
@@ -405,8 +405,8 @@ fn an_undo_of_a_rule_deleted_since_passes_it_by_and_the_stack_goes_on() {
     let east = scope_room(&rooms, "otto", "east", orders(&[100.0, 200.0], "East"));
     let rule = json!({"op": "addRule", "sheet": 1, "range": "A1:A3", "rule": {"type": "CellIs", "operator": "GreaterThan",
         "formula": "1", "format": {"fill": {"color": "#FFC7CE"}}, "stop_if_true": false}});
-    edit(&facade, &mut lock(&west), "ann", &[json!({"op": "addSheet"})]).unwrap();
-    edit(&facade, &mut lock(&west), "ann", &[rule]).unwrap();
+    edit(&facade, &mut lock(&west), "ann", &[json!({"op": "addSheet"})], false).unwrap();
+    edit(&facade, &mut lock(&west), "ann", &[rule], false).unwrap();
     // Otto deletes Ann's rule, named by what his view shows of it
     catch_up(&facade, &mut lock(&east)).unwrap();
     let shown = lock(&east).rules_view(1)[0].clone();
@@ -416,9 +416,10 @@ fn an_undo_of_a_rule_deleted_since_passes_it_by_and_the_stack_goes_on() {
         &mut lock(&east),
         "otto",
         &[json!({"op": "deleteRule", "sheet": 1, "index": 0, "expect": expect})],
+        false,
     )
     .unwrap();
-    let undone = edit(&facade, &mut lock(&west), "ann", &[json!({"op": "undo"})]).unwrap();
+    let undone = edit(&facade, &mut lock(&west), "ann", &[json!({"op": "undo"})], false).unwrap();
     assert_eq!((undone.seq, undone.kind), (4, log::UNDO), "written as usual");
     assert_eq!(lock(&west).take_rules_passed(), 1);
     catch_up(&facade, &mut lock(&east)).unwrap();
@@ -429,7 +430,7 @@ fn an_undo_of_a_rule_deleted_since_passes_it_by_and_the_stack_goes_on() {
     );
     assert_eq!(lock(&east).seq, 4);
     // Ann's next undo takes back her sheet, in both rooms
-    edit(&facade, &mut lock(&west), "ann", &[json!({"op": "undo"})]).unwrap();
+    edit(&facade, &mut lock(&west), "ann", &[json!({"op": "undo"})], false).unwrap();
     catch_up(&facade, &mut lock(&east)).unwrap();
     for room in [&west, &east] {
         assert_eq!(lock(room).model().workbook.worksheets.len(), 1);
@@ -458,6 +459,7 @@ fn a_room_opened_after_a_save_follows_rule_edits_and_their_undo_by_its_own_ids()
             rule("A1:A3", "#FFC7CE"),
             rule("B1:B3", "#C8E6C9"),
         ],
+        false,
     )
     .unwrap();
     save(&facade, &mut lock(&west), "ann", |_, version| {
@@ -499,17 +501,17 @@ fn a_room_opened_after_a_save_follows_rule_edits_and_their_undo_by_its_own_ids()
         "rule": {"type": "CellIs", "operator": "GreaterThan", "formula": "1", "format": {"fill": {"color": fill}}, "stop_if_true": false}})
     };
     let blue = change(shown(&east, 1), "#BBDEFB");
-    edit(&facade, &mut lock(&east), "otto", &[blue]).unwrap();
-    edit(&facade, &mut lock(&east), "otto", &[json!({"op": "undo"})]).unwrap();
-    edit(&facade, &mut lock(&west), "ann", &[rule("C1:C3", "#FFE0B2")]).unwrap();
+    edit(&facade, &mut lock(&east), "otto", &[blue], false).unwrap();
+    edit(&facade, &mut lock(&east), "otto", &[json!({"op": "undo"})], false).unwrap();
+    edit(&facade, &mut lock(&west), "ann", &[rule("C1:C3", "#FFE0B2")], false).unwrap();
     catch_up(&facade, &mut lock(&east)).unwrap();
     let mut third = change(shown(&east, 2), "#E1BEE7");
     third["index"] = json!(2);
     third["range"] = json!("C1:C3");
-    edit(&facade, &mut lock(&east), "otto", &[third]).unwrap();
-    edit(&facade, &mut lock(&west), "ann", &[json!({"op": "undo"})]).unwrap();
+    edit(&facade, &mut lock(&east), "otto", &[third], false).unwrap();
+    edit(&facade, &mut lock(&west), "ann", &[json!({"op": "undo"})], false).unwrap();
     assert_eq!(lock(&west).take_rules_passed(), 1);
-    edit(&facade, &mut lock(&west), "ann", &[json!({"op": "redo"})]).unwrap();
+    edit(&facade, &mut lock(&west), "ann", &[json!({"op": "redo"})], false).unwrap();
     for room in [&east, &north] {
         catch_up(&facade, &mut lock(room)).unwrap();
     }
@@ -568,4 +570,118 @@ fn a_place_is_four_numbers() {
         place,
         serde_json::json!({"row": 2, "column": 3, "width": 4, "height": 5})
     );
+}
+
+/// A sheet's edit is in memory first: an agent's read and a preview change neither a saved document's room nor one not
+/// saved yet, and a tool of the document changes that one alone.
+#[test]
+fn a_fence_refuses_an_edit_before_the_room_is_changed() {
+    let (_ctx, facade) = log_context();
+    let rooms = Rooms::default();
+    let shared = scope_room(&rooms, "ann", "west", orders(&[10.0], "West"));
+    let scratch = scope_room(&rooms, "otto", "east", orders(&[10.0], "East"));
+    {
+        let mut scratch = lock(&scratch);
+        scratch.shared = false;
+        scratch.definition_id = None;
+    }
+    let names = |room: &SharedRoom| {
+        let room = lock(room);
+        room.live_names()
+            .into_iter()
+            .map(|(field, id)| (field, id.to_string()))
+            .collect::<Vec<_>>()
+    };
+    let (shared_names, scratch_names) = (names(&shared), names(&scratch));
+    assert_eq!((shared_names.len(), scratch_names.len()), (2, 1));
+    let add = [json!({"op": "addSheet"})];
+    let sheets = |room: &SharedRoom| lock(room).model().workbook.worksheets.len();
+    for guard in [fence::enter as fn(&'static str) -> fence::FenceGuard, fence::enter_sim] {
+        let guard = guard("a test");
+        for refused in [
+            edit(&facade, &mut lock(&shared), "ann", &add, false).err().unwrap(),
+            lock(&scratch).edit("otto", &add, false).unwrap_err(),
+        ] {
+            assert!(fence::is_fence_error(&moqui_lib::error::Error::new(refused.message())));
+        }
+        assert_eq!(guard.violations().len(), 2);
+    }
+    for (field, id) in &shared_names {
+        let tool = fence::enter_document("sheet_edit", fence::Document::new(*field, id));
+        edit(&facade, &mut lock(&shared), "ann", &add, false).unwrap();
+        assert_eq!(tool.violations(), vec![], "its log is written too");
+        assert!(lock(&scratch).edit("otto", &add, false).is_err(), "another document");
+    }
+    assert_eq!((sheets(&shared), sheets(&scratch)), (3, 1));
+    let _tool = fence::enter_document(
+        "sheet_edit",
+        fence::Document::new(scratch_names[0].0, &scratch_names[0].1),
+    );
+    lock(&scratch).edit("otto", &add, false).unwrap();
+    assert_eq!(sheets(&scratch), 2);
+}
+
+/// An edit of all or nothing that is refused part way leaves the room and the log as they were, in a saved document's room
+/// and a scratch one, and says that nothing live was changed; without it the edits before the refused one stay.
+#[test]
+fn an_edit_of_all_or_nothing_leaves_nothing_of_a_refused_one() {
+    let (_ctx, facade) = log_context();
+    let rooms = Rooms::default();
+    let shared = scope_room(&rooms, "ann", "west", orders(&[10.0], "West"));
+    let scratch = scope_room(&rooms, "otto", "east", orders(&[10.0], "East"));
+    {
+        let mut scratch = lock(&scratch);
+        scratch.shared = false;
+        scratch.definition_id = None;
+    }
+    let first = [
+        json!({"op": "addSheet"}),
+        json!({"op": "input", "sheet": 1, "row": 1, "column": 1, "value": "kept"}),
+    ];
+    // the second sheet is there, the ninth is not
+    let refused = [
+        json!({"op": "input", "sheet": 1, "row": 1, "column": 1, "value": "lost"}),
+        json!({"op": "addSheet"}),
+        json!({"op": "input", "sheet": 9, "row": 1, "column": 1, "value": "x"}),
+    ];
+    let state = |room: &SharedRoom| {
+        let room = lock(room);
+        let text = room.model().get_formatted_cell_value(1, 1, 1).unwrap();
+        (room.model().workbook.worksheets.len(), text)
+    };
+    let kept = (2, "kept".to_string());
+    edit(&facade, &mut lock(&shared), "ann", &first, true).unwrap();
+    lock(&scratch).edit("otto", &first, true).unwrap();
+    let before = (lock(&shared).seq, fence::live_changes());
+    let edited = edit(&facade, &mut lock(&shared), "ann", &refused, true).unwrap();
+    assert!(edited.refused.is_some());
+    assert!(lock(&scratch).edit("otto", &refused, true).is_err());
+    assert_eq!((state(&shared), state(&scratch)), (kept.clone(), kept));
+    assert_eq!((lock(&shared).seq, fence::live_changes()), before);
+    edit(&facade, &mut lock(&shared), "ann", &refused, false).unwrap();
+    assert_eq!(state(&shared), (3, "lost".to_string()));
+    assert!(fence::live_changes() > before.1);
+}
+
+/// The rows a sim reads are its overlay's: they do not come into a room others have open, whatever asked for them
+/// (`get#CalcFrame` of old data, a refresh).
+#[test]
+fn a_sims_rows_do_not_come_into_a_room() {
+    use moqui_core::entity::cache::{enter_sim, exit_sim};
+    let (_ctx, facade) = log_context();
+    let rooms = Rooms::default();
+    let room = scope_room(&rooms, "ann", "west", orders(&[10.0], "West"));
+    let value = |room: &SharedRoom| lock(room).model().get_formatted_cell_value(0, 2, 2).unwrap();
+    let before = value(&room);
+    facade.set_sim_transactions(Some(moqui_core::testing::open().default_transactions().unwrap()));
+    enter_sim(&facade).unwrap();
+    {
+        let _fence = fence::enter_sim("a preview");
+        let refused = lock(&room).refresh(vec![orders(&[99.0], "West")]).unwrap_err();
+        assert!(refused.message().contains(fence::FENCE_ERROR), "{refused:?}");
+    }
+    exit_sim(&facade).unwrap();
+    assert_eq!(value(&room), before);
+    lock(&room).refresh(vec![orders(&[99.0], "West")]).unwrap();
+    assert_ne!(value(&room), before);
 }

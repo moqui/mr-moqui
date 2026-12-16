@@ -434,6 +434,14 @@ pub(super) fn eval_script_text(script: &ScriptText) -> Result<(), Error> {
     })
 }
 
+/// [`eval_script_text`], and the value the script ends with: a generated actions script is one call, whose value is what
+/// the actions returned.
+pub(super) fn eval_script_text_value(script: &ScriptText) -> Result<Value, Error> {
+    crate::script::engine::run_hashed(EntryKind::Actions, script.text(), script.hash(), |source, hash, _| {
+        crate::script::oxide::run_actions_value(source, hash, script.file_name())
+    })
+}
+
 /// Evaluate a JavaScript expression to a host value.
 ///
 /// # Errors

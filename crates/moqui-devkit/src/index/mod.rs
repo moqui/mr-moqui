@@ -259,8 +259,8 @@ fn canonical(path: &Path) -> PathBuf {
 /// and a REST method's service. 10 a view's member-relationships. 11 a script reference's column. 12 HEMP
 /// (plans/Dev-HEMP.md §3.5): a component's `hemp/` files and boards with their items and links, the exact reference
 /// targets (`id`, `hemp`), tags in the XML files and by a line scan in Rust, `.qvue` and client JavaScript, and an
-/// activity's summary cut to the column.
-pub const EXTRACT_VERSION: u32 = 12;
+/// activity's summary cut to the column. 13 a screen's tools for agents and their includes.
+pub const EXTRACT_VERSION: u32 = 13;
 
 /// A short hash of a file's text: whether it changed since it was read.
 #[must_use]
@@ -1035,7 +1035,7 @@ fn kind_order(kind: &str) -> u8 {
         "entity" | "view-entity" => 0,
         "service" => 1,
         "screen" => 2,
-        "transition" | "form" => 3,
+        "transition" | "form" | "agent-tool" => 3,
         "field" | "relationship" | "index" | "view-member" | "form-field" => 5,
         "anchor" => 6,
         // a parameter's short name is a field's too often (`orderId`): it comes after every other kind but records
