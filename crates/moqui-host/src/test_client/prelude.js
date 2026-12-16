@@ -611,6 +611,13 @@
         }
         toString() { return this.desc; }
     }
+    const emulationOptions = (o) => ({
+        colorScheme: o.colorScheme == null ? null : String(o.colorScheme),
+        reducedMotion: o.reducedMotion == null ? null : String(o.reducedMotion),
+        javaScript: o.javaScript == null ? null : !!o.javaScript,
+        device: o.device, cpuThrottle: o.cpuThrottle, network: o.network,
+    });
+
     class Page {
         constructor(id) {
             this.id = id;
@@ -627,6 +634,7 @@
         goto(path, opts) { return this._host("page.goto", { path: String(path), timeout: timeoutOf(options(opts)) }); }
         // Offline only: the document at https://moqui.test/, so /js, /css and /libs resolve on that origin.
         setContent(html) { return this._host("page.setContent", { html: html == null ? "" : String(html) }); }
+        addInitScript(source) { return this._host("page.addInitScript", { source: String(source) }); }
         // A path on the page's origin, or { content } for an inline script. A path waits until the script loads.
         addScript(pathOrContent) {
             const arg = pathOrContent && typeof pathOrContent === "object" ? { content: String(pathOrContent.content ?? "") }
@@ -692,26 +700,19 @@
             this._host("page.allowProblems", { re: re.source, flags: re.flags });
         }
         setViewport(width, height) { this._host("page.setViewport", { width: Number(width), height: Number(height) }); }
-        // { colorScheme, reducedMotion, javaScript }: what is named changes, the rest stays.
         setEmulation(opts) {
-            const o = options(opts);
-            this._host("page.setEmulation", { colorScheme: o.colorScheme == null ? null : String(o.colorScheme),
-                reducedMotion: o.reducedMotion == null ? null : String(o.reducedMotion),
-                javaScript: o.javaScript == null ? null : !!o.javaScript });
+            this._host("page.setEmulation", emulationOptions(options(opts)));
         }
         close() { this._host("page.close"); }
     }
     define("browser", Object.freeze({
-        // { user, password, viewport: { width, height }, colorScheme, reducedMotion, javaScript, timeout,
-        // problems: { warnings } }; with user, the page signs in through the form at /Login (before javaScript: false
+        // With user, the page signs in through the form at /Login (before javaScript: false
         // turns the page's scripts off).
         newPage(opts) {
             const o = options(opts);
             const opened = host("browser.newPage", { user: o.user == null ? null : String(o.user),
                 password: o.password == null ? null : String(o.password), viewport: o.viewport || null,
-                colorScheme: o.colorScheme == null ? null : String(o.colorScheme),
-                reducedMotion: o.reducedMotion == null ? null : String(o.reducedMotion),
-                javaScript: o.javaScript == null ? null : !!o.javaScript, timeout: timeoutOf(o),
+                ...emulationOptions(o), timeout: timeoutOf(o),
                 captureThisTab: !!o.captureThisTab, problems: o.problems || null, feature: __moquiTest.caseName || null });
             if (opened.skipped) skip(`no browser: ${opened.skipped}`);
             return new Page(opened.id);
@@ -738,6 +739,11 @@
             return all.filter((path) => { re.lastIndex = 0; return re.test(path); });
         },
         read(path) { return host("files.read", { path: String(path) }); }
+    }));
+
+    define("output", Object.freeze({
+        dir: config.outputDir,
+        write(name, value) { return host("output.write", { name, value }); }
     }));
 
     define("sleep", (ms) => { host("sleep", { ms: Number(ms) || 0 }); });
