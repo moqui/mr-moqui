@@ -828,9 +828,20 @@ impl Qwen4 {
             let free = crate::device::gpu_memory(device).and_then(|m| m.available_bytes);
             free.ok_or_else(|| Error::Device("the GPU's free memory is not known".to_string()))
         };
+        let on = |l: &Layer| matches!(l.moe.experts, Experts::Stacked { on_cpu: false, .. });
+        // nothing moves for room there is not
+        let there = self.layers.iter().filter(|l| on(l) && l.device.same_device(device));
+        let most = free()? + there.map(|l| l.moe.experts.bytes()).sum::<u64>();
+        if most < need {
+            let gib = |b: u64| b as f64 / (1u64 << 30) as f64;
+            return Err(Error::Device(format!(
+                "an image needs {:.1} GB of the GPU, which would have {:.1} with all the experts in RAM",
+                gib(need),
+                gib(most)
+            )));
+        }
         let mut moved = 0;
         while free()? < need {
-            let on = |l: &Layer| matches!(l.moe.experts, Experts::Stacked { on_cpu: false, .. });
             let next = self
                 .layers
                 .iter()
