@@ -29,6 +29,10 @@ use rusqlite::{params, Connection, OptionalExtension};
 const HEADER: &str = "mantle.account.payment.Payment";
 const SIDE: &str = "mantle.account.payment.PaymentOrganization";
 pub(super) const LEG: &str = "mantle.account.payment.PaymentLeg";
+const RESPONSE: &str = "mantle.account.method.PaymentGatewayResponse";
+/// The movements of a shared payment, one for each capture its gateway made (`java-payments`, orders.rs `Routed`).
+pub(super) const CAPTURE_OUT: &str = "capture_leg_out";
+pub(super) const CAPTURE_IN: &str = "capture_leg_in";
 const POST: &str = "mantle.ledger.transaction.AcctgTrans";
 const OUT: &str = "outgoing";
 const IN: &str = "incoming";
@@ -43,6 +47,8 @@ pub(super) fn prepare() -> (Vec<Mapping>, impl Mapper) {
         "acctg_trans_type_enum_id organization_party_id description transaction_date is_posted posted_date scheduled_posting_date gl_journal_id gl_fiscal_type_enum_id voucher_ref voucher_date group_status_id amount_uom_id local_currency_uom_id original_currency_uom_id asset_id asset_issuance_id asset_receipt_id physical_inventory_id other_party_id invoice_id payment_id payment_application_id to_invoice_id to_payment_id fin_account_trans_id shipment_id work_effort_id their_acctg_trans_id reversed_by_acctg_trans_id reverse_of_acctg_trans_id last_updated_stamp");
     let entry=table("acctg_trans_entry","acctg_trans_id acctg_trans_entry_seq_id",
         "debit_credit_flag amount local_currency_amount original_currency_amount description voucher_ref gl_account_type_enum_id gl_account_id due_date reconcile_status_id settlement_term_id is_summary product_id external_product_id asset_id invoice_item_seq_id last_updated_stamp");
+    let response=table("payment_gateway_response","payment_gateway_response_id",
+        "payment_gateway_config_id payment_operation_enum_id payment_id payment_method_id fin_account_id amount amount_uom_id reference_num alt_reference sub_reference approval_code response_code reason_code reason_message avs_result cv_result score_result transaction_date transaction_status result_success result_declined result_error result_nsf result_bad_expire result_bad_card_number last_updated_stamp");
     let statement=table("payment_method_trans","payment_method_id fit_id",
         "trans_type trans_code posted_date trans_amount trans_name trans_memo check_number ref_number payment_id acctg_trans_id acctg_trans_entry_seq_id no_reconcile last_updated_stamp");
     let mappings = [
@@ -55,6 +61,7 @@ pub(super) fn prepare() -> (Vec<Mapping>, impl Mapper) {
             "primary",
             application,
         ),
+        ("payment_gateway_response", RESPONSE, "primary", response.clone()),
         ("acctg_trans", POST, "primary", post.clone()),
         ("acctg_trans_links", POST, "reversals", post),
         (
@@ -65,6 +72,8 @@ pub(super) fn prepare() -> (Vec<Mapping>, impl Mapper) {
         ),
         ("leg_out", LEG, OUT, payment.clone()),
         ("leg_in", LEG, IN, payment),
+        (CAPTURE_OUT, LEG, OUT, response.clone()),
+        (CAPTURE_IN, LEG, IN, response),
         (
             "payment_method_trans",
             "mantle.account.method.PaymentMethodTrans",
@@ -93,7 +102,7 @@ pub(super) fn evidence() -> Vec<Table> {
         table("acctg_trans","acctg_trans_id","organization_party_id payment_id payment_application_id invoice_id to_payment_id to_invoice_id acctg_trans_type_enum_id reversed_by_acctg_trans_id reverse_of_acctg_trans_id"),
     ]
 }
-fn dependency(j: &Journal, name: &str, id: &Value) -> Result<Option<Outcome>, Error> {
+pub(super) fn dependency(j: &Journal, name: &str, id: &Value) -> Result<Option<Outcome>, Error> {
     if id.is_null() || j.resolve(name, std::slice::from_ref(id))?.is_some() {
         return Ok(None);
     }
@@ -241,7 +250,8 @@ fn resolve(conn: &Connection, row: &ValueMap) -> Result<Result<Books, &'static s
     }))
 }
 
-fn project_payment(m: &Mapping, source: &ValueMap, j: &Journal) -> Result<Outcome, Error> {
+/// A payment's header, one of its books, or one of its legs, by the mapping's entity and role.
+pub(super) fn project_payment(m: &Mapping, source: &ValueMap, j: &Journal) -> Result<Outcome, Error> {
     let id = &source["payment_id"];
     if m.entity != HEADER {
         if let Some(blocked) = dependency(j, "payment", id)? {
@@ -328,7 +338,78 @@ fn project_payment(m: &Mapping, source: &ValueMap, j: &Journal) -> Result<Outcom
     Ok(Outcome::Write { key: vec![leg], row })
 }
 
-fn statement(j: &Journal, source: &ValueMap, row: &mut ValueMap) -> Result<Option<Outcome>, Error> {
+/// Whether a transaction is one of no settlement: none of its invoice, payment or application references. `java-ledger`
+/// imports those, `java-payments` the others. It must be in `d1_acctg_trans`.
+pub(super) fn outside(conn: &Connection, acctg_trans_id: &str) -> Result<bool, Error> {
+    conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM d1_acctg_trans WHERE acctg_trans_id=? AND payment_id IS NULL
+        AND payment_application_id IS NULL AND invoice_id IS NULL AND to_invoice_id IS NULL AND to_payment_id IS NULL)",
+        [acctg_trans_id],
+        |r| r.get::<_, bool>(0),
+    )
+    .map_err(db)
+}
+
+/// The second pass of a reversed transaction: its links to the transaction it reverses or that reverses it, once both
+/// are written and the other names it back. `None` when the links can be written; `reversal_outside_set` when the other
+/// is imported by the other ledger set.
+pub(super) fn reversal(j: &Journal, source: &ValueMap) -> Result<Option<Outcome>, Error> {
+    let own = field(source, "acctg_trans_id").unwrap_or_default();
+    let mut linked = false;
+    for (key, sql) in [
+        (
+            "reversed_by_acctg_trans_id",
+            "SELECT reverse_of_acctg_trans_id FROM d1_acctg_trans
+          WHERE acctg_trans_id=? AND organization_party_id=?",
+        ),
+        (
+            "reverse_of_acctg_trans_id",
+            "SELECT reversed_by_acctg_trans_id FROM d1_acctg_trans
+          WHERE acctg_trans_id=? AND organization_party_id=?",
+        ),
+    ] {
+        if let Some(other) = field(source, key) {
+            linked = true;
+            let known = j
+                .conn
+                .query_row(
+                    "SELECT EXISTS(SELECT 1 FROM d1_acctg_trans WHERE acctg_trans_id=?)",
+                    [other],
+                    |r| r.get::<_, bool>(0),
+                )
+                .map_err(db)?;
+            if !known {
+                return Ok(Some(Outcome::Failed("reversal_conflict")));
+            }
+            // the other is another set's, java-payments' or java-ledger's, and never comes to this journal
+            if outside(&j.conn, other)? != outside(&j.conn, own)? {
+                return Ok(Some(Outcome::Failed("reversal_outside_set")));
+            }
+            // a transaction that failed keeps its links waiting with it
+            if let Some(blocked) = dependency(j, "acctg_trans", &source["acctg_trans_id"])? {
+                return Ok(Some(blocked));
+            }
+            if let Some(blocked) = dependency(j, "acctg_trans", &source[key])? {
+                return Ok(Some(blocked));
+            }
+            let back = j
+                .conn
+                .query_row(sql, params![other, field(source, "organization_party_id")], |r| {
+                    r.get::<_, Option<String>>(0)
+                })
+                .optional()
+                .map_err(db)?
+                .flatten();
+            if back.as_deref() != field(source, "acctg_trans_id") || Some(other) == back.as_deref() {
+                return Ok(Some(Outcome::Failed("reversal_conflict")));
+            }
+        }
+    }
+    Ok((!linked).then_some(Outcome::Excluded("no_reversal")))
+}
+
+/// A bank statement line's organization and leg, or why it has none.
+pub(super) fn statement(j: &Journal, source: &ValueMap, row: &mut ValueMap) -> Result<Option<Outcome>, Error> {
     let method = field(source, "payment_method_id");
     let Some(owner) = method_owner(&j.conn, method)? else {
         return Ok(Some(Outcome::Failed("statement_owner_unknown")));
@@ -420,12 +501,28 @@ impl Mapper for Payments {
         if m.table.name == "payment" {
             return project_payment(m, source, j);
         }
+        // a payment of one seller, or of none, moves once: its legs are those of the payment
+        if matches!(m.name.as_str(), CAPTURE_OUT | CAPTURE_IN) {
+            return Ok(Outcome::Excluded("payment_moves_once"));
+        }
+        // a response of a payment the source does not hold has none to wait for
+        if m.name == "payment_gateway_response" {
+            if let Some(payment) = field(source, "payment_id") {
+                let known = j
+                    .conn
+                    .query_row(
+                        "SELECT EXISTS(SELECT 1 FROM d1_payment WHERE payment_id=?)",
+                        [payment],
+                        |r| r.get::<_, bool>(0),
+                    )
+                    .map_err(db)?;
+                if !known {
+                    return Ok(Outcome::Failed("response_payment_unknown"));
+                }
+            }
+        }
         if let Some(post) = field(source, "acctg_trans_id") {
-            if j.conn.query_row(
-                "SELECT EXISTS(SELECT 1 FROM d1_acctg_trans WHERE acctg_trans_id=? AND payment_id IS NULL
-              AND payment_application_id IS NULL AND invoice_id IS NULL AND to_invoice_id IS NULL AND to_payment_id IS NULL)",
-                [post],|r|r.get::<_,bool>(0),
-            ).map_err(db)? {
+            if outside(&j.conn, post)? {
                 return Ok(Outcome::Excluded("outside_settlement"));
             }
         }
@@ -478,46 +575,36 @@ impl Mapper for Payments {
                 if m.name == "acctg_trans" {
                     row.shift_remove("reversedByAcctgTransId");
                     row.shift_remove("reverseOfAcctgTransId");
-                } else {
-                    let mut linked = false;
-                    for (key, sql) in [
-                        (
-                            "reversed_by_acctg_trans_id",
-                            "SELECT reverse_of_acctg_trans_id FROM d1_acctg_trans
-                          WHERE acctg_trans_id=? AND organization_party_id=?",
-                        ),
-                        (
-                            "reverse_of_acctg_trans_id",
-                            "SELECT reversed_by_acctg_trans_id FROM d1_acctg_trans
-                          WHERE acctg_trans_id=? AND organization_party_id=?",
-                        ),
-                    ] {
-                        if let Some(other) = field(source, key) {
-                            linked = true;
-                            if let Some(blocked) = dependency(j, "acctg_trans", &source[key])? {
-                                return Ok(blocked);
-                            }
-                            let back = j
-                                .conn
-                                .query_row(sql, params![other, field(source, "organization_party_id")], |r| {
-                                    r.get::<_, Option<String>>(0)
-                                })
-                                .optional()
-                                .map_err(db)?
-                                .flatten();
-                            if back.as_deref() != field(source, "acctg_trans_id") || Some(other) == back.as_deref() {
-                                return Ok(Outcome::Failed("reversal_conflict"));
-                            }
-                        }
-                    }
-                    if !linked {
-                        return Ok(Outcome::Excluded("no_reversal"));
-                    }
+                } else if let Some(outcome) = reversal(j, source)? {
+                    return Ok(outcome);
                 }
             }
             "payment_method_trans" => {
                 if let Some(outcome) = statement(j, source, &mut row)? {
                     return Ok(outcome);
+                }
+            }
+            // scoped by its payment's parties, as an application is (PaymentScopeEntities.xml)
+            "payment_gateway_response" => {
+                if let Some(payment) = field(source, "payment_id") {
+                    let Some(parties) = j
+                        .conn
+                        .query_row(
+                            "SELECT from_party_id,to_party_id,override_org_party_id FROM d1_payment WHERE payment_id=?",
+                            [payment],
+                            |r| Ok([r.get::<_, Option<String>>(0)?, r.get(1)?, r.get(2)?]),
+                        )
+                        .optional()
+                        .map_err(db)?
+                    else {
+                        return Ok(Outcome::Failed("response_payment_unknown"));
+                    };
+                    for (k, v) in ["scopeFromPartyId", "scopeToPartyId", "scopeOverrideOrgPartyId"]
+                        .into_iter()
+                        .zip(parties)
+                    {
+                        row.insert(k.into(), v.map_or(Value::Null, Value::string));
+                    }
                 }
             }
             _ => (),

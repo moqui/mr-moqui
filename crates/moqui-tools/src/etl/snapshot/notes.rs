@@ -128,6 +128,9 @@ struct Access {
 }
 
 impl Access {
+    /// The audience of an event and its review code, one of the set in plans/data-model-review/Request.md ("The audience on
+    /// existing events"), which audience-backfill.sql writes too: `shared`, `case`, `project`, `participants` (and
+    /// `note_flag` for a converted note).
     fn audience(&self, kind: &str) -> (&'static str, Option<&'static str>) {
         if self.confidential || self.internal {
             return (INTERNAL, (self.case_link && self.project).then_some("shared"));
@@ -137,7 +140,7 @@ impl Access {
         let project = self.client && !matches!(kind, "" | "Comment" | "StatusUpdate");
         let (external, review) = match (self.case_link, self.project) {
             (true, true) => (case && project, Some("shared")),
-            (true, false) => (case, kind.is_empty().then_some("unclassified")),
+            (true, false) => (case, kind.is_empty().then_some("case")),
             (false, true) => (project, (!project && kind != "Comment").then_some("project")),
             (false, false) => {
                 let known = self.outside && !matches!(kind, "" | "Comment" | "StatusUpdate");
@@ -181,7 +184,7 @@ fn classify(j: &Journal, event: &ValueMap) -> Result<(&'static str, Option<&'sta
        rusqlite::params![field("communicationEventId"),field("fromPartyId"),field("toPartyId"),match event.get("entryDate"){Some(Value::Timestamp(t))=>Some(t.as_microsecond()),_=>None},root],
        |r|Ok(Access{case_link:r.get(0)?,confidential:r.get(1)?,project:r.get(2)?,internal:r.get(3)?,client:r.get(4)?,outside:r.get(5)?})).map_err(db)?;
     if a.project && !a.case_link && field("statusId") == "CeCancelled" {
-        return Ok((INTERNAL, Some("cancelled_project")));
+        return Ok((INTERNAL, Some("project")));
     }
     if a.project && a.case_link && field("statusId") == "CeCancelled" {
         return Ok((INTERNAL, Some("shared")));
@@ -432,6 +435,7 @@ mod tests {
         assert_eq!(facts.audience("Email"), (INTERNAL, Some("shared")));
         facts.project = false;
         assert_eq!(facts.audience("Phone"), (EXTERNAL, None));
+        assert_eq!(facts.audience(""), (INTERNAL, Some("case")));
         facts.internal = true;
         assert_eq!(facts.audience("Phone").0, INTERNAL);
         facts.internal = false;

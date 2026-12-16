@@ -19,9 +19,9 @@ use moqui_lib::error::Error;
 use std::path::Path;
 
 use super::{
-    approvals, audit, classifications, contact_consent, content, events, files, grants, identifications, invoices,
-    ledger_config, marketing, notes, orders, owners, party_points, payments, people, periods, prices, proof, rates,
-    sequences, source::SnapshotSource, Mapper, Mapping, Set,
+    approvals, audit, boms, classifications, contact_consent, content, dimensions, events, files, gateways, grants,
+    identifications, invoices, ledger, ledger_config, marketing, notes, orders, owners, party_points, payments, people,
+    periods, preferences, prices, proof, rates, sequences, shipments, source::SnapshotSource, Mapper, Mapping, Set,
 };
 
 /// An option of the command that only some sets take.
@@ -153,7 +153,7 @@ const fn set(name: &'static str, revision: &'static str, covers: &'static str, p
 }
 
 /// In the order to run them: each refers to what the target or a set above it holds.
-pub static SETS: [SetDef; 34] = [
+pub static SETS: [SetDef; 41] = [
     SetDef {
         verify: Some(proof::verify),
         ..set(
@@ -204,6 +204,12 @@ pub static SETS: [SetDef; 34] = [
         |i| Ok(identifications::prepare(i.crypt).into()),
     ),
     set(
+        "java-product-dimensions",
+        "java-product-dimensions-1",
+        "legacy product dimensions, as product unit dimensions",
+        |i| Ok(dimensions::prepare(i.target).into()),
+    ),
+    set(
         "java-classifications",
         "java-classifications-3",
         "party classifications",
@@ -245,6 +251,21 @@ pub static SETS: [SetDef; 34] = [
         "product associations, store categories and store products",
         |i| Ok(periods::merchandising(i.target).into()),
     ),
+    SetDef {
+        options: &[SetOption::OwnerAsOf],
+        ..set(
+            "java-boms",
+            "java-boms-2",
+            "the manufacturing BOMs of product associations in effect at the cutoff, as draft BOMs",
+            |i| {
+                let as_of = i.owner_as_of.ok_or_else(|| Error::new("Missing owner cutoff"))?;
+                Ok(Prepared {
+                    input: Some(as_of.to_string()),
+                    ..boms::prepare(i.target, as_of).into()
+                })
+            },
+        )
+    },
     set(
         "java-store-policies",
         "java-store-policies-2",
@@ -294,6 +315,12 @@ pub static SETS: [SetDef; 34] = [
         |i| Ok(marketing::prepare(i.target).into()),
     ),
     set(
+        "java-acctg-preferences",
+        "java-acctg-preferences-1",
+        "each organization's accounting preference, an installed one compared",
+        |i| Ok(preferences::prepare(i.target).into()),
+    ),
+    set(
         "java-ledger-config",
         "java-ledger-config-1",
         "the posting match tables of invoice, item, payment, instrument, tax authority and variance accounts",
@@ -306,10 +333,22 @@ pub static SETS: [SetDef; 34] = [
         |i| Ok(rates::prepare(i.target).into()),
     ),
     set(
+        "java-gateways",
+        "java-gateways-1",
+        "payment gateway configurations, their Authorize.Net and PayTrace options and logins (sealed again on a remote)",
+        |i| Ok(gateways::prepare(i.source, i.target, i.crypt)?.into()),
+    ),
+    set(
         "java-invoices",
         "java-invoices-1",
         "invoices, their items and parties, and each side's book",
         |_| Ok(invoices::prepare().into()),
+    ),
+    set(
+        "java-shipments",
+        "java-shipments-1",
+        "shipments, their items, route segments, packages and labels, before the orders whose lines they ship",
+        |i| Ok(shipments::prepare(i.source, i.page_size)?.into()),
     ),
     set(
         "java-orders",
@@ -321,7 +360,7 @@ pub static SETS: [SetDef; 34] = [
         options: &[SetOption::OwnerAsOf],
         ..set(
             "java-owners",
-            "java-owners-2-seller-4",
+            "java-owners-3-seller-4",
             "the organization of work, requests, returns, budgets, stock and other records",
             |i| {
                 let as_of = i.owner_as_of.ok_or_else(|| Error::new("Missing owner cutoff"))?;
@@ -334,6 +373,12 @@ pub static SETS: [SetDef; 34] = [
         )
     },
     set(
+        "java-shipment-work",
+        "java-shipment-work-1",
+        "the work efforts of shipments, after java-owners",
+        |_| Ok(shipments::work().into()),
+    ),
+    set(
         "java-approvals",
         "java-approvals-1",
         "order decisions and budget reviews, each an approval with its decisions",
@@ -341,9 +386,16 @@ pub static SETS: [SetDef; 34] = [
     ),
     set(
         "java-payments",
-        "java-payments-1-seller-5",
-        "payments, applications, account movements and settlement postings",
+        "java-payments-2-seller-5",
+        "payments, applications, gateway responses, account movements (one for each capture of a shared payment) and \
+         settlement postings",
         |i| Ok(orders::routed(payments::prepare(), i.source, i.page_size)?.into()),
+    ),
+    set(
+        "java-ledger",
+        "java-ledger-1",
+        "the ledger postings of no settlement, their entries and reversals, with each organization's months reconciled",
+        |i| Ok(ledger::prepare(i.target).into()),
     ),
     set(
         "java-files",

@@ -533,11 +533,14 @@ fn every_table_of_the_registry_is_listed_as_moved_or_keeps_its_keys() {
         product_price_modify product_price_modify_parameter product_price employment_pay_detail
         invoice invoice_item invoice_party order_item_billing shipment_item_source order_content
         work_effort budget budget_item budget_item_detail budget_party budget_revision
-        budget_revision_impact budget_scenario_application tax_statement return_header return_contact_mech return_item
-        return_item_billing return_system_message request requirement asset_receipt asset_issuance physical_inventory
+        budget_revision_impact tax_statement return_header return_item
+        return_item_billing request requirement asset_receipt asset_issuance physical_inventory
         physical_inventory_count asset_detail product_review subscription payment payment_application acctg_trans
         acctg_trans_entry payment_method_trans communication_event communication_event_party request_comm_event
-        work_effort_comm_event order_communication_event communication_event_purpose marketing_campaign";
+        work_effort_comm_event order_communication_event communication_event_purpose marketing_campaign
+        payment_gateway_response shipment shipment_item shipment_contact_mech shipment_party shipment_route_segment
+        shipment_package shipment_package_content shipment_package_route_seg party_acctg_preference payment_gateway_config
+        payment_gateway_authorize_net payment_gateway_pay_trace";
     let facade = moqui_core::testing::open();
     let folder = Folder::new();
     for def in SETS.iter().filter(|def| def.name != "java-proof") {

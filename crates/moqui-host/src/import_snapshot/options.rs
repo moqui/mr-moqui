@@ -19,10 +19,11 @@ use std::fs::File;
 use std::io::{IsTerminal, Read};
 use std::path::{Path, PathBuf};
 
+use jiff::tz::TimeZone;
 use moqui_core::driver::ConfDb;
 use moqui_core::entity::crypto::CryptConfig;
 use moqui_lib::error::Error;
-use moqui_tools::etl::snapshot::{source::MAX_PAGE_SIZE, SetDef, SetOption};
+use moqui_tools::etl::snapshot::{source::MAX_PAGE_SIZE, SetDef, SetOption, Zones};
 use serde_json::Value;
 use zeroize::Zeroizing;
 
@@ -157,7 +158,19 @@ pub(super) fn private_file(path: &Path) -> Result<File, Error> {
     Ok(file)
 }
 
-pub(super) fn source(path: &Path, snapshot: &str) -> Result<(ConfDb, Option<CryptConfig>), Error> {
+/// A set's revision with the source's zones, by their names, when they are not UTC: a journal belongs to them too.
+pub(super) fn zoned(revision: &str, database: &str, server: &str) -> String {
+    if database == "UTC" && server == "UTC" {
+        revision.to_string()
+    } else {
+        format!("{revision}-zones-{database}-{server}")
+    }
+}
+
+/// The source's connection, the key of its encrypted fields and the zones Java wrote and printed its instants in.
+pub(super) type Source = (ConfDb, Option<CryptConfig>, Zones);
+
+pub(super) fn source(path: &Path, snapshot: &str) -> Result<Source, Error> {
     let mut text = Zeroizing::new(String::new());
     private_file(path)?
         .take(65_537)
@@ -169,7 +182,7 @@ pub(super) fn source(path: &Path, snapshot: &str) -> Result<(ConfDb, Option<Cryp
     decode(&text, snapshot)
 }
 
-fn decode(text: &str, snapshot: &str) -> Result<(ConfDb, Option<CryptConfig>), Error> {
+fn decode(text: &str, snapshot: &str) -> Result<Source, Error> {
     let invalid = || Error::new("Invalid snapshot source settings");
     let mut settings: Value = serde_json::from_str(text).map_err(|_| invalid())?;
     let read =
@@ -181,24 +194,33 @@ fn decode(text: &str, snapshot: &str) -> Result<(ConfDb, Option<CryptConfig>), E
     if read(&mut settings, "snapshot", true)? != snapshot {
         return Err(Error::new("Source snapshot identity mismatch"));
     }
+    let mut zones = Vec::with_capacity(2);
     for (name, what) in [
         ("time_zone", "its database's dates and times"),
         ("server_time_zone", "its server"),
     ] {
         let zone = read(&mut settings, name, false)?;
-        if zone.trim().is_empty() {
+        let zone = zone.trim();
+        if zone.is_empty() {
             return Err(Error::new(format!(
                 "The source settings must give {name}, the zone of {what}. Java logs both at its start: \
                  \"Database time zone is\" and \"Default locale ..., time zone\""
             )));
         }
-        if !UTC.contains(&zone.trim()) {
-            return Err(Error::new(format!(
-                "The source's {name} is {zone}. Its columns keep no zone and the import reads them as UTC, so every \
-                 date and time would be wrong by that zone's offset. Only a source in UTC can be imported now"
-            )));
-        }
+        // a zone that is not UTC is read by the converting reader (snapshot::Converting)
+        zones.push(if UTC.contains(&zone) {
+            TimeZone::UTC
+        } else {
+            TimeZone::get(zone).map_err(|_| {
+                Error::new(format!(
+                    "The source's {name} is {zone}, which the time zone database does not have. Give the zone's \
+                     IANA name, as Java logs it"
+                ))
+            })?
+        });
     }
+    let server = zones.pop().ok_or_else(invalid)?;
+    let database = zones.pop().ok_or_else(invalid)?;
     let conf = ConfDb {
         db_type: read(&mut settings, "db_type", true)?,
         host: read(&mut settings, "host", true)?,
@@ -240,7 +262,7 @@ fn decode(text: &str, snapshot: &str) -> Result<(ConfDb, Option<CryptConfig>), E
     {
         return Err(invalid());
     }
-    Ok((conf, crypt))
+    Ok((conf, crypt, Zones { database, server }))
 }
 
 #[cfg(test)]
