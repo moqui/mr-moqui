@@ -655,13 +655,18 @@ impl Embedder for LlmEmbedder {
         self.dimensions.load(Ordering::Relaxed)
     }
 
-    /// The site's documents, embedded where the site keeps its index whoever saved one: no run's rule is asked.
+    /// Held to the rule of the run it is for ([`LlmFacade::resolve`]).
     fn embed(&self, texts: &[String]) -> Result<Vec<Vec<f32>>, Error> {
+        let target = self.llm.resolve(&self.facade, &Self::want(&self.with));
+        self.embed_by(target, texts, self.timeout)
+    }
+
+    fn embed_for_site_index(&self, texts: &[String]) -> Result<Vec<Vec<f32>>, Error> {
         let target = self.llm.registry(&self.facade).resolve(&Self::want(&self.with));
         self.embed_by(target, texts, self.timeout)
     }
 
-    /// The words of a search: for a run that keeps to local models they go to no other ([`LlmFacade::resolve`]).
+    /// Held as [`Self::embed`] is.
     fn embed_quick(&self, texts: &[String]) -> Result<Vec<Vec<f32>>, Error> {
         let target = self.llm.resolve(&self.facade, &Self::want(&self.with));
         self.embed_by(target, texts, QUICK_TIMEOUT.min(self.timeout))

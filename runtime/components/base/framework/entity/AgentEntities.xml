@@ -218,6 +218,9 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="recordId" type="text-medium"/>
         <!-- a worker's conversation: the manager run that started it (AS30); the user's history leaves it out -->
         <field name="parentRunId" type="id"/>
+        <field name="localOnly" type="text-indicator"><description>Y: a run that keeps to local models put its words here (a
+            conversation its tool started or wrote in), so its runs keep to them too, whatever its agent does
+            (crates/moqui-llm/src/run/model.rs)</description></field>
         <!-- the Constitution domains its prefix carries, set at its start: its agent's and its screen's (AS31) -->
         <field name="constitutionDomains" type="text-medium"/>
         <field name="clientId" type="id"/>

@@ -741,6 +741,7 @@ pub fn start_run(factory: &Arc<ExecutionContextFactory>, request: &StartRequest)
                 quietly(|| moqui_core::service::mesh_admin::mark_run(&facade, &active, mark))?;
             }
         }
+        let hold_local = model::started_local(&llm, &facade, request);
         // one try, and one more when the active run the conversation names turns out to have ended
         for _ in 0..2 {
             let outcome = in_tx(&facade, || {
@@ -756,6 +757,7 @@ pub fn start_run(factory: &Arc<ExecutionContextFactory>, request: &StartRequest)
                     mentions.as_ref(),
                     &constitution,
                     llm.conf().limits.user_open_runs,
+                    hold_local,
                 )
             })?;
             match outcome {
@@ -894,6 +896,7 @@ fn begin_run(
     mentions: Option<&crate::skills::SkillIndex>,
     constitution: &crate::constitution::snapshot::RunConstitution,
     open_runs: u32,
+    hold_local: bool,
 ) -> Result<Begun, Error> {
     let now = now_millis();
     let conversation_id = match &request.conversation_id {
@@ -916,6 +919,9 @@ fn begin_run(
                 if let Some(why) = crate::approval::mode::stale(facade, &row, Some(told))? {
                     return Err(crate::refused(moqui_core::context::ErrorKind::Conflict, why));
                 }
+            }
+            if hold_local {
+                model::hold_local(facade, conversation_id)?;
             }
             if let Some(active) = text_of(&row, "activeRunId") {
                 let state = load_run(facade, &active)?.map(|run| run.state);
@@ -972,6 +978,9 @@ fn begin_run(
             );
             if !domains.is_empty() {
                 row.set("constitutionDomains", Value::string(domains.join(",")));
+            }
+            if hold_local {
+                row.set("localOnly", Value::string("Y"));
             }
             if let Some(mode) = request.mode {
                 mode.set_on(&mut row);
@@ -1391,6 +1400,11 @@ pub fn submit_input(
         }
         in_tx(&facade, || {
             add_input(&facade, run_id, user_id, kind_enum_id, text, data, None)?;
+            // input with the words of another run, one that keeps to local models, holds this conversation to them
+            let other = kind != "remote" && model::context_run().is_some_and(|context| context != run_id);
+            if other && model::started_local(&crate::facade(factory), &facade, &StartRequest::default()) {
+                model::hold_local(&facade, &run.conversation_id)?;
+            }
             // input from a narrowed context drives the run no wider than a run it starts
             if let Some(narrowed) = narrow::started_narrowed(&facade, user_id) {
                 narrow::mark_queued(&facade, run_id, &narrowed)?;

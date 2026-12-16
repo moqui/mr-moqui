@@ -186,11 +186,8 @@ impl LlmFacade {
             return Err(Error::new("the llm-facade is disabled"));
         }
         let registry = self.registry(facade);
-        let run_id = moqui_core::context::ExecutionContext::with_current(|ec| ec.agent_origin())
-            .flatten()
-            .and_then(|origin| origin.run_id);
-        let local_only =
-            want.local_only || run_id.is_some_and(|run_id| run::model::run_keeps_local(&registry, facade, &run_id));
+        let local_only = want.local_only
+            || run::model::context_run().is_some_and(|run_id| run::model::run_keeps_local(&registry, facade, &run_id));
         registry.resolve(&Want {
             local_only,
             ..want.clone()

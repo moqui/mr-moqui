@@ -18,6 +18,7 @@ use std::time::Duration;
 
 use moqui_core::context::{ExecutionContext, ExecutionContextFactory};
 use moqui_core::entity::{EntityFacade, EntityValue};
+use moqui_core::search::semantic::Embedder as _;
 use moqui_lib::object::Value;
 use rust_decimal::Decimal;
 use serde_json::json;
@@ -280,6 +281,18 @@ fn behind(gate: &str) -> fake::Reply {
     ])
 }
 
+/// The user's own turn in a run's conversation.
+fn turn_in(bed: &Bed, run: &RunRow, text: &str) -> String {
+    let turn = StartRequest {
+        user_id: USER.to_string(),
+        agent_id: run.agent_id.clone(),
+        conversation_id: Some(run.conversation_id.clone()),
+        text: text.to_string(),
+        ..StartRequest::default()
+    };
+    start_run(&bed.factory, &turn).unwrap().run_id
+}
+
 /// Run assist to its end.
 fn run(bed: &Bed) -> String {
     let run_id = start(bed);
@@ -459,14 +472,7 @@ fn a_worker_of_a_local_manager_never_calls_elsewhere_nor_does_a_later_turn_in_it
         .unwrap()
         .unwrap();
     // the user's own turn in the worker's conversation, which has the manager's task in it
-    let turn = StartRequest {
-        user_id: USER.to_string(),
-        agent_id: "explore".to_string(),
-        conversation_id: Some(worker.conversation_id),
-        text: "And now?".to_string(),
-        ..StartRequest::default()
-    };
-    let turn = start_run(&bed.factory, &turn).unwrap().run_id;
+    let turn = turn_in(&bed, &worker, "And now?");
     assert_eq!(ended(&bed, &turn), RunState::Completed);
     let step = [("held-near".to_string(), Some("held-b".to_string()))];
     assert_eq!(steps(&bed, &worker.run_id), step);
@@ -573,6 +579,17 @@ fn the_calls_made_for_a_run_keep_to_its_rule() {
         crate::embed::bound_embedder(&bed.factory).is_none(),
         "nor the words of a search"
     );
+    // the search facade's embedder: a search's words and the texts to rank; only the site's index goes where it is kept
+    let embedder =
+        crate::embed::LlmEmbedder::for_factory(&bed.factory, crate::embed::EmbedWith::Feature("embed".into()), None)
+            .unwrap();
+    let words = ["payroll".to_string()];
+    for held in [embedder.embed(&words), embedder.embed_quick(&words)] {
+        let why = held.unwrap_err().to_string();
+        assert!(why.contains("not local"), "{why}");
+    }
+    let index = embedder.embed_for_site_index(&words).unwrap_err().to_string();
+    assert!(!index.contains("not local"), "{index}");
     bed.ctx.set_agent_origin(None);
     assert_eq!(summarize().unwrap(), "beside-a");
     assert!(crate::embed::bound_embedder(&bed.factory).is_some());
@@ -586,4 +603,128 @@ fn the_calls_made_for_a_run_keep_to_its_rule() {
     };
     let answer = llm.complete_or_by_tier(&bed.facade, &ask).unwrap();
     assert_eq!((answer.model_id.as_str(), asked("beside-a")), ("beside-near", before));
+}
+
+/// A user's later turn in a worker's conversation is a worker's run: it starts no workers of its own, which would not
+/// know the first manager's rule.
+#[test]
+fn a_later_turn_in_a_workers_conversation_starts_no_workers() {
+    let bed = bed(
+        "chain",
+        r#"<bind feature="assist" model="NAME-near"/><bind feature="review" model="NAME-b"/>"#,
+    );
+    let _entered = bed.ctx.enter();
+    set(&bed, AGENT, ("agentId", "assist"), "localOnly", "Y");
+    set(&bed, AGENT, ("agentId", "explore"), "allowedWorkers", "review");
+    fake::script(
+        "chain-near",
+        vec![
+            calls_worker("explore"),
+            fake::Reply::text("Found"),
+            fake::Reply::text("Done"),
+            calls_worker("review"),
+            fake::Reply::text("I cannot"),
+        ],
+    );
+    let run_id = run(&bed);
+    let worker = load_run(&bed.facade, &worker_run(&bed, &run_id, "explore"))
+        .unwrap()
+        .unwrap();
+    let turn = turn_in(&bed, &worker, "Have it reviewed");
+    assert_eq!(ended(&bed, &turn), RunState::Completed);
+    assert!(
+        rows(&bed, RUN, "parentRunId", &turn).is_empty(),
+        "no worker was started"
+    );
+    assert_eq!(asked("chain-b"), 0);
+
+    // the manager gone: what the conversation keeps to is not known, and the user is told what to do
+    bed.facade
+        .find(RUN)
+        .unwrap()
+        .eq("agentRunId", Value::string(&run_id))
+        .disable_authz()
+        .delete_all()
+        .unwrap();
+    let turn = turn_in(&bed, &worker, "And now?");
+    assert_eq!(ended(&bed, &turn), RunState::Failed);
+    let told = text_of(&rows(&bed, RUN, "agentRunId", &turn)[0], "errorText").unwrap();
+    assert!(told.contains("start a new conversation"), "{told}");
+}
+
+/// A run another run's tool starts, in a new conversation or one that is there, carries its words: from one that keeps
+/// to local models it is held to them, and so is its conversation after. A trigger's run and a chat room's are not.
+#[test]
+fn a_run_started_from_a_local_run_is_held_as_it_is() {
+    let bed = bed(
+        "from",
+        r#"<bind feature="assist" model="NAME-near"/><bind feature="explore" model="NAME-a"/>"#,
+    );
+    let _entered = bed.ctx.enter();
+    set(&bed, AGENT, ("agentId", "explore"), "surfaces", "drawer,chat,job");
+    let run_id = run(&bed);
+    let ask = |conversation_id: Option<String>| StartRequest {
+        user_id: USER.to_string(),
+        agent_id: "explore".to_string(),
+        conversation_id,
+        text: "Look".to_string(),
+        ..StartRequest::default()
+    };
+    let go = |request: StartRequest| {
+        let started = start_run(&bed.factory, &request).unwrap();
+        (ended(&bed, &started.run_id), started)
+    };
+    let (state, there) = go(ask(None));
+    assert_eq!(
+        (state, asked("from-a")),
+        (RunState::Completed, 1),
+        "its own rule is none"
+    );
+
+    set(&bed, AGENT, ("agentId", "assist"), "localOnly", "Y");
+    let origin = |run_id: Option<&str>| {
+        bed.ctx
+            .set_agent_origin(run_id.map(|run_id| moqui_core::context::AgentOrigin {
+                agent_id: "assist".to_string(),
+                run_id: Some(run_id.to_string()),
+                withheld: None,
+                floor_scope: None,
+                mesh_session: None,
+            }));
+    };
+    origin(Some(&run_id));
+    let (state, fresh) = go(ask(None));
+    assert_eq!(state, RunState::Failed);
+    assert_eq!(go(ask(Some(there.conversation_id.clone()))).0, RunState::Failed);
+    let chat = StartRequest {
+        surface: Surface::Chat,
+        ..ask(None)
+    };
+    let job = StartRequest {
+        surface: Surface::Job,
+        run_as_agent_user: true,
+        ..ask(None)
+    };
+    assert_eq!(
+        (asked("from-a"), go(chat).0, go(job).0),
+        (1, RunState::Completed, RunState::Completed)
+    );
+    // the user's own turn there, later
+    origin(None);
+    for conversation_id in [fresh.conversation_id, there.conversation_id] {
+        assert_eq!(go(ask(Some(conversation_id))).0, RunState::Failed);
+    }
+    assert_eq!(asked("from-a"), 3);
+}
+
+/// The MCP server's agent calls no model, so a feature bound as local only for others does not hold its tools' calls.
+#[test]
+fn an_agent_for_mcp_alone_is_not_held_by_the_default_feature() {
+    let registry = registry(true, r#"<bind feature="assist" model="near-mid" local-only="true"/>"#);
+    let mut mcp = agent("mcp", None);
+    mcp.surfaces = vec![Surface::Mcp];
+    assert!(!keeps_local(&registry, &mcp));
+    assert!(keeps_local(&registry, &agent("other", None)));
+    mcp.local_only = true;
+    assert!(keeps_local(&registry, &mcp));
 }

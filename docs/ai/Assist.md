@@ -2451,7 +2451,8 @@ Assist2.md AS30): each is a lazy tool `agent__<id>` (`crates/moqui-llm/src/tools
   the manager's. The worker agents' features are on System › LLM › Models before they are bound.
 - **Local only goes down.** A worker of a manager that keeps to local endpoints, by its agent or its feature, keeps to
   them too, whatever its own binding says, and so does every later turn in the worker's conversation, the user's own
-  too, as the manager's task is in it: a binding elsewhere gives way to its fallback when that is local, else to the
+  too, as the manager's task is in it (with the manager's conversation deleted, such a turn fails and says to start a new
+  one): a binding elsewhere gives way to its fallback when that is local, else to the
   manager's model, and is recorded as a fallback. With no local model the worker's run fails and says why, which the
   manager reads.
 - **The spend by model.** `run/spend.rs` adds up the tokens and cost of a run by model, with its side calls and its
@@ -2459,7 +2460,8 @@ Assist2.md AS30): each is a lazy tool `agent__<id>` (`crates/moqui-llm/src/tools
 - **Its questions and approvals.** They are the user's to decide in the manager's conversation: `GET conversation`
   gives the cards of the conversation's runs and of their workers' runs, and the manager's stream carries
   `worker.waiting` (`{runId, workerRunId, pauseKind}`) when a worker pauses, so the drawer reads them again.
-- **Limits.** One level: a worker's run that calls `agent__…` is told it calls no workers. Canceling or ending the
+- **Limits.** One level: a worker's run that calls `agent__…` is told it calls no workers, a later turn in its
+  conversation too. Canceling or ending the
   manager cancels its workers still at work. An agent is not its own worker, and a name that is not an agent is
   refused when the agent is saved.
 
@@ -2781,8 +2783,12 @@ only** keeps its runs to those endpoints, and a feature binding's **Local Only**
 `LlmFeatureBinding.localOnly`) keeps every call for that feature to them: its model, its fallback, the endpoint tried
 when one is down, and a tier the user picks for an agent on that feature. It goes down to the workers of such an agent
 ([Workers](#workers)), and holds for the calls made beside a run's own: a service its tool calls (`ec.llm`, an AI
-task), the words it searches by (a remote embedder is not asked, and words alone rank), and a skill worded from it. The
-site's own index embeds a record an agent saved as it does any other. With no local model usable the call fails and
+task), the words it searches by (a remote embedder is not asked: a hybrid search goes by words alone, a semantic one
+says so), and a skill worded from it. A conversation such a run starts with another agent, or writes in, is held too
+from then on (`AgentConversation.localOnly`). What it leaves for all to see is not: the site's own index embeds a record
+it saved as it does any other, and a trigger on that record or an agent in a chat room it wrote to answers on its own
+model. Local models only is about models: the outside agents and MCP servers an agent may call are named for it on their
+own pages. With no local model usable the call fails and
 says so. A call that names only a model (`ec.llm.complete({model})`) is for no feature, so no binding limits it.
 
 The capability `vision` says whether the model is sent images ([On the server](#on-the-server), Images). With no verdict a

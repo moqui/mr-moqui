@@ -23,15 +23,16 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use moqui_core::context::ExecutionContext;
 use moqui_core::entity::EntityFacade;
 use moqui_lib::error::Error;
 use moqui_lib::object::Value;
 
-use super::{load_run, quietly, AgentDef, RunRow, CONVERSATION};
+use super::{load_run, quietly, AgentDef, RunRow, StartRequest, CONVERSATION};
 use crate::conf::Tier;
 use crate::prompt::Surface;
 use crate::registry::{Registry, Target, Want};
-use crate::text_of;
+use crate::{flag_of, text_of};
 
 /// The feature of an agent that names none, on its own.
 const DEFAULT_FEATURE: &str = "assist";
@@ -46,47 +47,111 @@ pub(crate) fn worker_feature(worker: &AgentDef) -> &str {
     worker.feature_id.as_deref().unwrap_or(&worker.agent_id)
 }
 
+/// Whether an agent only answers MCP clients, and so calls no model.
+fn only_serves_mcp(agent: &AgentDef) -> bool {
+    !agent.surfaces.is_empty() && agent.surfaces.iter().all(|surface| *surface == Surface::Mcp)
+}
+
 /// The run that called a worker's run, and its agent.
 pub(crate) struct Manager {
     pub run: RunRow,
     pub agent: AgentDef,
 }
 
-impl Manager {
-    /// The manager of `run`, by the run or its conversation; `None` for a run in a conversation no other run made.
+/// What a run's model goes by beside its own agent.
+pub(crate) struct Standing {
+    /// The run that called it, by the run or its conversation; `None` in a conversation no other run made.
+    pub manager: Option<Manager>,
+    /// Its conversation, or its manager's, has words of a run that kept to local models
+    /// (`AgentConversation.localOnly`, [`started_local`]).
+    held: bool,
+}
+
+impl Standing {
+    /// What `run` goes by.
     ///
     /// # Errors
     ///
     /// Returns an error when the rows cannot be read, or the manager or its agent is gone: what it keeps to is not
     /// known then.
-    pub(crate) fn of(facade: &EntityFacade, run: &RunRow) -> Result<Option<Self>, Error> {
-        let parent = match &run.parent_run_id {
-            Some(parent) => Some(parent.clone()),
-            None => facade
-                .find(CONVERSATION)?
-                .eq("conversationId", Value::string(&run.conversation_id))
-                .disable_authz()
-                .one()?
-                .and_then(|row| text_of(&row, "parentRunId")),
+    pub(crate) fn of(facade: &EntityFacade, run: &RunRow) -> Result<Self, Error> {
+        let (named, mut held) = conversation_of(facade, &run.conversation_id)?;
+        let Some(parent) = run.parent_run_id.clone().or(named) else {
+            return Ok(Self { manager: None, held });
         };
-        let Some(parent) = parent else {
-            return Ok(None);
+        let gone = || {
+            Error::new(
+                "the conversation that gave this worker its task is gone, and with it what its models are to keep to: \
+                 start a new conversation",
+            )
         };
-        let gone = || Error::new("the run that called this one is gone");
         let run = load_run(facade, &parent)?.ok_or_else(gone)?;
         let agent = AgentDef::load(facade, &run.agent_id)?.ok_or_else(gone)?;
-        Ok(Some(Self { run, agent }))
+        held |= conversation_of(facade, &run.conversation_id)?.1;
+        Ok(Self {
+            manager: Some(Manager { run, agent }),
+            held,
+        })
+    }
+
+    /// Whether the calls of a run of `agent` keep to endpoints marked local: by its own rule, its manager's or its
+    /// conversation's.
+    pub(crate) fn keeps_local(&self, registry: &Registry, agent: &AgentDef) -> bool {
+        self.held || keeps_local_under(registry, agent, self.manager.as_ref().map(|manager| &manager.agent))
     }
 }
 
+/// The run that made a conversation, for a worker's, and whether it is held to local models.
+fn conversation_of(facade: &EntityFacade, conversation_id: &str) -> Result<(Option<String>, bool), Error> {
+    let row = facade
+        .find(CONVERSATION)?
+        .eq("conversationId", Value::string(conversation_id))
+        .disable_authz()
+        .one()?;
+    Ok(row.map_or((None, false), |row| {
+        (text_of(&row, "parentRunId"), flag_of(&row, "localOnly") == Some(true))
+    }))
+}
+
+/// Whether a run made by `request` from the current context holds its conversation to local models: the context works
+/// for a run that keeps to them, whose words the request carries. Not a worker's, which follows its manager as that
+/// is; nor the site's own automation (a trigger, a job) or a chat room's agent, which answer what is there for all.
+pub(crate) fn started_local(llm: &crate::LlmFacade, facade: &EntityFacade, request: &StartRequest) -> bool {
+    let exempt = request.parent_run_id.is_some() || request.run_as_agent_user || request.surface == Surface::Chat;
+    !exempt && context_run().is_some_and(|run_id| run_keeps_local(&llm.registry(facade), facade, &run_id))
+}
+
+/// The agent run the current context works for.
+pub(crate) fn context_run() -> Option<String> {
+    ExecutionContext::with_current(|ec| ec.agent_origin())
+        .flatten()
+        .and_then(|origin| origin.run_id)
+}
+
+/// Hold a conversation to local models from its next step on.
+///
+/// # Errors
+///
+/// Returns an error when the row cannot be written.
+pub(crate) fn hold_local(facade: &EntityFacade, conversation_id: &str) -> Result<(), Error> {
+    facade
+        .find(CONVERSATION)?
+        .eq("conversationId", Value::string(conversation_id))
+        .disable_authz()
+        .update_all([("localOnly".to_string(), Value::string("Y"))])?;
+    Ok(())
+}
+
 /// Whether the agent's calls on its own keep to endpoints marked local, by its own setting or its feature's: for a
-/// model of a tier the user picked too, which is no longer the feature's.
+/// model of a tier the user picked too, which is no longer the feature's. An agent that calls no model and names no
+/// feature goes by its own setting alone.
 pub(crate) fn keeps_local(registry: &Registry, agent: &AgentDef) -> bool {
-    registry.local_only(Some(feature_of(agent)), agent.local_only)
+    let feature = (agent.feature_id.is_some() || !only_serves_mcp(agent)).then(|| feature_of(agent));
+    registry.local_only(feature, agent.local_only)
 }
 
 /// [`keeps_local`] of an agent whose run `manager`'s called, if one did: the manager's holds for it too.
-pub(crate) fn keeps_local_under(registry: &Registry, agent: &AgentDef, manager: Option<&AgentDef>) -> bool {
+fn keeps_local_under(registry: &Registry, agent: &AgentDef, manager: Option<&AgentDef>) -> bool {
     match manager {
         None => keeps_local(registry, agent),
         Some(manager) => {
@@ -99,24 +164,31 @@ pub(crate) fn keeps_local_under(registry: &Registry, agent: &AgentDef, manager: 
 ///
 /// # Errors
 ///
-/// Returns an error when no model it may use can take a call, or its manager cannot be read.
+/// Returns an error when no model it may use can take a call, or what it goes by cannot be read.
 pub(crate) fn of_run(
     registry: &Registry,
     facade: &EntityFacade,
     agent: &AgentDef,
     run: &RunRow,
 ) -> Result<(Target, bool), Error> {
-    let manager = quietly(|| Manager::of(facade, run))?;
-    let target = match &manager {
+    let standing = quietly(|| Standing::of(facade, run))?;
+    let local_only = standing.keeps_local(registry, agent);
+    let target = match &standing.manager {
         Some(manager) => {
-            let found = of_worker(registry, agent, &manager.agent, manager.run.tier);
+            let found = of_worker_held(registry, agent, &manager.agent, manager.run.tier, local_only);
             // a tier picked in the worker's own conversation is for its own runs
-            let local_only = keeps_local_under(registry, agent, Some(&manager.agent));
             at_tier(registry, agent, run.tier, local_only, found)
         }
-        None => of_agent(registry, agent, run.tier),
-    }?;
-    let local_only = keeps_local_under(registry, agent, manager.as_ref().map(|manager| &manager.agent));
+        None => of_agent_held(registry, agent, run.tier, local_only),
+    };
+    let target = target.map_err(|error| {
+        if !standing.held {
+            return error;
+        }
+        Error::new(format!(
+            "this conversation has words of an agent that keeps to local models, so it keeps to them too: {error}"
+        ))
+    })?;
     Ok((target, local_only))
 }
 
@@ -127,12 +199,7 @@ pub(crate) fn run_keeps_local(registry: &Registry, facade: &EntityFacade, run_id
         let gone = || Error::new("the run or its agent is gone");
         let run = load_run(facade, run_id)?.ok_or_else(gone)?;
         let agent = AgentDef::load(facade, &run.agent_id)?.ok_or_else(gone)?;
-        let manager = Manager::of(facade, &run)?;
-        Ok(keeps_local_under(
-            registry,
-            &agent,
-            manager.as_ref().map(|manager| &manager.agent),
-        ))
+        Ok(Standing::of(facade, &run)?.keeps_local(registry, &agent))
     });
     read.unwrap_or_else(|error| {
         tracing::warn!(
@@ -207,13 +274,19 @@ fn at_tier(
 /// # Errors
 ///
 /// Returns an error when no model it may use can take a call.
-pub(crate) fn of_worker(
+fn of_worker(registry: &Registry, worker: &AgentDef, manager: &AgentDef, chose: Option<Tier>) -> Result<Target, Error> {
+    let local_only = keeps_local_under(registry, worker, Some(manager));
+    of_worker_held(registry, worker, manager, chose, local_only)
+}
+
+/// [`of_worker`], held to local endpoints when `local_only`.
+fn of_worker_held(
     registry: &Registry,
     worker: &AgentDef,
     manager: &AgentDef,
     chose: Option<Tier>,
+    local_only: bool,
 ) -> Result<Target, Error> {
-    let local_only = keeps_local_under(registry, worker, Some(manager));
     let managers = || {
         of_agent_held(registry, manager, chose, local_only).map(|mut target| {
             target.reasoning = worker.reasoning.unwrap_or(target.reasoning);
@@ -274,7 +347,7 @@ pub(crate) struct Way {
 ///
 /// Returns an error when the agents cannot be read.
 pub(crate) fn ways(registry: &Registry, facade: &EntityFacade, agent: &AgentDef) -> Result<Vec<Way>, Error> {
-    if !agent.surfaces.is_empty() && agent.surfaces.iter().all(|surface| *surface == Surface::Mcp) {
+    if only_serves_mcp(agent) {
         return Ok(Vec::new());
     }
     let under: Vec<Way> = enabled(facade)?

@@ -34,7 +34,7 @@ use crate::provider::classify::ErrorClass;
 use crate::provider::{self, CallOptions, Finish, ModelRequest, Recorder, Reply};
 use crate::registry::{Registry, Target, Verdict as Can, Want};
 use crate::run::context::TurnContext;
-use crate::run::model::{keeps_local_under, of_agent_held, Manager};
+use crate::run::model::{of_agent_held, Standing};
 use crate::run::{held, in_tx, load_run, quietly, AgentDef, Hold, RunRow};
 use crate::usage::CallSource;
 use crate::{decimal_of, int_of};
@@ -285,11 +285,12 @@ pub(crate) fn target(
     run: &RunRow,
     agent: &AgentDef,
 ) -> Result<(Target, ReasoningLevel), String> {
-    let manager = quietly(|| Manager::of(facade, run)).map_err(|error| error.to_string())?;
-    let (top, its_agent) = manager
+    let standing = quietly(|| Standing::of(facade, run)).map_err(|error| error.to_string())?;
+    let local = standing.keeps_local(registry, agent);
+    let (top, its_agent) = standing
+        .manager
         .as_ref()
         .map_or((run, agent), |manager| (&manager.run, &manager.agent));
-    let local = keeps_local_under(registry, agent, manager.as_ref().map(|manager| &manager.agent));
     resolve(registry, its_agent, top.tier, local)
 }
 
