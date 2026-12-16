@@ -140,24 +140,37 @@ fn fused_blocks_give_the_cpus_answers_on(gpu: &Device) {
     );
 }
 
-/// What a dropped tensor held on Metal is the system's again once [`give_back`] is asked, as an unload does.
-#[test]
-#[ignore = "needs --features metal and a Metal GPU"]
-fn metal_gives_back_what_was_dropped() {
-    let Ok(gpu) = device(DeviceKind::Metal(0)) else {
-        return;
-    };
-    let free = || gpu_memory(&gpu).and_then(|memory| memory.available_bytes).unwrap();
+/// What a dropped tensor held on `gpu` is the system's again once [`give_back`] is asked, as a session's end does.
+fn gives_back_what_was_dropped(gpu: &Device) {
+    let free = || gpu_memory(gpu).and_then(|memory| memory.available_bytes).unwrap();
     // 1 GiB, and half of it for a margin: the figure is the device's, which the other tests use meanwhile
-    let held = Tensor::zeros((256 << 20,), DType::F32, &gpu).unwrap();
+    let held = Tensor::zeros((256 << 20,), DType::F32, gpu).unwrap();
     let while_held = free();
     drop(held);
-    give_back(&gpu);
+    give_back();
     assert!(
         free() > while_held + (512 << 20),
         "{} free, {while_held} while held",
         free()
     );
+}
+
+#[test]
+#[ignore = "needs --features metal and a Metal GPU"]
+fn metal_gives_back_what_was_dropped() {
+    if let Ok(gpu) = device(DeviceKind::Metal(0)) {
+        gives_back_what_was_dropped(&gpu);
+    }
+}
+
+/// The driver's memory pool keeps what `cuMemFreeAsync` freed until the device is next waited for: the second GPU's
+/// too, where a model had layers on both.
+#[test]
+#[ignore = "needs --features cuda and an NVIDIA GPU"]
+fn cuda_gives_back_what_was_dropped() {
+    for gpu in [0, 1].into_iter().filter_map(|n| device(DeviceKind::Cuda(n)).ok()) {
+        gives_back_what_was_dropped(&gpu);
+    }
 }
 
 /// Two sessions asking for Metal get one device, so weights the cache loaded for the first serve the second.
