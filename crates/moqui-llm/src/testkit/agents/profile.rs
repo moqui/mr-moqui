@@ -34,7 +34,7 @@ use serde_json::{json, Map, Value as Json};
 
 use crate::conf::{EndpointConf, ModelConf, PromptVariant, ProtocolId, ReasoningLevel, ReasoningReplay, ToolMode};
 use crate::run::model::{feature_of, worker_feature};
-use crate::run::{in_tx, quietly, AgentDef};
+use crate::run::{self, in_tx, quietly, AgentDef, Started};
 use moqui_core::context::ExecutionContextFactory;
 use moqui_core::entity::{EntityFacade, EntityValue};
 
@@ -330,19 +330,39 @@ fn why_blind(target: &crate::registry::Target) -> Option<String> {
     Some(local.unwrap_or_else(|| "its vision is off".to_string()))
 }
 
-/// The rows of the run under way, to put back when it ends however it does: at the end of [`Undo`], a panic's unwinding
-/// included, and by [`put_back`] when the process is told to stop.
-static UNDER_WAY: Mutex<Option<(Arc<ExecutionContextFactory>, Rows)>> = Mutex::new(None);
+/// What the evaluation under way changed and started, undone when it ends however it does: at the end of [`Undo`], a
+/// panic's unwinding included, and by [`put_back`] when the process is told to stop.
+static UNDER_WAY: Mutex<Option<UnderWay>> = Mutex::new(None);
 
-/// Puts the rows of a run back when dropped.
+struct UnderWay {
+    factory: Arc<ExecutionContextFactory>,
+    rows: Rows,
+    /// The agent run of the turn under way.
+    run_id: Option<String>,
+}
+
+/// Undoes an evaluation when dropped.
 pub struct Undo(());
 
 impl Undo {
-    /// The rows of a run of `factory`'s begin here.
+    /// An evaluation on `factory` begins here.
     pub fn begin(factory: &Arc<ExecutionContextFactory>) -> Self {
         put_back();
-        *lock(&UNDER_WAY) = Some((Arc::clone(factory), Rows::default()));
+        *lock(&UNDER_WAY) = Some(UnderWay {
+            factory: Arc::clone(factory),
+            rows: Rows::default(),
+            run_id: None,
+        });
         Self(())
+    }
+
+    /// Whether the evaluation goes on.
+    ///
+    /// # Errors
+    ///
+    /// The process is stopping, and all was undone ([`put_back`]).
+    pub fn under_way(&self) -> Result<(), Error> {
+        lock(&UNDER_WAY).as_ref().map(|_| ()).ok_or_else(stopping)
     }
 
     /// Change rows, each kept as it was.
@@ -352,10 +372,30 @@ impl Undo {
     /// `change`'s, or that the process is stopping.
     pub fn rows<T>(&self, change: impl FnOnce(&mut Rows) -> Result<T, Error>) -> Result<T, Error> {
         match &mut *lock(&UNDER_WAY) {
-            Some((_, rows)) => change(rows),
-            None => Err(Error::new("the agent evaluation is stopping")),
+            Some(under_way) => change(&mut under_way.rows),
+            None => Err(stopping()),
         }
     }
+
+    /// Start a turn's run, which is canceled if the evaluation ends first.
+    ///
+    /// # Errors
+    ///
+    /// `start`'s, or that the process is stopping.
+    pub fn run(&self, start: impl FnOnce() -> Result<Started, Error>) -> Result<Started, Error> {
+        match &mut *lock(&UNDER_WAY) {
+            Some(under_way) => {
+                let started = start()?;
+                under_way.run_id = Some(started.run_id.clone());
+                Ok(started)
+            }
+            None => Err(stopping()),
+        }
+    }
+}
+
+fn stopping() -> Error {
+    Error::new("the agent evaluation is stopping")
 }
 
 impl Drop for Undo {
@@ -364,11 +404,27 @@ impl Drop for Undo {
     }
 }
 
-/// Put the rows of the run under way back as they were, if there is one.
+/// How long a run that is canceled has to stop.
+const STOP_WAIT: Duration = Duration::from_secs(4);
+
+/// Undo the evaluation under way, if there is one: its open run canceled, and its workers' with it, so no other process
+/// takes them up on the bindings as they were, then each row put back.
 pub fn put_back() {
-    if let Some((factory, mut rows)) = lock(&UNDER_WAY).take() {
-        rows.restore(&factory);
+    let Some(mut under_way) = lock(&UNDER_WAY).take() else {
+        return;
+    };
+    if let Some(run_id) = &under_way.run_id {
+        let stopped = run::cancel_run(&under_way.factory, run_id, None).and_then(|state| {
+            if state.is_terminal() {
+                return Ok(state);
+            }
+            run::wait_for(&under_way.factory, run_id, STOP_WAIT)
+        });
+        if let Err(error) = stopped {
+            tracing::error!("agent run {run_id} of the evaluation was not canceled: {error}");
+        }
     }
+    under_way.rows.restore(&under_way.factory);
 }
 
 /// The rows the harness wrote, each kept as it was first, to put back.

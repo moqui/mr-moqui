@@ -1549,7 +1549,9 @@ moqui test dev-aide --agents --spec dev --mix-name haiku-judge --llm-profile ass
 
 What a run changes in the database (the features' bindings, an agent's reasoning level, a model's seed, a quota row
 `AGENT_EVAL_NO_LIMIT`) is put back as it ends, also when it panics and, with `--db existing`, on Ctrl-C or a
-termination signal. A process that is killed outright leaves them: look at System › LLM › Models, Feature Bindings.
+termination signal, its open agent run canceled first. A process that is killed outright leaves them: look at System ›
+LLM › Models, Feature Bindings, and at Runs. The room of each built-in model is asked by itself, so two large ones in one
+mix may each fit and not both: the second's load is then refused, and its calls fail.
 
 `--spec` picks agent spec files by name (without `.agent.js`), `--feature` tasks by name, and `--db` works as for the
 specs. A live profile is a model of the conf, such as the commented `local-qwen` example of `MoquiDefaultConf.xml` (Qwen

@@ -132,6 +132,21 @@ fn assist_level(factory: &Arc<ExecutionContextFactory>) -> String {
     to_plain_string(found.one().unwrap().unwrap().get("reasoningLevel").unwrap())
 }
 
+/// The agent runs that have not ended.
+fn open_runs(factory: &Arc<ExecutionContextFactory>) -> i64 {
+    let context = factory.new_context();
+    let _entered = context.enter();
+    let _authz = context.disable_authz();
+    let facade = factory.entity().unwrap();
+    let open = moqui_db::sql::Condition::is_null("endedDate");
+    facade
+        .find("moqui.agent.AgentRun")
+        .unwrap()
+        .condition(open)
+        .count()
+        .unwrap()
+}
+
 /// The model and reasoning level of a feature's binding row.
 fn binding(factory: &Arc<ExecutionContextFactory>, feature: &str) -> Option<(String, String)> {
     let context = factory.new_context();
@@ -414,6 +429,31 @@ fn live_on_a_model_for_each_agent(factory: &Arc<ExecutionContextFactory>, out: &
     }));
     assert!(panicked.is_err());
     assert_eq!(binding(factory, "eval-helper"), None);
+
+    // told to stop meanwhile, as an interrupt does: the open run ends and the bindings are as they were
+    let gated = Reply::steps(vec![
+        Step::Gate("eval-stop".to_string()),
+        Step::Text("pong".to_string()),
+        Step::Finish("stop".to_string()),
+    ]);
+    fake::clear("eval-fake");
+    fake::script("eval-fake", vec![gated]);
+    std::thread::scope(|scope| {
+        let mode = mix("assist=eval-fake-model,eval-helper=eval-near-model");
+        let run = scope.spawn(move || evaluate(factory, &live_spec(), &options(mode, out), &mut |_| {}));
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while fake::requests("eval-fake").is_empty() && std::time::Instant::now() < until {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(binding(factory, "eval-helper").is_some());
+        let stopped = scope.spawn(moqui_llm::testkit::agents::profile::put_back);
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        fake::open_gate("eval-stop");
+        stopped.join().unwrap();
+        assert_eq!(open_runs(factory), 0);
+        assert_eq!(binding(factory, "eval-helper"), None);
+        assert!(run.join().unwrap().is_err(), "nothing to report");
+    });
 
     let mode = mix("eval-helper=eval-near-model");
     let evaluation = evaluate(factory, &live_spec(), &options(mode, out), &mut |_| {}).unwrap();

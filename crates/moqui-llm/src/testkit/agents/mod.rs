@@ -186,6 +186,8 @@ pub fn evaluate(
         drop(context);
         outcome?;
     }
+    // one that was told to stop came to nothing to report, or to keep as a baseline
+    undo.under_way()?;
     Ok(evaluation)
 }
 
@@ -311,10 +313,11 @@ fn run_spec(
                     surface,
                     feature: &feature,
                     options,
+                    undo,
                     cast,
                     target,
                 };
-                job.run(undo, &mut result);
+                job.run(&mut result);
             }
             on_result(&result);
             if spec_skip.is_some() || task.ignore.is_some() {
@@ -361,13 +364,15 @@ struct TaskJob<'a> {
     surface: Surface,
     feature: &'a str,
     options: &'a EvalOptions,
+    undo: &'a profile::Undo,
     cast: Option<&'a profile::Cast>,
     /// The model of the spec's agent.
     target: Option<&'a profile::Target>,
 }
 
 impl TaskJob<'_> {
-    fn run(&self, undo: &profile::Undo, result: &mut TaskResult) {
+    fn run(&self, result: &mut TaskResult) {
+        let undo = self.undo;
         let started = Instant::now();
         let mut failures = Vec::new();
         let transcript_path = self
@@ -563,7 +568,7 @@ impl TaskJob<'_> {
             let caller = moqui_core::user::current_user_id().ok().flatten().unwrap_or_default();
             self.factory
                 .clear_tarpit_hits(&format!("{caller}@AT_LLM:agent:{}", self.spec.agent));
-            let started = match run::start_run(self.factory, &request) {
+            let started = match self.undo.run(|| run::start_run(self.factory, &request)) {
                 Ok(started) => started,
                 Err(error) => {
                     failures.push(format!("turn {}: the run did not start: {error}", at + 1));

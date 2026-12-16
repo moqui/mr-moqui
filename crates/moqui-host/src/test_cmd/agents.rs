@@ -57,7 +57,7 @@ pub(super) fn dispatch(args: &TestArgs, runtime: &Path, framework: &Path) -> Res
     }
     // a scratch database goes with the run; the runtime's own gets its bindings back when the run is interrupted too
     if args.db == super::DbMode::Existing {
-        super::interrupt::before_exit(agents::profile::put_back);
+        super::interrupt::before_exit(agents::profile::put_back, runtime);
     }
     let mut components = discover(runtime)?;
     if !args.components.is_empty() {
