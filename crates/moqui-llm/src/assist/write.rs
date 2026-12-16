@@ -29,7 +29,7 @@ use crate::run::{self, in_tx, quietly, AgentDef, StartRequest, Started};
 use crate::skills;
 use crate::tools::PauseKind;
 use crate::{int_of, text_of};
-use moqui_core::context::ExecutionContext;
+use moqui_core::context::{ExecutionContext, ExecutionContextFactory};
 use moqui_core::entity::EntityValue;
 
 /// A conversation's title is the first line of its first message, cut here.
@@ -99,7 +99,20 @@ pub(super) fn decider_ticket(caller: &Caller, params: &Params) -> Answer {
 /// The state of the `state` parameter, if any, with the conf's secret keys dropped.
 pub(super) fn state_of(caller: &Caller, params: &Params) -> Option<DrawerState> {
     let extra = crate::facade(&caller.factory).conf().content_log.redact_keys.clone();
-    params.json("state").map(|value| DrawerState::of(&value, &extra))
+    params.json("state").map(|value| {
+        let mut state = DrawerState::of(&value, &extra);
+        // the clients leave out what is opted out of AI; a screen under one that is has nothing to show here either
+        if !state.shown.is_empty() && kept_from_agents(&caller.factory, &state.path) {
+            state.shown.clear();
+        }
+        state
+    })
+}
+
+/// Whether the screen at `path`, or one above it, is opted out of AI (`ai-opt-out`).
+fn kept_from_agents(factory: &ExecutionContextFactory, path: &str) -> bool {
+    moqui_core::screen::ScreenUrlInfo::parse(factory, &crate::screen::root_screen(factory), path, 0)
+        .is_ok_and(|info| info.path_defs.iter().any(|def| def.ai_opt_out))
 }
 
 /// Make `client_id` the conversation's follow owner (or, with `release`, give it up when it is), and raise its page

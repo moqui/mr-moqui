@@ -9726,22 +9726,33 @@
 
     // The screen context of the suite shell (the context element of a screen): while mounted it registers recordEntity, recordId,
     // title and selectionForm with the root, again when one changes, and takes them back when unmounted. The root's screenContext
-    // is the latest registration of the screens shown (a dialog's over the page's).
+    // is the latest registration of the screens shown (a dialog's over the page's). state is what the screen or a component of
+    // it shows now, up to 20 short values by name (shapes selected, a sheet's range, unsaved cells), for an agent: Assist reads
+    // it from moqui.screenStates when a message is sent. One with only a state adds it to the screen's and registers no context.
+    moqui.screenStates = [];
     let screenContextCount = 0;
     component("m-screen-context", {
         name: "mScreenContext",
-        props: { recordEntity: String, recordId: [String, Number], title: String, selectionForm: String },
+        props: { recordEntity: String, recordId: [String, Number], title: String, selectionForm: String, state: Object },
         template: '<span style="display:none;"></span>',
         data() { screenContextCount += 1; return { contextKey: "screenContext" + screenContextCount }; },
         computed: {
             value() {
                 const text = (value) => (value === null || value === undefined || value === "null" ? "" : String(value));
                 return { recordEntity: text(this.recordEntity), recordId: text(this.recordId), title: text(this.title), selectionForm: text(this.selectionForm) };
-            }
+            },
+            // the props are undefined, not empty, where the element has none of them
+            stateOnly() { return !!this.state && [this.recordEntity, this.recordId, this.title, this.selectionForm].every((prop) => prop === undefined); }
         },
-        watch: { value(newValue) { if (this.$root.setScreenContext) this.$root.setScreenContext(this.contextKey, newValue, moqui.loadFor(this)); } },
-        mounted() { if (this.$root.setScreenContext) this.$root.setScreenContext(this.contextKey, this.value, moqui.loadFor(this)); },
-        unmounted() { if (this.$root.removeScreenContext) this.$root.removeScreenContext(this.contextKey); }
+        watch: { value(newValue) { if (this.$root.setScreenContext && !this.stateOnly) this.$root.setScreenContext(this.contextKey, newValue, moqui.loadFor(this)); } },
+        mounted() {
+            moqui.screenStates.push(this);
+            if (this.$root.setScreenContext && !this.stateOnly) this.$root.setScreenContext(this.contextKey, this.value, moqui.loadFor(this));
+        },
+        unmounted() {
+            moqui.screenStates = moqui.screenStates.filter((vm) => vm !== this);
+            if (this.$root.removeScreenContext) this.$root.removeScreenContext(this.contextKey);
+        }
     });
 
     /* ========== records: the record panels, avatars and record cards ========== */

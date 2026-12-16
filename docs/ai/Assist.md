@@ -77,6 +77,7 @@ password widgets.
   "selections": [{"form": "UserAccountList", "ids": ["EX_JOHN_DOE", "EX_JANE"], "total": 5}],
   "filters": [{"form": "UserAccountList", "values": {"username": "john"}}],
   "formInfo": [{"name": "UserAccountList", "kind": "list", "fields": ["Username", "Email"], "rows": 25}],
+  "state": {"unsaved": "3", "range": "A1:C9"},
   "canvas": {"title": "Logins by day", "version": 3},
   "editor": {"root": "my-site", "path": "entity/SiteEntities.xml", "language": "xml", "view": "text", "unsaved": true,
              "element": "<extend-entity entity-name=\"Example\">", "line": 12, "selection": "", "problems": 0}
@@ -90,7 +91,13 @@ password widgets.
   100 values of 4000 characters); `dialogs` are the open container dialogs' ids.
 - The sync-in (below) takes `path`, `parameters`, the dirty values and `dialogs`. The tail of the message (plan 7.1)
   takes `now` (the user's time zone), `page` (path, query and title), `record`, `selections`, `filters`, `formInfo`,
-  `canvas` and `editor`. All of it is optional.
+  `state`, `canvas` and `editor`. All of it is optional.
+- `state` is what the page's own components show now, by name: the shapes selected on a board, a sheet's range, how many
+  cells are not saved. A component gives it with `<m-screen-context :state="...">`, a screen with the `state` of its
+  [`context`](../ui/Qvt-Client.md#shell-data-and-providers) element. At most 20 names with plain values of 200 characters;
+  a secret name, the name of an `ai-opt-out` field and a component in an `ai-opt-out` section or screen are left out. The
+  tail has it in one line of at most 400 characters, each value in quotes. The terminal sends the `context` element's
+  record and state, as the server rendered them.
 - `editor` is a dev-aide page's file ([Dev-AIDE](../tools/Dev-AIDE.md#the-guided-tools-and-the-workspace)): its root and
   path, language and view, whether it has unsaved edits, the element at the cursor and its line, the selection (at most
   2,000 characters), its problem count and artifact. The Workspace sets `moqui.assist.editorState` while it is the page;
@@ -1574,8 +1581,8 @@ and the conversation when it is this tab's and the tab does not stream that run 
   off (kept as `localStorage` `ASSIST_FOLLOW`) turns the page actions into chips.
 - **The page state** of a turn, retry and context (`assist.currentPageState`, `assist.pageState`): the root's
   `screenContext` (path, parameters, record, selection, filters and form summaries) as the contract names them, the screen
-  title, the open dialogs, and `assist.follow.unsaved`: per form (by its qvt id) the values that differ from what it came
-  with and their names in `dirty`. A secret name (`bootstrap.secretFields`) is never read, a hidden, password or file
+  title, the open dialogs, what the components show (`assist.screenState`), and `assist.follow.unsaved`: per form (by its
+  qvt id) the values that differ from what it came with and their names in `dirty`. A secret name (`bootstrap.secretFields`) is never read, a hidden, password or file
   widget and the transition parameters are left out, a list value is joined with commas; at most 20 forms of 100 values of
   4000 characters (`bootstrap.limits`).
 - **The hand-off.** Edit in screen posts `decide` with `edit`, the tab's `clientId` and its `contextVersion`, which makes the
