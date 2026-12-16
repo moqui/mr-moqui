@@ -383,7 +383,7 @@ fn the_ways_an_agent_is_run_and_the_features_of_workers() {
     let under = (Some("assist".to_string()), "ways-a".to_string());
     assert_eq!(ways("assist"), [(None, "ways-a".to_string())]);
     // not bound, so no model on its own
-    assert_eq!(ways("explore"), [under.clone()]);
+    assert_eq!(ways("explore"), std::slice::from_ref(&under));
     assert_eq!(ways("review"), [(None, "ways-a".to_string()), under]);
     let features = worker_features(&bed.facade).unwrap();
     let named: Vec<(&str, usize)> = features

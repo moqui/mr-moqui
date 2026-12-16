@@ -1124,6 +1124,7 @@ The events (`crates/moqui-llm/src/run/events.rs` is the sink; the payloads are b
 | `input.folded` | stored | `inputId, kind`: a queued message became part of the history |
 | `mode.changed` | stored | `conversationId, mode`: the run works in this mode from here on, and the model was told |
 | `usage` | stored | `stepSeq, modelId, input, cachedInput, cacheRatio, output, reasoning, cost` (`cacheRatio`, the share of the prompt read from the provider's cache, is the cache-hit ratio of the call) |
+| `model.fallback` | stored | `stepSeq, from, to`: model `to` answers from this step on in place of `from`, which cannot take a call or be reached ([On the server](#on-the-server)) |
 | `compaction` | stored | `stepSeq, stages, beforeTokens, afterTokens, images, digested, summarized, summaryFallback, full`: the window was compacted before the step's call (plan 7.8); `stages` are those applied, of `images, digests, reasoning, canvas, tails, summary, current, newest-images`; `full` ends the run `context_full` |
 | `answer.references` | stored | `messageId, invented, text`: links no tool returned, to show plain |
 | `answer.chips` | stored | `messageId, chips`: the reply's record chips by `Entity:id` (`label`, `url`), for records a tool showed |
