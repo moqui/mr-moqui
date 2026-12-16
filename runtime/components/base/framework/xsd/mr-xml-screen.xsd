@@ -343,7 +343,7 @@ along with this software (see the LICENSE.md file). If not, see
         whose results are the answer. In a screen-extend it is added, or replaces the tool of its name.
 
         A parameter the page has a value for takes it, and one the always-actions set takes theirs: the agent is not asked for
-        either. The always-actions see what the call gives as they see a request's parameters. A screen has at
+        either, and a call that gives another is refused. The always-actions see what the call gives as they see a request's parameters. A screen has at
         most 8 tools (moqui check).
     </xs:documentation></xs:annotation><xs:complexType>
         <xs:sequence>
@@ -355,6 +355,13 @@ along with this software (see the LICENSE.md file). If not, see
             <xs:element name="preview" minOccurs="0"><xs:annotation><xs:documentation>
                 Says what the call would change, for the user who is asked to approve it: its script returns a text, or a value
                 the card shows. It runs as the tool does, in the read fence, so it changes nothing.
+            </xs:documentation></xs:annotation><xs:complexType>
+                <xs:group minOccurs="0" maxOccurs="unbounded" ref="AllOperations"/>
+            </xs:complexType></xs:element>
+            <xs:element name="take-back" minOccurs="0"><xs:annotation><xs:documentation>
+                Undoes a call when its user takes it back, once. It has the call's parameters, and as inverse what the call
+                answered under that name, which the agent is not shown. It is authorized and held to its document as the call
+                was. It leaves out what someone changed since, and says so in a message.
             </xs:documentation></xs:annotation><xs:complexType>
                 <xs:group minOccurs="0" maxOccurs="unbounded" ref="AllOperations"/>
             </xs:complexType></xs:element>
@@ -385,6 +392,9 @@ along with this software (see the LICENSE.md file). If not, see
             roomId). The user is asked once for that document in a conversation, so the tool is held to it as it runs: a live
             change or a save of another document, any other write, a message and a call to another server are refused, and so is
             the save of a sheet. Not for a tool that saves other records, deletes one, or sends.</xs:documentation></xs:annotation></xs:attribute>
+        <xs:attribute name="readers" type="name-full"><xs:annotation><xs:documentation>The service that tells who sees the
+            document, for the card that asks (it implements org.moqui.agent.AgentServices.get#DocumentReaders). It runs as the
+            user in the read fence; one that fails makes every change ask.</xs:documentation></xs:annotation></xs:attribute>
     </xs:complexType></xs:element>
     <xs:element name="agent-tool-include"><xs:annotation><xs:documentation>
         A tool that another screen defines, or an extension of it (not one it includes), as if it were defined here:

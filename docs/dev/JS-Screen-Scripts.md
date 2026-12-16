@@ -19,7 +19,7 @@ browser client in [Qvt-Client](../ui/Qvt-Client.md). Screen practices are in
 | `<actions>` of the screen or of a `<section>` | When that screen or section renders, after its `<condition>` holds | XML actions |
 | `<condition>` of a section, a transition or a response | When it is reached | A condition group, or one expression |
 | `<transition>` `<service-call>` and `<actions>` | On a request to the transition | XML actions, two scripts |
-| `<agent-tool>` `<actions>` and `<preview>` | On an agent's call of the tool ([Tools for agents](#tools-for-agents)) | XML actions; what a script returns is the answer |
+| `<agent-tool>` `<actions>`, `<preview>` and `<take-back>` | On an agent's call of the tool ([Tools for agents](#tools-for-agents)), and when its user takes the call back | XML actions; what a script returns is the answer |
 | `<row-actions>` of a form-list | Once for each row | XML actions |
 | An attribute of a widget or a form field | When the widget renders | An expression or a `${}` template |
 | `<parameter from>` and `<parameter value>` | When a transition's or response's parameters are read | An expression, a `${}` template |
@@ -180,13 +180,17 @@ none: the `screen` tool works those. `agent-skill`, `agent-tool` and `agent-tool
 <agent-skill skill="board-drawing"><![CDATA[
     Read the board before you change it. Put new work beside what is there, in a frame with a title.
 ]]></agent-skill>
-<agent-tool name="board_draw" title="Draw on the board" document="wikiPageId">
+<agent-tool name="board_draw" title="Draw on the board" document="wikiPageId"
+        readers="org.moqui.comms.BoardServices.get#BoardReaders">
     <description>Add shapes, text and arrows, or a flow that the server lays out.</description>
     <in-parameters>
         <parameter name="wikiPageId" required="true"/>
         <parameter name="items" type="List"/>
     </in-parameters>
     <preview><script>return `Adds ${(items || []).length} shapes`</script></preview>
+    <take-back><script><![CDATA[
+        return ec.resource.script('component://basic-comms/service/org/moqui/comms/BoardTools.js').takeBack(wikiPageId, inverse)
+    ]]></script></take-back>
     <actions><script><![CDATA[
         return ec.resource.script('component://basic-comms/service/org/moqui/comms/BoardTools.js').draw(context)
     ]]></script></actions>
@@ -210,11 +214,13 @@ none: the `screen` tool works those. `agent-skill`, `agent-tool` and `agent-tool
   are the service's. What the call gives is converted, what the tool does not declare is dropped, and each is a bare
   name in the script, null when nothing gives it. An empty value that is given stays, so a call can clear a field. A
   parameter of one value (a String, a number, a date) takes no list or map; give it `type="Object"` when it may be
-  either. A `service-call` gets these parameters and no others, or those of its `in-map` or `field-map`s.
+  either. A Map is given as an object and a List as a list, never as their text. A `service-call` gets these parameters and no others, or those of its `in-map` or `field-map`s.
 - **What the page and the screen have is not asked for.** A parameter the page has a value for (in its URL, whether a
   screen `parameter` declares it or not) takes that value, and one whose name the always-actions `set`, or whose screen
   `parameter` has a `from` or `value`, takes the screen's. The agent does not see these in the schema, and a call that names
-  another record than the page's is refused.
+  another record than the page's, or gives a name the screen sets, is refused and told why. When the page has a value for a
+  name that the always-actions `set` (`<set field="orgId" from="orgId || 'ACTIVE'"/>`), the user's card shows it as the
+  page's unless the screen replaces it.
 - **The always-actions see what the call gives**, as they see a request's parameters, so a record guard there holds for
   a tool as it is. They may not change it, nor the page's value of a parameter: a call is refused when they do, since
   the user was asked about the one shown. A `default-value` they may replace. A name they set in a `<script>` is better
@@ -235,6 +241,19 @@ none: the `screen` tool works those. `agent-skill`, `agent-tool` and `agent-tool
 - **`preview`** says what the call would change, for the card the user approves: a text, or a value the card shows. It has
   the same names as the actions and runs in the read fence. Write one for what the sim cannot show, such as a change of an
   open document.
+- **`take-back`** undoes a call when its user takes it back from the call's line, once. The actions return what undoes the
+  call as `inverse` (a plain value: the ids added, the values before), which is taken out of the answer, so the agent does
+  not see it, and is kept with the call, up to 256 KB. The script has the call's parameters and that value as `inverse`. It
+  runs as the call did: the same checks, authorization, transaction and `document`. Leave out each part that someone
+  changed since, and say so with `ec.message.addMessage`. A call that answers no `inverse` cannot be taken back.
+- **An agent's change of an open document has an author of its own**, `assist:<userId>`, within a tool and its
+  `take-back`, so the user's undo never takes back Assist's work, nor the reverse. Rust code that changes such a document
+  names its editor by `moqui_core::screen::agent_tools::editor_key(user_id)`.
+- **`readers`** names the service that tells who sees the document, for the card. It implements
+  `org.moqui.agent.AgentServices.get#DocumentReaders`: from `documentId` the `title` the card calls it by, `readers` (a
+  line, such as "Ana, Ben and the members of Design"), and `outsideList`, the people outside who see it (`id`, the same at
+  each look, and `name`), such as by a public link. It runs as the user in the read fence. When someone new is outside, the
+  user is asked again; when the service fails, each change asks. The guests of live calls are looked at without it.
 - **No request reaches a tool**: it has no URL, and a transition does not call it. Put what a button and a tool both do
   in a service or a script module. Screens outside a component, a proposed screen, a preview, and a screen that has
   `ai-opt-out` or is under one offer no tools.

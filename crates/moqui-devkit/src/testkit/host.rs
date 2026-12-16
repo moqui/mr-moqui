@@ -83,7 +83,7 @@ pub(super) static TEST_HOST: HostClass = HostClass {
         host_method!(
             "__moquiTestHost",
             "agentTool",
-            [Text, Text, Text, Bool],
+            [Text, Text, Text, Text],
             None,
             agent_tool
         ),
@@ -214,6 +214,7 @@ fn agent_tools(call: &mut Call<'_>) -> Result<Ret, HostError> {
                 "readOnly": tool.read_only,
                 "document": tool.document,
                 "hasPreview": tool.has_preview,
+                "hasTakeBack": tool.has_take_back,
                 "inputSchema": moqui_lib::json::to_json(&tool.input_schema),
             })
         })
@@ -233,8 +234,9 @@ fn agent_tools(call: &mut Call<'_>) -> Result<Ret, HostError> {
     .into())
 }
 
-/// `agentTool(path, name, argsJson, preview)`: the answer of a tool of the screen at `path`, or of its preview, run as the
-/// current user as an agent's call of it is once it may run; its refusal or error is thrown.
+/// `agentTool(path, name, argsJson, optionsJson)`: the answer of a tool of the screen at `path`, run as the current user as an
+/// agent's call of it is once it may run; its refusal or error is thrown. With `preview` in the options, what its preview
+/// says; with `takeBack`, the answer of its take-back with that inverse; with `inverse`, `{value, inverse, messages}`.
 fn agent_tool(call: &mut Call<'_>) -> Result<Ret, HostError> {
     use moqui_core::screen::agent_tools::{self, ToolCall};
     let factory = entered_factory("agentTool")?;
@@ -259,15 +261,25 @@ fn agent_tool(call: &mut Call<'_>) -> Result<Ret, HostError> {
             run_id: None,
         },
     };
-    let answer = if call.bool(3).unwrap_or(false) {
-        agent_tools::preview(&factory, &tool)
+    let options: serde_json::Value = serde_json::from_str(call.text(3).unwrap_or("null"))
+        .map_err(|err| HostError::message(format!("agentTool options: {err}")))?;
+    let answer = if options["preview"] == true {
+        agent_tools::preview(&factory, &tool).map_err(|err| HostError::message(err.message()))?
+    } else if let Some(inverse) = options.get("takeBack").filter(|inverse| !inverse.is_null()) {
+        let answer = agent_tools::take_back(&factory, &tool, &moqui_lib::json::from_json(inverse));
+        Some(answer.map_err(|err| HostError::message(err.message()))?)
     } else {
-        agent_tools::run(&factory, &tool).map(Some)
-    }
-    .map_err(|err| HostError::message(err.message()))?;
+        Some(agent_tools::run(&factory, &tool).map_err(|err| HostError::message(err.message()))?)
+    };
+    let to_json = moqui_lib::json::to_json;
     Ok(answer
-        .map_or(serde_json::Value::Null, |answer| {
-            moqui_lib::json::to_json(&answer.value)
+        .map_or(serde_json::Value::Null, |answer| match &answer.inverse {
+            inverse if options["inverse"] == true => serde_json::json!({
+                "value": to_json(&answer.value),
+                "inverse": inverse.as_ref().map(to_json),
+                "messages": answer.messages,
+            }),
+            _ => to_json(&answer.value),
         })
         .to_string()
         .into())
