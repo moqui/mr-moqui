@@ -59,7 +59,7 @@ pub(super) fn register(map: &mut BTreeMap<&'static str, moqui_core::extension::R
 }
 
 /// The directory of the recordings of the account `user_id` (by its id, never its username, which may change and be
-/// given to another account: plans/Data-Model-Review.md, fault S1).
+/// given to another account: plans/archive/Data-Model-Review.md, fault S1).
 fn dir_of(factory: &ExecutionContextFactory, user_id: &str) -> PathBuf {
     let safe: String = user_id
         .chars()

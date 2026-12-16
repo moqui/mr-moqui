@@ -1,4 +1,4 @@
-// The report model's keys and extensions (plans/data-model-review/Framework-Content.md 2.5, 2.7, 6.5): a definition's
+// The report model's keys and extensions (plans/archive/data-model-review/Framework-Content.md 2.5, 2.7, 6.5): a definition's
 // owner and a version's author under their model names, a report schedule's facts in its moqui.report.ReportSchedule
 // (not on the legacy ScreenScheduled), a recipient row naming a user or a group, and one notification row for a rule,
 // contact and group, a second refused by the unique index.

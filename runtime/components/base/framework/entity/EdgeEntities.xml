@@ -40,7 +40,7 @@ along with this software (see the LICENSE.md file). If not, see
     <entity entity-name="ClientPairingCode" package="moqui.security" use="transactional" cache="never">
         <description>A one-use code that pairs a client with a user (Agent Code's device, link and approval pairing,
             plans/agent-code/14-Security.md): the shape of EdgePairingCode above, kept here with it since it is the
-            framework's security entity, not the optional component's (plans/Data-Model-Review.md M11). Only its hash is
+            framework's security entity, not the optional component's (plans/archive/Data-Model-Review.md M11). Only its hash is
             kept; a used or expired code pairs nothing. No code writes it yet.</description>
         <field name="clientPairingCodeId" type="id" is-pk="true"/>
         <field name="codeHash" type="text-medium"/>

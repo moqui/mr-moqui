@@ -159,7 +159,7 @@ feature("a radio running Meshtastic is saved with its network's bridge and port,
     }
 })
 
-// D4 (plans/Data-Model-Review.md): what the node holding a radio reads of it, and a test send asked of it, are its
+// D4 (plans/archive/Data-Model-Review.md): what the node holding a radio reads of it, and a test send asked of it, are its
 // MeshRadioState; the radio's own row (its settings and key) is not written by them
 feature("a radio's running state is written to its state row, never to the radio's own row", {
     when() {

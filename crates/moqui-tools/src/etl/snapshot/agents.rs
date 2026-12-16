@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Java's authored agent content (12 #52; plans/data-model-review/Framework-Comms.md 7): an `LlmSkill` a person wrote
+//! Java's authored agent content (12 #52; plans/archive/data-model-review/Framework-Comms.md 7): an `LlmSkill` a person wrote
 //! in Java (no source file) becomes an `AgentSkill` under its id, and each `LlmLesson` an `AgentLesson`; the other
 //! `moqui.a2a` and `moqui.llm` tables are left behind. A skill with a source file is its component's: MR syncs its own
 //! files into `AgentSkill` at startup, so one the target has under the same name, unowned and with the same body, is

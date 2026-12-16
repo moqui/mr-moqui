@@ -1,4 +1,4 @@
-"""The full import rehearsal (plans/Data-Model-Review.md §9 step 9), from the framework root; `./moq import-rehearsal`.
+"""The full import rehearsal (plans/archive/Data-Model-Review.md §9 step 9), from the framework root; `./moq import-rehearsal`.
 
 Freezes the Java source (a pg_dump of the database the settings name, or the empty Java schema of JavaSchema.py) into a
 private PostgreSQL copy, imports every set of the registry in its order into two clean MR targets, one with each set
@@ -462,7 +462,7 @@ class Rehearsal:
         if "empty_schema" in self.result["source"]:
             return {"compared": "the source is the stock schema"}
         if not stock_dump.is_file() or not isinstance(columns, dict):
-            return {"compared": "no stock Java schema (python3 plans/data-model-review/import/JavaSchema.py ../moqui)"}
+            return {"compared": "no stock Java schema (python3 scripts/data-model/JavaSchema.py ../moqui)"}
         stock = schema_columns(subprocess.run([self.pg / "pg_restore", "-s", "-f", "-", stock_dump],
                                               capture_output=True, text=True, check=True).stdout)
         extra = {t: sorted(set(c) - set(stock[t])) for t, c in columns.items() if t in stock and set(c) - set(stock[t])}

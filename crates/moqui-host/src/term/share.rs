@@ -95,7 +95,7 @@ pub fn share_terminal_session(parameters: &BTreeMap<String, Value>, facade: &Ent
             );
         }
     }
-    // one row a session and user, by the user's id (plans/Data-Model-Review.md, fault S1): shared again, it is changed
+    // one row a session and user, by the user's id (plans/archive/Data-Model-Review.md, fault S1): shared again, it is changed
     let written = (|| -> Result<(), moqui_core::context::Error> {
         let _authz = ExecutionContext::with_current(|ec| ec.disable_authz());
         let existing = facade
@@ -116,7 +116,7 @@ pub fn share_terminal_session(parameters: &BTreeMap<String, Value>, facade: &Ent
         };
         row.set("fromDate", moqui_core::user::now_value());
         row.set("thruDate", Value::Null);
-        // who gave it, and its permission (TspView, TspWrite): the one share field set (plans/Data-Model-Review.md M8)
+        // who gave it, and its permission (TspView, TspWrite): the one share field set (plans/archive/Data-Model-Review.md M8)
         row.set(
             "createdByUserId",
             moqui_core::user::current_user_id()

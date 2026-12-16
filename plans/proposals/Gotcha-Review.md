@@ -17,7 +17,7 @@ David's three questions (Dec 14):
 3. Is there any value in LIKE rather than full-text search on columns with a full-text index? If so, separate them;
    otherwise keep as is, perhaps with an optional "LIKE++".
 
-This builds on the redundancy review (plans/proposals/Redundancy-*.md) and plans/Data-Model-Review.md. Overlaps are
+This builds on the redundancy review (plans/proposals/Redundancy-*.md) and plans/archive/Data-Model-Review.md. Overlaps are
 cited by id; what those reviews decide is skipped.
 
 ## How to read this

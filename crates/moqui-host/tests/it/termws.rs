@@ -1149,7 +1149,7 @@ fn run_as_person_refuses_a_user_with_no_os_account_and_an_administrator_names_on
     let (listed, _) = terminal_service(&gate, "john.doe", "find#TerminalOsAccounts", &[]);
     assert!(listed["accounts"].as_array().unwrap().is_empty(), "{listed}");
 
-    // the mapping is the account's, by its id (plans/Data-Model-Review.md, fault S1): an administrator renames the
+    // the mapping is the account's, by its id (plans/archive/Data-Model-Review.md, fault S1): an administrator renames the
     // account, which keeps its OS account, and gives the old username to a new account, which does not get it
     let (_, errors) = terminal_service(
         &gate,

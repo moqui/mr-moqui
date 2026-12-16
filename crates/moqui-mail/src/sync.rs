@@ -72,7 +72,7 @@ use moqui_core::entity::{Condition, EntityFacade, EntityValue};
 use moqui_core::service::util::{field_text, now_millis, param_text, take_errors_string};
 
 pub(super) const ACCOUNT: &str = "moqui.basic.email.EmailAccount";
-/// What an account's sync and quota checks leave, apart from the account (plans/Data-Model-Review.md D4).
+/// What an account's sync and quota checks leave, apart from the account (plans/archive/Data-Model-Review.md D4).
 pub(super) const ACCOUNT_SYNC: &str = "moqui.basic.email.EmailAccountSync";
 /// An account with its `EmailAccountSync` fields, for the reads that order or filter by them.
 pub(super) const ACCOUNT_AND_SYNC: &str = "moqui.basic.email.EmailAccountAndSync";

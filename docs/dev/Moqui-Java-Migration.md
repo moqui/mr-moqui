@@ -115,7 +115,7 @@ Use that ID for corrections and removals. Preserve separate scheduled periods an
 Look up each imported audit row by its original key through the journal. A historical subject with no
 matching grant retains its own identity without granting access.
 
-Some Java entities changed key or left the model (plans/Data-Model-Review.md, section 11):
+Some Java entities changed key or left the model (plans/archive/Data-Model-Review.md, section 11):
 
 - `UserLoginHistory` is keyed by `userLoginHistoryId`, not `[userId, fromDate]`, on which two logins of a user in one
   millisecond met. Before the first start, rename the table, and after it copy the rows back with ids, as the upgrade
@@ -137,7 +137,7 @@ Some Java entities changed key or left the model (plans/Data-Model-Review.md, se
   and give each regrant a new ID.
 - `GlAccountTypePartyDefault` is retired: Java's posting defaults screen wrote it and no posting read it. Its table is
   left as it is, unused.
-- The legacy entities nothing wrote are retired ([Unwritten-Legacy](../../plans/data-model-review/Unwritten-Legacy.md)):
+- The legacy entities nothing wrote are retired ([Unwritten-Legacy](../../plans/archive/data-model-review/Unwritten-Legacy.md)):
   among them `BillingAccount`, `GiftCard`, `PayPalAccount`, `GlReconciliation`, `PaymentFraudEvidence`, the
   `ProductParameter` and `ProductClass*` families, `ProductGeo`, `ProductionEstimate`, `PartyNeed`, `UomGroupMember`,
   `EntitySyncRemove` and `moqui.olap`. Their tables are left as they are, and the import report counts their rows. The
@@ -161,7 +161,7 @@ A Moqui Java production database (mantle-udm and mantle-usl, SimpleScreens and M
 Many keys changed: dated associations got a period ID, match tables got a sequenced ID, and some entities merged or left
 the model. The startup table check cannot replace a primary key. Freeze the Java database instead, seed a clean MR
 target and run the [Java import sets](../tools/Database.md#the-java-import-sets) into it
-([R23](../../plans/Data-Model-Review.md#8-decisions)). Each set has its own private journal and a reason for every row it
+([R23](../../plans/archive/Data-Model-Review.md#8-decisions)). Each set has its own private journal and a reason for every row it
 does not write. Rehearse the whole import first with `./moq import-rehearsal`
 ([The import rehearsal](../tools/Database.md#the-import-rehearsal)). Its `report.md` gives every source table's
 disposition: `mapped`, `convert`, `exclude` or `review`.
@@ -169,7 +169,7 @@ disposition: `mapped`, `convert`, `exclude` or `review`.
 The sets run in the order of the registry (`crates/moqui-tools/src/etl/snapshot/registry.rs`), which
 `moqui help import-snapshot` prints. `java-sequences` runs first and `java-audit` runs last. An MR Moqui database made
 before 0.1.0 is not imported. It is cleaned and loaded again
-([R28](../../plans/Data-Model-Review.md#8-decisions)). A Java database on another dialect than PostgreSQL is first copied
+([R28](../../plans/archive/Data-Model-Review.md#8-decisions)). A Java database on another dialect than PostgreSQL is first copied
 to a PostgreSQL staging database, and the import reads that copy (R37). A change of a key after the import makes the target
 again from the same snapshot.
 
@@ -187,10 +187,10 @@ each row's outcome, the resume point and the key map `java-audit` reads.
 The domain files' migration maps hold the detail. Each entry below names the Java tables, what they become and the set
 that converts them.
 
-**Security and history** ([Framework-Core §7](../../plans/data-model-review/Framework-Core.md#7-the-migration-map))
+**Security and history** ([Framework-Core §7](../../plans/archive/data-model-review/Framework-Core.md#7-the-migration-map))
 
 - `user_group_member` and `user_group_permission`, with their `entity_audit_log` rows, take one period ID for each interval
-  (`userGroupMemberId`, `userGroupPermissionId`, [K1](../../plans/Data-Model-Review.md#k1-a-date-in-the-key-115-entities-79-legacy-36-new)).
+  (`userGroupMemberId`, `userGroupPermissionId`, [K1](../../plans/archive/Data-Model-Review.md#k1-a-date-in-the-key-115-entities-79-legacy-36-new)).
   Overlapping periods combine. Gaps and scheduled returns stay separate. A seed override matches the installed grant.
   Set: `java-grants`.
 - `user_password_history`, `entity_sync_history` and `system_message_error` take an ID for each owner and exact time.
@@ -198,15 +198,15 @@ that converts them.
 - `screen_path_alias` takes a `screenPathAliasId` for each period, so gaps and scheduled redirects are kept. Set:
   `java-aliases`.
 
-**Party and contacts** ([Party §7](../../plans/data-model-review/Party.md#7-the-migration-map),
-[Order §7](../../plans/data-model-review/Order.md#7-the-migration-map))
+**Party and contacts** ([Party §7](../../plans/archive/data-model-review/Party.md#7-the-migration-map),
+[Order §7](../../plans/archive/data-model-review/Order.md#7-the-migration-map))
 
 - `party_contact_mech` takes a `partyContactMechId` for each period. Set: `java-party-contacts`. A Java address's
   `allowSolicitation` becomes `PartyConsent` (#26). Set: `java-contact-consent`. An `N` is one global withdrawal of the
   marketing purpose. A `Y` is never a grant.
 - `party_classification_appl` keeps every interval for as-of pricing. Set: `java-classifications`.
 - `party_identification`, `asset_identification`, `product_identification` and `product_other_identification` take an ID
-  for each row ([K2](../../plans/Data-Model-Review.md#k2-a-match-dimension-in-the-key)). The other identifications go into
+  for each row ([K2](../../plans/archive/Data-Model-Review.md#k2-a-match-dimension-in-the-key)). The other identifications go into
   `ProductIdentification` with `isOther` Y. A party's `idValue` is opened with the Java key and sealed again under its new
   ID. Set: `java-identifications`.
 - `party_badge_scan` and `party_dimension` take generated IDs (set: `java-party-facts`). `party_geo_point` is converted by
@@ -215,7 +215,7 @@ that converts them.
 - `request_party`, `requirement_party`, `sales_opportunity_party`, `gl_account_category_member` and `tax_authority_party`
   take period IDs. Set: `java-business-roles`.
 
-**Product, catalog, store and prices** ([Product §7](../../plans/data-model-review/Product.md#7-the-migration-map))
+**Product, catalog, store and prices** ([Product §7](../../plans/archive/data-model-review/Product.md#7-the-migration-map))
 
 - Category members, rollups and feature groups convert with `java-catalog-links`. The store, store group and product
   parties, facilities, features and subscription resources convert with `java-store-links`. Each period gets its own ID
@@ -231,8 +231,8 @@ that converts them.
   them. Set: `java-prices`.
 - `uom_conversion` keeps its IDs. Each factor becomes a decimal of 12 places. Set: `java-rates`.
 
-**Orders, shipments and returns** ([Order §7](../../plans/data-model-review/Order.md#7-the-migration-map),
-[D1](../../plans/Data-Model-Review.md#d1-the-organization-on-the-row-q7-r1))
+**Orders, shipments and returns** ([Order §7](../../plans/archive/data-model-review/Order.md#7-the-migration-map),
+[D1](../../plans/archive/Data-Model-Review.md#d1-the-organization-on-the-row-q7-r1))
 
 - `java-shipments` converts shipments, their items, route segments and packages. Each label a segment holds becomes a
   `ShipmentPackageLabel` issuance. A label is marked refunded where the gateway's refund succeeded. `java-shipment-work`
@@ -244,10 +244,10 @@ that converts them.
   budgets, tax statements, counts, asset issuances, receipts and details, subscriptions and product reviews. It works from
   the role evidence at the frozen instant.
 - `order_decision` (with its reasons) and `budget_review` become approvals with one imported step and decision
-  ([M5](../../plans/Data-Model-Review.md#m5-one-approval-model-mantleapproval-q4-r4-r14)). They have no revision, so none
+  ([M5](../../plans/archive/Data-Model-Review.md#m5-one-approval-model-mantleapproval-q4-r4-r14)). They have no revision, so none
   of them holds at an action. Set: `java-approvals`.
 
-**Invoices, payments and ledger** ([Accounting §7](../../plans/data-model-review/Accounting.md#7-the-migration-map))
+**Invoices, payments and ledger** ([Accounting §7](../../plans/archive/data-model-review/Accounting.md#7-the-migration-map))
 
 - `party_acctg_preference` keeps all of Java's fields. No R42 policy row is made, since Java had none of those switches.
   The invoice and order counters are raised to Java's. Set: `java-acctg-preferences`.
@@ -264,9 +264,9 @@ that converts them.
 - The `acctg_trans` rows of no invoice, payment or application (inventory, shipment, asset, work and manual), their entries
   and reversals convert with `java-ledger`. Its report gives each organization's months.
 
-**Work, requests and people** ([Work §7](../../plans/data-model-review/Work.md#7-the-migration-map),
-[Request §7](../../plans/data-model-review/Request.md#7-the-migration-map),
-[People §7](../../plans/data-model-review/People.md#7-the-migration-map))
+**Work, requests and people** ([Work §7](../../plans/archive/data-model-review/Work.md#7-the-migration-map),
+[Request §7](../../plans/archive/data-model-review/Request.md#7-the-migration-map),
+[People §7](../../plans/archive/data-model-review/People.md#7-the-migration-map))
 
 - `work_effort_assoc` takes period IDs, and its recurrence exceptions become `WorkEffortRecurrenceInstance`. Set:
   `java-work-links`. Work parties, products, assets and contacts convert with `java-work-assignments`.
@@ -275,7 +275,7 @@ that converts them.
   class skills and the garnishment wage tables convert with `java-people`.
 - Requests and requirements get their organization from `java-owners`. Their notes and attachments are converted below.
 
-**Marketing** ([Marketing-Public §7](../../plans/data-model-review/Marketing-Public.md#7-the-migration-map))
+**Marketing** ([Marketing-Public §7](../../plans/archive/data-model-review/Marketing-Public.md#7-the-migration-map))
 
 - `java-marketing` converts the following:
   - A campaign's `organizationPartyId` comes from its organization role periods (#48), and the role rows stay as history.
@@ -284,8 +284,8 @@ that converts them.
   - `contact_list_email` becomes `ContactListPolicy` periods, split at each template boundary. `unsubscribeConfirmationRequired`
     is Y where a `CONT_UNSUB_VER` row was in effect.
 
-**Content, files and notes** ([Framework-Content §7.1](../../plans/data-model-review/Framework-Content.md#71-legacy-entities-this-read-changes),
-[M1](../../plans/Data-Model-Review.md#m1-content-recordcontent-q2), [M2](../../plans/Data-Model-Review.md#m2-notes-are-communication-events-q3))
+**Content, files and notes** ([Framework-Content §7.1](../../plans/archive/data-model-review/Framework-Content.md#71-legacy-entities-this-read-changes),
+[M1](../../plans/archive/Data-Model-Review.md#m1-content-recordcontent-q2), [M2](../../plans/archive/Data-Model-Review.md#m2-notes-are-communication-events-q3))
 
 - `java-files` copies `db_resource` and its files and versions under new IDs. Each file keeps its path, so a
   `dbresource://` location still opens.
@@ -308,18 +308,18 @@ that converts them.
 
 No set reads these tables. The Java snapshot keeps them for recovery. An empty table is excluded. A retired table with rows
 is reported as `review` and needs a site decision before cutover. It is never dropped without notice
-([Retired tables](../../plans/data-model-review/import/README.md#retired-tables)).
+([Retired tables](../../plans/archive/data-model-review/import/README.md#retired-tables)).
 
 | What | Tables | Why |
 |---|---|---|
-| Unwritten legacy entities ([Unwritten-Legacy](../../plans/data-model-review/Unwritten-Legacy.md), R2, R25) | 55 tables of groups A, B, C and E, among them `billing_account`, `gift_card`, `pay_pal_account`, `bitcoin_wallet`, `gl_reconciliation`, `payment_fraud_evidence`, the `product_class_*` and `product_parameter*` tables, `product_geo`, the `production_estimate*` tables, `party_need`, `uom_group_member`, `entity_sync_remove`, `currency_dimension`, `date_day_dimension` and `work_requirement_fulfillment` | Nothing wrote them, or (group E) nothing read them. `billingAccountId` and `productParameterSetId` keep their values as text. |
-| Retired dated associations (K1, R2) | `asset_standard_cost`, `billing_account_party`, `empl_class_responsibility`, `empl_position_responsibility`, `financial_account_party`, `gl_account_party`, `gl_budget_xref`, `market_interest`, `party_carrier_account`, `product_category_party`, `product_work_effort`, `subscription_delivery`, `tax_authority_assoc` | Unwritten, and the clean model has no destination for their rows ([Retired Java tables with dated keys](../../plans/data-model-review/import/README.md#retired-java-tables-with-dated-keys)) |
+| Unwritten legacy entities ([Unwritten-Legacy](../../plans/archive/data-model-review/Unwritten-Legacy.md), R2, R25) | 55 tables of groups A, B, C and E, among them `billing_account`, `gift_card`, `pay_pal_account`, `bitcoin_wallet`, `gl_reconciliation`, `payment_fraud_evidence`, the `product_class_*` and `product_parameter*` tables, `product_geo`, the `production_estimate*` tables, `party_need`, `uom_group_member`, `entity_sync_remove`, `currency_dimension`, `date_day_dimension` and `work_requirement_fulfillment` | Nothing wrote them, or (group E) nothing read them. `billingAccountId` and `productParameterSetId` keep their values as text. |
+| Retired dated associations (K1, R2) | `asset_standard_cost`, `billing_account_party`, `empl_class_responsibility`, `empl_position_responsibility`, `financial_account_party`, `gl_account_party`, `gl_budget_xref`, `market_interest`, `party_carrier_account`, `product_category_party`, `product_work_effort`, `subscription_delivery`, `tax_authority_assoc` | Unwritten, and the clean model has no destination for their rows ([Retired Java tables with dated keys](../../plans/archive/data-model-review/import/README.md#retired-java-tables-with-dated-keys)) |
 | `gl_account_type_party_default` | | Retired (B2, R25): Java's posting defaults screen wrote it and no posting read it |
 | `product_dimension_type` | | Retired (#43): the target's `UomDimensionType` seed has the twelve types |
-| Java's agent tables ([Framework-Comms §7](../../plans/data-model-review/Framework-Comms.md#7-the-migration-map), §12 #52) | the 15 `moqui.a2a` and `moqui.llm` tables except `llm_skill` and `llm_lesson` | Conversations, tasks, messages, artifacts, push configurations and call logs are history of Java's agent, and skill uses go with them. `LlmSkill` rows with no source file and `LlmLesson` rows are content and are to be converted, but no set converts them yet. |
+| Java's agent tables ([Framework-Comms §7](../../plans/archive/data-model-review/Framework-Comms.md#7-the-migration-map), §12 #52) | the 15 `moqui.a2a` and `moqui.llm` tables except `llm_skill` and `llm_lesson` | Conversations, tasks, messages, artifacts, push configurations and call logs are history of Java's agent, and skill uses go with them. `LlmSkill` rows with no source file and `LlmLesson` rows are content and are to be converted, but no set converts them yet. |
 | `artifact_hit`, `artifact_hit_bin` | | OpenTelemetry spans and metrics replace them ([Monitoring](../tools/Monitoring.md)) |
 | `service_parameter_semaphore` | | Running state; `NamedLock` replaces it |
-| Fields with no MR place | `UserLoginHistory.passwordUsed`; `AppInstance`'s `databaseHostId`, `initCommand`, `jsonConfig` and `networkMode`; `AppInstanceLink`; the Authorize.Net `certificateAlias`, `apiVersion` and `cp*` fields and PayTrace's `apiVersion`; `ProductStore.yotPoConfigId` | Dropped by the [Framework-Core](../../plans/data-model-review/Framework-Core.md#7-the-migration-map), [Accounting](../../plans/data-model-review/Accounting.md#7-the-migration-map) and [Product](../../plans/data-model-review/Product.md#7-the-migration-map) maps |
+| Fields with no MR place | `UserLoginHistory.passwordUsed`; `AppInstance`'s `databaseHostId`, `initCommand`, `jsonConfig` and `networkMode`; `AppInstanceLink`; the Authorize.Net `certificateAlias`, `apiVersion` and `cp*` fields and PayTrace's `apiVersion`; `ProductStore.yotPoConfigId` | Dropped by the [Framework-Core](../../plans/archive/data-model-review/Framework-Core.md#7-the-migration-map), [Accounting](../../plans/archive/data-model-review/Accounting.md#7-the-migration-map) and [Product](../../plans/archive/data-model-review/Product.md#7-the-migration-map) maps |
 | Secrets in the audit log | verification codes | Never copied: the rows have `_VALUE_NOT_IMPORTED_`. An encrypted value longer than Java's 4000 kept characters is `_ENCRYPTED_VALUE_NOT_KEPT_:4000`. |
 
 Inside a set, an `excluded` outcome is final and gives its reason in the journal. Examples: a tracking code typed by hand
@@ -335,13 +335,13 @@ reason and description stay on the decision.
 
 - `time_zone` and `server_time_zone`: Java's database zone and server zone, as IANA names. Java logs both at its start.
   A wrong zone stops the run before it writes. A key in the hour that spring skips also stops it. Rows in the repeated
-  autumn hour are counted ([The source's time zone](../../plans/data-model-review/import/README.md#the-sources-time-zone)).
+  autumn hour are counted ([The source's time zone](../../plans/archive/data-model-review/import/README.md#the-sources-time-zone)).
 - `crypt`: Java's `entity_ds_crypt_*` values. Without them, the encrypted fields (identifications, gateway logins, audit
   copies) fail as `source-key-missing` or `source-decryption`.
 - `owner_as_of`, the frozen instant. Keep it on every resume.
 - `content_index`, the private index of the copied files. Copies are named by their SHA-256 and stay frozen through every
   restart. Give `originalHash` only where a trusted original digest exists
-  ([Record files and evidence](../../plans/data-model-review/import/README.md#record-files-and-evidence)).
+  ([Record files and evidence](../../plans/archive/data-model-review/import/README.md#record-files-and-evidence)).
 
 **The target and the operator.** Use a disposable runtime with its server off and no other writers. Disable login history
 for the run (`moqui_conf__user_facade__login__history_store=false`). The operator needs active `ADMIN` membership and
@@ -365,7 +365,7 @@ this, so:
   admin must set it on a remote that points at a private address;
 - the credentials of `InstanceImage`, `DatabaseHost` and `InstanceHost` go to a vault item or are entered again, and a
   Java `AppInstance` is carried for reference until it is paired
-  ([Framework-Core §7](../../plans/data-model-review/Framework-Core.md#7-the-migration-map)).
+  ([Framework-Core §7](../../plans/archive/data-model-review/Framework-Core.md#7-the-migration-map)).
 
 Login history and authentication factors are converted only by the `java-proof` mapping, which reads the disposable
 rehearsal source. A site's database has no set for them.
@@ -373,7 +373,7 @@ rehearsal source. A site's database has no set for them.
 **Extensions.** Review a site's own fields and tables before the run. The inventory counts the extension fields on each
 table. An extra column on the grant tables could change access, so it stops preflight. The sources do not say how the
 other sets treat an extra column. For extensions of the marketing forums and campaign preparations, see
-[Marketing-Public §7](../../plans/data-model-review/Marketing-Public.md#7-the-migration-map).
+[Marketing-Public §7](../../plans/archive/data-model-review/Marketing-Public.md#7-the-migration-map).
 
 **Payment gateways.** After `java-gateways`:
 
@@ -390,7 +390,7 @@ Before enabling payment methods, resolve the references to excluded wallet and P
 
 | Set | Reasons | The decision |
 |---|---|---|
-| `java-prices` | `review-public-price`, `review-price-parties`, `review-price-supplier`, `review-price-organization`, `overlapping-prices` | Correct the source copy and import again with a new journal, or enter the price for the selling organization in the Catalog ([Prices](../../plans/data-model-review/import/README.md#prices)) |
+| `java-prices` | `review-public-price`, `review-price-parties`, `review-price-supplier`, `review-price-organization`, `overlapping-prices` | Correct the source copy and import again with a new journal, or enter the price for the selling organization in the Catalog ([Prices](../../plans/archive/data-model-review/import/README.md#prices)) |
 | `java-owners`, `java-approvals`, `java-boms` | `owner_unknown`, `owner_conflict`, `inventory_facility_conflict`, `bom-owner-unknown` | Resolve ownership before enabling readers. Personal tasks and confidential cases get no default organization. |
 | `java-contact-consent`, `java-party-contacts` | `review-contact-consent` | Grant a consent only where its purpose and scope are established |
 | `java-marketing` | `campaign-owner-ambiguous`, `overlapping-template-bindings`, `conflicting-template-categories` | Resolve before enabling mail. The import never queues a send. |
@@ -411,7 +411,7 @@ and consent are resolved. The import never buys a label.
 
 ### The cutover
 
-The final write cutoff and the recovery from it ([§9 step 9](../../plans/Data-Model-Review.md#9-next-steps)):
+The final write cutoff and the recovery from it ([§9 step 9](../../plans/archive/Data-Model-Review.md#9-next-steps)):
 
 1. **Rehearse** on a copy of production until its report is clean: every `failed` and `blocked` reason decided, the two
    targets alike, the reconciliation explained ([The import rehearsal](../tools/Database.md#the-import-rehearsal)).

@@ -128,7 +128,7 @@ struct Access {
 }
 
 impl Access {
-    /// The audience of an event and its review code, one of the set in plans/data-model-review/Request.md ("The audience on
+    /// The audience of an event and its review code, one of the set in plans/archive/data-model-review/Request.md ("The audience on
     /// existing events"), which audience-backfill.sql writes too: `shared`, `case`, `project`, `participants` (and
     /// `note_flag` for a converted note).
     fn audience(&self, kind: &str) -> (&'static str, Option<&'static str>) {

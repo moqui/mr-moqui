@@ -867,7 +867,7 @@ fn is_hex_ciphertext(value: &str) -> bool {
     bytes.len().is_multiple_of(2) && bytes.iter().all(u8::is_ascii_hexdigit)
 }
 
-/// The audit log of a write (plans/Data-Model-Review.md F6, fault S8): one `EntityAuditLog` row a logged field, as Java
+/// The audit log of a write (plans/archive/Data-Model-Review.md F6, fault S8): one `EntityAuditLog` row a logged field, as Java
 /// writes them, and also for a delete (a row a field with a stored value, its value as the old one), which Java does
 /// not log. The rows of one write share a `changeId`, the first row's id, a `changeOperation` and one `changedDate`.
 fn audit_log(

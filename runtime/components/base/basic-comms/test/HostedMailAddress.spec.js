@@ -100,7 +100,7 @@ feature("only a mail administrator sets a hosted account's quota, which clears i
         const held = as(HOLDER, "create#EmailAccount", { accountKindEnumId: "EakHosted", emailAddress: `quota-${run}@hosted.example.invalid` })
         // the user manages it too, but is no mail administrator
         const shared = as(HOLDER, "add#EmailAccountUser", { emailAccountId: held.emailAccountId, userId: USER, permissionEnumId: "EapManage" })
-        // the mark is the account's sync state (EmailAccountSync, plans/Data-Model-Review.md D4): writing it leaves the
+        // the mark is the account's sync state (EmailAccountSync, plans/archive/Data-Model-Review.md D4): writing it leaves the
         // account's own row (its lastUpdatedStamp) as it was
         const stampOf = () => String(sys(() => ec.entity.find("moqui.basic.email.EmailAccount").condition("emailAccountId", held.emailAccountId)
             .useCache(false).one()).lastUpdatedStamp)

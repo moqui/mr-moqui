@@ -1027,7 +1027,7 @@ fn deliver_one(
     let attempts = int_of(row, "attemptCount").unwrap_or(0);
     let timeout = Duration::from_secs(conf.timeout.max(1));
     // read FOR UPDATE and checked in one transaction: an entity update_all reads and then writes by key, so two members
-    // could both claim the row and both send it (plans/Data-Model-Review.md, fault T9; as the chat bridge's claim)
+    // could both claim the row and both send it (plans/archive/Data-Model-Review.md, fault T9; as the chat bridge's claim)
     let claimed = in_tx(facade, || {
         let row = facade
             .find(DELIVERY)?

@@ -28,7 +28,7 @@ read only that document), the access walk's entry and the `java-owners` mappings
 `FinancialAccountTrans.glReconciliationId` lose their relationships and keep a value as text; they are not marked
 deprecated, since F3 names only `billingAccountId` and `productParameterSetId` and a deprecated field fails the lint of
 every view that aliases it. `OlapEntities.xml` keeps its load entry
-with both entities commented out. The [import inventory](import/inventory.tsv) gives each table its disposition and
+with both entities commented out. The [import inventory](../../../scripts/data-model/inventory.tsv) gives each table its disposition and
 source count ([Retired tables](import/README.md#retired-tables)). #43 retired `ProductDimension` and
 `ProductDimensionType` (F); `TaxAuthorityCategory` stays under R7.
 

@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! A reader of a source whose Java wrote its columns in another zone than UTC (plans/data-model-review/import/README.md,
+//! A reader of a source whose Java wrote its columns in another zone than UTC (plans/archive/data-model-review/import/README.md,
 //! "The source's time zone"). The source's own reader reads a column that keeps no zone as UTC; this one reads its wall
 //! time in the database's zone, as Java did, and gives the instant. A page or lookup key goes back the other way.
 //!

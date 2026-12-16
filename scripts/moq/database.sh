@@ -983,7 +983,7 @@ task_reload_save() {
 
 # ========== help ==========
 
-# The full Java import rehearsal (plans/Data-Model-Review.md §9 step 9): plans/data-model-review/import/Rehearsal.py,
+# The full Java import rehearsal (plans/archive/Data-Model-Review.md §9 step 9): scripts/data-model/Rehearsal.py,
 # with the binary of the package option. The source's settings come from a private file or the environment, never
 # from the command line.
 task_import_rehearsal() {
@@ -1017,12 +1017,12 @@ task_import_rehearsal() {
     done
     command -v python3 >/dev/null 2>&1 || die "import-rehearsal needs python3"
     bin=$(moqui_binary "${OPT_PACKAGE:-release}") || exit 1
-    run_cmd python3 "$ROOT/plans/data-model-review/import/Rehearsal.py" --binary "$bin" ${pass[@]+"${pass[@]}"}
+    run_cmd python3 "$ROOT/scripts/data-model/Rehearsal.py" --binary "$bin" ${pass[@]+"${pass[@]}"}
 }
 
 help_import_rehearsal() {
     cat <<EOF
-Rehearses the whole Java import (plans/Data-Model-Review.md §9 step 9; docs/tools/Database.md, The
+Rehearses the whole Java import (plans/archive/Data-Model-Review.md §9 step 9; docs/tools/Database.md, The
 import rehearsal): freezes the source (pg_dump -Fc of the database the settings name, or with
 --empty-schema the empty Java schema of a Java checkout, JavaSchema.py) into a private read-only
 copy, makes a clean target (seed, seed-initial and install data) and a second as a copy of its

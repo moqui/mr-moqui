@@ -1392,7 +1392,7 @@ check "release-version needs a version" 1 'needs the version' -- dry "$M" releas
 check "release-version passes its arguments" 0 'moqui-release -- version --root .* 1.0.0 mr-x --check$' -- \
     dry "$M" release-version 1.0.0 mr-x --check
 check "release-tag pushes only when asked" 0 'moqui-release -- tag --root .* --push$' -- dry "$M" release-tag --push
-# entity compatibility (plans/Data-Model-Review.md §7 F2) and the old writers: no snapshot passes until 0.1.0's is frozen
+# entity compatibility (plans/archive/Data-Model-Review.md §7 F2) and the old writers: no snapshot passes until 0.1.0's is frozen
 check "compat-check passes with no snapshot yet" 0 'no snapshot yet' -- dry "$M" compat-check
 check "compat-check refuses an unknown set" 1 'no set mobile' -- dry "$M" compat-check --set mobile
 check "release-audit reports entity compatibility" 0 'no snapshot yet' -- dry "$M" release-audit --version 9.9.9
@@ -1412,7 +1412,7 @@ check "release-test fails the old writers without a prior binary once a release 
 rm -rf "$R/compatibility"
 check "accept-all gives the import evidence the binary it tests" 0 'env MOQUI_TEST_BINARY=.*/target/release/moqui cargo test -p moqui-host --test it' -- \
     dry "$M" accept-all
-# the import rehearsal (plans/data-model-review/import/Rehearsal.py): settings never on the command line
+# the import rehearsal (scripts/data-model/Rehearsal.py): settings never on the command line
 check "import-rehearsal runs the rehearsal with the binary" 0 'Rehearsal.py --binary .*/target/release/moqui --empty-schema .*/moqui-java$' -- \
     dry "$M" import-rehearsal --empty-schema moqui-java
 check "import-rehearsal refuses a password argument" 1 'private --settings file' -- dry "$M" import-rehearsal --password x

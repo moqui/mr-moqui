@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Java event histories (plans/Data-Model-Review.md K1). Import after the referenced syncs,
+//! Java event histories (plans/archive/Data-Model-Review.md K1). Import after the referenced syncs,
 //! statuses and messages. Accounts may be external. Deployment history has no Java source. A password history row keeps
 //! its hash only where MR's login verifies it ([`verifiable`]), since a change of password compares the new one with
 //! each: another is left out as `password-hash-unverifiable`. One stored with no type has the one Java's conf gave it,
@@ -69,7 +69,7 @@ pub(super) fn prepare() -> (Vec<Mapping>, impl Mapper) {
     prepare_rows(&EVENTS)
 }
 
-/// A site's sign-in history (plans/data-model-review/Framework-Core.md 7, B10): each row under an id made from its Java
+/// A site's sign-in history (plans/archive/data-model-review/Framework-Core.md 7, B10): each row under an id made from its Java
 /// key, as the other histories', after the accounts and visits `java-copy` brings. `password_used` is never read.
 pub(super) fn logins() -> (Vec<Mapping>, impl Mapper) {
     const LOGINS: [Event; 1] = [Event {

@@ -112,7 +112,7 @@ feature("a sync of a repository its storer or its user may not write is refused"
         pushed.includes("git-sync-closed")
     },
 })
-// plans/Data-Model-Review.md §6: the row keeps disabled (empty is enabled), the services' enabled its inverse
+// plans/archive/Data-Model-Review.md §6: the row keeps disabled (empty is enabled), the services' enabled its inverse
 feature("a sync's enabled is the inverse of its row's disabled: empty is on, an enabled N stores disabled Y", {
     when() {
         const store = (fields) => {

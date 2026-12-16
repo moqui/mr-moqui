@@ -40,7 +40,7 @@ crates. `git merge-tree` of the PR with master has no conflict today. What touch
 
 - The files both touch are `AgentEntities.xml`, `AgentCodeExtensions.xml`, `AgentCodeTypeData.xml` and `run/events.rs`.
   Tell acetousk about C1 before it is committed, so the PR rebases once (told 2026-12-15).
-- The [data model review](Data-Model-Review.md) (batch 1A, 2026-12-15) moved agent-code's unbuilt entities and fields to
+- The [data model review](archive/Data-Model-Review.md) (batch 1A, 2026-12-15) moved agent-code's unbuilt entities and fields to
   its design file and took nine unused fields off `AgentApproval`. An entity or field enters the model with the code that
   writes it (M11), so what D and H store is added with them. `AgentToolPolicy` rows have an id of their own now, and the
   quota's lock is a `NamedLock` row of scope `LlmQuota`.

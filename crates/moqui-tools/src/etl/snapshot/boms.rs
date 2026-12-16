@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Java's legacy manufacturing BOMs as draft `ProductBom` rows (plans/Data-Model-Review.md M10, §12 #44). The rows of
+//! Java's legacy manufacturing BOMs as draft `ProductBom` rows (plans/archive/Data-Model-Review.md M10, §12 #44). The rows of
 //! `ProductAssoc` of type `PatMfgBom` stay as they are, imported by `java-merchandising` as history; this set makes of
 //! those in effect at `--owner-as-of` what `import#LegacyBom` (`product/Boms.js`) makes for one product: the product's
 //! BOM for its organization and the method `MAIN`, and a draft consume line for each component, which a user reviews and

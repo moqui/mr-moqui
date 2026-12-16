@@ -657,7 +657,7 @@ impl Drop for HistoryClaim {
 
 /// Create the history row in `fields` at `from_date` unless a row of the user and `kind` is there from the minute before
 /// it (written by another node, or before a restart): at most one a minute. The row has an id of its own, so two nodes
-/// that write at the same moment no longer meet on a key (plans/Data-Model-Review.md, fault B10).
+/// that write at the same moment no longer meet on a key (plans/archive/Data-Model-Review.md, fault B10).
 fn store_history(
     user_id: &str,
     kind: &HistoryKind,

@@ -35,7 +35,7 @@ along with this software (see the LICENSE.md file). If not, see
             on report screens with a form-list and saved-finds enabled, referencing the formListFindId for saved columns, parameters, etc.</description>
         <field name="screenScheduledId" type="id" is-pk="true"/>
         <!-- A report schedule's own facts (its definition, owner, delivery mode, cap, pause reason and revision) are its
-            moqui.report.ReportSchedule (plans/data-model-review/Framework-Content.md 2.7) -->
+            moqui.report.ReportSchedule (plans/archive/data-model-review/Framework-Content.md 2.7) -->
         <field name="paused" type="text-indicator"><description>Y: the runner skips it (render#ScheduledScreens), a
             screen schedule or a report schedule alike</description></field>
         <field name="screenPath" type="text-medium"/>

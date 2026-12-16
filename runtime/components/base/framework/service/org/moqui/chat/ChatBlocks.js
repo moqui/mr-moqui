@@ -20,7 +20,7 @@
 // and record and public rooms are never refused, so a block cannot keep anyone out of a team's rooms. Unblocking brings
 // the hidden messages back, but not the mentions and Activity made during the block.
 //
-// - One list with XMPP's (XEP-0191; plans/Data-Model-Review.md, fault S9): an XMPP client's block of a JID of this
+// - One list with XMPP's (XEP-0191; plans/archive/Data-Model-Review.md, fault S9): an XMPP client's block of a JID of this
 //   server's user is a block of that person here (blockJids), and its block list holds the people blocked here
 //   (blockedJids); only other servers' JIDs and domains are rows of XmppBlockedJid. A change of the people blocked is
 //   pushed to the user's sessions (chatUser:<userId>, kind blocks) so an XMPP session reads its list again.

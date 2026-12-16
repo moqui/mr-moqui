@@ -2,7 +2,7 @@
 
 The [baseline](../baseline/README.md) pins the original model and catalog inputs. The
 [rehearsal](README.md) gives the commands for rebuilding the disposable source and targets.
-The conclusions here cover the five selected tables in the [inventory](inventory.tsv).
+The conclusions here cover the five selected tables in the [inventory](../../../../scripts/data-model/inventory.tsv).
 Production conversion, other domains, external content and cutover remain separate work.
 
 ## Source and identities
@@ -89,7 +89,7 @@ timing differences on unchanged plans.
 
 ## The whole rehearsal on a real Java database (December 16)
 
-Step 9's rehearsal (`./moq import-rehearsal`, [Database.md](../../../docs/tools/Database.md#the-import-rehearsal)) ran
+Step 9's rehearsal (`./moq import-rehearsal`, [Database.md](../../../../docs/tools/Database.md#the-import-rehearsal)) ran
 against a Java Moqui database built from `../moqui` (framework `bcc4aca6`, mantle-udm `f53aba9`, mantle-usl `3fa07c6`,
 SimpleScreens, PopCommerce, MarbleERP, HiveMind) on PostgreSQL 18: its seed and demo data, then mantle-usl's own test
 suite run against it to make real orders, invoices, payments, shipments and postings (19 orders, 22 invoices, 24

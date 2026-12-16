@@ -1,4 +1,4 @@
-// Shared by client sync, admin and Mantle services (plans/Data-Model-Review.md, M6, F7).
+// Shared by client sync, admin and Mantle services (plans/archive/Data-Model-Review.md, M6, F7).
 // Validate permissions before a lookup, including on replay. A receipt is never a grant to read its result.
 const ENTITY = "moqui.service.OperationReceipt"
 const required = (value, name, max = 255) => {

@@ -16,7 +16,7 @@
 # Dec 16, 2026: raised with the user's agreement after Assist-Upgrades (plans/Assist-Upgrades.md, batches 1 to 6) and the data model review: 35.0 s measured in
 # ./moq test-framework.
 # Dec 16, 2026: server raised further with the user's agreement to the final ./moq test-framework and test-apps of the data
-# model review through Step 9 (mr-moqui plans/Data-Model-Review.md): 42.5 s measured, the higher of the day's two runs,
+# model review through Step 9 (mr-moqui plans/archive/Data-Model-Review.md): 42.5 s measured, the higher of the day's two runs,
 # rounded up. A review of regression vs acceptance is due.
 server = 43
 # Nov 20, 2026: raised with the user's agreement (the measured share, rounded up) for the vaults, sealed start and managed
@@ -25,7 +25,7 @@ server = 43
 # Dec 16, 2026: raised with the user's agreement after Assist-Upgrades (plans/Assist-Upgrades.md, batches 1 to 6) and the data model review: 6.4 s measured in
 # ./moq test-framework.
 # Dec 16, 2026: client raised further with the user's agreement to the final ./moq test-framework and test-apps of the data
-# model review through Step 9 (mr-moqui plans/Data-Model-Review.md): 7.5 s measured, the higher of the day's two runs,
+# model review through Step 9 (mr-moqui plans/archive/Data-Model-Review.md): 7.5 s measured, the higher of the day's two runs,
 # rounded up. A review of regression vs acceptance is due.
 client = 8
 # Nov 18, 2026: proofs raised with the user's agreement for P5 (level 2): 4.0 s measured, set to 5.

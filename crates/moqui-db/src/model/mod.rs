@@ -846,7 +846,7 @@ fn extend_into(entity_node: &MNode, extend_node: &MNode) -> Result<(), Error> {
         let name = require_attr(&field, "name")?;
         if let Some(existing) = entity_node.first_named_attrs("field", &[("name", name.as_str())]) {
             // as Java, an extension may change a field it names again; a type changed this way is said, as it once
-            // narrowed a field the entity's own code writes wider (plans/Data-Model-Review.md, fault B12)
+            // narrowed a field the entity's own code writes wider (plans/archive/Data-Model-Review.md, fault B12)
             if let (Some(was), Some(now)) = (optional_attr(&existing, "type"), optional_attr(&field, "type")) {
                 if was != now {
                     tracing::warn!(
@@ -1011,7 +1011,7 @@ fn parse_entity(
     } else {
         (Vec::new(), Vec::new(), Vec::new(), Vec::new(), None)
     };
-    // The flow is set when the row is made and never changed (plans/Data-Model-Review.md M9): an update that only
+    // The flow is set when the row is made and never changed (plans/archive/Data-Model-Review.md M9): an update that only
     // changed the flow would pass no status check, and the next status change would be checked in the new flow.
     let status_flow_field = optional_attr(node, "status-flow-field");
     if let Some(name) = &status_flow_field {

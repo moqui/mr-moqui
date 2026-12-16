@@ -17,7 +17,7 @@
 //!
 //! - Client settings with store `user` are the user's `UserPreference` rows `code.<name>`, so they follow the user to
 //!   each device. Store `device` ones stay on the device; the server only gives their defaults.
-//! - Server settings and policies are instance preferences (plans/Data-Model-Review.md M4, #23): the
+//! - Server settings and policies are instance preferences (plans/archive/Data-Model-Review.md M4, #23): the
 //!   `moqui.server.InstancePreference` rows `code.server.<name>` and `code.policy.<name>` (`limits.maxRuntimeMode`),
 //!   each registered by an `InstanceSetting` of the component's `data/AgentCodeSettingsData.xml`; only an
 //!   `AgentCodeAdmin` changes them.

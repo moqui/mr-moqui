@@ -77,7 +77,7 @@ signature (all 45 in, 23 out on each of the 9 services, B1-10) hides which names
 (filters), `get` reads the id, owner and two version names, `restore` reads the id, `expectedRevision` and `versionName`,
 `translations` and `store#CatalogTranslation` read their own source and target names. **Data Model M1** moves 22 plain
 `*Content` entities to `RecordContent` but says `ProductContent`, `ProductCategoryContent`, `OrderContent`,
-`ShipmentContent` and `WorkEffortContent` stay (plans/Data-Model-Review.md:362-371). M1 therefore does not cover this
+`ShipmentContent` and `WorkEffortContent` stay (plans/archive/Data-Model-Review.md:362-371). M1 therefore does not cover this
 service shape; the fix here (explicit kind, per-service signatures) is independent of it.
 
 **B2-4 Interfaces that keep the out union.** Practices §4 (Practices-App-Dev.md:182-186) was written after Products had

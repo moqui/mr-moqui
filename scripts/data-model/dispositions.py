@@ -17,7 +17,7 @@ RETIRED = {
     "subscription_delivery",
     "tax_authority_assoc",
 }
-# Retired legacy entities nothing writes (R2, R25; plans/data-model-review/Unwritten-Legacy.md, by its group). Their rows
+# Retired legacy entities nothing writes (R2, R25; plans/archive/data-model-review/Unwritten-Legacy.md, by its group). Their rows
 # are left out; a populated site table is reported for review, never an empty exclusion.
 LEGACY = {
     "agreement_addendum": "B",

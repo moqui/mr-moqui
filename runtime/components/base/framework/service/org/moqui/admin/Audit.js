@@ -434,7 +434,7 @@ function shown(projection, row, found) {
         const line = lineText(found, valueLength + 1)
         return line.length > valueLength ? line.slice(0, valueLength) + "…" : line
     }
-    // a delete logs each value the row held (plans/Data-Model-Review.md F6, fault S8)
+    // a delete logs each value the row held (plans/archive/Data-Model-Review.md F6, fault S8)
     const marker =
         row.changeOperation === "delete"
             ? "deleted"

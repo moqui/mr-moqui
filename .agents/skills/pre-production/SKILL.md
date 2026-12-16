@@ -26,7 +26,7 @@ acceptance suite: ask the user before each run. Steps 1, 7 and 10, and the soak 
    `./moq component-get`: the apps set is the add-ons `addons.xml` names) and commit `compatibility/<version>/`.
 5. **The acceptance suite**: `./moq accept-all --junit <dir>` (every component's `test/acceptance/`, and the Rust
    ignored and opt-in tests). In release-test the import evidence of §9 fails rather than skips when it lacks its Java
-   checkout (`../moqui`), the Docker Java source of `import/java.py` or the prior release's binary
+   checkout (`../moqui`), the Docker Java source of `scripts/data-model/java.py` or the prior release's binary
    (`MOQUI_PRIOR_RELEASE_BINARY`). Keep the JUnit directory for the record. A test that fails on two runs in a row is fixed
    or deleted.
 6. **The client apps that ship**: the desktop and mobile tests (their READMEs), `scripts/check-android.sh`, and the

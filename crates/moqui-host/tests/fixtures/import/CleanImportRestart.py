@@ -15,12 +15,11 @@ from pathlib import Path
 ROOT = Path.cwd()
 WORK = ROOT / "target/data-model"
 JAVA = WORK / "java"
-sys.path.insert(0, str(ROOT / "plans/data-model-review/baseline/workloads"))
-from measure import execute, report
+sys.path.insert(0, str(ROOT / "scripts/data-model"))
+from postgres_single import execute, report
 
 os.umask(0o077)
 binary = Path(sys.argv[1]).resolve()
-sys.path.insert(0, str(Path(__file__).resolve().parent))
 import binary as build  # noqa: E402
 
 build.check(binary, ROOT)
@@ -152,7 +151,7 @@ for table, fields, order, which in [
     projections.append(f"""SELECT to_json(md5(string_agg(json_build_array({fields},last_updated_stamp)::text,
                         '' ORDER BY {order}))) FROM {table} WHERE {which}""")
 output = subprocess.check_output(
-    ["python3", Path(__file__).with_name("java.py"), "query"],
+    ["python3", ROOT / "scripts/data-model/java.py", "query"],
     input="SET TIME ZONE 'UTC';" + ";".join(projections) + ";",
     text=True,
 )

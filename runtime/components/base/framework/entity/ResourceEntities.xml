@@ -98,10 +98,10 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="fetchIntervalMinutes" type="number-integer"><description>For remote: fetch#AllGitRepositories
             fetches this repository when this long has passed since the last fetch; never when empty</description></field>
         <!-- pushMirrorRemoteId, pushMirrorRefs, lastPushMirrorDate and lastPushMirrorError are gone with push#GitMirror: a
-            push mirror is a GitRepositoryMirror row, the one mechanism (plans/Data-Model-Review.md, fault B9) -->
+            push mirror is a GitRepositoryMirror row, the one mechanism (plans/archive/Data-Model-Review.md, fault B9) -->
         <!-- headCommitId, lastUpdateDate, lastFetchDate, lastFetchError, objectCount, storedBytes, lastGcDate and
             lastGcResult are GitRepositoryState's: a push, fetch or collection does not rewrite the row a person
-            configures (plans/Data-Model-Review.md D4); GitRepositoryAndState reads both -->
+            configures (plans/archive/Data-Model-Review.md D4); GitRepositoryAndState reads both -->
         <field name="archivedDate" type="date-time"><description>When the repository was archived (archive#GitRepository):
             read only, pushes, ref writes, merges and writes refused, left out of find#GitRepositories unless asked</description></field>
         <field name="defaultMergeMethodEnumId" type="id"><description>How a merge request merges by default: GmmMerge
@@ -134,7 +134,7 @@ along with this software (see the LICENSE.md file). If not, see
     <entity entity-name="GitRepositoryState" package="moqui.resource" use="nontransactional" cache="never">
         <description>What a repository's pushes, fetches and collections leave (crates/moqui-git): its head, when its
             refs last changed, the last fetch of a mirror and the last gc#GitRepositories. Written only by the git
-            provider, so the GitRepository row is written only by a person (plans/Data-Model-Review.md D4). No row for a
+            provider, so the GitRepository row is written only by a person (plans/archive/Data-Model-Review.md D4). No row for a
             repository nothing has changed yet. Deleted with the repository.</description>
         <field name="repositoryId" type="id" is-pk="true"/>
         <field name="headCommitId" type="text-medium"><description>The branch head after the last write, push or fetch</description></field>
@@ -319,7 +319,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="createdByUserId" type="id"/>
         <field name="createdDate" type="date-time"/>
         <!-- lastDeliveryDate and lastDeliveryStatus are GitWebhookState's: an attempt does not rewrite the webhook
-            (plans/Data-Model-Review.md D4) -->
+            (plans/archive/Data-Model-Review.md D4) -->
         <relationship type="one" related="moqui.resource.GitRepository"/>
         <index name="GIT_HOOK_REPO"><index-field name="repositoryId"/></index>
         <seed-data>
@@ -329,7 +329,7 @@ along with this software (see the LICENSE.md file). If not, see
     </entity>
     <entity entity-name="GitWebhookState" package="moqui.resource" use="nontransactional" cache="never">
         <description>A webhook's last delivery attempt, written by each attempt (send#GitWebhookDelivery) so the
-            webhook's row, with its encrypted secret, is written only by a person (plans/Data-Model-Review.md D4). Its
+            webhook's row, with its encrypted secret, is written only by a person (plans/archive/Data-Model-Review.md D4). Its
             deliveries are SystemMessage rows of type GitWebhook (find#GitWebhookDeliveries); this keeps the HTTP status
             of a failed attempt too, which they have only as error text. Deleted with the webhook.</description>
         <field name="webhookId" type="id" is-pk="true"/>
@@ -760,7 +760,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="driveId" type="id"/>
         <field name="path" type="text-medium"><description>Relative to the drive's root; empty is the whole drive</description></field>
         <field name="isDirectory" type="text-indicator"/>
-        <!-- who it is shared with: the one share field set (plans/Data-Model-Review.md M8); share#Resource's
+        <!-- who it is shared with: the one share field set (plans/archive/Data-Model-Review.md M8); share#Resource's
             sharedWith* parameters -->
         <field name="userId" type="id"/>
         <field name="userGroupId" type="id"/>

@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Java's identifications, each keyed by its owner and its type (plans/Data-Model-Review.md K2, 12 #1): a party's, an
+//! Java's identifications, each keyed by its owner and its type (plans/archive/Data-Model-Review.md K2, 12 #1): a party's, an
 //! asset's and a product's become a row of their own under an id made from the source key, the old key's fields kept.
 //! A product's other identification joins its own in the one entity, marked `isOther`, under a new id (the two id ranges
 //! can collide), its old id kept in the journal's key map. A party's value is encrypted: it opens with Java's key, and

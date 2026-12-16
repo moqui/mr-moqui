@@ -242,7 +242,7 @@ customers and clients. Fill it once, before any reader changes, for the imported
 5. What no rule settles is `AudInternal` and reported with its record.
 
 **The review codes** (`audienceReviewCode`), one set for the backfill of an existing database
-([audience-backfill.sql](import/audience-backfill.sql)) and the importer of a Java snapshot
+([audience-backfill.sql](../../../crates/moqui-host/tests/fixtures/import/audience-backfill.sql)) and the importer of a Java snapshot
 (`crates/moqui-tools/src/etl/snapshot/notes.rs`). An event with no code was settled by a rule.
 
 | Code | Event | Audience given |

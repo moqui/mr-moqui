@@ -1831,7 +1831,7 @@
         <queue-kind name="mailStatus" service="org.moqui.mail.EmailServices.note#EdgeMailStatus"/>
         <replicate set="mailRecipients">
             <entity name="moqui.basic.email.EmailAccount" fields="emailAddress,accountKindEnumId,statusId,emailServerId"/>
-            <!-- the account's mark of a full mailbox: its sync state (plans/Data-Model-Review.md D4) -->
+            <!-- the account's mark of a full mailbox: its sync state (plans/archive/Data-Model-Review.md D4) -->
             <entity name="moqui.basic.email.EmailAccountSync" fields="quotaFullDate"/>
             <entity name="moqui.basic.email.EmailIdentity" fields="emailAddress,emailAccountId"/>
             <entity name="moqui.basic.email.EmailServer" fields="storeHost"/>

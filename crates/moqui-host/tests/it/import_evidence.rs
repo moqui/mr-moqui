@@ -12,8 +12,8 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The evidence of plans/Data-Model-Review.md §9, steps 4 to 9, as acceptance tests (step 3's is
-//! [`super::clean_import_restart`]). Each drives the rehearsal scripts of plans/data-model-review/import/ on disposable
+//! The evidence of plans/archive/Data-Model-Review.md §9, steps 4 to 9, as acceptance tests (step 3's is
+//! [`super::clean_import_restart`]). Each drives the drivers of crates/moqui-host/tests/fixtures/import/ (with scripts/data-model/) on disposable
 //! sources and targets under target/data-model/ and target/import-rehearsal/: a fixture of synthetic Java rows in the
 //! empty Java schema, each set interrupted after its first page and resumed on one target and run straight on another,
 //! the two compared and seeded twice (AssignmentRestart.py, which holds each fixture's checks), and the full rehearsal
@@ -22,7 +22,7 @@
 //!
 //! They test the binary in `MOQUI_TEST_BINARY` (the one `./moq accept-all` and `./moq release-test` built), else
 //! `MOQUI_IMPORT_REHEARSAL_BINARY`, else target/release/moqui; the scripts refuse one that is not of this checkout's
-//! version or is older than its last Rust change (plans/data-model-review/import/binary.py). They need python3, mr-mantle
+//! version or is older than its last Rust change (scripts/data-model/binary.py). They need python3, mr-mantle
 //! in runtime/components/addon and the empty Java schema (target/data-model/java/source.dump, which JavaSchema.py makes
 //! from a Java checkout at ../moqui, or `MOQUI_JAVA_CHECKOUT`); the old writers need a prior release's moqui
 //! (`MOQUI_PRIOR_RELEASE_BINARY`). Without what it needs a test prints `SKIPPED:` and the reason and passes, unless
@@ -82,7 +82,7 @@ fn java_schema(root: &Path) -> Result<(), String> {
         return Err(format!("no Java checkout at {} (MOQUI_JAVA_CHECKOUT)", java.display()));
     }
     let status = Command::new("python3")
-        .arg("plans/data-model-review/import/JavaSchema.py")
+        .arg("scripts/data-model/JavaSchema.py")
         .arg(&java)
         .current_dir(root)
         .status()
@@ -105,7 +105,7 @@ fn fixtures(step: &str, flags: &[Option<&str>]) {
     for flag in flags {
         let mut command = Command::new("python3");
         command
-            .arg("plans/data-model-review/import/AssignmentRestart.py")
+            .arg("crates/moqui-host/tests/fixtures/import/AssignmentRestart.py")
             .arg(&binary)
             .current_dir(&root);
         command.args(flag.iter());
@@ -212,14 +212,14 @@ fn step9_full_rehearsal_on_the_java_schema() {
     }
     let work = root.join(format!("target/import-rehearsal/evidence-{}", std::process::id()));
     let status = Command::new("python3")
-        .arg("plans/data-model-review/import/Rehearsal.py")
+        .arg("scripts/data-model/Rehearsal.py")
         .arg("--binary")
         .arg(&binary)
         .arg("--empty-schema")
         .arg(&java)
         .args([
             "--fixture",
-            "plans/data-model-review/import/rehearsal-v1.sql",
+            "crates/moqui-host/tests/fixtures/import/rehearsal-v1.sql",
             "--page-size",
             "1",
         ])
@@ -284,7 +284,7 @@ fn step9_full_rehearsal_on_the_java_schema() {
 }
 
 /// §9 step 9, old writers: a prior release's binary beside this one on one database (`./moq old-writers`,
-/// plans/data-model-review/compatibility.py). Needs the prior release's moqui in `MOQUI_PRIOR_RELEASE_BINARY` and its
+/// scripts/data-model/compatibility.py). Needs the prior release's moqui in `MOQUI_PRIOR_RELEASE_BINARY` and its
 /// source's ref in `MOQUI_PRIOR_RELEASE_REF` (v<its version> by default); before the first release there is none.
 #[test]
 #[ignore = "acceptance: §9 step 9 old writers, a prior release's binary and an embedded cluster"]
@@ -316,7 +316,7 @@ fn step9_old_writers_beside_the_new_release() {
     };
     let mut command = Command::new("python3");
     command
-        .arg("plans/data-model-review/compatibility.py")
+        .arg("scripts/data-model/compatibility.py")
         .arg("--old")
         .arg(&prior)
         .arg("--new")

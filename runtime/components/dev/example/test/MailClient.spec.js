@@ -282,7 +282,7 @@ feature("an import, rules, the remote change queue and a sync whose server is no
         const ran = mail("run#EmailRules", { emailFolderId: inbox })
         const rules = mail("find#EmailRules")
         // two runs at once both count: the count is kept apart from the rule and taken under its lock (EmailRuleUse;
-        // plans/Data-Model-Review.md, fault T7)
+        // plans/archive/Data-Model-Review.md, fault T7)
         const together = parallel(2, (threadNum, args) => {
             ec.user.internalLoginUser("mailClientOwner")
             ec.artifactExecution.disableAuthz()
@@ -344,7 +344,7 @@ feature("an import, rules, the remote change queue and a sync whose server is no
     },
 })
 
-// A rule's conditions and actions are rows (EmailRuleCondition, EmailRuleAction; plans/Data-Model-Review.md #33): stored in
+// A rule's conditions and actions are rows (EmailRuleCondition, EmailRuleAction; plans/archive/Data-Model-Review.md #33): stored in
 // order in the normal form the services give, matched as the rule's JSON was (a header named as the field, sizes, any of), and
 // read back as lists; a folder or label kept by id is found in the rules once it is gone. A message's place on the server
 // (EmailMessageRemote) goes with a delete forever.

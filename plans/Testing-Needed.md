@@ -65,6 +65,16 @@ Guide [Monitoring](../docs/tools/Monitoring.md).
 | Shop payments | Before production, an Authorize.Net sandbox check of the stored-credential indicators and renewals (F106, F115) | mr-pass `plan/impl-shop.md` |
 | Mantle | Not called by `moqui test mr-mantle` because they need a network: the three Google services (`GooglePartyServices`) and `create#ContactRequestReCaptcha` | [ConvertProcess](archive/ConvertProcess.md), [MantleFlowTests](archive/MantleFlowTests.md) |
 
+### Java import
+
+The whole rehearsal passed on a real Java database (the mantle-usl demo and test data, 37,376 rows:
+[verification](archive/data-model-review/import/verification.md#the-whole-rehearsal-on-a-real-java-database-december-16)); guides
+[Database](../docs/tools/Database.md#offline-snapshot-import) and [Moqui-Java-Migration](../docs/dev/Moqui-Java-Migration.md).
+
+| Area | Item | Source |
+|---|---|---|
+| Volume | `./moq import-rehearsal` on a copy of a production Java database past 200,000 rows in its large tables: elapsed time, peak space, restart time and the reconciliation, against the demo run's 134 s | [verification](archive/data-model-review/import/verification.md) |
+
 ### Dev AIDE
 
 Plan [design-dev-aide](archive/design-dev-aide.md) (archived 2026-11-26); guide [Dev-AIDE](../docs/tools/Dev-AIDE.md). Every dev-aide spec

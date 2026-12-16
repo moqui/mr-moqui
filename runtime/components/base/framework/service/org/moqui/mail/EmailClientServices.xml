@@ -560,7 +560,7 @@ along with this software (see the LICENSE.md file). If not, see
             }
             if (given(syncIntervalMinutes)) account.set('syncIntervalMinutes', blank(syncIntervalMinutes))
             account.update()
-            // the sync and quota state is the account's EmailAccountSync row (plans/Data-Model-Review.md D4)
+            // the sync and quota state is the account's EmailAccountSync row (plans/archive/Data-Model-Review.md D4)
             if (syncState) {
                 const state = ec.entity.makeValue('moqui.basic.email.EmailAccountSync')
                 state.setFields(Object.assign({emailAccountId: account.emailAccountId}, syncState), true, null, null)
@@ -5078,7 +5078,7 @@ along with this software (see the LICENSE.md file). If not, see
             }
             if (dryRun) return
             // the counts apart from the rules (EmailRuleUse), each under a lock of its rule's row, so two runs at once
-            // count both (plans/Data-Model-Review.md, fault T7)
+            // count both (plans/archive/Data-Model-Review.md, fault T7)
             for (const ruleId of Object.keys(matched)) {
                 const rule = ec.entity.find('moqui.basic.email.EmailRule').condition('emailRuleId', ruleId).forUpdate(true).one()
                 if (rule == null) continue

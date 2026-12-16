@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <entities xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-entity-definition.xsd">
-    <!-- The report definitions (plans/data-model-review/Framework-Content.md 6.5, #14): Definition, DefinitionVersion and
+    <!-- The report definitions (plans/archive/data-model-review/Framework-Content.md 6.5, #14): Definition, DefinitionVersion and
         DefinitionReference until December 2026, renamed for their domain so the bare name stays free. -->
     <entity entity-name="ReportDefinition" package="moqui.report" use="configuration" cache="never">
         <field name="definitionId" type="id-long" is-pk="true"/>
@@ -50,11 +50,11 @@
         <!-- the fields and conditions of its document this dataset added (fieldSeqId, conditionSeqId, comma separated): the
             only ones its steward changes or removes (crates/moqui-report/src/business.rs, SEC-TLS-92) -->
         <!-- text-long: these lists decide what a steward may change and once stopped at 255 characters
-            (plans/Data-Model-Review.md, fault S4) -->
+            (plans/archive/Data-Model-Review.md, fault S4) -->
         <field name="fieldSeqIds" type="text-long"/>
         <field name="conditionSeqIds" type="text-long"/>
         <field name="versionNumber" type="number-integer"/>
-        <!-- an extension of the dataset's definition, keyed by its id (plans/data-model-review/Framework-Content.md 2.6, K5);
+        <!-- an extension of the dataset's definition, keyed by its id (plans/archive/data-model-review/Framework-Content.md 2.6, K5);
             no foreign key: deleting a definition (crates/moqui-report/src/definitions.rs, delete) does not know this row -->
         <relationship type="one-nofk" related="moqui.report.ReportDefinition" short-alias="definition">
             <key-map field-name="datasetId" related="definitionId"/></relationship>
@@ -91,7 +91,7 @@
         "Report delivery"): the recipients of a business schedule, each run of it and each recipient's own outcome. No row
         holds a report's content: an occurrence and a delivery are evidence (who, when, which version, what state and safe
         reason), and a recipient's report is rendered again as that recipient when they ask for it. -->
-    <!-- A business report schedule's own facts (plans/data-model-review/Framework-Content.md 2.7, K5): an extension of
+    <!-- A business report schedule's own facts (plans/archive/data-model-review/Framework-Content.md 2.7, K5): an extension of
         the legacy ScreenScheduled, which keeps the timing, output and the paused switch its runner reads for every
         schedule. A screen schedule with no row here is a plain one (a saved list's delivery). -->
     <entity entity-name="ReportSchedule" package="moqui.report" use="configuration" cache="never">

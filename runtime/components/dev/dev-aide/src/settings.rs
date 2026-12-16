@@ -13,7 +13,7 @@
  */
 
 //! The dev-aide settings (plans/archive/design-dev-aide.md 16): the conf's `dev-aide` element, with what Settings stores over it as
-//! instance preferences (plans/Data-Model-Review.md M4, #23): the `moqui.server.InstancePreference` rows
+//! instance preferences (plans/archive/Data-Model-Review.md M4, #23): the `moqui.server.InstancePreference` rows
 //! `devaide.siteComponents` and `devaide.networkGit`, registered by the component's `data/DevAideSettingsData.xml`.
 
 use std::path::PathBuf;

@@ -2016,7 +2016,7 @@ organization's) keeps its old rule ids and holds on every rule; reset or edit it
    The two terminal tables are made again at the next start, keyed by the user's id; name the OS accounts again
    ([Terminal](ui/Terminal.md#os-accounts)).
 
-   Later in December 2026 (plans/Data-Model-Review.md, the third round of faults), on Postgres: the git object ids
+   Later in December 2026 (plans/archive/Data-Model-Review.md, the third round of faults), on Postgres: the git object ids
    wide enough for SHA-256 (the `git_*` tables are in the content database), the SMS day counts' key, and the login
    history keyed by an id of its own, its rows kept:
 
@@ -2082,7 +2082,7 @@ organization's) keeps its old rule ids and holds on every rule; reset or edit it
    `MeshRadioState`, `EmailAccountSync` and `UserLoginKeyUse`, and `enabled`/`active` inverted to `disabled`). The
    table check only adds the new columns beside the old ones: an old `enabled` stays unread, and the new `disabled` is
    empty, so every row that was off turns on. There is no conversion: a database made before this batch, all of them
-   development, test or demo databases (plans/Data-Model-Review.md R28), is cleaned and loaded again. An edge node and
+   development, test or demo databases (plans/archive/Data-Model-Review.md R28), is cleaned and loaded again. An edge node and
    its central server, and a mail edge node and the server it reports to, are upgraded in lockstep: the replicated
    `voiceTrunks` and `voiceFallbacks` sets and the full-mailbox mark (`EmailAccountSync.quotaFullDate`) carry the new
    names.

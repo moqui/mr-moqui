@@ -1,22 +1,22 @@
 # Clean import rehearsal
 
-This is the limited [Step 3 proof](../../Data-Model-Review.md#9-next-steps). The [inventory](inventory.tsv) gives every
+This is the limited [Step 3 proof](../../Data-Model-Review.md#9-next-steps). The [inventory](../../../../scripts/data-model/inventory.tsv) gives every
 physical table a disposition. The source is a disposable Java PostgreSQL database with synthetic data. The reader
 uses one read-only repeatable-read connection. The two independent MR targets run only the seed loader and
-the [offline import command](../../../docs/tools/Database.md). No web server, outbound connector or job runner
+the [offline import command](../../../../docs/tools/Database.md). No web server, outbound connector or job runner
 participates in the import. Do not point this rehearsal at a live database.
 
 ## The whole rehearsal
 
-`./moq import-rehearsal` ([Rehearsal.py](Rehearsal.py); [Database tools, The import
-rehearsal](../../../docs/tools/Database.md#the-import-rehearsal)) runs every set of the registry in order against a
+`./moq import-rehearsal` ([Rehearsal.py](../../../../scripts/data-model/Rehearsal.py); [Database tools, The import
+rehearsal](../../../../docs/tools/Database.md#the-import-rehearsal)) runs every set of the registry in order against a
 frozen Java database, or with `--empty-schema ../moqui` against the empty schema, into two clean targets, one
 interrupted and resumed, compares them, and reports the time, space, restart time, outcomes, reconciliation and
-dispositions §9 step 9 asks for. It classifies each table by [dispositions.py](dispositions.py), the rule `java.py
+dispositions §9 step 9 asks for. It classifies each table by [dispositions.py](../../../../scripts/data-model/dispositions.py), the rule `java.py
 inventory` writes the inventory with. Its acceptance test (`import_evidence::step9_full_rehearsal_on_the_java_schema`)
-runs it on the empty schema with the rows of [rehearsal-v1.sql](rehearsal-v1.sql) at one row a page, and checks that
+runs it on the empty schema with the rows of [rehearsal-v1.sql](../../../../crates/moqui-host/tests/fixtures/import/rehearsal-v1.sql) at one row a page, and checks that
 every set completes, the three with rows are interrupted and resumed, the targets agree and every table is disposed of.
-The scripts refuse a binary that is not this checkout's ([binary.py](binary.py)).
+The scripts refuse a binary that is not this checkout's ([binary.py](../../../../scripts/data-model/binary.py)).
 
 ## Assignment restart test
 
@@ -28,32 +28,32 @@ from the framework root with the local PostgreSQL tools installed and the curren
 is missing).
 
 ```sh
-python3 plans/data-model-review/import/JavaSchema.py ../moqui
-python3 plans/data-model-review/import/AssignmentRestart.py target/release/moqui
-python3 plans/data-model-review/import/AssignmentRestart.py target/release/moqui --people
-python3 plans/data-model-review/import/AssignmentRestart.py target/release/moqui --business-roles
-python3 plans/data-model-review/import/AssignmentRestart.py target/release/moqui --marketing
-python3 plans/data-model-review/import/AssignmentRestart.py target/release/moqui --store-policies
-python3 plans/data-model-review/import/AssignmentRestart.py target/release/moqui --prices
-python3 plans/data-model-review/import/AssignmentRestart.py target/release/moqui --audit
-python3 plans/data-model-review/import/AssignmentRestart.py target/release/moqui --owners
-python3 plans/data-model-review/import/AssignmentRestart.py target/release/moqui --invoices
-python3 plans/data-model-review/import/AssignmentRestart.py target/release/moqui --payments
-python3 plans/data-model-review/import/AssignmentRestart.py target/release/moqui --orders
-python3 plans/data-model-review/import/AssignmentRestart.py target/release/moqui --ledger
-python3 plans/data-model-review/import/AssignmentRestart.py target/release/moqui --content
+python3 scripts/data-model/JavaSchema.py ../moqui
+python3 crates/moqui-host/tests/fixtures/import/AssignmentRestart.py target/release/moqui
+python3 crates/moqui-host/tests/fixtures/import/AssignmentRestart.py target/release/moqui --people
+python3 crates/moqui-host/tests/fixtures/import/AssignmentRestart.py target/release/moqui --business-roles
+python3 crates/moqui-host/tests/fixtures/import/AssignmentRestart.py target/release/moqui --marketing
+python3 crates/moqui-host/tests/fixtures/import/AssignmentRestart.py target/release/moqui --store-policies
+python3 crates/moqui-host/tests/fixtures/import/AssignmentRestart.py target/release/moqui --prices
+python3 crates/moqui-host/tests/fixtures/import/AssignmentRestart.py target/release/moqui --audit
+python3 crates/moqui-host/tests/fixtures/import/AssignmentRestart.py target/release/moqui --owners
+python3 crates/moqui-host/tests/fixtures/import/AssignmentRestart.py target/release/moqui --invoices
+python3 crates/moqui-host/tests/fixtures/import/AssignmentRestart.py target/release/moqui --payments
+python3 crates/moqui-host/tests/fixtures/import/AssignmentRestart.py target/release/moqui --orders
+python3 crates/moqui-host/tests/fixtures/import/AssignmentRestart.py target/release/moqui --ledger
+python3 crates/moqui-host/tests/fixtures/import/AssignmentRestart.py target/release/moqui --content
 ```
 
-The test loads [synthetic work and asset rows](assignments-v1.sql) into empty copies of Java
+The test loads [synthetic work and asset rows](../../../../crates/moqui-host/tests/fixtures/import/assignments-v1.sql) into empty copies of Java
 tables. It exercises `java-work-links`, `java-work-assignments` and `java-asset-links`. Each set
 stops after its first committed page and resumes with the same journal. A second target reuses
 the keys without interruption. The test reloads seeds twice on each target and compares the full
 rows in all ten destination tables. The two work link projections report each other's rows as
-excluded. The second command uses [People rows](people-v1.sql) with the same restart and seed checks.
+excluded. The second command uses [People rows](../../../../crates/moqui-host/tests/fixtures/import/people-v1.sql) with the same restart and seed checks.
 It checks all eleven tables, including the undated class skill, the pay detail reference and
-four installed wage periods at Java decimal precision. The [business role fixture](business-roles-v1.sql)
+four installed wage periods at Java decimal precision. The [business role fixture](../../../../crates/moqui-host/tests/fixtures/import/business-roles-v1.sql)
 checks a return to a former case assignee and deal representative, simultaneous case roles,
-tax registrations, ledger percentages and requirement roles. The [marketing fixture](marketing-v1.sql)
+tax registrations, ledger percentages and requirement roles. The [marketing fixture](../../../../crates/moqui-host/tests/fixtures/import/marketing-v1.sql)
 checks reentry, two visits in one millisecond, an undated segment member, campaign ownership
 and unsubscribe verification even without a template. A failed or blocked row fails the test. Keep the temporary directories private.
 
@@ -273,7 +273,7 @@ dimension, one Java holds already and one in conflict, and a BOM with a clean li
 ### Prices
 
 Run `--set java-prices` after the parties and their roles, products, stores, agreements and the registered services, and
-before the orders, whose lines name prices. A price keeps its ID. The [fixture](prices-v1.sql) has a price that follows
+before the orders, whose lines name prices. A price keeps its ID. The [fixture](../../../../crates/moqui-host/tests/fixtures/import/prices-v1.sql) has a price that follows
 another, a quantity tier, one customer's price in a store and a supplier's price.
 
 The price rules (`PricePolicy.js`) run in the importer against the frozen source, since the writer runs without them. A
@@ -307,7 +307,7 @@ organization. A return between two internal parties has two participants and no 
 owner. Reconcile the dated assignment sets separately. Load referenced parties, external
 ids, periods, facilities, stores, assets and other keys before dependent documents.
 
-The [ownership rehearsal](owners-v1.sql) uses a bounded vendor assignment and a scheduled
+The [ownership rehearsal](../../../../crates/moqui-host/tests/fixtures/import/owners-v1.sql) uses a bounded vendor assignment and a scheduled
 successor, two kinds of returns, a confidential request, a stock movement linked to a count
 line and a filing party different from its period owner. Empty mapping tables are checked
 for unexpected outcomes. Compare both sets of full rows and reconcile the source keys.
@@ -327,13 +327,13 @@ no shared issue history falls back to finalized. Neither a missing approver nor
 a missing decision time is supplied. The one status history Java kept, approvals and payments too, stays on the shared
 invoice (`entity_audit_log` of `Invoice.statusId` by the invoice's ID) and not on either book. Retain the source ledger for the separate
 transaction import. The invoice mapper never posts, creates an application or
-delivers a document. The [invoice fixture](invoices-v1.sql) checks a sent invoice
+delivers a document. The [invoice fixture](../../../../crates/moqui-host/tests/fixtures/import/invoices-v1.sql) checks a sent invoice
 with buyer approval, a separate supplier bill and a preserved open balance.
 
 ### Payment books
 
 Use `--set java-payments` after parties, accounts, methods, files, order references
-and invoices. The [payment fixture](payments-v1.sql) extends the invoice fixture. Check
+and invoices. The [payment fixture](../../../../crates/moqui-host/tests/fixtures/import/payments-v1.sql) extends the invoice fixture. Check
 one header per payment and one application per source key, including zeroed applications
 with their original amounts. Reconcile `payment_out` and `payment_in` separately from
 `leg_out` and `leg_in`. The latter use deterministic IDs in the reserved `JAVA_PL_`
@@ -354,7 +354,7 @@ whole amount. Java posted, filed and reconciled the payment once: one capture ta
 several fail as `capture_posting_ambiguous`, the payment's leg too. The captures of a payment Java voided, cancelled or
 declined moved nothing (`captures_of_untaken_payment`), and the payment stays as Java had it. A shared payment with no capture has no leg yet
 (`shared_payment_not_captured`); one that Java took with no capture to show fails as `shared_capture_missing`, never
-given its whole amount. The [capture fixture](captures-v1.sql), over the order fixture (`--orders`), has a payment authorized, captured in two
+given its whole amount. The [capture fixture](../../../../crates/moqui-host/tests/fixtures/import/captures-v1.sql), over the order fixture (`--orders`), has a payment authorized, captured in two
 and declined once.
 
 The settlement projection includes invoice, payment and application ledger rows and
@@ -383,7 +383,7 @@ which `java-copy` imports, by the target (a financial account transaction is wri
 the reference). A failed transaction's entries and links wait with it. The
 run's report reconciles the ledger: each organization's months (in the source's database zone), with
 the source's transactions, debits and credits, and the count of unbalanced ones; compare the target's sums of the same
-months. The [ledger fixture](ledger-v1.sql) (`--ledger`) has an issuance posting and its reversal, a draft that does not
+months. The [ledger fixture](../../../../crates/moqui-host/tests/fixtures/import/ledger-v1.sql) (`--ledger`) has an issuance posting and its reversal, a draft that does not
 balance and a bank fee with its statement line; the importer's own tests have the transactions that fail.
 
 ### Shipments and labels
@@ -399,13 +399,13 @@ label issued, and the run counts those); a tracking code with nothing of a label
 issuance (`tracking_by_hand`). The label's image stays on the segment: the import keeps no label file of its own
 (`recordContentId` empty) and never buys a label. The segment and its labels get the one organization of the shipment's
 lines that `java-orders` writes, else of its dispatching and receiving organizations, and none where there are two. The
-[shipment fixture](shipments-v1.sql), over the order fixture (`--orders`, which runs `java-shipments` first), has a
+[shipment fixture](../../../../crates/moqui-host/tests/fixtures/import/shipments-v1.sql), over the order fixture (`--orders`, which runs `java-shipments` first), has a
 refunded label, a return tracked by hand and a transfer's return label.
 
 ### Seller orders
 
-The [order fixture](orders-v1.sql) runs `java-shipments`, `java-orders` and `java-payments`, with the
-[shipment](shipments-v1.sql) and [capture](captures-v1.sql) fixtures appended. Seller B
+The [order fixture](../../../../crates/moqui-host/tests/fixtures/import/orders-v1.sql) runs `java-shipments`, `java-orders` and `java-payments`, with the
+[shipment](../../../../crates/moqui-host/tests/fixtures/import/shipments-v1.sql) and [capture](../../../../crates/moqui-host/tests/fixtures/import/captures-v1.sql) fixtures appended. Seller B
 keeps the original order number and the shared authorization. Seller A receives its own
 order and the payment for its part. A USD 10 discount reduces the two sellers' totals
 to USD 36 and USD 54 respectively. The shipment keeps both item sources. The test checks
@@ -433,7 +433,7 @@ as `order_amount_conflict`.
 
 ### Record files and evidence
 
-The [content fixture](content-v1.sql) uses the same source ID on four tables. It keeps the party's logo and
+The [content fixture](../../../../crates/moqui-host/tests/fixtures/import/content-v1.sql) uses the same source ID on four tables. It keeps the party's logo and
 photo in their typed slots and maps the other files by source table and full key.
 
 Run `java-files` first. It copies the files Java kept in its own database (`db_resource`, `db_resource_file` and
@@ -500,10 +500,10 @@ holds their journals; its own can be there too. A row whose record's set has no 
 target, is blocked and names the set. Run that set, then this one again without `--create`. A row of a record that
 another set holds for review waits for it the same way, and so does one whose record is in the source and not yet in the
 target. Run `java-sequences` before anything else writes in the target: both systems number from 100000, so a new
-record could get the ID of one Java deleted. `java-audit` refuses a target whose sequences are behind. [Database tools](../../../docs/tools/Database.md) says how each
+record could get the ID of one Java deleted. `java-audit` refuses a target whose sequences are behind. [Database tools](../../../../docs/tools/Database.md) says how each
 row is translated and how to find the history that no imported record matches.
 
-The [fixture](audit-v1.sql) runs over the order fixture: a contact's and a meter's history under their new
+The [fixture](../../../../crates/moqui-host/tests/fixtures/import/audit-v1.sql) runs over the order fixture: a contact's and a meter's history under their new
 keys, a deleted contact's and product's, a part that went to the other seller, a charge both sellers have, a verification code, and
 a product whose key did not change.
 
@@ -523,7 +523,7 @@ same type and unsupported template types before enabling mail.
 
 ## Retired Java tables with dated keys
 
-The [source inventory](inventory.tsv) records the former keys and counts. Run the inventory on the
+The [source inventory](../../../../scripts/data-model/inventory.tsv) records the former keys and counts. Run the inventory on the
 frozen source. For the following tables an empty table is excluded. A populated table needs a site
 decision before cutover. Preserve the source and its dependencies until every affected row is accounted
 for. The clean model has no destination for these rows.
@@ -548,13 +548,13 @@ The rehearsal creates a new private directory at `target/data-model/java`. Keep 
 directory before running `init` again.
 
 ```sh
-src=plans/data-model-review/import/java.py
+src=scripts/data-model/java.py
 python3 "$src" init
 python3 "$src" seed
 python3 "$src" fixtures
 python3 "$src" freeze
 python3 "$src" inventory
-diff -u plans/data-model-review/import/inventory.tsv target/data-model/java/inventory.tsv
+diff -u scripts/data-model/inventory.tsv target/data-model/java/inventory.tsv
 
 export MOQUI_IMPORT_REHEARSAL_BINARY="$PWD/target/release/moqui"
 cargo test -p moqui-host --test it clean_import_restart -- --ignored --nocapture
@@ -604,7 +604,7 @@ the live catalog before writing.
 ## Review the results
 
 Use the [verification record](verification.md) for the reconciled counts and performance comparison.
-After the grant changes, run `python3 plans/data-model-review/import/measure.py` from the repository root
+After the grant changes, run `python3 plans/archive/data-model-review/import/measure.py` from the repository root
 with all application components installed. The script reuses the [baseline workload runner](../baseline/workloads/README.md)
 and supplies an ID for each synthetic membership. A row count or result hash difference stops the comparison.
 
@@ -618,7 +618,7 @@ ConfidentialRecordType and ResourceDriveRecordFolder. A disabled reference-only 
 
 ### Notes and event audience
 
-With jobs, readers and writers stopped, run the existing Mantle [audience backfill](audience-backfill.sql)
+With jobs, readers and writers stopped, run the existing Mantle [audience backfill](../../../../crates/moqui-host/tests/fixtures/import/audience-backfill.sql)
 in a transaction against the **pre-M2** PostgreSQL schema. Preserve the original work update flags and
 purpose links until the results are reconciled. Review every listed event and its links, especially shared
 case/project messages. Confirm zero empty audiences on events and updates before switching readers.
@@ -631,14 +631,14 @@ facilities and campaigns. The mapper preserves original event IDs. The six dated
 event IDs and separate subject mappings. It rejects ambiguous seller references. The retired internal purpose
 has an excluded outcome because its meaning moved to the event. Review `audienceReviewCode` with each
 event's links. Unknown audiences stay internal. Do not promote a whole thread on one participant's evidence.
-Run `python3 plans/data-model-review/import/AssignmentRestart.py target/debug/moqui --notes` for a
+Run `python3 crates/moqui-host/tests/fixtures/import/AssignmentRestart.py target/debug/moqui --notes` for a
 disposable rehearsal including the existing database backfill, interruption, resumption and seed reloads.
 
 ### Retired tables
 
 The legacy entities nothing writes leave the MR model ([Unwritten-Legacy](../Unwritten-Legacy.md), R2, R25): 55 tables
 of groups A, B, C and E, from `agreement_addendum` to `work_requirement_fulfillment`, with the earlier K1 retirements.
-No set reads them. The [inventory](inventory.tsv) gives each its source count and its reason (`R2 retired,
+No set reads them. The [inventory](../../../../scripts/data-model/inventory.tsv) gives each its source count and its reason (`R2 retired,
 Unwritten-Legacy A`, and so on); `java.py inventory` marks a table with rows `review`, never an empty exclusion, and
 those rows wait for a decision before cutover. The Java snapshot keeps them for recovery. `java-owners` no longer reads
 `return_contact_mech`, `return_system_message` or `budget_scenario_application`.

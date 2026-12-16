@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Write the consent a Java address's solicitation flag stands for (plans/Data-Model-Review.md 12 #26; Party.md §7). In MR
+//! Write the consent a Java address's solicitation flag stands for (plans/archive/Data-Model-Review.md 12 #26; Party.md §7). In MR
 //! Moqui whether an address may be solicited is `PartyConsent`'s and `PartyContactMech.allowSolicitation` is derived from
 //! it, so an address `java-party-contacts` brings with the flag `N` gets the withdrawal of its marketing purpose (an
 //! email address's `PcpMarketingEmail`, a phone number's `PcpPhone`), once for the address however many purposes it has.

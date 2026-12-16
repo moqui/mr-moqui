@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Payment gateway configurations with their Authorize.Net and PayTrace options (plans/data-model-review/Accounting.md
+//! Payment gateway configurations with their Authorize.Net and PayTrace options (plans/archive/data-model-review/Accounting.md
 //! 6.7 and 7). Java kept each gateway's login on its extension row, encrypted; MR keeps it on the configuration's
 //! `SystemMessageRemote`, so each extension row also gives a remote under an id made from its configuration's, with the
 //! login opened by the Java key (the source settings' `crypt`) and sealed again by the target, as `java-identifications`

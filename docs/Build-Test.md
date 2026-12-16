@@ -1171,7 +1171,7 @@ order:
 ### Entity compatibility
 
 From 0.1.0 on, a member on the prior release keeps writing beside one on the new release, so the model changes only in
-the ways [§2 of the data model review](../plans/Data-Model-Review.md#2-the-rule-to-hold-after-010) calls safe (F2). The
+the ways [Changing the model after 0.1.0](#changing-the-model-after-010) calls safe. The
 model of each release is frozen at its release in `compatibility/<version>/`: `framework.json` (the components of
 `base` and `dev`) and `apps.json` (with the add-ons `addons.xml` names), written by `moqui lint --entities --snapshot`
 and never changed after. A snapshot keeps the logical model once (each entity's storage, ordered key, fields with
@@ -1199,14 +1199,43 @@ entities they extend).
   `v<version>`, or `--prior-ref`, in this repository and each add-on's; `--apps` chooses them), upgrades it with this
   binary, has the prior one insert and update rows of a probe entity that gained a field and a deprecation, saves and
   restores the result, then has this binary load its seed data and the prior one load its own again into the upgraded
-  tables (`plans/data-model-review/compatibility.py`). Without `--prior` it does nothing; `./moq release-test
+  tables (`scripts/data-model/compatibility.py`). Without `--prior` it does nothing; `./moq release-test
   --prior-binary <file>` runs it, and fails without one once `compatibility/` holds an earlier release.
-- **The import evidence** of §9 ([The two suites](#the-two-suites), Rust) runs in `./moq release-test` with
+- **The import evidence** of the data model review's §9 ([The two suites](#the-two-suites), Rust;
+  `crates/moqui-host/tests/it/import_evidence.rs`, its drivers and fixtures in `crates/moqui-host/tests/fixtures/import/`) runs in `./moq release-test` with
   `MOQUI_REQUIRE_IMPORT_EVIDENCE=1`: a test that lacks what it needs (a Java checkout at `../moqui` or
-  `MOQUI_JAVA_CHECKOUT` for the empty Java schema; the Docker Java source of `import/java.py` for
+  `MOQUI_JAVA_CHECKOUT` for the empty Java schema; the Docker Java source of `scripts/data-model/java.py` for
   `clean_import_restart`; the prior release's `moqui` in `MOQUI_PRIOR_RELEASE_BINARY` for the old writers) fails there
   rather than printing `SKIPPED:`. The tests take the binary the suites built (`MOQUI_TEST_BINARY`), and the scripts
   refuse one of another version or older than the checkout's last Rust change.
+
+#### Changing the model after 0.1.0
+
+A change is safe when a member on the prior release keeps working beside it (the rule of the
+[data model review](../plans/archive/Data-Model-Review.md), F2):
+
+| Safe | Not safe |
+|---|---|
+| A new entity, with no foreign key to a table whose rows older members delete | Removing or renaming an entity or a field |
+| A new nullable field | Any change to a primary key: a field added, removed or retyped |
+| A new non-unique index on a small table (see below) | A field's type or length changed |
+| A new relationship without a foreign key | A new `not-null` field, or `not-null` added to a field |
+| A new enumeration or status value, where older code tolerates one it does not know | A new unique index or foreign key on a table older members write (the index build fails on rows they write, or their writes fail) |
+| | Moving a meaning from one field to another (older members keep writing the old one) |
+
+Two of the safe changes have a cost while members on two versions run:
+
+- **An index on a large table.** The table check runs a plain `CREATE INDEX` (`create_index` in
+  `crates/moqui-db/src/sql/statement.rs`), which on Postgres blocks every member's writes to the table until it is
+  built. For a large table the release notes give the index as SQL to run beforehand with `CONCURRENTLY`; the check
+  then finds it by name and skips it.
+- **A new entity that refers to an existing one.** Its foreign key makes an older member's delete of the parent fail
+  where a child row exists, since the older services do not know the child. Use `one-nofk`, or show that nothing
+  deletes the parent.
+
+So keys, names, types, storage ownership, uniqueness, required values and foreign keys are settled before 0.1.0. For a
+new status or a moved fact, also show what an old reader sees and an old writer supplies: a structural comparison
+(`./moq compat-check`) cannot show behavior, which is what the old writers check is for.
 
 ### Releasing
 
@@ -1314,9 +1343,9 @@ Acceptance tests can be deleted freely, since nothing depends on them.
   and here; moqui-core's sweep of screen generation on both script engines; and moqui-host's voice agent on `local:`
   and the assistant's name heard through the real speech models, `rtc::agent::tests::acceptance_*`, each run in a
   process of its own since the engine is registered once a process, and skipped without the models; and the import
-  evidence of [the data model review's §9](../plans/Data-Model-Review.md#9-next-steps), `clean_import_restart` (step 3)
+  evidence of [the data model review's §9](../plans/archive/Data-Model-Review.md#9-next-steps), `clean_import_restart` (step 3)
   and `import_evidence::step4_*` to `step9_*` in moqui-host's `it` binary, one test a step, each naming what it shows:
-  the fixtures of `plans/data-model-review/import/AssignmentRestart.py` interrupted and resumed against a clean target,
+  the fixtures of `crates/moqui-host/tests/fixtures/import/AssignmentRestart.py` interrupted and resumed against a clean target,
   the full rehearsal on the empty Java schema, and the old writers; each says what it lacks and passes without its
   Java checkout (`../moqui`), Java source or prior release, printing `SKIPPED:` and why, except in `./moq release-test`
   ([Entity compatibility](#entity-compatibility))) or opt-in `[[test]]`s (`gate3`, `gate3_browser`, `client_browser`, `tui_screens`). `./moq accept-all` runs them, and no

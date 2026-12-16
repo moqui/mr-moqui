@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Java's legacy product dimensions in `ProductUomDimension` (plans/Data-Model-Review.md §12 #43). Each
+//! Java's legacy product dimensions in `ProductUomDimension` (plans/archive/Data-Model-Review.md §12 #43). Each
 //! `ProductDimension [productId, dimensionTypeId]` row becomes one `ProductUomDimension` under an id made from its key,
 //! of no market segment: the twelve legacy types are the framework's `UomDimensionType` ids, `value` is copied and
 //! `valueUomId` is its `uomId`. `ProductDimensionType` is not imported: the target's seed has the types.

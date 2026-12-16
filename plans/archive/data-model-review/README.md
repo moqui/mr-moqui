@@ -7,7 +7,7 @@ faults found during the reads, including fixes already made.
 
 Use the files below together for a change that crosses domains. Each gives the evidence, proposed changes and
 migration work. The original search counts describe scope at the time of the reads. See the
-[baseline](baseline/README.md), [model checks](lint/README.md) and [clean import rehearsal](import/README.md)
+[baseline](baseline/README.md), [model checks](../../../crates/moqui-devkit/entity-lint-baseline/README.md) and [clean import rehearsal](import/README.md)
 for the first conversion. Carry each subsequent conversion with its readers, writers and reconciliation checks.
 
 | Domain | Packages | File |

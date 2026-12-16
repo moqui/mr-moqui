@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Java's unit conversions, the exchange rates among them (plans/Data-Model-Review.md D5, §12 #21). Java kept the factor
+//! Java's unit conversions, the exchange rates among them (plans/archive/Data-Model-Review.md D5, §12 #21). Java kept the factor
 //! as a double; MR keeps a `number-rate`, a decimal of 12 places. The factor is the shortest decimal its double prints,
 //! rounded half up to 12 places, so the target holds what posting reads back. A factor that is not finite, that rounds
 //! to zero from one that is not, or that has more than 16 whole digits fails its row (`invalid-rate`). A conversion keeps

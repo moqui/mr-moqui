@@ -861,7 +861,7 @@ fn a_login_once_the_account_is_known_leaves_one_history_row_a_minute() {
 }
 
 /// SEC-WEB-85: a failure and a success of one user in the same millisecond are both kept (the success's starts the
-/// new-device notice): each row has an id of its own (plans/Data-Model-Review.md, fault B10).
+/// new-device notice): each row has an id of its own (plans/archive/Data-Model-Review.md, fault B10).
 #[test]
 fn a_failure_and_a_success_in_one_millisecond_leave_two_history_rows() {
     let (ctx, facade) = open_ctx();

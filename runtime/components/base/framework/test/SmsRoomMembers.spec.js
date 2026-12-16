@@ -344,7 +344,7 @@ feature("an add's other refusals: a room open to every user, the room's members,
     }
 })
 
-// a day's count is kept for the longest key: a prefix and a 40-character id (plans/Data-Model-Review.md, fault B13)
+// a day's count is kept for the longest key: a prefix and a 40-character id (plans/archive/Data-Model-Review.md, fault B13)
 feature("a day's count of a room or a user with a 40-character id is kept", {
     when() {
         const counterKey = "room:" + "R".repeat(40)

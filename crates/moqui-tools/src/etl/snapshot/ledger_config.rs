@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Java's posting match tables (plans/Data-Model-Review.md K2, R5): `InvoiceTypeTransType`, `ItemTypeGlAccount`,
+//! Java's posting match tables (plans/archive/Data-Model-Review.md K2, R5): `InvoiceTypeTransType`, `ItemTypeGlAccount`,
 //! `PaymentInstrumentGlAccount`, `PaymentTypeGlAccount`, `TaxAuthorityGlAccount` and `VarianceReasonGlAccount` have an
 //! id of their own in MR and their Java key as fields. A row's id is made from its Java key. The target keeps one row
 //! per organization and dimensions (posting refuses two of one rank that answer differently), so a row the target

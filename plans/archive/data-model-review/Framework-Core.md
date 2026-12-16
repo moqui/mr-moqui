@@ -209,7 +209,7 @@ unseal key's signature covers, `unsealKeyExpireMillis`. The SSH fields are on `A
 A database made before this batch is not converted: the table check adds the new columns and companion tables beside
 the old ones (a moved field's values are left behind, and an `enabled` that was N reads as on through its empty new
 `disabled`), so a development, test or demo database made before it is cleaned and loaded again (R28, [Run-Deploy,
-upgrade steps](../../docs/Run-Deploy.md)). Edge pairs and mail edge nodes upgrade in lockstep with their server.
+upgrade steps](../../../docs/Run-Deploy.md)). Edge pairs and mail edge nodes upgrade in lockstep with their server.
 
 **Protection by name.** `AppInstance`, `UserLoginKey` and `DeviceCredential` are guarded by their entity names, in
 `sensitive.rs` (`crates/moqui-entity/src/entity`) and `GUARDED_ENTITIES`

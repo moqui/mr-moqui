@@ -529,7 +529,7 @@ the interrupt of a blocked upstream call, and the `a2a` and `mcp` scopes of `Llm
 ## Assist: images in Files and Knowledge
 
 Left out of [Assist-Upgrades](Assist-Upgrades.md) (H, item 5) by the user, 2026-12-16, since it adds to the file entities
-the [data model review](Data-Model-Review.md) is changing. Assist describes a picture, for search and as its alternative
+the [data model review](archive/Data-Model-Review.md) is changing. Assist describes a picture, for search and as its alternative
 text. What was found, read at a339aea8a:
 
 - **When**: on request (a button and a service); for new pictures by a setting, off by default, in a job with a daily limit
@@ -699,6 +699,19 @@ bindings' own tests and `ironcalc_base` on `wasm32-wasip2`, which upstream's CI 
   terminal lets the panel win).
 - **Code size:** `crates/moqui-calc/src/service.rs` (about 1,700 lines) and `room.rs` (about 1,960) are past
   Practices-Rust's split point.
+
+## Data model
+
+From the [data model review](archive/Data-Model-Review.md) (archived), for after 0.1.0, when a change keeps an older
+member working ([Build-Test, Changing the model after 0.1.0](../docs/Build-Test.md#changing-the-model-after-010)):
+
+- **Trash without the JSON copy.** `ResourceTrash.attachmentRowJson` (the whole original record) goes once restore covers
+  every content type with typed references ([Framework-Content 3.1](archive/data-model-review/Framework-Content.md#31-content-m1-q2-how-record-files-work-today)); after 0.1.0 the field is
+  deprecated, not removed.
+- **A seed's deletes in an upgrade.** A reloaded seed only adds rows: removing a filter set from a capability bundle's
+  binding (`CapabilityBundleArtifactFilter`), or any seed row, needs a delete the upgrade states.
+- **The import's open shape.** An order item's reference to a financial account transaction is not deferred; no real
+  source has had one. Defer it when one does ([import](archive/data-model-review/import/README.md)).
 
 ## Messaging — runtime-reflective FlatBuffers ([Messaging.md](proposals/Messaging.md), 1286 lines)
 Binary request/response and WebSocket document subscriptions using FlatBuffers `.bfbs` schemas generated at runtime from service, screen-transition and Data Document definitions, with a Rust reflective reader, a browser reader/writer on Emscripten WASM, shared message buffers and large-scale fan-out. JSON and other contracts stay. Status: roadmap shows 0 of 6 phases done. Today `moqui-browser` speaks JSON ([`crates/moqui-browser/src/api.rs`](../crates/moqui-browser/src/api.rs)) and cites this plan for the binary forms. Prerequisites in place: Wasm browser build, cached QuickJS service functions, committed-update path. Go/no-go gates are in §19; capacity model in §12–13.

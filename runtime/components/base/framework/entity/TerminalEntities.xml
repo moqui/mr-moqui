@@ -54,7 +54,7 @@ along with this software (see the LICENSE.md file). If not, see
     <!-- A session its owner shared with another user (plans/archive/Terminal-Fancy2.md §4.4): to watch it (permissionEnumId TspView), or with
         TspWrite (only for a user who holds the kind's own permission) to type in it too. Revoked or ended, thruDate is set; shared
         again, the row is changed; a held session taken back after a restart reads its open rows again. By the user's id,
-        never the username, which an administrator may change and give to another account (plans/Data-Model-Review.md,
+        never the username, which an administrator may change and give to another account (plans/archive/Data-Model-Review.md,
         fault S1). -->
     <entity entity-name="TerminalSessionShare" package="moqui.terminal" use="transactional" cache="never">
         <field name="terminalSessionId" type="id" is-pk="true"/>
@@ -78,7 +78,7 @@ along with this software (see the LICENSE.md file). If not, see
     <!-- The OS account a user's host sessions run as where terminal@run-as is person (plans/archive/Terminal-Fancy2.md §4.6),
         kept by an administrator with TERMINAL_HOST. Whether the server may start programs as it is the root-owned
         /etc/moqui/run-as.conf's to say. One a user, by the user's id: a username can be changed and given to another
-        account, which must not inherit this one (plans/Data-Model-Review.md, fault S1). Named again, the row is changed;
+        account, which must not inherit this one (plans/archive/Data-Model-Review.md, fault S1). Named again, the row is changed;
         expired, thruDate is set; the earlier accounts are in the audit log. -->
     <entity entity-name="TerminalOsAccount" package="moqui.terminal" use="transactional" cache="never">
         <field name="userId" type="id" is-pk="true"/>

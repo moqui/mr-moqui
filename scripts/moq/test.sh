@@ -579,7 +579,7 @@ accept_cargo_suites() {
     suite "gate3_browser" cargo test -p moqui-host --test gate3_browser
     suite "cargo test-slow" cargo test-slow
     suite "moqui cli ignored tests" cargo test -p moqui --test cli -- --ignored
-    # the import evidence of plans/Data-Model-Review.md §9 (steps 3 to 9): each says what it lacks and passes without its
+    # the import evidence of plans/archive/Data-Model-Review.md §9 (steps 3 to 9): each says what it lacks and passes without its
     # Java checkout, Java source or prior release
     # with the binary the suites above built (MOQUI_TEST_BINARY), which the tests check against this checkout
     suite "the import evidence" env MOQUI_TEST_BINARY="$(binary_path "$(suite_package)")" \
@@ -1067,7 +1067,7 @@ tests, which no regression command runs:
   cargo test-slow                   the host's #[ignore] tests
   cargo test -p moqui --test cli -- --ignored
   cargo test -p moqui-host --test it -- --ignored clean_import_restart import_evidence::
-                                    the import evidence of plans/Data-Model-Review.md §9, steps 3 to 9
+                                    the import evidence of plans/archive/Data-Model-Review.md §9, steps 3 to 9
                                     (each passes, saying what it lacks, without its Java checkout,
                                     Java source or prior release)
   cargo test -p moqui-drivers --features mysql --lib -- --ignored mysql::

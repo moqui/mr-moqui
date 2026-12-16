@@ -13,8 +13,8 @@ along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
 
-<!-- Agent Code's design entities and fields: defined ahead of their code, so not loaded (plans/Data-Model-Review.md M11,
-    plans/data-model-review/Framework-Comms.md 2.4). An entity enters the model with the code that writes it: each
+<!-- Agent Code's design entities and fields: defined ahead of their code, so not loaded (plans/archive/Data-Model-Review.md M11,
+    plans/archive/data-model-review/Framework-Comms.md 2.4). An entity enters the model with the code that writes it: each
     returns from here to runtime/components/base/agent-code/entity/ (an entity) or AgentCodeExtensions.xml (a field of a
     framework entity) with its code, its relationships and its indexes, and its guard entries in the same change
     (AgentGuestShare, AgentProjectScript and AgentWebhook go back on mesh_admin.rs GUARDED_ENTITIES, where they were

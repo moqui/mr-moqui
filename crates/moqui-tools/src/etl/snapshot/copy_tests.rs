@@ -641,7 +641,7 @@ fn the_copy_list_is_of_javas_tables_and_keys_and_agrees_with_the_inventory_rule(
     assert_eq!(listed, seen.len());
 }
 
-const DISPOSITIONS: &str = include_str!("../../../../../plans/data-model-review/import/dispositions.py");
+const DISPOSITIONS: &str = include_str!("../../../../../scripts/data-model/dispositions.py");
 
 /// A target that is its own installed check, as the import's is: a row a set wrote is in the target for the rows after it.
 #[derive(Clone, Default)]

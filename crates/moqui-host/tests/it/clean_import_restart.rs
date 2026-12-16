@@ -12,8 +12,8 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! §9 step 3 of plans/Data-Model-Review.md, the clean import, with the disposable Java source of
-//! plans/data-model-review/import/java.py (a PostgreSQL container: init, seed, fixtures, freeze; the import README's
+//! §9 step 3 of plans/archive/Data-Model-Review.md, the clean import, with the disposable Java source of
+//! scripts/data-model/java.py (a PostgreSQL container: init, seed, fixtures, freeze; the import README's
 //! Reproduce): 200,017 login rows crossed with an interruption after a committed page, a failed dependency isolated
 //! while the unrelated rows go on, corrected and retried, compared with an uninterrupted target sharing the key map,
 //! seeded twice, the next ids allocated past the reservations, and the catalog's keys and constraints checked. The
@@ -29,14 +29,14 @@ fn clean_import_restart() {
     if !root.join("target/data-model/java/container").is_file() {
         return super::import_evidence::skip(
             "CleanImportRestart",
-            "no Java source of import/java.py (Docker; init, seed, fixtures, freeze: the import README's Reproduce)",
+            "no Java source of scripts/data-model/java.py (Docker; init, seed, fixtures, freeze: the import README's Reproduce)",
         );
     }
     if !binary.is_file() {
         return super::import_evidence::skip("CleanImportRestart", &format!("no moqui at {}", binary.display()));
     }
     let status = std::process::Command::new("python3")
-        .arg("plans/data-model-review/import/CleanImportRestart.py")
+        .arg("crates/moqui-host/tests/fixtures/import/CleanImportRestart.py")
         .arg(binary)
         .current_dir(root)
         .status()

@@ -685,7 +685,7 @@ along with this software (see the LICENSE.md file). If not, see
             Outbox (scheduled, held for undo, or failed to send)</description></field>
         <field name="emailIdentityId" type="id"><description>The identity a draft is sent from</description></field>
         <!-- Where the message is on the mail server (the IMAP UID and folder, the POP3 UIDL) is EmailMessageRemote's
-            (plans/Data-Model-Review.md K5): only the sync reads and writes it. -->
+            (plans/archive/Data-Model-Review.md K5): only the sync reads and writes it. -->
         <field name="messageDate" type="date-time"><description>The date the mail client sorts by: received for received
             mail, sent for sent mail, the last save of a draft, the time a scheduled message goes out</description></field>
         <field name="isRead" type="text-indicator"/>
@@ -1022,7 +1022,7 @@ along with this software (see the LICENSE.md file). If not, see
             (EasRemoved, deleteLocalCopies): its mail is being deleted (purge#RemovedAccount), which ends with the account.
             Still there later, the purge failed or was lost (a restart), and its owner deletes it again</description></field>
         <!-- lastSyncDate, lastSyncError and quotaFullDate are EmailAccountSync's: a sync or a quota check does not
-            rewrite the account a person configures (plans/Data-Model-Review.md D4); EmailAccountAndSync reads both -->
+            rewrite the account a person configures (plans/archive/Data-Model-Review.md D4); EmailAccountAndSync reads both -->
         <field name="syncIntervalMinutes" type="number-integer"><description>How often the sync job syncs the account;
             empty for the email-client sync-interval in the conf (5 minutes)</description></field>
         <field name="quotaBytes" type="number-integer"><description>The most bytes of mail the account keeps (the sum of its
@@ -1085,7 +1085,7 @@ along with this software (see the LICENSE.md file). If not, see
     </entity>
     <entity entity-name="EmailAccountSync" package="moqui.basic.email" use="transactional" cache="never">
         <description>What an account's sync and its quota checks leave (crates/moqui-mail sync.rs, delivery.rs), apart from
-            the account a person configures (plans/Data-Model-Review.md D4). No row for an account never synced or
+            the account a person configures (plans/archive/Data-Model-Review.md D4). No row for an account never synced or
             checked. Deleted with the account.</description>
         <field name="emailAccountId" type="id" is-pk="true"/>
         <field name="lastSyncDate" type="date-time"/>
@@ -1357,8 +1357,8 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="sequenceNum" type="number-integer"/>
         <field name="disabled" type="text-indicator"><description>Y: not run; empty is enabled (the services' enabled, inverted)</description></field>
         <field name="matchAllEnumId" type="id"/>
-        <!-- the conditions and actions are EmailRuleCondition and EmailRuleAction rows (plans/Data-Model-Review.md #33) -->
-        <!-- matchedCount is EmailRuleUse's: a run of the rules writes the count, the owner the rule (plans/Data-Model-Review.md
+        <!-- the conditions and actions are EmailRuleCondition and EmailRuleAction rows (plans/archive/Data-Model-Review.md #33) -->
+        <!-- matchedCount is EmailRuleUse's: a run of the rules writes the count, the owner the rule (plans/archive/Data-Model-Review.md
             D4, fault T7)
         <field name="matchedCount" type="number-integer"/> -->
         <field name="stopProcessing" type="text-indicator"/>
@@ -1379,7 +1379,7 @@ along with this software (see the LICENSE.md file). If not, see
         </seed-data>
     </entity>
     <!-- How often a rule matched, apart from the rule: each run of the rules writes it, under a lock of the rule's row so two
-        runs at once count both, and the rule row is written only by its owner (plans/Data-Model-Review.md D4, fault T7). -->
+        runs at once count both, and the rule row is written only by its owner (plans/archive/Data-Model-Review.md D4, fault T7). -->
     <entity entity-name="EmailRuleCondition" package="moqui.basic.email" use="transactional" cache="never">
         <description>A condition of a rule (EmailRule), in conditionSeq order, written by
             EmailClientServices.store#EmailRuleLines: fieldCode from, to, cc, subject, body, hasAttachment, listId, size, or

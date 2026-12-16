@@ -1,4 +1,4 @@
-// K3 of the data model review (plans/Data-Model-Review.md): the agent and LLM keys are named for their entity
+// K3 of the data model review (plans/archive/Data-Model-Review.md): the agent and LLM keys are named for their entity
 // (agentRunId, agentMessageId, agentApprovalId, agentDatasetId, llmApiClientId, remoteEndpointId, mcpOAuthGrantId),
 // while the services keep the public names their callers use, in and out: runId, approvalId, messageId, datasetId,
 // clientId, endpointId and the device list's grantId (the desktop's Account screen reads it). The audit view's rows

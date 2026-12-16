@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Identity carried by a write's audit rows (plans/Data-Model-Review.md, F6). A historical key must be
+//! Identity carried by a write's audit rows (plans/archive/Data-Model-Review.md, F6). A historical key must be
 //! interpretable even if the entity has since been renamed, given a new key, or deleted altogether.
 
 use std::collections::BTreeMap;

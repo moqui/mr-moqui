@@ -253,7 +253,7 @@ authorization reads as itself. A relying record whose entity has more than one p
 and their release are Mantle's ([Party, the content hash](Party.md#the-content-hash)).
 
 Write a fresh immutable version before publishing the reference and digest. The content database commits first
-([Run-Deploy](../../docs/Run-Deploy.md)). If publication fails, the old bytes must remain accessible. Reclaim
+([Run-Deploy](../../../docs/Run-Deploy.md)). If publication fails, the old bytes must remain accessible. Reclaim
 orphan uploads later. Exercise failure between commits, concurrent replacement during use and backup recovery.
 The collector follows declared `ContentBlob` relationships (`resource/blob.rs:353–405`). A hash alone cannot
 pin bytes. Check small inline files, reverse deltas, large blobs and Git objects across moves and cleanup.

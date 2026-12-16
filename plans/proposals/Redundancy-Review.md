@@ -12,7 +12,7 @@ Checkouts reviewed (public, anonymous clones):
 | mr-marble | b3345fe | UI (Simple Screens), some logic in screens |
 | mr-pass | b9dae1e | public UI (Forum, Shop, Smithy, Billing) |
 
-This extends `plans/Data-Model-Review.md` upward. Anything that review already decides was skipped: content (M1), notes (M2),
+This extends `plans/archive/Data-Model-Review.md` upward. Anything that review already decides was skipped: content (M1), notes (M2),
 record references (M3), policies (M4), approvals (M5), operation receipts (M6), deliveries (M7), locks, counters, tokens and
 shares (M8), status flows and consent (M9), legacy versus new (M10), organization ownership (D1) and period ids (K1). Where a
 finding here touches one of those, it says so.

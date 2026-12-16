@@ -15,7 +15,7 @@
 //! A report schedule is two rows: the legacy `moqui.screen.ScreenScheduled` (timing, output, recipients of an
 //! owner-mode schedule, the `paused` switch the runner reads for every schedule) and its extension
 //! `moqui.report.ReportSchedule` (the definition, the owner, the delivery mode, the cap, the pause reason and the
-//! revision; plans/data-model-review/Framework-Content.md 2.7). The code reads one value with both rows' fields
+//! revision; plans/archive/data-model-review/Framework-Content.md 2.7). The code reads one value with both rows' fields
 //! ([`read`], [`owned_by`]) and writes it back through [`save`], which puts each field on its own row.
 
 use moqui_core::entity::{EntityFacade, EntityValue};

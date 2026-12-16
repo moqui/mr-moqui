@@ -1,7 +1,7 @@
 """Check shipped grant IDs and optionally export normalized legacy keys as JSON Lines.
 
 Run from the framework root with all application components installed:
-    python3 plans/data-model-review/grant_seeds.py [--inventory target/grant-periods.jsonl]
+    python3 plans/archive/data-model-review/grant_seeds.py [--inventory target/grant-periods.jsonl]
 
 IDs are literals in data files, never assigned by the loader from these keys. Keep a period's ID
 when correcting dates. A return after a gap gets a new ID. A later override keeps the earlier ID.

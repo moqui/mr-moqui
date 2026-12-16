@@ -30,7 +30,7 @@ use std::collections::{BTreeMap, BTreeSet};
 const HEADER: &str = "mantle.order.OrderHeader";
 const ITEM: &str = "mantle.order.OrderItem";
 /// A recurring base's cadence, last order and auto-invoice, which Java kept on its header: an extension of the order in
-/// MR (plans/Data-Model-Review.md K5, 12 #2), a row for each header with a cadence, on the order that keeps the Java id.
+/// MR (plans/archive/Data-Model-Review.md K5, 12 #2), a row for each header with a cadence, on the order that keeps the Java id.
 const RECURRENCE: &str = "mantle.order.OrderRecurrence";
 const RECURRENCE_MAPPING: &str = "order_recurrence";
 /// The recurrence of an order Java's base split into: the lead's is written, another seller's order fails for review.

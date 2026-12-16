@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Each organization's accounting preference (plans/data-model-review/Accounting.md 7, `PartyAcctgPreference`). Java's
+//! Each organization's accounting preference (plans/archive/data-model-review/Accounting.md 7, `PartyAcctgPreference`). Java's
 //! fields are all still the preference's: R42 moved MR's own switches to the dated policies (`AccountingPolicy`,
 //! `DocumentPolicy`, `SalesPolicy`, `WarehousePolicy`), none of which Java had, so no Java field becomes a policy row,
 //! and `invoiceApprovalRequired` and `allowAccountingSelfApproval`, which Java had not either, keep their defaults. A

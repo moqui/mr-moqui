@@ -305,7 +305,7 @@ use moqui_core::entity::{EntityFacade, EntityValue};
 use moqui_core::script::bounded::BoundedMap;
 
 pub(crate) const GIT_REPOSITORY: &str = "moqui.resource.GitRepository";
-/// What pushes, fetches and collections leave of a repository, apart from its row (plans/Data-Model-Review.md D4).
+/// What pushes, fetches and collections leave of a repository, apart from its row (plans/archive/Data-Model-Review.md D4).
 pub(crate) const GIT_REPOSITORY_STATE: &str = "moqui.resource.GitRepositoryState";
 
 /// The state rows (`GitRepositoryState`) of `ids`, by repository id: none for a repository nothing changed yet.

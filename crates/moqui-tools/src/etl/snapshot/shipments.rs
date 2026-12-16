@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Shipments with their items, route segments, packages and labels (plans/data-model-review/Order.md, the label
+//! Shipments with their items, route segments, packages and labels (plans/archive/data-model-review/Order.md, the label
 //! history; docs/tools/Database.md "The Java import sets"). Every row keeps its Java key. A package's route segment keeps
 //! the current label of each direction, as Java's did, and each label it holds is also one issuance,
 //! `ShipmentPackageLabel`, under an id made from the segment's key and direction; a tracking code with no label is

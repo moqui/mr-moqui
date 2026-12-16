@@ -13,7 +13,7 @@ along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
 
-<!-- Agent Code's server settings and policies as instance preferences (plans/Data-Model-Review.md M4, #23): one
+<!-- Agent Code's server settings and policies as instance preferences (plans/archive/Data-Model-Review.md M4, #23): one
     moqui.server.InstanceSetting registration for each name of settings-schema.json's server and policy kinds, its value an
     InstancePreference row code.server.<name> or code.policy.<name> holding the setting's JSON. Agent Code writes them
     through SettingsServices.update#Settings (AgentCodeAdmin) and checks each value against the schema when it reads it,

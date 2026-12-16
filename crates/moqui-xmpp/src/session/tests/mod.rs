@@ -1159,7 +1159,7 @@ async fn user_location_ends_at_its_time_a_blocked_owner_reaches_nothing_and_the_
 }
 
 /// A session keeps its block list; a change of the people blocked, in chat or another session, is pushed as a `blocks`
-/// notice and the list is read again (plans/Data-Model-Review.md, fault S9).
+/// notice and the list is read again (plans/archive/Data-Model-Review.md, fault S9).
 #[tokio::test]
 async fn a_blocks_notice_makes_a_session_read_its_block_list_again() {
     let (server, fake) = server();

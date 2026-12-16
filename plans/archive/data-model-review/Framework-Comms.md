@@ -709,7 +709,7 @@ counts, `ChatRoomBridge.digestCount`. Recomputed by a job: `LlmUsageDaily` (2.3)
 
 ## 7. The migration map
 
-The [migration guide](../../docs/dev/Moqui-Java-Migration.md) omits the 15 Java agent entities. Under #52
+The [migration guide](../../../docs/dev/Moqui-Java-Migration.md) omits the 15 Java agent entities. Under #52
 convert authored `LlmSkill` and `LlmLesson` content, reconciling file-backed skills by identity and content.
 Report the remaining source counts as excluded. The table shows the corresponding MR concepts for reference.
 

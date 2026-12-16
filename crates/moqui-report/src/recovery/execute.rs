@@ -165,7 +165,7 @@ pub(crate) fn start(
     let token = moqui_core::user::random_string(32).map_err(fail)?;
     let tx = entity.transactions_for(ACTION)?;
     // the key is unique (MON_ACTION_IDEM_UQ): of two members persisting one decision's action at once (an escalation
-    // takes no lease), the second's insert fails and it answers the first's row (plans/Data-Model-Review.md, fault T5)
+    // takes no lease), the second's insert fails and it answers the first's row (plans/archive/Data-Model-Review.md, fault T5)
     let created = tx.run(TransactionAttribute::ForceNew, None, || {
         let mut row = entity.make_value(ACTION)?;
         row.set_sequenced_id_primary(entity)?;

@@ -202,7 +202,7 @@ feature("only registered projections are answered, and a secret is never a value
     }
 })
 
-// a delete is logged too, each value the record held as the one before, and read back as deleted (plans/Data-Model-Review.md
+// a delete is logged too, each value the record held as the one before, and read back as deleted (plans/archive/Data-Model-Review.md
 // F6, fault S8)
 feature("a deleted record's values are in the log, one change, and read as deleted", {
     when() {

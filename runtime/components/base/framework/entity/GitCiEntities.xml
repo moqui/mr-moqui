@@ -205,7 +205,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="createdByUserId" type="id"/>
         <field name="createdDate" type="date-time"/>
         <!-- lastUsedDate is GitCiSecretUse's: giving the secret to a job does not rewrite the row that holds its
-            encrypted value (plans/Data-Model-Review.md D4) -->
+            encrypted value (plans/archive/Data-Model-Review.md D4) -->
         <relationship type="one-nofk" related="moqui.resource.GitRepository"/>
         <relationship type="one-nofk" related="moqui.resource.GitCiEnvironment"/>
         <index name="GIT_CI_SECRET_REPO"><index-field name="repositoryId"/><index-field name="name"/></index>
@@ -213,7 +213,7 @@ along with this software (see the LICENSE.md file). If not, see
     </entity>
     <entity entity-name="GitCiSecretUse" package="moqui.resource" use="nontransactional" cache="never">
         <description>When a secret was last given to a job (crates/moqui-git/src/ci/trust.rs), apart from the secret's
-            own row so a use does not rewrite it (plans/Data-Model-Review.md D4). Deleted with the secret.</description>
+            own row so a use does not rewrite it (plans/archive/Data-Model-Review.md D4). Deleted with the secret.</description>
         <field name="secretId" type="id" is-pk="true"/>
         <field name="lastUsedDate" type="date-time"/>
         <!-- no foreign key: a secret is deleted with its repository, which removes this row first -->

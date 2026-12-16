@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The Java tables that kept their shape (plans/Data-Model-Review.md 1, "What the port changed"; F10, 9 step 9): the
+//! The Java tables that kept their shape (plans/archive/Data-Model-Review.md 1, "What the port changed"; F10, 9 step 9): the
 //! same entity, the same key and Java's fields on both sides, so each row is copied under its Java key. The reviewed
 //! list is [`tables::EARLY`] (`java-copy`, before every other set: the parties, products, accounts, facilities, users,
 //! types and the rest that the other sets name) and [`tables::LATE`] (`java-copy-late`, after them: the rows that are
@@ -921,7 +921,7 @@ impl Copy<'_> {
             self.count("artifact-group-for-review", &m.name);
             return Ok(Outcome::Failed("artifact-group-for-review"));
         }
-        // MR's LocalizedEntityField.pkValue is text-short (63 characters), Java's text-medium (plans/data-model-review/
+        // MR's LocalizedEntityField.pkValue is text-short (63 characters), Java's text-medium (plans/archive/data-model-review/
         // Framework-Core.md, K2): a longer record key is reported, never cut to another record's
         if m.name == "localized_entity_field"
             && text(source, "pk_value").is_some_and(|value| value.chars().count() > LOCALIZED_PK_VALUE_LEN)

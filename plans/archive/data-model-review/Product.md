@@ -357,7 +357,7 @@ at the cutoff, into a draft BOM per product of its owner organization and method
 the id `java-merchandising` gives its `ProductAssoc` row, which stays as history, so `import#LegacyBom` passes over it.
 A line that does not convert fails for review in the journal and is listed in the BOM's `legacyImportIssuesJson`
 (`legacyImportComplete` N); the per-product action handles it. A product of no internal owner, of no quantity unit or
-with a `MAIN` BOM installed keeps all its lines for the action ([docs/tools/Database.md](../../docs/tools/Database.md#the-java-import-sets)).
+with a `MAIN` BOM installed keeps all its lines for the action ([docs/tools/Database.md](../../../docs/tools/Database.md#the-java-import-sets)).
 
 ### Standard cost
 

@@ -14,7 +14,7 @@ along with this software (see the LICENSE.md file). If not, see
 -->
 
 <!-- Dev AIDE's instance-wide settings over the conf (plans/archive/design-dev-aide.md 16) as instance preferences
-    (plans/Data-Model-Review.md M4, #23): each an InstancePreference row devaide.<name>, written by
+    (plans/archive/Data-Model-Review.md M4, #23): each an InstancePreference row devaide.<name>, written by
     WorkspaceServices.set#Setting (the full tier; networkGit an admin's) and read by src/settings.rs. Both are registered
     disabled, so the instance settings neither list nor store them: set#Setting's checks (the DEV_AIDE full tier, the
     ADMIN group for networkGit) are the only way in. -->

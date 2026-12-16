@@ -1,4 +1,4 @@
-// The records a message names (its record cards) are rows (ChatEventRecord, plans/data-model-review/Framework-Comms.md
+// The records a message names (its record cards) are rows (ChatEventRecord, plans/archive/data-model-review/Framework-Comms.md
 // 6.3), so the messages that name a record are a query, and they go with the message's content (redact#Message); and a
 // direct room of two people is one: its key's hash is unique (CHAT_ROOM_DIRECT), and opening it again answers it.
 // Run: ./moq test framework --spec ChatEventRecord

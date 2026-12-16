@@ -36,7 +36,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="changedByUserId" type="text-medium"/>
         <field name="changedInVisitId" type="text-medium"/>
         <field name="artifactStack" type="text-long"/>
-        <!-- not in Java (plans/Data-Model-Review.md F6, fault S8): the rows of one write of one record share changeId, the
+        <!-- not in Java (plans/archive/Data-Model-Review.md F6, fault S8): the rows of one write of one record share changeId, the
             auditHistorySeqId of its first row, and changedDate; changeOperation is create, update or delete (a delete logs
             each audited field's value as oldValueText). Both are empty on rows from before them. -->
         <field name="changeId" type="id"/>

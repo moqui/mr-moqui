@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Java's order and budget decisions in the one approval model (plans/Data-Model-Review.md M5, Q4; People.md 3.5). No Java
+//! Java's order and budget decisions in the one approval model (plans/archive/Data-Model-Review.md M5, Q4; People.md 3.5). No Java
 //! service wrote `OrderDecision` or `BudgetReview`, so their rows were made by hand; each becomes history the engine never
 //! acts on: an `Approval` with no revision (so it holds at no action and waits for no one), one imported step and the
 //! decisions (`AdsImport`, the decider's party, no user).

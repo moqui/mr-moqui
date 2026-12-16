@@ -11,16 +11,13 @@ component's `plan/` folder a space of its own ([Folder spaces](../docs/data/Revi
 - [Performance-Summary.md](Performance-Summary.md): digest of the performance plan, the recorded numbers and the Mantle USL audit.
 
 **Data model**
-- [Data-Model-Review.md](Data-Model-Review.md) reviews the whole data model before 0.1.0. It covers
-  the [baseline](data-model-review/baseline/README.md), [clean import rehearsal](data-model-review/import/README.md),
-  differences from Moqui Java (1,526 entities, 982 new), the rule for a change that is safe in a
-  cluster on mixed versions, and what was decided for keys (an id for each effective period), for what becomes one
-  (`RecordContent`, notes as communication events, one approval model, one operation receipt, the framework's locks
-  and counters), for invoices and payments that two organizations share, for the legacy entities nothing writes, and
-  for names and types. The order is the framework's support first (a model lint, a compatibility check, the audit log,
-  locks, receipts), then the import of a Java snapshot into a clean database, then the domains. Each domain's detail,
-  checked against the services and screens, is in [data-model-review/](data-model-review/). Its section 11 lists the
-  faults in behavior the reads found on the way, the security ones first.
+- The data model review is built through Step 9: [Data-Model-Review](archive/Data-Model-Review.md) (December 12 to 16,
+  2026) is archived with its [domain files](archive/data-model-review/README.md), baseline and import records, after a
+  whole import rehearsal on a real Java database. What is open is in [Remaining-Work](Remaining-Work.md#data-model-before-010)
+  (keys and companions to settle before 0.1.0), [Future-Plans](Future-Plans.md#data-model) and
+  [Testing-Needed](Testing-Needed.md#java-import); the rule for changes after 0.1.0 is in
+  [Build-Test](../docs/Build-Test.md#changing-the-model-after-010), the import and compatibility scripts in
+  [scripts/data-model](../scripts/data-model/README.md).
 
 **UI review plans**
 

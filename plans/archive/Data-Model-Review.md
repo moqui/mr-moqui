@@ -1,9 +1,17 @@
 # Data model review
 
+> Archived 2026-12-16: built through Step 9 ([status](#status-of-steps-6-to-9-december-16)). What is open is in
+> [Remaining-Work](../Remaining-Work.md#data-model-before-010), [Future-Plans](../Future-Plans.md#data-model) and
+> [Testing-Needed](../Testing-Needed.md#java-import); the rule for changes after 0.1.0 is
+> [Build-Test](../../docs/Build-Test.md#changing-the-model-after-010); the import and compatibility scripts are in
+> [scripts/data-model](../../scripts/data-model/README.md), the import evidence's drivers and fixtures in
+> [crates/moqui-host/tests/fixtures/import](../../crates/moqui-host/tests/fixtures/import/README.md), and the entity lint's
+> baselines in [crates/moqui-devkit/entity-lint-baseline](../../crates/moqui-devkit/entity-lint-baseline/README.md).
+
 **Review of 2026-12-13.** [Step 1](data-model-review/baseline/README.md) captured the original models,
 physical catalogs and SQL workloads, including partial loads on MySQL and MariaDB. Step 2 added the
-[model checks](data-model-review/lint/README.md), shared framework mechanisms and
-[offline importer](../docs/tools/Database.md#offline-snapshot-import). [Step 3](data-model-review/import/verification.md)
+[model checks](../../crates/moqui-devkit/entity-lint-baseline/README.md), shared framework mechanisms and
+[offline importer](../../docs/tools/Database.md#offline-snapshot-import). [Step 3](data-model-review/import/verification.md)
 converted the two grant keys and compared a resumed import with a clean run on a disposable Java PostgreSQL
 snapshot. The proof covers five tables. Continue with identity in [Step 4](#9-next-steps) before expanding the
 conversion. The [domain files](data-model-review/) give the mappings and checks.
@@ -48,7 +56,7 @@ Steps 4 to 6 were implemented in part and reviewed, and the review's defects wer
 - **Step 4, identity.** Every K1 entity has a period ID; the 13 unwritten tables are retired and the R16 splits are
   made. The framework's grant periods reach login, comms, voice, presenter and screen redirects. A party merge keeps
   the duplicates' shared past and folds a period both still hold (PeriodGuard.mergePeriods). 24 Java import sets map
-  the converted tables ([The Java import sets](../docs/tools/Database.md#the-java-import-sets)).
+  the converted tables ([The Java import sets](../../docs/tools/Database.md#the-java-import-sets)).
 - **Step 5, ownership.** Invoices and payments have a book per organization, seller orders a lead, and a shared payment
   settles across books with due-to and due-from. A seller's book of another's shared payment is listed through the
   book (`filter-through`), cancelling one seller's invoice keeps the shared payment, and the rest of an authorization
@@ -130,7 +138,7 @@ before it was committed, the domain files' "Built" notes saying what each built 
   release-test, the release audit and CI, `./moq old-writers`, and the migration guide's cutover. The whole rehearsal
   passed on a real Java database ([verification](data-model-review/import/verification.md#the-whole-rehearsal-on-a-real-java-database-december-16)).
 
-Left, with the reason:
+Left, with the reason (now in Remaining-Work, Future-Plans and Testing-Needed, as the header says):
 
 - **The 0.1.0 compatibility snapshot** is frozen at the release (`./moq compat-check --freeze`, the pre-production skill);
   until then compat-check reports no snapshot.
@@ -201,37 +209,15 @@ different names, types and keys. That is where most of this review's proposals a
 **What a server can change at startup.** The table check (`crates/moqui-entity/src/entity/meta.rs`) is additive only:
 it creates a missing table and adds missing columns, indexes and foreign keys. It never drops or renames a column,
 changes a type or changes a key; `plan_ddl` writes that SQL for a developer to run by hand on a dev database. A rolling
-upgrade is drain, stop, upgrade, start, one member at a time ([Run-Deploy](../docs/Run-Deploy.md)), so for a while old
+upgrade is drain, stop, upgrade, start, one member at a time ([Run-Deploy](../../docs/Run-Deploy.md)), so for a while old
 and new members write the same tables.
 
 ## 2. The rule to hold after 0.1.0
 
-A change is safe when a member on the prior version keeps working beside it. That gives a short list, proposed as the
-rule the model is checked against from the first release on ([F2](#7-framework-support)):
-
-| Safe | Not safe |
-|---|---|
-| A new entity, with no foreign key to a table whose rows older members delete | Removing or renaming an entity or a field |
-| A new nullable field | Any change to a primary key: a field added, removed or retyped |
-| A new non-unique index on a small table (see below) | A field's type or length changed |
-| A new relationship without a foreign key | A new `not-null` field, or `not-null` added to a field |
-| A new enumeration or status value, where older code tolerates one it does not know | A new unique index or foreign key on a table older members write (the index build fails on rows they write, or their writes fail) |
-| | Moving a meaning from one field to another (older members keep writing the old one) |
-
-Two of the safe changes have a cost while members on two versions run:
-
-- **An index on a large table.** The table check runs a plain `CREATE INDEX` (`create_index`,
-  `crates/moqui-db/src/sql/statement.rs:912`), which on Postgres blocks every member's writes to the table until it is
-  built. For a large table the release notes give the index as SQL to run beforehand with `CONCURRENTLY`. The check then
-  finds it by name and skips it.
-- **A new entity that refers to an existing one.** Its foreign key makes an older member's delete of the parent fail
-  where a child row exists, since the older services do not know the child. Use `one-nofk`, or show that nothing
-  deletes the parent.
-
-Before release, settle keys, names, types, storage ownership, uniqueness, required values and foreign keys.
-For a new status or a moved fact, also show what an old reader sees and an old writer supplies. A structural
-comparison alone cannot establish behavioral compatibility. See F2 and the release rehearsal in §9.
-References such as Q1, R8 and #15 point to §§8, 10 and 12 respectively.
+The rule (which changes are safe while a member on the prior version keeps working beside the new one, and the cost of
+the two safe ones that have one) is in [Build-Test, Changing the model after 0.1.0](../../docs/Build-Test.md#changing-the-model-after-010),
+where `./moq compat-check` and `./moq old-writers` check it. References such as Q1, R8 and #15 point to §§8, 10 and 12
+respectively.
 
 ## 3. Keys
 
@@ -591,11 +577,11 @@ retired. Record exclusions and source counts in the import report. Leave Java's 
 
 An entity enters the model with the code that writes it. 49 of agent-code's 56 entities, 82 of the 98 fields its
 extensions add to framework entities (all 23 on `AgentRun`, all 19 on `AgentTrigger`), and nine fields of
-`AgentApproval` have no code: they move to the design ([agent-code](agent-code/README.md)), which lists them already,
+`AgentApproval` have no code: they move to the design ([agent-code](../agent-code/README.md)), which lists them already,
 and return with the code. `ClientPairingCode`, a framework security entity defined by that optional component,
 returns in the framework's own file.
 
-The other way about, [Assist-Upgrades](Assist-Upgrades.md) moved two of agent-code's fields, `runtimeModeEnumId` and
+The other way about, [Assist-Upgrades](../Assist-Upgrades.md) moved two of agent-code's fields, `runtimeModeEnumId` and
 `interactionModeEnumId`, to the framework's `AgentConversation`, `AgentRun` and `AgentTrigger` with their enumerations
 (2026-12-15): Assist's code uses them on the first two, and on a trigger only Agent Code's threads do. It also added
 `AgentDefinition.modes` and `planInstructionsLocation`, and `LlmModel.imageMaxSide`. An image and a plan are kinds of
@@ -723,7 +709,7 @@ The scope-only quota fence remains separate as specified in [Framework-Core](dat
 | F4 | **A rate type** of `NUMERIC(28,12)` in the dictionary (12, #21). Created stamps filled by the engine when an entity has them. | Both decided. Insert only, including bulk creates and the insert branch of an upsert. |
 | F1 | **A model lint** (`moqui lint --entities`): the rules of sections 3, 5 and 6 as checks, so they hold after the cleanup, and the report of what Mechanical lists today. It also checks that an entity split from or merged with a guarded one is on the same name lists (K5). | Decided. Baseline existing findings and reject new violations of proven rules during cleanup. |
 | F2 | **Compatibility**. Capture the merged model per supported component set and dialect. Compare ordered keys, types, mappings, constraints and indexes against the release snapshot. Exercise the comparison before enforcing it at 0.1.0 in CI and release audit. Include applications. | Decided. Include actual catalog checks and older writers. Enforce from 0.1.0. |
-| F5 | **Migration map**. For each source table record disposition, target, key translation, dependent consumers and reconciliation. Domain §7 feeds the eventual [migration guide](../docs/dev/Moqui-Java-Migration.md). Existing database instructions there describe earlier upgrades. | Maintain alongside each change. |
+| F5 | **Migration map**. For each source table record disposition, target, key translation, dependent consumers and reconciliation. Domain §7 feeds the eventual [migration guide](../../docs/dev/Moqui-Java-Migration.md). Existing database instructions there describe earlier upgrades. | Maintain alongside each change. |
 
 ## 8. Decisions
 

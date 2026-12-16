@@ -57,7 +57,7 @@ along with this software (see the LICENSE.md file). If not, see
         <description>What the SIP engine last reported of a trunk (Voice.js trunkStatus): statusId registered (or
             reachable without registering), failed with lastError, VtsDisabled while the trunk is disabled; when, and when
             the voice admins last heard it failed. Kept apart from the trunk's configuration so a report does not rewrite
-            the trunk, bump its revision or replicate it to the edge node (plans/Data-Model-Review.md D4). No row: not
+            the trunk, bump its revision or replicate it to the edge node (plans/archive/Data-Model-Review.md D4). No row: not
             checked yet (VtsUnknown).</description>
         <field name="voiceTrunkId" type="id" is-pk="true"/>
         <field name="statusId" type="id"/>
@@ -354,7 +354,7 @@ along with this software (see the LICENSE.md file). If not, see
 
     <entity entity-name="SipDeviceState" package="moqui.call" use="transactional" cache="never">
         <description>A device's running state, kept apart from its configuration so a registration does not rewrite the
-            device (plans/Data-Model-Review.md D4): when it last registered, and when the edge node last had a digest
+            device (plans/archive/Data-Model-Review.md D4): when it last registered, and when the edge node last had a digest
             answer of it checked here. No row: never seen.</description>
         <field name="sipDeviceId" type="id" is-pk="true"/>
         <field name="lastSeenDate" type="date-time"/>
@@ -489,7 +489,7 @@ along with this software (see the LICENSE.md file). If not, see
 
     <entity entity-name="RingGroupState" package="moqui.call" use="transactional" cache="never">
         <description>A ring group's running state, kept apart from its configuration so each call does not rewrite the
-            group (plans/Data-Model-Review.md D4): the member a round-robin group rang first last time, and when.</description>
+            group (plans/archive/Data-Model-Review.md D4): the member a round-robin group rang first last time, and when.</description>
         <field name="ringGroupId" type="id" is-pk="true"/>
         <field name="lastMemberUserId" type="id"/>
         <field name="lastRungDate" type="date-time"/>
@@ -736,7 +736,7 @@ along with this software (see the LICENSE.md file). If not, see
 
     <entity entity-name="CallQueueState" package="moqui.call" use="transactional" cache="never">
         <description>A call queue's running state, kept apart from its configuration so each offer does not rewrite the
-            queue (plans/Data-Model-Review.md D4): the agent a round-robin queue offered a call to last.</description>
+            queue (plans/archive/Data-Model-Review.md D4): the agent a round-robin queue offered a call to last.</description>
         <field name="callQueueId" type="id" is-pk="true"/>
         <field name="lastAgentUserId" type="id"/>
         <!-- no foreign key: delete#CallQueue removes the row with its queue -->
@@ -918,7 +918,7 @@ along with this software (see the LICENSE.md file). If not, see
     </entity>
     <entity entity-name="SmsSpamRuleState" package="moqui.call" use="transactional" cache="never">
         <description>A spam rule's counts, kept apart from the rule so each judged text does not rewrite it
-            (plans/Data-Model-Review.md D4): hitCount, notSpamCount and spamCount count the texts it matched, and the Not
+            (plans/archive/Data-Model-Review.md D4): hitCount, notSpamCount and spamCount count the texts it matched, and the Not
             spam and Report spam of their rooms, for the admin who sets the weights; lastHitDate is its last match.</description>
         <field name="smsSpamRuleId" type="id" is-pk="true"/>
         <field name="hitCount" type="number-integer"/>

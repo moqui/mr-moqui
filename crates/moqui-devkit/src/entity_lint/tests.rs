@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Small merged fixtures exercise the decisions in plans/Data-Model-Review.md §2 and §7.
+//! Small merged fixtures exercise the decisions in plans/archive/Data-Model-Review.md §2 and §7.
 
 use super::*;
 use crate::index::{extract::extract, FileInfo};

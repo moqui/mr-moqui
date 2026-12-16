@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Model-only entity checks (plans/Data-Model-Review.md §7 F1 and F2). The two baselines have different lifetimes:
+//! Model-only entity checks (plans/archive/Data-Model-Review.md §7 F1 and F2). The two baselines have different lifetimes:
 //! retire lint findings during cleanup, but keep each compatibility snapshot fixed for the life of its release.
 
 mod compatibility;

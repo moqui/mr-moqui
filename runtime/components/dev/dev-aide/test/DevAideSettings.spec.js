@@ -1,5 +1,5 @@
 // Dev AIDE's instance-wide settings (WorkspaceServices.set#Setting, plans/archive/design-dev-aide.md 16) are instance
-// preferences (plans/Data-Model-Review.md M4, #23): the InstancePreference row devaide.<name>, registered by
+// preferences (plans/archive/Data-Model-Review.md M4, #23): the InstancePreference row devaide.<name>, registered by
 // data/DevAideSettingsData.xml, with who changed it and when, and read back over the conf by get#Roots; a name that is not
 // a Dev AIDE setting is refused, and the instance settings' generic store refuses both (registered disabled), so
 // set#Setting's tier and admin checks are the only way in.

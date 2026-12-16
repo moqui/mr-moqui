@@ -98,7 +98,7 @@ fn make_account(facade: &EntityFacade, user_id: &str, username: &str) {
 }
 
 /// A delete logs each audited field's stored value as the old one, the rows of one write share a change id and a
-/// date, and each row says its operation (plans/Data-Model-Review.md F6, fault S8).
+/// date, and each row says its operation (plans/archive/Data-Model-Review.md F6, fault S8).
 #[test]
 fn a_delete_is_audited_and_the_rows_of_one_write_share_a_change() {
     let facade = audit_facade();

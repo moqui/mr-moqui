@@ -6,7 +6,7 @@
 # The steps release-test can leave out, by --skip.
 RELEASE_TEST_STEPS='lints regression compatibility old-writers acceptance clients android build source'
 
-# The entity model of each release, frozen at its release (plans/Data-Model-Review.md §7 F2; docs/Build-Test.md, Entity
+# The entity model of each release, frozen at its release (plans/archive/Data-Model-Review.md §7 F2; docs/Build-Test.md, Entity
 # compatibility): compatibility/<version>/framework.json (base and dev) and apps.json (with the add-ons addons.xml
 # names), written once by compat-check --freeze and never changed. Each version there is one whose members may still
 # write beside this one; removing its directory ends that support.
@@ -60,7 +60,7 @@ task_release_audit() {
     if ! dry_run; then
         {
             printf '\n## Entity compatibility\n\n'
-            printf '%s: ./moq compat-check against %s/ (plans/Data-Model-Review.md §7 F2).\n\n```\n' "$compat" "$COMPAT_DIR"
+            printf '%s: ./moq compat-check against %s/ (plans/archive/Data-Model-Review.md §7 F2).\n\n```\n' "$compat" "$COMPAT_DIR"
             grep -v '^20[0-9][0-9]-' "$log"
             printf '```\n'
         } >>"$out"
@@ -424,7 +424,7 @@ task_old_writers() {
     COMPAT_BIN=$(moqui_binary "${OPT_PACKAGE:-release}") || exit 1
     pass=()
     [ -z "$apps" ] || pass=(--apps "$apps")
-    run_cmd python3 "$ROOT/plans/data-model-review/compatibility.py" --old "$prior" --new "$COMPAT_BIN" --old-ref "$ref" \
+    run_cmd python3 "$ROOT/scripts/data-model/compatibility.py" --old "$prior" --new "$COMPAT_BIN" --old-ref "$ref" \
         ${pass[@]+"${pass[@]}"}
 }
 
@@ -491,7 +491,7 @@ EOF
 help_compat_check() {
     cat <<EOF
 Compares the entity model with the model of each release frozen in compatibility/<version>/
-(plans/Data-Model-Review.md §2 and §7 F2): moqui lint --entities --compare, for the framework set
+(docs/Build-Test.md, Changing the model after 0.1.0): moqui lint --entities --compare, for the framework set
 (base and dev; framework.json) and the application set (with the add-ons apps.json names, each of
 which must be in runtime/components/addon), each on a disposable runtime under target/compat/. A
 snapshot keeps the logical model once (keys, fields and types, required marks, indexes,
@@ -518,7 +518,7 @@ EOF
 help_old_writers() {
     cat <<EOF
 Runs a prior release's binary beside this one on one disposable database
-(plans/data-model-review/compatibility.py; plans/Data-Model-Review.md §2 and §9 step 9): the prior
+(scripts/data-model/compatibility.py; docs/Build-Test.md, Changing the model after 0.1.0): the prior
 release makes the database from its own framework and application components (the --prior-ref
 tree of this repository and of each add-on's, v<its version> by default), this binary upgrades it,
 the prior one inserts and updates rows of a probe entity that gained a field and a deprecation;

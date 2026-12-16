@@ -6,7 +6,7 @@ them ([the baseline](../README.md)), which is the checkout measured, as a regula
 release binary built with embedded PostgreSQL.
 
 ```sh
-python3 plans/data-model-review/baseline/workloads/measure.py
+python3 plans/archive/data-model-review/baseline/workloads/measure.py
 ```
 
 Pass `--binary PATH` for a saved build. Each run creates a fresh directory in `target/data-model/workloads/`,

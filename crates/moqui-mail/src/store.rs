@@ -29,7 +29,7 @@ use moqui_core::entity::{Condition, EntityFacade, EntityValue};
 use moqui_core::service::util::{field_text, now_millis};
 
 pub(super) const MESSAGE: &str = "moqui.basic.email.EmailMessage";
-/// Where a message is on the server: the IMAP UID and folder, the POP3 UIDL (plans/Data-Model-Review.md K5).
+/// Where a message is on the server: the IMAP UID and folder, the POP3 UIDL (plans/archive/Data-Model-Review.md K5).
 pub(super) const REMOTE: &str = "moqui.basic.email.EmailMessageRemote";
 /// A message with its [`REMOTE`] fields, empty when it has no remote row: what the sync reads.
 pub(super) const MESSAGE_REMOTE: &str = "moqui.basic.email.EmailMessageAndRemote";

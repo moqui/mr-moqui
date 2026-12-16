@@ -19,7 +19,7 @@
 //! (Framework-Core.md 7); the security configuration of Java's artifacts (`artifact_group`, `artifact_group_member`,
 //! `artifact_authz`, `artifact_authz_filter`, `entity_filter`, `entity_filter_set`), which the target's seed defines for
 //! MR's and a site reviews by hand; and the running state of `artifact_tarpit` and `artifact_tarpit_lock`.
-//! plans/data-model-review/import/dispositions.py marks each of these tables `copy`.
+//! scripts/data-model/dispositions.py marks each of these tables `copy`.
 
 use super::{c, Copied, Seed};
 

@@ -15,7 +15,7 @@
 //! Java lists have individual template bindings. Materialize the policy in force after each
 //! change, including a template ending while another stays active. Each source has at most
 //! two boundaries. Exactly one input owns each emitted period. Keep every contributing key.
-//! A campaign's organization is its `organizationPartyId` alone (plans/Data-Model-Review.md 12 #48): the import derives it
+//! A campaign's organization is its `organizationPartyId` alone (plans/archive/Data-Model-Review.md 12 #48): the import derives it
 //! from the campaign's MarketingOrganization party rows (the period that starts last), which stay as its history (the
 //! campaign's parties leave the retired role out), and refuses a campaign whose rows name two organizations at once. A campaign with no such row stays unowned,
 //! for adoption.

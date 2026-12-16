@@ -2,7 +2,7 @@
 // a command writes its thread, a change and a receipt in one transaction, and the same commandId answers the stored
 // receipt again and writes nothing; another user's thread is not found to them, and a user with no AgentCodeUse is
 // refused. A client setting is checked against the schema before it is stored, and a server setting needs
-// AgentCodeAdmin. Server settings and policies are instance preferences (plans/Data-Model-Review.md M4, #23): rows
+// AgentCodeAdmin. Server settings and policies are instance preferences (plans/archive/Data-Model-Review.md M4, #23): rows
 // code.server.<name> and code.policy.<name>, with who changed them, checked against the schema again when read.
 // Run: ./moq test agent-code --spec AgentCodeCommands
 const CMD = "org.moqui.code.CommandServices.dispatch#Command"

@@ -17,12 +17,11 @@ from pathlib import Path
 ROOT = Path.cwd()
 WORK = ROOT / "target/data-model"
 JAVA = WORK / "java"
-sys.path.insert(0, str(ROOT / "plans/data-model-review/baseline/workloads"))
-from measure import execute, report
+sys.path.insert(0, str(ROOT / "scripts/data-model"))
+from postgres_single import execute, report
 
 os.umask(0o077)
 binary = Path(sys.argv[1]).resolve()
-sys.path.insert(0, str(Path(__file__).resolve().parent))
 import binary as build  # noqa: E402
 
 build.check(binary, ROOT)
@@ -448,7 +447,7 @@ schema = subprocess.check_output([
 ddl = re.findall(r"CREATE TABLE public\..*?\n\);", schema, re.S)
 assert len(ddl) == len(src)
 here = Path(__file__).parent
-keys = {fields[0]: fields[3] for line in (here / "inventory.tsv").read_text().splitlines()
+keys = {fields[0]: fields[3] for line in (ROOT / "scripts/data-model/inventory.tsv").read_text().splitlines()
         if len(fields := line.split("\t")) > 3}
 sql = ddl + [f"ALTER TABLE {t} ADD PRIMARY KEY ({keys[t]})" for t in src]
 if audit:
