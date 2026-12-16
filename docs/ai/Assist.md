@@ -1382,22 +1382,24 @@ shows an element. The user's own click, key or scroll stops it, also between ope
 What Assist typed is marked as its fills are, and does not count as the user's unsaved input. A field that holds the user's own
 text is not written over, and a find, a sort or a Close that would lose such text is not done (`unsaved`).
 
-**Assist never sends a write from the user's own page.** That rests on an allow list: an act runs only on a control whose whole
-effect is the framework's own and known. All else is refused. A button that would send is marked for the user, and the
-model is told to leave it to them or to make the change with `screen`. The outline says so before: a control that an act may not
-press has `user-only` at the end of its line.
+**Assist never sends a write from the user's own page.** Two things hold that. An act runs only on a control whose whole effect is
+the framework's own and known, and all else is refused. And what an act loads is fenced on the server, so a screen that writes as
+it loads cannot. A button that would send is marked for the user, and the model is told to leave it to them or to make the
+change with `screen`. The outline says so before: a control that an act may not press has `user-only` at the end of its line.
 
 What a control does is told from what drew it, in Vue's own tree, and never from its words:
 
 - **The way to it.** Each component around it is Quasar's, a form or layout component of the framework, or the template of an XML
   screen, whose few expressions are known. In a `.qvue` screen only what has no handler of the screen's counts (a fold, a menu), as
   long as the script listens to nothing by itself.
-- **What it opens** is looked at before it opens: plain content and such components only. A part with a component of the screen's
-  own, a picture with a handler or a frame is not opened.
+- **What it opens** is looked at before it opens, in each branch of its template: plain content and such components only. A part
+  with a component of the screen's own, a picture with a handler or a frame is not opened.
+- **What it is in.** In an open dialog with a part that is not known no act is done, its Close not either. Nothing scrolls on a screen
+  with a part that may hear it, and no find, sort or page is done where the screen has a part or a script of its own.
 - **What it loads** (this screen again, a dialog's screen, a field's options) only reads. The server tells that from the definition
   (`POST page` with `reads`, `moqui_core::screen::reads`): an XML screen with no script and no text of its own for the browser
-  but plain markup, whose actions, and those of all it includes, only find and call services that read. A screen that names its record (`context`)
-  does not count, as the shell notes it as the user's latest.
+  but plain markup, whose actions, and those of all it includes, only find and call services that read. That goes by names, which
+  are no proof. It only spares the user a screen that the fence would stop.
 - **A field** is one of a form that holds it until its submit. One that saves when it is left, that submits as it is chosen, or
   that another field asks the server about is refused.
 
@@ -1413,10 +1415,14 @@ There are no key acts, no double click and no drag. A `.qvue` screen says of a c
 `data-ai-act="view"` on the element around it. That is taken when the screen's template has only known parts; `data-ai-act="view
 opens"` says the same of all that the control may open. Put either only where it is so.
 
-**A belt, not the promise.** The requests that the act's own event makes at once, in its handlers and the microtasks after them, carry
-the header `X-Moqui-Assist-Act`. The server runs such a request in a read fence that nothing it calls lifts: a write in it
-fails, and so do a notification, mail, a remote call and a sign-out, and the model reads so. What comes a task later (a timer, a
-promise of a request, a socket) has no mark, and nothing of the user's ever has one.
+**The fence.** While an act's own event runs, its handlers and the microtasks after them, the act is the page's load (`moqui.actLoad`).
+The shell hands it on with what loads then: `setUrl` to the menu data and the screens, a dialog to its screen, and each screen to the
+lists, options and values it fills itself with (`loadFor` and `drawFor` in `WebrootVue.qvt.js`), until the page is quiet. All
+those requests carry the header `X-Moqui-Assist-Act`, and the server runs them in a read fence that nothing they call lifts: a
+write fails, and so do a notification, mail, a remote call and a sign-out. The model reads that this happened and that
+a part may be missing. The screen is loaded again without the mark only by the user. No timer and no promise is watched, and what
+the user asks, then or later on that screen, has no mark. Their own navigation ends the act's. The record of a screen that an act
+loaded is not noted as the user's latest.
 
 With something turned off for agents the tab asks the server first whether the screens around the element may be worked
 (`POST page` with `may`), as the answer is checked only after the act.

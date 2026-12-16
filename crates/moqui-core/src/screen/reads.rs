@@ -16,6 +16,9 @@
 //! act of Assist's in the user's own page may make the page load. It is an allow list: what is not known to read counts
 //! as writing, and so does a screen that would put anything of its own into the page.
 //!
+//! The names are no proof: a service named `get` may write. What holds is that an act's load runs in the firm fence
+//! (`super::ASSIST_ACT_HEADER`), where such a write fails. This only spares the user a screen that would fail there.
+//!
 //! - **A screen** reads when it renders from its XML alone (no `qvue` or `qjs`, no `render-mode` text a browser gets, no
 //!   inline script), its actions only read, and so does all it loads as it is drawn: its included screens, its dynamic
 //!   containers, the options and values its fields ask for.
@@ -98,10 +101,11 @@ static ANY_SERVICE: LazyLock<Regex> = LazyLock::new(|| regex(r"\bec\s*\.\s*servi
 /// Names of what changes something, whatever it is called on.
 static WRITING: LazyLock<Regex> = LazyLock::new(|| {
     regex(
-        r"(?x)\.\s*( create\w* | store | update\w* | delete\w* | remove(All|Preference)? | set(User)?Preference\w* | send\w* | publish\w* | write\w*
+        r#"(?x)\.\s*( create\w* | store | update\w* | delete\w* | remove(All|Preference)? | set(User)?Preference\w* | send\w* | publish\w* | write\w*
           | put(Text|Bytes|Stream|Object)\w* | execute\w* | run\w* | submit\w* | schedule\w* | commit\w* | login\w* | logout\w*
           | setAttribute | removeAttribute | setSequenced\w* | nextval | upload\w* | copy\w*To | move\w* | async | special | job )\s*\(
-          | \b(import|require|eval|Function|fetch|setTimeout)\s*\( | \bsessionAttributes\b | \bec\s*\[",
+          | [\w\])]\s*\[ [^\]'"\d] [^\]]* \]\s*\( | \.\s*(create|createOrUpdate|store|update|delete|deleteAll|updateAll)\s*[;,)}\]]
+          | \b(import|require|eval|Function|fetch|setTimeout)\s*\( | \bsessionAttributes\b | \bec\s*\["#,
     )
 });
 const EC_PARTS: [&str; 11] = [
@@ -225,8 +229,6 @@ impl Reads<'_> {
             "service-call" => reading_service(&attribute("name")) && !node.has_attribute("async"),
             // the text between the tags is looked at below; one in a file is not
             "script" => attribute("location").is_empty() && attribute("src").is_empty(),
-            // the shell notes the record of a screen as the user's latest, by a POST
-            "context" => attribute("record-entity").is_empty() && attribute("record-id").is_empty(),
             "render-mode" => node.children().iter().all(|text| {
                 let modes = text.attribute("type").unwrap_or_default();
                 let elsewhere = !modes.is_empty() && modes.split(',').all(|mode| OTHER_MODES.contains(&mode.trim()));
@@ -261,6 +263,11 @@ impl Reads<'_> {
         });
         if !scripts || !node.with_text(|text| reading_script(text.unwrap_or_default(), &mut libraries)) {
             return not("calls what may write");
+        }
+        // a form of another file that it extends has fields of its own
+        let base = attribute("extends");
+        if base.contains("://") && !self.included(&base, "", path, depth)? {
+            return not(&base);
         }
         for library in libraries {
             if !self.library(&library, depth)? {
@@ -396,6 +403,8 @@ mod tests {
             "ec.llm.generate('x')",
             "const all = ec; all.entity",
             "ec['entity']",
+            "note[how]()",
+            "const save = row.create; save()",
             "ec.web.sessionAttributes.put('a', 1)",
         ] {
             assert!(!reading_script(writes, &mut Vec::new()), "{writes}");

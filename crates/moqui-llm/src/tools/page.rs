@@ -443,6 +443,10 @@ fn problem_text(problem: &str, found: &Json) -> String {
             "Not done: this leaves the application or opens another window or a file{}. Point at it and leave it to the user.",
             detail()
         ),
+        "refused" => format!(
+            "What this loads tried to write, and the server refused it, so the page may not show now. {USE_SCREEN} Or ask the user \
+             to press it."
+        ),
         "secret" => "Not done: a secret field is for the user alone to fill.".to_string(),
         "disabled" => "Not done: it is disabled or read only now.".to_string(),
         "kind" => format!("Not done: that act does not fit this element{}.", detail()),

@@ -13,8 +13,11 @@
  * All else is refused as not to be told. A .qvue screen says of a control that it only changes what is shown with data-ai-act="view",
  * and that so does all it opens with data-ai-act="view opens".
  *
- * The belt (belt): what the act's own event asks for at once, its handlers and the microtasks after them, carries
- * X-Moqui-Assist-Act, and the server lets such a request only read. Nothing later is followed, and nothing of the user's is touched.
+ * THE FENCE holds it, whatever the telling takes for reading: what an act loads only reads on the server. While the act's own event runs,
+ * its handlers and the microtasks after them, moqui.actLoad is the act, and the shell hands that on with what is loaded then: setUrl
+ * to the menu data and the screens, a dialog to its screen, each to the lists, options and values they fill themselves with (loadFor and
+ * drawFor in WebrootVue.qvt.js). Those requests carry X-Moqui-Assist-Act, and the server runs them in a fence nothing lifts. No timer or
+ * promise is watched, and what the user asks, then or later, never has the mark.
  *
  * Loaded after WebrootAssistPage.js (qapps.xml); without it the tab answers no acts (page.version).
  */
@@ -29,41 +32,50 @@
     const oneLine = (text) => String(text || "").replace(/\s+/g, " ").trim();
     const later = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-    /* ========== the belt ========== */
+    /* ========== the load of an act ========== */
 
-    const MARK = "X-Moqui-Assist-Act";
+    const MARK = moqui.ACT_MARK;
     // how many microtasks deep the act's own event is followed: a form's check of its fields, Vue's updates
     const DEEP = 200;
-    // Run fn, the act itself, with what it asks of this server marked: {pending, refused}. The page's fetch is put back before any
-    // other task, so a timer or a press of the user's never meets it.
+    // Run fn, the act itself: {live: until it is over, open: until then or the user's own key or press, pending, refused}. All of it is in one
+    // task, so no timer or press of the user's comes in between; a fetch of the page's own code in it is marked too.
     page.belt = (fn) => {
-        const act = { pending: 0, refused: false };
+        const load = { live: true, open: true, mounting: 0, pending: 0, refused: false };
         const own = root.fetch;
         let on = true;
         const marked = function (input, init) {
             const asked = root.Request && input instanceof root.Request ? input : null;
-            if (!on || new root.URL(asked ? asked.url : String(input), root.location.href).origin !== root.location.origin) return own.apply(root, arguments);
             const headers = new root.Headers((init && init.headers) || (asked ? asked.headers : undefined));
-            headers.set(MARK, "1");
-            act.pending++;
-            const answer = own.call(root, input, Object.assign({}, init, { headers }));
-            answer.then((one) => { act.pending--; if (one.headers.get(MARK) === "refused") act.refused = true; }, () => { act.pending--; });
-            return answer;
+            if (!on || headers.has(MARK) || new root.URL(asked ? asked.url : String(input), root.location.href).origin !== root.location.origin) return own.apply(root, arguments);
+            const all = Object.fromEntries(headers.entries());
+            return moqui.askForLoad(load, all, () => own.call(root, input, Object.assign({}, init, { headers: all })));
         };
         root.fetch = marked;
+        moqui.actLoad = page.load = load;
         let left = DEEP;
-        const end = () => { if (left-- > 0) { root.queueMicrotask(end); return; } on = false; if (root.fetch === marked) root.fetch = own; };
+        const end = () => {
+            if (left-- > 0) { root.queueMicrotask(end); return; }
+            on = false;
+            if (root.fetch === marked) root.fetch = own;
+            if (moqui.actLoad === load) moqui.actLoad = null;
+        };
         try { fn(); } finally { root.queueMicrotask(end); }
-        return act;
+        return load;
     };
+    // the user's own key or press on the page: what the screen asks from then on may be because of it
+    if (root.document && root.document.addEventListener) ["pointerdown", "keydown"].forEach((kind) => root.document.addEventListener(kind, (event) => {
+        if (page.load && event.isTrusted && !(event.target && event.target.closest && event.target.closest("[data-assist-self]"))) page.load.open = false;
+    }, { capture: true, passive: true }));
     // how long an act is shown before it is done, and how long the page has to draw what came of it
     page.pace = { shown: 500, drawn: 350 };
     const WAIT = 3000;
-    const settled = (act) => {
+    // once nothing of the load is asked any more, or after WAIT
+    const settled = (load) => {
         const began = Date.now();
-        const look = () => (act.pending === 0 || Date.now() - began > WAIT ? act : later(40).then(look));
+        const look = () => (load.pending === 0 || Date.now() - began > WAIT ? load : later(40).then(look));
         return later(page.pace.drawn).then(look);
     };
+    const over = (load) => { load.live = load.open = false; };
 
     /* ========== telling what an act does ========== */
 
@@ -96,6 +108,10 @@
         if (typeof own !== "function") return;
         try { vue[name] = (fn, how) => { const made = own(fn, how); if (typeof fn === "function" && typeof made === "function") inner.set(made, fn); return made; }; } catch (err) { /* it cannot be told then */ }
     });
+
+    // the template of a slot, by the function that Vue made of it: its text has each branch of it, also those not drawn now
+    const templates = new WeakMap();
+    try { const own = root.Vue.withCtx; root.Vue.withCtx = (fn, ...rest) => { const made = own(fn, ...rest); if (typeof fn === "function" && typeof made === "function") templates.set(made, fn); return made; }; } catch (err) { /* it cannot be told then */ }
 
     const context = () => (assist.vm && assist.vm.$ ? assist.vm.$.appContext : { components: {}, directives: {} });
     // the framework's name of a component ("m-form"), or "": by what the app registered, not by what one calls itself
@@ -175,6 +191,20 @@
         apply: () => anything, has: () => true
     });
     const formProps = (props) => new Proxy({ fields: Object.assign({}, props && (props.fieldsInitial || props["fields-initial"])) }, { get: (target, key) => (key in target ? target[key] : anything) });
+    // Why a slot cannot be told by its template, "" when it can: each component, element and event that any branch of it (v-if, v-else,
+    // v-for) may draw. One that Vue made of no template is Quasar's own, and what it draws is looked at as it comes.
+    const branches = (slot) => {
+        const own = templates.get(slot);
+        if (!own) return "";
+        const text = Function.prototype.toString.call(own);
+        if (/resolveDynamicComponent|innerHTML/.test(text)) return "what it opens has a part of its own";
+        const parts = text.match(/_component_\w+/g) || [];
+        const unknown = parts.map((one) => one.slice(11).replace(/_/g, "-")).find((name) => !/^[qQ]-?[A-Za-z]/.test(name) && KNOWN.indexOf(name) < 0 && DRAWN.indexOf(name) < 0 && FRAMES.indexOf(name) < 0);
+        if (unknown) return "what it opens may have a component that is not known here, " + unknown;
+        if ((text.match(/Element(?:VNode|Block)\("([\w-]+)"/g) || []).some((one) => QUIET_TAGS.test(one.replace(/^.*"([\w-]+)"$/, "$1")))) return "what it opens has a part of its own";
+        const events = (text.match(/\bon[A-Z]\w*(?::[\w-]+)?"?\s*:(?!\w)/g) || []).map((one) => one.replace(/["\s]|:$/g, ""));
+        return events.some((name) => !/^on(Click|Submit|Reset|Keydown|Keyup|Update:modelValue)$/.test(name)) ? "what it opens runs the screen's own script" : "";
+    };
     // What would be drawn of a part that is closed now, looked at without drawing it: {asks} of what it loads, or {problem}.
     const content = (slots) => {
         const asks = [];
@@ -205,7 +235,11 @@
         };
         const slotsOf = (given, props) => {
             if (Array.isArray(given)) { given.forEach(visit); return; }
-            Object.keys(given || {}).forEach((name) => { if (name.charAt(0) !== "_" && typeof given[name] === "function") visit(given[name](props)); });
+            Object.keys(given || {}).forEach((name) => {
+                if (bad || name.charAt(0) === "_" || typeof given[name] !== "function") return;
+                bad = branches(given[name]);
+                if (!bad) visit(given[name](props));
+            });
         };
         try { slotsOf(slots, anything); } catch (err) { return UNKNOWN("what it opens cannot be told"); }
         return bad ? UNKNOWN(bad) : { asks };
@@ -214,23 +248,47 @@
     const CLOSED = ["QMenu", "QPopupProxy", "QDialog"];
     const opens = (vnode) => {
         const found = [];
-        const look = (one) => {
+        const look = (one, within) => {
             if (!one || typeof one !== "object") return;
-            if (Array.isArray(one)) { one.forEach(look); return; }
-            if (one.component) { if (isQuasar(one.type) && CLOSED.indexOf(one.type.name) >= 0) found.push(one.component); else look(one.component.subTree); return; }
-            if (Array.isArray(one.children)) one.children.forEach(look);
+            if (Array.isArray(one)) { one.forEach((each) => look(each, within)); return; }
+            if (one.component) {
+                // a button with a menu of its own hands on the slots it was given
+                if (isQuasar(one.type) && CLOSED.indexOf(one.type.name) >= 0) found.push(...within.concat(one.component).map((each) => each.slots));
+                else look(one.component.subTree, within.concat(one.component));
+                return;
+            }
+            if (Array.isArray(one.children)) one.children.forEach((each) => look(each, within));
         };
-        look(vnode);
+        look(vnode, []);
         return found;
     };
+
+    // the components drawn in a part of the page, with their kind
+    const drawnIn = (vnode, take) => {
+        const look = (one) => {
+            if (!one || typeof one !== "object") return false;
+            if (Array.isArray(one)) return one.some(look);
+            if (one.component) return take(one, kindOf(one.type)) || look(one.component.subTree);
+            return take(one, "") || (Array.isArray(one.children) && one.children.some(look));
+        };
+        return look(vnode);
+    };
+    // (a part that Quasar's or the framework's own component draws for itself, as a menu's place at the end of the page, is of it)
+    const strangeIn = (vnode, scriptsOnly) => drawnIn(vnode, (one, kind) => (kind === "script" && kindIn(one.ctx) !== "own") || (kind === "other" && (ownName(one.type) === "m-script" || (!scriptsOnly && DRAWN.indexOf(ownName(one.type)) < 0))));
+    // a handler that hears a scroll, or what comes into view
+    const ROLLS = /^on(Scroll|Load|VirtualScroll|Request|Refresh|Wheel|Intersection)/;
+    const rollsIn = (vnode) => drawnIn(vnode, (one) => kindIn(one.ctx) !== "own" && (Object.keys(one.props || {}).some((key) => ROLLS.test(key) && !!one.props[key]) || (one.dirs || []).some((dir) => typeof dir.value === "function")));
 
     // Whether the template of a screen has only what is known, so that whatever it shows next is that
     const plainTemplate = (type) => typeof type.template === "string" && !/<component\b|v-html/i.test(type.template) && (type.template.match(/<([a-zA-Z][\w.-]*)/g) || []).map((tag) => tag.slice(1))
         .every((tag) => (/^q-/.test(tag) ? true : /^m-/.test(tag) ? KNOWN.indexOf(tag) >= 0 && tag !== "m-dynamic-container" : !QUIET_TAGS.test(tag) && !(type.components || {})[tag] && !(root.document.createElement(tag) instanceof root.HTMLUnknownElement)));
+    // the handlers an element may have by itself, written in its markup or set by a script
+    const HANDLERS = ["onclick", "onmousedown", "onmouseup", "onpointerdown", "onpointerup", "onchange", "oninput", "onbeforeinput", "onfocus", "onblur", "onfocusin", "onfocusout", "onscroll",
+        "onsubmit", "onreset", "onkeydown", "onkeyup", "ontoggle"];
     // Why an act on el cannot be told from the way to it, or null.
     const judge = (el, way) => {
         for (let at = el; at; at = at.parentElement) {
-            if (Array.from(at.attributes).some((one) => /^on[a-z]/.test(one.name) && typeof at[one.name] === "function")) return UNKNOWN("it runs a script of the page");
+            if (HANDLERS.some((name) => typeof at[name] === "function")) return UNKNOWN("it runs a script of the page");
             if (at.isContentEditable) return UNKNOWN("it is in an editor that may save by itself");
         }
         // the author's word for a control, by the vnode's own property
@@ -249,11 +307,15 @@
             if (why) return UNKNOWN(why);
         }
         // an inline script of an XML screen may hear anything in it
-        const screen = way.find((vnode) => vnode.component && kindIn(vnode.component) !== "own");
-        const scripted = (vnode) => !!vnode && typeof vnode === "object" && (Array.isArray(vnode) ? vnode.some(scripted) : vnode.component ? ownName(vnode.type) === "m-script" || scripted(vnode.component.subTree) : Array.isArray(vnode.children) && vnode.children.some(scripted));
-        return screen && scripted(screen.component.subTree) ? UNKNOWN("the screen has an inline script, which may hear it") : null;
+        const screen = screenOf(way);
+        if (screen && drawnIn(screen.component.subTree, (one) => !!one.component && ownName(one.type) === "m-script")) return UNKNOWN("the screen has an inline script, which may hear it");
+        // what an open dialog has goes with it as it closes, or may hear what is done in it
+        const dialog = way.find((vnode) => vnode.component && isQuasar(vnode.type) && vnode.type.name === "QDialog");
+        return dialog && strangeIn(dialog.component.subTree) ? UNKNOWN("the dialog has a part that is not known here") : null;
     };
 
+    // the first on the way that is no component of the framework's: the screen's template
+    const screenOf = (way) => way.find((vnode) => vnode.component && kindIn(vnode.component) !== "own");
     // a link: this screen again with other parameters (a sort, a page of a list), or away from it
     const linkOf = (link, way) => {
         const made = comp(way, "mLink");
@@ -319,8 +381,14 @@
     // One look at the page for many controls (the outline's), as each needs the whole of Vue's tree
     page.looking = (body) => { looked = drawn(); try { return body(); } finally { looked = null; } };
 
+    // The link in an item that has one and does nothing itself (the sizes of a list's page), else the element
+    const pressed = (el) => {
+        const item = el.matches(".q-item") && !el.matches("a") ? el.querySelectorAll("a[href]") : [];
+        return item.length === 1 && oneLine(item[0].textContent) === oneLine(el.textContent) ? item[0] : el;
+    };
     // What an act does: {how: press | put | go | roll, asks, way, form} when it is known and stays in the page, else {problem, detail, path}.
     page.tell = (el, kind) => {
+        if (kind === "click") el = pressed(el);
         const role = page.roleOf(el);
         if (el.disabled === true || el.getAttribute("aria-disabled") === "true" || el.closest("fieldset[disabled]")) return { problem: "disabled" };
         const tree = looked || drawn();
@@ -330,7 +398,12 @@
         const way = at ? wayTo(at) : null;
         const link = kind === "click" ? el.closest("a[href]") : null;
         if (!way) { const told = link ? linkOf(link, []) : null; return told && told.problem ? told : UNKNOWN("no component of the page drew it"); }
-        if (kind === "scroll") return judge(el, way) || { how: "roll", asks: [], way };
+        if (kind === "scroll") {
+            const screen = screenOf(way);
+            const why = judge(el, way);
+            // what loads as it comes into view stands beside as well as around
+            return why || (screen && (rollsIn(screen) || strangeIn(screen.component.subTree, true)) ? UNKNOWN("the screen may hear the scroll") : { how: "roll", asks: [], way });
+        }
         // what stands in a secret field (the eye that shows it) is as out of reach as the field
         const box = el.closest(".q-field");
         const secret = /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName) ? el : box && box.querySelector("input, textarea");
@@ -367,10 +440,13 @@
         if (told.problem) return told;
         const why = judge(el, way);
         if (why) return why;
+        // this screen again: a part of its own may hear that its parameters change, or that it goes
+        const page_ = told.how === "go" ? screenOf(way) : null;
+        if (page_ && strangeIn(page_.component.subTree, true)) return UNKNOWN("the screen has a part of its own, which may hear it");
         const asks = (told.asks || []).slice();
         if (kind === "click") {
             const dialog = comp(way, "mContainerDialog"), loads = comp(way, "mDynamicDialog");
-            const shut = opens(way.slice().reverse().find((vnode) => vnode.component && vnode.el === el) || way[way.length - 1]).map((one) => one.slots);
+            const shut = opens(way.slice().reverse().find((vnode) => vnode.component && vnode.el === el) || way[way.length - 1]);
             // the dialog's button, not what is in an open one
             if (dialog && !dialog.proxy.isShown) shut.push(dialog.slots);
             if (loads && !loads.proxy.isShown) asks.push(loads.props.url);
@@ -433,6 +509,7 @@
         const select = comp(way, "QSelect").proxy;
         const label = (one) => String(select.getOptionLabel(one));
         return settled(page.belt(() => select.showPopup())).then((act) => {
+            if (stopped()) over(act);
             // the user's own key or press since it opened is theirs
             if (stopped()) return { problem: "busy" };
             const options = Array.from(select.options || []);
@@ -440,6 +517,7 @@
             if (found === undefined) { select.hidePopup(); return noChoice(options.map(label)); }
             const chosen = page.belt(() => { if (!select.isOptionSelected(found)) select.toggleOption(found, true); select.hidePopup(); });
             chosen.refused = act.refused;
+            over(act);
             return chosen;
         });
     };
@@ -521,20 +599,21 @@
         assist.agentNavAt = Date.now();
         const value = p.value === undefined || p.value === null ? "" : String(p.value);
         if (p.kind === "check" && checkedNow(el) === (value !== "false")) return { ok: true, text: "it is " + (value === "false" ? "not checked" : "checked") + " already", elements: 1 };
-        const acted = p.kind === "select" ? choose(el, told.way, value, stopped) : Promise.resolve(page.belt(() => { if (p.kind === "type") put(el, value); else if (p.kind === "scroll") roll(el, value); else el.click(); }));
+        const acted = p.kind === "select" ? choose(el, told.way, value, stopped) : Promise.resolve(page.belt(() => { if (p.kind === "type") put(el, value); else if (p.kind === "scroll") roll(el, value); else pressed(el).click(); }));
         return acted.then((act) => {
             if (act.problem) return { ok: false, problem: act.problem, detail: act.detail };
             return settled(act).then(() => {
                 const name = told.form && fieldName(el, told);
                 if (name) { page.filled(told.form.proxy, name); assist.markField(told.form.subTree.el, name, "ui.fill"); }
-                return told.how === "go" ? page.ready(WAIT) : "still";
-            }).then((at) => (at ? page.read({ maxChars: p.maxChars }) : { ok: false, problem: "loading" })).then((found) => {
+                // the screen again, with what it fills itself with
+                return told.how === "go" ? page.ready(WAIT).then((at) => settled(act).then(() => at)) : "still";
+            }).finally(() => over(act)).then((at) => (at ? page.read({ maxChars: p.maxChars }) : { ok: false, problem: act.refused ? "refused" : "loading" })).then((found) => {
                 if (!found.ok) return found;
                 refocus(was);
                 // what was done is seen in the page now, and the words would cover what stands above
                 page.unmark(el);
                 const line = p.kind !== "click" && page.shown(el) ? page.lineFor(el) : shown.text.replace(/^shown to the user: /, "");
-                return Object.assign(found, { text: DONE[p.kind] + " " + line + "\n" + (act.refused ? "the page tried to write because of this, and the server refused it: nothing was saved\n" : "") + found.text });
+                return Object.assign(found, { text: DONE[p.kind] + " " + line + "\n" + (act.refused ? "what this loads tried to write, which was refused, so a part of the page may be missing: use screen for it, or ask the user to press\n" : "") + found.text });
             });
         });
     };

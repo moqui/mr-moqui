@@ -591,7 +591,22 @@
             try { return new URL(root.location.href).searchParams.get("moquiAide") || ""; } catch (_) { return ""; }
         })(),
 
-        // fetch with the session cookie and token. params is an object (a FormData, a string or a plain object). Resolves to
+        // ---- a load that an act of Assist's causes (js/WebrootAssistAct.js; docs/ai/Assist.md "Acts in the page") ----
+
+        // The act whose own event runs now, else null: {live, open, mounting, pending, refused}. What loads because of it takes it
+        // along (the load of setUrl, loadComponent and request), and its requests carry the mark that lets them only read on the server.
+        actLoad: null,
+        ACT_MARK: "X-Moqui-Assist-Act",
+        // a request of such a load: marked, and what the server said of it kept
+        askForLoad(load, headers, ask) {
+            headers[moqui.ACT_MARK] = "1";
+            load.pending++;
+            const answer = ask();
+            answer.then((one) => { load.pending--; if (one.headers.get(moqui.ACT_MARK) === "refused") load.refused = true; }, () => { load.pending--; });
+            return answer;
+        },
+
+        // load (options): the act that this request is made for. fetch with the session cookie and token. params is an object (a FormData, a string or a plain object). Resolves to
         // { ok, status, headers, text, json } and rejects with the same shape plus error on a network failure.
         request: (url, options) => {
             const opts = options || {};
@@ -625,7 +640,8 @@
                     headers["Content-Type"] = "application/x-www-form-urlencoded";
                 }
             }
-            return root.fetch(target, init).then((response) => response.text().then((text) => {
+            const load = opts.load || moqui.actLoad;
+            return (load ? moqui.askForLoad(load, headers, () => root.fetch(target, init)) : root.fetch(target, init)).then((response) => response.text().then((text) => {
                 let json;
                 if (text && /^\s*[[{]/.test(text)) {
                     try { json = JSON.parse(text); } catch (err) { json = undefined; }

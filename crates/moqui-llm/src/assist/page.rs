@@ -31,9 +31,9 @@ use crate::tools::page::{Asked, MAX_CHARS};
 use crate::tools::{caps, PauseKind};
 
 /// What a tab says it could not do ([`crate::tools::page`] has the words the model reads).
-const PROBLEMS: [&str; 18] = [
+const PROBLEMS: [&str; 19] = [
     "gone", "hidden", "closed", "off", "path", "loading", "unsaved", "busy", "failed", "write", "unknown", "link",
-    "leave", "secret", "disabled", "kind", "choice", "withheld",
+    "leave", "secret", "disabled", "kind", "choice", "withheld", "refused",
 ];
 /// The forms with unsaved changes that are named, and the longest name.
 const MAX_FORMS: usize = 10;
