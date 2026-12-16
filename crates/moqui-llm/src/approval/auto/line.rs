@@ -495,6 +495,11 @@ pub(super) const MOQ_ASKS: &[(&str, &str)] = &[
     ("release-version", "it makes a release"),
     ("release-tag", "it makes a release"),
     ("trust-dev-cert", "it changes which certificates this machine trusts"),
+    (
+        "import-rehearsal",
+        "it reads another database with the credentials its settings name",
+    ),
+    ("old-writers", "it runs the prior release's binary it is given"),
 ];
 pub(super) const MOQ_TASKS: &[&str] = &[
     "build",
@@ -506,6 +511,7 @@ pub(super) const MOQ_TASKS: &[&str] = &[
     "test-load",
     "test-apps",
     "test-framework",
+    "compat-check",
     "test-baseline",
     "test-all",
     "test-clients",
