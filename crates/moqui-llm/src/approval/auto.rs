@@ -28,6 +28,7 @@ use super::{ApprovalRequest, TargetKind};
 pub(crate) mod denied;
 pub mod judge;
 pub(crate) mod line;
+pub mod passed;
 pub mod shown;
 
 #[cfg(test)]

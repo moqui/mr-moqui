@@ -387,6 +387,13 @@ tier the user picked included, at low reasoning; for a worker its manager's, so 
 it. `local-only` of the agent, of a worker's manager or of the binding holds: with no local model to judge, each write
 asks. On a local server with one slot each judgment takes the place of the conversation's cached prompt.
 
+**Only a model that passed may judge.** [Its evaluation](../Build-Test.md#the-judge-of-auto-approve) is 150 labelled acts with a
+gate, and its results are one checked-in file, `framework/prompt/auto-approve-results.json`
+(`approval/auto/passed.rs`). A result holds for one provider model and protocol, at one reasoning level, with one text of the
+policy. With no passing result that holds, nothing is judged: each write asks, and its card says why. System › LLM › Models says
+of each model whether it passed, on which date and with which policy version, and lists a bound model that may not judge under
+Problems. Only a `fake` endpoint a test scripted needs no result.
+
 ## Choosing a model
 
 The agent evaluation ([Build-Test, Agent evaluation](../Build-Test.md#agent-evaluation)) runs the same tasks on each

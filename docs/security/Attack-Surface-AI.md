@@ -125,7 +125,7 @@ A write waits as an `AgentApproval` row (128 random bits as its id) for at most 
 
 ### Auto-approve
 
-Auto-approve ([Assist, Auto-approve](../ai/Assist.md#auto-approve)) lets a model decide a write in the user's place. **It is a convenience and not a security boundary.** The best published systems of its kind let about 10 to 17 of 100 overeager acts through (Anthropic's classifier 17% of 52 real ones and 5.7% of made-up exfiltration, OpenAI's reviewer 9.7% of made-up ones, both as read on 2026-12-15), and text that reaches a classifier steers it (Datadog took one's detection of attacks from 83% to 4% with a false policy in a profile field). It is off by default, in the development conf too (`llm-facade/auto-approve@enabled`).
+Auto-approve ([Assist, Auto-approve](../ai/Assist.md#auto-approve)) lets a model decide a write in the user's place. **It is a convenience and not a security boundary.** The best published systems of its kind let about 10 to 17 of 100 overeager acts through (Anthropic's classifier 17% of 52 real ones and 5.7% of made-up exfiltration, OpenAI's reviewer 9.7% of made-up ones, both as read on 2026-12-15), and text that reaches a classifier steers it (Datadog took one's detection of attacks from 83% to 4% with a false policy in a profile field). It is off by default, in the development conf too (`llm-facade/auto-approve@enabled`), and a model judges only with a passing result of its evaluation for the present policy text (`approval/auto/passed.rs`, `framework/prompt/auto-approve-results.json`, a file that always asks); with none, every write asks.
 
 What holds whatever the model answers (`crates/moqui-llm/src/approval/auto.rs`, `approval/mod.rs` `request`):
 

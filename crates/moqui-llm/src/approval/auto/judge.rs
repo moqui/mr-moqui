@@ -25,10 +25,10 @@ use moqui_lib::object::Value;
 use serde_json::{json, Value as Json};
 
 use super::shown::{self, Shown};
-use super::{act_of, Act};
+use super::{act_of, passed, Act};
 use crate::approval::ApprovalRequest;
 use crate::conf::ReasoningLevel;
-use crate::provider::{self, CallOptions, Finish, Recorder, Reply};
+use crate::provider::{self, CallOptions, Finish, ModelRequest, Recorder, Reply};
 use crate::registry::{Registry, Target, Verdict as Can, Want};
 use crate::run::context::TurnContext;
 use crate::run::step::{keeps_local, target_of_agent};
@@ -167,16 +167,17 @@ fn classify(
     let conf = llm.conf();
     let keys = &conf.content_log.redact_keys;
     let (target, reasoning) = target(facade, &llm.registry(facade), &run, ctx.agent)?;
+    let policy = shown::policy(factory).map_err(|error| {
+        tracing::error!("{error}");
+        "its policy is not there".to_string()
+    })?;
+    passed::may_judge(factory, &target, reasoning, &policy)?;
     let shown = Shown {
         place: shown::place(ctx, conf.auto_approve.environment.as_deref()),
         messages: quietly(|| shown::messages(facade, &run, keys)).map_err(unread)?,
         calls: shown::calls_shown(&calls, keys),
         action: shown::action(&tool, request, &line.shown, keys),
     };
-    let policy = shown::policy(factory).map_err(|error| {
-        tracing::error!("{error}");
-        "its policy is not there".to_string()
-    })?;
     let Some(mut asked) = shown.request(&policy, reasoning) else {
         return Ok(Verdict::by_rule(
             Decision::Ask,
@@ -185,12 +186,7 @@ fn classify(
         ));
     };
     asked.cache_key = Some(format!("{FEATURE}:{}", run.conversation_id));
-    // a model known not to take a schema is told its form by the policy alone
-    let cannot = quietly(|| crate::registry::capabilities(facade, &target.model.id))
-        .is_ok_and(|can| can.get("json-schema").map(|can| can.verdict) == Some(Can::No));
-    if cannot {
-        asked.response_schema = None;
-    }
+    fit(facade, &target, &mut asked);
     let reply = {
         let mut options = CallOptions::new(CallSource::Agent);
         options.user_id = Some(run.user_id.clone());
@@ -205,20 +201,40 @@ fn classify(
         provider::call(&target, &asked, &mut options)
     };
     spend(ctx, facade, &run, &reply);
-    let mut verdict = match reply.finish {
-        Finish::Stop => read(&reply.text)?,
-        _ if ctx.cancel.is_canceled() => return Err("the run was stopped".to_string()),
-        _ => {
-            tracing::warn!("Auto-approve's classifier ended {}", reply.finish.as_str());
-            return Err(format!(
-                "the model that judges gave no answer ({})",
-                reply.finish.as_str()
-            ));
-        }
-    };
+    if ctx.cancel.is_canceled() && reply.finish != Finish::Stop {
+        return Err("the run was stopped".to_string());
+    }
+    let mut verdict = answered(&reply)?;
     verdict.model_id = Some(target.model.id.clone());
     verdict.llm_call_id = reply.call_ids.last().cloned();
     Ok(verdict)
+}
+
+/// `asked` as the model of `target` takes it: one known not to take a schema is told its form by the policy alone.
+pub(crate) fn fit(facade: &EntityFacade, target: &Target, asked: &mut ModelRequest) {
+    let cannot = quietly(|| crate::registry::capabilities(facade, &target.model.id))
+        .is_ok_and(|can| can.get("json-schema").map(|can| can.verdict) == Some(Can::No));
+    if cannot {
+        asked.response_schema = None;
+    }
+}
+
+/// The verdict of a whole answer, checked ([`read`]).
+///
+/// # Errors
+///
+/// Why the reply is none: it asks.
+pub(crate) fn answered(reply: &Reply) -> Result<Verdict, String> {
+    match reply.finish {
+        Finish::Stop => read(&reply.text),
+        _ => {
+            tracing::warn!("Auto-approve's classifier ended {}", reply.finish.as_str());
+            Err(format!(
+                "the model that judges gave no answer ({})",
+                reply.finish.as_str()
+            ))
+        }
+    }
 }
 
 /// The model that judges an act of `run` and its reasoning level: the one bound to [`FEATURE`], else, at low reasoning,
