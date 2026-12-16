@@ -100,6 +100,9 @@ screen) with the extra path and query, and gives `callback` a component. It retu
 - `.qvt`: the response header `X-Moqui-Qvt` chooses the handler in `moqui.qvtHandlers`:
   `merged-fragment` (the default) wraps the text as the template `<div id="divId">text</div>`, and `<script>` and `<link>` in it become
   `m-script` and `m-stylesheet`; `static-template` is the script of a server-static screen (below). A handler may return a promise.
+  An `application/json` answer instead names where to go: its `screenUrl` in the shell, else its `redirectUrl` when that is a
+  followable link (`moqui.followableLink`: a path or an http, https, mailto or tel URL). Text of another type is never read as
+  JSON here, nor by `m-form` (`moqui.isJsonAnswer`), whatever it looks like.
 - A response with `Cache-Control: max-age` is kept by screen path in `moqui.componentCache` (50 entries). A merged response says
   `private, no-store` and is never kept. For a static template the cache holds the means to make a component, and each use makes its own, since
   each use fetches its own data. A `.qvue` or `.qjs` of a screen that says `server-static` for its mode is the same for everyone, and the
@@ -1300,9 +1303,9 @@ transition, and normally has no submit button of its own (one it has does the sa
 1. Next with a step form submits it (`submitForm`: the Quasar rules first; a refused validation or a failed request leaves the
    wizard where it is). A step without a form goes to the next step at once.
 2. The answer of the step form goes to the wizard instead of `m-form`'s own `screenUrl` handling (`moqui.wizardAfterAnswer`):
-   errors or validation errors stay (the field errors show on their fields); `redirectUrl` is followed; a `screenPathList` that is
-   not the current step (the transition's `default-response` named another screen, such as `../Review` to skip a step or the
-   record the wizard made) is followed with `screenUrl`; otherwise, on a step before the last, the wizard goes to the next step
+   errors or validation errors stay (the field errors show on their fields); `redirectUrl` is followed when it is a followable
+   link, and stays when it is not; a `screenPathList` that is not the current step (the transition's `default-response` named
+   another screen, such as `../Review` to skip a step or the record the wizard made) is followed with `screenUrl`; otherwise, on a step before the last, the wizard goes to the next step
    with the current parameters, the step's own and the answer's `screenParameters` (`moqui.wizardStepUrl`), so a transition passes
    the draft record's id with `<default-response url="."><parameter name="importId"/></default-response>`. The last step's answer
    is followed when it names a screen and stays when it does not. A step form's answer adds no "Submit successful" toast.

@@ -367,6 +367,7 @@ test("a qvt answer that begins with define( is a template, never a script; only 
         // a merged render sent as it was written (over the stream threshold) has no X-Moqui-Qvt of its own
         if (url.indexOf("/apps/Streamed.qvt") === 0) return answer(text("streamed"), {});
         if (url.indexOf("/apps/Answered.qvt") === 0) return answer(text("answered"), { "X-Moqui-Qvt": "qjs" });
+        if (url.indexOf("/apps/Negotiated.qvt") === 0) return answer(text("negotiated"), {});
         return answer(text("qjs"));
     };
     const load = (info) => new Promise((resolve) => moqui.loadComponent(info, resolve, "id3"));
@@ -380,10 +381,91 @@ test("a qvt answer that begins with define( is a template, never a script; only 
         assert.equal((await load({ path: "/apps/Module", renderModes: ["qjs"] })).template, "<i/>");
         assert.equal((await load("/apps/Answered")).template, "<i/>");
         assert.deepEqual(ran, ["qjs", "answered"]);
+        // a container's load (negotiated) the server answered with no X-Moqui-Qvt: a template too
+        const negotiated = await load("/apps/Negotiated");
+        assert.equal(negotiated.template, '<div id="id3">' + text("negotiated") + "</div>");
+        assert.deepEqual(ran, ["qjs", "answered"]);
     } finally {
         moqui.request = original;
         delete window.mqDefineRan;
     }
+});
+
+test("a qvt answer goes where its JSON says only when it is application/json, and a redirect only to a followable link", async () => {
+    const original = moqui.request;
+    const originalRoot = moqui.webrootVue;
+    const urls = [];
+    moqui.webrootVue = { setUrl: (url) => urls.push(url) };
+    // moqui.request reads any text that looks like JSON as JSON, whatever its type; a redirect to a fragment moves no page
+    const json = (body, headers) => Promise.resolve({ ok: true, status: 200, text: JSON.stringify(body), json: body, headers: new Map(Object.entries(headers)) });
+    moqui.request = (url) => {
+        if (url.indexOf("/apps/Merged.qvt") === 0) return json({ redirectUrl: "#mq-merged" }, { "X-Moqui-Qvt": "merged-fragment", "Content-Type": "text/html;charset=UTF-8" });
+        if (url.indexOf("/apps/Bare.qvt") === 0) return json({ screenUrl: "/apps/Elsewhere" }, {});
+        if (url.indexOf("/apps/Script.qvt") === 0) return json({ redirectUrl: "javascript:window.mqRedirected=1" }, { "Content-Type": "application/json" });
+        if (url.indexOf("/apps/Screen.qvt") === 0) return json({ screenUrl: "/apps/There" }, { "Content-Type": "application/json;charset=UTF-8" });
+        return json({ redirectUrl: "#mq-real" }, { "Content-Type": "application/json" });
+    };
+    // a load that goes elsewhere gives no component
+    const load = (info) => Promise.race([new Promise((resolve) => moqui.loadComponent(info, resolve, "id4")),
+        new Promise((resolve) => setTimeout(() => resolve("no component"), 1000))]);
+    const hash = location.hash;
+    try {
+        const merged = await load({ path: "/apps/Merged" });
+        assert.equal(merged.template, '<div id="id4">{"redirectUrl":"#mq-merged"}</div>');
+        const bare = await load("/apps/Bare.qvt");
+        assert.equal(bare.template, '<div id="id4">{"screenUrl":"/apps/Elsewhere"}</div>');
+        assert.equal(location.hash, hash);
+        assert.deepEqual(urls, []);
+        // a JSON answer of the server's: its screen, its redirect when it is a followable link, else not found
+        moqui.loadComponent({ path: "/apps/Screen" }, () => {}, "id4");
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        assert.deepEqual(urls, ["/apps/There"]);
+        assert.equal(await load({ path: "/apps/Script" }), moqui.NotFound);
+        // a javascript: URL a location took would run in a later task
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        assert.equal(window.mqRedirected, undefined);
+        moqui.loadComponent({ path: "/apps/Real" }, () => {}, "id4");
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        assert.equal(location.hash, "#mq-real");
+    } finally {
+        history.replaceState(null, "", location.pathname + location.search + hash);
+        moqui.request = original;
+        moqui.webrootVue = originalRoot;
+    }
+});
+
+test("an m-form answer is read as JSON only when it is application/json, and its redirect followed only when it is a followable link", async () => {
+    const formOptions = qvt.components["m-form"];
+    const originalFetch = globalThis.fetch;
+    const got = [];
+    let reply;
+    const submit = (body, type) => new Promise((resolve) => {
+        reply = new Response(body, { status: 200, headers: { "Content-Type": type } });
+        const form = Object.assign(formOptions.data.call({ fieldsInitial: {} }), formOptions.methods, {
+            method: "POST", action: "/save", $refs: { qForm: { $el: document.createElement("form") } }, $emit() {},
+            $root: { loading: 0, appRootPath: "", moquiSessionToken: "t", getCsrfToken() {} }
+        });
+        form.handleResponse = (answer) => { got.push(answer); resolve(); };
+        form.submitGo();
+    });
+    try {
+        globalThis.fetch = () => Promise.resolve(reply);
+        await submit('{"redirectUrl":"#mq-form"}', "text/html;charset=UTF-8");
+        assert.equal(got[0], '{"redirectUrl":"#mq-form"}');
+        await submit('{"messageInfos":[]}', "application/json");
+        assert.deepEqual(got[1], { messageInfos: [] });
+    } finally {
+        globalThis.fetch = originalFetch;
+    }
+    const hash = location.hash;
+    const form = Object.assign(formOptions.data.call({ fieldsInitial: {} }), formOptions.methods, {
+        $refs: { qForm: { $el: document.createElement("form") } }, $emit() {}, $root: { hideContainer() {} }
+    });
+    form.handleResponse({ redirectUrl: "javascript:window.mqFormRedirected=1" });
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    assert.equal(window.mqFormRedirected, undefined);
+    assert.equal(location.hash, hash);
+    assert.deepEqual(moqui.wizardAfterAnswer({ redirectUrl: "javascript:alert(1)" }, ["W", "One"], 2, 0), { kind: "stay" });
 });
 
 test("a message list notifies once for each item and says whether it did", () => {
