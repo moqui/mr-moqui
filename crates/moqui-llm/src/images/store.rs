@@ -85,6 +85,15 @@ pub fn store_of_chat(
     let image = model_image::render(bytes, STORED_SIDE)?;
     quietly(|| {
         in_tx(facade, || {
+            // the file's row is held till this commits, as its removal holds it: a copy is either seen by the removal, or
+            // not made of a file that went meanwhile
+            facade
+                .find("moqui.chat.ChatAttachment")?
+                .eq("chatAttachmentId", Value::string(chat_attachment_id))
+                .for_update(true)
+                .disable_authz()
+                .one()?
+                .ok_or_else(|| Error::new("the chat file was removed meanwhile"))?;
             let stored = store_made(resources, facade, place, name, &image)?;
             facade
                 .find(ARTIFACT)?

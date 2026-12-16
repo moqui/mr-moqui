@@ -64,7 +64,8 @@ function present(session,stage,leg,kind,pageId) {
         if (kind === 'screen' || kind === 'browser') stage.inkEpoch = Number(session.revision || 0) + 1
         else delete stage.inkEpoch
         delete stage.assistLook
-        if (kind === 'screen' && mayLook(session, leg)) stage.assistLook = 'on'
+        const look = kind === 'screen' ? lookOf(session, leg) : null
+        if (look) stage.assistLook = look
     }
     let data={}
     if (kind==='board') {
@@ -96,22 +97,24 @@ function personOf(legId) {
     return leg?.statusId === 'ClsAnswered' ? one('CallParticipant', {callParticipantId:leg.callParticipantId}) : null
 }
 /**
- * Whether Assist may look at what a leg shares (docs/ai/Assist.md, A shared screen): a host let it, and the share is of
- * someone signed in, from their own page (a phone's share and a guest's are never looked at).
+ * Whether Assist may look at what a leg shares (docs/ai/Assist.md, A shared screen): null unless a host let it and the share
+ * is of someone signed in, from their own page (a phone's share and a guest's are never looked at); else on, or off when
+ * that person turned it off in this call, on whatever page.
  */
-function mayLook(session, legId) {
+function lookOf(session, legId) {
     const captions = one('CallCaptions', {callSessionId:session.callSessionId})
-    if (captions?.assistOn !== 'Y' || captions.assistLookOn !== 'Y') return false
+    if (captions?.assistOn !== 'Y' || captions.assistLookOn !== 'Y') return null
     const person = personOf(legId)
-    return !!person?.userId && person.identityKindEnumId !== 'CikGuest' && person.roleEnumId !== 'CprGuest' &&
-        one('CallLeg', {callLegId:legId})?.legTypeEnumId === 'CltWeb'
+    if (!person?.userId || person.identityKindEnumId === 'CikGuest' || person.roleEnumId === 'CprGuest' ||
+        one('CallLeg', {callLegId:legId})?.legTypeEnumId !== 'CltWeb') return null
+    return person.assistLookOff === 'Y' ? 'off' : 'on'
 }
-/** Whether Assist may look changed: the share on the stage says so to everyone. A sharer's own no stays. */
+/** Whether Assist may look changed: the share on the stage says so to everyone. */
 function lookChanged(session) {
     const stage = read(session)
-    const look = stage.kind === 'screen' && stage.callLegId && mayLook(session, stage.callLegId)
-    if (!look) delete stage.assistLook
-    else if (!stage.assistLook) stage.assistLook = 'on'
+    const look = stage.kind === 'screen' && stage.callLegId ? lookOf(session, stage.callLegId) : null
+    if (look) stage.assistLook = look
+    else delete stage.assistLook
     return store(session, stage)
 }
 function setMode(session, mode) {
@@ -176,11 +179,12 @@ function change(p, engine) {
             stage.inkEmbedded = p.embedded === true
         }
     } else if (p.action === 'assistLook') {
-        // the sharer's own switch, at any time: a host turns it on for the call and never for another's share
-        if (stage.kind !== 'screen' || stage.callLegId !== leg || !stage.assistLook)
-            return engine.refuse('notAllowed','Only the one who shares a screen says whether Assist may look at it')
+        // one's own choice, at any time, for all one shares in the call: kept with the person, so a page loaded again, another
+        // device and the next share have it. Nobody sets another's, a host neither.
         if (!['on','off'].includes(p.mode)) return engine.refuse('badRequest','Unknown choice')
-        stage.assistLook = p.mode
+        actor.set('assistLookOff', p.mode === 'off' ? 'Y' : null)
+        actor.update()
+        if (stage.assistLook && personOf(stage.callLegId)?.callParticipantId === actor.callParticipantId) stage.assistLook = p.mode
     } else if (p.action === 'lower') {
         if (target !== leg && !host) return engine.refuse('notAllowed', 'Only a host may dismiss another request')
         stage.requests = stage.requests.filter(id => id !== target)

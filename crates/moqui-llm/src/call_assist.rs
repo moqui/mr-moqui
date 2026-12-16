@@ -832,6 +832,16 @@ fn floor_enter(factory: &Arc<ExecutionContextFactory>, agent_leg: &str, run_id: 
     floor_change(factory, agent_leg, |floor| floor.enter(run_id));
 }
 
+/// Says `text` on `agent_leg` in its turn, for what no answer says: what was asked in the chat of a call that people are in
+/// by phone.
+pub(crate) fn announce(factory: &Arc<ExecutionContextFactory>, agent_leg: &str, id: &str, text: &str) {
+    floor_change(factory, agent_leg, |floor| {
+        floor.enter(id);
+        floor.line(id, id.to_string(), text.to_string());
+        floor.leave(id);
+    });
+}
+
 /// "Yes?" on `agent_leg` in its turn ([`Floor::reply`]): whether it will be said (false: an answer is being said).
 fn reply(factory: &Arc<ExecutionContextFactory>, agent_leg: &str, id: &str) -> bool {
     let replied = floor_change(factory, agent_leg, |floor| {

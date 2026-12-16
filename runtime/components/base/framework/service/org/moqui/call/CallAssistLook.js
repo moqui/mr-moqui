@@ -54,6 +54,8 @@ function looked({ callSessionId, runId }) {
   row.set('takenDate', ec.user.nowTimestamp)
   row.update()
   calls('lookFrame', { callSessionId, frame: Object.assign({ action: 'looked' }, told(row)) })
+  // and whoever joins later, a guest too, gets the last ones
+  calls('lookFrame', { callSessionId, frame: { action: 'looks', looks: taken(callSessionId) } })
   return {}
 }
 

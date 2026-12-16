@@ -68,7 +68,7 @@
         }
     };
 
-    // Why this page gives no picture now: its user turned it off for what they share, or the share is not here any more
+    // Why this page gives no picture now: its user turned it off, or the share is not here any more
     function kept(call, frame) {
         const { state } = call, track = call.screenStream?.getVideoTracks()[0];
         if (state.lookOff || state.stage.assistLook !== "on") return "off";

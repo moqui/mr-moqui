@@ -23,6 +23,8 @@ const commands = [];
 call.send = (frame) => commands.push(frame);
 call.pc = {};
 moqui.notifyMessages = (list) => (moqui.told = list[0].message);
+const notices = [];
+window.Quasar = { Notify: { create: (notice) => { notices.push(notice); return () => { notices.splice(notices.indexOf(notice), 1); notice.onDismiss(); }; } } };
 const sharing = (assistLook) => {
     Object.assign(state, { current: "C1", legId: "L1", sharing: true, lookOff: false, looks: [],
         stage: { kind: "screen", callLegId: "L1", requests: [], assistLook } });
@@ -40,7 +42,7 @@ test("the sharer's page draws one frame of its share, scaled, and posts it to th
     assert.deepEqual([fields.runId, fields.requestId, fields.problem], ["R1", asked.requestId, undefined]);
     const bitmap = await createImageBitmap(fields.frameFile);
     assert.deepEqual([bitmap.width, bitmap.height], [2576, 1288]);
-    assert.ok(moqui.told.includes("Ann asked about it"), "the sharer is told at once: " + moqui.told);
+    assert.deepEqual([moqui.told, notices.length], [undefined, 0], "nothing is said of a picture before the server has it");
     assert.equal(track.readyState, "live", "the share goes on");
 });
 
@@ -57,11 +59,13 @@ test("no picture without a share, once its user said no, or for another leg", as
     assert.deepEqual(commands.map((one) => [one.rtc, one.action, one.mode]), [["stage", "assistLook", "off"]]);
     await call.lookFrame(asked);
     assert.equal(posted[0].fields.problem, "off");
-    // and the next share in the call starts so
+    // and is told again while its share says on
     commands.length = 0;
     state.stage = { kind: null, callLegId: null, requests: [] };
     call.stageFrame({ revision: 7, stage: { kind: "screen", callLegId: "L1", requests: [], assistLook: "on" } });
     assert.deepEqual(commands.filter((one) => one.action === "assistLook").map((one) => one.mode), ["off"]);
+    call.stageFrame({ revision: 8, stage: { kind: "screen", callLegId: "L1", requests: [], assistLook: "off" } });
+    assert.equal(state.lookOff, false, "the server keeps it now: a yes on another page of theirs holds here too");
     sharing("on");
     call.screenStream = null;
     await call.lookFrame(asked);
@@ -83,13 +87,37 @@ test("a frame that does not come is said, not waited for", async () => {
     assert.equal(posted[0].fields.problem, "failed");
 });
 
-test("everyone in the call reads who was looked at, for whom and when, once each", () => {
+const time = new Date(2026, 11, 16, 14, 5).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+const looked = (id, leg) => ({ id, leg, of: "Bob", by: "Ann", at: new Date(2026, 11, 16, 14, 5).getTime() });
+
+test("everyone in the call reads who was looked at, for whom and when, once each; who joins later reads the earlier ones", () => {
     sharing("on");
-    const at = new Date(2026, 11, 16, 14, 5).getTime();
+    for (const id of ["1", "1"]) call.lookFrame({ action: "looked", ...looked(id, "L2") });
+    const other = time + ": Assist looked at the screen of Bob, Ann asked";
+    assert.equal(moqui.told, other);
     moqui.told = null;
-    for (const id of ["1", "1", "2"]) call.lookFrame({ action: "looked", id, leg: id === "2" ? "L1" : "L2", of: "Bob", by: "Ann", at });
-    const time = new Date(at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-    assert.deepEqual(state.looks.map(call.lookText), [time + ": Assist looked at the screen of Bob, Ann asked", time + ": Assist looked at your screen, Ann asked"]);
-    assert.equal(moqui.told, time + ": Assist looked at the screen of Bob, Ann asked", "told at once too; the sharer was as it was taken");
+    call.lookFrame({ action: "looks", looks: [looked("0", "L2"), looked("1", "L2")] });
+    assert.deepEqual(state.looks.map(call.lookText), [other, other]);
+    assert.equal(moqui.told, null, "an earlier one is no news");
+});
+
+test("the one whose screen it was is told until they say OK, and outside the page when they do not see it", () => {
+    sharing("on");
+    const outside = [];
+    window.moquiDesktop = { windowSeen: () => false, notify: (one) => outside.push(one.title) };
+    try {
+        call.lookFrame({ action: "looked", ...looked("3", "L1") });
+        call.lookFrame({ action: "looked", ...looked("4", "L1") });
+    } finally {
+        delete window.moquiDesktop;
+    }
+    const mine = time + ": Assist looked at your screen, Ann asked";
+    assert.equal(notices.length, 1, "one notice for both");
+    assert.deepEqual([notices[0].message, notices[0].timeout, notices[0].caption], [mine, 0, "2 pictures since you last said OK"]);
+    assert.deepEqual(outside, [mine, mine]);
+    notices[0].onDismiss();
+    notices.length = 0;
+    call.lookFrame({ action: "looked", ...looked("5", "L1") });
+    assert.deepEqual([notices[0].caption, outside.length], [undefined, 2], "read: counted anew");
     clearInterval(painting);
 });

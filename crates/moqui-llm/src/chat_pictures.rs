@@ -345,10 +345,10 @@ pub(crate) fn forget(factory: &ExecutionContextFactory, facade: &EntityFacade, p
     store::forget(factory.resource(), facade, &ids);
 }
 
-/// The room's files a run was given as pictures, and the shared screens of its call, by name, for the answer's card: every client that shows the room names
-/// them.
-pub(crate) fn names_of_run(facade: &EntityFacade, run_id: &str) -> Vec<String> {
-    let named = quietly(|| -> Result<Vec<String>, Error> {
+/// Each is `{name}` with its `chatAttachmentId`, by which the name goes with the file (ChatServices remove#AttachmentFile),
+/// or with `screen` for the screen that person shared.
+pub(crate) fn names_of_run(facade: &EntityFacade, run_id: &str) -> Vec<Json> {
+    let named = quietly(|| -> Result<Vec<Json>, Error> {
         let files: Vec<Value> = facade
             .find(ARTIFACT)?
             .eq("runId", Value::string(run_id))
@@ -371,8 +371,10 @@ pub(crate) fn names_of_run(facade: &EntityFacade, run_id: &str) -> Vec<String> {
             .list()?;
         Ok(rows
             .iter()
-            .filter_map(|row| text_of(row, "fileName"))
-            .map(|name| one_line(&name, 80))
+            .map(|row| {
+                let name = text_of(row, "fileName").unwrap_or_default();
+                json!({"name": one_line(&name, 80), "chatAttachmentId": text_of(row, "chatAttachmentId")})
+            })
             .collect())
     });
     let mut named = named.unwrap_or_else(|error| {

@@ -200,6 +200,8 @@ pub(crate) enum NoticeKind {
     Captions,
     /// The `presenter` frame of the Assist presenter (plans/archive/Assist-Presenter.md §2.10).
     Presenter,
+    /// The `assistLook` frame `looks`: the shared screens Assist looked at in the call (CallAssistLook.js).
+    AssistLooks,
 }
 
 impl NoticeKind {
@@ -208,6 +210,7 @@ impl NoticeKind {
             NoticeKind::Recording => "recording",
             NoticeKind::Captions => "captions",
             NoticeKind::Presenter => "presenter",
+            NoticeKind::AssistLooks => "assistLooks",
         }
     }
 
@@ -216,6 +219,7 @@ impl NoticeKind {
             "recording" => Some(NoticeKind::Recording),
             "captions" => Some(NoticeKind::Captions),
             "presenter" => Some(NoticeKind::Presenter),
+            "assistLooks" => Some(NoticeKind::AssistLooks),
             _ => None,
         }
     }

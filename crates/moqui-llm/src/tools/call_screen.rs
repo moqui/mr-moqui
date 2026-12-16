@@ -70,7 +70,7 @@ impl AgentTool for CallScreenTool {
         }
         let share = match quietly(|| call_look::share_of(&facade, &call, &ctx.user.user_id)) {
             Ok(Ok(share)) => share,
-            Ok(Err(why)) => return ToolOutcome::Failed(why),
+            Ok(Err(why)) => return none(&why),
             Err(error) => return ToolOutcome::Failed(format!("the call was not read: {error}")),
         };
         match quietly(|| call_look::too_many(&facade, &call, &run.run_id)) {
@@ -92,26 +92,24 @@ impl AgentTool for CallScreenTool {
         };
         match ended.why {
             waits::Why::Over => {}
-            waits::Why::Message => {
-                return ToolOutcome::Failed("The person wrote before the picture came: read that first.".to_string())
-            }
-            waits::Why::Time | waits::Why::Lost => return ToolOutcome::Failed(format!(
-                "The sharer's page gave no picture in {} seconds: its tab is asleep, or it is an older version of the \
+            waits::Why::Message => return none("The person wrote before it came: read that first."),
+            waits::Why::Time | waits::Why::Lost => return none(&format!(
+                "The sharer's page did not answer in {} seconds: its tab is asleep, or it is an older version of the \
                      app. {SEND_ONE}",
                 waits::PAGE_WAIT.as_secs()
             )),
         }
         let found = &ended.found;
         if let Some(problem) = found["problem"].as_str() {
-            return ToolOutcome::Failed(match problem {
-                "refused" => found["why"].as_str().unwrap_or_default().to_string(),
-                "off" => {
-                    "The sharer turned off Assist's looking at their screen. Do not ask them to turn it on.".to_string()
-                }
-                "gone" => "The share ended or changed meanwhile. Ask whether to look again.".to_string(),
-                "hidden" => format!("The sharer's tab is out of sight, and their browser gave no picture. {SEND_ONE}"),
-                _ => format!("The sharer's browser could not take the picture. {SEND_ONE}"),
-            });
+            return match problem {
+                "refused" => none(found["why"].as_str().unwrap_or_default()),
+                "off" => none("The sharer turned off Assist's looking at their screen. Do not ask them to turn it on."),
+                "gone" => none("The share ended or changed meanwhile. Ask whether to look again."),
+                "hidden" => none(&format!(
+                    "The sharer's tab is out of sight, and their browser gave no frame. {SEND_ONE}"
+                )),
+                _ => none(&format!("The sharer's browser could not take it. {SEND_ONE}")),
+            };
         }
         let image = ExecutionContext::with_current(|ec| ec.factory().entity())
             .flatten()
@@ -122,7 +120,7 @@ impl AgentTool for CallScreenTool {
                     .flatten()
             });
         let Some(image) = image else {
-            return ToolOutcome::Failed("the picture of the shared screen could not be read".to_string());
+            return none("The one that came could not be read.");
         };
         ToolOutcome::Done(ToolResult {
             text: format!(
@@ -134,6 +132,11 @@ impl AgentTool for CallScreenTool {
             ..ToolResult::default()
         })
     }
+}
+
+/// A call that gave no picture: said first, so that nobody takes an answer for what the screen shows.
+fn none(why: &str) -> ToolOutcome {
+    ToolOutcome::Failed(format!("No picture was taken, so you have not seen the screen. {why}"))
 }
 
 const SEND_ONE: &str = "Say so; they can send a screenshot in the call's chat, in a message that names you.";

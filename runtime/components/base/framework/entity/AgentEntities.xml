@@ -589,6 +589,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="chatAttachmentId" type="id"><description>The chat file this picture was made of (a message that asked
             the agent in a room): it goes when that file does (ChatServices remove#AttachmentFile)</description></field>
         <relationship type="one-nofk" related="moqui.agent.AgentRun" short-alias="run"/>
+        <relationship type="one-nofk" related="moqui.chat.ChatAttachment" short-alias="chatAttachment"/>
         <relationship type="many" related="moqui.agent.AgentArtifactPart" short-alias="parts">
             <key-map field-name="artifactId"/></relationship>
         <index name="AGENT_ART_CONV"><index-field name="conversationId"/></index>

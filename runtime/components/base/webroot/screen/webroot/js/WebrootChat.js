@@ -154,7 +154,7 @@
             assistApprove: "Approve", assistReject: "Reject", assistFeedback: "What should the agent do instead?", assistViewRun: "View run",
             assistSendAnswer: "Send", assistAnswerInAssist: "This question picks a record: answer it in Assist.",
             assistWaitingFor: "Waiting for {0}", assistAskedBy: "Asked by {0}", assistDecidedBy: "{0} by {1}", assistNoDecide: "This could not be decided",
-            assistModeratorsDecide: "A moderator of the room decides this", assistPictures: "Pictures it was given: {0}",
+            assistModeratorsDecide: "A moderator of the room decides this", assistPictures: "Pictures it was given: {0}", assistSharedScreen: "{0}'s shared screen",
             assistStates: { pending: "Waiting", approved: "Approved", rejected: "Rejected", executed: "Done", executing: "Running", failed: "Failed",
                 expired: "Expired", conflict: "Changed meanwhile", handedOff: "Handed to the screen", answered: "Answered", done: "Done" } },
         // The status presets until the user keeps their own (the preference CHAT_STATUS_PRESETS), as IronStone's chat settings
@@ -332,7 +332,8 @@
                 canViewRun: mine && !!card.conversationId,
                 askedBy: requester ? fill(text.assistAskedBy, requester) : "",
                 // the room's pictures the agent was given for this answer, for everyone in the room
-                pictures: Array.isArray(card.pictures) && card.pictures.length ? fill(text.assistPictures, card.pictures.map(String).join(", ")) : "",
+                pictures: Array.isArray(card.pictures) && card.pictures.length ? fill(text.assistPictures,
+                    card.pictures.map((one) => (one.screen ? fill(text.assistSharedScreen, one.name) : String(one.name || ""))).join(", ")) : "",
                 waiting: card.kind === "question" && pending && !mine && requester ? fill(text.assistWaitingFor, requester) : "",
                 decided: !pending && card.kind !== "reply" ? (decidedBy ? fill(text.assistDecidedBy, stateLabel, decidedBy) : stateLabel) : ""
             };

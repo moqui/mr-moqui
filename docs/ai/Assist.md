@@ -2222,7 +2222,7 @@ tasks, `ec.llm.summarize`/`classify`/`extract`/`startRun`, `propose#AiFieldValue
   and who sent it are other people's words, and the model gets them as untrusted. The copy is the sender's, in their
   conversation with the agent, and goes with the chat file it was made of (`AgentArtifact.chatAttachmentId`): when the
   message is deleted or the room's retention takes it. The answer's card names the pictures (`content.assist.pictures`),
-  which the room shows to everyone, in the terminal client too. A model that reads no images is given none. The agent
+  which the room shows to everyone, in the terminal client too; a deleted one's name goes from it. A model that reads no images is given none. The agent
   says so in a room once, and the model is told each time, so it does not guess.
 - **In the room.** While the run works the agent types every 3 seconds (`signal#Typing` with `userId` and `statusText`,
   as "Searching…", from the tool it calls). An approval or a question is a card message, `content.assist`
@@ -2610,8 +2610,9 @@ gets one picture of it, taken at that request by the sharer's own page. It is ne
 - **The switches.** A host lets Assist look, with the eye button beside Assist's (`set#CallAssistLook`,
   `CallCaptions.assistLookOn`), while Assist listens in the call. It is off until then, and goes off with Assist. The one
   who shares is told in the share's controls, and turns it off there for what they share, at any time (the stage's
-  `assistLook`, `on` or `off`, which every leg gets). Their page keeps that no for their next share in the call, and
-  holds to it at once, whatever the server has heard. No host turns it on for another's share.
+  `assistLook`, `on` or `off`, which every leg gets). The server keeps that no with the person for the call
+  (`CallParticipant.assistLookOff`), so a page loaded again, another device and the next share have it. Their page holds
+  to it at once, whatever the server has heard. No host turns it on for another's share.
 - **Who may ask.** Whoever may ask Assist in the call (the directors above) and is in it now. Their run gets the tool,
   and a line in its context that says who shares. Without the host's switch the line says that a host can allow it. A
   chat message in the call's room from someone who may not ask starts a run as before, without the tool.
@@ -2620,10 +2621,15 @@ gets one picture of it, taken at that request by the sharer's own page. It is ne
   `rtc` frame `assistLook`, `ask`). The page draws the track's frame to a canvas, its long side at most 2576 pixels, and
   posts it (`answer#AssistLook`). The request names the call, the share and the asker's run. All is checked again when
   the answer comes, and it is taken once. With no answer in ten seconds the model says so.
-- **How often.** One picture for each thing asked, and four a minute in a call, whoever asks.
-- **Everyone is told.** Assist says aloud that it looks when it was asked aloud. Once the picture came each leg gets
-  `assistLook` `looked`, a guest's too: whose screen, for whom and when. The captions' box shows the last five, the
-  answer in the chat names the picture, and the sharer gets a message as it is taken. Each request is a `CallAssistLook` row.
+- **How often.** One picture for each thing asked, and four requests a minute in a call, whoever asks. A request that
+  gave no picture says so first, then why, and does not use up the one picture: the agent may try again.
+- **Everyone is told.** Once the picture came each leg gets `assistLook` `looked`, a guest's too: whose screen, for whom
+  and when. The captions' box shows the last five, also to who joins later (the media node keeps them for new legs). The
+  answer in the chat names the picture. The sharer's notice stays until they press OK, and comes as a browser
+  notification too when their tab is out of sight and they allow those. Asked aloud, Assist says aloud that it looks.
+  Asked in the chat of a call with someone on a phone line, it says aloud that it looked, at whose screen and for whom.
+- **What is kept.** Each request is a `CallAssistLook` row, with when the picture came. It goes with its run, by the
+  agent data's retention (`llm-facade/retention@conversation-days`, 365 days after the conversation's last message).
 - **Where the picture is.** With the asker's conversation, as an attached image is, with that one's retention. Nobody else
   is given it, so one who could not see the share never sees it either.
 - **What gives no picture**, each with an answer that says why: an end-to-end encrypted call; a guest's screen; a share

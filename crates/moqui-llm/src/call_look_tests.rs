@@ -176,7 +176,7 @@ fn a_shared_screen_is_looked_at_once_at_a_directors_request() {
     assert!(!text(&looks(&bed)[0], "takenDate").is_empty(), "everyone is told of it");
     assert_eq!(
         names_of_run(&bed.facade, &run_id),
-        ["bob's shared screen"],
+        [json!({"name": "bob", "screen": true})],
         "and the chat names it"
     );
 
@@ -236,6 +236,11 @@ fn a_share_that_may_not_be_looked_at_says_why() {
         assert!(said.contains(expected), "{kind}: {said}");
     }
     stage(&bed, "CL2", "screen", "bob", "on");
+    // the person's own no holds whatever the stage says
+    let bobs = ("callParticipantId", "CL2-P-bob");
+    set(facade, PARTICIPANT, bobs, "assistLookOff", "Y");
+    assert!(why("ann").contains("turned off Assist's looking"));
+    set(facade, PARTICIPANT, bobs, "assistLookOff", "N");
     set(facade, LEG, ("callLegId", "CL2-bob"), "legTypeEnumId", "CltScreen");
     assert!(why("ann").contains("shares from a phone"));
     set(facade, LEG, ("callLegId", "CL2-bob"), "legTypeEnumId", "CltWeb");
@@ -271,52 +276,183 @@ fn a_share_that_may_not_be_looked_at_says_why() {
     assert!(why("ann").contains("The call is over"));
 }
 
-/// The sharer's no, and a page that says nothing, come to the model as an answer it can give.
+/// Ann asks in the chat of `call_id`, and her run now waits for bob's page. Out: the run and the request.
+fn ask(bed: &Bed, call_id: &str, replies: Vec<fake::Reply>) -> (String, String) {
+    fake::script(&bed.endpoint, replies);
+    login("ann");
+    let request = run::StartRequest {
+        user_id: "ann".to_string(),
+        surface: crate::prompt::Surface::Chat,
+        text: "What is the error?".to_string(),
+        extra_caps: offer(&bed.facade, call_id, "ann").caps,
+        ..run::StartRequest::default()
+    };
+    let started = run::start_run(&bed.factory, &request).unwrap();
+    let state = run::wait_for(&bed.factory, &started.run_id, WAIT).unwrap();
+    assert_eq!(state, RunState::InputRequired);
+    let paused = run::load_run(&bed.facade, &started.run_id).unwrap().unwrap();
+    assert!(observe::settle(&bed.factory, WAIT));
+    (started.run_id, paused.pause_ref.unwrap())
+}
+
+/// Wait until the run ended, as it must.
+fn completed(bed: &Bed, run_id: &str) {
+    let latest = std::time::Instant::now() + WAIT;
+    while run::wait_for(&bed.factory, run_id, WAIT).unwrap() != RunState::Completed {
+        assert!(std::time::Instant::now() < latest);
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+fn last_told(bed: &Bed) -> String {
+    fake::requests(&bed.endpoint).last().unwrap().to_string()
+}
+
+fn taken(bed: &Bed) -> usize {
+    let looks = looks(bed);
+    looks.iter().filter(|look| !text(look, "takenDate").is_empty()).count()
+}
+
+/// A page that says nothing or could not draw gives an answer that says that there is no picture, and why; it does not use
+/// the request up, so the same run may ask again and gets one.
 #[test]
-fn a_sharers_no_and_a_silent_page_are_answers_too() {
+fn a_try_with_no_picture_says_so_and_leaves_the_request_its_picture() {
     let bed = shared("look-no", "CL3");
     let _entered = bed.ctx.enter();
-    let mut told = Vec::new();
-    for says_no in [true, false] {
-        fake::script(
-            &bed.endpoint,
+    let (run_id, _) = ask(
+        &bed,
+        "CL3",
+        vec![look_call("l1"), fake::Reply::text("I cannot see it.")],
+    );
+    completed(&bed, &run_id);
+    let told = last_told(&bed);
+    assert!(
+        told.contains("No picture was taken") && told.contains("did not answer in 1 seconds"),
+        "{told}"
+    );
+
+    let replies = vec![look_call("l2"), look_call("l3"), fake::Reply::text("The disk is full.")];
+    let (run_id, first) = ask(&bed, "CL3", replies);
+    login("bob");
+    let parameters = [
+        ("runId", Value::string(&run_id)),
+        ("requestId", Value::string(&first)),
+        ("problem", Value::string("failed")),
+    ];
+    let out = call("org.moqui.call.CallCaptionServices.answer#AssistLook", &parameters);
+    assert_eq!(field(&out, "taken"), "true");
+    let latest = std::time::Instant::now() + WAIT;
+    let second = loop {
+        assert!(std::time::Instant::now() < latest, "it asks again");
+        let run = run::load_run(&bed.facade, &run_id).unwrap().unwrap();
+        let paused = run.state.is_paused();
+        match run.pause_ref.filter(|request| paused && *request != first) {
+            Some(request) => break request,
+            None => std::thread::sleep(Duration::from_millis(10)),
+        }
+    };
+    assert!(observe::settle(&bed.factory, WAIT));
+    assert!(answer("bob", &run_id, &second));
+    completed(&bed, &run_id);
+    let told = last_told(&bed);
+    assert!(
+        told.contains("No picture was taken") && told.contains("could not take it"),
+        "{told}"
+    );
+    assert!(told.contains("bob's shared screen, 80 x 50"), "{told}");
+    assert_eq!(taken(&bed), 1, "only the one that came is told to the call");
+}
+
+/// Whatever is turned off or changes between the ask and the post, the picture that comes is not kept, and nobody is told
+/// that Assist looked.
+#[test]
+fn a_picture_that_comes_after_a_no_is_not_kept() {
+    let bed = shared("look-late", "CL4");
+    let _entered = bed.ctx.enter();
+    let facade = &bed.facade;
+    let this = ("callSessionId", "CL4");
+    let (session, captions) = ("moqui.call.CallSession", "moqui.call.CallCaptions");
+    let share = |leg: &str, epoch: i64| {
+        json!({"kind": "screen", "callLegId": leg, "requests": [], "inkEpoch": epoch, "assistLook": "on"}).to_string()
+    };
+    let (ours, next, carls) = (share("CL4-bob", 5), share("CL4-bob", 6), share("CL4-carl", 5));
+    let (ann, bob) = (("callParticipantId", "CL4-P-ann"), ("callParticipantId", "CL4-P-bob"));
+    // a field, then its value meanwhile and its value before
+    type Change<'a> = (&'a str, (&'a str, &'a str), &'a str, &'a str, &'a str);
+    let changes: [Change<'_>; 12] = [
+        (captions, this, "assistLookOn", "N", "Y"),
+        (captions, this, "assistOn", "N", "Y"),
+        (captions, this, "captionsOn", "N", "Y"),
+        (session, this, "stageState", "{}", &ours),
+        (session, this, "stageState", &next, &ours),
+        (session, this, "stageState", &carls, &ours),
+        (session, this, "encryptionMode", "sframe", "dtls-srtp"),
+        (PARTICIPANT, bob, "assistLookOff", "Y", "N"),
+        (PARTICIPANT, ann, "roleEnumId", "CprMember", "CprHost"),
+        (LEG, ("callLegId", "CL4-ann"), "statusId", "ClsLeft", "ClsAnswered"),
+        (LEG, ("callLegId", "CL4-bob"), "statusId", "ClsLeft", "ClsAnswered"),
+        (session, this, "statusId", "CssEnded", "CssActive"),
+    ];
+    for (entity, key, name, meanwhile, before) in changes {
+        let (run_id, request) = ask(
+            &bed,
+            "CL4",
             vec![look_call("l1"), fake::Reply::text("I cannot see it.")],
         );
-        login("ann");
-        let request = run::StartRequest {
-            user_id: "ann".to_string(),
-            surface: crate::prompt::Surface::Chat,
-            text: "What is the error?".to_string(),
-            extra_caps: offer(&bed.facade, "CL3", "ann").caps,
-            ..run::StartRequest::default()
-        };
-        let started = run::start_run(&bed.factory, &request).unwrap();
-        assert_eq!(
-            run::wait_for(&bed.factory, &started.run_id, WAIT).unwrap(),
-            RunState::InputRequired
+        set(facade, entity, key, name, meanwhile);
+        answer("bob", &run_id, &request);
+        completed(&bed, &run_id);
+        set(facade, entity, key, name, before);
+        let told = last_told(&bed);
+        assert!(
+            told.contains("No picture was taken") && !told.contains("80 x 50"),
+            "{name} {meanwhile}: {told}"
         );
-        let paused = run::load_run(&bed.facade, &started.run_id).unwrap().unwrap();
-        if says_no {
-            login("bob");
-            let parameters = [
-                ("runId", Value::string(&started.run_id)),
-                ("requestId", Value::string(paused.pause_ref.unwrap())),
-                ("problem", Value::string("off")),
-            ];
-            let out = call("org.moqui.call.CallCaptionServices.answer#AssistLook", &parameters);
-            assert_eq!(field(&out, "taken"), "true");
+        assert!(
+            !told.contains("did not answer"),
+            "the post was refused: {name} {meanwhile}"
+        );
+        let artifacts = facade.find("moqui.agent.AgentArtifact").unwrap().disable_authz();
+        assert_eq!((artifacts.count().unwrap(), taken(&bed)), (0, 0), "{name} {meanwhile}");
+        facade.find(LOOK).unwrap().disable_authz().delete_all().unwrap();
+    }
+    // and with all as it was it is
+    let (run_id, request) = ask(
+        &bed,
+        "CL4",
+        vec![look_call("l1"), fake::Reply::text("The disk is full.")],
+    );
+    assert!(answer("bob", &run_id, &request));
+    completed(&bed, &run_id);
+    assert_eq!(taken(&bed), 1);
+}
+
+/// A look for a request in the chat is said aloud in a call with someone on a phone line, who reads nothing.
+#[test]
+fn a_look_asked_in_the_chat_is_said_to_the_phones() {
+    let bed = shared("look-phone", "CL5");
+    let _entered = bed.ctx.enter();
+    let said = || -> Vec<String> {
+        let said = moqui_lib::sync::lock(&crate::call_assist::TEST_SAID);
+        let here = said.iter().filter(|(leg, ..)| leg == "CL5-AG");
+        here.map(|(_, _, text)| text.clone()).collect()
+    };
+    for phone in [false, true] {
+        if phone {
+            set(&bed.facade, LEG, ("callLegId", "CL5-gus"), "legTypeEnumId", "CltPstn");
         }
-        let until = std::time::Instant::now() + WAIT;
-        while run::wait_for(&bed.factory, &started.run_id, WAIT).unwrap() != RunState::Completed {
-            assert!(std::time::Instant::now() < until);
+        let (run_id, request) = ask(
+            &bed,
+            "CL5",
+            vec![look_call("l1"), fake::Reply::text("The disk is full.")],
+        );
+        assert!(answer("bob", &run_id, &request));
+        completed(&bed, &run_id);
+        let latest = std::time::Instant::now() + WAIT;
+        while phone && said().is_empty() && std::time::Instant::now() < latest {
             std::thread::sleep(Duration::from_millis(20));
         }
-        told.push(fake::requests(&bed.endpoint).last().unwrap().to_string());
+        let line = "I looked at the screen bob shares: ann asked in the chat.";
+        assert_eq!(said(), if phone { vec![line] } else { Vec::new() });
     }
-    assert!(told[0].contains("The sharer turned off"), "{}", told[0]);
-    assert!(told[1].contains("gave no picture in 1 seconds"), "{}", told[1]);
-    assert!(
-        looks(&bed).iter().all(|look| text(look, "takenDate").is_empty()),
-        "nobody is told that it looked"
-    );
 }

@@ -494,8 +494,8 @@ test("an agent's room card: any member decides an approval, only the requester a
     const reply = chat.assistCard(event({ assist: { kind: "reply", runId: "R9", conversationId: "C9", requesterUserId: "ann" } }), "ann");
     assert.equal(reply.state, "done");
     assert.ok(reply.canViewRun);
-    const seen = chat.assistCard(event({ assist: { kind: "reply", requesterUserId: "ann", pictures: ["plan.png", "b.png"] } }), "bob");
-    assert.equal(seen.pictures, "Pictures it was given: plan.png, b.png", "for everyone in the room");
+    const seen = chat.assistCard(event({ assist: { kind: "reply", requesterUserId: "ann", pictures: [{ name: "plan.png", chatAttachmentId: "1" }, { name: "Bob", screen: true }] } }), "bob");
+    assert.equal(seen.pictures, "Pictures it was given: plan.png, Bob's shared screen", "for everyone in the room");
 });
 
 test("a form question is answered in the room by the person who asked, unless a field picks a record", () => {

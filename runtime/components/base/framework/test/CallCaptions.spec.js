@@ -434,12 +434,19 @@ feature("a host lets Assist look at shared screens, and the one who shares turns
             const byMember = look(B, true)
             const allowed = look(A, true)
             const shown = stage().assistLook
+            // each for what they share themselves: the host's no is no no for Bob's share
             const byHost = act(A, legA, "assistLook", {mode: "off"})
+            act(A, legA, "assistLook", {mode: "on"})
             const refused = act(B, legB, "assistLook", {mode: "off"})
             look(A, false)
             const stopped = stage().assistLook
             look(A, true)
             const again = stage().assistLook
+            // his page is loaded again, which ends the share, and shares anew: his no is the server's to keep
+            const reloaded = bind(B)
+            const ended = stage().kind
+            const shared = act(B, reloaded, "ask").stage.assistLook
+            const changed = act(B, reloaded, "assistLook", {mode: "on"}).stage.assistLook
             // a look that came, and one that did not
             const ask = (runId) => sys(() => call("org.moqui.call.CallCaptionServices.ask#AssistLook", {callSessionId: id, callLegId: legB.callLegId,
                 runId, requestId: "look:x", askedByUserId: A}))
@@ -449,23 +456,26 @@ feature("a host lets Assist look at shared screens, and the one who shares turns
             const looks = Array.from(captions(C, "get#CaptionState", theCall).assistLooks || [])
             captions(A, "stop#CallAssist", theCall)
             ec.factory.waitWorkerPoolEmpty()
-            const after = {stage: stage().assistLook, row: sys(() => ec.entity.find("moqui.call.CallCaptions").condition("callSessionId", id).one())}
-            act(B, legB, "stop")
+            const after = {stage: stage().assistLook, looks: Array.from(captions(C, "get#CaptionState", theCall).assistLooks || []), row: sys(() => ec.entity.find("moqui.call.CallCaptions").condition("callSessionId", id).one())}
+            act(B, reloaded, "stop")
             captions(A, "stop#Captions", theCall)
             sys(() => ec.entity.find("moqui.call.CallAssistLook").condition("callSessionId", id).deleteAll())
-            return {early, before, byMember, allowed, shown, byHost, refused, stopped, again, looks, after, legB}
+            return {early, before, byMember, allowed, shown, byHost, refused, stopped, again, ended, shared, changed, looks, after, legB}
         }))
     },
-    then({early, before, byMember, allowed, shown, byHost, refused, stopped, again, looks, after, legB}) {
+    then({early, before, byMember, allowed, shown, byHost, refused, stopped, again, ended, shared, changed, looks, after, legB}) {
         early.reasonCode == "notListening"
         before == null
         byMember.reasonCode == "notAllowed"
         allowed.captions.assistLook == true
         shown == "on"
-        byHost.reasonCode == "notAllowed"
+        byHost.stage.assistLook == "on"
         refused.stage.assistLook == "off"
         stopped == null
-        again == "on"
+        again == "off"
+        ended == null
+        shared == "off"
+        changed == "on"
         looks.length == 1
         looks[0].leg == legB.callLegId
         looks[0].of == "Captions B"
@@ -473,6 +483,7 @@ feature("a host lets Assist look at shared screens, and the one who shares turns
         Number(looks[0].at) > 0
         after.stage == null
         after.row.assistLookOn == "N"
+        after.looks.length == 1
     }
 })
 

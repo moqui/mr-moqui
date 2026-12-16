@@ -211,9 +211,9 @@ along with this software (see the LICENSE.md file). If not, see
             <section name="UseBrowser" condition="mustUseBrowser"><widgets>
                 <label type="p" text="This call is end-to-end encrypted: answer it in a browser that can encrypt call media." style="text-warning"/>
             </widgets></section>
+            <label type="p" text="${looksText}" condition="looksText"/>
             <section name="Captions" condition="captionsShown"><widgets>
                 <label type="p" text="${captionsText}"/>
-                <label type="p" text="${looksText}" condition="looksText"/>
                 <section name="CaptionsToggle" condition="canCaptions"><widgets>
                     <link url="startCaptions" text="Turn on captions" icon="sym_o_closed_caption" condition="!captionsOn"><parameter name="callSessionId"/></link>
                     <link url="stopCaptions" text="Turn off captions" icon="sym_o_closed_caption_disabled" condition="captionsOn"><parameter name="callSessionId"/></link>

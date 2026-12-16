@@ -293,7 +293,8 @@ pub(crate) fn share_of(facade: &EntityFacade, call: &str, user_id: &str) -> Resu
             "{name} shares from a phone, whose app cannot give a picture. They can send a screenshot in the call's chat."
         )));
     }
-    if stage["assistLook"] != "on" {
+    // the person's own choice in the call, and the share on the stage that says it
+    if stage["assistLook"] != "on" || text(&participant, "assistLookOff") == "Y" {
         return Ok(Err(format!(
             "{name} turned off Assist's looking at their screen. Do not ask them to turn it on."
         )));
@@ -314,8 +315,8 @@ pub(crate) fn call_of(caps: &crate::tools::ClientCaps) -> Option<String> {
         .map(str::to_string)
 }
 
-/// Why the run `run_id` gets no picture now though the share may be looked at: one for each thing its user asked, and a
-/// few a minute in a call.
+/// Why the run `run_id` asks for no picture now though the share may be looked at: it has had one for each thing its user
+/// asked (a try that gave none does not count), or the sharers' pages were asked a few times this minute.
 pub(crate) fn too_many(facade: &EntityFacade, call: &str, run_id: &str) -> Result<Option<&'static str>, Error> {
     let looks = |field: &str, id: &str| -> Result<moqui_core::entity::EntityFind, Error> {
         Ok(facade.find(LOOK)?.eq(field, Value::string(id)).disable_authz())
@@ -326,9 +327,10 @@ pub(crate) fn too_many(facade: &EntityFacade, call: &str, run_id: &str) -> Resul
         .eq("inputKindEnumId", Value::string("AgikMessage"))
         .disable_authz()
         .count()?;
-    if looks("runId", run_id)?.count()? >= asked {
+    let taken = looks("runId", run_id)?.condition(Condition::is_not_null("takenDate"));
+    if taken.count()? >= asked {
         return Ok(Some(
-            "This request has had its picture. Work with it; for a newer one the person asks again.",
+            "This request has had its picture, the one before. Work with that; for a newer one the person asks again.",
         ));
     }
     let since = moqui_core::user::stamp_value(run::now_millis() - 60_000);
@@ -336,7 +338,8 @@ pub(crate) fn too_many(facade: &EntityFacade, call: &str, run_id: &str) -> Resul
         .condition(Condition::greater("askedDate", since))
         .count()?;
     Ok((lately >= A_MINUTE).then_some(
-        "Assist has looked at screens of this call a few times in the last minute. Say so, and to ask again soon.",
+        "Assist asked for pictures of this call's screens a few times in the last minute. Say so, and to ask again in \
+                    a minute.",
     ))
 }
 
@@ -504,12 +507,52 @@ fn answer_assist_look(parameters: &BTreeMap<String, Value>, facade: &EntityFacad
             asked.call
         );
     }
+    if let Ok(share) = &share {
+        say_to_phones(&factory, facade, &run, share);
+    }
     out(true)
 }
 
-/// The shared screens a run was given a picture of, for the answer's card ([`crate::chat_pictures::names_of_run`]).
-pub(crate) fn names_of_run(facade: &EntityFacade, run_id: &str) -> Vec<String> {
-    let names = quietly(|| -> Result<Vec<String>, Error> {
+/// A person on a phone line reads nothing: that Assist looked at a screen for a request in the chat is said aloud to a call
+/// with one. A request that was heard is answered aloud, and says so itself.
+fn say_to_phones(factory: &Arc<ExecutionContextFactory>, facade: &EntityFacade, run: &run::RunRow, share: &Share) {
+    let leg = quietly(|| -> Result<Option<String>, Error> {
+        let heard = one(facade, run::RUN, "runId", &run.run_id)?
+            .is_some_and(|row| text(&row, "clientRequestId").starts_with("call:"));
+        let phones = facade
+            .find(LEG)?
+            .eq("callSessionId", Value::string(&share.call))
+            .eq("statusId", Value::string("ClsAnswered"))
+            .condition(Condition::is_in(
+                "legTypeEnumId",
+                vec![Value::string("CltPstn"), Value::string("CltSipDevice")],
+            ))
+            .disable_authz()
+            .count()?;
+        if heard || phones == 0 {
+            return Ok(None);
+        }
+        let captions = one(facade, "moqui.call.CallCaptions", "callSessionId", &share.call)?;
+        Ok(captions.and_then(|row| text_of(&row, "assistLegId")))
+    });
+    match leg {
+        Ok(Some(leg)) => {
+            let by = one_line(&crate::chat::display_name(facade, &run.user_id), 60);
+            let id = format!("{}-looked-{}", run.run_id, run::now_millis());
+            let line = format!("I looked at the screen {} shares: {by} asked in the chat.", share.name);
+            crate::call_assist::announce(factory, &leg, &id, &line);
+        }
+        Ok(None) => {}
+        Err(error) => tracing::error!(
+            "the phones in call {} were not told that Assist looked at a screen: {error}",
+            share.call
+        ),
+    }
+}
+
+/// Whose shared screens a run was given a picture of, for the answer's card ([`crate::chat_pictures::names_of_run`]).
+pub(crate) fn names_of_run(facade: &EntityFacade, run_id: &str) -> Vec<Json> {
+    let names = quietly(|| -> Result<Vec<Json>, Error> {
         let looks = facade
             .find(LOOK)?
             .eq("runId", Value::string(run_id))
@@ -520,7 +563,7 @@ pub(crate) fn names_of_run(facade: &EntityFacade, run_id: &str) -> Vec<String> {
         let mut names = Vec::new();
         for look in looks.iter() {
             let name = sharer(facade, &text(look, "callLegId"))?.map_or_else(someone, |found| found.name);
-            names.push(format!("{name}'s shared screen"));
+            names.push(json!({"name": name, "screen": true}));
         }
         Ok(names)
     });

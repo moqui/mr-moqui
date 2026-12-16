@@ -445,7 +445,7 @@ function getState({ callSessionId }) {
   const leg = current.transcript ? myLeg(session, userId) : null
   return {
     captions: Object.assign({ allowed: !reasonCode, assistAllowed, transcriptAllowed }, current),
-    assistLooks: current.assist ? ec.resource.script('component://framework/service/org/moqui/call/CallAssistLook.js').taken(callSessionId) : [],
+    assistLooks: ec.resource.script('component://framework/service/org/moqui/call/CallAssistLook.js').taken(callSessionId),
     myTranscriptConsent: leg && row ? consentView(currentConsent(row, leg.callLegId)) : null,
     reasonCode,
   }

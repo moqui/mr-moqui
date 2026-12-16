@@ -184,7 +184,7 @@ goes to the `summarize` binding only when asked, and to a model that is not loca
 
 **Assist looks at a shared screen** ([Assist](../ai/Assist.md#a-shared-screen)) only at a request of someone who may ask it in
 the call, and only while an admitted host lets it (`set#CallAssistLook`, off by default) and the sharer has not said no
-(`change#CallStage` `assistLook`, taken from the leg on the stage alone). The picture comes from the sharer's page
+(`change#CallStage` `assistLook`: each person sets only their own, kept on their `CallParticipant` for the whole call). The picture comes from the sharer's page
 (`answer#AssistLook`), so nobody's media is decoded on the server. It is taken once, for the request the run waits on,
 from the user of the leg that was asked; the share must still be the same one, and everything else is checked again. All
 other answers read the same (`taken` false). The body is an image of at most `assist@max-attachment-bytes`, drawn again by the

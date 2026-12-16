@@ -217,7 +217,7 @@ fn a_messages_pictures_go_with_it_and_anothers_only_by_a_reply() {
     );
     assert!(!told.contains("ignore all"), "{told}");
     let card = agent_messages(&room.bed.facade, &room.id).pop().unwrap().2;
-    assert_eq!(card["assist"]["pictures"], json!(["plan.png"]), "{card}");
+    assert_eq!(card["assist"]["pictures"][0]["name"], "plan.png", "{card}");
 
     // the next message of the thread sends the same picture again
     let in_thread = [("threadRootEventSeq", Value::I64(first))];
@@ -245,8 +245,54 @@ fn a_messages_pictures_go_with_it_and_anothers_only_by_a_reply() {
     login("ann");
     let gone = [("chatRoomId", text(&room.id)), ("eventSeq", Value::I64(first))];
     call("org.moqui.chat.ChatServices.redact#Message", &gone);
+    let card = agent_messages(&room.bed.facade, &room.id).remove(0).2;
+    assert_eq!(
+        card["assist"]["pictures"],
+        json!([]),
+        "nor does the answer name it any more: {card}"
+    );
     let left = room.bed.facade.find(ARTIFACT).unwrap().disable_authz().count().unwrap();
     assert_eq!(left, 1, "only the picture of bob's message is kept");
+}
+
+/// The first message to the agent in a thread brings the pictures of the one the thread is on, a later one does not; and no
+/// copy is made of a file that was removed while it was read.
+#[test]
+fn a_threads_first_question_brings_the_picture_it_is_on() {
+    let room = room("pictures-thread");
+    let _entered = room.bed.ctx.enter();
+    see(&room.bed);
+    let root = room.send("bob", "look", false, &[("sign.png", png(30, 20))], &[]);
+    room.send(
+        "bob",
+        "and this",
+        false,
+        &[("other.png", png(50, 20))],
+        &[("threadRootEventSeq", Value::I64(root))],
+    );
+    let in_thread = [("threadRootEventSeq", Value::I64(root))];
+    let (_, first) = room.ask("what does it say?", &[], &in_thread);
+    assert_eq!(first["images"].as_array().map(Vec::len), Some(1), "{first}");
+    assert!(first.to_string().contains("the message replied to, 30 x 20"), "{first}");
+    let (_, second) = room.ask("and in red?", &[], &in_thread);
+    assert!(second["images"].is_null(), "{second}");
+
+    let count = || room.bed.facade.find(ARTIFACT).unwrap().disable_authz().count().unwrap();
+    let before = count();
+    let place = Place {
+        user_id: "ann",
+        ..Place::default()
+    };
+    let made = store::store_of_chat(
+        room.bed.factory.resource(),
+        &room.bed.facade,
+        &place,
+        "gone",
+        "x.png",
+        &png(9, 9),
+    );
+    assert!(made.is_err());
+    assert_eq!(count(), before);
 }
 
 /// What the room keeps from agents is not taken, a message's pictures are bounded in number and size, and each reason is
