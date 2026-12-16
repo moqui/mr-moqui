@@ -75,14 +75,21 @@ feature("a key is made only after a recent sign-in, and then shown once on the c
         const made = page("Llm/Gateway/ClientDetail/makeKey", {clientId: OWN}, "post")
         const first = page("Llm/Gateway/ClientDetail", {clientId: OWN})
         const again = page("Llm/Gateway/ClientDetail", {clientId: OWN})
-        return {stale, untouched, made, first, again, stored: client(OWN).loginKey, keys: keysOf("EX_JOHN_DOE", OWN)}
+        const stored = client(OWN).loginKey, keys = Array.from(keysOf("EX_JOHN_DOE", OWN))
+        // another, and the page an agent has of it
+        page("Llm/Gateway/ClientDetail/makeKey", {clientId: OWN}, "post")
+        const asAgent = String(ec.screen.makeTest().rootScreen(systemRoot).renderMode("tui").agent()
+            .render("Llm/Gateway/ClientDetail", {clientId: OWN, lastStandalone: "true"}, null).output || "")
+        return {stale, untouched, made, first, again, asAgent, stored, keys}
     },
-    then({stale, untouched, made, first, again, stored, keys}) {
+    then({stale, untouched, made, first, again, asAgent, stored, keys}) {
         stale.errors.includes("Confirm it is you") && untouched == null
         made.errors == "" && stored != null
         first.output.includes("shown this once") && !again.output.includes("shown this once")
+        // an agent reads that there is one, not the key
+        asAgent.includes("shown this once") && asAgent.includes("Not shared with AI")
         // the key is on the page once, and stored only as its hash: the client row never holds the key itself
-        keys.size() == 1 && keys.get(0).scope == "gateway" && keys.get(0).loginKey == stored
+        keys.length == 1 && keys[0].scope == "gateway" && keys[0].loginKey == stored
         !first.output.includes(stored)
     }
 })

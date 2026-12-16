@@ -317,6 +317,7 @@ along with this software (see the LICENSE.md file). If not, see
                 </actions><widgets>
                     <container-box><box-header><label text="Single Use Codes" style="text-danger" type="h5"/></box-header><box-body>
                         <label text="Write down these codes. They will only appear once." style="text-danger"/>
+                        <section name="SingleUseCodesShown" ai-opt-out="true"><widgets>
                         <container-row><row-col lg="4">
                             <container type="ul">
                                 <section-iterate name="SingleUseCodes1" list="singleUseCodes1" entry="code1"><widgets>
@@ -336,6 +337,7 @@ along with this software (see the LICENSE.md file). If not, see
                                 </widgets></section-iterate>
                             </container>
                         </row-col></container-row>
+                        </widgets></section>
                     </box-body></container-box>
                 </widgets></section>
                 <container-box><box-header title="Authentication Methods"/>

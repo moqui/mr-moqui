@@ -80,7 +80,7 @@ along with this software (see the LICENSE.md file). If not, see
             <section name="NewPassword" condition="newXmppPassword"><widgets>
                 <container-box type="success"><box-header title="App password for ${newXmppPasswordName}"/><box-body>
                     <label type="p" text="Enter it in the app now, with your address ${xmppJid}. It is shown only this once; make another if you lose it."/>
-                    <label type="pre" text="${newXmppPassword}" style="text-h6"/>
+                    <section name="NewPasswordShown" ai-opt-out="true"><widgets><label type="pre" text="${newXmppPassword}" style="text-h6"/></widgets></section>
                 </box-body></container-box>
             </widgets></section>
 

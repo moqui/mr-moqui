@@ -1048,7 +1048,8 @@ along with this software (see the LICENSE.md file). If not, see
                 render runs nothing of it and shows "Not shared with AI" in its place, and in the browser its
                 rich-text fields offer no text actions and Assist leaves its forms out of the page state. As
                 the field attribute of the same name (mr-xml-form.xsd), for every field and text in the
-                section.</xs:documentation></xs:annotation>
+                section, and for the dialogs and menus made in it. A secret shown as text (a new token, a
+                pairing code) always stands in such a section.</xs:documentation></xs:annotation>
         </xs:attribute>
         <xs:attribute name="condition" type="xs:string">
             <xs:annotation><xs:documentation>A condition expression, just like the section.condition.expression

@@ -146,11 +146,8 @@ along with this software (see the LICENSE.md file). If not, see
     </transition>
     <transition name="newMeshCode">
         <service-call name="org.moqui.chat.MeshServices.create#LinkCode" out-map="codeOut"/>
-        <!-- the code is shown this once: the server keeps only its hash -->
-        <actions><if condition="!ec.message.hasError()"><script><![CDATA[
-            ec.message.addMessage(ec.resource.expand('Your code is ${code}. Send it from your radio, as a direct message, to the server\'s radio within 15 minutes. It is shown only now.', '',
-                {code: codeOut.linkCode}), 'success')
-        ]]></script></if></actions>
+        <!-- the code is shown this once, after the redirect: the server keeps only its hash -->
+        <actions><if condition="!ec.message.hasError()"><script>ec.web.sessionAttributes.newMeshLinkCode = codeOut.linkCode</script></if></actions>
         <default-response url="."/>
         <error-response url="."/>
     </transition>
@@ -295,6 +292,10 @@ along with this software (see the LICENSE.md file). If not, see
             const meshWhen = (millis) => (millis ? ec.l10n.format(new Date(Number(millis)), 'MMM d, h:mm a') : L('Not yet'))
             showMesh = !!mesh.enabled
             const radios = Array.from(mesh.radioList || []).map((radio) => radio.name + (radio.fingerprint ? ' (' + radio.fingerprint + ')' : ''))
+            // the new code, shown this once (newMeshCode)
+            meshNewCode = ec.web?.sessionAttributes?.remove('newMeshLinkCode') || null
+            meshNewCodeText = ec.resource.expand('Your code is ${code}. Send it from your radio, as a direct message, to the server\'s radio within 15 minutes. It is shown only now.', '',
+                {code: meshNewCode || ''})
             meshCodeText = mesh.codeExpireDate ? ec.resource.expand('A code is in force until ${time}: send it from your radio, as a direct message, to ${radios}. Get a new one if you do not have it.', '',
                 {radios: radios.join(L(' or ')) || L("the server's radio"), time: ec.l10n.format(new Date(Number(mesh.codeExpireDate)), 'h:mm a')})
                 : L("Link your own radio: get a code here and send it from the radio to the server's radio. Its messages then post as you.")
@@ -474,6 +475,10 @@ along with this software (see the LICENSE.md file). If not, see
                     <container-box><box-header title="Mesh"/><box-body>
                         <label type="p" text="${meshCodeText}" style="text-body2"/>
                         <link url="newMeshCode" link-type="hidden-form-link" text="Get a code" icon="sym_o_key"/>
+                        <section name="MeshNewCode" condition="meshNewCode"><widgets>
+                            <section name="MeshNewCodeShown" ai-opt-out="true"><widgets>
+                                <label type="p" text="${meshNewCodeText}" style="text-positive q-mt-sm"/></widgets></section>
+                        </widgets></section>
                         <section name="MeshAddresses" condition="meshAddressList.length"><widgets>
                             <label type="h6" text="Your radios" style="q-mt-md q-mb-none"/>
                             <form-list name="MeshAddressList" list="meshAddressList" skip-form="true" paginate="false">

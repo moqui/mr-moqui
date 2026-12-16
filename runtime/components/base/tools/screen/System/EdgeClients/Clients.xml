@@ -320,7 +320,7 @@ along with this software (see the LICENSE.md file). If not, see
         <section name="NewCode" condition="newCode"><widgets>
             <container-box type="success"><box-header title="Pairing code"/><box-body>
                 <label type="p" text="Enter it on the local node now, with this node's address. It pairs one node, once, until ${newCodeExpire}. It is shown only this once; make another if you lose it."/>
-                <label type="pre" text="${newCode}" style="text-h6"/>
+                <section name="NewCodeShown" ai-opt-out="true"><widgets><label type="pre" text="${newCode}" style="text-h6"/></widgets></section>
             </box-body></container-box>
         </widgets></section>
 

@@ -182,7 +182,7 @@ along with this software (see the LICENSE.md file). If not, see
             <section name="NewPairingCode" condition="newPairing"><widgets>
                 <container-box type="success"><box-header title="Pairing code"/><box-body>
                     <label type="p" text="Enter it on the instance with this manager's address and link key fingerprint (pair#Manager). It pairs this instance, once, within ${newPairing.expiresMinutes} minutes. It is shown only this once; make another if you lose it."/>
-                    <label type="pre" text="${newPairing.code}" style="text-h6"/>
+                    <section name="NewPairingCodeShown" ai-opt-out="true"><widgets><label type="pre" text="${newPairing.code}" style="text-h6"/></widgets></section>
                     <label type="div" text="Manager: ${newPairing.managerUrl || '(manage@link-url is not set: give the address the instance reaches this server at)'}"/>
                     <label type="div" text="Manager link key: ${newPairing.managerFingerprint}"/>
                 </box-body></container-box>
