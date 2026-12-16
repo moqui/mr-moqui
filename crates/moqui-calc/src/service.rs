@@ -31,7 +31,7 @@ use std::collections::BTreeMap;
 
 use base64::Engine;
 use moqui_core::context::{Error, ExecutionContext};
-use moqui_core::entity::EntityFacade;
+use moqui_core::entity::{fence, EntityFacade};
 use moqui_core::extension::RustServiceFn;
 use moqui_core::rust_service;
 use moqui_core::service::call::{sync_checked, CallOptions};
@@ -922,6 +922,10 @@ fn open_document_with(parameters: &BTreeMap<String, Value>, facade: &EntityFacad
             }
             rooms.drop_room(&id);
         }
+        // the rows of a sim's overlay would be in the room the document's other readers join
+        if facade.sim_active() {
+            fence::check_live(&[("roomId", &id), ("definitionId", &definition_id)])?;
+        }
         match together::opening_seq(facade, &definition_id, &user_id, version) {
             Ok(seq) => Some((id, seq)),
             Err(err) => return refused(err.message()),
@@ -1051,7 +1055,11 @@ fn refresh_calc_document(parameters: &BTreeMap<String, Value>, facade: &EntityFa
         }
         return refused(ROOM_GONE);
     }
-    let sheets = moqui_lib::sync::lock(&room).data_sheets.clone();
+    let sheets = {
+        let held = moqui_lib::sync::lock(&room);
+        held.check_live()?;
+        held.data_sheets.clone()
+    };
     // read with the room unlocked: a viewport of it is still answered meanwhile
     let rows = match read_sheets(facade, &sheets, &access, true) {
         Ok(rows) => rows,
@@ -1141,6 +1149,8 @@ fn save_calc_document(parameters: &BTreeMap<String, Value>, facade: &EntityFacad
     let group = text(parameters, "userGroupId");
     let note = text(parameters, "note");
     let mut room = moqui_lib::sync::lock(&shared_room);
+    // the room is marked saved, so a sim, which keeps no version, would leave it wrong
+    room.check_live()?;
     let title = Some(text(parameters, "title"))
         .filter(|title| !title.is_empty())
         .unwrap_or_else(|| room.title.clone());
@@ -1256,6 +1266,7 @@ fn revert_calc_document(parameters: &BTreeMap<String, Value>, facade: &EntityFac
     };
     let (definition_id, version) = {
         let held = moqui_lib::sync::lock(&room);
+        held.check_live()?;
         match held.definition_id.clone().filter(|_| held.shared) {
             Some(id) => (id, held.version),
             None => return refused("Only a saved document has changes to discard"),
@@ -1323,8 +1334,11 @@ fn add_charts(model: &mut moqui_core::workbook::ironcalc::base::Model<'static>, 
 /// `close#CalcDocument`: drop the caller's room.
 fn close_calc_document(parameters: &BTreeMap<String, Value>, _facade: &EntityFacade) -> Out {
     let user_id = moqui_core::user::current_user_id().ok().flatten().unwrap_or_default();
+    let room_id = text(parameters, "roomId");
+    // a scratch room's edits are lost with it, so a tool that changes the document does not close it either
+    fence::check_effect(fence::Effect::Live, &format!("roomId {room_id}"))?;
     if let Some(rooms) = ExecutionContext::with_current(|ec| Rooms::of(ec.factory())) {
-        rooms.close(&user_id, &text(parameters, "roomId"));
+        rooms.close(&user_id, &room_id);
     }
     Ok(BTreeMap::new())
 }

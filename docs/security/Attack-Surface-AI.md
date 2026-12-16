@@ -113,10 +113,18 @@ It refuses, each time it is tried and whatever caught the error before:
 - an HTTP call, SFTP, a git fetch, mail (sent, polled or synced), a print, a notification, an async call, a job, and the rules
   run at a transaction's commit. A call to a model provider goes out, and a read tool's call to its own remote server;
 - a program of the host, a terminal's input, a command on an instance's host;
+- a change of a document people have open, which is in the server's memory before it is a write: a co-edited page or board
+  (`moqui_collab`), a sheet (`moqui-calc`), also one not saved yet;
 - a service written in Rust that acts outside the database: its definition says how (`outside-effect`), and it is refused
   whole before any of it runs. These are the component, conf, instance, deploy, listener, certificate, load, local model,
   telephony, terminal and backup kinds of service. A test (`crates/moqui-host/tests/it/fence_services.rs`) reads every
   definition and fails for a new one that neither reads only, nor says so, nor is in its list; that list was made by name, and from the code where a name left a doubt.
+
+**One document.** `fence::enter_document` is a fence for a tool that changes one document: it refuses what the read fence
+does, but the live changes of the document it names, and the writes of that document's own save where the code that saves it
+says so (`fence::own_save`: `moqui_collab::save`, an edit of a sheet that is a saved document, and `save#Definition` of a
+dashboard, panel or sheet that is there, with its sharing unchanged). In that stretch a resource write, a notice and an async call
+of the save's own go on; mail, calls to other servers, SQL and programs do not. Inside another fence it is that fence.
 
 What it does not hold: the server's caches and other memory that no one else sees, temporary files of a read (a page's PDF, a
 media probe), and work a thread of its own does that was not handed over by an async call. `fence::lift` takes it off for a

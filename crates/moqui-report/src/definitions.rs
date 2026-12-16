@@ -568,6 +568,15 @@ fn save_definition_as(ec: &ExecutionContext, definition: &Json, note: &str, owne
             ));
         }
     }
+    // the fence of a tool that changes this document lets the save of it through, but not a new document, a change of who
+    // it is shared with, or what acts by itself or decides what others read (an alert, a dataset)
+    let _own = previous
+        .as_ref()
+        .filter(|previous| {
+            matches!(kind, "dashboard" | "panel" | "calcgrid")
+                && text(previous, "userGroupId", "") == text(definition, "userGroupId", "")
+        })
+        .and_then(|_| moqui_core::entity::fence::own_save(&[("definitionId", id)]));
     let mut body = definition.get("body").cloned().unwrap_or_else(|| json!({}));
     // an alias of a telemetry index or of a business dataset's document needs the source's own grant (alias.rs)
     if kind == "dataset" {
@@ -1121,3 +1130,7 @@ mod tests {
         assert_eq!(body["muteTimingRefs"], json!(["import-weekend"]));
     }
 }
+
+#[cfg(test)]
+#[path = "definitions_fence_tests.rs"]
+mod fence_tests;

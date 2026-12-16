@@ -26,7 +26,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use moqui_core::context::{Error, ExecutionContextFactory};
-use moqui_core::entity::EntityFacade;
+use moqui_core::entity::{fence, EntityFacade};
 use moqui_core::workbook::ironcalc::base::expressions::types::Area;
 use moqui_lib::sync::lock;
 use serde_json::{json, Value as Json};
@@ -164,6 +164,9 @@ pub struct Edited {
 /// An error when nothing was written: the log refused, the room could not follow it ([`REOPEN`]: the caller drops it),
 /// or there was nothing to undo or redo. A refusal part way is [`Edited::refused`], with the edits before it written.
 pub fn edit(facade: &EntityFacade, room: &mut Room, user_id: &str, ops: &[Json]) -> Result<Edited, Error> {
+    // before the room is changed: the log's rows are written after
+    room.check_live()?;
+    let _own = fence::own_save(&room.live_names());
     let definition_id = room
         .definition_id
         .clone()

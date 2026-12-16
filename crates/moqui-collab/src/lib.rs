@@ -69,7 +69,7 @@ use yrs::updates::encoder::Encode;
 use yrs::{Doc, ReadTxn, StateVector, Transact, Update};
 
 use moqui_core::context::{Error, ExecutionContext};
-use moqui_core::entity::Condition;
+use moqui_core::entity::{fence, Condition};
 use moqui_core::service::call::{sync_checked, CallOptions};
 
 const COLLAB_DOCUMENT: &str = "moqui.resource.CollabDocument";
@@ -314,6 +314,16 @@ fn wiki_page_id(key: &str) -> Result<&str, Refusal> {
                     .all(|ch| ch.is_ascii_alphanumeric() || ch == '_' || ch == '-' || ch == '.')
         })
         .ok_or_else(|| Refusal::new(404, format!("{key} is not a document that is co-edited")))
+}
+
+/// Refuse a change of an open document where nothing may be changed (an agent's read, a preview): it is in memory, so no
+/// entity write would refuse it. A tool that changes one document changes that one.
+pub(crate) fn check_live(key: &str) -> Result<(), Refusal> {
+    let name = match wiki_page_id(key) {
+        Ok(page_id) => ("wikiPageId", page_id),
+        Err(_) => ("documentKey", key),
+    };
+    fence::check_live(&[name]).map_err(|refused| Refusal::new(403, refused.message()))
 }
 
 /// The user's access to the page.
@@ -978,6 +988,7 @@ fn user_name(user_id: &str) -> String {
 
 /// An update from an editor of the document; refused when the user did not join it or may not change it.
 pub fn apply(key: &str, user_id: &str, update: &[u8]) -> Result<(), Refusal> {
+    check_live(key)?;
     if text::is_key(key) {
         return text::apply(key, user_id, update);
     }
@@ -1056,6 +1067,7 @@ pub fn append(key: &str, user_id: &str, markdown: &str) -> Result<bool, Refusal>
     if !access(page_id, user_id)?.can_edit {
         return Err(Refusal::new(403, "you may not change this page"));
     }
+    check_live(key)?;
     let mut room = lock(&room);
     if room.closed || !matches!(room.target.codec, Codec::Markdown) {
         return Ok(false);
@@ -1604,6 +1616,9 @@ fn save_room(key: &str, room: &Mutex<Room>, user_id: &str, note: Option<&str>) -
 /// none when nothing changed.
 pub fn save(key: &str, note: Option<&str>) -> Result<Option<String>, Refusal> {
     let page_id = wiki_page_id(key)?;
+    // the room is marked saved, so a sim, which keeps no version, would leave it wrong
+    check_live(key)?;
+    let _own = fence::own_save(&[("wikiPageId", page_id)]);
     let user_id = moqui_core::user::current_user_id()
         .ok()
         .flatten()

@@ -33,6 +33,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use moqui_core::context::{Error, ExecutionContextFactory};
+use moqui_core::entity::fence;
 use moqui_core::workbook::ironcalc::base::expressions::types::Area;
 use moqui_core::workbook::ironcalc::base::{Model, UserModel};
 use moqui_core::workbook::parse_area;
@@ -576,13 +577,32 @@ impl Room {
     ///
     /// # Errors
     ///
-    /// Returns the first edit's refusal; the edits before it are applied (and are undone together).
+    /// Returns the first edit's refusal; the edits before it are applied (and are undone together). Fenced
+    /// ([`Self::check_live`]) nothing is applied.
     pub fn edit(&mut self, user_id: &str, ops: &[Json]) -> Result<(), Error> {
+        self.check_live()?;
         self.rules_passed = 0;
         self.model.pause_evaluation();
         let result = self.edit_own(user_id, ops);
         self.evaluate();
         result
+    }
+
+    /// The names of its document for the write fence: the room's, and its saved document's.
+    pub fn live_names(&self) -> Vec<(&'static str, &str)> {
+        let mut names = vec![("roomId", self.id.as_str())];
+        names.extend(self.definition_id.as_deref().map(|id| ("definitionId", id)));
+        names
+    }
+
+    /// Refuse a change of the open document where nothing may be changed (an agent's read, a preview): the room is in
+    /// memory, so no entity write would refuse it.
+    ///
+    /// # Errors
+    ///
+    /// The fence's refusal.
+    pub fn check_live(&self) -> Result<(), Error> {
+        fence::check_live(&self.live_names()).map_err(Error::from)
     }
 
     fn edit_own(&mut self, user_id: &str, ops: &[Json]) -> Result<(), Error> {

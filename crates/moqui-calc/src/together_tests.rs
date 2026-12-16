@@ -569,3 +569,52 @@ fn a_place_is_four_numbers() {
         serde_json::json!({"row": 2, "column": 3, "width": 4, "height": 5})
     );
 }
+
+/// A sheet's edit is in memory first: an agent's read and a preview change neither a saved document's room nor one not
+/// saved yet, and a tool of the document changes that one alone.
+#[test]
+fn a_fence_refuses_an_edit_before_the_room_is_changed() {
+    let (_ctx, facade) = log_context();
+    let rooms = Rooms::default();
+    let shared = scope_room(&rooms, "ann", "west", orders(&[10.0], "West"));
+    let scratch = scope_room(&rooms, "otto", "east", orders(&[10.0], "East"));
+    {
+        let mut scratch = lock(&scratch);
+        scratch.shared = false;
+        scratch.definition_id = None;
+    }
+    let names = |room: &SharedRoom| {
+        let room = lock(room);
+        room.live_names()
+            .into_iter()
+            .map(|(field, id)| (field, id.to_string()))
+            .collect::<Vec<_>>()
+    };
+    let (shared_names, scratch_names) = (names(&shared), names(&scratch));
+    assert_eq!((shared_names.len(), scratch_names.len()), (2, 1));
+    let add = [json!({"op": "addSheet"})];
+    let sheets = |room: &SharedRoom| lock(room).model().workbook.worksheets.len();
+    for guard in [fence::enter as fn(&'static str) -> fence::FenceGuard, fence::enter_sim] {
+        let guard = guard("a test");
+        for refused in [
+            edit(&facade, &mut lock(&shared), "ann", &add).err().unwrap(),
+            lock(&scratch).edit("otto", &add).unwrap_err(),
+        ] {
+            assert!(fence::is_fence_error(&moqui_lib::error::Error::new(refused.message())));
+        }
+        assert_eq!(guard.violations().len(), 2);
+    }
+    for (field, id) in &shared_names {
+        let tool = fence::enter_document("sheet_edit", fence::Document::new(*field, id));
+        edit(&facade, &mut lock(&shared), "ann", &add).unwrap();
+        assert_eq!(tool.violations(), vec![], "its log is written too");
+        assert!(lock(&scratch).edit("otto", &add).is_err(), "another document");
+    }
+    assert_eq!((sheets(&shared), sheets(&scratch)), (3, 1));
+    let _tool = fence::enter_document(
+        "sheet_edit",
+        fence::Document::new(scratch_names[0].0, &scratch_names[0].1),
+    );
+    lock(&scratch).edit("otto", &add).unwrap();
+    assert_eq!(sheets(&scratch), 2);
+}
