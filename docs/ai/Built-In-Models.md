@@ -497,7 +497,9 @@ one shared load). A session's runtime holds every load
 its script made until the runtime is dropped, so a script may keep the layers it built and drop the state dict: what
 the layers use stays the cache's one copy, and another session's `load` of the same files finds it (a load of files
 since changed takes the old one's place). A load is freed when the runtime of the last session holding it is dropped
-(idle unload, unload, shutdown, a failed reset or load), and the memory returns.
+(idle unload, unload, shutdown, a failed reset or load), and the memory returns: the session's thread waits for the
+GPUs as it ends, since CUDA's driver keeps freed memory in its pool, taken by every reading, until the GPU is next
+waited for. An unload answers, and a load in an unloaded model's place begins, once that is done.
 
 The session's interface is messages: open (model, mode, options), a request, chunks back and the response on the
 request's own channel, and stop. The options given at open are every call's defaults under its own. A pending request

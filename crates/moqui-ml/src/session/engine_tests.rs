@@ -555,6 +555,89 @@ fn cuda_refuses_a_load_past_the_free_memory() {
     drop(filler);
 }
 
+/// An unloaded model's CUDA memory is the driver's again when `unload` answers, not kept in its pool (which admission and
+/// Qwen4's plan read as taken, so that the next load was refused), with another model still loaded: opt-in, as the one
+/// above, `session::engine::tests::cuda_gives_back_an_unloaded_models_memory`.
+#[test]
+#[ignore = "reads a CUDA GPU's free memory, which other tests move; run alone with MOQUI_ML_TEST_DEVICE=cuda"]
+fn cuda_gives_back_an_unloaded_models_memory() {
+    let device = crate::testdata::test_device();
+    if !device.is_cuda() {
+        eprintln!("not a CUDA device: passed over");
+        return;
+    }
+    let free = || {
+        device::gpu_memory(&device)
+            .and_then(|m| m.available_bytes)
+            .expect("cuMemGetInfo answers")
+    };
+    let scratch = crate::store::scratch::Scratch::new("cuda-unload");
+    // a GiB at f32, and what a call gives of it
+    let script = scratch.write(
+        "gib.js",
+        b"({load() { return ec.ml.ones([256, 1024, 1024]) }, reset() {},
+            embed(m, t) { return t.map(() => new Float32Array([m.narrow(0, 0, 1).mean().item()])) }})",
+    );
+    scratch.write("gib/config.json", b"{}");
+    let spec = |id: &str| ModelSpec {
+        id: id.to_string(),
+        mode: Mode::Embed,
+        script: script.clone(),
+        script_sha256: None,
+        settings: serde_json::json!({}),
+        dir: scratch.path().join("gib"),
+        files: vec!["config.json".to_string()],
+        file_sha256: Vec::new(),
+        file_loads: Vec::new(),
+        need: need(GIB, 1 << 20),
+        dtype: None,
+        device: None,
+        lib_roots: Vec::new(),
+    };
+    let engine = Engine::new(
+        EngineConfig {
+            device: DeviceKind::Cuda(0),
+            threads: 2,
+            // the cap on what a script's tensors take
+            heap_floor_mb: 2048,
+            ..EngineConfig::default()
+        },
+        EngineHooks::default(),
+    );
+    let ask = |session: &Session| {
+        let request = Request::Embed {
+            texts: vec!["a".to_string()],
+            kind: crate::session::EmbedKind::Query,
+        };
+        match session.call(request) {
+            Ok(Response::Embeddings(vectors)) => assert_eq!(vectors, [[1.0]]),
+            other => panic!("{other:?}"),
+        }
+    };
+    let before = free();
+    let stays = engine.open(&spec("stays"), "a", serde_json::json!({})).expect("opens");
+    let goes = engine.open(&spec("goes"), "a", serde_json::json!({})).expect("opens");
+    ask(&stays);
+    ask(&goes);
+    let both = free();
+    assert!(both + 2 * GIB <= before, "{before} free before, {both} with two loaded");
+    drop(goes);
+    while engine.unload("goes") == 0 {
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    let one = free();
+    assert!(
+        one >= both + GIB,
+        "{both} free with two loaded, {one} with one unloaded"
+    );
+    ask(&stays);
+    drop(stays);
+    while engine.unload("stays") == 0 {
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    assert!(free() >= one + GIB, "{one} free with one loaded, {} with none", free());
+}
+
 /// On candle's Metal, admission reads the working set left (`recommendedMaxWorkingSetSize` less what the device has
 /// allocated, plans/archive/ML-Helper.md H-6): a GiB taken shows in it, and a model whose header claims more than is left
 /// is refused with the GPU's numbers rather than failing in the load. Opt-in, as the CUDA one (another test's
