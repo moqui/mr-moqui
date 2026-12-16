@@ -248,6 +248,7 @@ fn bed(name: &str) -> Bed {
         format!(
             r#"<screen require-authentication="false"><subscreens>
                 <subscreens-item name="Thing" location="{}"/>
+                <subscreens-item name="Board" location="component://boards/screen/Board.xml"/>
             </subscreens><widgets><subscreens-active/></widgets></screen>"#,
             dir.join("Thing.xml").display()
         ),
@@ -259,6 +260,16 @@ fn bed(name: &str) -> Bed {
             <widgets><label text="Thing"/></widgets></screen>"#,
     )
     .unwrap();
+    std::fs::create_dir_all(dir.join("boards/screen")).unwrap();
+    std::fs::write(
+        dir.join("boards/screen/Board.xml"),
+        r#"<screen require-authentication="false"><parameter name="wikiPageId"/>
+            <agent-tool name="board_read" authz-action="view"><actions><script>return {shapes: 2}</script></actions></agent-tool>
+            <agent-tool name="board_draw" document="wikiPageId"><in-parameters><parameter name="wikiPageId"/></in-parameters>
+                <actions><script>return {drew: wikiPageId}</script></actions></agent-tool>
+            <widgets><label text="Board"/></widgets></screen>"#,
+    )
+    .unwrap();
     let conf = format!(
         r#"<moqui-conf>
             <webapp-list><webapp name="webroot"><root-screen host=".*" location="{root}"/></webapp></webapp-list>
@@ -268,10 +279,17 @@ fn bed(name: &str) -> Bed {
         </moqui-conf>"#,
         root = dir.join("Root.xml").display()
     );
-    let ctx = ExecutionContextFactory::test_context_in(
+    let ctx = ExecutionContextFactory::test_context_with_components(
         &conf,
         moqui_core::service::ServicePools::idle(),
         moqui_core::context::framework_dir(),
+        vec![moqui_core::context::ComponentInfo {
+            name: "boards".to_string(),
+            version: String::new(),
+            location: dir.join("boards"),
+            depends_on: Vec::new(),
+            purposes: Vec::new(),
+        }],
     );
     let facade = moqui_core::testing::open();
     ctx.factory().set_entity(facade.clone());
@@ -661,4 +679,48 @@ fn a_read_only_grant_has_no_present() {
     assert!(looked.is_err(), "a read-only grant does not run present");
     assert!(stage().commands.is_empty());
     moqui_core::user::logout().unwrap();
+}
+
+/// `run_tool` is listed beside `screen` and runs the tools of the page it names: a read at once with no run; a write asks
+/// each time, since no conversation is there to allow the document for; and for a client that cannot show the link, not at
+/// all.
+#[test]
+fn a_screens_tools_run_on_the_page_named_and_each_write_asks() {
+    let _serial = SERIAL.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let bed = bed("screen-tools");
+    let _entered = bed.ctx.enter();
+    let key = ready(&bed, HOST);
+    let names = listed(&bed, &key);
+    assert!(
+        names.contains(&"screen".to_string()) && names.contains(&"run_tool".to_string()),
+        "{names:?}"
+    );
+    let run = |name: &str, caps: Json| {
+        let arguments = json!({"name": name, "screen": "/Board?wikiPageId=P1"});
+        rpc(
+            &bed,
+            &key,
+            "tools/call",
+            json!({"name": "run_tool", "arguments": arguments, "_meta": meta(caps)}),
+        )
+    };
+    let (_, read) = run("board_read", url_caps());
+    assert!(text(&read).contains(r#""result":{"shapes":2}"#), "{read}");
+    let (status, _) = run("board_draw", json!({}));
+    assert_eq!(status, 400);
+    let facade = bed.factory.entity().unwrap();
+    let count = |entity: &str| facade.find(entity).unwrap().disable_authz().count().unwrap();
+    assert_eq!(count("moqui.agent.AgentApproval"), 0);
+    for asked in 1..=2 {
+        let (_, draw) = run("board_draw", url_caps());
+        assert_eq!(draw["result"]["resultType"], "input_required", "{draw}");
+        let approval = draw["result"]["_meta"]["org.moqui/approval"]["approvalId"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        let decider = moqui_llm::approval::load(&facade, &approval).unwrap().unwrap();
+        assert!(decider.to_json()["document"]["once"] == json!(true), "{draw}");
+        assert_eq!(count("moqui.agent.AgentApproval"), asked);
+    }
+    assert_eq!(count("moqui.agent.AgentDocumentGrant"), 0);
 }

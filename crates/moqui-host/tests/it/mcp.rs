@@ -586,7 +586,9 @@ fn the_mcp_server_over_http_on_postgres() {
         "prompts need the MCP permissions too"
     );
 
-    assert!(!names.iter().any(|name| name == "run_tool"), "{names:?}");
+    // run_tool runs the tools of a screen, so it goes with `screen`
+    let has = |wanted: &str| names.iter().any(|name| name == wanted);
+    assert_eq!(has("run_tool"), has("screen"), "{names:?}");
 
     // screen goes on in its session, which only its user may name
     if names.iter().any(|name| name == "screen") {

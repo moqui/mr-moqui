@@ -268,6 +268,9 @@ fn document_fault(
         .or_else(|| node.first_named("service-call"))?;
     let mut acts = Acts::default();
     acts.read(&body);
+    if let Some(take_back) = node.first_named("take-back") {
+        acts.read(&take_back);
+    }
     if let Some(why) = acts.acting() {
         return Some(Fault::Is(why));
     }

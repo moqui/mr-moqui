@@ -518,6 +518,11 @@ fn a_screens_agent_tools_are_checked() {
             r#"document="wikiPageId""#,
             r#"<service-call name="devtest.Acts.draw#Board"/>"#,
         ),
+        tool(
+            "t",
+            r#"document="wikiPageId" readers="devtest.Acts.draw#Board""#,
+            &format!("{parameters}<take-back><script>return inverse.ids</script></take-back>{actions}"),
+        ),
         include("shared_tool", "Shared"),
         include("shared_document", "Shared"),
         // what asks each time may delete and send
@@ -560,6 +565,21 @@ fn a_screens_agent_tools_are_checked() {
             ),
             "agent-tool.document",
             "only reads",
+        ),
+        (
+            tool("t", r#"readers="devtest.Acts.draw#Board""#, actions),
+            "agent-tool.definition",
+            "readers is for a document",
+        ),
+        (
+            tool("t", r#"authz-action="view""#, &format!("<take-back/>{actions}")),
+            "agent-tool.definition",
+            "has nothing to take back",
+        ),
+        (
+            on_page("<take-back><script>value.delete()</script></take-back><actions/>"),
+            "agent-tool.document",
+            "it deletes",
         ),
         (
             on_page("<actions><script>value.delete()</script></actions>"),

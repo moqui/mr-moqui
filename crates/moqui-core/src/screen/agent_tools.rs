@@ -31,7 +31,11 @@
 //! then change is refused, and so is a page's, so what was checked is what runs.
 //!
 //! A rollback takes back what a tool wrote to the database. It does not take back a change of an open document, so the
-//! error of a call that made one says so ([`fence::live_changes`]).
+//! error of a call that made one says so ([`fence::live_changes`], [`RunError::stays`]).
+//!
+//! A tool with a `take-back` may answer an `inverse`, which is kept apart from its answer; [`take_back`] runs the script
+//! with it, as the same call. Within a call and within its taking back, a change of an open document is Assist's own
+//! ([`editor_key`]), so the user's undo never takes back Assist's work, nor the reverse.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
@@ -41,7 +45,7 @@ use moqui_lib::node::MNode;
 use moqui_lib::object::{is_empty, to_plain_string, Value};
 
 use super::definition::{Actions, Authentication, ScreenDef, Source};
-use super::gate::{OriginGuard, RenderOrigin};
+use super::gate::{self, OriginGuard, RenderOrigin};
 use super::render::{self, ActiveGuard, Frames, RenderState};
 use super::url::ScreenUrlInfo;
 use super::ScreenFacade;
@@ -102,6 +106,8 @@ pub struct AgentTool {
     pub description: String,
     /// The parameter with the id of the one document it changes.
     pub document: Option<String>,
+    /// The service that tells who sees that document (`org.moqui.agent.AgentServices.get#DocumentReaders`).
+    pub readers: Option<String>,
     /// The single service of one with a `service-call`.
     pub service: Option<String>,
     authz_action: Option<String>,
@@ -110,6 +116,8 @@ pub struct AgentTool {
     /// Its script; None calls the service with the tool's parameters.
     actions: Option<Actions>,
     preview: Option<Actions>,
+    /// Undoes a call by the `inverse` it answered.
+    take_back: Option<Actions>,
 }
 
 impl AgentTool {
@@ -131,10 +139,18 @@ impl AgentTool {
         self.preview.is_some()
     }
 
+    pub fn has_take_back(&self) -> bool {
+        self.take_back.is_some()
+    }
+
     /// The tool `node` defines, for the screen at `location`, or what is wrong with it: [`Self::read`], its scripts parsed.
     fn of(node: &MNode, location: &str) -> Result<Self, String> {
         let tool = Self::read(node, location)?;
-        for (actions, part) in [(tool.actions.as_ref(), ""), (tool.preview.as_ref(), " preview")] {
+        for (actions, part) in [
+            (tool.actions.as_ref(), ""),
+            (tool.preview.as_ref(), " preview"),
+            (tool.take_back.as_ref(), " take-back"),
+        ] {
             if let Some(actions) = actions {
                 script::check_actions(&actions.xml)
                     .map_err(|err| format!("agent-tool {}{part}: {}", tool.name, err.message()))?;
@@ -220,7 +236,8 @@ impl AgentTool {
             )),
             (parameters, _) => parameters,
         };
-        Ok(Self {
+        let take_back = node.first_named("take-back").map(|part| actions_of(part.children()));
+        let tool = Self {
             title: set("title").unwrap_or_else(|| name.replace('_', " ")),
             description: node
                 .first_named("description")
@@ -228,13 +245,34 @@ impl AgentTool {
                 .map(|text| text.split_whitespace().collect::<Vec<_>>().join(" "))
                 .unwrap_or_default(),
             document: set("document"),
+            readers: set("readers"),
             authz_action,
             service,
             parameters,
             actions,
             preview,
+            take_back,
             name,
-        })
+        };
+        if tool.readers.is_some() && tool.document.is_none() {
+            return Err(format!("agent-tool {}: readers is for a document", tool.name));
+        }
+        if tool.take_back.is_some() {
+            if tool.read_only() {
+                return Err(format!(
+                    "agent-tool {}: one that only reads has nothing to take back",
+                    tool.name
+                ));
+            }
+            let own = tool.parameters.as_ref();
+            if own.is_some_and(|def| def.in_params.iter().any(|param| param.name == INVERSE)) {
+                return Err(format!(
+                    "agent-tool {}: a parameter is named {INVERSE}, which its take-back has the call's under",
+                    tool.name
+                ));
+            }
+        }
+        Ok(tool)
     }
 
     /// The names of its parameters: its own, or its service's.
@@ -286,6 +324,9 @@ fn size_of(name: &str, title: &str, description: &str, schema: &Value) -> usize 
 
 /// The context name the results of a service tool with an in-map are left under, for its script to return.
 const ANSWER: &str = "agentToolAnswer";
+
+/// The key of a tool's answer, and the name in its `take-back`, of what undoes the call.
+const INVERSE: &str = "inverse";
 
 /// What a screen definition has for agents.
 #[derive(Debug, Default)]
@@ -454,8 +495,12 @@ pub struct ScreenTool {
     pub read_only: bool,
     /// The parameter with the id of the one document it changes, which it is held to when it runs.
     pub document: Option<String>,
+    /// The service that tells who sees that document.
+    pub readers: Option<String>,
     /// It can say what a call would change ([`preview`]).
     pub has_preview: bool,
+    /// A call of it that answered an inverse can be undone ([`take_back`]).
+    pub has_take_back: bool,
     /// The single service of one with a `service-call`.
     pub service: Option<String>,
     /// The JSON schema of what a call gives: without the parameters the page has a value for or the screen sets.
@@ -494,9 +539,14 @@ pub struct CheckedCall {
     pub tool: ScreenTool,
     /// What was given, converted as the parameters say, without what is not a parameter.
     pub arguments: BTreeMap<String, Value>,
+    /// The names of the arguments that the call did not give: the parameters' defaults, which the screen may replace.
+    pub defaults: BTreeSet<String>,
     /// What the tool takes from the page: its parameters that the page has a value for, which the call cannot give. With
     /// the arguments it is what the user is asked about.
     pub page_values: BTreeMap<String, Value>,
+    /// The page's values of the parameters that the path's screens set as they run: each stands, or is replaced by the
+    /// screen's, which is not known before the call runs.
+    pub replaceable: BTreeMap<String, Value>,
     /// The document it changes: its parameter and the id there.
     pub document: Option<Document>,
 }
@@ -506,9 +556,49 @@ pub struct CheckedCall {
 pub struct ToolAnswer {
     /// What its script returned, or its service's results.
     pub value: Value,
+    /// What undoes the call ([`take_back`]): the `inverse` of the answer of a tool with a `take-back`, which is not in
+    /// `value`.
+    pub inverse: Option<Value>,
     /// The messages it left for the user.
     pub messages: Vec<String>,
 }
+
+/// Why a call did not run, or failed.
+#[derive(Debug)]
+pub struct RunError {
+    pub error: Error,
+    /// What it changed stays though it failed (saved before the failure, or made in an open document), as the message
+    /// says: the same call again may make the change twice.
+    pub stays: bool,
+}
+
+impl From<Error> for RunError {
+    fn from(error: Error) -> Self {
+        Self { error, stays: false }
+    }
+}
+
+impl std::ops::Deref for RunError {
+    type Target = Error;
+
+    fn deref(&self) -> &Error {
+        &self.error
+    }
+}
+
+/// Whose a change of an open document is, for the document's log and its undo: `assist:<user_id>` within a tool an agent
+/// called and within its taking back, else the user's own.
+#[must_use]
+pub fn editor_key(user_id: &str) -> String {
+    if gate::rendering_for_agent() {
+        format!("{ASSIST_EDITOR}{user_id}")
+    } else {
+        user_id.to_string()
+    }
+}
+
+/// How the editor key of an agent's changes starts; the user's id is the rest.
+pub const ASSIST_EDITOR: &str = "assist:";
 
 /// What the screen at `path` under `root` offers agents on a page with the parameters `page` (none: as from elsewhere),
 /// of what the current user may run. Empty for a screen that offers nothing.
@@ -571,10 +661,33 @@ pub fn check(factory: &Arc<ExecutionContextFactory>, call: &ToolCall<'_>) -> Res
 /// # Errors
 ///
 /// As [`check`]; and what the always-actions, the authorization, the tool or its fence refused.
-pub fn run(factory: &Arc<ExecutionContextFactory>, call: &ToolCall<'_>) -> Result<ToolAnswer, Error> {
+pub fn run(factory: &Arc<ExecutionContextFactory>, call: &ToolCall<'_>) -> Result<ToolAnswer, RunError> {
     let info = target(factory, call.root, call.path)?;
     let checked = Checked::of(&info, call)?;
-    perform(factory, &info, call, &checked, checked.tool.actions.as_ref(), false)
+    perform(factory, &info, call, &checked, Part::Call)
+}
+
+/// Undo a call that ran, by the `inverse` it answered: the tool's `take-back`, checked, authorized and held to its document
+/// as the call was. What someone changed since is the script's to leave out, and to say in a message.
+///
+/// # Errors
+///
+/// As [`run`]; and `ErrorKind::NotFound` for a tool with no `take-back`.
+pub fn take_back(
+    factory: &Arc<ExecutionContextFactory>,
+    call: &ToolCall<'_>,
+    inverse: &Value,
+) -> Result<ToolAnswer, RunError> {
+    let info = target(factory, call.root, call.path)?;
+    let checked = Checked::of(&info, call)?;
+    if checked.tool.take_back.is_none() {
+        return Err(Error::of_kind(
+            ErrorKind::NotFound,
+            format!("the tool {} takes nothing back", call.tool),
+        )
+        .into());
+    }
+    perform(factory, &info, call, &checked, Part::TakeBack(inverse))
 }
 
 /// What a call would change, as the tool's `preview` says, in the read fence; None for a tool without one.
@@ -585,10 +698,12 @@ pub fn run(factory: &Arc<ExecutionContextFactory>, call: &ToolCall<'_>) -> Resul
 pub fn preview(factory: &Arc<ExecutionContextFactory>, call: &ToolCall<'_>) -> Result<Option<ToolAnswer>, Error> {
     let info = target(factory, call.root, call.path)?;
     let checked = Checked::of(&info, call)?;
-    let Some(actions) = &checked.tool.preview else {
+    if checked.tool.preview.is_none() {
         return Ok(None);
-    };
-    perform(factory, &info, call, &checked, Some(actions), true).map(Some)
+    }
+    perform(factory, &info, call, &checked, Part::Preview)
+        .map(Some)
+        .map_err(|failed| failed.error)
 }
 
 /// The screen at `path`, which the user may reach as a request would.
@@ -708,7 +823,9 @@ impl Shape {
                 authz_action: tool.authz_action(),
                 read_only: tool.read_only(),
                 document: tool.document.clone(),
+                readers: tool.readers.clone(),
                 has_preview: tool.has_preview(),
+                has_take_back: tool.has_take_back(),
                 service: tool.service.clone(),
                 input_schema,
             },
@@ -749,38 +866,68 @@ impl Shape {
     }
 }
 
-/// [`Shape::misshapen`] of one parameter, at `path`, and of those nested in it.
+/// [`Shape::misshapen`] of one parameter, at `path`, and of those nested in it. A list or a map given as its text is not
+/// looked into by a service's check, which passes it on or splits it at its commas.
 fn misshapen(param: &ParamDef, value: &Value, path: &str) -> Option<String> {
-    const ONE: [&str; 13] = [
-        "String",
-        "Integer",
-        "Long",
-        "Short",
-        "BigInteger",
-        "Float",
-        "Double",
-        "BigDecimal",
-        "Boolean",
-        "Date",
-        "Time",
-        "Timestamp",
-        "Character",
+    const ONE: [&str; 18] = [
+        "string",
+        "charsequence",
+        "character",
+        "char",
+        "integer",
+        "int",
+        "long",
+        "short",
+        "byte",
+        "biginteger",
+        "float",
+        "double",
+        "bigdecimal",
+        "number",
+        "boolean",
+        "date",
+        "time",
+        "timestamp",
     ];
-    if ONE.contains(&param.java_type.rsplit('.').next().unwrap_or_default()) {
+    const MAPS: [&str; 4] = ["map", "hashmap", "linkedhashmap", "treemap"];
+    const LISTS: [&str; 7] = [
+        "list",
+        "arraylist",
+        "collection",
+        "set",
+        "hashset",
+        "treeset",
+        "linkedhashset",
+    ];
+    let kind = param
+        .java_type
+        .rsplit('.')
+        .next()
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    let kind = kind.as_str();
+    // a parameter with no type is a String
+    if kind.is_empty() || ONE.contains(&kind) {
         return many(value).then(|| one_value(path));
     }
     match value {
         // a List's first nested parameter is its item
-        Value::List(items) => {
+        Value::List(items) if !MAPS.contains(&kind) => {
             let item = param.children.first()?;
             items
                 .iter()
                 .find_map(|value| misshapen(item, value, &format!("an item of {path}")))
         }
-        Value::Map(map) => param
+        Value::Map(map) if !LISTS.contains(&kind) => param
             .children
             .iter()
             .find_map(|child| misshapen(child, map.get(&child.name)?, &format!("{path}.{}", child.name))),
+        _ if is_empty(value) => None,
+        _ if MAPS.contains(&kind) => Some(format!("{path} takes an object, not a list, a value or its text")),
+        Value::Map(_) => Some(format!("{path} takes a list, not an object")),
+        Value::String(text) if LISTS.contains(&kind) && text.trim_start().starts_with(['[', '{']) => {
+            Some(format!("{path} takes a list, not its text"))
+        }
         _ => None,
     }
 }
@@ -798,8 +945,6 @@ struct Checked {
     tool: AgentTool,
     call: CheckedCall,
     shape: Shape,
-    /// The names of the arguments that the call did not give: the parameters' defaults.
-    defaulted: BTreeSet<String>,
     /// The page's parameters, with the arguments.
     page: BTreeMap<String, Value>,
 }
@@ -826,6 +971,19 @@ impl Checked {
         let mut page = page_parameters(info, call.page);
         let shape = Shape::of(info, tool, &page)?;
         for (name, value) in call.arguments {
+            if shape.declared_names.contains(name) && shape.pinned.contains(name) {
+                let shown = page.get(name).filter(|shown| !is_empty(shown));
+                if shown.is_some_and(|shown| same(shown, value)) {
+                    continue;
+                }
+                let page = shown.map_or_else(String::new, |shown| {
+                    format!(" (the page has {})", to_plain_string(shown))
+                });
+                return Err(Error::of_kind(
+                    ErrorKind::Validation,
+                    format!("{name} is set by the screen itself{page}: leave it out"),
+                ));
+            }
             let shown = page
                 .get(name)
                 .filter(|shown| !is_empty(shown) && !shape.pinned.contains(name));
@@ -852,17 +1010,17 @@ impl Checked {
             return Err(Error::of_kind(ErrorKind::Validation, fault));
         }
         let arguments = shape.given.clean(&given)?;
-        let defaulted = arguments
+        let defaults = arguments
             .iter()
             .filter(|(name, value)| !is_empty(value) && given.get(*name).is_none_or(is_empty))
             .map(|(name, _)| name.clone())
             .collect();
-        let page_values: BTreeMap<String, Value> = shape
+        let (replaceable, page_values): (BTreeMap<String, Value>, BTreeMap<String, Value>) = shape
             .declared_names
-            .difference(&shape.pinned)
+            .iter()
             .filter_map(|name| page.get(name).map(|value| (name.clone(), value.clone())))
             .filter(|(_, value)| !is_empty(value))
-            .collect();
+            .partition(|(name, _)| shape.pinned.contains(name));
         page.extend(arguments.iter().map(|(name, value)| (name.clone(), value.clone())));
         let document = match &tool.document {
             Some(field) if !tool.read_only() => {
@@ -886,11 +1044,12 @@ impl Checked {
             call: CheckedCall {
                 tool: shape.offered.clone(),
                 arguments,
+                defaults,
                 page_values,
+                replaceable,
                 document,
             },
             shape,
-            defaulted,
             page,
         })
     }
@@ -930,27 +1089,34 @@ impl Drop for OwnErrors {
     }
 }
 
+/// Which of a tool's scripts runs.
+#[derive(Clone, Copy)]
+enum Part<'a> {
+    Call,
+    Preview,
+    TakeBack(&'a Value),
+}
+
 fn perform(
     factory: &Arc<ExecutionContextFactory>,
     info: &Arc<ScreenUrlInfo>,
     call: &ToolCall<'_>,
     checked: &Checked,
-    actions: Option<&Actions>,
-    preview: bool,
-) -> Result<ToolAnswer, Error> {
+    part: Part<'_>,
+) -> Result<ToolAnswer, RunError> {
     let Checked {
         tool,
         call: checked,
         shape,
-        defaulted,
         page,
     } = checked;
-    let label = format!(
-        "the {} {} of {}",
-        if preview { "preview of" } else { "tool" },
-        tool.name,
-        call.path
-    );
+    let (actions, what) = match part {
+        Part::Call => (tool.actions.as_ref(), "tool"),
+        Part::Preview => (tool.preview.as_ref(), "preview of"),
+        Part::TakeBack(_) => (tool.take_back.as_ref(), "take-back of"),
+    };
+    let preview = matches!(part, Part::Preview);
+    let label = format!("the {what} {} of {}", tool.name, call.path);
     refuse_in_transaction(&label)?;
     let _origin = OriginGuard::install(call.origin.clone(), true);
     let errors = OwnErrors::begin();
@@ -1016,7 +1182,7 @@ fn perform(
                 script::set_context_name(&parameter.name, value)?;
             }
         }
-        let parameters = tool_parameters(shape, checked, defaulted)?;
+        let parameters = tool_parameters(shape, checked)?;
         if let Some(document) = &checked.document {
             let now = parameters.get(&document.field).map(to_plain_string).unwrap_or_default();
             if now != document.id {
@@ -1025,6 +1191,9 @@ fn perform(
         }
         for name in &shape.declared_names {
             script::set_context_name(name, parameters.get(name).cloned().unwrap_or(Value::Null))?;
+        }
+        if let Part::TakeBack(inverse) = part {
+            script::set_context_name(INVERSE, inverse.clone())?;
         }
         drop(around);
         let value = match (actions, &tool.service) {
@@ -1045,20 +1214,29 @@ fn perform(
     let saved = ran.is_ok() && to_commit.get() && !only_reads;
     // and what a hook of the commit tried
     let value = ran.and_then(|value| errors.left().or_else(refused).map_or(Ok(value), Err));
-    let value = value.map_err(|error| {
+    let mut value = value.map_err(|error| {
         let stays = if saved {
             "What the call changed was saved before this"
         } else if fence::live_changes() != live_before {
             "The open document was changed before this"
         } else {
-            return error;
+            return RunError::from(error);
         };
         let message = format!(
             "{}\n{stays}, and that stays: read it before you try again.",
             error.message()
         );
-        error.with_message(message)
+        RunError {
+            error: error.with_message(message),
+            stays: true,
+        }
     })?;
+    let inverse = match &mut value {
+        Value::Map(map) if tool.has_take_back() && matches!(part, Part::Call) => {
+            map.shift_remove(INVERSE).filter(|inverse| !is_empty(inverse))
+        }
+        _ => None,
+    };
     let messages = ExecutionContext::with_current(|ec| {
         ec.message()
             .messages()
@@ -1067,7 +1245,11 @@ fn perform(
             .unwrap_or_default()
     })
     .unwrap_or_default();
-    Ok(ToolAnswer { value, messages })
+    Ok(ToolAnswer {
+        value,
+        inverse,
+        messages,
+    })
 }
 
 /// Refuse a run inside a transaction in place: it would not commit at the run's end, and its hooks, which the run's
@@ -1088,21 +1270,23 @@ fn refuse_in_transaction(label: &str) -> Result<(), Error> {
 /// The tool's parameters as it runs, read after the always-actions: what was given, an empty value too, and the page's
 /// values, neither of which they may have changed; and the screen's own values of the others, which also win over a
 /// default. One with none of these is not there.
-fn tool_parameters(
-    shape: &Shape,
-    checked: &CheckedCall,
-    defaulted: &BTreeSet<String>,
-) -> Result<BTreeMap<String, Value>, Error> {
+fn tool_parameters(shape: &Shape, checked: &CheckedCall) -> Result<BTreeMap<String, Value>, Error> {
     let mut parameters = BTreeMap::new();
     for name in &shape.declared_names {
         let now = script::context_value(name).filter(|value| !is_empty(value));
-        let shown = checked.arguments.get(name).filter(|_| !defaulted.contains(name));
+        let shown = checked.arguments.get(name).filter(|_| !checked.defaults.contains(name));
         let value = match shown.or_else(|| checked.page_values.get(name)) {
             Some(shown) => {
                 let kept = match &now {
                     Some(now) => same(shown, now),
                     None => is_empty(shown),
                 };
+                if !kept && is_empty(shown) {
+                    return Err(Error::of_kind(
+                        ErrorKind::Validation,
+                        format!("the screen sets {name} itself, so it cannot be given empty: leave it out"),
+                    ));
+                }
                 if !kept {
                     return Err(changed_by_screen(name));
                 }

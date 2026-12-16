@@ -480,7 +480,7 @@ pub(super) fn approval_card(row: &EntityValue, tool: Option<&str>, can_preview: 
     let mut card = view.to_json();
     card["tool"] = json!(tool);
     // a tool call's write (another system's, a canvas Mutation) has no sim preview
-    card["canPreview"] = json!(can_preview && view.target_kind.in_sim());
+    card["canPreview"] = json!(can_preview && view.can_preview());
     card
 }
 
@@ -806,6 +806,14 @@ pub(super) fn conversation(caller: &Caller, params: &Params) -> Answer {
                 if allowed.contains(&id) {
                     compact["allowedOnce"] = json!(true);
                 }
+                // a screen tool's call that failed after its change was made, and whether one can be taken back
+                if card["result"]["stays"] == json!(true) {
+                    compact["stays"] = json!(true);
+                }
+                let call = text_of(approval_row, "toolCallId").and_then(|id| calls.get(&id));
+                if let Some(state) = call.and_then(crate::tools::screen_tool::take_back_state) {
+                    compact["takeBack"] = json!(state);
+                }
                 decided.insert(id, compact);
             }
         }
@@ -947,6 +955,8 @@ pub(super) fn conversation(caller: &Caller, params: &Params) -> Answer {
         "openPlans": crate::tools::plan::open_of_conversation(facade, &conversation_id),
         "context": context_meter(caller, &run_ids, text_of(&row, "agentId").as_deref()),
         "memory": memory_gate(caller, &conversation_id),
+        // the documents the agent may change here without asking
+        "grants": quietly(|| approval::grant::listed(facade, &conversation_id, &caller.user_id))?,
         "follow": {
             "clientId": follow_client,
             "contextVersion": int_of(&row, "contextVersion").unwrap_or(0),

@@ -1328,14 +1328,17 @@ interface MoquiAgentTool {
     /** The parameter with the id of the one document it changes. */
     document: string | null;
     hasPreview: boolean;
+    /** A call of it can be undone (`take-back`). */
+    hasTakeBack: boolean;
     /** The JSON schema of what a call gives, without the parameters the page has. */
     inputSchema: Record<string, unknown>;
 }
 /** In a spec (`moqui test`): what the screen at a path from the webroot, its query the page's parameters, offers agents. */
 declare function agentTools(path: string): {
     location: string; title: string; skill: { text: string; skill: string | null } | null; tools: MoquiAgentTool[]; size: number };
-/** In a spec: the answer of a screen's tool for agents run as the current user, or with `preview` what it would change. */
-declare function agentTool(path: string, name: string, parameters?: MoquiMap | null, options?: { preview?: boolean }): unknown;
+/** In a spec: the answer of a screen's tool for agents run as the current user, or with `preview` what it would change;
+ * with `inverse` {value, inverse, messages}, and with `takeBack` the call undone by that inverse. */
+declare function agentTool(path: string, name: string, parameters?: MoquiMap | null, options?: { preview?: boolean; inverse?: boolean; takeBack?: unknown }): unknown;
 
 /** `ec.transaction`: the transaction of the default entity group, as Java's `TransactionFacade`. */
 interface MoquiTransactionFacade {

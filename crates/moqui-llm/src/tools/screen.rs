@@ -506,6 +506,7 @@ fn approval_request(answer: &ScreenAnswer, write: &PendingWrite) -> ApprovalRequ
             label: change.label.clone(),
             current: change.original.clone(),
             proposed: change.proposed.clone(),
+            ..ChangeRow::default()
         })
         .collect();
     let screen_title = answer.title.rsplit(" ▸ ").next().unwrap_or_default().trim().to_string();
@@ -546,6 +547,7 @@ fn approval_request(answer: &ScreenAnswer, write: &PendingWrite) -> ApprovalRequ
         plan_allows: None,
         asks: None,
         facts: json!({"screen": write.path, "transition": transition, "service": write.held.get("service")}),
+        document: None,
     }
 }
 
@@ -1049,6 +1051,7 @@ mod tests {
                 label: "Description".to_string(),
                 current: "Old".to_string(),
                 proposed: "New".to_string(),
+                ..ChangeRow::default()
             }]
         );
         assert_eq!(request.args["argsHash"], "h", "the held request is what runs");

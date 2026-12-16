@@ -188,6 +188,9 @@ Every result has `resultType` and `_meta["io.modelcontextprotocol/serverInfo"]`.
 
 - the read tools `data`, `discover`, `screen` (when the host has screen sessions), `search` and `skill`, as the registry has them
   for the `mcp` surface, whose one capability is `approval.link` (no `screen.follow`, no `write_ui`, no `ask`);
+- `run_tool`, wherever `screen` is: it runs the [tools a screen defines](Assist.md#screen-tools) on the page its `screen`
+  names (`/apps/...?id=1`), a read at once, while each write waits for approval, since an MCP call has no conversation to
+  allow a document in;
 - on a dev instance with the dev-aide loaded, for a caller with a Dev AIDE permission (`DEV_AIDE_VIEW`,
   `DEV_AIDE_EXTEND` or `DEV_AIDE`), the dev tools a component registers for MCP (`ToolSpec.mcp`, the `dev.aide`
   capability): `artifact` (find, describe, refs of one reference type or prefix with `refType`, at, and `trace`: the

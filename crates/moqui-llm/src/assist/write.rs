@@ -431,6 +431,9 @@ pub(super) fn turn(caller: &Caller, params: &Params) -> Answer {
     if let Some(web) = web {
         tail.push_str(&web);
     }
+    if let Some(id) = &conversation_id {
+        tail.push_str(&taken_back(caller, id));
+    }
     let request = StartRequest {
         user_id: caller.user_id.clone(),
         agent_id: agent.agent_id.clone(),
@@ -470,6 +473,24 @@ pub(super) fn turn(caller: &Caller, params: &Params) -> Answer {
         super::files::bind(caller, &attachments, &started.conversation_id);
     }
     turn_answer(caller, &started)
+}
+
+/// What the agent is told when its user took back calls since their last message; empty when there are none, or when
+/// that could not be read.
+fn taken_back(caller: &Caller, conversation_id: &str) -> String {
+    let calls = quietly(|| crate::tools::screen_tool::taken_back_since(&caller.facade, conversation_id));
+    match calls {
+        Ok(calls) if calls.is_empty() => String::new(),
+        Ok(calls) => format!(
+            "\n<taken-back>\nThe user took back what these calls changed: {}. Read it again before you build on it.\n\
+             </taken-back>",
+            calls.join("; ")
+        ),
+        Err(error) => {
+            tracing::error!("what was taken back in conversation {conversation_id} could not be read: {error}");
+            String::new()
+        }
+    }
 }
 
 /// The most text of a web page a turn takes, in bytes (plans/archive/Autofill-Tools.md §3.11).
@@ -771,6 +792,9 @@ fn set_status(caller: &Caller, conversation_id: &str, status: &str) -> Result<()
                 row.set("statusId", Value::string(status));
                 row.update(facade)?;
             }
+            if status == ARCHIVED {
+                approval::grant::end(facade, conversation_id, &caller.user_id, None)?;
+            }
             Ok(())
         })
     })?;
@@ -971,6 +995,64 @@ pub(super) fn preview(caller: &Caller, params: &Params) -> Answer {
     let preview = approval::preview::preview_approval(&caller.factory, &approval_id, &caller.user_id)
         .map_err(|error| decide_error(error, "approval", &approval_id))?;
     Ok(json!({"approvalId": approval_id, "preview": preview}))
+}
+
+/// `GET grants`: the documents the agent may change in `conversationId` without asking
+/// ([`approval::grant`]). `POST grants` with `end` (a `grantId`, or `all`) ends them first. `{"grants": [{"grantId", "title",
+/// "field", "id", "grantedDate"}]}`.
+pub(super) fn grants(caller: &Caller, params: &Params) -> Answer {
+    let conversation_id = params.required("conversationId")?;
+    caller.conversation(&conversation_id)?;
+    let facade = &caller.facade;
+    if let Some(which) = params.text("end") {
+        let one = (which != "all").then_some(which.as_str());
+        let ended = quietly(|| {
+            in_tx(facade, || {
+                approval::grant::end(facade, &conversation_id, &caller.user_id, one)
+            })
+        })?;
+        if ended == 0 && one.is_some() {
+            return Err(DrawerError::not_found("grant", &which));
+        }
+        super::canvas::signal(
+            caller,
+            &json!({"conversationId": conversation_id, "event": "grants.changed"}),
+        );
+    }
+    let grants = quietly(|| approval::grant::listed(facade, &conversation_id, &caller.user_id))?;
+    Ok(json!({"grants": grants}))
+}
+
+/// `POST takeBack`: undo the call `toolCallId` of a screen's tool, once, as its user ([`crate::tools::screen_tool::take_back`]).
+/// Decided as an approval is, never by an agent. `{"toolCallId", "approvalId", "status", "messages"}`: what the tool says it
+/// left as it is, since someone changed it.
+pub(super) fn take_back(caller: &Caller, params: &Params) -> Answer {
+    use crate::tools::screen_tool::{self, TakeBackError};
+    let tool_call_id = params.required("toolCallId")?;
+    let decider = drawer_decider(params)?;
+    let taken = approval::suspended(&caller.facade, || {
+        Ok(screen_tool::take_back(
+            &caller.factory,
+            &caller.facade,
+            decider.user_id(),
+            &tool_call_id,
+        ))
+    })
+    .map_err(|error| decide_error(error, "tool call", &tool_call_id))?;
+    let (view, messages) = taken.map_err(|error| match error {
+        TakeBackError::NotFound => DrawerError::not_found("tool call", &tool_call_id),
+        TakeBackError::Refused(why) => DrawerError::conflict(why),
+        TakeBackError::Failed(why) => DrawerError::new(500, "failed", why),
+    })?;
+    super::canvas::signal(
+        caller,
+        &json!({"runId": view.run_id, "approvalId": view.approval_id, "toolCallId": tool_call_id,
+            "event": "approval.takenBack"}),
+    );
+    Ok(
+        json!({"toolCallId": tool_call_id, "approvalId": view.approval_id, "status": view.status.as_str(),
+        "messages": messages}),
+    )
 }
 
 /// `POST answer`: the user's answer to the question a run of theirs waits on (an `ask` question or form, or the

@@ -26,7 +26,7 @@ use super::{ApprovalStatus, ApprovalView, TargetKind, APPROVAL};
 /// The screen path or service a write's lesson is kept on; a tool or a file has none.
 pub(crate) fn anchor_of(view: &ApprovalView) -> Option<crate::memory::Anchor> {
     match view.target_kind {
-        TargetKind::Screen => view
+        TargetKind::Screen | TargetKind::ScreenTool => view
             .args
             .get("path")
             .and_then(Json::as_str)
@@ -77,7 +77,11 @@ fn changed_arguments(failed: &Json, done: &Json) -> Vec<String> {
 /// The lesson of a write that failed and then worked: what the failure said and which arguments changed.
 #[must_use]
 pub(crate) fn wording(failed: &ApprovalView, done: &ApprovalView) -> String {
-    let changed = changed_arguments(&failed.args, &done.args);
+    let given = |view: &ApprovalView| match view.target_kind {
+        TargetKind::ScreenTool => view.args["arguments"].clone(),
+        _ => view.args.clone(),
+    };
+    let changed = changed_arguments(&given(failed), &given(done));
     let fix = if changed.is_empty() {
         "it worked when tried again".to_string()
     } else {
@@ -113,6 +117,12 @@ pub(crate) fn after_success(
         .iter()
         .map(ApprovalView::of)
         .filter(|view| view.approval_id != done.approval_id && view.target_kind == done.target_kind)
+        // one whose change stayed though it failed teaches nothing of how to make it
+        .filter(|view| {
+            view.result
+                .as_ref()
+                .is_none_or(|result| result["stays"] != Json::Bool(true))
+        })
         .find(|view| anchor_of(view).as_ref() == Some(&anchor));
     let Some(earlier) = earlier else {
         return Ok(None);
