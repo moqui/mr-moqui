@@ -152,6 +152,8 @@ pub struct TestArgs {
     pub serve: Option<std::net::SocketAddr>,
     /// `--ready-file path`: with `--serve`, the server's URL is written here once it listens.
     pub ready_file: Option<PathBuf>,
+    /// `--with-parent`: end when standard input closes, which the process that started this one holds.
+    pub with_parent: bool,
 }
 
 pub fn parse_test_args(args: &[String]) -> Result<TestArgs, Error> {
@@ -186,6 +188,7 @@ pub fn parse_test_args(args: &[String]) -> Result<TestArgs, Error> {
         skills: false,
         serve: None,
         ready_file: None,
+        with_parent: false,
     };
     let mut iter = args.iter().peekable();
     while let Some(arg) = iter.next() {
@@ -268,6 +271,7 @@ pub fn parse_test_args(args: &[String]) -> Result<TestArgs, Error> {
                 parsed.baseline_file = option.split_once('=').map(|(_, path)| PathBuf::from(path));
             }
             "--ready-file" => parsed.ready_file = Some(PathBuf::from(value("--ready-file")?)),
+            "--with-parent" => parsed.with_parent = true,
             "--serve" => {
                 // The address is optional: the next argument when it is one, so a component name after --serve stays
                 // a component.
@@ -732,6 +736,21 @@ pub(crate) fn drop_served_fixtures(components: &mut [TestComponent]) -> Vec<Stri
     left_out
 }
 
+/// Call `ended` once standard input closes, on a thread of its own: the process that started this one holds its other end,
+/// so it closes also when that one was killed (`--with-parent`).
+pub(crate) fn when_parent_is_gone(ended: impl FnOnce() + Send + 'static) {
+    let watched = std::thread::Builder::new()
+        .name("moqui-test-parent".to_string())
+        .spawn(move || {
+            let mut buffer = [0_u8; 64];
+            while std::io::Read::read(&mut std::io::stdin(), &mut buffer).is_ok_and(|read| read > 0) {}
+            ended();
+        });
+    if let Err(err) = watched {
+        tracing::error!("Standard input is not watched, so the run goes on when its server ends: {err}");
+    }
+}
+
 /// Run `moqui test`. An error when any feature or spec phase failed, so the exit status is 1.
 pub fn dispatch_test(args: &[String]) -> Result<(), Error> {
     let args = parse_test_args(args)?;
@@ -743,6 +762,14 @@ pub fn dispatch_test(args: &[String]) -> Result<(), Error> {
         _ => tracing::Level::WARN,
     };
     crate::logging::install_with_console(Some(console));
+    if args.with_parent {
+        when_parent_is_gone(|| {
+            #[cfg(feature = "embedded-postgres")]
+            interrupt::interrupted(143);
+            #[cfg(not(feature = "embedded-postgres"))]
+            std::process::exit(143);
+        });
+    }
     let (runtime, framework) = crate::runtime_framework_dirs();
     if !args.compare.is_empty() {
         #[cfg(all(feature = "llm", feature = "embedded-postgres"))]

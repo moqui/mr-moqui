@@ -587,6 +587,7 @@ Options:
                                   Not with --db none. A component named with no specs is there to
                                   load.
   --ready-file path               With --serve: write the server's URL here once it listens.
+  --with-parent                   End when standard input closes (a process that starts the run holds it).
   --coverage                      After the run, list the services of each component's service/*.xml
                                   files that no spec called, with the total.
   --coverage-report file          Write that report to the file, with the call counts, and print only
@@ -716,6 +717,8 @@ Options:
                                   runtime/tmp/test-client/<yyyyMMdd-HHmmss>-<pid>, or
                                   test-client-out/<run> without a runtime.
   --wait seconds                  Poll until the server answers, for a server started in the background.
+  --with-parent                   End when standard input closes, with the --out directory removed (a process that
+                                  starts the run holds it).
   --timeout seconds               What waitUntil, a WebSocket receive and a browser action wait by
                                   default (10).
   --chromium path                 The browser, else screen-facade/pdf@chromium-path, else runtime/chromium (./moq

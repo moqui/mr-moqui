@@ -1393,6 +1393,7 @@ binary.
 | `--junit dir` | `TEST-<component>.<Spec>.xml` per spec |
 | `--serve [address]` | When the specs pass, serve the scratch database on the address (`127.0.0.1:0`, a free port, by default; or a port alone) until Ctrl-C, SIGTERM, or the end of standard input when it is a pipe; then remove the scratch runtime unless `--keep`. With `--db existing` it serves the runtime's own database, for a runtime whose cluster was put in place beforehand (a copy of a loaded, stopped cluster in `db/embedded` starts in a fraction of a second, where a load or `--db snapshot` restore takes seconds to minutes); with no specs to run (each component named has none) the server starts at once, with no test factory booted before it. Not with `--db none`. For client specs ([JS-Test-Client](dev/JS-Test-Client.md#--serve)) or a person |
 | `--ready-file path` | With `--serve`: write the server's URL here once it listens |
+| `--with-parent` | End when standard input closes, for a process that starts the run and holds its other end (Dev Assist's `run_specs`) |
 | `--coverage`, `--coverage-report file` | The services of the components' `service/*.xml` that no spec called, with the total; the report adds call counts |
 | `--log-level level` | Console level, `warn` by default. Everything goes to `runtime/log/moqui.log`, whose path the run prints |
 

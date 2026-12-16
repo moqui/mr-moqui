@@ -711,7 +711,8 @@ Its tools ([Assist, Development tools](../ai/Assist.md#development-tools)):
   and writes nothing; else the files as saved. The agent looks at a screen whose layout it changed before it says it is done,
   and the pictures show in the step. The server's own browser opens the page as you under a read fence, with what may not go
   to AI covered, so it needs a model that reads images and what [Assist, Screenshots](../ai/Assist.md#screenshots) says. It
-  works in Plan and is never judged. It shows neither an open dialog nor what you typed.
+  works in Plan and is never judged. A proposal that does not parse or compile comes back with its problems, and one whose page
+  would call a service that acts outside the database as it is drawn is refused with its name. It shows neither an open dialog nor what you typed.
 - **`try_service`** runs a service in the sim, as it is saved, as a change set of yours defines it, or as files it
   names.
 - **`run_specs`** runs a component's regression specs (`test/`, not acceptance, load or agent specs; at most
@@ -720,8 +721,8 @@ Its tools ([Assist, Development tools](../ai/Assist.md#development-tools)):
   `moqui test-client <component> --serve --spec ...` does, in a browser against a server of its own; the picture of a page
   that a feature failed on goes with the answer (four at most) and shows in the step, with what the page said beside the
   failure. A dev instance only; one run on the server at a
-  time, stopped at five minutes or when the agent's run is, with its server, database and browser; the server's
-  `moqui_conf__` settings are left out of the child's environment.
+  time, stopped at five minutes or when the agent's run is, with its server, database and browser, as it is when this server
+  ends; the server's `moqui_conf__` settings are left out of the child's environment.
 - `vcs` (git reads and writes, each write an approval; a site extender's push is Publish, whose `activities` name the
   activities its commit delivers as `Activity:` lines, checked as Publish's own picker's are) and **`hosting`**: a
   connected group server's merge requests, review threads, checks, a job's log and failed tests, and an issue, as

@@ -70,6 +70,7 @@ polls until it answers, for CI that starts the server in the background. Any fai
 | `--junit dir` | `TEST-<component>.client.<Spec>.xml` per spec. Files a case attaches are `[[ATTACHMENT\|path]]` lines in its `system-out`, after its load table |
 | `--out dir` | Where saved bodies, screenshots, PDFs, failure files, load results and `--serve` logs go. The default is `runtime/tmp/test-client/<yyyyMMdd-HHmmss>-<pid>`, or `test-client-out/<run>` in the working directory without a runtime. The run prints it at the end when anything was written |
 | `--wait seconds` | Poll until the server answers |
+| `--with-parent` | End when standard input closes, and remove the `--out` directory: for a process that starts the run and reads its files (Dev Assist's `run_specs`) |
 | `--timeout seconds` | What `waitUntil`, a raw request, a WebSocket connect and receive, and a browser action wait by default. 10 |
 | `--chromium path` | The browser, else `screen-facade/pdf@chromium-path`, else `runtime/chromium` (`./moq chromium-download`), else an installed Chromium, then Google Chrome or Microsoft Edge (on the PATH or where the OS installs them) |
 | `--headed` | A visible browser, for debugging |

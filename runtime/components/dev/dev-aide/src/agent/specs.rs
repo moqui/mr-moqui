@@ -181,6 +181,8 @@ fn command_of(component: &str, names: &[String], feature: Option<&str>, client: 
             .map_err(|err| ToolError::new("no_binary", format!("This server's executable: {err}")))?,
     );
     command.arg(if client { "test-client" } else { "test" }).arg(component);
+    // it ends with this server, however that ends: the server holds the other end of its standard input (run_child)
+    command.arg("--with-parent");
     for name in names {
         command.arg("--spec").arg(name);
     }
@@ -476,7 +478,7 @@ fn read_lines(pipe: impl Read, last: &Mutex<String>) -> String {
 }
 
 /// Run `command` to its end, `limit` or `canceled`: its stdout, then its stderr. While it runs `show` gets the
-/// newest line of either, as often as it is looked at.
+/// newest line of either, as often as it is looked at. Its standard input is a pipe that closes when this process ends.
 fn run_child(
     mut command: Command,
     limit: Duration,
@@ -484,7 +486,7 @@ fn run_child(
     mut show: impl FnMut(&str),
 ) -> Result<(String, Ended), ToolError> {
     let mut child = command
-        .stdin(Stdio::null())
+        .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()

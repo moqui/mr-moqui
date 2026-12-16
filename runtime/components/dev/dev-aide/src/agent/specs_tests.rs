@@ -181,6 +181,18 @@ fn a_run_stopped_with_the_agents_run_ends_its_child() {
     assert!(output.contains("out") && output.contains("err"), "{output}");
 }
 
+/// A child reads the end of its standard input when this process is gone, so that it ends too (`--with-parent`).
+#[cfg(unix)]
+#[test]
+fn a_childs_standard_input_is_open_while_this_process_runs() {
+    let mut command = Command::new("sh");
+    command.args(["-c", "timeout 0.6 cat; [ $? = 124 ] && echo open"]);
+    let (output, _) = run_child(command, TIMEOUT, || false, |_| ()).unwrap();
+    assert!(output.contains("open"), "{output}");
+    let command = command_of("example", &["A".to_string()], None, true).unwrap();
+    assert!(command.get_args().any(|arg| arg == "--with-parent"));
+}
+
 /// What a child prints is seen while it runs, not only at its end: it waits for the file made when its line came.
 #[cfg(unix)]
 #[test]
