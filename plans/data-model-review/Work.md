@@ -282,6 +282,32 @@ Preserve S3's default refusal and explicit production policy exception. Capture 
 release and start override. Recheck policy, contributor, revision and evidence at action time (R14).
 Exercise a new requirement while a release waits and a requester who also has supervisory permission.
 
+`SmithyRunApproval` (and `SmithyMergeRequest`'s run and bot confirmations) stays outside the model: it authorizes a
+pipeline run by a site's roles, not an organization's approval of a document ([Marketing and public, M5](Marketing-Public.md)).
+
+**As built (December 16).** Each form is an `ApprovalKind` with its hook. Production's are
+`work/ProductionApprovals.js` (`ProductionServices.answer#ApprovalKind`), whose per-kind facts come from the module of the
+form (its `approvalKinds`); work's are `work/WorkApprovals.js` (`WorkApprovalServices.answer#ApprovalKind`). The
+requester is never the decider unless the policy allows it. For production that policy is `ProductionPolicy.allowSelfApproval`,
+the kinds' self-approval answer, and S3's code `SELF_APPROVAL_DENIED` stays. Such a decision is marked `isSelfApproved`.
+None of these forms had a Java source table, so no Java import set changed.
+
+| Form | Kind and record | As built |
+|---|---|---|
+| Loss | `WakProductionLoss`, `ProductionLoss` | Asked above the reason's threshold, with whoever recorded it as requester. The loss is applied, and becomes `PlsApproved`, only when the approval is complete. Until then the answer is `WAITING`. A supervisor's own exceptional loss is approved in the same call only with `allowSelfApproval` Y. `requestedByUserId`, `approvedByUserId` and `approvedDate` leave the loss. |
+| Overproduction | `WakOverproduction`, `ProductionQuantityEvent` | `approvalStatusEnumId` stays as the request's lifecycle, moved by the engine's answer, because the reports filter by it. The approved quantity is added to `ProductionRunLine.overApprovedQuantity` once the approval is complete; every step decides the quantity asked (`QUANTITY_CHANGED` refuses another). `overApprovedByUserId`, `overApprovedDate` and the event's approver columns go. |
+| Downtime | `WakDowntime`, `ProductionDowntime` | Asked when a stop over its threshold ends, with the reporter as requester. An approval no longer counts as a change of the stop's `revision`. A correction voids the old row's approval, and the new row asks its own. |
+| Schedule override | `WakScheduleChange`, `ProductionScheduleChange` | The move is applied once the approval is complete. A supervisor's own direct override is approved in one action only with `allowSelfApproval` Y. The change keeps `createdByUserId` and `createdDate`; its requested and decided columns go. |
+| Substitution | `WakSubstitution`, `ProductionChange` | One step. The change keeps `requestedByUserId`, `requestedDate` and `refusalReason`, since a change applied without approval still names its maker. |
+| Amendment | `WakAmendment`, `ProductionChange` | Two default steps from the hook (`defaultSteps`): `METHOD_APPROVE`, then `PRODUCTION_SUPERVISE`. A user holding both gives both in one call. The review columns go. |
+| Staged release | `WakStagedRelease`, the run at `productionRevision` | `requestStaged` asks with the planner as requester. `approveStaged` decides it, or, when none waits, is one action naming who asked (`requestedByUserId`, the caller by default), who must be an active planner of the run's organization (`REQUESTER_INVALID`). The release reads `holds`. `productionStaged*` go. |
+| Start override | `WakStartOverride`, the operation | R40: one action by the supervisor, who names who asked (`requestedByUserId` on `override#ProductionOperationStart`): an active assignee of the operation or the run, whose party is the approval's subject. The supervisor's own override, or one by a supervisor assigned to the operation, is refused unless `allowSelfApproval` is Y, and so is a start by the supervisor who decided it. No request waits: an organization's rule that would leave it waiting refuses it (`APPROVAL_REQUIRED`). The reason and checks stay on the operation, and the start reads them only while the approval holds. |
+| Cost review | `WakCostReview`, the run at `productionRevision` | Asked by `review#ProductionCosts` and decided by a `PRODUCTION_COST_POST` holder. Where `closeApproval` is Y, the close needs it (`REVIEW_REQUIRED`) and `post#CostClose` approves it first; a decision that leaves the review waiting (a second step, a quorum) is kept and the post answers `REVIEW_WAITING`, posting nothing. A return is the engine's return. |
+| Milestone gate | `WakMilestone`, the milestone `WorkEffort` | `WorkEffortApproval` is gone. `MilestoneApprovalFact [approvalId]` keeps the approver asked and the estimate file. `WstApproverParty` stays a setting the hook reads as the default candidate. A manager's entry of the approver's answer is a decision recorded for that party (`recordFor`), never by the requester or a contributor unless self-approval is allowed. The milestone is reached only while its approval holds. |
+| Maintenance procedure | `WakProcedure`, the template root | The authors are `ApprovalContributor` rows, so every author since the last approval is refused, not only the last. `procedureSelfApproval` is the hook's self-approval answer. `WorkEffortProcessPolicy` loses its approver and author columns. |
+| Method release | `WakRoutingRelease` on the routing, `WakBomRelease` on `ProductBom` | `MethodReleaseDecision` names its `approvalId`, and its approver columns go. Every draft edit of a routing or BOM records its author as an `ApprovalContributor`, and the hook counts them from the last release. A requested release refuses its requester. A release with no request is asked by the method itself and decided at once, so an author since the last release is refused unless a rule of the kind allows self-approval. |
+| Allocation | `WakAllocation`, `WorkEffortAllocation` | An approver's own request, or one an approver changed or staffed (a contributor), no longer allocates at once unless a rule of the organization allows self-approval. The request and review columns go. |
+
 ### Operation keys (M6)
 
 | Entity | Field and type | Unique index | How a retry is made safe | Can race |

@@ -109,6 +109,14 @@ Keep the consent check for conflicting current rows (`party/ConsentServices.xml:
 | `SupplierScorecardMeasure` (new) | `[supplierScorecardId, metricEnumId]` | Yes: one measure per metric of an evaluation. | Keep. |
 | `PartySettingTypeRole`, `RoleGroupMember`, `EmplPositionClassPtyClsTp` | two ids | Yes. | Keep. |
 
+Built (December 15): `PartyIdentification [partyIdentificationId]` with `PARTY_ID_TYPE [partyId, partyIdTypeEnumId]`; the
+type is create-only and only the party merge moves a row (with its id). A reader of the identifier of a type (payroll,
+tax forms) takes the open or latest expiring row; `EmploymentFromDetail` no longer joins it. Accounting's
+`store#CustomerIdentification` and Marble's Edit Party change and remove a row by its id, its type and tax check read from
+the stored row; a second identifier of a type is another row. The REST id is `partyIdentificationId`, its change and
+removal through `PartyServices.update#`/`delete#PartyIdentification`, which read the stored party. Java's rows import with
+`java-identifications`.
+
 ### Key names shared with an unrelated entity (K3)
 
 All new entities, so the renames cost nothing in the ETL.

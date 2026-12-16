@@ -98,6 +98,11 @@ and could be split by kind into extensions; the four salary fields are the ones 
 reader and the step's approver alone, `:310-311`), so `EmploymentChangePay [employmentChangeId]` is the one worth
 making under #8. Preserve the narrower access policy.
 
+Built (December 15): `EmploymentChangePay [employmentChangeId]` (`salaryAmount` keeps `ai-opt-out`), written with the change
+in `Employment.js` `createChange`; the apply, `findEmploymentChanges` (a payroll reader of the employer and the step's
+approver alone) and the pay assignments read it, and the `PakPayChange` revision names its stamp. It has no organization of its own: People scopes in service code (D1), so only People's
+services read it, after the change's check.
+
 ## 3. Merges
 
 ### 3.1 Content (M1, Q2)
@@ -647,9 +652,18 @@ Where the build differs from the design above:
   filters, as the folded decision rows had. A request locks its record `FOR NO KEY UPDATE` (a payment that locks its bill
   so does not deadlock with its approval). `record` refuses a decision of no organization. A recorded approval holds
   whatever the rules say now, so a domain records only where no rule applies.
-- **Not built yet.** Recording a decision for another party (`recordedByUserId` with a `decidedByPartyId` not the
-  caller), a scheduled refresh when a decision expires (a reroute or a read evaluates expiry), a screen for
-  `assign#ApprovalStep`, and the warranty, marketing, production and work forms.
+- **The work, production, marketing and warranty forms** are built ([Work, 3](Work.md#approvals-and-decisions-m5-q4),
+  [Marketing and public, M5](Marketing-Public.md), [Request](Request.md)), and with them four engine additions. A domain
+  may name the requester (`request`'s `requestedByUserId`, an active account: R40's supervisor names who asked), and the requester's user is
+  self as well as their party, so a requester with no party is still refused. A hook's `facts` may answer `defaultSteps`,
+  the record's default steps in place of the kind's one (an amendment of a run: a method approver, then a supervisor).
+  A domain that authorized the caller records another party's decision (`decide`'s `recordFor` with `decidedForPartyId`:
+  `decidedByPartyId` the party, `recordedByUserId` the caller, no `decidedByUserId`), for a party the step's role names, the
+  caller not self for the step (the requester, the subject, a contributor) unless the rule allows self-approval;
+  a hook's `approvers` may name such parties (`candidatePartyIds`: a client contact with no account yet). A request
+  superseded by `recordChanged` keeps the domain's reason.
+- **Not built yet.** A scheduled refresh when a decision expires (a reroute or a read evaluates expiry) and a screen for
+  `assign#ApprovalStep`.
 
 ### 3.6 Operation keys (M6)
 

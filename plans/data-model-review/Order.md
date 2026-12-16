@@ -106,6 +106,14 @@ successor inserted since the form loaded.
 | `OrderItem` | `promisedDate`, `promisedQuantity`, `salesOrderId`, `salesOrderItemSeqId` (purchase lines) | None proposed | 9 Mantle and 5 BOSS service files, 4 PASS screens | Stay: read with the line in every purchase list. |
 | `ShipmentPackageRouteSeg` | 61 fields, 51 legacy, including parallel outbound and return groups | `ShipmentPackageLabel` with a sequenced id per issuance | 47 service mentions in the original inventory | Keep routing, package movement and delivery proof on the segment. Retain `ShippingGatewayRequest` per gateway request. |
 
+Built (December 15): `OrderRecurrence [orderId]` (`one-nofk` to the order and the agreement) with the twelve, their audit
+flags kept; `OrderHeaderAndRecurrence` is a base as the worker and Sales read it. `update#OrderRecur` and Shop's base make
+the row; `get#OrderDisplayInfo` answers it as `orderRecurrence`. The extension has no organization of its own (an order is
+filtered by its seller or buyer): outside the order services it is read only through `OrderHeaderAndRecurrence`, whose
+`OrderHeader` member the organization filters bound, so K5's protection is carried by the order's filter. `java-orders`
+writes a row for each Java header with a cadence on the order that keeps the Java id; a base the import splits by seller
+fails its other orders' recurrence for review (`recurrence_seller_split`).
+
 **Label history.** `Shipping.js:710–730,771–790` clears a refunded outbound label before replacement.
 Changing carriers can also detach a return label without a refund. Keep both facts. Link each issuance
 to its segment, direction, carrier, tracking, cost, gateway ids, files and request history. Use M1 for

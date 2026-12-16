@@ -29,6 +29,12 @@ use std::collections::{BTreeMap, BTreeSet};
 
 const HEADER: &str = "mantle.order.OrderHeader";
 const ITEM: &str = "mantle.order.OrderItem";
+/// A recurring base's cadence, last order and auto-invoice, which Java kept on its header: an extension of the order in
+/// MR (plans/Data-Model-Review.md K5, 12 #2), a row for each header with a cadence, on the order that keeps the Java id.
+const RECURRENCE: &str = "mantle.order.OrderRecurrence";
+const RECURRENCE_MAPPING: &str = "order_recurrence";
+/// The recurrence of an order Java's base split into: the lead's is written, another seller's order fails for review.
+const RECURRENCE_SPLIT: &str = "recurrence_seller_split";
 pub(super) fn definitions() -> Vec<(&'static str, Table)> {
     vec![
         ("mantle.order.OrderHeader",table("order_header","order_id",
@@ -686,6 +692,22 @@ pub(super) fn prepare(source: &mut dyn SnapshotSource, limit: usize) -> Result<(
             });
         }
     }
+    for n in 0..width {
+        mappings.push(Mapping {
+            name: if n == 0 {
+                RECURRENCE_MAPPING.into()
+            } else {
+                format!("{RECURRENCE_MAPPING}_seller_{}", n + 1)
+            },
+            entity: RECURRENCE.into(),
+            role: format!("recurrence:{n}"),
+            table: table(
+                "order_header",
+                "order_id",
+                "recur_cron_expression last_ordered_date recur_auto_invoice last_updated_stamp",
+            ),
+        });
+    }
     Ok((mappings, plan))
 }
 fn stamp(row: &mut ValueMap, b: &Book) {
@@ -712,8 +734,40 @@ impl Mapper for Orders {
                 Outcome::Failed("order_unknown")
             });
         };
+        let recurrence = m.role.strip_prefix("recurrence:");
+        // only a base has a recurrence: a header without a cadence has none to lose, even when the order fails
+        if recurrence.is_some() && !source.get("recur_cron_expression").is_some_and(super::shared::is_id) {
+            return Ok(Outcome::Excluded("not_recurring"));
+        }
         if let Some(reason) = order.error {
             return Ok(Outcome::Failed(reason));
+        }
+        if let Some(slot) = recurrence {
+            // it stays with the order that kept the Java id, after its header
+            let slot = slot
+                .parse::<usize>()
+                .map_err(|_| Error::new("Invalid recurrence output slot"))?;
+            if slot > 0 {
+                // a base sold by two sellers: its other sellers' orders are named for review, never left recurring unseen
+                return Ok(if order.books.get(slot).is_some() {
+                    Outcome::Failed(RECURRENCE_SPLIT)
+                } else {
+                    Outcome::Excluded("no_sibling")
+                });
+            }
+            let parent = vec![value(id)];
+            if journal.resolve("order_header", &parent)?.is_none() {
+                return Ok(Outcome::Blocked {
+                    mapping: "order_header".into(),
+                    key: parent,
+                });
+            }
+            let Some(lead) = order.books.first() else {
+                return Ok(Outcome::Excluded("no_sibling"));
+            };
+            let target = value(&lead.id);
+            row.insert("orderId".into(), target.clone());
+            return Ok(Outcome::Write { row, key: vec![target] });
         }
         let slot = m
             .role
@@ -724,6 +778,10 @@ impl Mapper for Orders {
                 let Some(book) = order.books.get(slot) else {
                     return Ok(Outcome::Excluded("no_sibling"));
                 };
+                // the recurrence is the order's OrderRecurrence (RECURRENCE_MAPPING), no longer fields of its header
+                for field in ["recurCronExpression", "lastOrderedDate", "recurAutoInvoice"] {
+                    row.shift_remove(field);
+                }
                 stamp(&mut row, book);
                 if order.books.len() > 1 {
                     row.insert("grandTotal".into(), Value::Decimal(book.total));
@@ -743,9 +801,6 @@ impl Mapper for Orders {
                         "visitId",
                         "billingAccountId",
                         "parentOrderId",
-                        "recurCronExpression",
-                        "recurAutoInvoice",
-                        "lastOrderedDate",
                         "orderName",
                     ] {
                         row.insert(field.into(), Value::Null);

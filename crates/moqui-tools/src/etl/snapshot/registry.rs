@@ -19,9 +19,9 @@ use moqui_lib::error::Error;
 use std::path::Path;
 
 use super::{
-    approvals, audit, classifications, contact_consent, content, events, files, grants, invoices, ledger_config,
-    marketing, notes, orders, owners, party_points, payments, people, periods, prices, proof, rates, sequences,
-    source::SnapshotSource, Mapper, Mapping, Set,
+    approvals, audit, classifications, contact_consent, content, events, files, grants, identifications, invoices,
+    ledger_config, marketing, notes, orders, owners, party_points, payments, people, periods, prices, proof, rates,
+    sequences, source::SnapshotSource, Mapper, Mapping, Set,
 };
 
 /// An option of the command that only some sets take.
@@ -153,7 +153,7 @@ const fn set(name: &'static str, revision: &'static str, covers: &'static str, p
 }
 
 /// In the order to run them: each refers to what the target or a set above it holds.
-pub static SETS: [SetDef; 33] = [
+pub static SETS: [SetDef; 34] = [
     SetDef {
         verify: Some(proof::verify),
         ..set(
@@ -197,6 +197,12 @@ pub static SETS: [SetDef; 33] = [
     set("java-party-points", "java-party-points-1", "party locations", |_| {
         Ok(party_points::prepare().into())
     }),
+    set(
+        "java-identifications",
+        "java-identifications-1",
+        "party, asset and product identifications, a product's other ones among them",
+        |i| Ok(identifications::prepare(i.crypt).into()),
+    ),
     set(
         "java-classifications",
         "java-classifications-3",
@@ -283,8 +289,8 @@ pub static SETS: [SetDef; 33] = [
     ),
     set(
         "java-marketing",
-        "java-marketing-2",
-        "contact lists and their templates, campaigns, segments and tracking visits",
+        "java-marketing-3",
+        "contact lists and their templates, campaigns with their organization, segments and tracking visits",
         |i| Ok(marketing::prepare(i.target).into()),
     ),
     set(
@@ -307,7 +313,7 @@ pub static SETS: [SetDef; 33] = [
     ),
     set(
         "java-orders",
-        "java-orders-5",
+        "java-orders-6",
         "orders by seller, with their parts, items, billing and shipment lines",
         |i| Ok(orders::prepare(i.source, i.page_size)?.into()),
     ),

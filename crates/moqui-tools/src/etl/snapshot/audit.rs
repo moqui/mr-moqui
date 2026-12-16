@@ -53,6 +53,15 @@ pub(super) const MOVED: &[(&str, &[&str])] = &[
     ("java-aliases", &["screen_path_alias"]),
     ("java-party-facts", &["party_badge_scan", "party_dimension"]),
     ("java-party-points", &["party_geo_point"]),
+    (
+        "java-identifications",
+        &[
+            "party_identification",
+            "asset_identification",
+            "product_identification",
+            "product_other_identification",
+        ],
+    ),
     ("java-classifications", &["party_classification_appl"]),
     ("java-party-contacts", &["party_contact_mech"]),
     // the contact consent set reads the same rows into PartyConsent; their audit history keeps java-party-contacts' keys

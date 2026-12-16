@@ -218,7 +218,6 @@
     "boolean-suffix mantle.ledger.transaction.AcctgTransTemplateEntry.debitCreditFlag",
     "boolean-suffix mantle.other.budget.BudgetRevisionImpact.addDeleteFlag",
     "boolean-suffix mantle.party.supplier.SupplierProfile.selfBillingIndicator",
-    "boolean-suffix mantle.product.asset.PhysicalInventory.blindIndicator",
     "boolean-suffix mantle.product.asset.PhysicalInventory.scrapIndicator",
     "boolean-suffix mantle.product.asset.PhysicalInventoryCount.extraIndicator",
     "boolean-suffix mantle.product.quality.InspectionReading.passIndicator",

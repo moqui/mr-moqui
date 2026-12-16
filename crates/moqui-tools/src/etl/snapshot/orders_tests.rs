@@ -71,12 +71,17 @@ fn seller_orders_retain_a_payment_lead_and_their_original_item_keys() {
             "uom" => add(&[("uom_id", "USD"), ("fraction_digits", "2")]),
             "order_header" => {
                 for id in ["bad", "split"] {
-                    add(&[
+                    let mut values = vec![
                         ("order_id", id),
                         ("display_id", "Customer"),
                         ("currency_uom_id", "USD"),
                         ("grand_total", "90"),
-                    ]);
+                    ];
+                    if id == "split" {
+                        // a recurring base, which the import splits by seller; bad, which fails, has no cadence
+                        values.extend([("recur_cron_expression", "0 0 2 * * ?"), ("recur_auto_invoice", "Y")]);
+                    }
+                    add(&values);
                 }
             }
             "order_part" => {
@@ -224,8 +229,39 @@ fn seller_orders_retain_a_payment_lead_and_their_original_item_keys() {
     // the entity rules fill a child's organizations from its order, and the import runs without them
     let children = set.mappings.iter().filter(|m| {
         let name = m.name.as_str();
-        !name.contains("_seller_") && !matches!(name, "order_header" | "shipment_item_source" | "order_content")
+        !name.contains("_seller_")
+            && !matches!(
+                name,
+                "order_header" | "shipment_item_source" | "order_content" | "order_recurrence"
+            )
     });
+    // a header keeps no recurrence: a base's is its OrderRecurrence (K5), on the order that kept the Java id; the other
+    // seller's order of a split base is named for review
+    assert!(header("split").get("recurCronExpression").is_none());
+    assert!(other.get("recurCronExpression").is_none());
+    let recurrence = &sink.rows[&format!(
+        "mantle.order.OrderRecurrence:{}",
+        encode(&[Value::string("split")]).unwrap()
+    )];
+    assert_eq!(recurrence["recurCronExpression"], Value::string("0 0 2 * * ?"));
+    assert_eq!(recurrence["recurAutoInvoice"], Value::string("Y"));
+    // exactly the other seller's order of the one split base is held; bad's header failed, but bad has no cadence
+    let failed = |mapping: &str| -> Vec<(String, String)> {
+        let mut query = j
+            .conn
+            .prepare("SELECT source_key,reason FROM outcome WHERE mapping=?1 AND state='failed'")
+            .unwrap();
+        let rows = query.query_map([mapping], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+        rows.collect::<Result<_, _>>().unwrap()
+    };
+    assert!(failed("order_recurrence").is_empty());
+    assert_eq!(
+        failed("order_recurrence_seller_2"),
+        [(
+            encode(&[Value::string("split")]).unwrap(),
+            "recurrence_seller_split".to_owned()
+        )]
+    );
     for mapping in children {
         let of = |order: &Value| {
             let mut rows = sink.rows.values().filter(|row| {

@@ -23,6 +23,7 @@ mod content;
 mod events;
 mod files;
 mod grants;
+mod identifications;
 mod invoices;
 mod journal;
 mod ledger_config;
