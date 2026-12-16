@@ -816,11 +816,10 @@ const check = (checkKey, title, state, reasonCode, message, extra) =>
     Object.assign({checkKey, title, state, reasonCode, message, subject: "Instance"}, extra || {})
 function readiness(p) {
     if (text(p.providerKey) !== "maps.overture") throw new Error("Unknown Overture readiness check " + text(p.providerKey))
-    if (!ec.user.hasPermission("ADMIN_OVERVIEW_VIEW")) {
-        const error = new Error("PERMISSION_DENIED: ADMIN_OVERVIEW_VIEW is required")
-        error.reason = "PERMISSION_DENIED"
-        throw error
-    }
+    if (!ec.user.hasPermission("ADMIN_OVERVIEW_VIEW"))
+        throw ec.resource
+            .script("component://framework/service/org/moqui/Refusals.js")
+            .denied("PERMISSION_DENIED: ADMIN_OVERVIEW_VIEW is required")
     const fix = {fixRoute: "mapsConfiguration"}
     const regionThemes = rows(REGION_THEME)
     if (!regionThemes.length)

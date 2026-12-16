@@ -18,6 +18,7 @@
 // answer. Unavailable is never shown as ready. The framework's own checks are functions here, behind check#InstanceSetup.
 const lib = ec.resource.script("component://framework/service/org/moqui/admin/ConfigurationLib.js")
 const calls = ec.resource.script("component://framework/service/org/moqui/admin/AdminCalls.js")
+const refusals = ec.resource.script("component://framework/service/org/moqui/Refusals.js")
 const {find, one, rows, ms, text} = lib
 
 const PROVIDER = "moqui.server.ReadinessProvider"
@@ -36,10 +37,9 @@ const refusalText = /authority is required|is not available|may not read|is not 
 const nowMs = () => ms(ec.user.nowTimestamp)
 const timeText = value => (value == null ? "" : ec.l10n.format(value, "yyyy-MM-dd HH:mm"))
 const permitted = permission => !permission || ec.user.hasPermission(permission)
+// a caller without the right is refused with a 403, a refresh no row registers with a 400 (Refusals.js), never a fault
 function denied(reason, message) {
-    const error = new Error(reason + ": " + message)
-    error.reason = reason
-    throw error
+    throw (reason === "REFRESH_UNAVAILABLE" ? refusals.refused : refusals.denied)(reason + ": " + message)
 }
 function reasonCode(error) {
     if (error?.reason) return error.reason
