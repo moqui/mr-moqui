@@ -680,7 +680,7 @@ which the agent reads with `source`, and each writing only through `propose_edit
 | --- | --- | --- |
 | `hemp-interview` | Business Analyst | Writes what the Expert User tells as activities by the book's rules, parks crosscutting ideas as Ideas to Incorporate, proposes splits into detailed stories, asks what is missing; on a story it is given, finds what the save's checks cannot (a passive sentence, a why, a design idea) |
 | `hemp-analysis` | Business Analyst | For each activity not analysed, searches the upstream components through the index and proposes an overlap naming their screens and services, or a gap |
-| `hemp-outline` | UI Designer | Drafts Screen Outlines from the gap activities, each element linked to its activities; never writes a board, and says to use Draw sketch for a layout sketch |
+| `hemp-outline` | UI Designer | Drafts Screen Outlines from the gap activities, each element linked to its activities; never writes a board, and says to use Draw sketch for a layout sketch. From an attached **drawing** (a photo of a whiteboard, a paper sketch, a mockup) it says what it reads, outlines what an activity needs, and asks about the rest; it needs a model that reads images |
 | `hemp-data` | System Architect | Writes Data Statements from the activities and the outlines' fields, proposes their mapping and the model's extensions, each statement's link with its tag |
 | `hemp-review` | each role | Compares an implementation with the design or story it came from, found by the trace, and lists the differences; the review's marks stay the user's |
 
@@ -689,7 +689,8 @@ and What comes next in this story? (Process Story), Incorporate the open ideas (
 story (Existing System), Outline the gaps of this story and Review this outline's screen (Screen Outline), Write data
 statements (Data Statement), the review of a process outline's or an interface's service, and Review what was built
 for this story (Review). The evaluation tasks of the interview, outline and data skills are in
-`test/agent/dev.agent.js` with the others ([Tests](#tests)).
+`test/agent/dev.agent.js` with the others ([Tests](#tests)); the drawing's is in `test/agent/hemp-drawing.agent.js`, run when asked
+with a model that sees.
 
 Its tools ([Assist, Development tools](../ai/Assist.md#development-tools)):
 
@@ -713,7 +714,7 @@ Its tools ([Assist, Development tools](../ai/Assist.md#development-tools)):
   works in Plan and is never judged. It shows neither an open dialog nor what you typed.
 - **`try_service`** runs a service in the sim, as it is saved, as a change set of yours defines it, or as files it
   names.
-- **`run_specs`** runs a component's regression specs (`test/`, not acceptance, client, load or agent specs; at most
+- **`run_specs`** runs a component's regression specs (`test/`, not acceptance, load or agent specs; at most
   five a call) as `moqui test <component> --spec ...` does, in a scratch database of the run's own, on the files as
   saved, and answers each feature's result and each failure's text. A spec of `test/client/` runs as
   `moqui test-client <component> --serve --spec ...` does, in a browser against a server of its own; the picture of a page
