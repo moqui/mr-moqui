@@ -12,10 +12,11 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! An image as Qwen4's vision tower takes it: decoded to RGB, sized to whole tokens and resampled, as the model was
-//! trained on it.
+//! An image as Qwen4's vision tower takes it: decoded to RGB, sized to whole tokens and resampled, as llama.cpp
+//! does.
 //!
-//! Images come from users, so nothing is allocated for one before its bytes and its sides are within [`ImageLimits`].
+//! Images come from users, so nothing is allocated for one before its bytes, its sides and the memory it takes are within
+//! [`ImageLimits`], and all that are read at once share one budget.
 //! - PNG, JPEG, GIF (its first frame) and WebP are read. Other formats, HEIC among them, are the caller's to convert.
 //! - An image is upright, its EXIF orientation applied, and what is transparent is white. llama.cpp's command line does
 //!   neither; a phone's photo would lie on its side there, and a transparent drawing be black on black.
@@ -30,6 +31,7 @@ use sha2::{Digest, Sha256};
 
 use super::decode::decode;
 use crate::error::{Error, Result};
+use crate::tensor::DType;
 
 pub(super) const OP: &str = "qwen4.vision image";
 
@@ -44,21 +46,27 @@ pub const MOST_TOKENS: usize = 4096;
 pub struct ImageLimits {
     /// The most bytes of an encoded image.
     pub bytes: usize,
-    /// The most pixels it may decode to, and the longest side: what bounds the memory a small file can ask for.
+    /// The most pixels it may decode to, and the longest side.
     pub pixels: u64,
     pub side: u32,
+    /// The most memory reading it may take, every copy counted, which a small file can ask much of: 8 bytes a pixel for a
+    /// 16 bit PNG, up to 15 for an animated WebP.
+    pub memory: u64,
     /// The fewest and the most tokens it is sized to; a smaller image is enlarged, a larger one shrunk.
     pub min_tokens: usize,
     pub max_tokens: usize,
 }
 
 impl Default for ImageLimits {
-    /// The protocol's ([`moqui_ml_proto::image`]), which the server and the helper's API hold an image to too.
+    /// The protocol's ([`moqui_ml_proto::image`]), which the server and the helper's API hold an image to too. The tokens
+    /// are llama.cpp's defaults for this tower: 8, and 46 by 46, which a 1920 by 1080 screenshot fits whole. The
+    /// publisher's own least and most for this model are not known here; Qwen3.5-4B's processor has 64 and 16,384.
     fn default() -> Self {
         ImageLimits {
             bytes: image::MAX_IMAGE_BYTES,
             pixels: image::MAX_PIXELS,
             side: image::MAX_SIDE,
+            memory: 512 << 20,
             min_tokens: image::MIN_TOKENS,
             max_tokens: image::MAX_TOKENS,
         }
@@ -96,10 +104,11 @@ impl Prepared {
         (self.width, self.height, &self.rgb)
     }
 
-    /// The image's identity when the tower of the identity `tower` encodes it.
-    pub(super) fn hash(&self, tower: &[u8; 32]) -> [u8; 32] {
+    /// The image's identity when the tower of the identity `tower` encodes it at `dtype`.
+    pub(super) fn hash(&self, tower: &[u8; 32], dtype: DType) -> [u8; 32] {
         let mut hasher = Sha256::new();
-        hasher.update(b"qwen4 image 1");
+        hasher.update(b"qwen4 image 2 ");
+        hasher.update(dtype.as_str());
         hasher.update(tower);
         hasher.update((self.width as u64).to_le_bytes());
         hasher.update((self.height as u64).to_le_bytes());
@@ -110,7 +119,8 @@ impl Prepared {
 
 /// The encoded image `bytes` prepared for the tower.
 pub fn prepare(bytes: &[u8], limits: &ImageLimits) -> Result<Prepared> {
-    let pixels = decode(bytes, limits)?;
+    // the permit for the memory is held until the prepared image alone is left
+    let (pixels, _permit) = decode(bytes, limits)?;
     prepare_rgb(pixels.rgb, pixels.width, pixels.height, limits)
 }
 
@@ -123,12 +133,14 @@ pub fn prepare_rgb(rgb: Vec<u8>, width: usize, height: usize, limits: &ImageLimi
     }
     let (rows, cols) = target_grid(width, height, limits);
     let (w, h) = (cols * TOKEN_SIDE, rows * TOKEN_SIDE);
-    let rgb = if w == width { rgb } else { resize_rows(&rgb, width, w) };
-    let rgb = if h == height {
-        rgb
-    } else {
-        resize_columns(&rgb, w, height, h)
-    };
+    // each pass's input is dropped with its output made
+    let mut rgb = rgb;
+    if w != width {
+        rgb = resize_rows(&rgb, width, w);
+    }
+    if h != height {
+        rgb = resize_columns(&rgb, w, height, h);
+    }
     Ok(Prepared {
         rgb,
         width: w,

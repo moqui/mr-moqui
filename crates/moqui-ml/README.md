@@ -61,7 +61,8 @@ with PyTorch's layouts and meaning; an `Error` names the operation, its operands
   its tokens and its images' hashes. It needs candle at moqui's fork ([Build-Test,
   Forks](../../docs/Build-Test.md#forks)).
 - `src/ops/qwen4/vision`: the images of a Qwen4 prompt: one decoded, sized and resampled as llama.cpp does
-  (`prepare`, within `ImageLimits`), the vision tower of the `mmproj` GGUF (`Tower`, f16 on a GPU), and the encoded image
+  (`prepare`, within `ImageLimits` and one budget of memory for the process), the vision tower of the `mmproj` GGUF
+  (`Tower`, held at f16 on a GPU; `check_body` says whether it is the model's own), and the encoded image
   and its place in a prompt, which the decoder takes ([Qwen4-Local](../../plans/Qwen4-Local.md#8-vision)).
 - `src/ops` also has what candle lacks that `ec.ml` needs: `einsum`, `topk`, `sort` and `cumsum` along any dim,
   `tril`/`triu`, `pad`'s modes, `interpolate`, an LSTM, batch norm, weight norm, seeded `randn` and `multinomial`.

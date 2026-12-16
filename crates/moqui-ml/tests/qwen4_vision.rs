@@ -25,7 +25,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use moqui_ml::ops::qwen4::vision::prepare::target_grid;
-use moqui_ml::ops::qwen4::vision::{prepare, ImageLimits, Prepared, Tower, TowerOptions};
+use moqui_ml::ops::qwen4::vision::{prepare, prepare_rgb, Body, ImageLimits, Prepared, Tower, TowerOptions};
 use moqui_ml::tensor::{DType, Device, Tensor};
 use moqui_ml::weights::{load, LoadOptions};
 
@@ -189,10 +189,9 @@ fn agrees_with_llama_cpp() {
                 println!("{name} {part:<10} {found}");
                 let (relative, cosine) = match part {
                     "pixels" => (0.0, 1.0 - 1e-12),
-                    "output" if wide => (8e-3, 0.9998),
-                    "output" => (1.2e-2, 0.9997),
+                    "output" => (8e-3, 0.9998),
                     _ if wide => (6e-3, 0.9998),
-                    _ => (1.5e-2, 0.999),
+                    _ => (8e-3, 0.9998),
                 };
                 assert!(
                     found.relative <= relative && found.cosine >= cosine,
@@ -328,6 +327,139 @@ fn time_and_memory() {
             );
         }
         load_again(name, tower);
+    }
+}
+
+/// Which of the bodies `MOQUI_QWEN4_BODIES` the tower goes with, and how soon each is refused as a tower itself.
+#[test]
+#[ignore = "needs the mmproj file and models' bodies"]
+fn goes_with_its_body() {
+    let tower = Tower::load(&mmproj(), &TowerOptions::on(&Device::Cpu)).unwrap();
+    for file in std::env::var("MOQUI_QWEN4_BODIES")
+        .expect("MOQUI_QWEN4_BODIES")
+        .split(',')
+    {
+        let found = tower.check_body(&Body::read(file.as_ref()).unwrap());
+        println!(
+            "{file}: {}",
+            found.map_or_else(|e| e.to_string(), |()| "its own".to_string())
+        );
+        let start = Instant::now();
+        let error = Tower::load(file.as_ref(), &TowerOptions::on(&Device::Cpu)).unwrap_err();
+        println!("  as a tower, after {:.1?}: {error}", start.elapsed());
+    }
+}
+
+/// How near a GPU's tower, its weights and attention at f16, is to the one at f32 (which is the published arithmetic to
+/// 1e-5) over the tokens of `MOQUI_QWEN4_VISION_IMAGES`: pages of small text are the hard ones.
+#[test]
+#[ignore = "needs the mmproj file, a GPU and images"]
+fn f16_is_near_f32() {
+    let files = std::env::var("MOQUI_QWEN4_VISION_IMAGES").expect("MOQUI_QWEN4_VISION_IMAGES");
+    let device = devices().into_iter().find(|d| !d.is_cpu()).expect("a GPU");
+    let load = |dtype| {
+        Tower::load(
+            &mmproj(),
+            &TowerOptions {
+                device: device.clone(),
+                dtype: Some(dtype),
+            },
+        )
+        .unwrap()
+    };
+    let (wide, half) = (load(DType::F32), load(DType::F16));
+    let (mut cosines, mut relative) = (Vec::new(), Vec::new());
+    for file in files.split(',') {
+        let image = prepare(&std::fs::read(file).unwrap(), &ImageLimits::default()).unwrap();
+        let (got, want) = (
+            host(&half.encode(&image).unwrap().embeds),
+            host(&wide.encode(&image).unwrap().embeds),
+        );
+        let tokens = got.chunks(2048).zip(want.chunks(2048)).enumerate();
+        cosines.extend(tokens.map(|(i, (g, w))| (difference(g, w, 2048).cosine, i, file)));
+        relative.push(difference(&got, &want, 2048).relative);
+    }
+    cosines.sort_by(|a, b| a.0.total_cmp(&b.0));
+    relative.sort_by(f64::total_cmp);
+    let below = |c: f64| cosines.iter().filter(|v| v.0 < c).count();
+    println!(
+        "{} tokens of {} images: cosine below 0.99 {}, below 0.999 {}; relative {:.1e} to {:.1e}, median {:.1e}; least {:?}",
+        cosines.len(),
+        relative.len(),
+        below(0.99),
+        below(0.999),
+        relative[0],
+        relative[relative.len() - 1],
+        relative[relative.len() / 2],
+        &cosines[..3]
+    );
+    assert!(
+        below(0.999) * 1000 <= cosines.len(),
+        "more than one token in a thousand is far off"
+    );
+}
+
+/// The least a GPU must have free for an image of so many tokens to be encoded, found by filling the GPU up to less and
+/// less, and that [`Tower::room`] asks for more than that.
+#[test]
+#[ignore = "needs the mmproj file and a GPU with nothing else on it"]
+fn room_is_enough() {
+    let device = devices().into_iter().find(|d| !d.is_cpu()).expect("a GPU");
+    let dtype = std::env::var("MOQUI_QWEN4_VISION_DTYPES")
+        .is_ok_and(|v| v == "f32")
+        .then_some(DType::F32);
+    let tower = Tower::load(
+        &mmproj(),
+        &TowerOptions {
+            device: device.clone(),
+            dtype,
+        },
+    )
+    .unwrap();
+    for (width, height) in [
+        (640, 480),
+        (1280, 800),
+        (1920, 1080),
+        (1472, 1472),
+        (2048, 1472),
+        (2048, 2048),
+    ] {
+        let limits = ImageLimits {
+            max_tokens: 4096,
+            ..ImageLimits::default()
+        };
+        let image = prepare_rgb(vec![77; width * height * 3], width, height, &limits).unwrap();
+        // what other sizes made the device keep is in use from here on
+        tower.encode(&image).unwrap();
+        let works = |mib: u64| {
+            let mut ballast = Vec::new();
+            loop {
+                device.synchronize().unwrap();
+                let free = moqui_ml::device::gpu_memory(&device).unwrap().available_bytes.unwrap() >> 20;
+                let more = free.saturating_sub(mib).min(1024) as usize;
+                let Some(Ok(more)) = (more >= 2).then(|| Tensor::zeros((more, 1 << 18), DType::F32, &device)) else {
+                    break;
+                };
+                ballast.push(more);
+            }
+            tower.encode(&image).is_ok()
+        };
+        let (mut fails, mut enough) = (0, 2048);
+        assert!(works(enough));
+        while enough - fails > 8 {
+            let middle = (fails + enough) / 2;
+            if works(middle) {
+                enough = middle;
+            } else {
+                fails = middle;
+            }
+        }
+        let room = tower.room(image.tokens()) >> 20;
+        println!(
+            "{} tokens: {enough} MiB free is enough, room says {room}",
+            image.tokens()
+        );
+        assert!(room > enough);
     }
 }
 
