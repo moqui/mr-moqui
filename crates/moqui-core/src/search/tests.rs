@@ -372,3 +372,93 @@ fn query_suffixes_round_trip_and_preserve_group_weights_and_capabilities() {
         }
     }
 }
+
+/// A store of `rows` documents that deletes at most a batch a call, recording each batch asked for.
+struct BatchStore {
+    rows: Mutex<u64>,
+    batches: Mutex<Vec<usize>>,
+}
+
+impl SearchBackend for BatchStore {
+    fn name(&self) -> &'static str {
+        "batch-test"
+    }
+    fn capabilities(&self) -> Vec<Capability> {
+        Vec::new()
+    }
+    fn ensure_index(&self, _mapping: &DocumentMapping) -> Result<(), Error> {
+        Ok(())
+    }
+    fn index_exists(&self, _mapping: &DocumentMapping) -> Result<bool, Error> {
+        Ok(true)
+    }
+    fn index_documents(&self, _mapping: &DocumentMapping, _documents: &[(String, Document)]) -> Result<usize, Error> {
+        Ok(0)
+    }
+    fn delete_document(&self, _mapping: &DocumentMapping, _id: &str) -> Result<bool, Error> {
+        Ok(false)
+    }
+    fn delete_matching(&self, _mapping: &DocumentMapping, _filter: &Query) -> Result<u64, Error> {
+        Ok(std::mem::take(&mut *lock(&self.rows)))
+    }
+    fn delete_matching_limit(&self, _mapping: &DocumentMapping, _filter: &Query, limit: usize) -> Result<u64, Error> {
+        lock(&self.batches).push(limit);
+        let mut rows = lock(&self.rows);
+        let deleted = (*rows).min(limit as u64);
+        *rows -= deleted;
+        Ok(deleted)
+    }
+    fn get_document(&self, _mapping: &DocumentMapping, _id: &str) -> Result<Option<Document>, Error> {
+        Ok(None)
+    }
+    fn search(&self, _mappings: &[Arc<DocumentMapping>], _request: &SearchRequest) -> Result<SearchPage, Error> {
+        Ok(SearchPage::default())
+    }
+    fn aggregate(
+        &self,
+        _mapping: &DocumentMapping,
+        _filter: &Query,
+        _aggs: &IndexMap<String, Agg>,
+    ) -> Result<moqui_lib::object::ValueMap, Error> {
+        Ok(IndexMap::default())
+    }
+    fn drop_index(&self, _mapping: &DocumentMapping) -> Result<(), Error> {
+        Ok(())
+    }
+}
+
+/// Retention deletes in batches until one finds fewer than a batch, and stops once its time is up.
+#[test]
+fn a_batched_delete_runs_until_a_short_batch_or_its_budget() {
+    let delete = |rows: u64, batch: usize, budget: std::time::Duration| {
+        let store = Arc::new(BatchStore {
+            rows: Mutex::new(rows),
+            batches: Mutex::new(Vec::new()),
+        });
+        let facade = SearchFacade::new(Arc::clone(&store) as Arc<dyn SearchBackend>, crate::testing::open());
+        let deleted = facade
+            .delete_matching_in_batches(
+                &Target::Index(telemetry::SPANS.to_string()),
+                &Query::all(Vec::new()),
+                batch,
+                budget,
+            )
+            .unwrap();
+        let batches = lock(&store.batches).len();
+        let left = *lock(&store.rows);
+        (deleted, batches, left)
+    };
+    let hour = std::time::Duration::from_secs(3600);
+    assert_eq!(delete(12, 5, hour), (12, 3, 0), "5, 5 and a short 2");
+    assert_eq!(
+        delete(10, 5, hour),
+        (10, 3, 0),
+        "5, 5 and an empty one that says none is left"
+    );
+    assert_eq!(
+        delete(12, 5, std::time::Duration::ZERO),
+        (5, 1, 7),
+        "past its budget the rest wait"
+    );
+    assert_eq!(delete(3, 0, hour), (3, 4, 0), "a batch of at least one");
+}

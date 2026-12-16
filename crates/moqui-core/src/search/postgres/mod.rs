@@ -1262,6 +1262,22 @@ impl SearchBackend for PostgresBackend {
         })
     }
 
+    /// One batch: the ids of up to `limit` matching rows, then those rows, the filter checked again as a partitioned
+    /// table's `doc_id` is unique only with its day.
+    fn delete_matching_limit(&self, mapping: &DocumentMapping, filter: &Query, limit: usize) -> Result<u64, Error> {
+        let compiler = Compiler::with_text(mapping, &self.text);
+        let table = self.table(mapping);
+        let mut sql = Sql::new(format!(
+            "DELETE FROM {table} WHERE doc_id IN (SELECT doc_id FROM {table} WHERE "
+        ));
+        sql.append(compiler.where_sql(filter)?);
+        sql.push(&format!(" LIMIT {}) AND ", limit.max(1)));
+        sql.append(compiler.where_sql(filter)?);
+        self.tx.run(TransactionAttribute::UseOrBegin, None, || {
+            self.tx.with_connection(|conn| conn.execute(&sql.text, &sql.params))
+        })
+    }
+
     fn drop_partitions_before(
         &self,
         mapping: &DocumentMapping,
