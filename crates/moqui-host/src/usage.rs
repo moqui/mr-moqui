@@ -945,7 +945,7 @@ moqui conf env [--names] [text]
 ";
 
 const MODELS: &str = "\
-moqui models list | fetch <id> | verify [--remove] [<id>] | remove <id> | hardware [--json]
+moqui models list | fetch <id> [--vision] | verify [--remove] [<id>] | remove <id> | hardware [--json]
     The models of the built-in engine (plans/archive/Machine-Learning.md §2.3, docs/ai/Built-In-Models.md): the catalog
     models of the runtime's components (each component's ml/catalog.json) and the store at ml@models-location (models/
     in the runtime by default), read from this runtime's conf with no server running. In builds with the ml feature
@@ -954,7 +954,8 @@ moqui models list | fetch <id> | verify [--remove] [<id>] | remove <id> | hardwa
                    licence; then the directories of the store no catalog lists
     fetch <id>     Download a catalog model's files from its publisher at their pinned revision, showing its licence
                    and attribution first and its progress as it goes; a stopped download resumes. Refused while
-                   ml@download is never (air-gapped: copy the files in)
+                   ml@download is never (air-gapped: copy the files in). --vision downloads its vision file
+                   alone, with which the model sees images: no other download takes it along, and list shows it
     verify [<id>]  Check each file of a model (of every model with files here) by size and SHA-256, and report what
                    does not match; nothing is changed. --remove removes each file that does not match
     remove <id>    Remove a model's directory from the store
