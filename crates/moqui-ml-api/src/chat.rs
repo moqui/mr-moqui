@@ -746,6 +746,29 @@ pub fn read_chat(fields: &Map<String, Json>) -> Result<Ask, ApiError> {
 ///
 /// The 400 naming what the built-in engine does not take.
 pub fn read_responses(fields: &Map<String, Json>) -> Result<Ask, ApiError> {
+    responses_ask(fields).map_err(|error| ApiError {
+        // what reads a message's parts names Chat Completions' field
+        param: error.param.map(|param| {
+            if param == "messages" {
+                "input".to_string()
+            } else {
+                param
+            }
+        }),
+        ..error
+    })
+}
+
+/// The field of a request of `kind` that its messages are in, which an error about one names.
+pub fn messages_field(kind: Kind) -> &'static str {
+    if kind == Kind::Responses {
+        "input"
+    } else {
+        "messages"
+    }
+}
+
+fn responses_ask(fields: &Map<String, Json>) -> Result<Ask, ApiError> {
     let prompt_chars = crate::request::prompt_chars(Kind::Responses, fields);
     let mut messages: Vec<Json> = Vec::new();
     let mut images = Images::default();

@@ -286,7 +286,7 @@ the dev profile builds gemm with debug assertions, which make its matmul about e
 ## Images
 
 A chat model sees images with a vision tower, a second, smaller model that turns an image into tokens of the prompt. The
-Qwen4 entries have one (`vision`: Unsloth's `mmproj-F32.gguf`, 1.8 GB on disk, 0.84 GiB loaded at f16). It is optional:
+Qwen4 entries have one (`vision`: Unsloth's `mmproj-F16.gguf`, 0.9 GB, 0.84 GiB loaded). It is optional:
 Vision file on System's Built-in page, `moqui models fetch <id> --vision` or a standalone helper's `pull <id> --vision`
 downloads it, and nothing else does. The `vision` setting on the model's Set up page turns images off with the file here.
 
@@ -301,6 +301,18 @@ downloads it, and nothing else does. The `vision` setting on the model's Set up 
   a second with the tower, before and after an image, as without it, and no layer moves. On one such GPU, which the model
   fills, it answers at 70 until the first image, which moves the experts of two layers to RAM (a larger one may move more):
   58 from then on, until the model loads again. The log says so when it happens.
+- **What it costs the others.** Images are read and encoded one at a time on the model's own thread, in turns of about a
+  tenth of a second with the other callers' steps between them, so their replies go on, slower meanwhile. Two waits are
+  longer. Where the tower runs on the CPU a turn is one of its 27 parts, up to a second for a large image. Where it is
+  copied to a full GPU for each image, the image is done in one turn of 1 to 4 seconds. A stopped call ends at its next
+  turn.
+- **The time a call has** is by the clock from its start, its wait for the others' turns with it: the deadline the server
+  gives each call, 120 seconds for the API of a helper. A call whose images would take a tower on the CPU longer than that
+  (26 seconds each for a 1920 by 1080 screenshot on the reference box) is refused as it starts, saying so.
+- **When a model does not see.** The Images column and the model's `vision` probe say why: its vision file is not here or
+  its setting is off; its helper is of an older build; the file came while calls ran on the loaded model, which takes it as
+  soon as no call runs; or the file did not load, and the log says why. A damaged vision file never stops text: the model
+  loads without it.
 - **An image again.** A conversation's next turn goes on from what is kept, so its earlier images are not encoded again.
   Two images are the same only when their pixels are: a conversation never goes on from another picture of the same size.
 - **In memory.** An image's embeddings wait in RAM (up to 17 MB each) and go up with the piece of the prompt that has

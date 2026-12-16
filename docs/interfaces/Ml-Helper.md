@@ -92,7 +92,8 @@ break one. The supervisor reads the helper's output as bytes (`Framing::Bytes`) 
   placement takes the integrated GPU where the helper's `auto` does. Welcomed to version 3 or earlier, the helper says
   no such status and the server does not wait for one. **Version 5** is a helper that takes the images of a chat
   request ([Images](#images)). To one welcomed to version 4 or earlier the server sends none: it says so to the caller,
-  naming the helper's build and `./moq build`, and text goes on as before.
+  naming the helper's build and `./moq build`, and text goes on as before: the server's scripts ask for what is new before
+  they use it.
 
 ## Calls
 
@@ -164,12 +165,16 @@ content is then a list of parts, `{"type": "text", "text"}` and `{"type": "image
 the request.
 
 - **Limits**, in that one module for the server, the helper's API, the frame's reader and the vision tower: 100 images a
-  request, 20 MiB each and 48 MiB together, checked by both sides before anything is decoded; 64 megapixels and 30,000
-  pixels a side, checked from the file's header before its pixels are.
+  request, 20 MiB each and 23 MiB together, checked by both sides before anything is decoded; 64 megapixels and 30,000
+  pixels a side, checked from the file's header before its pixels are. As base64, 23 MiB is what a body of 32 MiB holds,
+  the most a chat's may be to the helper's API; through the server's gateway a body is at most 16 MiB, about 11 MiB of images.
 - **Nothing is an image by its shape.** Before a script runs, a part that is an image or has one must name a file of its
   own request by a whole number, and what a request's options call `images` is dropped. A script's own image is a host
   object that no JSON makes.
-- **A bad image is its request's fault.** It is decoded in the helper's sandbox, on its model's thread. One that does not
+- **The waiting.** Images are read and encoded on their model's thread, one at a time and in turns with the steps of the
+  other calls, and a stop is looked at between turns. A call's deadline runs by the clock meanwhile
+  ([Built-In-Models, Images](../ai/Built-In-Models.md#images) says how long that is, and what a tower on the CPU refuses).
+- **A bad image is its request's fault.** It is decoded in the helper's sandbox. One that does not
   read is answered as invalid, saying which it is; the calls beside it go on.
 - **Its tokens** are the engine's own rule, which the server counts a window by too (`image::tokens`): about one for
   each 32 by 32 pixels, 8 to 2,116 an image. A 1920 by 1080 screenshot is 2,040.

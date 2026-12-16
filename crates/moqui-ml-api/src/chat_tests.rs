@@ -428,6 +428,10 @@ fn images_are_read_from_data_urls_alone() {
         code(json!({"type": "input_image", "file_id": "file-1"})),
         "invalid_value"
     );
+    // a Responses error names its own field
+    let body = json!({"model": "x", "input": [{"role": "user", "content": [image("https://example.com/a.png")]}]});
+    let error = read_responses(&prepare(Kind::Responses, body.to_string().as_bytes()).unwrap().fields).unwrap_err();
+    assert_eq!(error.param.as_deref(), Some("input"));
     // the engine's own part, sent by a client
     for part in [
         json!({"type": "image", "image": 0}),

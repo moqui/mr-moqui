@@ -24,8 +24,9 @@ use serde_json::{json, Value};
 pub const MAX_IMAGES: usize = 100;
 /// The most bytes of one, encoded (a PNG, JPEG, GIF or WebP file).
 pub const MAX_IMAGE_BYTES: usize = 20 << 20;
-/// The most bytes of a request's images together: they cross in one frame ([`crate::frame::MAX_PAYLOAD`]).
-pub const MAX_REQUEST_BYTES: usize = 48 << 20;
+/// The most bytes of a request's images together: as base64 they are within the 32 MiB a chat's body may be to the
+/// helper's API, and they cross in one frame ([`crate::frame::MAX_PAYLOAD`]).
+pub const MAX_REQUEST_BYTES: usize = 23 << 20;
 /// The most pixels one may decode to, and its longest side: what bounds the memory a small file can ask for.
 pub const MAX_PIXELS: u64 = 64_000_000;
 pub const MAX_SIDE: u32 = 30_000;
@@ -192,7 +193,7 @@ mod tests {
         assert_eq!(check([1; MAX_IMAGES]), Ok(()));
         assert!(check([1; MAX_IMAGES + 1]).unwrap_err().contains("100 images"));
         assert!(check([10, MAX_IMAGE_BYTES + 1]).unwrap_err().contains("image 2"));
-        assert!(check([MAX_IMAGE_BYTES; 3]).unwrap_err().contains("together"));
+        assert!(check([MAX_IMAGE_BYTES; 2]).unwrap_err().contains("together"));
         assert!(check([0]).is_err());
         const { assert!(MAX_REQUEST_BYTES <= crate::frame::MAX_PAYLOAD) };
         assert_eq!(check_size(8000, 8000), Ok(()));

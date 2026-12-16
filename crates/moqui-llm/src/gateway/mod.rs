@@ -1013,8 +1013,10 @@ fn call(
         }
         .map_err(|error| Answer::Reply(error.into()))?;
         #[cfg(feature = "ml")]
-        moqui_ml_proto::image::check(ask.images.iter().map(Vec::len))
-            .map_err(|why| Answer::Reply(invalid(Some("messages"), "invalid_image", &why)))?;
+        moqui_ml_proto::image::check(ask.images.iter().map(Vec::len)).map_err(|why| {
+            let field = moqui_ml_api::chat::messages_field(kind);
+            Answer::Reply(invalid(Some(field), "invalid_image", &why))
+        })?;
         ask.max_tokens = moqui_ml_api::chat::output_limit(
             asked_output(&prepared.fields),
             target.model.max_output.map(u64::from),

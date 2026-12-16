@@ -327,7 +327,7 @@ fn server_error(message: &str) -> ApiError {
 /// logged, not answered.
 fn engine_error(error: &SessionError) -> ApiError {
     if let Some(why) = image::refusal(&error.to_string()) {
-        return bad_image(why);
+        return bad_image(why, "messages");
     }
     if error.to_string().contains(image::BUSY) {
         return ApiError::new(503, "server_error", Some("model_busy"), None, image::BUSY);
@@ -563,8 +563,8 @@ impl ChatAnswer {
 }
 
 /// The refusal of a request for an image of it.
-fn bad_image(why: &str) -> ApiError {
-    ApiError::invalid(Some("messages"), "invalid_image", why)
+fn bad_image(why: &str, field: &str) -> ApiError {
+    ApiError::invalid(Some(field), "invalid_image", why)
 }
 
 /// `POST /v1/chat/completions` and `POST /v1/responses`.
@@ -577,10 +577,11 @@ fn chat_call(state: &State, model: &Offered, request: &api_request::Request, cal
         Ok(ask) => ask,
         Err(error) => return reply.refuse(&error),
     };
+    let field = chat::messages_field(request.kind);
     if !ask.images.is_empty() {
         if !model.sees {
             return reply.refuse(&ApiError::invalid(
-                Some("messages"),
+                Some(field),
                 "unsupported_content",
                 &format!(
                     "model {} sees no images here: its vision file is not downloaded (moqui-ml-helper pull --vision), or \
@@ -590,7 +591,7 @@ fn chat_call(state: &State, model: &Offered, request: &api_request::Request, cal
             ));
         }
         if let Err(why) = image::check(ask.images.iter().map(Vec::len)) {
-            return reply.refuse(&bad_image(&why));
+            return reply.refuse(&bad_image(&why, field));
         }
     }
     ask.reason(request.effort, model.reasoning.as_ref());
@@ -647,7 +648,13 @@ fn chat_call(state: &State, model: &Offered, request: &api_request::Request, cal
             answer.end(finish, reply);
         }
         Ok(other) => answer.fail(&unexpected(model, &other), reply),
-        Err(error) => answer.fail(&engine_error(&error), reply),
+        Err(error) => {
+            let refused = match image::refusal(&error.to_string()) {
+                Some(why) => bad_image(why, field),
+                None => engine_error(&error),
+            };
+            answer.fail(&refused, reply);
+        }
     }
 }
 

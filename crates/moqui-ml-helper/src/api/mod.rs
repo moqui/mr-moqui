@@ -92,7 +92,12 @@ impl Default for Limits {
     fn default() -> Self {
         Limits {
             json_body: 8 * 1024 * 1024,
-            image_body: 32 * 1024 * 1024,
+            image_body: {
+                // the most images a request may have, as base64, and 1 MiB for its text
+                const BODY: usize = 32 * 1024 * 1024;
+                const { assert!(moqui_ml_proto::image::MAX_REQUEST_BYTES.div_ceil(3) * 4 + (1 << 20) <= BODY) };
+                BODY
+            },
             audio_bytes: 10 * 1024 * 1024,
             connections: 64,
             pending_grace: Duration::from_secs(3),

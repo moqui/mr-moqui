@@ -1179,8 +1179,8 @@ fn an_image_goes_to_a_model_that_sees() {
         |limits| limits.json_body = 64 * 1024,
         |dir| {
             let mut eyes = spec(dir, "eyes", Mode::Chat, EYES);
-            std::fs::write(eyes.dir.join("mmproj-F32.gguf"), b"tower").unwrap();
-            eyes.files.push("mmproj-F32.gguf".to_string());
+            std::fs::write(eyes.dir.join("mmproj-F16.gguf"), b"tower").unwrap();
+            eyes.files.push("mmproj-F16.gguf".to_string());
             vec![eyes]
         },
     );
