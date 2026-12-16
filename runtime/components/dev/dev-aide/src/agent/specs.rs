@@ -198,7 +198,8 @@ fn run(ctx: &mut TurnContext<'_>, args: &Json, approved: Option<&str>) -> Result
             let changed = session.changed(&context.git(), &made).map_err(fault)?;
             let request = asked_for(component, &named, feature, &why, &changed, &made);
             job.looked = Some(made);
-            Some(request).filter(|_| changed.iter().any(|one| !one.files.is_empty()) || approved.is_some())
+            let asks = approved.is_some() || changed.iter().any(|one| !one.files.is_empty());
+            asks.then_some(request)
         }
         _ => None,
     };
