@@ -1041,6 +1041,11 @@ fn get_dashboard_totals(_parameters: &Parameters, facade: &EntityFacade) -> Out 
                 Value::string(RunState::AuthRequired.status_id()),
             ],
         ))
+        // one that waits for a command is at work
+        .condition(Condition::or(vec![
+            Condition::is_null("pauseKindEnumId"),
+            Condition::not_equals("pauseKindEnumId", Value::string(crate::tools::PauseKind::Wait.enum_id())),
+        ]))
         .count()?;
     Ok(out([
         ("today", totals(&today_totals)),

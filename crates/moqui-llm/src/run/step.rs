@@ -485,6 +485,7 @@ pub(crate) fn open_inputs(facade: &EntityFacade, run_id: &str) -> Result<Vec<Ope
                 Some("AgikAnswer") => "answer",
                 Some("AgikDecision") => "decision",
                 Some("AgikRemote") => "remote",
+                Some("AgikWait") => "wait",
                 _ => "message",
             }
             .to_string(),
@@ -649,12 +650,14 @@ fn resume_input(inputs: &[OpenInput], approval: Option<&crate::approval::Approva
                 .and_then(Json::as_str)
                 == Some(approval_id)
     };
-    approval
-        .and_then(|view| inputs.iter().position(|input| decision_on(input, &view.approval_id)))
+    // the end of a long wait first, which nothing else is (a worker's end may be open beside it)
+    let waited = inputs.iter().position(|input| input.kind == "wait");
+    waited
+        .or_else(|| approval.and_then(|view| inputs.iter().position(|input| decision_on(input, &view.approval_id))))
         .or_else(|| {
             inputs
                 .iter()
-                .position(|input| input.kind == "answer" || input.kind == "remote")
+                .position(|input| matches!(input.kind.as_str(), "answer" | "remote"))
         })
         .or_else(|| {
             approval
@@ -2613,7 +2616,18 @@ impl Turn {
                             let would_run = approval
                                 .as_ref()
                                 .is_none_or(|view| view.status == crate::approval::ApprovalStatus::Approved);
-                            if would_run && self.tool_off(&call.name) {
+                            // and the output of a wait, though its approval was carried out
+                            if input.kind == "wait" && self.tool_off(&call.name) {
+                                tools::format::ToolError::new(
+                                    "tool_off",
+                                    format!(
+                                        "The user turned the tool {} off for agents in Assist settings while this call \
+                                         waited, so what it came to is not read. Do not work around it; tell the user.",
+                                        call.name
+                                    ),
+                                )
+                                .outcome()
+                            } else if would_run && self.tool_off(&call.name) {
                                 self.refuse_off(call, offered, approval.as_ref())
                             } else {
                                 let args = tools::repair::repair(&call.arguments, &offered.tool.spec().parameters).args;

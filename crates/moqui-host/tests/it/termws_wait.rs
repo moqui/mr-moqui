@@ -12,8 +12,8 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! A run of the dev agent that waits on a command in a shell (docs/ai/Assist.md "Long waits"), with a real bash: its
-//! pause, Stop, a command it leaves running, and the command's end after the server started again.
+//! A run of the dev agent that waits on a command in a shell (docs/ai/Assist.md "Long waits"), with a real bash and the
+//! command's end after the server started again. The rest of a wait is in moqui-llm's `run/waits_tests.rs`.
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -44,7 +44,7 @@ fn reaches(factory: &Arc<ExecutionContextFactory>, run_id: &str, wanted: impl Fn
 }
 
 #[test]
-fn a_run_waits_out_a_long_command_also_over_a_restart_and_stop_leaves_it_running() {
+fn a_run_waits_out_a_long_command_over_a_restart() {
     if !crate::common::own_process() || !integrated_bash_on_path() {
         return;
     }
@@ -64,61 +64,31 @@ fn a_run_waits_out_a_long_command_also_over_a_restart_and_stop_leaves_it_running
     let entered = context.enter();
     fake::clear(TOOL_ENDPOINT);
 
-    // a server it starts is left running, and the run goes on
-    let (run_id, _) = tool_run(
-        &factory,
-        vec![
-            terminal_call(
-                "s1",
-                json!({"action": "run", "sessionId": id, "text": "echo up; sleep 60", "timeoutSeconds": 1, "leaveRunning": true}),
-            ),
-            // and a wait for its end is one the run pauses for
-            terminal_call(
-                "s2",
-                json!({"action": "wait", "sessionId": id, "prompt": true, "timeoutSeconds": 1}),
-            ),
-        ],
+    // a command still going at its timeout, until the test says: the run waits it out, over a restart of the server
+    let over = std::env::temp_dir().join(format!("moqui-termws-wait-{}", std::process::id()));
+    let _ = std::fs::remove_file(&over);
+    let line = format!(
+        "until [ -e {} ]; do sleep 0.1; done; (echo late-$((2+3)); exit 5)",
+        over.display()
     );
-    page.decide(&waiting_on(&factory, &run_id).approval_id, "approve");
-    let waits = reaches(&factory, &run_id, |run| run.pause_kind == Some(PauseKind::Wait));
-    assert!(waits.lease_owner.is_none() && waits.pause_ref.is_some_and(|key| key.starts_with(&id)));
-    let left = tool_results().concat();
-    assert!(left.contains("still running") && left.contains(">up<"), "{left}");
-    // Stop: at once, with the command going on in the shell
-    let stopped = run::cancel_run(&factory, &run_id, Some("EX_JOHN_DOE")).unwrap();
-    assert_eq!(stopped, RunState::Canceled);
-    let (busy, _) = terminal_service(
-        &gate,
-        "john.doe",
-        "run#TerminalCommand",
-        &[("sessionId", &id), ("timeoutSeconds", "0")],
-    );
-    assert_eq!(
-        (&busy["finished"], &busy["started"]),
-        (&json!(false), &json!(true)),
-        "{busy}"
-    );
-    terminal_service(
-        &gate,
-        "john.doe",
-        "send#TerminalInput",
-        &[("sessionId", &id), ("keys", "C-c")],
-    );
-
-    // a command still going at its timeout: the run waits it out, though the server starts again meanwhile
-    fake::clear(TOOL_ENDPOINT);
     let (run_id, _) = tool_run(
         &factory,
         vec![
             terminal_call(
                 "l1",
-                json!({"action": "run", "sessionId": id, "text": "sleep 4; (echo late-$((2+3)); exit 5)", "timeoutSeconds": 1}),
+                json!({"action": "run", "sessionId": id, "text": line, "timeoutSeconds": 1}),
             ),
             Reply::text("It failed."),
         ],
     );
     page.decide(&waiting_on(&factory, &run_id).approval_id, "approve");
-    reaches(&factory, &run_id, |run| run.pause_kind == Some(PauseKind::Wait));
+    let waits = reaches(&factory, &run_id, |run| run.pause_kind == Some(PauseKind::Wait));
+    assert!(waits.lease_owner.is_none());
+    let key = waits.pause_ref.unwrap();
+    let from = key
+        .strip_prefix(&format!("{id}:"))
+        .and_then(|rest| rest.split('@').next())
+        .unwrap_or_else(|| panic!("{key}"));
     drop(entered);
     drop(context);
     drop(factory);
@@ -126,6 +96,23 @@ fn a_run_waits_out_a_long_command_also_over_a_restart_and_stop_leaves_it_running
     let factory = Arc::clone(gate.server.factory());
     let context = factory.new_context();
     let _entered = context.enter();
+    // the server knows of no send now: a wait goes on from its count, and the line typed there is not its output
+    let look = |pattern: &str| {
+        let parameters = [
+            ("sessionId", id.as_str()),
+            ("fromCount", from),
+            ("pattern", pattern),
+            ("timeoutSeconds", "0"),
+        ];
+        terminal_service(&gate, "john.doe", "wait#TerminalSession", &parameters).0
+    };
+    let typed = look("late-");
+    assert_eq!(
+        (&typed["timedOut"], &typed["matched"]),
+        (&json!(true), &json!("")),
+        "{typed}"
+    );
+    std::fs::write(&over, "").unwrap();
     let done = reaches(&factory, &run_id, |run| run.state.is_terminal());
     assert_eq!(done.state, RunState::Completed);
     let results = tool_results();
@@ -134,6 +121,7 @@ fn a_run_waits_out_a_long_command_also_over_a_restart_and_stop_leaves_it_running
         said.contains("exit status 5") && said.contains(">late-5<"),
         "{results:?}"
     );
-    let page = Page::signed_in(gate.server.address(), "john.doe");
-    page.call("close", Some(json!({"sessionId": id})));
+    assert_eq!(look("^late-5$")["matched"], "pattern");
+    let _ = std::fs::remove_file(&over);
+    terminal_service(&gate, "john.doe", "close#TerminalSession", &[("sessionId", &id)]);
 }

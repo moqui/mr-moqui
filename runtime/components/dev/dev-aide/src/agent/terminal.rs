@@ -189,7 +189,9 @@ impl AgentTool for TerminalTool {
         match look(args, key) {
             Ok(out) if out["timedOut"] == true => Waited::Going(last_lines(&out)),
             Ok(out) => Waited::Over(json!({"matched": out["matched"]})),
-            Err(error) => Waited::Gone(error.instruction),
+            // the one refusal that says so; any other (a right taken away, a database that is down) may pass
+            Err(error) if error.code == "notFound" => Waited::Gone,
+            Err(error) => Waited::Unknown(error.instruction),
         }
     }
 
@@ -361,7 +363,9 @@ fn service(name: &str, parameters: &[(&str, String)]) -> Result<Json, ToolError>
         moqui_core::context::ExecutionContext::with_current(|ec| ec.message().errors().to_vec()).unwrap_or_default();
     if !errors.is_empty() {
         moqui_core::context::ExecutionContext::with_current(|ec| ec.message().clear_errors());
-        return Err(ToolError::new("terminal", errors.join("; ")));
+        let code = out.as_ref().ok().and_then(|out| out.get("reasonCode"));
+        let code = code.map_or_else(|| "terminal".to_string(), moqui_lib::object::to_plain_string);
+        return Err(ToolError::new(&code, errors.join("; ")));
     }
     let out = out?;
     Ok(Json::Object(
@@ -530,13 +534,27 @@ fn waited_for(ctx: &TurnContext<'_>, args: &Json, ended: &waits::Ended) -> Resul
         }
         waits::Why::Lost => {
             return Ok(ToolOutcome::text(format!(
-                "Session {session_id} is gone, so what became of it is not known: {}",
-                ended.found.as_str().unwrap_or_default()
+                "Session {session_id} is gone: it was closed, or ended with the server. What became of the command is \
+                 not known."
             )))
         }
     };
+    let unread = |error: ToolError| {
+        tracing::warn!(
+            "the end of a wait on terminal session {session_id} could not be read: {}",
+            error.instruction
+        );
+        ToolOutcome::text(format!(
+            "The wait on session {session_id} is over after {} s, but the session could not be read now.{note} Read its \
+             screen to see what became of it, before you run anything again.",
+            ended.seconds
+        ))
+    };
     if arg(args, "action") == Some("wait") {
-        let mut out = look(args, &ended.key)?;
+        let mut out = match look(args, &ended.key) {
+            Ok(out) => out,
+            Err(error) => return Ok(unread(error)),
+        };
         if ended.why == waits::Why::Over {
             // what the watcher saw, which may have passed by now
             out["matched"] = ended.found["matched"].clone();
@@ -545,7 +563,7 @@ fn waited_for(ctx: &TurnContext<'_>, args: &Json, ended: &waits::Ended) -> Resul
         let what = format!("The wait on session {session_id}, after {} s.{note}", ended.seconds);
         return Ok(ToolOutcome::text(as_data(&what, &out)));
     }
-    let out = service(
+    let read = service(
         "run#TerminalCommand",
         &[
             ("sessionId", session_id.clone()),
@@ -553,7 +571,11 @@ fn waited_for(ctx: &TurnContext<'_>, args: &Json, ended: &waits::Ended) -> Resul
             ("maxChars", room(ctx).to_string()),
             ("timeoutSeconds", "0".to_string()),
         ],
-    )?;
+    );
+    let out = match read {
+        Ok(out) => out,
+        Err(error) => return Ok(unread(error)),
+    };
     let said = ran(&out, &session_id, ended.seconds, false, note);
     Ok(ToolOutcome::text(said).with_brief(brief_of(&out, ended.seconds)))
 }

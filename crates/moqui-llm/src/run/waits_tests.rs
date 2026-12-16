@@ -25,6 +25,9 @@ const WAIT_CAP: &str = "test.wait";
 /// What the test tool's waits have come to, by key.
 static FOUND: Mutex<Vec<(String, Waited)>> = Mutex::new(Vec::new());
 
+/// The calls that may pause now, of those whose key starts with `held`.
+static LET_GO: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
 fn comes_to(key: &str, found: Waited) {
     let mut known = lock(&FOUND);
     known.retain(|(other, _)| other != key);
@@ -54,6 +57,11 @@ impl AgentTool for TestWait {
     }
 
     fn call(&self, ctx: &mut TurnContext<'_>, args: Json) -> ToolOutcome {
+        // works in place until the test lets it go
+        let key = args["key"].as_str().unwrap_or_default();
+        while key.starts_with("held") && !lock(&LET_GO).iter().any(|known| known == key) {
+            std::thread::sleep(Duration::from_millis(10));
+        }
         match waits::pause(ctx, args["key"].as_str().unwrap_or_default()) {
             Some(pause) => ToolOutcome::Pause(pause),
             None => ToolOutcome::text("still running"),
@@ -62,10 +70,13 @@ impl AgentTool for TestWait {
 
     fn waited(&self, args: &Json, key: &str) -> Waited {
         assert_eq!(args["key"], key, "the call's own arguments");
-        lock(&FOUND)
-            .iter()
-            .find(|(known, _)| known == key)
-            .map_or(Waited::Going("building".to_string()), |(_, found)| found.clone())
+        lock(&FOUND).iter().find(|(known, _)| known == key).map_or(
+            Waited::Going("building".to_string()),
+            |(_, found)| match found {
+                Waited::Unknown(why) if why == "panic" => panic!("a look that fails unexpectedly"),
+                found => found.clone(),
+            },
+        )
     }
 
     fn resume(&self, _ctx: &mut TurnContext<'_>, _args: Json, input: &ToolInput) -> ToolOutcome {
@@ -76,13 +87,15 @@ impl AgentTool for TestWait {
 
 crate::submit_tool!(TestWait);
 
-/// A run whose call waits on `key`, paused.
-fn waiting(bed: &Bed, key: &str, surface: Surface) -> String {
+fn started(bed: &Bed, key: &str, surface: Surface) -> String {
+    // nothing left of a run before it
+    fake::clear(&bed.endpoint);
     fake::script(
         &bed.endpoint,
         vec![
             tools(vec![tool("w1", "test_wait", json!({"key": key}))]),
             fake::Reply::text("Read it."),
+            fake::Reply::text("And the rest."),
         ],
     );
     let request = StartRequest {
@@ -90,9 +103,29 @@ fn waiting(bed: &Bed, key: &str, surface: Surface) -> String {
         extra_caps: vec![WAIT_CAP.to_string()],
         ..request("Build it")
     };
-    let started = start_run(&bed.factory, &request).unwrap();
-    wait_for(&bed.factory, &started.run_id, WAIT).unwrap();
-    started.run_id
+    start_run(&bed.factory, &request).unwrap().run_id
+}
+
+/// A run whose call waits on `key`, paused.
+fn waiting(bed: &Bed, key: &str, surface: Surface) -> String {
+    let run_id = started(bed, key, surface);
+    wait_for(&bed.factory, &run_id, WAIT).unwrap();
+    run_id
+}
+
+/// A run whose call works in place on `key`, until [`let_go`].
+fn in_place(bed: &Bed, key: &str) -> String {
+    let run_id = started(bed, key, Surface::Drawer);
+    let deadline = Instant::now() + WAIT;
+    while call_statuses(bed, &run_id) != [("test_wait".to_string(), "AgtcRunning".to_string())] {
+        assert!(Instant::now() < deadline, "the call never started");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    run_id
+}
+
+fn let_go(key: &str) {
+    lock(&LET_GO).push(key.to_string());
 }
 
 fn ended(bed: &Bed, run_id: &str) -> RunState {
@@ -210,10 +243,10 @@ fn a_wait_ends_at_the_longest_and_when_what_it_waits_on_is_gone() {
 
     let bed = self::bed("wait-lost");
     let _entered = bed.ctx.enter();
-    comes_to("w-lost", Waited::Gone("No such terminal session".to_string()));
+    comes_to("w-lost", Waited::Gone);
     let run_id = waiting(&bed, "w-lost", Surface::Drawer);
     assert_eq!(ended(&bed, &run_id), RunState::Completed);
-    assert_eq!(read_of(&bed), r#"Lost w-lost "No such terminal session""#);
+    assert_eq!(read_of(&bed), "Lost w-lost null");
 }
 
 #[test]
@@ -223,4 +256,60 @@ fn a_run_nobody_watches_is_not_paused_to_wait() {
     let run_id = waiting(&bed, "w-job", Surface::Job);
     assert_eq!(ended(&bed, &run_id), RunState::Completed);
     assert_eq!(read_of(&bed), "still running");
+}
+
+#[test]
+fn a_message_sent_while_the_tool_waits_in_place_ends_the_pause_too() {
+    let bed = bed("wait-early-message");
+    let _entered = bed.ctx.enter();
+    let run_id = in_place(&bed, "held-message");
+    let at = submit_input(&bed.factory, &run_id, USER, "message", "How far is it?", None).unwrap();
+    assert_eq!(at, RunState::Working);
+    let_go("held-message");
+    assert_eq!(ended(&bed, &run_id), RunState::Completed);
+    assert_eq!(read_of(&bed), "Message held-message null");
+}
+
+#[test]
+fn a_stop_sent_while_the_tool_waits_in_place_stops_the_run_at_its_pause() {
+    let bed = bed("wait-early-stop");
+    let _entered = bed.ctx.enter();
+    let run_id = in_place(&bed, "held-stop");
+    assert_eq!(
+        cancel_run(&bed.factory, &run_id, Some(USER)).unwrap(),
+        RunState::Working
+    );
+    let_go("held-stop");
+    assert_eq!(ended(&bed, &run_id), RunState::Canceled);
+    let results = stored(&bed, &run_id);
+    let result = results.iter().find(|event| event.event_type == "tool.result").unwrap();
+    assert_eq!(result.payload["brief"], "left running");
+}
+
+#[test]
+fn a_look_that_fails_ends_no_wait_and_a_stopped_run_is_not_looked_at() {
+    let bed = bed("wait-fails");
+    let _entered = bed.ctx.enter();
+    comes_to("w-fails", Waited::Unknown("the database is down".to_string()));
+    comes_to("w-panics", Waited::Unknown("panic".to_string()));
+    let (fails, panics) = (
+        waiting(&bed, "w-fails", Surface::Drawer),
+        waiting(&bed, "w-panics", Surface::Drawer),
+    );
+    // longer than what is gone takes to be given up
+    std::thread::sleep(Duration::from_millis(600));
+    for run_id in [&fails, &panics] {
+        let state = load_run(&bed.facade, run_id).unwrap().unwrap().state;
+        assert_eq!(state, RunState::InputRequired, "a look that fails is no end");
+    }
+    let watched = |run_id: &str| engine(&bed.factory).waits().has(run_id);
+    assert!(watched(&fails) && watched(&panics));
+    cancel_run(&bed.factory, &panics, Some(USER)).unwrap();
+    comes_to("w-fails", Waited::Over(Json::Null));
+    assert_eq!(ended(&bed, &fails), RunState::Completed);
+    let deadline = Instant::now() + WAIT;
+    while watched(&panics) {
+        assert!(Instant::now() < deadline, "a stopped run is looked at no more");
+        std::thread::sleep(Duration::from_millis(20));
+    }
 }

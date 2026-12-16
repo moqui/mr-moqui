@@ -1001,12 +1001,15 @@ reads that it still runs, as it does when it asked to leave it running (`leaveRu
   line under the step. When the wait is over the call resumes and reads the rest itself; no output is stored with the
   wait.
 - **How it ends**: what it waited for came; `llm-facade/limits@long-wait-seconds` passed (1800; 0 turns long waits off)
-  and the model reads that it still runs; or what it waited on is gone, as a closed session is.
-- **A message** ends the wait: the model reads that the command still runs, then the message, and may wait on.
+  and the model reads that it still runs; or what it waited on is gone, as a closed session is. A look that fails (a
+  database that is down) is no end: it is made again, less often, at most 30 s apart.
+- **A message** ends the wait, also one sent while the tool still waited in place: the model reads that the command still
+  runs, then the message, and may wait on.
 - **Stop** ends the run at once. The command goes on in its terminal, where you can stop it, and the step says
   `left running`.
 - **A restart.** `pauseRef` is the tool's key of the wait (for a terminal the session and the count of its output) and
-  when it began, so the recovery sweep takes it up again. In a cluster the node that has the session sees its end.
+  when it began, so the recovery sweep takes it up again. In a cluster the node that has the session ends the
+  wait; another does only 2 minutes past the longest wait, when no node had it.
 - **Another tool** that waits on something outside its run pauses with `waits::pause(ctx, key)` and gives `waited` and a
   `resume` that reads `waits::Ended`.
 

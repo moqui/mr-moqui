@@ -2209,6 +2209,11 @@ fn the_terminal_tool_asks_once_per_session_in_a_run() {
                     "r1",
                     json!({"action": "run", "sessionId": marked, "text": "sleep 2; (echo late-$((2+3)); exit 5)"}),
                 ),
+                // what does not end by itself is left running, and the run goes on
+                terminal_call(
+                    "r2",
+                    json!({"action": "run", "sessionId": marked, "text": "echo up; sleep 60", "timeoutSeconds": 1, "leaveRunning": true}),
+                ),
                 moqui_llm::provider::fake::Reply::text("It failed."),
             ],
         );
@@ -2219,7 +2224,8 @@ fn the_terminal_tool_asks_once_per_session_in_a_run() {
             RunState::Completed
         );
         let results = tool_results();
-        let said = results.last().map(String::as_str).unwrap_or_default();
+        let (said, left) = (results[0].as_str(), results[1].as_str());
+        assert!(left.contains("still running") && left.contains(">up<"), "{results:?}");
         assert!(
             said.contains("exit status 5") && said.contains(">late-5<"),
             "{results:?}"

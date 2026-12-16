@@ -18,9 +18,9 @@
 //! gives the call says which, and the tool's resume reads the rest itself, so nothing of an output is stored here.
 //!
 //! One thread looks at every waiting run of this node about once a second, logged in as the run's user with what they
-//! turned off; it ends when none waits. The recovery sweep arms the runs that wait in the database
-//! ([`sweep`]), so a wait goes on after a restart. In a cluster each node looks, and only one that has seen what the run
-//! waits on says it is gone.
+//! turned off; it ends when none waits. A look that fails ends nothing: it is made again, less often. The recovery sweep
+//! arms the runs that wait in the database ([`sweep`]), so a wait goes on after a restart. In a cluster each node looks,
+//! and the one that has what the run waits on ends the wait, or any once none did for a while.
 //!
 //! `pauseRef` is the tool's own key of the wait, `@`, and when it began (epoch milliseconds).
 
@@ -46,6 +46,10 @@ use crate::tools::{self, AgentTool, Pause, PauseKind, Waited};
 const LOOK: Duration = Duration::from_millis(if cfg!(test) { 50 } else { 1000 });
 /// A look that took long is followed by this many times its time, so one wait never keeps the thread busy.
 const REST: u32 = 10;
+/// The longest rest after a slow look or a failed one.
+const REST_MAX: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 30 });
+/// In a cluster, how long past the longest wait a node that does not have what the run waits on ends it.
+const ELSEWHERE: Duration = Duration::from_secs(120);
 /// What a run waits on is gone once it was not found this many times in a row.
 const MISSES: u32 = 5;
 /// A run armed this lately is not let go for not being among the waiting ones the sweep read.
@@ -54,6 +58,13 @@ const FRESH: Duration = Duration::from_secs(10);
 /// The runs of this node that wait, and whether the watcher runs.
 #[derive(Default)]
 pub(crate) struct Waits(Mutex<State>);
+
+#[cfg(test)]
+impl Waits {
+    pub(super) fn has(&self, run_id: &str) -> bool {
+        lock(&self.0).waiting.contains_key(run_id)
+    }
+}
 
 #[derive(Default)]
 struct State {
@@ -68,14 +79,13 @@ struct Waiting {
     /// This node found what the run waits on.
     seen: bool,
     misses: u32,
-    /// The longest wait has passed.
-    late: bool,
+    /// Looks in a row that could not be made.
+    failures: u32,
     /// Its call, read at the first look.
     call: Option<Call>,
 }
 
 struct Call {
-    run: RunRow,
     username: String,
     tool: Arc<dyn AgentTool>,
     args: Json,
@@ -152,7 +162,7 @@ impl Why {
 impl Ended {
     /// The end of a wait in what a paused call resumes with; `None` for another input (an approval's decision).
     pub fn of(input: &tools::ToolInput) -> Option<Self> {
-        let data = input.data.as_ref()?;
+        let data = input.data.as_ref().filter(|_| input.kind == "wait")?;
         let code = data.get("why")?.as_str()?;
         Some(Self {
             key: data.get("wait")?.as_str()?.to_string(),
@@ -178,20 +188,29 @@ fn end(facade: &EntityFacade, run_id: &str, reference: &str, why: Why, found: &J
         };
         if step::open_inputs(facade, run_id)?
             .iter()
-            .any(|input| input.kind == "remote")
+            .any(|input| input.kind == "wait")
         {
             return Ok(true);
         }
         let (key, began) = parts(reference);
         let data = json!({"wait": key, "why": why.code(), "found": found,
             "seconds": (now_millis() - began).max(0) / 1000});
-        super::add_input(facade, run_id, &run.user_id, "AgikRemote", "", Some(&data), None)?;
+        super::add_input(facade, run_id, &run.user_id, "AgikWait", "", Some(&data), None)?;
         Ok(true)
     })
 }
 
 fn waits_on(run: &RunRow, reference: &str) -> bool {
     run.state.is_paused() && run.pause_kind == Some(PauseKind::Wait) && run.pause_ref.as_deref() == Some(reference)
+}
+
+/// A run that just paused, in the transaction that paused it: a message its user sent while the tool waited in place, or
+/// while its approval was open, ends the wait as one sent now does. The watcher resumes it.
+pub(super) fn paused(facade: &EntityFacade, run: &RunRow) -> Result<(), Error> {
+    if step::open_inputs(facade, &run.run_id)?.iter().any(ends_wait) {
+        end_for_message(facade, run)?;
+    }
+    Ok(())
 }
 
 /// A run about to go on that still waits: the user wrote, so its wait is over with that, and the message is read after
@@ -210,25 +229,24 @@ pub(crate) fn arm(factory: &Arc<ExecutionContextFactory>, run_id: &str, referenc
     let engine = engine(factory);
     let mut state = lock(&engine.waits().0);
     let now = Instant::now();
-    if state
+    let known = state
         .waiting
         .get(run_id)
-        .is_some_and(|known| known.reference == reference)
-    {
-        return;
+        .is_some_and(|known| known.reference == reference);
+    if !known {
+        state.waiting.insert(
+            run_id.to_string(),
+            Waiting {
+                reference: reference.to_string(),
+                armed: now,
+                next: now,
+                seen: false,
+                misses: 0,
+                failures: 0,
+                call: None,
+            },
+        );
     }
-    state.waiting.insert(
-        run_id.to_string(),
-        Waiting {
-            reference: reference.to_string(),
-            armed: now,
-            next: now + LOOK,
-            seen: false,
-            misses: 0,
-            late: false,
-            call: None,
-        },
-    );
     if state.watched {
         return;
     }
@@ -279,14 +297,33 @@ pub(super) fn forget_all(factory: &ExecutionContextFactory) {
     lock(&engine(factory).waits().0).waiting.clear();
 }
 
-/// The watcher: each run that is due looked at in turn, until none waits or the server stops.
+/// The run of the watcher, which says when it is over however it ended, so the next [`arm`] starts one again.
+struct Watching {
+    factory: Weak<ExecutionContextFactory>,
+    over: bool,
+}
+
+impl Drop for Watching {
+    fn drop(&mut self) {
+        if let Some(factory) = self.factory.upgrade().filter(|_| !self.over) {
+            lock(&engine(&factory).waits().0).watched = false;
+        }
+    }
+}
+
+/// The watcher: each run that is due looked at in turn, until none waits or the server stops. A look that fails, or
+/// panics, is made again later and changes nothing for the other runs.
 fn watch(weak: &Weak<ExecutionContextFactory>) {
+    let mut watching = Watching {
+        factory: Weak::clone(weak),
+        over: false,
+    };
     while let Some(factory) = ExecutionContextFactory::sleep_while_running(weak, LOOK / 4) {
         let engine = engine(&factory);
         let due: Vec<(String, Waiting)> = {
             let mut state = lock(&engine.waits().0);
             if state.waiting.is_empty() {
-                state.watched = false;
+                (state.watched, watching.over) = (false, true);
                 return;
             }
             let now = Instant::now();
@@ -305,17 +342,12 @@ fn watch(weak: &Weak<ExecutionContextFactory>) {
                 return;
             }
             let began = Instant::now();
-            // a tool that fails unexpectedly is one that found nothing
             let looked =
-                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| find(&factory, &run_id, &mut waiting)))
-                    .unwrap_or_else(|_| Ok(Waited::Gone("the look at it failed unexpectedly".to_string())))
-                    .unwrap_or_else(|error| Waited::Gone(error.to_string()));
-            let on = settle(&factory, &run_id, &mut waiting, looked).unwrap_or_else(|error| {
-                tracing::error!("agent run {run_id} could not go on after its wait, so it is tried again: {error}");
-                true
-            });
-            if on {
-                waiting.next = Instant::now() + LOOK.max(began.elapsed() * REST);
+                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| look(&factory, &run_id, &mut waiting)))
+                    .unwrap_or_else(|_| Err(Error::new("the look failed unexpectedly")));
+            let next = looked.unwrap_or_else(|error| Some(waiting.failed(&run_id, error.message())));
+            if let Some(next) = next {
+                waiting.next = Instant::now() + next.max((began.elapsed() * REST).min(REST_MAX));
                 // one armed again meanwhile is newer
                 lock(&engine.waits().0).waiting.entry(run_id).or_insert(waiting);
             }
@@ -323,93 +355,107 @@ fn watch(weak: &Weak<ExecutionContextFactory>) {
     }
 }
 
-/// What the run waits on has come to, asked of its tool as the run's user; the longest wait first. A run that waits no
-/// more is over with nothing found, which [`settle`] lets go.
-fn find(factory: &Arc<ExecutionContextFactory>, run_id: &str, waiting: &mut Waiting) -> Result<Waited, Error> {
+impl Waiting {
+    /// A look that could not be made says nothing of the wait: how long until the next, longer each time.
+    fn failed(&mut self, run_id: &str, why: &str) -> Duration {
+        if self.failures == 0 {
+            tracing::warn!("what agent run {run_id} waits on could not be looked at, so it is tried again: {why}");
+        }
+        self.failures += 1;
+        (LOOK * (1 << self.failures.min(5))).min(REST_MAX)
+    }
+}
+
+/// One look at a run that waits: whether its user wrote or stopped it, then what its tool says, asked as the run's user.
+/// How long until the next; `None` when this node looks no more (the run went on, or another node has what it waits on).
+fn look(
+    factory: &Arc<ExecutionContextFactory>,
+    run_id: &str,
+    waiting: &mut Waiting,
+) -> Result<Option<Duration>, Error> {
     let context = factory.new_context();
     let _entered = context.enter();
     let facade = facade_of(factory)?;
-    let (key, began) = parts(&waiting.reference);
-    let waited = Duration::from_millis(u64::try_from(now_millis() - began).unwrap_or(0));
-    waiting.late = longest(factory).is_none_or(|longest| waited >= longest);
-    if waiting.late {
-        return Ok(Waited::Over(Json::Null));
+    let reference = waiting.reference.clone();
+    let go_on = |why: Why, found: &Json| -> Result<Option<Duration>, Error> {
+        quietly(|| {
+            if end(&facade, run_id, &reference, why, found)? {
+                super::resume_paused(factory, &facade, run_id)?;
+            }
+            Ok(None)
+        })
+    };
+    let Some(run) = quietly(|| super::load_run(&facade, run_id))?.filter(|run| waits_on(run, &reference)) else {
+        return Ok(None);
+    };
+    if run.cancel_requested {
+        super::cancel_run(factory, run_id, None)?;
+        return Ok(None);
+    }
+    // one that ended already is the input to go on with
+    if quietly(|| step::open_inputs(&facade, run_id))?.iter().any(ends_wait) {
+        return go_on(Why::Message, &Json::Null);
     }
     if waiting.call.is_none() {
-        waiting.call = quietly(|| read_call(factory, &facade, run_id, &waiting.reference))?;
+        waiting.call = Some(quietly(|| read_call(factory, &facade, &run))?);
     }
     let Some(call) = &mut waiting.call else {
-        return Ok(Waited::Over(Json::Null));
+        return Ok(None);
     };
     quietly(|| moqui_core::user::internal_login_user(&call.username)).map_err(Error::from)?;
-    let withheld = narrow::for_run(&call.run)?;
+    let withheld = narrow::for_run(&run)?;
     let mesh_session = quietly(|| moqui_core::service::mesh_admin::run_mark(&facade, run_id));
     ExecutionContext::with_current(|ec| {
         ec.set_agent_origin(Some(AgentOrigin {
             mesh_session,
-            floor_scope: call.run.narrow_scope.clone(),
-            agent_id: call.run.agent_id.clone(),
+            floor_scope: run.narrow_scope.clone(),
+            agent_id: run.agent_id.clone(),
             run_id: Some(run_id.to_string()),
             withheld,
         }));
     });
+    let (key, began) = parts(&reference);
     let found = call.tool.waited(&call.args, key);
-    if let Waited::Going(output) = &found {
-        let mut sink = EventSink::new(factory, &facade, run_id, &call.run.user_id);
-        call.live.show(&mut sink, output);
-    }
-    Ok(found)
-}
-
-/// What a look found, done: the run goes on when its wait is over. Whether it waits on.
-fn settle(
-    factory: &Arc<ExecutionContextFactory>,
-    run_id: &str,
-    waiting: &mut Waiting,
-    found: Waited,
-) -> Result<bool, Error> {
-    let (why, found) = match found {
-        Waited::Going(_) => {
-            (waiting.seen, waiting.misses) = (true, 0);
-            return Ok(true);
+    let waited = Duration::from_millis(u64::try_from(now_millis() - began).unwrap_or(0));
+    let longest = longest(factory).unwrap_or_default();
+    let late = waited >= longest;
+    // the node that has what the run waits on ends the wait; another only once none did for a while after the longest
+    let mine = waiting.seen || !moqui_core::cluster::has_live_peers(factory) || waited >= longest + ELSEWHERE;
+    match found {
+        Waited::Going(output) => {
+            (waiting.seen, waiting.misses, waiting.failures) = (true, 0, 0);
+            if late {
+                return go_on(Why::Time, &Json::Null);
+            }
+            let mut sink = EventSink::new(factory, &facade, run_id, &run.user_id);
+            call.live.show(&mut sink, &output);
+            Ok(Some(LOOK))
         }
-        Waited::Over(_) if waiting.late => (Why::Time, Json::Null),
-        Waited::Over(found) => (Why::Over, found),
-        Waited::Gone(text) => {
-            waiting.misses += 1;
+        Waited::Over(found) => go_on(Why::Over, &found),
+        Waited::Gone => {
+            (waiting.misses, waiting.failures) = (waiting.misses + 1, 0);
             if waiting.misses < MISSES {
-                return Ok(true);
+                Ok(Some(LOOK))
+            } else if mine {
+                go_on(Why::Lost, &Json::Null)
+            } else {
+                // the sweep looks again
+                Ok(None)
             }
-            // another node may have it: this one looks again at the next sweep
-            if !waiting.seen && moqui_core::cluster::has_live_peers(factory) {
-                return Ok(false);
-            }
-            tracing::info!("what agent run {run_id} waits on is gone: {text}");
-            (Why::Lost, json!(text))
         }
-    };
-    let context = factory.new_context();
-    let _entered = context.enter();
-    let facade = facade_of(factory)?;
-    quietly(|| {
-        if end(&facade, run_id, &waiting.reference, why, &found)? {
-            super::resume_paused(factory, &facade, run_id)?;
-        }
-        Ok(false)
-    })
+        Waited::Unknown(_) if late && mine => go_on(Why::Time, &Json::Null),
+        Waited::Unknown(why) => Ok(Some(waiting.failed(run_id, &why))),
+    }
 }
 
-/// The call run `run_id` waits in, with its tool and arguments as the call ran; `None` when it waits on `reference` no
-/// more.
-fn read_call(
-    factory: &Arc<ExecutionContextFactory>,
-    facade: &EntityFacade,
-    run_id: &str,
-    reference: &str,
-) -> Result<Option<Call>, Error> {
-    let Some(run) = super::load_run(facade, run_id)?.filter(|run| waits_on(run, reference)) else {
-        return Ok(None);
-    };
+/// Whether an open input ends a wait: its own end, or a message of the user's.
+fn ends_wait(input: &step::OpenInput) -> bool {
+    matches!(input.kind.as_str(), "wait" | "message")
+}
+
+/// The call `run` waits in, with its tool and arguments as the call ran.
+fn read_call(factory: &Arc<ExecutionContextFactory>, facade: &EntityFacade, run: &RunRow) -> Result<Call, Error> {
+    let run_id = &run.run_id;
     let Some((tool_call_id, name, arguments)) = step::waiting_call(facade, run_id)? else {
         return Err(Error::new("it has no call that waits"));
     };
@@ -424,13 +470,12 @@ fn read_call(
         .eq("userId", Value::string(run.acting_user()))
         .disable_authz()
         .one()?;
-    Ok(Some(Call {
+    Ok(Call {
         username: user
             .and_then(|row| text_of(&row, "username"))
             .unwrap_or_else(|| run.acting_user().to_string()),
         live: LiveLine::for_call(&tool_call_id, redact_keys),
-        run,
         tool,
         args,
-    }))
+    })
 }

@@ -1558,6 +1558,12 @@ pub fn cancel_run(
                 .disable_authz()
                 .update_all([("cancelRequested".to_string(), Value::string("Y"))])
         })?;
+        // as it is now: one that paused just before did not see the request, one that pauses from here on does
+        // ([`transition`])
+        let run = load_run(&facade, run_id)?.unwrap_or(run);
+        if run.state.is_terminal() {
+            return Ok(run.state);
+        }
         let local = engine.local_if(run_id);
         if let Some(local) = &local {
             local.cancel.cancel();
@@ -1723,6 +1729,18 @@ pub(crate) fn transition(
     in_tx(facade, || {
         let mut row = held(facade, run_id, sink.holder(), change.hold)?;
         let run = RunRow::of(&row);
+        // the user stopped it while it worked its way to this pause: it ends instead, and what it would have waited on
+        // goes on without it
+        let stopped = Change {
+            hold: change.hold,
+            ..Change::reason("canceled")
+        };
+        let waits = change.pause.as_ref().map(|pause| pause.kind).or(run.pause_kind) == Some(PauseKind::Wait);
+        let (to, change) = if to.is_paused() && run.cancel_requested {
+            (RunState::Canceled, &stopped)
+        } else {
+            (to, change)
+        };
         if run.state == to {
             return Ok(());
         }
@@ -1780,7 +1798,7 @@ pub(crate) fn transition(
         row.update(facade)?;
         if to.is_terminal() {
             clear_active(facade, &run.conversation_id, run_id)?;
-            if run.pause_kind == Some(PauseKind::Wait) {
+            if waits {
                 step::close_waiting_call(facade, &run, sink)?;
             }
             step::close_open_calls(facade, run_id, sink)?;
@@ -1791,6 +1809,9 @@ pub(crate) fn transition(
         }
         // a worker that waits on the user: its manager's conversation shows the card
         if to.is_paused() {
+            if waits {
+                waits::paused(facade, &RunRow::of(&row))?;
+            }
             if let (Some(parent), Some(pause)) = (
                 text_of(&row, "parentRunId"),
                 change.pause.as_ref().filter(|pause| pause.kind != PauseKind::Wait),

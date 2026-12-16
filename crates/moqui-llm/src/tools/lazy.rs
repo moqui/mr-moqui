@@ -479,7 +479,7 @@ impl AgentTool for RunTool {
                 // refused since the call paused (turned off by the user, or no longer this agent's): nothing runs
                 // only what would run is refused: an approved call or another pause's answer; a rejection, an expiry or
                 // a hand-off goes on to the tool's own answer
-                let view = if entry.allowed {
+                let view = if entry.allowed || input.kind == "wait" {
                     None
                 } else {
                     approval::for_call(ctx).ok().flatten()

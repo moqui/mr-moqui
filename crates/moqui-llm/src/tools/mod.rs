@@ -438,14 +438,16 @@ pub enum Waited {
     Going(String),
     /// It is over; what the call's resume needs to know of it.
     Over(Json),
-    /// It was not found here, and why.
-    Gone(String),
+    /// It is not here: ended and let go, or another node's.
+    Gone,
+    /// It could not be looked at, and why: that says nothing of the wait.
+    Unknown(String),
 }
 
 /// Input that arrived for a paused tool call: an answer, a decision or a remote agent's reply.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ToolInput {
-    /// The `AgentInputKind` `enumCode`: message, answer, decision, remote.
+    /// The `AgentInputKind` `enumCode`: message, answer, decision, remote, wait.
     pub kind: String,
     pub text: String,
     pub data: Option<Json>,
@@ -481,7 +483,7 @@ pub trait AgentTool: Send + Sync {
     /// What the call with `args` waits on, when it paused with [`crate::run::waits::pause`] (`key` as it gave it). Asked
     /// about once a second, as the run's user and outside the run: it looks, and neither waits nor changes anything.
     fn waited(&self, _args: &Json, _key: &str) -> Waited {
-        Waited::Gone(format!("{} waits on nothing", self.spec().name))
+        Waited::Gone
     }
 
     /// The call paused and `input` came for it: what the model reads now. By default the input's text.
