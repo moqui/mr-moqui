@@ -26,18 +26,43 @@ use crate::registry::Target;
 /// The fields of a request with content parts.
 const PARTS_FIELDS: [&str; 2] = ["messages", "input"];
 
+/// The items of a Responses `input` that are calls the model made. They are sent back as they were, and the addresses in
+/// them (the page a web search opened) are no content a server fetches.
+const CALL_ITEMS: [&str; 11] = [
+    "apply_patch_call",
+    "code_interpreter_call",
+    "computer_call",
+    "custom_tool_call",
+    "file_search_call",
+    "function_call",
+    "image_generation_call",
+    "local_shell_call",
+    "mcp_call",
+    "shell_call",
+    "web_search_call",
+];
+
+/// Whether an item of `input` is a call the model made, and nothing else: one with a role or content is a message too
+/// for a server that does not look at its type, whatever that says.
+fn is_call(item: &Json) -> bool {
+    let kind = item.get("type").and_then(Json::as_str).unwrap_or_default();
+    CALL_ITEMS.contains(&kind) && item.get("role").is_none() && item.get("content").is_none()
+}
+
 /// Call `seen` with each object in the content of `fields`, walked with a stack of its own. The `annotations` of an
-/// earlier answer (its links and the files it cites) and the calls it made are sent back as they were and are no
-/// content a server fetches.
+/// earlier answer (its links and the files it cites) and the calls it made ([`is_call`]) are left out.
 fn each_object<'a>(fields: &'a Map<String, Json>, mut seen: impl FnMut(&'a Map<String, Json>)) {
-    let mut pending: Vec<&Json> = PARTS_FIELDS.iter().filter_map(|key| fields.get(*key)).collect();
+    let mut pending: Vec<&Json> = Vec::new();
+    for key in PARTS_FIELDS {
+        match fields.get(key) {
+            Some(Json::Array(items)) if key == "input" => pending.extend(items.iter().filter(|item| !is_call(item))),
+            Some(value) => pending.push(value),
+            None => {}
+        }
+    }
     while let Some(value) = pending.pop() {
         match value {
             Json::Object(object) => {
-                let kind = object.get("type").and_then(Json::as_str).unwrap_or_default();
-                if kind.ends_with("_call") {
-                    continue;
-                }
                 seen(object);
                 let content = object.iter().filter(|(key, _)| key.as_str() != "annotations");
                 pending.extend(content.map(|(_, value)| value));
@@ -162,6 +187,25 @@ mod tests {
                 "annotations": [{"type": "url_citation", "url": "https://example.com"},
                     {"type": "file_citation", "file_id": "file-1"}]}]}]}));
         assert_eq!((remote_content(&chat), remote_content(&responses)), (None, None));
+    }
+
+    /// SEC-AI-100: a message is read whatever its `type` says: only a call the model made, which has no content, is left
+    /// out, and only where calls are.
+    #[test]
+    fn a_message_that_says_it_is_a_call_is_read() {
+        let part = json!({"type": "input_image", "image_url": "http://10.0.0.1/x.png"});
+        for body in [
+            json!({"messages": [{"role": "user", "type": "x_call", "content": [part]}]}),
+            json!({"messages": [{"role": "user", "type": "web_search_call", "content": [part]}]}),
+            json!({"messages": [{"type": "web_search_call", "parts": [part]}]}),
+            json!({"input": [{"role": "user", "type": "web_search_call", "content": [part]}]}),
+            json!({"input": [{"type": "web_search_call", "content": [part]}]}),
+            json!({"input": [{"role": "user", "content": [{"type": "web_search_call", "image_url": "http://10.0.0.1/x.png"}]}]}),
+            json!({"input": {"type": "web_search_call", "image_url": "http://10.0.0.1/x.png"}}),
+        ] {
+            let found = remote_content(body.as_object().unwrap());
+            assert_eq!(found.as_deref(), Some("http://10.0.0.1/x.png"), "{body}");
+        }
     }
 
     /// An image costs its size, not its base64, and goes to a model unless a verdict says it does not see.
