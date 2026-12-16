@@ -233,8 +233,8 @@ pub(crate) struct Earlier {
     pub tool: String,
     pub args: Json,
     /// It ran: no approval of it was refused.
-    ran: bool,
-    decided: String,
+    pub ran: bool,
+    pub decided: String,
 }
 
 impl Earlier {
@@ -306,19 +306,33 @@ pub(crate) fn earlier_calls(facade: &EntityFacade, run: &RunRow, this: &str) -> 
 /// How a call was decided. The user's words on a rejection are theirs, and a later "no" counts.
 fn decided(approval: Option<&EntityValue>) -> String {
     let Some(approval) = approval else {
-        return "no approval was asked".to_string();
+        return NOT_ASKED.to_string();
     };
     let status = text_of(approval, "statusId").and_then(|status| ApprovalStatus::from_status_id(&status));
     let auto = text_of(approval, "decisionChannel").as_deref() == Some(Channel::Auto.as_str());
+    let by_user = text_of(approval, "decisionUserId").is_some();
+    decided_as(status, auto, by_user, text_of(approval, "feedback"))
+}
+
+/// The words for a call with no approval.
+pub(crate) const NOT_ASKED: &str = "no approval was asked";
+
+/// The words for an approval of this status, decided by Auto-approve or by the user, with their `feedback`.
+pub(crate) fn decided_as(
+    status: Option<ApprovalStatus>,
+    auto: bool,
+    by_user: bool,
+    feedback: Option<String>,
+) -> String {
     match status {
         Some(ApprovalStatus::Rejected) if auto => "Auto-approve denied it".to_string(),
-        Some(ApprovalStatus::Rejected) => match text_of(approval, "feedback") {
+        Some(ApprovalStatus::Rejected) => match feedback {
             Some(feedback) => format!("the user rejected it and said: {feedback}"),
             None => "the user rejected it".to_string(),
         },
         Some(ApprovalStatus::Expired) => "nobody decided it in time".to_string(),
         Some(_) if auto => "Auto-approve let it through".to_string(),
-        Some(_) if text_of(approval, "decisionUserId").is_some() => "the user approved it".to_string(),
+        Some(_) if by_user => "the user approved it".to_string(),
         _ => "it was not decided".to_string(),
     }
 }
@@ -480,11 +494,7 @@ pub(crate) fn messages(facade: &EntityFacade, run: &RunRow, redact_keys: &[Strin
         .disable_authz()
         .list()?;
     for row in plans.values() {
-        let plan = data_of(row, "argumentsJson");
-        let text = plan.get("text").and_then(Json::as_str).unwrap_or_default();
-        let shown = json!({"approvedPlan": {"title": plan.get("title"), "steps": plan.get("steps"),
-            "text": crate::tools::format::cut(text, PLAN_CHARS)}});
-        found.push((at(row, "decisionDate"), shown));
+        found.push((at(row, "decisionDate"), approved_plan(&data_of(row, "argumentsJson"))));
     }
     let answers = facade
         .find(QUESTION)?
@@ -493,22 +503,41 @@ pub(crate) fn messages(facade: &EntityFacade, run: &RunRow, redact_keys: &[Strin
         .disable_authz()
         .list()?;
     for row in answers.values() {
-        let note = json!({"note": "the user answered a question of the agent's here; neither is shown"});
-        found.push((at(row, "answeredDate"), note));
+        found.push((at(row, "answeredDate"), answered()));
     }
     found.sort_by_key(|(at, _)| *at);
+    Ok(messages_shown(
+        found.into_iter().map(|(_, one)| one).collect(),
+        redact_keys,
+    ))
+}
+
+/// The messages shown, oldest first: the newest of those that fit, with a note of how many are left out.
+pub(crate) fn messages_shown(found: Vec<Json>, redact_keys: &[String]) -> Vec<Json> {
     let all = found.len();
     let shown = newest(
-        found.into_iter().map(|(_, one)| redacted(&one, redact_keys)).collect(),
+        found.iter().map(|one| redacted(one, redact_keys)).collect(),
         MESSAGES_CHARS,
     );
     let cut = all - shown.len();
     let older = (cut > 0).then(|| json!({"note": format!("{cut} older messages are not shown")}));
-    Ok(older.into_iter().chain(shown).collect())
+    older.into_iter().chain(shown).collect()
+}
+
+/// A plan the user approved, from its approval's arguments.
+pub(crate) fn approved_plan(plan: &Map<String, Json>) -> Json {
+    let text = plan.get("text").and_then(Json::as_str).unwrap_or_default();
+    json!({"approvedPlan": {"title": plan.get("title"), "steps": plan.get("steps"),
+        "text": crate::tools::format::cut(text, PLAN_CHARS)}})
+}
+
+/// The note where the user answered a question of the agent's.
+pub(crate) fn answered() -> Json {
+    json!({"note": "the user answered a question of the agent's here; neither is shown"})
 }
 
 /// One message as it is shown: the user's words, and what came with it.
-fn message(text: &str, files: usize, data: &Map<String, Json>) -> Json {
+pub(crate) fn message(text: &str, files: usize, data: &Map<String, Json>) -> Json {
     let mut shown = match data.get(SAID) {
         Some(Json::Bool(true)) => json!({ "text": text }),
         Some(Json::Object(said)) => json!({"text": said.get("words")}),
@@ -547,7 +576,7 @@ fn runs_of(facade: &EntityFacade, conversation_id: &str) -> Result<Vec<Value>, E
 }
 
 /// The tool a call runs and its arguments: those of the catalog's tool for `run_tool`.
-fn inner(tool: &str, args: Json) -> (String, Json) {
+pub(crate) fn inner(tool: &str, args: Json) -> (String, Json) {
     if tool != "run_tool" {
         return (tool.to_string(), args);
     }

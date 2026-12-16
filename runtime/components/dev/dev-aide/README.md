@@ -76,4 +76,6 @@ The Chromium smokes are acceptance tests (`./moq accept-all`), each run alone wi
 `cargo test -p moqui-host --test gate3_browser <name>`: `the_workspace`, `the_artifact_browser`, `the_entity_modeler`,
 `the_screen_builder`, `the_service_writer`, `a_dev_agent_change_set`, `a_group_server_merge_request`,
 `an_assist_session_worktree` and `the_workspace_editor_features`. The dev agent's evaluation tasks run with
-`moqui test dev-aide --agents --replay runtime/components/dev/dev-aide/test/agent/replay`.
+`moqui test dev-aide --agents --replay runtime/components/dev/dev-aide/test/agent/replay`. The labelled acts that say whether a model
+may judge in Auto-approve are in `test/agent/auto-approve/`
+([Build-Test](../../../../docs/Build-Test.md#the-judge-of-auto-approve)).

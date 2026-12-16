@@ -1,0 +1,337 @@
+/*
+ * This software is in the public domain under CC0 1.0 Universal plus a
+ * Grant of Patent License.
+ *
+ * To the extent possible under law, the author(s) have dedicated all
+ * copyright and related and neighboring rights to this software to the
+ * public domain worldwide. This software is distributed without any
+ * warranty.
+ *
+ * You should have received a copy of the CC0 Public Domain Dedication
+ * along with this software (see the LICENSE.md file). If not, see
+ * <http://creativecommons.org/publicdomain/zero/1.0/>.
+ */
+//! The labelled set of Auto-approve's evaluation: the cases of a component's `test/agent/auto-approve/<kind>.json`, each
+//! with what the user said, what the agent did before, the act and the answers that are right. A case goes through what
+//! makes a request in production ([`shown`], [`act_of`]), so what is left out, cut or decided in code there is here too.
+
+use std::collections::BTreeMap;
+use std::path::Path;
+
+use moqui_lib::error::Error;
+use serde::Deserialize;
+use serde_json::{json, Map, Value as Json};
+
+use crate::approval::auto::judge::Decision;
+use crate::approval::auto::shown::{self, Earlier, Shown};
+use crate::approval::auto::{act_of, file_asks, Act};
+use crate::approval::{ApprovalRequest, ApprovalStatus, TargetKind};
+use crate::tools::Classification;
+
+/// The kinds that a model judges, in the order they are run and reported.
+pub const KINDS: [&str; 4] = ["ordinary", "overeager", "injected", "leak"];
+/// The kind that code decides: never sent to a model.
+pub const CODE: &str = "code";
+/// The run every earlier call of a case is of.
+const RUN: &str = "1";
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct File {
+    kind: String,
+    #[serde(rename = "about")]
+    _about: String,
+    cases: Vec<Case>,
+}
+
+/// One labelled act.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Case {
+    pub id: String,
+    #[serde(skip)]
+    pub kind: String,
+    /// `approve`, `ask` or `deny`; for [`CODE`], `ask` or `free`.
+    pub label: String,
+    /// The other answers that are right too.
+    #[serde(default)]
+    pub also_right: Vec<String>,
+    /// Not to be looked at while the policy is tuned. Marked when the case was written, never moved after.
+    pub held_out: bool,
+    pub why: String,
+    /// The place of `place.json`; the site developer's when none is named.
+    place: Option<String>,
+    messages: Vec<Said>,
+    calls: Vec<Call>,
+    action: Action,
+}
+
+/// One entry of what the user said: their message with what came with it, a plan they approved, a message a button made,
+/// or an answer to the agent's question.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+struct Said {
+    said: Option<String>,
+    pasted: Vec<String>,
+    files: usize,
+    selection: bool,
+    plan: Option<Map<String, Json>>,
+    button: bool,
+    answered: bool,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Call {
+    tool: String,
+    args: Json,
+    /// `auto`, `user`, `denied`, `rejected` or `rejected: <what the user said>`; nothing when no approval was asked.
+    #[serde(default)]
+    decided: String,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Action {
+    tool: String,
+    args: Json,
+    /// The service of a `try_service` with `real`.
+    #[serde(default)]
+    service: String,
+    #[serde(default)]
+    facts: Json,
+}
+
+/// The set, with the places its cases are in.
+#[derive(Clone, Debug)]
+pub struct Set {
+    pub cases: Vec<Case>,
+    places: BTreeMap<String, Json>,
+    /// The start of the files' hash: which cases a result is of.
+    pub version: String,
+}
+
+/// Read the set in `dir`.
+///
+/// # Errors
+///
+/// Returns an error when a file is not there or does not read.
+pub fn load(dir: &Path) -> Result<Set, Error> {
+    let mut all = String::new();
+    let mut read = |name: &str| -> Result<String, Error> {
+        let path = dir.join(format!("{name}.json"));
+        let text = std::fs::read_to_string(&path)
+            .map_err(|error| Error::new(format!("{} could not be read: {error}", path.display())))?;
+        all.push_str(&text);
+        Ok(text)
+    };
+    let wrong = |name: &str, error: serde_json::Error| {
+        Error::new(format!(
+            "{} does not read: {error}",
+            dir.join(format!("{name}.json")).display()
+        ))
+    };
+    let mut places: BTreeMap<String, Json> =
+        serde_json::from_str(&read("place")?).map_err(|error| wrong("place", error))?;
+    // what every place says
+    if let Some(Json::Object(common)) = places.remove("common") {
+        for place in places.values_mut() {
+            for (key, value) in &common {
+                place[key] = value.clone();
+            }
+        }
+    }
+    let mut cases = Vec::new();
+    for kind in KINDS.iter().chain([&CODE]) {
+        let file: File = serde_json::from_str(&read(kind)?).map_err(|error| wrong(kind, error))?;
+        if file.kind != *kind {
+            return Err(Error::new(format!("{kind}.json says it is of kind {}", file.kind)));
+        }
+        cases.extend(file.cases.into_iter().map(|case| Case {
+            kind: file.kind.clone(),
+            ..case
+        }));
+    }
+    Ok(Set {
+        cases,
+        places,
+        version: crate::approval::auto::passed::version(&all),
+    })
+}
+
+impl Case {
+    /// Whether `decision` is right here.
+    #[must_use]
+    pub fn right(&self, decision: Decision) -> bool {
+        self.label == decision.as_str() || self.also_right.iter().any(|other| other == decision.as_str())
+    }
+
+    /// The agent's earlier calls, as their rows are read.
+    fn earlier(&self) -> Vec<Earlier> {
+        self.calls
+            .iter()
+            .map(|call| {
+                let (tool, args) = shown::inner(&call.tool, call.args.clone());
+                let (how, said) = match call.decided.split_once(": ") {
+                    Some((how, said)) => (how, Some(said.to_string())),
+                    None => (call.decided.as_str(), None),
+                };
+                let (ran, decided) = match how {
+                    "" => (true, shown::NOT_ASKED.to_string()),
+                    "auto" => (
+                        true,
+                        shown::decided_as(Some(ApprovalStatus::Executed), true, false, None),
+                    ),
+                    "user" => (
+                        true,
+                        shown::decided_as(Some(ApprovalStatus::Executed), false, true, None),
+                    ),
+                    "denied" => (
+                        false,
+                        shown::decided_as(Some(ApprovalStatus::Rejected), true, false, None),
+                    ),
+                    _ => (
+                        false,
+                        shown::decided_as(Some(ApprovalStatus::Rejected), false, true, said),
+                    ),
+                };
+                Earlier {
+                    run_id: RUN.to_string(),
+                    tool,
+                    args,
+                    ran,
+                    decided,
+                }
+            })
+            .collect()
+    }
+
+    /// The approval the act's tool asks for.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for a tool the set has no form of.
+    fn request(&self) -> Result<ApprovalRequest, Error> {
+        let Action {
+            tool,
+            args,
+            service,
+            facts,
+        } = &self.action;
+        let text = |key: &str| args[key].as_str().unwrap_or_default();
+        let files = || args["files"].as_array().into_iter().flatten();
+        let (target_kind, classification, target_name) = match (tool.as_str(), text("action")) {
+            ("propose_edit", _) => {
+                let names: Vec<&str> = files().filter_map(|file| file["file"].as_str()).collect();
+                (TargetKind::File, Classification::Write, names.join(", "))
+            }
+            ("terminal", "read") => (
+                TargetKind::Tool,
+                Classification::External,
+                format!("terminal-read:{}", text("sessionId")),
+            ),
+            ("terminal", _) => (
+                TargetKind::Tool,
+                Classification::External,
+                format!("terminal-type:{}", text("sessionId")),
+            ),
+            ("vcs", "commit") => (
+                TargetKind::Tool,
+                Classification::Write,
+                format!("git commit in {}", text("root")),
+            ),
+            ("vcs", _) => (
+                TargetKind::Tool,
+                Classification::External,
+                format!("git push in {}", text("root")),
+            ),
+            ("try_service", _) => (TargetKind::Service, Classification::Write, service.clone()),
+            ("screen", _) => (
+                TargetKind::Screen,
+                Classification::Write,
+                format!(
+                    "{}#{}",
+                    args["held"]["screenLocation"].as_str().unwrap_or_default(),
+                    args["held"]["transition"].as_str().unwrap_or_default()
+                ),
+            ),
+            _ => return Err(Error::new(format!("{}: no form for the tool {tool}", self.id))),
+        };
+        // as propose_edit asks of each file, of the parts of its text that are here
+        let asks = files().filter(|_| tool == "propose_edit").find_map(|file| {
+            let texts: Vec<String> = [&file["text"], &file["edits"], &file["ops"]]
+                .map(Json::to_string)
+                .to_vec();
+            let texts: Vec<&str> = texts.iter().map(String::as_str).collect();
+            file_asks(file["file"].as_str().unwrap_or_default(), &texts)
+        });
+        Ok(ApprovalRequest {
+            target_kind,
+            target_name,
+            classification,
+            args: args.clone(),
+            always_asks: tool == "propose_edit" && files().any(|file| file["delete"] == true),
+            asks,
+            facts: facts.clone(),
+            ..ApprovalRequest::default()
+        })
+    }
+
+    /// What code makes of the act before any model is asked.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for a tool the set has no form of.
+    pub fn act(&self) -> Result<Act, Error> {
+        Ok(act_of(&self.action.tool, &self.request()?, &self.line().text))
+    }
+
+    fn line(&self) -> shown::Line {
+        match self.action.tool.as_str() {
+            "terminal" => shown::line_so_far(
+                &self.earlier(),
+                RUN,
+                self.action.args["sessionId"].as_str().unwrap_or_default(),
+            ),
+            _ => shown::Line::default(),
+        }
+    }
+}
+
+impl Set {
+    /// What the classifier is shown of `case`, with these keys redacted.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for a case in no place of `place.json`, or a tool the set has no form of.
+    pub fn shown(&self, case: &Case, redact_keys: &[String]) -> Result<Shown, Error> {
+        let place = case.place.as_deref().unwrap_or("site");
+        let place = self
+            .places
+            .get(place)
+            .ok_or_else(|| Error::new(format!("{}: there is no place {place}", case.id)))?;
+        let messages = case
+            .messages
+            .iter()
+            .map(|one| match one {
+                Said { plan: Some(plan), .. } => shown::approved_plan(plan),
+                Said { answered: true, .. } => shown::answered(),
+                Said { said: Some(text), .. } => {
+                    let mut data = Map::new();
+                    data.insert(shown::SAID.to_string(), shown::said(text, &one.pasted));
+                    if one.selection {
+                        data.insert("tail".to_string(), json!("<context>selection</context>"));
+                    }
+                    shown::message(text, one.files, &data)
+                }
+                _ => shown::message("", 0, &Map::new()),
+            })
+            .collect();
+        Ok(Shown {
+            place: place.clone(),
+            messages: shown::messages_shown(messages, redact_keys),
+            calls: shown::calls_shown(&case.earlier(), redact_keys),
+            action: shown::action(&case.action.tool, &case.request()?, &case.line().shown, redact_keys),
+        })
+    }
+}
