@@ -11,6 +11,7 @@ const W = "org.moqui.resource.WikiServices."
 const writerId = "SPEC_WT_USER"
 const dbaId = "SPEC_WT_DBA"
 const adminId = "SPEC_WT_ADMIN"
+const htmlId = "SPEC_WT_HTML"
 const make = (entityName, fields) => {
     const row = ec.entity.makeValue(entityName)
     row.setFields(fields, true, null, null)
@@ -74,6 +75,20 @@ spec({
         make("moqui.security.UserAccount", {userId: adminId, username: "spec.wt.admin", userFullName: "Spec Wiki Admin"})
         make("moqui.security.UserGroupMember", {userGroupId: "ADMIN", userId: adminId, fromDate: ec.user.nowTimestamp})
         make("moqui.security.UserGroupMember", {userGroupId: "ADMIN", userId: dbaId, fromDate: ec.user.nowTimestamp})
+        // any HTML in a space is WIKI_ANY_HTML's (granted to ADMIN by seed): a holder outside ADMIN
+        make("moqui.security.UserAccount", {userId: htmlId, username: "spec.wt.html", userFullName: "Spec Wiki HTML"})
+        make("moqui.security.UserGroup", {userGroupId: "SPEC_WT_HTML_GROUP", description: "Spec wiki any HTML"})
+        make("moqui.security.UserGroupPermission", {userGroupId: "SPEC_WT_HTML_GROUP", userPermissionId: "WIKI_ANY_HTML", fromDate: ec.user.nowTimestamp})
+        make("moqui.security.UserGroupMember", {userGroupId: "SPEC_WT_HTML_GROUP", userId: htmlId, fromDate: ec.user.nowTimestamp})
+        // the holder and the writer write a space's row with authorization on (spaceWrite), as an app's screen grants it
+        make("moqui.security.UserGroup", {userGroupId: "SPEC_WT_SPACES", description: "Spec wiki space writers"})
+        make("moqui.security.UserGroupMember", {userGroupId: "SPEC_WT_SPACES", userId: htmlId, fromDate: ec.user.nowTimestamp})
+        make("moqui.security.UserGroupMember", {userGroupId: "SPEC_WT_SPACES", userId: writerId, fromDate: ec.user.nowTimestamp})
+        make("moqui.security.ArtifactGroup", {artifactGroupId: "SPEC_WT_SPACES", description: "Spec wiki space rows"})
+        make("moqui.security.ArtifactGroupMember", {artifactGroupId: "SPEC_WT_SPACES", artifactName: "moqui.resource.wiki.WikiSpace",
+            artifactTypeEnumId: "AT_ENTITY", nameIsPattern: "N", inheritAuthz: "Y"})
+        make("moqui.security.ArtifactAuthz", {artifactAuthzId: "SPEC_WT_SPACES", userGroupId: "SPEC_WT_SPACES", artifactGroupId: "SPEC_WT_SPACES",
+            authzTypeEnumId: "AUTHZT_ALWAYS", authzActionEnumId: "AUTHZA_ALL"})
         ec.artifactExecution.enableAuthz()
         const members = [{userId: dbaId, allowUpdate: "Y"}]
         invokeAs("spec.wt.user", "create#WikiSpace", {wikiSpaceId: "SPWTYP", description: "Spec page types", memberList: members})
@@ -314,5 +329,36 @@ feature("an Excalidraw page versions its previews and enforces its image limits"
         r.info.attachmentList.some(a => a.filename === "_board.svg")
         r.info.attachmentList.some(a => a.filename === "_board-" + encodeURIComponent(r.page.versionName) + ".svg")
         r.malformed.includes("Excalidraw scene")
+    }
+})
+
+// a WikiSpace row written as the user with authorization on (the spec's entity grant), and the error text
+const spaceWrite = (username, fields) => {
+    ec.user.internalLoginUser(username)
+    let error = ""
+    try {
+        make("moqui.resource.wiki.WikiSpace", fields)
+    } catch (e) {
+        error = String(e)
+    }
+    error += ec.message.errorsString
+    ec.message.clearErrors()
+    ec.user.logoutUser()
+    return error
+}
+
+feature("any HTML in a space is the WIKI_ANY_HTML holder's, not the ADMIN group's: a holder outside ADMIN allows it, an administrator too, a writer without it is refused", {
+    when() {
+        const root = (id) => `dbresource://WikiSpace/${id}.md`
+        return {
+            holder: spaceWrite("spec.wt.html", {wikiSpaceId: "SPWTH1", rootPageLocation: root("SPWTH1"), allowAnyHtml: "Y"}),
+            admin: spaceAs("spec.wt.admin", {wikiSpaceId: "SPWTH2", rootPageLocation: root("SPWTH2"), allowAnyHtml: "Y"}),
+            writer: spaceWrite("spec.wt.user", {wikiSpaceId: "SPWTH3", rootPageLocation: root("SPWTH3"), allowAnyHtml: "Y"})
+        }
+    },
+    then(r) {
+        r.holder == "" && spaceRow("SPWTH1")?.allowAnyHtml == "Y"
+        r.admin == "" && spaceRow("SPWTH2")?.allowAnyHtml == "Y"
+        r.writer.includes("any HTML") && spaceRow("SPWTH3") == null
     }
 })
