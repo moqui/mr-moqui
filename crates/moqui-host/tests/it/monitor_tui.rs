@@ -49,8 +49,9 @@ const EVAL_FIXTURE: &str = r#"
     make('moqui.agent.AgentMessagePart', {messageId: message.messageId, partSeq: 1, partKindEnumId: 'AgpkText',
         textValue: 'When does the TUI order ship?'})
     call(S + 'score#Run', {runId: 'TUI_EVAL_RUN', scorerId: 'TUI_SCORER'})
-    make('moqui.agent.AgentScorerAttach', {scorerId: 'TUI_SCORER', agentId: 'TUI_EVAL_AGENT', samplingRate: 1,
-        fromDate: '2000-01-01 00:00:00', lastScoredDate: ec.user.nowTimestamp})
+    const attach = make('moqui.agent.AgentScorerAttach', {scorerId: 'TUI_SCORER', agentId: 'TUI_EVAL_AGENT', samplingRate: 1,
+        fromDate: '2000-01-01 00:00:00'})
+    make('moqui.agent.AgentScorerAttachState', {attachId: attach.attachId, lastScoredDate: ec.user.nowTimestamp})
     if (ec.message.hasError()) throw new Error('Evals fixture: ' + ec.message.getErrorsString())
 "#;
 
@@ -246,7 +247,7 @@ fn every_monitoring_screen_has_a_working_native_view_and_interactions() {
       <moqui.report.ReportSchedule screenScheduledId="TUI_SCHEDULE" reportDefinitionId="tui-dashboard" reportOwnerUserId="EX_JOHN_DOE" deliveryMode="personal" versionNumber="1"/>
       <moqui.screen.ScreenScheduledLock screenScheduledId="TUI_SCHEDULE"/>
       <moqui.report.ReportOccurrence occurrenceId="TUI_OCCURRENCE" screenScheduledId="TUI_SCHEDULE" occurrenceKey="TUI_OCCURRENCE" occurrenceKind="manual" occurrenceDate="2026-10-30 12:00:00" ownerUserId="EX_JOHN_DOE" scheduleRevision="1" definitionId="tui-dashboard" definitionVersion="1" renderMode="csv" deliveryMode="personal" statusId="RptOccComplete" recipientCount="1" sentCount="1" skippedCount="0" failedCount="0" uncertainCount="0" renderCount="1" versionNumber="1"/>
-      <moqui.report.ReportRecipientDelivery deliveryId="TUI_DELIVERY" occurrenceId="TUI_OCCURRENCE" userId="EX_JOHN_DOE" channel="email" statusId="RptDlvSent" attemptCount="1" attemptDate="2026-10-30 12:00:01"/>
+      <moqui.report.ReportRecipientDelivery deliveryId="TUI_DELIVERY" occurrenceId="TUI_OCCURRENCE" userId="EX_JOHN_DOE" channel="email" statusId="RptDlvSent" attemptCount="1" lastAttemptDate="2026-10-30 12:00:01"/>
       <moqui.monitor.MonitorRegression regressionId="TUI_REGRESSION" serviceName="monitor-tui" metric="error_rate" baselineVersion="1.0" candidateVersion="2.0" baselineValue="0" candidateValue="0.4" magnitude="9" confidence="0.999" severity="critical" dataQuality="good" locality="unknown" statusId="Open" incidentId="TUI_INCIDENT"/>
     </entity-facade-xml>"#,
     );

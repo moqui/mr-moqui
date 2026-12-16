@@ -54,6 +54,8 @@ const filterOf = (chatRoomId, userId) => sys(() => (ec.entity.find("moqui.chat.C
 const listed = (userId, filter) => as(userId, "org.moqui.chat.ChatServices.find#Rooms", filter ? {filter} : {})
 const ids = (out) => Array.from(out.roomList || []).map((room) => room.chatRoomId)
 const rule = (smsSpamRuleId) => sys(() => ec.entity.find("moqui.call.SmsSpamRule").condition("smsSpamRuleId", smsSpamRuleId).one()) || {}
+// a rule's counts are its SmsSpamRuleState (D4), so counting a text leaves the rule's own row alone
+const ruleState = (smsSpamRuleId) => sys(() => ec.entity.find("moqui.call.SmsSpamRuleState").condition("smsSpamRuleId", smsSpamRuleId).one()) || {}
 const score = (body, theirs, firstContact) => ec.resource.script(SPAM).execute("score", {text: body, theirNumber: theirs || N(20), firstContact: !!firstContact})
 function policy(fields) {
     sys(() => {
@@ -153,7 +155,8 @@ feature("a text's score is the weights of the rules it matches", {
 
 feature("a spam text is kept out of every member's sight, counts nothing, and its STOP still applies", {
     when() {
-        const hostHits = Number(rule("SSR_HOST_BIT_LY").hitCount || 0)
+        const hostHits = Number(ruleState("SSR_HOST_BIT_LY").hitCount || 0)
+        const hostStamp = String(rule("SSR_HOST_BIT_LY").lastUpdatedStamp)
         const first = text(N(1), "Your package could not be delivered: https://bit.ly/pkg")
         const room = roomOf(N(1))
         const again = sys(() => ec.service.sync().name("org.moqui.call.SmsServices.receive#Sms").parameters({chatBridgeId: BRIDGE, ourNumber: OURS,
@@ -167,9 +170,11 @@ feature("a spam text is kept out of every member's sight, counts nothing, and it
         const events = sys(() => ec.entity.find("moqui.chat.ChatEvent").condition("chatRoomId", room).condition("eventTypeEnumId", "CetMessage").count())
         const kept = sys(() => ec.entity.find("moqui.call.SmsSpamNumber").condition("phoneNumber", N(1)).one())
         const info = as(MATE, "org.moqui.call.SmsSpamServices.get#SpamInfo", {chatRoomId: room})
-        return {hostHits, first, room, again, stop, optOut, rooms, spam, counts, events, kept, info, hostAfter: Number(rule("SSR_HOST_BIT_LY").hitCount || 0)}
+        return {hostHits, first, room, again, stop, optOut, rooms, spam, counts, events, kept, info, hostAfter: Number(ruleState("SSR_HOST_BIT_LY").hitCount || 0),
+            hostStamp, hostStampAfter: String(rule("SSR_HOST_BIT_LY").lastUpdatedStamp)}
     },
-    then({hostHits, first, room, stop, optOut, rooms, spam, counts, events, kept, info, hostAfter}) {
+    then({hostHits, first, room, stop, optOut, rooms, spam, counts, events, kept, info, hostAfter, hostStamp, hostStampAfter}) {
+        hostStampAfter == hostStamp
         first.outcome == "accepted"
         room != null
         filterOf(room, OWNER) == "CmfSpam"
@@ -241,7 +246,7 @@ feature("Not spam brings the room back for everyone and the number is trusted; R
         const stranger = as(OWNER, "org.moqui.call.SmsSpamServices.mark#NotSpam", {chatRoomId: roomOf(N(2)) + "-none"})
         const notSpam = as(MATE, "org.moqui.call.SmsSpamServices.mark#NotSpam", {chatRoomId: room})
         const after = {owner: filterOf(room, OWNER), mate: filterOf(room, MATE)}
-        const misfires = Number(rule("SSR_HOST_BIT_LY").notSpamCount || 0)
+        const misfires = Number(ruleState("SSR_HOST_BIT_LY").notSpamCount || 0)
         const marked = sys(() => ec.entity.find("moqui.chat.ChatRoomBridge").condition("chatRoomId", room).condition("thruDate", null).one()).notSpamDate
         text(N(1), "Another https://bit.ly/x")
         const stillIn = filterOf(room, OWNER)

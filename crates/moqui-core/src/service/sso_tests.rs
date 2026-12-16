@@ -547,7 +547,7 @@ fn a_trusted_provider_s_verified_address_is_recorded_at_sign_in() {
             .list()
             .unwrap();
         rows.iter()
-            .map(|row| (field(row, "emailAddress"), !field(row, "verifiedAt").is_empty()))
+            .map(|row| (field(row, "emailAddress"), !field(row, "verifiedDate").is_empty()))
             .collect()
     };
     let sign_in = |flow: &EntityValue, username: &str, change: &dyn Fn(&mut SsoProfile)| {

@@ -32,6 +32,10 @@ use crate::entity::{EntityFacade, EntityValue};
 const USER_ACCOUNT: &str = "moqui.security.UserAccount";
 const USER_AUTHC_FACTOR: &str = "moqui.security.UserAuthcFactor";
 const USER_LOGIN_KEY: &str = "moqui.security.UserLoginKey";
+/// What each use of a device's key writes, kept off the key's row (D4).
+const USER_LOGIN_KEY_USE: &str = "moqui.security.UserLoginKeyUse";
+/// The fields of a device key's use, on [`USER_LOGIN_KEY_USE`].
+const KEY_USE_FIELDS: &[&str] = &["lastUsedDate", "lastAuthDate"];
 const USER_APP_PASSWORD: &str = "moqui.security.UserAppPassword";
 /// The protocols an app password may be made for (`UserAppPassword.scope`, SEC-COM-21): DAV; SSH, SFTP and git over
 /// SSH; git over HTTP; XMPP; the LLM gateway, A2A and MCP; the user's CardDAV address books alone (the phone's contacts
@@ -1187,7 +1191,8 @@ fn check_login_key(key: &str, session_user: Option<&str>, scopes: &[&str]) -> Re
     session::set_login_key_id(Some(hashed.clone()));
     if kind == LoginKeyKind::Device {
         session::set_device_key(Some(hashed.clone()));
-        restore_key_stamps(&row, &user_id);
+        let used = key_use(&facade, &hashed);
+        restore_key_stamps(&row, used.as_ref(), &user_id);
     }
     if !key_scope.is_empty() {
         session::set_scoped_key(Some(hashed.clone()));
@@ -1203,8 +1208,8 @@ fn check_login_key(key: &str, session_user: Option<&str>, scopes: &[&str]) -> Re
 /// too: the desktop and mobile clients sign every request in by the key, each a session of its own, so a
 /// re-authentication kept only in the session never counted there, and every action behind `require#RecentAuth` failed
 /// in the apps (plans/archive/Security-Review.md SEC-CLI-107). The session's own later stamp stays.
-fn restore_key_stamps(row: &EntityValue, user_id: &str) {
-    if let Some(at) = field_millis(row, "lastAuthDate") {
+fn restore_key_stamps(row: &EntityValue, used: Option<&EntityValue>, user_id: &str) {
+    if let Some(at) = used.and_then(|used| field_millis(used, "lastAuthDate")) {
         keep_later_stamp(LAST_AUTH, at, user_id);
     }
     // the strong sign-in that made the key, or the last strong re-authentication in a request it signed in
@@ -1246,13 +1251,19 @@ fn note_on_device_key(fields: &[(&str, Value)]) {
             return;
         }
     };
+    let (on_use, on_key): (Vec<_>, Vec<_>) = fields.iter().partition(|(name, _)| KEY_USE_FIELDS.contains(name));
     let written = facade.transactions_for(USER_LOGIN_KEY).and_then(|tx| {
         tx.run(crate::transaction::TransactionAttribute::ForceNew, None, || {
-            facade
-                .find(USER_LOGIN_KEY)?
-                .eq("loginKey", Value::string(&hashed))
-                .update_all(fields.iter().map(|(name, value)| ((*name).to_string(), value.clone())))
-                .map(|_| ())
+            if !on_key.is_empty() {
+                facade
+                    .find(USER_LOGIN_KEY)?
+                    .eq("loginKey", Value::string(&hashed))
+                    .update_all(on_key.iter().map(|(name, value)| ((*name).to_string(), value.clone())))?;
+            }
+            if !on_use.is_empty() {
+                store_key_use(&facade, &hashed, &on_use)?;
+            }
+            Ok(())
         })
     });
     if let Err(err) = written {
@@ -1264,16 +1275,17 @@ fn note_on_device_key(fields: &[(&str, Value)]) {
 /// transaction of its own; the login stands whatever happens to the note.
 fn note_key_used(facade: &EntityFacade, row: &EntityValue, hashed: &str) {
     let now = now_millis();
-    if field_millis(row, "lastUsedDate").is_some_and(|used| now - used <= 60_000) {
+    let used = key_use(facade, hashed);
+    if used
+        .as_ref()
+        .and_then(|used| field_millis(used, "lastUsedDate"))
+        .is_some_and(|used| now - used <= 60_000)
+    {
         return;
     }
-    let written = facade.transactions_for(USER_LOGIN_KEY).and_then(|tx| {
+    let written = facade.transactions_for(USER_LOGIN_KEY_USE).and_then(|tx| {
         tx.run(crate::transaction::TransactionAttribute::ForceNew, None, || {
-            facade
-                .find(USER_LOGIN_KEY)?
-                .eq("loginKey", Value::string(hashed))
-                .update_all([("lastUsedDate".to_string(), stamp_value(now))])
-                .map(|_| ())
+            store_key_use(facade, hashed, &[&("lastUsedDate", stamp_value(now))])
         })
     });
     if let Err(err) = written {
@@ -1282,6 +1294,33 @@ fn note_key_used(facade: &EntityFacade, row: &EntityValue, hashed: &str) {
             text_field(row, "userId")
         );
     }
+}
+
+/// The use of the device key `hashed` (D4: on its own row, so a use leaves the key's alone); none before its first.
+fn key_use(facade: &EntityFacade, hashed: &str) -> Option<EntityValue> {
+    facade
+        .find(USER_LOGIN_KEY_USE)
+        .and_then(|find| find.eq("loginKey", Value::string(hashed)).use_cache(false).one())
+        .unwrap_or_else(|err| {
+            tracing::warn!("a device key's use was not read: {err}");
+            None
+        })
+}
+
+/// Write `fields` of the use of the device key `hashed`, making its row at its first use.
+fn store_key_use(
+    facade: &EntityFacade,
+    hashed: &str,
+    fields: &[&(&str, Value)],
+) -> Result<(), moqui_lib::error::Error> {
+    let mut made = facade.make_value(USER_LOGIN_KEY_USE)?;
+    made.set("loginKey", Value::string(hashed));
+    made.create_if_missing(facade)?;
+    facade
+        .find(USER_LOGIN_KEY_USE)?
+        .eq("loginKey", Value::string(hashed))
+        .update_all(fields.iter().map(|(name, value)| ((*name).to_string(), value.clone())))?;
+    Ok(())
 }
 
 /// Log in with an app password (`UserAppPassword`), the password of one device's or app's client for one protocol,
@@ -1984,6 +2023,10 @@ fn make_key(
         ]))
         .list()?;
     for old in expired.iter() {
+        facade
+            .find(USER_LOGIN_KEY_USE)?
+            .eq("loginKey", Value::string(text_field(old, "loginKey")))
+            .delete_all()?;
         old.delete(&facade)?;
     }
     Ok(login_key)

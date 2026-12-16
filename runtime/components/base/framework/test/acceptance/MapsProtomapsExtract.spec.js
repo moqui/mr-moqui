@@ -208,7 +208,7 @@ spec({
         sys(() => {
             for (const layerId of LAYERS)
                 kept.layers[layerId] = keptOf(
-                    ec.entity.find("moqui.maps.MapLayer").condition({layerId}).useCache(false).one(),
+                    ec.entity.find("moqui.maps.MapLayerAndSource").condition({layerId}).useCache(false).one(),
                     LAYER_FIELDS
                 )
             kept.profile = keptOf(
@@ -222,8 +222,15 @@ spec({
         http.reset()
         sys(() => {
             for (const layerId of LAYERS)
-                if (kept.layers[layerId])
-                    ec.entity.makeValue("moqui.maps.MapLayer").setAll(Object.assign({layerId}, kept.layers[layerId])).update()
+                if (kept.layers[layerId]) {
+                    // the layer's own fields to its row, its registered revision's to its MapLayerSource
+                    const own = {layerId}
+                    const source = {layerId}
+                    for (const [field, value] of Object.entries(kept.layers[layerId]))
+                        (field.startsWith("source") ? source : own)[field] = value
+                    ec.entity.makeValue("moqui.maps.MapLayer").setAll(own).update()
+                    ec.entity.makeValue("moqui.maps.MapLayerSource").setAll(source).createOrUpdate()
+                }
             if (kept.profile)
                 ec.entity
                     .makeValue("moqui.maps.MapProfile")
@@ -331,7 +338,7 @@ feature("both local layers are registered from the one archive in one action and
         const errors = ec.message.getErrorsString()
         ec.message.clearErrors()
         const rows = sys(() =>
-            LAYERS.map(layerId => ec.entity.find("moqui.maps.MapLayer").condition({layerId}).useCache(false).one())
+            LAYERS.map(layerId => ec.entity.find("moqui.maps.MapLayerAndSource").condition({layerId}).useCache(false).one())
         )
         const enabled = ec.service
             .sync()

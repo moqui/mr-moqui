@@ -150,7 +150,7 @@ spec({
             if (!t) {
                 const made = ec.entity.makeValue("moqui.call.VoiceTrunk")
                 made.setFields({voiceTrunkId: TRUNK, name: "Xfer spec trunk", host: "sip.example.invalid", transportEnumId: "VtrTls",
-                    mediaEncryptionEnumId: "VmeSrtp", providerProfileEnumId: "VppGeneric", statusId: "VtsOk", disabled: "N"}, true, null, null)
+                    mediaEncryptionEnumId: "VmeSrtp", providerProfileEnumId: "VppGeneric", disabled: "N"}, true, null, null)
                 made.create()
             }
         })

@@ -452,7 +452,7 @@ const HEAD_FIELDS: [&str; 9] = [
     "attemptCount",
     "waitCount",
     "nextAttemptDate",
-    "leaseExpiresDate",
+    "leaseExpireDate",
     "sequenceNum",
 ];
 
@@ -517,7 +517,7 @@ pub fn due_heads(facade: &EntityFacade, node: &str, direction: &str, now: i64) -
         }
         let mut heads = Heads::default();
         for row in find.list()?.values() {
-            let waits = [millis(row, "nextAttemptDate"), millis(row, "leaseExpiresDate")]
+            let waits = [millis(row, "nextAttemptDate"), millis(row, "leaseExpireDate")]
                 .into_iter()
                 .flatten()
                 .filter(|at| *at > now)
@@ -549,13 +549,13 @@ pub fn claim(facade: &EntityFacade, item: &QueueItem, owner: &str, now: i64) -> 
         else {
             return Ok(None);
         };
-        let free = millis(&row, "leaseExpiresDate").is_none_or(|until| until <= now);
+        let free = millis(&row, "leaseExpireDate").is_none_or(|until| until <= now);
         if text(&row, "statusEnumId") != PENDING || number(&row, "attemptCount") != i64::from(item.attempts) || !free {
             return Ok(None);
         }
         row.set("attemptCount", Value::I64(i64::from(item.attempts) + 1));
         row.set("leaseOwner", Value::string(owner));
-        row.set("leaseExpiresDate", stamp_value(now + LEASE_MILLIS));
+        row.set("leaseExpireDate", stamp_value(now + LEASE_MILLIS));
         row.set("lastAttemptDate", stamp_value(now));
         let mut claimed = item.clone();
         claimed.payload = text(&row, "payload");
@@ -704,7 +704,7 @@ pub fn release_leases(facade: &EntityFacade, node: &str, direction: &str, owner_
                 .filter(|row| text(row, "statusEnumId") == PENDING && text(row, "leaseOwner").starts_with(owner_prefix))
             {
                 row.set("leaseOwner", Value::Null);
-                row.set("leaseExpiresDate", Value::Null);
+                row.set("leaseExpireDate", Value::Null);
                 row.update(facade)?;
                 released += 1;
             }
@@ -764,10 +764,10 @@ pub fn fail_pending(
                 &[
                     ("statusEnumId", Value::string(FAILED)),
                     ("failedDate", stamp_value(now)),
-                    ("lastErrorText", Value::string(reason)),
+                    ("lastError", Value::string(reason)),
                     ("nextAttemptDate", Value::Null),
                     ("leaseOwner", Value::Null),
-                    ("leaseExpiresDate", Value::Null),
+                    ("leaseExpireDate", Value::Null),
                 ],
             )?;
             failed += i64::from(set);
@@ -812,9 +812,9 @@ pub fn deliver_again_since(
                 ("waitCount".to_string(), Value::I64(0)),
                 ("nextAttemptDate".to_string(), Value::Null),
                 ("leaseOwner".to_string(), Value::Null),
-                ("leaseExpiresDate".to_string(), Value::Null),
+                ("leaseExpireDate".to_string(), Value::Null),
                 (
-                    "lastErrorText".to_string(),
+                    "lastError".to_string(),
                     Value::string("delivered again (Deliver again since)"),
                 ),
             ])
@@ -904,7 +904,7 @@ pub fn finish(
             Step::Retry,
             vec![
                 ("attemptCount", Value::I64(i64::from(item.attempts))),
-                ("lastErrorText", Value::string(error)),
+                ("lastError", Value::string(error)),
                 ("nextAttemptDate", stamp_value(now + duration_millis(wait))),
             ],
         )
@@ -930,7 +930,7 @@ pub fn finish(
                 vec![
                     ("statusEnumId", Value::string(FAILED)),
                     ("failedDate", stamp_value(now)),
-                    ("lastErrorText", Value::string(error)),
+                    ("lastError", Value::string(error)),
                     ("nextAttemptDate", Value::Null),
                 ],
             )
@@ -946,7 +946,7 @@ pub fn finish(
             (
                 Step::Retry,
                 vec![
-                    ("lastErrorText", Value::string(error)),
+                    ("lastError", Value::string(error)),
                     ("nextAttemptDate", stamp_value(now + duration_millis(wait))),
                 ],
             )
@@ -982,7 +982,7 @@ pub fn finish(
         fields.push(("waitCount".to_string(), Value::I64(0)));
     }
     fields.push(("leaseOwner".to_string(), Value::Null));
-    fields.push(("leaseExpiresDate".to_string(), Value::Null));
+    fields.push(("leaseExpireDate".to_string(), Value::Null));
     transaction(facade, TransactionAttribute::ForceNew, || {
         // only while the row is still this attempt's, read for update so another member's claim waits for it
         let row = facade
@@ -1438,9 +1438,9 @@ fn expire(facade: &EntityFacade, row: &EntityValue, reason: &str, now: i64) -> b
             &[
                 ("statusEnumId", Value::string(FAILED)),
                 ("failedDate", stamp_value(now)),
-                ("lastErrorText", Value::string(reason)),
+                ("lastError", Value::string(reason)),
                 ("leaseOwner", Value::Null),
-                ("leaseExpiresDate", Value::Null),
+                ("leaseExpireDate", Value::Null),
             ],
         )
         .map(i64::from)

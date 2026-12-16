@@ -557,7 +557,7 @@ function addAudience(share, entries, now) {
             linkToken = selector + "." + secret
             linkPath = LINK_ROUTE + selector + "#" + secret
             fields.tokenSelector = selector
-            fields.tokenDigest = ec.user.singleUseCodeHash(linkToken)
+            fields.tokenHash = ec.user.singleUseCodeHash(linkToken)
             fields.failedTries = 0
         }
         const row = ec.entity.makeValue(AUDIENCE).setAll(fields).setSequencedIdSecondary().create()
@@ -2023,7 +2023,7 @@ function linkRead(p) {
     }
     const maxFailed = setting("link-max-failed-tries", 10)
     if ((Number(row.failedTries) || 0) >= maxFailed) return linkRefused(403, "LINK_LOCKED")
-    if (ec.user.singleUseCodeHash(row.tokenSelector + "." + secret) !== row.tokenDigest) {
+    if (ec.user.singleUseCodeHash(row.tokenSelector + "." + secret) !== row.tokenHash) {
         row.failedTries = (Number(row.failedTries) || 0) + 1
         row.update()
         noteAuthFailure()

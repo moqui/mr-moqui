@@ -26,7 +26,7 @@ const checkRow = () =>
         .condition({adapterKey: "mapProvider", connectionKey: PROVIDER})
         .useCache(false)
         .one()
-const layerRow = () => ec.entity.find("moqui.maps.MapLayer").condition("layerId", LAYER).useCache(false).one()
+const layerRow = () => ec.entity.find("moqui.maps.MapLayerAndSource").condition("layerId", LAYER).useCache(false).one()
 function admin(action) {
     ec.user.internalLoginUser("john.doe")
     ec.message.clearErrors()
@@ -150,6 +150,7 @@ spec({
         ec.user.internalLoginUser("john.doe")
         ec.artifactExecution.disableAuthz()
         const del = (entity, field, values) => ec.entity.find(entity).condition(field, "in", values).deleteAll()
+        del("moqui.maps.MapLayerSource", "layerId", [LAYER])
         del("moqui.maps.MapLayer", "layerId", [LAYER])
         del("moqui.server.ConnectionCheck", "connectionKey", [PROVIDER])
         del("moqui.maps.MapProvider", "providerId", [PROVIDER])

@@ -150,6 +150,10 @@ spec({
             publicKey: "ssh-ed25519 AAAA spec",
             fromDate: ec.user.nowTimestamp
         })
+        // a phone whose last registration is on its state row (SipDeviceState), not the device's
+        make("moqui.call.SipDevice", {sipDeviceId: "SPEC_SES_PHONE", userId: targetId, username: "spec-ses-phone",
+            name: "Spec desk phone", statusId: "SdsActive", createdDate: ec.user.nowTimestamp})
+        make("moqui.call.SipDeviceState", {sipDeviceId: "SPEC_SES_PHONE", lastSeenDate: new Date(1700000000000)})
         make("moqui.agent.AgentTrigger", {
             triggerId: "SPEC_SES_TRIGGER",
             agentId: "SPEC_SES_AGENT",
@@ -162,6 +166,8 @@ spec({
         ec.artifactExecution.disableAuthz()
         for (const [entityName, conditions] of [
             ["moqui.agent.AgentTrigger", {triggerId: "SPEC_SES_TRIGGER"}],
+            ["moqui.call.SipDeviceState", {sipDeviceId: "SPEC_SES_PHONE"}],
+            ["moqui.call.SipDevice", {sipDeviceId: "SPEC_SES_PHONE"}],
             ["moqui.security.UserSshKey", {userId: targetId}],
             ["moqui.security.UserAppPassword", {userId: targetId}],
             ["moqui.security.UserLoginKey", {userId: targetId}],
@@ -238,6 +244,7 @@ feature("an identity operator reads another user's sessions and ends one, a view
         viewer.credentials.error == ""
         viewer.credentials.credentialList.some(row => row.kind == "accessToken" && row.description == "Spec token")
         viewer.credentials.credentialList.some(row => row.kind == "sshKey" && row.fingerprint == "SHA256:spec")
+        viewer.credentials.credentialList.some(row => row.kind == "sipDevice" && row.lastUsedDate == 1700000000000)
         !JSON.stringify(viewer.credentials).includes("ssh-ed25519") &&
             !JSON.stringify(viewer.credentials).includes("passwordHash")
         operator.listed.sessionList.every(row => row.userId == "SPEC_SES_TARGET")

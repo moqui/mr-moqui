@@ -1302,7 +1302,7 @@ mesh radio" when the last position came from there. Nothing logs a position.
 **The Mesh radios layer** (`MESH_RADIOS`, adapter `meshRadios`, `MeshRadioServices.find#RadioFeatures`, a record layer
 in no profile): the server's radios at the position their adverts carry, and the radios they hear that advertise one
 (repeaters, room servers, sensors, people's radios linked to no one), each named with its kind, hops and when it was
-last heard, from what each radio last read of its contacts (`MeshRadio.heardJson`, its 30 latest, every ten minutes).
+last heard, from what each radio last read of its contacts (`MeshRadioState.heardJson`, its 30 latest, every ten minutes).
 For a bridge administrator only (`ChatBridgeAdmin`: the layer's `viewPermission`, and the service answers nothing to
 anyone else), as the radios' setup is theirs; a radio linked to a user is never on it, since its position is its
 person's to share. The offline packages draw it where the mesh is the only network.

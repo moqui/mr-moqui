@@ -137,8 +137,8 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="userId" type="id"/>
         <field name="db" type="text-medium"/>
         <field name="textHash" type="text-medium"/>
-        <field name="expireTime" type="date-time"/>
-        <index name="DB_SQL_TOKEN_EXPIRE"><index-field name="expireTime"/></index>
+        <field name="expireDate" type="date-time"/>
+        <index name="DB_SQL_TOKEN_EXPIRE"><index-field name="expireDate"/></index>
     </entity>
 
     <entity entity-name="DatabaseConnection" package="moqui.database" use="configuration" cache="never">

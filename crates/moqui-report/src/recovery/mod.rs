@@ -114,7 +114,7 @@ fn policy_for(entity: &EntityFacade, incident: &EntityValue) -> Result<Option<(E
     let service = field(incident, "serviceName");
     let severity = severity_rank(&field(incident, "severity"));
     for row in rows.values() {
-        if field(row, "enabled") == "N" {
+        if field(row, "disabled") == "Y" {
             continue;
         }
         let pattern = field(row, "serviceName");
@@ -966,7 +966,7 @@ fn store_policy(ec: &ExecutionContext, _: &ServiceInfo<'_>, p: &Parameters) -> R
     };
     for name in [
         "description",
-        "enabled",
+        "disabled",
         "sequenceNum",
         "serviceName",
         "minSeverity",

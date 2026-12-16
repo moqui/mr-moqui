@@ -455,8 +455,8 @@ fn member_fingerprints(factory: &Arc<ExecutionContextFactory>) -> (String, Strin
     let facade = factory.entity().unwrap();
     let members = facade.find("moqui.server.ClusterMember").unwrap().list().unwrap();
     let row = members.values().first().expect("cluster member");
-    let session_fp = field_text(row, "sessionKeyFingerprint");
-    let cert_fp = field_text(row, "certFingerprint");
+    let session_fp = field_text(row, "sessionKeyHash");
+    let cert_fp = field_text(row, "certHash");
     drop(entered);
     assert!(!session_fp.is_empty());
     assert!(!cert_fp.is_empty());
@@ -480,8 +480,8 @@ fn insert_peer(factory: &Arc<ExecutionContextFactory>, session_fp: &str, cert_fp
     row.set("instanceId", Value::string("wave3-peer"));
     row.set("clusterBaseUrl", Value::string(format!("https://127.0.0.1:{port}")));
     row.set("heartbeat", heartbeat);
-    row.set("sessionKeyFingerprint", Value::string(session_fp));
-    row.set("certFingerprint", Value::string(cert_fp));
+    row.set("sessionKeyHash", Value::string(session_fp));
+    row.set("certHash", Value::string(cert_fp));
     facade.begin("moqui.server.ClusterMember", None).unwrap();
     row.create(&facade).unwrap();
     facade.commit("moqui.server.ClusterMember").unwrap();

@@ -597,7 +597,7 @@ pub(super) fn age_cached(facade: &EntityFacade, server_id: &str) {
         .find(TOKEN)
         .and_then(|find| {
             find.eq("emailServerId", Value::string(server_id))
-                .update_all([("expiresDate".to_string(), stamp_millis(now_millis()))])
+                .update_all([("expireDate".to_string(), stamp_millis(now_millis()))])
         })
         .unwrap();
 }
@@ -612,8 +612,8 @@ fn cached(server_id: &str, refresh: &str, rejected: Option<&str>) -> Option<Stri
 fn stored_row(row: &EntityValue, server_id: &str, refresh: &str, rejected: Option<&str>) -> Option<Cached> {
     let stored = Cached {
         token: field_text(row, "accessToken"),
-        expires: value_millis(row.get("expiresDate"))?,
-        refresh: field_text(row, "refreshTokenDigest"),
+        expires: value_millis(row.get("expireDate"))?,
+        refresh: field_text(row, "refreshTokenHash"),
     };
     if stored.token.is_empty() || !stored.usable(refresh, rejected) {
         return None;
@@ -893,8 +893,8 @@ fn refresh_locked(
     let mut row = facade.make_value(TOKEN)?;
     row.set("emailServerId", Value::string(server_id));
     row.set("accessToken", Value::string(&fresh.token));
-    row.set("expiresDate", stamp_millis(fresh.expires));
-    row.set("refreshTokenDigest", Value::string(&fresh.refresh));
+    row.set("expireDate", stamp_millis(fresh.expires));
+    row.set("refreshTokenHash", Value::string(&fresh.refresh));
     row.create_or_update(facade)?;
     Ok(Refresh::Token(fresh))
 }
@@ -902,17 +902,28 @@ fn refresh_locked(
 /// The server's active accounts need a new sign-in: EasAuthFailed with `text`, logged once (when an account changes).
 fn mark_sign_in_needed(facade: &EntityFacade, server_id: &str, text: &str, detail: &str) {
     let marked = force_new(facade, || {
-        facade
-            .find(ACCOUNT)?
-            .eq("emailServerId", Value::string(server_id))
-            .condition(Condition::or(vec![
-                Condition::is_null("statusId"),
-                Condition::is_in("statusId", vec![Value::string("EasActive"), Value::string("EasError")]),
-            ]))
-            .update_all([
-                ("statusId".to_string(), Value::string("EasAuthFailed")),
-                ("lastSyncError".to_string(), Value::string(text)),
-            ])
+        let active = || -> Result<_, LibError> {
+            Ok(facade
+                .find(ACCOUNT)?
+                .eq("emailServerId", Value::string(server_id))
+                .condition(Condition::or(vec![
+                    Condition::is_null("statusId"),
+                    Condition::is_in("statusId", vec![Value::string("EasActive"), Value::string("EasError")]),
+                ])))
+        };
+        // the status on the account, the error on its sync state (EmailAccountSync, D4)
+        let ids: Vec<String> = active()?
+            .select_field("emailAccountId")
+            .list()?
+            .values()
+            .iter()
+            .map(|row| field_text(row, "emailAccountId"))
+            .collect();
+        let count = active()?.update_all([("statusId".to_string(), Value::string("EasAuthFailed"))])?;
+        for id in &ids {
+            super::sync::write_account_sync(facade, id, vec![("lastSyncError", Value::string(text))])?;
+        }
+        Ok(count)
     });
     match marked {
         Ok(count) if count > 0 => {
@@ -1840,7 +1851,7 @@ fn store_on_account(
         }
         if matches!(field_text(&account, "statusId").as_str(), "EasAuthFailed" | "EasError") {
             account_update.set("statusId", Value::string("EasActive"));
-            account_update.set("lastSyncError", Value::Null);
+            super::sync::write_account_sync(facade, &account_id, vec![("lastSyncError", Value::Null)])?;
         }
         account_update.update(facade)?;
         Ok((account_id.clone(), server_id))
@@ -2396,13 +2407,17 @@ pub(super) fn sign_out_service(
     let mut update = facade.make_value(ACCOUNT)?;
     update.set("emailAccountId", Value::string(&account_id));
     update.set("statusId", Value::string("EasAuthFailed"));
-    update.set(
-        "lastSyncError",
-        Value::string(format!(
-            "Signed out of {provider_name}; sign in again to sync this account"
-        )),
-    );
     update.update(facade)?;
+    super::sync::write_account_sync(
+        facade,
+        &account_id,
+        vec![(
+            "lastSyncError",
+            Value::string(format!(
+                "Signed out of {provider_name}; sign in again to sync this account"
+            )),
+        )],
+    )?;
     tracing::info!("Email account {account_id} signed out of {provider_name}");
     out.insert("revoked".into(), Value::Bool(revoked));
     Ok(out)

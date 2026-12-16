@@ -211,7 +211,7 @@ pub fn pool_of(entity: &EntityFacade, token: &str) -> Result<Option<String>, Err
         .find(RUNNER_POOL)?
         .eq("registrationTokenHash", Value::string(hash(token)))
         .eq("poolKind", Value::string("registered"))
-        .eq("enabled", Value::string("Y"))
+        .condition(super::pool_enabled_condition())
         .one()?
         .filter(|row| millis(row, "registrationTokenExpireDate").is_some_and(|expires| expires > now_millis()))
         .and_then(|row| field(&row, "runnerPoolId")))

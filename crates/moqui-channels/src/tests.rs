@@ -906,7 +906,7 @@ fn a_reply_goes_out_and_its_receipts_come_back() {
             .unwrap()
             .unwrap();
         row.set(
-            "lastErrorText",
+            "lastError",
             text("HTTP POST https://api.example.test/v1/accounts/AC123 failed"),
         );
         row.update(&bed.facade).unwrap();
@@ -1766,7 +1766,7 @@ fn a_group_texts_receipts_are_each_recipients_and_one_stop_refuses_the_whole_sen
         "moqui.chat.ChatBridgeDelivery",
         &[("chatRoomId", text(&room)), ("eventSeq", Value::I64(seq))],
     );
-    let recipients: Json = serde_json::from_str(&row["recipientReceipts"]).unwrap();
+    let recipients: Json = serde_json::from_str(&row["recipientReceiptsJson"]).unwrap();
     assert_eq!(recipients[THEIRS], "delivered");
     assert_eq!(recipients[OTHER], "failed");
 
@@ -2244,7 +2244,7 @@ fn a_group_room_on_a_bridge_without_group_texts_refuses_to_send() {
         "moqui.chat.ChatBridgeDelivery",
         &[("chatRoomId", text(&group_room)), ("eventSeq", Value::I64(seq))],
     );
-    assert!(row["lastErrorText"].contains("does not carry group texts"), "{row:?}");
+    assert!(row["lastError"].contains("does not carry group texts"), "{row:?}");
     assert!(bed.fake.sends().is_empty());
     assert_eq!(bed.sent_count("user:alice"), counted, "not counted");
 

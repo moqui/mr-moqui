@@ -52,7 +52,7 @@ along with this software (see the LICENSE.md file). If not, see
         <description>A model added from disk (D13): a directory or weight file under ml@models-location or
             ml@model-roots (refused elsewhere, symbolic links resolved), a mode and the script that runs it: a
             component's model script (component://...) or a .js file directly in the model's directory. A script of the
-            model's directory runs only once confirmed: pass the scriptSha256 shown to confirm it now (refused when the
+            model's directory runs only once confirmed: pass the scriptHash shown to confirm it now (refused when the
             file is not that one), else confirm#LocalModelScript later. Makes the LlmLocalModel row and an LlmModel of the
             same id on the local endpoint. Refuses an id that is a catalog model's, a model's here, or not lower case
             letters, digits, '.', '_' and '-' of at most 40.</description>
@@ -61,13 +61,13 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="location" required="true"/>
             <parameter name="mode" required="true"/>
             <parameter name="scriptLocation" required="true"/>
-            <parameter name="scriptSha256"/>
+            <parameter name="scriptHash"/>
             <parameter name="description"/>
         </in-parameters>
         <out-parameters>
             <parameter name="localModelId"/>
             <parameter name="modelId"/>
-            <parameter name="scriptSha256"/>
+            <parameter name="scriptHash"/>
             <parameter name="confirmed" type="Boolean"/>
             <parameter name="weightCount" type="Integer"/>
         </out-parameters>
@@ -79,11 +79,11 @@ along with this software (see the LICENSE.md file). If not, see
             changes after does not run until it is confirmed again.</description>
         <in-parameters>
             <parameter name="localModelId" required="true"/>
-            <parameter name="scriptSha256" required="true"/>
+            <parameter name="scriptHash" required="true"/>
         </in-parameters>
         <out-parameters>
             <parameter name="confirmed" type="Boolean"/>
-            <parameter name="scriptSha256"/>
+            <parameter name="scriptHash"/>
         </out-parameters>
     </service>
 

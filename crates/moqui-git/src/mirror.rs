@@ -282,7 +282,7 @@ impl GitProvider {
             let Some(row) = self.mirror_row(mirror_id)? else {
                 return Err(Error::new(format!("no push mirror {mirror_id}")));
             };
-            if text(row.get("enabled")).as_deref() == Some("N") {
+            if text(row.get("disabled")).as_deref() == Some("Y") {
                 return Ok(format!("push mirror {mirror_id} is not enabled"));
             }
             let repository_id = text(row.get("repositoryId")).unwrap_or_default();
@@ -403,8 +403,8 @@ impl GitProvider {
         covered: Option<&[RefMap]>,
         private: bool,
     ) -> Result<push::PushOutcome, Error> {
-        let fingerprint = text(row.get("hostKeyFingerprint"))
-            .ok_or_else(|| Error::new("an ssh push mirror needs its hostKeyFingerprint"))?;
+        let fingerprint = text(row.get("hostKeyHash"))
+            .ok_or_else(|| Error::new("an ssh push mirror needs its host key (hostKeyFingerprint)"))?;
         let (address, port) = ssh_address(&url.host, private)?;
         let user = url.user.clone().or(username).unwrap_or_else(|| "git".into());
         let mut client = moqui_core::sftp::SftpClient::new(&address, &user, Some(port))?;
@@ -439,7 +439,7 @@ impl GitProvider {
         Ok(pushed)
     }
 
-    /// Pause a mirror (`enabled` N, nothing due) with why on its row, in a transaction of its own.
+    /// Pause a mirror (`disabled` Y, nothing due) with why on its row, in a transaction of its own.
     fn pause_mirror(&self, mirror_id: &str, why: &str) {
         let paused = (|| -> Result<(), Error> {
             let entity = self.entity()?;
@@ -450,7 +450,7 @@ impl GitProvider {
                     .find(GIT_REPOSITORY_MIRROR)?
                     .eq("mirrorId", Value::string(mirror_id))
                     .update_all([
-                        ("enabled".to_string(), Value::string("N")),
+                        ("disabled".to_string(), Value::string("Y")),
                         ("lastResult".to_string(), Value::string("paused")),
                         ("lastError".to_string(), Value::string(kept_text(why))),
                         ("nextAttemptDate".to_string(), Value::Null),
@@ -484,7 +484,7 @@ impl GitProvider {
                     };
                     let attempts = long(row.get("attemptCount")).unwrap_or(0);
                     let now = now_millis();
-                    let (fields, answer) = match outcome {
+                    let (mut fields, answer) = match outcome {
                         Ok(done) => {
                             let again = millis(row.get("nextAttemptDate")).is_some_and(|next| next >= started);
                             let mut fields = vec![
@@ -508,6 +508,7 @@ impl GitProvider {
                             attempts == 0,
                         ),
                     };
+                    fields.push(("lastAttemptDate".to_string(), stamp(started)));
                     entity
                         .find(GIT_REPOSITORY_MIRROR)?
                         .eq("mirrorId", Value::string(mirror_id))
@@ -523,11 +524,11 @@ impl GitProvider {
     }
 }
 
-/// A mirror that is enabled: `enabled` not N (empty is enabled).
+/// A mirror that is enabled: `disabled` not Y (empty is enabled).
 fn enabled() -> Condition {
     Condition::or(vec![
-        Condition::is_null("enabled"),
-        Condition::not_equals("enabled", Value::string("N")),
+        Condition::is_null("disabled"),
+        Condition::not_equals("disabled", Value::string("Y")),
     ])
 }
 

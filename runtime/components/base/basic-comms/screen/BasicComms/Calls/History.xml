@@ -250,7 +250,7 @@ along with this software (see the LICENSE.md file). If not, see
         linkList = Array.from(links.linkList || []).map((link) => ({callLinkId: link.callLinkId, name: link.name,
             policyText: link.e2ee ? L('None (end-to-end encrypted)') : link.policy === 'link' ? L('Straight in') : L('Lobby'),
             kindText: (link.video ? L('Video') : L('Audio')) + (link.e2ee ? ' · ' + L('End-to-end encrypted') : ''),
-            expiryText: when(link.expiryDate), stateText: link.callSessionId ? (link.waitingCount ? ec.resource.expand('In progress, ${n} waiting', '',
+            expiryText: when(link.expireDate), stateText: link.callSessionId ? (link.waitingCount ? ec.resource.expand('In progress, ${n} waiting', '',
                 {n: link.waitingCount}) : L('In progress')) : (link.lastUsedDate ? L('Used') + ' ' + when(link.lastUsedDate) : L('Not used yet'))}))
         newLink = {name: '', policy: 'lobby', video: 'Y', expiryDays: '7', encrypted: 'N'}
         const nowMillis = Number(ec.user.nowTimestamp)

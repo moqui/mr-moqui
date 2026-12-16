@@ -511,7 +511,7 @@ feature("call-context: a phone caller's providers answer for the user rung, one 
             ec.entity.find("moqui.call.VoiceTrunk").condition("voiceTrunkId", TRUNK).deleteAll()
             const trunk = ec.entity.makeValue("moqui.call.VoiceTrunk")
             trunk.setFields({voiceTrunkId: TRUNK, name: "Context trunk", host: "sip.example.invalid", transportEnumId: "VtrTls",
-                mediaEncryptionEnumId: "VmeSrtp", providerProfileEnumId: "VppGeneric", statusId: "VtsOk", disabled: "N"}, true, null, null)
+                mediaEncryptionEnumId: "VmeSrtp", providerProfileEnumId: "VppGeneric", disabled: "N"}, true, null, null)
             trunk.create()
             const number = ec.entity.makeValue("moqui.call.PhoneNumber")
             number.setFields({phoneNumber: NUMBER, voiceTrunkId: TRUNK, routeTypeEnumId: "PnrUser", routeId: john()}, true, null, null)

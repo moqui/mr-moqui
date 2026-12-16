@@ -201,10 +201,10 @@ function markSync(chatRoomId, eventSeq, failed) {
     const cal = ec.entity.find(CAL).condition('chatRoomId', chatRoomId).condition('eventSeq', eventSeq).forUpdate(true).one()
     if (!cal) return true
     if (!failed) {
-      if (cal.calendarSyncPending) { cal.set('calendarSyncPending', null); cal.set('calendarSyncTries', null); cal.set('calendarSyncNextDate', null); cal.update() }
+      if (cal.calendarSyncPending) { cal.set('calendarSyncPending', null); cal.set('calendarSyncAttemptCount', null); cal.set('calendarSyncNextDate', null); cal.update() }
       return true
     }
-    const tries = Number(cal.calendarSyncTries || 0) + 1
+    const tries = Number(cal.calendarSyncAttemptCount || 0) + 1
     if (tries >= SYNC_TRIES) {
       ec.logger.error(`The calendars of event ${eventSeq} of room ${chatRoomId} were not brought up to date after ${tries} tries: given up`)
       cal.set('calendarSyncPending', null)
@@ -212,7 +212,7 @@ function markSync(chatRoomId, eventSeq, failed) {
       cal.set('calendarSyncPending', 'Y')
       cal.set('calendarSyncNextDate', new Date(now() + Math.min(DAY, MINUTE * Math.pow(2, tries - 1))))
     }
-    cal.set('calendarSyncTries', tries)
+    cal.set('calendarSyncAttemptCount', tries)
     cal.update()
     return true
   })

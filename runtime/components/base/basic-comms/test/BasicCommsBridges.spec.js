@@ -78,7 +78,7 @@ feature("a bridged room that is not connected shows its bridge, its external mem
         // a delivery that failed, for the admin list: the mapping ended, so the worker fails the waiting one
         sys(() => {
             ec.entity.find("moqui.chat.ChatBridgeDelivery").condition("chatRoomId", room).updateAll({statusEnumId: "CdsFailed",
-                reasonCode: "spec", lastErrorText: "Spec refusal", lastAttemptDate: ec.user.nowTimestamp})
+                reasonCode: "spec", lastError: "Spec refusal", lastAttemptDate: ec.user.nowTimestamp})
         })
         // the neighbor reads it: their read marker is at the message, for its Info
         ec.user.internalLoginUser("basic.comms.bridges")
@@ -91,11 +91,13 @@ feature("a bridged room that is not connected shows its bridge, its external mem
             ec.entity.makeValue("moqui.chat.ChatBridge").setAll({chatBridgeId: "SPEC_MESH", name: "Spec mesh bridge", typeEnumId: "CbtMeshCore",
                 adapterName: "meshcore", statusId: "CbsDisabled"}).create()
             ec.entity.makeValue("moqui.chat.MeshRadio").setAll({meshRadioId: "SPEC_MESH_RADIO", chatBridgeId: "SPEC_MESH", networkEnumId: "MnMeshCore",
-                connectionKind: "serial", serialPath: "/dev/mesh-spec-none", statusId: "MrsNotConnected"}).create()
+                connectionKind: "serial", serialPath: "/dev/mesh-spec-none"}).create()
+            ec.entity.makeValue("moqui.chat.MeshRadioState").setAll({meshRadioId: "SPEC_MESH_RADIO", statusId: "MrsNotConnected"}).create()
         })
         const adminQvt = render(systemRoot, "ChatBridges", "qvt", {})
         const adminTui = render(systemRoot, "ChatBridges", "tui", {})
         sys(() => {
+            ec.entity.find("moqui.chat.MeshRadioState").condition("meshRadioId", "SPEC_MESH_RADIO").deleteAll()
             ec.entity.find("moqui.chat.MeshRadio").condition("meshRadioId", "SPEC_MESH_RADIO").deleteAll()
             ec.entity.find("moqui.chat.ChatBridge").condition("chatBridgeId", "SPEC_MESH").deleteAll()
         })

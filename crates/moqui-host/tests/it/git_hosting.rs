@@ -699,7 +699,7 @@ fn repositories_are_cloned_and_pushed_over_http_and_ssh() {
                         "{:?} {:?} {:?}",
                         row.get("source"),
                         row.get("ecaStatus"),
-                        row.get("ecaError")
+                        row.get("lastError")
                     )
                 })
                 .collect();

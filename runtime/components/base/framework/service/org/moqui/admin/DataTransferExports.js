@@ -351,7 +351,7 @@ function runExport(p) {
         (earlier.userId !== ec.user.userId ||
             earlier.targetId !== target.targetId ||
             earlier.state !== "exported" ||
-            earlier.inputFingerprint !== hash)
+            earlier.inputHash !== hash)
     )
         return refusal("OPERATION_KEY_CONFLICT", ec.l10n.localize("That operation key was used for another export or import"))
     const asked = ask(request, false)
@@ -381,7 +381,7 @@ function runExport(p) {
                     omittedFields: request.omitted.map(field => field.name),
                     contentType: file.contentType
                 }),
-                inputFingerprint: hash,
+                inputHash: hash,
                 rowCount: asked.rowCount,
                 stagedDate: now,
                 completedDate: now

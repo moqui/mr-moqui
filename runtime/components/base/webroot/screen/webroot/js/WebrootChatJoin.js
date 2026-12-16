@@ -34,9 +34,9 @@
         USE_CHOICES: [{ value: null, label: "No limit" }, { value: 1, label: "1 person" }, { value: 5, label: "5 people" },
             { value: 10, label: "10 people" }, { value: 25, label: "25 people" }, { value: 100, label: "100 people" }],
         /** A link's expiry as words: no end, ends in minutes, hours or days, or expired. */
-        expiryText(expiryDate, now) {
-            if (expiryDate == null || expiryDate === "") return tr("No end");
-            const left = Number(expiryDate) - Number(now == null ? Date.now() : now);
+        expiryText(expireDate, now) {
+            if (expireDate == null || expireDate === "") return tr("No end");
+            const left = Number(expireDate) - Number(now == null ? Date.now() : now);
             if (!(left > 0)) return tr("Expired");
             if (left < HOUR) return fill(tr("Ends in {count} min"), { count: Math.max(1, Math.round(left / 60000)) });
             if (left < 2 * DAY) return fill(tr("Ends in {count} h"), { count: Math.round(left / HOUR) });
@@ -51,7 +51,7 @@
         /** A link's state: expired, usedUp or ok. */
         linkState(link, now) {
             if (!link) return "expired";
-            if (link.expiryDate != null && Number(link.expiryDate) <= Number(now == null ? Date.now() : now)) return "expired";
+            if (link.expireDate != null && Number(link.expireDate) <= Number(now == null ? Date.now() : now)) return "expired";
             if (link.maxUses != null && Number(link.useCount || 0) >= Number(link.maxUses)) return "usedUp";
             return "ok";
         },
@@ -139,7 +139,7 @@
         mounted() { if (this.modelValue) this.load(); },
         methods: {
             t: tr,
-            expiryText(link) { return invites.expiryText(link.expiryDate, this.now); },
+            expiryText(link) { return invites.expiryText(link.expireDate, this.now); },
             usesText(link) { return invites.usesText(link.useCount, link.maxUses); },
             urlOf(link) { return invites.urlOf(link.path); },
             load() {

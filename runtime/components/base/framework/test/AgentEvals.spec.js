@@ -31,7 +31,8 @@ feature('a run is scored on its reply and tool calls, and live scoring samples t
   call('create#moqui.agent.AgentMessagePart',{messageId:m.messageId,partSeq:1,partKindEnumId:'AgpkText',textValue:'When does it ship?'})
   call('create#moqui.agent.AgentToolCall',{runId,stepSeq:1,toolName:'find_order'})
   const scored=call(S+'score#Run',{runId,scorerId:'CALLED_TOOL',groundTruth:'find_order\nship_order'})
-  call('create#moqui.agent.AgentScorerAttach',{scorerId:'CONTAINS',agentId:'EVAL_T_AGENT',samplingRate:1,fromDate:'2000-01-01T00:00:00Z',lastScoredDate:'2026-01-01T00:00:00Z'})
+  const attachId=call('create#moqui.agent.AgentScorerAttach',{scorerId:'CONTAINS',agentId:'EVAL_T_AGENT',samplingRate:1,fromDate:'2000-01-01T00:00:00Z'}).attachId
+  call('create#moqui.agent.AgentScorerAttachState',{attachId,lastScoredDate:'2026-01-01T00:00:00Z'})
   const live1=call(S+'score#LiveRuns',{}),live2=call(S+'score#LiveRuns',{}),saved=call(S+'save#RunAsDatasetItem',{runId,datasetId:'EVAL_T_DS',useOutput:'Y'})
   return{scored,live1,live2,scores:list('moqui.agent.AgentScore',{runId}),item:one('moqui.agent.AgentDatasetItem',{itemId:saved.itemId})}},
  then({scored,live1,live2,scores,item}){scored.scoredCount==1;live1.scoredCount==1;live2.scoredCount==0
@@ -137,12 +138,17 @@ feature("live scoring runs another service's scorer as its attacher, and such an
   call('create#moqui.agent.AgentScorer',{scorerId:'EVAL_T_OTHER',scorerName:'Another service',scorerTypeEnumId:'AgstService',serviceName:'org.moqui.impl.BasicServices.noop'})
   call('create#moqui.agent.AgentDefinition',{agentId:'EVAL_T_LIVE',agentName:'Live',surfaces:'job'})
   const runId=call('create#moqui.agent.AgentRun',{agentId:'EVAL_T_LIVE',userId:ec.user.userId,statusId:'AgrCompleted',submittedDate:'2026-01-01T00:00:00Z',endedDate:new Date(Date.now()-1000).toISOString(),resultJson:JSON.stringify({text:'Done.'})}).runId
-  const attach=(by)=>call('create#moqui.agent.AgentScorerAttach',Object.assign({scorerId:'EVAL_T_OTHER',agentId:'EVAL_T_LIVE',samplingRate:1,fromDate:'2000-01-01T00:00:00Z',lastScoredDate:'2026-01-01T00:00:00Z'},by?{attachedByUserId:by}:{})).attachId
-  const byJohn=attach('EX_JOHN_DOE'),byNobody=attach(null),before=String(one('moqui.agent.AgentScorerAttach',{attachId:byNobody}).lastScoredDate)
+  const attach=(by)=>{const attachId=call('create#moqui.agent.AgentScorerAttach',Object.assign({scorerId:'EVAL_T_OTHER',agentId:'EVAL_T_LIVE',samplingRate:1,fromDate:'2000-01-01T00:00:00Z'},by?{attachedByUserId:by}:{})).attachId
+   call('create#moqui.agent.AgentScorerAttachState',{attachId,lastScoredDate:'2026-01-01T00:00:00Z'});return attachId}
+  const state=attachId=>one('moqui.agent.AgentScorerAttachState',{attachId})
+  const byJohn=attach('EX_JOHN_DOE'),byNobody=attach(null),before=String(state(byNobody).lastScoredDate)
+  const stamp=String(one('moqui.agent.AgentScorerAttach',{attachId:byJohn}).lastUpdatedStamp)
   ec.user.logoutLocal();let live;try{live=call(S+'score#LiveRuns',{})}finally{login('john.doe');ec.artifactExecution.disableAuthz()}
   const refused=invoke(S+'attach#Scorer',{scorerId:'EVAL_T_OTHER',datasetId:'EVAL_T_DS'})
   const shown=screenTest('apps').render('system/Llm/Evals/Scorers',{},'get').output||''
-  return{live,before,shown,scores:list('moqui.agent.AgentScore',{runId}),john:one('moqui.agent.AgentScorerAttach',{attachId:byJohn}),nobody:one('moqui.agent.AgentScorerAttach',{attachId:byNobody}),refused}},
- then({live,before,shown,scores,john,nobody,refused}){shown.includes('No attacher: not run. Attach it again.');scores.length==1;scores[0].errorText.includes('no score');!scores[0].errorText.includes('not authorized')
-  String(john.lastScoredDate)!=before;String(nobody.lastScoredDate)==before;refused.error.includes('AgentAudit')},
+  return{live,before,stamp,shown,scores:list('moqui.agent.AgentScore',{runId}),john:state(byJohn),nobody:state(byNobody),johnAttach:one('moqui.agent.AgentScorerAttach',{attachId:byJohn}),refused}},
+ then({live,before,stamp,shown,scores,john,nobody,johnAttach,refused}){shown.includes('No attacher: not run. Attach it again.');scores.length==1;scores[0].errorText.includes('no score');!scores[0].errorText.includes('not authorized')
+  String(john.lastScoredDate)!=before;String(nobody.lastScoredDate)==before;refused.error.includes('AgentAudit')
+  // the pass moved the attach's state, not the attach (a configuration row): its stamp is the same
+  String(johnAttach.lastUpdatedStamp)==stamp},
 })

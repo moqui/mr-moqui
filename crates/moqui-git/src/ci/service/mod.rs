@@ -646,7 +646,8 @@ fn artifact_value(artifact: &EntityValue) -> Value {
         copy("name"),
         copy("path"),
         copy("sizeBytes"),
-        copy("sha256"),
+        // the API's name for the stored contentHash
+        ("sha256", field_value(artifact, "contentHash")),
         ("keep", Value::Bool(is_yes(artifact, "keep"))),
         copy("expireDate"),
         copy("createdDate"),
@@ -1135,7 +1136,7 @@ fn approve_pipeline_run(parameters: &Parameters, facade: &EntityFacade) -> Out {
     let specs: Vec<serde_json::Value> =
         engine::current_jobs(facade, &field(&run, "pipelineRunId").unwrap_or_default())?
             .iter()
-            .filter_map(|job| serde_json::from_str(&field(job, "jobSpec").unwrap_or_default()).ok())
+            .filter_map(|job| serde_json::from_str(&field(job, "jobSpecJson").unwrap_or_default()).ok())
             .collect();
     let environments =
         super::trust::approval_environments(facade, &repository, field(&run, "ownerId").as_deref(), specs.iter())?;

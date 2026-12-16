@@ -130,6 +130,16 @@ fn the_pools_are_an_operators_and_a_registered_pool_is_one_owners() {
     let registered_runner = {
         let _entered = fixture.context.enter();
         assert_eq!(token::pool_of(&entity, &pool_token).unwrap().as_deref(), Some("P1"));
+        // a pool with disabled Y registers nothing; empty again (the default) is enabled
+        let _authz = fixture.context.disable_authz();
+        let mut pool = super::one(&entity, RUNNER_POOL, "runnerPoolId", "P1").unwrap().unwrap();
+        pool.set("disabled", s("Y"));
+        pool.update(&entity).unwrap();
+        assert_eq!(token::pool_of(&entity, &pool_token).unwrap(), None, "disabled");
+        pool.set("disabled", Value::Null);
+        pool.update(&entity).unwrap();
+        drop(_authz);
+        assert_eq!(token::pool_of(&entity, &pool_token).unwrap().as_deref(), Some("P1"));
         registered::register(&entity, &pool_token, "mini", None)
             .unwrap()
             .unwrap()
@@ -215,7 +225,6 @@ fn registered_pool(fixture: &Fixture, id: &str, owner: Option<&str>) {
         ("poolName", s("mac")),
         ("poolKind", s("registered")),
         ("trusted", s("Y")),
-        ("enabled", s("Y")),
         ("maxConcurrent", Value::I64(2)),
         ("allowedImages", s("*")),
     ];
@@ -673,7 +682,7 @@ fn a_cache_of_a_job_given_secrets_is_protected() {
     run.update(&entity).unwrap();
     let mut job = super::one(&entity, JOB_RUN, "jobRunId", "J1").unwrap().unwrap();
     job.set(
-        "jobSpec",
+        "jobSpecJson",
         s(r#"{"environment":"staging","secrets":[{"name":"DEPLOY_KEY","env":"DEPLOY_KEY"}]}"#),
     );
     job.update(&entity).unwrap();

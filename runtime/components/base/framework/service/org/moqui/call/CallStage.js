@@ -3,13 +3,13 @@
 const boards = ec.resource.script('component://framework/service/org/moqui/call/CallBoards.js')
 const empty = () => ({kind:null, callLegId:null, requests:[]})
 function read(session) {
-    if (!session.stageState) return empty()
+    if (!session.stageStateJson) return empty()
     try {
-        const stage = JSON.parse(session.stageState)
+        const stage = JSON.parse(session.stageStateJson)
         if (stage && typeof stage === 'object' && Array.isArray(stage.requests)) return stage
     } catch (_) { /* logged below */ }
     // one unreadable stage must not stop the call: it is logged and treated as nobody presenting
-    ec.logger.error(`Call ${session.callSessionId} has an unreadable stage, treated as empty: ${String(session.stageState).slice(0, 200)}`)
+    ec.logger.error(`Call ${session.callSessionId} has an unreadable stage, treated as empty: ${String(session.stageStateJson).slice(0, 200)}`)
     return empty()
 }
 /**
@@ -24,7 +24,7 @@ function lostBrowser(session, before, after, reason) {
 function store(session, stage) {
     if (stage.requested) for (const key of Object.keys(stage.requested)) if (!stage.requests.includes(key)) delete stage.requested[key]
     const value = stage.callLegId || stage.requests.length ? JSON.stringify(stage) : null
-    if ((session.stageState || null) === value) return false
+    if ((session.stageStateJson || null) === value) return false
     const old = read(session)
     // another presenter stopped: a presenter paused for it may take the stage back, which its hosts are told
     if (old.callLegId && old.kind !== 'browser' && !stage.callLegId) {
@@ -32,7 +32,7 @@ function store(session, stage) {
             .parameters({callSessionId: session.callSessionId}).registerOnCommit()
     }
     if (old.wikiPageId && old.wikiPageId !== stage.wikiPageId) boards.close(session,old.wikiPageId)
-    session.set('stageState', value)
+    session.set('stageStateJson', value)
     return true
 }
 function leave(session, legId) {

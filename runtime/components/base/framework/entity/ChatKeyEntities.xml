@@ -71,7 +71,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="deviceId" type="id" is-pk="true"/>
         <field name="keyId" type="text-short" is-pk="true"/>
         <field name="algorithm" type="text-short"/>
-        <field name="keyJson" type="text-long"/>
+        <field name="keyJson" type="text-very-long"/>
         <field name="isFallback" type="text-indicator"/>
         <field name="uploadedDate" type="date-time"/>
         <field name="claimedDate" type="date-time"/>

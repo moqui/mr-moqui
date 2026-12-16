@@ -116,15 +116,19 @@ pub fn share_terminal_session(parameters: &BTreeMap<String, Value>, facade: &Ent
         };
         row.set("fromDate", moqui_core::user::now_value());
         row.set("thruDate", Value::Null);
+        // who gave it, and its permission (TspView, TspWrite): the one share field set (plans/Data-Model-Review.md M8)
         row.set(
-            "sharedByUserId",
+            "createdByUserId",
             moqui_core::user::current_user_id()
                 .ok()
                 .flatten()
                 .map(Value::string)
                 .unwrap_or(Value::Null),
         );
-        row.set("writeAllowed", Value::string(if write { "Y" } else { "N" }));
+        row.set(
+            "permissionEnumId",
+            Value::string(if write { "TspWrite" } else { "TspView" }),
+        );
         if creating {
             row.create(facade)?;
         } else {
@@ -200,7 +204,7 @@ pub(crate) fn reload(factory: Weak<ExecutionContextFactory>, session: std::sync:
                 .map(|row| {
                     (
                         row.get("userId").map(to_plain_string).unwrap_or_default(),
-                        row.get("writeAllowed").map(to_plain_string).as_deref() == Some("Y"),
+                        row.get("permissionEnumId").map(to_plain_string).as_deref() == Some("TspWrite"),
                     )
                 })
                 .collect();

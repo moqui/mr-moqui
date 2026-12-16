@@ -751,7 +751,7 @@ feature("a guest link's token is returned once and only its digest is kept; a sh
             made,
             link,
             mine,
-            leaked: answers.includes(made.linkToken) || answers.includes(link.tokenDigest),
+            leaked: answers.includes(made.linkToken) || answers.includes(link.tokenHash),
             twoLinks: as(A, "create#Share", {
                 audienceList: [{audienceTypeEnumId: "LsaLink"}, {audienceTypeEnumId: "LsaLink"}],
                 thruDate: new Date(shared.now + HOUR)
@@ -764,8 +764,8 @@ feature("a guest link's token is returned once and only its digest is kept; a sh
         made.errors == ""
         // its selector, a dot and its secret (LL6, plans/archive/Location-Sharing.md §3.7): 16 and 32 characters
         made.linkToken.length == 49 && made.linkToken.split(".")[0] == link.tokenSelector
-        link.tokenDigest == ec.user.singleUseCodeHash(made.linkToken)
-        link.tokenDigest != made.linkToken
+        link.tokenHash == ec.user.singleUseCodeHash(made.linkToken)
+        link.tokenHash != made.linkToken
         mine.audienceList.find(row => row.audienceTypeEnumId == "LsaLink").hasLink == true
         leaked == false
         twoLinks == "ONE_LINK"

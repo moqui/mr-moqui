@@ -1315,7 +1315,7 @@ fn items_state(facade: &EntityFacade, items: &[String]) -> Result<ItemsState, Li
             ))
             .select_field("queueItemId")
             .select_field("statusEnumId")
-            .select_field("lastErrorText")
+            .select_field("lastError")
             .use_cache(false)
             .disable_authz()
             .list()
@@ -1326,7 +1326,7 @@ fn items_state(facade: &EntityFacade, items: &[String]) -> Result<ItemsState, Li
             Some(queue::DELIVERED) => delivered += 1,
             Some(queue::FAILED) => {
                 return Ok(ItemsState::Failed(
-                    text_of(row, "lastErrorText").unwrap_or_else(|| "failed".to_string()),
+                    text_of(row, "lastError").unwrap_or_else(|| "failed".to_string()),
                 ))
             }
             _ => {}

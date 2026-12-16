@@ -48,7 +48,7 @@ use moqui_lib::object::Value;
 use moqui_vault_server::lease::LeaseRegistry;
 
 use crate::actions;
-use crate::common::{fail, field, one, APP_INSTANCE, ENVIRONMENT};
+use crate::common::{fail, field, one, ENVIRONMENT, INSTANCE_DETAIL};
 use crate::plan::{environment_of, instance};
 
 const RECOVERY_ACTION: &str = "moqui.monitor.RecoveryAction";
@@ -124,12 +124,12 @@ pub(crate) fn split(list: &str) -> Vec<String> {
 /// The one managed instance a step acts on: its target when that is an `AppInstance`, else the incident's instance;
 /// refused when there is none, or several (a version-wide regression names them all: the step must name one).
 fn instance_of(facade: &EntityFacade, step: &Step) -> Result<String, LibError> {
-    if one(facade, APP_INSTANCE, "appInstanceId", &step.target)?.is_some() {
+    if one(facade, INSTANCE_DETAIL, "appInstanceId", &step.target)?.is_some() {
         return Ok(step.target.clone());
     }
     let mut managed = Vec::new();
     for id in &step.incident_instances {
-        if one(facade, APP_INSTANCE, "appInstanceId", id)?.is_some() {
+        if one(facade, INSTANCE_DETAIL, "appInstanceId", id)?.is_some() {
             managed.push(id.clone());
         }
     }

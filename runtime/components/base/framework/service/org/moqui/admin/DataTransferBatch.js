@@ -1,7 +1,7 @@
 // The batch part of org.moqui.admin.DataTransferServices (mr-boss plan/design-admin.md §11.1, DataImport and ImportDetail;
 // impl-admin P15): the import of a target that has no batch of its owner's (moqui.server.TransferTarget, targetMode rows),
 // kept in TransferBatch and TransferItem and answering the same contract an owner's five steps answer (operationKey,
-// mappingRevision, inputFingerprint, importRows and the counts), so one wizard serves both.
+// mappingRevision, inputFingerprint (the batch's inputHash), importRows and the counts), so one wizard serves both.
 //
 // What a file may hold. Delimited UTF-8 text within the target's bounds (bytes, rows; 50 columns, 2000 characters a cell):
 // anything else is refused before it is kept. A file with a column named like a secret (a password, a token, a factor, a
@@ -392,7 +392,7 @@ function configure(target, p) {
     write(BATCH, {
         transferId: batch.row.transferId,
         requestJson: JSON.stringify(next),
-        inputFingerprint: null,
+        inputHash: null,
         state: "mapped",
         lastError: null
     })
@@ -403,7 +403,7 @@ function configure(target, p) {
             previewJson: null,
             result: "staged",
             reasonCode: null,
-            errorMessage: null
+            lastError: null
         })
     return get(target, p)
 }
@@ -510,14 +510,14 @@ function validate(target, p) {
             previewJson: preview ? JSON.stringify(preview) : null,
             result,
             reasonCode: result === "invalid" ? "INVALID" : null,
-            errorMessage: result === "valid" ? null : lineText(reason, 250)
+            lastError: result === "valid" ? null : lineText(reason, 250)
         })
     }
     const next = Object.assign({}, batch.request, {validatedRevision: revision})
     write(BATCH, {
         transferId: batch.row.transferId,
         requestJson: JSON.stringify(next),
-        inputFingerprint: fingerprintOf(revision, itemsOf(batch.row.transferId)),
+        inputHash: fingerprintOf(revision, itemsOf(batch.row.transferId)),
         state: "validated",
         lastError: null
     })
@@ -537,7 +537,7 @@ function applyItem(p) {
         throw notAvailable()
     const batch = {row: map(row), request: lib.json(row.requestJson, {})}
     const retry = p.retry === true
-    if (!retry && (!text(p.inputFingerprint) || text(p.inputFingerprint) !== text(row.inputFingerprint)))
+    if (!retry && (!text(p.inputFingerprint) || text(p.inputFingerprint) !== text(row.inputHash)))
         throw new Error("The validation changed; review the import again")
     const item = find(ITEM, {transferId: row.transferId, itemSeqId: Number(p.itemSeqId)})
         .forUpdate(true)
@@ -562,7 +562,7 @@ function applyItem(p) {
         mark({
             result: "failed",
             reasonCode: lineText(reasonCode, 40) || "FAILED",
-            errorMessage: lineText(reason, 250) || "The row was not applied"
+            lastError: lineText(reason, 250) || "The row was not applied"
         })
         return {
             applied: false,
@@ -586,7 +586,7 @@ function applyItem(p) {
     if (!now.valid && now.skip) {
         // what the row would change is already so (another's change, or this row's own apply whose result was not kept)
         const reason = lineText(now.warnings[0] || now.errors[0], 250) || "Nothing to change"
-        mark({result: "skipped", reasonCode: null, errorMessage: reason})
+        mark({result: "skipped", reasonCode: null, lastError: reason})
         return {applied: false, reasonCode: "NOTHING_TO_DO", reason}
     }
     if (!now.valid) return failed("INVALID", now.errors.join("; ") || now.warnings[0] || ec.l10n.localize("The row is no longer valid"))
@@ -621,7 +621,7 @@ function applyItem(p) {
         result: "applied",
         previewJson: JSON.stringify(restricted.size ? Object.assign({}, now, {values: cleared(now.values, restricted)}) : now),
         reasonCode: null,
-        errorMessage: null,
+        lastError: null,
         resultRef: lineText(asked.out.resultRef, 120) || null,
         resultText: lineText(asked.out.resultText, 250) || null,
         operationKey,
@@ -642,7 +642,7 @@ function failItem(p) {
             itemSeqId: item.itemSeqId,
             result: "failed",
             reasonCode: "FAILED",
-            errorMessage: lineText(p.errorMessage, 250) || "The row was not applied",
+            lastError: lineText(p.errorMessage, 250) || "The row was not applied",
             attemptCount: Number(item.attemptCount || 0) + 1
         })
     return {}
@@ -680,7 +680,7 @@ function finish(target, batch) {
         transferId: batch.row.transferId,
         state,
         // the previews an apply or a retry rewrote are part of the fingerprint
-        inputFingerprint: fingerprintOf(batch.request.validatedRevision, items),
+        inputHash: fingerprintOf(batch.request.validatedRevision, items),
         lastError: failedCount ? failedCount + (Number(failedCount) === 1 ? " row needs attention" : " rows need attention") : null,
         appliedDate: batch.row.appliedDate || ec.user.nowTimestamp,
         completedDate: state === "complete" ? ec.user.nowTimestamp : null
@@ -694,7 +694,7 @@ function apply(target, p) {
     // the preview its caller reviewed: the same validation, mapping, options and registration
     if (
         !text(p.inputFingerprint) ||
-        text(p.inputFingerprint) !== text(batch.row.inputFingerprint) ||
+        text(p.inputFingerprint) !== text(batch.row.inputHash) ||
         batch.request.validatedRevision !== mappingRevision(batch.row, batch.request, target)
     )
         return Object.assign(
@@ -844,7 +844,7 @@ function get(target, p) {
                 restricted: hidden.has(column.name)
             })),
             mappingRevision: mappingRevision(batch.row, batch.request, target),
-            inputFingerprint: batch.row.inputFingerprint || null,
+            inputFingerprint: batch.row.inputHash || null,
             pageIndex,
             pageSize,
             shownCount: shown.length,
@@ -867,7 +867,7 @@ function get(target, p) {
                     displayText: preview?.displayText || null,
                     result: item.result,
                     reasonCode: item.reasonCode || null,
-                    errorMessage: item.errorMessage || null,
+                    errorMessage: item.lastError || null,
                     resultRecordId: item.resultRef || null,
                     resultText: item.resultText || null,
                     attemptCount: Number(item.attemptCount || 0)
@@ -892,7 +892,7 @@ function report(target, p) {
                 .map(item =>
                     Object.assign({}, masked(plain(lib.json(item.sourceJson, {})?.sourceValues), hiddenSource), {
                         "Import result": item.result,
-                        "Import reason": item.errorMessage || "",
+                        "Import reason": item.lastError || "",
                         Reference: item.resultRef || ""
                     })
                 )

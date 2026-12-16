@@ -438,7 +438,7 @@ impl GitProvider {
         let mut others = Vec::new();
         let parse = |hex: &str| ObjectId::from_hex(hex.trim().as_bytes()).ok();
         if let Some(head) = entity
-            .find(GIT_REPOSITORY)?
+            .find(crate::GIT_REPOSITORY_STATE)?
             .eq("repositoryId", Value::string(repository_id))
             .one()?
             .and_then(|row| text(row.get("headCommitId")))

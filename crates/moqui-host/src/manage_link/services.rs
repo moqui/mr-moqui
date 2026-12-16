@@ -217,7 +217,7 @@ pub(in crate::manage_link) mod manager {
             ("schemaHash", Value::string(&view.status.schema_hash)),
             ("clusterMembers", Value::string(view.status.cluster_members.join(", "))),
             ("linkState", Value::string(field(&row, "linkState"))),
-            ("linkKeyFingerprint", Value::string(field(&row, "linkKeyFingerprint"))),
+            ("linkKeyHash", Value::string(field(&row, "linkKeyHash"))),
             (
                 "managerFingerprint",
                 Value::string(

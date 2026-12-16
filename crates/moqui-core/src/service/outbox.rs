@@ -18,7 +18,7 @@
 //! The commit hook runs the rules from memory as before, on a service worker, and that run deletes the row first in its
 //! own transaction ([`take`]): the rules' effects and the delete commit together, and a run that finds the row gone
 //! (another run took it) does nothing. A full or stopping service queue leaves the row. The scheduler's pass runs a
-//! row still there after its `availableDate` ([`replay`]) on a job worker, claimed by a conditional update of its
+//! row still there after its `nextAttemptDate` ([`replay`]) on a job worker, claimed by a conditional update of its
 //! `attemptCount`, so one member runs it; a failed run records its error and waits longer, up to [`MAX_ATTEMPTS`].
 //! Delivery is at least once (a crash after a rule's email was sent but before its commit sends it again), so such
 //! rules de-duplicate. The row is written only where the call's transaction is the default group's, the one the rules
@@ -99,7 +99,7 @@ pub(crate) fn write(
         "queuedCall",
         Value::string(super::jobs::rules_json(rules, user_name, origin)),
     );
-    row.set("availableDate", stamp(now_millis().saturating_add(GRACE_MILLIS)));
+    row.set("nextAttemptDate", stamp(now_millis().saturating_add(GRACE_MILLIS)));
     row.set("attemptCount", Value::I64(0));
     row.create(facade)?;
     Ok(Some(id))
@@ -121,7 +121,7 @@ pub(crate) fn take(facade: &EntityFacade, id: &str) -> Result<bool, Error> {
 }
 
 /// Record that the run of `entry` failed with `error`: its error and time, an attempt counted unless the scheduler's
-/// claim counted it, and a later `availableDate`. A row past [`MAX_ATTEMPTS`] is left, logged as an error. A failure
+/// claim counted it, and a later `nextAttemptDate`. A row past [`MAX_ATTEMPTS`] is left, logged as an error. A failure
 /// to record is logged.
 pub(crate) fn record_failure(factory: &Arc<ExecutionContextFactory>, entry: &OutboxEntry, service: &str, error: &str) {
     let context = factory.new_context();
@@ -144,7 +144,7 @@ pub(crate) fn record_failure(factory: &Arc<ExecutionContextFactory>, entry: &Out
             let now = now_millis();
             row.set("attemptCount", Value::I64(attempts));
             row.set("lastAttemptDate", stamp(now));
-            row.set("availableDate", stamp(now.saturating_add(backoff_millis(attempts))));
+            row.set("nextAttemptDate", stamp(now.saturating_add(backoff_millis(attempts))));
             row.set("lastError", Value::string(error.chars().take(4000).collect::<String>()));
             row.update(&facade)?;
             Ok(Some(attempts))
@@ -165,7 +165,7 @@ pub(crate) fn record_failure(factory: &Arc<ExecutionContextFactory>, entry: &Out
     }
 }
 
-/// The scheduler pass's part: run at most `slots` rows whose `availableDate` has passed and that have attempts left,
+/// The scheduler pass's part: run at most `slots` rows whose `nextAttemptDate` has passed and that have attempts left,
 /// the longest waiting first, each claimed with a conditional update (so one member runs it) and queued for a job
 /// worker. Out: the rows queued. A row that cannot be read as rules is recorded as failed; each failure is logged and the
 /// others go on.
@@ -185,12 +185,12 @@ pub(crate) fn replay(
     let now = now_millis();
     let rows = facade
         .find(OUTBOX)?
-        .condition(Condition::less("availableDate", stamp(now)))
+        .condition(Condition::less("nextAttemptDate", stamp(now)))
         .condition(Condition::or(vec![
             Condition::is_null("attemptCount"),
             Condition::less("attemptCount", Value::I64(MAX_ATTEMPTS)),
         ]))
-        .order_by("availableDate", false)
+        .order_by("nextAttemptDate", false)
         .order_by("outboxId", false)
         .limit(slots)
         .list()?
@@ -242,7 +242,7 @@ pub(crate) fn replay(
         };
         tracing::info!(outbox = %entry.id, service = %service, "running tx-commit rules kept in the outbox");
         if !shared.submit_rules_job(job) {
-            // Stopping or full: the claim's later availableDate brings it back.
+            // Stopping or full: the claim's later nextAttemptDate brings it back.
             tracing::info!(outbox = %entry.id, service = %service, "no job worker took the outbox's tx rules; they wait for a later pass");
             break;
         }
@@ -251,7 +251,7 @@ pub(crate) fn replay(
     Ok(queued)
 }
 
-/// Count an attempt of row `id` and move its `availableDate` on, while its `attemptCount` is still `attempts`: true when
+/// Count an attempt of row `id` and move its `nextAttemptDate` on, while its `attemptCount` is still `attempts`: true when
 /// this call claimed it. A statement of its own, committed before the run.
 fn claim(facade: &EntityFacade, id: &str, attempts: Option<i64>, now: i64) -> Result<bool, Error> {
     let by_count = match attempts {
@@ -260,7 +260,7 @@ fn claim(facade: &EntityFacade, id: &str, attempts: Option<i64>, now: i64) -> Re
     };
     let condition = Condition::and(vec![Condition::bound("outboxId", CompareOp::Equals), by_count]);
     let (sql, tx) = facade.with_group(OUTBOX, |entity, dialect, _, tx| {
-        let set = ["attemptCount", "lastAttemptDate", "availableDate"];
+        let set = ["attemptCount", "lastAttemptDate", "nextAttemptDate"];
         Ok((update(entity, dialect, &set, Some(&condition))?.sql, tx.clone()))
     })?;
     let next = attempts.unwrap_or(0).saturating_add(1);

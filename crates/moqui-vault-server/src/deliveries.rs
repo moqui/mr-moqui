@@ -105,14 +105,11 @@ fn delivery_json(facade: &EntityFacade, row: &EntityValue) -> Result<Json, LibEr
     // an instance's delivery (a recovery share, M6): its link key's Ed25519 half and the fingerprint the manager pinned
     // for it, which the holder's client checks it against before it trusts the signature
     let (sender_public, sender_fingerprint) = if field(row, "senderKind") == "instance" {
-        match find(facade, "moqui.server.instance.AppInstance")?
+        match find(facade, "moqui.server.instance.AppInstancePairing")?
             .eq("appInstanceId", Value::string(field(row, "senderId")))
             .one()?
         {
-            Some(instance) => (
-                field(&instance, "linkSignPublic"),
-                field(&instance, "linkKeyFingerprint"),
-            ),
+            Some(instance) => (field(&instance, "linkSignPublic"), field(&instance, "linkKeyHash")),
             None => (String::new(), String::new()),
         }
     } else {

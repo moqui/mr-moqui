@@ -44,7 +44,8 @@ use subtle::ConstantTimeEq as _;
 use zeroize::Zeroizing;
 
 use crate::common::{
-    authz_off, fail, field, find, new_credential, one, require_instance_admin, APP_INSTANCE, ENVIRONMENT,
+    authz_off, detail, fail, field, find, new_credential, one, require_instance_admin, Parts, APP_INSTANCE,
+    ENVIRONMENT, INSTANCE_DETAIL, INSTANCE_PAIRING,
 };
 
 /// An instance the manager paired: its row, environment and approvers as pinned.
@@ -138,10 +139,11 @@ pub fn note_schema(facade: &EntityFacade, instance_id: &str, schema_hash: &str) 
     }
     let kept = (|| -> Result<(), LibError> {
         let _authz = authz_off();
-        if let Some(mut row) = one(facade, APP_INSTANCE, "appInstanceId", instance_id)? {
+        if let Some(row) = detail(facade, instance_id)? {
             if field(&row, "schemaHash") != schema_hash {
-                row.set("schemaHash", Value::string(schema_hash));
-                row.update(facade)?;
+                let mut parts = Parts::new(instance_id);
+                parts.set("schemaHash", Value::string(schema_hash));
+                parts.store(facade)?;
             }
         }
         Ok(())
@@ -171,12 +173,12 @@ pub fn pair(facade: &EntityFacade, secret: &str, key_fingerprint: &str, bundle_k
     }
     let hash = sha256_hex(secret);
     let _one = lock(&PAIRING);
-    let tx = facade.transactions_for(APP_INSTANCE)?;
+    let tx = facade.transactions_for(INSTANCE_PAIRING)?;
     let taken = tx.run(
         TransactionAttribute::UseOrBegin,
         None,
         || -> Result<Result<Paired, &'static str>, LibError> {
-            let Some(mut row) = find(facade, APP_INSTANCE)?
+            let Some(mut row) = find(facade, INSTANCE_PAIRING)?
                 .eq("pairingTokenHash", Value::string(&hash))
                 .for_update(true)
                 .one()?
@@ -189,19 +191,23 @@ pub fn pair(facade: &EntityFacade, secret: &str, key_fingerprint: &str, bundle_k
                 return Ok(Err(UNKNOWN));
             }
             let expires = row
-                .get("pairingTokenExpires")
+                .get("pairingTokenExpireDate")
                 .and_then(moqui_core::user::value_millis)
                 .unwrap_or(0);
             let id = field(&row, "appInstanceId");
             row.set("pairingTokenHash", Value::Null);
-            row.set("pairingTokenExpires", Value::Null);
+            row.set("pairingTokenExpireDate", Value::Null);
             if expires <= moqui_core::user::now_millis() {
                 // spent either way: an expired token is cleared, so it is refused the same again
                 row.update(facade)?;
                 tracing::warn!("Manager link: an expired pairing token or code for AppInstance {id} was refused");
                 return Ok(Err(UNKNOWN));
             }
-            let environment_id = field(&row, "environmentId");
+            let Some(instance) = one(facade, APP_INSTANCE, "appInstanceId", &id)? else {
+                row.update(facade)?;
+                return Ok(Err(UNKNOWN));
+            };
+            let environment_id = field(&instance, "environmentId");
             let approvers = approver_set(facade, &environment_id, 1)?;
             if approvers.approvers.is_empty() {
                 // nothing for the instance to check its recovery holders' keys against, and no approver can sign a new
@@ -211,24 +217,26 @@ pub fn pair(facade: &EntityFacade, secret: &str, key_fingerprint: &str, bundle_k
                  group, or none of its members has a personal key; pair it again once one does"
             );
             }
-            row.set("linkKeyFingerprint", Value::string(key_fingerprint));
+            row.set("linkKeyHash", Value::string(key_fingerprint));
             row.set("linkBundleKey", Value::string(moqui_vault::text::hex(bundle_key)));
             row.set("linkPairedDate", moqui_core::user::now_value());
-            row.set("linkState", Value::string("paired"));
-            row.set("approverSet", Value::string(approvers_json(&approvers)));
             // a new link key: what the old one's links proved or offered is not this one's (M6)
+            row.set("linkSignPublic", Value::Null);
+            row.update(facade)?;
+            let mut parts = Parts::new(&id);
+            parts.set("linkState", Value::string("paired"));
+            parts.set("approverSet", Value::string(approvers_json(&approvers)));
             for name in [
                 "unsealProofKey",
                 "unsealProofTrust",
-                "linkSignPublic",
                 "recoverySetId",
                 "unsealKeyPublic",
                 "unsealKeySignature",
-                "unsealKeyExpires",
+                "unsealKeyExpireMillis",
             ] {
-                row.set(name, Value::Null);
+                parts.set(name, Value::Null);
             }
-            row.update(facade)?;
+            parts.store(facade)?;
             tracing::info!("Manager link: AppInstance {id} paired with link key {key_fingerprint}");
             Ok(Ok(Paired {
                 app_instance_id: id,
@@ -244,14 +252,15 @@ pub fn pair(facade: &EntityFacade, secret: &str, key_fingerprint: &str, bundle_k
 /// shown once, kept as its hash, good for 15 minutes. INSTANCE_ADMIN and the environment's approver group.
 pub fn make_pairing_code(facade: &EntityFacade, instance_id: &str) -> Result<Zeroizing<String>, LibError> {
     // the caller is checked under its own authorization: with it disabled, both checks would pass
-    let mut row = instance(facade, instance_id)?;
+    let row = instance(facade, instance_id)?;
     check_caller(facade, &row)?;
     let _authz = authz_off();
     let code = new_credential();
     let expires = moqui_core::user::now_millis() + crate::kinds::PAIRING_TOKEN_MINUTES * 60 * 1000;
-    row.set("pairingTokenHash", Value::string(sha256_hex(&code)));
-    row.set("pairingTokenExpires", moqui_core::user::stamp_value(expires));
-    row.update(facade)?;
+    let mut parts = Parts::new(instance_id);
+    parts.set("pairingTokenHash", Value::string(sha256_hex(&code)));
+    parts.set("pairingTokenExpireDate", moqui_core::user::stamp_value(expires));
+    parts.store(facade)?;
     tracing::info!("Manager link: a pairing code was made for AppInstance {instance_id}");
     Ok(code)
 }
@@ -262,8 +271,8 @@ pub fn linked(facade: &EntityFacade, key_fingerprint: &str) -> Result<Option<Lin
         return Ok(None);
     }
     let _authz = authz_off();
-    let row = find(facade, APP_INSTANCE)?
-        .eq("linkKeyFingerprint", Value::string(key_fingerprint))
+    let row = find(facade, INSTANCE_DETAIL)?
+        .eq("linkKeyHash", Value::string(key_fingerprint))
         .one()?;
     Ok(row.map(|row| Linked {
         app_instance_id: field(&row, "appInstanceId"),
@@ -272,10 +281,10 @@ pub fn linked(facade: &EntityFacade, key_fingerprint: &str) -> Result<Option<Lin
     }))
 }
 
-/// The instance's row, or an error naming it.
+/// The instance's row with its observed, pairing and seal fields (`AppInstanceDetail`, read only: an extension's
+/// fields are written with [`crate::common::Parts`]), or an error naming it.
 pub fn instance(facade: &EntityFacade, instance_id: &str) -> Result<EntityValue, LibError> {
-    one(facade, APP_INSTANCE, "appInstanceId", instance_id)?
-        .ok_or_else(|| fail(format!("no AppInstance {instance_id}")))
+    detail(facade, instance_id)?.ok_or_else(|| fail(format!("no AppInstance {instance_id}")))
 }
 
 /// The caller may call the manager link of `instance` (§4.4, Authorization): INSTANCE_ADMIN, and when the instance's
@@ -394,7 +403,7 @@ pub fn check_approver_update(
     check_caller(facade, &row)?;
     set.verify_update(
         instance_id,
-        &field(&row, "linkKeyFingerprint"),
+        &field(&row, "linkKeyHash"),
         &pinned_approvers(&row),
         signer,
         signature,
@@ -409,10 +418,10 @@ pub fn check_approver_update(
 /// Keep `set` as the approvers `instance_id` pinned, once it took it.
 pub fn store_approvers(facade: &EntityFacade, instance_id: &str, set: &ApproverSet) -> Result<(), LibError> {
     let _authz = authz_off();
-    let mut row = instance(facade, instance_id)?;
-    row.set("approverSet", Value::string(approvers_json(set)));
-    row.update(facade)?;
-    Ok(())
+    instance(facade, instance_id)?;
+    let mut parts = Parts::new(instance_id);
+    parts.set("approverSet", Value::string(approvers_json(set)));
+    parts.store(facade)
 }
 
 /// Write what the link says of `instance_id`: its link state (linked, down, revoked), its seal state when known, and
@@ -420,19 +429,21 @@ pub fn store_approvers(facade: &EntityFacade, instance_id: &str, set: &ApproverS
 pub fn note_state(facade: &EntityFacade, instance_id: &str, link_state: &str, seal_state: Option<&str>, address: &str) {
     let _authz = authz_off();
     let written = (|| -> Result<(), LibError> {
-        let mut row = instance(facade, instance_id)?;
-        row.set("linkState", Value::string(link_state));
-        row.set("linkCheckedDate", moqui_core::user::now_value());
+        let row = instance(facade, instance_id)?;
+        let mut parts = Parts::new(instance_id);
+        parts.set("linkState", Value::string(link_state));
+        parts.set("linkCheckedDate", moqui_core::user::now_value());
         if !address.is_empty() {
-            row.set("linkAddress", Value::string(address));
+            parts.set("linkAddress", Value::string(address));
         }
         // Monitor (§4.8): since when it is sealed, and an unseal with whether its address is new
-        let unsealed = seal_state.and_then(|seal_state| crate::monitor::note_seal(&mut row, seal_state, address));
+        let unsealed =
+            seal_state.and_then(|seal_state| crate::monitor::note_seal(&row, &mut parts, seal_state, address));
         if let Some(seal_state) = seal_state {
-            row.set("sealState", Value::string(seal_state));
-            row.set("sealCheckedDate", moqui_core::user::now_value());
+            parts.set("sealState", Value::string(seal_state));
+            parts.set("sealCheckedDate", moqui_core::user::now_value());
         }
-        row.update(facade)?;
+        parts.store(facade)?;
         if let Some(new_address) = unsealed {
             crate::monitor::count_unseal(instance_id, &field(&row, "environmentId"), new_address);
         }
@@ -447,26 +458,27 @@ pub fn note_state(facade: &EntityFacade, instance_id: &str, link_state: &str, se
 /// Note that `instance_id` took its bootstrap bundle.
 pub fn note_bootstrap(facade: &EntityFacade, instance_id: &str) -> Result<(), LibError> {
     let _authz = authz_off();
-    let mut row = instance(facade, instance_id)?;
-    row.set("bootstrapDate", moqui_core::user::now_value());
-    row.update(facade)?;
-    Ok(())
+    instance(facade, instance_id)?;
+    let mut parts = Parts::new(instance_id);
+    parts.set("bootstrapDate", moqui_core::user::now_value());
+    parts.store(facade)
 }
 
 /// Revoke `instance_id`'s link: its link key is no longer pinned, so a link of it is refused until it pairs again with
 /// a new code. INSTANCE_ADMIN and the environment's group.
 pub fn revoke(facade: &EntityFacade, instance_id: &str) -> Result<(), LibError> {
-    let mut row = instance(facade, instance_id)?;
+    let row = instance(facade, instance_id)?;
     check_caller(facade, &row)?;
     let _authz = authz_off();
     // a pairing token or code not yet used would pair it again
-    row.set("pairingTokenHash", Value::Null);
-    row.set("pairingTokenExpires", Value::Null);
-    row.set("linkKeyFingerprint", Value::Null);
-    row.set("linkBundleKey", Value::Null);
-    row.set("linkState", Value::string("revoked"));
-    row.set("linkCheckedDate", moqui_core::user::now_value());
-    row.update(facade)?;
+    let mut parts = Parts::new(instance_id);
+    parts.set("pairingTokenHash", Value::Null);
+    parts.set("pairingTokenExpireDate", Value::Null);
+    parts.set("linkKeyHash", Value::Null);
+    parts.set("linkBundleKey", Value::Null);
+    parts.set("linkState", Value::string("revoked"));
+    parts.set("linkCheckedDate", moqui_core::user::now_value());
+    parts.store(facade)?;
     drop_bundle(instance_id);
     // its transit refuses it from now on (the key is not pinned), and no share waits for it (M6)
     crate::shares::drop_relay(facade, instance_id);

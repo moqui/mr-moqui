@@ -93,7 +93,7 @@ edge node's queue, kept 14 days. An edge node's segments are at most 32 MiB (`co
 `calls/recording@segment-mb` 16), under the queue's 64 MiB content cap.
 
 **Failure ends the recording, not the call.** A full queue, a file error or a store error stops the recorder: its
-partial files are removed, and `note#RecorderEnd` marks the recording failed with `lastErrorText`. Reaching
+partial files are removed, and `note#RecorderEnd` marks the recording failed with `lastError`. Reaching
 `calls/recording@max-mb` stops it with that as its text. Either way every leg is told the recording stopped, and the
 call goes on.
 

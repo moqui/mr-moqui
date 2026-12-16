@@ -21,7 +21,7 @@ The design is [plans/archive/Comms-Messaging.md](../../plans/archive/Comms-Messa
   push session), `events.rs` (what comes in, and the catch-up).
 - **Entities** (`ChatEntities.xml`):
   - the bridge type `CbtGroupMe` (GroupMe);
-  - `ChatBridge.ownerUserId` (the owner, kept plain) and `ChatBridge.retryDate` (when the connection tries again);
+  - `ChatBridge.ownerUserId` (the owner, kept plain) and `ChatBridge.nextAttemptDate` (when the connection tries again);
   - `ChatRoomBridge.syncCursor` (each room's catch-up mark).
 
   The lease of a bridge's connection is a `moqui.server.NamedLock` row with scope `EdgeSender` and key `groupme:<chatBridgeId>`.
@@ -109,7 +109,7 @@ the others go to other nodes.
       within a minute.
     - A pushed message moves the mark only in a room that is caught up, so a gap is never skipped.
     - A message seen twice is kept once.
-  - A wait of 30 seconds or more (a refused token, failures in a row) is kept as the bridge's `retryDate`, so a node that
+  - A wait of 30 seconds or more (a refused token, failures in a row) is kept as the bridge's `nextAttemptDate`, so a node that
     takes the connection over waits it out.
   - **Redirects.** A call that carries the token follows no redirect. A picture or video fetched from GroupMe follows at
     most three, each only to GroupMe's file hosts.

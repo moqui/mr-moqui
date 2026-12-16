@@ -401,7 +401,7 @@ left out of the plan, or closed as failed when its turn comes; a step left with 
 
 **Ring groups** (System, Voice, Ring groups; `RingGroup`, `RingGroupMember`). A group rings its members all at once
 (`RgsSimultaneous`), in order (`RgsInOrder`, `ringSeconds` each) or in round robin (`RgsRoundRobin`: in order, starting
-after the member rung first last time, `lastMemberUserId`). Members in do not disturb, or busy with call waiting off, are
+after the member rung first last time, `RingGroupState.lastMemberUserId`). Members in do not disturb, or busy with call waiting off, are
 skipped, when the plan is made and again when their turn comes; each member's mobile rings with them. Every member rung
 gets a `CallUserLog` row (`CurRingGroupMember`): answered, or missed (seen at once when another member answered). With
 nobody answering, or outside the group's schedule, the fallback runs: the group's own voicemail box (its members share

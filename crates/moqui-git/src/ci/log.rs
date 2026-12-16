@@ -106,7 +106,7 @@ fn patterns(entity: &EntityFacade, job: &EntityValue) -> Result<Arc<Vec<String>>
             return Ok(Vec::new());
         };
         let spec: serde_json::Value =
-            serde_json::from_str(&field(job, "jobSpec").unwrap_or_default()).unwrap_or(serde_json::Value::Null);
+            serde_json::from_str(&field(job, "jobSpecJson").unwrap_or_default()).unwrap_or(serde_json::Value::Null);
         let values: Vec<String> = trust::secrets_for(entity, &run, &spec, false)?
             .into_iter()
             .map(|given| given.value)

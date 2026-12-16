@@ -22,7 +22,7 @@ feature("recovery editors load configuration, keep rejected blanks and separate 
     expect() {
         const source = ec.resource.getLocationText("component://tools/screen/System/Monitor/Recovery.xml")
         const actions = /^    <actions><script><!\[CDATA\[([\s\S]*?)\]\]><\/script><\/actions>/m.exec(source)[1]
-        const policy = {policyId: "UI_RECOVERY_EDIT", description: "Loaded recovery policy", enabled: "N", sequenceNum: 1000000,
+        const policy = {policyId: "UI_RECOVERY_EDIT", description: "Loaded recovery policy", disabled: "Y", sequenceNum: 1000000,
             serviceName: "example.*", minSeverity: "critical", mode: "advisory", ladderJson: '[{"action":"escalate"}]',
             adapterId: "UI_RECOVERY_ADAPTER", contactJson: '{"type":"notification"}', minConfidence: 0.999999,
             cooldownMinutes: 0, maxActionsPerDay: 10, deadlineMinutes: 20, verifyMinutes: 30, maxRollbackRate: 0.01234567}
@@ -115,7 +115,7 @@ feature("recovery editors load configuration, keep rejected blanks and separate 
         for (const [kind, id, entityName] of [["Policy", policy.policyId, "moqui.monitor.RecoveryPolicy"]]) {
             const idName = kind === "Policy" ? "policyId" : "adapterId"
             const submitted = {moquiFormName: "Store" + kind, [idName]: id, ["recovery" + kind + "Mode"]: "create",
-                description: "", enabled: "N", ladderJson: "[]", adapterType: "manual", instructions: "Rejected instructions"}
+                description: "", disabled: "Y", ladderJson: "[]", adapterType: "manual", instructions: "Rejected instructions"}
             const rejected = test.render("Monitor/Recovery/store" + kind, submitted, "post")
             assert.equal(rejected.status, 302, kind + " duplicate uses its error response")
             assert(rejected.errorMessages.join(" | ").includes("ID already exists"))

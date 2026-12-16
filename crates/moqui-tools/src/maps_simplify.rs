@@ -18,7 +18,7 @@
 //! cut into simplified vector tiles for each zoom ([`moqui_lib::geo::tiles`]) and written as a PMTiles archive
 //! ([`moqui_lib::pmtiles::write_archive`], tiles and directories gzipped), answered as bytes for MapOverlays.js to
 //! store beside the file in its drive. It runs in the MapOverlayTiles ServiceJob: each zoom made is written to the
-//! overlay's row as its progress (`tilesProgress`, in a transaction of its own) and the row's `tilesCancel` is read
+//! overlay's `MapOverlayTiles` row as its progress (`tilesProgress`, in a transaction of its own) and its `tilesCancel` is read
 //! between zooms, so a cancel stops it. Memory is bounded by the file's size limit and the tiles' limits. It reads
 //! whatever location it is given, so it is no group's and not remote.
 
@@ -37,7 +37,8 @@ use moqui_core::transaction::TransactionAttribute;
 use crate::group_db::{number, text, Out};
 use crate::maps_overlay::{read_location, FORMATS_READ};
 
-const OVERLAY: &str = "moqui.maps.MapOverlay";
+/// An overlay's tiles run (K5, D4: off the overlay's row), whose progress and cancel this reads and writes.
+const OVERLAY: &str = "moqui.maps.MapOverlayTiles";
 /// The file's size when the caller names none (it names maps@overlay-max-bytes, as store#Overlay reads it), and the
 /// features a caller may lower; the tiles' limits are [`TilerLimits::standard`], which a caller may lower.
 const DEFAULT_MAX_BYTES: u64 = 10 * 1024 * 1024;
@@ -72,7 +73,7 @@ fn limit(parameters: &BTreeMap<String, Value>, key: &str, default: u64) -> u64 {
         .map_or(default, |value| value.min(default))
 }
 
-/// Write `progress` (a percent) onto overlay `overlay_id` in a transaction of its own (a pending run is then running),
+/// Write `progress` (a percent) onto overlay `overlay_id`'s tiles row in a transaction of its own (a pending run is then running),
 /// and answer whether to go on: its `tilesCancel` is not Y. A row that cannot be read or written is logged and the run goes on.
 fn report(facade: &EntityFacade, overlay_id: &str, progress: i64) -> bool {
     let mut cancelled = false;
@@ -83,8 +84,8 @@ fn report(facade: &EntityFacade, overlay_id: &str, progress: i64) -> bool {
             };
             cancelled = row.get("tilesCancel").map(to_plain_string).unwrap_or_default() == "Y";
             row.set("tilesProgress", Value::I64(progress));
-            if row.get("tilesStatus").map(to_plain_string).unwrap_or_default() == "pending" {
-                row.set("tilesStatus", Value::string("running"));
+            if row.get("statusId").map(to_plain_string).unwrap_or_default() == "MotPending" {
+                row.set("statusId", Value::string("MotRunning"));
             }
             row.update(facade)
         })

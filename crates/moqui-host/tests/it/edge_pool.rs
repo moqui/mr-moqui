@@ -500,7 +500,7 @@ fn item(edge: &Gate, id: &str) -> (String, String) {
         .unwrap();
     (
         row.get("statusEnumId").map(to_plain_string).unwrap_or_default(),
-        row.get("lastErrorText").map(to_plain_string).unwrap_or_default(),
+        row.get("lastError").map(to_plain_string).unwrap_or_default(),
     )
 }
 

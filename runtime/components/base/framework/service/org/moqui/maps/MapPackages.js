@@ -590,7 +590,7 @@ function createPackage(p) {
             cancelRequested: "N",
             estimatedSize: found.estimate.bytes,
             tileCount: found.estimate.tileCount,
-            sourceRevisions: JSON.stringify(found.revisions),
+            sourceRevisionsJson: JSON.stringify(found.revisions),
             buildKey: newBuildKey(),
             createdDate: ec.user.nowTimestamp
         })
@@ -678,7 +678,7 @@ function updatePackage(p) {
         cancelRequested: "N",
         estimatedSize: found.estimate.bytes,
         tileCount: found.estimate.tileCount,
-        sourceRevisions: JSON.stringify(found.revisions),
+        sourceRevisionsJson: JSON.stringify(found.revisions),
         buildKey: newBuildKey(),
         jobRunId: null
     })
@@ -746,7 +746,7 @@ const dateText = value => (value == null ? "" : text(ec.l10n.format(value, "yyyy
 function packageEntry(row) {
     const statusId = text(row.statusId)
     const busy = BUSY.includes(statusId)
-    const downloadable = !!(text(row.location) && text(row.sha256) && row.revision != null)
+    const downloadable = !!(text(row.location) && text(row.contentHash) && row.revision != null)
     return {
         packageId: String(row.packageId),
         name: text(row.name),
@@ -767,7 +767,7 @@ function packageEntry(row) {
         downloadUrl: downloadable
             ? PACKAGE_PATH + "?packageId=" + encodeURIComponent(row.packageId) + "&revision=" + encodeURIComponent(num(row.revision))
             : null,
-        tag: downloadable ? "sha256-" + text(row.sha256) : null,
+        tag: downloadable ? "sha256-" + text(row.contentHash) : null,
         busy,
         canUpdate: !busy,
         canCancel: busy,
@@ -1236,7 +1236,7 @@ function buildAsOwner(p) {
     const box = boxOf(fields)
     let recorded = {}
     try {
-        recorded = JSON.parse(text(row.sourceRevisions) || "{}")
+        recorded = JSON.parse(text(row.sourceRevisionsJson) || "{}")
     } catch (err) {
         recorded = {}
     }
@@ -1244,8 +1244,8 @@ function buildAsOwner(p) {
     const replaced = () =>
         Object.keys(recorded).find(id => {
             const now = id.startsWith("overlay:")
-                ? text(one("moqui.maps.MapOverlay", {overlayId: id.slice("overlay:".length)})?.tilesRevision)
-                : text(one(LAYER, {layerId: id})?.sourceRevision)
+                ? text(one("moqui.maps.MapOverlayTiles", {overlayId: id.slice("overlay:".length)})?.tilesRevision)
+                : text(one("moqui.maps.MapLayerSource", {layerId: id})?.sourceRevision)
             return now !== text(recorded[id])
         })
     const changed = L("A map archive was registered again since the package was asked for: update it to build it again")
@@ -1463,7 +1463,7 @@ function buildAsOwner(p) {
         "MapPkgReady",
         say("${members} files, ${size}", {members: build.members.length + 1, size: bytesText(facts.size)}) +
             (build.failures.length ? " · " + say("${count} left out", {count: build.failures.length}) : ""),
-        {progress: 100, revision: next, location: zip, size: facts.size, sha256: facts.sha256, builtDate}
+        {progress: 100, revision: next, location: zip, size: facts.size, contentHash: facts.sha256, builtDate}
     )
     // the old revision's file goes once the new one is ready
     if (done.statusId && previous && previous !== zip && fresh()?.location === zip) removeTree(previous)
@@ -1474,7 +1474,7 @@ function buildAsOwner(p) {
 function packageAccess(p) {
     const missing = {ok: false, status: 404, reasonCode: "PACKAGE_MISSING", reason: L("The offline map is not available")}
     const row = ownPackage(p.packageId)
-    if (!row || !text(row.location) || !text(row.sha256) || row.revision == null) return missing
+    if (!row || !text(row.location) || !text(row.contentHash) || row.revision == null) return missing
     if (text(p.revision) !== String(num(row.revision)))
         return {ok: false, status: 409, reasonCode: "REVISION_CHANGED", reason: L("The offline map was built again: download it again")}
     const facts = quietly(() => {
@@ -1487,7 +1487,7 @@ function packageAccess(p) {
         ok: true,
         status: 200,
         location: text(row.location),
-        tag: "sha256-" + text(row.sha256),
+        tag: "sha256-" + text(row.contentHash),
         size: num(row.size),
         fileName: safeName(text(row.name).replace(/\s+/g, "-")) + "-" + num(row.revision) + ".zip"
     }
@@ -1561,7 +1561,7 @@ function cleanPackages() {
                 if (!current || BUSY.includes(text(current.statusId)) || text(current.location) !== text(row.location)) return
                 removeTree(text(row.location))
                 removedCount++
-                current.setAll({location: null, size: null, sha256: null, statusId: "MapPkgExpired",
+                current.setAll({location: null, size: null, contentHash: null, statusId: "MapPkgExpired",
                     statusNote: say("Removed after ${days} days with no download: update it to build it again", {days: keepDays()})})
                 writeRow(current, false)
             })

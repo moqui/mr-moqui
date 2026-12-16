@@ -699,8 +699,9 @@ fn get_device_keys(
         .and_then(|key| crate::user::hash_login_key(&key).ok());
     let now = crate::user::now_millis();
     let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
+    // with each key's use (UserLoginKeyUse, D4)
     let mut rows: Vec<(i64, Value)> = facade
-        .find(USER_LOGIN_KEY)?
+        .find("moqui.security.UserLoginKeyAndUse")?
         .eq("userId", Value::string(&user_id))
         .condition(moqui_db::sql::Condition::is_not_null("deviceName"))
         .list()?

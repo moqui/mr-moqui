@@ -2,11 +2,11 @@
 <!-- This software is in the public domain under CC0 1.0 Universal plus a Grant of Patent License. -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd" default-menu-title="Checks" default-menu-index="13" default-menu-group="Health" menu-image="sym_o_fact_check" menu-image-type="icon">
     <transition name="createTarget" method="post" authz-action="create">
-        <service-call name="org.moqui.monitor.TelemetryServices.store#ScrapeTarget" in-map="{targetId:targetId,url:url,serviceName:serviceName,intervalSeconds:intervalSeconds || 60,timeoutSeconds:timeoutSeconds || 10,bearerToken:bearerToken,enabled:'Y',allowPrivateNetwork:allowPrivateNetwork}"/>
+        <service-call name="org.moqui.monitor.TelemetryServices.store#ScrapeTarget" in-map="{targetId:targetId,url:url,serviceName:serviceName,intervalSeconds:intervalSeconds || 60,timeoutSeconds:timeoutSeconds || 10,bearerToken:bearerToken,disabled:'N',allowPrivateNetwork:allowPrivateNetwork}"/>
         <default-response url="."/>
     </transition>
     <transition name="updateTarget" method="post" authz-action="update">
-        <service-call name="org.moqui.monitor.TelemetryServices.store#ScrapeTarget" in-map="{targetId:targetId,url:url,serviceName:serviceName,intervalSeconds:intervalSeconds,timeoutSeconds:timeoutSeconds,enabled:enabled,allowPrivateNetwork:allowPrivateNetwork}"/>
+        <service-call name="org.moqui.monitor.TelemetryServices.store#ScrapeTarget" in-map="{targetId:targetId,url:url,serviceName:serviceName,intervalSeconds:intervalSeconds,timeoutSeconds:timeoutSeconds,disabled:disabled,allowPrivateNetwork:allowPrivateNetwork}"/>
         <default-response url="."/>
     </transition>
     <transition name="deleteTarget" method="post" authz-action="delete">
@@ -22,11 +22,11 @@
         ]]></script></actions><default-response url="."/>
     </transition>
     <transition name="createCheck" method="post" authz-action="create">
-        <service-call name="org.moqui.monitor.TelemetryServices.store#SyntheticCheck" in-map="{checkId:checkId,name:name,url:url,method:method || 'GET',expectStatus:expectStatus || 200,expectBodyContains:expectBodyContains,intervalSeconds:intervalSeconds || 60,timeoutSeconds:timeoutSeconds || 10,enabled:'Y',allowPrivateNetwork:allowPrivateNetwork}"/>
+        <service-call name="org.moqui.monitor.TelemetryServices.store#SyntheticCheck" in-map="{checkId:checkId,name:name,url:url,method:method || 'GET',expectStatus:expectStatus || 200,expectBodyContains:expectBodyContains,intervalSeconds:intervalSeconds || 60,timeoutSeconds:timeoutSeconds || 10,disabled:'N',allowPrivateNetwork:allowPrivateNetwork}"/>
         <default-response url="."/>
     </transition>
     <transition name="updateCheck" method="post" authz-action="update">
-        <service-call name="org.moqui.monitor.TelemetryServices.store#SyntheticCheck" in-map="{checkId:checkId,name:name,url:url,method:method,expectStatus:expectStatus,expectBodyContains:expectBodyContains,intervalSeconds:intervalSeconds,timeoutSeconds:timeoutSeconds,enabled:enabled,allowPrivateNetwork:allowPrivateNetwork}"/>
+        <service-call name="org.moqui.monitor.TelemetryServices.store#SyntheticCheck" in-map="{checkId:checkId,name:name,url:url,method:method,expectStatus:expectStatus,expectBodyContains:expectBodyContains,intervalSeconds:intervalSeconds,timeoutSeconds:timeoutSeconds,disabled:disabled,allowPrivateNetwork:allowPrivateNetwork}"/>
         <default-response url="."/>
     </transition>
     <transition name="deleteCheck" method="post" authz-action="delete">
@@ -64,7 +64,7 @@
             <field name="expectBodyContains"><default-field title="Body contains"><text-line size="15"/></default-field></field>
             <field name="intervalSeconds"><default-field title="Every (s)"><text-line size="5"/></default-field></field>
             <field name="timeoutSeconds"><default-field title="Timeout (s)"><text-line size="4"/></default-field></field>
-            <field name="enabled"><default-field><drop-down><option key="Y" text="Yes"/><option key="N" text="No"/></drop-down></default-field></field>
+            <field name="disabled"><default-field><drop-down allow-empty="true"><option key="N" text="No"/><option key="Y" text="Yes"/></drop-down></default-field></field>
             <field name="allowPrivateNetwork"><default-field title="Private network"><drop-down allow-empty="true"><option key="N" text="No"/><option key="Y" text="Yes"/></drop-down></default-field></field>
             <field name="lastStatus"><default-field title="Last"><display/></default-field></field>
             <field name="lastMessage"><default-field title="Result"><display/></default-field></field>
@@ -96,7 +96,7 @@
             <field name="serviceName"><default-field title="Service"><text-line size="15"/></default-field></field>
             <field name="intervalSeconds"><default-field title="Every (s)"><text-line size="5"/></default-field></field>
             <field name="timeoutSeconds"><default-field title="Timeout (s)"><text-line size="4"/></default-field></field>
-            <field name="enabled"><default-field><drop-down><option key="Y" text="Yes"/><option key="N" text="No"/></drop-down></default-field></field>
+            <field name="disabled"><default-field><drop-down allow-empty="true"><option key="N" text="No"/><option key="Y" text="Yes"/></drop-down></default-field></field>
             <field name="allowPrivateNetwork"><default-field title="Private network"><drop-down allow-empty="true"><option key="N" text="No"/><option key="Y" text="Yes"/></drop-down></default-field></field>
             <field name="lastStatus"><default-field title="Last"><display/></default-field></field>
             <field name="lastError"><default-field title="Result"><display/></default-field></field>

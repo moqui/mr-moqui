@@ -178,13 +178,13 @@ function view(voicemail, withText) {
     folder: voicemail.folder || 'inbox',
     status: STATUS_CODES[voicemail.statusId] || 'stored',
     hasAudio: !!voicemail.audioLocation,
-    lastErrorText: voicemail.lastErrorText || null,
+    lastError: voicemail.lastError || null,
     transcriptStatus: transcript ? TRANSCRIPT_CODES[transcript.statusId] || null : null,
     transcriptSnippet: transcript && transcript.text ? String(transcript.text).slice(0, 140) : null,
   }
   if (withText) {
     out.transcriptText = transcript ? transcript.text || null : null
-    out.transcriptError = transcript ? transcript.lastErrorText || null : null
+    out.transcriptError = transcript ? transcript.lastError || null : null
     out.canRetryTranscript = transcribeOn() && !!voicemail.audioLocation && (!transcript || transcript.statusId === 'CtsFailed')
     out.transcribeOn = transcribeOn()
   }
@@ -268,7 +268,7 @@ function store(p) {
   } catch (err) {
     const text = err && err.message ? err.message : String(err)
     ec.logger.error(`Voicemail ${voicemail.voicemailId}: its audio was not stored, the message is kept without it: ${text}`)
-    voicemail.setFields({ statusId: 'VmsAudioFailed', lastErrorText: text.slice(0, 2000) }, true, null, null)
+    voicemail.setFields({ statusId: 'VmsAudioFailed', lastError: text.slice(0, 2000) }, true, null, null)
   } finally {
     ec.message.clearErrors()
     ec.message.popErrors()
@@ -497,12 +497,12 @@ function transcribe(p) {
   let row = latestTranscript(voicemail.voicemailId)
   if (!row || row.statusId === 'CtsDone') row = pendingTranscript(voicemail.voicemailId)
   else if (row.statusId === 'CtsFailed') {
-    row.setFields({ statusId: 'CtsPending', lastErrorText: null }, true, null, null)
+    row.setFields({ statusId: 'CtsPending', lastError: null }, true, null, null)
     row.update()
   }
   let fields
   if (!voicemail.audioLocation) {
-    fields = { statusId: 'CtsFailed', lastErrorText: ec.l10n.localize('The audio was not stored') }
+    fields = { statusId: 'CtsFailed', lastError: ec.l10n.localize('The audio was not stored') }
   } else {
     let out = {}
     ec.message.pushErrors()
@@ -518,12 +518,12 @@ function transcribe(p) {
       ec.message.popErrors()
     }
     fields = out.reasonCode
-      ? { statusId: 'CtsFailed', lastErrorText: (out.reasonCode + (out.errorText ? ': ' + out.errorText : '')).slice(0, 2000) }
-      : { statusId: 'CtsDone', text: out.text || '', lastErrorText: null }
+      ? { statusId: 'CtsFailed', lastError: (out.reasonCode + (out.errorText ? ': ' + out.errorText : '')).slice(0, 2000) }
+      : { statusId: 'CtsDone', text: out.text || '', lastError: null }
   }
   row.setFields(fields, true, null, null)
   row.update()
-  if (fields.statusId === 'CtsFailed') ec.logger.warn(`Voicemail ${voicemail.voicemailId}: not transcribed, the audio is kept: ${fields.lastErrorText}`)
+  if (fields.statusId === 'CtsFailed') ec.logger.warn(`Voicemail ${voicemail.voicemailId}: not transcribed, the audio is kept: ${fields.lastError}`)
   // the email that waited for the transcript goes now, with it or with its state
   if (box && !blank(box.notifyEmail) && yes(box.attachTranscript) && !voicemail.noticeSentDate) {
     notice({ voicemailId: voicemail.voicemailId })
@@ -810,7 +810,7 @@ function retryTranscript(p) {
   const row = latestTranscript(mine.voicemail.voicemailId)
   if (row && row.statusId !== 'CtsFailed') return refuse('notFailed', 'This voicemail is transcribed or being transcribed')
   if (row) {
-    row.setFields({ statusId: 'CtsPending', lastErrorText: null }, true, null, null)
+    row.setFields({ statusId: 'CtsPending', lastError: null }, true, null, null)
     row.update()
   } else {
     pendingTranscript(mine.voicemail.voicemailId)

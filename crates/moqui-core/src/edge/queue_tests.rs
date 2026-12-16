@@ -275,7 +275,7 @@ fn an_unpaired_outbox_fails_with_its_reason_and_stays_for_inspection() {
     let stats = stats(&facade, None).unwrap();
     assert_eq!((stats[0].pending, stats[0].failed), (0, 2));
     let rows = facade.find(QUEUE_ITEM).unwrap().disable_authz().list().unwrap();
-    assert!(rows.values().iter().all(|row| text(row, "lastErrorText") == "unpaired"));
+    assert!(rows.values().iter().all(|row| text(row, "lastError") == "unpaired"));
     assert!(due_heads(
         &facade,
         &local_node_id(ctx.factory()),
@@ -437,7 +437,7 @@ fn the_size_cap_holds_for_each_pairing_alone() {
     for (node, cap) in [("local-a", None), ("local-b", Some(0)), ("local-c", Some(-1))] {
         let mut client = facade.make_value("moqui.edge.EdgeClient").unwrap();
         client.set("pairedNodeId", Value::string(node));
-        client.set("keyFingerprint", Value::string("ab"));
+        client.set("keyHash", Value::string("ab"));
         client.set("statusId", Value::string("EdgeClientActive"));
         if let Some(cap) = cap {
             client.set("queueMaxMegabytes", Value::I64(cap));
@@ -570,7 +570,7 @@ fn a_pairings_own_cap_holds_in_place_of_the_confs() {
     for (node, cap) in [("local-a", 2), ("local-b", 0)] {
         let mut client = facade.make_value("moqui.edge.EdgeClient").unwrap();
         client.set("pairedNodeId", Value::string(node));
-        client.set("keyFingerprint", Value::string("ab"));
+        client.set("keyHash", Value::string("ab"));
         client.set("statusId", Value::string("EdgeClientActive"));
         client.set("queueMaxMegabytes", Value::I64(cap));
         client.create(&facade).unwrap();

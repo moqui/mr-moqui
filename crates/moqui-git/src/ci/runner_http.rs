@@ -239,7 +239,7 @@ fn job_of(entity: &EntityFacade, bearer: &str, job_run_id: &str) -> Result<(Enti
 /// `GET jobs/<id>/job`: what the runner needs to run the job.
 fn get_job(entity: &EntityFacade, run: &EntityValue, job: &EntityValue) -> Result<serde_json::Value, Refused> {
     let _rows = crate::rows_guard();
-    let spec: serde_json::Value = serde_json::from_str(&field(job, "jobSpec").unwrap_or_default())
+    let spec: serde_json::Value = serde_json::from_str(&field(job, "jobSpecJson").unwrap_or_default())
         .map_err(|err| Refused::new(500, format!("the job's plan does not read: {err}")))?;
     let repository = field(run, "repositoryId").unwrap_or_default();
     let server = field(job, "runnerPoolId")

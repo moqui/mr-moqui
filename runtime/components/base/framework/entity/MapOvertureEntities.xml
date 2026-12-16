@@ -94,7 +94,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="rejectionsJson" type="text-very-long"><description>The first rows rejected, each with why</description></field>
         <field name="countryCodes" type="text-short"><description>Addresses: the countries of its rows (ISO alpha-2, comma
             separated), which the local geocoder reads a text as when no country is given</description></field>
-        <field name="changesJson" type="text-long"><description>Addresses: what it changed against the run active when it was
+        <field name="changesJson" type="text-very-long"><description>Addresses: what it changed against the run active when it was
             read, by address (country, street, number, unit and postal code; never by GERS ID, which Overture does not keep
             stable for addresses): {comparedWith, added, removed, moved, unchanged}</description></field>
         <field name="archiveLocation" type="text-medium"><description>Buildings: its PMTiles archive</description></field>

@@ -15,6 +15,7 @@ const SESSION = 'moqui.call.CallSession'
 const LEG = 'moqui.call.CallLeg'
 const MEDIA_NODE = 'moqui.call.CallMediaNode'
 const TRUNK = 'moqui.call.VoiceTrunk'
+const TRUNK_STATE = 'moqui.call.VoiceTrunkState'
 const NUMBER = 'moqui.call.PhoneNumber'
 const GRANT = 'moqui.call.PhoneNumberUser'
 const LOCATION = 'moqui.call.EmergencyLocation'
@@ -227,6 +228,28 @@ function enabledTrunks() {
   return rows(TRUNK).filter((t) => t.disabled !== 'Y')
 }
 
+/** A trunk's last reported state (VoiceTrunkState, D4): its status (VtsUnknown with no row), error and when. */
+function trunkStateOf(voiceTrunkId) {
+  const row = one(TRUNK_STATE, { voiceTrunkId })
+  return { statusId: row?.statusId || 'VtsUnknown', lastError: row?.lastError || null, lastStatusDate: row?.lastStatusDate || null,
+    alertedDate: row?.alertedDate || null }
+}
+
+/**
+ * The trunk's state row, locked for this transaction (made on its first report). The trunk itself is only read: a report
+ * never rewrites the trunk's configuration, its revision or its replicated copy.
+ */
+function lockedTrunkState(voiceTrunkId) {
+  let row = find(TRUNK_STATE).condition('voiceTrunkId', voiceTrunkId).forUpdate(true).one()
+  if (!row) {
+    row = ec.entity.makeValue(TRUNK_STATE)
+    row.setFields({ voiceTrunkId, statusId: 'VtsUnknown' }, true, null, null)
+    row.create()
+    row = find(TRUNK_STATE).condition('voiceTrunkId', voiceTrunkId).forUpdate(true).one()
+  }
+  return row
+}
+
 /** Tells a node's SIP engine (after the commit); one that cannot be told is logged, as a node that is gone is. */
 function sipControl(instanceId, message) {
   ec.message.pushErrors()
@@ -276,7 +299,7 @@ const MISSING_TEXT = {
 
 /** What an emergency call of this user needs, and what is missing (§5.2, D-V2). */
 function readiness(userId) {
-  const trunks = enabledTrunks().filter((t) => t.emergencyCapable === 'Y' && t.statusId !== 'VtsFailed'
+  const trunks = enabledTrunks().filter((t) => t.emergencyCapable === 'Y' && trunkStateOf(t.voiceTrunkId).statusId !== 'VtsFailed'
     && !NO_EMERGENCY_PROFILES.includes(t.providerProfileEnumId))
   const location = userId ? locationOf(userId) : null
   const missing = []
@@ -774,7 +797,7 @@ function edgeAllowed(p) {
 
 const FALLBACK = 'moqui.call.PhoneNumberFallback'
 const BOX = 'moqui.call.VoicemailBox'
-const FALLBACK_FIELDS = ['voiceTrunkId', 'voicemailFlag', 'greetingLocation', 'forwardNumber', 'forwardSeconds',
+const FALLBACK_FIELDS = ['voiceTrunkId', 'isVoicemail', 'greetingLocation', 'forwardNumber', 'forwardSeconds',
   'forwardMaxConcurrent', 'forwardMaxPerDay']
 /** Where greetings are kept: only these are queued to the edge node. */
 const GREETING_ROOT = 'dbresource://moqui/call/voicemail/greeting/'
@@ -802,7 +825,7 @@ function forwardRingSeconds() {
  * forwards to its outside number. The rules and schedules need this node, so they are not followed.
  */
 function fallbackOf(number) {
-  const out = { voiceTrunkId: number.voiceTrunkId || null, voicemailFlag: 'N', greetingLocation: null, forwardNumber: null, forwardSeconds: null,
+  const out = { voiceTrunkId: number.voiceTrunkId || null, isVoicemail: 'N', greetingLocation: null, forwardNumber: null, forwardSeconds: null,
     forwardMaxConcurrent: null, forwardMaxPerDay: null }
   const pol = policy()
   if (blank(number.routeId)) return null
@@ -823,7 +846,7 @@ function fallbackOf(number) {
       }
     }
     const box = find(BOX).condition('userId', userId).one()
-    return Object.assign(out, { voicemailFlag: 'Y', greetingLocation: box?.greetingLocation || null })
+    return Object.assign(out, { isVoicemail: 'Y', greetingLocation: box?.greetingLocation || null })
   }
   if (number.routeTypeEnumId !== 'PnrRingGroup') return null
   let groupId = number.routeId
@@ -832,7 +855,7 @@ function fallbackOf(number) {
     if (!group) return null
     if (group.fallbackTypeEnumId === 'RgfVoicemail') {
       const box = find(BOX).condition('ringGroupId', group.ringGroupId).one()
-      return Object.assign(out, { voicemailFlag: 'Y', greetingLocation: box?.greetingLocation || null })
+      return Object.assign(out, { isVoicemail: 'Y', greetingLocation: box?.greetingLocation || null })
     }
     if (group.fallbackTypeEnumId === 'RgfNumber') {
       const check = forwardCheck({ phoneNumber: group.fallbackId, byAdmin: true })
@@ -943,7 +966,7 @@ function engineConfig() {
         port: blank(trunk.port) ? null : Number(trunk.port), transport: TRANSPORT_CODES[trunk.transportEnumId] || 'tls',
         mediaEncryption: MEDIA_CODES[trunk.mediaEncryptionEnumId] || 'srtp', username: auth.username || null,
         password: auth.password || null, authUsername: auth.authUsername || null, realm: auth.realm || null,
-        algorithms: algorithms.length ? algorithms : ['SHA-256', 'MD5'], register: trunk.registerFlag === 'Y',
+        algorithms: algorithms.length ? algorithms : ['SHA-256', 'MD5'], register: trunk.isRegister === 'Y',
         inboundAddresses: list(trunk.inboundAddresses), emergencyCapable: trunk.emergencyCapable === 'Y',
         fromDomain: trunk.fromDomain || null, profile: one('moqui.basic.Enumeration', { enumId: trunk.providerProfileEnumId })?.enumCode || 'generic',
         inboundDigest: PBX_PROFILES.includes(trunk.providerProfileEnumId),
@@ -997,7 +1020,7 @@ function edgeMayAlert(now) {
   const hourAgo = new Date(now - 3600000)
   const alerted = find(AUTH_FAILURE).condition('sourceAddress', 'like', EDGE_SOURCE + '%')
     .condition('alertedDate', '>', hourAgo).count() +
-    find(TRUNK).condition('alertedDate', '>', hourAgo).count()
+    find(TRUNK_STATE).condition('alertedDate', '>', hourAgo).count()
   if (alerted < sipLimit('edge-alerts-per-hour', 10)) return true
   ec.logger.warn('Voice: the edge node\'s engine passed sip-server/limits@edge-alerts-per-hour; its alert is logged only')
   return false
@@ -1021,18 +1044,20 @@ function trunkStatus(p) {
     ec.logger.info(`Voice: a trunk status from the edge node for ${p.voiceTrunkId} not taken: this node's own engines hold it`)
     return {}
   }
+  // the trunk's row is locked, not written, so two reports of it are taken one after the other
   const trunk = find(TRUNK).condition('voiceTrunkId', p.voiceTrunkId).forUpdate(true).one()
   if (!trunk) return {}
+  const state = lockedTrunkState(trunk.voiceTrunkId)
   const statusId = STATUS_BY_REPORT[p.status] || 'VtsUnknown'
-  const was = trunk.statusId
-  trunk.setFields({ statusId, lastErrorText: statusId === 'VtsFailed' ? String(p.errorText || '').slice(0, 4000) : null,
+  const was = state.statusId
+  state.setFields({ statusId, lastError: statusId === 'VtsFailed' ? String(p.errorText || '').slice(0, 4000) : null,
     lastStatusDate: ec.user.nowTimestamp }, true, null, null)
-  trunk.update()
+  state.update()
   if (statusId === 'VtsFailed' && was !== 'VtsFailed' && (!asEdge() || edgeMayAlert(nowMs()))) {
-    trunk.set('alertedDate', ec.user.nowTimestamp)
-    trunk.update()
+    state.set('alertedDate', ec.user.nowTimestamp)
+    state.update()
     alertAdmins('Phone trunk ${name} failed',
-      { kind: 'trunkFailed', voiceTrunkId: trunk.voiceTrunkId, errorText: trunk.lastErrorText, name: trunk.name || trunk.voiceTrunkId })
+      { kind: 'trunkFailed', voiceTrunkId: trunk.voiceTrunkId, errorText: state.lastError, name: trunk.name || trunk.voiceTrunkId })
   }
   return {}
 }
@@ -1105,7 +1130,7 @@ function capabilities() {
   const trunks = enabledTrunks()
   const configured = supported && sipOn && trunks.length > 0
   const nodes = voiceNodes()
-  const working = trunks.filter((t) => t.statusId !== 'VtsFailed')
+  const working = trunks.filter((t) => trunkStateOf(t.voiceTrunkId).statusId !== 'VtsFailed')
   const active = nodes.length > 0 && working.length > 0
   const reasonCode = active ? null : !supported && !nodes.length ? 'notBuilt' : !trunks.length ? 'noTrunk'
     : !nodes.length ? (supported && !sipOn ? 'notConfigured' : 'noSipServer') : 'trunkFailed'
@@ -1166,12 +1191,12 @@ function sessionHolder(chatBridgeId) {
  * its account by the bot's `reset sip account` (port 5008 as JMP's hub shows it).
  */
 const PROFILE_PRESETS = {
-  VppTelnyx: { transportEnumId: 'VtrTls', mediaEncryptionEnumId: 'VmeSrtp', registerFlag: 'N', emergencyCapable: 'N' },
-  VppTwilio: { transportEnumId: 'VtrTls', mediaEncryptionEnumId: 'VmeSrtp', registerFlag: 'N', emergencyCapable: 'N' },
-  VppSinch: { transportEnumId: 'VtrTls', mediaEncryptionEnumId: 'VmeSrtp', registerFlag: 'N', emergencyCapable: 'N' },
-  VppJmp: { transportEnumId: 'VtrUdp', mediaEncryptionEnumId: 'VmePlain', registerFlag: 'Y', emergencyCapable: 'N', port: 5008 },
-  VppGeneric: { transportEnumId: 'VtrTls', mediaEncryptionEnumId: 'VmeSrtp', registerFlag: 'N', emergencyCapable: 'N' },
-  VppPlainLan: { transportEnumId: 'VtrUdp', mediaEncryptionEnumId: 'VmePlain', registerFlag: 'N', emergencyCapable: 'N' },
+  VppTelnyx: { transportEnumId: 'VtrTls', mediaEncryptionEnumId: 'VmeSrtp', isRegister: 'N', emergencyCapable: 'N' },
+  VppTwilio: { transportEnumId: 'VtrTls', mediaEncryptionEnumId: 'VmeSrtp', isRegister: 'N', emergencyCapable: 'N' },
+  VppSinch: { transportEnumId: 'VtrTls', mediaEncryptionEnumId: 'VmeSrtp', isRegister: 'N', emergencyCapable: 'N' },
+  VppJmp: { transportEnumId: 'VtrUdp', mediaEncryptionEnumId: 'VmePlain', isRegister: 'Y', emergencyCapable: 'N', port: 5008 },
+  VppGeneric: { transportEnumId: 'VtrTls', mediaEncryptionEnumId: 'VmeSrtp', isRegister: 'N', emergencyCapable: 'N' },
+  VppPlainLan: { transportEnumId: 'VtrUdp', mediaEncryptionEnumId: 'VmePlain', isRegister: 'N', emergencyCapable: 'N' },
 }
 
 /** The provider profiles' presets (get#TrunkPresets). */
@@ -1214,17 +1239,18 @@ function trunkView(trunk) {
     auth = { unreadable: true }
   }
   const profile = one('moqui.basic.Enumeration', { enumId: trunk.providerProfileEnumId })
-  const status = one('moqui.basic.StatusItem', { statusId: trunk.statusId })
+  const state = trunkStateOf(trunk.voiceTrunkId)
+  const status = one('moqui.basic.StatusItem', { statusId: state.statusId })
   return {
     voiceTrunkId: trunk.voiceTrunkId, name: trunk.name, host: trunk.host, port: trunk.port, transportEnumId: trunk.transportEnumId,
     mediaEncryptionEnumId: trunk.mediaEncryptionEnumId, providerProfileEnumId: trunk.providerProfileEnumId,
     profileText: profile?.description || null, profileVerified: VERIFIED_PROFILES.includes(profile?.enumCode),
     username: auth.username || null, authUsername: auth.authUsername || null, realm: auth.realm || null,
     algorithms: (Array.isArray(auth.algorithms) ? auth.algorithms : list(auth.algorithms)).join(','), hasPassword: !blank(auth.password),
-    credentialsUnreadable: !!auth.unreadable, registerFlag: trunk.registerFlag || 'N', emergencyCapable: trunk.emergencyCapable || 'N',
+    credentialsUnreadable: !!auth.unreadable, isRegister: trunk.isRegister || 'N', emergencyCapable: trunk.emergencyCapable || 'N',
     inboundAddresses: trunk.inboundAddresses || null, fromDomain: trunk.fromDomain || null, disabled: trunk.disabled || 'N',
-    statusId: trunk.statusId || 'VtsUnknown', statusText: status?.description || null, lastErrorText: trunk.lastErrorText || null,
-    lastStatusDate: ms(trunk.lastStatusDate),
+    statusId: state.statusId, statusText: status?.description || null, lastError: state.lastError,
+    lastStatusDate: ms(state.lastStatusDate),
   }
 }
 
@@ -1297,20 +1323,33 @@ function saveTrunk(p) {
   }
   const fields = {
     name: String(pick('name', host) || host).trim(), host, port, transportEnumId, mediaEncryptionEnumId, providerProfileEnumId,
-    authJson: JSON.stringify(auth), registerFlag: flag(pick('registerFlag', 'N')), emergencyCapable: flag(pick('emergencyCapable', 'N')),
+    authJson: JSON.stringify(auth), isRegister: flag(pick('isRegister', 'N')), emergencyCapable: flag(pick('emergencyCapable', 'N')),
     inboundAddresses: inbound.length ? inbound.join(',') : null,
     fromDomain: blank(pick('fromDomain', null)) ? null : String(pick('fromDomain', '')).trim(), disabled: flag(pick('disabled', 'N')),
   }
   if (!trunk) {
     trunk = ec.entity.makeValue(TRUNK)
     trunk.setSequencedIdPrimary()
-    trunk.setFields(Object.assign({ statusId: 'VtsUnknown' }, fields), true, null, null)
+    trunk.setFields(fields, true, null, null)
     trunk.create()
+    if (fields.disabled === 'Y') {
+      const row = lockedTrunkState(trunk.voiceTrunkId)
+      row.set('statusId', 'VtsDisabled')
+      row.update()
+    }
   } else {
-    if (fields.disabled === 'Y') fields.statusId = 'VtsDisabled'
-    else if (trunk.statusId === 'VtsDisabled') fields.statusId = 'VtsUnknown'
     trunk.setFields(fields, true, null, null)
     trunk.update()
+    const state = trunkStateOf(trunk.voiceTrunkId)
+    if (fields.disabled === 'Y' && state.statusId !== 'VtsDisabled') {
+      const row = lockedTrunkState(trunk.voiceTrunkId)
+      row.set('statusId', 'VtsDisabled')
+      row.update()
+    } else if (fields.disabled !== 'Y' && state.statusId === 'VtsDisabled') {
+      const row = lockedTrunkState(trunk.voiceTrunkId)
+      row.set('statusId', 'VtsUnknown')
+      row.update()
+    }
   }
   reloadEngines()
   return { voiceTrunkId: trunk.voiceTrunkId, passwordCleared }
@@ -1322,6 +1361,7 @@ function deleteTrunk(p) {
   const trunk = one(TRUNK, { voiceTrunkId: p.voiceTrunkId })
   if (!trunk) return refuse('notFound', 'Trunk not found')
   if (find(NUMBER).condition('voiceTrunkId', trunk.voiceTrunkId).count() > 0) return refuse('inUse', 'Numbers use this trunk; move or remove them first')
+  find(TRUNK_STATE).condition('voiceTrunkId', trunk.voiceTrunkId).deleteAll()
   trunk.delete()
   reloadEngines()
   return {}

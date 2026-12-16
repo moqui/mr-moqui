@@ -389,7 +389,7 @@ A push is bounded before any rule runs by `git-server` `max-push-size`. LFS uplo
 The pre events of a push run in the push, against its quarantined objects: their messages, and the reasons of a
 refusal, show on the client as `remote:` lines. The post events run after the change, on a job of the git pool, from its
 `moqui.resource.GitUpdate` row (with a `GitUpdateRef` per ref), each rule in a transaction of its own; one that fails
-is logged and recorded on the row (`ecaStatus` failed, `ecaError`), and the others still run. The updates of one
+is logged and recorded on the row (`ecaStatus` failed, `lastError`, `attemptCount`; `find#GitUpdates` answers it as `ecaError`), and the others still run. The updates of one
 repository run one at a time, in order. Every push is recorded, accepted or not, so the rows are also its push log
 (the tools screen of the repository lists them, and runs a done or failed one again). A change's commit events stop at
 `git-server` `eca-max-commits` (10,000) new commits. The `process_PendingGitUpdates_frequent` job runs what is left pending (a
@@ -1320,7 +1320,7 @@ are kept for all repositories. `import#GitRepository` and `export#GitRepository`
    and each older one a delta of a newer one when that saves a quarter of its bytes; rows of the old form compressed;
    chains deeper than the limit made shorter. Each new delta is applied and checked against the object's id first.
 4. It lets go of the LFS objects no kept pointer names, uploaded before the cutoff, and records `objectCount`,
-   `storedBytes`, `lastGcDate` and `lastGcResult` on the repository. `dryRun` counts and changes nothing.
+   `storedBytes`, `lastGcDate` and `lastGcResult` on the repository's state (`GitRepositoryState`). `dryRun` counts and changes nothing.
 
 The same job repacks each `local` repository on disk, where each push leaves a pack and each `git://` write loose
 objects, as `git repack -a -d` does. One with one pack and fewer than 100 loose objects is passed over. Under the

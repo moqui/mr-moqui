@@ -208,7 +208,7 @@ feature("a Census ZCTA load writes four rows a code with leading zeros kept, and
         run.statusId == "GdiCompleted"
         run.sourceUrl == ZCTA_URL
         run.sourceEtag == '"zcta-1"'
-        run.checksum.length == 64
+        run.contentHash.length == 64 && run.contentHash == run.contentHash.toLowerCase()
         run.rowsCreated == 4
         errorText.includes("2136|1|1")
         errorText.includes("five-digit")
@@ -642,20 +642,28 @@ feature("a GeoNames first-level code finds its division by its ISO 3166-2 code t
 
 feature("a removal under way refuses an import's start and another Remove of its scope, and not another country's", {
     when() {
-        const mark = fields => sys(() => ec.entity.find("moqui.maps.GeoDataSet").condition({dataSetId: "OPERATOR_CSV"}).one().setAll(fields).update())
-        // as remove#GeoData marks the set while it removes the US rows, a batch at a time
-        mark({removingStamp: ec.user.nowTimestamp, removingCountryGeoId: "USA"})
+        // as remove#GeoData marks the set's state row (D4: never the cached registry row) while it removes the US rows,
+        // a batch at a time
+        const mark = fields =>
+            sys(() => ec.entity.makeValue("moqui.maps.GeoDataSetState").setAll(Object.assign({dataSetId: "OPERATOR_CSV"}, fields)).createOrUpdate())
+        const setStamp = () => sys(() => Number(ec.entity.find("moqui.maps.GeoDataSet").condition({dataSetId: "OPERATOR_CSV"}).useCache(false).one().lastUpdatedStamp))
+        const stampBefore = setStamp()
+        mark({removingDate: ec.user.nowTimestamp, removingCountryGeoId: "USA"})
         try {
             return {
                 start: invoke(S + "start#GeoDataImport", {dataSetId: "OPERATOR_CSV", countryGeoId: "USA", location: ROOT + "/none.csv"}),
                 remove: invoke(S + "remove#GeoData", {dataSetId: "OPERATOR_CSV", countryGeoId: "USA"}),
-                otherCountry: invoke(S + "remove#GeoData", {dataSetId: "OPERATOR_CSV", countryGeoId: "CAN"})
+                otherCountry: invoke(S + "remove#GeoData", {dataSetId: "OPERATOR_CSV", countryGeoId: "CAN"}),
+                stampBefore,
+                stampAfter: setStamp()
             }
         } finally {
-            mark({removingStamp: null, removingCountryGeoId: null})
+            mark({removingDate: null, removingCountryGeoId: null})
         }
     },
-    then({start, remove, otherCountry}) {
+    then({start, remove, otherCountry, stampBefore, stampAfter}) {
+        // the other country's removal marked and cleared the state row only
+        stampAfter == stampBefore
         start.error.includes("being removed")
         start.geoDataImportId == null
         remove.error.includes("being removed")

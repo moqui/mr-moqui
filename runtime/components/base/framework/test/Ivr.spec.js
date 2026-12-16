@@ -127,7 +127,7 @@ spec({
         makeUser(OUT)
         clean()
         upsert("moqui.call.VoiceTrunk", {voiceTrunkId: TRUNK}, {name: "Ivr spec trunk", host: "sip.example.invalid", transportEnumId: "VtrTls",
-            mediaEncryptionEnumId: "VmeSrtp", providerProfileEnumId: "VppGeneric", statusId: "VtsOk", disabled: "N"})
+            mediaEncryptionEnumId: "VmeSrtp", providerProfileEnumId: "VppGeneric", disabled: "N"})
         nodesUp()
         upsert("moqui.call.VoicemailBox", {voicemailBoxId: "IVR_SPEC_BOX"}, {userId: SALES, attachAudio: "N", attachTranscript: "N"})
         boxId = "IVR_SPEC_BOX"

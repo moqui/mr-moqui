@@ -108,8 +108,8 @@ pub fn record(
     if let Ok(Some(user)) = moqui_core::user::current_user_id() {
         row.set("userId", Value::string(user));
     }
-    if let Ok(Some(instance)) = one(facade, crate::common::APP_INSTANCE, "appInstanceId", instance_id) {
-        row.set("versionBefore", Value::string(field(&instance, "imageDigest")));
+    if let Ok(Some(instance)) = one(facade, crate::common::INSTANCE_DETAIL, "appInstanceId", instance_id) {
+        row.set("versionBefore", Value::string(field(&instance, "imageHash")));
     }
     if !report.is_empty() {
         row.set("report", Value::string(report));
@@ -197,11 +197,11 @@ pub fn finish(facade: &EntityFacade, action_id: &str, status: &str, report: &str
     }
     if let Ok(Some(instance)) = one(
         facade,
-        crate::common::APP_INSTANCE,
+        crate::common::INSTANCE_DETAIL,
         "appInstanceId",
         &field(&row, "appInstanceId"),
     ) {
-        row.set("versionAfter", Value::string(field(&instance, "imageDigest")));
+        row.set("versionAfter", Value::string(field(&instance, "imageHash")));
     }
     if status != WAITING && status != RUNNING {
         row.set("endDate", now());

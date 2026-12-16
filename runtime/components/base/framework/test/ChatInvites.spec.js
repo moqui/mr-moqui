@@ -310,10 +310,10 @@ feature("the join page and a join refuse alike: a person the maker blocked, an e
         const otherPage = checkAs(D)
         as(A, BLOCKS + "unblock#ChatUser", {blockedUserId: E})
         ec.user.logoutUser()
-        setLink({expiryDate: new Date(Date.now() - 60000)})
+        setLink({expireDate: new Date(Date.now() - 60000)})
         const expired = check(token).valid
         const expiredJoin = as(D, INVITES + "join#ByInvite", {token})
-        setLink({expiryDate: new Date(Date.now() + 86400000)})
+        setLink({expireDate: new Date(Date.now() + 86400000)})
         ec.user.logoutUser()
         sys(() => ec.entity.find("moqui.chat.ChatRoom").condition("chatRoomId", shared.more).updateAll({archivedDate: ec.user.nowTimestamp}))
         const archived = check(token).valid

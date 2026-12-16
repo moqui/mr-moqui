@@ -352,7 +352,7 @@ pub fn claim_for(
     let Some(pool) = super::one(entity, RUNNER_POOL, "runnerPoolId", &pool_id)? else {
         return Ok(None);
     };
-    if !super::is_yes(&pool, "enabled") || field(&pool, "poolKind").as_deref() != Some("registered") {
+    if !super::pool_enabled(&pool) || field(&pool, "poolKind").as_deref() != Some("registered") {
         return Ok(None);
     }
     let pool_owner = field(&pool, "ownerId");

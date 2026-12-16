@@ -467,7 +467,7 @@ fn a_try_is_committed_when_its_report_cannot_be_queued_and_is_not_tried_again() 
     // the rows of an active pairing are read for a round: b.test's, not a.test's, which is done
     let mut client = facade.make_value("moqui.edge.EdgeClient").unwrap();
     client.set("pairedNodeId", Value::string("node1"));
-    client.set("keyFingerprint", Value::string("ab"));
+    client.set("keyHash", Value::string("ab"));
     client.set("statusId", Value::string("EdgeClientActive"));
     client.create(&facade).unwrap();
     let due: Vec<String> = due_rows(&facade, &["node1".to_string()], now_millis() + 1000)
@@ -570,7 +570,7 @@ fn a_round_reads_only_the_rows_of_nodes_no_longer_paired() {
     for node in ["node1", "node2"] {
         let mut client = facade.make_value("moqui.edge.EdgeClient").unwrap();
         client.set("pairedNodeId", Value::string(node));
-        client.set("keyFingerprint", Value::string("00"));
+        client.set("keyHash", Value::string("00"));
         client.set("statusId", Value::string("EdgeClientActive"));
         client.create(&facade).unwrap();
     }

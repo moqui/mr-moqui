@@ -23,7 +23,7 @@
 //!     long-lived link key (`edge@link-key`), which the local node pinned at pairing (`edge/node@pin`). A renewed web
 //!     certificate does not touch the link.
 //!
-//!   Each local node has a key of its own, pinned by the edge node at pairing (`moqui.edge.EdgeClient.keyFingerprint`).
+//!   Each local node has a key of its own, pinned by the edge node at pairing (`moqui.edge.EdgeClient.keyHash`).
 //!   Fingerprints are SHA-256 of the public key, so a certificate made again from the same key keeps its pin.
 //! - **Connections.** After the handshake the local node sends a one-byte role ([`ROLE_CHECK`], [`ROLE_PAIR`],
 //!   [`ROLE_UP`], [`ROLE_DOWN`]) and the edge node answers with a status ([`Answer`]). On **up** the local node is the HTTP/2 client

@@ -247,7 +247,9 @@ feature("the fleet shows an instance's last deploy as a date in the viewer's zon
             ec.user.logoutUser()
             ec.artifactExecution.disableAuthz()
             ec.entity.find("moqui.server.instance.InstanceAction").condition("instanceActionId", "SPEC_HI_FLEET_DEPLOY").deleteAll()
-            ec.entity.find("moqui.server.instance.AppInstance").condition("appInstanceId", "SPEC_HI_FLEET").deleteAll()
+            // the instance's extension rows (a render may have read or made them) go with it
+            for (const part of ["AppInstanceObserved", "AppInstancePairing", "AppInstanceSeal", "AppInstance"])
+                ec.entity.find("moqui.server.instance." + part).condition("appInstanceId", "SPEC_HI_FLEET").deleteAll()
             ec.artifactExecution.enableAuthz()
         }
     },

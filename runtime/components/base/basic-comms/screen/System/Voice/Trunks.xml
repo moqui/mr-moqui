@@ -29,7 +29,7 @@ along with this software (see the LICENSE.md file). If not, see
         <service-call name="org.moqui.call.VoiceServices.store#VoiceTrunk" in-map="{voiceTrunkId:voiceTrunkId || null, name:name, host:host,
                 port:port || null, transportEnumId:transportEnumId, mediaEncryptionEnumId:mediaEncryptionEnumId, providerProfileEnumId:providerProfileEnumId,
                 username:username || '', password:password || null, authUsername:authUsername || '', realm:realm || '', algorithms:algorithms || '',
-                registerFlag:registerFlag || 'N', emergencyCapable:emergencyCapable || 'N', inboundAddresses:inboundAddresses || '', fromDomain:fromDomain || '',
+                isRegister:isRegister || 'N', emergencyCapable:emergencyCapable || 'N', inboundAddresses:inboundAddresses || '', fromDomain:fromDomain || '',
                 disabled:disabled || 'N'}"/>
         <actions><if condition="!ec.message.hasError()"><message type="success">Trunk saved</message></if></actions>
         <default-response url="."/>
@@ -53,16 +53,16 @@ along with this software (see the LICENSE.md file). If not, see
             emergencyText: t.emergencyCapable === 'Y' ? L('Yes') : L('No'),
             statusLine: (t.disabled === 'Y' ? L('Disabled') : t.statusText || L('Not checked yet')) + (t.lastStatusDate ? ' · ' + when(t.lastStatusDate) : ''),
             statusColor: t.disabled === 'Y' ? 'grey' : t.statusId === 'VtsFailed' ? 'negative' : ['VtsRegistered', 'VtsOk'].includes(t.statusId) ? 'positive' : 'grey',
-            errorText: t.lastErrorText || (t.credentialsUnreadable ? L('Its credentials do not read; enter them again') : ''),
+            errorText: t.lastError || (t.credentialsUnreadable ? L('Its credentials do not read; enter them again') : ''),
             passwordText: t.hasPassword ? L('Set') : L('None'),
         }))
-        newTrunk = {transportEnumId: 'VtrTls', mediaEncryptionEnumId: 'VmeSrtp', providerProfileEnumId: 'VppGeneric', registerFlag: 'Y',
+        newTrunk = {transportEnumId: 'VtrTls', mediaEncryptionEnumId: 'VmeSrtp', providerProfileEnumId: 'VppGeneric', isRegister: 'Y',
             emergencyCapable: 'N', algorithms: 'SHA-256,MD5', disabled: 'N'}
         // J7: a provider profile's preset fills the add dialog (what docs/interfaces/SIP.md says of the provider)
         const presets = Array.from((ec.service.sync().name('org.moqui.call.VoiceServices.get#TrunkPresets').disableAuthz().call() || {}).presetList || [])
         const preset = presets.find((p) => p.providerProfileEnumId === presetProfile)
         if (preset) {
-            for (const key of ['providerProfileEnumId', 'transportEnumId', 'mediaEncryptionEnumId', 'registerFlag', 'emergencyCapable']) newTrunk[key] = preset[key]
+            for (const key of ['providerProfileEnumId', 'transportEnumId', 'mediaEncryptionEnumId', 'isRegister', 'emergencyCapable']) newTrunk[key] = preset[key]
             if (preset.port) newTrunk.port = String(preset.port)
             presetText = ec.resource.expand(L('The add dialog starts from ${profile}\'s settings'), '', {profile: preset.providerProfileEnumId === 'VppJmp' ? 'JMP' : preset.providerProfileEnumId.replace(/^Vpp/, '')})
         } else {
@@ -100,7 +100,7 @@ along with this software (see the LICENSE.md file). If not, see
                     <field name="algorithms"><default-field title="Digest algorithms" tooltip="SHA-256, SHA-512-256, MD5; comma separated"><text-line size="30"/></default-field></field>
                     <field name="inboundAddresses"><default-field title="Provider addresses" tooltip="The provider's signaling IPs or CIDRs (no wider than a /8, or a /32 for IPv6), comma separated: their calls need no digest. Only a PBX trunk's username and password sign calls in from elsewhere"><text-line size="40"/></default-field></field>
                     <field name="fromDomain"><default-field title="From domain"><text-line size="30"/></default-field></field>
-                    <field name="registerFlag"><default-field title="Register"><check><option key="Y" text="Register with the provider"/></check></default-field></field>
+                    <field name="isRegister"><default-field title="Register"><check><option key="Y" text="Register with the provider"/></check></default-field></field>
                     <field name="emergencyCapable"><default-field title="Emergency"><check><option key="Y" text="Takes emergency calls"/></check></default-field></field>
                     <field name="submitButton"><default-field title="Save"><submit/></default-field></field>
                     <field-layout>
@@ -111,7 +111,7 @@ along with this software (see the LICENSE.md file). If not, see
                         <field-row><field-ref name="authUsername"/><field-ref name="realm"/></field-row>
                         <field-row><field-ref name="algorithms"/><field-ref name="fromDomain"/></field-row>
                         <field-ref name="inboundAddresses"/>
-                        <field-row><field-ref name="registerFlag"/><field-ref name="emergencyCapable"/></field-row>
+                        <field-row><field-ref name="isRegister"/><field-ref name="emergencyCapable"/></field-row>
                         <field-ref name="submitButton"/>
                     </field-layout>
                 </form-single>
@@ -150,7 +150,7 @@ along with this software (see the LICENSE.md file). If not, see
                             <field name="algorithms" from="algorithms"><default-field title="Digest algorithms"><text-line size="30"/></default-field></field>
                             <field name="inboundAddresses" from="inboundAddresses"><default-field title="Provider addresses"><text-line size="40"/></default-field></field>
                             <field name="fromDomain" from="fromDomain"><default-field title="From domain"><text-line size="30"/></default-field></field>
-                            <field name="registerFlag" from="registerFlag"><default-field title="Register"><check><option key="Y" text="Register with the provider"/></check></default-field></field>
+                            <field name="isRegister" from="isRegister"><default-field title="Register"><check><option key="Y" text="Register with the provider"/></check></default-field></field>
                             <field name="emergencyCapable" from="emergencyCapable"><default-field title="Emergency"><check><option key="Y" text="Takes emergency calls"/></check></default-field></field>
                             <field name="disabled" from="disabled"><default-field title="Disabled"><check><option key="Y" text="No calls through this trunk"/></check></default-field></field>
                             <field name="submitButton"><default-field title="Save"><submit/></default-field></field>
@@ -163,7 +163,7 @@ along with this software (see the LICENSE.md file). If not, see
                                 <field-row><field-ref name="authUsername"/><field-ref name="realm"/></field-row>
                                 <field-row><field-ref name="algorithms"/><field-ref name="fromDomain"/></field-row>
                                 <field-ref name="inboundAddresses"/>
-                                <field-row><field-ref name="registerFlag"/><field-ref name="emergencyCapable"/></field-row>
+                                <field-row><field-ref name="isRegister"/><field-ref name="emergencyCapable"/></field-row>
                                 <field-ref name="disabled"/>
                                 <field-ref name="submitButton"/>
                             </field-layout>

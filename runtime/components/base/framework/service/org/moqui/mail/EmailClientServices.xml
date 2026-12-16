@@ -117,7 +117,8 @@ along with this software (see the LICENSE.md file). If not, see
             const memberIds = Object.keys(memberLevels)
             const reach = [cf.makeCondition('ownerUserId', 'equals', userId)]
             if (memberIds.length) reach.push(cf.makeCondition('emailAccountId', 'in', memberIds))
-            const rows = Array.from(ec.entity.find('moqui.basic.email.EmailAccount').condition(cf.makeCondition(reach, 'or'))
+            // with each one's sync state (lastSyncDate, lastSyncError: EmailAccountSync)
+            const rows = Array.from(ec.entity.find('moqui.basic.email.EmailAccountAndSync').condition(cf.makeCondition(reach, 'or'))
                     .condition(cf.makeCondition('statusId', 'not-equals', 'EasRemoved', true)).list())
             const defaultFiling = (kind) => kind === 'EakExternal' ? 'ErfLinkedOnly' : (kind === 'EakInternal' ? null : 'ErfAllMatches')
             for (const row of rows) {
@@ -139,7 +140,7 @@ along with this software (see the LICENSE.md file). If not, see
             }
             if (includeRemoved) {
                 // the owner's removed accounts, whose mail was kept: only to delete them
-                for (const row of ec.entity.find('moqui.basic.email.EmailAccount').condition('ownerUserId', userId)
+                for (const row of ec.entity.find('moqui.basic.email.EmailAccountAndSync').condition('ownerUserId', userId)
                         .condition('statusId', 'EasRemoved').list()) {
                     accountList.push({emailAccountId: row.emailAccountId, ownerUserId: row.ownerUserId ?? null,
                         ownerPartyId: row.ownerPartyId ?? null, accountKindEnumId: row.accountKindEnumId ?? null,
@@ -369,6 +370,8 @@ along with this software (see the LICENSE.md file). If not, see
         </in-parameters>
         <out-parameters><parameter name="emailServerId"/></out-parameters>
         <actions><script><![CDATA[
+            // what is to change on the account's EmailAccountSync row (its sync and quota state), when anything
+            let syncState = null
             const access = ec.service.sync().name('org.moqui.mail.EmailClientServices.get#EmailAccountAccess')
                     .parameter('emailAccountId', emailAccountId).call()
             if (ec.message.hasError()) return
@@ -399,7 +402,7 @@ along with this software (see the LICENSE.md file). If not, see
                 const next = text === '' || text === '0' ? null : text
                 if (String(account.quotaBytes ?? '') !== String(next ?? '')) {
                     account.set('quotaBytes', next)
-                    account.set('quotaFullDate', null)
+                    syncState = Object.assign(syncState || {}, {quotaFullDate: null})
                 }
             }
             if (isInternal) {
@@ -549,14 +552,20 @@ along with this software (see the LICENSE.md file). If not, see
                 // worth a try: a sign-in that failed, or a server that could not be reached, is tried again
                 if (secretCleared) {
                     account.set('statusId', 'EasAuthFailed')
-                    account.set('lastSyncError', ec.l10n.localize('The server changed: enter the password again, or sign in with the provider again'))
+                    syncState = Object.assign(syncState || {}, {lastSyncError: ec.l10n.localize('The server changed: enter the password again, or sign in with the provider again')})
                 } else if (!given(statusId) && ['EasAuthFailed', 'EasError'].includes(account.statusId)) {
                     account.set('statusId', 'EasActive')
-                    account.set('lastSyncError', null)
+                    syncState = Object.assign(syncState || {}, {lastSyncError: null})
                 }
             }
             if (given(syncIntervalMinutes)) account.set('syncIntervalMinutes', blank(syncIntervalMinutes))
             account.update()
+            // the sync and quota state is the account's EmailAccountSync row (plans/Data-Model-Review.md D4)
+            if (syncState) {
+                const state = ec.entity.makeValue('moqui.basic.email.EmailAccountSync')
+                state.setFields(Object.assign({emailAccountId: account.emailAccountId}, syncState), true, null, null)
+                state.createOrUpdate()
+            }
         ]]></script></actions>
     </service>
 
@@ -691,6 +700,7 @@ along with this software (see the LICENSE.md file). If not, see
                 ec.entity.find('moqui.basic.email.EmailOutOfOfficeSent').condition('emailAccountId', emailAccountId).deleteAll()
                 ec.entity.find('moqui.basic.email.EmailAccountUser').condition('emailAccountId', emailAccountId).deleteAll()
                 ec.entity.find('moqui.basic.email.EmailRemoteChange').condition('emailAccountId', emailAccountId).deleteAll()
+                ec.entity.find('moqui.basic.email.EmailAccountSync').condition('emailAccountId', emailAccountId).deleteAll()
                 ec.entity.find('moqui.basic.email.EmailAccount').condition('emailAccountId', emailAccountId).deleteAll()
                 if (ownedServer && ec.entity.find('moqui.basic.email.EmailAccount').condition('emailServerId', ownedServer).count() === 0) {
                     ec.entity.find('moqui.basic.email.EmailServerAccessToken').condition('emailServerId', ownedServer).deleteAll()
@@ -1031,7 +1041,11 @@ along with this software (see the LICENSE.md file). If not, see
             })
             if (success && ['EasAuthFailed', 'EasError'].includes(access.account.statusId)) {
                 ec.service.sync().name('update#moqui.basic.email.EmailAccount').parameters({emailAccountId: emailAccountId,
-                    statusId: 'EasActive', lastSyncError: null}).disableAuthz().call()
+                    statusId: 'EasActive'}).disableAuthz().call()
+                // the error is the account's sync state (EmailAccountSync)
+                const state = ec.entity.makeValue('moqui.basic.email.EmailAccountSync')
+                state.setFields({emailAccountId: emailAccountId, lastSyncError: null}, true, null, null)
+                state.createOrUpdate()
             }
         ]]></script></actions>
     </service>
@@ -4569,7 +4583,7 @@ along with this software (see the LICENSE.md file). If not, see
                 if (emailAccountId && row.emailAccountId && row.emailAccountId !== emailAccountId) continue
                 ruleList.push({emailRuleId: row.emailRuleId, ruleName: row.ruleName ?? null, emailAccountId: row.emailAccountId ?? null,
                     accountName: row.emailAccountId ? (names[row.emailAccountId] ?? null) : null, ownerUserId: row.ownerUserId ?? null,
-                    isOwner: row.ownerUserId === ec.user.userId, sequenceNum: row.sequenceNum ?? null, enabled: row.enabled !== 'N',
+                    isOwner: row.ownerUserId === ec.user.userId, sequenceNum: row.sequenceNum ?? null, enabled: row.disabled !== 'Y',
                     matchAllEnumId: row.matchAllEnumId || 'ErmAll', stopProcessing: row.stopProcessing === 'Y',
                     matchedCount: Number(uses[row.emailRuleId]?.matchedCount ?? 0),
                     conditionList: Array.from(lines[row.emailRuleId]?.conditionList ?? []), actionList: Array.from(lines[row.emailRuleId]?.actionList ?? [])})
@@ -4614,7 +4628,7 @@ along with this software (see the LICENSE.md file). If not, see
             const row = ec.entity.makeValue('moqui.basic.email.EmailRule')
             row.setSequencedIdPrimary()
             row.setFields({ownerUserId: ec.user.userId, emailAccountId: emailAccountId || null, ruleName: String(ruleName).trim(),
-                sequenceNum: sequenceNum, enabled: enabled === 'N' || enabled === false ? 'N' : 'Y', matchAllEnumId: matchAllEnumId,
+                sequenceNum: sequenceNum, disabled: enabled === 'N' || enabled === false ? 'Y' : null, matchAllEnumId: matchAllEnumId,
                 stopProcessing: stopProcessing === 'Y' || stopProcessing === true ? 'Y' : 'N'}, false, null, null)
             row.create()
             emailRuleId = row.emailRuleId
@@ -4663,7 +4677,8 @@ along with this software (see the LICENSE.md file). If not, see
                     conditionsJson: conditionsGiven ? conditionsJson : null, actionsJson: actionsGiven ? actionsJson : null}).call()
                 if (ec.message.hasError()) return
             }
-            if (enabled != null) row.set('enabled', enabled === 'N' || enabled === false || enabled === 'false' ? 'N' : 'Y')
+            // the parameter is the interface's enabled; the row keeps disabled (empty is enabled)
+            if (enabled != null) row.set('disabled', enabled === 'N' || enabled === false || enabled === 'false' ? 'Y' : null)
             if (stopProcessing != null) row.set('stopProcessing', stopProcessing === 'Y' || stopProcessing === true || stopProcessing === 'true' ? 'Y' : 'N')
             if (sequenceNum != null && sequenceNum !== '') row.set('sequenceNum', Number(sequenceNum))
             row.update()
@@ -4778,7 +4793,7 @@ along with this software (see the LICENSE.md file). If not, see
             }
             const ruleRows = (conditionsJson ? [] : Array.from(ec.entity.find('moqui.basic.email.EmailRule').condition(cf.makeCondition(reach, 'or'))
                     .orderBy('sequenceNum').orderBy('emailRuleId').list()))
-                    .filter((row) => emailRuleId ? row.emailRuleId === emailRuleId : row.enabled !== 'N')
+                    .filter((row) => emailRuleId ? row.emailRuleId === emailRuleId : row.disabled !== 'Y')
             const ruleLines = ruleRows.length ? ec.service.sync().name('org.moqui.mail.EmailClientServices.get#EmailRuleLines')
                     .parameter('emailRuleIdList', ruleRows.map((row) => row.emailRuleId)).call().lineMap : {}
             for (const row of ruleRows) {
@@ -5643,7 +5658,7 @@ along with this software (see the LICENSE.md file). If not, see
             const row = ec.entity.find('moqui.basic.email.EmailOutOfOffice').condition('emailAccountId', emailAccountId).one()
             if (row == null) return
             const toMillis = (value) => value == null || value === '' ? null : Number(value)
-            outOfOffice = {emailAccountId: emailAccountId, enabled: row.enabled === 'Y', fromDate: toMillis(row.fromDate), thruDate: toMillis(row.thruDate),
+            outOfOffice = {emailAccountId: emailAccountId, enabled: row.disabled !== 'Y', fromDate: toMillis(row.fromDate), thruDate: toMillis(row.thruDate),
                 subject: row.subject ?? null, bodyHtml: row.bodyHtml ?? null, internalBodyHtml: row.internalBodyHtml ?? null,
                 replyOncePerDays: row.replyOncePerDays ?? null, replyAudienceEnumId: row.replyAudienceEnumId || 'EraEveryone',
                 internalDomains: row.internalDomains || null}
@@ -5693,7 +5708,7 @@ along with this software (see the LICENSE.md file). If not, see
                 if (!domains.includes(domain)) domains.push(domain)
             }
             const row = ec.entity.makeValue('moqui.basic.email.EmailOutOfOffice')
-            row.setFields({emailAccountId: emailAccountId, enabled: enabled ? 'Y' : 'N', fromDate: fromDate, thruDate: thruDate, subject: subject,
+            row.setFields({emailAccountId: emailAccountId, disabled: enabled ? null : 'Y', fromDate: fromDate, thruDate: thruDate, subject: subject,
                 bodyHtml: bodyHtml, internalBodyHtml: internalBodyHtml, replyOncePerDays: replyOncePerDays,
                 replyAudienceEnumId: replyAudienceEnumId, internalDomains: domains.length ? domains.join(',') : null}, true, null, null)
             // the whole reply is stored: a field left empty clears what was there
@@ -5761,7 +5776,7 @@ along with this software (see the LICENSE.md file). If not, see
             const account = ec.entity.find('moqui.basic.email.EmailAccount').condition('emailAccountId', emailAccountId).one()
             if (account == null || account.accountKindEnumId === 'EakInternal' || !account.emailServerId) return
             const reply = ec.entity.find('moqui.basic.email.EmailOutOfOffice').condition('emailAccountId', emailAccountId).one()
-            if (reply == null || reply.enabled !== 'Y' || !reply.bodyHtml) return
+            if (reply == null || reply.disabled === 'Y' || !reply.bodyHtml) return
             const nowMillis = Number(toMillis(ec.user.nowTimestamp))
             const fromMillis = toMillis(reply.fromDate), thruMillis = toMillis(reply.thruDate)
             if ((fromMillis != null && fromMillis > nowMillis) || (thruMillis != null && thruMillis <= nowMillis)) return

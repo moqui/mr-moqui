@@ -2621,7 +2621,7 @@
                 if (err && err.reasonCode === "verifiedUserProblem") {
                     return post("reportHeld", { chatScheduledMessageId: id, deviceId, review: "true" }).then(() => ({ review: true, error: err }));
                 }
-                return post("reportHeld", { chatScheduledMessageId: id, deviceId, reasonCode: (err && err.reasonCode) || "", failText: text })
+                return post("reportHeld", { chatScheduledMessageId: id, deviceId, reasonCode: (err && err.reasonCode) || "", lastError: text })
                     .then((json) => (json.failed ? { failed: true } : { retry: true }));
             };
             if (!chat.hasHeld(id)) return lost();

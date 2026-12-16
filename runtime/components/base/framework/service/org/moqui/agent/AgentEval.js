@@ -48,7 +48,9 @@ function attach(p){need('MONITOR_EVAL');const s=one('AgentScorer',{scorerId:p.sc
   :otherService(s)&&!ec.user.hasPermission('AgentAudit')?ec.l10n.localize('A scorer of a service other than the evals\' own needs the AgentAudit permission'):null
  if(refusal)throw new Error(refusal)
  let rate=null;if(p.agentId){rate=num(p.samplingRate)??1;if(!(rate>0&&rate<=1))throw new Error(ec.l10n.localize('Sampling rate is more than 0 and at most 1'))}
- const out=create('AgentScorerAttach',{scorerId:s.scorerId,agentId:p.agentId||null,datasetId:p.datasetId||null,samplingRate:rate,fromDate:now(),lastScoredDate:p.agentId?now():null,attachedByUserId:ec.user.userId})
+ const at=now(),out=create('AgentScorerAttach',{scorerId:s.scorerId,agentId:p.agentId||null,datasetId:p.datasetId||null,samplingRate:rate,fromDate:at,attachedByUserId:ec.user.userId})
+ // live scoring reads from the attach on: its state, apart from the attach (a configuration row)
+ if(p.agentId)create('AgentScorerAttachState',{attachId:out.attachId,lastScoredDate:at})
  return{attachId:out.attachId}}
 
 // ---- datasets: each change raises versionNum; an item belongs to versions fromVersion..thruVersion (exclusive)
@@ -194,10 +196,12 @@ function live(p){if(ec.user.userId)need('MONITOR_EVAL_RUN')
    // said once a process (Evals › Scorers shows it on the attach), not each five minutes
    if(otherService(s)&&!a.attachedByUserId){if(ec.cache.getCache('agent.eval.noAttacher').putIfAbsent(a.attachId,true))ec.logger.error('Live scorer '+s.scorerId+' of attach '+a.attachId+' calls '+s.serviceName+' and its attach names no one to run it as: not run');continue}
    const pass=()=>{let count=0
-    const rate=num(a.samplingRate)??1,since=a.lastScoredDate||a.fromDate||now()
+    const state=one('AgentScorerAttachState',{attachId:a.attachId})
+    const rate=num(a.samplingRate)??1,since=state?.lastScoredDate||a.fromDate||now()
     const runs=Array.from(find('AgentRun',{agentId:a.agentId,statusId:'AgrCompleted'}).condition('endedDate','greater',since).orderBy('endedDate').limit(100).list())
     for(const run of runs){if(sampled(run.runId,rate)){try{score([s],{runId:run.runId,input:runInput(run.runId),output:runOutput(run)},'AgssLive');count++}catch(err){ec.logger.error('Live score of run '+run.runId+' failed: '+err)}}}
-    if(runs.length)update('AgentScorerAttach',{attachId:a.attachId,lastScoredDate:runs[runs.length-1].endedDate})
+    // the pass's mark goes on the attach's state, so the attach row (configuration) is not written
+    if(runs.length)call('store#'+P+'AgentScorerAttachState',{attachId:a.attachId,lastScoredDate:runs[runs.length-1].endedDate})
     return count}
    scored+=otherService(s)?asUserId(a.attachedByUserId,'attach '+a.attachId,pass):pass()
   }catch(err){ec.logger.error('Live scoring of attach '+a.attachId+' failed: '+err)}

@@ -1447,7 +1447,7 @@ fn record(
                 "attemptCount",
                 Value::I64(number(row.get("attemptCount")).unwrap_or(0) + 1),
             );
-            row.set("attemptDate", Value::I64(moqui_core::user::now_millis()));
+            row.set("lastAttemptDate", Value::I64(moqui_core::user::now_millis()));
         }
         if let Some(message_id) = message_id {
             row.set("messageId", Value::string(message_id));
@@ -1665,7 +1665,7 @@ fn delivery_json(row: &EntityValue) -> Json {
     json!({
         "deliveryId": field(row, "deliveryId"), "occurrenceId": field(row, "occurrenceId"), "userId": field(row, "userId"),
         "statusId": field(row, "statusId"), "reasonCode": field(row, "reasonCode"),
-        "reason": reason_text(field(row, "reasonCode")), "attemptDate": millis(row, "attemptDate"),
+        "reason": reason_text(field(row, "reasonCode")), "attemptDate": millis(row, "lastAttemptDate"),
         "attemptCount": number(row.get("attemptCount")).unwrap_or(0), "retryable": field(row, "statusId") == FAILED,
         "uncertain": field(row, "statusId") == UNCERTAIN,
     })
@@ -1694,7 +1694,7 @@ fn find_occurrences(ec: &ExecutionContext, _: &ServiceInfo<'_>, p: &Parameters) 
         let total = mine()?.count()?;
         let mut occurrences = Vec::new();
         for delivery in mine()?
-            .order_by("attemptDate", true)
+            .order_by("lastAttemptDate", true)
             .order_by("deliveryId", true)
             .offset(index * size)
             .limit(size)

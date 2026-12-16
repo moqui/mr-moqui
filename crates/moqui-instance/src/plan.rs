@@ -202,7 +202,13 @@ fn same_vault(what: &str, row: &EntityValue, vault_id: &str) -> Result<(), LibEr
     Ok(())
 }
 
+/// The instance with its observed, pairing and seal fields (`AppInstanceDetail`, read only).
 pub(crate) fn instance(facade: &EntityFacade, id: &str) -> Result<EntityValue, LibError> {
+    crate::common::detail(facade, id)?.ok_or_else(|| fail(format!("No AppInstance {id}")))
+}
+
+/// The instance's own row, to write its own fields.
+pub(crate) fn own(facade: &EntityFacade, id: &str) -> Result<EntityValue, LibError> {
     one(facade, APP_INSTANCE, "appInstanceId", id)?.ok_or_else(|| fail(format!("No AppInstance {id}")))
 }
 

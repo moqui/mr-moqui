@@ -656,7 +656,7 @@ impl Waiting {
             remote_task_ref: text_of(row, "remoteTaskRef"),
             remote_context_id: text_of(row, "remoteContextId"),
             remote_state: text_of(row, "remoteState"),
-            request_state: text_of(row, "requestState"),
+            request_state: text_of(row, "requestStateJson"),
             approval_id: text_of(row, "approvalId"),
         }
     }
@@ -761,7 +761,10 @@ pub(crate) fn keep(
             set_opt(&mut row, "remoteTaskRef", keep.task_ref);
             set_opt(&mut row, "remoteContextId", keep.context_id);
             row.set("remoteState", Value::string(keep.state));
-            row.set("requestState", keep.request_state.map_or(Value::Null, Value::string));
+            row.set(
+                "requestStateJson",
+                keep.request_state.map_or(Value::Null, Value::string),
+            );
             row.set("lastUpdatedDate", crate::run::stamp(crate::run::now_millis()));
             if is_new {
                 row.create(facade)?;

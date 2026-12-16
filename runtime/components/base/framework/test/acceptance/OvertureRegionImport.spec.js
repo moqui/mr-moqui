@@ -172,7 +172,7 @@ feature("the latest release's buildings of central Florence become the region's 
         )
         const layer = sys(() =>
             ec.entity
-                .find("moqui.maps.MapLayer")
+                .find("moqui.maps.MapLayerAndSource")
                 .condition({layerId: regionTheme?.layerId || "_NA_"})
                 .one()
         )

@@ -21,7 +21,8 @@ along with this software (see the LICENSE.md file). If not, see
     <moqui.maps.MapLayer layerId="OUTLINE_NE110" layerName="Country outlines" formatEnumId="MLF_TOPOJSON"
             description="Natural Earth 1:110m country outlines (world-atlas), served by this server"
             sourceUrl="/libs/naturalearth/countries-110m.json" crs="EPSG:4326" minZoom="0" maxZoom="6"
-            attribution="Natural Earth" sourceEdition="4.1.0" isBasemap="Y"/>
+            attribution="Natural Earth" isBasemap="Y"/>
+    <moqui.maps.MapLayerSource layerId="OUTLINE_NE110" sourceEdition="4.1.0"/>
     <moqui.maps.MapProfile profileId="OUTLINE" profileName="Outline" basemapLayerId="OUTLINE_NE110"
             description="Country outlines only, with no outside request: the installation default until a basemap is configured"
             centerLongitude="0" centerLatitude="20" zoom="2" externalAccess="N" allowedOverrides="layers,extent,units"/>

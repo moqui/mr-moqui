@@ -89,7 +89,8 @@ along with this software (see the LICENSE.md file). If not, see
             if (path != null && (String(path).split('/').includes('..') || String(path).includes('#'))) return
             const row = ec.entity.find('moqui.resource.ResourceDrive').condition('driveId', driveId).one()
             if (row == null) return
-            const repo = row.repositoryId ? ec.entity.find('moqui.resource.GitRepository').condition('repositoryId', row.repositoryId).one() : null
+            // the repository with its state (head, last fetch: GitRepositoryState)
+            const repo = row.repositoryId ? ec.entity.find('moqui.resource.GitRepositoryAndState').condition('repositoryId', row.repositoryId).one() : null
             const rootLocation = String(row.rootLocation || '')
             const repoKind = repo ? (repo.repositoryKind || 'local') : null
             const storage = rootLocation.startsWith('git:') ? 'git-' + (repoKind || 'local') : (rootLocation.startsWith('dbresource:') ? 'folder' : 'other')
@@ -130,8 +131,8 @@ along with this software (see the LICENSE.md file). If not, see
                     for (const share of ec.entity.find('moqui.resource.ResourceShare').condition('driveId', driveId).list()) {
                         if (share.isLink === 'Y' || share.revokedDate != null || share.declinedDate != null) continue
                         if (share.expireDate != null && toMillis(share.expireDate) <= now) continue
-                        const mine = share.sharedWithUserId === userId || (share.sharedWithUserGroupId && groups.includes(share.sharedWithUserGroupId))
-                                || (partyId && share.sharedWithPartyId === partyId)
+                        const mine = share.userId === userId || (share.userGroupId && groups.includes(share.userGroupId))
+                                || (partyId && share.partyId === partyId)
                         if (!mine) continue
                         const sharePath = clean(share.path)
                         if (!(sharePath === '' || target === sharePath || target.startsWith(sharePath + '/'))) continue
@@ -2286,8 +2287,9 @@ along with this software (see the LICENSE.md file). If not, see
                     passwordHash: password ? ec.user.hashPassword(String(password)) : null})
                 linkPath = `/s/${linkToken}`
             } else {
-                Object.assign(fields, {isLink: 'N', sharedWithUserId: sharedWithUserId || null, sharedWithUserGroupId: sharedWithUserGroupId || null,
-                    sharedWithPartyId: sharedWithPartyId || null, sharedWithEmail: sharedWithEmail || null})
+                // the parameters are the interface's sharedWith* names; the row has the one share field set (M8)
+                Object.assign(fields, {isLink: 'N', userId: sharedWithUserId || null, userGroupId: sharedWithUserGroupId || null,
+                    partyId: sharedWithPartyId || null, emailAddress: sharedWithEmail || null})
             }
             row.setFields(fields, true, null, null)
             row.create()
@@ -2316,8 +2318,8 @@ along with this software (see the LICENSE.md file). If not, see
             const userId = ec.user.userId
             const groups = Array.from(ec.user.getUserGroupIdSet() || [])
             const account = userId ? ec.entity.find('moqui.security.UserAccount').condition('userId', userId).one() : null
-            const mine = share != null && share.isLink !== 'Y' && share.revokedDate == null && (share.sharedWithUserId === userId
-                    || (share.sharedWithUserGroupId && groups.includes(share.sharedWithUserGroupId)) || (account && account.partyId && share.sharedWithPartyId === account.partyId))
+            const mine = share != null && share.isLink !== 'Y' && share.revokedDate == null && (share.userId === userId
+                    || (share.userGroupId && groups.includes(share.userGroupId)) || (account && account.partyId && share.partyId === account.partyId))
             if (!mine) { ec.message.addError(ec.l10n.localize('Share not found')); return }
             share.acceptedDate = ec.user.nowTimestamp
             share.declinedDate = null
@@ -2333,8 +2335,8 @@ along with this software (see the LICENSE.md file). If not, see
             const userId = ec.user.userId
             const groups = Array.from(ec.user.getUserGroupIdSet() || [])
             const account = userId ? ec.entity.find('moqui.security.UserAccount').condition('userId', userId).one() : null
-            const mine = share != null && share.isLink !== 'Y' && share.revokedDate == null && (share.sharedWithUserId === userId
-                    || (share.sharedWithUserGroupId && groups.includes(share.sharedWithUserGroupId)) || (account && account.partyId && share.sharedWithPartyId === account.partyId))
+            const mine = share != null && share.isLink !== 'Y' && share.revokedDate == null && (share.userId === userId
+                    || (share.userGroupId && groups.includes(share.userGroupId)) || (account && account.partyId && share.partyId === account.partyId))
             if (!mine) { ec.message.addError(ec.l10n.localize('Share not found')); return }
             share.declinedDate = ec.user.nowTimestamp
             share.update()
@@ -2402,8 +2404,8 @@ along with this software (see the LICENSE.md file). If not, see
                         openedCount: share.openedCount ?? 0, lastOpenedDate: toMillis(share.lastOpenedDate)}))
                     continue
                 }
-                const toMe = share.sharedWithUserId === userId || (share.sharedWithUserGroupId && groups.includes(share.sharedWithUserGroupId))
-                        || (partyId && share.sharedWithPartyId === partyId)
+                const toMe = share.userId === userId || (share.userGroupId && groups.includes(share.userGroupId))
+                        || (partyId && share.partyId === partyId)
                 if (toMe && !ended) {
                     const access = accessOf(share.driveId)
                     incomingList.push(Object.assign({}, row, {driveName: access.drive ? access.drive.driveName : null,
@@ -2411,9 +2413,9 @@ along with this software (see the LICENSE.md file). If not, see
                         pending: share.acceptedDate == null && share.declinedDate == null}))
                 }
                 if (mine || accessOf(share.driveId).level >= 3) {
-                    outgoingList.push(Object.assign(row, {sharedWithUserId: share.sharedWithUserId ?? null, sharedWithName: nameOf(share.sharedWithUserId),
-                        sharedWithUserGroupId: share.sharedWithUserGroupId ?? null, sharedWithPartyId: share.sharedWithPartyId ?? null,
-                        sharedWithEmail: share.sharedWithEmail ?? null, acceptedDate: toMillis(share.acceptedDate), declinedDate: toMillis(share.declinedDate)}))
+                    outgoingList.push(Object.assign(row, {sharedWithUserId: share.userId ?? null, sharedWithName: nameOf(share.userId),
+                        sharedWithUserGroupId: share.userGroupId ?? null, sharedWithPartyId: share.partyId ?? null,
+                        sharedWithEmail: share.emailAddress ?? null, acceptedDate: toMillis(share.acceptedDate), declinedDate: toMillis(share.declinedDate)}))
                 }
             }
         ]]></script></actions>
@@ -2635,7 +2637,7 @@ along with this software (see the LICENSE.md file). If not, see
                 const kind = share.isLink === 'Y' ? 'link' : 'share'
                 activityList.push({action: kind, date: toMillis(share.createdDate), userId: share.createdByUserId ?? null,
                     note: share.note ?? null, shareId: share.shareId, paths: [clean(share.path)], permissionEnumId: share.permissionEnumId ?? null,
-                    sharedWithUserId: share.sharedWithUserId ?? null})
+                    sharedWithUserId: share.userId ?? null})
                 if (share.revokedDate != null) activityList.push({action: 'revoke', date: toMillis(share.revokedDate), userId: null,
                     shareId: share.shareId, paths: [clean(share.path)]})
             }

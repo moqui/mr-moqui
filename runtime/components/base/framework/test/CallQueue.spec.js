@@ -132,7 +132,7 @@ spec({
         for (const userId of [A1, A2, OUT]) makeUser(userId)
         clean()
         upsert("moqui.call.VoiceTrunk", {voiceTrunkId: TRUNK}, {name: "CQ spec trunk", host: "sip.example.invalid", transportEnumId: "VtrTls",
-            mediaEncryptionEnumId: "VmeSrtp", providerProfileEnumId: "VppGeneric", statusId: "VtsOk", disabled: "N"})
+            mediaEncryptionEnumId: "VmeSrtp", providerProfileEnumId: "VppGeneric", disabled: "N"})
         nodesUp()
     },
     cleanupSpec() {
@@ -341,5 +341,35 @@ feature("an agent who declines an offer ends it: the call waits on and the next 
         second.join(",") == A1
         callAfter.statusId != "CssEnded"
         phoneLeg.statusId == "ClsAnswered"
+    }
+})
+
+feature("round robin offers the agent after the one offered last, kept in the queue's state and not on the queue", {
+    when() {
+        endAll()
+        sys(() => ec.entity.find(AGENT).condition("callQueueId", queueId).updateAll({wrapUpUntilDate: null}))
+        upsert("moqui.call.CallQueue", {callQueueId: queueId}, {strategyEnumId: "CqsRoundRobin"})
+        sys(() => ec.entity.find("moqui.call.CallQueueState").condition("callQueueId", queueId).deleteAll())
+        const stamp = () => String(sys(() => ec.entity.find("moqui.call.CallQueue").condition("callQueueId", queueId).one().lastUpdatedStamp))
+        const stampBefore = stamp()
+        const firstCall = receive()
+        const first = offeredTo(firstCall.callSessionId)
+        const kept = sys(() => ec.entity.find("moqui.call.CallQueueState").condition("callQueueId", queueId).one())?.lastAgentUserId
+        hangUp(firstCall)
+        endAll()
+        const secondCall = receive()
+        const second = offeredTo(secondCall.callSessionId)
+        hangUp(secondCall)
+        endAll()
+        const stampAfter = stamp()
+        upsert("moqui.call.CallQueue", {callQueueId: queueId}, {strategyEnumId: "CqsLongestIdle"})
+        return {first, second, kept, stampBefore, stampAfter}
+    },
+    then({first, second, kept, stampBefore, stampAfter}) {
+        first.length == 1
+        kept == first[0]
+        second.length == 1
+        second[0] != first[0]
+        stampAfter == stampBefore
     }
 })

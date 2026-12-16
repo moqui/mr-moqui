@@ -53,7 +53,7 @@ fn list_keys(ec: &ExecutionContext, _: &ServiceInfo<'_>, _: &Parameters) -> Resu
                     "source",
                     "userId",
                     "createdDate",
-                    "expiresDate",
+                    "expireDate",
                     "lastSeen",
                     "revoked",
                 ]
@@ -98,7 +98,7 @@ fn create_key(ec: &ExecutionContext, _: &ServiceInfo<'_>, parameters: &Parameter
         ("userId", Value::string(user)),
         ("createdDate", Value::I64(moqui_core::user::now_millis())),
         (
-            "expiresDate",
+            "expireDate",
             Value::I64(moqui_core::user::now_millis().saturating_add((days * 86_400_000.0) as i64)),
         ),
         ("revoked", Value::string("N")),
@@ -229,7 +229,7 @@ pub fn authenticate(ec: &ExecutionContext, token: &str) -> Result<(String, Strin
         .filter(|row| row.get("revoked").and_then(Value::as_str) == Some("N"))
         .ok_or_else(|| Error::new("ingest key is invalid or revoked"))?;
     if row
-        .get("expiresDate")
+        .get("expireDate")
         .and_then(moqui_core::user::value_millis)
         .is_none_or(|expires| expires <= moqui_core::user::now_millis())
     {

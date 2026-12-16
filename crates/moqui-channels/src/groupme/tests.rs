@@ -758,7 +758,7 @@ impl Bed {
             get("statusEnumId"),
             get("reasonCode"),
             get("remoteEventId"),
-            get("lastErrorText"),
+            get("lastError"),
         )
     }
 
@@ -790,7 +790,7 @@ impl Bed {
             .unwrap();
         (
             row["statusId"].clone(),
-            row.get("lastErrorText").cloned().unwrap_or_default(),
+            row.get("lastError").cloned().unwrap_or_default(),
         )
     }
 }
@@ -1296,7 +1296,7 @@ fn a_user_connects_their_own_groupme_and_an_administrator_sets_one_up() {
         .unwrap();
     assert_eq!(saved["statusId"], "CbsDisabled");
     assert!(!saved["configJson"].contains(&bob_token));
-    assert!(saved["lastErrorText"].contains("keep their history"));
+    assert!(saved["lastError"].contains("keep their history"));
     let mine = ok("org.moqui.chat.GroupMeServices.get#MyGroupMe", &[]);
     assert_eq!(out_text(&mine, "statusText"), "Disconnected");
 

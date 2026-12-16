@@ -601,13 +601,13 @@ function pointLayer(region, theme, regionTheme, run) {
                 .create()
         ec.entity
             .makeValue(LAYER)
-            .setAll({
-                layerId,
-                resourceLocation: run.archiveLocation,
-                sourceEdition: text(run.releaseVersion).slice(0, 60),
-                attribution: text(theme.attribution)
-            })
+            .setAll({layerId, resourceLocation: run.archiveLocation, attribution: text(theme.attribution)})
             .update()
+        // the release on the layer's registered revision (MapLayerSource), which register#ArchiveLayer completes
+        ec.entity
+            .makeValue("moqui.maps.MapLayerSource")
+            .setAll({layerId, sourceEdition: text(run.releaseVersion).slice(0, 60)})
+            .createOrUpdate()
     })
     const registered = ec.service
         .sync()
@@ -801,6 +801,7 @@ function removeTheme(p) {
             const layerId = text(row.layerId)
             if (layerId) {
                 ec.entity.find(PROFILE_LAYER).condition({layerId}).disableAuthz().deleteAll()
+                ec.entity.find("moqui.maps.MapLayerSource").condition({layerId}).disableAuthz().deleteAll()
                 ec.entity.find(LAYER).condition({layerId}).disableAuthz().deleteAll()
             }
             ec.entity.makeValue(REGION_THEME).setAll({regionId, themeId: row.themeId}).delete()

@@ -25,7 +25,7 @@
 //! checks the quotas with what the call may use at most and writes that as an `LlmQuotaReservation` in the same short
 //! transaction: a total is the finished calls plus the open reservations, so concurrent calls of one user, on any
 //! node, cannot all pass against the same total (plans/archive/High-Level-Review.md HL-012, HL-030). The reservation goes when
-//! the call's row is written ([`Reservation`] dropped), or stops counting at its `expiresDate` when a node stopped
+//! the call's row is written ([`Reservation`] dropped), or stops counting at its `expireDate` when a node stopped
 //! mid-call. No transaction is open across the call itself.
 //!
 //! Requests per minute (an `LlmQuota`'s or an `LlmApiClient`'s `requestsPerMinute`) are counted per node in memory, in a
@@ -917,7 +917,7 @@ fn reserved(facade: &EntityFacade, field: &str, id: &str, scope: &str, now: i64)
     let mut find = facade
         .find(LLM_QUOTA_RESERVATION_SUMMARY)?
         .eq(field, Value::string(id))
-        .condition(Condition::greater("expiresDate", moqui_core::user::stamp_value(now)))
+        .condition(Condition::greater("expireDate", moqui_core::user::stamp_value(now)))
         .select_field("tokens")
         .select_field("cost")
         .disable_authz();
@@ -1213,7 +1213,7 @@ pub fn admit(
             facade
                 .find(LLM_QUOTA_RESERVATION)?
                 .eq(field, Value::string(*id))
-                .condition(Condition::less_equal("expiresDate", now.clone()))
+                .condition(Condition::less_equal("expireDate", now.clone()))
                 .disable_authz()
                 .delete_all()?;
         }
@@ -1270,7 +1270,7 @@ pub fn admit(
         row.set("cost", Value::Decimal(admission.reserve.cost));
         row.set("createdDate", now);
         row.set(
-            "expiresDate",
+            "expireDate",
             moqui_core::user::stamp_value(now_millis.saturating_add(ttl)),
         );
         row.create(facade)?;

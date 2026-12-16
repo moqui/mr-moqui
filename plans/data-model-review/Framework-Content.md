@@ -402,6 +402,11 @@ memberships. Renames:
 The legacy wiki and form joins keep their names (Q9). A wiki space cannot be shared with a group; that is a feature
 to add as a new entity when wanted, not a change to the legacy key.
 
+Built (December 15): `ResourceShare` keeps `userId`, `userGroupId`, `partyId` and `emailAddress` (`shareId` stays until
+the key renames); `share#Resource` keeps its `sharedWith*` parameters. `TerminalSessionShare` has `permissionEnumId`
+(`TspView`, `TspWrite`) and `createdByUserId`. `GitCiEnvironment.approverUserGroupId`, the services' `approverGroupId`.
+`ResourceDriveMember`, `EmailAccountUser` and `ReportScheduleRecipient` wait for the key batch.
+
 ### 3.8 Forms
 
 `DbForm [formId]`, `DbFormField [formId, fieldName]`, `DbFormFieldOption`, `DbFormFieldAttribute`, the three
@@ -509,6 +514,21 @@ row and follow the rule: set when made, not changed. `ResourceDrive`, `GitReposi
 | `BusinessDataset.lastIndexedDate`, `lastIndexedCount`, `lastIndexedByUserId`, `fieldsChangedDate` | The index build, on a `configuration` row with `admittedDate` and `stewardUserId`. | A companion, or accept: low volume. |
 | `UserRecentRecord.viewCount`, `DevArtifactCall.callCount`, `EtlRun` counts, `ReportOccurrence` counts, `ContentBlobUpload.receivedSize`, `ClientUpload.receivedSize`, `GitRepository.objectCount` | Run records and disposable rows. | Stay. |
 | `DefinitionGitSync.lastPushDate`, `lastPullDate`, `lastError`; `DevAideServer.statusText`, `lastError`, `connectedDate`; `DevAideRoot.hostedDate` | State on configuration rows, low volume. | Stay. |
+
+Built (December 15): `GitRepositoryState [repositoryId]` with the eight fields (`lastFetchError` keeps its name: a fetch
+is not a retried row), read with the repository through the view `GitRepositoryAndState`; the gc lease was already the
+`NamedLock` scope `GitCollect`. `EmailAccountSync [emailAccountId]` with `lastSyncDate`, `lastSyncError` and
+`quotaFullDate`, replicated in `mailRecipients` beside the account, read through `EmailAccountAndSync`; the sync lock was
+already `NamedLock` scope `MailSync`. `GitCiSecretUse [secretId]` for `lastUsedDate`, and `GitWebhookState [webhookId]`
+for `lastDeliveryDate` and `lastDeliveryStatus`: the webhook's `SystemMessage` rows keep a failed attempt's HTTP status
+only as error text, so the two fields moved rather than went. Each companion is in `GUARDED_ENTITIES` with its owner
+and has its lineage edge. Queues (3.6): `ReportRecipientDelivery` and `AlertRecipientDelivery.lastAttemptDate`,
+`GitUpdate.lastError` and `attemptCount` (its services answer `ecaError`), `GitRepositoryMirror.lastAttemptDate`;
+`AlertNotification` and the two schedule locks already had `firstPendingDate`, `lastSentDate`, `leaseToken` and
+`leaseExpireDate`. Names (§6): `disabled` on `DefinitionGitSync`, `EmailOutOfOffice`, `EmailRule`,
+`GitRepositoryMirror`, `GitRunnerPool` and `GitWebhook` (the services keep `enabled` and `active` and invert),
+`GitJobRun.jobSpecJson`, `GitRepositoryMirror.hostKeyHash`, `EmailServerAccessToken.expireDate` and
+`refreshTokenHash`, `ResourceLock.expireDate`, `SqlRunToken.expireDate`.
 
 ### 6.5 Lifecycle or classification
 

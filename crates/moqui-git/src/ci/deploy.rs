@@ -568,7 +568,7 @@ fn lease_approver_decides(entity: &EntityFacade, deployment: &EntityValue, appro
                     .ok()
                     .flatten()
             })
-            .and_then(|environment| field(&environment, "approverGroupId"))
+            .and_then(|environment| field(&environment, "approverUserGroupId"))
     };
     moqui_core::user::as_user(approver, || {
         approver_now(group.as_deref(), &repository) && instance_approver(entity, deployment).is_ok()
@@ -941,7 +941,7 @@ pub fn resume(entity: &EntityFacade, now: i64) -> Result<(usize, usize), Error> 
         let lease = one(entity, VAULT_LEASE, "leaseId", &lease_id)?;
         let live = lease.as_ref().is_some_and(|lease| {
             matches!(field(lease, "statusId").as_deref(), Some("VlsRequested" | "VlsOpen"))
-                && super::long(lease, "expiresAt").is_some_and(|expires| expires > now)
+                && super::long(lease, "expireMillis").is_some_and(|expires| expires > now)
         });
         if !live {
             let why =
@@ -1488,7 +1488,7 @@ fn notify_end(entity: &EntityFacade, deployment: &EntityValue) {
 }
 
 fn notify(deployment: &EntityValue, environment: &EntityValue, what: &str, to_approvers: bool) {
-    let group = field(environment, "approverGroupId").filter(|_| to_approvers);
+    let group = field(environment, "approverUserGroupId").filter(|_| to_approvers);
     notify_users(deployment, group.as_deref(), what);
 }
 

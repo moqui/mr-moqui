@@ -1049,6 +1049,7 @@ fn deliver_one(
             return Ok(0);
         }
         row.set("attemptCount", Value::I64(attempts + 1));
+        row.set("lastAttemptDate", stamp(now));
         row.set(
             "nextAttemptDate",
             stamp(now + i64::try_from(timeout.as_millis()).unwrap_or(15_000) + 30_000),

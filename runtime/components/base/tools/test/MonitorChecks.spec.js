@@ -114,3 +114,32 @@ feature("a holder of MONITOR_PRIVATE_NETWORK lets a check reach the private netw
         moved == ""
     }
 })
+
+feature("a target is on unless disabled: the scrape passes over one disabled (Y) and reads it once that is undone", {
+    when() {
+        removeRows()
+        const stored = errorsOf("store#ScrapeTarget", {targetId: TARGET, url: "http://127.0.0.1:9/metrics", timeoutSeconds: 1})
+        const disabledOf = () =>
+            sys(() => ec.entity.find("moqui.monitor.ScrapeTarget").condition("targetId", TARGET).useCache(false).one().disabled || "")
+        const unset = disabledOf()
+        errorsOf("store#ScrapeTarget", {targetId: TARGET, disabled: "Y"})
+        const off = disabledOf()
+        const skipped = sys(() => ec.service.sync().name(SERVICES + "scrape#Targets").parameters({}).call())
+        const offStatus = sys(() => ec.entity.find("moqui.monitor.ScrapeTarget").condition("targetId", TARGET).useCache(false).one().lastStatus || "")
+        errorsOf("store#ScrapeTarget", {targetId: TARGET, disabled: "N"})
+        sys(() => ec.service.sync().name(SERVICES + "scrape#Targets").parameters({}).call())
+        ec.message.clearErrors()
+        const onStatus = sys(() => ec.entity.find("moqui.monitor.ScrapeTarget").condition("targetId", TARGET).useCache(false).one().lastStatus || "")
+        return {stored, unset, off, skipped: skipped != null, offStatus, onStatus}
+    },
+    then({stored, unset, off, skipped, offStatus, onStatus}) {
+        stored == ""
+        // made without the flag: on (empty is not disabled)
+        unset == ""
+        off == "Y"
+        skipped
+        // a disabled target is not read; the same target with the flag undone is (it fails: nothing listens)
+        offStatus == ""
+        onStatus != ""
+    }
+})

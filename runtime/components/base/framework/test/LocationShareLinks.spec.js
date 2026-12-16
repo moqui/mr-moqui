@@ -109,7 +109,7 @@ feature("a guest reads the link's share with its secret, only what the server re
         !partsOf(linked.linkPath).path.includes(partsOf(linked.linkPath).secret)
         linked.linkToken == shared.link.selector + "." + shared.link.secret
         row.tokenSelector == shared.link.selector
-        row.tokenDigest == ec.user.singleUseCodeHash(linked.linkToken)
+        row.tokenHash == ec.user.singleUseCodeHash(linked.linkToken)
         // nothing received before the link was added
         beforeAny.statusCode == 200 && beforeAny.latest == null
         read.statusCode == 200

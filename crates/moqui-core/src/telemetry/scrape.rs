@@ -632,7 +632,7 @@ pub fn scrape_targets(
     for row in rows {
         let target_id = text(&row, "targetId").to_string();
         if !forced
-            && (text(&row, "enabled") == "N"
+            && (text(&row, "disabled") == "Y"
                 || !due(ec, "scrape", &target_id, seconds(&row, "intervalSeconds", 60, 86_400)))
         {
             continue;
@@ -752,7 +752,7 @@ pub fn run_checks(
     for row in rows {
         let check_id = text(&row, "checkId").to_string();
         if !forced
-            && (text(&row, "enabled") == "N"
+            && (text(&row, "disabled") == "Y"
                 || !due(ec, "check", &check_id, seconds(&row, "intervalSeconds", 60, 86_400)))
         {
             continue;

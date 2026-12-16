@@ -1088,7 +1088,7 @@ fn note_verified_address(
     let mut row = EntityValue::make(facade, VERIFIED_ADDRESS)?;
     row.set("userId", Value::string(user_id));
     row.set("emailAddress", Value::string(address));
-    row.set("verifiedAt", now_value());
+    row.set("verifiedDate", now_value());
     row.create(facade)?;
     Ok(())
 }

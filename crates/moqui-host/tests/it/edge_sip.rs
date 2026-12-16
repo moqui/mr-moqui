@@ -273,7 +273,7 @@ fn a_trunk_call_to_the_edge_node_is_routed_by_the_local_node_and_a_message_left_
                     ("providerProfileEnumId", Value::string("VppPlainLan")),
                     ("username", Value::string("acct")),
                     ("password", Value::string("pw-of-acct")),
-                    ("registerFlag", Value::string("Y")),
+                    ("isRegister", Value::string("Y")),
                 ],
             ),
             "voiceTrunkId",
@@ -298,7 +298,7 @@ fn a_trunk_call_to_the_edge_node_is_routed_by_the_local_node_and_a_message_left_
         let refreshed = call("org.moqui.call.VoiceServices.refresh#PhoneFallbacks", &[]);
         assert_eq!(text(&refreshed, "writtenCount"), "1", "{refreshed:?}");
         assert_eq!(
-            field("moqui.call.PhoneNumberFallback", "phoneNumber", NUMBER, "voicemailFlag"),
+            field("moqui.call.PhoneNumberFallback", "phoneNumber", NUMBER, "isVoicemail"),
             "Y"
         );
         replicated(&factory, "voiceFallbacks", since);

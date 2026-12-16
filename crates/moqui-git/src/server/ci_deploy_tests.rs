@@ -1122,7 +1122,7 @@ fn widening_an_environment_clears_its_secrets_and_a_new_target_its_token() {
     assert_eq!(
         text(
             &rows(&fixture, crate::ci::CI_ENVIRONMENT, &[("environmentId", &id)])[0],
-            "approverGroupId"
+            "approverUserGroupId"
         ),
         "GIT_WRITERS"
     );
@@ -1271,6 +1271,52 @@ fn a_deployment_whose_token_is_leased_is_approved_by_opening_its_lease() {
         "{}",
         text(&row, "errorText")
     );
+}
+
+/// The sweep (`resume`) keeps a deployment whose lease is open and not past its `expireMillis` (the signed end, epoch
+/// millis), and fails the one whose lease passed its time.
+#[test]
+fn a_waiting_deployment_with_a_live_lease_survives_the_sweep() {
+    if !git_available() {
+        eprintln!("skipped: git is not on the PATH");
+        return;
+    }
+    let (fixture, _base, _work, _commit) = site("ci-deploy-lease-live");
+    let (target, _received) = fake_target(TOKEN);
+    let environment_id = environment(&fixture, &target, TOKEN, true);
+    let now = crate::ci::now_millis();
+    let waiting = |tag: &str, expire: i64| {
+        let _entered = fixture.context.enter();
+        let _authz = fixture.context.disable_authz();
+        let lease_id = format!("LEASE_{tag}");
+        let mut lease = EntityValue::make(&fixture.entity, "moqui.security.vault.VaultLease").unwrap();
+        lease.set("leaseId", s(&lease_id));
+        lease.set("statusId", s("VlsOpen"));
+        lease.set("expireMillis", Value::I64(expire));
+        lease.create(&fixture.entity).unwrap();
+        let mut row = EntityValue::make(&fixture.entity, "moqui.resource.GitDeployment").unwrap();
+        row.set_sequenced_id_primary(&fixture.entity).unwrap();
+        for (name, value) in [
+            ("repositoryId", "site"),
+            ("environmentId", environment_id.as_str()),
+            ("environmentName", "prod"),
+            ("statusId", deploy::WAITING_APPROVAL),
+            ("requestedByUserId", WRITER),
+            ("leaseId", lease_id.as_str()),
+        ] {
+            row.set(name, s(value));
+        }
+        row.create(&fixture.entity).unwrap();
+        text(&row, "deploymentId")
+    };
+    let live = waiting("LIVE", now + 60 * 60_000);
+    let past = waiting("PAST", now - 60_000);
+    {
+        let _entered = fixture.context.enter();
+        assert_eq!(deploy::resume(&fixture.entity, now).unwrap(), (0, 1));
+    }
+    assert_eq!(text(&deployment(&fixture, &live), "statusId"), deploy::WAITING_APPROVAL);
+    assert_eq!(text(&deployment(&fixture, &past), "statusId"), deploy::FAILED);
 }
 
 /// A lease opened in the lease dialog is the approval of whoever opened it, when a decision comes after it as well as

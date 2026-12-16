@@ -134,8 +134,9 @@ fn data_with(token_hash: &str, approver_key: &str, policy: &str, method: &str) -
             verifyPublic="{approver_key}" statusId="VpkActive"/>
     <moqui.server.instance.InstanceEnvironment environmentId="ML_ENV" approverUserGroupId="ML_APPROVERS"
             transportEnumId="ItrLink" unsealPolicyEnumId="{policy}" unsealMethod="{method}"/>
-    <moqui.server.instance.AppInstance appInstanceId="ML_APP" instanceKindId="mr-moqui" environmentId="ML_ENV"
-            pairingTokenHash="{token_hash}" pairingTokenExpires="2099-01-01 00:00:00"/>
+    <moqui.server.instance.AppInstance appInstanceId="ML_APP" instanceKindId="mr-moqui" environmentId="ML_ENV"/>
+    <moqui.server.instance.AppInstancePairing appInstanceId="ML_APP" pairingTokenHash="{token_hash}"
+            pairingTokenExpireDate="2099-01-01 00:00:00"/>
 </entity-facade-xml>"#
     )
 }
@@ -372,7 +373,7 @@ fn an_instance_pairs_once_links_sealed_then_unsealed_and_a_revoke_cuts_it() {
         "false",
         "a sealed instance opens no Serve stream: {link:?}"
     );
-    assert_eq!(text(&link, "linkKeyFingerprint"), key_a.fingerprint());
+    assert_eq!(text(&link, "linkKeyHash"), key_a.fingerprint());
     let status = call(
         &gate,
         "call#InstanceCommand",

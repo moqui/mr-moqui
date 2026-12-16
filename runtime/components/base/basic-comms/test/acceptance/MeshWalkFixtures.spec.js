@@ -47,8 +47,10 @@ feature("the walk's radio is on a disabled bridge, with what it heard", {
             if (radio == null) {
                 ec.entity.makeValue("moqui.chat.MeshRadio").setAll({meshRadioId: RADIO, chatBridgeId: BRIDGE,
                     radioName: "Walk radio",
-                    networkEnumId: "MnMeshCore", connectionKind: "serial", serialPath: "/dev/mesh-walk-none",
-                    statusId: "MrsNotConnected", heardJson: JSON.stringify(heard), heardDate: ec.user.nowTimestamp}).create()
+                    networkEnumId: "MnMeshCore", connectionKind: "serial", serialPath: "/dev/mesh-walk-none"}).create()
+                // what its node last read of it: its running state
+                ec.entity.makeValue("moqui.chat.MeshRadioState").setAll({meshRadioId: RADIO, statusId: "MrsNotConnected",
+                    heardJson: JSON.stringify(heard), heardDate: ec.user.nowTimestamp}).createOrUpdate()
             }
         })
         return sys(() => ec.entity.find("moqui.chat.MeshRadio").condition("meshRadioId", RADIO).one())

@@ -490,7 +490,7 @@ fn texts_cross_the_edge_node_and_wait_while_the_link_is_down() {
             &[("conversationKey", "chatMedia:A2")],
         )
         .first()
-        .and_then(|row| row.get("lastErrorText").cloned())
+        .and_then(|row| row.get("lastError").cloned())
         .is_some_and(|error| error.contains("channels/edge-limits@media-max-bytes"))
     });
     assert!(rows(&edge, "moqui.edge.EdgeMedia", &[]).is_empty());

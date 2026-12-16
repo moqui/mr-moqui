@@ -27,12 +27,12 @@ use moqui_mesh::fake::FakeRadioConfig;
 use moqui_mesh::meshcore::{AdvertType, Contact, PublicKey};
 
 use super::{bed, key_of, login, ok, text, Bed, RADIO_ID, WAIT};
+use crate::mesh::radio::RADIO_STATE;
 
 const CARE: &str = "org.moqui.chat.MeshRadioServices";
-const RADIO: &str = "moqui.chat.MeshRadio";
 
 fn radio_field(bed: &Bed, field: &str) -> String {
-    bed.field(RADIO, "meshRadioId", RADIO_ID, field)
+    bed.field(RADIO_STATE, "meshRadioId", RADIO_ID, field)
 }
 
 /// The key request done as the session's step does it every few seconds, now; its outcome.

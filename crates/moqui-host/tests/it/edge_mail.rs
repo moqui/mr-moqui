@@ -591,7 +591,7 @@ fn mail_crosses_the_edge_node_both_ways_and_waits_while_the_link_is_down() {
     };
     wait_until(Duration::from_secs(10), "a try that did not reach the relay", || {
         out_item("EDGE_OUT_1")
-            .get("lastErrorText")
+            .get("lastError")
             .is_some_and(|error| error.contains("the relay 127.0.0.1"))
     });
     // not counted: an attempt in flight holds the count up by one under its lease (the claim's fencing, given back

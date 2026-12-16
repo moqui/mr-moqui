@@ -50,7 +50,7 @@ along with this software (see the LICENSE.md file). If not, see
     </service>
 
     <service verb="find" noun="InviteLinks">
-        <description>The invite links in force of a room: all of them for its moderators, a public room's member their own. Each {chatInviteLinkId, path, label, createdByName, createdDate, expiryDate, maxUses, useCount, approvalRequired, lastUsedDate} (millis). canMake, roomKind (private or public), canList (an owner of a private room) and listed (in Browse).</description>
+        <description>The invite links in force of a room: all of them for its moderators, a public room's member their own. Each {chatInviteLinkId, path, label, createdByName, createdDate, expireDate, maxUses, useCount, approvalRequired, lastUsedDate} (millis). canMake, roomKind (private or public), canList (an owner of a private room) and listed (in Browse).</description>
         <in-parameters>
             <parameter name="chatRoomId" required="true"/>
         </in-parameters>

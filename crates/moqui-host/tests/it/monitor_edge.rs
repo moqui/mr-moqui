@@ -302,7 +302,7 @@ fn otlp_keys_partial_success_compression_and_request_context() {
             .find("moqui.monitor.IngestKey")
             .unwrap()
             .eq("keyId", Value::string(expiring["keyId"].as_str().unwrap()))
-            .update_all([("expiresDate".into(), Value::I64(now - 1))])
+            .update_all([("expireDate".into(), Value::I64(now - 1))])
             .unwrap();
     }
     assert_eq!(
@@ -316,7 +316,7 @@ fn otlp_keys_partial_success_compression_and_request_context() {
             .find("moqui.monitor.IngestKey")
             .unwrap()
             .eq("keyId", Value::string(expiring["keyId"].as_str().unwrap()))
-            .update_all([("expiresDate".into(), Value::I64(now + 86_400_000))])
+            .update_all([("expireDate".into(), Value::I64(now + 86_400_000))])
             .unwrap();
         entity
             .find("moqui.security.UserAccount")
@@ -922,7 +922,7 @@ fn scrape_targets_and_synthetic_checks_write_metrics_and_kept_spans() {
                     ("url", format!("{base}/metrics?format=prometheus")),
                     ("serviceName", "pulled-self".into()),
                     ("allowPrivateNetwork", "Y".into()),
-                    ("enabled", "Y".into()),
+                    ("disabled", "N".into()),
                 ],
             ),
             (
@@ -931,7 +931,7 @@ fn scrape_targets_and_synthetic_checks_write_metrics_and_kept_spans() {
                     ("targetId", "gone".into()),
                     ("url", format!("{base}/no-such-metrics")),
                     ("allowPrivateNetwork", "Y".into()),
-                    ("enabled", "Y".into()),
+                    ("disabled", "N".into()),
                 ],
             ),
             (
@@ -941,7 +941,7 @@ fn scrape_targets_and_synthetic_checks_write_metrics_and_kept_spans() {
                     ("name", "Health".into()),
                     ("url", format!("{base}/health")),
                     ("allowPrivateNetwork", "Y".into()),
-                    ("enabled", "Y".into()),
+                    ("disabled", "N".into()),
                 ],
             ),
             (
@@ -952,7 +952,7 @@ fn scrape_targets_and_synthetic_checks_write_metrics_and_kept_spans() {
                     ("url", format!("{base}/no-such-check-page")),
                     ("expectStatus", "200".into()),
                     ("allowPrivateNetwork", "Y".into()),
-                    ("enabled", "Y".into()),
+                    ("disabled", "N".into()),
                 ],
             ),
         ] {

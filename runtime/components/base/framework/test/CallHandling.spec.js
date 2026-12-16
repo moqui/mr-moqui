@@ -122,7 +122,7 @@ spec({
         for (const userId of USERS) makeUser(userId)
         clean()
         upsert("moqui.call.VoiceTrunk", {voiceTrunkId: TRUNK}, {name: "Spec trunk", host: "sip.example.invalid", transportEnumId: "VtrTls",
-            mediaEncryptionEnumId: "VmeSrtp", providerProfileEnumId: "VppGeneric", statusId: "VtsOk", disabled: "N"})
+            mediaEncryptionEnumId: "VmeSrtp", providerProfileEnumId: "VppGeneric", disabled: "N"})
         upsert("moqui.call.PhoneNumber", {phoneNumber: NUMBER_A}, {voiceTrunkId: TRUNK, routeTypeEnumId: "PnrUser", routeId: A})
         upsert("moqui.call.PhoneNumber", {phoneNumber: NUMBER_B}, {voiceTrunkId: TRUNK, routeTypeEnumId: "PnrUser", routeId: B})
         nodesUp()

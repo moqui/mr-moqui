@@ -52,12 +52,13 @@ function post(transition, parameters, key, method) {
     return {status: str.status, json, text: String(str.output || "")}
 }
 const password = id => sys(() => ec.entity.find(APP_PASSWORD).condition("appPasswordId", id).one())
-// a re-authentication made in a request the key signed, which the key's row keeps for its next requests
+// a re-authentication made in a request the key signed, which the key's use keeps for its next requests (D4)
 const reauthenticated = hash =>
     sys(() => {
-        const row = ec.entity.find(LOGIN_KEY).condition("loginKey", hash).one()
+        const row = ec.entity.makeValue("moqui.security.UserLoginKeyUse")
+        row.loginKey = hash
         row.lastAuthDate = ec.user.nowTimestamp
-        row.update()
+        row.createOrUpdate()
     })
 
 // an ssh password of john's, which the contacts transitions never revoke

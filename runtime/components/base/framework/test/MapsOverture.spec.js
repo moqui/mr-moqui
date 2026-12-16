@@ -429,7 +429,8 @@ feature("a Buildings import is the region's layer with the theme's attribution, 
     when() {
         const {run} = importRun("BUILDINGS", R1)
         const regionTheme = one("moqui.maps.OvertureRegionTheme", {regionId, themeId: "BUILDINGS"})
-        const layer = one("moqui.maps.MapLayer", {layerId: regionTheme?.layerId || "_NA_"})
+        // with its registered revision (MapLayerSource)
+        const layer = one("moqui.maps.MapLayerAndSource", {layerId: regionTheme?.layerId || "_NA_"})
         const archiveThere = sys(() => ec.resource.getLocationReference(run.archiveLocation).exists)
         const removed = invoke(S + "remove#OvertureTheme", {regionId, themeId: "BUILDINGS"})
         return {
@@ -438,12 +439,13 @@ feature("a Buildings import is the region's layer with the theme's attribution, 
             archiveThere,
             removed,
             layerAfter: layer ? one("moqui.maps.MapLayer", {layerId: layer.layerId}) : "none",
+            sourceAfter: layer ? one("moqui.maps.MapLayerSource", {layerId: layer.layerId}) : "none",
             archiveAfter: sys(() => ec.resource.getLocationReference(run.archiveLocation).exists),
             runAfter: one(IMPORT, {importId: run.importId}),
             places: activeOf("PLACES")
         }
     },
-    then({run, layer, archiveThere, removed, layerAfter, archiveAfter, runAfter, places}) {
+    then({run, layer, archiveThere, removed, layerAfter, sourceAfter, archiveAfter, runAfter, places}) {
         run.statusId == "OviActive"
         run.rowsKept == 3
         run.tileCount > 0
@@ -456,7 +458,7 @@ feature("a Buildings import is the region's layer with the theme's attribution, 
         layer.sourceRevision != null
         layer.disabled == "N"
         removed.error == ""
-        layerAfter == null
+        layerAfter == null && sourceAfter == null
         archiveAfter == false
         runAfter.statusId == "OviRemoved"
         places != null

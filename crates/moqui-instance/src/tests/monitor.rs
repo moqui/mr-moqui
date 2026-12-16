@@ -56,11 +56,7 @@ fn shipped_rule(id: &str) -> Json {
 
 /// Sets a date-time field of an instance's row to `millis`.
 fn set_time(facade: &EntityFacade, instance_id: &str, name: &str, millis: i64) {
-    sys(|| {
-        let mut row = crate::plan::instance(facade, instance_id).unwrap();
-        row.set(name, moqui_core::user::stamp_value(millis));
-        row.update(facade).unwrap();
-    });
+    super::set_instance(facade, instance_id, &[(name, moqui_core::user::stamp_value(millis))]);
 }
 
 #[test]
@@ -559,13 +555,23 @@ fn a_sealed_instance_raises_its_alert_and_an_unseal_from_a_new_address_is_told_a
     );
     let mut row = sys(|| crate::plan::instance(&facade, &sealed)).unwrap();
     row.set("sealState", Value::string("sealed"));
-    let mut again = row.clone();
+    let mut again = crate::common::Parts::new(&sealed);
     assert_eq!(
-        crate::monitor::note_seal(&mut again, "unsealed", "10.0.0.1"),
+        crate::monitor::note_seal(&row, &mut again, "unsealed", "10.0.0.1"),
         Some(false)
     );
-    assert_eq!(crate::monitor::note_seal(&mut row, "unsealed", "10.0.0.2"), Some(true));
-    assert_eq!(crate::common::field(&row, "unsealAddresses"), "10.0.0.1,10.0.0.2");
+    let mut parts = crate::common::Parts::new(&sealed);
+    assert_eq!(
+        crate::monitor::note_seal(&row, &mut parts, "unsealed", "10.0.0.2"),
+        Some(true)
+    );
+    assert_eq!(
+        parts
+            .get("unsealAddresses")
+            .map(moqui_lib::object::to_plain_string)
+            .unwrap_or_default(),
+        "10.0.0.1,10.0.0.2"
+    );
     // the shipped rule of that tells the new address apart
     let rule = shipped_rule("instance-unseal-new-address");
     assert_eq!(

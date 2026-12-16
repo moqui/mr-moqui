@@ -187,7 +187,7 @@ fn a_trigger_leaves_out_its_own_agents_writes_through_the_data_feed() {
                     factory.entity().unwrap().find(entity).unwrap().count().unwrap()
                 })
             };
-            let trigger = rows(&factory, "moqui.agent.AgentTrigger", "triggerId", "LOOPWATCH");
+            let trigger = rows(&factory, "moqui.agent.AgentTriggerState", "triggerId", "LOOPWATCH");
             let events = rows(&factory, "moqui.agent.AgentTriggerEvent", "triggerId", "LOOPWATCH");
             panic!(
                 "no run of the trigger: {} pending feed rows, {} trigger events, {} runs; trigger {:?}; events {:?}",
@@ -196,7 +196,7 @@ fn a_trigger_leaves_out_its_own_agents_writes_through_the_data_feed() {
                 count("moqui.agent.AgentRun"),
                 trigger.first().map(|row| (
                     row.get("failureCount").map(to_plain_string),
-                    row.get("lastFailureText").map(to_plain_string)
+                    row.get("lastError").map(to_plain_string)
                 )),
                 events
                     .iter()

@@ -60,7 +60,7 @@ spec({
         make(ENDPOINT, {endpointId, protocol: "fake", baseUrl: "https://models.example.com", apiKey: "spec-key-one"})
         make(SYNC, {entitySyncId, targetServerUrl: "https://sync.example.com", targetUsername: "sync", targetPassword: "spec-pass-one"})
         make(REMOTE, {systemMessageRemoteId: remoteId, sendUrl: "https://remote.example.com/in", username: "remote", password: "spec-remote-pass"})
-        make(SCRAPE, {targetId, url: "https://metrics.example.com/metrics", bearerToken: "spec-bearer", enabled: "N"})
+        make(SCRAPE, {targetId, url: "https://metrics.example.com/metrics", bearerToken: "spec-bearer", disabled: "Y"})
         make(SERVER, {emailServerId, smtpHost: "smtp.example.com", mailUsername: "mail", mailPassword: "spec-mail-pass", disabled: "Y"})
         make(MCP, {mcpServerId, serverName: "Spec", url: "https://mcp.example.com/a", authJson: '{"type":"bearer","token":"spec-mcp"}', disabled: "Y"})
         // an editor of the entities and their entity-auto services outside ADMIN, and john.doe (ADMIN) through the same

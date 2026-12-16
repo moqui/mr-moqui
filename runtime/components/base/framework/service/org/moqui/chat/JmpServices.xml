@@ -55,7 +55,7 @@ along with this software (see the LICENSE.md file). If not, see
             server's XMPP federation is on, which a JMP number needs), xmppDomain, gateway, and numberList, the numbers routed
             to the user: [{phoneNumber, jmp (texts through JMP), available (may be connected), chatBridgeId, statusId, jid
             (the address to give JMP by "change jabber id"), elsewhere (its JID is on another server: an sms-jmp-client
-            bridge), accountJid (that JID), lastErrorText (why it is not connected)}]; never a password.</description>
+            bridge), accountJid (that JID), lastError (why it is not connected)}]; never a password.</description>
         <out-parameters>
             <parameter name="enabled" type="Boolean"/>
             <parameter name="federation" type="Boolean"/>

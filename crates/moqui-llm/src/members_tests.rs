@@ -1139,6 +1139,21 @@ fn a_failing_trigger_trips_its_breaker() {
             .unwrap()
             .unwrap()
     };
+    // the firings, failures and the reset below write the trigger's running state (AgentTriggerState, D4), never the
+    // cached configuration row: its stamp stays
+    let stored = |entity: &str, field: &str| {
+        let _authz = bed.ctx.disable_authz();
+        bed.facade
+            .find(entity)
+            .unwrap()
+            .eq("triggerId", text(&trigger_id))
+            .use_cache(false)
+            .one()
+            .unwrap()
+            .and_then(|row| row.get(field).map(moqui_lib::object::to_plain_string))
+    };
+    let stamp = stored("moqui.agent.AgentTrigger", "lastUpdatedStamp");
+    assert!(stamp.is_some());
     // a failure, then a success that resets the count
     fake::script(
         &bed.endpoint,
@@ -1196,7 +1211,17 @@ fn a_failing_trigger_trips_its_breaker() {
     assert_eq!(trigger().failure_count, 0);
     assert_eq!(job("paused").as_deref(), Some("N"));
     fake::script(&bed.endpoint, vec![fake::Reply::text("All clear.")]);
-    ran(fire());
+    let last = ran(fire());
+    assert_eq!(stored("moqui.agent.AgentTriggerState", "lastRunId"), Some(last));
+    assert_eq!(
+        stored("moqui.agent.AgentTriggerState", "breakerStateCode").as_deref(),
+        Some("closed")
+    );
+    assert_eq!(
+        stored("moqui.agent.AgentTrigger", "lastUpdatedStamp"),
+        stamp,
+        "the trigger row was not written"
+    );
     let _ = std::fs::remove_dir_all(&dir);
 }
 

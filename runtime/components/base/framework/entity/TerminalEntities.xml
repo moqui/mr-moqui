@@ -51,8 +51,8 @@ along with this software (see the LICENSE.md file). If not, see
         <index name="TERM_SESS_FROM"><index-field name="fromDate"/></index>
         <relationship type="one" related="moqui.security.UserAccount"/>
     </entity>
-    <!-- A session its owner shared with another user (plans/archive/Terminal-Fancy2.md §4.4): to watch it, or with writeAllowed Y
-        (only for a user who holds the kind's own permission) to type in it too. Revoked or ended, thruDate is set; shared
+    <!-- A session its owner shared with another user (plans/archive/Terminal-Fancy2.md §4.4): to watch it (permissionEnumId TspView), or with
+        TspWrite (only for a user who holds the kind's own permission) to type in it too. Revoked or ended, thruDate is set; shared
         again, the row is changed; a held session taken back after a restart reads its open rows again. By the user's id,
         never the username, which an administrator may change and give to another account (plans/Data-Model-Review.md,
         fault S1). -->
@@ -61,12 +61,19 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="userId" type="id" is-pk="true"/>
         <field name="fromDate" type="date-time"/>
         <field name="thruDate" type="date-time"/>
-        <field name="sharedByUserId" type="id"/>
-        <field name="writeAllowed" type="text-indicator"/>
+        <field name="createdByUserId" type="id"><description>Who shared it</description></field>
+        <field name="permissionEnumId" type="id"><description>TspView (watch) or TspWrite (type in it too)</description></field>
         <index name="TERM_SHARE_USER"><index-field name="userId"/></index>
         <relationship type="one" related="moqui.security.UserAccount"/>
-        <relationship type="one" title="SharedBy" related="moqui.security.UserAccount">
-            <key-map field-name="sharedByUserId" related="userId"/></relationship>
+        <relationship type="one" title="Creator" related="moqui.security.UserAccount">
+            <key-map field-name="createdByUserId" related="userId"/></relationship>
+        <relationship type="one" title="TerminalSharePermission" related="moqui.basic.Enumeration" short-alias="permission">
+            <key-map field-name="permissionEnumId"/></relationship>
+        <seed-data>
+            <moqui.basic.EnumerationType description="Terminal Share Permission" enumTypeId="TerminalSharePermission"/>
+            <moqui.basic.Enumeration enumId="TspView" enumTypeId="TerminalSharePermission" enumCode="view" sequenceNum="1" description="Watch"/>
+            <moqui.basic.Enumeration enumId="TspWrite" enumTypeId="TerminalSharePermission" enumCode="write" sequenceNum="2" description="Watch and type"/>
+        </seed-data>
     </entity>
     <!-- The OS account a user's host sessions run as where terminal@run-as is person (plans/archive/Terminal-Fancy2.md §4.6),
         kept by an administrator with TERMINAL_HOST. Whether the server may start programs as it is the root-owned

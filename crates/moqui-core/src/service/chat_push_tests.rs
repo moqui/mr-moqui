@@ -967,7 +967,7 @@ fn a_push_behind_a_leased_push_of_the_room_waits_for_it() {
         &[("pushOutboxId", &first)],
         &[
             ("leaseOwner", text("other-node")),
-            ("leaseExpiresDate", stamp(lease_end)),
+            ("leaseExpireDate", stamp(lease_end)),
         ],
     );
     send(&bed.room, "<p>two</p>", &[]);
@@ -998,7 +998,7 @@ fn a_push_behind_a_leased_push_of_the_room_waits_for_it() {
         &[
             ("statusEnumId", text("PosSent")),
             ("leaseOwner", Value::Null),
-            ("leaseExpiresDate", Value::Null),
+            ("leaseExpireDate", Value::Null),
         ],
     );
     run(bed.now + 5_000);
@@ -1035,6 +1035,10 @@ fn a_push_not_taken_is_sent_again_with_backoff() {
     let next = millis_of(&push, "nextAttemptDate").unwrap() - bed.now;
     assert!((8_000..=12_000).contains(&next), "{next}");
     assert_eq!(field(&push, "statusEnumId"), "PosPending");
+    // the one field set of a retried row (M7): the try's time and error, the lease given back
+    assert_eq!(millis_of(&push, "lastAttemptDate"), Some(bed.now));
+    assert!(field(&push, "lastError").contains("503"), "{push:?}");
+    assert!(millis_of(&push, "leaseExpireDate").is_none());
     run(bed.now + 5_000);
     assert!(bed.net.take().is_empty(), "not due yet");
     let second = bed.now + 13_000;

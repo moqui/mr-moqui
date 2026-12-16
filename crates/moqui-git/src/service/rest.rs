@@ -423,7 +423,16 @@ fn repository_info(id: &str) -> Option<Value> {
         ("description", opt_text(&field("description"))),
         ("repositoryKind", opt_text(&field("repositoryKind"))),
         ("defaultBranch", Value::string(&branch)),
-        ("headCommitId", opt_text(&field("headCommitId"))),
+        // the head is the repository's state (GitRepositoryState)
+        ("headCommitId", {
+            let _rows = rows_guard();
+            entity
+                .find(crate::GIT_REPOSITORY_STATE)
+                .ok()
+                .and_then(|find| find.eq("repositoryId", Value::string(id)).one().ok().flatten())
+                .and_then(|state| state.get("headCommitId").filter(|value| !is_empty(value)).cloned())
+                .unwrap_or(Value::Null)
+        }),
         ("archived", Value::Bool(!field("archivedDate").is_empty())),
         (
             "forkOf",

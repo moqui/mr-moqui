@@ -115,7 +115,7 @@ pub fn enabled(entity: &EntityFacade) -> bool {
             let _rows = crate::rows_guard();
             entity
                 .find(super::RUNNER_POOL)
-                .and_then(|find| find.eq("enabled", Value::string("Y")).limit(1).list())
+                .and_then(|find| find.condition(super::pool_enabled_condition()).limit(1).list())
                 .is_ok_and(|rows| !rows.is_empty())
         }
     }
@@ -424,7 +424,7 @@ pub(crate) fn create_job(
     row.set("statusId", Value::string(status));
     row.set("statusMessage", opt(message.map(str::to_string)));
     row.set("timeoutMinutes", int(i64::from(job.timeout_minutes)));
-    row.set("jobSpec", Value::string(job.spec.to_string()));
+    row.set("jobSpecJson", Value::string(job.spec.to_string()));
     row.set("nextChunkSeq", int(1));
     row.set("logBytes", int(0));
     if status == "queued" {

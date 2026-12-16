@@ -34,7 +34,7 @@ fn the_engine_config_from_the_copies_is_what_the_voice_services_answer() {
             json!({"name": "Main", "host": "sip.example.com", "port": 5061, "transportEnumId": "VtrTls",
                 "mediaEncryptionEnumId": "VmeSrtp", "providerProfileEnumId": "VppTelnyx",
                 "authJson": "{\"username\":\"acct\",\"password\":\"pw\",\"algorithms\":\"SHA-256,MD4\"}",
-                "registerFlag": "Y", "inboundAddresses": "192.0.2.0/24, 198.51.100.7", "emergencyCapable": "Y"}),
+                "isRegister": "Y", "inboundAddresses": "192.0.2.0/24, 198.51.100.7", "emergencyCapable": "Y"}),
         ),
         value(
             "moqui.call.VoiceTrunk",
@@ -99,7 +99,7 @@ fn the_engine_config_from_the_copies_is_what_the_voice_services_answer() {
 
 #[test]
 fn a_number_s_fallback_from_its_copy() {
-    let fallback = fallback_from(&json!({"voiceTrunkId": "T1", "voicemailFlag": "Y",
+    let fallback = fallback_from(&json!({"voiceTrunkId": "T1", "isVoicemail": "Y",
         "greetingLocation": "dbresource://moqui/call/voicemail/greeting/B1/greeting-1.ogg",
         "forwardNumber": "+15550001111", "forwardSeconds": 5}))
     .unwrap();
@@ -109,11 +109,11 @@ fn a_number_s_fallback_from_its_copy() {
     assert_eq!(fallback.trunk.as_deref(), Some("T1"));
     assert!(fallback.greeting.is_some());
     assert_eq!(
-        fallback_from(&json!({"voicemailFlag": "Y"})).map(|f| f.forward_seconds),
+        fallback_from(&json!({"isVoicemail": "Y"})).map(|f| f.forward_seconds),
         Some(30)
     );
     assert_eq!(
-        fallback_from(&json!({"voicemailFlag": "N", "forwardNumber": ""})),
+        fallback_from(&json!({"isVoicemail": "N", "forwardNumber": ""})),
         None,
         "nothing to do"
     );

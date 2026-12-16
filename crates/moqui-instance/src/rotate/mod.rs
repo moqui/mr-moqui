@@ -69,7 +69,7 @@ use zeroize::Zeroizing;
 
 use crate::actions::{self, Requested};
 use crate::common::{
-    fail, field, find, host_needs_key, one, rows, APP_INSTANCE, ENVIRONMENT, HOST, IMAGE, INSTANCE_DEPENDENCY,
+    fail, field, find, host_needs_key, one, rows, ENVIRONMENT, HOST, IMAGE, INSTANCE_DEPENDENCY, INSTANCE_DETAIL,
     INSTANCE_SECRET, KIND, KIND_SECRET,
 };
 use crate::deploy::LinkStatus;
@@ -249,7 +249,7 @@ fn credential(
     let Some((instance_id, secret_name)) = instance_binding(binding) else {
         return Err(due::by_hand_text(binding, &field(&item, "vaultItemTypeId"), ""));
     };
-    let instance = one(facade, APP_INSTANCE, "appInstanceId", instance_id)
+    let instance = one(facade, INSTANCE_DETAIL, "appInstanceId", instance_id)
         .map_err(text)?
         .ok_or_else(|| format!("No AppInstance {instance_id}"))?;
     if field(&instance, "environmentId") != field(environment, "environmentId") {
@@ -347,7 +347,7 @@ fn credential(
             let source_kind = match &database.on {
                 on if on.starts_with("AppInstance ") => on
                     .strip_prefix("AppInstance ")
-                    .and_then(|id| one(facade, APP_INSTANCE, "appInstanceId", id).ok().flatten())
+                    .and_then(|id| one(facade, INSTANCE_DETAIL, "appInstanceId", id).ok().flatten())
                     .map(|row| field(&row, "instanceKindId"))
                     .unwrap_or_default(),
                 _ => database.conf_name.clone(),
@@ -370,7 +370,7 @@ fn credential(
     };
     let uses = uses_of(facade, &instance, &kind_id, method).map_err(text)?;
     for used in &uses {
-        let row = one(facade, APP_INSTANCE, "appInstanceId", &used.instance_id)
+        let row = one(facade, INSTANCE_DETAIL, "appInstanceId", &used.instance_id)
             .map_err(text)?
             .ok_or_else(|| format!("No AppInstance {}", used.instance_id))?;
         let transport = crate::link::transport(facade, &row).map_err(text)?;
@@ -474,7 +474,7 @@ fn uses_of(facade: &EntityFacade, instance: &EntityValue, kind_id: &str, method:
                 .into_values();
             for dependency in dependents {
                 let user_id = field(&dependency, "appInstanceId");
-                let Some(user) = one(facade, APP_INSTANCE, "appInstanceId", &user_id)? else {
+                let Some(user) = one(facade, INSTANCE_DETAIL, "appInstanceId", &user_id)? else {
                     continue;
                 };
                 if field(&user, "instanceKindId") == "mr-moqui"

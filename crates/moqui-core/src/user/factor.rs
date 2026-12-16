@@ -473,7 +473,10 @@ fn reauth_email_address(user_id: &str) -> Result<Option<String>, Error> {
         .eq("userId", Value::string(user_id))
         .eq("emailAddress", Value::string(&address))
         .one()?
-        .is_some_and(|row| row.get("verifiedAt").is_some_and(|at| !moqui_lib::object::is_empty(at)));
+        .is_some_and(|row| {
+            row.get("verifiedDate")
+                .is_some_and(|at| !moqui_lib::object::is_empty(at))
+        });
     Ok(verified.then_some(address))
 }
 

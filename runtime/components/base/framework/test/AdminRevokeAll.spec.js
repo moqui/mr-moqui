@@ -78,7 +78,7 @@ spec({
             expireDate: later})
         make("moqui.monitor.IngestKey", {keyId: "SPEC_RVA_INGEST", userId: targetId, source: "spec", createdDate: now, revoked: "N"})
         make("moqui.security.public.DelegatedSession", {delegationId: "SPEC_RVA_DELEGATION", userId: targetId, tokenHash: "spec-rva",
-            issuedAt: now, expiresAt: later})
+            createdDate: now, expireDate: later})
         make("moqui.service.job.ServiceJob", {jobName: JOB, serviceName: "org.moqui.impl.ServerServices.clean#PrintJobData",
             cronExpression: "0 0 3 * * ?", paused: "N"})
     },
@@ -117,7 +117,7 @@ feature("revoke#AllAccess needs both permissions and a recent sign-in, then ends
                 ssh: one("moqui.security.UserSshKey", {sshKeyId: "SPEC_RVA_SSH"}).thruDate != null,
                 fast: Number(one("moqui.xmpp.XmppFastToken", {fastTokenId: "SPEC_RVA_FAST"}).expireDate) <= Date.now(),
                 ingest: one("moqui.monitor.IngestKey", {keyId: "SPEC_RVA_INGEST"}).revoked == "Y",
-                delegation: one("moqui.security.public.DelegatedSession", {delegationId: "SPEC_RVA_DELEGATION"}).revokedAt != null,
+                delegation: one("moqui.security.public.DelegatedSession", {delegationId: "SPEC_RVA_DELEGATION"}).revokedDate != null,
                 job: one("moqui.service.job.ServiceJob", {jobName: JOB}).paused == "Y",
                 loggedOut: one("moqui.security.UserAccount", {userId: targetId}).hasLoggedOut == "Y",
                 operatorIn: one("moqui.security.UserAccount", {userId: operatorId}).hasLoggedOut != "Y"

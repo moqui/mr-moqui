@@ -1293,7 +1293,7 @@ along with this software (see the LICENSE.md file). If not, see
                     .disableAuthz().call()?.capabilityMap || {}
             // a mesh radio's state for the room (CM4): its budget held something back lately, and what of the room waits for it
             const radios = {}
-            for (const row of ec.entity.find('moqui.chat.MeshRadio').condition('chatBridgeId', 'in', bridgeIds).disableAuthz().list()) radios[row.chatBridgeId] = row
+            for (const row of ec.entity.find('moqui.chat.MeshRadioAndState').condition('chatBridgeId', 'in', bridgeIds).disableAuthz().list()) radios[row.chatBridgeId] = row
             const meshState = (roomId, bridgeId) => {
                 const radio = radios[bridgeId]
                 if (!radio) return {}
@@ -1330,7 +1330,7 @@ along with this software (see the LICENSE.md file). If not, see
                     ? new Date(String(bridge.lastStatusDate)).getTime() : Number(bridge.lastStatusDate)
                 let config = {}
                 try { config = JSON.parse(String(bridge.configJson || '{}')) || {} } catch (err) { config = {} }
-                return {lastSeenDate: seen, signedOut: bridge.statusId === 'CbsNotConnected' && bridge.lastErrorText === 'Your phone is signed out of this account',
+                return {lastSeenDate: seen, signedOut: bridge.statusId === 'CbsNotConnected' && bridge.lastError === 'Your phone is signed out of this account',
                     pushService: config.pushService !== false}
             }
             for (const row of mappings) {
@@ -4256,7 +4256,7 @@ along with this software (see the LICENSE.md file). If not, see
                     const old = ec.entity.find('moqui.call.CallTranscript').condition('chatAttachmentId', chatAttachmentId).one()
                     const value = old || ec.entity.makeValue('moqui.call.CallTranscript')
                     if (!old) { value.setSequencedIdPrimary(); value.chatAttachmentId = chatAttachmentId; value.segment = 1; value.createdDate = ec.user.nowTimestamp }
-                    value.statusId = status; value.text = words || null; value.lastErrorText = error ? String(error).slice(0, 2000) : null
+                    value.statusId = status; value.text = words || null; value.lastError = error ? String(error).slice(0, 2000) : null
                     if (old) value.update(); else value.create()
                     return value.callTranscriptId
                 } finally { if (!authzWasDisabled) ec.artifactExecution.enableAuthz() }

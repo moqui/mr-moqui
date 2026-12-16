@@ -147,6 +147,20 @@ fn app(facade: &EntityFacade, fleet: &Fleet, registry: &LeaseRegistry, name: &st
 }
 
 fn set_row(facade: &EntityFacade, entity: &str, key: &str, id: &str, fields: &[(&str, &str)]) {
+    if entity == INSTANCE {
+        let values: Vec<(&str, Value)> = fields
+            .iter()
+            .map(|(name, value)| {
+                let value = match *value {
+                    "now" => moqui_core::user::now_value(),
+                    "" => Value::Null,
+                    other => Value::string(other),
+                };
+                (*name, value)
+            })
+            .collect();
+        return super::set_instance(facade, id, &values);
+    }
     sys(|| {
         let mut row = facade
             .find(entity)

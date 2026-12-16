@@ -211,7 +211,7 @@ impl Work {
         git_ok(&self.dir, &self.home, &["commit", "-q", "-m", "change"]);
         git_ok(&self.dir, &self.home, &["push", "-q", "origin", branch]);
         for update in settled(fixture) {
-            assert_ne!(text(&update, "ecaStatus"), "failed", "{}", text(&update, "ecaError"));
+            assert_ne!(text(&update, "ecaStatus"), "failed", "{}", text(&update, "lastError"));
         }
         git_ok(&self.dir, &self.home, &["rev-parse", "HEAD"]).trim().to_string()
     }
@@ -1533,7 +1533,7 @@ fn a_merge_request_runs_its_pipelines_by_the_rule_and_a_merge_runs_the_push_pipe
         &[("mergeRequestId", s(&merge_request_id))],
     );
     for update in settled(&fixture) {
-        assert_ne!(text(&update, "ecaStatus"), "failed", "{}", text(&update, "ecaError"));
+        assert_ne!(text(&update, "ecaStatus"), "failed", "{}", text(&update, "lastError"));
     }
     let merged = super::tests::head_of(&fixture, "app", "refs/heads/main").unwrap();
     let all = rows(&fixture, "moqui.resource.GitPipelineRun", &[("repositoryId", "app")]);
@@ -2253,7 +2253,7 @@ fn a_file_that_is_not_valid_is_an_error_status_and_a_component_gets_the_built_in
     );
     let job = job_named(&fixture, &text(&run, "pipelineRunId"), "test");
     assert_eq!(text(&job, "image"), "moqui-build:4.2.0");
-    let spec: serde_json::Value = serde_json::from_str(&text(&job, "jobSpec")).unwrap();
+    let spec: serde_json::Value = serde_json::from_str(&text(&job, "jobSpecJson")).unwrap();
     assert_eq!(spec["env"]["MOQUI_CI_COMPONENT"], "mr-thing");
     assert!(spec["steps"][0]["run"]
         .as_str()

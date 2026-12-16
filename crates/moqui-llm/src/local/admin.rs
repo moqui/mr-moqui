@@ -962,9 +962,9 @@ pub(crate) fn get_built_in_models(parameters: &Parameters, facade: &EntityFacade
 
 /// `add#LocalModel`: a model added from disk (AgentAdmin and ML_MODEL_ADMIN): `localModelId`, `location` (a directory
 /// or weight file under ml@models-location or ml@model-roots), `mode`, `scriptLocation` (a component's model script, or
-/// a `.js` file in the model's directory) and, to confirm that file at once, the `scriptSha256` shown. Makes its
+/// a `.js` file in the model's directory) and, to confirm that file at once, the `scriptHash` shown. Makes its
 /// `LlmLocalModel` and an `LlmModel` of the same id on the local endpoint. Out: `localModelId`, `modelId`,
-/// `scriptSha256` (the file's now), `confirmed`.
+/// `scriptHash` (the file's now), `confirmed`.
 pub(crate) fn add_local_model(parameters: &Parameters, facade: &EntityFacade) -> Out {
     if !manager() {
         return Ok(BTreeMap::new());
@@ -980,7 +980,7 @@ pub(crate) fn add_local_model(parameters: &Parameters, facade: &EntityFacade) ->
 }
 
 /// `confirm#LocalModelScript`: confirms the script of a model added from disk (AgentAdmin and ML_MODEL_ADMIN) with the
-/// `scriptSha256` shown; refused when the file's hash is not that one now. The model runs that file until it changes.
+/// `scriptHash` shown; refused when the file's hash is not that one now. The model runs that file until it changes.
 pub(crate) fn confirm_local_model_script(parameters: &Parameters, facade: &EntityFacade) -> Out {
     if !manager() {
         return Ok(BTreeMap::new());

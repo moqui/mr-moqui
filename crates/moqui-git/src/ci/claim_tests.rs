@@ -55,7 +55,6 @@ fn fill(fixture: &Fixture) {
             ("poolName", s("mac")),
             ("poolKind", s("registered")),
             ("trusted", s("Y")),
-            ("enabled", s("Y")),
             ("maxConcurrent", Value::I64(1)),
             ("allowedImages", s("*")),
         ],

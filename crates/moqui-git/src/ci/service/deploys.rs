@@ -280,7 +280,7 @@ fn may_decide(facade: &EntityFacade, deployment: &EntityValue) -> Result<(), Str
     }
     // managed instances: their environment's approver group too, the decider checked as themselves
     deploy::instance_approver(facade, deployment)?;
-    let group = environment_row(facade, deployment).and_then(|environment| field(&environment, "approverGroupId"));
+    let group = environment_row(facade, deployment).and_then(|environment| field(&environment, "approverUserGroupId"));
     if deploy::approver_now(group.as_deref(), &repository) {
         Ok(())
     } else {

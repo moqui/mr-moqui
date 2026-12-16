@@ -20,7 +20,7 @@ Postgres `LISTEN moqui_cluster` is off unless `moqui_conf__cluster_member__trans
 
 `cluster-member@tls-cert` and `cluster-member@tls-key` ship as `CHANGEME`. With both still `CHANGEME`, the first member to need them makes one self-signed pair (common name `moqui-cluster`, valid 10 years) and keeps both as `SecretValue` rows in one transaction, which every member of the cluster reads through the database; a member that lost the race takes the winner's pair (`seal::secrets`, [Secrets](Attack-Surface-Data.md#secrets)). One set without the other stops the start.
 
-`cluster::start` (`crates/moqui-core/src/cluster/mod.rs`) writes this member's `moqui.server.ClusterMember` row with `sessionKeyFingerprint` (SHA-256 hex of `webapp-list/webapp[webroot]/session-config@cookie-key`, no salt), `certFingerprint` (SHA-256 hex of the certificate) and, on a node that dials an edge or front node, `edgeMemberKey`, the fingerprint of its own edge member key, set before the start so the row is never live without it (`MemberKey::publish_before_start`, `set_edge_member_key`). It refuses to start when a live member's row has another value of either of the first two. The comparison runs at start only, against rows whose heartbeat is live. An empty `cluster-member@base-url` is `https://127.0.0.1:8444`.
+`cluster::start` (`crates/moqui-core/src/cluster/mod.rs`) writes this member's `moqui.server.ClusterMember` row with `sessionKeyHash` (SHA-256 hex of `webapp-list/webapp[webroot]/session-config@cookie-key`, no salt), `certHash` (SHA-256 hex of the certificate) and, on a node that dials an edge or front node, `edgeMemberKey`, the fingerprint of its own edge member key, set before the start so the row is never live without it (`MemberKey::publish_before_start`, `set_edge_member_key`). It refuses to start when a live member's row has another value of either of the first two. The comparison runs at start only, against rows whose heartbeat is live. An empty `cluster-member@base-url` is `https://127.0.0.1:8444`.
 
 Two members that start at the same moment with different `webapp-list/webapp[webroot]/session-config@cookie-key` values each see no live row, and both start. After that neither sends to the other, as each leaves out a row of other material (below, with a warning at each read of the peers), so the two run as two clusters on one database: no cache invalidation, `session-end`, notification, co-editing or call signaling crosses, each serves stale cached rows of the other's writes, and a session cookie of one is not valid on the other. Nothing stops either member.
 
@@ -28,7 +28,7 @@ The `ClusterMember` row is written only by the cluster's own SQL, with authoriza
 
 ### Where a member sends, and the SSH channel
 
-A sender posts every topic to the `clusterBaseUrl` of each live `ClusterMember` row other than its own (`live_peer_urls`), and `send_to` likewise (`direct::member_url`), only when the row's `certFingerprint` and `sessionKeyFingerprint` are its own (`cluster::same_material`); a row with others is left out with a warning. Whoever can write a `ClusterMember` row can copy the fingerprints, so this keeps out a row of another cluster's material, not a writer of the table. For an `https://` row the receiver must present the pinned cluster certificate. For an `ssh://` row the host key the sender pins is the `sshHostKeyFingerprint` of that same row, which a writer of the table chooses; so before any frame on a `cluster <topic>` channel each side proves the cluster material: the server challenges, the connecting member signs the challenge and a nonce of its own, and the server signs both back, each with an Ed25519 key derived from `cluster-member@tls-key`, bound to the server's host key fingerprint (`ssh::cluster::prove_server`, `prove_client`). A host named by a row without the cluster material gets no message, and a peer that cannot sign is refused (`403`, logged) before its first frame is read. The host key is unchanged (`crates/moqui-host/src/ssh/cluster.rs`).
+A sender posts every topic to the `clusterBaseUrl` of each live `ClusterMember` row other than its own (`live_peer_urls`), and `send_to` likewise (`direct::member_url`), only when the row's `certHash` and `sessionKeyHash` are its own (`cluster::same_material`); a row with others is left out with a warning. Whoever can write a `ClusterMember` row can copy the fingerprints, so this keeps out a row of another cluster's material, not a writer of the table. For an `https://` row the receiver must present the pinned cluster certificate. For an `ssh://` row the host key the sender pins is the `sshHostKeyHash` of that same row, which a writer of the table chooses; so before any frame on a `cluster <topic>` channel each side proves the cluster material: the server challenges, the connecting member signs the challenge and a nonce of its own, and the server signs both back, each with an Ed25519 key derived from `cluster-member@tls-key`, bound to the server's host key fingerprint (`ssh::cluster::prove_server`, `prove_client`). A host named by a row without the cluster material gets no message, and a peer that cannot sign is refused (`403`, logged) before its first frame is read. The host key is unchanged (`crates/moqui-host/src/ssh/cluster.rs`).
 
 A member sends over SSH only to a peer whose base URL is `ssh://`. The receiving side takes a login as `moqui-cluster` with the key derived from `cluster-member@tls-key`, and applies its `cluster <topic>` channels, only when this member takes the SSH channel (`moqui_conf__cluster_member__transport=ssh` or a `cluster-member@base-url` of `ssh://`), not through an edge node's SSH tunnel, and from an address a member's `clusterBaseUrl` resolves to (`ssh::cluster::login_refused`, `cluster_edge::member_addresses`; a refusal is logged). The SSH server itself is in [Attack-Surface-SSH.md](Attack-Surface-SSH.md).
 
@@ -187,14 +187,15 @@ Four sets are replicated by default (`<edge><replicate>` in `MoquiDefaultConf.xm
 
 | Set | Entity | Fields |
 |---|---|---|
-| `mailRecipients` | `moqui.basic.email.EmailAccount` | `emailAddress`, `accountKindEnumId`, `statusId`, `emailServerId`, `quotaFullDate` |
+| `mailRecipients` | `moqui.basic.email.EmailAccount` | `emailAddress`, `accountKindEnumId`, `statusId`, `emailServerId` |
+| `mailRecipients` | `moqui.basic.email.EmailAccountSync` | `quotaFullDate` |
 | `mailRecipients` | `moqui.basic.email.EmailIdentity` | `emailAddress`, `emailAccountId` |
 | `mailRecipients` | `moqui.basic.email.EmailServer` | `storeHost` |
 | `chatBridges` | `moqui.chat.ChatBridge` | `typeEnumId`, `adapterName`, `statusId`, `webhookPublicKey`, `webhookToleranceSeconds` |
-| `voiceTrunks` | `moqui.call.VoiceTrunk` | `name`, `host`, `port`, `transportEnumId`, `mediaEncryptionEnumId`, `providerProfileEnumId`, `authJson`, `registerFlag`, `emergencyCapable`, `inboundAddresses`, `fromDomain`, `disabled` |
+| `voiceTrunks` | `moqui.call.VoiceTrunk` | `name`, `host`, `port`, `transportEnumId`, `mediaEncryptionEnumId`, `providerProfileEnumId`, `authJson`, `isRegister`, `emergencyCapable`, `inboundAddresses`, `fromDomain`, `disabled` |
 | `voiceTrunks` | `moqui.call.VoicePolicy` | `internationalEnabled`, `premiumEnabled`, `maxConcurrentCalls`, `authFailureLimit`, `authFailureWindowSeconds`, `authBlockSeconds`, `homeCountryCode`, `emergencyNumbers`, `premiumPrefixes` |
 | `voiceTrunks` | `moqui.call.PhoneNumber` | `voiceTrunkId` |
-| `voiceFallbacks` | `moqui.call.PhoneNumberFallback` | `voiceTrunkId`, `voicemailFlag`, `greetingLocation`, `forwardNumber`, `forwardSeconds`, `forwardMaxConcurrent`, `forwardMaxPerDay` |
+| `voiceFallbacks` | `moqui.call.PhoneNumberFallback` | `voiceTrunkId`, `isVoicemail`, `greetingLocation`, `forwardNumber`, `forwardSeconds`, `forwardMaxConcurrent`, `forwardMaxPerDay` |
 
 The only credential among them is `VoiceTrunk.authJson`. It is encrypted on the local node (`encrypt="true"`), sent as the entity facade reads it, which is decrypted (the sender serializes what an ordinary find with authorization off returns), so it crosses in clear inside the link's TLS, and kept on the edge node in `EdgeReplicaValue.fieldsJson` (`encrypt="true"`, as `pkJson` is). No chat bridge secret, API key or inbound token is replicated.
 
@@ -231,11 +232,11 @@ plans/archive/Vault-Instances.md §4.4.
   certificate, and `acme-tls/1` its challenge answer. The role byte has 10 s.
   - Role `P` (pairing): `Manager.Pair` alone, for 30 s with at most 2 streams; Pair is limited to 10 tries per source
     address in 10 minutes. The secret is a provision's token or a System › Instances code (32 letters and digits from
-    the OS's randomness, about 190 bits), kept only as its SHA-256 on the `AppInstance` row with a 15-minute end; the row
+    the OS's randomness, about 190 bits), kept only as its SHA-256 on the `AppInstancePairing` row with a 15-minute end; the row
     is found by that hash and compared again in constant time, and the hash is cleared at its one use, an expired one
     too. Every refusal is one message. Pairing pins the presented key and the instance's hybrid (MLKEM768-X25519) bundle key on the row,
     replacing a key pinned before (a code is made only by INSTANCE_ADMIN, in the environment's group when it names one).
-  - Role `U` (link): the key's SHA-256 must be an `AppInstance.linkKeyFingerprint`, read on a request worker by an
+  - Role `U` (link): the key's SHA-256 must be an `AppInstancePairing.linkKeyHash`, read on a request worker by an
     indexed equality find; an unknown key is refused before any call, and nothing is written. Hello must come within
     10 s. While the instance's last Hello or Status says sealed, only Hello, Status, Bootstrap, Unseal (by the
     manager's transit) and SealedShares (a relay of holders' shares sealed to the sealed instance's key: ciphertext only)

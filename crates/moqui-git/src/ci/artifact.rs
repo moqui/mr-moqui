@@ -195,7 +195,7 @@ pub fn store(
     let protected = is_yes(run, "protectedRef")
         || (upload.kind == Kind::Cache && {
             let spec: serde_json::Value =
-                serde_json::from_str(&field(job, "jobSpec").unwrap_or_default()).unwrap_or(serde_json::Value::Null);
+                serde_json::from_str(&field(job, "jobSpecJson").unwrap_or_default()).unwrap_or(serde_json::Value::Null);
             !super::trust::secrets_for(entity, run, &spec, false)?.is_empty()
         });
     if upload.kind == Kind::Cache {
@@ -318,7 +318,7 @@ pub fn store(
     row.set("path", opt(upload.path.map(str::to_string)));
     row.set("blobId", Value::string(&info.id));
     row.set("sizeBytes", int(i64::try_from(info.size).unwrap_or(i64::MAX)));
-    row.set("sha256", Value::string(&info.id));
+    row.set("contentHash", Value::string(&info.id));
     row.set("cacheKey", opt(upload.cache_key.map(str::to_string)));
     row.set("protectedRef", yes_no(protected));
     row.set("keep", Value::string("N"));

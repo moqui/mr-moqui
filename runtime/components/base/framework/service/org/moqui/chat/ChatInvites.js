@@ -121,7 +121,7 @@ function moderates(room, userId) {
 /** Why a link takes no one now (revoked, expired, usedUp, archived, maker), or null when it works. */
 function linkProblem(link, room) {
   if (link.revokedDate) return 'revoked'
-  if (link.expiryDate && ms(link.expiryDate) <= nowMs()) return 'expired'
+  if (link.expireDate && ms(link.expireDate) <= nowMs()) return 'expired'
   if (link.maxUses != null && Number(link.useCount || 0) >= Number(link.maxUses)) return 'usedUp'
   if (!room || room.archivedDate) return 'archived'
   if (!mayMake(room, link.createdByUserId)) return 'maker'
@@ -140,7 +140,7 @@ function linkView(link, names) {
   return {
     chatInviteLinkId: link.chatInviteLinkId, chatRoomId: link.chatRoomId, path: pathOf(link), label: link.label || null,
     createdByUserId: link.createdByUserId || null, createdByName: names[link.createdByUserId] || null, createdDate: ms(link.createdDate),
-    expiryDate: ms(link.expiryDate), maxUses: link.maxUses != null ? Number(link.maxUses) : null, useCount: Number(link.useCount || 0),
+    expireDate: ms(link.expireDate), maxUses: link.maxUses != null ? Number(link.maxUses) : null, useCount: Number(link.useCount || 0),
     approvalRequired: link.approvalRequired === 'Y', lastUsedDate: ms(link.lastUsedDate),
   }
 }
@@ -173,7 +173,7 @@ function createLink(p) {
     chatRoomId: room.chatRoomId, tokenHash: ec.user.singleUseCodeHash(token), tokenText: token,
     label: blank(p.label) ? null : String(p.label).trim().slice(0, 100), createdByUserId: me, createdDate: ec.user.nowTimestamp,
     // the default is a week; 0 is no end
-    expiryDate: p.expiryHours == null || p.expiryHours === '' ? new Date(nowMs() + 7 * DAY) : hours === 0 ? null : new Date(nowMs() + hours * 3600000),
+    expireDate: p.expiryHours == null || p.expiryHours === '' ? new Date(nowMs() + 7 * DAY) : hours === 0 ? null : new Date(nowMs() + hours * 3600000),
     maxUses: uses, useCount: 0, approvalRequired: kind === 'private' && isTrue(p.approvalRequired) ? 'Y' : 'N',
   }, true, null, null)
   link.create()

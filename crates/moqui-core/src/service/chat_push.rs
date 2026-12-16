@@ -156,7 +156,7 @@ fn count_of(row: &EntityValue, field: &str) -> i64 {
 }
 
 fn leased(row: &EntityValue, now: i64) -> bool {
-    text_of(row, "leaseOwner").is_some() && millis_of(row, "leaseExpiresDate").is_some_and(|until| until > now)
+    text_of(row, "leaseOwner").is_some() && millis_of(row, "leaseExpireDate").is_some_and(|until| until > now)
 }
 
 fn cut_chars(text: &str, max: usize) -> String {
@@ -518,8 +518,9 @@ fn claim(
             return Ok(None);
         }
         row.set("attemptCount", Value::I64(attempts + 1));
+        row.set("lastAttemptDate", stamp(now));
         row.set("leaseOwner", Value::string(node));
-        row.set("leaseExpiresDate", stamp(now + LEASE_MILLIS));
+        row.set("leaseExpireDate", stamp(now + LEASE_MILLIS));
         row.update(facade)?;
         Ok(Some(row))
     })
@@ -569,7 +570,7 @@ fn fan_out(
                         find.disable_authz().delete_all()
                     } else {
                         find.disable_authz()
-                            .update_all([("lastErrorText".to_string(), Value::string(error.to_string()))])
+                            .update_all([("lastError".to_string(), Value::string(error.to_string()))])
                     }
                 });
                 if let Err(error) = kept {
@@ -1140,7 +1141,7 @@ fn queue_message(
         .values()
         .iter()
         .filter(|row| leased(row, now))
-        .filter_map(|row| millis_of(row, "leaseExpiresDate"))
+        .filter_map(|row| millis_of(row, "leaseExpireDate"))
         .max();
     // a disappearing message's push is not sent past the message's own time (phase 16)
     let ttl_end = now + MESSAGE_TTL_SECONDS * 1000;
@@ -1675,10 +1676,10 @@ fn deliver_one(
                     .eq("attemptCount", Value::I64(attempt))
                     .disable_authz()
                     .update_all([
-                        ("lastErrorText".to_string(), Value::string(&error)),
+                        ("lastError".to_string(), Value::string(&error)),
                         ("nextAttemptDate".to_string(), stamp(now + wait)),
                         ("leaseOwner".to_string(), Value::Null),
-                        ("leaseExpiresDate".to_string(), Value::Null),
+                        ("leaseExpireDate".to_string(), Value::Null),
                     ])
             })?;
             Ok(Step::Retried)
@@ -1703,11 +1704,11 @@ fn finish(
             ("statusEnumId".to_string(), Value::string(status)),
             ("reasonCode".to_string(), text(reason)),
             ("leaseOwner".to_string(), Value::Null),
-            ("leaseExpiresDate".to_string(), Value::Null),
+            ("leaseExpireDate".to_string(), Value::Null),
             ("nextAttemptDate".to_string(), Value::Null),
         ];
         if error.is_some() {
-            fields.push(("lastErrorText".to_string(), text(error)));
+            fields.push(("lastError".to_string(), text(error)));
         }
         if status == DROPPED {
             fields.push(("clearedDate".to_string(), stamp(now)));
@@ -1744,9 +1745,9 @@ fn finish_sent(facade: &EntityFacade, row: &EntityValue, attempt: i64, now: i64)
         current.set("statusEnumId", Value::string(SENT));
         current.set("sentDate", stamp(now));
         current.set("reasonCode", Value::Null);
-        current.set("lastErrorText", Value::Null);
+        current.set("lastError", Value::Null);
         current.set("leaseOwner", Value::Null);
-        current.set("leaseExpiresDate", Value::Null);
+        current.set("leaseExpireDate", Value::Null);
         current.set("nextAttemptDate", Value::Null);
         if dropped {
             current.set("clearedDate", stamp(now));

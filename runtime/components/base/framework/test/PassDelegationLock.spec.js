@@ -20,8 +20,8 @@ function authenticate(fields) {
         account.update()
         const delegation = ec.entity.makeValue("moqui.security.public.DelegatedSession")
         delegation.setFields({delegationId: ec.user.randomString(32), userId: USER, clientId: "SPEC_CLIENT", siteId: "SPEC_SITE",
-            tokenHash: ec.user.singleUseCodeHash(token), issuedAt: ec.user.nowTimestamp,
-            expiresAt: ec.user.timestampMillis(ec.user.nowTimestamp) + 900000}, true, null, null)
+            tokenHash: ec.user.singleUseCodeHash(token), createdDate: ec.user.nowTimestamp,
+            expireDate: ec.user.timestampMillis(ec.user.nowTimestamp) + 900000}, true, null, null)
         delegation.create()
         // as the PASS authority's caller runs it, with authorization off
         ec.resource.script(ACCOUNT_JS).authenticateDelegation(token, "SPEC_CLIENT", "SPEC_SITE")

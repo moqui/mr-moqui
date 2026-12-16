@@ -96,7 +96,7 @@ along with this software (see the LICENSE.md file). If not, see
         audited, when the owner adds the group again), a chat room (LsaChatRoom, chatRoomId) read by its current members
         at each read and push, an XMPP contact of the owner's roster (LsaXmpp, jid, and userId the
         contact's local user, whose XMPP sessions the positions go to; delivered by the XMPP server, never a reader on the
-        web) or a guest link (LsaLink), whose token is shown once and kept only as its digest (tokenDigest,
+        web) or a guest link (LsaLink), whose token is shown once and kept only as its hash (tokenHash,
         as ResourceShare's linkTokenHash) and its selector (tokenSelector), read by the public guest page
         Maps/SharedLocation.xml at most location@link-max-views-per-minute a minute. Every read rechecks the audience: a row
         revoked, or a group the viewer has
@@ -111,7 +111,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="chatRoomId" type="id" enable-audit-log="true"><description>LsaChatRoom: a room of an invite-only type
             (its ChatRoomType value's optionValue invite-only) the owner is a member of; its readers are the room's current
             members, read at each read and each push, so no snapshot is kept and a join adds no audience row</description></field>
-        <field name="tokenDigest" type="text-medium"><description>The link token's digest (ec.user.singleUseCodeHash of
+        <field name="tokenHash" type="text-medium"><description>The link token's hash (ec.user.singleUseCodeHash of
             its selector, a dot and its secret); the token itself is never kept</description></field>
         <field name="tokenSelector" type="id"><description>The link's selector, the first part of its token: the guest
             page's path (/location/selector), which names the link without being its credential, so a wrong secret is
@@ -134,7 +134,7 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one-nofk" related="moqui.chat.ChatRoom"/>
         <index name="LOC_SHARE_AUD_USER"><index-field name="userId"/></index>
         <index name="LOC_SHARE_AUD_GROUP"><index-field name="userGroupId"/></index>
-        <index name="LOC_SHARE_AUD_TOKEN"><index-field name="tokenDigest"/></index>
+        <index name="LOC_SHARE_AUD_TOKEN"><index-field name="tokenHash"/></index>
         <index name="LOC_SHARE_AUD_SELECTOR"><index-field name="tokenSelector"/></index>
         <index name="LOC_SHARE_AUD_ROOM"><index-field name="chatRoomId"/></index>
     </entity>

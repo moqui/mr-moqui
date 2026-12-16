@@ -410,15 +410,17 @@ const presence = (userId, minutesAgo) => {
     const at = new Date(Date.now() - minutesAgo * 60000)
     store("moqui.security.UserStatus", {userId, statusEnumId: "UpsOnline", lastSeenDate: at, lastActiveDate: at})
 }
-const radioStatus = statusId =>
+const radioStatus = statusId => {
     store("moqui.chat.MeshRadio", {
         meshRadioId: MESH,
         chatBridgeId: MESH,
         networkEnumId: "MnMeshCore",
         connectionKind: "serial",
-        serialPath: "/dev/people-spec",
-        statusId
+        serialPath: "/dev/people-spec"
     })
+    // what its node wrote of it: its running state (MeshRadioState)
+    store("moqui.chat.MeshRadioState", {meshRadioId: MESH, statusId})
+}
 const quietM = until =>
     sys(() =>
         ec.entity
@@ -432,6 +434,7 @@ function clearMesh() {
         ec.entity.find("moqui.chat.MeshFollow").condition("chatBridgeId", MESH).deleteAll()
         ec.entity.find("moqui.chat.ChatRoomBridge").condition("chatBridgeId", MESH).deleteAll()
         ec.entity.find("moqui.chat.ChatAddress").condition("externalKey", "in", Object.values(RADIO_KEYS)).deleteAll()
+        ec.entity.find("moqui.chat.MeshRadioState").condition("meshRadioId", MESH).deleteAll()
         ec.entity.find("moqui.chat.MeshRadio").condition("meshRadioId", MESH).deleteAll()
         ec.entity.find("moqui.chat.ChatBridge").condition("chatBridgeId", MESH).deleteAll()
     })

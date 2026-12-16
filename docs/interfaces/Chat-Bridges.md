@@ -213,7 +213,7 @@ external mappings (`ChatEventExternal`) dedupe its events after that.
   round at start, and once a minute while any bridge exists.
 - **A round** (`chat_bridge::round`): start each active bridge's adapter on this node; work the waiting input; then each
   mapping's oldest pending row, claimed with a conditional update that takes a 60-second lease
-  (`leaseOwner`, `leaseExpiresDate`) so one node sends it. An outcome is kept only while the row is still on the attempt
+  (`leaseOwner`, `leaseExpireDate`) so one node sends it. An outcome is kept only while the row is still on the attempt
   that worker claimed, so a worker whose lease ran out mid-send does not overwrite the next one's; an acceptance is kept
   over any outcome but another acceptance. A mapping's rows go in order; one failing destination holds up only its own
   mapping.

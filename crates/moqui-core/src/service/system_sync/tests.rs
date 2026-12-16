@@ -1327,7 +1327,7 @@ fn a_message_goes_out_by_sftp_and_a_poll_receives_moves_and_skips() {
             ("username", "joe"),
             ("password", "pw"),
             ("remoteCharset", "ISO-8859-1"),
-            ("sshHostKeyFingerprint", "SHA256:pinned"),
+            ("sshHostKeyHash", "SHA256:pinned"),
         ],
     );
 

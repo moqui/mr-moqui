@@ -574,7 +574,7 @@ impl LeaseRegistry {
             .eq("leaseId", Value::string(lease_id))
             .one()?
             .ok_or_else(ended)?;
-        if int_field(&row, "expiresAt") <= now_millis() {
+        if int_field(&row, "expireMillis") <= now_millis() {
             self.forget(lease_id);
             mark_ended(facade, lease_id, ENDED, None, "its time limit passed")?;
             return Err(ended());
@@ -903,7 +903,7 @@ fn fill_statement(row: &mut EntityValue, lease: &Lease) {
     row.set("operation", Value::string(&lease.operation));
     row.set("clusterMemberId", Value::string(&lease.cluster_member));
     row.set("leasePublic", Value::string(hex(lease.public.as_bytes())));
-    row.set("expiresAt", Value::I64(lease.expires_at));
+    row.set("expireMillis", Value::I64(lease.expires_at));
     row.set("serverSignature", Value::string(hex(&lease.signature)));
 }
 
@@ -913,7 +913,7 @@ pub(crate) fn lease_of_row(row: &EntityValue) -> Result<Lease, LibError> {
     let shaped = json!({ "lease": {
         "lease_id": field(row, "leaseId"), "vault_id": field(row, "vaultId"), "key_version": int_field(row, "keyVersion"),
         "items": items, "operation": field(row, "operation"), "cluster_member": field(row, "clusterMemberId"),
-        "expires_at": int_field(row, "expiresAt"), "public": field(row, "leasePublic"),
+        "expires_at": int_field(row, "expireMillis"), "public": field(row, "leasePublic"),
         "signature": field(row, "serverSignature"),
     }});
     moqui_vault::ops::shapes::lease_of(&shaped).map_err(refused)

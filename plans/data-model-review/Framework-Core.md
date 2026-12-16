@@ -175,6 +175,15 @@ fields are four groups, three of which are written by a loop and not by the pers
 | `AppInstanceSeal` | `approverSet`, `bootstrapDate`, `unsealProofKey`, `unsealProofTrust`, `recoverySetId`, `sealBundleDate`, `sealBundleHash`, `unsealKeyPublic`, `unsealKeySignature`, `unsealKeyExpires`, `unsealAddresses` | Sealed-secrets state of the instance. |
 | stays on `AppInstance` | `instanceKindId`, `environmentId`, `clusterId`, `hostPort`, `networkName`, `tlsCertificate`, `databaseName`, `databaseUser`, `desiredStateEnumId` | What a person sets. |
 
+Built (December 15): the three extensions, with the view `AppInstanceDetail` that reads an instance with them
+(`crates/moqui-instance` `common::detail`, `Parts`, `store_detail`); in the move `imageDigest` became `imageHash`,
+`linkKeyFingerprint` `linkKeyHash`, `pairingTokenExpires` `pairingTokenExpireDate`, and `unsealKeyExpires`, which the
+unseal key's signature covers, `unsealKeyExpireMillis`. The SSH fields are on `AppInstancePairing` as the table says.
+A database made before this batch is not converted: the table check adds the new columns and companion tables beside
+the old ones (a moved field's values are left behind, and an `enabled` that was N reads as on through its empty new
+`disabled`), so a development, test or demo database made before it is cleaned and loaded again (R28, [Run-Deploy,
+upgrade steps](../../docs/Run-Deploy.md)). Edge pairs and mail edge nodes upgrade in lockstep with their server.
+
 **Protection by name.** `AppInstance`, `UserLoginKey` and `DeviceCredential` are guarded by their entity names, in
 `sensitive.rs` (`crates/moqui-entity/src/entity`) and `GUARDED_ENTITIES`
 (`crates/moqui-core/src/service/mesh_admin.rs:1646`). A new entity that takes their fields is on neither list, and the
@@ -347,10 +356,10 @@ The proposed set is `attemptCount`, `nextAttemptDate`, `lastAttemptDate`, `lastE
 
 | Entity | Has | Differs |
 |---|---|---|
-| `ServiceOutbox` (new) | `availableDate`, `attemptCount`, `lastAttemptDate`, `lastError` (`text-very-long`), `phase` | `availableDate` is `nextAttemptDate`. No lease: the scheduler pass runs it. |
-| `EdgeQueueItem` (new) | `attemptCount`, `nextAttemptDate`, `lastAttemptDate`, `leaseOwner`, `leaseExpiresDate`, `lastErrorText`, `failedDate`, `waitCount`, `statusEnumId` | `leaseExpiresDate` to `leaseExpireDate`; `lastErrorText` to `lastError`; `statusEnumId` is a lifecycle ([6](#6-fields)). |
+| `ServiceOutbox` (new) | `availableDate`, `attemptCount`, `lastAttemptDate`, `lastError` (`text-very-long`), `phase` | `availableDate` is `nextAttemptDate` (renamed, built). No lease: the scheduler pass runs it. |
+| `EdgeQueueItem` (new) | `attemptCount`, `nextAttemptDate`, `lastAttemptDate`, `leaseOwner`, `leaseExpiresDate`, `lastErrorText`, `failedDate`, `waitCount`, `statusEnumId` | `leaseExpiresDate` to `leaseExpireDate`; `lastErrorText` to `lastError` (both built); `statusEnumId` is a lifecycle ([6](#6-fields)). |
 | `EdgeMailDelivery` (new) | `attemptCount`, `nextAttemptDate`, `lastAttemptDate`, `lastReplyText`, `failedJson`, `sentCount`, `bouncedCount`, `statusEnumId` | No `lastError` (the reply text serves); the status as above. |
-| `TransferBatch`, `TransferItem` (new) | `state`, `lastError`; `result`, `errorMessage`, `attemptCount` | A batch a person runs, not a retried queue: only `errorMessage` to `lastError`, and `state` ([6](#6-fields)). |
+| `TransferBatch`, `TransferItem` (new) | `state`, `lastError`; `result`, `errorMessage`, `attemptCount` | A batch a person runs, not a retried queue: only `errorMessage` to `lastError` (built; the services' rows keep `errorMessage`, as `inputFingerprint` stays their name for the batch's `inputHash`), and `state` ([6](#6-fields)). |
 | `SystemMessage` (legacy) | `failCount`, `lastAttemptDate`, `processedDate`, `statusId`; errors as `SystemMessageError` rows | Legacy names stay. The port added seven fields and Mantle seven more ([7](#7-the-migration-map)). |
 | `DataFeedPending`, `ClusterMessage` | no retry fields | Not queues with tries. |
 
@@ -462,11 +471,11 @@ they become one `[blockScope, sourceKey]` entity is the comms read's.
 | `UserAppCode` | `codeHash`, the key | `expireDate` | `usedDate` | The form to copy. |
 | `EdgePairingCode` | `codeHash`, unique | `expireDate` | `usedDate` | |
 | `ClientPairingCode` | `codeHash`, **no unique index** | `expireDate` | `usedDate` | `attempts` for `attemptCount`. Package `moqui.security`, defined in agent-code, named in no code but a guard list (`mesh_admin.rs`): out with Q6. Moved instead into the framework's `EdgeEntities.xml` (M11, as decided), now with a unique index on `codeHash`. |
-| `RegistrationChallenge` | `tokenHash`, unique | `expiresAt` | `consumedAt` | `expireDate`, `usedDate`. |
-| `SsoHandoff` | `codeHash` and `verifierHash`, **no index** | `expiresAt`, `codeExpiresAt` | `consumedAt` | `expireDate`, `codeExpireDate`, `usedDate`. `state` is OAuth's parameter, not a lifecycle: `oauthState`. Found by `handoffId`. |
-| `DelegatedSession` | `tokenHash`, unique | `expiresAt` | `revokedAt` | `issuedAt` to `createdDate`, `expireDate`, `revokedDate`. |
-| `SignatureReplay` | `replayHash`, the key | `expireStamp`, integer milliseconds | `worked` | `expireDate` unless the integer is deliberate; not checked (`crates/moqui-core/src/service/replay_store.rs`). |
-| `AppInstance` | `pairingTokenHash` | `pairingTokenExpires` | | `pairingTokenExpireDate`. |
+| `RegistrationChallenge` | `tokenHash`, unique | `expiresAt` | `consumedAt` | `expireDate`, `usedDate` (built). |
+| `SsoHandoff` | `codeHash` and `verifierHash`, **no index** | `expiresAt`, `codeExpiresAt` | `consumedAt` | `expireDate`, `codeExpireDate`, `usedDate`. `state` is OAuth's parameter, not a lifecycle: `oauthState` (built; the PASS service keeps its `state` parameter). Found by `handoffId`. |
+| `DelegatedSession` | `tokenHash`, unique | `expiresAt` | `revokedAt` | `issuedAt` to `createdDate`, `expireDate`, `revokedDate`, and `accountStamp` to `credentialHash` (built; `issue#Delegation` still answers `expiresAt`). |
+| `SignatureReplay` | `replayHash`, the key | `expireStamp`, integer milliseconds | `worked` | Built: `expireDate`, a date-time: the hold is not among the bytes of any signature (`crates/moqui-core/src/service/replay_store.rs`). |
+| `AppInstance` | `pairingTokenHash` | `pairingTokenExpires` | | `pairingTokenExpireDate`, on `AppInstancePairing` (built). |
 
 One name for the hash: **`tokenHash`** for a token the server made and a client presents, **`codeHash`** for a code a
 person types; both are in use and say something, so two names, with `*Digest` gone. All are made by
@@ -575,7 +584,7 @@ ids that a merge would need, except `TransferTarget`'s mappings, which name enti
 
 | Entity | Fields | Written by | Proposal |
 |---|---|---|---|
-| `UserLoginKey` (legacy) | `lastUsedDate`, `lastAuthDate`, `strongAuthDate`, `reauthPasswordDate`, added by the port | Each authenticated request or re-authentication | `lastUsedDate` and `lastAuthDate` to a companion `UserLoginKeyUse [loginKey]`: the key row is a credential, and every use rewrites it. `strongAuthDate` and `reauthPasswordDate` stay: they are evidence that a later check relies on (`user/login.rs:2343-2356`), not usage, and change only at a strong sign-in or re-authentication. |
+| `UserLoginKey` (legacy) | `lastUsedDate`, `lastAuthDate`, `strongAuthDate`, `reauthPasswordDate`, added by the port | Each authenticated request or re-authentication | Built: `UserLoginKeyUse [loginKey]` with the view `UserLoginKeyAndUse` for the device list. `lastUsedDate` and `lastAuthDate` to a companion `UserLoginKeyUse [loginKey]`: the key row is a credential, and every use rewrites it. `strongAuthDate` and `reauthPasswordDate` stay: they are evidence that a later check relies on (`user/login.rs:2343-2356`), not usage, and change only at a strong sign-in or re-authentication. |
 | `UserAppPassword`, `DeviceCredential`, `IngestKey`, `Vault` | `lastUsedDate`; `lastSeenDate`, `lastSeenAddress`, `lastSeenAgent`; `lastSeen`; `lastOpenedDate` | Each use | The same: a `*Use` companion keyed by the owner. |
 | `WebPushSubscription` | nine counters and dates (`sentCount`, `ackedCount`, `failedCount`, `failureCount`, `lastPushDate`, ...) | Each push | A companion; the subscription row is the browser's registration. |
 | `ScrapeTarget`, `SyntheticCheck`, `AcmeName`, `ConnectionCheck`, `EdgeClient` | `lastScrapeDate`, `lastStatus`, `lastSamples`, `lastError`; `lastCheckDate`, ...; `lastConnectDate`, `lastAddress`, `lastMemberId` | A loop | `ConnectionCheck` is already the companion of a connection. The monitor's two and `EdgeClient` mix configuration with the last result: companions. |

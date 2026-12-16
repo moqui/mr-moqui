@@ -371,9 +371,9 @@ feature("a failure of no reason of its own is tried again, five tries in all; a 
         const id = as(A, SCHED + "schedule#Message", {chatRoomId: shared.team, body: "<p>flaky</p>", sendDate: clock + 30 * MINUTE}).chatScheduledMessageId
         const noticesBefore = notices(A, "ChatScheduleFailed")
         const tries = []
-        for (let i = 0; i < 4; i++) tries.push(job("fail#ScheduledMessage", {chatScheduledMessageId: id, failText: "deadlock"}).failed)
+        for (let i = 0; i < 4; i++) tries.push(job("fail#ScheduledMessage", {chatScheduledMessageId: id, lastError: "deadlock"}).failed)
         const fourth = scheduled(id)
-        const fifth = job("fail#ScheduledMessage", {chatScheduledMessageId: id, failText: "deadlock"})
+        const fifth = job("fail#ScheduledMessage", {chatScheduledMessageId: id, lastError: "deadlock"})
         const held = as(A, SCHED + "schedule#Message", {chatRoomId: shared.sealed, sendDate: clock + 2 * MINUTE, heldByDeviceId: "DEVA1"}).chatScheduledMessageId
         clock += 3 * MINUTE
         const review = as(A, SCHED + "report#HeldFailure", {chatScheduledMessageId: held, deviceId: "DEVA1", review: true})
@@ -381,7 +381,7 @@ feature("a failure of no reason of its own is tried again, five tries in all; a 
         const reviewed = as(A, SCHED + "claim#HeldMessage", {chatScheduledMessageId: held, deviceId: "DEVA1", atOnce: true})
         const heldTries = []
         for (let i = 0; i < 5; i++) heldTries.push(as(A, SCHED + "report#HeldFailure", {chatScheduledMessageId: held, deviceId: "DEVA1", reasonCode: "encryptFailed",
-            failText: "no session"}).failed)
+            lastError: "no session"}).failed)
         // Send now on a failed held one: not taken again
         const again = as(A, SCHED + "claim#HeldMessage", {chatScheduledMessageId: held, deviceId: "DEVA1", atOnce: true})
         return {tries, fourth, fifth, row: scheduled(id), review, waits, reviewed, heldTries, heldRow: scheduled(held), again,
@@ -391,6 +391,8 @@ feature("a failure of no reason of its own is tried again, five tries in all; a 
         tries.every((failed) => failed === false)
         fourth.statusEnumId == "CsmScheduled"
         fourth.attemptCount == 4
+        fourth.lastError == "deadlock"
+        fourth.lastAttemptDate != null
         fifth.failed == true
         row.statusEnumId == "CsmFailed"
         row.reasonCode == "failed"

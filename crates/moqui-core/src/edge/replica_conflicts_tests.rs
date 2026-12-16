@@ -260,7 +260,7 @@ fn between_two_pairings_the_first_claim_holds() {
             "moqui.edge.EdgeClient",
             &[
                 ("pairedNodeId", node),
-                ("keyFingerprint", "ab"),
+                ("keyHash", "ab"),
                 ("statusId", "EdgeClientActive"),
             ],
         );

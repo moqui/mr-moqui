@@ -1400,7 +1400,7 @@ fn an_account_with_no_password_confirms_by_a_mailed_code() {
             &[
                 ("userId", "oauth.sso"),
                 ("emailAddress", "oauth.sso@example.com"),
-                ("verifiedAt", "1265184000000"),
+                ("verifiedDate", "1265184000000"),
             ],
         );
     }

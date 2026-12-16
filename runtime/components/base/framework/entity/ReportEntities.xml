@@ -65,7 +65,8 @@
         <field name="userId" type="id"/>
         <field name="storedByUserId" type="id"><description>Who last stored the sync; a sync that runs as another user
             runs only while they hold ADMIN_LOGIN_AS (SEC-TLS-109).</description></field>
-        <field name="enabled" type="text-indicator"/>
+        <field name="disabled" type="text-indicator"><description>Y: not pushed or pulled; empty is enabled (the services'
+            enabled, inverted)</description></field>
         <field name="lastPushDate" type="date-time"/>
         <field name="lastPullDate" type="date-time"/>
         <field name="lastError" type="text-long"/>
@@ -175,13 +176,13 @@
         <field name="locale" type="text-short"/>
         <field name="attemptCount" type="number-integer"/>
         <field name="attemptId" type="id-long"/>
-        <field name="attemptDate" type="date-time"/>
+        <field name="lastAttemptDate" type="date-time"/>
         <field name="messageId" type="text-medium"/>
         <relationship type="one" related="moqui.report.ReportOccurrence"/>
         <relationship type="one" related="moqui.security.UserAccount"/>
         <relationship type="one" title="ReportDelivery" related="moqui.basic.StatusItem"/>
         <index name="REPORT_DLV_UNIQUE" unique="true"><index-field name="occurrenceId"/><index-field name="userId"/><index-field name="channel"/></index>
-        <index name="REPORT_DLV_USER"><index-field name="userId"/><index-field name="attemptDate"/></index>
+        <index name="REPORT_DLV_USER"><index-field name="userId"/><index-field name="lastAttemptDate"/></index>
     </entity>
     <entity entity-name="AlertInstance" package="moqui.report" use="transactional" cache="never">
         <field name="definitionId" type="id-long" is-pk="true"/>
@@ -190,7 +191,7 @@
         <field name="stateDate" type="date-time"/>
         <field name="lastEvaluatedDate" type="date-time"/>
         <field name="previouslyFiring" type="text-indicator"/>
-        <field name="labelsJson" type="text-long"/>
+        <field name="labelsJson" type="text-very-long"/>
         <!-- Consecutive successful evaluations without this series; at the rule's pruneAfterMissing (default 10) it is removed.
             Repeat delivery is per notification group, in AlertNotification.lastSentDate. -->
         <field name="missingCount" type="number-integer"/>
@@ -238,11 +239,11 @@
         <field name="reasonCode" type="text-short"/>
         <field name="scopeHash" type="text-medium"/>
         <field name="attemptCount" type="number-integer"/>
-        <field name="attemptDate" type="date-time"/>
+        <field name="lastAttemptDate" type="date-time"/>
         <relationship type="one" related="moqui.report.ReportDefinition"/>
         <relationship type="one" related="moqui.security.UserAccount"/>
         <relationship type="one" title="ReportDelivery" related="moqui.basic.StatusItem"/>
         <index name="ALERT_DLV_UNIQUE" unique="true"><index-field name="definitionId"/><index-field name="channel"/><index-field name="groupId"/><index-field name="userId"/></index>
-        <index name="ALERT_DLV_USER"><index-field name="userId"/><index-field name="attemptDate"/></index>
+        <index name="ALERT_DLV_USER"><index-field name="userId"/><index-field name="lastAttemptDate"/></index>
     </entity>
 </entities>

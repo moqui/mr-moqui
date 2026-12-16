@@ -1605,7 +1605,7 @@ fn one_of_concurrent_admissions_takes_the_room_left() {
     assert_eq!(freed.used.reserved.tokens, 0);
 }
 
-/// A reservation past its `expiresDate` (a node that stopped mid-call) no longer counts, and the next admission
+/// A reservation past its `expireDate` (a node that stopped mid-call) no longer counts, and the next admission
 /// deletes it.
 #[test]
 fn an_expired_reservation_stops_counting() {
@@ -1619,7 +1619,7 @@ fn an_expired_reservation_stops_counting() {
         ("source", Value::string("agent")),
         ("tokens", Value::I64(900)),
         ("createdDate", moqui_core::user::stamp_value(now - 120_000)),
-        ("expiresDate", moqui_core::user::stamp_value(now - 1_000)),
+        ("expireDate", moqui_core::user::stamp_value(now - 1_000)),
     ] {
         stale.set(name, value);
     }

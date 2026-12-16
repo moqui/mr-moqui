@@ -11,9 +11,9 @@ const PERMISSION = 'MONITOR_PRIVATE_NETWORK'
 
 const KINDS = {
     target: { entity: 'moqui.monitor.ScrapeTarget', key: 'targetId',
-        fields: ['url', 'serviceName', 'intervalSeconds', 'timeoutSeconds', 'bearerToken', 'enabled'] },
+        fields: ['url', 'serviceName', 'intervalSeconds', 'timeoutSeconds', 'bearerToken', 'disabled'] },
     check: { entity: 'moqui.monitor.SyntheticCheck', key: 'checkId',
-        fields: ['name', 'url', 'method', 'expectStatus', 'expectBodyContains', 'intervalSeconds', 'timeoutSeconds', 'enabled'] },
+        fields: ['name', 'url', 'method', 'expectStatus', 'expectBodyContains', 'intervalSeconds', 'timeoutSeconds', 'disabled'] },
 }
 
 /** Create or update a target or check. Without MONITOR_PRIVATE_NETWORK, allowPrivateNetwork Y is refused, and so is a
@@ -45,7 +45,6 @@ function store(kind, p) {
     if (existing) {
         ec.service.sync().name('update#' + def.entity).parameters(fields).call()
     } else {
-        if (fields.enabled == null) fields.enabled = 'Y'
         ec.service.sync().name('create#' + def.entity).parameters(fields).call()
     }
     const out = {}

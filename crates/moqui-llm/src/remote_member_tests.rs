@@ -1421,6 +1421,23 @@ fn a_changed_endpoint_stops_its_waiting_wakes_and_no_stored_body_keeps_a_token()
     assert_eq!(delivered.len(), 1);
     assert!(!delivered[0].2.contains(&token), "delivered: no live token kept");
     assert!(delivered[0].2.contains("mrt_[redacted]"), "{}", delivered[0].2);
+    // the retried row's set (M7): the claim counts the attempt and stamps it
+    {
+        let _authz = bed.ctx.disable_authz();
+        let row = bed
+            .facade
+            .find("moqui.agent.AgentPushDelivery")
+            .unwrap()
+            .eq("deliveryId", text(&delivered[0].0))
+            .one()
+            .unwrap()
+            .unwrap();
+        assert_eq!(crate::int_of(&row, "attemptCount"), Some(1));
+        assert!(
+            crate::text_of(&row, "lastAttemptDate").is_some(),
+            "the attempt is stamped"
+        );
+    }
 
     // only an AgentAdmin stores an endpoint
     login("erin");

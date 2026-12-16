@@ -142,7 +142,7 @@ pub(crate) enum PoolChoice {
 pub(crate) fn pool_for(entity: &EntityFacade, run: &EntityValue, job: &EntityValue) -> Result<PoolChoice, Error> {
     let trusted = is_yes(run, "trusted");
     let kind = if trusted { "trusted" } else { "untrusted" };
-    let fits = |pool: &EntityValue| is_yes(pool, "enabled") && is_yes(pool, "trusted") == trusted;
+    let fits = |pool: &EntityValue| super::pool_enabled(pool) && is_yes(pool, "trusted") == trusted;
     if let Some(id) = field(job, "runnerPoolId") {
         return Ok(match super::one(entity, RUNNER_POOL, "runnerPoolId", &id)? {
             Some(pool) if fits(&pool) => PoolChoice::Pool(Box::new(pool)),
@@ -393,7 +393,7 @@ fn pairs(value: &serde_json::Value) -> Vec<(String, String)> {
 pub fn run_spec(job: &EntityValue, pool: &EntityValue, server_url: &str, job_token: &str) -> RunSpec {
     let job_run_id = field(job, "jobRunId").unwrap_or_default();
     let spec: serde_json::Value =
-        serde_json::from_str(&field(job, "jobSpec").unwrap_or_default()).unwrap_or(serde_json::Value::Null);
+        serde_json::from_str(&field(job, "jobSpecJson").unwrap_or_default()).unwrap_or(serde_json::Value::Null);
     let command = Some(super::setting("runner-command"))
         .filter(|command| !command.is_empty())
         .unwrap_or_else(|| "moqui ci-run".to_string());
@@ -552,7 +552,7 @@ pub(crate) struct Claimed {
 /// The images a job runs: its own and its service containers'.
 fn images_of(job: &EntityValue) -> Vec<String> {
     let spec: serde_json::Value =
-        serde_json::from_str(&field(job, "jobSpec").unwrap_or_default()).unwrap_or(serde_json::Value::Null);
+        serde_json::from_str(&field(job, "jobSpecJson").unwrap_or_default()).unwrap_or(serde_json::Value::Null);
     let services = spec["services"].as_array().into_iter().flatten();
     std::iter::once(field(job, "image").unwrap_or_default())
         .chain(services.filter_map(|service| service["image"].as_str().map(str::to_string)))
@@ -1231,12 +1231,12 @@ pub fn retry_job(entity: &EntityFacade, job_run_id: &str) -> Result<String, Erro
         "poolName",
         "runnerPoolId",
         "image",
-        "jobSpec",
+        "jobSpecJson",
     ] {
         next.set(name, super::field_value(&job, name));
     }
     let spec: serde_json::Value =
-        serde_json::from_str(&field(&job, "jobSpec").unwrap_or_default()).unwrap_or(serde_json::Value::Null);
+        serde_json::from_str(&field(&job, "jobSpecJson").unwrap_or_default()).unwrap_or(serde_json::Value::Null);
     next.set(
         "timeoutMinutes",
         spec["timeoutMinutes"]

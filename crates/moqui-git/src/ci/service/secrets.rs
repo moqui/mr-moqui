@@ -101,9 +101,26 @@ fn find_ci_secrets(parameters: &Parameters, facade: &EntityFacade) -> Out {
         .iter()
         .filter_map(|row| Some((field(row, "environmentId")?, field(row, "name")?)))
         .collect();
-    let secrets: Vec<Value> = scoped(facade, CI_SECRET, &scope)?
-        .order_by("name", false)
-        .list()?
+    let rows = scoped(facade, CI_SECRET, &scope)?.order_by("name", false).list()?;
+    // the last use of each is its GitCiSecretUse row
+    let ids: Vec<String> = rows.iter().filter_map(|row| field(row, "secretId")).collect();
+    let mut used: BTreeMap<String, Value> = BTreeMap::new();
+    for chunk in ids.chunks(500) {
+        for row in facade
+            .find(crate::ci::CI_SECRET_USE)?
+            .condition(moqui_core::entity::Condition::is_in(
+                "secretId",
+                chunk.iter().map(Value::string).collect(),
+            ))
+            .list()?
+            .iter()
+        {
+            if let Some(id) = field(row, "secretId") {
+                used.insert(id, field_value(row, "lastUsedDate"));
+            }
+        }
+    }
+    let secrets: Vec<Value> = rows
         .iter()
         .map(|secret| {
             let copy = |name: &'static str| (name, field_value(secret, name));
@@ -118,7 +135,12 @@ fn find_ci_secrets(parameters: &Parameters, facade: &EntityFacade) -> Out {
                 ),
                 copy("createdByUserId"),
                 copy("createdDate"),
-                copy("lastUsedDate"),
+                (
+                    "lastUsedDate",
+                    field(secret, "secretId")
+                        .and_then(|id| used.get(&id).cloned())
+                        .unwrap_or(Value::Null),
+                ),
             ])
         })
         .collect();
@@ -248,8 +270,14 @@ fn delete_ci_secret(parameters: &Parameters, facade: &EntityFacade) -> Out {
     };
     let _rows = crate::rows_guard();
     let deleted = scoped(facade, CI_SECRET, &scope)?
-        .eq("secretId", Value::string(id))
+        .eq("secretId", Value::string(&id))
         .delete_all()?;
+    if deleted > 0 {
+        facade
+            .find(crate::ci::CI_SECRET_USE)?
+            .eq("secretId", Value::string(&id))
+            .delete_all()?;
+    }
     Ok(out([("deleted", Value::Bool(deleted > 0))]))
 }
 
@@ -296,7 +324,8 @@ fn find_ci_environments(parameters: &Parameters, facade: &EntityFacade) -> Out {
                 copy("dataTypes"),
                 copy("requiredPipeline"),
                 ("approvalRequired", Value::Bool(is_yes(row, "approvalRequired"))),
-                copy("approverGroupId"),
+                // the interface's name for the row's approverUserGroupId
+                ("approverGroupId", field_value(row, "approverUserGroupId")),
                 copy("allowedRefs"),
                 copy("instanceEnvironmentId"),
                 copy("vaultId"),
@@ -359,7 +388,7 @@ fn store_ci_environment(parameters: &Parameters, facade: &EntityFacade) -> Out {
             field(row, "allowedRefs").unwrap_or_default(),
             is_yes(row, "approvalRequired"),
             field(row, "targetUrl"),
-            field(row, "approverGroupId"),
+            field(row, "approverUserGroupId"),
             field(row, "vaultId"),
         )
     });
@@ -382,7 +411,7 @@ fn store_ci_environment(parameters: &Parameters, facade: &EntityFacade) -> Out {
     // an approver group absent, empty or null on a change keeps the stored one: a caller that has no groups (Smithy sends
     // null on every save) does not clear one set elsewhere, nor clear the secrets with it (SEC-GIT-91)
     if let Some(group) = text(parameters, "approverGroupId") {
-        row.set("approverGroupId", Value::string(group));
+        row.set("approverUserGroupId", Value::string(group));
     }
     // the target and the clone URL are checked when stored, and again when a deployment calls the target
     for field_name in ["targetUrl", "cloneUrl"] {
@@ -398,7 +427,7 @@ fn store_ci_environment(parameters: &Parameters, facade: &EntityFacade) -> Out {
             }
         }
     }
-    if let Some(group) = field(&row, "approverGroupId") {
+    if let Some(group) = field(&row, "approverUserGroupId") {
         let known = facade
             .find("moqui.security.UserGroup")?
             .eq("userGroupId", Value::string(&group))
@@ -480,7 +509,7 @@ fn store_ci_environment(parameters: &Parameters, facade: &EntityFacade) -> Out {
         let widened = refs_now.split_whitespace().any(|pattern| !named.contains(&pattern));
         let relaxed = *approval_before && !is_yes(&row, "approvalRequired");
         // who may approve a run that is given them changed: another group widens it as well
-        let approvers = is_yes(&row, "approvalRequired") && field(&row, "approverGroupId") != *approvers_before;
+        let approvers = is_yes(&row, "approvalRequired") && field(&row, "approverUserGroupId") != *approvers_before;
         if widened || relaxed || approvers {
             let id = field(&row, "environmentId").unwrap_or_default();
             let emptied = facade

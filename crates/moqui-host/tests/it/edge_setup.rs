@@ -813,7 +813,7 @@ fn sip_area(local: &Gate, edge: &Gate, sip_address: &str) {
                 ("providerProfileEnumId", Value::string("VppPlainLan")),
                 ("username", Value::string("acct")),
                 ("password", Value::string("pw-of-acct")),
-                ("registerFlag", Value::string("N")),
+                ("isRegister", Value::string("N")),
             ],
         )["voiceTrunkId"],
     );
@@ -1101,7 +1101,7 @@ fn a_local_node_is_attached_from_the_wizard() {
         "moqui.edge.EdgeClient",
         &[
             ("pairedNodeId", OTHER),
-            ("keyFingerprint", &"0".repeat(64)),
+            ("keyHash", &"0".repeat(64)),
             ("statusId", "EdgeClientActive"),
         ],
     );

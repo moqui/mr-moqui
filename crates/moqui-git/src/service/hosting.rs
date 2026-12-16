@@ -41,6 +41,7 @@ use crate::{rows_guard, GitProvider, GIT_REPOSITORY};
 
 const GIT_COMMIT_STATUS: &str = "moqui.resource.GitCommitStatus";
 const GIT_WEBHOOK: &str = "moqui.resource.GitWebhook";
+pub(crate) const GIT_WEBHOOK_STATE: &str = "moqui.resource.GitWebhookState";
 const GIT_MERGE_REQUEST: &str = "moqui.resource.GitMergeRequest";
 const GIT_MERGE_REQUEST_REVIEWER: &str = "moqui.resource.GitMergeRequestReviewer";
 const SYSTEM_MESSAGE: &str = "moqui.service.message.SystemMessage";
@@ -302,6 +303,10 @@ fn find_repositories(parameters: &Parameters, facade: &EntityFacade) -> Out {
             *open.entry(field(row, "repositoryId").unwrap_or_default()).or_default() += 1;
         }
     }
+    // the head and the last change are the repositories' state rows (GitRepositoryState)
+    let shown_ids: Vec<String> = shown.iter().filter_map(|row| field(row, "repositoryId")).collect();
+    let states = crate::repository_states(facade, &shown_ids)?;
+    let state_value = |id: &str, name: &str| states.get(id).map_or(Value::Null, |state| field_value(state, name));
     let list: Vec<Value> = shown
         .iter()
         .map(|row| {
@@ -318,8 +323,8 @@ fn find_repositories(parameters: &Parameters, facade: &EntityFacade) -> Out {
                     "branch",
                     Value::string(field(row, "branch").unwrap_or_else(|| "main".into())),
                 ),
-                ("headCommitId", field_value(row, "headCommitId")),
-                ("lastUpdateDate", field_value(row, "lastUpdateDate")),
+                ("headCommitId", state_value(&id, "headCommitId")),
+                ("lastUpdateDate", state_value(&id, "lastUpdateDate")),
                 ("archivedDate", field_value(row, "archivedDate")),
                 ("defaultMergeMethodEnumId", field_value(row, "defaultMergeMethodEnumId")),
                 ("remoteUrl", shown_remote_url(row, &id)),
@@ -499,9 +504,10 @@ fn find_updates(parameters: &Parameters, facade: &EntityFacade) -> Out {
                 ("updateDate", field_value(row, "updateDate")),
                 ("ecaStatus", field_value(row, "ecaStatus")),
                 (
+                    // the interface's name for the row's lastError
                     "ecaError",
                     if whole {
-                        field_value(row, "ecaError")
+                        field_value(row, "lastError")
                     } else {
                         Value::Null
                     },
@@ -1458,7 +1464,10 @@ fn webhooks_for(facade: &EntityFacade, id: &str, event: &str) -> Result<Vec<Enti
     Ok(facade
         .find(GIT_WEBHOOK)?
         .eq("repositoryId", Value::string(id))
-        .eq("active", Value::string("Y"))
+        .condition(Condition::or(vec![
+            Condition::is_null("disabled"),
+            Condition::not_equals("disabled", Value::string("Y")),
+        ]))
         .list()?
         .iter()
         .filter(|row| {
@@ -1839,22 +1848,23 @@ fn deliver(url: &str, event: &str, delivery: &str, secret: Option<&str>, body: &
     }
 }
 
-/// The outcome of an attempt on the webhook's row, in a transaction of its own: a failed delivery rolls its send back.
+/// The outcome of an attempt on the webhook's state (`GitWebhookState`, not the webhook's own row), in a transaction
+/// of its own: a failed delivery rolls its send back.
 fn record_attempt(facade: &EntityFacade, webhook_id: &str, status: &str) {
     let _rows = rows_guard();
     let outcome = (|| -> Result<(), LibError> {
-        facade
-            .transactions_for(GIT_WEBHOOK)?
-            .run(moqui_core::transaction::TransactionAttribute::ForceNew, None, || {
-                facade
-                    .find(GIT_WEBHOOK)?
-                    .eq("webhookId", Value::string(webhook_id))
-                    .update_all([
-                        ("lastDeliveryDate".to_string(), moqui_core::user::now_value()),
-                        ("lastDeliveryStatus".to_string(), Value::string(status)),
-                    ])?;
+        facade.transactions_for(GIT_WEBHOOK_STATE)?.run(
+            moqui_core::transaction::TransactionAttribute::ForceNew,
+            None,
+            || {
+                let mut state = EntityValue::make(facade, GIT_WEBHOOK_STATE)?;
+                state.set("webhookId", Value::string(webhook_id));
+                state.set("lastDeliveryDate", moqui_core::user::now_value());
+                state.set("lastDeliveryStatus", Value::string(status));
+                state.create_or_update(facade)?;
                 Ok(())
-            })
+            },
+        )
     })();
     if let Err(err) = outcome {
         tracing::error!(webhook = webhook_id, "webhook delivery not recorded: {err}");
@@ -1975,7 +1985,7 @@ fn test_webhook(parameters: &Parameters, facade: &EntityFacade) -> Out {
         let status = match delivery.as_ref().and_then(|row| field(row, "remoteMessageId")) {
             Some(remote) => Some(remote),
             None => facade
-                .find(GIT_WEBHOOK)?
+                .find(GIT_WEBHOOK_STATE)?
                 .eq("webhookId", Value::string(&webhook_id))
                 .one()?
                 .and_then(|row| field(&row, "lastDeliveryStatus")),

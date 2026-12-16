@@ -95,7 +95,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="statusMessage" type="text-long"/>
         <field name="exitCode" type="number-integer"/>
         <field name="timeoutMinutes" type="number-integer"/>
-        <field name="jobSpec" type="text-very-long"><description>The job as planned, JSON: what the runner is given</description></field>
+        <field name="jobSpecJson" type="text-very-long"><description>The job as planned, JSON: what the runner is given</description></field>
         <field name="instanceHostId" type="id"/>
         <field name="instanceRef" type="text-medium"><description>The container's id on the host</description></field>
         <field name="tokenHash" type="text-medium"><description>The SHA-256 of the job token. Kept when the job ends, so a late call with it is answered 410 Gone; only the token of a running job within tokenExpireDate is taken</description></field>
@@ -159,7 +159,8 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="path" type="text-medium"/>
         <field name="blobId" type="id-long"/>
         <field name="sizeBytes" type="number-integer"/>
-        <field name="sha256" type="id-long"/>
+        <field name="contentHash" type="id-long"><description>The SHA-256 of the file's bytes, lowercase hex (the
+            blob's id); the artifact API answers it as sha256</description></field>
         <field name="cacheKey" type="text-medium"><description>A cache's key, hashes and matrix values expanded</description></field>
         <field name="protectedRef" type="text-indicator"><description>A cache written by a run for a protected ref:
             such a run reads only these, an untrusted run never these, and another trusted run both</description></field>
@@ -203,11 +204,20 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="environmentId" type="id"/>
         <field name="createdByUserId" type="id"/>
         <field name="createdDate" type="date-time"/>
-        <field name="lastUsedDate" type="date-time"/>
+        <!-- lastUsedDate is GitCiSecretUse's: giving the secret to a job does not rewrite the row that holds its
+            encrypted value (plans/Data-Model-Review.md D4) -->
         <relationship type="one-nofk" related="moqui.resource.GitRepository"/>
         <relationship type="one-nofk" related="moqui.resource.GitCiEnvironment"/>
         <index name="GIT_CI_SECRET_REPO"><index-field name="repositoryId"/><index-field name="name"/></index>
         <index name="GIT_CI_SECRET_OWNER"><index-field name="ownerId"/><index-field name="name"/></index>
+    </entity>
+    <entity entity-name="GitCiSecretUse" package="moqui.resource" use="nontransactional" cache="never">
+        <description>When a secret was last given to a job (crates/moqui-git/src/ci/trust.rs), apart from the secret's
+            own row so a use does not rewrite it (plans/Data-Model-Review.md D4). Deleted with the secret.</description>
+        <field name="secretId" type="id" is-pk="true"/>
+        <field name="lastUsedDate" type="date-time"/>
+        <!-- no foreign key: a secret is deleted with its repository, which removes this row first -->
+        <relationship type="one-nofk" related="moqui.resource.GitCiSecret"/>
     </entity>
     <entity entity-name="GitCiEnvironment" package="moqui.resource" use="nontransactional" cache="never">
         <description>A place a repository deploys to, which scopes secrets. For deployments (plans/Dogfood.md §8.6,
@@ -236,7 +246,7 @@ along with this software (see the LICENSE.md file). If not, see
             pass for a commit before it deploys</description></field>
         <field name="approvalRequired" type="text-indicator"><description>Y: its secrets go only to a run someone
             approved, and a deployment waits for an approver once its pipeline passed</description></field>
-        <field name="approverGroupId" type="id"><description>The user group whose members approve; a maintainer of
+        <field name="approverUserGroupId" type="id"><description>The user group whose members approve (the services' approverGroupId); a maintainer of
             the repository (the delete right) when empty. Never the requester.</description></field>
         <field name="allowedRefs" type="text-medium"><description>Branch patterns (* is any run of characters; one
             that starts with refs/ is a full ref) whose runs get its secrets besides those of protected refs, and
@@ -248,7 +258,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="lastDeployDate" type="date-time"/>
         <relationship type="one-nofk" related="moqui.resource.GitRepository"/>
         <relationship type="one-nofk" title="Approver" related="moqui.security.UserGroup">
-            <key-map field-name="approverGroupId" related="userGroupId"/></relationship>
+            <key-map field-name="approverUserGroupId" related="userGroupId"/></relationship>
         <index name="GIT_CI_ENV_NAME"><index-field name="repositoryId"/><index-field name="name"/></index>
     </entity>
     <entity entity-name="GitRunnerPool" package="moqui.resource" use="nontransactional" cache="never">
@@ -263,7 +273,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="poolKind" type="text-short"><description>container or registered</description></field>
         <field name="trusted" type="text-indicator"><description>Y: takes trusted runs only. N: takes untrusted runs,
             and only those.</description></field>
-        <field name="enabled" type="text-indicator"/>
+        <field name="disabled" type="text-indicator"><description>Y: takes no jobs; empty is enabled (the services' enabled, inverted)</description></field>
         <field name="maxConcurrent" type="number-integer"><description>Jobs running at once; 1 when empty</description></field>
         <field name="allowedImages" type="text-long"><description>Image patterns (* is any run of characters),
             separated by spaces or lines. A job whose image none matches is an error. Empty allows none.</description></field>

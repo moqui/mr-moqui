@@ -1073,7 +1073,7 @@ fn make_outbox_available(facade: &EntityFacade) {
         .find(super::super::outbox::OUTBOX)
         .unwrap()
         .disable_authz()
-        .update_all([("availableDate".to_string(), stamp_ago(1_000))])
+        .update_all([("nextAttemptDate".to_string(), stamp_ago(1_000))])
         .unwrap();
 }
 

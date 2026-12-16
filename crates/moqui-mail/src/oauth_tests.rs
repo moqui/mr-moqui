@@ -872,7 +872,12 @@ fn refresh_once_at_a_time_and_a_revoked_sign_in_marks_only_its_account() {
     let out = call("sync#EmailAccount", &[("emailAccountId", text(&account_id))]);
     assert_eq!(out_text(&out, "outcome"), "authFailed", "{out:?}");
     assert!(errors().contains("sign in again"));
-    let account = one(&facade, ACCOUNT, "emailAccountId", &account_id);
+    let account = one(
+        &facade,
+        "moqui.basic.email.EmailAccountAndSync",
+        "emailAccountId",
+        &account_id,
+    );
     assert_eq!(field(&account, "statusId"), "EasAuthFailed");
     assert!(
         field(&account, "lastSyncError").contains("sign in again"),
@@ -978,7 +983,7 @@ fn the_access_token_is_stored_for_the_other_servers_of_a_cluster() {
     let row = one(&facade, TOKEN, "emailServerId", &server_id);
     assert_eq!(field(&row, "accessToken"), renewed);
     let digest = moqui_lib::codec::hex_encode(&<sha2::Sha256 as sha2::Digest>::digest(rotated.as_bytes())[..16]);
-    assert_eq!(field(&row, "refreshTokenDigest"), digest);
+    assert_eq!(field(&row, "refreshTokenHash"), digest);
     // another server uses it with the rotated refresh token, and no refresh
     super::oauth::forget_local(&server_id);
     assert_eq!(super::oauth::access_token(&facade, &server_id, None).unwrap(), renewed);
@@ -1476,7 +1481,12 @@ fn remove_sign_out_and_a_password_revoke_the_sign_in() {
     assert_eq!(out.get("revoked"), Some(&Value::Bool(true)));
     assert!(lock(&fake.state).revoked.contains(&third_refresh));
     assert_eq!(refresh_of(&third), "");
-    let account = one(&facade, ACCOUNT, "emailAccountId", &third);
+    let account = one(
+        &facade,
+        "moqui.basic.email.EmailAccountAndSync",
+        "emailAccountId",
+        &third,
+    );
     assert_eq!(field(&account, "statusId"), "EasAuthFailed");
     assert!(field(&account, "lastSyncError").contains("Signed out"));
     let status = ok("get#OAuthStatus", &[("emailAccountId", text(&third))]);
