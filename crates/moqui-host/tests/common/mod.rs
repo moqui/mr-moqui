@@ -699,6 +699,12 @@ fn copy_dir(from: &Path, to: &Path) {
     assert!(status.success(), "cp {} {}", from.display(), to.display());
 }
 
+/// Build the template now if it is missing. A test that logs before its gate starts calls this first: the load of a
+/// template runs a server of its own in this process, whose search would take the lines waiting for the gate's.
+pub fn build_missing_template() {
+    template();
+}
+
 fn template() -> &'static Template {
     test_crypt_pass();
     static TEMPLATE: std::sync::OnceLock<Template> = std::sync::OnceLock::new();

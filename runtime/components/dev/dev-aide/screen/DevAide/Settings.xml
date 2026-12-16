@@ -201,14 +201,6 @@ along with this software (see the LICENSE.md file). If not, see
             </box-body></container-box>
         </widgets></section>
 
-        <container-box id="DevAideAgentContainerBox"><box-header title="Container for agents"/><box-body>
-            <label type="p" text="An agent's specs and commands run in a container on this machine, on a copy of the checkout with its session's worktree in it and with no network."/>
-            <label type="p" text="${agentContainer.available
-                ? 'On, with ' + agentContainer.engine + ': ' + agentContainer.image + (agentContainer.browser ? ', browser specs too' : ', without a Chromium for browser specs')
-                : 'Not now. ' + (agentContainer.reason || '')}"/>
-            <link url="checkAgentContainer" text="Check the image" link-type="hidden-form"/>
-        </box-body></container-box>
-
         <section name="AgentModelsSection" condition="agentAdmin"><widgets>
             <container-box id="DevAideAgentModelsBox"><box-header title="Dev Assist's models"/><box-body>
                 <label type="p" text="Each agent's model is the one bound to its feature. A worker agent whose feature is bound to none has the model of its own tier when it names one, else that of the agent that calls it."/>
@@ -216,6 +208,14 @@ along with this software (see the LICENSE.md file). If not, see
                 <link url="/qapps/system/Llm/Agents/AgentDetail?agentId=dev" url-type="plain" text="Dev Assist" icon="sym_o_smart_toy"/>
             </box-body></container-box>
         </widgets></section>
+
+        <container-box id="DevAideAgentContainerBox"><box-header title="Container for agents"/><box-body>
+            <label type="p" text="An agent's specs and commands run in a container on this machine, on a copy of the checkout with its session's worktree in it and with no network."/>
+            <label type="p" text="${agentContainer.available
+                ? 'On, with ' + agentContainer.engine + ': ' + agentContainer.image + (agentContainer.browser ? ', browser specs too' : ', without a Chromium for browser specs')
+                : 'Not now. ' + (agentContainer.reason || '')}"/>
+            <link url="checkAgentContainer" text="Check the image" link-type="hidden-form"/>
+        </box-body></container-box>
 
         <container-box id="DevAideTaskAppsBox"><box-header title="Task apps"/><box-body>
             <label type="p" text="The apps a task opens in (Tasks › Open in), beside IronStone Projects and MarbleERP and those a group server offers. Each path is a page on this server, from one /, with {projectId} or {taskId} where the task's goes."/>

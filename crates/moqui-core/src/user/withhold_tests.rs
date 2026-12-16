@@ -1012,3 +1012,25 @@ fn an_authorization_service_runs_once_for_a_narrowed_frame() {
     let calls = world.facade.find("moqui.test.TestEntity").unwrap().count().unwrap();
     assert_eq!(calls, 1, "the service ran once");
 }
+
+/// `ec.user.isPermissionWithheld(id)`: whether the session's user turned the permission off for agents in this
+/// narrowed session (`permission_withheld` for the session's user), so a screen can say why it hides an action the user
+/// holds. False outside a narrowing, for a permission not withheld, and for one that restricts, which is never withheld.
+#[test]
+fn the_script_reads_whether_the_sessions_user_withheld_a_permission() {
+    let world = world();
+    let _entered = world.context.enter();
+    session::set_user("nobody", "nobody");
+    let withheld = |id: &str| crate::script::eval_value(&format!("ec.user.isPermissionWithheld('{id}')")).unwrap();
+    assert_eq!(withheld("W_PERM"), Value::Bool(false), "no narrowing");
+    set_withheld(Some(perms(&["W_PERM", super::super::EXTERNAL_USER])));
+    assert_eq!(withheld("W_PERM"), Value::Bool(true));
+    assert_eq!(withheld("OTHER_PERM"), Value::Bool(false));
+    assert_eq!(
+        withheld(super::super::EXTERNAL_USER),
+        Value::Bool(false),
+        "a permission that restricts"
+    );
+    set_withheld(None);
+    assert_eq!(withheld("W_PERM"), Value::Bool(false));
+}

@@ -1435,12 +1435,18 @@ fn the_report_names_what_a_browser_cannot_do_and_what_the_form_request_repeats()
     // always-actions and pre-actions with side effects, which the form request repeats
     assert!(has("side-effect", "always-actions/message"), "{text}");
     assert!(has("side-effect", "pre-actions/entity-make-value"), "{text}");
-    // a service call that writes is one; a get, find or setup service (or one declared read-only) only reads
+    // a service call that writes is one, and a setup service may write (Big-Reviews1 B1-8); a get, find or search
+    // service (or one declared read-only) only reads, as Assist's reads take it (`service::define::reads_only`)
     assert!(
         has("side-effect", "service-call moqui.test.WriteServices.update#Counts"),
         "{text}"
     );
+    assert!(
+        has("side-effect", "service-call moqui.test.WriteServices.setup#Counts"),
+        "{text}"
+    );
     assert!(!has("side-effect", "get#Counts"), "{text}");
+    assert!(!has("side-effect", "search#Counts"), "{text}");
     // the list of a form-list in a section-iterate and a label that reads its page keys
     assert!(has("form-list-key", "iterates enumList"), "{text}");
     assert!(has("form-list-key", "enumListCount"), "{text}");
