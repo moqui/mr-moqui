@@ -158,7 +158,8 @@ proofs pass, with one spec setup (mr-pass MarketingPages) failing in the full ru
 Marketing fixture's organization, so the fixture skipped its site; the merge spec's ids are now `PMRG_`. Regression time
 against the budgets: mr-mantle 891.8 s of 863, mr-boss 452.1 s of 446, mr-pass 26.9 s of 24, framework 40.6 s of 34,
 basic-comms 11.9 s of 11, tools 12.4 s of 9, webroot 77.4 s of 73, framework client 7.4 s of 6, mr-boss client 105.3 s
-of 105; each within 1.5 times its budget, none raised.
+of 105; each within 1.5 times its budget, and each raised with the user's agreement to the higher of the day's
+two runs, rounded up.
 
 ## 1. Where the model is
 
