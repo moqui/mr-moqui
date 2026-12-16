@@ -51,7 +51,7 @@ fn the_chunks_an_ended_job_left_become_its_log() {
             &fixture,
             JOB_RUN,
             &[
-                ("jobRunId", s(job)),
+                ("gitJobRunId", s(job)),
                 ("pipelineRunId", s("R1")),
                 ("repositoryId", s("app")),
                 ("jobName", s(job)),
@@ -66,7 +66,7 @@ fn the_chunks_an_ended_job_left_become_its_log() {
             &fixture,
             LOG_CHUNK,
             &[
-                ("jobRunId", s(job)),
+                ("gitJobRunId", s(job)),
                 ("chunkSeq", Value::I64(1)),
                 ("stepSeq", Value::I64(1)),
                 ("byteOffset", Value::I64(0)),
@@ -82,7 +82,7 @@ fn the_chunks_an_ended_job_left_become_its_log() {
             .entity
             .find(JOB_RUN)
             .unwrap()
-            .eq("jobRunId", s(id))
+            .eq("gitJobRunId", s(id))
             .one()
             .unwrap()
             .unwrap()
@@ -92,7 +92,7 @@ fn the_chunks_an_ended_job_left_become_its_log() {
             .entity
             .find(LOG_CHUNK)
             .unwrap()
-            .eq("jobRunId", s(id))
+            .eq("gitJobRunId", s(id))
             .list()
             .unwrap()
             .len()
