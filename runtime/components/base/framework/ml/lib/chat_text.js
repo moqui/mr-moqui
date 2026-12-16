@@ -113,10 +113,14 @@ function neutral_message(model, m, all) {
     if (m.role !== "assistant" || all) return neutral(model, m)
     const out = {}
     if (Array.isArray(m.tool_calls)) out.tool_calls = neutral(model, m.tool_calls)
+    const bare = text =>
+        model.media.reduce((t, token) => t.replaceAll(token, token.slice(0, 1) + "‌" + token.slice(1)), text)
+    // a part's text, where the content is a list of them
+    const bare_part = p => (p && typeof p.text === "string" ? Object.assign({}, p, {text: bare(p.text)}) : p)
     for (const part of model.media ? ["content", "reasoning_content"] : []) {
-        if (typeof m[part] !== "string") continue
-        const text = model.media.reduce((t, token) => t.replaceAll(token, token.slice(0, 1) + "‌" + token.slice(1)), m[part])
-        if (text !== m[part]) out[part] = text
+        const said = m[part]
+        if (typeof said === "string") out[part] = bare(said)
+        else if (Array.isArray(said)) out[part] = said.map(p => (typeof p === "string" ? bare(p) : bare_part(p)))
     }
     return Object.keys(out).length ? Object.assign({}, m, out) : m
 }

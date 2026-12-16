@@ -794,10 +794,16 @@ fn arguments(
             options: own,
             images,
         } => {
-            let options = opts(cx, own.clone())?;
+            // checked here for every caller: the helper's API, the protocol and this process
+            moqui_ml_proto::image::check(images.iter().map(Vec::len))?;
+            moqui_ml_proto::image::check_parts(messages, images.len())?;
+            let mut own = own.clone();
+            if let Some(own) = own.as_object_mut() {
+                // the images are the request's files alone, never what its options say
+                own.remove("images");
+            }
+            let options = opts(cx, own)?;
             if !images.is_empty() {
-                // checked again here, for a caller in this process
-                moqui_ml_proto::image::check(images.iter().map(Vec::len))?;
                 set_files(cx, &options, "images", images)?;
             }
             vec![model, json_to_js(cx, messages)?, options]

@@ -773,6 +773,7 @@ function context(tokens, pending, queue) {
             return parts < 0 ? c.tokens.length : parts
         },
         run() { if (c.pending !== null) c.tokens.push(c.pending); c.pending = null },
+        check() {},
         prefill(ids) { c.run(); c.tokens.push(...ids); c.made = 0 },
         next(end) {
             c.run()
@@ -795,7 +796,7 @@ ec.ml.Qwen4 = function (body) {
     const sd = ec.ml.load(body)
     const end = sd.meta("tokenizer.ggml.eos_token_id")
     return {
-        mtp: false, plan: "fake", contexts: 1, image_token: null,
+        mtp: false, plan: "fake", contexts: 1, image_token: null, is_image: () => false,
         tokenizer: () => ec.ml.tokenizer(sd),
         meta: name => sd.meta(name),
         context: () => context([], null),

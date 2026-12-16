@@ -47,7 +47,7 @@
 use super::model::{MixerState, Qwen4, Qwen4State, Seq};
 use super::mtp::{DraftStats, MtpSeq, MtpState};
 use super::positions::{common_prefix, HeldImage};
-use super::vision::{check_spans, ImageSpan};
+use super::vision::{check_held, check_spans, ImageSpan};
 use crate::error::{Error, OpContext, Result};
 use crate::ops::sample::{
     draw_sparse, penalized, sparse_probabilities, sparse_probabilities_of, speculate, SampleOptions, Sampler,
@@ -56,6 +56,10 @@ use crate::tensor::{DType, Tensor};
 
 const OP: &str = "qwen4.context";
 
+/// Why a model takes no images at all.
+pub const NO_IMAGES: &str = "the model's file has no image token or no sections for an image's positions, so it reads \
+                             text only";
+
 #[path = "park.rs"]
 mod park;
 pub use park::Parked;
@@ -63,7 +67,8 @@ pub use park::Parked;
 /// The most tokens the block drafts a step.
 pub const MAX_DRAFTS: usize = 8;
 
-/// The unread pairs past which a run of single steps has the block read them.
+/// The unread pairs past which a run of single steps has the block read them, before the next pending token's is added:
+/// that one stays unread, so that it can be dropped ([`Context::drop_pending`]).
 const PAIRS_HELD: usize = 64;
 
 /// The most candidates a row's top-k on the device gives (the top-k and the tokens the penalties count); past them the
@@ -194,7 +199,7 @@ impl Context {
         match self.image_token {
             Some(image) => check_spans(tokens, images, image)?,
             None if images.is_empty() => {}
-            None => return Err(Error::op(OP, &[], "the model's file names no image token")),
+            None => return Err(Error::op(OP, &[], NO_IMAGES)),
         }
         // said here, not by a step that runs others' tokens too
         for image in images {
@@ -218,6 +223,16 @@ impl Context {
     pub fn drop_queued(&mut self) {
         self.queued.clear();
         self.queued_images.clear();
+    }
+
+    /// What [`Self::queue_images`] would refuse of a whole prompt, its images by their names: for a caller that queues
+    /// it in pieces, before the first.
+    pub fn check_prompt(&self, tokens: &[u32], images: &[HeldImage]) -> Result<()> {
+        match self.image_token {
+            Some(image) => check_held(tokens, images, image),
+            None if images.is_empty() => Ok(()),
+            None => Err(Error::op(OP, &[], NO_IMAGES)),
+        }
     }
 
     /// Refuses to go on from inside an image whose rest is not queued.
@@ -421,6 +436,9 @@ impl Context {
 
     /// `token` decided after the last token run: its pair taken, it pending.
     fn decide(&mut self, model: &Qwen4, token: u32) -> Result<()> {
+        if self.pend_t.len() >= PAIRS_HELD {
+            self.read_pairs(model, &[])?;
+        }
         if self.mtp.is_some() {
             self.pend_h.push(self.before(model)?);
             self.pend_t.push(token);
@@ -428,9 +446,6 @@ impl Context {
         self.pending = Some(token);
         self.logits = None;
         self.generated.push(token);
-        if self.pend_t.len() >= PAIRS_HELD {
-            self.read_pairs(model, &[])?;
-        }
         Ok(())
     }
 
@@ -893,3 +908,7 @@ fn argmax_rows(logits: &Tensor) -> Result<Vec<u32>> {
     }
     (|| c.argmax(candle_core::D::Minus1)?.to_vec1::<u32>())().map_err(fail)
 }
+
+#[cfg(test)]
+#[path = "context_tests.rs"]
+mod tests;

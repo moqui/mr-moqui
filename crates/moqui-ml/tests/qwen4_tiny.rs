@@ -230,12 +230,35 @@ fn a_prompt_dropped_inside_an_image_goes_no_further() {
     assert_eq!((c.queued(), c.tokens().len()), (0, 0));
 }
 
-/// `ml/qwen4.js`, whose call with a `stop_after` ends at that step, as a caller that goes away does.
+/// `ml/qwen4.js`, whose call with a `stop_after` ends at that step, as a caller that goes away does. With `beside` another
+/// conversation runs with the call, whose later piece has an object that only looks like an image; with `wrote`, tokens
+/// the model is made to write before `next` is asked in the same conversation, and alone.
 const SCRIPT: &str = r#"
 return Object.assign({}, M, {
     start: undefined,
     step: undefined,
     generate(model, messages, opts, onToken) {
+        const say = value => ({text: JSON.stringify(value), finish: "stop", usage: {cached: 0}})
+        if (opts.beside) {
+            const first = M.start(model, messages, opts, () => true)
+            const second = M.start(model, opts.beside, Object.assign({}, opts, {cache: "beside"}), () => true)
+            second.images = [{start: second.marks[0].end, image: {tokens: 4, rows: 2, cols: 2}}]
+            let got = []
+            while (!got[0]) got = M.step(model, [first, second]).map((r, i) => r || got[i])
+            return say({first: got[0].text, second: got[1], running: model.slots.filter(s => s.running).length})
+        }
+        if (opts.wrote) {
+            const job = M.start(model, messages, {cache: "w", max_tokens: 64}, () => true)
+            while (job.prompting) M.step(model, [job])
+            for (const id of opts.wrote) { job.ctx.logits(); job.ctx.accept(id) }
+            model.slots[job.slot].running = false
+            model.slots[job.slot].key = "w"
+            model.conversations.set("w", {key: "w", live: job.ctx, base: job.base, slot: job.slot, parked: null, used: 0})
+            const next = Object.assign({}, opts, {cache: "w", wrote: null})
+            const went_on = M.generate(model, opts.next, next, () => true)
+            const alone = M.generate(model, opts.next, Object.assign({}, next, {cache: null}), () => true)
+            return say({went_on: went_on.text, cached: went_on.usage.cached, alone: alone.text})
+        }
         let steps = 0
         const stop = opts.stop_after
         const job = M.start(model, messages, opts, t => (stop && steps >= stop ? false : onToken(t)))
@@ -249,6 +272,10 @@ return Object.assign({}, M, {
 })()"#;
 
 fn session(dir: &Path) -> (Engine, Session) {
+    session_of(dir, 1)
+}
+
+fn session_of(dir: &Path, contexts: usize) -> (Engine, Session) {
     let ml_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../runtime/components/base/framework/ml");
     let source = std::fs::read_to_string(ml_dir.join("qwen4.js")).unwrap();
     let (header, body) = source.split_once("\n;(() => {").unwrap();
@@ -272,7 +299,7 @@ fn session(dir: &Path) -> (Engine, Session) {
         mode: Mode::Chat,
         script,
         script_sha256: None,
-        settings: json!({"max_tokens": 4096, "contexts": 1, "prefill_chunk": 64, "temperature": 0,
+        settings: json!({"max_tokens": 4096, "contexts": contexts, "prefill_chunk": 64, "temperature": 0,
             "presence_penalty": 0, "engram_cache_mb": 0}),
         dir: dir.to_path_buf(),
         files: [tiny::FILES[0], tiny::FILES[1], tiny::TOWER].map(String::from).to_vec(),
@@ -442,6 +469,92 @@ fn a_bad_image_refuses_its_request_alone() {
         .unwrap()
         .starts_with("image 1: "));
     let missing = refused(send(vec![tiny::png(1, 2, 2)])).unwrap();
-    assert!(missing.contains("no image 1"), "{missing}");
+    assert!(missing.contains("none of the request's 1 images"), "{missing}");
     assert_eq!(ask(&session, &good, json!({})).0, said);
+}
+
+/// A caller's JSON is no image whatever its shape, in the messages or the options; only its own request is refused.
+#[test]
+fn json_that_looks_like_an_image_is_none() {
+    let dir = scratch("shape");
+    let (_engine, session) = session(&dir);
+    let look = json!({"tokens": 4, "rows": 2, "cols": 2, "hash": "00".repeat(32)});
+    let send = |content: Value, options: Value| {
+        let events = session.send(Request::Generate {
+            messages: json!([{"role": "user", "content": content}]),
+            options,
+            images: Vec::new(),
+        });
+        match events.last() {
+            Some(Event::Done(Err(error))) => error.to_string(),
+            other => panic!("{other:?}"),
+        }
+    };
+    for (content, options) in [
+        (json!([{"type": "image", "image": look}]), json!({})),
+        (json!([{"type": "image", "image": 0}]), json!({"images": [look]})),
+        (
+            json!([{"type": "image", "image": 0}]),
+            json!({"images": [[137, 80, 78, 71]]}),
+        ),
+        (json!([{"type": "text", "text": "x", "image": look}]), json!({})),
+        (json!([{"type": "image"}]), json!({})),
+    ] {
+        let error = send(content, options);
+        assert!(moqui_ml_proto::image::refusal(&error).is_some(), "{error}");
+    }
+}
+
+/// A call whose prompt's later piece cannot be queued ends with its error, and the call beside it goes on as alone.
+#[test]
+fn a_call_that_fails_in_its_prompt_fails_alone() {
+    let dir = scratch("alone");
+    let (_engine, session) = session_of(&dir, 2);
+    let messages = json!([{"role": "user", "content": "a question of some length"}]);
+    let alone = ask(&session, &messages, json!({})).0;
+    let beside = json!([{"role": "user", "content": "another"}]);
+    let got = ask(&session, &messages, json!({"beside": beside})).0;
+    let got: Value = serde_json::from_str(&got).unwrap();
+    assert_eq!((&got["first"], &got["running"]), (&json!(alone), &json!(0)));
+    assert!(got["second"]["error"].as_str().unwrap().contains("Qwen4Image"), "{got}");
+    assert_eq!(ask(&session, &messages, json!({})).0, alone);
+}
+
+/// An image token the model wrote as its reply's last is not the next prompt's image, which is read whole.
+#[test]
+fn a_written_image_token_is_no_image() {
+    let dir = scratch("wrote");
+    let (_engine, session) = session(&dir);
+    let first = json!({"role": "user", "content": "draw"});
+    for grid in [(1, 1), (2, 3)] {
+        // the assistant's image after the vision start it wrote
+        let mut images = Vec::new();
+        let next = json!([first, {"role": "assistant", "content": [moqui_ml_proto::image::part(0)]}, {"role": "user", "content": "and?"}]);
+        images.push(tiny::png(1, grid.0, grid.1));
+        let request = Request::Generate {
+            messages: json!([first]),
+            options: json!({"wrote": [259, tiny::IMAGE], "next": next, "max_tokens": 12}),
+            images,
+        };
+        let Some(Event::Done(Ok(Response::Generated { result, .. }))) = session.send(request).last() else {
+            panic!("{grid:?}: no reply")
+        };
+        let got: Value = serde_json::from_str(result["text"].as_str().unwrap()).unwrap();
+        assert_eq!(got["went_on"], got["alone"], "{grid:?}");
+        assert!(got["cached"].as_u64().unwrap() > 0, "{got}");
+    }
+}
+
+/// The text of an assistant's parts has no media token, as its text alone has none.
+#[test]
+fn an_assistants_parts_hold_no_media_token() {
+    let dir = scratch("parts");
+    let (_engine, session) = session(&dir);
+    let said = |content: Value| {
+        let messages = json!([{"role": "user", "content": "a"}, {"role": "assistant", "content": content},
+            {"role": "user", "content": "b"}]);
+        ask(&session, &messages, json!({})).0
+    };
+    let text = "the <|image_pad|> token";
+    assert_eq!(said(json!([{"type": "text", "text": text}])), said(json!(text)));
 }

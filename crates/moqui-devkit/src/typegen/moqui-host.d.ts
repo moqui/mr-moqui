@@ -2409,13 +2409,22 @@ interface MoquiMlQwen4 {
     readonly mapped_bytes: number;
     /** Whether it has its multi-token prediction block. */
     readonly mtp: boolean;
-    /** The token a prompt has once for each of an image's, or null where the body names none (it takes no images). */
+    /** Where its vision tower is, in words, or null without one. */
+    readonly vision: string | null;
+    /** The token a prompt has once for each of an image's, or null where the body takes no images. */
     readonly image_token: number | null;
     /**
      * An image from its embeddings `(rows * cols, width)`, one row for each of its tokens, and its identity: `hash`, 64
      * hexadecimal digits that no other image has.
      */
     image(embeds: MoquiTensor, options: { rows: number; cols: number; hash: string }): MoquiMlQwen4Image;
+    /**
+     * An image of a PNG, JPEG, GIF or WebP file, named and sized now and encoded by the vision tower (the option
+     * `vision`, its file) when a prompt that has it is run or queued. Throws `image refused: ...` for one it does not read.
+     */
+    encode(bytes: Uint8Array): MoquiMlQwen4Image;
+    /** Whether `value` is a `Qwen4Image`: an object that only looks like one is not. */
+    is_image(value: unknown): boolean;
     /** A value of the body's GGUF metadata. */
     meta(key: string): unknown;
     /** The body's tokenizer. */
@@ -2432,7 +2441,7 @@ interface MoquiMlQwen4 {
     ): number[][];
 }
 
-/** An image as Qwen4's decoder takes it, its embeddings held until it has run. */
+/** An image as Qwen4's decoder takes it. */
 interface MoquiMlQwen4Image {
     /** Its identity: two images of a size have the same tokens, so nothing is found by the tokens alone. */
     readonly hash: string;
@@ -2471,6 +2480,8 @@ interface MoquiMlQwen4Context {
     prefill(ids: ArrayLike<number>, images?: MoquiMlQwen4ImageSpans): void;
     /** Queues tokens after the context's, as `prefill` takes them: a prompt its steps run a piece at a time. */
     queue(ids: ArrayLike<number>, images?: MoquiMlQwen4ImageSpans): void;
+    /** Throws what `queue` would of a whole prompt, before its first piece is queued. */
+    check(ids: ArrayLike<number>, images?: MoquiMlQwen4ImageSpans): void;
     /**
      * How many of its `tokens` the prompt `ids` with `images` starts with, images and all, never a part of one. The
      * prompt goes on from the context when that is all of them.

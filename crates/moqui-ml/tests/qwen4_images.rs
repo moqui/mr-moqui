@@ -304,6 +304,9 @@ fn an_image_answers_as_llama_cpps_does() {
                 ""
             }
         );
+        // The block's guesses hold after an image. It says no more than that: a block that reads no image rows keeps as
+        // many here, so ops/qwen4/context_tests.rs is what checks those.
+        assert!(stats.accepted * 2 >= stats.drafted, "{stats:?}");
         (out, first, context)
     };
     model.prefill_chunk = 0;

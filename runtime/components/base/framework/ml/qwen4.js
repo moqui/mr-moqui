@@ -233,12 +233,13 @@ function drop_prefix(model, prefix) {
     model.parked_bytes -= prefix.bytes
 }
 
-// The image of a message's part: itself, or its file's among `files` named by the tower.
+// The image of a message's part: a `Qwen4Image` itself, or its file's among `files` named by the tower. The messages may
+// be a caller's JSON, so nothing is an image by its shape.
 function image_of(model, part, files) {
-    if (part.image && typeof part.image.tokens === "number") return part.image
+    if (model.q.is_image(part.image)) return part.image
     const refused = why => new Error(`image refused: ${why}`)
     if (!model.encode) throw refused("the model was loaded with no vision tower")
-    const bytes = files && files[part.image]
+    const bytes = Number.isInteger(part.image) && Array.isArray(files) ? files[part.image] : null
     if (!bytes) throw refused(`the request has no image ${part.image}`)
     try {
         return model.encode(bytes)
@@ -392,7 +393,9 @@ function take_context(model, key, scope, ids, images, t) {
     }
     let common = best.length
     if (ctx.pending !== null) {
-        if (ctx.pending === ids[common] && common + 1 < ids.length) common++
+        // an image token the model wrote itself is no image, whatever the prompt has there
+        const goes_on = ctx.pending === ids[common] && ctx.pending !== model.q.image_token
+        if (goes_on && common + 1 < ids.length) common++
         else ctx.drop_pending()
     }
     return {ctx, common, base, slot}
@@ -420,6 +423,8 @@ function start(model, messages, opts, onToken) {
     const said = images_of(model, messages || [], o.images)
     const prompt = C.prompt_of(model, said.messages, tools, thinking, o.neutral_assistant === true, true, extra)
     const {ids, images, at: placed} = place_images(model, Array.from(prompt.ids), said.images)
+    // all of it now: a piece queued later runs beside other calls
+    model.slots[0].root.check(ids, images)
     const base = placed(prompt.base)
     const max_new = pick("max_tokens", o, c.generate || {}, 1024)
     const card = thinking
@@ -536,7 +541,11 @@ function stepped(model, jobs) {
             const mark = j.marks.shift()
             if (mark.opening) keep_prefix(model, j.scope, j.ctx, j.moves)
             if (mark.base) j.base = j.ctx.snapshot()
-            queue(j, mark.end, j.marks.length ? j.marks[0].end : j.ids.length)
+            try {
+                queue(j, mark.end, j.marks.length ? j.marks[0].end : j.ids.length)
+            } catch (e) {
+                fail(model, j, e)
+            }
         }
     }
     // the calls in their prompts go with the free ones: the model's step runs a piece of theirs with the others' tokens
@@ -563,6 +572,8 @@ function stepped(model, jobs) {
         if (j.prompting) {
             if (j.ctx.queued === 0 && !j.marks.length) {
                 j.prompting = false
+                // their embeddings ran with it
+                j.images = null
                 // the prompt's end once the device has run it (a GPU's ops return before they run)
                 ec.ml.synchronize()
                 j.prefill_ms = Date.now() - j.started
@@ -615,11 +626,21 @@ function finish(model, j, stopped) {
     return j.done
 }
 
+// A call that failed by itself: its place free, its conversation forgotten (its context holds a part of the prompt),
+// its result the error, so the others go on.
+function fail(model, j, e) {
+    j.ctx.drop_queued()
+    j.images = null
+    model.slots[j.slot].running = false
+    j.done = {error: String((e && e.message) || e)}
+}
+
 // One call alone: started, then stepped to its end.
 function generate(model, messages, opts, onToken) {
     const job = start(model, messages, opts, onToken)
     for (;;) {
         const [result] = step(model, [job])
+        if (result && result.error) throw new Error(result.error)
         if (result) return result
     }
 }

@@ -50,7 +50,7 @@ pub struct HeldImage {
 impl HeldImage {
     /// The place after its last token.
     pub fn end(&self) -> usize {
-        self.start + self.grid.0 * self.grid.1
+        self.start.saturating_add(self.grid.0 * self.grid.1)
     }
 
     /// The positions it takes: less than its tokens, but for a single row or column.

@@ -39,6 +39,7 @@ pub use tower::{Tower, TowerOptions};
 use std::ops::Range;
 use std::sync::Arc;
 
+use super::positions::HeldImage;
 use crate::error::{Error, OpContext, Result};
 use crate::tensor::Tensor;
 
@@ -96,12 +97,18 @@ impl ImageSpan {
 /// Checks `spans` against the prompt `ids` they belong to: in order and apart, inside the prompt, each on image tokens
 /// alone, and no image token outside them.
 pub fn check_spans(ids: &[u32], spans: &[ImageSpan], image_token: u32) -> Result<()> {
+    let held: Vec<HeldImage> = spans.iter().map(HeldImage::from).collect();
+    check_held(ids, &held, image_token)
+}
+
+/// [`check_spans`] for images by their names and grids alone.
+pub fn check_held(ids: &[u32], spans: &[HeldImage], image_token: u32) -> Result<()> {
     let refuse = |message: String| Err(Error::invalid(OP, message));
     // an image token in a stretch no span covers
     let stray = |from: usize, to: usize| ids[from..to].iter().position(|&t| t == image_token).map(|i| from + i);
     let mut at = 0;
     for (n, span) in spans.iter().enumerate() {
-        let range = span.range();
+        let range = span.start..span.end();
         if range.start < at {
             return refuse(format!("image {n} begins at {}, before {at}", range.start));
         }
@@ -116,7 +123,7 @@ pub fn check_spans(ids: &[u32], spans: &[ImageSpan], image_token: u32) -> Result
             return refuse(format!("the image token at {i} belongs to no image"));
         }
         if let Some(i) = ids[range.clone()].iter().position(|&t| t != image_token) {
-            let (i, (rows, cols)) = (range.start + i, span.image.grid);
+            let (i, (rows, cols)) = (range.start + i, span.grid);
             return refuse(format!(
                 "image {n} has {rows} by {cols} tokens from {}, but {i} is not an image token",
                 range.start

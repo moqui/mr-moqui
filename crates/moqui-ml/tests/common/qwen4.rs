@@ -92,6 +92,12 @@ fn write(path: &Path, meta: &[(String, G)], tensors: &[(String, QTensor)]) {
 
 /// Writes the two shards, [`FILES`], into `dir`.
 pub fn write_model(dir: &Path) {
+    write_body(dir, true);
+    write_tower(&dir.join(TOWER));
+}
+
+/// The shards alone, the body's metadata with the sections an image's positions turn or without.
+pub fn write_body(dir: &Path, sections: bool) {
     let f32 = GgmlDType::F32;
     let (heads, head_dim, index_dim, rot) = (2, 32, 32, 16);
     let (v_heads, state) = (2, 8);
@@ -190,10 +196,12 @@ pub fn write_model(dir: &Path) {
     ] {
         meta.push((format!("qwen4exp.{key}"), G::U32(n as u32)));
     }
+    if sections {
+        meta.push(("qwen4exp.rope.dimension_sections".into(), u64s(&[3, 3, 2, 0])));
+    }
     meta.extend([
         ("qwen4exp.attention.layer_norm_rms_epsilon".to_string(), G::F32(1e-6)),
         ("qwen4exp.rope.freq_base".into(), G::F32(10_000.0)),
-        ("qwen4exp.rope.dimension_sections".into(), u64s(&[3, 3, 2, 0])),
         ("qwen4exp.attention.compress_ratios".into(), u64s(&[0, 0, 4, 4])),
         (
             "qwen4exp.attention.recurrent_layers".into(),
@@ -246,7 +254,6 @@ pub fn write_model(dir: &Path) {
     write(&dir.join(FILES[0]), &meta, &t);
     let engram = tensor("per_layer_token_embd.weight", &[152, 8], f32);
     write(&dir.join(FILES[1]), &[], &[engram]);
-    write_tower(&dir.join(TOWER));
 }
 
 fn write_tower(path: &Path) {

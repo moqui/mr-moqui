@@ -52,7 +52,8 @@ at once (their callers join it rather than load another; past them a caller wait
 their calls together. It has `start(model, messages, opts, onToken)`, which takes a call's prompt (Qwen4's queues it,
 to run a piece a step) and gives back a job of its own, and `step(model, jobs)`, a step of every running call that
 streams each one's tokens through its own `onToken` and answers, aligned with the jobs, a finished call's result or
-`null` for one that goes on; calls start between steps. A call's stop or deadline reaches it alone (its `onToken`
+`null` for one that goes on; calls start between steps. A result of `{error: "..."}` alone fails that call and no other;
+a `step` that throws fails every running call, so a script catches what is one call's fault. A call's stop or deadline reaches it alone (its `onToken`
 answers `false`, the script ends it at the next step; past its deadline its answer is an interruption), and its tokens
 go to its caller without waiting on a slow one. `onToken()` with no token sends nothing and answers the same, so a
 call still in its prompt is ended there. The model's `reset` runs when the last session leaves. The session's
@@ -287,7 +288,7 @@ A model whose forward pass, sampling and drafting run whole in Rust, the script 
 (plans/Qwen4-Local.md §5; `ml/qwen4.js`).
 
 - `new ec.ml.Qwen4(body, engram, {device, second_device, context, contexts, kv_cache, mtp, prefill_chunk,
-  cpu_expert_layers, engram_cache_mb, reserve_mb, reserve_others_mb, decode_threads})`: Qwen4 (`qwen4exp`) from its body's and its
+  cpu_expert_layers, engram_cache_mb, reserve_mb, reserve_others_mb, decode_threads, vision})`: Qwen4 (`qwen4exp`) from its body's and its
   engram's GGUF, placed by its own plan on `device` (the session's by default), `second_device` (`auto`, the default:
   another CUDA GPU, used only when the first lacks room; `none`; `cuda:N`) and the RAM, its attention cache sized for
   `context` tokens (8192) at `kv_cache` (`auto`, `f32`, `f16`, `fp8`) for each of `contexts` contexts on the device
@@ -296,7 +297,8 @@ A model whose forward pass, sampling and drafting run whole in Rust, the script 
   block unless `mtp` is false. A plan that does not fit refuses the load. `plan`
   (what went where), `context_length`, `contexts`, `mapped_bytes` (the bytes of its weights borrowed from a map of
   the body, the experts left in RAM or on Metal all of them: file pages, which the engine's admission counts held),
-  `mtp`, `image_token` and `image(embeds, {rows, cols, hash})` (Images, below), `meta(key)` (the body's GGUF
+  `mtp`, `image_token`, `vision`, `encode(bytes)`, `image(embeds, {rows, cols, hash})` and `is_image(value)` (Images,
+  below), `meta(key)` (the body's GGUF
   metadata), `tokenizer()` (the body's), `context({seed})`: a `Qwen4Context` for
   the context length, its caches allocated then, and `step(contexts, options)`: a step of each of several contexts (as their own `step`,
   `options` one object for all or an array of one each), the block drafting for all of them a round at a time and the model run once over all of their tokens,
@@ -318,10 +320,15 @@ A model whose forward pass, sampling and drafting run whole in Rust, the script 
   (going on writes the caches past their shared length), so a script makes one context and a snapshot of it for each
   sequence, and keeps a snapshot to go back to (a turn's prompt where the messages end). The recurrent layers'
   state cannot be cut back to a shorter length, so a script goes back only to a snapshot.
-- Images: a `Qwen4Image` is an image's embeddings, a row for each of its tokens, with its `hash` (its identity), `rows`,
-  `cols` and `tokens`: from the model's `image(embeds, {rows, cols, hash})`. A prompt has `image_token` once for each of
+- Images: a `Qwen4Image` has its `hash` (its identity), `rows`, `cols` and `tokens`. With the option `vision`, the vision
+  tower's GGUF (`mmproj-*.gguf`), the model's `encode(bytes)` gives one of an image's file (a `Uint8Array`: PNG, JPEG, GIF
+  or WebP), named and sized at once and encoded when a prompt that has it is run or queued; `vision` says where the plan
+  put the tower, null without one (a tower that does not load is logged and left out). `image(embeds, {rows, cols,
+  hash})` gives one of embeddings made elsewhere, a row for each token. Messages are a caller's JSON, so ask
+  `is_image(value)`, never an object's shape. A prompt has `image_token` once for each of
   its tokens, between the vision start and end tokens, and `prefill(ids, images)` and `queue(ids, images)` take where
-  each is, `[{start, image}]`; an image token that is no image's is refused. **Two images of a size have the same
+  each is, `[{start, image}]`; an image token that is no image's is refused, and `check(ids, images)`
+  refuses the same of a whole prompt before its first piece is queued. **Two images of a size have the same
   tokens**, so never compare `tokens` to see whether a prompt goes on from a context: `common(ids, images)` says how many
   of the context's tokens the prompt starts with, its images' hashes compared and never a part of one counted, and the
   prompt goes on from it when that is all of them. `images` are those it holds (`[{start, rows, cols, hash}]`).

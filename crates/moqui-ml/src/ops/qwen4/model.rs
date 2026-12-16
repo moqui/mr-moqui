@@ -447,7 +447,10 @@ impl Qwen4 {
         );
         let (rope_dims, rope_theta) = (g.usize("rope.dimension_count")?, g.f64("rope.freq_base")?);
         // a fourth section, for models with one more part, is 0
-        let sections = g.u64s("rope.dimension_sections")?;
+        let sections = g.u64s("rope.dimension_sections").ok();
+        let turns_images = sections.is_some();
+        // a file without them is text's alone, all of whose dims turn by the one position
+        let sections = sections.unwrap_or_else(|| vec![rope_dims as u64 / 2, 0, 0]);
         let [time, row, column] = match sections.get(..3) {
             Some(s) if s.iter().sum::<u64>() as usize == rope_dims / 2 => [s[0], s[1], s[2]].map(|n| n as usize),
             _ => return Err(g.fail(format!("rope sections {sections:?} for {rope_dims} dims"))),
@@ -611,7 +614,11 @@ impl Qwen4 {
             engram: EngramTable::open(engram)?.with_cache(placement.engram_cache),
             hash,
             rope: Rope::new(rope_dims, rope_theta, [time, row, column]),
-            image_token: g.usize("ple.image_token_id").ok().map(|t| t as u32),
+            image_token: g
+                .usize("ple.image_token_id")
+                .ok()
+                .filter(|_| turns_images)
+                .map(|t| t as u32),
             head_hc: g.hyper("output", hc, d, low_rank, eps)?,
             output: g.linear("output.weight")?,
             mtp,

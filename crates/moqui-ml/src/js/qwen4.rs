@@ -37,7 +37,8 @@
 //! a prompt that has it is run or queued (`model.vision` says where its tower is; null without one); or
 //! `model.image(embeds, {rows, cols, hash})`, of rows made elsewhere. A prompt with images has the image token
 //! (`model.image_token`) as many times as each has tokens, and `prefill(ids, images)` and `queue(ids, images)` take
-//! where they are, `[{start, image}]`. The tokens of two images of a size are the same, so whether a prompt goes on from
+//! where they are, `[{start, image}]`; `check(ids, images)` refuses what they would of a whole prompt, before its first
+//! piece is queued. `model.is_image(value)` is whether a value is a `Qwen4Image` (an object that looks like one is not). The tokens of two images of a size are the same, so whether a prompt goes on from
 //! a context or a parked one is asked of it: `common(ids, images)`, the tokens they share, with no part of an image.
 //! `images` are those it holds, `[{start, rows, cols, hash}]`, and `inside_image` is true of a context whose prompt was
 //! dropped inside one, from which nothing goes on.
@@ -514,6 +515,14 @@ pub(crate) fn install(context: &mut JsContext, ml: &Rc<Ml>, target: &ObjectRef) 
         let rows = RefCell::new(Rows::Encoded(encoded));
         image_value(s, ml, Image { hash, grid, rows }, bytes)
     })?;
+    func(context, ml, &model_proto, "is_image", 1, |s, _| {
+        this_model(s, "is_image")?;
+        let image = match s.arg(0) {
+            Value::Object(o) => s.host_data::<Image>(&o)?,
+            _ => None,
+        };
+        Ok(Value::Bool(image.is_some()))
+    })?;
     func(context, ml, &model_proto, "encode", 1, |s, ml| {
         let m = this_model(s, "encode")?;
         let vision = m
@@ -600,6 +609,23 @@ pub(crate) fn install(context: &mut JsContext, ml: &Rc<Ml>, target: &ObjectRef) 
         let images = held_at(s, 1, "Qwen4Context.common")?;
         let common = q.context.borrow().common_held(&ids, &images);
         Ok(Value::from(common as f64))
+    })?;
+    func(context, ml, &sequence_proto, "check", 2, |s, _| {
+        let q = this_sequence(s, "check")?;
+        let ids = ids_at(s, 0, "Qwen4Context.check")?;
+        let images = images_at(s, 1, "Qwen4Context.check")?;
+        let held: Vec<HeldImage> = images.iter().map(|(start, image)| image.held(*start)).collect();
+        q.context.borrow().check_prompt(&ids, &held)?;
+        let d = q.model.borrow().d;
+        for (_, image) in &images {
+            if let Rows::Encoded(image) = &*image.rows.borrow() {
+                if image.embeds.dims() != [image.tokens(), d] {
+                    let why = format!("Qwen4Context.check: an image's embeddings do not fit the decoder's {d}");
+                    return Err(Fail::Range(why));
+                }
+            }
+        }
+        Ok(Value::Undefined)
     })?;
     getter(context, ml, &sequence_proto, "images", |s, _| {
         let images = this_sequence(s, "images")?.context.borrow().images().to_vec();

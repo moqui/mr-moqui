@@ -145,6 +145,28 @@ pub fn part(index: usize) -> Value {
     json!({"type": "image", "image": index})
 }
 
+/// Checks the content parts of `messages`, which are a caller's JSON by the time a script has them: one that is an
+/// image, or names one, names one of the request's `count` files by its place and is nothing else.
+///
+/// # Errors
+///
+/// What the first wrong one is.
+pub fn check_parts(messages: &Value, count: usize) -> Result<(), String> {
+    for (at, message) in messages.as_array().into_iter().flatten().enumerate() {
+        for part in message["content"].as_array().into_iter().flatten() {
+            let is_image = part["type"] == "image" || part.get("image").is_some();
+            let named = part["image"].as_u64().is_some_and(|index| index < count as u64);
+            if is_image && !(part["type"] == "image" && named) {
+                return Err(format!(
+                    "{REFUSED}message {} has an image part that names none of the request's {count} images",
+                    at + 1
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
 /// The text part beside it.
 pub fn text_part(text: &str) -> Value {
     json!({"type": "text", "text": text})
@@ -183,6 +205,30 @@ mod tests {
         assert!(tokens(3840, 2160) <= MAX_TOKENS as u64);
         assert!(tokens(10, 10) >= MIN_TOKENS as u64);
         assert!(tokens(30_000, 10) <= MAX_TOKENS as u64);
+    }
+
+    #[test]
+    fn an_image_part_names_a_file_of_the_request_and_is_nothing_by_its_shape() {
+        let said = |part: Value, count| check_parts(&json!([{"role": "user", "content": [part]}]), count);
+        assert_eq!(said(part(1), 2), Ok(()));
+        assert_eq!(said(text_part("image 5"), 0), Ok(()));
+        assert_eq!(check_parts(&json!([{"role": "user", "content": "text"}]), 0), Ok(()));
+        for wrong in [
+            part(2),
+            json!({"type": "image"}),
+            json!({"type": "image", "image": {"tokens": 4}}),
+            json!({"type": "image", "image": {"tokens": 4, "rows": 2, "cols": 2, "hash": "00"}}),
+            json!({"type": "image", "image": [0]}),
+            json!({"type": "image", "image": "0"}),
+            json!({"type": "image", "image": 0.5}),
+            json!({"type": "image", "image": -1}),
+            json!({"type": "text", "text": "x", "image": 0}),
+        ] {
+            assert!(
+                said(wrong.clone(), 2).is_err_and(|why| refusal(&why).is_some()),
+                "{wrong}"
+            );
+        }
     }
 
     #[test]
