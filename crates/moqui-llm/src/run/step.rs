@@ -1386,7 +1386,11 @@ impl Turn {
                         return Ok(false);
                     }
                     let tail = input.tail();
-                    let metadata = tail.map(|tail| json!({"tail": tail}));
+                    let said = input
+                        .data
+                        .as_ref()
+                        .and_then(|data| data.get(crate::approval::auto::shown::SAID));
+                    let metadata = super::message_metadata(tail.as_deref(), said);
                     let attachments: Vec<Json> = input
                         .data
                         .as_ref()

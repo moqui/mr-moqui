@@ -524,6 +524,7 @@ impl TaskJob<'_> {
                 text: turn.say.clone(),
                 tail: Some(self.tail(state.as_ref())),
                 attachments,
+                said: Some(json!(true)),
                 ..StartRequest::default()
             };
             // the AT_LLM tarpit (30 runs a minute) is for people: a suite of 24 tasks, or --runs 3, starts more

@@ -426,6 +426,7 @@ pub(super) fn turn(caller: &Caller, params: &Params) -> Answer {
         attachments: attachments.clone(),
         mode,
         shown_mode,
+        said: said_of(params, &text),
         ..StartRequest::default()
     };
     // a turn refused (the tarpit, a bad conversation) moves neither follow nor the page; one taken makes the tab the follow
@@ -499,8 +500,21 @@ pub(super) fn cancel(caller: &Caller, params: &Params) -> Answer {
     Ok(json!({"runId": run_id, "state": state.wire(), "statusId": state.status_id()}))
 }
 
-/// The text of a conversation's last user message, with the tail it was sent with.
-fn last_user_message(caller: &Caller, conversation_id: &str) -> Result<Option<(String, Option<String>)>, DrawerError> {
+/// The mark that the user wrote the text of a turn: each client's composer sends what was pasted into it (`pasted`), and
+/// a button that makes the message says so (`notTyped`).
+fn said_of(params: &Params, text: &str) -> Option<Json> {
+    if params.flag("notTyped") == Some(true) {
+        return None;
+    }
+    let pasted: Vec<String> = match params.json("pasted") {
+        Some(Json::Array(texts)) => texts.iter().filter_map(Json::as_str).map(str::to_string).collect(),
+        _ => Vec::new(),
+    };
+    Some(approval::auto::shown::said(text, &pasted))
+}
+
+/// The text of a conversation's last user message, with the metadata it was sent with.
+fn last_user_message(caller: &Caller, conversation_id: &str) -> Result<Option<(String, Json)>, DrawerError> {
     let facade = &caller.facade;
     let Some(message) = quietly(|| {
         facade
@@ -530,10 +544,10 @@ fn last_user_message(caller: &Caller, conversation_id: &str) -> Result<Option<(S
         .iter()
         .filter_map(|part| text_of(part, "textValue"))
         .collect();
-    let tail = text_of(&message, "metadataJson")
+    let metadata = text_of(&message, "metadataJson")
         .and_then(|text| serde_json::from_str::<Json>(&text).ok())
-        .and_then(|metadata| metadata.get("tail").and_then(Json::as_str).map(str::to_string));
-    Ok(Some((text.join("\n"), tail)))
+        .unwrap_or(Json::Null);
+    Ok(Some((text.join("\n"), metadata)))
 }
 
 /// `POST retry`: run the conversation's last user message again, after its run failed or was stopped. Refused while
@@ -555,7 +569,7 @@ pub(super) fn retry(caller: &Caller, params: &Params) -> Answer {
             ));
         }
     }
-    let (text, stored_tail) = last_user_message(caller, &conversation_id)?
+    let (text, stored) = last_user_message(caller, &conversation_id)?
         .filter(|(text, _)| !text.trim().is_empty())
         .ok_or_else(|| DrawerError::conflict("this conversation has no message to retry"))?;
     // a retry stays on the conversation's surface (the drawer's, or the terminal's)
@@ -575,7 +589,7 @@ pub(super) fn retry(caller: &Caller, params: &Params) -> Answer {
             &text,
             surface,
         )),
-        None => stored_tail,
+        None => stored["tail"].as_str().map(str::to_string),
     };
     let tier = params.text("tier").and_then(|name| Tier::parse(&name));
     let request = StartRequest {
@@ -589,6 +603,7 @@ pub(super) fn retry(caller: &Caller, params: &Params) -> Answer {
         tier,
         defer_submit: true,
         shown_mode,
+        said: stored.get(approval::auto::shown::SAID).cloned(),
         ..StartRequest::default()
     };
     let started = start(caller, &request)?;

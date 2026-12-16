@@ -26,6 +26,7 @@ use serde_json::Value as Json;
 use super::{ApprovalRequest, TargetKind};
 
 pub(crate) mod line;
+pub mod shown;
 
 #[cfg(test)]
 mod tests;

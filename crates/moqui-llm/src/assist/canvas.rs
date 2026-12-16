@@ -290,6 +290,8 @@ fn canvas_turn(caller: &Caller, params: &Params, canvas: &Canvas, text: &str, id
     if params.text("clientId").is_none() {
         map.insert("clientId".to_string(), Value::string("canvas"));
     }
+    // the canvas's own text is the agent's
+    map.insert("notTyped".to_string(), Value::Bool(true));
     write::turn(caller, &Params::new(map))
 }
 

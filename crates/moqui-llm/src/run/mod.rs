@@ -523,6 +523,21 @@ pub struct StartRequest {
     /// The mode the client that sends the message shows for its conversation: the start is refused when the conversation
     /// is in another now, unless the message brings a `mode` of its own. `None` is not checked.
     pub shown_mode: Option<crate::approval::mode::Mode>,
+    /// The user wrote `text` themselves, in a client's composer ([`crate::approval::auto::shown::said`]): what
+    /// Auto-approve takes for their words. `None` for any other message (a canvas button's, a worker's task).
+    pub said: Option<Json>,
+}
+
+/// The metadata of a user message: the `<context>` it was sent with, and the mark that its user wrote it.
+fn message_metadata(tail: Option<&str>, said: Option<&Json>) -> Option<Json> {
+    let mut metadata = serde_json::Map::new();
+    if let Some(tail) = tail.filter(|tail| !tail.is_empty()) {
+        metadata.insert("tail".to_string(), json!(tail));
+    }
+    if let Some(said) = said {
+        metadata.insert(crate::approval::auto::shown::SAID.to_string(), said.clone());
+    }
+    (!metadata.is_empty()).then_some(Json::Object(metadata))
 }
 
 /// What [`start_run`] did.
@@ -901,8 +916,10 @@ fn begin_run(
                 let state = load_run(facade, &active)?.map(|run| run.state);
                 match state {
                     Some(state) if !state.is_terminal() => {
-                        let attached =
-                            (!request.attachments.is_empty()).then(|| json!({"attachments": request.attachments}));
+                        let mut attached = message_metadata(None, request.said.as_ref());
+                        if !request.attachments.is_empty() {
+                            attached.get_or_insert_with(|| json!({}))["attachments"] = json!(request.attachments);
+                        }
                         add_input_with(
                             facade,
                             &active,
@@ -1092,11 +1109,7 @@ fn begin_run(
     // the AT_LLM tarpit counts a run where it is made, under the conversation's lock: never a message handed to the
     // active run, a step, a start that found the conversation taken, or a send again (J25); a refusal rolls this back
     count_run_hit(&agent.agent_id)?;
-    let metadata = request
-        .tail
-        .as_ref()
-        .filter(|tail| !tail.is_empty())
-        .map(|tail| json!({"tail": tail}));
+    let metadata = message_metadata(request.tail.as_deref(), request.said.as_ref());
     step::append_message(
         facade,
         &conversation_id,
