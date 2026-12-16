@@ -259,6 +259,15 @@ pub fn resolve(
     Ok((pictures, lost))
 }
 
+/// Why a call with a picture is not made to a model that sees none.
+pub(crate) fn blind(target: &Target) -> Error {
+    Error::new(format!(
+        "the model {} does not read images: use one that does, or have an administrator turn on its vision capability \
+         (System > LLM > Models)",
+        target.model.id
+    ))
+}
+
 /// Pictures that go with one request and are kept nowhere, each with its name, scaled for `target`: what its message names
 /// ([`ImageRef`]s of no stored image) and the bytes.
 ///
@@ -267,11 +276,7 @@ pub fn resolve(
 /// The model does not see, there are too many, or one is no image the server reads.
 pub fn inline(target: &Target, images: &[(String, Arc<[u8]>)]) -> Result<(Vec<ImageRef>, Pictures), Error> {
     if !target.sees_images() {
-        return Err(Error::new(format!(
-            "the model {} does not read images: use one that does, or have an administrator turn on its vision capability \
-             (System > LLM > Models)",
-            target.model.id
-        )));
+        return Err(blind(target));
     }
     let side = side_of(target.model.behavior.image_max_side);
     let (mut named, mut pictures) = (Vec::new(), Pictures::default());

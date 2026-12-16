@@ -31,7 +31,8 @@ use moqui_lib::error::Error;
 use moqui_lib::object::{to_plain_string, Value};
 use serde_json::Value as Json;
 
-use crate::images::STORED_SIDE;
+use crate::images::{send, STORED_SIDE};
+use crate::registry::Target;
 
 /// The largest file read.
 pub const MAX_BYTES: u64 = 20_000_000;
@@ -119,8 +120,9 @@ impl Named {
         }
     }
 
-    /// Read it as the current user: `get#ResourceInfo` says whether they may.
-    fn open(&self, factory: &ExecutionContextFactory) -> Result<Given, Error> {
+    /// Read it as the current user: `get#ResourceInfo` says whether they may. An image is not read for a model that sees
+    /// none.
+    fn open(&self, factory: &ExecutionContextFactory, target: &Target) -> Result<Given, Error> {
         let parameters = BTreeMap::from([
             ("driveId".to_string(), Value::string(&self.drive_id)),
             ("path".to_string(), Value::string(&self.path)),
@@ -139,6 +141,9 @@ impl Named {
             return Err(Error::new(format!("{} is a folder", self.path)));
         }
         fits(field("size").parse().unwrap_or(0))?;
+        if field("contentType").starts_with("image/") && !target.sees_images() {
+            return Err(send::blind(target));
+        }
         let bytes = factory
             .resource()
             .location_bytes(&field("location"))?
@@ -156,19 +161,25 @@ impl Named {
 ///
 /// # Errors
 ///
-/// The user may not see it, it is too large, or it is neither an image nor a PDF this server reads.
+/// The user may not see it, it is too large, it is neither an image nor a PDF this server reads, or it says something only
+/// in a picture and `target` sees none.
 pub(crate) fn read(
     factory: &ExecutionContextFactory,
     input: &Json,
     given: Option<&Given>,
+    target: &Target,
 ) -> Result<Option<Read>, Error> {
     let opened = match given {
         Some(given) => given.clone(),
         None => match Named::of(input)? {
-            Some(named) => named.open(factory)?,
+            Some(named) => named.open(factory, target)?,
             None => return Ok(None),
         },
     };
+    let sees = target.sees_images();
+    if !sees && !opened.bytes.starts_with(b"%PDF") {
+        return Err(send::blind(target));
+    }
     let pages = match input.get("pages") {
         None | Some(Json::Null) => None,
         Some(pages) => {
@@ -196,8 +207,9 @@ pub(crate) fn read(
     let range = PdfPageRange {
         from,
         to: to.min(from.saturating_add(MAX_PAGES - 1)),
-        images: MAX_PAGES,
-        draw_all: pages.is_some(),
+        // a model that sees nothing gets the text alone
+        images: if sees { MAX_PAGES } else { 0 },
+        draw_all: sees && pages.is_some(),
     };
     let stop: PdfStop = Arc::new(|| false);
     let found = PdfRenderer::pages(&opened.bytes, range, STORED_SIDE, MAX_TEXT, &stop).map_err(|error| {
@@ -215,6 +227,9 @@ pub(crate) fn read(
     }
     let mut read = Read::default();
     for page in found.list {
+        if page.scan && !sees {
+            return Err(send::blind(target));
+        }
         if page.scan && page.undrawn {
             return Err(Error::new(format!(
                 "page {} of {} is a picture this server cannot draw",

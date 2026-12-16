@@ -67,6 +67,8 @@ pub const BUILT_IN: &[&str] = &["summarize", "classify", "extract", "translate",
 
 /// The characters of input text a task takes.
 const MAX_TEXT: usize = 60_000;
+/// What [`run_task_with`] puts in an `extract`'s input of the file it read: its text, and how many pictures go along.
+const FILE_KEYS: [&str; 2] = ["fileText", "pictures"];
 
 pub(crate) fn register(map: &mut BTreeMap<&'static str, RustServiceFn>) -> Result<(), String> {
     rust_service!(map, run_ai_task)?;
@@ -404,19 +406,6 @@ pub fn run_task_with(
         .into_iter()
         .find(|task| task.name == task_type)
         .ok_or_else(|| Error::new(format!("there is no AI task {task_type}")))?;
-    let (mut input, mut images) = (std::borrow::Cow::Borrowed(input), Vec::new());
-    if task.name == "extract" && task.service.is_none() {
-        if let Some(read) = crate::task_file::read(factory, &input, file)? {
-            let input = input.to_mut();
-            input["fileText"] = json!(read.text);
-            input["pictures"] = json!(read.images.len());
-            images = read.images;
-        }
-    } else if file.is_some() {
-        return Err(Error::new(format!("the AI task {task_type} takes no file")));
-    }
-    let input = input.as_ref();
-    let prepared = prepare(&task, input).map_err(Error::new)?;
     let llm = crate::facade(factory);
     // the task's feature when something is bound to it, else the assistant's model
     let bound = model.is_none().then(|| llm.resolve_feature(facade, &task.feature));
@@ -425,6 +414,37 @@ pub fn run_task_with(
     } else {
         task.feature.clone()
     };
+    let (mut input, mut images) = (std::borrow::Cow::Borrowed(input), Vec::new());
+    if task.name == "extract" && task.service.is_none() {
+        // what is said of a file is this server's to say, never the caller's
+        if FILE_KEYS.iter().any(|key| input.get(key).is_some()) {
+            if let Some(input) = input.to_mut().as_object_mut() {
+                input.retain(|key, _| !FILE_KEYS.contains(&key.as_str()));
+            }
+        }
+        if file.is_some() || input.get("file").is_some_and(|file| !file.is_null()) {
+            // who asks and which model, before a file is read and a browser is started for it
+            let want = crate::registry::Want {
+                model,
+                feature: model.is_none().then_some(feature.as_str()),
+                ..crate::registry::Want::default()
+            };
+            let (target, _) = llm.admitted(facade, &want)?;
+            if let Some(refusal) = crate::provider::transaction_refusal(&target.model.id, allow_in_transaction) {
+                return Err(Error::new(refusal));
+            }
+            if let Some(read) = crate::task_file::read(factory, &input, file, &target)? {
+                let input = input.to_mut();
+                input["fileText"] = json!(read.text);
+                input["pictures"] = json!(read.images.len());
+                images = read.images;
+            }
+        }
+    } else if file.is_some() {
+        return Err(Error::new(format!("the AI task {task_type} takes no file")));
+    }
+    let input = input.as_ref();
+    let prepared = prepare(&task, input).map_err(Error::new)?;
     // a classification on the built-in engine is the engine's classify, not a completion (unless the model there is a
     // chat model, which completes as an endpoint's does)
     let target = match (model, bound) {

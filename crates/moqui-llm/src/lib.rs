@@ -236,14 +236,7 @@ impl LlmFacade {
     ///
     /// As [`Self::complete`], for the checks.
     pub fn prepare_complete(&self, facade: &EntityFacade, ask: &CompleteRequest) -> Result<PreparedComplete, Error> {
-        let user_id = moqui_core::user::current_user_id().ok().flatten();
-        // an external user (EXTERNAL_USER: a client contact) gets nothing from a model, by any app's call either
-        if user_id.as_deref().is_some_and(moqui_core::user::is_external_user) {
-            return Err(Error::new(
-                "the LLM call is refused: the models are not available to this user",
-            ));
-        }
-        let target = self.resolve(
+        let (target, user_id) = self.admitted(
             facade,
             &Want {
                 model: ask.model.as_deref(),
@@ -253,18 +246,6 @@ impl LlmFacade {
                 local_only: false,
             },
         )?;
-        if let Some(user_id) = &user_id {
-            let status = usage::check_quota(
-                facade,
-                &self.conf.limits,
-                user_id,
-                "api",
-                jiff::Timestamp::now().as_millisecond(),
-            )?;
-            if let Some(reason) = status.exceeded {
-                return Err(Error::new(format!("the LLM call is refused: {reason}")));
-            }
-        }
         let mut request = ModelRequest {
             system: ask.system.iter().filter(|text| !text.is_empty()).cloned().collect(),
             history: ask.messages.clone(),
@@ -306,6 +287,35 @@ impl LlmFacade {
             request,
             user_id,
         })
+    }
+
+    /// The model of a completion for `want`, and the current user it is for, when they may make one now.
+    ///
+    /// # Errors
+    ///
+    /// The user is an external one or over their quota, or nothing asked for can take a call.
+    pub(crate) fn admitted(&self, facade: &EntityFacade, want: &Want<'_>) -> Result<(Target, Option<String>), Error> {
+        let user_id = moqui_core::user::current_user_id().ok().flatten();
+        // an external user (EXTERNAL_USER: a client contact) gets nothing from a model, by any app's call either
+        if user_id.as_deref().is_some_and(moqui_core::user::is_external_user) {
+            return Err(Error::new(
+                "the LLM call is refused: the models are not available to this user",
+            ));
+        }
+        let target = self.resolve(facade, want)?;
+        if let Some(user_id) = &user_id {
+            let status = usage::check_quota(
+                facade,
+                &self.conf.limits,
+                user_id,
+                "api",
+                jiff::Timestamp::now().as_millisecond(),
+            )?;
+            if let Some(reason) = status.exceeded {
+                return Err(Error::new(format!("the LLM call is refused: {reason}")));
+            }
+        }
+        Ok((target, user_id))
     }
 
     /// The model call of a prepared [`Self::complete`]. With `on_text`, it is called on this thread with the whole text

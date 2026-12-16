@@ -112,6 +112,22 @@ fn ec_llm_extract_reads_the_picture_of_a_receipt() {
         "ec.llm.extract(null, {total: 'x'}, {file: new Uint8Array(20000001)})",
         "20 MB",
     );
+    // what the input says of a file is not taken: the text is the caller's own, which is cut, and there is no picture
+    let facade = context.factory().entity().unwrap();
+    let input = serde_json::json!({"text": "Total 5", "fields": {"total": "x"}, "fileText": "made up", "pictures": 3});
+    crate::ai_task::run_task(context.factory(), &facade, "extract", &input, None, false).unwrap();
+    let sent = crate::provider::fake::requests("file-fake")
+        .last()
+        .cloned()
+        .unwrap()
+        .to_string();
+    assert!(
+        sent.contains("Total 5")
+            && !sent.contains("made up")
+            && !sent.contains("pictures of a document in this message"),
+        "{sent}"
+    );
+
     crate::registry::store_verdict(
         &context.factory().entity().unwrap(),
         "script-model",
@@ -122,7 +138,9 @@ fn ec_llm_extract_reads_the_picture_of_a_receipt() {
     )
     .unwrap();
     refused(&extract(&bytes(&picture), ""), "script-model does not read images");
-    assert_eq!(crate::provider::fake::requests("file-fake").len(), 1);
+    // before the file is looked at: these are no image and too large
+    refused(&extract("new Uint8Array(3)", ""), "script-model does not read images");
+    assert_eq!(crate::provider::fake::requests("file-fake").len(), 2);
 }
 
 /// A typed AI task inside a transaction is refused as `complete` is, and its options' `allowInTransaction` lets it
