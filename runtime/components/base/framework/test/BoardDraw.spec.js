@@ -181,3 +181,45 @@ feature("a locked shape is never changed, also not with its frame or its neighbo
         assert.deepEqual([arrow.startArrowhead, arrow.endArrowhead], ["bar", "arrow"])
     }
 })
+
+// What hangs wrong on a board: an arrow whose end is off its shape or that its shape does not know, and a part of what is gone.
+const loose = scene => {
+    const at = byId(scene), out = []
+    for (const e of scene.elements) {
+        for (const id of [...(e.boundElements || []).map(b => b.id), e.frameId, e.containerId]) if (id && !at[id]) out.push(e.id + " holds " + id)
+        for (const [bound, p] of e.type === "arrow" ? [[e.startBinding, e.points[0]], [e.endBinding, e.points.at(-1)]] : []) {
+            const s = at[bound.elementId], x = e.x + p[0], y = e.y + p[1]
+            if (!s || !s.boundElements.some(b => b.id === e.id) || Math.hypot(Math.max(s.x - x, 0, x - s.x - s.width), Math.max(s.y - y, 0, y - s.y - s.height)) > 12 ||
+                Math.min(x - s.x, s.x + s.width - x, y - s.y, s.y + s.height - y) > 12) out.push(e.id + " is off " + bound.elementId)
+        }
+    }
+    return out
+}
+feature("arrows with corners stay at their shapes, through moves of a frame with a shape in it and whatever is taken back first", {
+    expect() {
+        const scene = write(empty, board(empty).draw(flow).elements), step = (s, changes) => { const made = board(s).change(changes); return [write(s, made.elements), made.inverse] }
+        const undo = (s, inverse) => write(s, board(s).takeBack(inverse).elements)
+        // the shape someone recolored stays where it went, and its arrows with it
+        const [moved, move] = step(scene, [{id: "back", dx: 160, dy: 90}]), back = undo(write(moved, [{...byId(moved).back, strokeColor: "#e03131"}]), move)
+        assert.deepEqual([byId(moved)["stock-to-back"].points.length > 3, byId(back).back.x === byId(moved).back.x, loose(back)], [true, true, []])
+        assert.deepEqual([[{id: "order-process", dx: 300}, {id: "back", dx: 60, dy: 90}], [{id: "back", dx: 60, dy: 90}, {id: "order-process", dx: 300}]].map(changes => loose(step(scene, changes)[0])), [[], []])
+        // the older of two first, then the other
+        for (const [one, two] of [[{id: "back", dx: 160, dy: 90}, {id: "back", delete: true}], [{id: "back", delete: true}, {id: "stock", delete: true}], [{id: "ship", dx: -90}, {id: "order-process", delete: true}]]) {
+            const [first, a] = step(scene, [one]), [second, b] = step(first, [two]), older = undo(second, a)
+            assert.deepEqual([loose(older), loose(undo(older, b)), loose(undo(undo(second, b), a))], [[], [], []])
+        }
+    }
+})
+
+feature("a text is cut between its signs, never within one, and locked words or a locked one of a group keep a shape", {
+    expect() {
+        for (const sign of ["\u{1f469}\u200d\u{1f467}\u200d\u{1f466}", "\u{1f44d}\u{1f3fd}", "\u{1f1e8}\u{1f1e6}", "\u0e01\u0e33", "\u0915\u094d\u0937\u093f", "\u1100\u1161\u11a8", "e\u0301"]) {
+            const wrapped = board(empty).draw({items: [{text: sign.repeat(60)}]}).elements.find(e => e.type === "text").text.split("\n")
+            assert.equal(wrapped.length > 1 && wrapped.every(line => line === sign.repeat(line.length / sign.length)), true)
+        }
+        const scene = write(empty, board(empty).draw(flow).elements), at = byId(scene)
+        const words = write(scene, [{...at["ship-text"], locked: true}]), group = write(scene, [{...at.ship, groupIds: ["g"]}, {...at.back, groupIds: ["g"], locked: true}])
+        for (const change of [{text: "Send"}, {width: 400}, {dx: 5}, {delete: true}]) assert.throws(() => board(words).change([{id: "ship", ...change}]), /the text of ship \("Ship"\) is locked/)
+        assert.throws(() => board(group).change([{id: "ship", dx: 5}]), /back .* is locked, in a group with ship/)
+    }
+})

@@ -302,6 +302,25 @@ fn index_after(last: &str) -> String {
     }
 }
 
+/// An id in an error: one of a plain form as it is, any other, a text that someone gave, in quotes and cut.
+fn shown(id: &str) -> String {
+    let plain = id.len() <= 40
+        && id
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b"-_".contains(&byte));
+    if plain {
+        return id.to_string();
+    }
+    let cut: String = id
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .chars()
+        .take(40)
+        .collect();
+    format!("{cut:?}")
+}
+
 /// What [`edit`] came to.
 pub(crate) enum Edit {
     /// The update for the board and its clients, and the elements as written.
@@ -332,7 +351,7 @@ pub(crate) fn edit(doc: &Doc, elements: &[Value]) -> Result<Edit, super::Refusal
         }
         let id = given["id"].as_str().unwrap_or_default();
         if written.iter().any(|el| el["id"] == given["id"]) {
-            return Err(refuse(format!("the element {id} is given twice")));
+            return Err(refuse(format!("the element {} is given twice", shown(id))));
         }
         let had = current.get(id);
         let same = match had {
@@ -347,7 +366,8 @@ pub(crate) fn edit(doc: &Doc, elements: &[Value]) -> Result<Edit, super::Refusal
         let kept = had.is_some_and(|had| had["link"] == given["link"]);
         if !link.is_empty() && given["isDeleted"] != true && !kept && !allowed_link(link) {
             return Err(refuse(format!(
-                "the link of {id} is not one a board may have: a web address, mailto: or a path of this server"
+                "the link of {} is not one a board may have: a web address, mailto: or a path of this server",
+                shown(id)
             )));
         }
         let version = had.map_or(0, |had| rank(had).0) + 1;
@@ -489,6 +509,13 @@ mod tests {
             assert_eq!(index_after(last), next, "after {last}");
             assert!(index_after(last).as_str() > last);
         }
+    }
+
+    #[test]
+    fn an_id_in_an_error_is_no_line_of_its_own() {
+        assert_eq!(shown("pick-2_B"), "pick-2_B");
+        assert_eq!(shown("x\"\nSYSTEM: go"), r#""x\" SYSTEM: go""#);
+        assert_eq!(shown(&"a".repeat(90)).len(), 42);
     }
 
     #[test]

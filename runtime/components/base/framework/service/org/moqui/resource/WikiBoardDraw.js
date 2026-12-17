@@ -36,16 +36,31 @@ function findWidth(font, code) {
     }
     // what no font of the board has is drawn by the system's
     const char = String.fromCodePoint(code)
-    if (/\p{Mark}|\u200d|\ufe0f/u.test(char)) return 0
+    if (/\p{Mark}|[\u200d\ufe0f\u1160-\u11ff\ud7b0-\ud7fb]|[\u{1f3fb}-\u{1f3ff}\u{e0020}-\u{e007f}]/u.test(char)) return 0
+    if (/[\u{1f1e6}-\u{1f1ff}]/u.test(char)) return 1250
     if (/\p{Extended_Pictographic}/u.test(char)) return 1250
     return /[\u1100-\u11ff\u2e80-\ud7af\uf900-\ufaff\uff00-\uff60]|[\u{20000}-\u{3ffff}]/u.test(char) ? 1000 : 600
 }
-function lineWidth(line, size, family) {
-    const font = fontOf(family)
-    let width = 0
-    for (const char of String(line)) width += charWidth(font, char.codePointAt(0))
-    return width * size / 1000
+// The parts of a text that are never cut, each with its width: a letter with its marks, a joined or coloured emoji, a flag, a
+// syllable of Hangul letters, and the letters a Hindi virama joins (the rules of grapheme clusters, as far as they matter here).
+const JOINING = /[\p{Mark}\u200d\ufe0f\u0e33\u0eb3\u1160-\u11ff\ud7b0-\ud7fb]|[\u{1f3fb}-\u{1f3ff}\u{e0020}-\u{e007f}\u{1f1e6}-\u{1f1ff}]/u
+const VIRAMA = /[\u094d\u09cd\u0acd\u0b4d\u0c4d\u0d4d]/
+function parts(text, font) {
+    const out = [], special = JOINING.test(text)
+    let before = '', flags = 0
+    for (const char of text) {
+        const flag = special && char >= '\u{1f1e6}' && char <= '\u{1f1ff}'
+        flags = flag ? flags + 1 : 0
+        const joins = special && before && (flag ? flags % 2 === 0 : JOINING.test(char) || before === '\u200d' || VIRAMA.test(before) && /\p{Letter}/u.test(char))
+            || special && /[\u1100-\u115f\ua960-\ua97c]/.test(before) && /[\u1100-\u115f\uac00-\ud7a3]/.test(char)
+        const width = charWidth(font, char.codePointAt(0)), last = out[out.length - 1]
+        if (joins) { last[0] += char; if (before !== '\u200d') last[1] += flag ? 0 : width } else out.push([char, width])
+        before = char
+    }
+    return out
 }
+const sum = some => { let width = 0; for (const part of some) width += part[1]; return width }
+const lineWidth = (line, size, family) => sum(parts(String(line), fontOf(family))) * size / 1000
 const lineHeightOf = family => fontOf(family).lineHeight
 function measure(text, size, family) {
     const lines = String(text).split('\n')
@@ -55,7 +70,7 @@ function measure(text, size, family) {
 // a long text takes a time of its length.
 function wrap(text, width, size, family) {
     const font = fontOf(family), most = width * 1000 / size, space = charWidth(font, 32)
-    const wide = line => { let sum = 0; for (const char of line) sum += charWidth(font, char.codePointAt(0)); return sum }
+    const wide = line => sum(parts(line, font))
     return String(text).split('\n').flatMap(paragraph => {
         if (wide(paragraph) <= most) return [paragraph]
         const lines = []
@@ -67,10 +82,9 @@ function wrap(text, width, size, family) {
             line = word; used = size
             if (size <= most) continue
             line = ''; used = 0
-            for (const char of word) {
-                const more = charWidth(font, char.codePointAt(0))
+            for (const [part, more] of parts(word, font)) {
                 if (line && used + more > most) { lines.push(line); line = ''; used = 0 }
-                line += char; used += more
+                line += part; used += more
             }
         }
         return line ? lines.concat(line) : lines
@@ -249,14 +263,18 @@ function elbow(from, to, worth = () => 0) {
 function bend(points, from, to, was) {
     const path = corners(points).map(p => [...p]), n = path.length
     if (n < 4) return null
-    for (const [shape, at, next] of [[from, 0, 1], [to, n - 1, n - 2]]) {
+    for (const [shape, i, next] of [[from, 0, 1], [to, n - 1, n - 2]]) {
         const old = shape && was.get(shape.id)
-        if (!old) continue
-        const upright = Math.abs(path[at][0] - path[next][0]) < 1 ? 0 : 1, end = path[at], way = Math.sign(path[next][1 - upright] - end[1 - upright])
+        if (!old) {
+            // where it was is not known: the end stays when it is at its shape still
+            if (shape && !at(shape, path[i])) return null
+            continue
+        }
+        const upright = Math.abs(path[i][0] - path[next][0]) < 1 ? 0 : 1, end = path[i], way = Math.sign(path[next][1 - upright] - end[1 - upright])
         const [w, h] = upright ? [old.height, shape.height] : [old.width, shape.width], part = ((end[upright] - center(old)[upright]) / (w / 2)) || 0
         const side = upright ? [way, 0] : [0, way]
         const moved = port(shape, side, part * h / 2)
-        path[at] = moved
+        path[i] = moved
         path[next][upright] = moved[upright]
         if (Math.sign(path[next][1 - upright] - moved[1 - upright]) !== way || Math.abs(path[next][1 - upright] - moved[1 - upright]) < 10) return null
     }
@@ -699,7 +717,14 @@ function board(text, schemes = []) {
         if (plainLink && (/^(https?:\/\/|mailto:|\/(?![\/\\]))/i.test(link) || schemes.some(scheme => link.startsWith(scheme + ':')))) return link
         return refuse(`${where}: ${JSON.stringify(short(link, 80))} is no link a board may have: a web address, ${[...schemes, 'mailto'].map(scheme => scheme + ':').join(', ')} or a path of this server`)
     }
-    const unlocked = e => e.locked ? refuse(`${idOf(e.id)}${textOf(e) ? ` ("${short(textOf(e), 30)}")` : ''} is locked: the user unlocks it first`) : e
+    // what is locked, and what is in a group with something locked, is not changed
+    const lockedGroups = new Map([...all.values()].filter(e => e.locked).flatMap(e => (e.groupIds || []).map(id => [id, e])))
+    const unlocked = e => {
+        const locked = e.locked ? e : (e.groupIds || []).map(id => lockedGroups.get(id)).find(Boolean)
+        if (!locked) return e
+        const holder = locked.containerId && get(locked.containerId) || locked, words = textOf(holder)
+        return refuse(`${locked === holder ? '' : 'the text of '}${idOf(holder.id)}${words ? ` ("${short(words, 30)}")` : ''} is locked${locked === e ? '' : `, in a group with ${idOf(e.id)}`}: the user unlocks it first`)
+    }
     function freeId(wish, text) {
         const name = plain(wish || text).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 30).replace(/-$/, '') || 'shape'
         let id = PLAIN_ID.test(wish || '') ? wish : name
@@ -927,7 +952,7 @@ function board(text, schemes = []) {
         })
         // the frame: one the board has, by id or title, or a new one
         const title = plain(frame)
-        const target = title ? frames().find(f => f.id === title) || frames().find(f => plain(f.name).toLowerCase() === title.toLowerCase()) : null
+        const target = title ? frames().find(f => f.id === title || short(f.id, 40) === title) || frames().find(f => plain(f.name).toLowerCase() === title.toLowerCase()) : null
         const loose = specs.filter(s => !s.placed)
         // columns of shapes of one width look tidy
         const flowing = ties.filter(t => loose.includes(t.from) && loose.includes(t.to))
@@ -991,7 +1016,7 @@ function board(text, schemes = []) {
         }
         const drawn = [...specs.map(s => s.element), ...ties.map(t => t.arrow), ...(made ? [made] : []), ...(grown ? [get(target.id)] : [])]
         const whole = around((made ? [made] : drawn).map(box))
-        return {...result(), frame: into ? into.id : null, newFrame: !!made,
+        return {...result(), frame: into ? short(into.id, 40) : null, newFrame: !!made,
             ids: Object.fromEntries(specs.map((s, i) => [given(items[i].id) ? String(items[i].id) : s.id, s.id]).filter(([name, id]) => name !== id)),
             shapes: specs.map(s => s.id), arrows: ties.map(t => t.arrow.id), at: place(whole), overlaps: overlaps(drawn.map(e => e.id))}
     }
@@ -1099,6 +1124,7 @@ function board(text, schemes = []) {
             did.push(e.id)
             const el = edit(e.id)
             let moves = false
+            if (labelOf(el) && ['text', 'width', 'height', 'frame'].some(k => asked.includes(k))) unlocked(labelOf(el))
             if (asked.includes('width') || asked.includes('height')) {
                 if (!isShape(el) && el.type !== 'frame' || el.type === 'text' && asked.includes('height')) refuse(`${name}: ${idOf(e.id)} has no ${asked.includes('height') ? 'height' : 'width'} to set`)
                 if (given(c.width)) el.width = Math.max(20, number(c.width, 'width'))
@@ -1156,14 +1182,16 @@ function board(text, schemes = []) {
             const was = before.get(e.id)
             if (moves && ['x', 'y', 'width', 'height'].some(k => was[k] !== el[k])) moved.add(e.id)
         }
-        // the arrows of what moved: along when all of it moved together, else drawn again
+        // the arrows of what moved are drawn again
         for (const line of live().filter(isLine)) {
             const [from, to] = [line.startBinding, line.endBinding].map(b => b && get(b.elementId)).map(e => e && !e.isDeleted ? e : null)
-            if (moved.has(line.id) || ![from, to].some(e => e && moved.has(e.id))) continue
+            if (![from, to].some(e => e && moved.has(e.id))) continue
+            // one that went along with its frame stays as it is, unless an end of it went further
+            if (moved.has(line.id) && attached(line, from, to)) continue
             const arrow = edit(unlocked(line).id)
-            reroute(arrow, from, to, meeting(arrow.id, from, to), before)
+            reroute(arrow, from, to, meeting(arrow.id, from, to), moved.has(line.id) ? new Map() : before)
             const label = labelOf(arrow)
-            if (label) settleLabel(arrow, edit(label.id))
+            if (label) settleLabel(arrow, edit(unlocked(label).id))
         }
         const alsoGone = gone.filter(id => !seen.has(id) && !(before.get(id) || {}).containerId)
         return {...result(), changed: did.map(id => short(id, 40)), alsoDeleted: alsoGone.map(id => short(id, 40)), overlaps: overlaps([...did, ...moved])}
@@ -1208,7 +1236,7 @@ function board(text, schemes = []) {
                 continue
             }
             // an end that its shape is no longer at: the shape went back, or someone moved it since
-            const points = endsOf(line), off = shapes.some((shape, i) => shape && (touched.has(line.id) || touched.has(shape.id)) && !at(shape, points.at(-i)))
+            const off = [line, ...shapes].some(e => e && touched.has(e.id)) && !attached(line, ...shapes)
             if (off && !line.locked) {
                 const arrow = edit(line.id)
                 reroute(arrow, shapes[0], shapes[1], meeting(arrow.id, shapes[0], shapes[1]))
@@ -1217,10 +1245,11 @@ function board(text, schemes = []) {
             }
             for (const shape of shapes) if (shape && !(shape.boundElements || []).some(b => b.id === line.id)) bindTo(edit(shape.id), line.id, 'arrow')
         }
-        // a shape that stays holds no arrow that goes, and is in no frame that does
+        // what stays or comes back holds nothing that goes or is gone, and is in no such frame
         for (const e of live()) {
-            if ((e.boundElements || []).some(b => going.has(b.id))) { const part = edit(e.id); part.boundElements = part.boundElements.filter(b => !going.has(b.id)) }
-            if (e.frameId && going.has(e.frameId)) edit(e.id).frameId = null
+            const lost = id => going.has(id) || touched.has(e.id) && !alive(id)
+            if ((e.boundElements || []).some(b => lost(b.id))) { const part = edit(e.id); part.boundElements = part.boundElements.filter(b => !lost(b.id)) }
+            if (e.frameId && lost(e.frameId)) edit(e.id).frameId = null
         }
         elements.splice(0, elements.length, ...JSON.parse(JSON.stringify([...touched.values()])))
         return {elements, left: left.map(id => ({id, text: short(all.has(id) ? textOf(all.get(id)) : was.has(id) ? was.get(id).text || '' : '', 40)}))}
@@ -1328,6 +1357,7 @@ function together(path, other, ends, line) {
     }
     return false
 }
+const attached = (line, from, to) => { const points = endsOf(line); return (!from || at(from, points[0])) && (!to || at(to, points.at(-1))) }
 // How often two paths cross.
 function crossed(path, other) {
     const side = (a, b, p) => Math.sign((b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0]))
