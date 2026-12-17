@@ -28,7 +28,7 @@
 //!   process's `/proc` (another's `environ`). No TCP, no abstract Unix socket or signal outside itself, and on a kernel
 //!   with Landlock's ABI 9 no pathname Unix socket either. Landlock only tightens and cannot be lifted, so a configure
 //!   is taken once. A GPU's device files and driver state are opened at the hello, before it; a driver's own cache
-//!   under the home directory (CUDA's `~/.nv/ComputeCache`) is not reached, and it compiles again.
+//!   under the home directory (CUDA's `~/.nv/ComputeCache`) is not reached: its kernels are kept in the kernel cache.
 //! - **No new socket** ([`no_new_sockets`], Linux on x86_64, aarch64 and riscv64): a seccomp filter answers `socket`
 //!   (and `io_uring_setup`, whose operations a filter cannot see) with an error, so the helper cannot reach a pathname
 //!   Unix socket, such as a local database's, which Landlock before its ABI 9 does not cover, nor send UDP. The sockets
@@ -42,7 +42,7 @@
 use std::path::{Path, PathBuf};
 
 use moqui_ml_meta::device::BuiltWith;
-use moqui_ml_proto::message::Configure;
+use moqui_ml_proto::message::{Configure, CUDA_KERNELS};
 
 /// The system's libraries, read (dlopen'd when a model first needs them: cuBLAS, a Vulkan driver), never executed.
 const LIBRARIES: &[&str] = &["/usr", "/lib", "/lib64", "/lib32"];
@@ -143,13 +143,19 @@ fn reach_built(configure: &Configure, exe: Option<&Path>, built: &BuiltWith) -> 
     let system: Vec<PathBuf> = LIBRARIES.iter().chain(SYSTEM).map(PathBuf::from).collect();
     let mut write = Vec::new();
     // the kernel cache is candle's Vulkan pipelines' and its integrated GPU's probe's: made and written only in a
-    // helper built with Vulkan
-    let kernel_cache = configure.kernel_cache.as_ref().filter(|_| built.vulkan);
-    for dir in [kernel_cache, configure.spill.as_ref()].into_iter().flatten() {
-        if let Err(error) = std::fs::create_dir_all(dir) {
+    // helper built with Vulkan; one with CUDA writes its driver's own directory there alone
+    let kernel_cache = configure.kernel_cache.as_ref().and_then(|cache| {
+        if built.vulkan {
+            Some(cache.clone())
+        } else {
+            built.cuda.then(|| cache.join(CUDA_KERNELS))
+        }
+    });
+    for dir in [kernel_cache, configure.spill.clone()].into_iter().flatten() {
+        if let Err(error) = std::fs::create_dir_all(&dir) {
             tracing::warn!("{} was not made: {error}", dir.display());
         }
-        write.push(dir.clone());
+        write.push(dir);
     }
     let mut devices: Vec<PathBuf> = PLAIN_DEVICES.iter().chain(GPU_DEVICES).map(PathBuf::from).collect();
     devices.extend(nvidia_devices());

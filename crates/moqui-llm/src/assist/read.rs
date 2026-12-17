@@ -538,20 +538,12 @@ pub(super) fn question_card(row: &EntityValue, budget: bool) -> Json {
 fn handoff_json(row: &EntityValue, approval: Option<&EntityValue>) -> Json {
     let view = approval.map(ApprovalView::of);
     let target = view.as_ref().and_then(ApprovalView::handoff_target);
-    let values: Vec<Json> = view
-        .as_ref()
-        .map(|view| {
-            view.changes()
-                .iter()
-                .map(|change| json!({"field": change.field, "label": change.label, "value": change.proposed}))
-                .collect()
-        })
-        .unwrap_or_default();
     json!({
         "path": target.as_ref().map(|target| target.path.clone()),
         "parameters": target.as_ref().map(|target| json!(target.parameters)),
         "form": target.as_ref().map(|target| target.form.clone()),
-        "values": values,
+        "values": view.as_ref().map(ApprovalView::handoff_values).unwrap_or_default(),
+        "hidden": view.as_ref().map(ApprovalView::hidden_json),
         "handoffId": text_of(row, "agentHandoffId"),
         "approvalId": text_of(row, "agentApprovalId"),
         "runId": text_of(row, "agentRunId"),
@@ -1154,7 +1146,7 @@ pub(super) fn tasks(caller: &Caller) -> Answer {
         let view = ApprovalView::of(row);
         waiting.push(json!({
             "kind": "approval", "approvalId": view.approval_id, "runId": view.run_id, "conversationId": conversation_id,
-            "conversationTitle": title, "surface": surface, "summary": view.summary(), "targetName": view.target_name,
+            "conversationTitle": title, "surface": surface, "summary": view.said(), "targetName": view.target_name,
             "createdDate": view.created, "expiresAt": view.expires,
         }));
     }

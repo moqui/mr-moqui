@@ -78,6 +78,8 @@ body:not(.body--dark) :is(.q-card, .q-menu, .q-table__card, .q-stepper, .q-tab-p
 #top .m-shell-indicator { flex:0 1 auto; min-width:0; max-width:240px; }
 #top .m-shell-indicator .q-chip__content { flex-wrap:nowrap; min-width:0; }
 #top .m-shell-indicator-label { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+/* a small phone: the header's buttons to the edges, so the last one is whole */
+@media (max-width:399.98px) { #top .q-toolbar { padding:0 4px; } #top .m-header-divider { display:none; } }
 @media (max-width:599.98px) { #top .m-shell-indicator { padding:0 6px; } #top .m-shell-indicator .q-chip__icon--left { margin-right:0; } }
 body { background-image:var(--m-page-bg-image, none); }
 .q-btn--rectangle { border-radius:var(--m-btn-radius, 3px); border:var(--m-btn-border, 0); }

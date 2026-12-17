@@ -484,6 +484,8 @@ test("an agent's room card: any member decides an approval, only the requester a
     const landing = event({ assist: Object.assign({}, approval.assist, { inAssist: true, rows: [{ label: "Specs", proposed: "1 failed", origin: "failed" }] }) });
     assert.equal(chat.assistCard(landing, "ann").inAssist, "The whole of it, and Approve, are in Assist.");
     assert.equal(chat.assistCard(landing, "bob").inAssist, "Ann approves this in Assist");
+    const hides = Object.assign({}, landing, { assist: Object.assign({}, landing.assist, { hidden: { count: 2, names: "U+200B zero width space (2)" } }) });
+    assert.deepEqual([chat.assistCard(landing, "bob").hidden, chat.assistCard(hides, "bob").hidden], ["", "2 hidden characters in this: U+200B zero width space (2)"]);
     assert.ok(chat.assistCard(landing, "ann").rows[0].failed && !forBob.inAssist);
     // what an agent's worker waits with: the person who asked opens it in Assist, and nobody decides it here
     const waits = event({ assist: { kind: "waiting", conversationId: "C1", itemId: "T1-1", requesterUserId: "ann", requesterName: "Ann", title: "Decision needed", summary: "A worker waits for Ann", state: "pending" } });

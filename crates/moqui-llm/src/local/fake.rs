@@ -28,6 +28,8 @@
 //!   evenly over it; it stops at the first frame the callback refuses, and with a timeout error at the first frame past
 //!   the call's deadline (a cancel likewise). `rate` 2 halves the length. `api-config` `frame_ms` waits that long
 //!   before each frame (a slow model, for the tests of timeouts), and `fail` true fails the call (`failed`).
+//! - **load**: with `api-config` `load_ms` the model is not in memory until a load of that long, once a
+//!   process; with `fail_load` true it fails then.
 //! - **voices**: `fake-a` and `fake-b`; `status`: built in, downloaded and loaded.
 //! - **chat** (`fake:chat` on the local protocol, plans §2.11): with a `schema`, a sample of it as JSON; with tools,
 //!   when the newest user message names any, a call of each with a sample of its parameters, as Qwen's template family
@@ -44,6 +46,7 @@
 use std::collections::HashMap;
 use std::sync::Mutex;
 
+use moqui_lib::sync::lock;
 use serde_json::{json, Value as Json};
 
 use super::{
@@ -54,6 +57,32 @@ use crate::conf::ModelConf;
 
 /// The fake engine.
 pub struct FakeEngine;
+
+/// The load of a fake model that takes a while, by the model's name.
+#[derive(Clone, Copy, Debug, Default)]
+struct FakeLoad {
+    begun: bool,
+    done: bool,
+    failures: usize,
+}
+
+static LOADS: Mutex<std::collections::BTreeMap<String, FakeLoad>> = Mutex::new(std::collections::BTreeMap::new());
+
+fn load_ms(model: &ModelConf) -> Option<u64> {
+    config(model, "load_ms").and_then(Json::as_u64)
+}
+
+/// Whether the fake model `name` was loaded, or is being loaded.
+#[cfg(test)]
+pub(crate) fn load_began(name: &str) -> bool {
+    lock(&LOADS).get(name).is_some_and(|load| load.begun)
+}
+
+/// How often the load of the fake model `name` failed.
+#[cfg(test)]
+pub(crate) fn load_failures(name: &str) -> usize {
+    lock(&LOADS).get(name).map_or(0, |load| load.failures)
+}
 
 /// The dimensions of a fake embedder with none in its `api-config`.
 pub const DEFAULT_DIMENSIONS: usize = 8;
@@ -172,6 +201,39 @@ fn spread(text: &str, seconds: f32) -> Vec<Timing> {
 impl LocalEngine for FakeEngine {
     fn blind(&self, _model: &ModelConf) -> Option<String> {
         Some("it reads text only".to_string())
+    }
+
+    fn in_memory(&self, model: &ModelConf) -> bool {
+        load_ms(model).is_none() || lock(&LOADS).get(&model.name).is_some_and(|load| load.done)
+    }
+
+    fn load(&self, model: &ModelConf, call: &Call<'_>) -> Result<(), LocalError> {
+        let Some(takes) = load_ms(model) else {
+            return Ok(());
+        };
+        let begins = {
+            let mut loads = lock(&LOADS);
+            let load = loads.entry(model.name.clone()).or_default();
+            !std::mem::replace(&mut load.begun, true)
+        };
+        if begins {
+            // to its end, whatever the call's bound
+            std::thread::sleep(std::time::Duration::from_millis(takes));
+            let mut loads = lock(&LOADS);
+            let load = loads.entry(model.name.clone()).or_default();
+            if config(model, "fail_load").and_then(Json::as_bool) == Some(true) {
+                load.begun = false;
+                load.failures += 1;
+                return Err(LocalError::Failed(format!("model {} did not load", model.id)));
+            }
+            load.done = true;
+            return Ok(());
+        }
+        while !self.in_memory(model) {
+            call.check()?;
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        Ok(())
     }
 
     fn status(&self, _model: &ModelConf) -> ModelStatus {

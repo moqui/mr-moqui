@@ -538,6 +538,7 @@ fn a_helper_not_installed_says_so_on_its_row_and_the_other_radios_go_on() {
     }
     let missing = MeshAdapter::manual_of(driver(Arc::new(CommandSpawn {
         program: "moqui-gpl-helper-not-installed-for-this-test".to_string(),
+        env: Vec::new(),
     })));
     bed.open(&missing, "MTB2");
     let error = bed.until("MTR2", "lastError", |text| !text.is_empty());

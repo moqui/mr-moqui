@@ -22,7 +22,6 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use moqui_llm::approval::auto::shown::Place;
-use moqui_llm::run::context::TurnContext;
 use serde_json::{json, Value as Json};
 
 use crate::tier::Tier;
@@ -39,8 +38,8 @@ static REMOTES: Mutex<Option<Remotes>> = Mutex::new(None);
 struct DevPlace;
 
 impl Place for DevPlace {
-    fn describe(&self, ctx: &TurnContext<'_>) -> Option<Json> {
-        let context = super::session_context(ctx, Tier::View).ok()?;
+    fn describe(&self, conversation_id: &str, user_id: &str) -> Option<Json> {
+        let context = super::context_in(conversation_id, user_id, Tier::View).ok()?;
         let roots: Vec<Json> = context
             .roots
             .iter()

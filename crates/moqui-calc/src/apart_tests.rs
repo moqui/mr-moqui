@@ -123,6 +123,7 @@ impl Spawn for Silent {
     fn spawn(&self, _args: &[String]) -> io::Result<HelperProcess> {
         CommandSpawn {
             program: "sleep".to_string(),
+            env: Vec::new(),
         }
         .spawn(&["60".to_string()])
     }
@@ -181,7 +182,11 @@ impl Spawn for Again {
         assert_eq!(args, [MODE]);
         let program = std::env::current_exe()?.to_string_lossy().into_owned();
         let args = ["apart::tests::answers", "--exact", "--ignored", "--nocapture"];
-        let mut started = CommandSpawn { program }.spawn(&args.map(str::to_string))?;
+        let mut started = CommandSpawn {
+            program,
+            env: Vec::new(),
+        }
+        .spawn(&args.map(str::to_string))?;
         started.stdout = Box::new(AfterMark {
             from: io::BufReader::new(started.stdout),
             found: false,

@@ -36,13 +36,29 @@ struct Bed {
 
 /// A server with Auto-approve as `setting` has it: `assist` has the mode, `helper` has Plan alone.
 fn bed(name: &str, setting: &str) -> Bed {
+    bed_of(name, setting, r#"protocol="fake""#, r#"name="fake-judge""#, "")
+}
+
+/// [`bed`] whose classifier is a built-in model, `fake:judge-` and the name, that takes `load_ms` to load.
+fn bed_that_loads(name: &str, setting: &str, load_ms: u64) -> Bed {
+    let api = format!(r#"<api-config>{{"load_ms": {load_ms}}}</api-config>"#);
+    bed_of(
+        name,
+        setting,
+        r#"protocol="local" local="true""#,
+        &format!(r#"name="fake:judge-{name}""#),
+        &api,
+    )
+}
+
+fn bed_of(name: &str, setting: &str, protocol: &str, model: &str, api: &str) -> Bed {
     let endpoint = format!("auto-{name}");
     let judge = format!("auto-{name}-judge");
     let conf = format!(
         r#"<moqui-conf><llm-facade>
-            <endpoint id="{endpoint}" protocol="fake"/><endpoint id="{judge}" protocol="fake"/>
+            <endpoint id="{endpoint}" protocol="fake"/><endpoint id="{judge}" {protocol}/>
             <model id="{endpoint}" endpoint="{endpoint}" name="fake-1" context-window="32768"/>
-            <model id="{judge}" endpoint="{judge}" name="fake-judge" context-window="32768"/>
+            <model id="{judge}" endpoint="{judge}" {model} context-window="32768">{api}</model>
             <bind feature="assist" model="{endpoint}" reasoning="none"/>
             <bind feature="auto-approve" model="{judge}" reasoning="low"/>
             <auto-approve {setting}/>
@@ -513,7 +529,7 @@ fn the_classifier_is_shown_no_text_from_outside_and_none_of_the_agents_own() {
     let mut worker = run::load_run(&bed.facade, &started.run_id).unwrap().unwrap();
     worker.parent_run_id = Some(std::mem::replace(&mut worker.run_id, "worker".to_string()));
     worker.conversation_id = "another".to_string();
-    let heard = auto::shown::messages(&bed.facade, &worker, &[]).unwrap();
+    let heard = auto::shown::messages(&bed.facade, &worker, &[], &[]).unwrap();
     assert!(json!(heard).to_string().contains("Rename the office"), "{heard:?}");
     // a message a button made, whose text is the agent's
     fake::script(&bed.endpoint, vec![fake::Reply::text("Yes.")]);
@@ -880,7 +896,7 @@ fn an_answer_and_a_rejection_are_the_users_words() {
         ("decisionDate", at(run::now_millis())),
     ];
     put(&bed, APPROVAL, rejected);
-    let heard = auto::shown::messages(&bed.facade, &run, &[]).unwrap();
+    let heard = auto::shown::messages(&bed.facade, &run, &[], &[]).unwrap();
     let answer = heard.iter().find(|one| one.get("answer").is_some()).unwrap();
     assert_eq!(
         answer["answer"],
@@ -915,7 +931,7 @@ fn an_answer_and_a_rejection_are_the_users_words() {
         ];
         put(&bed, run::MESSAGE, message);
     }
-    let heard = auto::shown::messages(&bed.facade, &run, &[]).unwrap();
+    let heard = auto::shown::messages(&bed.facade, &run, &[], &[]).unwrap();
     assert_eq!(heard[0]["note"], "6 older messages are not shown", "{}", heard[0]);
 }
 
@@ -1081,4 +1097,281 @@ fn a_program_does_not_turn_it_on() {
     }
     assert_eq!(mode_of(&bed, &run), Mode::Plan);
     assert_eq!(call("mode", "manual").unwrap()["mode"], "manual");
+}
+
+/// What decides security asks by every name the server knows it by: an entity by its alias, its short name, its table or a
+/// relationship, in each form of a data file; a service with its entity so, or written another way.
+#[test]
+fn the_always_ask_list_knows_what_it_names_by_any_name() {
+    let bed = bed("names", r#"enabled="true""#);
+    let _entered = bed.ctx.enter();
+    let data = |rows: &str| format!("<entity-facade-xml type=\"demo\">{rows}</entity-facade-xml>");
+    let asks = |name: &str, text: &str| auto::file_asks(name, &[text]);
+    for rows in [
+        r#"<users username="x"/>"#,
+        r#"<UserAccount username="x"/>"#,
+        r#"<enums enumId="E1"/><users><loginKeys loginKey="k"/></users>"#,
+    ] {
+        assert!(asks("a/data/A.xml", &data(rows)).is_some(), "{rows}");
+        // the rows alone, as an operation puts them in
+        assert!(asks("a/data/A.xml", rows).is_some(), "{rows}");
+    }
+    assert!(asks("a/data/a.json", r#"[{"_entity": "us\u0065rs", "username": "x"}]"#).is_some());
+    assert!(asks("a/data/a.csv", "users,demo\nusername\nx\n").is_some());
+    assert!(asks(
+        "a/entity/E.xml",
+        r#"<entities><seed-data><users username="x"/></seed-data></entities>"#
+    )
+    .is_some());
+    let why = asks("a/data/A.xml", &data(r#"<some.Thing.run-It x="1"/>"#)).unwrap();
+    assert!(why.contains("calls a service as it loads: some.Thing.run#It"), "{why}");
+    let why = asks("a/data/A.xml", &data(r#"<nobodyKnows x="1"/>"#)).unwrap();
+    assert!(
+        why.contains("has rows of nobodyKnows, which this server does not know"),
+        "{why}"
+    );
+    for (name, text) in [
+        (
+            "a/data/A.xml",
+            data(r#"<enums enumId="E1" description="users"/><moqui.basic.StatusItem statusId="S1"/>"#),
+        ),
+        ("a/package.json", r#"{"name": "users"}"#.to_string()),
+    ] {
+        assert_eq!(asks(name, &text), None, "{name}");
+    }
+
+    let act = |name: &str, args: Json| {
+        let request = ApprovalRequest {
+            target_kind: TargetKind::Service,
+            target_name: name.to_string(),
+            args,
+            ..ApprovalRequest::default()
+        };
+        matches!(auto::act_of("try_service", &request), auto::Act::Ask(_))
+    };
+    for name in [
+        "update#users",
+        "update-users",
+        "store#UserAccount",
+        "delete#user_account",
+    ] {
+        assert!(act(name, json!({"userId": "x"})), "{name}");
+    }
+    let named = |args: Json| act("acme.Things.update#Thing", args);
+    for args in [
+        json!({"entityName": "users"}),
+        json!({"entityNames": ["enums", "users"]}),
+        json!({"targetEntity": "users"}),
+        json!({"run": "update#users"}),
+        json!({"run": "update-users"}),
+        // a dash after the last dot makes no service of a file
+        json!({"to": "/srv/app.v1-2/runtime/conf"}),
+        json!({"to": "/srv/.env.prod-eu"}),
+        json!({"to": "/home/u/.ssh/id.old-key"}),
+        json!({"run": "org.moqui.impl.UserServices.update-Password"}),
+    ] {
+        assert!(named(args.clone()), "{args}");
+    }
+    for args in [
+        json!({"site": "news.post-gazette"}),
+        json!({"identity": "users", "label": "users"}),
+        json!({"entityName": "enums", "run": "update#enums"}),
+    ] {
+        assert!(!named(args.clone()), "{args}");
+    }
+    // by its noun, whatever the whole name of the entity is
+    assert!(act("update#EmailServerAccessToken", json!({"tokenId": "x"})));
+    // the work of users in a file of setup
+    let seed = |rows: &str| format!("<entity-facade-xml type=\"seed\">{rows}</entity-facade-xml>");
+    let added = |rows: &str| auto::rows_added("a/data/A.xml", &seed(""), &seed(rows)).1;
+    assert!(added(r#"<moqui.chat.ChatPerson chatPersonId="1"/>"#)
+        .unwrap()
+        .contains("which is no setup"));
+    assert_eq!(added(r#"<enums enumId="E1"/>"#), None);
+    let none_said = r#"<moqui.test.TestEntity testId="S1"/>"#;
+    assert_eq!(added(none_said), None, "an entity that says no use");
+}
+
+/// A file is what a link on the way to it leads to, for a change of it and for a line of the terminal.
+#[cfg(unix)]
+#[test]
+fn a_file_is_known_through_a_link() {
+    let dir = std::env::temp_dir().join(format!("moqui-auto-link-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("conf")).unwrap();
+    std::fs::create_dir_all(dir.join("docs")).unwrap();
+    std::os::unix::fs::symlink(dir.join("conf"), dir.join("easy")).unwrap();
+    let dir = dir.canonicalize().unwrap();
+    let at = |path: &str| dir.join(path).to_string_lossy().into_owned();
+    assert!(auto::file_asks(&at("easy/new.txt"), &[]).is_some());
+    assert_eq!(auto::file_asks(&at("docs/new.txt"), &[]), None);
+    let root = dir.to_string_lossy();
+    assert!(auto::line::asks("cp a.txt easy/b.txt", &root).is_some());
+    assert_eq!(auto::line::asks("cp a.txt docs/b.txt", &root), None);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// A card shows a mark for each hidden character in what is read there and says how many there are, here and where there is no card;
+/// what an edit begins from is as it is.
+#[test]
+fn a_card_shows_what_is_hidden_in_what_is_approved() {
+    let bed = bed("hidden", r#"enabled="true""#);
+    let _entered = bed.ctx.enter();
+    let card = |kind: TargetKind, args: Json, snapshot: Json| {
+        let mut row = bed.facade.make_value(APPROVAL).unwrap();
+        for (field, text) in [
+            ("targetKind", kind.as_str().to_string()),
+            ("targetName", "x".to_string()),
+            ("argumentsJson", args.to_string()),
+            ("snapshotJson", snapshot.to_string()),
+        ] {
+            row.set(field, Value::string(text));
+        }
+        ApprovalView::of(&row)
+    };
+    let text = "Pay \u{202e}001 to می\u{200c}خواهم";
+    let row = json!({"field": "text", "label": "text", "current": "", "proposed": text});
+    let sent = card(
+        TargetKind::Service,
+        json!({"text": text}),
+        json!({"summary": text, "changes": [row]}),
+    );
+    let shown = sent.to_json();
+    let marked = "Pay <U+202E>001 to می\u{200c}خواهم";
+    assert_eq!(
+        (&shown["summary"], &shown["changes"][0]["proposed"]),
+        (&json!(marked), &json!(marked))
+    );
+    assert_eq!(
+        shown["hidden"],
+        json!({"count": 1, "names": "U+202E right-to-left override"})
+    );
+    assert_eq!(sent.said(), format!("{marked} (1 hidden character in this)"));
+    assert_eq!(super::link_data(&sent, "u")["hidden"]["count"], 1);
+    assert_eq!(
+        super::said_first(&shown),
+        format!("1 hidden character in this: {marked}")
+    );
+    // a hand-off fills its form with the text as it is, and shows the marks
+    let value = &sent.handoff_values()[0];
+    assert_eq!((&value["value"], &value["shown"]), (&json!(text), &json!(marked)));
+    // its review is elsewhere, and the card says it all the same
+    let file = card(
+        TargetKind::File,
+        json!({"files": [{"file": "a.js", "text": text}]}),
+        json!({"summary": "Fix", "changeSet": {"values": [{"value": text}]}}),
+    );
+    let shown = file.to_json();
+    assert_eq!(
+        (&shown["hidden"]["count"], &shown["changeSet"]["values"][0]["value"]),
+        (&json!(1), &json!(text))
+    );
+    assert_eq!(shown["arguments"]["files"][0]["text"], text);
+    let plan = card(
+        TargetKind::Plan,
+        json!({"title": "P", "text": text, "steps": []}),
+        json!({"summary": "P", "plan": {}}),
+    )
+    .to_json();
+    assert_eq!(
+        (&plan["plan"]["text"], &plan["arguments"]["text"]),
+        (&json!(marked), &json!(text))
+    );
+    // what a landing has that is not shown is counted where it is read
+    let landing = card(
+        TargetKind::Landing,
+        json!({}),
+        json!({"summary": "L", "landing": {"hidden": {"count": 7, "names": "n"}}}),
+    )
+    .to_json();
+    assert_eq!(landing["hidden"]["count"], 7);
+    let plain = card(TargetKind::Service, json!({"text": "ok"}), json!({"summary": "ok"})).to_json();
+    assert_eq!((&plain["hidden"], &plain["arguments"]), (&Json::Null, &Json::Null));
+}
+
+/// The model that judges is loaded as a conversation works in Auto-approve, or is put in it, and nothing waits for that; a
+/// judgment that comes meanwhile waits for the same load and has its whole time then, and says so.
+#[test]
+fn the_model_that_judges_loads_before_it_judges() {
+    let setting = r#"enabled="true" timeout-seconds="1" load-timeout-seconds="60""#;
+    let bed = bed_that_loads("ahead", setting, 2_500);
+    let _entered = bed.ctx.enter();
+    let name = "fake:judge-ahead";
+    let soon = |name: &str| {
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while !crate::local::fake::load_began(name) && std::time::Instant::now() < until {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        crate::local::fake::load_began(name)
+    };
+    let run = say(&bed, None, "Hello", None, vec![fake::Reply::text("Hi.")]);
+    assert!(!crate::local::fake::load_began(name), "in Manual nothing judges");
+    run::in_tx(&bed.facade, || {
+        mode::choose(&bed.facade, &run.conversation_id, Mode::Auto)
+    })
+    .unwrap();
+    let agent = AgentDef::load(&bed.facade, "assist").unwrap().unwrap();
+    auto::ready::begin_for(&bed.factory, &bed.facade, &run.conversation_id, &agent);
+    assert!(soon(name), "put in Auto-approve");
+    fake::script(
+        &bed.judge,
+        vec![
+            fake::Reply::text("{"),
+            answer("approve", "explicit", "You asked for it."),
+        ],
+    );
+    let run = say(
+        &bed,
+        Some(&run.conversation_id),
+        "Write it",
+        None,
+        vec![
+            tool_step("t1", "test_approve", json!({"key": "ahead"})),
+            fake::Reply::text("Done."),
+        ],
+    );
+    let act = &approvals(&bed, &run.run_id)[0];
+    assert_eq!(act.status, ApprovalStatus::Executed, "{:?}", act.verdict);
+    let told: Vec<Json> = run::engine(&bed.factory)
+        .hub()
+        .wait(&run.run_id, None, std::time::Duration::ZERO)
+        .iter()
+        .filter(|event| event.event_type == "auto.loading")
+        .map(|event| event.payload["loading"].clone())
+        .collect();
+    assert_eq!(told, [json!(true), json!(false)]);
+    // the load ends with what each judgment begins with run for a token, which is no call of the user's
+    let [opening, judged] = &fake::requests(&bed.judge)[..] else {
+        panic!("{:?}", fake::requests(&bed.judge));
+    };
+    assert_eq!(opening["system"], judged["system"]);
+    assert!(judged.to_string().contains("Write it") && !opening.to_string().contains("Write it"));
+    let calls = bed.facade.find("moqui.llm.LlmCall").unwrap();
+    let calls = calls.eq("featureId", Value::string("auto-approve")).disable_authz();
+    assert_eq!(calls.list().unwrap().values().len(), 1);
+
+    // a run that begins in it loads it too, and one that still loads past its own limit asks
+    let slow = bed_that_loads(
+        "slow",
+        r#"enabled="true" timeout-seconds="1" load-timeout-seconds="1""#,
+        8_000,
+    );
+    let _entered = slow.ctx.enter();
+    let run = say(&slow, None, "Hello", Some(Mode::Auto), vec![fake::Reply::text("Hi.")]);
+    assert_eq!(run.state, run::RunState::Completed, "it does not wait");
+    assert!(soon("fake:judge-slow"));
+    let run = say(
+        &slow,
+        Some(&run.conversation_id),
+        "Write it",
+        None,
+        vec![tool_step("t1", "test_approve", json!({"key": "slow"}))],
+    );
+    let act = &approvals(&slow, &run.run_id)[0];
+    let why = act.verdict.as_ref().unwrap()["reason"].as_str().unwrap().to_string();
+    assert!(
+        act.status == ApprovalStatus::Pending && why.contains("still loading after 1 seconds"),
+        "{why}"
+    );
+    assert!(fake::requests(&slow.judge).is_empty());
 }

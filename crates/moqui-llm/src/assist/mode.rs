@@ -19,6 +19,7 @@ use moqui_core::entity::EntityValue;
 use serde_json::{json, Value as Json};
 
 use super::{Answer, Caller, DrawerError, Params};
+use crate::approval::auto;
 use crate::approval::mode::{self, Mode};
 use crate::prompt::Surface;
 use crate::run::{self, in_tx, quietly, AgentDef};
@@ -141,6 +142,9 @@ pub(super) fn mode(caller: &Caller, params: &Params) -> Answer {
         None => None,
     };
     tell_tabs(caller, &conversation_id, chosen);
+    if chosen == Mode::Auto {
+        auto::ready::begin_for(&caller.factory, &caller.facade, &conversation_id, &agent);
+    }
     Ok(json!({
         "conversationId": conversation_id,
         "mode": chosen.as_str(),

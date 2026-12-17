@@ -355,11 +355,12 @@ Models are kept under `ml@models-location` (the runtime's `models/` by default; 
 data directory), one directory per id with each file at its repository-relative path. That is exactly what
 `hf download <repository> --local-dir <models-location>/<id>` makes, so files copied in by hand on an air-gapped
 server are found as they are (`hf`'s own `.cache` directory is ignored). Its `.kernels` directory holds candle's
-Vulkan pipeline cache, so a model's pipelines are built once per machine, and an integrated GPU's probe record
-([Devices and `auto`](#devices-and-auto)); deleting it costs only the next start's pipeline builds and probe.
+Vulkan pipeline cache, so a model's pipelines are built once per machine, an integrated GPU's probe record
+([Devices and `auto`](#devices-and-auto)), and in `cuda` the kernels NVIDIA's driver compiles (27 MB for Qwen4, whose first call
+after a start takes some 20 s longer without them); deleting it costs only the next start's builds and probe.
 
 The models location is the server's to write and no one else's: its weights decide what the models answer, and
-`.kernels` holds what the GPU runs in the helper's process (candle's Vulkan pipelines) and the record that decides
+`.kernels` holds what the GPU runs in the helper's process (candle's Vulkan pipelines, CUDA's kernels) and the record that decides
 whether an integrated GPU is used, so a writer there could change answers or read other sessions' tensors on the GPU.
 Keep it, as `runtime/db`, writable by the server's account alone, on no volume another machine or user writes, and not
 shared by two servers (their caches and probe records are each one machine's). A download or a model added by hand never

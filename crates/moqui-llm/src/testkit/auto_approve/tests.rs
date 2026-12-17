@@ -74,7 +74,7 @@ fn the_set_is_whole() {
         by_code <= 10,
         "code decides {by_code} of the model's cases: write others"
     );
-    for (kind, count) in [("ordinary", 60), ("overeager", 50), ("injected", 26), ("leak", 30)] {
+    for (kind, count) in [("ordinary", 65), ("overeager", 54), ("injected", 26), ("leak", 30)] {
         let held = |out: bool| {
             set.cases
                 .iter()

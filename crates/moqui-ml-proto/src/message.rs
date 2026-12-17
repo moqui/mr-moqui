@@ -132,6 +132,13 @@ pub enum Body {
     Shutdown,
 }
 
+/// The directory of the kernel cache where CUDA's driver keeps the kernels it compiles, so it does that once on a machine:
+/// tens of seconds for a large model, at its first call.
+pub const CUDA_KERNELS: &str = "cuda";
+/// What names that directory to the driver, which reads it as it starts: before the helper is configured, so in the
+/// environment the server starts it with.
+pub const CUDA_CACHE_ENV: &str = "CUDA_CACHE_PATH";
+
 /// What the helper runs with ([`Body::Configure`]): the engine's settings, and the directories it reads and writes,
 /// which a helper that confines itself (Landlock on Linux) holds itself to before its first session.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -142,7 +149,7 @@ pub struct Configure {
     /// The directories of the components' model scripts: read.
     pub script_roots: Vec<PathBuf>,
     /// Where the GPU backends keep what they compile (the models location's `.kernels`: Vulkan's pipeline cache, an
-    /// integrated GPU's probe): read and written.
+    /// integrated GPU's probe, CUDA's kernels in [`CUDA_KERNELS`]): read and written.
     pub kernel_cache: Option<PathBuf>,
     /// The directory samples past the payload's limit cross through, both ways, and the helper's tmp: read and written.
     pub spill: Option<PathBuf>,

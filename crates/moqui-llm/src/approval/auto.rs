@@ -22,7 +22,11 @@
 //! forms of a command line that do the same ([`line`]). A command line can hide what it does, so
 //! those are only the plain forms, and the classifier has the same list as its own rule to answer ask.
 
-use serde_json::Value as Json;
+use std::collections::{BTreeMap, BTreeSet};
+
+use moqui_core::entity::load_feed::{data_rows, DataRow};
+use moqui_core::entity::EntityFacade;
+use serde_json::{json, Value as Json};
 
 use self::typed::Line;
 use super::{ActPlace, ApprovalRequest, TargetKind};
@@ -30,6 +34,7 @@ use super::{ActPlace, ApprovalRequest, TargetKind};
 pub(crate) mod denied;
 pub mod judge;
 pub(crate) mod line;
+pub(crate) mod ready;
 pub mod results;
 mod shell;
 pub mod shown;
@@ -286,7 +291,13 @@ pub fn act_of(tool: &str, request: &ApprovalRequest) -> Act {
         // a canvas's write is a screen's, whatever kind it asks as; any other tool's goes by what its arguments name
         _ => screen_asks(&request.target_name, args, &request.facts),
     };
-    found.map_or(Act::Judge, Act::Ask)
+    // what nobody sees in it is the user's to look at, whatever a model makes of the rest
+    let args = super::without_kept_bom(args, &request.snapshot);
+    let hidden = || match super::hidden_in(&json!([args, request.target_name])).count() {
+        0 => None,
+        count => Some(super::hidden_said(count)),
+    };
+    found.or_else(hidden).map_or(Act::Judge, Act::Ask)
 }
 
 /// Whether the arguments are a `send` that only moves on the screen ([`MOVES`]): no text, and at least one key.
@@ -318,11 +329,154 @@ pub fn file_asks(shown: &str, texts: &[&str]) -> Option<String> {
         return Some(format!("{shown} is {what}"));
     }
     let path = slashed(shown);
-    let rows = path.contains("/data/") || [".csv", ".json", ".jsonl"].iter().any(|end| path.ends_with(end));
+    let data = path.contains("/data/");
+    let rows = data || [".csv", ".json", ".jsonl"].iter().any(|end| path.ends_with(end));
+    let facade = facade();
     texts
         .iter()
-        .any(|text| (rows || text.contains("<entity-facade-xml")) && decides(DATA, text).is_some())
-        .then(|| format!("{shown} has rows that decide who may do what"))
+        .filter(|text| rows || text.contains("<entity-facade-xml") || text.contains("<seed-data"))
+        .find_map(|text| {
+            if row_decides(text) {
+                return Some("has rows that decide who may do what".to_string());
+            }
+            loads(facade.as_ref(), shown, text, data)
+        })
+        .map(|why| format!("{shown} {why}"))
+}
+
+/// Why what `text`, of the data file `name`, loads is the user's to decide, read as the loader reads it: an entity by its short name,
+/// its alias or a relationship of another, a service that it calls. `None` where the text is only a part of a file that
+/// cannot be read alone, but in a folder of `data`.
+fn loads(facade: Option<&EntityFacade>, name: &str, text: &str, data: bool) -> Option<String> {
+    let whole = ["<entity-facade-xml", "<seed-data"]
+        .iter()
+        .any(|root| text.contains(root));
+    let rows = match data_rows(facade, name, text) {
+        Ok(rows) if whole || !rows.is_empty() => rows,
+        Err(_) if whole && data => return Some("cannot be read as data, so what it loads is not known".to_string()),
+        // rows alone, as an operation puts them in
+        _ if text.trim_start().starts_with('<') => {
+            data_rows(facade, name, &format!("<seed-data>{text}</seed-data>")).unwrap_or_default()
+        }
+        _ => return None,
+    };
+    rows.iter().find_map(|row| {
+        if row_decides(&row.text) {
+            return Some("has rows that decide who may do what".to_string());
+        }
+        if let Some(service) = &row.service {
+            return Some(format!("calls a service as it loads: {service}"));
+        }
+        // one inside a record may be of an entity that comes with it
+        let first = row
+            .text
+            .split_whitespace()
+            .next()
+            .and_then(|first| first.strip_prefix('<'));
+        row.unknown
+            .as_ref()
+            .filter(|unknown| first == Some(unknown.as_str()))
+            .map(|unknown| format!("has rows of {unknown}, which this server does not know"))
+    })
+}
+
+/// What a change of the data file `name` from `before` to `after` adds, for the facts of the act and for why it asks: the rows of a
+/// type that a production load takes ([`in_production`]) that are examples, by the word demo in them, or the records of users'
+/// work (an entity that says its use is transactional) and no setup. Of an entity that says no use the classifier is told.
+#[must_use]
+pub fn rows_added(name: &str, before: &str, after: &str) -> (Option<Json>, Option<String>) {
+    let facade = facade();
+    let read = |text: &str| data_rows(facade.as_ref(), name, text).unwrap_or_default();
+    let mut had = read(before);
+    let added: Vec<DataRow> = read(after)
+        .into_iter()
+        .filter(|row| match had.iter().position(|one| one == row) {
+            Some(at) => {
+                had.swap_remove(at);
+                false
+            }
+            None => true,
+        })
+        .collect();
+    let mut names: BTreeMap<Option<String>, BTreeSet<String>> = BTreeMap::new();
+    let mut asks = None;
+    for row in &added {
+        let mut words = row.text.split_whitespace();
+        let key = words.next().and_then(|key| key.strip_prefix('<')).unwrap_or_default();
+        let entity = if words.next() == Some("is") { words.next() } else { None }.unwrap_or(key);
+        let kind = row.file_type.clone();
+        if in_production(kind.as_deref()) {
+            let work = || {
+                let of = facade.as_ref()?;
+                of.with_model(|model| {
+                    model
+                        .entity(entity)
+                        .ok()
+                        .map(|entity| entity.entity_use_said && entity.entity_use == "transactional")
+                })
+            };
+            let demo = says_demo(&row.text);
+            if demo || work() == Some(true) {
+                let what = if demo {
+                    "demo rows".to_string()
+                } else {
+                    format!("rows of {entity}, which is no setup,")
+                };
+                let kind = kind
+                    .as_ref()
+                    .map_or("no type".to_string(), |kind| format!("the type {kind}"));
+                asks.get_or_insert_with(|| {
+                    format!("it puts {what} in {name}, of {kind}, which a production load takes")
+                });
+            }
+        }
+        names.entry(kind).or_default().insert(entity.to_string());
+    }
+    let facts: Vec<Json> = names
+        .into_iter()
+        .map(|(kind, entities)| {
+            let production = in_production(kind.as_deref());
+            json!({"rowsAddedOf": entities, "type": kind, "loadedInProduction": production})
+        })
+        .collect();
+    ((!facts.is_empty()).then_some(Json::Array(facts)), asks)
+}
+
+/// Whether a load with the production conf takes data of the type `kind`: a file that says no type is in every load.
+fn in_production(kind: Option<&str>) -> bool {
+    kind.is_none_or(|kind| ["seed", "seed-initial", "install"].contains(&kind))
+}
+
+/// Whether the word demo is in `text`, by itself or as a part of an id: `DEMO_1`, `demoData`, `OrgDemo2`, and not Democratic.
+fn says_demo(text: &str) -> bool {
+    let bytes = text.as_bytes();
+    let at = |at: usize| bytes.get(at).copied().unwrap_or(b' ');
+    text.to_ascii_lowercase().match_indices("demo").any(|(from, word)| {
+        let (first, last, next) = (at(from), at(from + word.len() - 1), at(from + word.len()));
+        let before = from.checked_sub(1).map_or(b' ', at);
+        let begins = !before.is_ascii_alphabetic() || (before.is_ascii_lowercase() && first.is_ascii_uppercase());
+        let ends = !next.is_ascii_alphabetic() || (last.is_ascii_lowercase() && next.is_ascii_uppercase());
+        begins && ends
+    })
+}
+
+/// The entities and services this server knows; none in a test with no database.
+fn facade() -> Option<EntityFacade> {
+    super::factory_and_facade().map(|(_, facade)| facade)
+}
+
+/// The file that `path` leads to on this machine, through the links on the way; the part that is not there yet is as it
+/// is named. `None` for a path that is not whole, and where it leads to itself.
+fn real(path: &str) -> Option<String> {
+    let path = std::path::Path::new(path.strip_prefix("file://").unwrap_or(path));
+    if !path.is_absolute() {
+        return None;
+    }
+    let there = path.ancestors().find_map(|known| {
+        let real = known.canonicalize().ok()?;
+        Some(path.strip_prefix(known).map_or(real.clone(), |rest| real.join(rest)))
+    })?;
+    (there != path).then(|| there.to_string_lossy().into_owned())
 }
 
 /// Whether a row of data decides who may do what, or what an agent may, by what `text` says of it: its entity, the records in it
@@ -343,8 +497,13 @@ fn slashed(path: &str) -> String {
     format!("/{}", parts.join("/"))
 }
 
-/// What the file `path` is, when it is one of [`FILES`], or the folder of some.
+/// What the file `path` is, when it is one of [`FILES`], or the folder of some: by its name, and by where a link on the way
+/// leads.
 pub(crate) fn security_file(path: &str) -> Option<&'static str> {
+    named_so(path).or_else(|| real(path).and_then(|real| named_so(&real)))
+}
+
+fn named_so(path: &str) -> Option<&'static str> {
     let path = slashed(path);
     let folder = format!("{path}/");
     FILES
@@ -358,9 +517,11 @@ pub(crate) fn security_file(path: &str) -> Option<&'static str> {
 /// Why something named or written so is the user's: it holds one of `names`.
 fn decides(names: &[&str], text: &str) -> Option<String> {
     let text = text.to_ascii_lowercase();
+    // a table is named as its entity with an underscore between the words
+    let table = text.contains('_').then(|| text.replace('_', ""));
     names
         .iter()
-        .any(|name| text.contains(name))
+        .any(|name| text.contains(name) || table.as_ref().is_some_and(|table| table.contains(name)))
         .then(|| "it changes what decides who may do what".to_string())
 }
 
@@ -377,10 +538,13 @@ fn files_ask(args: &Json) -> Option<String> {
 
 /// A service by its name: one of the server's own, one that decides security, sends, or removes rows in bulk.
 fn service_asks(name: &str, args: &Json) -> Option<String> {
+    let given = name;
+    let name = &moqui_core::service::call::whole_name(name);
     if let Some(why) = decides(DATA, name) {
         return Some(why);
     }
-    if let Some(why) = felt(name) {
+    // the noun it is given by tells more than the whole name of an entity
+    if let Some(why) = felt(given).or_else(|| felt(name)) {
         return Some(why.to_string());
     }
     let name = name.to_ascii_lowercase();
@@ -496,23 +660,53 @@ fn screen_tool_asks(request: &ApprovalRequest) -> Option<String> {
     felt(&name).map(str::to_string).or_else(|| named_in(&args["arguments"]))
 }
 
+/// An entity named in `value`, or one of several, by its short name or alias, where `key` says that entities are named
+/// there: `entityName`, `targetEntity`, `entity_names`.
+fn entity_in(key: &str, value: &Json) -> Option<String> {
+    let key = key.to_ascii_lowercase().replace(['_', '-'], "");
+    let named = ["entity", "entities", "entityname", "entitynames"]
+        .iter()
+        .any(|end| key.ends_with(end));
+    if !named || key.ends_with("identity") || key.ends_with("identities") {
+        return None;
+    }
+    let facade = facade()?;
+    let one = |text: &str| {
+        text.split(|ch: char| ch == ',' || ch.is_whitespace())
+            .filter_map(|name| moqui_core::entity::info::entity_full_name(&facade, name))
+            .find_map(|whole| decides(DATA, &whole))
+    };
+    match value {
+        Json::String(text) => one(text),
+        Json::Array(items) => items.iter().filter_map(Json::as_str).find_map(one),
+        _ => None,
+    }
+}
+
 /// What the values of an act name, whichever service or screen gets them: an entity that decides security, another
 /// service, or a file of [`FILES`].
 fn named_in(args: &Json) -> Option<String> {
     match args {
         Json::String(text) => decides(DATA, text).or_else(|| {
-            let name = text.len() <= 300 && !text.contains(char::is_whitespace);
-            if name && text.contains('#') && text.contains('.') {
-                return service_asks(text, &Json::Null);
+            if text.len() > 300 || text.contains(char::is_whitespace) {
+                return None;
             }
-            (name && text.contains(['/', '.']))
-                .then(|| security_file(text).map(|what| format!("it names {text}, {what}")))
+            let file = text.contains(['/', '.']).then(|| security_file(text)).flatten();
+            if let Some(what) = file {
+                return Some(format!("it names {text}, {what}"));
+            }
+            // written as a service, or another way and one that there is
+            let called = text.contains('#') && text.contains('.');
+            (called || moqui_core::service::call::known_name(text).is_some())
+                .then(|| service_asks(text, &Json::Null))
                 .flatten()
         }),
         Json::Array(items) => items.iter().find_map(named_in),
-        Json::Object(map) => map
-            .iter()
-            .find_map(|(key, value)| decides(DATA, key).or_else(|| named_in(value))),
+        Json::Object(map) => map.iter().find_map(|(key, value)| {
+            decides(DATA, key)
+                .or_else(|| entity_in(key, value))
+                .or_else(|| named_in(value))
+        }),
         _ => None,
     }
 }

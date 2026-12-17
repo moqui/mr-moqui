@@ -225,4 +225,32 @@ test("the header has room for the agent's name: the page's actions, and at a pho
     await settle();
     assert.deepEqual(Array.from(document.querySelectorAll(".q-menu [data-assist-page-action]")).map((item) => item.lastElementChild.textContent.trim()), ["Design this page", "Add to a dashboard"]);
     assert.ok($(".q-menu #m-assist-history"));
+    // and the page's own header on a small phone goes to the edges, so its last button, Assist's, is whole
+    const frame = document.createElement("iframe");
+    document.body.appendChild(frame);
+    const inner = frame.contentDocument;
+    inner.body.innerHTML = '<div id="top"><div class="q-toolbar"><hr class="m-header-divider"></div></div>';
+    for (const href of ["/libs/quasar/quasar.prod.css", "/css/WebrootVue.qvt.css"]) {
+        await new Promise((resolve) => { const link = inner.createElement("link"); link.rel = "stylesheet"; link.href = href; link.onload = resolve; inner.head.appendChild(link); });
+    }
+    const looks = (width) => { frame.style.width = width + "px"; const of = (selector) => frame.contentWindow.getComputedStyle(inner.querySelector(selector)); return [of(".q-toolbar").paddingRight, of(".m-header-divider").display === "none"]; };
+    assert.deepEqual([looks(360), looks(500)], [["4px", true], ["12px", false]]);
+    frame.remove();
+});
+
+test("an approval says how many hidden characters are in it, and a plan is edited as it is and not with the marks", async () => {
+    const hidden = { count: 2, names: "U+202E right-to-left override, U+200B zero width space" };
+    const card = (more) => Object.assign({ approvalId: "A1", runId: "R1", status: "pending", summary: "Send <U+202E>it", hidden }, more);
+    const shown = () => $('[data-approval-id="A1"]');
+    await open([], { pending: { approvals: [card({ targetKind: "service", changes: [{ field: "text", label: "text", current: "", proposed: "a<U+200B>b" }] })] } });
+    assert.equal(said($("[data-assist-hidden]", shown())), "2 hidden characters in this: " + hidden.names);
+    assert.ok(/Send <U\+202E>it/.test(said(shown())) && /a<U\+200B>b/.test(said(shown())));
+    await open([], { pending: { approvals: [card({ hidden: { count: 1, names: "x" } })] } });
+    assert.equal(said($("[data-assist-hidden]", shown())), "1 hidden character in this: x");
+    // the form gets the value as it is, and the card of the hand-off shows the marks
+    await open([], { pending: { handoffs: [{ handoffId: "H1", status: "watching", form: "F", hidden, values: [{ field: "a", label: "a", value: "b\u200bc", shown: "b<U+200B>c" }, { field: "d", label: "d", value: "e" }] }] } });
+    assert.ok(/a: b<U\+200B>c/.test(said($("#m-assist-handoff"))) && /d: e/.test(said($("#m-assist-handoff"))));
+    assert.ok(/^2 hidden/.test(said($("[data-assist-hidden]", $("#m-assist-handoff")))));
+    await open([], { pending: { approvals: [card({ hidden: null })] } });
+    assert.ok(!$("[data-assist-hidden]", shown()));
 });

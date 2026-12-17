@@ -540,6 +540,12 @@ pub(super) fn offer(
         0 => summary,
         count => format!("{summary} (deletes {})", title::counted(count, "file")),
     };
+    // a byte order mark that a file has already is nothing to ask for
+    let marked: Vec<&str> = prepared
+        .iter()
+        .filter(|file| file.current.as_deref().is_some_and(|text| text.starts_with('\u{feff}')))
+        .map(|file| file.named.shown.as_str())
+        .collect();
     let place = act_place::of_files(
         context,
         prepared
@@ -559,7 +565,8 @@ pub(super) fn offer(
         summary: summary.clone(),
         changes: rows,
         snapshot: json!({"rows": card["rows"], "files": card["files"], "values": card["values"],
-            "preview": card["preview"], "components": sites, "summary": summary, "deletes": deletes}),
+            "preview": card["preview"], "components": sites, "summary": summary, "deletes": deletes,
+            "byteOrderMarks": marked}),
         record_refs: Json::Null,
         preview: PreviewMode::None,
         always_asks: deletes > 0,
@@ -584,6 +591,7 @@ pub(super) fn offer(
             auto::file_asks(&real, &texts)
                 .or_else(|| auto::file_asks(&file.named.relative, &texts))
                 .or_else(|| auto::file_asks(&file.named.shown, &texts))
+                .or_else(|| auto::rows_added(&file.named.shown, before, &file.new_text).1)
         }),
         facts: if mode::judging(ctx) && place != ActPlace::Worktree {
             json!({"files": prepared.iter().map(|file| fact_of(context, file)).collect::<Vec<_>>(),
@@ -638,6 +646,10 @@ fn fact_of(context: &Context, file: &Prepared<'_>) -> Json {
         .and_then(|before| auto::shown::replaced(before, &file.new_text, file.by_edits))
     {
         fact["replaces"] = told;
+    }
+    let before = file.current.as_deref().unwrap_or_default();
+    if let Some(data) = auto::rows_added(&file.named.shown, before, &file.new_text).0 {
+        fact["data"] = data;
     }
     fact
 }

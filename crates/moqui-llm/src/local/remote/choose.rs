@@ -133,6 +133,7 @@ pub fn installed(program: &str) -> bool {
 pub fn probe(program: &str) -> Result<Hello, String> {
     let spawn = CommandSpawn {
         program: program.to_string(),
+        env: Vec::new(),
     };
     let process = spawn.spawn(&[]).map_err(|error| error.to_string())?;
     // its log is not read: dropped, so a helper that logs much is not held on a full pipe

@@ -516,6 +516,8 @@ pub struct AutoApproveConf {
     /// Denials in all that end it; 0 is none.
     pub max_denials: u32,
     pub timeout_seconds: u32,
+    /// How long a judgment waits for the model to load first, where it is a built-in one.
+    pub load_timeout_seconds: u32,
     pub environment: Option<String>,
 }
 
@@ -526,6 +528,7 @@ impl Default for AutoApproveConf {
             max_denials_in_row: 3,
             max_denials: 10,
             timeout_seconds: 20,
+            load_timeout_seconds: 120,
             environment: None,
         }
     }
@@ -917,6 +920,7 @@ impl LlmConf {
                 max_denials_in_row: number(&auto, "max-denials-in-row").unwrap_or(base.max_denials_in_row),
                 max_denials: number(&auto, "max-denials").unwrap_or(base.max_denials),
                 timeout_seconds: number(&auto, "timeout-seconds").unwrap_or(base.timeout_seconds),
+                load_timeout_seconds: number(&auto, "load-timeout-seconds").unwrap_or(base.load_timeout_seconds),
                 environment: attr(&auto, "environment"),
             }
         });

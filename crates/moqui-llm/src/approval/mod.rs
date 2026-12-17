@@ -51,12 +51,14 @@ pub(crate) mod plan_tests;
 #[cfg(test)]
 mod tests;
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use moqui_db::sql::Condition;
 use moqui_lib::error::Error;
 use moqui_lib::object::Value;
+use moqui_lib::visible::{self, Hidden};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value as Json};
 
@@ -464,12 +466,51 @@ impl ApprovalView {
         &self.snapshot["kept"]
     }
 
+    /// What it is in a line, with a mark for what is hidden in that.
     pub fn summary(&self) -> String {
-        self.snapshot
-            .get("summary")
-            .and_then(Json::as_str)
-            .unwrap_or_default()
-            .to_string()
+        let summary = self.snapshot["summary"].as_str().unwrap_or_default();
+        visible::mark(summary, &mut Hidden::default()).into_owned()
+    }
+
+    /// The summary where there is no card: that something is hidden in what is approved comes with it.
+    pub fn said(&self) -> String {
+        match self.hidden().count() {
+            0 => self.summary(),
+            count => format!("{} ({})", self.summary(), hidden_said(count)),
+        }
+    }
+
+    /// What is hidden in what is approved: in its arguments, and in a landing in all that lands.
+    fn hidden(&self) -> Hidden {
+        let mut hidden = hidden_in(&without_kept_bom(&self.args, &self.snapshot["changeSet"]));
+        if hidden.count() == 0 {
+            for shown in ["summary", "changes", "record", "screenTool", "document", "changeSet"] {
+                hidden.add(&hidden_in(&self.snapshot[shown]));
+            }
+        }
+        hidden
+    }
+
+    /// [`hidden_json`] of what is approved, as its card has it.
+    pub(crate) fn hidden_json(&self) -> Json {
+        match &self.snapshot["landing"]["hidden"] {
+            Json::Null => hidden_json(&self.hidden()),
+            of_landing => of_landing.clone(),
+        }
+    }
+
+    /// The values of a hand-off: each as it goes into the form, and as its card shows it (`shown`) where something is hidden in it.
+    pub(crate) fn handoff_values(&self) -> Vec<Json> {
+        let each = self.changes().into_iter().map(|change| {
+            let mut value = json!({"field": change.field, "label": change.label, "value": change.proposed});
+            let mut hidden = Hidden::default();
+            let shown = visible::mark(&change.proposed, &mut hidden);
+            if hidden.count() > 0 {
+                value["shown"] = json!(shown);
+            }
+            value
+        });
+        each.collect()
     }
 
     /// Where an Edit in screen takes the user, when it is offered.
@@ -509,9 +550,17 @@ impl ApprovalView {
         card
     }
 
-    /// What a card shows: never the hash.
+    /// What a card shows: never the hash. What is hidden in a text that is read there has a mark in its place, and `hidden`
+    /// says how much there is and what; what an edit begins from (`arguments`, a change set's `values`) is as it is.
     pub fn to_json(&self) -> Json {
+        let hidden = self.hidden_json();
+        let shown = |value: &Json| marked(value, &mut Hidden::default());
+        let mut change_set = shown(&self.snapshot["changeSet"]);
+        if let Some(values) = self.snapshot["changeSet"].get("values") {
+            change_set["values"] = values.clone();
+        }
         json!({
+            "hidden": hidden,
             "approvalId": self.approval_id,
             "runId": self.run_id,
             "toolCallId": self.tool_call_id,
@@ -519,8 +568,8 @@ impl ApprovalView {
             "targetKind": self.target_kind.as_str(),
             "targetName": self.target_name,
             "summary": self.summary(),
-            "changes": self.changes(),
-            "record": self.snapshot.get("record").cloned().unwrap_or(Json::Null),
+            "changes": shown(&json!(self.changes())),
+            "record": shown(&self.snapshot["record"]),
             "recordRefs": self.record_refs,
             "status": self.status.as_str(),
             "decisionChannel": self.decision_channel,
@@ -529,20 +578,24 @@ impl ApprovalView {
             "auto": self.verdict,
             "expiresAt": self.expires,
             "canEdit": self.snapshot.get("handoff").is_some_and(|target| !target.is_null()),
-            "preview": self.preview,
+            "preview": self.preview.as_ref().map(shown),
             "result": self.result,
             // a change set's card: the artifacts it changes, its files with their counts, and its editable values
-            "changeSet": self.snapshot.get("changeSet").cloned().unwrap_or(Json::Null),
-            "plan": self.plan(),
+            "changeSet": change_set,
+            "plan": shown(&self.plan()),
             // a landing's: where it lands, its files with their changes, and the specs that ran on exactly it
-            "landing": self.snapshot["landing"],
+            "landing": shown(&self.snapshot["landing"]),
             // a screen's tool: its page, what it says it would change, and the document it asks for
-            "screenTool": crate::tools::screen_tool::card(&self.snapshot["screenTool"]),
-            "document": self.document(),
+            "screenTool": shown(&crate::tools::screen_tool::card(&self.snapshot["screenTool"])),
+            "document": shown(&self.document()),
             // a change set's, and a card whose Approve acts in the page first (`pageAction` in its snapshot: the drawer's
             // moqui.assist.approvalActions, as the dev tools' terminal open), which approves with them
             // a screen's tool: what the call gives it, which the user may edit
-            "arguments": if self.target_kind == TargetKind::File || self.snapshot["pageAction"] == json!(true) {
+            // a plan's, where its text has marks
+            "arguments": if self.target_kind == TargetKind::File
+                || self.snapshot["pageAction"] == json!(true)
+                || (self.target_kind == TargetKind::Plan && !hidden.is_null())
+            {
                 self.args.clone()
             } else if self.target_kind == TargetKind::ScreenTool {
                 self.args["arguments"].clone()
@@ -551,6 +604,71 @@ impl ApprovalView {
             },
         })
     }
+}
+
+/// `value` with a mark in each of its texts for what is hidden there, which is added to `hidden`.
+pub(crate) fn marked(value: &Json, hidden: &mut Hidden) -> Json {
+    match value {
+        Json::String(text) => json!(visible::mark(text, hidden)),
+        Json::Array(items) => items.iter().map(|item| marked(item, hidden)).collect(),
+        Json::Object(map) => map
+            .iter()
+            .map(|(key, value)| (visible::mark(key, hidden).into_owned(), marked(value, hidden)))
+            .collect::<serde_json::Map<_, _>>()
+            .into(),
+        other => other.clone(),
+    }
+}
+
+/// The arguments of a change of files with no byte order mark at the beginning of a text whose file has one already: it
+/// stays as it is. Its change set's snapshot names those files (`byteOrderMarks`).
+pub(crate) fn without_kept_bom<'a>(args: &'a Json, change_set: &Json) -> Cow<'a, Json> {
+    let Some(had) = change_set["byteOrderMarks"].as_array().filter(|had| !had.is_empty()) else {
+        return Cow::Borrowed(args);
+    };
+    let mut args = args.clone();
+    for file in args["files"].as_array_mut().into_iter().flatten() {
+        let text = file["text"]
+            .as_str()
+            .filter(|_| had.contains(&file["file"]))
+            .and_then(|text| text.strip_prefix('\u{feff}'));
+        if let Some(text) = text.map(str::to_string) {
+            file["text"] = json!(text);
+        }
+    }
+    Cow::Owned(args)
+}
+
+pub(crate) fn hidden_in(value: &Json) -> Hidden {
+    let mut hidden = Hidden::default();
+    marked(value, &mut hidden);
+    hidden
+}
+
+/// What a card says of `hidden`: how many characters, and which; null for none.
+#[must_use]
+pub fn hidden_json(hidden: &Hidden) -> Json {
+    match hidden.count() {
+        0 => Json::Null,
+        count => json!({"count": count, "names": hidden.names()}),
+    }
+}
+
+/// The summary of `card` ([`ApprovalView::to_json`]) after how much is hidden in what is approved, for a line that may be cut.
+pub(crate) fn said_first(card: &Json) -> String {
+    let summary = card["summary"].as_str().unwrap_or_default();
+    match card["hidden"]["count"]
+        .as_u64()
+        .and_then(|count| usize::try_from(count).ok())
+    {
+        Some(count) => format!("{}: {summary}", hidden_said(count)),
+        None => summary.to_string(),
+    }
+}
+
+/// `3 hidden characters in this`.
+pub(crate) fn hidden_said(count: usize) -> String {
+    format!("{} in this", crate::tools::title::counted(count, "hidden character"))
 }
 
 /// The state a run pauses in for `kind` on `surface`: over A2A and MCP an approval (or its hand-off) waits for the
@@ -586,7 +704,7 @@ pub fn link_data(view: &ApprovalView, url: &str) -> Json {
         .and_then(|at| jiff::Timestamp::from_millisecond(at).ok())
         .map(|at| at.to_string());
     json!({"type": "moqui.approval", "approvalId": view.approval_id, "url": url, "expiresAt": expires,
-        "summary": view.summary(), "status": view.status.as_str()})
+        "summary": view.said(), "hidden": hidden_json(&view.hidden()), "status": view.status.as_str()})
 }
 
 /// The hash an approval is bound by: SHA-256 over the RFC 8785 canonical JSON of `{v: 1, userId, agentId, toolName,
@@ -905,7 +1023,7 @@ pub fn request(ctx: &mut TurnContext<'_>, request: &ApprovalRequest) -> Requeste
     card["canPreview"] = json!(view.can_preview() && preview::available(&facade));
     ctx.events
         .signal(json!({"runId": run.run_id, "conversationId": run.conversation_id,
-        "approvalId": approval_id, "event": "approval.requested", "summary": what}));
+        "approvalId": approval_id, "event": "approval.requested", "summary": view.said()}));
     Requested::Pause(Pause {
         kind: PauseKind::Approval,
         reference: approval_id,

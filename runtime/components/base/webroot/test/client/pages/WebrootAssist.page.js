@@ -267,7 +267,11 @@ test("card lifecycles: an approval requested and decided, a question asked and a
     assist.apply(state, "R1", { seq: null, type: "tool.output", payload: { toolCallId: "T1", line: "Compiling moqui" } }, ctx);
     assert.equal(state.output.T1, "Compiling moqui");
     next("run.state", { state: "TASK_STATE_WORKING" });
+    // the model that judges the call loads first
+    const loading = (is) => { assist.apply(state, "R1", { seq: null, type: "auto.loading", payload: { toolCallId: "T1", loading: is } }, ctx); return state.status; };
+    assert.deepEqual([loading(true), loading(false) === assist.labels.judgeLoading, loading(true)], [assist.labels.judgeLoading, false, assist.labels.judgeLoading]);
     next("tool.result", { toolCallId: "T1", name: "screen", status: "done", text: "saved" });
+    assert.notEqual(state.status, assist.labels.judgeLoading);
     assert.equal(assist.stepOf(state, "T1").status, "done");
     // a decision with no status comes from its kind
     next("approval.requested", { approvalId: "AP2", toolCallId: "T2", summary: "Delete" });

@@ -307,7 +307,7 @@ fn status_message(task: &TaskRow, base_url: &str, pauses: &Pauses) -> Option<Jso
                 let view = pauses.approvals.get(&reference)?;
                 let text = format!(
                     "Waiting for the owner's approval in Moqui: {}. The task goes on by itself once they decide at {url}",
-                    view.summary()
+                    view.said()
                 );
                 Some(agent(
                     format!("{run_id}-approval-{reference}"),

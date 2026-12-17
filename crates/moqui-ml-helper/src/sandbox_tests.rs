@@ -144,13 +144,17 @@ fn a_vulkan_helper_also_writes_its_kernel_cache_and_the_system_reach_is_narrow()
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// The kernel cache holds candle's Vulkan pipeline cache: a helper with Vulkan writes it, one without does not.
+/// The kernel cache holds candle's Vulkan pipeline cache and probe, which a helper with Vulkan writes, and what CUDA's driver
+/// compiles in a directory of its own, the one a helper with CUDA writes; another writes nothing there.
 #[test]
-fn only_a_vulkan_helper_writes_its_kernel_cache() {
+fn a_helper_writes_its_own_part_of_the_kernel_cache() {
     let dir = scratch("kernels");
     let configure = configure(&dir);
     let cuda = BuiltWith::from_names(&["cpu", "cuda"]);
-    assert_eq!(reach_built(&configure, None, &cuda).write, [dir.join("tmp/ml-helper")]);
+    let drivers = [dir.join("models/.kernels/cuda"), dir.join("tmp/ml-helper")];
+    assert_eq!(reach_built(&configure, None, &cuda).write, drivers);
+    let cpu = BuiltWith::from_names(&["cpu"]);
+    assert_eq!(reach_built(&configure, None, &cpu).write, [dir.join("tmp/ml-helper")]);
     let vulkan = BuiltWith::from_names(&["cpu", "vulkan"]);
     let kept = [dir.join("models/.kernels"), dir.join("tmp/ml-helper")];
     assert_eq!(reach_built(&configure, None, &vulkan).write, kept);

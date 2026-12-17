@@ -281,6 +281,7 @@ pub fn run(request: Request) -> Result<Json, Error> {
     })?;
     let spawn = CommandSpawn {
         program: program.to_string_lossy().into_owned(),
+        env: Vec::new(),
     };
     run_with(&spawn, Bounds::default(), request)
 }

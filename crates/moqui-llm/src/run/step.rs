@@ -1145,6 +1145,9 @@ fn step(factory: &Arc<ExecutionContextFactory>, run_id: &str, local: &Arc<LocalR
     };
     let per_tool = quietly(|| tool_counts(&facade, run_id))?;
     let mode = quietly(|| crate::approval::mode::of_run(&facade, &run))?;
+    if mode == crate::approval::mode::Mode::Auto {
+        crate::approval::auto::ready::begin(factory, &facade, &llm.registry(&facade), &run, &agent, &target);
+    }
     let mut bounded = run.parent_run_id.is_some();
     let (mut aside_tokens, mut aside_cost) = Default::default();
     if run.caps.has(caps::WORKERS) {

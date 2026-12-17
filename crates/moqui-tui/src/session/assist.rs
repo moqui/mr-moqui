@@ -224,6 +224,9 @@ impl Session {
             Some(Card::Approval(at)) => {
                 let card = self.assist.thread.approvals[at].clone();
                 let mut lines = vec![card.summary.clone()];
+                if !card.hidden.is_empty() {
+                    lines.push(format!("! {}", card.hidden));
+                }
                 if !card.auto.is_empty() {
                     lines.extend(crate::layout::wrap(
                         &format!("Auto-approve asks you: {}", card.auto),

@@ -373,6 +373,26 @@ pub trait LocalEngine: Send + Sync {
         None
     }
 
+    /// Whether `model` is in memory and takes a call at once: not while it still loads.
+    fn in_memory(&self, _model: &ModelConf) -> bool {
+        true
+    }
+
+    /// Loads `model` where it is not [`Self::in_memory`], by the rules of room a call of it has, or waits for the load
+    /// that runs: there is one for all who ask, and a call that comes meanwhile waits for it too.
+    ///
+    /// # Errors
+    ///
+    /// As [`LocalError`] says; past `call`'s bound the load goes on for the next.
+    fn load(&self, _model: &ModelConf, _call: &Call<'_>) -> Result<(), LocalError> {
+        Ok(())
+    }
+
+    /// Whether `model` fits beside what is loaded, with nothing unloaded for it, as far as the engine can tell.
+    fn fits_beside(&self, _model: &ModelConf) -> bool {
+        true
+    }
+
     /// One vector per text, in order.
     ///
     /// # Errors

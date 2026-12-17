@@ -471,7 +471,7 @@
             approve(mode) {
                 const extra = { mode };
                 if (this.editing) {
-                    const { title, summary, file } = this.card.plan;
+                    const { title, summary, file } = this.card.arguments || this.card.plan;
                     extra.arguments = { title, summary, steps: this.editedSteps, text: this.text, file };
                 }
                 if (mode === "auto" && assist.auto) assist.auto.explain(() => this.decide("approve", extra));
@@ -479,8 +479,10 @@
             },
             keepPlanning() { this.decide("reject", { feedback: this.feedback }); },
             edit() {
-                this.text = this.card.plan.text || "";
-                this.steps = this.plan.steps.map((step) => step.text).join("\n");
+                // the plan itself, where what is shown has marks for what is hidden
+                const own = this.card.arguments || this.card.plan;
+                this.text = own.text || "";
+                this.steps = (this.card.arguments ? stepsOf(own.steps) : this.plan.steps).map((step) => step.text).join("\n");
                 this.editing = true;
                 this.focusOn('[data-assist-plan-edit="text"]');
             },

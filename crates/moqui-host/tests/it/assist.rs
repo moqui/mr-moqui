@@ -2380,6 +2380,8 @@ const AST_APP: &str = r#"<screen require-authentication="true" default-menu-titl
     <shell-providers>
         <assist-prompt label="Assist test prompt" text="Do the assist test thing."/>
     </shell-providers>
+    <agent-tool name="ast_note" title="Read the note" authz-action="view"><description>The note of the app.</description>
+        <actions><script>return 'A note'</script></actions></agent-tool>
     <widgets><label text="the test app"/></widgets>
 </screen>"#;
 
@@ -2507,6 +2509,31 @@ fn the_drawer_settings_over_http_on_postgres() {
         let (status, hers) = ann.get("prompts", "path=/qapps/astapp");
         assert_eq!(status, 200, "{hers}");
         assert!(!hers.to_string().contains("Assist test prompt"), "{hers}");
+    }
+
+    // so are the tools of the screens: one of an app she may not open is none of hers, and his is turned off as any other
+    let (_, hers) = ann.get("settings", "");
+    assert!(!hers["tools"].to_string().contains("ast_note"), "{hers}");
+    let (_, his) = john.get("settings", "");
+    let note = find(&his["tools"], "name", "ast_note");
+    assert_eq!(
+        (
+            &note["kind"],
+            &note["classification"],
+            &note["description"],
+            &note["on"]
+        ),
+        (
+            &json!("screen"),
+            &json!("read"),
+            &json!("Assist Test App: Read the note. The note of the app."),
+            &json!(true)
+        )
+    );
+    for on in [false, true] {
+        let (status, changed) = john.post("settings", &json!({"kind": "tool", "id": "ast_note", "on": on}));
+        assert_eq!(status, 200, "{changed}");
+        assert_eq!(find(&changed["tools"], "name", "ast_note")["on"], on, "{changed}");
     }
 
     // a drawer read is narrowed now: the authorization ann turned off no longer reads

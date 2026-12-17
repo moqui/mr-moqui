@@ -351,16 +351,12 @@ pub(super) fn start(
                 "status": ApprovalStatus::HandedOff.as_str(), "channel": decider.channel().as_str(),
                 "handoffId": handoff_id}),
         );
-        let values: Vec<Json> = changes
-            .iter()
-            .map(|change| json!({"field": change.field, "label": change.label, "value": change.proposed}))
-            .collect();
         sink.emit(
             "handoff.started",
             stamped(
                 json!({"handoffId": handoff_id, "approvalId": view.approval_id, "path": target.path,
                 "parameters": target.parameters, "form": target.form, "transition": target.transition,
-                "values": values, "expiresAt": expires}),
+                "values": view.handoff_values(), "hidden": view.hidden_json(), "expiresAt": expires}),
             ),
         );
         sink.emit(
