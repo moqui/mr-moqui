@@ -33,9 +33,12 @@ function write(run) {
         return error
     } catch (e) {
         ec.message.clearErrors()
+        // a refusal is a 403 (Refusals.js denied), never a fault's 500
+        lastThrown = {fault: ec.message.isFault(e), kind: e.moquiErrorKind ?? null}
         return String(e.message || e)
     }
 }
+let lastThrown = null
 const create = fields =>
     write(() =>
         ec.entity
@@ -122,6 +125,18 @@ feature("a remoteUrl that is not https is stored by a holder of GIT_REPOSITORY_A
         const file = "file:///srv/git/spec.git"
         ec.user.internalLoginUser("spec.gru.writer")
         const denied = create({repositoryId: "SPEC_GRU_DENIED", remoteUrl: file})
+        const deniedThrown = lastThrown
+        // through the entity-auto service, as the System app's screens write: the answer a web request would get
+        let deniedStatus
+        try {
+            ec.service.sync().name("create#moqui.resource.GitRepository")
+                .parameters({repositoryId: "SPEC_GRU_DENIED", repositoryKind: "remote", remoteUrl: file}).call()
+            deniedStatus = ec.message.errorStatus()
+        } catch (e) {
+            deniedStatus = "thrown " + ec.message.isFault(e) + " " + (e.moquiErrorKind ?? "") + " " + e.message
+        } finally {
+            ec.message.clearErrors()
+        }
         const https = create({repositoryId: "SPEC_GRU_HTTPS", remoteUrl: "https://git.example.com/x.git", trustedRemoteUrl: file})
         const toSsh = update("SPEC_GRU_HTTPS", {remoteUrl: "git@192.0.2.1:x.git"})
         ec.user.internalLoginUser("spec.gru.holder")
@@ -136,6 +151,8 @@ feature("a remoteUrl that is not https is stored by a holder of GIT_REPOSITORY_A
         ec.user.internalLoginUser("john.doe")
         return {
             denied,
+            deniedThrown,
+            deniedStatus,
             https,
             toSsh,
             byHolder,
@@ -153,6 +170,8 @@ feature("a remoteUrl that is not https is stored by a holder of GIT_REPOSITORY_A
     },
     then({
         denied,
+        deniedThrown,
+        deniedStatus,
         https,
         toSsh,
         byHolder,
@@ -168,6 +187,9 @@ feature("a remoteUrl that is not https is stored by a holder of GIT_REPOSITORY_A
         sysRow
     }) {
         denied.includes("GIT_REPOSITORY_ADMIN")
+        deniedStatus == 403
+        deniedThrown.fault === false
+        deniedThrown.kind == "Unauthorized"
         deniedRow == null
         https == ""
         httpsRow.trustedRemoteUrl == null

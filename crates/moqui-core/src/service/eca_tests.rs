@@ -646,6 +646,7 @@ fn an_eeca_refusal_is_returned_as_thrown_and_a_fault_names_the_rule() {
                 <eeca id="TestRefuses" entity="moqui.test.TestEntity" on-create="true" run-before="true">
                     <actions><script>
                         if (testId === "T1") throw Object.assign(new Error("HOURS_NEGATIVE: No negative hours"), {moquiRefusal: true})
+                        if (testId === "T3") throw Object.assign(new Error("PERMISSION_DENIED: Not yours"), ec.message.errorMark("unauthorized"))
                         throw new Error("a broken rule")
                     </script></actions>
                 </eeca>
@@ -667,6 +668,10 @@ fn an_eeca_refusal_is_returned_as_thrown_and_a_fault_names_the_rule() {
     );
     assert!(!refusal.message().contains("TestRefuses"), "{refusal}");
     assert_eq!(refusal.kind(), crate::context::ErrorKind::Conflict);
+    // an authorization refusal (Refusals.js denied) too: a 403, not a fault naming the rule
+    let denied = write("T3");
+    assert!(!denied.message().contains("TestRefuses"), "{denied}");
+    assert_eq!(denied.kind(), crate::context::ErrorKind::Unauthorized);
     let fault = write("T2");
     assert!(fault.message().contains("TestRefuses"), "{fault}");
     assert!(fault.message().contains("a broken rule"), "{fault}");
