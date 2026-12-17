@@ -36,11 +36,11 @@ pub(crate) mod identity;
 #[cfg(feature = "grpc")]
 pub(crate) use crate::grpc_client::H2Channel;
 pub(crate) use answer::{read_answer, write_answer, Answer};
-pub(crate) use backoff::jitter;
 pub use backoff::Backoff;
 pub(crate) use hello::read_hello;
 pub use identity::new_key;
 pub(crate) use identity::Identity;
+pub(crate) use moqui_lib::reconnect::jitter;
 
 #[cfg(test)]
 #[path = "tests.rs"]
