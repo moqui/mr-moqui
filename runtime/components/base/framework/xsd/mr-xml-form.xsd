@@ -1444,7 +1444,8 @@ along with this software (see the LICENSE.md file). If not, see
                     changes the value in the autocomplete text-line will be cleared.</xs:documentation></xs:annotation>
             </xs:element>
         </xs:sequence>
-        <xs:attribute name="size" type="xs:positiveInteger" default="30"/>
+        <xs:attribute name="size" type="xs:positiveInteger"><xs:annotation><xs:documentation>The width of the box in
+            characters. Unset, the box fills the field.</xs:documentation></xs:annotation></xs:attribute>
         <xs:attribute name="maxlength" type="xs:positiveInteger"/>
         <xs:attribute name="default-value" type="xs:string"/>
         <xs:attribute name="disabled" default="false" type="boolean"/>
