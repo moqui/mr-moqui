@@ -234,9 +234,10 @@ mod driver {
 
         /// Which addresses the host may resolve to, checked before each connection (SEC-TLS-101). The connection, and
         /// its kill connection, then go to an address that was checked ([`Endpoint::pinned`]), except under
-        /// `verify-full`: there the client must name the host to check its certificate, so it looks the name up again
-        /// and a name whose answer changes between the check and the connect is not caught (the client takes no TLS
-        /// server name apart from the address it connects to).
+        /// `verify-full`: there the client must name the host to check its certificate, and it takes no TLS server name
+        /// apart from the address it connects to, so it looks the name up again. A name with an address the guard
+        /// leaves out (a link-local one beside the others) is refused then, as the client could connect to it; a name
+        /// whose answer changes between the check and the connect is still not caught.
         #[must_use]
         pub fn address_guard(mut self, guard: moqui_core::driver::AddressGuard) -> Self {
             self.guard = guard;
@@ -313,16 +314,26 @@ mod driver {
                 return Ok(vec![self.endpoint.clone()]);
             }
             let addresses = self.guard.resolve(&self.endpoint.host, self.endpoint.port)?;
-            Ok(self.endpoint.pinned(&addresses))
+            if !self.endpoint.names_host() {
+                return Ok(self.endpoint.pinned(&addresses));
+            }
+            let all = moqui_core::driver::AddressGuard::Off.resolve(&self.endpoint.host, self.endpoint.port)?;
+            self.endpoint.by_name(&all, &addresses).map(|endpoint| vec![endpoint])
         }
     }
 
     impl Endpoint {
+        /// Whether the client connects by the host's name: under `verify-full`, which checks the certificate against
+        /// the name it connects to.
+        fn names_host(&self) -> bool {
+            self.tls && self.tls_verify == moqui_core::entity::datasource::TlsVerify::Full
+        }
+
         /// This endpoint at each of `addresses`, its host the address's text, so the client connects to an address
-        /// that was checked and looks no name up (SEC-TLS-101). Under `verify-full` the host name stays, once: the
-        /// client checks the certificate against the name it connects to.
+        /// that was checked and looks no name up (SEC-TLS-101). Under `verify-full` the host name stays, once
+        /// ([`Endpoint::by_name`]).
         fn pinned(&self, addresses: &[std::net::SocketAddr]) -> Vec<Endpoint> {
-            if self.tls && self.tls_verify == moqui_core::entity::datasource::TlsVerify::Full {
+            if self.names_host() {
                 return vec![self.clone()];
             }
             addresses
@@ -332,6 +343,21 @@ mod driver {
                     ..self.clone()
                 })
                 .collect()
+        }
+
+        /// This endpoint by its name, which the client looks up again, when the guard `kept` every address of `all`
+        /// the name resolves to; refused when it left one out, which the client could connect to.
+        fn by_name(&self, all: &[std::net::SocketAddr], kept: &[std::net::SocketAddr]) -> Result<Endpoint, Error> {
+            match all.iter().find(|address| !kept.contains(address)) {
+                Some(left_out) => Err(Error::new(format!(
+                    "connect {}:{}: under verify-full the client connects by the name, which also resolves to {}, an \
+                     address not allowed here",
+                    self.host,
+                    self.port,
+                    left_out.ip()
+                ))),
+                None => Ok(self.clone()),
+            }
         }
     }
 

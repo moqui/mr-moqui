@@ -595,3 +595,31 @@ fn a_guarded_connection_goes_to_an_address_that_was_checked() {
     let off = MysqlDriver::new("localhost", 3306, "u", "p", "db", false);
     assert_eq!(hosts(&off), ["localhost"]);
 }
+
+/// Under verify-full the client connects by the name and looks it up again, as the mysql crate takes no TLS server
+/// name apart from the address it connects to: so a name with an address the guard left out (a link-local one beside
+/// the others) is refused, and one whose every address the guard kept connects by the name.
+#[test]
+fn under_verify_full_a_name_the_guard_narrowed_is_refused() {
+    use moqui_core::entity::datasource::TlsVerify;
+    let at = |text: &str| text.parse::<std::net::SocketAddr>().unwrap();
+    let public = [at("192.0.2.10:3306"), at("[2001:db8::10]:3306")];
+    let with_link_local = [public[0], at("[fe80::1]:3306"), public[1]];
+    let full = Endpoint {
+        host: "db.example".to_string(),
+        tls: true,
+        ..endpoint_at(3306)
+    };
+    assert!(full.names_host());
+    let err = full.by_name(&with_link_local, &public).err().expect("refused");
+    assert!(err.to_string().contains("fe80::1"), "{err}");
+    assert_eq!(full.by_name(&public, &public).unwrap().host, "db.example");
+    // under verify-ca the client goes to each address the guard kept, by its text
+    let ca = Endpoint {
+        tls_verify: TlsVerify::Ca,
+        ..full.clone()
+    };
+    assert!(!ca.names_host());
+    let hosts: Vec<String> = ca.pinned(&public).into_iter().map(|endpoint| endpoint.host).collect();
+    assert_eq!(hosts, ["192.0.2.10", "2001:db8::10"]);
+}
