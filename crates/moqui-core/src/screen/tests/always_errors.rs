@@ -494,3 +494,92 @@ fn a_validation_error_keeps_the_widgets_and_any_other_replaces_them() {
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// A validation error keeps the widgets only while no service call was skipped for it: a call after it returns no
+/// results, and when that call is a guard (an access check whose answer hides a list, as SimpleScreens' EditRateAmounts
+/// asks get#PayRateAccess) the widgets would show what it hides. Then the box stands alone, as for any other error
+/// (Big-Reviews1 4.7 review).
+#[test]
+fn a_validation_error_after_which_a_service_was_skipped_replaces_the_widgets() {
+    let world = super::World::open("");
+    let context = world.factory.new_context();
+    let _entered = context.enter();
+    let _authz = context.disable_authz();
+    let dir = fixture("skipped");
+    std::fs::write(
+        dir.join("Root/SkippedGuard.xml"),
+        "<screen require-authentication=\"false\"><actions>\
+         <script>ec.message.addValidationError(null, 'rateAmount', null, 'Rate Amount: abc is not a number')</script>\
+         <service-call name=\"create#moqui.basic.LocalizedMessage\" out-map=\"access\" \
+         in-map=\"{original: 'GUARD', locale: 'default', localized: 'x'}\"/>\
+         </actions>\
+         <widgets><label text=\"SECRET-RATES\"/></widgets></screen>",
+    )
+    .unwrap();
+    for mode in ["html", "qvt", "tui"] {
+        let body = get(
+            &world.factory,
+            &dir,
+            "/SkippedGuard",
+            Some(mode),
+            &[("lastStandalone", "true")],
+        )
+        .body_text();
+        crate::context::ExecutionContext::with_current(|ec| ec.message().clear());
+        assert!(body.contains("is not a number"), "{mode}: {body}");
+        assert!(!body.contains("SECRET-RATES"), "{mode}: {body}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The errors are the request's: the box is written once, above the widgets of the first section that keeps them, and
+/// the sections, includes and section-iterate entries below render without another. In csv the errors are written alone,
+/// with no rows after them.
+#[test]
+fn the_errors_box_is_written_once_for_nested_sections_and_includes() {
+    let context = ExecutionContextFactory::test_context();
+    let factory = context.factory();
+    let dir = fixture("once");
+    std::fs::write(
+        dir.join("Root/Parts.xml"),
+        "<screen require-authentication=\"false\"><widgets><section name=\"Shared\">\
+         <actions><set field=\"sharedText\" value=\"SHARED-PART\"/></actions>\
+         <widgets><label text=\"${sharedText}\"/></widgets></section></widgets></screen>",
+    )
+    .unwrap();
+    let parts = dir.join("Root/Parts.xml").to_string_lossy().into_owned();
+    std::fs::write(
+        dir.join("Root/Nested.xml"),
+        format!(
+            "<screen require-authentication=\"false\"><actions>\
+             <script>ec.message.addValidationError(null, 'thruDate', null, 'ONCE: not a valid date')</script>\
+             <set field=\"rowList\" from=\"['R1', 'R2']\"/></actions>\
+             <widgets><label text=\"OUTER-WIDGETS\"/>\
+             <section name=\"Inner\"><actions><set field=\"innerText\" value=\"INNER-WIDGETS\"/></actions>\
+             <widgets><label text=\"${{innerText}}\"/></widgets></section>\
+             <section-iterate name=\"Each\" list=\"rowList\" entry=\"row\"><widgets><label text=\"ENTRY-${{row}}\"/></widgets>\
+             </section-iterate>\
+             <section-include name=\"Shared\" location=\"{parts}\"/>\
+             <form-list name=\"Rows\" list=\"rowList\"><field name=\"rowId\"><default-field><display text=\"ROW\"/>\
+             </default-field></field></form-list></widgets></screen>"
+        ),
+    )
+    .unwrap();
+    let standalone = [("lastStandalone", "true")];
+    for mode in ["html", "qvt", "tui"] {
+        let body = get(factory, &dir, "/Nested", Some(mode), &standalone).body_text();
+        // in tui one error node; the envelope's messages name the validation error too
+        let written = if mode == "tui" {
+            body.matches(r#"{"t":"error","text":"ONCE: not a valid date"}"#).count()
+        } else {
+            body.matches("ONCE: not a valid date").count()
+        };
+        assert_eq!(written, 1, "{mode}: {body}");
+        for shown in ["OUTER-WIDGETS", "INNER-WIDGETS", "ENTRY-R2", "SHARED-PART"] {
+            assert!(body.contains(shown), "{mode} {shown}: {body}");
+        }
+    }
+    let csv = get(factory, &dir, "/Nested", Some("csv"), &standalone).body_text();
+    assert!(csv.contains("ONCE: not a valid date") && !csv.contains("ROW"), "{csv}");
+    let _ = std::fs::remove_dir_all(&dir);
+}

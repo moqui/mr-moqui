@@ -71,9 +71,12 @@ For a request to a screen path (`render.rs` `render_screens`):
 
 - A section is the same three steps (`sri/sections.rs` `render_single`). When its actions leave an error, the errors
   are written in a warning box (an `error` node in tui, the text in csv and text) in place of its widgets. When each is a
-  validation error (`ec.message.addValidationError`, such as a find field's date that does not read) the box stands
-  above the widgets, which still render, so a find form keeps its fields; the services after the error did not run, so
-  its lists are empty. A screen a guard of the path refused (step 5) keeps none of its widgets.
+  validation error (`ec.message.addValidationError`, such as a find field's date that does not read) and no service
+  call was skipped since the first of them, the box stands above the widgets, which still render, so a find form keeps
+  its fields. A call skipped for a held error returns no results, so once one was (a guard service whose answer hides a
+  list), the widgets are left out as for any other error. One box is written for the request: the sections, includes and
+  subscreens below write one only for errors added after it. In csv, text and xlsx the errors are written alone, with
+  no rows. A screen a guard of the path refused (step 5) keeps none of its widgets.
 - A subscreen rendered on its own (a tab loaded by the client, a `lastStandalone` render) runs its parents'
   `always-actions` and not their `actions`.
 - A screen stopped at step 5 runs none of its actions; the errors are written in place of the first rendered screen's

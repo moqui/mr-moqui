@@ -579,6 +579,7 @@ fn sync_input(
     let _set_aside = options.ignore_previous_error.then(ErrorsAside::push);
     if has_error() {
         tracing::warn!(service = %label, "Found error(s) before service {label}, so not running service");
+        note_skipped_call();
         return Ok(BTreeMap::new());
     }
     // A transaction marked for rollback runs no more services, unless this one runs in a new transaction.
@@ -586,6 +587,7 @@ fn sync_input(
         if let Some(tx) = facade.as_ref().and_then(|facade| facade.default_transactions().ok()) {
             if tx.is_rollback_only() {
                 tracing::warn!(service = %label, "Transaction marked for rollback, not running service {label}");
+                note_skipped_call();
                 if !options.ignore_previous_error && !has_error() {
                     // With no error recorded, what marked it is not known to be a refusal (a deadline, a statement
                     // error a body caught, a fault taken back): a fault, so a client tries again (MD5-5).
@@ -720,6 +722,7 @@ fn sync_input(
         super::seca::run_seca_rules(&def.name, "pre-service", &mut cleaned, None).map_err(script_err)?;
         if has_error() {
             tracing::warn!(service = %def.name, "errors before the service ran, so it was not run");
+            note_skipped_call();
             return Ok(());
         }
         let ran = execute(&def, &cleaned, &facade, options.generic, command);
@@ -1063,6 +1066,12 @@ fn auth_credentials(parameters: &BTreeMap<String, Value>) -> Option<(String, Str
         }
     }
     (!username.is_empty() && !password.is_empty()).then_some((username, password))
+}
+
+/// A call skipped for a held error returns no results: the message facade counts it, so a screen does not show widgets
+/// whose guard did not run (`MessageFacade::only_validation_errors`).
+fn note_skipped_call() {
+    crate::context::ExecutionContext::with_current(|ctx| ctx.message().note_skipped_call());
 }
 
 fn add_error(message: &str) {

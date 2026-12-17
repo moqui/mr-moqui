@@ -33,6 +33,11 @@ pub struct MessageFacade {
     error_stack: Vec<SetAside>,
     /// Errors added so far, never taken back, whatever clears or isolates them: see [`Self::errors_added`].
     added: u64,
+    /// Service calls skipped because an error was held ([`Self::note_skipped_call`]), never taken back but by
+    /// [`Self::clear`].
+    skipped_calls: u64,
+    /// [`Self::skipped_calls`] when the first validation error held was added.
+    skips_at_validation: u64,
 }
 
 /// The errors [`MessageFacade::push_errors`] set aside until [`MessageFacade::pop_errors`].
@@ -323,6 +328,9 @@ impl MessageFacade {
         }
         let text = message.to_string();
         tracing::error!("{text} (field {field})");
+        if self.validation_errors.is_empty() {
+            self.skips_at_validation = self.skipped_calls;
+        }
         self.errors.push(text);
         self.classes.push(ErrorClass::Refusal);
         self.added += 1;
@@ -339,10 +347,19 @@ impl MessageFacade {
         &self.validation_errors
     }
 
-    /// Whether errors are held and each is a validation error's (a field's value that does not read), so a screen
-    /// still shows its forms with them, as after a failed post.
+    /// Whether errors are held, each is a validation error's (a field's value that does not read), and no service call
+    /// was skipped since the first of them, so a screen still shows its forms with them, as after a failed post. A
+    /// skipped call returned no results: a guard service (an access check whose answer hides data) among them would
+    /// have let the widgets show what it hides.
     pub fn only_validation_errors(&self) -> bool {
-        !self.errors.is_empty() && self.errors_text().len() == self.validation_errors.len()
+        !self.errors.is_empty()
+            && self.errors_text().len() == self.validation_errors.len()
+            && self.skipped_calls == self.skips_at_validation
+    }
+
+    /// A service call was skipped, returning no results, because an error was held (`service::call`).
+    pub fn note_skipped_call(&mut self) {
+        self.skipped_calls += 1;
     }
 
     pub fn messages(&self) -> &[String] {
@@ -459,6 +476,8 @@ impl MessageFacade {
     }
 
     pub fn clear(&mut self) {
+        self.skipped_calls = 0;
+        self.skips_at_validation = 0;
         self.messages.clear();
         self.message_types.clear();
         self.public_messages.clear();

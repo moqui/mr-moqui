@@ -397,6 +397,9 @@ pub struct RenderState {
     pub page_path: std::cell::OnceCell<Vec<String>>,
     /// Set by actions that sent their own response, so the screen is not rendered.
     pub dont_do_render: Cell<bool>,
+    /// How many of the request's errors a section's box has shown (`sri::sections` render_single): the errors are the
+    /// request's, so a section, include or subscreen below writes a box only for errors added after them.
+    pub errors_shown: Cell<usize>,
     /// Locations of screens that are skipped because a required parameter is missing.
     pub stopped: RefCell<Vec<String>>,
     /// A screen rendered by `include-screen`, which is the active screen while it renders.
@@ -490,6 +493,7 @@ impl RenderState {
             screen_path_index: Cell::new(0),
             page_path: std::cell::OnceCell::new(),
             dont_do_render: Cell::new(false),
+            errors_shown: Cell::new(0),
             stopped: RefCell::new(Vec::new()),
             override_def: RefCell::new(None),
             after_text: RefCell::new(String::new()),
