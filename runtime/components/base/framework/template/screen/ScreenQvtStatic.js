@@ -1556,7 +1556,7 @@
             "text-line": textLine, "lookup": textLine, "scan-input": scanInput, "text-area": textArea, "password": password, "file": file, "hidden": hidden, "reset": reset_, "submit": submit,
             "date-time": dateTime, "date-find": dateFind, "date-period": datePeriod, "time-range": timeRange, "range-find": rangeFind, "text-find": textFind, "drop-down": dropDown,
             "check": (n) => checkOrRadio(n, "checkbox"), "radio": (n) => checkOrRadio(n, "radio"), "display": displayWidget, "display-entity": displayEntity,
-            "image": image, "label": labelWidget, "link": (n) => link(n, true), "editable": editable
+            "image": image, "label": labelWidget, "link": (n) => link(n, true), "editable": editable, "status-chip": (n) => statusChip(n, null)
         };
         // The page buttons of a section-iterate with paginate, over the page keys of its list in the package (ScreenSection paginates the
         // list the same way); a page goes to the screen with pageIndex. The list must be a name, which the keys are named after.
@@ -2526,6 +2526,42 @@
             plainAttr(out, "class", at(n, "style"), n);
             w(withCondition(n, "<m-number-card" + A(out) + "></m-number-card>\n"));
         };
+        // A status-chip as ScreenQvt.js writes it (Big-Reviews1 5.1), bound over the scope: the text as the q-chip's label, localized
+        // as a label's text, the color a bound class beside the chip's own (Vue sets it as a class name, so it cannot break out of the
+        // attribute), the status id as data-status; nothing when the text is empty. resolved is the chip of a literal status-id with no
+        // text or color, read when the template is made (StatusItem is configuration); a status-id expression with no text shows the
+        // id, and with no color grey-7, as the browser holds no StatusItem (noted).
+        const STATIC_COLOR = /^[a-z]+(?:-[a-z]+)*(?:-\d{1,2})?$/;
+        const statusChip = (n, resolved) => {
+            const [style, boundStyle] = styleOf(n);
+            const color = at(n, "color");
+            let colorClass = null;
+            let boundColor = null;
+            if (!blank(color) && isDynamic(color)) boundColor = "'text-'+(" + exp(color, n, "color", false) + "||'grey-7')";
+            else colorClass = "text-" + (!blank(color) ? (STATIC_COLOR.test(color) ? color : "grey-7") : resolved ? resolved.color : "grey-7");
+            const out = { dense: at(n, "size") !== "md" || null, square: true, class: cls("q-ma-none m-tonal", colorClass, style),
+                ":class": boundStyle && boundColor ? "[" + boundStyle + "," + boundColor + "]" : boundStyle || boundColor };
+            plainAttr(out, "id", at(n, "id"), n);
+            plainAttr(out, "data-status", at(n, "status-id"), n);
+            plainAttr(out, "icon", at(n, "icon"), n);
+            let text;
+            if (!blank(at(n, "text"))) text = textOf(n);
+            else if (resolved) text = sq(resolved.text);
+            else if (!blank(at(n, "status-id"))) {
+                note("status-chip-status", n, "status-chip with a status-id expression and no text shows the id");
+                text = exp(at(n, "status-id"), n, "status-id", false);
+            } else return;
+            if (!blank(at(n, "status-id")) && isDynamic(at(n, "status-id")) && blank(color)) {
+                note("status-chip-status", n, "status-chip with a status-id expression and no color is grey-7");
+            }
+            out[":label"] = text;
+            const tooltip = {};
+            if (at(n, "tooltip")) textAttr(tooltip, "text", at(n, "tooltip"), n, true);
+            const tip = tooltip[":text"] ? '<q-tooltip v-text="' + e(tooltip[":text"]) + '"></q-tooltip>' : tooltip.text ? "<q-tooltip>" + e(tooltip.text) + "</q-tooltip>" : "";
+            const shown = '<template v-if="' + e("String(" + text + "??'').trim()") + '"><q-chip' + A(out) + ">" + tip + "</q-chip></template>";
+            w(withCondition(n, shown));
+        };
+
         // A nav-card as ScreenQvt.js writes it, bound over the scope as a number-card: the title and the text localized, the link
         // a screen link; its child links follow in the default slot, each a text link (st.textLinks), and a condition is a v-if
         // around the card.
@@ -2630,7 +2666,7 @@
             link: (n, inField) => link(n, inField), editable, formSingle, formList, rowOpen, colOpen, fieldGroup, fieldGroupClose, quasarColor,
             split, js: js_, widgetFns, imageTag, xmlCondition, sectionPaginateOf, sectionIterateOpen, buttonMenuOpen, buttonMenuItem, buttonMenuClose, screenContext,
             numberCard, navCardOpen, navCardClose, dashboardOpen, chatter, recordFiles, splitOpen, htmlView, markdownView, statusBar,
-            codeView, reportWidget, mapView
+            statusChip, codeView, reportWidget, mapView
         };
         Object.defineProperty(globalThis, "$mqQvtS", { value: h, configurable: true });
     };
@@ -2848,6 +2884,12 @@
         "number-card": widget("numberCard", false),
         "nav-card": navCardMacro,
         "status-bar": widget("statusBar", true),
+        // a literal status-id with no text or color is read as the template is made; an expression is bound over the scope
+        "status-chip": stmt((node) => {
+            const id = attr(node, "status-id");
+            const resolve = id && id.indexOf("${") < 0 && (!attr(node, "text") || !attr(node, "color"));
+            return `$s.statusChip(${wlit(node, false)}, ${resolve ? `(${S.statusChipFn})(ec, null, null, ${jsString(id)})` : "null"});\n`;
+        }),
         "chatter": widget("chatter", false),
         "record-files": widget("recordFiles", false),
         "html-view": widget("htmlView", false),
@@ -2862,7 +2904,7 @@
     // widgets are walked, so the template of a section is the code of its children.
     const opaque = S.opaqueElements
         .filter((name) => !["section", "section-iterate", "section-include", "button-menu", "row-selection", "action"].includes(name))
-        .concat(["condition", "actions", "form-single", "form-list", "link", "image", "label", "editable", "dynamic-container", "dynamic-dialog", "row-selection"]);
+        .concat(["condition", "actions", "form-single", "form-list", "link", "image", "label", "status-chip", "editable", "dynamic-container", "dynamic-dialog", "row-selection"]);
 
     return { macros, opaque, prelude, epilogue, runtime };
 })

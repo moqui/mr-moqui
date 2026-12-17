@@ -38,6 +38,7 @@ pub fn draw(paint: &mut Painter, session: &Session, breakpoints: &Breakpoints, c
                             id: format!("{id}#loading"),
                             text: "Loading…".to_string(),
                             style: "quote".to_string(),
+                            tone: String::new(),
                         });
                     }
                     body_box(paint, session, breakpoints, canvas, class, &title, &nodes);

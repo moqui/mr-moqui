@@ -38,7 +38,7 @@
         "container-row", "row-col", "container-panel", "panel-header", "panel-left", "panel-center",
         "panel-right", "panel-footer", "container-dialog", "dynamic-container", "dynamic-dialog", "button-menu",
         "tree", "tree-node", "tree-sub-node", "label", "link", "image", "parameter", "dialog",
-        "render-dynamic-form", "dynamic-form", "form-list-user-columns", "context", "dashboard", "number-card", "nav-card",
+        "render-dynamic-form", "dynamic-form", "form-list-user-columns", "context", "dashboard", "number-card", "nav-card", "status-chip",
         "chatter", "record-files", "container-split", "split-side", "split-main", "html-view", "status-bar", "markdown-view",
         "code-view", "map-view", "report-panel", "report-dashboard", "report-embed"
     ];
@@ -222,6 +222,43 @@
         if (map.attribution) lines.push(l10n.localize("Map data") + ": " + map.attribution);
         return lines;
     });
+
+    // A status-chip's {text, color, statusId} for every mode, from the expanded text, color and status-id (Big-Reviews1 5.1): with a
+    // status id the text is the StatusItem's description (localized by the entity) when no text is given, and the color
+    // org.moqui.ui.StatusServices.get#StatusColors (the item's statusColor, else the framework's guess from its words) when no color
+    // is given. A color is a Quasar color name (grey-7, primary, positive, deep-orange-8); anything else is grey-7, so it cannot
+    // break out of a class attribute. Null when there is no text, so the chip is left out.
+    const statusChipFn = String(function (ec, text, color, statusId) {
+        const blank = (v) => v === null || v === undefined || String(v).trim() === "" || String(v).trim() === "null";
+        const id = blank(statusId) ? "" : String(statusId).trim();
+        let shown = blank(text) ? "" : String(text).trim();
+        let tone = blank(color) ? "" : String(color).trim();
+        if (id && !shown) {
+            const find = ec.entity.find("moqui.basic.StatusItem").condition("statusId", id).useCache(true);
+            const item = (ec.artifactExecution.authzLocked() ? find : find.disableAuthz()).one();
+            shown = item && !blank(item.description) ? String(item.description) : id;
+        }
+        if (id && !tone) {
+            const out = ec.service.sync().name("org.moqui.ui.StatusServices.get#StatusColors").parameter("statusIdList", [id]).call();
+            const colors = out && out.colors ? out.colors : {};
+            tone = String((colors instanceof Map ? colors.get(id) : colors[id]) || "");
+        }
+        if (!/^[a-z]+(?:-[a-z]+)*(?:-\d{1,2})?$/.test(tone)) tone = "grey-7";
+        return shown ? { text: shown, color: tone, statusId: id } : null;
+    });
+    // The expression of a status-chip's {text, color, statusId}, or null: the text expanded and localized as a label's, the color
+    // and status id expanded without localization. statusChipCode adds the condition.
+    const statusChipExpr = (node) => `(${statusChipFn})(ec, ${has(node, "text") ? expandExpr(attr(node, "text")) : "null"}, ` +
+        `${has(node, "color") ? expandNoL10nExpr(attr(node, "color")) : "null"}, ${has(node, "status-id") ? expandNoL10nExpr(attr(node, "status-id")) : "null"})`;
+    // The code of a status-chip: body, statements that read $chip, run when the condition holds and the chip has a text.
+    const statusChipCode = (node, body) => {
+        const expr = statusChipExpr(node);
+        const condition = attr(node, "condition");
+        return `{\n    const $chip = ${condition ? `ec.resource.condition(${jsString(condition)}, "") ? ${expr} : null` : expr};\n    if ($chip) {\n${indent(body, 8)}\n    }\n}\n`;
+    };
+    // A status-chip in a field of a form-list, the field's cell (csv, text, xlsx); elsewhere the csv and xlsx modes write nothing.
+    const statusChipInField = (node) => !!node.parent && ["default-field", "conditional-field", "header-field", "first-row-field",
+        "second-row-field", "last-row-field"].includes(node.parent.name);
 
     const expandExpr = (text) => `ec.resource.expand(${jsString(text)})`;
     const expandNoL10nExpr = (text) => `ec.resource.expandNoL10n(${jsString(text)})`;
@@ -769,7 +806,7 @@
     // Whether a form-list's rows may be written once a row (a mode's bufferRows): each field's row parts hold only widgets
     // whose macros write through the mode's own writer and render nothing through the server (no section, include, dialog
     // or template), so nothing reaches the output in between.
-    const BUFFERED_WIDGETS = new Set(["display", "display-entity", "link", "hidden", "ignored", "label", "image", "set"]);
+    const BUFFERED_WIDGETS = new Set(["display", "display-entity", "link", "hidden", "ignored", "label", "image", "status-chip", "set"]);
     // Whether a list cell's field part needs a context of its own: Java pushes one for each cell so the part's set elements
     // stay in it, and a part with no set whose widgets put nothing in the context (as BUFFERED_WIDGETS's do) needs none.
     const cellNeedsContext = (sub) => (sub.children || []).some((widget) => widget.name === "set" || !BUFFERED_WIDGETS.has(widget.name));
@@ -923,7 +960,7 @@ return $out;
     };
 
     return {
-        beginLits, endLits, hoist, allElements, opaqueElements, unknownElementCode, expandExpr, expandNoL10nExpr, attrText, attrFlag, reportPropsExpr, reportRenderExpr, htmlViewTextFn, htmlViewTextExpr, markdownTextExpr, statusTextExpr, mapViewExpr, mapViewHtmlFn, mapViewLinesFn, nodeLit, bareLit, conditionGuard, write, indent, widgetsSource,
+        beginLits, endLits, hoist, allElements, opaqueElements, unknownElementCode, expandExpr, expandNoL10nExpr, attrText, attrFlag, reportPropsExpr, reportRenderExpr, htmlViewTextFn, htmlViewTextExpr, markdownTextExpr, statusTextExpr, statusChipFn, statusChipExpr, statusChipCode, statusChipInField, mapViewExpr, mapViewHtmlFn, mapViewLinesFn, nodeLit, bareLit, conditionGuard, write, indent, widgetsSource,
         setCode, widgetless, fieldChain, hideGuard, titleText, localizedTitle, fieldLit, renderTextCode, renderTextValueExpr, renderModeHelpers, renderModeTypeMatches, chooseRenderModeText, anyMacros,
         displayValueExpr, linkTextExpr, labelTextExpr, dateTimeFormat, listFieldHiddenWidget, takesInput, bufferedListRows, cellNeedsContext, formListColumns, headerSub, headerFindField, heldCode, columnLabelsCode, statusLabelsCode, parseOrder, exprEnd, noops, shortcutOf, statusShortcutsOf, showsOnly: T.showsOnly
     };

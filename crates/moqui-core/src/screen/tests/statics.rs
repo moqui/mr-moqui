@@ -684,6 +684,25 @@ fn a_nav_card_is_bound_over_the_scope_in_a_static_template() {
     }
 }
 
+/// A status-chip of a server-static screen (Big-Reviews1 5.1) is the q-chip ScreenQvt.js writes with its text bound as
+/// the chip's label (localized as a label's) and a color expression as a bound class beside its own, which Vue sets as a
+/// class name, so a value cannot break out of the attribute; a chip with no text is not shown, and a condition is a v-if.
+#[test]
+fn a_status_chip_is_bound_over_the_scope_in_a_static_template() {
+    let (html, report) = static_fixture("StatusChips");
+    for expected in [
+        r#"<q-chip square class="q-ma-none m-tonal text-primary q-ml-sm" id="Headline" icon="sym_o_rocket_launch" :label="ec.l10n.localize('Released')"><q-tooltip v-text="ec.l10n.localize('Since Monday')"></q-tooltip></q-chip>"#,
+        r#"<q-chip dense square class="q-ma-none m-tonal text-negative" :label="ec.l10n.localize('Overdue')"></q-chip>"#,
+        r#"<template v-if="(showHidden)"><template v-if="#,
+        r#":class="'text-'+(ec.resource.expandNoL10n('${statusColor}',{'statusColor':()=&gt;(statusColor)})||'grey-7')""#,
+        r#":label="ec.resource.expand('${statusText}',{'statusText':()=&gt;(statusText)})""#,
+    ] {
+        assert!(html.contains(expected), "{expected} in {html}");
+    }
+    assert!(!html.contains("Approved") && !html.contains("onclick"), "{html}");
+    assert!(format!("{report:?}").find("status-chip").is_none(), "{report:?}");
+}
+
 /// A number-card of a server-static screen is bound over the scope as a label is: the value and delta expressions are
 /// the scope's, the title localized, the link the screen's path with its query, and a condition a v-if. A link url with
 /// `${}` (a card's or a link's) is bound too and resolved against the screen's path in the browser (`$mq.link`).
