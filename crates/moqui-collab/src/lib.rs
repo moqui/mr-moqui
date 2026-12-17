@@ -42,9 +42,11 @@
 //! from its WebSocket; the browser build leaves it out, and its services report that `collab` is not built in.
 
 mod board;
+mod edit;
 pub mod markdown;
 mod meeting;
 mod nesting;
+pub use edit::{edit_board, read_board, BoardEdit};
 pub use meeting::Meeting;
 pub mod service;
 pub mod text;
@@ -70,6 +72,7 @@ use yrs::{Doc, ReadTxn, StateVector, Transact, Update};
 
 use moqui_core::context::{Error, ExecutionContext};
 use moqui_core::entity::{fence, Condition};
+use moqui_core::screen::agent_tools::{self, ASSIST_EDITOR};
 use moqui_core::service::call::{sync_checked, CallOptions};
 
 const COLLAB_DOCUMENT: &str = "moqui.resource.CollabDocument";
@@ -216,11 +219,15 @@ struct Room {
     /// Changed since the state was last written.
     dirty: bool,
     changed_at: Instant,
-    /// The users whose changes are in no version yet, and the last of them.
+    /// The editors whose changes are in no version yet, and the last of them: a user's id, or the editor key of an
+    /// agent's changes for one ([`agent_tools::editor_key`]).
     unsaved: BTreeSet<String>,
     meeting_names: BTreeSet<String>,
     last_editor: Option<String>,
     members: usize,
+    /// With no one in it the room stays open until then, so a group of an agent's calls is one version
+    /// ([`edit_board`]).
+    held_until: Option<Instant>,
     /// Taken out of [`rooms`]: a join that found it before then loads the room again.
     closed: bool,
     /// When a save of the room last failed for every editor it could be saved as; the idle save waits [`IDLE_SAVE`]
@@ -234,6 +241,13 @@ struct Room {
     /// The row's `lastUpdatedStamp` (milliseconds) as this server last read or wrote it; a row with another was written
     /// by another server since, and [`tick`] merges it. `None` when not known, which only costs a read.
     stamp: Option<i64>,
+}
+
+impl Room {
+    /// No one is in it, and nothing holds it open.
+    fn left(&self) -> bool {
+        self.members == 0 && self.held_until.is_none_or(|until| until <= Instant::now())
+    }
 }
 
 /// Whether a member may change the document, when that was last answered, when to ask again after a check that
@@ -422,15 +436,29 @@ fn stored(key: &str) -> Result<Option<moqui_core::entity::EntityValue>, Error> {
         .one()?)
 }
 
-/// The users whose changes to the document are in no version yet: its `CollabDocumentEditor` rows.
+/// The user an editor is, or changes the document for.
+fn user_of(editor: &str) -> &str {
+    editor.strip_prefix(ASSIST_EDITOR).unwrap_or(editor)
+}
+
+/// The editor of a `CollabDocumentEditor` row.
+fn row_editor(row: &moqui_core::entity::EntityValue) -> String {
+    let user_id = row.get("userId").map(to_plain_string).unwrap_or_default();
+    match row.get("byAssist").map(to_plain_string).as_deref() {
+        Some("Y") if !user_id.is_empty() => format!("{ASSIST_EDITOR}{user_id}"),
+        _ => user_id,
+    }
+}
+
+/// The editors whose changes to the document are in no version yet: its `CollabDocumentEditor` rows.
 fn editors_of(facade: &moqui_core::entity::EntityFacade, key: &str) -> Result<BTreeSet<String>, Error> {
     Ok(facade
         .find(COLLAB_EDITOR)?
         .eq("documentKey", Value::string(key))
         .list()?
         .iter()
-        .filter_map(|row| row.get("userId").map(to_plain_string))
-        .filter(|id| !id.is_empty())
+        .map(row_editor)
+        .filter(|editor| !editor.is_empty())
         .collect())
 }
 
@@ -452,17 +480,21 @@ fn write_editors(
         .list()?;
     let mut present = BTreeSet::new();
     for row in rows.iter() {
-        let user_id = row.get("userId").map(to_plain_string).unwrap_or_default();
-        if unsaved.contains(&user_id) {
-            present.insert(user_id);
+        let editor = row_editor(row);
+        if unsaved.contains(&editor) {
+            present.insert(editor);
         } else {
             row.delete(facade)?;
         }
     }
-    for user_id in unsaved.difference(&present) {
+    for editor in unsaved.difference(&present) {
         let mut row = facade.make_value(COLLAB_EDITOR)?;
         row.set("documentKey", Value::string(key));
-        row.set("userId", Value::string(user_id));
+        row.set("userId", Value::string(user_of(editor)));
+        row.set(
+            "byAssist",
+            Value::string(if editor.starts_with(ASSIST_EDITOR) { "Y" } else { "N" }),
+        );
         row.create(facade)?;
     }
     Ok(())
@@ -621,11 +653,23 @@ fn refresh_chunk(facade: &moqui_core::entity::EntityFacade, open: &[(String, Arc
     Ok(())
 }
 
-/// The room of a document, loaded from its row or seeded from the page's text.
-fn load(key: &str, page_id: &str, on_database: bool) -> Result<Arc<Mutex<Room>>, Refusal> {
-    if let Some(room) = room_of(key) {
-        return Ok(room);
-    }
+/// A document as it is kept: its stored state, or its page's text.
+struct Kept {
+    target: WikiTarget,
+    doc: Doc,
+    nesting: nesting::Nesting,
+    unsaved: BTreeSet<String>,
+    meeting_names: BTreeSet<String>,
+    /// Read from the page's text: its row is not there, or has another text's state.
+    seeded: bool,
+    stored: bool,
+    stamp: Option<i64>,
+    text_hash: String,
+    version: Option<String>,
+}
+
+/// Read a document from its row, or from the page's text. Nothing is written.
+fn kept(key: &str, page_id: &str, on_database: bool) -> Result<Kept, Refusal> {
     let (target, page_text, version) = read_page(page_id, on_database)?;
     let hash = text_hash(&page_text);
     let row = stored(key)?;
@@ -634,7 +678,6 @@ fn load(key: &str, page_id: &str, on_database: bool) -> Result<Arc<Mutex<Room>>,
     let mut unsaved = BTreeSet::new();
     let mut meeting_names = BTreeSet::new();
     let mut seed = true;
-    let mut stamp = row.as_ref().and_then(stamp_of);
     if let Some(row) = &row {
         let editors = stored_editors(key)?;
         let same_text = row.get("baseTextHash").map(to_plain_string).as_deref() == Some(hash.as_str());
@@ -682,11 +725,44 @@ fn load(key: &str, page_id: &str, on_database: bool) -> Result<Arc<Mutex<Room>>,
     }
     if seed {
         target.codec.seed(&doc, &page_text)?;
+    }
+    Ok(Kept {
+        target,
+        doc,
+        nesting,
+        unsaved,
+        meeting_names,
+        seeded: seed,
+        stored: row.is_some(),
+        stamp: row.as_ref().and_then(stamp_of),
+        text_hash: hash,
+        version,
+    })
+}
+
+/// The room of a document, loaded from its row or seeded from the page's text.
+fn load(key: &str, page_id: &str, on_database: bool) -> Result<Arc<Mutex<Room>>, Refusal> {
+    if let Some(room) = room_of(key) {
+        return Ok(room);
+    }
+    let Kept {
+        target,
+        doc,
+        nesting,
+        unsaved,
+        meeting_names,
+        seeded,
+        stored,
+        mut stamp,
+        text_hash,
+        version,
+    } = kept(key, page_id, on_database)?;
+    if seeded {
         let written = write_row(
             key,
             (target.codec, &doc),
-            if row.is_none() { Stored::Insert } else { Stored::Replace },
-            Some(&hash),
+            if stored { Stored::Replace } else { Stored::Insert },
+            Some(&text_hash),
             version.as_deref(),
             (&unsaved, &meeting_names),
             None,
@@ -711,6 +787,7 @@ fn load(key: &str, page_id: &str, on_database: bool) -> Result<Arc<Mutex<Room>>,
         meeting_names,
         last_editor: None,
         members: 0,
+        held_until: None,
         closed: false,
         save_failed_at: None,
         can_edit: HashMap::new(),
@@ -829,7 +906,7 @@ fn write_row(
             },
         );
         if let Some(editor) = last_editor {
-            row.set("lastChangeUserId", Value::string(editor));
+            row.set("lastChangeUserId", Value::string(user_of(editor)));
             row.set("lastChangeDate", now_value());
         }
         if creating {
@@ -986,6 +1063,16 @@ fn user_name(user_id: &str) -> String {
     .unwrap_or_else(|| user_id.to_string())
 }
 
+/// An editor's name for a version's note: an agent's changes are named as such, beside their user.
+fn editor_name(editor: &str) -> String {
+    let name = user_name(user_of(editor));
+    if editor.starts_with(ASSIST_EDITOR) {
+        format!("Assist for {name}")
+    } else {
+        name
+    }
+}
+
 /// An update from an editor of the document; refused when the user did not join it or may not change it.
 pub fn apply(key: &str, user_id: &str, update: &[u8]) -> Result<(), Refusal> {
     check_live(key)?;
@@ -1002,6 +1089,22 @@ pub fn apply(key: &str, user_id: &str, update: &[u8]) -> Result<(), Refusal> {
         Some(_) => return Err(Refusal::new(403, "you may view this page and not change it")),
         None => return Err(Refusal::new(409, format!("{key} is not open here: join it first"))),
     }
+    change(&mut room, update)?;
+    let grant = &room.can_edit[user_id];
+    let writer = grant.writer.clone();
+    if grant.meeting.is_some() {
+        let name = grant.name.clone();
+        room.meeting_names.insert(name);
+    }
+    room.unsaved.insert(writer.clone());
+    room.last_editor = Some(writer);
+    fence::note_live_change();
+    Ok(())
+}
+
+/// Apply `update` to the room once it is checked: within the size limits, of the document's own roots, kinds and depth,
+/// and of what a board may hold. A refusal changes nothing.
+fn change(room: &mut Room, update: &[u8]) -> Result<(), Refusal> {
     // the whole state is held in memory and written again at each flush: bounded (SEC-TLS-113)
     let max = match room.target.codec {
         Codec::Markdown => max_state_bytes(),
@@ -1018,7 +1121,7 @@ pub fn apply(key: &str, user_id: &str, update: &[u8]) -> Result<(), Refusal> {
     // its roots and nested types, before anything of it is applied, here or to the board's candidate (SEC-TLS-118)
     let shape = room.target.codec.shape();
     let checked = {
-        let Room { doc, nesting, .. } = &mut *room;
+        let Room { doc, nesting, .. } = room;
         nesting
             .check(doc, shape, update)
             .map_err(|(status, why)| Refusal::new(status, why))?
@@ -1026,7 +1129,7 @@ pub fn apply(key: &str, user_id: &str, update: &[u8]) -> Result<(), Refusal> {
     if matches!(room.target.codec, Codec::Board) {
         let Room {
             doc, board_candidate, ..
-        } = &mut *room;
+        } = room;
         board::validate_update(doc, board_candidate, update)?;
     }
     let size = update.len();
@@ -1039,15 +1142,6 @@ pub fn apply(key: &str, user_id: &str, update: &[u8]) -> Result<(), Refusal> {
     room.state_bytes = room.state_bytes.saturating_add(size);
     room.dirty = true;
     room.changed_at = Instant::now();
-    let grant = &room.can_edit[user_id];
-    let writer = grant.writer.clone();
-    if grant.meeting.is_some() {
-        let name = grant.name.clone();
-        room.meeting_names.insert(name);
-    }
-    room.unsaved.insert(writer.clone());
-    room.last_editor = Some(writer);
-    fence::note_live_change();
     Ok(())
 }
 
@@ -1086,8 +1180,9 @@ pub fn append(key: &str, user_id: &str, markdown: &str) -> Result<bool, Refusal>
     room.state_bytes = room.state_bytes.saturating_add(update.len());
     room.dirty = true;
     room.changed_at = Instant::now();
-    room.unsaved.insert(user_id.to_string());
-    room.last_editor = Some(user_id.to_string());
+    let editor = agent_tools::editor_key(user_id);
+    room.unsaved.insert(editor.clone());
+    room.last_editor = Some(editor);
     drop(room);
     fence::note_live_change();
     lock(events()).push(Event::Update {
@@ -1353,12 +1448,12 @@ fn age_grants(key: &str, by: Duration) {
 }
 
 fn tick_room(key: &str, room: &Mutex<Room>) -> Result<(), Error> {
-    let (dirty, quiet, members, unsaved, on_database, failed_lately) = {
+    let (dirty, quiet, left, unsaved, on_database, failed_lately) = {
         let room = lock(room);
         (
             room.dirty,
             room.changed_at.elapsed(),
-            room.members,
+            room.left(),
             !room.unsaved.is_empty(),
             room.target.on_database,
             room.save_failed_at.is_some_and(|at| at.elapsed() < IDLE_SAVE),
@@ -1368,7 +1463,7 @@ fn tick_room(key: &str, room: &Mutex<Room>) -> Result<(), Error> {
         flush(key, room)?;
     }
     let idle_save = unsaved && on_database && quiet >= IDLE_SAVE && !failed_lately;
-    if members == 0 || idle_save {
+    if left || idle_save {
         if unsaved {
             if !save_as_an_editor(key, room) && lock(room).dirty {
                 // the state, with its editors, is in the row: the next join or Save versions it
@@ -1377,13 +1472,13 @@ fn tick_room(key: &str, room: &Mutex<Room>) -> Result<(), Error> {
         } else if dirty {
             flush(key, room)?;
         }
-        if members == 0 {
+        if left {
             // taken out under both locks, so a join between finds the room closed and loads it again
             let (closed, compact, stamp) = {
                 let mut all = lock(rooms());
                 let mut room = lock(room);
                 let compact = matches!(room.target.codec, Codec::Board) && room.unsaved.is_empty() && !room.dirty;
-                if room.members == 0 {
+                if room.left() {
                     room.closed = true;
                     all.remove(key);
                 }
@@ -1415,8 +1510,8 @@ fn save_as_an_editor(key: &str, room: &Mutex<Room>) -> bool {
                 .map(|(user, _)| user.clone()),
         );
         let mut seen = BTreeSet::new();
-        ordered.retain(|user| !user.is_empty() && seen.insert(user.clone()));
-        ordered
+        ordered.retain(|editor| !editor.is_empty() && seen.insert(user_of(editor).to_string()));
+        ordered.iter().map(|editor| user_of(editor).to_string()).collect()
     };
     let mut failures = Vec::new();
     for editor in &candidates {
@@ -1510,9 +1605,10 @@ fn save_room(key: &str, room: &Mutex<Room>, user_id: &str, note: Option<&str>) -
         .map(str::to_string)
         .filter(|note| !note.trim().is_empty())
         .unwrap_or_else(|| {
-            let names: Vec<String> = editors.iter().map(|id| user_name(id)).collect();
-            match names.len() {
-                0 | 1 => "Edited".to_string(),
+            let names: Vec<String> = editors.iter().map(|editor| editor_name(editor)).collect();
+            match names.as_slice() {
+                [name] if editors.iter().any(|editor| editor.starts_with(ASSIST_EDITOR)) => format!("Edited by {name}"),
+                [] | [_] => "Edited".to_string(),
                 _ => format!("Edited together by {}", names.join(", ")),
             }
         });

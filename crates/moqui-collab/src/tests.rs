@@ -1184,6 +1184,228 @@ fn a_space_recheck_asks_its_editors_again_and_a_board_closes_when_no_editor_can_
     let _ = super::take_events();
 }
 
+/// The elements of the board `key` by id, as [`super::read_board`] tells them.
+fn board_elements(key: &str, user_id: &str) -> BTreeMap<String, serde_json::Value> {
+    let (scene, _) = super::read_board(key, user_id, None).unwrap();
+    let scene: serde_json::Value = serde_json::from_str(&scene).unwrap();
+    scene["elements"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|el| (el["id"].as_str().unwrap().to_string(), el.clone()))
+        .collect()
+}
+
+fn written(edit: super::BoardEdit) -> Vec<serde_json::Value> {
+    match edit {
+        super::BoardEdit::Written(elements) => elements,
+        super::BoardEdit::ChangedSince(ids) => panic!("changed since: {ids:?}"),
+    }
+}
+
+/// Two people draw on a board while a tool changes it: each client gets the tool's elements, above the others, and the
+/// tool's change of an element that one of them changed since it read the board writes nothing. What a board may not hold
+/// is refused whole, a link too, and so is a user who may not change it.
+#[test]
+fn a_tool_s_edit_of_a_board_reaches_its_editors_and_never_writes_over_theirs() {
+    use serde_json::json;
+    let _serial = serial();
+    let (context, facade) = setup_with_conf(BOARD_CONF);
+    let _entered = context.enter();
+    for id in ["ana", "ben", "eve"] {
+        user(&facade, id);
+    }
+    login("ana");
+    let scene = json!({"type":"excalidraw","elements":[
+        {"id":"a","type":"rectangle","x":0,"index":"a0","version":3,"versionNonce":7},
+        {"id":"b","type":"rectangle","x":50,"index":"a1","version":1,"versionNonce":1}
+    ],"files":{}});
+    let key = board_page("TOOLED", &scene);
+    let (ana, ben) = (
+        client(&super::join(&key, "ana", &[]).unwrap()),
+        client(&super::join(&key, "ben", &[]).unwrap()),
+    );
+    let read = board_elements(&key, "ana");
+    let _ = super::take_events();
+
+    // ben moves b after the tool read the board
+    let moved = json!({"type":"excalidraw","elements":[{"id":"b","type":"rectangle","x":90,"index":"a1","version":2,"versionNonce":5}]});
+    let moved = board_edit(&ben, &moved);
+    super::apply(&key, "ben", &moved).unwrap();
+    let mut a = read["a"].clone();
+    a["x"] = json!(10);
+    let mut b = read["b"].clone();
+    b["x"] = json!(20);
+    let new = json!({"id":"n","type":"text","text":"New","x":5,"link":"https://example.com/n"});
+    let refused = super::edit_board(&key, "ana", &[a.clone(), b, new.clone()], None).unwrap();
+    assert_eq!(refused, super::BoardEdit::ChangedSince(vec!["b".to_string()]));
+    let taken = json!({"id":"a","type":"text","text":"Mine"});
+    assert_eq!(
+        super::edit_board(&key, "ana", &[taken], None).unwrap(),
+        super::BoardEdit::ChangedSince(vec!["a".to_string()]),
+        "an id the board has is no new element"
+    );
+    assert_eq!(updates_for(&key).len(), 0, "a refused edit sends nothing");
+    assert!(!board_elements(&key, "ana").contains_key("n"));
+
+    let wrote = written(super::edit_board(&key, "ana", &[a, new], None).unwrap());
+    assert_eq!((&wrote[0]["version"], &wrote[0]["index"]), (&json!(4), &json!("a0")));
+    assert_eq!((&wrote[1]["version"], &wrote[1]["index"]), (&json!(1), &json!("a2")));
+    let sent = updates_for(&key);
+    assert_eq!(sent.len(), 1);
+    ana.transact_mut()
+        .apply_update(Update::decode_v1(&moved).unwrap())
+        .unwrap();
+    for doc in [&ana, &ben] {
+        doc.transact_mut()
+            .apply_update(Update::decode_v1(&sent[0]).unwrap())
+            .unwrap();
+        assert_eq!(super::board::render(doc), room_render(&key));
+    }
+    let now = board_elements(&key, "ana");
+    assert_eq!(
+        (now["a"]["x"].as_f64(), now["b"]["x"].as_f64()),
+        (Some(10.0), Some(90.0))
+    );
+    assert_eq!(now["n"]["text"], "New");
+
+    let before = room_render(&key);
+    for (bad, code) in [
+        (json!({"id":"p","type":"iframe"}), 422),
+        (json!({"id":"p","type":"rectangle","link":"javascript:alert(1)"}), 422),
+        (
+            json!({"id":"p","type":"rectangle","customData":{"generationData":{"html":"<b>"}}}),
+            422,
+        ),
+        (json!({"id":"p","type":"text","text":"x".repeat(1 << 20)}), 413),
+    ] {
+        let fine = json!({"id":"fine","type":"ellipse"});
+        let refused = super::edit_board(&key, "ana", &[fine, bad], None).unwrap_err();
+        assert_eq!(refused.code, code, "{}", refused.message);
+    }
+    struct Answer;
+    impl Drop for Answer {
+        fn drop(&mut self) {
+            *super::lock(&super::ACCESS_FOR_TEST) = None;
+        }
+    }
+    let answer = Answer;
+    *super::lock(&super::ACCESS_FOR_TEST) = Some(Ok((true, false)));
+    let shape = json!({"id":"e","type":"ellipse"});
+    assert_eq!(
+        super::edit_board(&key, "eve", &[shape.clone()], None).unwrap_err().code,
+        403
+    );
+    *super::lock(&super::ACCESS_FOR_TEST) = Some(Ok((false, false)));
+    assert_eq!(super::edit_board(&key, "eve", &[shape], None).unwrap_err().code, 404);
+    assert_eq!(super::read_board(&key, "eve", None).unwrap_err().code, 404);
+    drop(answer);
+    assert_eq!(room_render(&key), before, "a refused edit changes nothing");
+    super::leave_as(&key, Some("ana"));
+    super::leave_as(&key, Some("ben"));
+}
+
+/// A board nobody has open: reading it writes nothing, and a group of a tool's edits, within the fence of the board, is
+/// one version, whose note names Assist for the user. Its state is in its row before that.
+#[test]
+fn a_tool_s_edits_of_a_closed_board_are_one_version_that_names_assist() {
+    use moqui_core::entity::fence;
+    use serde_json::json;
+    let _serial = serial();
+    let (context, facade) = setup_with_conf(BOARD_CONF);
+    let _entered = context.enter();
+    user(&facade, "ana");
+    login("ana");
+    let scene = json!({"type":"excalidraw","elements":[],"files":{}});
+    let key = board_page("CLOSED", &scene);
+    let page_id = key.strip_prefix("WikiPage:").unwrap().to_string();
+    {
+        let _read = fence::enter("a read");
+        assert!(board_elements(&key, "ana").is_empty());
+        assert!(
+            super::edit_board(&key, "ana", &[json!({"id":"x","type":"ellipse"})], None)
+                .unwrap_err()
+                .message
+                .contains("a change of an open document")
+        );
+    }
+    assert!(
+        super::stored(&key).unwrap().is_none() && super::room_of(&key).is_none(),
+        "a read keeps nothing"
+    );
+
+    let edit = |id: &str| {
+        let tool = fence::enter_document("a tool", fence::Document::new("wikiPageId", &page_id));
+        let changes = fence::live_changes();
+        let shape = json!({"id":id,"type":"text","text":id});
+        let edited = moqui_core::screen::agent_tools::as_agent(|| super::edit_board(&key, "ana", &[shape], None));
+        written(edited.unwrap());
+        assert_eq!(fence::live_changes(), changes + 1);
+        assert_eq!(tool.violations(), vec![]);
+    };
+    edit("one");
+    super::lock(&super::room_of(&key).unwrap()).changed_at -= super::FLUSH_AFTER;
+    super::tick();
+    assert!(super::room_of(&key).is_some(), "it waits for the next call");
+    assert!(
+        super::stored_editors(&key).unwrap().contains("assist:ana"),
+        "its state is kept meanwhile"
+    );
+    edit("two");
+    super::tick();
+    assert!(
+        page_text("CLOSED", "Board").contains("\"elements\":[]"),
+        "no version yet"
+    );
+    super::lock(&super::room_of(&key).unwrap()).held_until = Some(std::time::Instant::now());
+    super::tick();
+    assert!(super::room_of(&key).is_none(), "saved and closed");
+    let saved = page_text("CLOSED", "Board");
+    assert!(saved.contains("one") && saved.contains("two"));
+    let history = call(
+        "org.moqui.resource.WikiServices.get#WikiPageHistory",
+        &[("wikiPageId", Value::string(&page_id))],
+    );
+    let Some(Value::List(versions)) = history.get("versionList") else {
+        panic!("no versions")
+    };
+    let notes: Vec<String> = versions
+        .iter()
+        .map(|version| match version {
+            Value::Map(version) => version.get("note").map(to_plain_string).unwrap_or_default(),
+            _ => String::new(),
+        })
+        .collect();
+    assert_eq!(notes.len(), 2, "{notes:?}");
+    assert!(
+        notes.contains(&"Edited by Assist for ana Example".to_string()),
+        "{notes:?}"
+    );
+    assert_eq!(super::editor_name("ana"), "ana Example");
+
+    // a board of a call: the call's grant is what is asked, the version is the host's and its note says who drew
+    user(&facade, "host");
+    let meeting = super::Meeting {
+        call_id: "CALL".to_string(),
+        leg_id: "LEG".to_string(),
+        user_id: "host".to_string(),
+        credential: None,
+    };
+    let grant = |answer| *super::lock(&super::meeting::MEETING_GRANT_FOR_TEST) = answer;
+    grant(Some(Ok((true, false))));
+    let shape = || [json!({"id":"call","type":"ellipse"})];
+    let refused = super::edit_board(&key, "ana", &shape(), Some(&meeting));
+    grant(Some(Ok((true, true))));
+    let drawn = moqui_core::screen::agent_tools::as_agent(|| super::edit_board(&key, "ana", &shape(), Some(&meeting)));
+    grant(None);
+    assert_eq!(refused.unwrap_err().code, 403);
+    written(drawn.unwrap());
+    let room = super::room_of(&key).unwrap();
+    assert!(super::lock(&room).unsaved.contains("host"));
+    assert!(super::lock(&room).meeting_names.contains("Assist for ana Example"));
+    let _ = super::take_events();
+}
+
 /// plans/archive/Autofill-Tools.md §3.10: a capture appended to a page open in the co-editor goes into the document, reaches
 /// its clients and the next save, and so is not written over; a page not open here is left to the caller; a user who
 /// may not change the page is refused.

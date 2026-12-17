@@ -613,6 +613,17 @@ pub fn editor_key(user_id: &str) -> String {
     }
 }
 
+/// Run `body` as within a tool an agent called, for the tests of what an editor key is for.
+#[cfg(any(test, feature = "test-support"))]
+pub fn as_agent<T>(body: impl FnOnce() -> T) -> T {
+    let agent = RenderOrigin::Agent {
+        agent_id: "test".to_string(),
+        run_id: None,
+    };
+    let _origin = OriginGuard::install(agent, false);
+    body()
+}
+
 /// How the editor key of an agent's changes starts; the user's id is the rest.
 pub const ASSIST_EDITOR: &str = "assist:";
 

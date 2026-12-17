@@ -39,6 +39,34 @@ along with this software (see the LICENSE.md file). If not, see
         </in-parameters>
         <out-parameters><parameter name="appended" type="Boolean"/></out-parameters>
     </service>
+    <service verb="get" noun="CollabBoard" type="rust" location="moqui_collab::service::get_board">
+        <description>A whiteboard's scene as it is now, as Excalidraw's JSON: of the open board on this server, else as last
+            stored or saved. Nothing is written. The current user needs view access to its page, or with callSessionId and
+            callLegId a leg of their own in the call that shows it.</description>
+        <in-parameters>
+            <parameter name="documentKey" required="true"><description>WikiPage:{wikiPageId}</description></parameter>
+            <parameter name="callSessionId"/><parameter name="callLegId"/>
+        </in-parameters>
+        <out-parameters><parameter name="scene"/><parameter name="canEdit" type="Boolean"/></out-parameters>
+    </service>
+    <service verb="edit" noun="CollabBoard" type="rust" location="moqui_collab::service::edit_board" allow-remote="false">
+        <description>Put whole Excalidraw elements on a whiteboard, as the current user, who may change it: all of them or
+            none, sent to everyone who has the board open. A board nobody has open is loaded for it and saved as one version a
+            minute after the last such change. An element that the board has comes with the version and versionNonce it was read
+            with, a new one with none; isDeleted true deletes one. The server gives the new revisions and the order, and
+            refuses what a board may not hold and a link a click may not open. Changes of an agent's tool are Assist's own
+            (a version's note names Assist for the user).</description>
+        <in-parameters>
+            <parameter name="documentKey" required="true"/>
+            <parameter name="elementList" type="List" required="true" allow-html="any"/>
+            <parameter name="callSessionId"/><parameter name="callLegId"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="elementList" type="List"><description>The elements as written</description></parameter>
+            <parameter name="changedIdList" type="List"><description>Given when someone changed these since the board was read:
+                nothing was written, so read it again</description></parameter>
+        </out-parameters>
+    </service>
     <service verb="get" noun="CollabDocument" type="rust" location="moqui_collab::service::get_document">
         <description>A co-edited document the current user may view: its markdown now (of the open document on this server,
             else as last stored), whether it is open here, who changed it last and when, the last save, and the users whose
