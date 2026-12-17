@@ -99,26 +99,6 @@ pub fn authserv_id(value: &str) -> String {
         .unwrap_or_default()
 }
 
-/// The first `method` entry (`dmarc=pass header.from=a.org`) of these `Authentication-Results` values, with its
-/// comments taken out, so that text inside one is never read as a property.
-#[must_use]
-pub fn first_entry(values: &[String], method: &str) -> Option<String> {
-    for value in values {
-        for part in entries(value).into_iter().skip(1) {
-            let part = without_comments(part);
-            let named = part
-                .split_whitespace()
-                .next()
-                .and_then(|token| token.split_once('='))
-                .is_some_and(|(name, _)| name.eq_ignore_ascii_case(method));
-            if named {
-                return Some(part.trim().to_string());
-            }
-        }
-    }
-    None
-}
-
 /// A token of one result: a word, `=`, or a quoted string's text.
 #[derive(Debug, PartialEq, Eq)]
 enum Token {
@@ -178,15 +158,16 @@ fn tokens(entry: &str) -> Vec<Token> {
     out
 }
 
-/// One result read: its method (lower case, no version), its result (lower case), and its properties in order
-/// (names lower case).
-struct MethodResult {
-    method: String,
-    result: String,
-    properties: Vec<(String, String)>,
+/// One result of an `Authentication-Results` value, read: its method (lower case, no version: `dkim`), its result
+/// (lower case: `pass`), and its properties in order (names lower case: `header.from`; a quoted value unquoted).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AuthResult {
+    pub method: String,
+    pub result: String,
+    pub properties: Vec<(String, String)>,
 }
 
-fn read_result(entry: &str) -> Option<MethodResult> {
+fn read_result(entry: &str) -> Option<AuthResult> {
     let tokens = tokens(&without_comments(entry));
     let (Some(Token::Word(method)), Some(Token::Equals), Some(result)) = (tokens.first(), tokens.get(1), tokens.get(2))
     else {
@@ -203,25 +184,32 @@ fn read_result(entry: &str) -> Option<MethodResult> {
             _ => index += 1,
         }
     }
-    Some(MethodResult {
+    Some(AuthResult {
         method: method.split('/').next().unwrap_or_default().to_ascii_lowercase(),
         result: result.text().to_ascii_lowercase(),
         properties,
     })
 }
 
-/// The first result of `method` in one `Authentication-Results` value (a later one of the same method, which a sender
-/// can add after it, counts for nothing).
-fn first_result(value: &str, method: &str) -> Option<MethodResult> {
-    entries(value)
-        .into_iter()
-        .skip(1)
-        .filter_map(read_result)
-        .find(|read| read.method == method)
+/// The results of one `Authentication-Results` value, in order; a part that is no `method=result` is left out.
+#[must_use]
+pub fn results(value: &str) -> Vec<AuthResult> {
+    entries(value).into_iter().skip(1).filter_map(read_result).collect()
 }
 
-impl MethodResult {
-    fn property(&self, name: &str) -> Option<&str> {
+/// The first result of `method` (lower case) in these values, the first value that has one: a later one of the same
+/// method, which a sender can add after it, counts for nothing.
+#[must_use]
+pub fn first_result(values: &[String], method: &str) -> Option<AuthResult> {
+    values
+        .iter()
+        .find_map(|value| results(value).into_iter().find(|read| read.method == method))
+}
+
+impl AuthResult {
+    /// The first property `name` (lower case), unquoted.
+    #[must_use]
+    pub fn property(&self, name: &str) -> Option<&str> {
         self.properties
             .iter()
             .find(|(property, _)| property == name)
@@ -288,7 +276,7 @@ impl FromVerdict {
 pub fn from_verdict(values: &[String], from: &str, trusted: &[String]) -> Option<FromVerdict> {
     if values
         .iter()
-        .any(|value| first_result(value, "dmarc").is_some_and(|dmarc| dmarc.result == "fail"))
+        .any(|value| first_result(std::slice::from_ref(value), "dmarc").is_some_and(|dmarc| dmarc.result == "fail"))
     {
         return Some(FromVerdict::Fail);
     }
@@ -299,6 +287,7 @@ pub fn from_verdict(values: &[String], from: &str, trusted: &[String]) -> Option
         return None;
     }
     let names_from = |name: Option<&str>| name.and_then(domain_of_name).is_some_and(|named| named == domain);
+    let topmost = std::slice::from_ref(topmost);
     let dmarc_passed = first_result(topmost, "dmarc")
         .is_some_and(|dmarc| dmarc.result == "pass" && names_from(dmarc.property("header.from")));
     let dkim_passed = first_result(topmost, "dkim").is_some_and(|dkim| {

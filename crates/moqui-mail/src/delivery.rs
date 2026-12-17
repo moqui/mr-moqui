@@ -56,7 +56,7 @@ use std::collections::{HashMap, HashSet};
 use moqui_lib::error::Error as LibError;
 // the one reader of Authentication-Results (moqui_lib::mail_auth), which ec.mail.authVerdict reads with too
 pub(crate) use moqui_lib::mail_auth::authserv_id as authserv_of;
-use moqui_lib::mail_auth::{entries, first_entry};
+use moqui_lib::mail_auth::{first_result, results};
 use moqui_lib::object::Value;
 
 use super::implementation::{find_one, force_cache, force_new};
@@ -905,32 +905,15 @@ pub(crate) fn notice_authenticated(authserv_id: &str, results: &[String], mail_f
     if authserv_id.trim().is_empty() {
         return false;
     }
-    // the result word of an entry: `pass` of `spf=pass smtp.mailfrom=a.org`
-    let result_of = |entry: &str| {
-        entry
-            .split_whitespace()
-            .next()
-            .and_then(|token| token.split_once('='))
-            .map(|(_, result)| result.to_ascii_lowercase())
-            .unwrap_or_default()
-    };
-    if first_entry(results, "spf").is_some_and(|entry| result_of(&entry) == "pass") {
+    if first_result(results, "spf").is_some_and(|spf| spf.result == "pass") {
         return true;
     }
-    let Some(dmarc) = first_entry(results, "dmarc") else {
+    let Some(dmarc) = first_result(results, "dmarc").filter(|dmarc| dmarc.result == "pass") else {
         return false;
     };
-    let mut words = dmarc.split_whitespace();
-    if words.next().map(result_of).as_deref() != Some("pass") {
-        return false;
-    }
-    let header_from = words
-        .filter_map(|word| word.split_once('='))
-        .find(|(property, _)| property.eq_ignore_ascii_case("header.from"))
-        .map(|(_, domain)| domain.trim_matches('"').to_string())
-        .unwrap_or_default();
+    let header_from = dmarc.property("header.from").unwrap_or_default();
     let sender_domain = mail_from.rsplit_once('@').map(|(_, domain)| domain).unwrap_or_default();
-    relaxed_aligned(&header_from, sender_domain)
+    relaxed_aligned(header_from, sender_domain)
 }
 
 /// Whether two domains are aligned in DMARC's relaxed mode, as far as it can be told with no DNS query: the same
@@ -1241,23 +1224,14 @@ pub(crate) fn field_name_value(field: &[u8]) -> (String, String) {
 /// The first result of each method (`spf=pass dkim=pass dmarc=pass`) in these `Authentication-Results` values.
 pub(crate) fn verdict(values: &[String]) -> String {
     let mut found: Vec<String> = Vec::new();
-    for value in values {
-        for part in entries(value).into_iter().skip(1) {
-            let Some(token) = part.split_whitespace().next() else {
-                continue;
-            };
-            let Some((method, result)) = token.split_once('=') else {
-                continue;
-            };
-            let method = method.to_ascii_lowercase();
-            if !matches!(method.as_str(), "spf" | "dkim" | "dmarc" | "arc") {
-                continue;
-            }
-            if found.iter().any(|seen| seen.starts_with(&format!("{method}="))) {
-                continue;
-            }
-            found.push(format!("{method}={}", result.to_ascii_lowercase()));
+    for read in values.iter().flat_map(|value| results(value)) {
+        let named = format!("{}=", read.method);
+        if !matches!(read.method.as_str(), "spf" | "dkim" | "dmarc" | "arc")
+            || found.iter().any(|seen| seen.starts_with(&named))
+        {
+            continue;
         }
+        found.push(format!("{named}{}", read.result));
     }
     found.join(" ")
 }

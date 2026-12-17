@@ -3437,6 +3437,56 @@ fn a_thread_says_whether_its_from_passed_this_servers_check() {
     assert_eq!(verdicts(), ["pass", "", "", "fail", "own", "", "pass", ""]);
 }
 
+/// With no `smtp-server` `authserv-id`, a listener that checks mail itself (internet mode, or an edge node) writes its
+/// `Authentication-Results` under its hostname, as `delivery::listener_options` reads it: a thread trusts that id for
+/// mail the listener delivered, so a default install's own checks give a pass.
+#[test]
+fn a_thread_trusts_the_listeners_hostname_when_no_authserv_id_is_set() {
+    let (ctx, facade) =
+        setup_with(r#"<moqui-conf><smtp-server internet="true" hostname="mx.example.com"/></moqui-conf>"#);
+    let _entered = ctx.enter();
+    install();
+    let account = shared_account(&facade, "smtp.example.com");
+    {
+        let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
+        let row = find_one(&facade, "moqui.basic.email.EmailAccount", "emailAccountId", &account).unwrap();
+        let server_id = to_plain_string(row.get("emailServerId").unwrap());
+        let mut server = find_one(&facade, "moqui.basic.email.EmailServer", "emailServerId", &server_id).unwrap();
+        server.set("storeHost", Value::Null);
+        server.update(&facade).unwrap();
+    }
+    for (index, (id, value)) in [
+        ("H1", "mx.example.com; dmarc=pass header.from=example.com"),
+        ("H2", "other.example; dmarc=pass header.from=example.com"),
+    ]
+    .iter()
+    .enumerate()
+    {
+        message(
+            &facade,
+            &account,
+            id,
+            "",
+            now() - DAY + i64::try_from(index).unwrap() * 1000,
+            &[
+                ("fromAddress", text("team@example.com")),
+                ("rootEmailMessageId", text("H1")),
+                ("statusId", text("ES_RECEIVED")),
+                (
+                    "headersString",
+                    text(&format!("Subject: x\r\nAuthentication-Results: {value}\r\n")),
+                ),
+            ],
+        );
+    }
+    let thread = ok("get#Thread", &[("emailMessageId", text("H1"))]);
+    let verdicts: Vec<String> = maps(&thread, "messageList")
+        .iter()
+        .map(|message| field(message, "fromVerdict"))
+        .collect();
+    assert_eq!(verdicts, ["pass", ""]);
+}
+
 /// SEC-MAIL-68: the listener routes mail to an identity's address, so an account delivered here (shared, no incoming
 /// host) gets another address only from a mail administrator, not from a member who manages it, whatever its domain.
 #[test]

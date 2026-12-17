@@ -126,7 +126,7 @@ fn field_values_unfold_and_stop_at_the_body() {
     assert_eq!(authserv_id(" (c; d) MX.Example.com ; spf=pass"), "mx.example.com");
 }
 
-/// The cases of mr-mantle's `gatewayAuthenticated` (test/forum/MailingLists.spec.js), whose reader this one replaces.
+/// The cases of mr-mantle's `gatewayAuthenticated` (test/forum/MailingLists.spec.js), which this reader answers the same.
 #[test]
 fn the_forum_gateways_cases() {
     let trusted = ["gw.example.test".to_string()];
