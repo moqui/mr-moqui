@@ -311,7 +311,9 @@ to Rust:
   `ec.message.pushErrors()`/`popErrors()` around it ([Services](../logic/Services.md) "A probe call"). Clearing the errors
   does not clear the transaction's rollback mark.
 - Check concurrency: pass `lastUpdatedStamp` or the service's `expectedRevision` back on update so a stale write is
-  refused.
+  refused. Compare it under a lock, or two people saving at once both pass: for one row, after the caller's right to it
+  is checked, Mantle's `EntityLib.lockRevision(entity, key, expected, label)` reads it for update and refuses a changed
+  revision with `REVISION_CHANGED`.
 
 ### Conf settings
 
