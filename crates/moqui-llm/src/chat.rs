@@ -1234,7 +1234,7 @@ fn post_approval(facade: &EntityFacade, run: &RunRow, room: &Room, card: &Json) 
     let assist = json!({"kind": "approval", "runId": run.run_id, "conversationId": run.conversation_id,
         "itemId": approval_id, "requesterUserId": run.user_id, "requesterName": requester,
         "title": "Approval needed", "summary": summary, "rows": card.get("changes").cloned().unwrap_or(json!([])),
-        "classification": card.get("classification"), "risk": card.get("risk"),
+        "hidden": card.get("hidden"), "classification": card.get("classification"), "risk": card.get("risk"),
         "expiresAt": card.get("expiresAt"), "state": "pending", "moderatorsDecide": room.turn,
         // its card here is short of what is approved: the requester opens it in Assist
         "inAssist": landing});

@@ -71,6 +71,7 @@
             send: "Send", stop: "Stop", close: "Close", undock: "Undock", placeholder: "Ask {name} — / for commands, @ for records", approve: "Approve",
             editInScreen: "Edit in screen", acceptAll: "Accept all", reviewInEditor: "Review", reject: "Reject", rejectWith: "Reject with feedback", feedback: "What should {name} do instead?",
             preview: "Preview effects", previewNote: "a slower simulation", risk: "Risk", riskFrom: "says skill", previewHidden: "(hidden)", arguments: "Arguments",
+            hiddenOne: "1 hidden character in this", hiddenMany: "{count} hidden characters in this",
             editArguments: "Edit arguments", approveEdited: "Approve as edited", terminalUnavailable: "The terminal is not available on this page", queued: "Queued", sending: "Sending", notSent: "Not sent",
             retry: "Retry", followHere: "Follow here", followingElsewhere: "Following in another tab", followOn: "Follow on this page",
             skip: "Skip", handoff: "{name} filled the form. Review it, then Save.", handoffSaved: "Saved", handoffFailed: "The save was refused; fix it and Save again",
@@ -4383,6 +4384,11 @@
                 return tool.screen + " (" + (address.length > 300 ? address.slice(0, 300) + "…" : address) + ")";
             },
             // where a value comes from that the agent did not give
+            // how many characters there are that nobody sees, and which: each has a mark in its place (docs/ai/Assist.md, Approvals)
+            hiddenText() {
+                const hidden = this.card.hidden;
+                return !hidden ? "" : (hidden.count === 1 ? this.labels.hiddenOne : this.labels.hiddenMany.replace("{count}", hidden.count)) + ": " + hidden.names;
+            },
             originOf(change) { return change.origin ? " (" + (this.labels["from" + change.origin.charAt(0).toUpperCase() + change.origin.slice(1)] || change.origin) + ")" : ""; },
             approve() {
                 let args = null;
@@ -4449,6 +4455,7 @@
                         '<div class="row items-center no-wrap"><q-icon :name="icon" :color="card.classification === \'destructive\' ? \'negative\' : \'primary\'" size="xs" class="q-mr-xs"></q-icon>' +
                             '<div class="text-weight-medium ellipsis">{{card.summary || card.targetName}}</div><q-space></q-space>' +
                             '<q-badge v-if="!pending" outline :color="badge.color" data-assist-card-status>{{badge.label}}</q-badge></div>' +
+                        '<div v-if="card.hidden" class="text-caption text-warning" data-assist-hidden>{{hiddenText()}}</div>' +
                         '<div v-if="card.record && card.record.label" class="q-mt-xs"><q-chip dense square size="sm" icon="sym_o_link">{{card.record.label}}</q-chip></div>' +
                         '<div v-if="card.risk && card.risk.risk" class="text-caption q-mt-xs" :class="card.risk.risk === \'irreversible\' ? \'text-negative\' : \'m-muted\'" data-assist-risk>{{labels.risk}}: {{card.risk.risk}} ({{labels.riskFrom}} {{card.risk.skill}})</div>' +
                         '<div v-if="pending && card.auto && card.auto.reason" class="text-caption q-mt-xs" data-assist-auto-reason>{{labels.autoAsks}}: {{card.auto.reason}}</div>' +

@@ -1517,7 +1517,7 @@ fn input_required(
     let mut result = json!({"resultType": "input_required", "requestState": state::seal(key, &claims),
         "_meta": {"org.moqui/approval": approval::link_data(view, &url)}});
     if ask {
-        let summary = view.summary();
+        let summary = view.said();
         let what = if summary.is_empty() {
             listed.name.clone()
         } else {

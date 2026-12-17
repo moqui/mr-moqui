@@ -27,6 +27,7 @@ use moqui_core::entity::{EntityFacade, EntityValue};
 use moqui_db::sql::Condition;
 use moqui_lib::error::Error;
 use moqui_lib::object::Value;
+use moqui_lib::visible::Hidden;
 use serde_json::{json, Map, Value as Json};
 
 use super::typed::Line;
@@ -292,6 +293,7 @@ pub(crate) struct Earlier {
 impl Earlier {
     fn json(&self, redact_keys: &[String]) -> Json {
         let args = without_prose(&self.tool, self.args.clone());
+        let args = crate::approval::marked(&args, &mut Hidden::default());
         json!({"tool": self.tool, "arguments": cut_values(redacted(&args, redact_keys)), "decided": self.decided})
     }
 }
@@ -472,6 +474,12 @@ pub(crate) fn action(tool: &str, request: &ApprovalRequest, redact_keys: &[Strin
     }
     if !line.is_empty() {
         action["lineSoFar"] = json!(line.shown);
+    }
+    // what a file loses or a page says may hide something too, and what is hidden would steer a model unseen
+    let mut hidden = Hidden::default();
+    let mut action = crate::approval::marked(&action, &mut hidden);
+    if hidden.count() > 0 {
+        action["hiddenCharacters"] = json!(hidden.names());
     }
     redacted(&action, redact_keys)
 }

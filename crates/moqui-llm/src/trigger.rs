@@ -1138,10 +1138,15 @@ pub(crate) fn observe(factory: &ExecutionContextFactory, batch: &RunEvents) {
         match event_type.as_str() {
             "approval.requested" => {
                 let summary = payload.get("summary").and_then(Json::as_str).unwrap_or_default();
+                let hidden = payload["hidden"]["count"]
+                    .as_u64()
+                    .and_then(|count| usize::try_from(count).ok())
+                    .map(|count| format!(" ({})", crate::approval::hidden_said(count)))
+                    .unwrap_or_default();
                 inbox(
                     factory,
                     std::slice::from_ref(&run.user_id),
-                    &format!("Approval waiting: {}", crate::tools::format::cut(summary, 120)),
+                    &format!("Approval waiting: {}{hidden}", crate::tools::format::cut(summary, 120)),
                     &json!({"kind": "approval", "runId": run.run_id, "conversationId": run.conversation_id,
                         "approvalId": payload.get("approvalId"), "triggerId": trigger_id, "summary": summary}),
                 );

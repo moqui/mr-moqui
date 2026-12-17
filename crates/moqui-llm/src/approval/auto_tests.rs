@@ -1082,3 +1082,74 @@ fn a_program_does_not_turn_it_on() {
     assert_eq!(mode_of(&bed, &run), Mode::Plan);
     assert_eq!(call("mode", "manual").unwrap()["mode"], "manual");
 }
+
+/// A card shows a mark for each hidden character in what is read there and says how many there are, here and where there is no card;
+/// what an edit begins from is as it is.
+#[test]
+fn a_card_shows_what_is_hidden_in_what_is_approved() {
+    let bed = bed("hidden", r#"enabled="true""#);
+    let _entered = bed.ctx.enter();
+    let card = |kind: TargetKind, args: Json, snapshot: Json| {
+        let mut row = bed.facade.make_value(APPROVAL).unwrap();
+        for (field, text) in [
+            ("targetKind", kind.as_str().to_string()),
+            ("targetName", "x".to_string()),
+            ("argumentsJson", args.to_string()),
+            ("snapshotJson", snapshot.to_string()),
+        ] {
+            row.set(field, Value::string(text));
+        }
+        ApprovalView::of(&row)
+    };
+    let text = "Pay \u{202e}001 to می\u{200c}خواهم";
+    let row = json!({"field": "text", "label": "text", "current": "", "proposed": text});
+    let sent = card(
+        TargetKind::Service,
+        json!({"text": text}),
+        json!({"summary": text, "changes": [row]}),
+    );
+    let shown = sent.to_json();
+    let marked = "Pay <U+202E>001 to می\u{200c}خواهم";
+    assert_eq!(
+        (&shown["summary"], &shown["changes"][0]["proposed"]),
+        (&json!(marked), &json!(marked))
+    );
+    assert_eq!(
+        shown["hidden"],
+        json!({"count": 1, "names": "U+202E right-to-left override"})
+    );
+    assert_eq!(sent.said(), format!("{marked} (1 hidden character in this)"));
+    assert_eq!(super::link_data(&sent, "u")["hidden"]["count"], 1);
+    // its review is elsewhere, and the card says it all the same
+    let file = card(
+        TargetKind::File,
+        json!({"files": [{"file": "a.js", "text": text}]}),
+        json!({"summary": "Fix", "changeSet": {"values": [{"value": text}]}}),
+    );
+    let shown = file.to_json();
+    assert_eq!(
+        (&shown["hidden"]["count"], &shown["changeSet"]["values"][0]["value"]),
+        (&json!(1), &json!(text))
+    );
+    assert_eq!(shown["arguments"]["files"][0]["text"], text);
+    let plan = card(
+        TargetKind::Plan,
+        json!({"title": "P", "text": text, "steps": []}),
+        json!({"summary": "P", "plan": {}}),
+    )
+    .to_json();
+    assert_eq!(
+        (&plan["plan"]["text"], &plan["arguments"]["text"]),
+        (&json!(marked), &json!(text))
+    );
+    // what a landing has that is not shown is counted where it is read
+    let landing = card(
+        TargetKind::Landing,
+        json!({}),
+        json!({"summary": "L", "landing": {"hidden": {"count": 7, "names": "n"}}}),
+    )
+    .to_json();
+    assert_eq!(landing["hidden"]["count"], 7);
+    let plain = card(TargetKind::Service, json!({"text": "ok"}), json!({"summary": "ok"})).to_json();
+    assert_eq!((&plain["hidden"], &plain["arguments"]), (&Json::Null, &Json::Null));
+}

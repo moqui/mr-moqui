@@ -237,3 +237,16 @@ test("the header has room for the agent's name: the page's actions, and at a pho
     assert.deepEqual([looks(360), looks(500)], [["4px", true], ["12px", false]]);
     frame.remove();
 });
+
+test("an approval says how many hidden characters are in it, and a plan is edited as it is and not with the marks", async () => {
+    const hidden = { count: 2, names: "U+202E right-to-left override, U+200B zero width space" };
+    const card = (more) => Object.assign({ approvalId: "A1", runId: "R1", status: "pending", summary: "Send <U+202E>it", hidden }, more);
+    const shown = () => $('[data-approval-id="A1"]');
+    await open([], { pending: { approvals: [card({ targetKind: "service", changes: [{ field: "text", label: "text", current: "", proposed: "a<U+200B>b" }] })] } });
+    assert.equal(said($("[data-assist-hidden]", shown())), "2 hidden characters in this: " + hidden.names);
+    assert.ok(/Send <U\+202E>it/.test(said(shown())) && /a<U\+200B>b/.test(said(shown())));
+    await open([], { pending: { approvals: [card({ hidden: { count: 1, names: "x" } })] } });
+    assert.equal(said($("[data-assist-hidden]", shown())), "1 hidden character in this: x");
+    await open([], { pending: { approvals: [card({ hidden: null })] } });
+    assert.ok(!$("[data-assist-hidden]", shown()));
+});

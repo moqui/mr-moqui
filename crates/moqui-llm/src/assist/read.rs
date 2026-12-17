@@ -1154,7 +1154,7 @@ pub(super) fn tasks(caller: &Caller) -> Answer {
         let view = ApprovalView::of(row);
         waiting.push(json!({
             "kind": "approval", "approvalId": view.approval_id, "runId": view.run_id, "conversationId": conversation_id,
-            "conversationTitle": title, "surface": surface, "summary": view.summary(), "targetName": view.target_name,
+            "conversationTitle": title, "surface": surface, "summary": view.said(), "targetName": view.target_name,
             "createdDate": view.created, "expiresAt": view.expires,
         }));
     }

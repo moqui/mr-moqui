@@ -17,6 +17,7 @@
 //! comes before what the agent wrote: where it lands, what was tested, what it makes live, what git runs, and the files that
 //! decide security or run here.
 
+use moqui_lib::visible::{self, Hidden};
 use moqui_llm::approval::ChangeRow;
 use moqui_llm::tools::title;
 use serde_json::{json, Value as Json};
@@ -139,7 +140,24 @@ pub(in super::super) fn whole(landings: &[(&Landing, &str)], specs: &Specs) -> J
     json!({
         "repositories": repositories, "files": shown, "moreFiles": more_files(&all),
         "live": live(&each), "specs": {"runs": runs, "counts": specs.counts(), "notes": specs.notes},
+        "hidden": moqui_llm::approval::hidden_json(&hidden(landings)),
     })
+}
+
+/// What is hidden in all that lands: the changes, also what is not shown of them, the names and the messages.
+fn hidden(landings: &[(&Landing, &str)]) -> Hidden {
+    let mut hidden = Hidden::default();
+    for (landing, message) in landings {
+        visible::mark(message, &mut hidden);
+        for commit in &landing.commits {
+            visible::mark(&commit.subject, &mut hidden);
+        }
+        for file in &landing.files {
+            visible::mark(&file.path, &mut hidden);
+            hidden.add(&file.hidden);
+        }
+    }
+    hidden
 }
 
 /// How many of `all` files are named: every one with a mark, and the first of the others.

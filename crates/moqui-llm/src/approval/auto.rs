@@ -22,7 +22,7 @@
 //! forms of a command line that do the same ([`line`]). A command line can hide what it does, so
 //! those are only the plain forms, and the classifier has the same list as its own rule to answer ask.
 
-use serde_json::Value as Json;
+use serde_json::{json, Value as Json};
 
 use self::typed::Line;
 use super::{ActPlace, ApprovalRequest, TargetKind};
@@ -286,7 +286,12 @@ pub fn act_of(tool: &str, request: &ApprovalRequest) -> Act {
         // a canvas's write is a screen's, whatever kind it asks as; any other tool's goes by what its arguments name
         _ => screen_asks(&request.target_name, args, &request.facts),
     };
-    found.map_or(Act::Judge, Act::Ask)
+    // what nobody sees in it is the user's to look at, whatever a model makes of the rest
+    let hidden = || match super::hidden_in(&json!([args, request.target_name])).count() {
+        0 => None,
+        count => Some(super::hidden_said(count)),
+    };
+    found.or_else(hidden).map_or(Act::Judge, Act::Ask)
 }
 
 /// Whether the arguments are a `send` that only moves on the screen ([`MOVES`]): no text, and at least one key.

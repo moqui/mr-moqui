@@ -344,6 +344,26 @@ fn a_merge_is_the_one_that_was_shown_or_none() {
     assert!(land.0 .0.join("shop/ran.txt").is_file());
 }
 
+/// What is hidden is counted in all that lands: a part of a change that the card has no room for, and the message too.
+#[test]
+fn the_card_counts_what_is_hidden_where_it_shows_nothing_too() {
+    let land = Land::new("hidden", &["shop"]);
+    land.write(
+        "wt-shop/docs/long.md",
+        &format!("{}end\u{202e}\n", "a line\n".repeat(5000)),
+    );
+    land.commit("wt-shop", "Long");
+    let found = land.look(&["shop"]);
+    let card = |message: &str| whole(&[(&found[0], message)], &Specs::default());
+    let shown = card("Land\u{200b} it");
+    let file = &shown["files"][0];
+    assert!(!file["diff"].as_str().unwrap().contains("U+202E") && file["cut"].is_string());
+    assert_eq!(shown["hidden"]["count"], 2, "{}", shown["hidden"]);
+    let named = shown["hidden"]["names"].as_str().unwrap();
+    assert!(named.contains("U+202E") && named.contains("U+200B"), "{named}");
+    assert_eq!(card("Land it")["hidden"]["count"], 1);
+}
+
 /// The files that decide security come first and then those that run here, each with why, whatever its repository; what cannot
 /// be shown is said, and a character that hides others is shown by its number.
 #[test]

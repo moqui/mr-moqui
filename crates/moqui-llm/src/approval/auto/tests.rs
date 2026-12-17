@@ -844,3 +844,31 @@ fn a_reason_that_says_nothing_gives_way_to_what_does() {
     assert_eq!(read("x", "wider than what was asked", ""), "wider than what was asked");
     assert_eq!(read("", "x", "x"), "the model that judges gave no reason");
 }
+
+/// What nobody sees in an act is the user's to look at, and is marked where the judge reads it; what writing needs is not hidden.
+#[test]
+fn an_act_with_hidden_text_asks() {
+    let act = |text: &str| {
+        asked(
+            TargetKind::Service,
+            "update#moqui.basic.Enumeration",
+            json!({"description": text}),
+        )
+    };
+    for (text, why) in [
+        ("pay \u{202e}001\u{202c}", "2 hidden characters in this"),
+        ("ok\u{200b}", "1 hidden character in this"),
+        ("ok\u{e0041}\u{e004e}", "2 hidden characters in this"),
+    ] {
+        assert_eq!(act_of("try_service", &act(text)), Act::Ask(why.to_string()), "{text:?}");
+    }
+    for text in ["می\u{200c}خواهم 👩\u{200d}💻 ⭐\u{fe0f}", "a\tb \r\n"] {
+        assert_eq!(act_of("try_service", &act(text)), Act::Judge, "{text:?}");
+    }
+    let mut lost = act("ok");
+    lost.facts = json!({"files": [{"replaces": {"removed": ["if \u{202e}x"]}}]});
+    let shown = shown::action("propose_edit", &lost, &[]);
+    assert_eq!(shown["facts"]["files"][0]["replaces"]["removed"][0], "if <U+202E>x");
+    assert_eq!(shown["hiddenCharacters"], "U+202E right-to-left override");
+    assert!(shown::action("propose_edit", &act("ok"), &[])["hiddenCharacters"].is_null());
+}

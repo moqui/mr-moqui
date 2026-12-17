@@ -143,6 +143,8 @@ pub struct Approval {
     pub plan: Option<PlanCard>,
     /// Why Auto-approve asks for it, or empty.
     pub auto: String,
+    /// How many hidden characters are in what is approved, and which, or empty.
+    pub hidden: String,
     /// The card of a screen's tool or of a landing, for [`super::tool::card_lines`].
     pub tool: Option<Value>,
 }
@@ -389,6 +391,11 @@ fn approval_of(card: &Value, run_id: &str) -> Approval {
         can_edit: card.get("canEdit").and_then(Value::as_bool).unwrap_or(false),
         plan: PlanCard::of(card),
         auto: card.get("auto").map(|auto| text(auto, "reason")).unwrap_or_default(),
+        hidden: match number(&card["hidden"], "count") {
+            0 => String::new(),
+            1 => format!("1 hidden character in this: {}", text(&card["hidden"], "names")),
+            count => format!("{count} hidden characters in this: {}", text(&card["hidden"], "names")),
+        },
         tool: matches!(text(card, "targetKind").as_str(), "screen-tool" | "landing").then(|| card.clone()),
     }
 }

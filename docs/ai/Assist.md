@@ -386,6 +386,7 @@ what it reaches, whichever tool makes it (a screen, `run_tool`, a real `try_serv
   files, data (XML, CSV, JSON) with permissions, artifact groups, users, agent definitions, tool policies or approval settings in
   it, as it was or as it would be, an agent's instructions, `AGENTS.md`, `.agents/`, hooks, `moq`, `scripts/`, `build.rs`,
   `.cargo/`, `AUTHORS.md` and what CI runs; a file reached through a link by where it really leads;
+- a text with characters that nobody sees ([What is hidden](#what-is-hidden-in-what-is-approved));
 - a deletion of a file, and a service that may remove rows in bulk (a `delete` with a pattern, a list or no key, a purge);
 - a commit that takes files staged before beside those it names;
 - `remember`, `save_skill`, `set_field` and a plan, which a person must answer.
@@ -495,6 +496,19 @@ Both results are of the policy as it was that day. Its text has changed since (w
 judged), so the server names each as of an earlier policy until the test is run again.
 
 With so few acts these numbers tell little of how often a model errs, and they cannot tell the two apart.
+
+### What is hidden in what is approved
+
+A person approves what a card shows, so a character that nobody sees, or that turns the direction of the text around it, is shown:
+a mark with its number stands in its place (`<U+202E>`, and `<tags: …>` with what tags spell), and a line says how many there are
+and their names. The text itself is not changed, as code and records may need them, and an edit on the card begins from it as it is.
+It is done once for every card, in `ApprovalView::to_json` (`approval/mod.rs`): the summary, the values, a screen tool's preview and page, a
+plan and the diff of a landing. The line counts all of it, also what the card does not show, as the text of a file's
+edit or a part of a diff that was cut. Where there is no card (a notification, A2A, MCP, the tasks pane) the summary says it.
+
+What counts is the rule of `moqui_lib::visible`: what Persian, Hindi or an emoji needs has no mark, nor has white space, but for a
+landing's diff, which shows what ends a line without a newline. Auto-approve never approves such a write by itself, and its classifier
+reads the same marks where the facts or an earlier call have some.
 
 ## Screen tools
 
@@ -851,10 +865,10 @@ messages before that sequence, for an earlier page).
   once and watching again), and the messages queued for the active run that it has not folded in yet ("Queued" rows).
 - **The approval card** (also the payload of `approval.requested`): `{approvalId, runId, toolCallId, classification
   (read|write|destructive|external), targetKind (screen|service|tool|file|plan|screen-tool|landing), targetName, summary, changes: [{field, label,
-  current, proposed, origin?}], record, recordRefs, status (pending|approved|executing|executed|failed|rejected|expired|conflict|
+  current, proposed, origin?}], hidden ([characters nobody sees](#what-is-hidden-in-what-is-approved): `{count, names}`, null for none), record, recordRefs, status (pending|approved|executing|executed|failed|rejected|expired|conflict|
   handed-off), decisionChannel, feedback, expiresAt, canEdit (Edit in screen is offered), preview, result, tool,
   canPreview}`. A plan's has `plan`: `{title, summary, steps: ["…"], text, file, artifactId, next}`, `text` in Markdown,
-  `file` the plan's file or null and `next` the modes it may be approved with; its `changes` are the summary and the
+  `file` the plan's file or null and `next` the modes it may be approved with (with something hidden in it `arguments` is the plan as it is, for an edit); its `changes` are the summary and the
   steps, for a card that draws no plan. A [screen's tool](#screen-tools)'s has `screenTool`: `{tool, title, page: {path,
   parameters}, screen, preview}`, `preview` what it says it would change or null; `arguments`, what the call gives, which may be edited; the
   `origin` of a change the call does not give (`default`, `page`, `replaceable` when the screen may set another than the

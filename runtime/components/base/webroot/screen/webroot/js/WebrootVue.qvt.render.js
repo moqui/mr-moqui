@@ -1270,7 +1270,7 @@
                 : _createCommentVNode("", true)
             }
         } },
-        "m-assist-card": { hash: "27ee13dd", make: function (Vue) {
+        "m-assist-card": { hash: "4df0eac9", make: function (Vue) {
             const { resolveComponent: _resolveComponent, createVNode: _createVNode, toDisplayString: _toDisplayString, createElementVNode: _createElementVNode, createTextVNode: _createTextVNode, withCtx: _withCtx, openBlock: _openBlock, createBlock: _createBlock, createCommentVNode: _createCommentVNode, createElementBlock: _createElementBlock, normalizeClass: _normalizeClass, resolveDynamicComponent: _resolveDynamicComponent, renderList: _renderList, Fragment: _Fragment, withKeys: _withKeys } = Vue
 
             return function render(_ctx, _cache) {
@@ -1325,9 +1325,16 @@
                                   }, 8, ["color"]))
                                 : _createCommentVNode("", true)
                             ]),
-                            (_ctx.card.record && _ctx.card.record.label)
+                            (_ctx.card.hidden)
                               ? (_openBlock(), _createElementBlock("div", {
                                   key: 0,
+                                  class: "text-caption text-warning",
+                                  "data-assist-hidden": ""
+                                }, _toDisplayString(_ctx.hiddenText()), 1))
+                              : _createCommentVNode("", true),
+                            (_ctx.card.record && _ctx.card.record.label)
+                              ? (_openBlock(), _createElementBlock("div", {
+                                  key: 1,
                                   class: "q-mt-xs"
                                 }, [
                                   _createVNode(_component_q_chip, {
@@ -1345,21 +1352,21 @@
                               : _createCommentVNode("", true),
                             (_ctx.card.risk && _ctx.card.risk.risk)
                               ? (_openBlock(), _createElementBlock("div", {
-                                  key: 1,
+                                  key: 2,
                                   class: _normalizeClass(["text-caption q-mt-xs", _ctx.card.risk.risk === 'irreversible' ? 'text-negative' : 'm-muted']),
                                   "data-assist-risk": ""
                                 }, _toDisplayString(_ctx.labels.risk) + ": " + _toDisplayString(_ctx.card.risk.risk) + " (" + _toDisplayString(_ctx.labels.riskFrom) + " " + _toDisplayString(_ctx.card.risk.skill) + ")", 3))
                               : _createCommentVNode("", true),
                             (_ctx.pending && _ctx.card.auto && _ctx.card.auto.reason)
                               ? (_openBlock(), _createElementBlock("div", {
-                                  key: 2,
+                                  key: 3,
                                   class: "text-caption q-mt-xs",
                                   "data-assist-auto-reason": ""
                                 }, _toDisplayString(_ctx.labels.autoAsks) + ": " + _toDisplayString(_ctx.card.auto.reason), 1))
                               : _createCommentVNode("", true),
                             (_ctx.documentAsk && _ctx.pending)
                               ? (_openBlock(), _createElementBlock("div", {
-                                  key: 3,
+                                  key: 4,
                                   class: "q-mt-xs",
                                   "data-assist-document": ""
                                 }, [
@@ -1387,7 +1394,7 @@
                               : _createCommentVNode("", true),
                             (_ctx.card.screenTool && _ctx.card.screenTool.page && _ctx.pending)
                               ? (_openBlock(), _createElementBlock("div", {
-                                  key: 4,
+                                  key: 5,
                                   class: "text-caption q-mt-xs",
                                   style: {"overflow-wrap":"anywhere"},
                                   "data-assist-tool-page": ""
@@ -1404,7 +1411,7 @@
                               : _createCommentVNode("", true),
                             (_ctx.card.screenTool && _ctx.card.screenTool.preview && _ctx.pending)
                               ? (_openBlock(), _createElementBlock("div", {
-                                  key: 5,
+                                  key: 6,
                                   class: "text-caption q-mt-xs"
                                 }, [
                                   _createElementVNode("span", { class: "m-muted" }, _toDisplayString(_ctx.labels.toolPreview) + ":", 1),
@@ -1416,7 +1423,7 @@
                               : _createCommentVNode("", true),
                             (_ctx.renderer)
                               ? (_openBlock(), _createBlock(_resolveDynamicComponent(_ctx.renderer), {
-                                  key: 6,
+                                  key: 7,
                                   card: _ctx.card,
                                   pending: _ctx.pending,
                                   class: "q-mt-xs",
@@ -1424,7 +1431,7 @@
                                 }, null, 40, ["card", "pending", "onArguments"]))
                               : ((_ctx.card.changes || []).length && (_ctx.pending || _ctx.status === 'conflict'))
                                 ? (_openBlock(), _createElementBlock("table", {
-                                    key: 7,
+                                    key: 8,
                                     class: "m-assist-changes q-mt-xs"
                                   }, [
                                     _createElementVNode("tbody", null, [
@@ -1459,13 +1466,13 @@
                                 : _createCommentVNode("", true),
                             (_ctx.status === 'conflict')
                               ? (_openBlock(), _createElementBlock("div", {
-                                  key: 8,
+                                  key: 9,
                                   class: "text-caption text-negative q-mt-xs"
                                 }, _toDisplayString(_ctx.card.targetName) + " " + _toDisplayString(_ctx.labels.conflict), 1))
                               : _createCommentVNode("", true),
                             (_ctx.previewRows.length)
                               ? (_openBlock(), _createElementBlock("div", {
-                                  key: 9,
+                                  key: 10,
                                   class: "m-assist-preview text-caption q-mt-xs",
                                   "data-assist-preview": ""
                                 }, [
@@ -1483,13 +1490,13 @@
                               : _createCommentVNode("", true),
                             (_ctx.card.preview && _ctx.card.preview.ok === false)
                               ? (_openBlock(), _createElementBlock("div", {
-                                  key: 10,
+                                  key: 11,
                                   class: "text-caption text-negative q-mt-xs"
                                 }, _toDisplayString(_ctx.card.preview.error || _ctx.card.preview.message), 1))
                               : _createCommentVNode("", true),
                             (_ctx.editing)
                               ? (_openBlock(), _createElementBlock("div", {
-                                  key: 11,
+                                  key: 12,
                                   class: "q-mt-xs"
                                 }, [
                                   _createVNode(_component_q_input, {
@@ -1508,14 +1515,14 @@
                               : _createCommentVNode("", true),
                             (_ctx.actionError)
                               ? (_openBlock(), _createElementBlock("div", {
-                                  key: 12,
+                                  key: 13,
                                   class: "text-caption text-negative q-mt-xs",
                                   "data-assist-action-error": ""
                                 }, _toDisplayString(_ctx.actionError), 1))
                               : _createCommentVNode("", true),
                             (_ctx.rejecting && _ctx.pending)
                               ? (_openBlock(), _createElementBlock("div", {
-                                  key: 13,
+                                  key: 14,
                                   class: "q-mt-xs"
                                 }, [
                                   _createVNode(_component_q_input, {
@@ -5730,7 +5737,7 @@
               ], 4))
             }
         } },
-        "m-chat-assist-card": { hash: "74a0b4dd", make: function (Vue) {
+        "m-chat-assist-card": { hash: "b6cd6b55", make: function (Vue) {
             const { toDisplayString: _toDisplayString, createElementVNode: _createElementVNode, createTextVNode: _createTextVNode, openBlock: _openBlock, createElementBlock: _createElementBlock, createCommentVNode: _createCommentVNode, renderList: _renderList, Fragment: _Fragment, normalizeClass: _normalizeClass, resolveComponent: _resolveComponent, createBlock: _createBlock, createVNode: _createVNode } = Vue
 
             return function render(_ctx, _cache) {
@@ -5754,9 +5761,16 @@
                           class: "m-assist-card-summary"
                         }, _toDisplayString(_ctx.card.summary), 1))
                       : _createCommentVNode("", true),
+                    (_ctx.card.hidden)
+                      ? (_openBlock(), _createElementBlock("div", {
+                          key: 1,
+                          class: "text-caption text-warning",
+                          "data-assist-hidden": ""
+                        }, _toDisplayString(_ctx.card.hidden), 1))
+                      : _createCommentVNode("", true),
                     (_ctx.card.rows.length)
                       ? (_openBlock(), _createElementBlock("table", {
-                          key: 1,
+                          key: 2,
                           class: "m-assist-card-rows"
                         }, [
                           (_openBlock(true), _createElementBlock(_Fragment, null, _renderList(_ctx.card.rows, (row) => {
@@ -5780,25 +5794,25 @@
                       : _createCommentVNode("", true),
                     (_ctx.card.askedBy)
                       ? (_openBlock(), _createElementBlock("div", {
-                          key: 2,
+                          key: 3,
                           class: "m-assist-card-asked text-caption"
                         }, _toDisplayString(_ctx.card.askedBy), 1))
                       : _createCommentVNode("", true),
                     (_ctx.card.moderatorsDecide)
                       ? (_openBlock(), _createElementBlock("div", {
-                          key: 3,
+                          key: 4,
                           class: "m-assist-card-waiting text-caption"
                         }, _toDisplayString(_ctx.card.moderatorsDecide), 1))
                       : _createCommentVNode("", true),
                     (_ctx.card.inAssist)
                       ? (_openBlock(), _createElementBlock("div", {
-                          key: 4,
+                          key: 5,
                           class: "m-assist-card-waiting text-caption"
                         }, _toDisplayString(_ctx.card.inAssist), 1))
                       : _createCommentVNode("", true),
                     (_ctx.card.canDecide)
                       ? (_openBlock(), _createElementBlock("div", {
-                          key: 5,
+                          key: 6,
                           class: "m-assist-card-actions"
                         }, [
                           (_ctx.rejecting)
@@ -5850,7 +5864,7 @@
                       : _createCommentVNode("", true),
                     (_ctx.card.openInAssist)
                       ? (_openBlock(), _createElementBlock("div", {
-                          key: 6,
+                          key: 7,
                           class: "m-assist-card-actions"
                         }, [
                           _createVNode(_component_q_btn, {
@@ -5866,7 +5880,7 @@
                       : _createCommentVNode("", true),
                     (_ctx.card.canAnswer)
                       ? (_openBlock(), _createElementBlock("div", {
-                          key: 7,
+                          key: 8,
                           class: "m-assist-card-actions"
                         }, [
                           (_openBlock(true), _createElementBlock(_Fragment, null, _renderList(_ctx.card.options, (option) => {
@@ -5885,7 +5899,7 @@
                       : _createCommentVNode("", true),
                     (_ctx.card.canAnswerForm)
                       ? (_openBlock(), _createElementBlock("div", {
-                          key: 8,
+                          key: 9,
                           class: "m-assist-card-form q-gutter-y-xs"
                         }, [
                           (_openBlock(true), _createElementBlock(_Fragment, null, _renderList(_ctx.card.fields, (field) => {
@@ -5939,7 +5953,7 @@
                       : _createCommentVNode("", true),
                     (_ctx.card.answerInAssist)
                       ? (_openBlock(), _createElementBlock("div", {
-                          key: 9,
+                          key: 10,
                           class: "m-assist-card-waiting text-caption"
                         }, [
                           _createTextVNode(_toDisplayString(_ctx.labels.assistAnswerInAssist), 1),
@@ -5959,19 +5973,19 @@
                       : _createCommentVNode("", true),
                     (_ctx.card.waiting)
                       ? (_openBlock(), _createElementBlock("div", {
-                          key: 10,
+                          key: 11,
                           class: "m-assist-card-waiting text-caption"
                         }, _toDisplayString(_ctx.card.waiting), 1))
                       : _createCommentVNode("", true),
                     (_ctx.card.decided)
                       ? (_openBlock(), _createElementBlock("div", {
-                          key: 11,
+                          key: 12,
                           class: "m-assist-card-decided text-caption"
                         }, _toDisplayString(_ctx.card.decided), 1))
                       : _createCommentVNode("", true),
                     (_ctx.error)
                       ? (_openBlock(), _createElementBlock("div", {
-                          key: 12,
+                          key: 13,
                           class: "m-assist-card-error text-negative text-caption"
                         }, _toDisplayString(_ctx.error), 1))
                       : _createCommentVNode("", true)
