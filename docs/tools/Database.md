@@ -274,7 +274,8 @@ workbook on the server's spreadsheet engine (IronCalc; plan [IronCalc-DB](../../
   it follows, are applied under the log's lock and calculated once after it, so no editor waits on another's edit's
   calculation; a save still calculates the stored form under the lock. A text that a
   formula makes is at most 32,767 characters, as in Excel, and an array that does not fit in memory, a function with more
-  steps than it can take, or a LAMBDA that calls itself too deeply is an error in its cell alone.
+  steps than it can take, a LAMBDA that calls itself too deeply, or a formula nested more than 256 levels deep is an error
+  in its cell alone.
 - **In the terminal** (`moqui tui`, over SSH, the browser's terminal): the grid's list of records has a link to Calc,
   and `?mode=calc` (or a document's `definitionId`) shows the workbook as a sheet, the `calcgrid` component
   ([TUI](../ui/TUI.md#components)): the cells that fit, the formula bar, the sheet tabs and who else has it open,
