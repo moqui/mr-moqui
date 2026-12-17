@@ -490,6 +490,12 @@ pub struct ToolInput {
 pub trait AgentTool: Send + Sync {
     fn spec(&self) -> &ToolSpec;
 
+    /// The name an agent's policy rules know it by: its own, or that of a part of a tool which a rule offers alone
+    /// ([`data::RESULTS`]).
+    fn policy_name(&self) -> &str {
+        &self.spec().name
+    }
+
     fn call(&self, ctx: &mut TurnContext<'_>, args: Json) -> ToolOutcome;
 
     /// What a call with `args` works on, for the line the user sees of it ([`title`] puts the tool's name before it):
@@ -816,14 +822,16 @@ pub fn offered(
     extra: &[Arc<dyn AgentTool>],
 ) -> Vec<Offered> {
     let mut out: Vec<Offered> = Vec::new();
-    let replaced = |name: &str| extra.iter().any(|tool| tool.spec().name == name);
+    let results = data::results_only(policy);
+    let extra = || extra.iter().chain(&results);
+    let replaced = |name: &str| extra().any(|tool| tool.spec().name == name);
     let known = registered().iter().filter(|tool| !replaced(&tool.spec().name));
-    for tool in known.chain(extra) {
+    for tool in known.chain(extra()) {
         let spec = tool.spec();
         if !spec.fits(caps, variant) || (spec.lazy && !policy.pins(&spec.name)) {
             continue;
         }
-        let rule = policy.rule_for(spec);
+        let rule = policy.rule_as(tool.policy_name(), spec.classification);
         if !rule.offered {
             continue;
         }

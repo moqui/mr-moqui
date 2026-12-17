@@ -32,6 +32,7 @@
 //! 100), then a `rows link to …` line, the dates the phrases resolved to and a `more:` line.
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use jiff::ZonedDateTime;
 use moqui_lib::object::{to_plain_string, Value};
@@ -43,7 +44,7 @@ use super::format::{self, ToolError};
 use super::schema::{object, Property};
 use super::spill;
 use super::suggest;
-use super::{AgentTool, Classification, ToolOutcome, ToolResult, ToolSpec};
+use super::{AgentTool, Classification, ToolOutcome, ToolPolicy, ToolResult, ToolSpec};
 use crate::run::context::TurnContext;
 use moqui_core::entity::Condition;
 
@@ -80,6 +81,60 @@ impl Default for Data {
             schema,
             Classification::Read,
         ))
+    }
+}
+
+/// The policy pattern that offers the rest of a long result and no other read of `data`: for an agent that is to read no
+/// screen and no table. A tool of the name `data` takes its place, with those arguments alone.
+pub const RESULTS: &str = "data:artifact";
+
+/// The `data` of an agent whose `policy` has a rule for [`RESULTS`].
+pub(crate) fn results_only(policy: &ToolPolicy) -> Option<Arc<dyn AgentTool>> {
+    policy.pins(RESULTS).then(|| {
+        let mut spec = Data::default().0;
+        spec.description = "An earlier large result: its lines from offset, or those with a text.".to_string();
+        spec.parameters = object(&[
+            Property::required("artifact", "string", "The result, as its last line names it: A12"),
+            Property::optional("offset", "integer", "Lines to skip"),
+            Property::optional("limit", "integer", "Lines"),
+            Property::optional("grep", "string", "Its lines with this text"),
+        ]);
+        Arc::new(Results(spec)) as Arc<dyn AgentTool>
+    })
+}
+
+/// [`Data`] of results alone.
+struct Results(ToolSpec);
+
+impl AgentTool for Results {
+    fn spec(&self) -> &ToolSpec {
+        &self.0
+    }
+
+    fn policy_name(&self) -> &str {
+        RESULTS
+    }
+
+    fn title(&self, args: &Json) -> Option<String> {
+        Data::default().title(args)
+    }
+
+    fn call(&self, ctx: &mut TurnContext<'_>, args: Json) -> ToolOutcome {
+        // no argument beside these reaches the reads of screens and tables
+        let mut own = serde_json::Map::new();
+        for key in ["artifact", "offset", "limit", "grep"] {
+            if let Some(value) = args.get(key) {
+                own.insert(key.to_string(), value.clone());
+            }
+        }
+        if super::title::text(&args, "artifact").is_none() {
+            return ToolError::new(
+                "nothing_to_read",
+                "Name the artifact, as the last line of the long result does.",
+            )
+            .outcome();
+        }
+        Data::default().call(ctx, Json::Object(own))
     }
 }
 

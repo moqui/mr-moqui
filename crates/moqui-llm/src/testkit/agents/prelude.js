@@ -4,7 +4,7 @@
 // here, so a check may use any JavaScript RegExp.
 (function (g) {
     const define = (name, value) => Object.defineProperty(g, name, { value, writable: true, configurable: true });
-    const SPEC_FIELDS = ["agent", "surface", "user", "role", "tasks", "timeout", "requires", "setup", "cleanup"];
+    const SPEC_FIELDS = ["agent", "surface", "user", "role", "tasks", "timeout", "requires", "unread", "setup", "cleanup"];
     const TASK_FIELDS = ["name", "start", "user", "role", "say", "turns", "approvals", "answers", "expect", "verify", "setup",
         "cleanup", "timeout", "ignore", "judge", "mode", "attach"];
     const TURN_FIELDS = ["say", "attach", "expect"];
@@ -130,7 +130,7 @@
         return JSON.stringify({
             errors: A.errors,
             spec: { agent: spec.agent || "assist", surface: spec.surface || "drawer", user: spec.user || "john.doe",
-                timeout: spec.timeout || null, requires: spec.requires || [] },
+                timeout: spec.timeout || null, requires: spec.requires || [], unread: spec.unread === true },
             tasks,
         });
     };

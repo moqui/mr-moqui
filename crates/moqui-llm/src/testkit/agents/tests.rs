@@ -23,7 +23,7 @@ use super::metrics::{group, of_other_models, regressions, summarize, TaskMetrics
 use super::observe::{held_transition, is_error_text, ModelReply, ReplyCall};
 use super::profile::{endpoint_answers, key_is_there, Profile};
 use super::spec;
-use super::transcript::{drift, normalize, reply_of, Recording};
+use super::transcript::{drift, normalize, reply_of, unread, Recording};
 use crate::conf::{EndpointConf, ProtocolId};
 use crate::provider::fake::Step;
 use moqui_core::context::ExecutionContextFactory;
@@ -82,6 +82,18 @@ fn with_spec<T>(source: &str, body: impl FnOnce(Result<spec::Plan, String>) -> T
 fn call(tool: &str, arguments: serde_json::Value, result: &str) -> serde_json::Value {
     json!({"tool": tool, "arguments": arguments, "status": "done", "result": result, "error": false,
         "classification": "read", "repaired": false})
+}
+
+/// A recording in a repository that its agents read: no word of it is found by a search, and it reads as the same.
+#[test]
+fn an_unread_line_holds_the_same_and_no_word_of_it() {
+    let line = json!({"type": "model", "step": 2, "text": "The fault is in search#ThingNames:\n\"slice\" of 10 \u{e9}t\u{e9}s \\ C:\\x",
+        "toolCalls": [{"arguments": {"file": "a/ThingServices.xml", "from": 1}}], "done": true, "none": null});
+    let text = unread(&line);
+    assert_eq!(serde_json::from_str::<serde_json::Value>(&text).unwrap(), line);
+    for word in ["fault", "Thing", "Names", "slice", "Services"] {
+        assert!(!text.contains(word), "{word}: {text}");
+    }
 }
 
 #[test]

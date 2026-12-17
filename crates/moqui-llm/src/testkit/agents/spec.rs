@@ -47,6 +47,9 @@ pub struct SpecPlan {
     pub timeout: Option<f64>,
     #[serde(default)]
     pub requires: Vec<String>,
+    /// Its transcripts are written so that no word of them can be searched for ([`super::transcript::unread`]).
+    #[serde(default)]
+    pub unread: bool,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]

@@ -100,8 +100,8 @@ along with this software (see the LICENSE.md file). If not, see
 
     <entity entity-name="AgentToolPolicy" package="moqui.agent" use="configuration" cache="true">
         <description>Which tools an agent may call, in sequence order, the first matching pattern deciding: toolPattern is a
-            tool name or a pattern with *, the classification ceiling is the highest it may run (read, write, destructive,
-            external), the approval mode is ask (the user decides each), policy (runs without asking, background agents
+            tool name, a pattern with *, or data:artifact (of data the rest of a long result alone), the classification
+            ceiling is the highest it may run (read, write, destructive, external), the approval mode is ask (the user decides each), policy (runs without asking, background agents
             only) or never (the tool is not offered), and callsPerRun limits the calls of one run. A rule has an id of its
             own; its place is sequenceNum, unique for the agent (AGENT_TOOL_POLICY_SEQ), changed by
             AgentAdminServices.reorder#AgentToolPolicies, which moves the rules it changes past the last place and then into

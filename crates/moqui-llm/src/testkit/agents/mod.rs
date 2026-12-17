@@ -457,7 +457,7 @@ impl TaskJob<'_> {
             result.outcome = TaskOutcome::Failed(failures);
             return;
         }
-        let mut out = transcript::Transcript::create(transcript_path);
+        let mut out = transcript::Transcript::create(transcript_path).unread(self.spec.unread);
         out.line(
             &json!({"type": "header", "spec": self.spec_name, "task": self.task.name, "run": self.run,
             "profile": self.options.profile_label(), "model": model, "seed": seed, "agent": self.spec.agent,

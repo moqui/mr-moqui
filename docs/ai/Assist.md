@@ -2875,7 +2875,12 @@ surface but MCP; a worker's run has none of them.
   worker's role group and policy as any of its runs is. Its mode is never wider than its manager's.
 - **What a component adds to a task.** A linked crate may add to the tasks of some workers what they are to have from the server and not in their
   manager's words (`TaskAdds`, `submit_task_adds!` in `tools/tasks.rs`): Dev AIDE gives a reviewer the change it reviews. Where there is nothing to add
-  it may refuse the task, with why, and no worker starts.
+  it may refuse the task, with why, and no worker starts. A few words of what was added are on the call's line. An `@name` of a skill in a task, or in
+  what was added to it, loads nothing: it is none of the user's.
+- **A short prompt.** An agent that has none of the tools the core prompt tells of (`search`, `screen`, `discover`, `ask`, `skill` and the like) is sent
+  `framework/prompt/short.md` in place of that prompt and the surface's addendum, and no skill catalog: a worker that reads code, whose prompt is
+  then its own instructions, the Constitution and its tools. A policy rule for `data:artifact` gives an agent the `data` tool for the rest of a
+  long result alone, and no screen or table.
 - **What is the conversation's own** (a worktree) a worker finds by the conversation that gave it its task (`run::managed_by`), in a later turn of the
   user's too.
 - **What a worker leaves comes to the manager by itself.** A working manager reads it at its next step, one that waits is

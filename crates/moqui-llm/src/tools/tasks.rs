@@ -53,7 +53,16 @@ pub trait TaskAdds: Send + Sync {
     /// # Errors
     ///
     /// Why the worker could not do the task without it, for the model: it is not started then.
-    fn adds(&self, ctx: &TurnContext<'_>, worker_id: &str) -> Result<Option<String>, ToolError>;
+    fn adds(&self, ctx: &TurnContext<'_>, worker_id: &str) -> Result<Option<Added>, ToolError>;
+}
+
+/// What is added to a task.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Added {
+    /// What goes after the manager's text.
+    pub text: String,
+    /// That in a few words, for the line of the call that its user sees and for the manager: `with the change of 3 files`.
+    pub said: String,
 }
 
 /// What adds to tasks, submitted with [`submit_task_adds!`](crate::submit_task_adds).
@@ -73,17 +82,18 @@ macro_rules! submit_task_adds {
     };
 }
 
-/// `text` with what the server adds to it for the worker `worker_id`.
-fn with_added(ctx: &TurnContext<'_>, worker_id: &str, text: String) -> Result<String, ToolOutcome> {
-    let mut text = text;
+/// `text` with what the server adds to it for the worker `worker_id`, and that in a few words.
+fn with_added(ctx: &TurnContext<'_>, worker_id: &str, text: String) -> Result<Added, ToolOutcome> {
+    let (mut text, mut said) = (text, String::new());
     for registered in inventory::iter::<TaskAddsRegistration> {
         let added = registered.adds.adds(ctx, worker_id).map_err(|error| error.outcome())?;
         if let Some(added) = added {
             text.push_str("\n\n");
-            text.push_str(&added);
+            text.push_str(&added.text);
+            said.push_str(&format!(", {}", added.said));
         }
     }
-    Ok(text)
+    Ok(Added { text, said })
 }
 
 /// The agents `agent` may give tasks to: those its `allowedWorkers` names that are there and not disabled, and not itself.
@@ -327,6 +337,7 @@ impl AgentTool for DelegateTask {
             Ok(known) => known,
             Err(error) => return unread(&error),
         };
+        let mut said = String::new();
         let found = match known {
             Some(task) => task,
             None => {
@@ -336,7 +347,10 @@ impl AgentTool for DelegateTask {
                     return refused;
                 }
                 let task = match with_added(ctx, &worker.agent_id, task) {
-                    Ok(task) => task,
+                    Ok(added) => {
+                        said = added.said;
+                        added.text
+                    }
                     Err(outcome) => return outcome,
                 };
                 // the run of the worker is the runtime's own record, also where the tool is a read
@@ -370,10 +384,10 @@ impl AgentTool for DelegateTask {
             return wait_for(&facade, &manager_id, &Until::Task(found.task_id.clone()));
         }
         ToolOutcome::text(format!(
-            "Task {} is with {}: {}. Go on with your own work; what it leaves comes to you when it ends.",
+            "Task {} is with {}{said}: {}. Go on with your own work; what it leaves comes to you when it ends.",
             found.task_id, found.agent_id, found.title
         ))
-        .with_brief(format!("task {}", found.task_id))
+        .with_brief(format!("task {}{said}", found.task_id))
     }
 
     fn resume(&self, _ctx: &mut TurnContext<'_>, _args: Json, input: &ToolInput) -> ToolOutcome {
@@ -604,7 +618,7 @@ impl AgentTool for TaskSend {
             return refused;
         }
         let message = match with_added(ctx, &task.agent_id, message) {
-            Ok(message) => message,
+            Ok(added) => added.text,
             Err(outcome) => return outcome,
         };
         let _lifted = fence::lift();

@@ -31,6 +31,9 @@ use super::{load_run, quietly, AgentDef, RunLimits, RunState, StartRequest, Star
 use crate::approval::mode::{self, Mode};
 use crate::text_of;
 
+/// What the client message id of a manager's message to its worker begins with.
+pub(crate) const FROM_MANAGER: &str = "task:";
+
 /// What a manager's call asks of a worker: the task or one more message.
 pub(crate) struct Ask<'a> {
     pub worker_id: &'a str,
@@ -73,7 +76,7 @@ pub(crate) fn start(manager_id: &str, ask: &Ask<'_>, limits: RunLimits) -> Resul
         user_id: run.user_id.clone(),
         agent_id: ask.worker_id.to_string(),
         conversation_id: ask.conversation_id.map(str::to_string),
-        client_message_id: Some(format!("task:{}", ask.task.tool_call_id)),
+        client_message_id: Some(format!("{FROM_MANAGER}{}", ask.task.tool_call_id)),
         surface: run.surface,
         text: ask.text.to_string(),
         limits,

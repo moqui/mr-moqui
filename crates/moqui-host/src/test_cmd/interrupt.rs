@@ -125,6 +125,54 @@ pub(super) fn remove_stale(parent: &Path, install: &Path) {
 /// The file in a scratch runtime kept with `--keep`, which [`remove_stale`] leaves in place.
 pub(super) const KEEP_MARK: &str = ".moqui-test-keep";
 
+/// What the branch of a worktree that a spec makes of the checkout's own repository begins with, before the process id and a `-`
+/// (`runtime/components/dev/dev-aide/test/agent/WorkerEvals.js`): nothing else makes one so.
+const SCRATCH_BRANCH: &str = "agent/scratch-";
+
+/// Take the git worktrees in the scratch runtime `dir` (`worktrees/`, which Dev AIDE makes there) out of the repositories they
+/// are of: with the directory alone gone, git would keep each, and its branch. A branch is deleted when its name says that the
+/// process of this runtime made it.
+fn drop_worktrees(dir: &Path) {
+    let Ok(entries) = std::fs::read_dir(dir.join("worktrees")) else {
+        return;
+    };
+    let pid = dir.file_name().and_then(|name| name.to_str()).and_then(owner_pid);
+    let git = |at: &Path, args: &[&str]| {
+        let mut command = std::process::Command::new("git");
+        command
+            .args(["-c", "core.hooksPath=/dev/null", "-C"])
+            .arg(at)
+            .args(args);
+        let out = command.stdin(std::process::Stdio::null()).output().ok()?;
+        out.status
+            .success()
+            .then(|| String::from_utf8_lossy(&out.stdout).trim().to_string())
+    };
+    for entry in entries.flatten() {
+        let worktree = entry.path();
+        // a worktree's own `.git` is a file; a repository of a spec's is left to the removal of the runtime
+        if !worktree.join(".git").is_file() {
+            continue;
+        }
+        let Some(common) = git(&worktree, &["rev-parse", "--path-format=absolute", "--git-common-dir"]) else {
+            continue;
+        };
+        let common = PathBuf::from(common);
+        let branch = git(&worktree, &["symbolic-ref", "--short", "HEAD"]);
+        let location = worktree.display().to_string();
+        if git(&common, &["worktree", "remove", "--force", "--force", &location]).is_none() {
+            tracing::warn!("could not remove the worktree {location} from {}", common.display());
+            continue;
+        }
+        let made = pid.map(|pid| format!("{SCRATCH_BRANCH}{pid}-"));
+        if let Some(branch) = branch.filter(|branch| made.is_some_and(|made| branch.starts_with(&made))) {
+            if git(&common, &["branch", "-D", &branch]).is_none() {
+                tracing::warn!("could not delete the branch {branch} of {}", common.display());
+            }
+        }
+    }
+}
+
 /// Remove `dir`. A directory link inside it (a symlink, or a junction on Windows) is taken off first, so the
 /// directory it names stays. What is left, the copied conf and the database, then goes. A directory that is already
 /// gone is not an error. A link that is still there on Windows is left in place: removing the tree would follow it.
@@ -132,6 +180,7 @@ pub(super) const KEEP_MARK: &str = ".moqui-test-keep";
 /// On Windows a postmaster that has just been stopped still holds its files for a moment (`ERROR_SHARING_VIOLATION`,
 /// os error 32, or access denied, os error 5). The removal waits those out.
 pub(super) fn remove_scratch(dir: &Path) {
+    drop_worktrees(dir);
     #[cfg(unix)]
     for data in data_dirs(dir) {
         crate::db::embedded::remove_scratch_socket(&data);
@@ -453,6 +502,54 @@ mod tests {
         super::remove_stale(&parent, &root.join("install"));
         assert!(!stale.exists());
         assert!(kept.is_dir() && active.is_dir() && sibling.is_dir() && link.is_symlink());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    /// The next run takes what a killed one left out of the checkout's repository too: the worktree, and the branch that its name
+    /// says the killed process made. Another branch, which a person may work on, stays.
+    #[cfg(unix)]
+    #[test]
+    fn a_stale_runtimes_worktrees_go_from_their_repository() {
+        let root = moqui_lib::private_fs::new_dir_in(&std::env::temp_dir(), "moqui-test-sweep").unwrap();
+        let (repository, parent) = (root.join("repository"), root.join("runtime/tmp"));
+        let stale = parent.join("mt-2147483647-1");
+        std::fs::create_dir_all(&repository).unwrap();
+        std::fs::create_dir_all(stale.join("worktrees")).unwrap();
+        let git = |args: &[&str]| {
+            let set = [
+                "-c",
+                "user.name=T",
+                "-c",
+                "user.email=t@example.com",
+                "-c",
+                "commit.gpgsign=false",
+            ];
+            let mut command = std::process::Command::new("git");
+            let out = command
+                .arg("-C")
+                .arg(&repository)
+                .args(set)
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(
+                out.status.success(),
+                "{args:?}: {}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+            String::from_utf8_lossy(&out.stdout).to_string()
+        };
+        git(&["init", "-q", "-b", "master"]);
+        git(&["commit", "-q", "--allow-empty", "-m", "Start"]);
+        for (name, branch) in [("one", "agent/scratch-2147483647-5"), ("two", "agent/100001")] {
+            let at = stale.join("worktrees").join(name).display().to_string();
+            git(&["worktree", "add", "-q", "-b", branch, &at]);
+            std::fs::write(stale.join("worktrees").join(name).join("new.txt"), "x").unwrap();
+        }
+        super::remove_stale(&parent, &root.join("install"));
+        assert!(!stale.exists());
+        assert_eq!(git(&["worktree", "list"]).lines().count(), 1);
+        assert_eq!(git(&["branch", "--format=%(refname:short)"]), "agent/100001\nmaster\n");
         std::fs::remove_dir_all(root).unwrap();
     }
 

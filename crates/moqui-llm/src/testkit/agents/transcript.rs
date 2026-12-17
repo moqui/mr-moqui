@@ -41,6 +41,8 @@ pub const REPLAY_END: &str = "[the recording has no more model replies]";
 /// A transcript being written.
 pub struct Transcript {
     path: PathBuf,
+    /// Its words are escaped ([`unread`]).
+    unread: bool,
     out: Option<std::io::BufWriter<std::fs::File>>,
 }
 
@@ -59,7 +61,19 @@ impl Transcript {
                 None
             }
         };
-        Self { path, out }
+        Self {
+            path,
+            unread: false,
+            out,
+        }
+    }
+
+    /// With the words of its lines escaped when `unread`: the recordings of a spec whose agents can read the repository they
+    /// are kept in.
+    #[must_use]
+    pub fn unread(mut self, unread: bool) -> Self {
+        self.unread = unread;
+        self
     }
 
     pub fn path(&self) -> &Path {
@@ -68,7 +82,8 @@ impl Transcript {
 
     pub fn line(&mut self, value: &Json) {
         if let Some(out) = &mut self.out {
-            if let Err(error) = writeln!(out, "{value}") {
+            let line = if self.unread { unread(value) } else { value.to_string() };
+            if let Err(error) = writeln!(out, "{line}") {
                 tracing::error!(
                     "the agent transcript {} could not be written: {error}",
                     self.path.display()
@@ -147,6 +162,34 @@ impl Transcript {
                 );
             }
         }
+    }
+}
+
+/// `value` as JSON in whose texts no word can be searched for: the first letter of each, and each capital, is escaped
+/// (`\\u0053earch`). It reads as the same value.
+pub fn unread(value: &Json) -> String {
+    match value {
+        Json::Object(map) => {
+            let fields = map.iter().map(|(key, item)| format!("{}:{}", json!(key), unread(item)));
+            format!("{{{}}}", fields.collect::<Vec<_>>().join(","))
+        }
+        Json::Array(items) => format!("[{}]", items.iter().map(unread).collect::<Vec<_>>().join(",")),
+        Json::String(text) => {
+            let mut out = String::from("\"");
+            let mut in_word = false;
+            for ch in text.chars() {
+                if ch.is_ascii_alphabetic() && (!in_word || ch.is_ascii_uppercase()) {
+                    out.push_str(&format!("\\u{:04x}", u32::from(ch)));
+                } else {
+                    let quoted = Json::from(ch.to_string()).to_string();
+                    out.push_str(&quoted[1..quoted.len() - 1]);
+                }
+                in_word = ch.is_ascii_alphanumeric();
+            }
+            out.push('"');
+            out
+        }
+        other => other.to_string(),
     }
 }
 

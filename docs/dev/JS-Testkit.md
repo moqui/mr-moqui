@@ -523,6 +523,7 @@ when the file loads.
 | `role` | The work the tasks stand for, which the summary reports apart: `nav` (navigation and app use), `dev` (development) or `analysis` (business and data analysis); `dev` for the `dev` agent's, `nav` otherwise |
 | `tasks` | The tasks, at least one, each with its own name |
 | `timeout`, `requires` | Seconds for a task, and build features the file needs |
+| `unread` | `true` writes its transcripts so that no word of them can be searched for (the first letter of each escaped; they play as any), for a spec whose agents read the repository that its recordings are in |
 | `setup()`, `cleanup()` | Around the file's tasks |
 
 | Task field | |
