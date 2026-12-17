@@ -578,12 +578,12 @@ fn render_single(
         return Ok(());
     };
     let shown = state.errors_shown.get();
-    let (errors, only_validation, unshown, last, skipped) = ExecutionContext::with_current(|ec| {
+    let (errors, only_report, unshown, last, skipped) = ExecutionContext::with_current(|ec| {
         let messages = ec.message();
         let (unshown, last) = messages.errors_added_after(shown);
         (
             messages.errors().to_vec(),
-            messages.only_validation_errors(),
+            messages.only_report_errors(),
             unshown,
             last,
             messages.skipped_calls(),
@@ -591,11 +591,12 @@ fn render_single(
     })
     .unwrap_or_default();
     if holds && !errors.is_empty() {
-        // Validation errors alone (a find field's date that does not read) keep the widgets below their box, so the
-        // user corrects the field in place. Not when a service call was skipped since the render started: it returned no
-        // results, and a guard service among them (an access check whose answer hides data) would let the widgets show
-        // what it hides. The count of skips is never taken back, so no clearErrors, pushErrors or popErrors hides one.
-        // Any other error replaces the widgets: rendering them would only add more errors. A path screen a guard refused
+        // Report errors alone (ec.message.addReportError: a find field's date that does not read, added by a screen that
+        // knows its widgets are safe to show with it) keep the widgets below their box, so the user corrects the field in
+        // place. Any other error replaces them, a validation error of a find or of a service's parameters too: after it a
+        // service-call or a script's hasError check may have left the rest of the actions out, a guard among them, so
+        // the widgets could show what it hides. Not either when a service call was skipped since the render started; the
+        // count of skips is never taken back, so no clearErrors, pushErrors or popErrors hides one. A path screen a guard refused
         // is stopped before its sections (render_def), and while one stands no section keeps its widgets. A csv, text or
         // xlsx document has no place for the box above its rows, so there the errors are written alone, as before.
         let boxed = matches!(state.output_kind, OutputKind::Html | OutputKind::Vue | OutputKind::Json);
@@ -603,7 +604,7 @@ fn render_single(
         // was cleared between
         state.errors_shown.set(last);
         let unskipped = skipped == state.skipped_calls_at_start;
-        if only_validation && unskipped && boxed && state.stopped.borrow().is_empty() {
+        if only_report && unskipped && boxed && state.stopped.borrow().is_empty() {
             let start = web::output_body_len().unwrap_or(0);
             if state.output_kind != OutputKind::Json {
                 write_errors(state, &unshown);

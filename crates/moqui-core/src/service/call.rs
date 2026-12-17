@@ -1071,7 +1071,7 @@ fn auth_credentials(parameters: &BTreeMap<String, Value>) -> Option<(String, Str
 }
 
 /// A call skipped for a held error returns no results: the message facade counts it, so a screen does not show widgets
-/// whose guard did not run (`MessageFacade::only_validation_errors`).
+/// whose guard did not run (`MessageFacade::skipped_calls`).
 fn note_skipped_call() {
     crate::context::ExecutionContext::with_current(|ctx| ctx.message().note_skipped_call());
 }

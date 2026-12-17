@@ -912,6 +912,8 @@ interface MoquiMessageFacade {
     /** Clear the errors, the messages and the public messages. */
     clearAll(): void;
     addValidationError(form: string | null, field: string | null, serviceName: string | null, message: string): void;
+    /** A validation error a screen adds on purpose for a value of its request it could not read; only report errors let the screen keep its widgets. */
+    addReportError(message: string, field?: string | null): void;
     /** The error texts, a validation error's message among them; empty when there are none. */
     readonly errors: string[];
     getErrors(): string[];

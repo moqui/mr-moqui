@@ -70,14 +70,20 @@ For a request to a screen path (`render.rs` `render_screens`):
    way: condition, actions, widgets. A parent's `actions` therefore run before its child's.
 
 - A section is the same three steps (`sri/sections.rs` `render_single`). When its actions leave an error, the errors
-  are written in a warning box (an `error` node in tui, the text in csv and text) in place of its widgets. When each is a
-  validation error (`ec.message.addValidationError`, such as a find field's date that does not read) and no service
-  call was skipped since the render started, the box stands above the widgets, which still render, so a find form
-  keeps its fields. A call skipped for a held error, or because its own input did not validate, returns no results, so
-  once one was (a guard service whose answer hides a list), the widgets are left out as for any other error; the count
-  of skips is never taken back, by `clearErrors`, `pushErrors` or `popErrors`. One box is written for the request: the
-  sections, includes and subscreens below write one only for errors added after the last it showed. In csv, text and xlsx the errors are written alone, with
-  no rows. A screen a guard of the path refused (step 5) keeps none of its widgets.
+  are written in a warning box (an `error` node in tui, the text in csv and text) in place of its widgets.
+- A screen may keep its widgets below the box by adding its errors with `ec.message.addReportError(message, field)`: a
+  validation error it adds on purpose for a value of its own request it could not read (a find field's date, BOSS's
+  `FindDates.reportInvalid`), knowing that what it shows does not depend on it. While each error held is a report error
+  and no service call was skipped since the render started, the box stands above the widgets, which still render, so a
+  find form keeps its fields. Any other error replaces them, a validation error that `addValidationError`, a find's
+  `search-form-inputs` or a service's parameters added included: after one, a `service-call` (or a script's own
+  `hasError()` check) leaves the rest of the actions out, a guard among them, so the widgets could show what it hides. A
+  call skipped for a held error, or because its own input did not validate, returns no results; the count of skips is
+  never taken back, by `clearErrors`, `pushErrors` or `popErrors`. A service called while the kept widgets render (a
+  section's or a form's) is skipped too, after the decision.
+- One box is written for the request: the sections, includes and subscreens below write one only for errors added after
+  the last it showed, so a section whose widgets are replaced with no new error renders nothing. In csv, text and xlsx
+  the errors are written alone, with no rows. A screen a guard of the path refused (step 5) keeps none of its widgets.
 - A subscreen rendered on its own (a tab loaded by the client, a `lastStandalone` render) runs its parents'
   `always-actions` and not their `actions`.
 - A screen stopped at step 5 runs none of its actions; the errors are written in place of the first rendered screen's

@@ -432,11 +432,13 @@ fn a_refusal_added_after_a_clear_stands_when_an_error_was_held_before_the_path()
 }
 
 /// An error the screen's actions leave is shown in a warning box (html, qvt; an `error` node in tui). When each error is
-/// a validation error (a find field's date that does not read, `FindDates.reportInvalid`), the box stands above the
-/// widgets, which still render, so the user corrects the field in place; any other error replaces them. A guard's
-/// refusal still renders nothing of the screen (Big-Reviews1 4.7, Framework A2-2).
+/// a report error (`ec.message.addReportError`: a find field's date that does not read, `FindDates.reportInvalid`), the
+/// box stands above the widgets, which still render, so the user corrects the field in place. Any other error replaces
+/// them, a plain validation error too: after one a script's own `hasError()` check (or a service-call's) leaves the rest
+/// of the actions out, a guard among them, uncounted. A guard's refusal still renders nothing of the screen
+/// (Big-Reviews1 4.7, Framework A2-2).
 #[test]
-fn a_validation_error_keeps_the_widgets_and_any_other_replaces_them() {
+fn a_report_error_keeps_the_widgets_and_any_other_replaces_them() {
     let context = ExecutionContextFactory::test_context();
     let factory = context.factory();
     let dir = fixture("validation");
@@ -449,7 +451,16 @@ fn a_validation_error_keeps_the_widgets_and_any_other_replaces_them() {
     };
     std::fs::write(
         dir.join("Root/Invalid.xml"),
-        screen("<script>ec.message.addValidationError(null, 'thruDate', null, \"Thru: '&lt;b&gt;2026-13-01' is not a valid date\")</script>"),
+        screen("<script>ec.message.addReportError(\"Thru: '&lt;b&gt;2026-13-01' is not a valid date\", 'thruDate')</script>"),
+    )
+    .unwrap();
+    // a plain validation error, then a guard the script's own check leaves out: no skip is counted
+    std::fs::write(
+        dir.join("Root/Plain.xml"),
+        screen(
+            "<script>ec.message.addValidationError(null, 'thruDate', null, 'PLAIN: not a valid date'); \
+             if (ec.message.hasError()) return; ec.message.addMessage('the guard ran')</script>",
+        ),
     )
     .unwrap();
     std::fs::write(
@@ -479,6 +490,12 @@ fn a_validation_error_keeps_the_widgets_and_any_other_replaces_them() {
             "{mode}: {body}"
         );
         assert!(!body.contains("WIDGETS-SHOWN"), "{mode}: {body}");
+        let body = get(factory, &dir, "/Plain", Some(mode), &standalone).body_text();
+        assert!(
+            body.contains(box_open) && body.contains("PLAIN: not a valid date"),
+            "{mode}: {body}"
+        );
+        assert!(!body.contains("WIDGETS-SHOWN"), "{mode}: {body}");
         let body = get(factory, &dir, "/Guarded", Some(mode), &standalone).body_text();
         assert!(body.contains("RECORD_UNAVAILABLE"), "{mode}: {body}");
         assert!(!body.contains("SECRET"), "{mode}: {body}");
@@ -495,7 +512,7 @@ fn a_validation_error_keeps_the_widgets_and_any_other_replaces_them() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// A validation error keeps the widgets only while no service call was skipped since the render started: a skipped call
+/// A report error keeps the widgets only while no service call was skipped since the render started: a skipped call
 /// returns no results, and when it is a guard (an access check whose answer hides a list, as SimpleScreens'
 /// EditRateAmounts asks get#PayRateAccess) the widgets would show what it hides. Then the box stands alone, as for any
 /// other error. A skip counts whatever sets the errors aside or clears them after it (a pushErrors block that adds a
@@ -520,7 +537,7 @@ fn a_validation_error_after_which_a_service_was_skipped_replaces_the_widgets() {
     .unwrap();
     let failures = crate::service::lint(std::slice::from_ref(&services)).unwrap();
     assert!(failures.is_empty(), "{failures:?}");
-    let invalid = "ec.message.addValidationError(null, 'rateAmount', null, 'Rate Amount: abc is not a number');";
+    let invalid = "ec.message.addReportError('Rate Amount: abc is not a number', 'rateAmount');";
     let guard = "<service-call name=\"create#moqui.basic.LocalizedMessage\" out-map=\"access\" \
                  in-map=\"{original: 'GUARD', locale: 'default', localized: 'x'}\"/>";
     // the guard called from a script, which goes on after the call as the XML actions do not
@@ -605,7 +622,7 @@ fn the_errors_box_is_written_once_for_nested_sections_and_includes() {
         dir.join("Root/Nested.xml"),
         format!(
             "<screen require-authentication=\"false\"><actions>\
-             <script>ec.message.addValidationError(null, 'thruDate', null, 'ONCE: not a valid date')</script>\
+             <script>ec.message.addReportError('ONCE: not a valid date', 'thruDate')</script>\
              <set field=\"rowList\" from=\"['R1', 'R2']\"/></actions>\
              <widgets><label text=\"OUTER-WIDGETS\"/>\
              <section name=\"Inner\"><actions><set field=\"innerText\" value=\"INNER-WIDGETS\"/></actions>\
@@ -622,7 +639,7 @@ fn the_errors_box_is_written_once_for_nested_sections_and_includes() {
     std::fs::write(
         dir.join("Root/Recleared.xml"),
         "<screen require-authentication=\"false\"><actions>\
-         <script>ec.message.addValidationError(null, 'thruDate', null, 'FIRST: not a valid date')</script></actions>\
+         <script>ec.message.addReportError('FIRST: not a valid date', 'thruDate')</script></actions>\
          <widgets><label text=\"OUTER-WIDGETS\"/>\
          <section name=\"Refusing\"><actions><script>ec.message.clearErrors()</script>\
          <message error=\"true\">SECOND: the record is not available</message></actions>\

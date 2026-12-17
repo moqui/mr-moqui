@@ -36,6 +36,8 @@ pub struct MessageFacade {
     /// Service calls skipped because an error was held or their input did not validate ([`Self::note_skipped_call`]),
     /// never taken back, whatever clears, sets aside or takes the errors, as [`Self::added`].
     skipped_calls: u64,
+    /// The add order ([`Self::seqs`]) of each error added as a report error ([`Self::add_report_error`]).
+    report_seqs: Vec<u64>,
 }
 
 /// The errors [`MessageFacade::push_errors`] set aside until [`MessageFacade::pop_errors`].
@@ -342,10 +344,23 @@ impl MessageFacade {
         &self.validation_errors
     }
 
-    /// Whether errors are held and each is a validation error's (a field's value that does not read), so a screen may
-    /// still show its forms with them, as after a failed post (when no service call was skipped: [`Self::skipped_calls`]).
-    pub fn only_validation_errors(&self) -> bool {
-        !self.errors.is_empty() && self.errors_text().len() == self.validation_errors.len()
+    /// A report error: a validation error a screen adds on purpose for a value of its own request it could not read (a
+    /// find field's date, BOSS's `FindDates.reportInvalid`), knowing that what it shows does not depend on that value
+    /// being right. It is a validation error in every other respect (`hasError`, the field, the box); only when each
+    /// error held is one may the screen keep its widgets below them ([`Self::only_report_errors`]).
+    pub fn add_report_error(&mut self, form: &str, field: &str, message: &str) {
+        if message.is_empty() {
+            return;
+        }
+        self.add_validation_error(form, field, "", message);
+        self.report_seqs.push(self.added);
+    }
+
+    /// Whether errors are held and each is a report error ([`Self::add_report_error`]), so a screen may still show its
+    /// widgets with them (when no service call was skipped either: [`Self::skipped_calls`]). Any other error, a
+    /// validation error a find or a service's parameters added included, replaces them.
+    pub fn only_report_errors(&self) -> bool {
+        !self.errors.is_empty() && self.seqs.iter().all(|seq| self.report_seqs.contains(seq))
     }
 
     /// A service call was skipped, returning no results, because an error was held or its input did not validate
