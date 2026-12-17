@@ -766,9 +766,9 @@ A to D, F and G before H.
 | J3 | merged 2026-12-16 |
 | J2 | merged 2026-12-16 |
 | J4 | merged 2026-12-16 |
-| J5, J7 | fourth review, with the engine's commits |
-| Approval cards and Auto-approve | building |
-| G | building |
+| J5, J7 | merged 2026-12-17; IronCalc's fork pushed, `d8049aea` |
+| Approval cards and Auto-approve | measured on both models |
+| G | review |
 
 ## Settled before building
 
