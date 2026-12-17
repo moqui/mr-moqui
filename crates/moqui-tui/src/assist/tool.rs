@@ -131,20 +131,8 @@ fn decoded(name: &str) -> String {
 
 /// A value of the card: what it changes from and to, or of a screen's tool the value alone and where it comes from.
 pub fn change_line(change: &Change) -> String {
-    let shown = |value: &str| {
-        if value.is_empty() {
-            "(empty)".to_string()
-        } else {
-            value.to_string()
-        }
-    };
     if !change.given {
-        return format!(
-            "{}: {} → {}",
-            change.label,
-            shown(&change.current),
-            shown(&change.proposed)
-        );
+        return change.line();
     }
     let origin = match change.origin.as_str() {
         "default" => " (default)",
@@ -156,7 +144,12 @@ pub fn change_line(change: &Change) -> String {
         "pageOnly" => " (of the page, which the screen may go by)",
         _ => "",
     };
-    format!("{}{origin}: {}", change.label, shown(&change.proposed))
+    let value = if change.proposed.is_empty() {
+        "(empty)"
+    } else {
+        &change.proposed
+    };
+    format!("{}{origin}: {value}", change.label)
 }
 
 /// The line under the step of a decided call: that it can be taken back, or was, or what stays of one that failed.

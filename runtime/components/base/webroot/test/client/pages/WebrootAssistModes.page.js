@@ -593,3 +593,25 @@ test("a screen's tool asks for its document with what it would change and who se
     assert.deepEqual(made("takeBack").map((one) => one.toolCallId), ["T2"]);
     assert.ok(s.convo.notes.some((note) => note.text === "One shape was moved since"));
 });
+
+test("an approval's rows stay in the card, however long a name is: a file's path is above what it changes", async () => {
+    const host = document.createElement("div");
+    host.style.width = "376px";
+    document.body.appendChild(host);
+    const path = "runtime/components/addon/mr-mantle/service/mantle/order/OrderServicesExtended.xml";
+    const row = (label, current, proposed) => ({ field: label, label, current, proposed });
+    const card = { approvalId: "AP-LONG", targetKind: "tool", classification: "write", status: "pending", summary: "Run the specs",
+        changes: [row("Status", "Open", "Closed"), row(path, "the main tree's", "changed\n@@ -1 +1 @@\n+" + "a long line ".repeat(12))] };
+    const app = Vue.createApp({ data: () => ({ card }), template: '<m-assist-card kind="approval" :card="card"></m-assist-card>' });
+    app.use(Quasar);
+    app.component("m-assist-card", assist.components["m-assist-card"]);
+    app.mount(host);
+    await Vue.nextTick();
+    const edge = host.getBoundingClientRect().right;
+    const boxes = Array.from(host.querySelectorAll(".m-assist-changes tr")).map((tr) => Array.from(tr.children).map((td) => td.getBoundingClientRect()));
+    boxes.flat().forEach((box) => assert.ok(box.right <= edge + 1 && box.left < edge - 100, `${box.left} to ${box.right} of ${edge}`));
+    assert.ok(boxes[0][1].top < boxes[0][0].bottom, "a short name has its values beside it");
+    assert.ok(boxes[1][1].top >= boxes[1][0].bottom - 1, "a long one is above them");
+    app.unmount();
+    host.remove();
+});

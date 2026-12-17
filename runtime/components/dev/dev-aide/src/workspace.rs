@@ -90,7 +90,7 @@ impl Context {
         crate::notify::ensure(&factory);
         let facade = factory.entity().ok_or_else(|| LibError::new("no entity facade"))?;
         let settings = Settings::of(&factory, Some(&facade));
-        let mut roots = roots::roots(&factory, &settings, Some(&facade));
+        let mut roots = roots::roots(&factory, &settings, Some(&facade))?;
         // a hosted root only for a user who may view its repository (crate::hosted): every listing and `root` of this
         // context answers alike, as if the others were not there
         roots.retain(|root| root.hosted_branch.as_ref().is_none_or(crate::hosted::visible));
@@ -111,7 +111,7 @@ impl Context {
         let factory = Arc::clone(ec.factory());
         let facade = factory.entity().ok_or_else(|| LibError::new("no entity facade"))?;
         let settings = Settings::of(&factory, Some(&facade));
-        let mut roots = roots::roots(&factory, &settings, Some(&facade));
+        let mut roots = roots::roots(&factory, &settings, Some(&facade))?;
         roots.retain(|root| root.hosted_branch.is_none());
         Ok(Self {
             factory,

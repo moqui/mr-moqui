@@ -252,8 +252,8 @@ choice. Only the drawer's and the terminal's conversations have modes.
   session approved earlier too), and a presentation in a call. `crates/moqui-host/tests/it/plan_mode.rs` calls
   the writes and the reads of the registered tools, and fails when one is not in its table, which says where the few it
   cannot call are tested; remote agents' and MCP servers' tools are in `tools/remote_tests.rs`.
-- **What Plan allows.** Reads, `try_service` in the sim, `run_specs` (a scratch database of its own), questions, the
-  canvas, and reading a terminal session: its first read still asks, for reading alone. **An MCP server's tool that an
+- **What Plan allows.** Reads, `try_service` in the sim, `run_specs` (a scratch database of its own; with no container not
+  a worktree with changes), questions, the canvas, and reading a terminal session: its first read still asks, for reading alone. **An MCP server's tool that an
   administrator classed as a read runs too**, as in every mode, so class one as a read only when it changes nothing.
 - **Plan files** (Dev Assist). `propose_edit` takes one thing in Plan, a plan's own `.md` file, in `plan/` or `plans/` of
   a site component, a component developed here, or a repository developed here, the framework's included
@@ -2238,7 +2238,9 @@ whose tool policy pins a dev tool (the seeded `dev` agent, Dev Assist), and the 
 and its `trace` action follows an artifact's HEMP links to the designs and activities it was built for or to the code
 built for a design, from an exact id only), `propose_edit` (WRITE), `preview` (READ, lazy; a
 page's pictures in light, dark and at 390 px, [Dev-AIDE](../tools/Dev-AIDE.md#dev-assist)), `try_service` (the sim; a real run is an approval), `run_specs` (lazy, pinned; a component's
-regression specs, server and client ones, in a scratch database, [Dev-AIDE](../tools/Dev-AIDE.md#dev-assist)), `vcs` (lazy)
+regression specs, server and client ones, on the conversation's worktree in a container with a scratch database; with no
+container a worktree with changes is a WRITE approval of target `specs of <component> on this machine`, whose arguments
+hold the hash of the worktree's files; what it printed is untrusted data, [Dev-AIDE](../tools/Dev-AIDE.md#dev-assist)), `vcs` (lazy)
 and `hosting` (lazy; a connected group server's merge requests, threads, checks, job logs and issues, the server's text
 as untrusted data; a merge request, comment or reply is an EXTERNAL approval; never an approve, merge, re-run, resolve
 or signature; [Dev-AIDE](../tools/Dev-AIDE.md#group-servers)) and `terminal` (lazy, also over MCP; the user's command lines and

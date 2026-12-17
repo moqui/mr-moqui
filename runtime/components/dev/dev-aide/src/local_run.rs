@@ -803,7 +803,7 @@ fn follow(
     };
     set_phase(name, Phase::Running);
     let bounds = Bounds { timeout, writes: None };
-    match container_run::follow(host, &id, name, &bounds, &stopped, None) {
+    match container_run::follow(host, &id, name, &bounds, &stopped) {
         End::Cancelled => {
             // Remove may have taken it already: only one still there is worth a word
             if let Err(err) = host.remove(&id) {

@@ -105,6 +105,8 @@ struct State {
     failing_starts: (usize, String),
     /// How long a question about a container takes.
     slow: std::time::Duration,
+    /// How long anything takes.
+    hangs: std::time::Duration,
     /// The containers removed, as they were.
     gone: BTreeMap<String, FakeContainer>,
     /// Every Podman secret made, deleted or not.
@@ -165,6 +167,11 @@ impl FakeEngine {
     /// How long a question about a container takes to answer from now on: its state, its logs, a listing.
     pub fn slow(&self, each: std::time::Duration) {
         lock(&self.state).slow = each;
+    }
+
+    /// How long the engine takes to answer anything from now on.
+    pub fn hangs(&self, each: std::time::Duration) {
+        lock(&self.state).hangs = each;
     }
 
     /// The label `name` of image `image`.
@@ -339,10 +346,14 @@ fn serve(stream: impl Read + Write, state: &Mutex<State>) {
         body
     };
     let request = FakeRequest { method, target, body };
-    let slow = lock(state).slow;
-    if !slow.is_zero() && request.method == "GET" && request.path().contains("/containers/") {
+    let (slow, hangs) = {
+        let state = lock(state);
+        (state.slow, state.hangs)
+    };
+    if request.method == "GET" && request.path().contains("/containers/") {
         std::thread::sleep(slow);
     }
+    std::thread::sleep(hangs);
     let (status, content_type, text) = {
         let mut state = lock(state);
         let answer = answer(&mut state, &request);

@@ -79,7 +79,7 @@ fn a_command_runs_with_no_network_on_its_tree_alone() {
     let engine = FakeEngine::docker();
     engine.every_run_ends(1, "one\n2 features: 1 passed, 1 failed\n");
     let run = prepared(&engine, false, &scratch.0);
-    let tree = run.tree.dir.clone();
+    let tree = run.tree().dir.clone();
     assert_eq!(std::fs::read_to_string(tree.join("a.txt")).unwrap(), "a");
     let words = argv(&["moqui", "test", "it's", "--spec", "A;B"]);
     let env = [("CI".to_string(), "true".to_string())];
@@ -235,6 +235,81 @@ fn stop_removes_the_container_and_the_tree() {
     assert_eq!(std::fs::read_dir(runs_dir(&scratch.0)).unwrap().count(), 0);
 }
 
+/// What passes its time is killed at once, as what writes too much is: a grace would be one more time to write in. Its output
+/// and its end come back.
+#[test]
+fn what_passes_its_time_is_killed_at_once() {
+    let scratch = Scratch::new("agent-time");
+    let engine = FakeEngine::docker();
+    let run = prepared(&engine, false, &scratch.0);
+    let words = argv(&["sleep", "600"]);
+    let outcome = run
+        .run(
+            &Command {
+                argv: &words,
+                timeout: Some(Duration::from_millis(1)),
+                ..Command::default()
+            },
+            &|| false,
+            &mut |_| {},
+        )
+        .unwrap();
+    assert_eq!(outcome.ended, Ended::TimedOut);
+    assert!(!outcome.output.is_empty());
+    assert!(engine.calls().iter().any(|call| call.ends_with("/stop?t=0")));
+    assert!(engine.containers().is_empty());
+}
+
+/// An engine that answers no more keeps neither the user's Stop nor the run's time waiting: the caller has its answer, and
+/// the command's own thread keeps the tree, which no other command may have, until the container is seen to be gone.
+#[test]
+fn an_engine_that_hangs_keeps_no_caller_waiting() {
+    let scratch = Scratch::new("agent-hangs");
+    let engine = FakeEngine::docker();
+    let run = prepared(&engine, false, &scratch.0);
+    let dir = run.tree().dir.clone();
+    let words = argv(&["sleep", "600"]);
+    let command = Command {
+        argv: &words,
+        ..Command::default()
+    };
+    let hung = std::sync::atomic::AtomicBool::new(false);
+    let stop = || {
+        if !engine.containers().values().any(|made| made.status == "running") {
+            return false;
+        }
+        if !hung.swap(true, std::sync::atomic::Ordering::Relaxed) {
+            engine.hangs(Duration::from_secs(5));
+        }
+        true
+    };
+    let began = std::time::Instant::now();
+    let outcome = run.run(&command, &stop, &mut |_| {}).unwrap();
+    assert_eq!(outcome.ended, Ended::Canceled);
+    assert!(began.elapsed() < Duration::from_millis(4500), "{:?}", began.elapsed());
+    let refused = run.run(&command, &|| false, &mut |_| {}).unwrap_err();
+    assert!(refused.contains("not seen to end"), "{refused}");
+    assert_eq!(engine.containers_ever().len(), 1);
+    drop(run);
+    assert!(dir.exists(), "its container may still write it");
+    engine.hangs(Duration::ZERO);
+    while dir.exists() && began.elapsed() < Duration::from_secs(30) {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert!(!dir.exists() && engine.containers().is_empty());
+}
+
+/// Stop is heard while an engine is asked whether it has the image, before there is a run.
+#[test]
+fn stop_is_heard_while_the_engine_is_asked() {
+    let began = std::time::Instant::now();
+    let slow = || std::thread::sleep(Duration::from_secs(5));
+    let answer = super::unless_canceled(&|| began.elapsed() > Duration::from_millis(200), slow);
+    assert!(matches!(answer, Err(Refused::Canceled)));
+    assert!(began.elapsed() < Duration::from_secs(2));
+    assert!(matches!(super::unless_canceled(&|| false, || 3), Ok(3)));
+}
+
 /// The tool is on only where an engine holds the image and the server's `moqui` starts in it, which is asked once for an
 /// image and again when asked to; otherwise it says what to build.
 #[test]
@@ -368,15 +443,15 @@ fn in_a_real_engine_an_agents_run_is_kept_in() {
         .lines()
         .any(|line| line == "0" || line.starts_with("eth")));
     let changed: Vec<String> = run
-        .tree
+        .tree()
         .changes()
         .unwrap()
         .into_iter()
         .map(|change| change.path)
         .collect();
     assert_eq!(changed, ["a.txt", "link", "made.txt"]);
-    assert_eq!(run.tree.read("made.txt", 100).unwrap(), b"made\n");
-    assert!(run.tree.read("link", 10_000).is_err());
+    assert_eq!(run.tree().read("made.txt", 100).unwrap(), b"made\n");
+    assert!(run.tree().read("link", 10_000).is_err());
     assert_eq!(sh("sleep 60", false, 2).ended, Ended::TimedOut);
     let large = sh(
         "head -c 20M /dev/zero > big; head -c 20M /dev/zero > big2; sleep 60",
@@ -413,8 +488,8 @@ fn in_a_real_engine_an_agents_run_is_kept_in() {
         50,
     );
     assert_eq!(deep.ended, Ended::NoRoom(NoRoom::Unmeasured));
-    crate::container_run::tree::remove_folder(&run.tree.dir.join("folder/d"));
-    assert!(!run.tree.dir.join("folder/d").exists());
+    crate::container_run::tree::remove_folder(&run.tree().dir.join("folder/d"));
+    assert!(!run.tree().dir.join("folder/d").exists());
     // more to look through than a measurement has time for, and a process that shuts its descriptors, end the run as soon
     let many = sh(
         "perl -e 'for (1..100) { next if fork; open F, \">h$$\"; unlink \"h$$\"; my @held; \
@@ -452,7 +527,7 @@ fn in_a_real_engine_an_agents_run_is_kept_in() {
         );
         assert!(page.output.contains("in it"), "{chromium}: {}", page.output);
     }
-    let dir = run.tree.dir.clone();
+    let dir = run.tree().dir.clone();
     drop(run);
     assert!(!dir.exists());
 }
@@ -608,8 +683,8 @@ fn in_a_real_engine_specs_run_on_their_own_trees() {
         .unwrap_or_else(|why| panic!("{why:?}"));
         eprintln!(
             "{component}: a tree of {} files, {} MB, {:?} in {:?}",
-            run.tree.entries().len(),
-            run.tree.bytes() / 1_000_000,
+            run.tree().entries().len(),
+            run.tree().bytes() / 1_000_000,
             run.made.components,
             started.elapsed()
         );
@@ -636,7 +711,7 @@ fn in_a_real_engine_specs_run_on_their_own_trees() {
             outcome.took,
             end.into_iter().rev().collect::<Vec<_>>().join("\n")
         );
-        (outcome, run.tree.changes().unwrap().len())
+        (outcome, run.tree().changes().unwrap().len())
     };
     let example = "runtime/components/dev/example/test/Example.spec.js";
     std::thread::scope(|scope| {
