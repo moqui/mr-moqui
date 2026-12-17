@@ -35,7 +35,13 @@ mod formula;
 #[path = "spreadsheet_guard.rs"]
 mod guard;
 pub use formula::{open_formula_to_excel, SheetFormula};
-pub use guard::{book_slot, check_book, BookSlot, BOOK_SLOTS, MAX_BOOK_TEXT, MAX_SHARED_STRINGS, MAX_STYLES};
+#[cfg(test)]
+pub(crate) use guard::set_test_slot_wait;
+pub use guard::{
+    book_slot, book_slot_for, check_book, check_book_for_engine, is_slot_busy, BookSlot, SlotBusy, SlotUse,
+    BACKGROUND_SLOTS, BOOK_SLOTS, MAX_BOOK_TEXT, MAX_DEFINED_NAMES, MAX_ENGINE_ELEMENTS, MAX_RELATIONSHIPS,
+    MAX_SHARED_STRINGS, MAX_SHEETS, MAX_STYLES, USER_SLOTS,
+};
 
 use std::collections::BTreeMap;
 use std::io::Cursor;
@@ -146,13 +152,54 @@ pub fn read_sheet_bytes(bytes: &[u8], sheet_name: &str, sheet_index: usize) -> R
 ///
 /// Returns an error when the bytes are not a spreadsheet.
 pub fn read_book_bytes(bytes: &[u8]) -> Result<BookSheets, LibError> {
-    let (book, slot) = open_book(bytes, MAX_SHEET_CELLS)?;
+    read_book_checked(checked_book(bytes, MAX_SHEET_CELLS, false)?)
+}
+
+/// Bytes that passed [`check_book`] (or [`check_book_for_engine`]), with the slot they are read in: one check and one
+/// slot for a caller that tries more than one reader (CalcGrid's open: the engine's, then calamine's).
+pub struct CheckedBook<'a> {
+    bytes: &'a [u8],
+    slot: BookSlot,
+}
+
+impl CheckedBook<'_> {
+    /// The bytes that passed the check.
+    #[must_use]
+    pub fn bytes(&self) -> &[u8] {
+        self.bytes
+    }
+}
+
+/// A slot ([`book_slot`]), then [`check_book`] of `bytes` with an ods held to `cells`; with `engine`, the check of
+/// [`check_book_for_engine`] too, for a book the IronCalc engine may read.
+///
+/// # Errors
+///
+/// When no slot frees or the check refuses the bytes.
+pub fn checked_book(bytes: &[u8], cells: u64, engine: bool) -> Result<CheckedBook<'_>, LibError> {
+    let slot = book_slot()?;
+    if engine {
+        check_book_for_engine(bytes, cells)?;
+    } else {
+        check_book(bytes, cells)?;
+    }
+    Ok(CheckedBook { bytes, slot })
+}
+
+/// Every sheet of a checked book, as [`read_book_bytes`] answers them, in the book's slot.
+///
+/// # Errors
+///
+/// Returns an error when the bytes are not a spreadsheet.
+pub fn read_book_checked(checked: CheckedBook<'_>) -> Result<BookSheets, LibError> {
+    let book = calamine::open_workbook_auto_from_rs(Cursor::new(checked.bytes.to_vec()))
+        .map_err(|err| LibError::new(format!("Could not read spreadsheet: {err}")))?;
     let names = book.sheet_names();
     Ok(BookSheets {
         book,
         names,
         next: 0,
-        _slot: slot,
+        _slot: checked.slot,
     })
 }
 
@@ -585,16 +632,20 @@ type OpenBook = (Sheets<Cursor<Vec<u8>>>, BookSlot);
 /// The book of `bytes` after [`check_book`] held it to `cells`, read in one of the server's [`BOOK_SLOTS`] (the slot
 /// with it); none when calamine does not read it as a spreadsheet.
 fn open_checked(bytes: &[u8], cells: u64) -> Result<Option<OpenBook>, LibError> {
-    Ok(open_guarded(bytes, cells)?.ok())
+    Ok(open_guarded(bytes, cells, SlotUse::Request)?.ok())
 }
 
 fn open_book(bytes: &[u8], cells: u64) -> Result<OpenBook, LibError> {
-    open_guarded(bytes, cells)?.map_err(|err| LibError::new(format!("Could not read spreadsheet: {err}")))
+    open_book_for(bytes, cells, SlotUse::Request)
+}
+
+fn open_book_for(bytes: &[u8], cells: u64, kind: SlotUse) -> Result<OpenBook, LibError> {
+    open_guarded(bytes, cells, kind)?.map_err(|err| LibError::new(format!("Could not read spreadsheet: {err}")))
 }
 
 /// The book, or calamine's refusal of it, after [`check_book`], in a slot.
-fn open_guarded(bytes: &[u8], cells: u64) -> Result<Result<OpenBook, calamine::Error>, LibError> {
-    let slot = book_slot()?;
+fn open_guarded(bytes: &[u8], cells: u64, kind: SlotUse) -> Result<Result<OpenBook, calamine::Error>, LibError> {
+    let slot = book_slot_for(kind)?;
     check_book(bytes, cells)?;
     Ok(calamine::open_workbook_auto_from_rs(Cursor::new(bytes.to_vec())).map(|book| (book, slot)))
 }
@@ -696,7 +747,8 @@ pub fn preview_rows(
 /// Returns an error when the bytes are not a spreadsheet calamine reads. A sheet that cannot be read is logged and
 /// left out.
 pub(crate) fn sheet_text(bytes: &[u8], max_chars: usize) -> Result<String, LibError> {
-    let (mut book, _slot) = open_book(bytes, REQUEST_CELLS)?;
+    // only the Drive's background extraction reads a book's text (extract#DriveFileText): one slot at most
+    let (mut book, _slot) = open_book_for(bytes, REQUEST_CELLS, SlotUse::Background)?;
     let zone = crate::l10n::time_zone();
     let mut text = String::new();
     let mut chars = 0;
@@ -1426,9 +1478,9 @@ mod tests {
             let refused = refused.unwrap_or_else(|| panic!("{entry} read it"));
             assert!(refused.message().contains(expected), "{entry}: {refused}");
         }
-        // refused before anything of its size is made
+        // refused before anything of its size is made (the time includes waiting for a slot other tests hold)
         assert!(
-            started.elapsed() < std::time::Duration::from_secs(5),
+            started.elapsed() < std::time::Duration::from_secs(12),
             "{:?}",
             started.elapsed()
         );
@@ -1635,30 +1687,35 @@ mod tests {
 
     /// An xlsx as a spreadsheet program writes it (`import_book`), with one of its parts put in place of its own.
     fn xlsx_with_part(path: &str, part: &[u8]) -> Vec<u8> {
+        xlsx_with_parts(&[(path, part)])
+    }
+
+    /// [`xlsx_with_part`] for several parts.
+    fn xlsx_with_parts(parts: &[(&str, &[u8])]) -> Vec<u8> {
         use std::io::{Read as _, Write as _};
-        let source = import_book();
-        let mut archive = zip::ZipArchive::new(Cursor::new(source)).unwrap();
+        let mut archive = zip::ZipArchive::new(Cursor::new(import_book())).unwrap();
         let mut out = Cursor::new(Vec::new());
         {
             let mut writer = zip::ZipWriter::new(&mut out);
             let deflated =
                 zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
-            let mut placed = false;
+            let mut placed = Vec::new();
             for index in 0..archive.len() {
                 let mut entry = archive.by_index(index).unwrap();
                 let name = entry.name().unwrap().to_string();
                 let mut bytes = Vec::new();
                 entry.read_to_end(&mut bytes).unwrap();
                 writer.start_file(name.as_str(), deflated).unwrap();
-                if name == path {
-                    writer.write_all(part).unwrap();
-                    placed = true;
-                } else {
-                    writer.write_all(&bytes).unwrap();
+                match parts.iter().find(|(path, _)| *path == name) {
+                    Some((path, part)) => {
+                        writer.write_all(part).unwrap();
+                        placed.push(*path);
+                    }
+                    None => writer.write_all(&bytes).unwrap(),
                 }
             }
-            if !placed {
-                writer.start_file(path, deflated).unwrap();
+            for (path, part) in parts.iter().filter(|(path, _)| !placed.contains(path)) {
+                writer.start_file(*path, deflated).unwrap();
                 writer.write_all(part).unwrap();
             }
             writer.finish().unwrap();
@@ -1708,16 +1765,139 @@ mod tests {
         crate::workbook::open_xlsx(&ordinary, "ordinary").unwrap();
     }
 
+    /// The tests that hold more than one slot at once, one at a time: two of them waiting on each other's slots would
+    /// wait out their 30 seconds.
+    static SLOT_TESTS: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
     /// A book is read in one of a few slots across the server: past them a read waits, and is refused once its wait
     /// ends.
     #[test]
     fn books_are_read_a_few_at_a_time() {
+        let _alone = SLOT_TESTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let held: Vec<BookSlot> = (0..BOOK_SLOTS).map(|_| book_slot().unwrap()).collect();
         let started = std::time::Instant::now();
-        let refused = guard::book_slot_within(std::time::Duration::from_millis(50)).unwrap_err();
+        let refused =
+            guard::book_slot_within(SlotUse::Request, None, std::time::Duration::from_millis(50)).unwrap_err();
         assert!(refused.message().contains("other spreadsheets"), "{refused}");
         assert!(started.elapsed() >= std::time::Duration::from_millis(50));
         drop(held);
         drop(book_slot().unwrap());
+    }
+
+    /// Big-Reviews1 6.6 third review: the Drive's background extraction holds at most one slot, so uploads leave the
+    /// others to imports, CalcGrid and the ETL; and one user holds at most two.
+    #[test]
+    fn background_reads_take_one_slot_and_a_user_two() {
+        let _alone = SLOT_TESTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        use std::time::Duration;
+        let wait = Duration::from_millis(50);
+        let long = Duration::from_secs(30);
+        let background = guard::book_slot_within(SlotUse::Background, None, long).unwrap();
+        let refused = guard::book_slot_within(SlotUse::Background, None, wait).unwrap_err();
+        assert!(refused.message().contains("being read for search"), "{refused}");
+        // a request still reads beside it
+        drop(guard::book_slot_within(SlotUse::Request, None, long).unwrap());
+        drop(background);
+        let user = || Some("spec-sheet-user".to_string());
+        let first = guard::book_slot_within(SlotUse::Request, user(), long).unwrap();
+        let second = guard::book_slot_within(SlotUse::Request, user(), long).unwrap();
+        let refused = guard::book_slot_within(SlotUse::Request, user(), wait).unwrap_err();
+        assert!(refused.message().contains("2 of your spreadsheets"), "{refused}");
+        // another user is not held back by this one
+        drop(guard::book_slot_within(SlotUse::Request, Some("spec-other".to_string()), long).unwrap());
+        drop((first, second));
+        drop(guard::book_slot_within(SlotUse::Request, user(), long).unwrap());
+    }
+
+    /// Big-Reviews1 6.6 third review: calamine keeps each sheet, defined name and relationship of a workbook when it opens
+    /// it, at a few times its XML; past their caps a book is refused, the workbook part the package's relationships name
+    /// is read whatever its name ends with, and an ods's tables are held to the same sheets.
+    #[test]
+    fn a_book_of_too_many_sheets_names_or_relationships_is_refused() {
+        let many = |element: &str, count: u64| {
+            let mut xml = String::from(r#"<?xml version="1.0" encoding="UTF-8"?><workbook><sheets>"#);
+            for index in 0..=count {
+                xml.push_str(&format!(r#"<{element} name="S{index}"/>"#));
+            }
+            xml.push_str("</sheets></workbook>");
+            xml
+        };
+        let sheets = xlsx_with_part("xl/workbook.xml", many("sheet", MAX_SHEETS).as_bytes());
+        every_entry_point_refuses(&sheets, "more than 10000 sheets");
+        let names = xlsx_with_part("xl/workbook.xml", many("definedName", MAX_DEFINED_NAMES).as_bytes());
+        every_entry_point_refuses(&names, "more than 100000 defined names");
+        let mut rels = String::from(r#"<?xml version="1.0" encoding="UTF-8"?><Relationships>"#);
+        for index in 0..=MAX_RELATIONSHIPS {
+            rels.push_str(&format!(r#"<Relationship Id="r{index}" Type="x" Target="y"/>"#));
+        }
+        rels.push_str("</Relationships>");
+        let bytes = xlsx_with_part("xl/_rels/workbook.xml.rels", rels.as_bytes());
+        every_entry_point_refuses(&bytes, "more than 100000 relationships");
+
+        // the package names the workbook Book.dat: it is read as XML, its sheets counted, a broken one refused
+        let package = br#"<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="/xl/Book.dat"/></Relationships>"#;
+        let renamed =
+            |workbook: &[u8]| xlsx_with_parts(&[("_rels/.rels", package.as_slice()), ("xl/Book.dat", workbook)]);
+        every_entry_point_refuses(&renamed(many("sheet", MAX_SHEETS).as_bytes()), "more than 10000 sheets");
+        every_entry_point_refuses(
+            &renamed(b"<workbook><sheets></workbook>"),
+            "Could not read spreadsheet: its part xl/book.dat",
+        );
+
+        // an ods of 10,001 empty tables, which extractText would visit one by one
+        let tables: String = (0..=MAX_SHEETS)
+            .map(|index| format!(r#"<table:table table:name="T{index}"></table:table>"#))
+            .collect();
+        every_entry_point_refuses(&ods_of(&tables), "more than 10000 sheets");
+
+        // a book of ordinary shape: its workbook, rels and package parts pass
+        check_book(&import_book(), REQUEST_CELLS).unwrap();
+    }
+
+    /// The engine (open_xlsx) builds every cell of every sheet: past its callers' cap of cells (`c` in the sheet parts)
+    /// a book is refused before it reads, while calamine's readers, which stream a sheet, are not held to it.
+    #[test]
+    fn the_engine_is_given_no_more_cells_than_its_cap() {
+        let mut sheet = String::from(
+            r#"<?xml version="1.0" encoding="UTF-8"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row r="1">"#,
+        );
+        for _ in 0..=MAX_SHEET_CELLS {
+            sheet.push_str("<c/>");
+        }
+        sheet.push_str("</row></sheetData></worksheet>");
+        let bytes = xlsx_with_part("xl/worksheets/sheet2.xml", sheet.as_bytes());
+        let refused = crate::workbook::open_xlsx(&bytes, "cells").err().expect("refused");
+        assert!(refused.message().contains("more than 2000000 cells"), "{refused}");
+        check_book(&bytes, REQUEST_CELLS).unwrap();
+    }
+
+    /// Big-Reviews1 6.6 fourth review: calamine looks a part up by its name with `\` as `/` in ASCII lower case, and takes
+    /// the last entry of a name while a lookup here takes the first; a zip with two entries of one such name is refused,
+    /// so a second package part cannot name a workbook past the check.
+    #[test]
+    fn a_zip_with_two_parts_of_one_name_is_refused() {
+        let package = br#"<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/evil.dat"/></Relationships>"#;
+        let bytes = xlsx_with_parts(&[
+            ("_RELS\\.rels", package.as_slice()),
+            ("xl/evil.dat", b"<workbook><sheets></workbook>"),
+        ]);
+        every_entry_point_refuses(&bytes, "two of its parts are named _RELS\\.rels");
+    }
+
+    /// Big-Reviews1 6.6 fourth review: the engine builds a tree of every part, a node of each element: past
+    /// MAX_ENGINE_ELEMENTS in all its parts a book is refused before open_xlsx reads, while calamine's readers, which
+    /// do not build such trees, are not held to it.
+    #[test]
+    fn the_engine_is_given_no_more_elements_than_its_cap() {
+        let mut part = String::from(r#"<?xml version="1.0" encoding="UTF-8"?><unknown>"#);
+        for _ in 0..=MAX_ENGINE_ELEMENTS {
+            part.push_str("<x/>");
+        }
+        part.push_str("</unknown>");
+        let bytes = xlsx_with_part("xl/custom.xml", part.as_bytes());
+        assert!(bytes.len() < 256 * 1024, "{}", bytes.len());
+        let refused = crate::workbook::open_xlsx(&bytes, "elements").err().expect("refused");
+        assert!(refused.message().contains("more than 4000000 elements"), "{refused}");
+        check_book(&bytes, REQUEST_CELLS).unwrap();
     }
 }

@@ -20,8 +20,10 @@
 //!
 //! - **Every part.** A zip is held to [`super::MAX_EXPANDED_BYTES`] ([`super::check_expanded_size`]). Each XML part is
 //!   then read, and refused when it does not parse cleanly; the styles (`xf`, `font`, `fill`, `border`, `numFmt`) and
-//!   shared strings (`si`, and an xlsb's `BrtSSTItem` records) are counted in all of them, and the book is refused past
-//!   [`MAX_STYLES`] of a kind or [`MAX_SHARED_STRINGS`]: a 5-byte `<xf/>` is a style of a couple of hundred bytes.
+//!   shared strings (`si`, and an xlsb's `BrtSSTItem` records), sheets, defined names and relationships are counted in
+//!   all of them, and the book is refused past [`MAX_STYLES`] of a kind, [`MAX_SHARED_STRINGS`], [`MAX_SHEETS`],
+//!   [`MAX_DEFINED_NAMES`] or [`MAX_RELATIONSHIPS`]: a 5-byte `<xf/>` is a style of a couple of hundred bytes. The
+//!   workbook part the package's relationships name is read as XML whatever its name ends with.
 //! - **An ods.** A row or cell says how many times it repeats (`table:number-rows-repeated`, `number-columns-repeated`),
 //!   and calamine makes each copy, with a second grid of formula text; a `text:s` adds the spaces its `text:c` asks for.
 //!   So `content.xml` is read as calamine reads it, and the book is refused when the cells calamine would make pass the
@@ -33,7 +35,8 @@
 //!   grid from its first cell to its last. Bounding those would mean reading the compound file and every record kind
 //!   calamine reads, so an xls is refused: it is to be saved as xlsx or ods.
 //!
-//! A book is also read only in one of [`BOOK_SLOTS`] at a time across the server ([`book_slot`]).
+//! A book is also read only in one of [`BOOK_SLOTS`] at a time across the server, at most [`BACKGROUND_SLOTS`] of them
+//! by background reads and [`USER_SLOTS`] by one user ([`book_slot`], [`book_slot_for`]).
 
 use std::io::{BufReader, Cursor, Read};
 use std::sync::{Condvar, Mutex};
@@ -55,9 +58,65 @@ pub const MAX_STYLES: u64 = 100_000;
 /// The most shared strings a book may hold.
 pub const MAX_SHARED_STRINGS: u64 = 1_048_576;
 
-/// How many books the server reads at once, and how long a read waits for its turn before it is refused.
+/// The most sheets a book may hold (`sheet` elements, an xlsb's BrtBundleSh, an ods's named tables): calamine keeps a
+/// name and metadata for each when the book opens, and a read of every sheet visits each.
+pub const MAX_SHEETS: u64 = 10_000;
+
+/// The most defined names (`definedName`, an xlsb's BrtName) and package relationships (`Relationship`, counted in all
+/// the parts) a book may hold: calamine keeps each when the book opens, at a few times its XML.
+pub const MAX_DEFINED_NAMES: u64 = 100_000;
+pub const MAX_RELATIONSHIPS: u64 = 100_000;
+
+/// How many books the server reads at once, how many of those a background read (the Drive's text extraction) may
+/// hold, how many one user may hold, and how long a read waits for its turn before it is refused.
 pub const BOOK_SLOTS: usize = 4;
+pub const BACKGROUND_SLOTS: usize = 1;
+pub const USER_SLOTS: usize = 2;
 const SLOT_WAIT: Duration = Duration::from_secs(30);
+
+/// The most elements, of every name, the IronCalc engine is given in all a book's parts: it builds a tree of every part,
+/// a node of each element, so a part of millions of empty elements is gigabytes.
+pub const MAX_ENGINE_ELEMENTS: u64 = 4_000_000;
+
+#[cfg(test)]
+thread_local! {
+    /// A test's shorter wait for a slot.
+    static TEST_SLOT_WAIT: std::cell::Cell<Option<Duration>> = const { std::cell::Cell::new(None) };
+}
+
+/// Have this thread's reads wait `wait` for a slot (none: 30 seconds), for a test.
+#[cfg(test)]
+pub(crate) fn set_test_slot_wait(wait: Option<Duration>) {
+    TEST_SLOT_WAIT.with(|slot| slot.set(wait));
+}
+
+fn slot_wait() -> Duration {
+    #[cfg(test)]
+    if let Some(wait) = TEST_SLOT_WAIT.with(std::cell::Cell::get) {
+        return wait;
+    }
+    SLOT_WAIT
+}
+
+/// The source of a read's refusal for want of a slot ([`is_slot_busy`]): the file was not read, so nothing should be
+/// recorded of it.
+#[derive(Debug)]
+pub struct SlotBusy;
+
+impl std::fmt::Display for SlotBusy {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("no slot to read a spreadsheet in")
+    }
+}
+
+impl std::error::Error for SlotBusy {}
+
+/// Whether `err` is a refusal for want of a slot, not of the file: a caller that caches what a file holds (the Drive's
+/// text extraction) tries it again later rather than record that it has none.
+#[must_use]
+pub fn is_slot_busy(err: &LibError) -> bool {
+    std::error::Error::source(err).is_some_and(|source| source.is::<SlotBusy>())
+}
 
 /// The first bytes of an OLE compound file, which an xls is.
 const COMPOUND_FILE: [u8; 8] = [0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1];
@@ -66,60 +125,168 @@ const COMPOUND_FILE: [u8; 8] = [0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1];
 const ODS_MAX_ROWS: u64 = 1_048_576;
 const ODS_MAX_COLUMNS: u64 = 16_384;
 
-/// The style elements counted, by local name.
-const STYLE_NAMES: [&str; 5] = ["xf", "font", "fill", "border", "numFmt"];
+/// What is counted in the parts, by local name (an xlsb's records by type), with its cap.
+const COUNTED: [(&str, u64, &str); 10] = [
+    ("xf", MAX_STYLES, "styles (xf)"),
+    ("font", MAX_STYLES, "styles (font)"),
+    ("fill", MAX_STYLES, "styles (fill)"),
+    ("border", MAX_STYLES, "styles (border)"),
+    ("numFmt", MAX_STYLES, "styles (numFmt)"),
+    ("si", MAX_SHARED_STRINGS, "shared strings"),
+    ("sheet", MAX_SHEETS, "sheets"),
+    ("definedName", MAX_DEFINED_NAMES, "defined names"),
+    ("Relationship", MAX_RELATIONSHIPS, "relationships"),
+    // a cell of a sheet part, counted only for the engine (`check_book` `engine_cells`)
+    ("c", u64::MAX, "cells"),
+];
+const STRINGS: usize = 5;
+const SHEETS: usize = 6;
+const NAMES: usize = 7;
+const CELLS: usize = 9;
 
-static SLOTS_IN_USE: Mutex<usize> = Mutex::new(0);
+/// Who holds the slots: in all, by background reads, by user.
+struct Slots {
+    total: usize,
+    background: usize,
+    users: std::collections::HashMap<String, usize>,
+}
+
+static SLOTS: Mutex<Option<Slots>> = Mutex::new(None);
 static SLOT_FREED: Condvar = Condvar::new();
+
+/// Whether a read is made while a request or a job waits on it ([`SlotUse::Request`]) or in the background, for a
+/// cache ([`SlotUse::Background`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SlotUse {
+    Request,
+    Background,
+}
 
 /// One of the [`BOOK_SLOTS`] a book is read in; the slot is free again when this drops.
 #[derive(Debug)]
-pub struct BookSlot(());
+pub struct BookSlot {
+    background: bool,
+    user: Option<String>,
+}
 
 impl Drop for BookSlot {
     fn drop(&mut self) {
-        let mut used = lock(&SLOTS_IN_USE);
-        *used = used.saturating_sub(1);
-        SLOT_FREED.notify_one();
+        let mut guard = lock(&SLOTS);
+        if let Some(slots) = guard.as_mut() {
+            slots.total = slots.total.saturating_sub(1);
+            if self.background {
+                slots.background = slots.background.saturating_sub(1);
+            }
+            if let Some(user) = &self.user {
+                if let Some(held) = slots.users.get_mut(user) {
+                    *held = held.saturating_sub(1);
+                    if *held == 0 {
+                        slots.users.remove(user);
+                    }
+                }
+            }
+        }
+        SLOT_FREED.notify_all();
     }
 }
 
-/// A slot to read a book in, waiting up to 30 seconds while [`BOOK_SLOTS`] other reads hold theirs. A book's cells
-/// are a few hundred megabytes at the caps, so a few at once is what one server takes.
+/// A slot to read a book in while a request waits ([`SlotUse::Request`]), waiting up to 30 seconds while
+/// [`BOOK_SLOTS`] other reads, or [`USER_SLOTS`] of the same user's, hold theirs. A book's cells are a few hundred
+/// megabytes at the caps, so a few at once is what one server takes. Its callers run on the framework's request and job
+/// workers, never on an async runtime's thread, so the wait blocks only that worker.
 ///
 /// # Errors
 ///
 /// When no slot frees within the wait.
 pub fn book_slot() -> Result<BookSlot, LibError> {
-    book_slot_within(SLOT_WAIT)
+    book_slot_for(SlotUse::Request)
 }
 
-/// [`book_slot`], waiting at most `wait`.
-pub(super) fn book_slot_within(wait: Duration) -> Result<BookSlot, LibError> {
+/// [`book_slot`] for `kind`: a background read also waits while [`BACKGROUND_SLOTS`] other background reads hold theirs,
+/// so the Drive's text extraction of every upload leaves the other slots to imports, CalcGrid and the ETL readers.
+///
+/// # Errors
+///
+/// When no slot frees within the wait.
+pub fn book_slot_for(kind: SlotUse) -> Result<BookSlot, LibError> {
+    let user = crate::user::current_user_id()
+        .ok()
+        .flatten()
+        .filter(|user| !user.is_empty());
+    book_slot_within(kind, user, slot_wait())
+}
+
+/// [`book_slot_for`] for `user` (none for no one logged in), waiting at most `wait`.
+pub(super) fn book_slot_within(kind: SlotUse, user: Option<String>, wait: Duration) -> Result<BookSlot, LibError> {
+    let background = kind == SlotUse::Background;
     let deadline = Instant::now() + wait;
-    let mut used = lock(&SLOTS_IN_USE);
-    while *used >= BOOK_SLOTS {
+    let mut guard = lock(&SLOTS);
+    loop {
+        let slots = guard.get_or_insert_with(|| Slots {
+            total: 0,
+            background: 0,
+            users: std::collections::HashMap::new(),
+        });
+        let user_held = user
+            .as_ref()
+            .and_then(|user| slots.users.get(user))
+            .copied()
+            .unwrap_or(0);
+        // the most particular reason first: a user's own, then the background's, then the server's
+        let busy = if user_held >= USER_SLOTS {
+            Some(format!(
+                "{USER_SLOTS} of your spreadsheets are being read: try again in a moment"
+            ))
+        } else if background && slots.background >= BACKGROUND_SLOTS {
+            Some("Another spreadsheet is being read for search: try again in a moment".to_string())
+        } else if slots.total >= BOOK_SLOTS {
+            Some(format!(
+                "The server is reading {BOOK_SLOTS} other spreadsheets: try again in a moment"
+            ))
+        } else {
+            None
+        };
+        let Some(busy) = busy else {
+            slots.total += 1;
+            if background {
+                slots.background += 1;
+            }
+            if let Some(user) = &user {
+                *slots.users.entry(user.clone()).or_insert(0) += 1;
+            }
+            return Ok(BookSlot { background, user });
+        };
         let left = deadline.saturating_duration_since(Instant::now());
         if left.is_zero() {
-            return Err(LibError::new(format!(
-                "The server is reading {BOOK_SLOTS} other spreadsheets: try again in a moment"
-            )));
+            return Err(LibError::new(busy).with_source(SlotBusy));
         }
-        used = wait_timeout(&SLOT_FREED, used, left).0;
+        guard = wait_timeout(&SLOT_FREED, guard, left).0;
     }
-    *used += 1;
-    Ok(BookSlot(()))
 }
 
-/// Refuse bytes that calamine (or the engine) would open into more than the limits allow, `cells` the most an ods may
-/// make; pass anything else, for the reader to judge.
+/// Refuse bytes that calamine would open into more than the limits allow, `cells` the most an ods may make; pass
+/// anything else, for the reader to judge.
 ///
 /// # Errors
 ///
 /// When a zip expands too far or has bytes in front of it, a part does not read, the bytes are an xls, the book holds
-/// too many styles or shared strings, or an ods would make more cells or text than the limits or cannot be read as
-/// calamine reads it.
+/// too many styles, shared strings, sheets, defined names or relationships, or an ods would make more cells or text
+/// than the limits or cannot be read as calamine reads it.
 pub fn check_book(bytes: &[u8], cells: u64) -> Result<(), LibError> {
+    check(bytes, cells, u64::MAX, u64::MAX)
+}
+
+/// [`check_book`] for the IronCalc engine (`workbook::open_xlsx`), which builds a tree of every part: refused past
+/// `cells` cells (`c` elements) in all the sheet parts, or past [`MAX_ENGINE_ELEMENTS`] elements in all.
+///
+/// # Errors
+///
+/// As [`check_book`], and when the sheets hold more than `cells` cells or the parts more elements than the cap.
+pub fn check_book_for_engine(bytes: &[u8], cells: u64) -> Result<(), LibError> {
+    check(bytes, cells, cells, MAX_ENGINE_ELEMENTS)
+}
+
+fn check(bytes: &[u8], cells: u64, engine_cells: u64, engine_elements: u64) -> Result<(), LibError> {
     if bytes.starts_with(&COMPOUND_FILE) {
         return Err(LibError::new(
             "An xls spreadsheet (Excel 97-2003) is not read here: save it as xlsx or ods",
@@ -129,24 +296,98 @@ pub fn check_book(bytes: &[u8], cells: u64) -> Result<(), LibError> {
     let Ok(mut archive) = zip::ZipArchive::new(Cursor::new(bytes)) else {
         return Ok(());
     };
-    check_parts(&mut archive)?;
+    refuse_twice_named(&archive)?;
+    let mut counts = [0_u64; COUNTED.len()];
+    check_parts(&mut archive, &mut counts, engine_cells, engine_elements)?;
     let Ok(content) = archive.by_name("content.xml") else {
         return Ok(());
     };
     OdsScan::new(cells, MAX_BOOK_TEXT).scan(BufReader::new(content))
 }
 
-/// Refuse a book whose XML parts do not read cleanly, or that holds more than [`MAX_STYLES`] of a style or
-/// [`MAX_SHARED_STRINGS`]; every XML part and every shared-string part is read, whatever names it.
-fn check_parts(archive: &mut zip::ZipArchive<Cursor<&[u8]>>) -> Result<(), LibError> {
-    let mut styles = [0_u64; STYLE_NAMES.len()];
-    let mut strings = 0_u64;
+/// Refuse a zip with two entries of one name as calamine looks names up ([`normalized`]): calamine takes the last of
+/// them and a lookup here the first, so one could pass this check as the other is read.
+fn refuse_twice_named(archive: &zip::ZipArchive<Cursor<&[u8]>>) -> Result<(), LibError> {
+    let mut seen = std::collections::HashSet::new();
+    for raw in archive.file_names_raw() {
+        let name: Vec<u8> = raw
+            .iter()
+            .map(|&byte| if byte == b'\\' { b'/' } else { byte.to_ascii_lowercase() })
+            .collect();
+        if !seen.insert(name) {
+            return Err(LibError::new(format!(
+                "Could not read spreadsheet: two of its parts are named {}",
+                String::from_utf8_lossy(raw)
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// A zip entry's name as calamine looks it up: `\` as `/`, ASCII lower case.
+fn normalized(name: &str) -> String {
+    name.replace('\\', "/").to_ascii_lowercase()
+}
+
+/// The parts the package's relationships name as the workbook (`_rels/.rels`, `officeDocument`), whatever their names
+/// end with, as calamine reads them. Their XML is read by [`check_parts`] with every other part's.
+fn named_parts(archive: &mut zip::ZipArchive<Cursor<&[u8]>>) -> Result<Vec<String>, LibError> {
+    let Some(index) = (0..archive.len()).find(|index| {
+        archive
+            .name_for_index(*index)
+            .and_then(Result::ok)
+            .is_some_and(|name| normalized(&name) == "_rels/.rels")
+    }) else {
+        return Ok(Vec::new());
+    };
+    let mut entry = archive
+        .by_index(index)
+        .map_err(|err| LibError::new(format!("Could not read spreadsheet: {err}")))?;
+    let mut reader = quick_xml::Reader::from_reader(BufReader::new(&mut entry));
+    reader.config_mut().expand_empty_elements = true;
+    let mut named = Vec::new();
+    let mut buf = Vec::new();
+    loop {
+        match reader.read_event_into(&mut buf) {
+            Ok(Event::Start(element)) if element.local_name().as_ref() == "Relationship" => {
+                let attributes = attributes(&element)?;
+                let office =
+                    value(&attributes, "Type").is_some_and(|kind| kind.ends_with("/relationships/officeDocument"));
+                if let (true, Some(target)) = (office, value(&attributes, "Target")) {
+                    let target = quick_xml::escape::unescape(target)
+                        .map_err(|err| LibError::new(format!("Could not read spreadsheet: _rels/.rels: {err}")))?;
+                    named.push(normalized(target.strip_prefix('/').unwrap_or(&target)));
+                }
+            }
+            Ok(Event::Eof) => return Ok(named),
+            Err(err) => {
+                return Err(LibError::new(format!(
+                    "Could not read spreadsheet: its part _rels/.rels: {err}"
+                )))
+            }
+            Ok(_) => {}
+        }
+        buf.clear();
+    }
+}
+
+/// Refuse a book whose XML parts do not read cleanly, or that holds more of what [`COUNTED`] lists than its cap (and,
+/// for the engine, more than `engine_cells` cells); every XML part is read (every part ending `.xml` or `.rels`, and the
+/// workbook the relationships name), and an xlsb's shared-string and workbook parts.
+fn check_parts(
+    archive: &mut zip::ZipArchive<Cursor<&[u8]>>,
+    counts: &mut [u64; COUNTED.len()],
+    engine_cells: u64,
+    engine_elements: u64,
+) -> Result<(), LibError> {
+    let named = named_parts(archive)?;
+    let mut elements = 0_u64;
     for index in 0..archive.len() {
         let mut entry = archive
             .by_index(index)
             .map_err(|err| LibError::new(format!("Could not read spreadsheet: {err}")))?;
-        let name = entry.name().map(|name| name.to_ascii_lowercase()).unwrap_or_default();
-        if name.ends_with(".xml") || name.ends_with(".rels") {
+        let name = entry.name().map(|name| normalized(&name)).unwrap_or_default();
+        if name.ends_with(".xml") || name.ends_with(".rels") || named.contains(&name) {
             let mut reader = quick_xml::Reader::from_reader(BufReader::new(&mut entry));
             let config = reader.config_mut();
             config.check_end_names = true;
@@ -155,12 +396,16 @@ fn check_parts(archive: &mut zip::ZipArchive<Cursor<&[u8]>>) -> Result<(), LibEr
             loop {
                 match reader.read_event_into(&mut buf) {
                     Ok(Event::Start(element)) => {
+                        elements += 1;
+                        if elements > engine_elements {
+                            return Err(LibError::new(format!(
+                                "The spreadsheet has more than {engine_elements} elements in its parts"
+                            )));
+                        }
                         let local = element.local_name();
-                        let local = local.as_ref();
-                        if local == "si" {
-                            strings += 1;
-                        } else if let Some(kind) = STYLE_NAMES.iter().position(|style| *style == local) {
-                            styles[kind] += 1;
+                        if let Some(kind) = COUNTED.iter().position(|(counted, _, _)| *counted == local.as_ref()) {
+                            counts[kind] += 1;
+                            refuse_counts(counts, engine_cells)?;
                         }
                     }
                     Ok(Event::Eof) => break,
@@ -172,41 +417,41 @@ fn check_parts(archive: &mut zip::ZipArchive<Cursor<&[u8]>>) -> Result<(), LibEr
                     Ok(_) => {}
                 }
                 buf.clear();
-                refuse_counts(&styles, strings)?;
             }
         } else if name.ends_with("sharedstrings.bin") {
-            strings = strings.saturating_add(binary_records(&mut entry, 0x0013, &name)?);
-            refuse_counts(&styles, strings)?;
+            let [strings] = binary_records(&mut entry, [0x0013], &name)?;
+            counts[STRINGS] = counts[STRINGS].saturating_add(strings);
+            refuse_counts(counts, engine_cells)?;
+        } else if name == "xl/workbook.bin" {
+            let [sheets, names] = binary_records(&mut entry, [0x009C, 0x0027], &name)?;
+            counts[SHEETS] = counts[SHEETS].saturating_add(sheets);
+            counts[NAMES] = counts[NAMES].saturating_add(names);
+            refuse_counts(counts, engine_cells)?;
         }
     }
     Ok(())
 }
 
-fn refuse_counts(styles: &[u64; STYLE_NAMES.len()], strings: u64) -> Result<(), LibError> {
-    if let Some(kind) = styles.iter().position(|count| *count > MAX_STYLES) {
-        return Err(LibError::new(format!(
-            "The spreadsheet has more than {MAX_STYLES} styles ({})",
-            STYLE_NAMES[kind]
-        )));
-    }
-    if strings > MAX_SHARED_STRINGS {
-        return Err(LibError::new(format!(
-            "The spreadsheet has more than {MAX_SHARED_STRINGS} shared strings"
-        )));
+fn refuse_counts(counts: &[u64; COUNTED.len()], engine_cells: u64) -> Result<(), LibError> {
+    for (kind, (_, cap, what)) in COUNTED.iter().enumerate() {
+        let cap = if kind == CELLS { engine_cells } else { *cap };
+        if counts[kind] > cap {
+            return Err(LibError::new(format!("The spreadsheet has more than {cap} {what}")));
+        }
     }
     Ok(())
 }
 
-/// The records of type `kind` in an xlsb part (MS-XLSB 2.1.4: a type of one or two bytes and a size of up to four, each
-/// in seven-bit groups, then the body). A part that ends inside a record is refused.
-fn binary_records(part: &mut impl Read, kind: u16, name: &str) -> Result<u64, LibError> {
+/// The records of each type of `kinds` in an xlsb part (MS-XLSB 2.1.4: a type of one or two bytes and a size of up to
+/// four, each in seven-bit groups, then the body). A part that ends inside a record is refused.
+fn binary_records<const N: usize>(part: &mut impl Read, kinds: [u16; N], name: &str) -> Result<[u64; N], LibError> {
     let broken = || {
         LibError::new(format!(
             "Could not read spreadsheet: its part {name} ends inside a record"
         ))
     };
     let mut reader = BufReader::new(part);
-    let mut found = 0_u64;
+    let mut found = [0_u64; N];
     loop {
         let Some(first) = read_byte(&mut reader)? else {
             return Ok(found);
@@ -224,8 +469,12 @@ fn binary_records(part: &mut impl Read, kind: u16, name: &str) -> Result<u64, Li
                 break;
             }
         }
-        if record == kind {
-            found += 1;
+        if let Some(kind) = kinds.iter().position(|kind| *kind == record) {
+            found[kind] += 1;
+            // the records counted are few and small; a part of millions is refused as its caps say
+            if found[kind] > MAX_SHARED_STRINGS {
+                return Ok(found);
+            }
         }
         let skipped = std::io::copy(&mut (&mut reader).take(size), &mut std::io::sink())
             .map_err(|err| LibError::new(format!("Could not read spreadsheet: {err}")))?;
@@ -392,6 +641,7 @@ impl OdsScan {
     }
 
     fn scan(mut self, content: impl std::io::BufRead) -> Result<(), LibError> {
+        let mut tables = 0_u64;
         let mut reader = quick_xml::Reader::from_reader(content);
         let config = reader.config_mut();
         // calamine's settings, but an end tag that does not match is refused here
@@ -405,6 +655,13 @@ impl OdsScan {
                 Ok(Event::Start(element)) => {
                     let attributes = attributes(&element)?;
                     if element.name().as_ref() == "table:table" && value(&attributes, "table:name").is_some() {
+                        // each a sheet calamine keeps, with its grids and its name
+                        tables += 1;
+                        if tables > MAX_SHEETS {
+                            return Err(LibError::new(format!(
+                                "The spreadsheet has more than {MAX_SHEETS} sheets"
+                            )));
+                        }
                         self.table(&mut reader)?;
                     }
                 }

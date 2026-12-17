@@ -147,8 +147,10 @@ workbook on the server's spreadsheet engine (IronCalc; plan [IronCalc-DB](../../
   sheets are written into the workbook one at a time; an xlsx or xlsb sheet is also read from the file only then,
   while an ods file is parsed whole when it opens, after a read of its `content.xml` has refused one whose repeated
   rows and cells would make more than 2 million cells or 64 MiB of text; any workbook, the engine's xlsx too, is refused first
-  when an XML part does not parse or it holds more than 100,000 of a kind of style or 1,048,576 shared strings, and at most
-  4 are read at once across the server. An xls (Excel 97-2003) is refused, to be
+  when an XML part does not parse or it holds more than 100,000 of a kind of style, 1,048,576 shared strings, 10,000
+  sheets or 100,000 defined names or relationships, the engine's xlsx also past 2 million cells; it is checked once
+  for both readers, and at most 4 books are read at once across the server (2 for one user, 1 for background text
+  extraction). An xls (Excel 97-2003) is refused, to be
   saved as xlsx or ods: it too is parsed whole, and a few bytes of it can name a long string many times or span a
   sheet's whole grid (`crates/moqui-core/src/service/spreadsheet_guard.rs`).
 - **The view** (`js/WebrootCalc.js`) holds no data: the server answers the cells in view and a margin
