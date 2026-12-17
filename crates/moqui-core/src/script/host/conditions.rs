@@ -392,7 +392,7 @@ fn map_condition(
     for (key, value) in entries {
         parts.push(comparison(&key, operator, value).map_err(HostError::Lib)?);
     }
-    Ok(join(parts, join_operator))
+    join(parts, join_operator)
 }
 
 /// A condition as a script value, or null.
@@ -403,14 +403,30 @@ pub(crate) fn condition_ret(condition: Option<Condition>) -> Ret {
     }
 }
 
-/// The conditions joined: none, the one, or an `and` (an `or` for the operator `or`) of them.
-pub(crate) fn join(conditions: Vec<Condition>, operator: &str) -> Option<Condition> {
+/// The conditions joined: none, the one, or an `and` (an `or` for the operator `or`) of them. The operator is `and`, `or`
+/// (in any case) or empty for `and`; any other is an error, where Java takes it as `and` and a typo (`"OR "`) narrows a
+/// find without a word (Big-Reviews1 4.5).
+pub(crate) fn join(conditions: Vec<Condition>, operator: &str) -> Result<Option<Condition>, HostError> {
+    let or = join_is_or(operator)?;
     let mut conditions = conditions;
-    match conditions.len() {
+    Ok(match conditions.len() {
         0 => None,
         1 => conditions.pop(),
-        _ if operator.eq_ignore_ascii_case("or") => Some(Condition::or(conditions)),
+        _ if or => Some(Condition::or(conditions)),
         _ => Some(Condition::and(conditions)),
+    })
+}
+
+/// Whether a join operator is `or`: `and` and empty are not, any other is an error.
+fn join_is_or(operator: &str) -> Result<bool, HostError> {
+    if operator.eq_ignore_ascii_case("or") {
+        Ok(true)
+    } else if operator.is_empty() || operator.eq_ignore_ascii_case("and") {
+        Ok(false)
+    } else {
+        Err(HostError::message(format!(
+            "unknown join operator \"{operator}\": use \"and\" or \"or\""
+        )))
     }
 }
 
@@ -461,10 +477,12 @@ fn make_condition(call: &mut Call<'_>) -> Result<Ret, HostError> {
             Some(right) => vec![left, right],
             None => vec![left],
         };
-        return Ok(condition_ret(join(parts, &text_or_blank(call, 1))));
+        return Ok(condition_ret(join(parts, &text_or_blank(call, 1))?));
     }
     match &first {
         Value::List(items) => {
+            // the maps' join operator is checked even when the list holds no map
+            join_is_or(&text_or_blank(call, 3))?;
             let mut parts = Vec::with_capacity(items.len());
             for item in items {
                 if let Some(condition) = condition_in(item) {
@@ -474,7 +492,7 @@ fn make_condition(call: &mut Call<'_>) -> Result<Ret, HostError> {
                     parts.extend(of_map);
                 }
             }
-            Ok(condition_ret(join(parts, &text_or_blank(call, 1))))
+            Ok(condition_ret(join(parts, &text_or_blank(call, 1))?))
         }
         Value::String(field) => {
             let operator = text_or_blank(call, 1);
@@ -611,7 +629,7 @@ fn get_data_documents(call: &mut Call<'_>) -> Result<Ret, HostError> {
                         .map(|(field, value)| Condition::equals(field.as_str(), value.clone()))
                         .collect(),
                     "and",
-                ),
+                )?,
                 _ => return Err(HostError::message("getDataDocuments takes a condition or a map")),
             },
         },

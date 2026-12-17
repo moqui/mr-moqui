@@ -784,6 +784,9 @@ comma separated text; of `between` and `not-between` a list of the low and the h
 | `comparisonOperatorFromEnumId(enumId)` | The operator name of a `ComparisonOperator` enumeration id (`ENTCO_LESS` is `less`), or null |
 | `makeActionConditionDirect(field, operator, from, value, toField, ignoreCase, ignoreIfEmpty, orNull, ignore)` | The condition of one `econdition` element, null when skipped; generated code only |
 
+A join operator is `and` or `or`, in any case, or empty for `and`; any other (a typo such as `"OR "`) is an error, where Java
+took it as `and`.
+
 A condition:
 
 | Member | |
