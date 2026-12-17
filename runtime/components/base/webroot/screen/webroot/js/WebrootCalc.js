@@ -690,7 +690,6 @@
             + '<div v-if="suggestions" class="m-calc-suggest shadow-2"><div v-for="(name, index) in suggestions.names" :key="name" class="m-calc-suggest-item"'
             + ' :class="{\'m-calc-suggest-on\': index === suggestionIndex}" @mousedown.prevent="takeSuggestion(name)">{{name}}</div></div>'
             + '</div></div>'
-            + '<div v-if="room.uncalculated" class="text-warning q-mb-xs m-calc-uncalculated" role="alert"><q-icon name="warning" size="xs"></q-icon> {{room.uncalculated}}</div>'
             // no class binding: Vue would set the element's className, taking away Tabulator's own (tabulator,
             // tabulator-ranges) that the table's CSS and its selection's outline hang on; pointingOn is set by hand
             + '<div ref="grid" class="m-data-grid m-calc-grid" tabindex="0" @keydown="gridKey" @keydown.capture="frozenKey" @copy.capture="frozenCopy" @paste="gridPaste" @mousedown.capture="pointDown"></div>'

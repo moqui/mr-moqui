@@ -59,27 +59,11 @@ fn input(place: &str, value: &str) -> Json {
 }
 
 #[test]
-fn an_edit_that_uses_too_much_is_refused_on_the_copy() {
+fn an_edit_of_too_many_cells_is_refused_on_the_copy() {
     let refused = |ops: &[Json]| {
-        let started = std::time::Instant::now();
-        let refused = Room::of_copy(room().copied())
-            .unwrap()
-            .try_edit("assist:ana", ops)
-            .err();
-        assert!(started.elapsed().as_secs() < 30);
-        refused.map(|err| err.message().to_string()).unwrap_or_default()
+        let tried = Room::of_copy(room().copied()).unwrap().try_edit("assist:ana", ops);
+        tried.err().map(|err| err.message().to_string()).unwrap_or_default()
     };
-    // the engine gives up in time, whatever the formulas are
-    let columns = [
-        input("Summary!C1", "=SUMPRODUCT(A:A*(A:A>ROW()))"),
-        json!({"op": "fill", "ref": "Summary!C1", "toRow": 20_000}),
-    ];
-    assert!(refused(&columns).contains("to calculate"));
-    let texts = [
-        input("Summary!C1", "=REPT(\"abcdefghij\",3000)"),
-        json!({"op": "fill", "ref": "Summary!C1", "toRow": 5_000}),
-    ];
-    assert!(refused(&texts).contains("to calculate"));
     let many = [
         input("Summary!C1", "1"),
         json!({"op": "fill", "ref": "Summary!C1", "toRow": 60_000}),
@@ -93,6 +77,17 @@ fn an_edit_that_uses_too_much_is_refused_on_the_copy() {
         })
         .collect();
     assert_eq!(refused(&doubled), "");
+}
+
+#[test]
+fn a_sheet_that_is_slow_by_itself_is_told_so() {
+    let mut room = room();
+    assert_eq!(room.slow_by_itself(), None);
+    room.timed(4_300.0, true);
+    // the next edit evaluates a part of it, which says nothing of the whole
+    room.timed(3.0, false);
+    let told = room.slow_by_itself().unwrap();
+    assert!(told.contains("by itself takes 4 seconds"), "{told}");
 }
 
 #[test]

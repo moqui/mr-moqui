@@ -27,8 +27,8 @@ sha2 = { workspace = true }
 tracing = { workspace = true }
 unicode-normalization = { workspace = true }
 
-[target.'cfg(target_os = "linux")'.dependencies]
-# That process holds itself to its memory.
+[target.'cfg(unix)'.dependencies]
+# That process holds itself to its time and memory.
 rustix = { workspace = true, features = ["process"] }
 
 [dev-dependencies]

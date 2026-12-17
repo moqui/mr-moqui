@@ -803,10 +803,6 @@ fn room_out(facade: &EntityFacade, room: &Room, user_id: &str) -> BTreeMap<Strin
         room.definition_id.as_ref().map_or(Value::Null, Value::string),
     );
     out.insert("version".to_string(), room.version.map_or(Value::Null, Value::I64));
-    out.insert(
-        "uncalculated".to_string(),
-        room.uncalculated().map_or(Value::Null, Value::String),
-    );
     out.insert("sheets".to_string(), from_json(&room.layout()));
     out.insert("charts".to_string(), from_json(&room.charts()));
     out.insert(
@@ -1144,7 +1140,7 @@ fn refresh_calc_document(parameters: &BTreeMap<String, Value>, facade: &EntityFa
 }
 
 /// The room's workbook without its data, as a document stores it, within [`MAX_OVERLAY_BYTES`].
-fn overlay_of(room: &Room) -> Result<Vec<u8>, Error> {
+pub(crate) fn overlay_of(room: &Room) -> Result<Vec<u8>, Error> {
     let overlay = room.stored_form()?;
     if overlay.len() > MAX_OVERLAY_BYTES {
         return Err(Error::new(format!(
@@ -1375,9 +1371,6 @@ fn export_calc_document(parameters: &BTreeMap<String, Value>, facade: &EntityFac
         return Ok(BTreeMap::new());
     };
     let room = moqui_lib::sync::lock(&room);
-    if let Some(why) = room.uncalculated() {
-        return refused(why);
-    }
     let written = if room.charts.is_empty() {
         workbook::model_xlsx(room.model())
     } else {
@@ -1665,12 +1658,6 @@ fn try_edits(
             (Some(read), _) => since_read(&held, read)?.to_vec(),
             _ => Vec::new(),
         };
-        if held.slow_for_agents() {
-            return Err(Error::new(format!(
-                "This sheet by itself takes more than {} seconds to calculate, so Assist does not edit it, whatever the edit",
-                crate::room::TRIED_TIME.as_secs()
-            )));
-        }
         crate::apart::Request {
             copied: held.copied(),
             editor: editor.to_string(),
@@ -1679,7 +1666,11 @@ fn try_edits(
             ranges: ranges.to_vec(),
         }
     };
-    let Json::Object(mut told) = crate::apart::run(request)? else {
+    let answer = crate::apart::run(request).map_err(|err| {
+        let slow = (err.message() == crate::apart::TOO_MUCH).then(|| moqui_lib::sync::lock(room).slow_by_itself());
+        slow.flatten().map_or(err, Error::new)
+    })?;
+    let Json::Object(mut told) = answer else {
         return Err(Error::new("The edit was not tried"));
     };
     let ops = match told.remove("ops") {
@@ -1782,9 +1773,6 @@ fn get_calc_ranges(parameters: &BTreeMap<String, Value>, facade: &EntityFacade) 
         return Ok(BTreeMap::new());
     };
     let room = moqui_lib::sync::lock(&room);
-    if let Some(why) = room.uncalculated() {
-        return refused(why);
-    }
     match room.ranges(&requested_columns(parameters.get("ranges").cloned())) {
         Ok(read) => {
             let mut out = BTreeMap::new();
@@ -1903,9 +1891,6 @@ fn get_calc_frame(parameters: &BTreeMap<String, Value>, facade: &EntityFacade) -
             return refused(reason);
         }
     }
-    if let Some(why) = room.uncalculated() {
-        return refused(why);
-    }
     let mut out = BTreeMap::new();
     let framed = if chart.is_empty() {
         room.frame(&range, MAX_FRAME_ROWS)
@@ -2013,9 +1998,7 @@ fn render_calc_document(parameters: &BTreeMap<String, Value>, facade: &EntityFac
         Ok(model) => model,
         Err(err) => return refused(err.message()),
     };
-    if !model.evaluate_within(crate::room::open_limits()) {
-        return refused("The document takes too long to calculate, so it is not sent");
-    }
+    model.evaluate();
     let charts = body["charts"].as_array().map(Vec::as_slice).unwrap_or_default();
     if let Err(err) = add_charts(&mut model, charts) {
         return refused(err.message());

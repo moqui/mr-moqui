@@ -148,3 +148,65 @@ fn a_process_that_takes_too_long_or_too_much_is_ended() {
     assert_eq!(run_with(&Silent, small, request("2")).unwrap_err().message(), TOO_MUCH);
     assert!(started.elapsed() < Duration::from_secs(5), "{:?}", started.elapsed());
 }
+
+/// An edit after which the document is more than a document stores is refused when it is tried, not when it is saved.
+#[test]
+fn an_edit_that_could_not_be_saved_is_refused() {
+    let mut large = request("2");
+    // texts that do not compress
+    let mut dice = 88_172_645_463_325_252_u64;
+    let mut text = || -> String {
+        (0..4_000)
+            .map(|_| {
+                dice ^= dice << 13;
+                dice ^= dice >> 7;
+                dice ^= dice << 17;
+                char::from_u32(0x4e00 + (dice % 20_000) as u32).unwrap()
+            })
+            .collect()
+    };
+    let rows: Vec<Json> = (0..1_000).map(|_| json!([text()])).collect();
+    large.ops = vec![json!({"op": "paste", "ref": "Goods!B1", "rows": rows})];
+    let refused = large.answer().unwrap_err();
+    assert!(refused.message().contains("a document stores at most"), "{refused:?}");
+}
+
+/// The other half of the next test: a process that held itself as the one that tries an edit does.
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "run by a_process_holds_itself_to_its_bounds"]
+fn held() {
+    hold_to(Bounds {
+        time: Duration::from_secs(1),
+        memory: 256 * 1024 * 1024,
+    });
+    println!("ADJ {}", std::fs::read_to_string("/proc/self/oom_score_adj").unwrap());
+    println!("LIMITS {}", std::fs::read_to_string("/proc/self/limits").unwrap());
+    if std::env::var("CALC_TRY_HELD").as_deref() == Ok("memory") {
+        println!("HELD {}", vec![1_u8; 512 * 1024 * 1024].len());
+    }
+    let mut n = 0_u64;
+    loop {
+        n = std::hint::black_box(n.wrapping_add(1));
+    }
+}
+
+/// Nobody has to end it: the kernel does, past its time or its memory, also when the server that asked is gone.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_process_holds_itself_to_its_bounds() {
+    use std::os::unix::process::ExitStatusExt;
+    let started = Instant::now();
+    for (what, signal) in [("time", 9), ("memory", 6)] {
+        let out = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["apart::tests::held", "--exact", "--ignored", "--nocapture"])
+            .env("CALC_TRY_HELD", what)
+            .output()
+            .unwrap();
+        let told = String::from_utf8_lossy(&out.stdout);
+        assert_eq!(out.status.signal(), Some(signal), "{what}: {told}");
+        assert!(told.contains("ADJ 1000"), "{told}");
+        assert!(!told.contains("HELD"), "{told}");
+    }
+    assert!(started.elapsed() < Duration::from_secs(15), "{:?}", started.elapsed());
+}

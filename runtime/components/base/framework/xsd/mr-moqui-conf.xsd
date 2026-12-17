@@ -472,10 +472,6 @@ along with this software (see the LICENSE.md file). If not, see
             an open document that takes longer is slow. An author sees a warning with the time, and the server logs
             one line naming the document and the time. Default 250; a value that is not a positive number keeps the
             default.</xs:documentation></xs:annotation></xs:attribute>
-        <xs:attribute name="max-ms" type="xs:string"><xs:annotation><xs:documentation>Milliseconds: the longest an open
-            document may take to calculate, while everyone who has it open waits. Past it the document stays as it is
-            typed, not calculated, and says so; it is neither exported nor read by a dashboard. Default 10000; a value
-            that is not a positive number keeps the default.</xs:documentation></xs:annotation></xs:attribute>
     </xs:complexType></xs:element>
     <xs:element name="resource-watch"><xs:complexType>
         <xs:annotation><xs:documentation>When a reading of the machine or of the server process is a warning or

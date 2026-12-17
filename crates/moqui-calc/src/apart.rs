@@ -14,12 +14,14 @@
 
 //! An agent's edit tried in a process of its own ([`run`]): the workbook and the edit go to another run of this
 //! executable (`moqui calc-try`, [`serve`]), which answers what the edit comes to ([`Request::answer`]) and ends. Its
-//! formulas are anything that a text told the agent to write, and one function of a spreadsheet can take all the time or
-//! the memory of a machine before the engine next looks at its limits. A process that does is killed ([`Bounds`]), and
-//! nothing of it was in the server. Only an edit that came through is made on the workbook that people have open.
+//! formulas are anything that a text told the agent to write, and those of a spreadsheet can take all the time or the
+//! memory of a machine. The process does all that the server does with an edit: it opens the workbook, edits and
+//! calculates it, and makes the form a save stores. One that takes too much is killed ([`Bounds`]), and nothing of it was
+//! in the server. Only an edit that came through is made on the workbook that people have open.
 //!
 //! The process is given the server's `PATH`, home and language and nothing else of its environment, reads its input and
-//! writes its output, and takes no conf. On Linux it holds itself to the memory; everywhere the server watches what it
+//! writes its output, and takes no conf. It holds itself to the time, so it ends also when the server did, and on Linux to
+//! the memory, where the kernel ends it before any other when memory is short; everywhere the server watches what it
 //! takes. A program that hosts a server and does not answer `calc-try` (a mobile app) has none to start: an edit is
 //! refused there.
 
@@ -41,8 +43,7 @@ pub const MODE: &str = "calc-try";
 /// What the process may take.
 #[derive(Clone, Copy, Debug)]
 pub struct Bounds {
-    /// From its start to its answer. The engine stops itself before ([`crate::room::TRIED_TIME`]): this ends a
-    /// function that does not look at the time.
+    /// From its start to its answer.
     pub time: Duration,
     /// Its memory, in bytes.
     pub memory: u64,
@@ -107,6 +108,8 @@ impl Request {
             .collect();
         let tried = copy.try_edit(&self.editor, &self.ops)?;
         copy.check_unchanged(&self.since, &tried.ops)?;
+        // a save makes this of the workbook under the lock of its people: an edit it could not be made of is refused
+        crate::service::overlay_of(&copy)?;
         let ranges = copy.ranges(&self.ranges)?;
         Ok(
             json!({"ops": tried.ops, "broken": tried.broken, "ranges": ranges, "rangesBefore": before,
@@ -174,7 +177,7 @@ impl Request {
 /// status.
 #[must_use]
 pub fn serve() -> i32 {
-    hold_to_memory(Bounds::default().memory);
+    hold_to(Bounds::default());
     match answer_one(&mut io::stdin().lock(), &mut io::stdout().lock()) {
         Ok(()) => 0,
         Err(err) => {
@@ -193,16 +196,12 @@ fn answer_one(input: &mut dyn Read, output: &mut dyn Write) -> io::Result<()> {
     output.flush()
 }
 
-/// Hold this process to `bytes` more of address space than it has, and to no core dump: an allocation past it fails,
-/// which ends it.
-fn hold_to_memory(bytes: u64) {
-    #[cfg(target_os = "linux")]
+/// Hold this process to `bounds`: the time it computes, and on Linux its memory, as address space past what it has, where
+/// an allocation past it fails and ends it. It leaves no core dump.
+fn hold_to(bounds: Bounds) {
+    #[cfg(unix)]
     {
         use rustix::process::{setrlimit, Resource, Rlimit};
-        let pages = std::fs::read_to_string("/proc/self/statm")
-            .ok()
-            .and_then(|text| text.split(' ').next()?.parse::<u64>().ok())
-            .unwrap_or(0);
         let hold = |resource, most: u64| {
             let limit = Rlimit {
                 current: Some(most),
@@ -212,11 +211,33 @@ fn hold_to_memory(bytes: u64) {
                 eprintln!("{MODE}: a limit was not set: {err}");
             }
         };
-        hold(Resource::As, pages.saturating_mul(4096).saturating_add(bytes));
+        hold(Resource::Cpu, bounds.time.as_secs().max(1));
         hold(Resource::Core, 0);
+        #[cfg(target_os = "linux")]
+        {
+            hold(Resource::As, address_space().saturating_add(bounds.memory));
+            // when memory is short the kernel ends this before the server that asked
+            if let Err(err) = std::fs::write("/proc/self/oom_score_adj", "1000") {
+                eprintln!("{MODE}: the kernel was not told to end this first: {err}");
+            }
+        }
     }
-    #[cfg(not(target_os = "linux"))]
-    let _ = bytes;
+    #[cfg(not(unix))]
+    let _ = bounds;
+}
+
+/// The address space this process has, in bytes.
+#[cfg(target_os = "linux")]
+fn address_space() -> u64 {
+    let status = std::fs::read_to_string("/proc/self/status").unwrap_or_default();
+    let kilobytes = status.lines().find_map(|line| {
+        line.strip_prefix("VmSize:")?
+            .split_whitespace()
+            .next()?
+            .parse::<u64>()
+            .ok()
+    });
+    kilobytes.unwrap_or(0).saturating_mul(1024)
 }
 
 /// The processes at work, held to [`AT_ONCE`].

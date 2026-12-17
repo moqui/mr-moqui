@@ -4508,7 +4508,7 @@ dependencies = [
 [[package]]
 name = "ironcalc"
 version = "0.9.1"
-source = "git+https://github.com/moqui/IronCalc?rev=c9fdbae972f2b53cb193b2c181c35db71843f5f0#c9fdbae972f2b53cb193b2c181c35db71843f5f0"
+source = "git+https://github.com/moqui/IronCalc?rev=d9a3bdaacca427b7b2a29bbd6593fee38b5e4fe0#d9a3bdaacca427b7b2a29bbd6593fee38b5e4fe0"
 dependencies = [
  "bitcode",
  "chrono",
@@ -4523,7 +4523,7 @@ dependencies = [
 [[package]]
 name = "ironcalc_base"
 version = "0.9.1"
-source = "git+https://github.com/moqui/IronCalc?rev=c9fdbae972f2b53cb193b2c181c35db71843f5f0#c9fdbae972f2b53cb193b2c181c35db71843f5f0"
+source = "git+https://github.com/moqui/IronCalc?rev=d9a3bdaacca427b7b2a29bbd6593fee38b5e4fe0#d9a3bdaacca427b7b2a29bbd6593fee38b5e4fe0"
 dependencies = [
  "bitcode",
  "chrono",

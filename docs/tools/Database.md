@@ -270,10 +270,9 @@ workbook on the server's spreadsheet engine (IronCalc; plan [IronCalc-DB](../../
   calculation took longer than `calc@slow-ms` (250 ms; [Conf settings](#conf-settings)); the server then logs one line
   naming the document (or the room of one not saved) and the time. An edit's rows of the log, and those of the others
   it follows, are applied under the log's lock and calculated once after it, so no editor waits on another's edit's
-  calculation; a save still calculates the stored form under the lock. A calculation ends after `calc@max-ms` (10
-  seconds), as everyone who has the document open waits for it. The document is then as it is typed and says that it is not
-  calculated, until an edit makes it shorter; it is not exported, sent or read by a dashboard meanwhile. A text a formula
-  comes to is at most 32,767 characters, as in Excel, and an array that does not fit in memory is an error.
+  calculation; a save still calculates the stored form under the lock. A text that a
+  formula makes is at most 32,767 characters, as in Excel, and an array that does not fit in memory, a function with more
+  steps than it can take, or a LAMBDA that calls itself too deeply is an error in its cell alone.
 - **In the terminal** (`moqui tui`, over SSH, the browser's terminal): the grid's list of records has a link to Calc,
   and `?mode=calc` (or a document's `definitionId`) shows the workbook as a sheet, the `calcgrid` component
   ([TUI](../ui/TUI.md#components)): the cells that fit, the formula bar, the sheet tabs and who else has it open,
@@ -1066,8 +1065,6 @@ cancel, table maintenance or entity sources.
   room's state carries it (`slowMs`, beside `evaluateMs`), an author sees a warning with the time, and the server logs
   each slow calculation once, at warn, with the document and the time. Read at each calculation; a value that is not a
   positive number keeps 250. The environment sets it as `moqui_conf__calc__slow_ms`.
-- **`calc@max-ms`** (default `10000`): the longest an open document may take to calculate, in milliseconds. Past it the
-  document is not calculated, and says so.
 
 ```xml
 <entity-facade query-stats="true">
