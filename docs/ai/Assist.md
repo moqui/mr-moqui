@@ -2734,7 +2734,8 @@ surface but MCP; a worker's run has none of them.
   - *It calls no other system*, to read there neither: no MCP tool, remote agent, page on the web or repository host is in its
     catalog, and any other remote call a tool of it makes is refused (an MCP server cannot be marked as local).
   - *Its thread* is closed to its manager: the services that show a conversation, a run, its events, an approval or a model call
-    to their user answer an agent on a model elsewhere with nothing of a conversation that keeps to local models. An administrator's agent that
+    to their user answer an agent on a model elsewhere, and any agent for an MCP or A2A client, with nothing of a conversation that keeps to local
+    models. An agent on a local model that reads one is held to local models from then on. An administrator's agent that
     reads the database's tables by other ways (a terminal, SQL, the entity tools) is not held by this.
   - *When*: the worker keeps to local models by its agent, its feature or its conversation, and the call in which its manager
     would read it goes elsewhere, by its binding, a tier or a fallback at that moment.

@@ -32,7 +32,7 @@
 //!   service's and a screen's too ([`moqui_core::entity::fence::keep_in`]).
 //! - **Its thread, its tools' results, files and artifacts** are its conversation's: the tools that read a file, a spilled
 //!   result or a picture by name read their own conversation's. The services that show a conversation, a run, its events, an
-//!   approval or a call to its user refuse an agent's run on a model elsewhere ([`closed`]).
+//!   approval or a call to its user refuse an agent on a model elsewhere or for a client elsewhere ([`closed`]).
 //!
 //! A manager on a local model is told a worker's words as before. Its conversation then has them, so it is held to local
 //! models from there on ([`super::model::hold_local`]), as any conversation a local run put its words in: a fallback
@@ -50,6 +50,7 @@ use super::context::TurnContext;
 use super::model::{self, Standing};
 use super::{load_run, quietly, AgentDef, RunRow};
 use crate::approval;
+use crate::prompt::Surface;
 use crate::registry::Target;
 use crate::tools::format::ToolError;
 use crate::tools::{AgentTool, ToolInput, ToolOutcome};
@@ -221,27 +222,47 @@ fn hold_manager(facade: &EntityFacade, child: &RunRow) -> Result<(), Error> {
     })
 }
 
-/// Whether the conversation `conversation_id` is closed to the agent run the current context works for: it keeps to local
-/// models, the run is of another conversation and its calls go elsewhere. A person's own session is closed to nothing.
+/// Whether the conversation `conversation_id` is closed to the agent the current context works for: it keeps to local
+/// models, it is not the agent's own, and what the agent reads goes elsewhere. That is so of a run whose calls do, of one that
+/// answers another system (an MCP or A2A client, whatever its own model), and of an agent with no run, an MCP client's read.
+/// A run that is let in without keeping to local models itself has the words from then on, so its conversation is held to
+/// them, as a manager's is. A person's own session is closed to nothing.
 pub(crate) fn closed(facade: &EntityFacade, conversation_id: &str) -> bool {
-    let Some(run_id) = model::context_run() else {
+    let Some(origin) = ExecutionContext::with_current(|ec| ec.agent_origin()).flatten() else {
         return false;
     };
     let Some(factory) = ExecutionContext::with_current(|ec| Arc::clone(ec.factory())) else {
         return true;
     };
     let read = quietly(|| -> Result<bool, Error> {
-        let reader = load_run(facade, &run_id)?.ok_or_else(|| Error::new("the run is gone"))?;
-        if reader.conversation_id == conversation_id {
+        let registry = crate::facade(&factory).registry(facade);
+        let keeps_local = || model::conversation_keeps_local(&registry, facade, conversation_id);
+        let Some(run_id) = &origin.run_id else {
+            return keeps_local();
+        };
+        let reader = load_run(facade, run_id)?.ok_or_else(|| Error::new("the run is gone"))?;
+        if reader.conversation_id == conversation_id || !keeps_local()? {
             return Ok(false);
         }
-        let registry = crate::facade(&factory).registry(facade);
-        Ok(model::conversation_keeps_local(&registry, facade, conversation_id)?
-            && !model::run_keeps_local(&registry, facade, &run_id)
-            && !at_local(&factory, facade, &reader)?)
+        if matches!(reader.surface, Surface::Mcp | Surface::A2a) {
+            return Ok(true);
+        }
+        if model::run_keeps_local(&registry, facade, run_id) {
+            return Ok(false);
+        }
+        if !at_local(&factory, facade, &reader)? {
+            return Ok(true);
+        }
+        // the agent's read is fenced, and this is the runtime's own record
+        let _lifted = moqui_core::entity::fence::lift();
+        model::hold_local(facade, &reader.conversation_id)?;
+        Ok(false)
     });
     read.unwrap_or_else(|error| {
-        tracing::error!("whether run {run_id} may read conversation {conversation_id} is not known: {error}");
+        tracing::error!(
+            "whether agent {} may read conversation {conversation_id} is not known: {error}",
+            origin.agent_id
+        );
         true
     })
 }

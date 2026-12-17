@@ -628,8 +628,56 @@ fn its_thread_is_closed_to_its_manager() {
         &bed.facade,
         &task.child_conversation_id
     )));
-    // nor by the names a tool reads a file or a result by, which are its own conversation's
     let manager = run_of(&bed, &run_id).conversation_id;
+    // an agent with no run is an MCP client's read, which goes to that client
+    let read_only = AgentOrigin {
+        agent_id: "explore".to_string(),
+        run_id: None,
+        withheld: None,
+        floor_scope: None,
+        mesh_session: None,
+    };
+    bed.ctx.set_agent_origin(Some(read_only));
+    let shown = doors();
+    bed.ctx.set_agent_origin(None);
+    assert_eq!(shown, [false; 4], "an MCP client");
+    // and so is what a run on their surfaces reads, though its model is local by a rule
+    let alone = |agent: &str| {
+        fake::script("thread-near", vec![fake::Reply::text("Yes.")]);
+        let request = StartRequest {
+            user_id: USER.to_string(),
+            agent_id: agent.to_string(),
+            text: "And now?".to_string(),
+            ..StartRequest::default()
+        };
+        let run_id = start_run(&bed.factory, &request).unwrap().run_id;
+        assert_eq!(ended(&bed, &run_id), RunState::Completed);
+        run_id
+    };
+    let held = |run_id: &str| {
+        let conversation = run_of(&bed, run_id).conversation_id;
+        let row = rows(&bed, CONVERSATION, "conversationId", &conversation);
+        text_of(&row[0], "localOnly").as_deref() == Some("Y")
+    };
+    let by_rule = alone("explore");
+    assert_eq!(
+        as_run(&bed, &by_rule, doors),
+        [true; 4],
+        "another conversation of the local agent"
+    );
+    for surface in ["AgsfMcp", "AgsfA2a"] {
+        set(&bed, RUN, ("agentRunId", &by_rule), "surfaceEnumId", surface);
+        assert_eq!(as_run(&bed, &by_rule, doors), [false; 4], "{surface}");
+    }
+    // an agent on a local model by no rule may read it, and keeps to local models from there on
+    let binding = ("featureId", "assist");
+    set(&bed, "moqui.llm.LlmFeatureBinding", binding, "modelId", "thread-near");
+    let by_chance = alone("assist");
+    assert!(!held(&by_chance));
+    assert_eq!(as_run(&bed, &by_chance, doors), [true; 4]);
+    assert!(held(&by_chance));
+    set(&bed, "moqui.llm.LlmFeatureBinding", binding, "modelId", "thread-a");
+    // nor by the names a tool reads a file or a result by, which are its own conversation's
     let image = crate::images::store::Place {
         user_id: USER,
         conversation_id: Some(&task.child_conversation_id),
