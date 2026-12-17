@@ -82,6 +82,14 @@ set and taken back at any time, not only at the start. This is of use without th
 
 - **No analysis reads it**: no self audit, no lessons or skills worded from it, no evaluation dataset, no search of other
   users' conversations. When it becomes private, what an earlier audit kept of it (its facets) is deleted.
+- **It keeps to local models** (SA7), as `AgentConversation.localOnly` holds one today: its model, its fallback, its workers,
+  its searches and side calls. A worker or another agent that gets something of it is held as well, and what would go from there to
+  a remote manager waits for its user ([Assist-Upgrades2 F5](Assist-Upgrades2.md#f5-what-a-local-worker-may-send-to-a-remote-manager)).
+  - *With no local model on the server* a private conversation is still left out of analysis and kept for 7 days, and goes on with its
+    remote model. The button and the header say which of the two it is, by the model's name, before the next message is sent.
+  - *Made private later*: what was said before has gone to the remote model already, and the button says so.
+  - *Taken back*: the longer retention and analysis come back, but it stays with local models, as its next message would send
+    all of it out. The way to a remote model again is a new conversation.
 - **It goes after 7 days** (`llm-facade/retention@private-days`) and not 365, counted from its last message or from when it became
   private, the later of the two. Otherwise an old conversation would be gone the night it was made private.
 - **Nothing of it stays by a side door.** Today `clean#AgentData` keeps a conversation that a score cites, so a thumb would keep
@@ -120,7 +128,7 @@ Deny, so administrators have it. A site that wants someone else to run audits gi
 
 | Step | What | Size |
 | --- | --- | --- |
-| 1 | Private conversations: the flag and its date, the button, retention, and what must not keep or read them | small |
+| 1 | Private conversations: the flag and its date, the button, local models, retention, and what must not keep or read them | small |
 | 2 | The entities (`AgentSelfAudit`, its facets, groups and findings), the gathering, the job with its steps | medium |
 | 3 | The skill `self-audit` with its instructions by kind of finding, and the steps' AI tasks | medium |
 | 4 | The screens: Audits, New audit, an audit, Instructions | medium |
@@ -149,7 +157,9 @@ The user's, 2026-12-16:
   analytics, and kept for about 7 days in place of 365.
 - **SA2** Who may use it goes by artifact authorization and not by a permission: denied by default also to those with the
   System app, and administrators have it by their Always allow.
-- **SA6** An administrator may open a private conversation by hand, with a stated reason.
+- **SA6** An administrator may open a private conversation by hand, with a stated reason, and its user is told who and why.
+- **SA7** Private is our first setting for local only as well: a private conversation keeps to local models. If that asks too
+  much of one word, the two are split later. (What happens with no local model there is proposed above.)
 
 ## To decide
 
