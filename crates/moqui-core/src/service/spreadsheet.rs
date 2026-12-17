@@ -240,8 +240,7 @@ fn file_bytes(parameters: &BTreeMap<String, Value>) -> Result<Vec<u8>, LibError>
 
 fn read_sheet(parameters: &BTreeMap<String, Value>) -> Result<Sheet, LibError> {
     let bytes = file_bytes(parameters)?;
-    let mut book = calamine::open_workbook_auto_from_rs(Cursor::new(bytes))
-        .map_err(|err| LibError::new(format!("Could not read spreadsheet: {err}")))?;
+    let mut book = open_book(&bytes)?;
     let names = book.sheet_names();
     let sheet_name = param_text(parameters, "sheetName");
     let chosen = if sheet_name.is_empty() {
@@ -648,8 +647,202 @@ pub(crate) fn sheet_text(bytes: &[u8], max_chars: usize) -> Result<String, LibEr
     Ok(text)
 }
 
-/// `read#Spreadsheet`: the sheet names and the rows of one sheet, each a map by header or, without a header row, a
-/// list of the cells.
+/// The limits of [`sheet_text_rows`]: a sheet past any of them is refused, never cut short.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TextLimits {
+    /// The most rows with a value, a header row among them.
+    pub max_rows: usize,
+    /// The most columns, from the first used one to the last.
+    pub max_columns: usize,
+    /// The most characters of one cell's text.
+    pub max_cell_chars: usize,
+    /// The most characters of all the cells' text together.
+    pub max_chars: usize,
+}
+
+/// One sheet's rows as text ([`sheet_text_rows`]).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SheetText {
+    pub sheet_names: Vec<String>,
+    pub sheet_name: String,
+    /// The rows with a value, from the first used column, each as wide as the widest; an empty cell is `""`.
+    pub rows: Vec<Vec<String>>,
+}
+
+/// Sheet `sheet_name` (by index `sheet_index` when empty) of a spreadsheet's bytes as rows of text, as a delimited
+/// file would give them, for an import that reads a workbook as it reads a CSV. A cell's text is its cached value: a
+/// formula is never evaluated, and its value is the one the writer saved. A whole number has no decimals (a code
+/// typed as a number has already lost its leading zeros), a date is ISO (`2024-03-01`, `2024-03-01T12:30:00`, a time
+/// alone `08:30:00`, with no time zone), a boolean `true` or `false`, and an error cell its code (`#DIV/0!`). Rows
+/// with no value are left out. The file's parts are held to [`MAX_EXPANDED_BYTES`] before it is read, and an xlsx or
+/// xlsb sheet is read cell by cell, so a sheet past `limits` is refused before more of it is read.
+///
+/// `Ok(None)` when the bytes are not a spreadsheet this build reads.
+///
+/// # Errors
+///
+/// When the zip expands past the limit, the book has no such sheet, a sheet does not read, or it passes `limits`.
+pub fn sheet_text_rows(
+    bytes: &[u8],
+    sheet_name: &str,
+    sheet_index: usize,
+    limits: TextLimits,
+) -> Result<Option<SheetText>, LibError> {
+    check_expanded_size(bytes, MAX_EXPANDED_BYTES)?;
+    let Ok(mut book) = calamine::open_workbook_auto_from_rs(Cursor::new(bytes.to_vec())) else {
+        return Ok(None);
+    };
+    let names = book.sheet_names();
+    let chosen = if sheet_name.is_empty() {
+        names.get(sheet_index).cloned().ok_or_else(|| {
+            LibError::new(format!(
+                "The spreadsheet has no sheet {}, it has {}",
+                sheet_index + 1,
+                names.len()
+            ))
+        })?
+    } else if names.iter().any(|name| name == sheet_name) {
+        sheet_name.to_string()
+    } else {
+        return Err(LibError::new(format!(
+            "The spreadsheet has no sheet named {sheet_name}, it has {}",
+            names.join(", ")
+        )));
+    };
+    let mut cells: Vec<(u32, u32, String)> = Vec::new();
+    let (mut left, mut right) = (u32::MAX, 0_u32);
+    let (mut last_row, mut rows) = (None, 0_usize);
+    let mut chars = 0_usize;
+    let mut refused = None;
+    visit_cells(&mut book, &chosen, |row, column, data| {
+        let text = cell_text(&data);
+        if text.is_empty() {
+            return true;
+        }
+        let problem = if last_row != Some(row) && rows >= limits.max_rows {
+            Some(format!("Sheet {chosen} has more than {} rows", limits.max_rows))
+        } else if usize::try_from(right.max(column) - left.min(column)).unwrap_or(usize::MAX) >= limits.max_columns {
+            Some(format!("Sheet {chosen} has more than {} columns", limits.max_columns))
+        } else {
+            let length = text.chars().count();
+            chars = chars.saturating_add(length);
+            if length > limits.max_cell_chars {
+                Some(format!(
+                    "Cell {} of sheet {chosen} is longer than {} characters",
+                    cell_name(row, column),
+                    limits.max_cell_chars
+                ))
+            } else if chars > limits.max_chars {
+                Some(format!(
+                    "The text of sheet {chosen} is longer than {} characters",
+                    limits.max_chars
+                ))
+            } else {
+                None
+            }
+        };
+        if let Some(problem) = problem {
+            refused = Some(LibError::new(problem));
+            return false;
+        }
+        if last_row != Some(row) {
+            (last_row, rows) = (Some(row), rows + 1);
+        }
+        (left, right) = (left.min(column), right.max(column));
+        cells.push((row, column, text));
+        true
+    })?;
+    if let Some(refused) = refused {
+        return Err(refused);
+    }
+    Ok(Some(SheetText {
+        sheet_names: names,
+        sheet_name: chosen,
+        rows: text_grid(cells, left, right),
+    }))
+}
+
+/// The rows of `cells` (row, column, text), in row order, each from column `left` to `right` with `""` where a row has
+/// no value.
+fn text_grid(cells: Vec<(u32, u32, String)>, left: u32, right: u32) -> Vec<Vec<String>> {
+    let width = if cells.is_empty() {
+        0
+    } else {
+        (right - left) as usize + 1
+    };
+    let mut rows: BTreeMap<u32, Vec<String>> = BTreeMap::new();
+    for (row, column, text) in cells {
+        let cells = rows.entry(row).or_insert_with(|| vec![String::new(); width]);
+        cells[(column - left) as usize] = text;
+    }
+    rows.into_values().collect()
+}
+
+/// A cell's name as Excel writes it, from 0-based `row` and `column`: `B7`.
+fn cell_name(row: u32, column: u32) -> String {
+    let mut letters = Vec::new();
+    let mut left = column + 1;
+    while left > 0 {
+        let digit = (left - 1) % 26;
+        letters.push(char::from(b'A' + u8::try_from(digit).unwrap_or(0)));
+        left = (left - 1) / 26;
+    }
+    letters.iter().rev().collect::<String>() + &(u64::from(row) + 1).to_string()
+}
+
+/// A cell as the text [`sheet_text_rows`] gives it.
+fn cell_text(cell: &Data) -> String {
+    match cell {
+        Data::Empty => String::new(),
+        Data::String(text) | Data::DateTimeIso(text) | Data::DurationIso(text) => text.clone(),
+        Data::Bool(flag) => flag.to_string(),
+        Data::Int(number) => number.to_string(),
+        #[allow(clippy::cast_possible_truncation)]
+        Data::Float(number) => {
+            if number.fract() == 0.0 && number.abs() < WHOLE_LIMIT {
+                (*number as i64).to_string()
+            } else {
+                number.to_string()
+            }
+        }
+        Data::Error(error) => error.to_string(),
+        Data::DateTime(stamp) => excel_date_text(stamp),
+    }
+}
+
+/// An Excel date, time or duration as ISO text: a date alone at midnight, a time alone for a serial under one day, and a
+/// duration as hours, minutes and seconds (`36:00:00`). Seconds keep their milliseconds when there are any.
+#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+fn excel_date_text(stamp: &calamine::ExcelDateTime) -> String {
+    let fraction = |milli: u16| {
+        if milli == 0 {
+            String::new()
+        } else {
+            format!(".{milli:03}")
+        }
+    };
+    if stamp.is_duration() {
+        let millis = (stamp.as_f64().abs() * 86_400_000.0).round() as u64;
+        let sign = if stamp.as_f64() < 0.0 { "-" } else { "" };
+        let (seconds, milli) = (millis / 1000, (millis % 1000) as u16);
+        return format!(
+            "{sign}{:02}:{:02}:{:02}{}",
+            seconds / 3600,
+            seconds / 60 % 60,
+            seconds % 60,
+            fraction(milli)
+        );
+    }
+    let (year, month, day, hour, minute, second, milli) = stamp.to_ymd_hms_milli();
+    let time = format!("{hour:02}:{minute:02}:{second:02}{}", fraction(milli));
+    if (0.0..1.0).contains(&stamp.as_f64()) {
+        time
+    } else if hour == 0 && minute == 0 && second == 0 && milli == 0 {
+        format!("{year:04}-{month:02}-{day:02}")
+    } else {
+        format!("{year:04}-{month:02}-{day:02}T{time}")
+    }
+}
 fn read_spreadsheet(
     parameters: &BTreeMap<String, Value>,
     _facade: &EntityFacade,
@@ -911,5 +1104,206 @@ mod tests {
             row_map(&sheet.headers, &sheet.rows[1]).get("qty"),
             Some(&Value::F64(3.5))
         );
+    }
+
+    const WIDE: TextLimits = TextLimits {
+        max_rows: 100,
+        max_columns: 20,
+        max_cell_chars: 100,
+        max_chars: 10_000,
+    };
+
+    /// A workbook of an import: a header row, values of each kind, a formula whose saved value is not what it would
+    /// calculate to, and a second sheet.
+    fn import_book() -> Vec<u8> {
+        use rust_xlsxwriter::{ExcelDateTime, Format, Formula, Workbook};
+        let mut book = Workbook::new();
+        let notes = book.add_worksheet().set_name("Notes").unwrap();
+        notes.write_string(0, 0, "Read me").unwrap();
+        let sheet = book.add_worksheet().set_name("Rows").unwrap();
+        let day = Format::new().set_num_format("yyyy-mm-dd");
+        let stamp = Format::new().set_num_format("yyyy-mm-dd hh:mm");
+        let clock = Format::new().set_num_format("hh:mm:ss");
+        for (column, header) in ["code", "qty", "price", "day", "at", "time", "flag", "sum"]
+            .iter()
+            .enumerate()
+        {
+            sheet.write_string(1, column as u16 + 1, *header).unwrap();
+        }
+        sheet.write_number(2, 1, 7.0).unwrap();
+        sheet.write_number(2, 2, 3.0).unwrap();
+        sheet.write_number(2, 3, 2.5).unwrap();
+        let date = ExcelDateTime::from_ymd(2024, 3, 1).unwrap();
+        sheet.write_datetime_with_format(2, 4, &date, &day).unwrap();
+        let at = ExcelDateTime::from_ymd(2024, 3, 1).unwrap().and_hms(12, 30, 0).unwrap();
+        sheet.write_datetime_with_format(2, 5, &at, &stamp).unwrap();
+        let time = ExcelDateTime::from_hms(8, 30, 0).unwrap();
+        sheet.write_datetime_with_format(2, 6, &time, &clock).unwrap();
+        sheet.write_boolean(2, 7, true).unwrap();
+        sheet.write_formula(2, 8, Formula::new("=1+1").set_result("7")).unwrap();
+        // a blank row, then a row with only its last cell
+        sheet.write_string(4, 8, "last").unwrap();
+        book.save_to_buffer().unwrap()
+    }
+
+    /// An OpenDocument spreadsheet of two sheets, written as a zip of its parts.
+    fn import_ods(rows: &str) -> Vec<u8> {
+        use std::io::Write as _;
+        let content = format!(
+            r#"<?xml version="1.0" encoding="UTF-8"?>
+<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0"
+ xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0"
+ office:version="1.2"><office:body><office:spreadsheet>
+<table:table table:name="Notes"><table:table-row><table:table-cell office:value-type="string"><text:p>Read me</text:p></table:table-cell></table:table-row></table:table>
+<table:table table:name="Rows">{rows}</table:table>
+</office:spreadsheet></office:body></office:document-content>"#
+        );
+        let manifest = r#"<?xml version="1.0" encoding="UTF-8"?>
+<manifest:manifest xmlns:manifest="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0" manifest:version="1.2">
+<manifest:file-entry manifest:full-path="/" manifest:media-type="application/vnd.oasis.opendocument.spreadsheet"/>
+<manifest:file-entry manifest:full-path="content.xml" manifest:media-type="text/xml"/>
+</manifest:manifest>"#;
+        let mut zipped = std::io::Cursor::new(Vec::new());
+        {
+            let mut writer = zip::ZipWriter::new(&mut zipped);
+            let stored = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+            writer.start_file("mimetype", stored).unwrap();
+            writer
+                .write_all(b"application/vnd.oasis.opendocument.spreadsheet")
+                .unwrap();
+            for (name, part) in [("META-INF/manifest.xml", manifest), ("content.xml", content.as_str())] {
+                writer.start_file(name, stored).unwrap();
+                writer.write_all(part.as_bytes()).unwrap();
+            }
+            writer.finish().unwrap();
+        }
+        zipped.into_inner()
+    }
+
+    const ODS_ROWS: &str = r#"<table:table-row><table:table-cell office:value-type="string"><text:p>code</text:p></table:table-cell><table:table-cell office:value-type="string"><text:p>day</text:p></table:table-cell><table:table-cell office:value-type="string"><text:p>sum</text:p></table:table-cell></table:table-row>
+<table:table-row><table:table-cell office:value-type="string"><text:p>007</text:p></table:table-cell><table:table-cell office:value-type="date" office:date-value="2024-03-01"/><table:table-cell table:formula="of:=1+1" office:value-type="float" office:value="7"/></table:table-row>"#;
+
+    /// 6.6 (Big-Reviews1, E:A2-02): an import reads a workbook's sheet as a CSV's rows: from the used area, every cell
+    /// its text, a date ISO, a formula its saved value and never calculated.
+    #[test]
+    fn a_sheet_reads_as_rows_of_text_with_saved_values_and_iso_dates() {
+        let bytes = import_book();
+        let read = sheet_text_rows(&bytes, "Rows", 0, WIDE).unwrap().unwrap();
+        assert_eq!(read.sheet_names, vec!["Notes", "Rows"]);
+        assert_eq!(read.sheet_name, "Rows");
+        assert_eq!(
+            read.rows,
+            vec![
+                vec!["code", "qty", "price", "day", "at", "time", "flag", "sum"],
+                vec![
+                    "7",
+                    "3",
+                    "2.5",
+                    "2024-03-01",
+                    "2024-03-01T12:30:00",
+                    "08:30:00",
+                    "true",
+                    "7"
+                ],
+                vec!["", "", "", "", "", "", "", "last"],
+            ]
+        );
+        // by index; the first sheet when none is named
+        let first = sheet_text_rows(&bytes, "", 0, WIDE).unwrap().unwrap();
+        assert_eq!(
+            (first.sheet_name.as_str(), first.rows.clone()),
+            ("Notes", vec![vec!["Read me".to_string()]])
+        );
+        assert_eq!(
+            sheet_text_rows(&bytes, "", 1, WIDE).unwrap().unwrap().sheet_name,
+            "Rows"
+        );
+        let missing = sheet_text_rows(&bytes, "Other", 0, WIDE).unwrap_err();
+        assert!(
+            missing.message().contains("no sheet named Other, it has Notes, Rows"),
+            "{missing}"
+        );
+        let past = sheet_text_rows(&bytes, "", 2, WIDE).unwrap_err();
+        assert!(past.message().contains("no sheet 3, it has 2"), "{past}");
+
+        let ods = import_ods(ODS_ROWS);
+        let read = sheet_text_rows(&ods, "Rows", 0, WIDE).unwrap().unwrap();
+        assert_eq!(read.sheet_names, vec!["Notes", "Rows"]);
+        assert_eq!(
+            read.rows,
+            vec![vec!["code", "day", "sum"], vec!["007", "2024-03-01", "7"]]
+        );
+
+        // not a spreadsheet: none, for the caller to say so
+        assert_eq!(sheet_text_rows(b"a,b\n1,2\n", "", 0, WIDE).unwrap(), None);
+        assert_eq!(sheet_text_rows(b"PK\x03\x04 not a zip", "", 0, WIDE).unwrap(), None);
+    }
+
+    #[test]
+    fn a_date_cell_is_iso_text_in_either_date_system() {
+        use calamine::{ExcelDateTime, ExcelDateTimeType};
+        let text = |serial, kind, is_1904| excel_date_text(&ExcelDateTime::new(serial, kind, is_1904));
+        assert_eq!(text(45352.0, ExcelDateTimeType::DateTime, false), "2024-03-01");
+        assert_eq!(text(45352.5, ExcelDateTimeType::DateTime, false), "2024-03-01T12:00:00");
+        assert_eq!(text(43890.0, ExcelDateTimeType::DateTime, true), "2024-03-01");
+        assert_eq!(text(0.25, ExcelDateTimeType::DateTime, false), "06:00:00");
+        assert_eq!(text(1.5, ExcelDateTimeType::TimeDelta, false), "36:00:00");
+        assert_eq!(cell_name(6, 1), "B7");
+        assert_eq!(cell_name(0, 27), "AB1");
+    }
+
+    /// A sheet past a limit is refused with what to change, before more of it is read; a zip that expands too far is
+    /// refused before it is parsed.
+    #[test]
+    fn a_sheet_past_a_limit_is_refused_with_the_limit_named() {
+        let bytes = import_book();
+        let limited = |limits: TextLimits| sheet_text_rows(&bytes, "Rows", 0, limits).unwrap_err().to_string();
+        let rows = limited(TextLimits { max_rows: 2, ..WIDE });
+        assert!(rows.contains("Sheet Rows has more than 2 rows"), "{rows}");
+        let columns = limited(TextLimits { max_columns: 7, ..WIDE });
+        assert!(columns.contains("Sheet Rows has more than 7 columns"), "{columns}");
+        let cell = limited(TextLimits {
+            max_cell_chars: 10,
+            ..WIDE
+        });
+        assert!(
+            cell.contains("Cell F3 of sheet Rows is longer than 10 characters"),
+            "{cell}"
+        );
+        let text = limited(TextLimits { max_chars: 40, ..WIDE });
+        assert!(
+            text.contains("The text of sheet Rows is longer than 40 characters"),
+            "{text}"
+        );
+        // at the limits exactly, read
+        let exact = TextLimits {
+            max_rows: 3,
+            max_columns: 8,
+            max_cell_chars: 19,
+            max_chars: 1000,
+        };
+        assert_eq!(
+            sheet_text_rows(&bytes, "Rows", 0, exact).unwrap().unwrap().rows.len(),
+            3
+        );
+        // an ods, read whole by calamine, is held to the same limits
+        let ods = import_ods(ODS_ROWS);
+        let refused = sheet_text_rows(&ods, "Rows", 0, TextLimits { max_columns: 2, ..WIDE }).unwrap_err();
+        assert!(refused.to_string().contains("more than 2 columns"), "{refused}");
+        // a part of thousands of times its zipped size
+        let mut bomb = std::io::Cursor::new(Vec::new());
+        {
+            use std::io::Write as _;
+            let mut writer = zip::ZipWriter::new(&mut bomb);
+            let deflated =
+                zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
+            writer.start_file("xl/worksheets/sheet1.xml", deflated).unwrap();
+            for _ in 0..65 {
+                writer.write_all(&vec![b' '; 1024 * 1024]).unwrap();
+            }
+            writer.finish().unwrap();
+        }
+        let refused = sheet_text_rows(&bomb.into_inner(), "", 0, WIDE).unwrap_err();
+        assert!(refused.to_string().contains("expands to more than 64 MiB"), "{refused}");
     }
 }

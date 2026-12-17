@@ -37,6 +37,10 @@
 //!                                             or the PDF does not open: logged)
 //! ec.resource.readSheetPreview(location, sheetName, maxRows, maxCols)
 //!                                          -> {sheetNames, sheetName, rows, truncated} or null (not a spreadsheet)
+//! ec.resource.readSheet(source, options)   -> {sheetNames, sheetName, rows: [[text]]} or null (not a spreadsheet):
+//!                                             one sheet as a CSV's rows, each cell its saved value as text, within
+//!                                             limits that refuse the sheet; source a location, bytes, an uploaded
+//!                                             file or a stream
 //! ec.resource.extractText(location, cacheKey, maxChars, cacheOnly) -> the text of a PDF, spreadsheet or text file,
 //!                                             kept in runtime://tmp/file-text/<cacheKey>.txt; "" when it has none;
 //!                                             null with cacheOnly when it was not extracted yet
@@ -113,6 +117,22 @@ macro_rules! files_js {
     ec.resource.readSheetPreview = (location, sheetName, maxRows, maxCols) =>
         host.filesSheetPreview(String(location), sheetName == null ? "" : String(sheetName),
             maxRows == null ? 100 : Number(maxRows), maxCols == null ? 26 : Number(maxCols));
+    ec.resource.readSheet = (source, options) => {
+        const opts = options || {};
+        const limit = (value, fallback) => value == null ? fallback : Number(value);
+        // a location as it is; the bytes of a Uint8Array, an uploaded file or a stream
+        const bytes = source != null && typeof source !== "string" && typeof source.readAllBytes === "function"
+            ? source.readAllBytes() : source;
+        return host.filesReadSheet(bytes, {
+            sheetName: opts.sheetName == null ? "" : String(opts.sheetName),
+            sheetIndex: limit(opts.sheetIndex, 0),
+            maxBytes: limit(opts.maxBytes, 16 * 1024 * 1024),
+            maxRows: limit(opts.maxRows, 10000),
+            maxColumns: limit(opts.maxColumns, 200),
+            maxCellLength: limit(opts.maxCellLength, 32767),
+            maxChars: limit(opts.maxChars, 16 * 1024 * 1024)
+        });
+    };
     ec.resource.extractText = (location, cacheKey, maxChars, cacheOnly) =>
         host.filesExtractText(String(location), String(cacheKey), maxChars == null ? 100000 : Number(maxChars), cacheOnly === true);
     ec.resource.writeZip = (target, entries) => host.filesWriteZip(String(target), Array.from(entries || []));
@@ -163,6 +183,7 @@ pub(super) static METHODS: &[Method] = &[
         [Text, Text, Number, Number],
         files_sheet_preview
     ),
+    method!("tools", "filesReadSheet", [Value, Value], files_read_sheet),
     method!(
         "tools",
         "filesExtractText",
@@ -828,6 +849,81 @@ fn sheet_preview(bytes: &[u8], sheet_name: &str, max_rows: usize, max_cols: usiz
 #[cfg(not(feature = "xlsx"))]
 fn sheet_preview(_bytes: &[u8], _sheet_name: &str, _max_rows: usize, _max_cols: usize) -> Result<Value, String> {
     Err("this build reads no spreadsheets (the xlsx feature)".to_string())
+}
+
+/// The hard limits of `readSheet`, whatever its options ask: a workbook's own (1,048,576 rows, 16,384 columns, 32,767
+/// characters a cell), and 64 MiB of bytes and of text.
+const SHEET_MAX_ROWS: usize = 1_048_576;
+const SHEET_MAX_COLUMNS: usize = 16_384;
+const SHEET_MAX_CELL: usize = 32_767;
+const SHEET_MAX_BYTES: usize = 64 * 1024 * 1024;
+
+/// `readSheet(source, options)`: one sheet of the spreadsheet `source` (a location, bytes, an uploaded file or a
+/// stream) as rows of text ([`crate::service::spreadsheet::sheet_text_rows`]), refused past `maxBytes` of file and the
+/// row, column, cell and text limits of `options`. Null when it is not a spreadsheet this build reads.
+fn files_read_sheet(call: &mut Call<'_>) -> Result<Ret, HostError> {
+    let options = match call.value_or_null(1) {
+        Value::Map(map) => map,
+        _ => indexmap::IndexMap::default(),
+    };
+    let text = |name: &str| {
+        options
+            .get(name)
+            .map(moqui_lib::object::to_plain_string)
+            .unwrap_or_default()
+    };
+    let number = |name: &str, max: usize| {
+        let given = options
+            .get(name)
+            .and_then(|value| moqui_lib::object::to_plain_string(value).parse::<f64>().ok())
+            .unwrap_or(0.0);
+        bounded(given, 1, max, max)
+    };
+    let sheet_index = options
+        .get("sheetIndex")
+        .and_then(|value| moqui_lib::object::to_plain_string(value).parse::<f64>().ok())
+        .filter(|index| index.is_finite() && *index >= 0.0)
+        .map_or(0, |index| index as usize);
+    let max_bytes = number("maxBytes", SHEET_MAX_BYTES);
+    let bytes = match call.value_or_null(0) {
+        Value::String(location) => {
+            read_location(&location)?.map_err(|err| HostError::message(format!("readSheet: {location}: {err}")))?
+        }
+        other => content_bytes(other)?,
+    };
+    if bytes.len() > max_bytes {
+        return Err(HostError::message(format!(
+            "The spreadsheet is larger than {} KiB",
+            max_bytes / 1024
+        )));
+    }
+    let limits = crate::service::spreadsheet::TextLimits {
+        max_rows: number("maxRows", SHEET_MAX_ROWS),
+        max_columns: number("maxColumns", SHEET_MAX_COLUMNS),
+        max_cell_chars: number("maxCellLength", SHEET_MAX_CELL),
+        max_chars: number("maxChars", SHEET_MAX_BYTES),
+    };
+    let read = crate::service::spreadsheet::sheet_text_rows(&bytes, &text("sheetName"), sheet_index, limits)
+        .map_err(|err| HostError::message(err.message()))?;
+    let Some(read) = read else {
+        return Ok(Ret::Value(Value::Null));
+    };
+    let mut map = indexmap::IndexMap::default();
+    map.insert(
+        "sheetNames".to_string(),
+        Value::List(read.sheet_names.into_iter().map(Value::String).collect()),
+    );
+    map.insert("sheetName".to_string(), Value::string(read.sheet_name));
+    map.insert(
+        "rows".to_string(),
+        Value::List(
+            read.rows
+                .into_iter()
+                .map(|row| Value::List(row.into_iter().map(Value::String).collect()))
+                .collect(),
+        ),
+    );
+    Ok(Ret::Value(Value::Map(map)))
 }
 
 /// The extensions of the spreadsheets [`files_extract_text`] and `readSheetPreview` read.

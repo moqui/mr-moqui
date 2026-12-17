@@ -69,6 +69,10 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="lastError"/>
             <parameter name="filename"/>
             <parameter name="fileHash"/>
+            <parameter name="sheetName"><description>The sheet read, for a file that was a workbook.</description></parameter>
+            <parameter name="sheetNames" type="List"><description>The workbook's sheets, for a file that was one.</description></parameter>
+            <parameter name="sourceNote"><description>What to check in a file read from a workbook: the sheet read, and
+                that a code typed there as a number has lost its leading zeros.</description></parameter>
             <parameter name="mappingRevision"/>
             <parameter name="inputFingerprint"/>
             <parameter name="dateFormat"/>
@@ -253,10 +257,12 @@ along with this software (see the LICENSE.md file). If not, see
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/admin/DataTransferImports.js').execute('getImportTarget', context))</script></actions>
     </service>
     <service verb="stage" noun="Import" allow-remote="false">
-        <description>Stage a file for a target: delimited UTF-8 text (importFile, or sourceText) within the target's bounds, for a scope the caller may import into (organizationPartyId). For a target whose batch is kept here: a file that is not text, is too large, does not read or has a column named like a secret or one the target refuses is refused with the reason (FILE_NOT_TEXT, FILE_TOO_LARGE, FILE_UNREADABLE, COLUMN_REFUSED) and nothing is kept; operationKey, when given, is the import's key: the same user, target, scope and content under it answer the import it made (repeated) and anything else under it is refused (OPERATION_KEY_CONFLICT); with none, the same file staged again answers the same import unless forceNew. Needs the target's import permission and whatever its owner checks.</description>
+        <description>Stage a file for a target: delimited UTF-8 text (importFile, or sourceText) or, for a target whose batch is kept here, a workbook (an xlsx, xls or ods importFile: its sheet sheetName, else the first, read as a CSV of each cell's saved value, a formula never calculated and a date ISO) within the target's bounds, for a scope the caller may import into (organizationPartyId). For a target whose batch is kept here: a file that is not text, is too large, does not read or has a column named like a secret or one the target refuses is refused with the reason (FILE_NOT_TEXT, FILE_TOO_LARGE, FILE_UNREADABLE, COLUMN_REFUSED) and nothing is kept; operationKey, when given, is the import's key: the same user, target, scope and content under it answer the import it made (repeated) and anything else under it is refused (OPERATION_KEY_CONFLICT); with none, the same file staged again answers the same import unless forceNew. Needs the target's import permission and whatever its owner checks.</description>
         <implements service="org.moqui.admin.DataTransferServices.define#ImportStep"/>
         <in-parameters>
             <parameter name="targetId" required="true"/>
+            <parameter name="sheetName"><description>For a workbook: the sheet to read, else the first. A target whose
+                batch is its owner's is not given it.</description></parameter>
         </in-parameters>
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/admin/DataTransferImports.js').execute('stageImport', context))</script></actions>
     </service>
