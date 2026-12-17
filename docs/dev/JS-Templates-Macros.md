@@ -362,7 +362,8 @@ A screen gives a mode its own output with a `text` element, usually inside `rend
   else the last with no type or `any`. An `html` render of a screen whose widgets are only `render-mode` elements
   falls back to its `html-print` HTML text. In `csv` and `text`, a `render-mode` in a field with no text for the mode
   writes the field's value, as `xlsx` does: a status chip with only `qvt` and `html` texts exports its field
-  (`statusText`) rather than an empty cell.
+  (`statusText`) rather than an empty cell. In `csv` the text a `render-mode` in a field chooses is the cell's value,
+  guarded against formulas and quoted as a field value is (`S.renderTextValueExpr`).
 - **`location`** names a file, rendered by its extension's renderer; inline text is a trusted template
   ([JS-Fancy-Templates](JS-Fancy-Templates.md#where-templates-are-used)). `template="false"` writes either as it is.
 - **`no-boundary-comment="true"`** leaves out the BEGIN and END comments that `boundary-comments` adds.

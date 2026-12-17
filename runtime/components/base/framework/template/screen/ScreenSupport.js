@@ -521,6 +521,17 @@
         return code;
     };
 
+    // The expression of a text element's whole text, as renderTextCode writes it, for a mode that writes it as one value (a
+    // csv cell, which guards and quotes it); empty in a preview, where renderTextCode writes a placeholder.
+    const renderTextValueExpr = (node) => {
+        const template = attr(node, "template");
+        const parts = [];
+        if (attr(node, "location")) parts.push(`sri.renderTextValue(${expandNoL10nExpr(attr(node, "location"))}, ${jsString(template)})`);
+        const inline = node.text || "";
+        if (inline.trim() !== "") parts.push(!template || template === "true" ? `sri.renderInlineText(${jsString(inline)})` : jsString(inline));
+        return parts.length ? `(sri.isOverlaid() ? "" : String(${parts.join(") + String(")}))` : '""';
+    };
+
     // Self-contained so the static renderer can embed the same chooser in its isolated runtime.
     const renderModeHelpers = function () {
         const renderModeTypeMatches = (type, mode) => {
@@ -654,8 +665,9 @@
     // The macros every mode shares: include-screen, render-mode, text and the subscreen and section calls.
     // fieldValue, for a mode that writes a field's value as text (csv, text), gives the statements that write the value of
     // the field a render-mode is a widget of: a render-mode in a field with no text for the mode writes that, so an
-    // html-only status chip exports its value rather than an empty cell.
-    const anyMacros = (mode, fieldValue) => {
+    // html-only status chip exports its value rather than an empty cell. cellText, for a mode whose cell is one value
+    // (csv), gives the statements that write the chosen text of a render-mode in a field as that value.
+    const anyMacros = (mode, fieldValue, cellText) => {
         // A text type list names the mode; xsl-fo is the older name of html-print.
         const typeMatches = (type) => renderModeTypeMatches(type, mode);
         // A qvt page is a Vue template: its encoder writes an opening brace as a character reference too (ScreenQvt.js, t).
@@ -665,8 +677,8 @@
                 `sri.renderIncludeScreen(${jsString(attr(node, "location"))}, ${jsString(attr(node, "share-scope"))});`),
             "render-mode": stmt((node) => {
                 const chosen = chooseRenderModeText(node, mode);
-                if (chosen) return textCode(chosen);
                 const inField = !!node.parent && ["default-field", "conditional-field"].includes(node.parent.name);
+                if (chosen) return cellText && inField ? cellText(chosen) : textCode(chosen);
                 return fieldValue && inField ? fieldValue(node) : "";
             }),
             "text": stmt((node) => {
@@ -912,7 +924,7 @@ return $out;
 
     return {
         beginLits, endLits, hoist, allElements, opaqueElements, unknownElementCode, expandExpr, expandNoL10nExpr, attrText, attrFlag, reportPropsExpr, reportRenderExpr, htmlViewTextFn, htmlViewTextExpr, markdownTextExpr, statusTextExpr, mapViewExpr, mapViewHtmlFn, mapViewLinesFn, nodeLit, bareLit, conditionGuard, write, indent, widgetsSource,
-        setCode, widgetless, fieldChain, hideGuard, titleText, localizedTitle, fieldLit, renderTextCode, renderModeHelpers, renderModeTypeMatches, chooseRenderModeText, anyMacros,
+        setCode, widgetless, fieldChain, hideGuard, titleText, localizedTitle, fieldLit, renderTextCode, renderTextValueExpr, renderModeHelpers, renderModeTypeMatches, chooseRenderModeText, anyMacros,
         displayValueExpr, linkTextExpr, labelTextExpr, dateTimeFormat, listFieldHiddenWidget, takesInput, bufferedListRows, cellNeedsContext, formListColumns, headerSub, headerFindField, heldCode, columnLabelsCode, statusLabelsCode, parseOrder, exprEnd, noops, shortcutOf, statusShortcutsOf, showsOnly: T.showsOnly
     };
 })

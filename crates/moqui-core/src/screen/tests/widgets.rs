@@ -178,13 +178,15 @@ fn a_form_list_in_csv_and_xml_and_a_form_single_in_neither() {
 }
 
 /// A render-mode in a field with no text for the mode writes the field's value in csv and text (a status chip with only an
-/// html text exported an empty Status column), guarded as any cell; one with a text for the mode writes that text.
+/// html text exported an empty Status column), guarded as any cell; one with a text for the mode writes that text, and in
+/// csv that text is the cell's value, guarded and quoted as a field value is: it was written past the cell's guard, so
+/// `=1+1` ran as a formula and its comma split the column.
 #[test]
 fn a_render_mode_cell_with_no_text_for_the_mode_writes_the_field_value() {
     let context = ExecutionContextFactory::test_context();
     assert_eq!(
         body(context.factory(), "/RenderModeCells.csv", &[]),
-        "\u{FEFF}Status,Code\nApproved,code-A\n'=1+1,code-B\n"
+        "\u{FEFF}Status,Code,Formula\nApproved,code-A,\"'=1+1, A\"\n'=1+1,code-B,\"'=1+1, B\"\n"
     );
     let text = body(context.factory(), "/RenderModeCells.text", &[]);
     assert!(text.contains("Approved") && text.contains("=1+1"), "{text}");
