@@ -195,7 +195,7 @@ fn used_formulas(
     range: &Range<String>,
     text: impl Fn(&str) -> Option<String>,
 ) -> Result<Vec<SheetFormula>, LibError> {
-    if let Some(refusal) = span_refusal(name, range.get_size()) {
+    if let Some(refusal) = span_refusal(name, range.get_size(), MAX_SHEET_CELLS) {
         return Err(refusal);
     }
     let (first_row, first_column) = range.start().unwrap_or((0, 0));

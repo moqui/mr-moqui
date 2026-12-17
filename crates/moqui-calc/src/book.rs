@@ -35,7 +35,8 @@ pub(crate) fn workbook_model(
     name: &str,
 ) -> Result<(moqui_core::workbook::ironcalc::base::Model<'static>, Vec<String>), Error> {
     // refused before either reader parses it: a zip past its expansion (SEC-TLS-114), an xls, an ods past its cells
-    moqui_core::service::spreadsheet::check_book(bytes).map_err(|err| Error::new(err.to_string()))?;
+    moqui_core::service::spreadsheet::check_book(bytes, moqui_core::service::spreadsheet::MAX_SHEET_CELLS)
+        .map_err(|err| Error::new(err.to_string()))?;
     match workbook::open_xlsx(bytes, name) {
         Ok(model) => Ok((model, Vec::new())),
         Err(engine_error) => {
