@@ -84,6 +84,8 @@ feature("a dashboard's tools read what the page shows, change its panels as one 
         const back = tool("dashboard_change", {changes}, {takeBack: made.inverse}), last = stored()
         const errors = {title: "Errors by service", show: "bar", dataset: "otel_logs", groupBy: ["service.name"], filters: [{field: "severity_text", op: "=", value: "ERROR"}, {field: "timestamp", op: "<", value: "now-1h"}]}
         const query = tool("dashboard_change", {changes: [{do: "add", before: "notes", panel: errors}, {do: "add", panel: {title: "Newest", dataset: "otel_logs", columns: ["severity_text", "body"]}}]}, {preview: true})
+        const long = {...errors, filters: [{field: "body", op: "=", value: "Long ".repeat(20)}]}
+        const more = [changes, [{do: "add", before: "notes", panel: errors}], [{do: "add", panel: long}], [{do: "add", panel: {...errors, columns: ["severity_text"], show: "table"}}]].map(changes => tool("dashboard_change", {changes}, {untold: true}).join())
         const fields = tool("dashboard_read", {dataset: "otel_logs"}).fields
         const filtered = tool("dashboard_filter", {values: {level: "INFO"}, since: "now-1d"})
         const bad = {
@@ -102,13 +104,15 @@ feature("a dashboard's tools read what the page shows, change its panels as one 
                 return {title: out.title || null, error}
             } catch (e) { ec.message.clearErrors(); return {title: null, error: true} }
         }, BOARD, {transaction: false})[0]
-        return {offered, read, told, version, made, after, back, last, query, fields, filtered, refused, shipped, readers, other}
+        return {more, offered, read, told, version, made, after, back, last, query, fields, filtered, refused, shipped, readers, other}
     },
     then(r) {
         r.offered.tools.map(t => t.name).join() === "dashboard_read,dashboard_change,dashboard_filter" && r.offered.size <= 4000
         r.read.panels.map(p => p.id).sort().join() === "more,notes" && r.read.panels.find(p => p.id === "more").place === 'in "Top", number 2'
         r.read.variables[0].value === "ERROR" && r.read.variables[0].options.join() === "$__all,INFO,ERROR" && r.read.datasets.some(one => one.startsWith("otel_logs:"))
         r.told === 'Adds the library panel "Spec library panel". It goes in "Grid".\nCopies the panel "Notes" (notes).\nPlaces the panel "More" (more) before "notes".\nIt is saved as a new version of the dashboard.'
+        // an ordinary change is told whole; a value that is cut, and one that the panel does not go by, are not
+        r.more.join(" | ") === " |  | changes | changes"
         r.version === 1 && r.made.value.version === 2 && r.after.version === 2
         r.made.value.done[0].id === "spec-dashboard-tools-panel" && r.made.value.done[0].place === 'in "Grid", x 0 y 0 w 12 h 1'
         r.after.body.layout.items[0].layout.items.map(item => item.panelId || item).join() === "more,notes,notes-copy"

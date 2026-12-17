@@ -509,8 +509,8 @@ Assist draws, in a sheet it writes cells. They work on the data on the server, a
   default, a value the screen sets, a page that is not the one the user is on with its values, a value that is hidden, and
   the id of a document whose title is not known. What the agent gave and the page's own values are under **Details**,
   closed; in the terminal the choice Details opens them. The server says which rows are folded (`folded`), never the tool.
-  Where the words do not have each text and number of a value whole (`more`), the fold says so: "Details, more than is said
-  above: updates". Of a tool with no preview, or whose preview says nothing, is too long for the card or has a secret taken
+  Where the words do not have a value whole, and the tool does not say that they tell it in their own way (`tells`), the
+  fold says so (`more`): "Details, more than is said above: updates". The source of a Mermaid diagram is always such a one. Of a tool with no preview, or whose preview says nothing, is too long for the card or has a secret taken
   out, nothing is folded.
 - **A chat room's card** says which tool and document, and how many values the call gives and how many people outside see the
   document. It shows nothing of what is in it, as the room's members may not read it. The person who asked opens it in

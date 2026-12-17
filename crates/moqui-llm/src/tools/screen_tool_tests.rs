@@ -132,6 +132,8 @@ const BOARD: &str = r#"<screen require-authentication="false" default-menu-title
         <actions><service-call name="boards.Boards.change#Board" in-map="{wikiPageId, shape}"/></actions></agent-tool>
     <agent-tool name="board_quiet"><in-parameters><parameter name="note"/><parameter name="say"/></in-parameters>
         <preview><script>if (say) return ''</script></preview><actions/></agent-tool>
+    <agent-tool name="board_move"><in-parameters><parameter name="boxId"/><parameter name="how"/></in-parameters>
+        <preview><script>return {words: 'Moves the box "Ship"', tells: ['boxId']}</script></preview><actions/></agent-tool>
     <agent-tool name="board_mode"><in-parameters><parameter name="modeId"/><parameter name="issueKey"/></in-parameters>
         <actions><service-call name="boards.Boards.change#Board" in-map="{wikiPageId: modeId, shape: 'mode'}"/></actions></agent-tool>
     <agent-tool name="board_tag"><in-parameters><parameter name="tag"/><parameter name="tenantId"/></in-parameters><actions/></agent-tool>
@@ -1092,6 +1094,19 @@ fn a_card_shows_the_page_and_what_the_screen_makes_of_it() {
         (&marked[0]["field"], &marked[0]["folded"]),
         (&json!("fail"), &json!(true))
     );
+    // a tool says what its words tell in their own way
+    let card = card_of(call(
+        "board_move",
+        json!({"boxId": "b17", "how": "slowly"}),
+        Some("/apps/board"),
+    ));
+    assert_eq!(card["screenTool"]["preview"], "Moves the box \"Ship\"");
+    let rows = card["changes"].as_array().unwrap().iter();
+    let more: Vec<(&Json, bool)> = rows
+        .filter(|row| row["folded"] == true)
+        .map(|row| (&row["field"], row["more"] == true))
+        .collect();
+    assert_eq!(more, [(&json!("boxId"), false), (&json!("how"), true)], "{card}");
     let token = format!("sk-ant-{}", "a1B2c3D4".repeat(5));
     let card = card_of(call("board_note", json!({"note": token}), Some("/apps/board")));
     assert!(!card["screenTool"].to_string().contains(&token), "{card}");

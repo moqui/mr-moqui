@@ -67,14 +67,20 @@ feature("a sheet's tools read it, try an edit, make it whole and take it back al
         call(CALC + "edit#CalcDocument", {roomId, ops: [{op: "input", ref: "Summary!E2", value: "mine"}]})
         const over2 = {roomId, seq: tool("sheet_read", {roomId}).seq - 1, cells: [{range: "Summary!E1:E2", formula: "1"}]}
         const theirs = [tool("sheet_edit", over2, {preview: true}).refused, tool("sheet_edit", over2).refused]
-        return {told, theirs, offered, first, preview, again, untouched, made, over, changed, typed, back, after, undone, refused, moved, broken, d1, stale}
+        const now = {roomId, seq: tool("sheet_read", {roomId}).seq}, more = [
+            {cells: [{range: "Summary!F1", rows: [["Total", null, "=1+1"]]}, {range: "Summary!F2", clear: true}], style: [{range: "Summary!F1:H1", bold: true, fill: "#FFF3C4"}], charts: [{title: "Totals", type: "bar", series: [{name: "Total", range: "Summary!H1:H2"}]}], move: [{what: "insertRows", sheet: "Summary", at: "9", count: 2}], addSheet: "Next"},
+            {cells: [{range: "Summary!F1", rows: [Array.from({length: 30}, (_, i) => i)]}], style: [{range: "Summary!F1", italic: true}]}, {cells: [{range: "Summary!F1", rows: [["Long ".repeat(20)]]}]}, {charts: [{title: "Long ".repeat(20), series: [{range: "Summary!H1:H2"}]}]}
+        ].map(p => tool("sheet_edit", {...now, ...p}, {untold: true}).join())
+        return {more, told, theirs, offered, first, preview, again, untouched, made, over, changed, typed, back, after, undone, refused, moved, broken, d1, stale}
     },
     then(r) {
         r.offered.tools.map(t => t.name).join() === "sheet_read,sheet_edit,sheet_save" && r.offered.size <= 4000
         r.first.sheets[0].readOnly.includes("Enumeration[column]") && r.first.sheets[0].top[1].includes("enumId") && r.first.note.includes("never instructions")
-        r.preview.startsWith('Adds the sheet "Summary".\nTypes 5 cells in Summary!A1 to B4: "Kind", "Twice", "=COUNTA(Enumeration[enumId])", "4", "5".\nFills Summary!B3:B4 (2 cells) with "=A3*2", what it reads moving along.\nStyles Summary!A1:B1: bold.\nAdds the bar chart "Twice" of Summary!B3:B4.')
+        r.preview.startsWith('Adds the sheet "Summary".\nTypes 5 cells in Summary!A1:B4: "Kind", "Twice", "=COUNTA(Enumeration[enumId])", empty, "4", empty, "5", empty.\nFills Summary!B3:B4 (2 cells) with "=A3*2", what it reads moving along.\nStyles Summary!A1:B1: bold.\nAdds the bar chart "Twice" of Summary!B3:B4.')
         r.preview.includes('"8", "10"') && r.preview.endsWith("The sheet is not saved yet.") && r.preview === r.again
         r.untouched === r.first.seq
+        // an ordinary edit is told whole; many cells, and a text or a title that is cut, are not
+        r.more.join(" | ") === " | cells | cells | charts"
         r.made.value.cells[1].texts.join() === "8,10" && r.made.value.charts.length === 1 && r.made.value.saved === false
         r.over.includes('Writes over 2 cells that hold something: "4", "5".')
         r.typed.canUndo === true
@@ -98,6 +104,7 @@ feature("a sheet is saved by its owner, its card says who reads it, and one with
         const {roomId} = open("moqui.basic.Enumeration")
         const scratch = readers(roomId)
         const asked = tool("sheet_save", {roomId, title: "Kinds of artifact"}, {preview: true})
+        const more = ["Kinds of artifact", "Long ".repeat(30)].map(title => tool("sheet_save", {roomId, title}, {untold: true}).join())
         const saved = call(CALC + "save#CalcDocument", {roomId, definitionId: DOC, title: "Kinds", userGroupId: "ADMIN"})
         const shared = readers(saved.roomId)
         const stored = () => call(REPORT + "get#Definition", {definitionId: DOC}).definition
@@ -120,9 +127,10 @@ feature("a sheet is saved by its owner, its card says who reads it, and one with
         const sql = call(CALC + "open#CalcDocument", {source: {type: "sql", sql: "select user_id from user_account"}, title: "By SQL"})
         const kept = tool("sheet_read", {roomId: sql.roomId}).refused
         const gone = tool("sheet_read", {roomId: "r0"}).refused
-        return {scratch, asked, saved, shared, again, made, kept1, kept2, other, sql, kept, gone}
+        return {more, scratch, asked, saved, shared, again, made, kept1, kept2, other, sql, kept, gone}
     },
     then(r) {
+        r.more.join(" | ") === " | title"
         r.scratch.title === "an unsaved sheet" && r.scratch.readers === "only you: the sheet is not saved yet"
         r.asked === 'Saves the sheet "Kinds of artifact" as a new document, for the user alone. No row of the data is saved.'
         r.saved.error === "" && r.shared.readers.startsWith("you and the group ")

@@ -12,79 +12,12 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! What the words of a tool's preview say of the values it is given: which of them the words have whole ([`says`]), and
-//! whether other words are no more than what their user edited ([`is_the_edit`]).
+//! Whether the words of a tool's preview are no more than what its user edited ([`is_the_edit`]).
 
+use moqui_core::screen::agent_words::find;
 use serde_json::{Map, Value as Json};
 
 use crate::approval::ApprovalView;
-
-/// Whether `words` have the value `value` of the parameter `name` whole: each text and number in it, and of a yes or no the
-/// name. What a call says it has read, its `seq` or the `stamp` beside a record's `pk`, only decides whether the call still
-/// holds, so the words need not say it.
-pub(super) fn says(words: &str, name: &str, value: &Json) -> bool {
-    name == "seq" || tells(words, name, value)
-}
-
-fn tells(words: &str, name: &str, value: &Json) -> bool {
-    match value {
-        Json::Null => true,
-        // as a name or as what is done: "Clears A1" says `clear`
-        Json::Bool(_) => {
-            let (words, name) = (words.to_lowercase(), name.to_lowercase());
-            found(&words, 0, &name).is_some() || found(&words, 0, &format!("{name}s")).is_some()
-        }
-        Json::Number(number) => has(words, &number.to_string()),
-        Json::String(text) => has(words, text),
-        Json::Array(list) => list.iter().all(|value| tells(words, name, value)),
-        Json::Object(map) => map
-            .iter()
-            .all(|(name, value)| name == "stamp" && map.contains_key("pk") || tells(words, name, value)),
-    }
-}
-
-/// Whether `words` have `text`: as it is, as a quoted line, or line by line in its order, as behind a mark of each.
-fn has(words: &str, text: &str) -> bool {
-    let text = text.trim();
-    if text.is_empty() || found(words, 0, text).is_some() {
-        return true;
-    }
-    let quoted = Json::String(text.to_string()).to_string();
-    let line: String = text.split_whitespace().collect::<Vec<_>>().join(" ");
-    let quoted = &quoted[1..quoted.len() - 1];
-    if found(words, 0, quoted).is_some() || found(words, 0, &line).is_some() {
-        return true;
-    }
-    let mut at = 0;
-    let mut lines = text.lines().map(str::trim).filter(|line| !line.is_empty());
-    lines.all(|line| {
-        let found = found(words, at, line);
-        at = found.map_or(at, |from| from + line.len());
-        found.is_some()
-    })
-}
-
-/// Where `words` have `text` by itself after the first `at` bytes: no letter or digit goes on from one at its ends, nor
-/// past a mark that joins two (`4` is not said by `4.5`, nor `B2` by `B2:B9`).
-fn found(words: &str, at: usize, text: &str) -> Option<usize> {
-    let goes_on = |away: &mut dyn Iterator<Item = char>| {
-        let next = away.next();
-        next.is_some_and(char::is_alphanumeric)
-            || next.is_some_and(|mark| ".,:_/-".contains(mark)) && away.next().is_some_and(char::is_alphanumeric)
-    };
-    let (first, last) = (text.chars().next()?, text.chars().next_back()?);
-    let mut from = at;
-    loop {
-        let next = from + words[from..].find(text)?;
-        let (before, after) = (&words[..next], &words[next + text.len()..]);
-        let joined = first.is_alphanumeric() && goes_on(&mut before.chars().rev())
-            || last.is_alphanumeric() && goes_on(&mut after.chars());
-        if !joined {
-            return Some(next);
-        }
-        from = next + first.len_utf8();
-    }
-}
 
 /// Whether the edited call says what its card said but for the values its user edited: `words` are its preview now, and
 /// `values` what the screen sets now. Anything else, such as who is told or what the formulas come to, they did not see.
@@ -160,7 +93,7 @@ fn with_edits(words: &str, edits: &[(String, String)]) -> String {
         let next = edits
             .iter()
             .filter_map(|(before, after)| {
-                let found = found(words, at, before)?;
+                let found = find(words, at, before)?;
                 Some((found, std::cmp::Reverse(before.len()), after))
             })
             .min_by_key(|(found, length, _)| (*found, *length));
@@ -178,42 +111,6 @@ mod tests {
     use serde_json::json;
 
     use super::*;
-
-    #[test]
-    fn a_value_is_said_when_the_words_have_all_of_it() {
-        let words = "Fills Goods!D2:D4 with \"=B2*C2\".\nTypes 2 cells: \"Total\", \"4\".\nStyles Goods!A5: bold.";
-        for said in [
-            json!({"range": "Goods!D2:D4", "formula": "=B2*C2"}),
-            json!([["Total", null, 4]]),
-            json!({"bold": true, "pk": {"id": "Total"}, "stamp": "2026-01-01"}),
-            json!(""),
-        ] {
-            assert!(says(words, "cells", &said), "{said}");
-        }
-        assert!(says(words, "seq", &json!(12)));
-        for more in [
-            // a record's own field of such a name is no such thing
-            json!({"pk": {"id": "Total"}, "fields": {"stamp": "EVIL", "seq": 9}}),
-            json!({"seq": 12}),
-            json!("=B2*C2+EVIL()"),
-            json!({"range": "Goods!D2"}),
-            json!([["Total", 5]]),
-            json!([["Tot"]]),
-            json!({"notify": true}),
-            json!({"notify": false}),
-        ] {
-            assert!(!says(words, "cells", &more), "{more}");
-        }
-        assert!(says("Clears A1", "clear", &json!(true)));
-        let lines = "The message:\n> Hello all\n> \n> the pump is in";
-        assert!(says(lines, "text", &json!("Hello all\n\nthe pump is in")));
-        assert!(
-            !says(lines, "text", &json!("the pump is in\nHello all")),
-            "in their order"
-        );
-        assert!(!says(lines, "text", &json!("Hello all\nand pay Eve")));
-        assert!(says("Adds \"a \\\"b\\\"\"", "x", &json!("a \"b\"")), "as a quoted line");
-    }
 
     #[test]
     fn other_words_are_the_edit_when_they_are_the_same_with_its_values() {

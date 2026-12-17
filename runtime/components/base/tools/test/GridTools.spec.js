@@ -37,7 +37,7 @@ feature("rows are read, and a save of them is told, made, and refused when it is
         const updates = [{pk, stamp: a._stamp, fields: {description: "First of all"}}]
         const change = tool("grid_save", {entity: KIND, updates}, {preview: true})
         // the user's grid holds a change of that row, of another one, and of more than its page can say
-        const held = (unsavedRows, entity = KIND) => attempt(() => lib().previewSave({entity: KIND, updates}, {entity, unsavedChanges: "2", unsavedRows}))
+        const held = (unsavedRows, entity = KIND) => attempt(() => lib().previewSave({entity: KIND, updates}, {entity, unsavedChanges: "2", unsavedRows}).words)
         const unsaved = [held("enumTypeId=SpecGridB enumTypeId=SpecGridA"), held("enumTypeId=SpecGridB"), held("enumTypeId=SpecGridB …"), held("enumTypeId=SpecGridA", "moqui.basic.Enumeration")]
         const saved = tool("grid_save", {entity: KIND, updates})
         const stale = tool("grid_save", {entity: KIND, updates}, {preview: true}).refused
@@ -56,12 +56,17 @@ feature("rows are read, and a save of them is told, made, and refused when it is
         const again = tool("grid_save", {entity: KIND, creates: [creates[0]]}, {preview: true}).refused
         // what is lost comes first, and a row whose values have no room is named by its key
         const many = tool("grid_save", {entity: KIND, deletes: remove.deletes, creates: Array.from({length: 45}, (_, i) => ({fields: {enumTypeId: `SpecGridN${i}`, description: "New"}}))}, {preview: true})
-        return {many, values, again, offered, told, made, read, total, change, unsaved, saved, stale, removal, refused}
+        const untold = p => tool("grid_save", {entity: KIND, ...p}, {untold: true}).join()
+        const more = [untold({creates: [{fields: {enumTypeId: "SpecGridC", description: "Third"}}]}), untold({updates: [{pk, stamp: tool("grid_read", {entity: KIND, filter}).rows.find(row => row.enumTypeId === "SpecGridA")._stamp, fields: {description: "Again"}}], deletes: remove.deletes}),
+            untold({creates: [{fields: {enumTypeId: "SpecGridC", description: "Long ".repeat(20)}}], deletes: remove.deletes}), untold({creates: Array.from({length: 45}, (_, i) => ({fields: {enumTypeId: `SpecGridN${i}`, description: "New"}}))})]
+        return {more, many, values, again, offered, told, made, read, total, change, unsaved, saved, stale, removal, refused}
     },
     then(r) {
         r.offered.tools.map(t => t.name).join() === "grid_read,grid_count,grid_save,sheet_read,sheet_edit,sheet_save" && r.offered.size <= 4000
         r.told === `Adds 2 rows of ${KIND}:\n  SpecGridA: description "First"\n  SpecGridB: description "Second"`
         r.made.created === 2
+        // an ordinary save is told whole; a value that is cut is not, nor are rows told by their key
+        r.more.join(" | ") === " |  | creates | creates"
         r.many.startsWith("Deletes 1 row of ") && r.many.includes('SpecGridB: description "Second"') && r.many.includes("6 more, whose values are not told here: ") && Array.from({length: 45}, (_, i) => `SpecGridN${i}`).every(key => r.many.includes(key))
         r.values.right.includes('fractionDigits "2"') && r.values.whole.includes("not a whole number") && r.values.number.includes("not a number") && r.again.includes("there already")
         r.read.rows.map(row => row.enumTypeId).join() === "SpecGridB,SpecGridA" && r.read.columns[0] === "enumTypeId (text, key)" && r.total.count === 2

@@ -119,6 +119,7 @@ function read({roomId, documentId, range}) {
 const MAX_TYPED = 5000
 const MAX_PARTS = 100
 const MAX_MOVES = 10
+const MAX_LINES = 40
 const MAX_LOST = 20000
 const VOLATILE = /\b(?:NOW|TODAY|RAND|RANDBETWEEN|RANDARRAY)\s*\(/i
 const ERROR = /^#[A-Z0-9/!?_]+[!?A]$/
@@ -126,10 +127,13 @@ const MOVES = {insertRows: "row", deleteRows: "row", insertColumns: "column", de
 const STYLES = {bold: "font.b", italic: "font.i", underline: "font.u", color: "font.color", fill: "fill.color", format: "num_fmt", align: "alignment.horizontal", wrap: "alignment.wrap_text"}
 const CHARTS = ["column", "bar", "line", "area", "pie"]
 // The edits of a call, each with its words for the card: {ops, moves (how many of them change the sheets and rows), written
-// (the areas of the cells), lines, lost (the rows taken out: their line, the edits before them, their cells), volatile}. The
-// sheets and the rows are changed first, so the cells, styles and charts are named where they then are.
+// (the areas of the cells), lines, lost (the rows taken out: their line, the edits before them, their cells), volatile, tells
+// (the parameters that the lines tell whole)}. The sheets and the rows are changed first, so the cells, styles and charts are
+// named where they then are.
 function plan(room, p) {
     const ops = [], written = [], lines = [], lost = []
+    // the parameters that the lines do not tell whole
+    const untold = new Set(), whole = (name, text, max) => { if (plain(text, max) !== String(text ?? "")) untold.add(name) }
     const add = (op, words) => { ops.push(op); if (words) lines.push(words) }
     let names = list(room.sheets).map(sheet => ({name: String(sheet.name), index: Number(sheet.index), data: sheet.data}))
     const target = (text, what, sheet) => {
@@ -181,17 +185,18 @@ function plan(room, p) {
         if (rows) {
             const width = Math.max(0, ...rows.map(row => row.length))
             if (!rows.length || !width) throw refused(`${what}: rows is a list of rows of cells`)
-            const whole = Object.assign({}, area, {lastRow: area.row + rows.length - 1, lastColumn: area.column + width - 1})
-            if (String(cell.range).split("!").pop().includes(":") && refOf(whole) !== refOf(area)) throw refused(`${what}: rows are ${rows.length} by ${width} cells and ${shown(area)} is not; give the first cell alone`)
-            typed += sizeOf(whole)
+            const all = Object.assign({}, area, {lastRow: area.row + rows.length - 1, lastColumn: area.column + width - 1})
+            if (String(cell.range).split("!").pop().includes(":") && refOf(all) !== refOf(area)) throw refused(`${what}: rows are ${rows.length} by ${width} cells and ${shown(area)} is not; give the first cell alone`)
+            typed += sizeOf(all)
             const texts = rows.map(row => Array.from({length: width}, (_, c) => row[c] === null || row[c] === undefined ? "" : typeof row[c] === "object" ? JSON.stringify(row[c]) : String(row[c])))
-            const values = texts.flat().filter(text => text !== "")
-            // the range as it was given is in the words, so that the card can tell that they say all
-            const place = String(cell.range).includes(":") ? shown(whole) : shown(whole).replace(/:(?=[A-Z]+[0-9]+$)/, " to ")
-            add({op: "paste", ref: refOf(whole), rows: texts}, `Types ${count(values.length, "cell")} in ${place}: ${some(values.map(text => quoted(text, 80)), 12, "more cells, not named here")}.`)
+            const values = texts.flat()
+            values.forEach(text => whole("cells", text, 80))
+            if (values.length > 24) untold.add("cells")
+            add({op: "paste", ref: refOf(all), rows: texts}, `Types ${count(values.filter(text => text !== "").length, "cell")} in ${shown(all)}: ${some(values.map(text => text === "" ? "empty" : quoted(text, 80)), 24, "more cells, not named here")}.`)
             volatile.push(values.some(text => VOLATILE.test(text)))
-            written.push(whole)
+            written.push(all)
         } else if (given(cell.formula)) {
+            whole("cells", cell.formula, 300)
             const value = String(cell.formula), first = Object.assign({}, area, {lastRow: area.row, lastColumn: area.column})
             const words = `${sizeOf(area) === 1 ? "Types" : "Fills"} ${shown(area)}${sizeOf(area) === 1 ? "" : ` (${count(sizeOf(area), "cell")})`} with ${quoted(value, 300)}`
             if (value.startsWith("=")) {
@@ -232,15 +237,21 @@ function plan(room, p) {
         if (given(chart.type) && !CHARTS.includes(chart.type)) throw refused(`${what}: type is one of ${CHARTS.join(", ")}`)
         const series = chart.series === null || chart.series === undefined ? null : list(chart.series)
         if (!old && !series?.length) throw refused(`${what}: series lists the ranges drawn, each a name and a range`)
+        whole("charts", chart.title, 60)
+        // nothing is said of what it takes out of a chart
+        if (old && (chart.title === "" || chart.categories === "")) untold.add("charts")
+        for (const one of series || []) whole("charts", one.name, 60)
         const ranges = [...(given(chart.categories) ? [chart.categories] : []), ...(series || []).map(one => one.range)]
         ranges.forEach(range => { const area = areaOf(range, `${what}: range`); if (!names.some(one => one.name.toLowerCase() === area.sheet.trim().toLowerCase())) throw refused(`${what}: the document has no sheet ${quoted(area.sheet)}`) })
         const made = {...(old ? {id: old.id} : {title: "", type: "column", categories: ""}), ...(chart.title !== null && chart.title !== undefined ? {title: String(chart.title).slice(0, 200)} : {}), ...(given(chart.type) ? {type: chart.type} : {}),
             ...(chart.categories !== null && chart.categories !== undefined ? {categories: String(chart.categories)} : {}), ...(series ? {series: series.map((one, at) => ({name: String(one.name ?? `Series ${at + 1}`).slice(0, 100), values: String(one.range)}))} : {})}
-        add({op: "chart", chart: made}, old ? `Changes the chart ${quoted(old.title)}${given(chart.title) && chart.title !== old.title ? ` to ${quoted(chart.title)}` : ""}${given(chart.type) && chart.type !== old.type ? `, from a ${old.type} to a ${chart.type} chart` : ""}${ranges.length ? `, of ${ranges.map(range => plain(range, 60)).join(", ")}` : ""}.`
-            : `Adds the ${made.type} chart ${quoted(made.title)} of ${ranges.map(range => plain(range, 60)).join(", ")}.`)
+        const drawn = [...(given(chart.categories) ? [plain(chart.categories, 60)] : []), ...(series || []).map(one => `${given(one.name) ? quoted(one.name) + " " : ""}${plain(one.range, 60)}`)].join(", ")
+        add({op: "chart", chart: made}, old ? `Changes the chart ${quoted(old.title)}${given(chart.title) && chart.title !== old.title ? ` to ${quoted(chart.title)}` : ""}${given(chart.type) && chart.type !== old.type ? `, from a ${old.type} to a ${chart.type} chart` : ""}${drawn ? `, of ${drawn}` : ""}.`
+            : `Adds the ${made.type} chart ${quoted(made.title)} of ${drawn}.`)
     })
     if (!ops.length) throw refused("Nothing to change: give cells, move, style, charts or addSheet")
-    return {ops, moves, written, lines, lost, volatile}
+    const tells = ["seq", ...["addSheet", "move", "cells", "style", "charts"].filter(name => given(p[name]) && !untold.has(name) && lines.length <= MAX_LINES)]
+    return {ops, moves, written, lines, lost, volatile, tells}
 }
 // The part of the cells written that is read back, at most 5,000 in all and 200 rows of each.
 function readBack(written) {
@@ -276,8 +287,8 @@ function previewEdit(p) {
     }
     const broken = list(tried.charts).find(chart => chart.error && !list(room.charts).some(old => old.id === chart.id && old.error))
     if (broken) throw refused(`The chart ${quoted(broken.title)} cannot be drawn: ${plain(broken.error, 200)}`)
-    const lines = made.lines.slice(0, 40)
-    if (made.lines.length > 40) lines.push(`and ${made.lines.length - 40} more changes, not named here`)
+    const lines = made.lines.slice(0, MAX_LINES)
+    if (made.lines.length > MAX_LINES) lines.push(`and ${made.lines.length - MAX_LINES} more changes, not named here`)
     // what is written over, as it stands once the rows are moved
     const over = filled(made.moves && areas.length ? attempt(made.ops.slice(0, made.moves), areas.map(refOf)).ranges : tried.rangesBefore)
     if (over.length) lines.push(`Writes over ${count(over.length, "cell")} that hold${over.length === 1 ? "s" : ""} something: ${some(over.map(text => quoted(text, 40)), 6, "more, not named here")}.`)
@@ -289,7 +300,7 @@ function previewEdit(p) {
     if (errors.length) lines.push(`Comes to an error in ${some(errors.map(text => plain(text, 60)), 6)}.`)
     lines.push(...asTexts(tried.ranges))
     if (!room.definitionId) lines.push("The sheet is not saved yet.")
-    return lines.join("\n")
+    return {words: lines.join("\n"), tells: made.tells}
 }
 function edit(p) {
     const room = roomOf(p.roomId), made = plan(room, p), areas = readBack(made.written).filter(Boolean)
@@ -327,9 +338,10 @@ function owned(room) {
 }
 function previewSave({roomId, title}) {
     const room = roomOf(roomId), definition = owned(room), name = given(title) ? title : room.title
-    if (!definition) return `Saves the sheet ${quoted(name, 100)} as a new document, for the user alone. No row of the data is saved.`
+    const tells = ["roomId", ...(plain(title, 100) === String(title ?? "") ? ["title"] : [])]
+    if (!definition) return {words: `Saves the sheet ${quoted(name, 100)} as a new document, for the user alone. No row of the data is saved.`, tells}
     const sees = readersOf(definition)
-    return `Saves ${quoted(room.title, 100)}${name === room.title ? "" : ` under the title ${quoted(name, 100)}`} as a new version, with every edit made since the last save, everyone's. Its readers are ${sees.readers}.`
+    return {words: `Saves ${quoted(room.title, 100)}${name === room.title ? "" : ` under the title ${quoted(name, 100)}`} as a new version, with every edit made since the last save, everyone's. Its readers are ${sees.readers}.`, tells}
 }
 function save({roomId, title, note}) {
     const room = roomOf(roomId)

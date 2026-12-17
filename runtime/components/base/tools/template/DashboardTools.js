@@ -222,7 +222,16 @@ function plan(p) {
     changed(definition.body, changes)
     return {changes, lines, version: definition.version}
 }
-const previewChange = p => { const made = plan(p); return made.lines.join("\n") + "\nIt is saved as a new version of the dashboard." }
+const previewChange = p => {
+    const made = plan(p), changes = list(p.changes)
+    // what a line cuts, or leaves out as the change does not go by it
+    const whole = (text, max) => plain(text, max) === String(text ?? "")
+    const only = (panel, names) => Object.keys(panel).every(name => names.includes(name) || !given(panel[name]) || Array.isArray(panel[name]) && !panel[name].length)
+    const toldPanel = panel => given(panel.library) ? whole(panel.title, 60) && only(panel, ["library", "title"])
+        : whole(panel.title, 120) && list(panel.filters).every(filter => whole(filter.value, 60)) && only(panel, ["title", "show", "dataset", "filters", ...(list(panel.columns).length ? ["columns"] : ["aggregate", "measure", "groupBy", "timeGrain"])])
+    const told = one => [one.id, one.before, one.after, one.section].every(text => whole(text, 60)) && (one.do === "add" ? !given(one.id) && toldPanel(one.panel) : !given(one.panel))
+    return {words: made.lines.join("\n") + "\nIt is saved as a new version of the dashboard.", tells: changes.every(told) ? ["changes"] : []}
+}
 function change(p) {
     const made = plan(p)
     const out = call("change#DashboardPanels", {definitionId: p.definitionId, changes: made.changes, expectedVersion: made.version, note: "Changed by Assist"})

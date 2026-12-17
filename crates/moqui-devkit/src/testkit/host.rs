@@ -236,9 +236,10 @@ fn agent_tools(call: &mut Call<'_>) -> Result<Ret, HostError> {
 
 /// `agentTool(path, name, argsJson, optionsJson)`: the answer of a tool of the screen at `path`, run as the current user as an
 /// agent's call of it is once it may run; its refusal or error is thrown. With `preview` in the options, what its preview
-/// says; with `takeBack`, the answer of its take-back with that inverse; with `inverse`, `{value, inverse, messages}`.
+/// says; with `untold`, the names of the values given that the preview does not tell whole, as the card of the call says; with `takeBack`, the answer of its take-back with that inverse; with `inverse`, `{value, inverse, messages}`.
 fn agent_tool(call: &mut Call<'_>) -> Result<Ret, HostError> {
     use moqui_core::screen::agent_tools::{self, ToolCall};
+    use moqui_core::screen::agent_words::Words;
     let factory = entered_factory("agentTool")?;
     let parse = |text: &str| -> Result<std::collections::BTreeMap<String, moqui_lib::object::Value>, HostError> {
         let json: serde_json::Value =
@@ -264,8 +265,30 @@ fn agent_tool(call: &mut Call<'_>) -> Result<Ret, HostError> {
     };
     let options: serde_json::Value = serde_json::from_str(call.text(3).unwrap_or("null"))
         .map_err(|err| HostError::message(format!("agentTool options: {err}")))?;
+    let previewed = || agent_tools::preview(&factory, &tool).map_err(|err| HostError::message(err.message()));
+    if options["untold"] == true {
+        let checked = agent_tools::check(&factory, &tool).map_err(|err| HostError::message(err.message()))?;
+        let words = previewed()?.and_then(|answer| Words::of(&answer.value));
+        let untold = words.map(|words| {
+            let given = checked.arguments.iter().filter(|(name, _)| {
+                arguments.contains_key(*name)
+                    && checked
+                        .document
+                        .as_ref()
+                        .is_none_or(|document| document.field != **name)
+            });
+            let untold = given.filter(|(name, value)| !words.tell(name, &moqui_lib::json::to_json(value)));
+            untold.map(|(name, _)| name.clone()).collect::<Vec<String>>()
+        });
+        return Ok(serde_json::json!(untold).to_string().into());
+    }
     let answer = if options["preview"] == true {
-        agent_tools::preview(&factory, &tool).map_err(|err| HostError::message(err.message()))?
+        previewed()?.map(|mut answer| {
+            if let Some(words) = Words::of(&answer.value) {
+                answer.value = moqui_lib::object::Value::String(words.text);
+            }
+            answer
+        })
     } else if let Some(inverse) = options.get("takeBack").filter(|inverse| !inverse.is_null()) {
         let answer = agent_tools::take_back(&factory, &tool, &moqui_lib::json::from_json(inverse));
         Some(answer.map_err(|err| HostError::message(err.message()))?)

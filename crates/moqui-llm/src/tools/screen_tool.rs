@@ -54,6 +54,7 @@ use crate::text_of;
 use moqui_core::context::{Error as ContextError, ErrorKind, ExecutionContextFactory};
 use moqui_core::entity::{fence, EntityFacade, EntityValue};
 use moqui_core::screen::agent_tools::{self, CheckedCall, RunError, ScreenTool, ScreenTools, ToolAnswer, ToolCall};
+use moqui_core::screen::agent_words::Words;
 use moqui_core::screen::RenderOrigin;
 use moqui_lib::error::Error;
 use moqui_lib::json::{from_json, to_json};
@@ -742,7 +743,7 @@ pub(crate) fn check_edit(
 
 /// What a tool's preview says, whole (empty when it answers nothing), and the parameters it had.
 struct Previewed {
-    text: String,
+    words: Words,
     ran: BTreeMap<String, Value>,
 }
 
@@ -753,13 +754,17 @@ fn preview_of(
 ) -> Result<Option<Previewed>, ContextError> {
     let shown = held.with(factory, agent_id, run_id, |call| agent_tools::preview(factory, call))?;
     Ok(shown.map(|shown| {
-        let text = match &shown.value {
-            Value::String(text) => text.to_string(),
-            value if moqui_lib::object::is_empty(value) => String::new(),
-            other => serde_json::to_string_pretty(&lazy::strip_nulls(&lazy::plain_json(other, 0))).unwrap_or_default(),
-        };
+        let words = Words::of(&shown.value).unwrap_or_else(|| Words {
+            text: match &shown.value {
+                value if moqui_lib::object::is_empty(value) => String::new(),
+                other => {
+                    serde_json::to_string_pretty(&lazy::strip_nulls(&lazy::plain_json(other, 0))).unwrap_or_default()
+                }
+            },
+            tells: Vec::new(),
+        });
         Previewed {
-            text: text.trim().to_string(),
+            words,
             ran: shown.parameters,
         }
     }))
@@ -1020,11 +1025,12 @@ fn ask(
         })?
     };
     let set = preview.as_ref().map(|shown| screen_values(checked, &shown.ran));
-    let hash = preview.as_ref().map(|shown| preview_hash(&shown.text));
+    let hash = preview.as_ref().map(|shown| preview_hash(&shown.words.text));
     // one that says nothing is none, and one that is cut, or has a secret taken out, does not say all
-    let whole = preview.map(|shown| shown.text).filter(|text| !text.is_empty());
-    let preview = (whole.as_deref()).map(|text| super::format::cut(&secrets.out_of(text), PREVIEW_CHARS));
-    let says_all = whole.is_some() && whole == preview;
+    let words = preview.map(|shown| shown.words).filter(|words| !words.text.is_empty());
+    let preview = (words.as_ref()).map(|words| super::format::cut(&secrets.out_of(&words.text), PREVIEW_CHARS));
+    let words = words.filter(|words| preview.as_ref() == Some(&words.text));
+    let says_all = words.is_some();
     answer.document = document.as_ref().map(named);
     let label = if entry.title.is_empty() {
         &entry.name
@@ -1038,8 +1044,12 @@ fn ask(
             Some(document) => row.folded = document.audience.title.is_some(),
             None => {
                 let value = checked.arguments.get(&row.field).filter(|_| row.origin.is_empty());
-                let words = preview.as_deref().unwrap_or_default();
-                row.more = value.is_some_and(|value| !said::says(words, &row.field, &to_json(value)));
+                let told = |value| {
+                    words
+                        .as_ref()
+                        .is_some_and(|words| words.tell(&row.field, &to_json(value)))
+                };
+                row.more = value.is_some_and(|value| !told(value));
             }
         }
     }
@@ -1054,8 +1064,6 @@ fn ask(
             .and_then(|value| value["source"].as_str())
         {
             row.proposed = super::format::cut(source, VALUE_CHARS);
-            // the words count what the source came to
-            row.more = false;
         }
     }
     let summary = match &document {
@@ -1223,11 +1231,13 @@ fn execute(
     let shown_hash = view.snapshot["screenTool"]["previewHash"].as_str();
     if let Some(shown_hash) = shown_hash.filter(|_| !edited && document.is_none()) {
         let now = preview_of(factory, &held, (&agent_id, run_id.as_deref()));
-        let same = matches!(&now, Ok(Some(now)) if preview_hash(&now.text) == shown_hash);
+        let same = matches!(&now, Ok(Some(now)) if preview_hash(&now.words.text) == shown_hash);
         if !same {
             approval::conflict(ctx, &view.approval_id, &json!({"preview": "changed"}));
             let now = match now {
-                Ok(Some(now)) if !now.text.is_empty() => format!("it now says: {}", secrets.error(&now.text)),
+                Ok(Some(now)) if !now.words.text.is_empty() => {
+                    format!("it now says: {}", secrets.error(&now.words.text))
+                }
                 Ok(_) => "it says nothing now".to_string(),
                 Err(error) => secrets.error(error.message()),
             };
@@ -1287,7 +1297,7 @@ fn execute(
     if edited && !shown_hash_is_none(view) {
         let again = match preview_of(factory, &held, (&agent_id, run_id.as_deref())) {
             Ok(now) => {
-                let text = now.as_ref().map(|now| now.text.as_str()).unwrap_or_default();
+                let text = now.as_ref().map(|now| now.words.text.as_str()).unwrap_or_default();
                 let values = now.as_ref().map(|now| json_map(&screen_values(&checked, &now.ran)));
                 !said::is_the_edit(
                     view,

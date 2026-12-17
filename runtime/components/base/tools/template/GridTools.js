@@ -99,13 +99,17 @@ function previewSave(p, page = unsavedOf()) {
     const lines = []
     const words = {update: "Changes", create: "Adds", delete: "Deletes"}
     let left = 40
+    // the parameters that are not told whole: a delete gives the key alone, and the stamp of a row only says when it was read
+    const untold = new Set(), whole = value => !given(value) || value !== MASK && plain(textOf(value), 80) === textOf(value)
     // what is lost first; a row that is not told whole is named by its key
     for (const kind of ["delete", "update", "create"]) {
         const rows = list(told.rows).filter(row => row.kind === kind)
         if (!rows.length) continue
         lines.push(`${words[kind]} ${count(rows.length, "row")} of ${changes.entityName}:`)
+        if (rows.length > left) untold.add(`${kind}s`)
         for (const row of rows.slice(0, left)) {
             const fields = list(row.fields).filter(field => !Object.hasOwn(row.pk || {}, field.name))
+            if (kind !== "delete" && (fields.length > 12 || fields.some(field => !whole(field.after))) || Object.values(row.pk || {}).some(value => textOf(value).length > 40)) untold.add(`${kind}s`)
             lines.push(`  ${named(row.pk, "a new row")}: ` + (fields.slice(0, 12).map(field => kind === "update" ? `${field.name} from ${shown(field.before)} to ${shown(field.after)}`
                 : `${field.name} ${shown(kind === "create" ? field.after : field.before)}`).join(", ") || "no other value") + (fields.length > 12 ? `, and ${fields.length - 12} more` : ""))
         }
@@ -118,7 +122,7 @@ function previewSave(p, page = unsavedOf()) {
     const it = changes.deletes.length === 1 ? "it" : "them"
     const refer = [...references.slice(0, 8).map(one => `${count(Number(one.count), "row")} of ${one.entityName}`), ...(told.otherReferences === true || references.length > 8 ? ["other records"] : [])]
     if (refer.length) lines.push(`Rows that refer to ${it} keep the database from deleting ${it}: ${some(refer)}.`)
-    return lines.join("\n")
+    return {words: lines.join("\n"), tells: ["entity", ...KINDS.map(([name]) => name).filter(name => changes[name].length && !untold.has(name))]}
 }
 function save(p, page = unsavedOf()) {
     const changes = changesOf(p)
