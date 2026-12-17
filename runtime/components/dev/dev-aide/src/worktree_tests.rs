@@ -17,6 +17,7 @@ use std::path::{Path, PathBuf};
 use super::{
     default_branch, ending, in_worktrees, redirects, removal_refusal, session_refusal, tag_of, worktree_dir, Ending,
 };
+use crate::git::parse_status;
 use crate::roots::{Root, RootKind};
 
 fn root(id: &str, worktree_of: Option<&str>, conversation: Option<&str>) -> Root {
@@ -75,11 +76,15 @@ fn each_session_has_its_own_worktree_of_a_root() {
 
 /// A worktree with uncommitted changes is not removed unless they are to be discarded.
 #[test]
-fn removal_refuses_uncommitted_changes_unless_discarded() {
-    assert!(removal_refusal("wt", "", false).is_none());
-    let why = removal_refusal("wt", " M a.xml\n?? b.xml\n", false).unwrap();
-    assert!(why.contains("2 files"), "{why}");
-    assert!(removal_refusal("wt", " M a.xml\n", true).is_none());
+fn what_a_removal_would_lose_is_named() {
+    let status = parse_status;
+    assert!(removal_refusal(&status("")).is_none());
+    let mut changed = status("1 .M N... 100644 100644 100644 a a a.xml\0? b.xml\0");
+    let why = removal_refusal(&changed).unwrap();
+    assert_eq!(why, "uncommitted changes in 2 files");
+    changed.entries[0].filtered = true;
+    let why = removal_refusal(&changed).unwrap();
+    assert!(why.contains("of 1 it is not known"), "{why}");
 }
 
 /// A worktree is a session's only for the user who made it, whatever conversation it names.
@@ -154,9 +159,7 @@ fn only_a_worktree_under_the_runtime_is_removed() {
 /// status could not be read, is kept, and its user told once.
 #[test]
 fn a_worktree_of_an_ended_session_goes_only_when_clean() {
-    assert_eq!(ending(Some(""), false), Ending::Remove);
-    assert_eq!(ending(Some("\n"), true), Ending::Remove);
-    assert_eq!(ending(Some(" M NOTE.md\n"), false), Ending::Keep { tell: true });
-    assert_eq!(ending(Some("?? new.txt\n"), true), Ending::Keep { tell: false });
-    assert_eq!(ending(None, false), Ending::Keep { tell: true });
+    assert_eq!(ending(None, true), Ending::Remove);
+    assert_eq!(ending(Some("changes"), false), Ending::Keep { tell: true });
+    assert_eq!(ending(Some("changes"), true), Ending::Keep { tell: false });
 }

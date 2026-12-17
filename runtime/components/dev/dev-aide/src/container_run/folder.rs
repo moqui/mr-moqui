@@ -307,12 +307,12 @@ mod unix {
                 Err(err) if err.kind() == ErrorKind::PermissionDenied => return Size::Unknown,
                 Err(_) => continue,
             };
-            for open in open.flatten() {
+            for open in open {
                 looked += 1;
                 if looked > DESCRIPTORS || (looked.is_multiple_of(256) && Instant::now() > until) {
                     return Size::Late;
                 }
-                if let Ok(meta) = std::fs::metadata(open.path()) {
+                if let Ok(meta) = std::fs::metadata(open) {
                     if meta.is_file() && meta.nlink() == 0 && meta.dev() == disk {
                         files.insert(meta.ino(), meta.blocks().saturating_mul(512));
                     }
@@ -322,7 +322,32 @@ mod unix {
         Size::Bytes(files.values().sum())
     }
 
-    /// Whether the process that `/proc/<pid>/stat` says this of has ended, or is ending: from when it gives back its memory,
+    /// The descriptors of `process` (its folder in `/proc`), by the threads it has left: its first one may have ended while
+    /// another writes on, and a thread may have files of its own. Threads whose descriptors have the same numbers share them.
+    ///
+    /// # Errors
+    ///
+    /// [`ErrorKind::PermissionDenied`] when a thread that goes on shuts them, and another when the process is gone.
+    pub(in super::super) fn descriptors(process: &Path) -> Result<Vec<std::path::PathBuf>> {
+        let mut tables: std::collections::BTreeMap<Vec<std::ffi::OsString>, std::path::PathBuf> = Default::default();
+        for thread in std::fs::read_dir(process.join("task"))?.flatten() {
+            let thread = thread.path();
+            let open = match of_thread(&thread) {
+                Ok(open) => open,
+                Err(err) if err.kind() == ErrorKind::PermissionDenied => return Err(err),
+                Err(_) => continue,
+            };
+            let mut numbers: Vec<std::ffi::OsString> = open.flatten().map(|open| open.file_name()).collect();
+            numbers.sort();
+            tables.entry(numbers).or_insert_with(|| thread.join("fd"));
+        }
+        let of = |(numbers, folder): (Vec<std::ffi::OsString>, std::path::PathBuf)| {
+            numbers.into_iter().map(move |number| folder.join(number))
+        };
+        Ok(tables.into_iter().flat_map(of).collect())
+    }
+
+    /// Whether the thread that `/proc/<pid>/stat` or a thread's own says this of has ended, or is ending: from when it gives back its memory,
     /// which takes a large one a tenth of a second, its descriptors are shut to everyone, though it writes no more.
     pub(in super::super) fn ended(stat: &str) -> bool {
         const EXITING: u32 = 0x4;
@@ -336,8 +361,8 @@ mod unix {
         matches!(state, Some("Z" | "X") | None) || flags.is_some_and(|flags| flags & EXITING != 0)
     }
 
-    /// The descriptors of `process` (its folder in `/proc`). One that [`ended`] has none to count.
-    fn descriptors(process: &Path) -> Result<std::fs::ReadDir> {
+    /// The descriptors of a thread (its folder in `/proc`). One that [`ended`] has none to count.
+    fn of_thread(process: &Path) -> Result<std::fs::ReadDir> {
         for _ in 0..3 {
             match std::fs::read_dir(process.join("fd")) {
                 Err(err) if err.kind() == ErrorKind::PermissionDenied => {}

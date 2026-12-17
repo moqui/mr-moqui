@@ -239,9 +239,22 @@ fn commit_facts(context: &crate::workspace::Context, root: &str, files: &[String
     let read = |args: &[&str]| context.git().read(&root.path, args).unwrap_or_default();
     let named = |file: &str| files.iter().any(|one| one.trim_start_matches("./") == file);
     let staged = read(&["diff", "--cached", "--name-only"]);
-    let mut args = vec!["status", "--porcelain", "--"];
+    let mut args = vec!["--"];
     args.extend(files.iter().map(String::as_str));
-    let status: Vec<String> = read(&args).lines().take(200).map(str::to_string).collect();
+    let status = context.git().status(&root.path, &args).unwrap_or_default();
+    let status: Vec<String> = status
+        .entries
+        .iter()
+        .take(200)
+        .map(|entry| {
+            let unknown = if entry.filtered {
+                " (touched; whether it is changed is not known)"
+            } else {
+                ""
+            };
+            format!("{}{} {}{unknown}", entry.index, entry.worktree, entry.path)
+        })
+        .collect();
     let mut args = vec!["diff", "HEAD", "--shortstat", "--"];
     args.extend(files.iter().map(String::as_str));
     json!({

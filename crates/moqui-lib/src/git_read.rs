@@ -110,6 +110,18 @@ pub fn isolate(command: &mut Command, dir: &Path, args: &[&str]) -> Result<()> {
     harden(command, dir, args)
 }
 
+/// The filters of `dir`'s config that a read by `git` empties ([`harden`]): a path whose `filter` attribute names one is read
+/// as it lies on the disk, so whether it differs from what is committed is not known.
+///
+/// # Errors
+///
+/// When the config cannot be read.
+pub fn emptied_filters(git: &str, dir: &Path) -> Result<Vec<String>> {
+    let keys = unrun(&Command::new(git), dir)?;
+    let name = |key: &str| Some(key.strip_prefix("filter.")?.strip_suffix(".clean")?.to_string());
+    Ok(keys.iter().filter_map(|(key, _)| name(key)).collect())
+}
+
 /// The options that keep `subcommand` from running an external diff or a textconv, and from a submodule's working tree.
 fn options(subcommand: &str) -> &'static [&'static str] {
     match subcommand {
@@ -140,6 +152,8 @@ fn unrun(command: &Command, dir: &Path) -> Result<Vec<(String, &'static str)>> {
     let out = config
         .args(["config", "-z", "--get-regexp", named])
         .current_dir(dir)
+        // by bytes: a name that is no UTF-8 fits no pattern in another locale
+        .env("LC_ALL", "C")
         .stdin(Stdio::null())
         .output()?;
     // 1 is that none is set
@@ -147,7 +161,9 @@ fn unrun(command: &Command, dir: &Path) -> Result<Vec<(String, &'static str)>> {
         let why = String::from_utf8_lossy(&out.stderr);
         return Err(Error::other(format!("git config: {}", why.trim())));
     }
-    let text = String::from_utf8_lossy(&out.stdout);
+    let text = std::str::from_utf8(&out.stdout).map_err(|_| {
+        Error::other("git config names a filter, a merge driver or its program by what is no UTF-8 text")
+    })?;
     let mut filters: BTreeMap<&str, bool> = BTreeMap::new();
     let mut keys = Vec::new();
     // an extension of Git LFS is a program of the config's too

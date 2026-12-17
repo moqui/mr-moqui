@@ -455,7 +455,7 @@ is the page.
 
 The git commands are the developer's own `git` (`dev-aide@git-command`), with its config, hooks, signing and
 credential helpers. A read (status, a diff, a file at a commit, the log, blame) runs nothing a repository names: no
-lazy fetch from a partial clone's remote, no `core.fsmonitor`, no hooks, and no filter, textconv, external diff or merge driver (Git LFS works as ever). So in a repository with a clean filter of its own a file that was touched shows as modified, with what the filter would take out, until it is staged; writes and network commands keep the
+lazy fetch from a partial clone's remote, no `core.fsmonitor`, no hooks, and no filter, textconv, external diff or merge driver (Git LFS works as ever). In a repository with a clean filter of its own, a file that the filter applies to and that nobody wrote since git did shows no change; of one that was touched it is not known (`M?` in Changes), its diff is of the file as it lies there, and it is staged or discarded whole, not by hunk; writes and network commands keep the
 repository's config. The tabs of a git root:
 
 - **Changes**: the staged and unstaged files with their diffs; Stage, Unstage and Discard by file or by hunk (the hunks

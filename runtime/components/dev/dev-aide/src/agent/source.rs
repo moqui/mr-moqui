@@ -402,9 +402,9 @@ fn git_status(context: &crate::workspace::Context, root: &crate::roots::Root, re
     }
     context
         .git()
-        .read(&root.path, &["status", "--porcelain=v2", "-z", "--", relative])
-        .map(|out| {
-            crate::git::parse_status(&out)
+        .status(&root.path, &["--", relative])
+        .map(|status| {
+            status
                 .entries
                 .first()
                 .map(|entry| entry.letter().to_string())

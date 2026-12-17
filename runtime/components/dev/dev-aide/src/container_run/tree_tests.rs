@@ -532,3 +532,47 @@ fn a_process_that_is_ending_hides_nothing() {
         "a name may hold anything"
     );
 }
+
+/// A process whose first thread ended is not over: another thread of it goes on writing a file it has taken out of its folder.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_file_that_another_thread_holds_is_found() {
+    use std::io::{BufRead, BufReader};
+    use std::os::unix::fs::MetadataExt;
+    let scratch = Scratch::new("threads");
+    // the call that ends one thread alone, by the machine's number of it
+    let script = "import ctypes, os, platform, sys, threading, time\n\
+        held = open(sys.argv[1], 'w'); os.unlink(sys.argv[1]); held.write('x' * 100000); held.flush()\n\
+        threading.Thread(target=time.sleep, args=(60,)).start()\n\
+        print('up', flush=True)\n\
+        ctypes.CDLL(None).syscall(60 if platform.machine() == 'x86_64' else 93, 0)\n";
+    let child = std::process::Command::new("python3")
+        .args(["-c", script])
+        .arg(scratch.0.join("held"))
+        .stdout(std::process::Stdio::piped())
+        .spawn();
+    let Ok(mut child) = child else {
+        eprintln!("a_file_that_another_thread_holds_is_found: no python3, not run");
+        return;
+    };
+    let mut line = String::new();
+    BufReader::new(child.stdout.take().unwrap())
+        .read_line(&mut line)
+        .unwrap();
+    let process = PathBuf::from(format!("/proc/{}", child.id()));
+    let until = Instant::now() + Duration::from_secs(5);
+    let first = || std::fs::read_to_string(process.join("stat")).unwrap_or_default();
+    while !first().contains(") Z") && Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let ended = crate::container_run::folder::ended(&first());
+    let open = crate::container_run::folder::descriptors(&process).unwrap();
+    let held = open
+        .iter()
+        .filter_map(|open| std::fs::metadata(open).ok())
+        .any(|meta| meta.is_file() && meta.nlink() == 0 && meta.len() == 100_000);
+    child.kill().unwrap();
+    child.wait().unwrap();
+    assert!(ended, "its first thread did not end, so nothing is proven");
+    assert!(held, "{open:?}");
+}
