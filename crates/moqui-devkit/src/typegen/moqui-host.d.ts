@@ -1738,7 +1738,7 @@ interface MoquiMailFacade {
     /**
      * `"pass"`, `"fail"` or null for the From address `from`. `headers` is the raw header block, or the
      * Authentication-Results values topmost first; `trusted` an authserv-id or a list. `"fail"` when any field's first
-     * DMARC result is fail; `"pass"` only from the topmost field, of a trusted authserv-id, whose first DMARC result
+     * DMARC result is fail for the From domain (its header.from that domain, or none named); `"pass"` only from the topmost field, of a trusted authserv-id, whose first DMARC result
      * passed for the From domain or whose first DKIM result passed for that very domain (strict alignment).
      */
     authVerdict(headers: string | string[] | null, from: string | null, trusted?: string | string[] | null): "pass" | "fail" | null;

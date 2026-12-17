@@ -266,7 +266,9 @@ impl FromVerdict {
 }
 
 /// The verdict on `from` (an address) of these `Authentication-Results` values, topmost first. `Fail` when any field's
-/// first DMARC result is `fail` (whoever wrote it, a failure only withholds trust). `Pass` only from the topmost field,
+/// first DMARC result is `fail` for the From domain (whoever wrote it, a failure only withholds trust): its
+/// `header.from` that domain, or none named; a failure for another domain is no verdict on this From (a mailing list
+/// that rewrites From keeps the upstream field of the author's domain). `Pass` only from the topmost field,
 /// which the receiving server wrote last, when its authserv-id is one of `trusted` (lower case) and its first DMARC
 /// result passed with `header.from` the From domain, or its first DKIM result passed with `header.d` (or the domain of
 /// `header.i`) the From domain itself: strict alignment, since a parent domain's signature is not the subdomain's and
@@ -274,13 +276,22 @@ impl FromVerdict {
 /// write one. Otherwise none.
 #[must_use]
 pub fn from_verdict(values: &[String], from: &str, trusted: &[String]) -> Option<FromVerdict> {
+    let domain = domain_of(from);
+    // a failure that names no domain, or with no From domain to compare, counts: it fails closed
+    let failed_for_from = |dmarc: &AuthResult| {
+        dmarc.result == "fail"
+            && match (dmarc.property("header.from").and_then(domain_of_name), &domain) {
+                (Some(named), Some(domain)) => named == *domain,
+                _ => true,
+            }
+    };
     if values
         .iter()
-        .any(|value| first_result(std::slice::from_ref(value), "dmarc").is_some_and(|dmarc| dmarc.result == "fail"))
+        .any(|value| first_result(std::slice::from_ref(value), "dmarc").is_some_and(|dmarc| failed_for_from(&dmarc)))
     {
         return Some(FromVerdict::Fail);
     }
-    let domain = domain_of(from)?;
+    let domain = domain?;
     let topmost = values.first()?;
     let id = authserv_id(topmost);
     if id.is_empty() || !trusted.contains(&id) {
