@@ -15,6 +15,8 @@
 //! `run#TerminalCommand` in real shells (docs/ui/Terminal.md "Driving a session"): bash with the shell integration,
 //! whose marks say where a command starts and ends, and a plain sh, which has none.
 
+#![cfg(unix)]
+
 use crate::termws::{helper_property, integrated_bash_on_path, read_messages_until, terminal_service, Page};
 use serde_json::json;
 use tungstenite::Message;

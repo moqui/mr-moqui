@@ -17,6 +17,8 @@
 //! here it says where it is tested. The tools made from rows, remote agents' and MCP servers', are in moqui-llm's
 //! `tools/remote_tests.rs`, and a worker's writes in `approval/plan_tests.rs`.
 
+#![cfg(unix)]
+
 use std::sync::Arc;
 use std::time::Duration;
 

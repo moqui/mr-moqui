@@ -16,6 +16,8 @@
 //! so one added later fails the test until it says what it does. What cannot be called here is a row of
 //! `some_acts_always_ask` in moqui-llm's `approval/auto/tests.rs`, where the rules are.
 
+#![cfg(unix)]
+
 use std::path::Path;
 use std::sync::Arc;
 
