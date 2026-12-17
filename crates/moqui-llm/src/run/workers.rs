@@ -255,6 +255,42 @@ pub(crate) fn after_pause(
     });
 }
 
+/// After the transaction in which worker run `run_id` went on from a pause for its user: its manager's stream says so
+/// (`worker.working`), as what it waited with is no card any more.
+pub(crate) fn after_resume(
+    facade: &EntityFacade,
+    factory: Option<Arc<ExecutionContextFactory>>,
+    run_id: &str,
+    parent: String,
+) {
+    let Some(factory) = factory else {
+        return;
+    };
+    let run_id = run_id.to_string();
+    once_committed(facade, "a worker's resume", move || {
+        if let Some(facade) = factory.entity() {
+            tell(
+                &factory,
+                &facade,
+                &parent,
+                "worker.working",
+                &json!({ "workerRunId": run_id }),
+            );
+        }
+    });
+}
+
+/// What the worker's run `run` does now, for the cards open on its manager's conversation: live alone, as it is the next
+/// call's in a moment. Nothing for a run that is no worker's.
+pub(crate) fn does(factory: &ExecutionContextFactory, run: &super::RunRow, line: &str) {
+    if let Some(manager_id) = &run.parent_run_id {
+        let payload = json!({"workerRunId": run.run_id, "line": line});
+        super::engine(factory)
+            .hub()
+            .push_live(manager_id, "worker.step", payload);
+    }
+}
+
 /// The conversations of a manager's workers, for the cards of their approvals and questions in its conversation.
 ///
 /// # Errors

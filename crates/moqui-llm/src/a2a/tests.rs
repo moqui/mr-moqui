@@ -801,8 +801,9 @@ fn a_workers_run_is_no_task_and_what_it_waits_for_is_on_its_managers() {
     assert_eq!((ids, &all["totalSize"]), (vec![run_id.as_str()], &json!(1)));
     let status = &all["tasks"][0]["status"];
     let link = format!(
-        "https://moqui.example.com/qapps?assist={}",
-        run_of(&bed, &run_id).conversation_id
+        "https://moqui.example.com/qapps?assist={}&assistTask={}",
+        run_of(&bed, &run_id).conversation_id,
+        tasks_of(&bed, &run_id)[0].task_id
     );
     assert_eq!(status["state"], "TASK_STATE_AUTH_REQUIRED", "{status}");
     assert_eq!(status["message"]["parts"][1]["data"]["url"], json!(link), "{status}");

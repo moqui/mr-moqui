@@ -1738,6 +1738,7 @@ impl<L: ScreenLink> Agent<L> {
                     ConfirmKind::Ask(text) => text.as_str(),
                     ConfirmKind::Leave => "leave with unsaved changes?",
                     ConfirmKind::Approval(card) => card.lines.first().map_or("approve?", String::as_str),
+                    ConfirmKind::Answer(_) => "what of a worker's answer goes on?",
                 },
                 confirm.choices().join("|"),
                 confirm.choice()

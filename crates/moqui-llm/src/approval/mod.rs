@@ -572,6 +572,12 @@ pub fn link(base_url: &str, conversation_id: &str) -> String {
     format!("{}/qapps?assist={conversation_id}", base_url.trim_end_matches('/'))
 }
 
+/// [`link`] on this server to the card of a manager's task in its conversation `conversation_id`: the page opens Assist at
+/// exactly that one, where its worker's result, approval or question waits (docs/ai/Assist.md "Workers").
+pub fn card_path(conversation_id: &str, task_id: &str) -> String {
+    format!("{}&assistTask={task_id}", link("", conversation_id))
+}
+
 /// The data part of an approval decided by link (plan 4.8): `{type: "moqui.approval", approvalId, url, expiresAt,
 /// summary, status}`, the time as RFC 3339. Never the arguments' hash.
 pub fn link_data(view: &ApprovalView, url: &str) -> Json {

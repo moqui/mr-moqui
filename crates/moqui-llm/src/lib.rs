@@ -271,6 +271,12 @@ impl LlmFacade {
                 local_only: ask.local_only,
             },
         )?;
+        if !run::wall::may_read(ask.kept_to.as_deref(), &target) {
+            return Err(Error::new(format!(
+                "the conversation these words are of keeps to another endpoint than the one of model {}",
+                target.model.id
+            )));
+        }
         let mut request = ModelRequest {
             system: ask.system.iter().filter(|text| !text.is_empty()).cloned().collect(),
             history: ask.messages.clone(),
@@ -488,6 +494,9 @@ pub struct CompleteRequest {
     pub tier: Option<Tier>,
     /// Only endpoints marked local take the call, whatever the feature's binding says.
     pub local_only: bool,
+    /// The endpoint whose conversation the words are of ([`run::wall::kept_to`]): that one or a local one takes the call,
+    /// or none does.
+    pub kept_to: Option<String>,
     pub system: Option<String>,
     pub prompt: Option<String>,
     /// Earlier messages, before the prompt.
@@ -517,6 +526,7 @@ impl Default for CompleteRequest {
             feature: None,
             tier: None,
             local_only: false,
+            kept_to: None,
             system: None,
             prompt: None,
             messages: Vec::new(),

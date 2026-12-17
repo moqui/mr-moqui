@@ -342,6 +342,8 @@ pub enum ConfirmKind {
     /// An Assist approval: its summary and "Field: current → proposed" lines; Approve, Edit in screen (when offered)
     /// or Reject.
     Approval(AssistApproval),
+    /// The answer of a worker, whole, and what its manager gets of it ([`crate::assist::workers::CHOICES`]).
+    Answer(crate::assist::workers::Answer),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -397,6 +399,7 @@ impl Confirm {
                 (false, true) => &["Approve", "Reject"],
                 (false, false) => &["Approve", "Reject", "Details"],
             },
+            ConfirmKind::Answer(_) => crate::assist::workers::CHOICES,
         }
     }
 

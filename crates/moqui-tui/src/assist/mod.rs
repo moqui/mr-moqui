@@ -29,6 +29,7 @@ pub mod plan;
 pub mod settings;
 pub mod state;
 pub mod tool;
+pub mod workers;
 
 pub use state::{Follow, Thread};
 
@@ -50,6 +51,8 @@ pub enum Card {
     Approval(usize),
     Question(usize),
     Handoff(usize),
+    /// A worker at work, or with an answer that waits ([`workers`]).
+    Worker(usize),
 }
 
 /// What an Assist menu entry does (F10 in the pane, a question's options).
@@ -67,6 +70,8 @@ pub enum Act {
     Settings,
     /// Open a conversation of the user's.
     Open(String),
+    /// Stop a worker, by its run.
+    StopWorker(String),
     /// Start a new conversation with this agent.
     PickAgent(String),
     /// Answer a question with one of its options.
@@ -353,14 +358,29 @@ impl Assist {
         }
     }
 
-    /// The cards waiting: approvals, then questions, then hand-offs.
+    /// The cards waiting: the run's approvals, then questions, then hand-offs, then each worker with its own.
     pub fn cards(&self) -> Vec<Card> {
         let thread = &self.thread;
-        (0..thread.approvals.len())
-            .map(Card::Approval)
-            .chain((0..thread.questions.len()).map(Card::Question))
-            .chain((0..thread.handoffs.len()).map(Card::Handoff))
-            .collect()
+        // of one worker, or of no worker that has a card
+        let of = |worker: Option<&workers::Task>| -> Vec<Card> {
+            let own = |run_id: &str| match worker {
+                Some(task) => task.run_id == run_id,
+                None => !thread.worker_of(run_id).is_some_and(workers::Task::is_open),
+            };
+            let approvals = thread.approvals.iter().enumerate();
+            let approvals = approvals.filter(|(_, card)| own(&card.run_id));
+            let questions = thread.questions.iter().enumerate();
+            let questions = questions.filter(|(_, card)| own(&card.run_id));
+            let approvals = approvals.map(|(at, _)| Card::Approval(at));
+            approvals.chain(questions.map(|(at, _)| Card::Question(at))).collect()
+        };
+        let mut cards: Vec<Card> = of(None);
+        cards.extend((0..thread.handoffs.len()).map(Card::Handoff));
+        for (at, task) in thread.tasks.iter().enumerate().filter(|(_, task)| task.is_open()) {
+            cards.push(Card::Worker(at));
+            cards.extend(of(Some(task)));
+        }
+        cards
     }
 
     pub fn card(&self) -> Option<Card> {
