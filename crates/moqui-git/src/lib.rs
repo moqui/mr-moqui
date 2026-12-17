@@ -1453,6 +1453,16 @@ impl GitProvider {
             {
                 continue;
             }
+            if let Some(url) = untrusted_host_remote(row) {
+                tracing::error!(
+                    repository = %id,
+                    "git fetch skipped: its remoteUrl {} is not https and was not stored by a holder of \
+                     GIT_REPOSITORY_ADMIN or the system (trustedRemoteUrl, Git.eecas.xml); such a holder saves it again",
+                    moqui_core::outbound::redacted(&url)
+                );
+                failed.push(id);
+                continue;
+            }
             match self.fetch(&id) {
                 Ok(_) => fetched.push(id),
                 Err(err) => {
@@ -2311,4 +2321,23 @@ fn repository_roots(git: &Path) -> Vec<PathBuf> {
             .map(PathBuf::from),
     );
     roots
+}
+
+/// Whether `url` is an https or http URL: a fetch over the network, whose host the outbound rules hold. Any other
+/// (file://, ssh, the scp form, a path) reaches the server's own files or runs the system ssh with its keys.
+pub(crate) fn http_url(url: &str) -> bool {
+    url.trim()
+        .split_once("://")
+        .is_some_and(|(scheme, _)| scheme.eq_ignore_ascii_case("https") || scheme.eq_ignore_ascii_case("http"))
+}
+
+/// A repository row's `remoteUrl` when it is not [`http_url`] and its `trustedRemoteUrl` is not that URL: one stored
+/// without the GitRepositoryRemoteUrl rule (Git.eecas.xml), which `fetch#AllGitRepositories` does not fetch unattended.
+fn untrusted_host_remote(row: &EntityValue) -> Option<String> {
+    let url = text(row.get("remoteUrl"))?.trim().to_string();
+    if url.is_empty() || http_url(&url) {
+        return None;
+    }
+    let trusted = text(row.get("trustedRemoteUrl"));
+    (trusted.as_deref().map(str::trim) != Some(url.as_str())).then_some(url)
 }

@@ -417,8 +417,8 @@ fn import_repository(
 /// The permission a caller with authorization on needs to fetch from a repository's own `remoteUrl` when it is not
 /// http(s) (Big-Reviews1 2.2): a `file://` URL or a path reads the server's files, and an ssh one runs the system ssh
 /// with the server's keys and configuration. The services that store a mirror's URL ask it (FileServices, WikiServices,
-/// IronStone BOSS); a URL written another way (the System app's Git Repositories screens) is fetched by another
-/// caller over the network only, and by the fetch job, whose call is the framework's.
+/// IronStone BOSS) and, for every write, the GitRepositoryRemoteUrl rule (Git.eecas.xml); this holds a row written
+/// without the rule too. The fetch job's call is the framework's: it skips such a row (`fetch_due`).
 const HOST_REMOTE_PERMISSION: &str = "GIT_REPOSITORY_ADMIN";
 
 /// Whether the caller may fetch from repository `id`'s own `remoteUrl` (for `remote_only`, only a remote repository's
@@ -442,10 +442,7 @@ fn own_remote_allowed(provider: &GitProvider, id: &str, remote_only: bool) -> Re
     else {
         return Ok(());
     };
-    let scheme = url.split_once("://").map(|(scheme, _)| scheme.to_ascii_lowercase());
-    if matches!(scheme.as_deref(), Some("https" | "http"))
-        || moqui_core::user::has_permission(HOST_REMOTE_PERMISSION).unwrap_or(false)
-    {
+    if crate::http_url(url) || moqui_core::user::has_permission(HOST_REMOTE_PERMISSION).unwrap_or(false) {
         return Ok(());
     }
     Err(format!(
