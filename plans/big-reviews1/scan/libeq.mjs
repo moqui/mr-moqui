@@ -11,9 +11,15 @@
 // call as its name, parameters and authorization; side effects (a log line, an error frame) in order. Times are read in a
 // session zone of Asia/Kolkata while JavaScript's own zone is America/Chicago, so a copy that parses local text itself
 // differs; text it does not read itself goes to a model of ec.user.timestampMillis (epoch text, yyyy-MM-dd, and ISO-8601
-// with or without an offset). "equal" means every answer, side effect and thrown error was the same: the copy can go,
-// imported under its own name (`const {textOrNull: text} = lib`). "differs" lists the first inputs that answer otherwise,
-// for reading by hand; "keeps authorization" marks a read or call the library's would make without it, never to swap.
+// with or without an offset). Each input runs in four worlds: a find's row is there, is not, or has every field empty, and
+// a call leaves errors or does not.
+//
+// When in doubt, a copy differs. "equal" means: it declares no more parameters than the library's function (every
+// parameter of which some input passes); every answer, side effect and thrown error was the same in every world; and what
+// it reads from outside itself is ec, the decimal globals, a constant, the library, or a helper of its file proved equal
+// itself (another module, or any other helper, makes it differ). Such a copy can go, imported under its own name
+// (`const {textOrNull: text} = lib`). "differs" lists the first reasons, for reading by hand; "never swap" marks a read
+// or call that keeps authorization where the library's turns it off, and a denied that throws itself (EntityLib's).
 process.env.TZ = "America/Chicago"
 import fs from "fs"
 import path from "path"
@@ -57,7 +63,8 @@ const CANDIDATES = {
     rowInEffect: ["rowInEffect"],
     enumText: ["enumText"],
     statusText: ["statusText"],
-    refused: ["refused"],
+    refused: ["refusal"],
+    refusal: ["refusal"],
     page: ["page"],
     pageList: ["pageList"],
     quantityText: ["quantityText"],
@@ -133,7 +140,17 @@ const effect = text => {
     effects.push(text.length > 240 ? text.slice(0, 240) + "…" : text)
 }
 
-// a row of a find: each field is the text of where it came from
+// The world each input runs in, once each: a find's row is there, is not, or has every field empty; a call leaves
+// errors or does not.
+const WORLDS = [
+    {name: "row", rows: "full", errors: false},
+    {name: "no row", rows: "none", errors: false},
+    {name: "empty row", rows: "empty", errors: false},
+    {name: "errors", rows: "full", errors: true}
+]
+let world = WORLDS[0]
+
+// a row of a find: each field is the text of where it came from ("" in the world of empty rows)
 const rowOf = from =>
     new Proxy(
         {},
@@ -141,7 +158,7 @@ const rowOf = from =>
             get(_, field) {
                 if (field === "getMap") return () => ({row: from})
                 if (typeof field !== "string" || field === "then" || field === "toJSON") return undefined
-                return from + "." + field
+                return world.rows === "empty" ? "" : from + "." + field
             }
         }
     )
@@ -180,15 +197,15 @@ class Find {
     }
     one() {
         effect(this.sig() + ".one")
-        return rowOf(this.sig() + ".one")
+        return world.rows === "none" ? null : rowOf(this.sig() + ".one")
     }
     list() {
         effect(this.sig() + ".list")
-        return [rowOf(this.sig() + ".list[0]")]
+        return world.rows === "none" ? [] : [rowOf(this.sig() + ".list[0]")]
     }
     count() {
         effect(this.sig() + ".count")
-        return 1
+        return world.rows === "none" ? 0 : 1
     }
 }
 for (const name of ["orderBy", "selectField", "selectFields", "limit", "offset", "forUpdate", "distinct", "ignoreCase", "having"])
@@ -259,8 +276,10 @@ function timestampMillis(value) {
     if (value == null || value === "") return null
     if (value instanceof Date) return Number.isFinite(value.getTime()) ? value.getTime() : null
     if (typeof value === "number") return Number.isFinite(value) ? value : null
-    if (value instanceof Dec) return null
-    const text = String(value).trim()
+    // what the model does not know (a decimal, a boolean, an object, text with white space around it) answers a value of
+    // its own, so a copy that passes it where the library passes something else differs
+    if (typeof value !== "string" || value !== value.trim()) return "timestampMillis(" + shown(value) + ")"
+    const text = value
     if (/^-?\d+$/.test(text)) return Number(text)
     const match = /^(\d{4})-(\d{2})-(\d{2})(?:[ T](\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,3}))?)?)?(Z|[+-]\d{2}:?\d{2})?$/.exec(text)
     if (!match) return null
@@ -391,14 +410,20 @@ function makeEc() {
         ),
         message: new Proxy(
             {
-                hasError: () => false,
-                getErrorsString: () => "",
+                hasError: () => world.errors,
+                getErrorsString: () => (world.errors ? "SPEC_ERROR: the call failed" : ""),
                 errorMark: kind => ({moquiRefusal: true, ...(kind ? {moquiErrorKind: kind} : {})})
             },
             {get: (target, key) => (key in target ? target[key] : message[key])}
         ),
         resource: new Proxy(
-            {script: location => loadModule(String(location))},
+            {
+                script: location => {
+                    // a copy that loads a module calls more than the library's own calls
+                    accessed?.push({name: "ec.resource.script", def: null})
+                    return loadModule(String(location))
+                }
+            },
             {get: (target, key) => (key in target ? target[key] : recorder("ec.resource")[key])}
         )
     }
@@ -439,7 +464,13 @@ function run(fn, args) {
     try {
         answer = shown(fn(...args))
     } catch (error) {
-        answer = "THROW " + (error instanceof Error ? error.message.slice(0, 60) : shown(error))
+        // the error's marks too: a refusal and a fault are different answers
+        const marks = error instanceof Error ? ["reason", "moquiRefusal", "moquiErrorKind"].filter(key => error[key] != null) : []
+        answer =
+            "THROW " +
+            (error instanceof Error
+                ? error.message.slice(0, 60) + marks.map(key => "," + key + "=" + error[key]).join("")
+                : shown(error))
     }
     return effects.length ? answer + " | " + effects.join("; ") : answer
 }
@@ -471,7 +502,11 @@ const VALUES = {
     bad: "xyz",
     neg: "-5",
     dec: new Dec("1.50"),
-    date: D
+    date: D,
+    inner: " a  b ",
+    tab: "\t",
+    tabbed: "\ta\t",
+    invalidDate: new Date(NaN)
 }
 const single = Object.fromEntries(Object.entries(VALUES).map(([name, value]) => [name, [value]]))
 const at = offset => String(NOW + offset)
@@ -491,10 +526,15 @@ const INPUTS = {
     find: {map: ["app.Thing", {thingId: "T1"}], none: ["app.Thing"]},
     one: {map: ["app.Thing", {thingId: "T1"}]},
     rows: {map: ["app.Thing", {typeId: "X"}], none: ["app.Thing"]},
-    rowsIn: {two: ["app.Thing", "thingId", ["T1", "T2"]], none: ["app.Thing", "thingId", []]},
+    rowsIn: {
+        two: ["app.Thing", "thingId", ["T1", "T2"]],
+        repeated: ["app.Thing", "thingId", ["T1", "T2", "T1", "T3"]],
+        conditions: ["app.Thing", "thingId", ["T1", "T2", "T3"], {typeId: "X"}],
+        none: ["app.Thing", "thingId", []]
+    },
     oneWith: {match: ["app.Thing", {thingId: "T1"}, {ownerId: "O1"}]},
     map: {null: [null], plain: [{a: 1}], row: [rowOf("row")]},
-    pick: {row: [{a: 1, b: null, c: 3}, ["a", "b", "d"]]},
+    pick: {row: [{a: 1, b: null, c: 3}, ["a", "b", "d"]], blanks: [{a: "", b: undefined, c: 0}, ["a", "b", "c", "d"]]},
     active: {
         open: [{fromDate: null, thruDate: null}],
         started: [{fromDate: at(-1000), thruDate: null}],
@@ -504,13 +544,24 @@ const INPUTS = {
         badRow: [{fromDate: "xyz"}],
         badDate: [{fromDate: null}, "xyz"]
     },
-    rowInEffect: {latest: [effective], none: [[effective[2], effective[3]]]},
-    refused: {two: ["CODE", "Reason"], extra: ["CODE", "Reason", {rowCount: 0}], nullExtra: ["CODE", "Reason", null]},
+    rowInEffect: {
+        latest: [effective],
+        none: [[effective[2], effective[3]]],
+        ranked: [effective, at(0), row => (row.id === "b" ? 1 : 0)],
+        atDate: [effective, at(2000), () => 0]
+    },
+    refusal: {two: ["CODE", "Reason"], extra: ["CODE", "Reason", {rowCount: 0}], nullExtra: ["CODE", "Reason", null]},
     page: {
         second: [new Find("app.Thing"), {pageSize: 10, pageIndex: 1}, "items", 45],
-        defaults: [new Find("app.Thing"), {}, "records", 5]
+        defaults: [new Find("app.Thing"), {}, "records", 5],
+        options: [new Find("app.Thing"), {pageNoLimit: "true"}, "items", 45, {pageSize: 25, noLimitCap: 40}],
+        pageSize: [new Find("app.Thing"), {}, "items", 45, {pageSize: 25}]
     },
-    pageList: {last: [list45, {pageSize: 10, pageIndex: 9}, "items"], defaults: [list45, {}, "items"]},
+    pageList: {
+        last: [list45, {pageSize: 10, pageIndex: 9}, "items"],
+        defaults: [list45, {}, "items"],
+        options: [list45, {}, "items", {pageSize: 25, pageIndex: 1}]
+    },
     denied: {text: ["PERMISSION_DENIED: X is required"]},
     reasonCode: {
         null: [null],
@@ -561,7 +612,7 @@ const INPUT_OF = {
     pick: "pick",
     active: "active",
     rowInEffect: "rowInEffect",
-    refused: "refused",
+    refusal: "refusal",
     page: "page",
     pageList: "pageList",
     denied: "denied",
@@ -756,12 +807,22 @@ function definitions(file, text, xml) {
 // ----- evaluation: a definition with the names it uses bound to its file's definitions -----
 const memo = new Map()
 const evaluating = new Set()
+// the names a copy's runs read from outside it, each with the definition it was (none for a host name or a free one)
+let accessed = null
 function resolve(file, name, offset) {
-    if (name in HOST) return HOST[name]
+    if (name in HOST) {
+        accessed?.push({name, def: null})
+        return HOST[name]
+    }
     const defs = file.defs.filter(def => def.name === name)
-    if (!defs.length) return recorder("free:" + name)
+    if (!defs.length) {
+        accessed?.push({name, def: null})
+        return recorder("free:" + name)
+    }
     const before = defs.filter(def => def.offset < offset)
-    return evaluate(file, before.length ? before[before.length - 1] : defs[0])
+    const def = before.length ? before[before.length - 1] : defs[0]
+    accessed?.push({name, def})
+    return evaluate(file, def)
 }
 function scopeOf(file, offset) {
     return new Proxy(
@@ -877,6 +938,112 @@ const libraryFiles = ["ScriptLib.js", "Refusals.js"].map(name =>
 const files = []
 walk(ROOT, files, new Set())
 files.sort()
+// how many parameters a function's source declares
+function parameterCount(source) {
+    let text = String(source)
+        .trim()
+        .replace(/^async\s+/, "")
+    let list
+    if (/^function\b/.test(text)) {
+        const open = text.indexOf("(")
+        list = text.slice(open + 1, scanTo(text, open + 1, ")"))
+    } else if (text.startsWith("(")) list = text.slice(1, scanTo(text, 1, ")"))
+    else return /^[A-Za-z_$][\w$]*\s*=>/.test(text) ? 1 : -1
+    let count = 0
+    for (let at = 0; at < list.length; ) {
+        const end = expressionEnd(list, at)
+        if (list.slice(at, end).trim()) count++
+        at = end + 1
+    }
+    return count
+}
+// the library's functions: each one's parameters, and an input that passes all of them
+const libraryParameters = {}
+for (const [name, fn] of Object.entries(library)) {
+    if (typeof fn !== "function") continue
+    libraryParameters[name] = parameterCount(fn.toString())
+    const inputs = Object.values(INPUTS[INPUT_OF[name] || "single"])
+    if (!inputs.some(args => args.length === libraryParameters[name]))
+        throw new Error(`no input passes all ${libraryParameters[name]} parameters of ${name}`)
+}
+// host names a copy may read: the library's own (ec, the decimal globals)
+const ALLOWED_HOST = new Set(["ec", "toDecimal", "toNumber", "basicConvert"])
+
+// The verdict on a definition: equal to a library function (every input in every world answers the same, it declares no
+// more parameters, and what it reads from outside is a host name the library uses, a constant, or a copy proved equal
+// itself), or the reasons it differs. When in doubt, it differs.
+const verdicts = new Map()
+function judge(file, def) {
+    const key = def.file + "@" + def.offset + ":" + def.name
+    if (verdicts.has(key)) return verdicts.get(key)
+    verdicts.set(key, {result: "differs", candidate: null, detail: "depends on itself"})
+    const candidates = Object.hasOwn(CANDIDATES, def.name) ? CANDIDATES[def.name] : null
+    const local = evaluate(file, def)
+    let verdict
+    if (!candidates || def.kind === "take") verdict = {result: "differs", candidate: null, detail: "not a library function"}
+    else if (typeof local !== "function" || local.__trace) verdict = {result: "unparsed", candidate: candidates[0], detail: ""}
+    else {
+        let best = null
+        const declared = parameterCount(def.code)
+        for (const candidate of candidates) {
+            const differences = []
+            const notes = new Set()
+            if (declared < 0 || declared > libraryParameters[candidate])
+                differences.push(
+                    `takes ${declared < 0 ? "unread" : declared} parameters, the library's ${libraryParameters[candidate]}`
+                )
+            const saved = accessed
+            accessed = []
+            for (const each of WORLDS) {
+                world = each
+                for (const [input, args] of Object.entries(INPUTS[INPUT_OF[candidate] || "single"])) {
+                    const mine = run(local, args)
+                    const theirs = run(library[candidate], args)
+                    if (mine === theirs) continue
+                    differences.push(`${input} (${each.name}): ${mine.slice(0, 80)} ≠ ${theirs.slice(0, 80)}`)
+                    if (/(find|service)\(/.test(mine) && !/authz off/.test(mine) && /authz off/.test(theirs))
+                        notes.add("keeps authorization: never swap")
+                    if (candidate === "denied" && mine.startsWith("THROW") && !theirs.startsWith("THROW"))
+                        notes.add("throws where the library's gives the error to throw (EntityLib style): never swap")
+                }
+            }
+            world = WORLDS[0]
+            const reads = accessed
+            accessed = saved
+            for (const {name, def: used} of reads) {
+                if (!used) {
+                    if (!ALLOWED_HOST.has(name)) differences.push(`reads ${name}, which the library does not`)
+                    continue
+                }
+                if (used === def) continue
+                const value = evaluate(file, used)
+                if (value === null || ["string", "number", "boolean", "undefined"].includes(typeof value)) continue
+                // the library itself, or one of its functions (after the sweep has swapped a file's helper)
+                if (value === library || Object.values(library).includes(value)) continue
+                const dependency = judge(file, used)
+                if (dependency.result !== "equal") differences.push(`calls its file's ${name}, not a proved copy`)
+            }
+            const unique = [...new Set(differences)]
+            if (!best || unique.length < best.differences.length) best = {candidate, differences: unique, notes: [...notes]}
+            if (!unique.length) break
+        }
+        if (!best.differences.length)
+            verdict = {
+                result: "equal",
+                candidate: best.candidate,
+                alias: best.candidate === def.name ? `{${def.name}}` : `{${best.candidate}: ${def.name}}`
+            }
+        else {
+            const detail = best.notes
+                .concat(`${best.differences.length} differ; ` + best.differences.slice(0, 2).join(" ‖ "))
+                .join("; ")
+            verdict = {result: "differs", candidate: best.candidate, detail: detail.replace(/[\t\n]/g, " ")}
+        }
+    }
+    verdicts.set(key, verdict)
+    return verdict
+}
+
 const rows = []
 for (const full of files) {
     if (libraryFiles.includes(path.resolve(full))) continue
@@ -888,38 +1055,15 @@ for (const full of files) {
     for (const def of file.defs) {
         const candidates = Object.hasOwn(CANDIDATES, def.name) ? CANDIDATES[def.name] : null
         if (!candidates || def.kind === "take") continue
-        const local = evaluate(file, def)
         const where = `${site}:${def.line}`
         const scope = def.depth === 0 ? "top" : "nested"
-        if (typeof local !== "function" || local.__trace) {
+        const verdict = judge(file, def)
+        if (verdict.result === "unparsed") {
             if (def.kind === "function" || /^(async\s+)?(function\b|[A-Za-z_$][\w$]*\s*=>|\([^()]*\)\s*=>)/.test(def.code))
                 rows.push(["unparsed", where, def.name, candidates[0], "", scope, ""])
             continue
         }
-        let best = null
-        for (const candidate of candidates) {
-            const inputs = INPUTS[INPUT_OF[candidate] || "single"]
-            const differences = []
-            let keepsAuthz = false
-            for (const [input, args] of Object.entries(inputs)) {
-                const mine = run(local, args)
-                const theirs = run(library[candidate], args)
-                if (mine === theirs) continue
-                differences.push(`${input}: ${mine.slice(0, 80)} ≠ ${theirs.slice(0, 80)}`)
-                if (/(find|service)\(/.test(mine) && !/authz off/.test(mine) && /authz off/.test(theirs)) keepsAuthz = true
-            }
-            if (!best || differences.length < best.differences.length) best = {candidate, differences, keepsAuthz}
-            if (!differences.length) break
-        }
-        const alias = best.candidate === def.name ? `{${def.name}}` : `{${best.candidate}: ${def.name}}`
-        if (!best.differences.length) rows.push(["equal", where, def.name, best.candidate, alias, scope, ""])
-        else {
-            const notes = best.keepsAuthz ? ["keeps authorization: never swap"] : []
-            const detail = notes
-                .concat(`${best.differences.length} differ; ` + best.differences.slice(0, 2).join(" ‖ "))
-                .join("; ")
-            rows.push(["differs", where, def.name, best.candidate, "", scope, detail.replace(/[\t\n]/g, " ")])
-        }
+        rows.push([verdict.result, where, def.name, verdict.candidate, verdict.alias || "", scope, verdict.detail || ""])
     }
 }
 
@@ -936,6 +1080,8 @@ const header = [
     `# ${files.length} files read; ${rows.length} copies: ${total.equal} equal, ${total.differs} differ, ${total.unparsed} not run.`,
     "# equal: the copy can go, imported as `const <import> = lib` (its file's other names unchanged). differs: read by hand.",
     "# scope: top (the file's or script's top level) or nested (inside a function: the import goes there or at the top).",
+    "# A copy that calls its file's helper or another module differs; once the sweep swaps that helper for the library's,",
+    "# a run on the new tree can prove it.",
     "result\tsite\tlocal\tlibrary\timport\tscope\tdetail"
 ]
 fs.writeFileSync(OUT, header.concat(rows.map(row => row.join("\t"))).join("\n") + "\n")
