@@ -83,8 +83,9 @@ along with this software (see the LICENSE.md file). If not, see
     </service>
     <service verb="get" noun="AgentContainer" type="rust" location="dev_aide::container_run::get_agent_container" allow-remote="false" read-only="true">
         <description>Whether an agent's specs and commands run in a container here (the dev-aide conf's agent-container,
-            agent-image and agent-run-* limits; src/container_run/agent.rs): available with the engine and whether the image has
-            a Chromium for browser specs (browser), or the reason they do not and what to do. With check true the image is
+            agent-image, agent-run-* and agent-build-* limits; src/container_run/agent.rs): available with the engine, whether the
+            image has a Chromium for browser specs (browser) and the version of its Rust for builds (rust, with buildReason when
+            nothing is built), or the reason they do not and what to do. With check true the image is
             asked now, in a container of it: the server's moqui must start there. Without, it answers what the last
             check or run learned.</description>
         <in-parameters><parameter name="check" type="Boolean"/></in-parameters>
@@ -93,15 +94,22 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="engine"/>
             <parameter name="image"/>
             <parameter name="browser" type="Boolean"/>
+            <parameter name="rust"/>
+            <parameter name="buildReason"/>
             <parameter name="reason"/>
             <parameter name="limits" type="Map"/>
+            <parameter name="buildLimits" type="Map"/>
+            <parameter name="buildMemoryMb" type="Long"><description>What a build would have of memory now: the setting, or
+                what this machine can give when that is less</description></parameter>
+            <parameter name="buildJobs" type="Long"/>
         </out-parameters>
     </service>
     <service verb="sweep" noun="ContainerRuns" type="rust" location="dev_aide::container_run::sweep_container_runs" authenticate="false" allow-remote="false" outside-effect="process">
         <description>Remove what container runs left behind on this machine (the job sweep_DevAideContainerRuns_frequent):
             the containers of agents' runs this server made and follows no more, as after it was killed, those of Run locally
-            that ended a day ago, and the folders and executables their runs worked on; and the kept spec runs (DevAideSpecRun)
-            older than 30 days.</description>
+            that ended a day ago, and the folders and executables their runs worked on; the build slots (the volumes agents'
+            builds have as target) that take more than agent-build-target-mb, were not built in for 14 days or are more than
+            agent-build-slots, and those of a server whose runtime was deleted; and the kept spec runs (DevAideSpecRun) older than 30 days.</description>
         <out-parameters><parameter name="removedCount" type="Integer"/></out-parameters>
     </service>
     <service verb="stop" noun="LocalRun" type="rust" location="dev_aide::local_run::stop_local_run" allow-remote="false" outside-effect="process">

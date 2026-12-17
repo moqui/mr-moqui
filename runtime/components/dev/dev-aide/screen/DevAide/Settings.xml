@@ -214,6 +214,10 @@ along with this software (see the LICENSE.md file). If not, see
             <label type="p" text="${agentContainer.available
                 ? 'On, with ' + agentContainer.engine + ': ' + agentContainer.image + (agentContainer.browser ? ', browser specs too' : ', without a Chromium for browser specs')
                 : 'Not now. ' + (agentContainer.reason || '')}"/>
+            <label type="p" condition="agentContainer.available" text="${agentContainer.rust
+                ? 'An agent may build Rust there too, with Rust ' + agentContainer.rust + '. On this machine a build has '
+                    + agentContainer.buildMemoryMb + ' MB of memory now and ' + agentContainer.buildJobs + ' jobs of cargo.'
+                : 'No Rust is built there. ' + (agentContainer.buildReason || '') + '.'}"/>
             <link url="checkAgentContainer" text="Check the image" link-type="hidden-form"/>
         </box-body></container-box>
 

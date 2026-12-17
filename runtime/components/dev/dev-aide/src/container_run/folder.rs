@@ -55,6 +55,16 @@ pub(super) enum Size {
     Late,
 }
 
+/// What tells that a file, folder or link is as it was left: a program may set the time it was modified, and not the time it
+/// was changed in any way, as by another text, a new name or that time itself.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Left {
+    pub inode: u64,
+    /// Seconds and nanoseconds.
+    pub changed: (i64, i64),
+    pub modified: (i64, i64),
+}
+
 #[cfg(unix)]
 pub(super) use unix::*;
 
@@ -126,6 +136,17 @@ mod unix {
         /// What tells a file with more names than one from another; `None` for one with a single name.
         pub(in super::super) fn shared(&self) -> Option<u64> {
             (self.is_file() && self.stat.st_nlink > 1).then_some(self.stat.st_ino)
+        }
+
+        /// [`Left`] of it now.
+        #[allow(clippy::unnecessary_cast)] // another width on another system
+        pub(in super::super) fn left(&self) -> super::Left {
+            let stat = &self.stat;
+            super::Left {
+                inode: stat.st_ino as u64,
+                changed: (stat.st_ctime as i64, stat.st_ctime_nsec as i64),
+                modified: (stat.st_mtime as i64, stat.st_mtime_nsec as i64),
+            }
         }
 
         /// The file itself, when it still is one.
@@ -278,6 +299,13 @@ mod unix {
     pub(in super::super) fn free_bytes(dir: &Path) -> Option<u64> {
         let room = rustix::fs::statvfs(dir).ok()?;
         Some(room.f_bavail.saturating_mul(room.f_frsize))
+    }
+
+    /// How many files more may be made where `dir` is, and how many there may be in all; `None` where that has no limit.
+    #[allow(clippy::unnecessary_cast, clippy::useless_conversion)] // another width on another system
+    pub(in super::super) fn free_files(dir: &Path) -> Option<(u64, u64)> {
+        let room = rustix::fs::statvfs(dir).ok()?;
+        (room.f_files > 0).then_some((room.f_favail as u64, room.f_files as u64))
     }
 
     /// The bytes of the files on `dir`'s disk that the processes of container `id` hold open and have taken out of their
@@ -610,6 +638,20 @@ mod other {
             None
         }
 
+        pub(in super::super) fn left(&self) -> super::Left {
+            let nanos = self.meta.modified().ok().and_then(|time| {
+                let since = time.duration_since(std::time::UNIX_EPOCH).ok()?;
+                i64::try_from(since.as_secs())
+                    .ok()
+                    .map(|secs| (secs, i64::from(since.subsec_nanos())))
+            });
+            super::Left {
+                inode: 0,
+                changed: nanos.unwrap_or_default(),
+                modified: nanos.unwrap_or_default(),
+            }
+        }
+
         pub(in super::super) fn open(&self) -> Option<File> {
             File::open(self.at).ok()
         }
@@ -683,6 +725,10 @@ mod other {
     }
 
     pub(in super::super) fn free_bytes(_dir: &Path) -> Option<u64> {
+        None
+    }
+
+    pub(in super::super) fn free_files(_dir: &Path) -> Option<(u64, u64)> {
         None
     }
 

@@ -12,9 +12,10 @@
 #   podman/build.sh --only-build-image   the moqui-build image and not the server's
 #   podman/build.sh --chromium --java    with --build-image: Chromium (PDF, the browser tests) and a Java runtime
 #                                        (OpenSearch, which ./moq opensearch-download gets) in moqui-build
-#   podman/build.sh --agent-image [--chromium] [--engine docker]   only localhost/moqui-agent:latest, the image the Dev
-#                                   AIDE runs an agent's specs and commands in (Containerfile.agent), on this host's own
-#                                   release, with Chromium for the browser specs; it holds no moqui, so nothing is built
+#   podman/build.sh --agent-image [--chromium] [--rust] [--engine docker]   only localhost/moqui-agent:latest, the image
+#                                   the Dev AIDE runs an agent's specs and commands in (Containerfile.agent), on this
+#                                   host's own release, with Chromium for the browser specs and with the Rust toolchain
+#                                   for an agent's builds; it holds no moqui, so nothing is built
 #   podman/build.sh ... --engine podman|docker   the engine that builds and keeps the image
 # With no podman on PATH, docker is used.
 set -euo pipefail
@@ -27,6 +28,7 @@ build_image=0
 chromium=0
 java=0
 agent_image=0
+rust=0
 engine=
 while [ $# -gt 0 ]; do
     arg=$1
@@ -39,6 +41,7 @@ while [ $# -gt 0 ]; do
         --chromium) chromium=1 ;;
         --java) java=1 ;;
         --agent-image) agent_image=1 ;;
+        --rust) rust=1 ;;
         --engine)
             engine=${1:-}
             case "$engine" in podman | docker) shift ;; *) echo "--engine is podman or docker" >&2; exit 1 ;; esac
@@ -46,7 +49,7 @@ while [ $# -gt 0 ]; do
         *)
             echo "Unknown argument: $arg" >&2
             echo "Usage: podman/build.sh [--nobuild | --in-build-image] [--build-image | --only-build-image] [--chromium] [--java] [--engine podman|docker]" >&2
-            echo "       podman/build.sh --agent-image [--chromium] [--engine podman|docker]" >&2
+            echo "       podman/build.sh --agent-image [--chromium] [--rust] [--engine podman|docker]" >&2
             exit 1
             ;;
     esac
@@ -96,7 +99,18 @@ if [ "$agent_image" -eq 1 ]; then
     esac
     stage=$(mktemp -d)
     trap 'rm -rf "$stage"' EXIT
-    mkdir "$stage/chromium"
+    mkdir "$stage/chromium" "$stage/theseus"
+    rust_version=
+    if [ "$rust" -eq 1 ]; then
+        rust_version=$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' "$root/rust-toolchain.toml")
+        [ -n "$rust_version" ] || { echo "rust-toolchain.toml names no channel" >&2; exit 1; }
+        # where crates/moqui-drivers/build.rs looks for it, by the version .cargo/config.toml pins
+        pg_version=$(sed -n 's/^POSTGRESQL_VERSION *=.*"=\([0-9.]*\)".*/\1/p' "$root/.cargo/config.toml")
+        pg_archive=postgresql-$pg_version-$(uname -m)-unknown-linux-gnu.tar.gz
+        "$root/scripts/pg-payload.sh" strip "$(uname -m)-unknown-linux-gnu"
+        mkdir "$stage/theseus/postgresql"
+        cp "$HOME/.theseus/postgresql/$pg_archive" "$stage/theseus/postgresql/"
+    fi
     with_chromium=0
     chromium_at=
     if [ "$chromium" -eq 1 ]; then
@@ -121,8 +135,9 @@ if [ "$agent_image" -eq 1 ]; then
         esac
     fi
     "$engine" build "${format[@]}" -f "$root/podman/Containerfile.agent" --build-arg "BASE=$base" \
-        --build-arg "WITH_CHROMIUM=$with_chromium" --build-arg "CHROMIUM=$chromium_at" -t localhost/moqui-agent:latest "$stage"
-    echo "Built localhost/moqui-agent:latest on $base with $engine"
+        --build-arg "WITH_CHROMIUM=$with_chromium" --build-arg "CHROMIUM=$chromium_at" \
+        --build-arg "RUST_VERSION=$rust_version" -t localhost/moqui-agent:latest "$stage"
+    echo "Built localhost/moqui-agent:latest on $base with $engine${rust_version:+, with Rust $rust_version}"
     exit 0
 fi
 binary=$root/target/release/moqui

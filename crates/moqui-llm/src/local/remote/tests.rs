@@ -121,9 +121,14 @@ fn until(what: &str, mut done: impl FnMut() -> bool) {
 #[test]
 fn an_idle_helper_is_stopped_and_started_again_at_the_next_need() {
     let scratch = Scratch::new("idle");
+    // the model stays loaded once its session is let go (at 0 minutes it is unloaded then)
+    let config = EngineConfig {
+        idle_unload_minutes: 15,
+        ..scratch.config()
+    };
     let engine = RemoteEngine::with_spawn(
-        scratch.config(),
-        scratch.conf("auto", Some(Duration::from_millis(300))),
+        config,
+        scratch.conf("auto", Some(Duration::from_secs(1))),
         in_process(EngineHooks::default()),
     );
     assert!(!engine.helper().1, "not started at boot");

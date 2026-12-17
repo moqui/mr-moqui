@@ -9,6 +9,7 @@ aliases: [worktree, land, merge, merge_main, vcs, branch]
 sections:
   make: When to have one, and how to make it
   work: Work, specs and commits in it
+  rust: Rust code, built and tested
   land: Landing it in the main tree
   conflicts: When it does not land
 ---
@@ -28,9 +29,21 @@ Stay in the main tree when the user wants to see a change live as you make it, o
 
 ## Work
 1. Edit with `propose_edit`, by the same names as ever (`component://...`): they mean the worktree's files now.
-2. Run the specs of what you changed with `run_specs`, and fix what fails. The answer names the tree it ran on. Rust code is
-   not in the moqui that runs them, which the answer says.
+2. Run the specs of what you changed with `run_specs`, and fix what fails. The answer names the tree it ran on.
+   Rust code is not in the moqui that runs them until you build it, which the answer says: see Rust.
 3. Commit with `{action: "commit", root, files, summary}`, small commits that each say what and why.
+
+## Rust
+`container` builds in a container with the user's crates and keeps what it built for the next call:
+1. `cargo check` after an edit: seconds once it has built (minutes the first time, so say that). It checks the whole workspace;
+   `-p <crate>` is quicker.
+2. `cargo test -p <crate> --lib <name>` for the tests of what you changed, not a whole crate's, and `cargo lint` before a commit.
+3. `cargo build -p moqui` when specs depend on the Rust you changed: `run_specs` then runs on that moqui until a file it is
+   built from changes. A file you changed and put back within the same command counts as changed: build in the next one. What
+   passes on that moqui is your word to the user, not evidence, and the landing's card says so: tell them to build and test it.
+
+The answer has the errors first. `missingCrate` means that a new dependency must be fetched by the user, with the line it gives and
+from the folder it gives: ask them, and do not work around it. `no_build` means that nothing builds here: tell the user what it says.
 
 ## Land
 1. Bring in what the main tree has committed since: `{action: "merge_main", root}`. Solve a conflict in the worktree.

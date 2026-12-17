@@ -21,6 +21,7 @@
 
 mod act_place;
 pub mod artifact;
+mod builds;
 pub mod check;
 pub mod container;
 mod container_files;
