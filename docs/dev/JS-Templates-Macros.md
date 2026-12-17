@@ -142,7 +142,7 @@ rendered, and `html` and `qvt` write a placeholder, `xml` a comment, the other m
 | `section`, `section-iterate` | `sri.renderSection(name)` |
 | `subscreens-active`, `subscreens-panel` | `sri.renderSubscreen()` |
 | `include-screen` | `sri.renderIncludeScreen(location, shareScope)` |
-| `render-mode`, `text` | The text for this mode ([below](#per-mode-text-and-files)) |
+| `render-mode`, `text` | The text for this mode ([below](#per-mode-text-and-files)). `S.anyMacros(mode, fieldValue)` with a `fieldValue(node)` (csv and text pass one) writes a field's value for a `render-mode` in a field with no text for the mode |
 | `render-dynamic-form` | `sri.renderDynamicForm(name)` |
 | `form-list-user-columns` | The form with the user's columns, else the form as defined |
 | `subscreens-menu` | Nothing |
@@ -359,7 +359,9 @@ A screen gives a mode its own output with a `text` element, usually inside `rend
 
 - **`type`** is a mode or a comma list of modes. In a `render-mode`, the last text whose type names the mode wins,
   else the last with no type or `any`. An `html` render of a screen whose widgets are only `render-mode` elements
-  falls back to its `html-print` HTML text.
+  falls back to its `html-print` HTML text. In `csv` and `text`, a `render-mode` in a field with no text for the mode
+  writes the field's value, as `xlsx` does: a status chip with only `qvt` and `html` texts exports its field
+  (`statusText`) rather than an empty cell.
 - **`location`** names a file, rendered by its extension's renderer; inline text is a trusted template
   ([JS-Fancy-Templates](JS-Fancy-Templates.md#where-templates-are-used)). `template="false"` writes either as it is.
 - **`no-boundary-comment="true"`** leaves out the BEGIN and END comments that `boundary-comments` adds.

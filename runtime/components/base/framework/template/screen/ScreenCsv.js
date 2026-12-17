@@ -142,7 +142,7 @@ const $sep = () => { if ($hasPrev) sri.write(","); else $hasPrev = true; };
         return attr(node, "condition") ? `if (${attr(node, "condition")}) {\n${body}}\n` : body;
     });
 
-    const macros = Object.assign({}, noops(S.allElements), S.anyMacros(MODE), {
+    const macros = Object.assign({}, noops(S.allElements), S.anyMacros(MODE, (node) => csv(`sri.getFieldValueString(${nodeLit(node, false)})`)), {
         "report-panel": reportWidget,
         "report-dashboard": reportWidget,
         "report-embed": reportWidget,

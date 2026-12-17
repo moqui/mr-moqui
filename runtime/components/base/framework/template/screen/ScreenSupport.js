@@ -638,7 +638,10 @@
     const { renderModeTypeMatches, chooseRenderModeText, exprEnd } = renderModeHelpers();
 
     // The macros every mode shares: include-screen, render-mode, text and the subscreen and section calls.
-    const anyMacros = (mode) => {
+    // fieldValue, for a mode that writes a field's value as text (csv, text), gives the statements that write the value of
+    // the field a render-mode is a widget of: a render-mode in a field with no text for the mode writes that, so an
+    // html-only status chip exports its value rather than an empty cell.
+    const anyMacros = (mode, fieldValue) => {
         // A text type list names the mode; xsl-fo is the older name of html-print.
         const typeMatches = (type) => renderModeTypeMatches(type, mode);
         // A qvt page is a Vue template: its encoder writes an opening brace as a character reference too (ScreenQvt.js, t).
@@ -648,7 +651,9 @@
                 `sri.renderIncludeScreen(${jsString(attr(node, "location"))}, ${jsString(attr(node, "share-scope"))});`),
             "render-mode": stmt((node) => {
                 const chosen = chooseRenderModeText(node, mode);
-                return chosen ? textCode(chosen) : "";
+                if (chosen) return textCode(chosen);
+                const inField = !!node.parent && ["default-field", "conditional-field"].includes(node.parent.name);
+                return fieldValue && inField ? fieldValue(node) : "";
             }),
             "text": stmt((node) => {
                 const type = attr(node, "type");

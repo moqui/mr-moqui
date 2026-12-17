@@ -177,6 +177,21 @@ fn a_form_list_in_csv_and_xml_and_a_form_single_in_neither() {
     );
 }
 
+/// A render-mode in a field with no text for the mode writes the field's value in csv and text (a status chip with only an
+/// html text exported an empty Status column), guarded as any cell; one with a text for the mode writes that text.
+#[test]
+fn a_render_mode_cell_with_no_text_for_the_mode_writes_the_field_value() {
+    let context = ExecutionContextFactory::test_context();
+    assert_eq!(
+        body(context.factory(), "/RenderModeCells.csv", &[]),
+        "\u{FEFF}Status,Code\nApproved,code-A\n'=1+1,code-B\n"
+    );
+    let text = body(context.factory(), "/RenderModeCells.text", &[]);
+    assert!(text.contains("Approved") && text.contains("=1+1"), "{text}");
+    assert!(text.contains("text-A") && text.contains("text-B"), "{text}");
+    assert!(!text.contains("html"), "{text}");
+}
+
 #[cfg(feature = "xlsx")]
 #[test]
 fn a_form_list_in_xlsx_is_a_sheet_with_typed_cells() {
