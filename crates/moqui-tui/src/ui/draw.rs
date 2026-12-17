@@ -783,7 +783,7 @@ pub fn draw_piece(paint: &mut Painter, session: &Session, piece: &Piece, x: u16,
             draw_inline(paint, session, items, x, y);
         }
         Piece::Text(text) => {
-            let look = text_look(&text.style);
+            let look = toned_look(&text.style, &text.tone);
             for (at, line) in text.lines.iter().enumerate() {
                 let line = if text.style == "image" {
                     format!("{} {line}", paint.theme.glyph(Glyph::Image))
@@ -863,6 +863,16 @@ pub fn draw_piece(paint: &mut Painter, session: &Session, piece: &Piece, x: u16,
             );
         }
     }
+}
+
+/// A text's look with its tone (`Node::Text`'s, a status-chip's color): the style's look in the tone's role, so a strong
+/// chip keeps its weight; with no tone, or one the theme has no role for, the style's look.
+fn toned_look(style: &str, tone: &str) -> Look {
+    let mut look = text_look(style);
+    if let Some(role) = Role::of_tone(tone) {
+        look.role = Some(role);
+    }
+    look
 }
 
 fn text_look(style: &str) -> Look {
@@ -979,7 +989,7 @@ fn draw_form_line(paint: &mut Painter, session: &Session, line: &FormLine, x: u1
                     x,
                     y + at,
                     row,
-                    text_look(&text.style),
+                    toned_look(&text.style, &text.tone),
                     usize::from(paint.right.saturating_sub(x)),
                 );
             }
@@ -1977,7 +1987,8 @@ fn cell_part(paint: &Painter, session: &Session, part: &Cell) -> (String, Look) 
             let number = session.link_number(id).map(|n| format!("[{n}]")).unwrap_or_default();
             (format!("{number}{text}"), Look::role(Role::Primary).underline())
         }
-        Node::Text { text, .. } => (text.clone(), text_look),
+        // a cell's text is plain whatever its style, in its tone when it has one (a status-chip's color)
+        Node::Text { text, tone, .. } => (text.clone(), Role::of_tone(tone).map_or(text_look, Look::role)),
         Node::DynamicDialog { button, title, .. } | Node::Dialog { button, title, .. } => {
             let text = if button.is_empty() { title } else { button };
             (format!("[ {text}… ]"), Look::role(Role::Secondary))

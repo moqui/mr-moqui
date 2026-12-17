@@ -567,8 +567,14 @@ Follow the style guide's archetype for each screen, as the Projects app does. In
   `moqui.basic.Enumeration`, `moqui.basic.Uom`, `moqui.basic.StatusItem`), or a `*Name`/`*Text` the service returns.
 - **Amounts** with `currency-unit-field` and `align="right"`; quantities with `display format="#,##0.###"` and
   `align="right"`.
-- **States as chips:** a `render-mode` with a `qvt` text
-  `<q-chip dense square class="q-ma-none m-tonal text-${color}">` and a `tui` text built with `JSON.stringify`. A `tui`
+- **States as chips:** a `status-chip` element, never a `render-mode` with a hand-written `q-chip`: `<status-chip
+  text="${stateText}" color="${stateColor}"/>` for a state the service names and colors, `<status-chip
+  status-id="${statusId}"/>` for a StatusItem, whose description and `statusColor` it reads. It writes every mode: the
+  chip in the browser, the colored text in the terminal and the text in print, CSV, XLSX and text exports. Colors are
+  the status color map (style-guide §5.2): waiting on us `warning`, under way `primary`, in transit `info`, finished well
+  `positive`, rejected or written off `negative`, cancelled or closed with nothing left to do `grey-7`. A status's color
+  is seeded on its StatusItem (`statusColor`), not kept in an app's map; a `color` at the call is for a state that is
+  not a StatusItem, or a status that means something else in that app. Where a `render-mode` is still needed, a `tui`
   text must be JSON produced by `JSON.stringify({t: "text", text: ...})`, never JSON with `${}` pasted into it.
 - **Row actions in the row** (style-guide §4.4): inline `container-dialog`s for the common actions (Schedule, Correct,
   End), and a "More" menu for the rest; not a box of per-row forms below the list.

@@ -684,6 +684,66 @@ fn a_nav_card_is_bound_over_the_scope_in_a_static_template() {
     }
 }
 
+/// A status-chip of a server-static screen (Big-Reviews1 5.1) is the q-chip ScreenQvt.js writes with its text bound as
+/// the chip's label (localized as a label's) and a color expression as a bound class beside its own, which Vue sets as a
+/// class name, so a value cannot break out of the attribute; a chip with no text is not shown, and a condition is a v-if.
+#[test]
+fn a_status_chip_is_bound_over_the_scope_in_a_static_template() {
+    let (html, report) = static_fixture("StatusChips");
+    for expected in [
+        r#"<q-chip square class="q-ma-none m-tonal text-primary q-ml-sm" id="Headline" icon="sym_o_rocket_launch" :label="ec.l10n.localize('Released')"><q-tooltip v-text="ec.l10n.localize('Since Monday')"></q-tooltip></q-chip>"#,
+        r#"<q-chip dense square class="q-ma-none m-tonal text-negative" :label="ec.l10n.localize('Overdue')"></q-chip>"#,
+        r#"<template v-if="(showHidden)"><template v-if="#,
+        // the color checked in the browser as on the server: a value that is no color name is grey-7
+        r#":class="((c)=&gt;'text-'+(/^[a-z]+(?:-[a-z]+)*(?:-\d{1,2})?$/.test(c)?c:'grey-7'))(String(ec.resource.expandNoL10n('${statusColor}',{'statusColor':()=&gt;(statusColor)})??'').trim())""#,
+        r#":label="ec.resource.expand('${statusText}',{'statusText':()=&gt;(statusText)})""#,
+    ] {
+        assert!(html.contains(expected), "{expected} in {html}");
+    }
+    assert!(!html.contains("Approved") && !html.contains("onclick"), "{html}");
+    assert!(format!("{report:?}").find("status-chip").is_none(), "{report:?}");
+}
+
+/// A status-chip of a server-static screen with a literal status-id and no text or color reads the StatusItem as the template is
+/// made (configuration, so every request may share it); one with a status-id expression shows the id in grey-7 and is noted,
+/// as the browser holds no StatusItem.
+#[test]
+fn a_status_chip_of_a_literal_status_is_read_into_the_static_template() {
+    let context = super::qvt::status_context();
+    let _entered = context.enter();
+    super::qvt::add_statuses(&context, "EntitySync", &[("ChipQueued", "5", "Queued", "info")], &[]);
+    let guard = crate::screen::statics::ReportGuard::start(true);
+    let location = render_fixture_dir()
+        .join("status-chips.xml")
+        .to_string_lossy()
+        .into_owned();
+    make_render(context.factory())
+        .root_screen(location.clone())
+        .screen_path("")
+        .render_mode("qvt")
+        .render()
+        .unwrap_or_else(|err| panic!("status-chips: {err}"));
+    let report = guard.finish();
+    let def = ScreenFacade::of(context.factory())
+        .screen_def(context.factory(), &location)
+        .unwrap();
+    let html = def
+        .generated()
+        .static_template("")
+        .unwrap_or_else(|| panic!("status-chips made no template: {report:?}"))
+        .html
+        .clone();
+    for expected in [
+        r#"<q-chip dense square class="q-ma-none m-tonal text-info" data-status="ChipQueued" :label="'Queued'"></q-chip>"#,
+        r#"<q-chip dense square class="q-ma-none m-tonal text-grey-7" data-status="NoSuchStatus" :label="'NoSuchStatus'"></q-chip>"#,
+        r#"<q-chip dense square class="q-ma-none m-tonal text-info" data-status="EsComplete" :label="ec.l10n.localize('Synced')"></q-chip>"#,
+        r#"<q-chip dense square class="q-ma-none m-tonal text-grey-7" :data-status="ec.resource.expandNoL10n('${statusId}'"#,
+    ] {
+        assert!(html.contains(expected), "{expected} in {html}");
+    }
+    assert!(format!("{report:?}").contains("status-chip"), "{report:?}");
+}
+
 /// A number-card of a server-static screen is bound over the scope as a label is: the value and delta expressions are
 /// the scope's, the title localized, the link the screen's path with its query, and a condition a v-if. A link url with
 /// `${}` (a card's or a link's) is bound too and resolved against the screen's path in the browser (`$mq.link`).

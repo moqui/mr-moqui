@@ -2112,7 +2112,7 @@
             const type = n.name;
             const name = fnm(n);
             // Java's widgetTextValue took display and display-entity out of this list, so the summary shows their values.
-            if (["hidden", "ignored", "password", "reset", "submit", "text-area", "link", "label"].indexOf(type) >= 0) return "";
+            if (["hidden", "ignored", "password", "reset", "submit", "text-area", "link", "label", "status-chip"].indexOf(type) >= 0) return "";
             if (type === "display") {
                 // the field's value (not the display's text), or the label a dynamic-transition gives it
                 const value = sri.getFieldValueString(n);
@@ -2560,6 +2560,18 @@
             w("</m-nav-card>\n");
         };
 
+        // A status-chip (Big-Reviews1 5.1): a q-chip, tonal in its color, dense unless its size is md, with the status id as
+        // data-status, the icon (an icon name, never an img: or svguse: url) and the tooltip; c is what S.statusChipFn gave, its text encoded here and its color a checked name.
+        const statusChip = (n, c) => {
+            const icon = xn(at(n, "icon"));
+            const tooltip = at(n, "tooltip") ? x(at(n, "tooltip")) : "";
+            w("<q-chip" + A({
+                id: nodeId(n) || null, dense: at(n, "size") !== "md" || null, square: true,
+                class: cls("q-ma-none m-tonal text-" + c.color, xn(at(n, "style")) || null), "data-status": c.statusId || null,
+                icon: /^[a-z0-9_-]+$/.test(icon || "") ? icon : null
+            }) + ">" + t(c.text) + tooltipTag(tooltip && tooltip !== "null" ? tooltip : "") + "</q-chip>");
+        };
+
         // The key a box's open or closed state is remembered by in the browser (moqui.boxMemory): the screen that holds the box,
         // the one rendering now and not the leaf, so a record header's box is remembered across the record's subscreens; a short
         // hash of its location, which the page need not see.
@@ -2580,7 +2592,7 @@
             accordion: (id, active) => { st.accordion = id; st.accIndex = 0; st.accActive = active; },
             endAccordion: () => { st.accordion = ""; },
             quasarColor, icon, iconTag, tooltipTag, tonal, btnKind, js: js_, screenContext, numberCard, navCardOpen, navCardClose, chatter, recordFiles, splitOpen, htmlView, statusBar,
-            markdownView,
+            statusChip, markdownView,
             codeView
         };
         Object.defineProperty(globalThis, "$mqQvt", { value: h, configurable: true });
@@ -3264,6 +3276,8 @@
         "dashboard": dashboardMacro,
         "number-card": widget("numberCard", false),
         "nav-card": navCardMacro,
+        // status-chip: the chip's text and color worked out here, the q-chip written by the runtime (a buffered row's writer)
+        "status-chip": stmt((node) => S.statusChipCode(node, `$v.statusChip(${wlit(node, false)}, $chip);`)),
         "chatter": widget("chatter", false),
         "record-files": widget("recordFiles", false),
         "html-view": widget("htmlView", false),

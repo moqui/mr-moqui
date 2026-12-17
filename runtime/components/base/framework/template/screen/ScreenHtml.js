@@ -1841,6 +1841,16 @@
                 "</" + tag + ">\n");
         };
 
+        // A status-chip (Big-Reviews1 5.1) as a span.status-chip with its color in data-color (moqui-html.css, the stage chips' look
+        // without a state) and the status id in data-status; c is what S.statusChipFn gave.
+        const statusChip = (n, c) => {
+            const tooltip = at(n, "tooltip") ? x(at(n, "tooltip")) : "";
+            w("<span" + A({
+                id: nodeId(n) || null, class: cls("status-chip", xn(at(n, "style")) || null), "data-color": c.color,
+                "data-status": c.statusId || null, title: tooltip && tooltip !== "null" ? tooltip : null
+            }) + ">" + e(c.text) + "</span>\n");
+        };
+
         // A nav-card as plain markup: the icon, the title (the card's anchor when it has a link) and the text; its child links
         // follow in div.nav-card-links as plain anchors (st.textLinks). False, and nothing, for a false condition.
         const navCardOpen = (n, hasLinks) => {
@@ -1958,7 +1968,7 @@
             accordion: (id, active) => { st.accordion = id; st.accIndex = 0; st.accActive = active; },
             endAccordion: () => { st.accordion = ""; },
             labelCols: (value) => { st.labelCols = value || ""; },
-            numberCard, navCardOpen, navCardClose, chatter, recordFiles, splitOpen, splitMain, htmlView, markdownView, statusBar,
+            numberCard, navCardOpen, navCardClose, chatter, recordFiles, splitOpen, splitMain, htmlView, markdownView, statusBar, statusChip,
             codeView
         };
         Object.defineProperty(globalThis, "$mqHtml", { value: h, configurable: true });
@@ -2525,6 +2535,8 @@
         "dashboard": dashboardMacro,
         "number-card": widget("numberCard", false),
         "nav-card": navCardMacro,
+        // status-chip: the text and color worked out here, the span written by the runtime (a buffered row's writer)
+        "status-chip": stmt((node) => S.statusChipCode(node, `$h.statusChip(${wlit(node, false)}, $chip);`)),
         // status-bar: the node and its labels' code, run when the bar has a status
         "status-bar": stmt((node) => `$h.statusBar(${wlit(node, true)}, ${attr(node, "labels") ? `() => (${S.statusLabelsCode(node)})` : "null"});\n`),
         "chatter": widget("chatter", false),
