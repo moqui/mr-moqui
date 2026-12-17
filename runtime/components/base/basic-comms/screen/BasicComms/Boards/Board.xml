@@ -73,7 +73,7 @@
     <!-- what Assist does on a board (docs/ai/Assist.md "Whiteboards"), on the scene as it is now and never by the page -->
     <agent-skill skill="board-drawing"><![CDATA[
         A whiteboard people draw on together. Read it before you change it, and put new work beside what is there, in a frame
-        with a title. Give the shapes and their links and no places: the server lays them out in free room. Say in the answer
+        with a title. selectedShapes in the state is what the user means by "this". Give the shapes and their links and no places: the server lays them out in free room. Say in the answer
         what you drew, and put right what overlaps names.
     ]]></agent-skill>
     <agent-tool name="board_read" title="Read the board" authz-action="view">

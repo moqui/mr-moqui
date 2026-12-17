@@ -119,6 +119,8 @@ feature("a file board saves a readable scene and hands a declared element link b
         assert.equal(page.evaluate(() => saved.preview.includes("<svg") && !window.Yjs), true)
         assert.equal(page.evaluate(() => !saved.preview.includes("@font-face")), true)
         assert.deepEqual(page.evaluate(() => ({ready: vm.ready, selected: vm.selected})), {ready: 1, selected: "hemp:story/1"})
+        // what Assist is told of it: the shape selected by its id, not its words
+        page.waitFor(() => moqui.screenStates.some(c => c.state && c.state.selectedShapes === vm.$refs.board.api.getSceneElements()[0].id))
         const placed = page.evaluate(async () => {
             const editor = vm.$refs.board
             const options = {links: {A: "hemp:x:story/S#a1"}, labels: {A: "One"}, customData: {hempFrame: "story:x"}, replaceKey: "hempFrame"}
