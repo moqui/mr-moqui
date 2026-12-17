@@ -144,16 +144,17 @@ test("once decided the card keeps its summary, with no titles to word and no Pre
 const landingCard = (files) => ({
     approvalId: "AP3", targetKind: "landing", landing: {
         repositories: [{ label: "my-site", into: "master", head: "abc", branch: "agent/1", branchHead: "def", message: "Land", signed: false, commitCount: 1,
-            commits: [{ id: "def", subject: "<b>Work</b>", author: "Ann" }], gitRuns: ["post-merge"], others: ["notes.txt"], otherCount: 1, fileCount: files.length }],
+            commits: [{ id: "def", subject: "<b>Work</b>", author: "Ann" }], gitRuns: ["post-merge"], others: ["notes.txt"], otherCount: 1, notRun: ["commit-msg"], notWhole: 1, diffCommand: "git diff abc...def", olderCommits: 0, fileCount: files.length }],
         files, moreFiles: null, live: ["1 entity file: the database"],
-        specs: { runs: [{ line: "my-site Site: 1 failed", passed: false, ran: "" }], notes: ["Not the Rust code"] },
+        specs: { counts: "1 run, 1 FAILED", runs: [{ line: "my-site Site: 1 failed", passed: false, ran: "" }], notes: ["Not the Rust code"] },
     },
 });
 const landingFile = (path, mark, diff, cut) => ({ repository: "my-site", path, change: "changed", lines: "+1 −1", mark, why: mark ? "is why" : null, diff, cut });
 
 test("a landing says what decides before its files, and opens each to its change and what is cut of it", async () => {
+    const marked = Array.from({ length: 30 }, (one, at) => landingFile("many/" + at + ".sh", "runs", "", null));
     const plain = Array.from({ length: 25 }, (one, at) => landingFile("docs/" + at + ".md", null, "", null));
-    const card = await mount(landingCard([landingFile("build.rs", "decides", "@@ -1 +1 @@\n-a\n+<i>b</i>\n", "9 more lines of its change are not shown")].concat(plain)), true, "m-assist-landing");
+    const card = await mount(landingCard([landingFile("build.rs", "decides", "@@ -1 +1 @@\n-a\n+<i>b</i>\n", "1 of 9 lines shown")].concat(marked, plain)), true, "m-assist-landing");
     const text = squash(card.host.textContent);
     const order = ["agent/1", "my-site Site: 1 failed", "Not the Rust code", "the database", "post-merge", "notes.txt", "build.rs", "docs/0.md"].map((part) => text.indexOf(part));
     assert.deepEqual(order.slice().sort((a, b) => a - b), order, text);
@@ -161,15 +162,16 @@ test("a landing says what decides before its files, and opens each to its change
     // its change is drawn once it is opened, as text
     const file = card.host.querySelector('[data-assist-landing-file="build.rs"]');
     assert.equal(file.querySelector(".m-assist-landing-diff"), null);
+    assert.ok(file.querySelector("summary [data-assist-landing-cut]").textContent.indexOf("1 of 9 lines") >= 0, "what is cut is on the closed line");
+    assert.equal(squash(card.host.querySelector("[data-assist-landing-whole] code").textContent), "git diff abc...def");
     file.open = true;
     await settle();
     await settle();
     assert.deepEqual(Array.from(file.querySelectorAll("[data-line]")).map((line) => line.dataset.line + " " + line.textContent), ["place @@ -1 +1 @@", "removed -a", "added +<i>b</i>"]);
-    assert.ok(file.querySelector("[data-assist-landing-cut]").textContent.indexOf("9 more lines") >= 0);
     // the files with no mark after the first wait for a click
-    assert.equal(card.host.querySelectorAll("[data-assist-landing-file]").length, 21);
+    assert.equal(card.host.querySelectorAll("[data-assist-landing-file]").length, 51, "each with a mark, and 20 others");
     card.host.querySelector('[data-assist-action="landing-all"]').click();
     await settle();
-    assert.equal(card.host.querySelectorAll("[data-assist-landing-file]").length, 26);
+    assert.equal(card.host.querySelectorAll("[data-assist-landing-file]").length, 56);
     card.unmount();
 });
