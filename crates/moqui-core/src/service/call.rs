@@ -636,6 +636,8 @@ fn sync_input(
         }
         Err(err) if err.kind() == crate::context::ErrorKind::Validation => {
             tracing::warn!(service = %def.name, "not run, input failed validation: {}", err.message());
+            // not run, so no results: a guard whose input the request controls did not answer (MessageFacade::skipped_calls)
+            note_skipped_call();
             return Ok(BTreeMap::new());
         }
         Err(err) => return Err(err),

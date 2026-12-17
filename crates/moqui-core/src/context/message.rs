@@ -33,11 +33,9 @@ pub struct MessageFacade {
     error_stack: Vec<SetAside>,
     /// Errors added so far, never taken back, whatever clears or isolates them: see [`Self::errors_added`].
     added: u64,
-    /// Service calls skipped because an error was held ([`Self::note_skipped_call`]), never taken back but by
-    /// [`Self::clear`].
+    /// Service calls skipped because an error was held or their input did not validate ([`Self::note_skipped_call`]),
+    /// never taken back, whatever clears, sets aside or takes the errors, as [`Self::added`].
     skipped_calls: u64,
-    /// [`Self::skipped_calls`] when the first validation error held was added.
-    skips_at_validation: u64,
 }
 
 /// The errors [`MessageFacade::push_errors`] set aside until [`MessageFacade::pop_errors`].
@@ -328,9 +326,6 @@ impl MessageFacade {
         }
         let text = message.to_string();
         tracing::error!("{text} (field {field})");
-        if self.validation_errors.is_empty() {
-            self.skips_at_validation = self.skipped_calls;
-        }
         self.errors.push(text);
         self.classes.push(ErrorClass::Refusal);
         self.added += 1;
@@ -347,19 +342,36 @@ impl MessageFacade {
         &self.validation_errors
     }
 
-    /// Whether errors are held, each is a validation error's (a field's value that does not read), and no service call
-    /// was skipped since the first of them, so a screen still shows its forms with them, as after a failed post. A
-    /// skipped call returned no results: a guard service (an access check whose answer hides data) among them would
-    /// have let the widgets show what it hides.
+    /// Whether errors are held and each is a validation error's (a field's value that does not read), so a screen may
+    /// still show its forms with them, as after a failed post (when no service call was skipped: [`Self::skipped_calls`]).
     pub fn only_validation_errors(&self) -> bool {
-        !self.errors.is_empty()
-            && self.errors_text().len() == self.validation_errors.len()
-            && self.skipped_calls == self.skips_at_validation
+        !self.errors.is_empty() && self.errors_text().len() == self.validation_errors.len()
     }
 
-    /// A service call was skipped, returning no results, because an error was held (`service::call`).
+    /// A service call was skipped, returning no results, because an error was held or its input did not validate
+    /// (`service::call`).
     pub fn note_skipped_call(&mut self) {
         self.skipped_calls += 1;
+    }
+
+    /// How many service calls were ever skipped ([`Self::note_skipped_call`]): a skipped call returned no results, and a
+    /// guard service (an access check whose answer hides data) among them would let a screen's widgets show what it
+    /// hides. Nothing takes it back.
+    pub fn skipped_calls(&self) -> u64 {
+        self.skipped_calls
+    }
+
+    /// The errors held that were added after `added`, a value of [`Self::errors_added`], with the highest such value:
+    /// what a box that showed the errors up to `added` has not shown, whatever was cleared between.
+    pub fn errors_added_after(&self, added: u64) -> (Vec<String>, u64) {
+        let texts = self
+            .errors
+            .iter()
+            .zip(&self.seqs)
+            .filter(|(_, seq)| **seq > added)
+            .map(|(text, _)| text.clone())
+            .collect();
+        (texts, self.seqs.iter().copied().max().unwrap_or(0).max(added))
     }
 
     pub fn messages(&self) -> &[String] {
@@ -476,8 +488,6 @@ impl MessageFacade {
     }
 
     pub fn clear(&mut self) {
-        self.skipped_calls = 0;
-        self.skips_at_validation = 0;
         self.messages.clear();
         self.message_types.clear();
         self.public_messages.clear();

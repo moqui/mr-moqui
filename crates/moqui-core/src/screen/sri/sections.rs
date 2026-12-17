@@ -577,26 +577,33 @@ fn render_single(
     let Some(unit) = runner.generate(&request)? else {
         return Ok(());
     };
-    let (errors, only_validation) = ExecutionContext::with_current(|ec| {
+    let shown = state.errors_shown.get();
+    let (errors, only_validation, unshown, last, skipped) = ExecutionContext::with_current(|ec| {
         let messages = ec.message();
-        (messages.errors().to_vec(), messages.only_validation_errors())
+        let (unshown, last) = messages.errors_added_after(shown);
+        (
+            messages.errors().to_vec(),
+            messages.only_validation_errors(),
+            unshown,
+            last,
+            messages.skipped_calls(),
+        )
     })
     .unwrap_or_default();
     if holds && !errors.is_empty() {
         // Validation errors alone (a find field's date that does not read) keep the widgets below their box, so the
-        // user corrects the field in place. Not when a service call was skipped for them: it returned no results, and a
-        // guard service among them (an access check whose answer hides data) would let the widgets show what it hides
-        // (only_validation_errors). Any other error replaces the widgets: rendering them would only add more errors. A
-        // path screen a guard refused is stopped before its sections (render_def), and while one stands no section keeps
-        // its widgets. A csv, text or xlsx document has no place for the box above its rows, so there the errors are
-        // written alone, as before.
+        // user corrects the field in place. Not when a service call was skipped since the render started: it returned no
+        // results, and a guard service among them (an access check whose answer hides data) would let the widgets show
+        // what it hides. The count of skips is never taken back, so no clearErrors, pushErrors or popErrors hides one.
+        // Any other error replaces the widgets: rendering them would only add more errors. A path screen a guard refused
+        // is stopped before its sections (render_def), and while one stands no section keeps its widgets. A csv, text or
+        // xlsx document has no place for the box above its rows, so there the errors are written alone, as before.
         let boxed = matches!(state.output_kind, OutputKind::Html | OutputKind::Vue | OutputKind::Json);
-        // the errors are the request's: a box shows only those no box above has shown
-        // (all of them after a clearErrors left fewer than were shown)
-        let shown = state.errors_shown.get();
-        let unshown = errors[if shown <= errors.len() { shown } else { 0 }..].to_vec();
-        state.errors_shown.set(errors.len());
-        if only_validation && boxed && state.stopped.borrow().is_empty() {
+        // the errors are the request's: a box shows only those added after the last one a box above showed, whatever
+        // was cleared between
+        state.errors_shown.set(last);
+        let unskipped = skipped == state.skipped_calls_at_start;
+        if only_validation && unskipped && boxed && state.stopped.borrow().is_empty() {
             let start = web::output_body_len().unwrap_or(0);
             if state.output_kind != OutputKind::Json {
                 write_errors(state, &unshown);
