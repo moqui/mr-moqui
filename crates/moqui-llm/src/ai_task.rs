@@ -1691,6 +1691,7 @@ impl AgentTool for SetField {
                 label: field.clone(),
                 current,
                 proposed: value,
+                ..ChangeRow::default()
             }],
             record_refs: json!({"entity": entity, "pk": record.key}),
             snapshot: record.snapshot(),

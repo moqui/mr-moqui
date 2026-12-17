@@ -528,7 +528,8 @@ pub enum Node {
         #[serde(default)]
         url: String,
     },
-    /// The screen's record (a `context` element): not drawn; quick create sends it, as the browser's + menu does.
+    /// The screen's record and state (a `context` element): not drawn; quick create sends the record, as the browser's +
+    /// menu does, and Assist's page state both.
     Context {
         #[serde(default)]
         id: String,
@@ -540,6 +541,9 @@ pub enum Node {
         record: String,
         #[serde(default, skip_serializing_if = "String::is_empty")]
         title: String,
+        /// What the screen shows, by name, for Assist.
+        #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+        state: std::collections::BTreeMap<String, String>,
     },
     Error {
         #[serde(default)]

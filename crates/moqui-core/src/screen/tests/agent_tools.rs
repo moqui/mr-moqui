@@ -23,9 +23,9 @@ use moqui_lib::object::Value;
 use serde_json::{json, Value as Json};
 
 use super::{basic, request, stamp, World};
-use crate::context::{ComponentInfo, Error, ErrorKind, ExecutionContext, ExecutionContextFactory};
+use crate::context::{ComponentInfo, ErrorKind, ExecutionContext, ExecutionContextFactory};
 use crate::entity::fence;
-use crate::screen::agent_tools::{self, ScreenTools, ToolAnswer, ToolCall};
+use crate::screen::agent_tools::{self, RunError, ScreenTools, ToolAnswer, ToolCall};
 use crate::screen::{overlay, serve_at, RenderOrigin};
 
 const ROOT: &str = "component://agenttools/screen/Root.xml";
@@ -129,6 +129,31 @@ fn fixture(name: &str) -> Fixture {
                 <actions><script>return {partyId, storeId, kind}</script></actions></agent-tool>
             <widgets><label text="guarded"/></widgets></screen>"#,
     );
+    // a parent that refuses a record, over a screen whose own always-actions clear the errors
+    write(
+        "screen/Root/Guard.xml",
+        r#"<screen><always-actions><if condition="ec.context.get('partyId') == 'SECRET'">
+                <return error="true" message="PARENT_REFUSES"/></if></always-actions>
+            <widgets><subscreens-active/></widgets></screen>"#,
+    );
+    write(
+        "screen/Root/Guard/Child.xml",
+        r#"<screen><always-actions><script>ec.message.clearErrors()</script></always-actions>
+            <agent-tool name="under" authz-action="view"><in-parameters><parameter name="partyId"/></in-parameters>
+                <actions><script>return {ran: partyId}</script></actions></agent-tool>
+            <widgets><label text="child"/></widgets></screen>"#,
+    );
+    // what the screen sets of a write's parameters from the page: by a set, by a script that names it, and by one that does not
+    write(
+        "screen/Root/Sets.xml",
+        r#"<screen><always-actions><set field="orgId" from="org || 'ACTIVE'"/><script>
+                if (ec.context.get('mode')) modeId = ec.context.get('mode')
+                if (ec.context.get('kind')) ec.context.put('kind' + 'Id', ec.context.get('kind'))</script></always-actions>
+            <agent-tool name="note"><in-parameters><parameter name="note"/><parameter name="orgId"/><parameter name="modeId" default-value="plain"/>
+                    <parameter name="kindId"/></in-parameters><preview><script>return note</script></preview>
+                <actions><script>return {orgId, modeId, kindId}</script></actions></agent-tool>
+            <widgets><label text="sets"/></widgets></screen>"#,
+    );
     write(
         "screen/Root/Fields.xml",
         r#"<screen><always-actions><script>
@@ -139,9 +164,22 @@ fn fixture(name: &str) -> Fixture {
             <agent-tool name="fields" authz-action="view"><in-parameters><parameter name="note"/><parameter name="rows" type="List">
                     <parameter name="row" type="Map"><parameter name="id"/></parameter></parameter>
                 <parameter name="pageId"/><parameter name="mode" default-value="standard"/><parameter name="orgId"/><parameter name="filled"/>
-                <parameter name="any" type="Object"/></in-parameters>
+                <parameter name="any" type="Object"/><parameter name="on" type="boolean"/><parameter name="size" type="long"/>
+                <parameter name="more" type="Map"><parameter name="id"/></parameter></in-parameters>
                 <actions><script>return {note, rows, mode, orgId}</script></actions></agent-tool>
             <widgets><label text="fields"/></widgets></screen>"#,
+    );
+    write(
+        "screen/Root/Undone.xml",
+        r#"<screen><always-actions><set field="orgId" from="orgId || 'ACTIVE'"/></always-actions>
+            <agent-tool name="add" document="wikiPageId" readers="agenttools.Tools.get#Readers"><in-parameters><parameter name="wikiPageId"/><parameter name="orgId"/></in-parameters>
+                <take-back><script>if (inverse.ids[1] === 'kept') ec.message.addMessage('One part was changed since')
+                    return {gone: inverse.ids[0], of: wikiPageId, by: ec.service.sync().name('agenttools.Later.who#Edits').call().key}</script></take-back>
+                <actions><script>return {orgId, by: ec.service.sync().name('agenttools.Later.who#Edits').call().key, inverse: {ids: ['a', 'kept']}}</script></actions></agent-tool>
+            <agent-tool name="add_plain"><actions><script>return {inverse: 1}</script></actions></agent-tool>
+            <agent-tool name="nobody" readers="agenttools.Tools.make#Type"><actions/></agent-tool>
+            <agent-tool name="reads" authz-action="view"><take-back/><actions><script>return 1</script></actions></agent-tool>
+            <widgets><label text="undone"/></widgets></screen>"#,
     );
     write(
         "screen/Root/Reaches.xml",
@@ -162,7 +200,8 @@ fn fixture(name: &str) -> Fixture {
         "service/agenttools/Later.xml",
         r#"<services><service verb="run" noun="Later" type="rust" location="agenttools::later"/>
             <service verb="save" noun="Later" type="rust" location="agenttools::saved"/>
-            <service verb="change" noun="Live" type="rust" location="agenttools::live"/></services>"#,
+            <service verb="change" noun="Live" type="rust" location="agenttools::live"/>
+            <service verb="who" noun="Edits" authz-action="view" type="rust" location="agenttools::who"><out-parameters><parameter name="key"/></out-parameters></service></services>"#,
     );
     write(
         "screen/Root/Private.xml",
@@ -258,7 +297,7 @@ impl Fixture {
         agent_tools::screen_tools(&self.world.factory, ROOT, path, &map(page)).unwrap()
     }
 
-    fn run(&self, path: &str, tool: &str, page: &Json, arguments: &Json) -> Result<Json, Error> {
+    fn run(&self, path: &str, tool: &str, page: &Json, arguments: &Json) -> Result<Json, RunError> {
         self.with_call(path, tool, page, arguments, |call| {
             agent_tools::run(&self.world.factory, call)
         })
@@ -279,6 +318,7 @@ impl Fixture {
             tool,
             page: &map(page),
             arguments: &map(arguments),
+            screen_values: None,
             origin: RenderOrigin::Internal,
         })
     }
@@ -392,12 +432,7 @@ fn what_the_screen_sets_is_not_the_calls_to_give() {
         assert_eq!(properties(&on_page, "board_draw"), ["count"]);
         assert!(properties(&on_page, "board_read").is_empty());
 
-        let drawn = fixture.run(
-            "/Board",
-            "board_draw",
-            &page,
-            &json!({"count": "2", "ownerId": "me", "x": 1}),
-        );
+        let drawn = fixture.run("/Board", "board_draw", &page, &json!({"count": "2", "x": 1}));
         assert_eq!(
             drawn.unwrap(),
             json!({"drew": 3, "on": "P1", "owner": "the-owner", "title": "Plan"}),
@@ -405,6 +440,15 @@ fn what_the_screen_sets_is_not_the_calls_to_give() {
         );
         let tail = fixture.run("/Board?wikiPageId=P7", "board_draw", &json!({}), &json!({"count": 1}));
         assert_eq!(tail.unwrap()["on"], "P7");
+        // a name the screen sets is not the call's to give, and the call is told so
+        let owned = json!({"count": 1, "ownerId": "me"});
+        let owned = fixture.run("/Board", "board_draw", &page, &owned).unwrap_err();
+        assert!(
+            owned
+                .message()
+                .contains("ownerId is set by the screen itself: leave it out"),
+            "{owned:?}"
+        );
         // the same value again is fine, another is a page to open first
         let same = json!({"count": 1, "wikiPageId": "P1"});
         assert_eq!(fixture.run("/Board", "board_draw", &page, &same).unwrap()["on"], "P1");
@@ -641,9 +685,12 @@ fn a_commit_hook_is_held_too_and_a_live_change_is_said_with_the_error() {
         }
         let failed = run("change_then_fail", json!({}));
         assert_eq!(failed.message(), "Too late");
+        assert!(!failed.stays);
         let changed = run("change_then_fail", json!({"change": "Y"}));
         assert!(
-            changed.message().starts_with("Too late") && changed.message().contains("was changed before this"),
+            changed.stays
+                && changed.message().starts_with("Too late")
+                && changed.message().contains("was changed before this"),
             "{changed:?}"
         );
     });
@@ -655,7 +702,9 @@ fn a_commit_hook_is_held_too_and_a_live_change_is_said_with_the_error() {
             .unwrap_err()
     });
     assert!(
-        late.message().starts_with("The notice failed") && late.message().contains("was saved before this"),
+        late.stays
+            && late.message().starts_with("The notice failed")
+            && late.message().contains("was saved before this"),
         "{late:?}"
     );
     assert!(fixture.type_made("SavedFirst"));
@@ -734,6 +783,67 @@ fn includes_take_from_each_other_and_are_read_again_once_fixed() {
     });
 }
 
+/// What the screen sets of a write is told by its preview, which the run is held to; a value set under a name that the
+/// always-actions do not say is refused.
+#[test]
+fn a_write_is_held_to_what_the_screen_was_shown_to_set() {
+    let fixture = fixture("sets");
+    fixture.grant("DRAW", "drawer", "component://agenttools/.*", "AUTHZA_ALL");
+    fixture.as_user("drawer", |fixture| {
+        let factory = &fixture.world.factory;
+        let names = |set: &std::collections::BTreeSet<String>| set.iter().cloned().collect::<Vec<_>>();
+        let page = json!({"org": "VICTIM"});
+        let shown = fixture.with_call("/Sets", "note", &page, &json!({"note": "N"}), |call| {
+            let checked = agent_tools::check(factory, call).unwrap();
+            assert_eq!(names(&checked.by_screen), ["orgId"]);
+            assert_eq!(names(&checked.may_set), ["modeId"], "a script names it");
+            let shown = agent_tools::preview(factory, call).unwrap().unwrap().parameters;
+            assert_eq!(shown["orgId"], Value::string("VICTIM"));
+            shown
+        });
+        let held = |page: Json| {
+            fixture.with_call("/Sets", "note", &page, &json!({"note": "N"}), |call| {
+                let call = ToolCall {
+                    screen_values: Some(&shown),
+                    ..call.clone()
+                };
+                agent_tools::run(factory, &call).map(|answer| to_json(&answer.value))
+            })
+        };
+        assert_eq!(held(page).unwrap()["orgId"], "VICTIM");
+        for (page, part) in [
+            (json!({"org": "OTHER"}), "sets orgId to another value than the user"),
+            (
+                json!({"org": "VICTIM", "mode": "loud"}),
+                "sets modeId to another value than the user",
+            ),
+        ] {
+            let refused = held(page).unwrap_err();
+            assert!(refused.message().contains(part), "{refused:?}");
+        }
+        let unsaid = fixture
+            .run("/Sets", "note", &json!({"kind": "odd"}), &json!({}))
+            .unwrap_err();
+        assert!(
+            unsaid.message().contains("sets kindId, which") && !unsaid.message().contains("odd"),
+            "{unsaid:?}"
+        );
+    });
+}
+
+/// The refusal of a screen above stands, though the tool's own screen clears the errors.
+#[test]
+fn a_lower_screen_does_not_take_back_a_refusal() {
+    let fixture = fixture("above");
+    fixture.grant("DRAW", "drawer", "component://agenttools/.*", "AUTHZA_ALL");
+    fixture.as_user("drawer", |fixture| {
+        let run = |party: &str| fixture.run("/Guard/Child", "under", &json!({"partyId": party}), &json!({}));
+        assert_eq!(run("PLAIN").unwrap(), json!({"ran": "PLAIN"}));
+        let refused = run("SECRET").unwrap_err();
+        assert!(refused.message().contains("PARENT_REFUSES"), "{refused:?}");
+    });
+}
+
 /// What is checked is what runs, an empty value too; a value of the page or the call that the screen changes is refused; a
 /// default is the screen's to replace; and a parameter of one value takes no list.
 #[test]
@@ -757,14 +867,48 @@ fn what_is_checked_is_what_runs() {
         assert!(checked.arguments["rows"] == Value::List(Vec::new()));
         assert_eq!(run(json!({}), json!({"note": null})).unwrap()["note"], Json::Null);
         // the screen's own name is neither the page's nor the call's, whatever either has
-        let ours = check(json!({"orgId": "THEIRS", "note": "N"}), json!({"orgId": "MINE"})).unwrap();
+        let ours = check(json!({"orgId": "THEIRS", "note": "N"}), json!({"orgId": "THEIRS"})).unwrap();
         assert_eq!(ours.page_values, map(&json!({"note": "N"})));
+        assert_eq!(ours.replaceable, map(&json!({"orgId": "THEIRS"})), "shown apart");
         assert!(!ours.arguments.contains_key("orgId"));
+        assert_eq!(
+            ours.defaults.iter().collect::<Vec<_>>(),
+            ["mode"],
+            "a default is told from what was given"
+        );
         assert_eq!(run(json!({"orgId": "THEIRS"}), json!({})).unwrap()["orgId"], "OURS");
         for (page, arguments, part) in [
             (json!({"note": "N"}), json!({"note": ""}), "cannot be emptied here"),
             (json!({"note": "N"}), json!({"note": null}), "cannot be emptied here"),
-            (json!({}), json!({"filled": ""}), "the screen sets filled itself"),
+            (
+                json!({}),
+                json!({"filled": ""}),
+                "the screen sets filled itself, so it cannot be given empty: leave it out",
+            ),
+            (
+                json!({}),
+                json!({"orgId": null}),
+                "orgId is set by the screen itself: leave it out",
+            ),
+            (
+                json!({"orgId": "THEIRS"}),
+                json!({"orgId": "MINE"}),
+                "orgId is set by the screen itself (the page has THEIRS): leave it out",
+            ),
+            (json!({}), json!({"on": [true]}), "on takes one value"),
+            (json!({}), json!({"size": {"a": 1}}), "size takes one value"),
+            (json!({}), json!({"more": "{\"id\": [\"X\"]}"}), "more takes an object"),
+            (json!({}), json!({"more": [1]}), "more takes an object"),
+            (
+                json!({}),
+                json!({"rows": "[{\"id\": [\"X\"]}]"}),
+                "rows takes a list, not its text",
+            ),
+            (
+                json!({}),
+                json!({"rows": {"id": "X"}}),
+                "rows takes a list, not an object",
+            ),
             (json!({"pageId": "100"}), json!({}), "the screen sets pageId itself"),
             (json!({}), json!({"mode": "standard"}), "the screen sets mode itself"),
             (json!({}), json!({"note": ["SECRET"]}), "note takes one value"),
@@ -779,5 +923,90 @@ fn what_is_checked_is_what_runs() {
             assert!(refused.message().contains(part), "{page} {arguments}: {refused:?}");
         }
         assert!(run(json!({}), json!({"any": ["X"], "rows": [{"id": "X"}]})).is_ok());
+    });
+}
+
+/// A tool with a take-back answers its inverse apart, and the script undoes the call with it under the same checks, as
+/// Assist's own edit; the page's value of a name the screen sets runs when the screen keeps it.
+#[test]
+fn a_call_is_taken_back_by_its_inverse_as_assists_own_edit() {
+    let fixture = fixture("undone");
+    fixture
+        .world
+        .factory
+        .register_service("agenttools::who", |_, _, _| {
+            let user = crate::user::current_user_id().ok().flatten().unwrap_or_default();
+            Ok(BTreeMap::from([(
+                "key".to_string(),
+                Value::string(agent_tools::editor_key(&user)),
+            )]))
+        })
+        .unwrap();
+    fixture.grant("DRAW", "drawer", "component://agenttools/.*", "AUTHZA_ALL");
+    let page = json!({"wikiPageId": "P1", "orgId": "PAGE"});
+    let agent = || RenderOrigin::Agent {
+        agent_id: "assist".to_string(),
+        run_id: None,
+    };
+    fixture.as_user("drawer", |fixture| {
+        let factory = &fixture.world.factory;
+        let offered = fixture.tools("/Undone", &page);
+        assert_eq!(
+            names(&offered),
+            ["add", "add_plain"],
+            "a read has nothing to take back, and no document has no readers"
+        );
+        assert!(offered.tools[0].has_take_back && !offered.tools[1].has_take_back);
+        assert_eq!(
+            offered.tools[0].readers.as_deref(),
+            Some("agenttools.Tools.get#Readers")
+        );
+        let inverse = fixture.with_call("/Undone", "add", &page, &json!({}), |call| {
+            let call = ToolCall {
+                origin: agent(),
+                ..call.clone()
+            };
+            let answer = agent_tools::run(factory, &call).unwrap();
+            assert_eq!(
+                to_json(&answer.value),
+                json!({"orgId": "PAGE", "by": "assist:drawer"}),
+                "the page's value stood, and the inverse is apart"
+            );
+            answer.inverse.unwrap()
+        });
+        let plain = fixture.run("/Undone", "add_plain", &page, &json!({})).unwrap();
+        assert_eq!(
+            plain,
+            json!({"inverse": 1}),
+            "a tool with no take-back answers what it likes"
+        );
+        let undo = |tool: &str, page: &Json| {
+            fixture.with_call("/Undone", tool, page, &json!({}), |call| {
+                let call = ToolCall {
+                    origin: agent(),
+                    ..call.clone()
+                };
+                agent_tools::take_back(factory, &call, &inverse)
+            })
+        };
+        let undone = undo("add", &page).unwrap();
+        assert_eq!(
+            to_json(&undone.value),
+            json!({"gone": "a", "of": "P1", "by": "assist:drawer"})
+        );
+        assert_eq!(undone.messages, ["One part was changed since"]);
+        assert!(undone.inverse.is_none());
+        assert_eq!(undo("add_plain", &page).unwrap_err().kind(), ErrorKind::NotFound);
+        assert_eq!(
+            agent_tools::editor_key("drawer"),
+            "drawer",
+            "outside a tool it is the user's"
+        );
+    });
+    fixture.as_user("plain", |fixture| {
+        let refused = fixture.with_call("/Undone", "add", &page, &json!({}), |call| {
+            agent_tools::take_back(&fixture.world.factory, call, &Value::Null)
+        });
+        assert_eq!(refused.unwrap_err().kind(), ErrorKind::Unauthorized);
     });
 }

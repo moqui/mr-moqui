@@ -37,6 +37,10 @@ mod waits_tests;
 #[path = "page_tests.rs"]
 mod page_tests;
 
+/// What the model is told of a screen's tools ([`super::screen_note`]).
+#[path = "screen_note_tests.rs"]
+mod screen_note_tests;
+
 const USER: &str = "run.tester";
 const WAIT: Duration = Duration::from_secs(15);
 

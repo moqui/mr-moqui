@@ -3163,9 +3163,10 @@ fn a_list_add_row_is_a_form_after_the_list_and_takes_the_focus_field() {
 }
 
 /// Round 2 (plans/archive/MR-Upgrade-Framework.md): a `context` element reaches the terminal as its record (entity, id, the title
-/// expanded) for quick create; one whose id comes to nothing sends nothing, and neither draws.
+/// expanded) for quick create and as its state (text, numbers and booleans) for Assist; one whose id comes to nothing sends
+/// nothing, and none draws.
 #[test]
-fn a_screen_context_reaches_the_terminal_as_its_record() {
+fn a_screen_context_reaches_the_terminal_as_its_record_and_its_state() {
     let context = ExecutionContextFactory::test_context();
     let body = make_render(context.factory())
         .root_screen(qvt_render_dir().join("shell.xml").to_string_lossy().into_owned())
@@ -3179,7 +3180,9 @@ fn a_screen_context_reaches_the_terminal_as_its_record() {
         .as_array()
         .map(|nodes| nodes.iter().filter(|node| node["t"] == json!("context")).collect())
         .unwrap_or_default();
-    assert_eq!(records.len(), 1, "{body}");
+    assert_eq!(records.len(), 2, "{body}");
+    assert_eq!(records[1]["state"], json!({"unsaved": "2", "order": "SO10023"}), "{body}");
+    assert_eq!(records[0]["state"], Json::Null, "{body}");
     assert_eq!(records[0]["entity"], json!("moqui.test.Order"), "{body}");
     assert_eq!(records[0]["record"], json!("SO10023"), "{body}");
     assert_eq!(records[0]["title"], json!("Order {{x}} & more"), "{body}");

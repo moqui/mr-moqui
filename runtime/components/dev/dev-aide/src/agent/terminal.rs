@@ -279,6 +279,7 @@ fn typed(mut request: ApprovalRequest, args: &Json, session_id: &str, before: &L
             label: "After".to_string(),
             current: String::new(),
             proposed: before.shown.clone(),
+            ..ChangeRow::default()
         });
     }
     let title = request
@@ -330,6 +331,7 @@ fn open_card(ctx: &TurnContext<'_>, args: &Json) -> Result<ApprovalRequest, Tool
         label: label.to_string(),
         current: String::new(),
         proposed: value,
+        ..ChangeRow::default()
     };
     Ok(ApprovalRequest {
         target_kind: TargetKind::Tool,
@@ -474,6 +476,7 @@ fn card(args: &Json, session_id: &str, end: bool) -> Result<ApprovalRequest, Too
         label: label.to_string(),
         current: String::new(),
         proposed: value,
+        ..ChangeRow::default()
     };
     let title = if field("title").is_empty() {
         session_id.to_string()

@@ -421,6 +421,49 @@ fn a_service_that_others_feel_asks() {
     assert!(matches!(act_of("write_ui", &canvas), Act::Ask(_)));
 }
 
+/// A screen's tool goes by its screen, its service and the words of its own name; what one held to a document puts there is
+/// text, where another's arguments may name what decides security.
+#[test]
+fn a_screens_tool_asks_by_what_it_reaches() {
+    let call = |screen: &str, tool: &str, arguments: serde_json::Value, service: Option<&str>| {
+        let path = if screen.starts_with("component://tools/") {
+            "/apps/tools/Entity"
+        } else {
+            "/apps/comms/Board"
+        };
+        let name = format!("{screen}/{tool}");
+        let args = json!({"path": path, "tool": tool, "arguments": arguments});
+        ApprovalRequest {
+            facts: json!({"service": service}),
+            ..asked(TargetKind::ScreenTool, &name, args)
+        }
+    };
+    let board = "component://basic-comms/screen/Comms/Board.xml";
+    let asks = |request: &ApprovalRequest| matches!(act_of("a_tool", request), Act::Ask(_));
+    let text = json!({"text": "moqui.security.UserGroup"});
+    assert!(!asks(&call(board, "event_move", json!({"to": "noon"}), None)));
+    assert!(asks(&call(
+        "component://tools/screen/Tools/Entity.xml",
+        "grid_save",
+        json!({}),
+        None
+    )));
+    assert!(asks(&call(
+        board,
+        "post",
+        json!({}),
+        Some("a.ForumServices.post#Reply")
+    )));
+    assert!(asks(&call(board, "chat_send", json!({}), None)));
+    let names = call(board, "row_change", text, None);
+    assert!(asks(&names));
+    let on_document = ApprovalRequest {
+        document: Some(crate::approval::grant::DocumentAsk::default()),
+        ..names
+    };
+    assert!(!asks(&on_document));
+}
+
 /// The exceptions of the server's own services are services that are there.
 #[test]
 fn the_judged_services_are_there() {

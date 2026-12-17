@@ -1,3 +1,4 @@
 <m-screen-context record-entity="moqui.test.Order" record-id="SO10023" title="Order {{x}} &amp; more" selection-form="ItemList"></m-screen-context>
 <m-screen-context record-entity="moqui.test.Order"></m-screen-context>
+<m-screen-context :state="{'unsaved':2,'order':'SO10023','none':null}"></m-screen-context>
 <span class="text-inline">the context renders nothing visible</span> 

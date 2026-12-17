@@ -63,6 +63,7 @@ pub const RULES: &[RefRule] = &[
     rule("auto-parameters", "entity-name", RefKind::Entity),
     rule("eeca", "entity", RefKind::Entity),
     rule("service-call", "name", RefKind::Service),
+    rule("agent-tool", "readers", RefKind::Service),
     rule("seca", "service", RefKind::Service),
     rule("auto-fields-service", "service-name", RefKind::Service),
     rule("econdition", "field-name", RefKind::FindField),

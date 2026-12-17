@@ -174,7 +174,7 @@ fn assistant_text(message: &Message) -> String {
     lines.join("\n")
 }
 
-/// A tool result as `<result tool="name">…</result>`, its own closing markers elided.
+/// A tool result as `<result tool="name">…</result>`, the markers in it elided but for the server's own words at its end.
 pub fn result_block(message: &Message) -> String {
     let name: String = message
         .tool_name
@@ -184,8 +184,10 @@ pub fn result_block(message: &Message) -> String {
         .filter(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '_' | '-' | '.' | '#'))
         .collect();
     let error = if message.is_error { " error=\"true\"" } else { "" };
-    let body = super::prompt::elide_markers(&message.text);
-    format!("<result tool=\"{name}\"{error}>\n{body}\n</result>")
+    let at = message.text.len().saturating_sub(message.told);
+    let (text, told) = message.text.split_at_checked(at).unwrap_or((&message.text, ""));
+    let body = super::prompt::elide_markers(text);
+    format!("<result tool=\"{name}\"{error}>\n{body}{told}\n</result>")
 }
 
 /// The protocol object of a JSON-mode reply: a call, a reply, or why it is not valid. The reply must be the object

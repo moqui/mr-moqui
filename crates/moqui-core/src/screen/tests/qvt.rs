@@ -189,6 +189,10 @@ fn the_screen_context_and_the_shell_providers() {
         out.contains(r#"<m-screen-context record-entity="moqui.test.Order"></m-screen-context>"#),
         "{out}"
     );
+    assert!(
+        out.contains(r#"<m-screen-context :state="{'unsaved':2,'order':'SO10023','none':null}"></m-screen-context>"#),
+        "{out}"
+    );
     for provider in ["quick-create", "QuickNote", "palette", "Records", "g l"] {
         assert!(!out.contains(provider), "{provider} in {out}");
     }

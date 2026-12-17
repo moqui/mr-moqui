@@ -201,6 +201,10 @@ fn clean_conversations(
                     delete_runs(facade, &runs, Some(conversation_id), &mut files)?;
                     delete_messages(facade, conversation_id, &mut files)?;
                     facade
+                        .find(crate::approval::grant::GRANT)?
+                        .eq("conversationId", Value::string(conversation_id))
+                        .delete_all()?;
+                    facade
                         .find(CONVERSATION)?
                         .eq("conversationId", Value::string(conversation_id))
                         .delete_all()

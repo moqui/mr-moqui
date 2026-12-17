@@ -367,6 +367,37 @@ pub fn assemble(
     Ok(instance)
 }
 
+/// The names of the `ai-opt-out` fields of the forms of `def`, with those of the forms they extend. A form that does not
+/// assemble without its context gives what its own text has.
+pub fn ai_opt_out_fields(factory: &ExecutionContextFactory, def: &ScreenDef) -> std::collections::BTreeSet<String> {
+    let facade = ScreenFacade::of(factory);
+    let mut names = std::collections::BTreeSet::new();
+    for form in def.forms.values() {
+        let assembled = if form.dynamic {
+            None
+        } else {
+            assemble(&facade, factory, def, &form.name)
+                .and_then(|form| form.shared_node())
+                .ok()
+        };
+        let nodes = match assembled {
+            Some(node) => vec![node],
+            None => std::iter::once(&form.node)
+                .chain(&form.extensions)
+                .filter_map(|fragment| fragment.shared_node().ok())
+                .collect(),
+        };
+        for node in nodes {
+            names.extend(
+                node.child_iter()
+                    .filter(|field| field.has_name("field") && field.attribute_is("ai-opt-out", "true"))
+                    .filter_map(|field| field.attribute("name")),
+            );
+        }
+    }
+    names
+}
+
 /// A `dynamic="true"` form assembled from the context as it is now: `${}` in `extends` and in the
 /// `entity-name` of `auto-fields-entity` is expanded. Nothing is cached, since the next render may differ.
 ///

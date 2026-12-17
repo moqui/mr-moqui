@@ -1196,7 +1196,7 @@
                 : _createCommentVNode("", true)
             }
         } },
-        "m-assist-card": { hash: "b0cc7b84", make: function (Vue) {
+        "m-assist-card": { hash: "27ee13dd", make: function (Vue) {
             const { resolveComponent: _resolveComponent, createVNode: _createVNode, toDisplayString: _toDisplayString, createElementVNode: _createElementVNode, createTextVNode: _createTextVNode, withCtx: _withCtx, openBlock: _openBlock, createBlock: _createBlock, createCommentVNode: _createCommentVNode, createElementBlock: _createElementBlock, normalizeClass: _normalizeClass, resolveDynamicComponent: _resolveDynamicComponent, renderList: _renderList, Fragment: _Fragment, withKeys: _withKeys } = Vue
 
             return function render(_ctx, _cache) {
@@ -1283,9 +1283,66 @@
                                   "data-assist-auto-reason": ""
                                 }, _toDisplayString(_ctx.labels.autoAsks) + ": " + _toDisplayString(_ctx.card.auto.reason), 1))
                               : _createCommentVNode("", true),
+                            (_ctx.documentAsk && _ctx.pending)
+                              ? (_openBlock(), _createElementBlock("div", {
+                                  key: 3,
+                                  class: "q-mt-xs",
+                                  "data-assist-document": ""
+                                }, [
+                                  _createElementVNode("div", null, _toDisplayString(_ctx.documentAsk), 1),
+                                  (_ctx.card.document.readers)
+                                    ? (_openBlock(), _createElementBlock("div", {
+                                        key: 0,
+                                        class: "text-caption m-muted"
+                                      }, _toDisplayString(_ctx.labels.toolReaders) + ": " + _toDisplayString(_ctx.card.document.readers), 1))
+                                    : _createCommentVNode("", true),
+                                  ((_ctx.card.document.outside || []).length)
+                                    ? (_openBlock(), _createElementBlock("div", {
+                                        key: 1,
+                                        class: "text-caption text-warning",
+                                        "data-assist-outside": ""
+                                      }, _toDisplayString(_ctx.labels.toolOutside) + ": " + _toDisplayString(_ctx.card.document.outside.join(", ")), 1))
+                                    : _createCommentVNode("", true),
+                                  (_ctx.card.document.unknown)
+                                    ? (_openBlock(), _createElementBlock("div", {
+                                        key: 2,
+                                        class: "text-caption text-warning"
+                                      }, _toDisplayString(_ctx.labels.toolUnknown), 1))
+                                    : _createCommentVNode("", true)
+                                ]))
+                              : _createCommentVNode("", true),
+                            (_ctx.card.screenTool && _ctx.card.screenTool.page && _ctx.pending)
+                              ? (_openBlock(), _createElementBlock("div", {
+                                  key: 4,
+                                  class: "text-caption q-mt-xs",
+                                  style: {"overflow-wrap":"anywhere"},
+                                  "data-assist-tool-page": ""
+                                }, [
+                                  _createTextVNode(_toDisplayString(_ctx.labels.toolPage) + " " + _toDisplayString(_ctx.pageText()), 1),
+                                  (_ctx.elsewhere())
+                                    ? (_openBlock(), _createElementBlock("span", {
+                                        key: 0,
+                                        class: "text-warning",
+                                        "data-assist-other-page": ""
+                                      }, _toDisplayString(_ctx.elsewhere()), 1))
+                                    : _createCommentVNode("", true)
+                                ]))
+                              : _createCommentVNode("", true),
+                            (_ctx.card.screenTool && _ctx.card.screenTool.preview && _ctx.pending)
+                              ? (_openBlock(), _createElementBlock("div", {
+                                  key: 5,
+                                  class: "text-caption q-mt-xs"
+                                }, [
+                                  _createElementVNode("span", { class: "m-muted" }, _toDisplayString(_ctx.labels.toolPreview) + ":", 1),
+                                  _createElementVNode("div", {
+                                    class: "m-assist-pre",
+                                    "data-assist-tool-preview": ""
+                                  }, _toDisplayString(_ctx.card.screenTool.preview), 1)
+                                ]))
+                              : _createCommentVNode("", true),
                             (_ctx.renderer)
                               ? (_openBlock(), _createBlock(_resolveDynamicComponent(_ctx.renderer), {
-                                  key: 3,
+                                  key: 6,
                                   card: _ctx.card,
                                   pending: _ctx.pending,
                                   class: "q-mt-xs",
@@ -1293,7 +1350,7 @@
                                 }, null, 40, ["card", "pending", "onArguments"]))
                               : ((_ctx.card.changes || []).length && (_ctx.pending || _ctx.status === 'conflict'))
                                 ? (_openBlock(), _createElementBlock("table", {
-                                    key: 4,
+                                    key: 7,
                                     class: "m-assist-changes q-mt-xs"
                                   }, [
                                     _createElementVNode("tbody", null, [
@@ -1302,12 +1359,25 @@
                                           key: change.field,
                                           "data-field": change.field
                                         }, [
-                                          _createElementVNode("td", { class: "text-weight-medium" }, _toDisplayString(change.label || change.field), 1),
-                                          _createElementVNode("td", null, [
-                                            _createElementVNode("span", { class: "m-assist-current" }, _toDisplayString(change.current === null || change.current === undefined || change.current === '' ? '—' : change.current), 1),
-                                            _createTextVNode(" → "),
-                                            _createElementVNode("span", { class: "m-assist-proposed" }, _toDisplayString(change.proposed), 1)
-                                          ])
+                                          _createElementVNode("td", { class: "text-weight-medium" }, [
+                                            _createTextVNode(_toDisplayString(change.label || change.field), 1),
+                                            (change.origin)
+                                              ? (_openBlock(), _createElementBlock("span", {
+                                                  key: 0,
+                                                  class: "m-muted",
+                                                  "data-origin": change.origin
+                                                }, _toDisplayString(_ctx.originOf(change)), 9, ["data-origin"]))
+                                              : _createCommentVNode("", true)
+                                          ]),
+                                          (_ctx.card.screenTool)
+                                            ? (_openBlock(), _createElementBlock("td", { key: 0 }, [
+                                                _createElementVNode("span", { class: "m-assist-proposed" }, _toDisplayString(change.proposed), 1)
+                                              ]))
+                                            : (_openBlock(), _createElementBlock("td", { key: 1 }, [
+                                                _createElementVNode("span", { class: "m-assist-current" }, _toDisplayString(change.current === null || change.current === undefined || change.current === '' ? '—' : change.current), 1),
+                                                _createTextVNode(" → "),
+                                                _createElementVNode("span", { class: "m-assist-proposed" }, _toDisplayString(change.proposed), 1)
+                                              ]))
                                         ], 8, ["data-field"]))
                                       }), 128))
                                     ])
@@ -1315,13 +1385,13 @@
                                 : _createCommentVNode("", true),
                             (_ctx.status === 'conflict')
                               ? (_openBlock(), _createElementBlock("div", {
-                                  key: 5,
+                                  key: 8,
                                   class: "text-caption text-negative q-mt-xs"
                                 }, _toDisplayString(_ctx.card.targetName) + " " + _toDisplayString(_ctx.labels.conflict), 1))
                               : _createCommentVNode("", true),
                             (_ctx.previewRows.length)
                               ? (_openBlock(), _createElementBlock("div", {
-                                  key: 6,
+                                  key: 9,
                                   class: "m-assist-preview text-caption q-mt-xs",
                                   "data-assist-preview": ""
                                 }, [
@@ -1339,13 +1409,13 @@
                               : _createCommentVNode("", true),
                             (_ctx.card.preview && _ctx.card.preview.ok === false)
                               ? (_openBlock(), _createElementBlock("div", {
-                                  key: 7,
+                                  key: 10,
                                   class: "text-caption text-negative q-mt-xs"
                                 }, _toDisplayString(_ctx.card.preview.error || _ctx.card.preview.message), 1))
                               : _createCommentVNode("", true),
                             (_ctx.editing)
                               ? (_openBlock(), _createElementBlock("div", {
-                                  key: 8,
+                                  key: 11,
                                   class: "q-mt-xs"
                                 }, [
                                   _createVNode(_component_q_input, {
@@ -1364,14 +1434,14 @@
                               : _createCommentVNode("", true),
                             (_ctx.actionError)
                               ? (_openBlock(), _createElementBlock("div", {
-                                  key: 9,
+                                  key: 12,
                                   class: "text-caption text-negative q-mt-xs",
                                   "data-assist-action-error": ""
                                 }, _toDisplayString(_ctx.actionError), 1))
                               : _createCommentVNode("", true),
                             (_ctx.rejecting && _ctx.pending)
                               ? (_openBlock(), _createElementBlock("div", {
-                                  key: 10,
+                                  key: 13,
                                   class: "q-mt-xs"
                                 }, [
                                   _createVNode(_component_q_input, {
@@ -1825,7 +1895,7 @@
               ]))
             }
         } },
-        "m-assist-composer": { hash: "36c9c290", make: function (Vue) {
+        "m-assist-composer": { hash: "f4e9df4b", make: function (Vue) {
             const { toDisplayString: _toDisplayString, openBlock: _openBlock, createElementBlock: _createElementBlock, createCommentVNode: _createCommentVNode, resolveComponent: _resolveComponent, createVNode: _createVNode, renderList: _renderList, Fragment: _Fragment, createTextVNode: _createTextVNode, withCtx: _withCtx, createBlock: _createBlock, createElementVNode: _createElementVNode, resolveDirective: _resolveDirective, withDirectives: _withDirectives } = Vue
 
             return function render(_ctx, _cache) {
@@ -1842,6 +1912,7 @@
               const _component_q_btn = _resolveComponent("q-btn")
               const _component_m_assist_share = _resolveComponent("m-assist-share")
               const _component_q_input = _resolveComponent("q-input")
+              const _component_m_assist_grants = _resolveComponent("m-assist-grants")
               const _component_m_assist_mode = _resolveComponent("m-assist-mode")
               const _directive_close_popup = _resolveDirective("close-popup")
 
@@ -2228,6 +2299,7 @@
                     onClick: _ctx.send
                   }, null, 8, ["aria-label", "disable", "onClick"])
                 ]),
+                _createVNode(_component_m_assist_grants),
                 (_ctx.modesOn)
                   ? (_openBlock(), _createBlock(_component_m_assist_mode, {
                       key: 7,
@@ -2235,6 +2307,44 @@
                     }))
                   : _createCommentVNode("", true)
               ], 40, ["onDragover", "onDrop", "onPaste"]))
+            }
+        } },
+        "m-assist-grants": { hash: "2cdc141c", make: function (Vue) {
+            const { toDisplayString: _toDisplayString, createElementVNode: _createElementVNode, renderList: _renderList, Fragment: _Fragment, openBlock: _openBlock, createElementBlock: _createElementBlock, resolveComponent: _resolveComponent, createVNode: _createVNode, createTextVNode: _createTextVNode, createCommentVNode: _createCommentVNode } = Vue
+
+            return function render(_ctx, _cache) {
+              const _component_q_btn = _resolveComponent("q-btn")
+
+              return (_ctx.grants.length)
+                ? (_openBlock(), _createElementBlock("div", {
+                    key: 0,
+                    class: "text-caption q-mt-xs",
+                    "data-assist-grants": ""
+                  }, [
+                    _createElementVNode("span", { class: "m-muted" }, _toDisplayString(_ctx.labels.toolGrants) + ": ", 1),
+                    (_openBlock(true), _createElementBlock(_Fragment, null, _renderList(_ctx.grants, (grant) => {
+                      return (_openBlock(), _createElementBlock("span", {
+                        key: grant.grantId,
+                        class: "q-mr-sm",
+                        "data-grant": grant.grantId
+                      }, [
+                        _createTextVNode(_toDisplayString(grant.title), 1),
+                        _createVNode(_component_q_btn, {
+                          flat: "",
+                          dense: "",
+                          "no-caps": "",
+                          size: "sm",
+                          class: "q-ml-xs",
+                          label: _ctx.labels.toolGrantEnd,
+                          "aria-label": _ctx.labels.toolGrantEnd + ' ' + grant.title,
+                          loading: _ctx.busy(grant),
+                          "data-assist-action": "end-grant",
+                          onClick: $event => (_ctx.end(grant))
+                        }, null, 8, ["label", "aria-label", "loading", "onClick"])
+                      ], 8, ["data-grant"]))
+                    }), 128))
+                  ]))
+                : _createCommentVNode("", true)
             }
         } },
         "m-assist-history": { hash: "3d929818", make: function (Vue) {
@@ -4165,6 +4275,55 @@
                     : _createCommentVNode("", true)
             }
         } },
+        "m-assist-step-tool": { hash: "daa361dd", make: function (Vue) {
+            const { toDisplayString: _toDisplayString, openBlock: _openBlock, createElementBlock: _createElementBlock, createCommentVNode: _createCommentVNode, createTextVNode: _createTextVNode, resolveComponent: _resolveComponent, withCtx: _withCtx, createVNode: _createVNode } = Vue
+
+            return function render(_ctx, _cache) {
+              const _component_q_tooltip = _resolveComponent("q-tooltip")
+              const _component_q_btn = _resolveComponent("q-btn")
+
+              return (_ctx.stays)
+                ? (_openBlock(), _createElementBlock("div", {
+                    key: 0,
+                    class: "m-assist-step-mode text-negative",
+                    "data-assist-tool-stays": ""
+                  }, _toDisplayString(_ctx.labels.toolStays), 1))
+                : (_ctx.approval.takeBack === 'done')
+                  ? (_openBlock(), _createElementBlock("div", {
+                      key: 1,
+                      class: "m-assist-step-mode m-muted",
+                      "data-assist-taken-back": ""
+                    }, _toDisplayString(_ctx.labels.takenBack), 1))
+                  : (_ctx.approval.takeBack)
+                    ? (_openBlock(), _createElementBlock("div", {
+                        key: 2,
+                        class: "m-assist-step-mode"
+                      }, [
+                        _createVNode(_component_q_btn, {
+                          flat: "",
+                          dense: "",
+                          "no-caps": "",
+                          size: "sm",
+                          icon: "sym_o_undo",
+                          label: _ctx.labels.takeBack,
+                          loading: _ctx.busy,
+                          "data-assist-action": "take-back",
+                          onClick: _ctx.takeBack
+                        }, {
+                          default: _withCtx(() => [
+                            _createVNode(_component_q_tooltip, null, {
+                              default: _withCtx(() => [
+                                _createTextVNode(_toDisplayString(_ctx.labels.takeBackNote), 1)
+                              ]),
+                              _: 1
+                            })
+                          ]),
+                          _: 1
+                        }, 8, ["label", "loading", "onClick"])
+                      ]))
+                    : _createCommentVNode("", true)
+            }
+        } },
         "m-assist-tasks": { hash: "e6fbda68", make: function (Vue) {
             const { toDisplayString: _toDisplayString, openBlock: _openBlock, createElementBlock: _createElementBlock, createCommentVNode: _createCommentVNode, renderList: _renderList, Fragment: _Fragment, createTextVNode: _createTextVNode, resolveComponent: _resolveComponent, withCtx: _withCtx, createVNode: _createVNode, createBlock: _createBlock, createElementVNode: _createElementVNode } = Vue
 
@@ -4271,7 +4430,7 @@
               ]))
             }
         } },
-        "m-assist-thread": { hash: "4d1134a6", make: function (Vue) {
+        "m-assist-thread": { hash: "a9dd26da", make: function (Vue) {
             const { resolveComponent: _resolveComponent, createVNode: _createVNode, openBlock: _openBlock, createElementBlock: _createElementBlock, createCommentVNode: _createCommentVNode, toDisplayString: _toDisplayString, renderList: _renderList, Fragment: _Fragment, createTextVNode: _createTextVNode, withCtx: _withCtx, createBlock: _createBlock, createElementVNode: _createElementVNode, withModifiers: _withModifiers, withKeys: _withKeys } = Vue
 
             return function render(_ctx, _cache) {
@@ -4283,6 +4442,7 @@
               const _component_m_assist_markdown = _resolveComponent("m-assist-markdown")
               const _component_q_spinner = _resolveComponent("q-spinner")
               const _component_m_assist_step_mode = _resolveComponent("m-assist-step-mode")
+              const _component_m_assist_step_tool = _resolveComponent("m-assist-step-tool")
               const _component_m_assist_card = _resolveComponent("m-assist-card")
               const _component_q_input = _resolveComponent("q-input")
 
@@ -4668,6 +4828,12 @@
                                           "tool-call-id": row.toolCallId,
                                           approval: _ctx.approvalsByCall[row.toolCallId]
                                         }, null, 8, ["tool-call-id", "approval"]))
+                                      : _createCommentVNode("", true),
+                                    (_ctx.approvalsByCall[row.toolCallId])
+                                      ? (_openBlock(), _createBlock(_component_m_assist_step_tool, {
+                                          key: 4,
+                                          approval: _ctx.approvalsByCall[row.toolCallId]
+                                        }, null, 8, ["approval"]))
                                       : _createCommentVNode("", true)
                                   ], 8, ["data-tool", "data-status"]),
                                   (_ctx.cardsByCall[row.toolCallId])

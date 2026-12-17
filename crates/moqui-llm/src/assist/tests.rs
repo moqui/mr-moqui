@@ -40,6 +40,7 @@ fn the_page_state_reads_leniently_and_drops_secrets() {
             "selections": [{"form": "UserAccountList", "ids": ["EX_JOHN_DOE", "EX_JANE"], "total": 5}],
             "filters": [{"form": "UserAccountList", "values": {"username": "john"}}],
             "formInfo": [{"name": "UserAccountList", "kind": "list", "fields": ["Username", "Email"], "rows": 25}],
+            "state": {"unsaved": 3, "range": "A1:\"C9\"", "accessToken": "t-123", "internalNote": "x", "cells": {"A1": 1}},
         }),
         &["internalNote".to_string()],
     );
@@ -80,6 +81,7 @@ fn the_page_state_reads_leniently_and_drops_secrets() {
         tail.contains("UserAccountList(list: Username, Email; 25 rows)"),
         "{tail}"
     );
+    assert!(tail.contains("\nstate range \"A1:'C9'\"; unsaved \"3\"\n"), "{tail}");
     assert!(!tail.contains("hunter2") && !tail.contains("sk-123"), "{tail}");
 
     // not an object, or a path that is not a plain one from the root, is no page

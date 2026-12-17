@@ -338,6 +338,7 @@ fn asked_for(
         label: name,
         current: current.to_string(),
         proposed,
+        ..ChangeRow::default()
     };
     let mut rows = vec![row(
         "Runs".into(),

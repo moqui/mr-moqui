@@ -85,6 +85,14 @@
             commands: "Commands", help: "/new starts a conversation, /tier fast|balanced|thorough picks the tier, /skill <name> asks for a skill, /help shows this.",
             adminHelp: "Admin: /prompt, /tools, /skills, /context, /usage.", tier: "Thinking", agent: "Agent", menu: "More", expired: "Expired",
             approved: "Approved", rejected: "Rejected", executed: "Done", executing: "Running", unknownOutcome: "Outcome unknown", reverted: "Reverted", handedOff: "Handed to you", decided: "Decided",
+            toolAsk: "Let {name} change {title} in this conversation?", toolAskOnce: "Let {name} change {title} this once?", toolAllow: "Allow",
+            toolReaders: "Who sees it", toolOutside: "Outside", toolUnknown: "Who else sees it could not be told, so each change asks.",
+            toolPage: "On", toolOtherPage: "This is not the page you are on.", toolHiddenPage: "A value of its page is hidden, so it cannot be told whether it is the page you are on.", toolPreview: "What it would change, as the tool says",
+            fromDefault: "default", fromPage: "from the page", fromReplaceable: "from the page, unless the screen sets another", fromScreen: "set by the screen",
+            fromDefaultOrScreen: "default, unless the screen sets another", fromMaybeScreen: "not given; the screen may set it", fromPageOnly: "of the page, which the screen may go by",
+            toolStays: "It failed after its change was made, and that stays. Look at it before you ask for it again.",
+            takeBack: "Take back", takeBackNote: "Undoes what this step changed, but for what someone changed since", takenBack: "You took it back",
+            toolGrants: "{name} may change without asking", toolGrantEnd: "End",
             errorTitle: "Something went wrong", nothingWaiting: "Nothing waiting", up: "Helpful", down: "Not helpful",
             canvas: "Canvas", backToPage: "Back to the page", showCanvas: "Show canvas", closeCanvas: "Close the canvas", loading: "Loading",
             adjust: "Ask {name} to change this canvas", adjustSend: "Adjust", canvasProblems: "The canvas reported", canvasUpdating: "Updating the canvas",
@@ -464,7 +472,7 @@
         isEnded(state) { return ENDED.indexOf(state) >= 0; },
         emptyState() {
             return { conversationId: null, title: "", agentId: null, items: [], results: {}, output: {}, runs: {}, activeRunId: null, seq: {}, floor: {},
-                approvals: {}, questions: {}, handoffs: {}, queued: [], live: {}, references: {}, notes: [], chips: [],
+                approvals: {}, questions: {}, handoffs: {}, grants: [], queued: [], live: {}, references: {}, notes: [], chips: [],
                 follow: { clientId: null, contextVersion: 0, following: false }, followHeld: false, contextVersion: 0, hasEarlier: false, status: "",
                 canvas: null, canvasDraft: null, context: null, memory: null, summarizeNext: false,
                 // the mode chosen, those there are, what the server was told, and the conversation's plan (js/WebrootAssistModes.js)
@@ -536,6 +544,7 @@
             if (conversation.summarizeNext !== undefined) state.summarizeNext = !!conversation.summarizeNext;
             if (conversation.context !== undefined) state.context = conversation.context || null;
             else if (data.context !== undefined) state.context = data.context || null;
+            if (data.grants !== undefined) state.grants = data.grants || [];
             if (data.memory) state.memory = assist.memoryOf(data.memory);
             else if (conversation.memoryCreate !== undefined) state.memory = assist.memoryOf(Object.assign({}, state.memory, { conversation: conversation.memoryCreate, effective: null }));
             const items = (Array.isArray(data.items) ? data.items : []).map((item) => ({ messageId: item.messageId ? String(item.messageId) : null,
@@ -818,6 +827,12 @@
                         decisionChannel: p.channel || card.decisionChannel || null, local: null });
                     else state.approvals[p.approvalId] = { approvalId: p.approvalId, toolCallId: p.toolCallId, status, decision: p.decision, runId: id,
                         decisionChannel: p.channel || null, targetKind: p.targetKind || null, targetName: p.targetName || null };
+                    break;
+                }
+                // a call of a screen's tool that kept what undoes it
+                case "approval.takeBack": {
+                    const card = state.approvals[p.approvalId];
+                    if (card) card.takeBack = p.takeBack || null;
                     break;
                 }
                 case "question.asked": {
@@ -1156,8 +1171,24 @@
             if (Array.isArray(value)) return value.every((item) => item === null || ["string", "number", "boolean"].indexOf(typeof item) >= 0) ? value.join(",") : null;
             return null;
         },
+        // What the components of the page show (the state of each m-screen-context, vms, a later one's over an earlier's): up to 20
+        // values by name, as text. Left out: one in a place kept from AI (why(el) says so), a secret name, the name of an
+        // ai-opt-out field (kept {aiOff}) and a value that is not text, a number, a boolean or a list of them.
+        screenState(vms, why, kept, secretFields) {
+            const state = {};
+            (vms || []).forEach((vm) => {
+                if (!vm || !vm.state || typeof vm.state !== "object" || !vm.$el || !vm.$el.isConnected || why(vm.$el)) return;
+                Object.keys(vm.state).forEach((name) => {
+                    if (assist.isSecret(name, secretFields) || assist.isAiOff(kept, name)) return;
+                    const text = assist.valueText(vm.state[name]);
+                    if (text === null || text === "") delete state[name];
+                    else if (name in state || Object.keys(state).length < 20) state[name] = text.slice(0, 200);
+                });
+            });
+            return state;
+        },
         // The page state a turn and context carry (docs/ai/Assist.md "The page state"), from the root's screenContext and what the
-        // page adds: {title, forms (follow.unsaved), dialogs, canvas}.
+        // page adds: {title, forms (follow.unsaved), dialogs, state (screenState), canvas}.
         pageState(context, extra) {
             const ctx = context || {};
             const more = extra || {};
@@ -1179,6 +1210,7 @@
                 if (typeof form.rows === "number") info.rows = form.rows;
                 return info;
             });
+            if (more.state && Object.keys(more.state).length) state.state = more.state;
             if (more.canvas) state.canvas = more.canvas;
             if (typeof assist.editorState === "function") {
                 try { const editor = assist.editorState(); if (editor && editor.path) state.editor = editor; } catch (err) { console.info("the editor state was not read", err); }
@@ -2309,12 +2341,31 @@
                     assist.takeFollow(S().convo, json.follow || { clientId: assist.clientId, contextVersion: S().convo.contextVersion });
                     if (!S().followOn) assist.setFollowOn(true);
                 }
+                if (decision === "approve" && card.document && !card.document.once) assist.grants();
                 assist.resume();
                 return json;
             }, (err) => {
                 S().error = err.errors;
                 if (err.status === 409 || err.status === 404) assist.refresh();
             }));
+        },
+        // the documents the agent may change here without asking, read again; with `end`, the id of one, it ends first
+        grants(end) {
+            const convo = S().convo;
+            if (!convo.conversationId) return Promise.resolve(null);
+            const params = Object.assign({ conversationId: convo.conversationId }, end ? { end } : {});
+            return assist.busy("grant:" + (end || ""), assist.call("grants", params, end ? "POST" : "GET").then((json) => { convo.grants = json.grants || []; return json; },
+                (err) => { S().error = err.errors; if (err.status === 404) assist.refresh(); return null; }));
+        },
+        // undo a call of a screen's tool, once; what the tool says it left is a note
+        takeBack(approval) {
+            const convo = S().convo;
+            return assist.busy("takeBack:" + approval.approvalId, assist.call("takeBack", { toolCallId: approval.toolCallId }, "POST").then((json) => {
+                approval.takeBack = "done";
+                approval.status = json.status || approval.status;
+                (json.messages || []).forEach((text, index) => convo.notes.push({ key: "note:back:" + approval.approvalId + ":" + index, text }));
+                return json;
+            }, (err) => { S().error = err.errors; if (err.status === 409) assist.refresh(); return null; }));
         },
         preview(card) {
             return assist.busy("preview:" + card.approvalId, assist.call("preview", { approvalId: card.approvalId }, "POST").then((json) => {
@@ -2518,6 +2569,8 @@
             const ours = (payload.conversationId && String(payload.conversationId) === convo.conversationId) || (payload.runId && convo.runs[String(payload.runId)]);
             // another tab chose a mode: the conversation is read, whatever this tab streams
             if (ours && payload.event === "mode.chosen" && assist.modes) { if (assist.modes.heard(convo, payload.mode)) assist.refresh(); return; }
+            // another tab ended a leave, or took a call back
+            if (ours && (payload.event === "grants.changed" || payload.event === "approval.takenBack")) { assist.refresh(); return; }
             if (ours && !(assist.stream && assist.stream.runId === String(payload.runId))) assist.refresh();
         },
         onVisibility() {
@@ -2603,6 +2656,11 @@
 
         // ---- the page ----
 
+        // the page shown now as it is, for the user's own eyes: nothing is left out as for the agent
+        pageNow() {
+            const context = (assist.vm && assist.vm.screenContext) || {};
+            return { path: context.path || "", parameters: context.parameters || {} };
+        },
         // the page state of now (docs/ai/Assist.md "The page state")
         currentPageState() {
             const vm = assist.vm;
@@ -2611,12 +2669,13 @@
             // what is found by is as confidential as what is shown: a parameter or a filter of a field kept from AI stays here
             const kept = { aiOff: assist.page ? assist.page.offNames() : [] };
             const open = (values) => Object.fromEntries(Object.entries(values || {}).filter(([name]) => !assist.isAiOff(kept, name)));
+            const reader = assist.page ? assist.page.reader() : null;
             const context = Object.assign({}, vm.screenContext);
             context.parameters = open(context.parameters);
             if (Array.isArray(context.filters)) context.filters = context.filters.map((filter) => Object.assign({}, filter, { parameters: open(filter.parameters) }))
                 .filter((filter) => Object.keys(filter.parameters).length);
             return assist.pageState(context, { title: vm.ScreenTitle, forms: assist.follow.unsaved(forms, assist.secretFields(), assist.limits()),
-                dialogs: assist.openDialogs() });
+                dialogs: assist.openDialogs(), state: reader ? assist.screenState(moqui.screenStates, reader.why, kept, assist.secretFields()) : {} });
         },
         // The registered forms of the page and its open dialogs, in DOM order, as follow.locate and follow.unsaved read them.
         gatherForms() {
@@ -3817,10 +3876,11 @@
                 Object.keys(this.convo.approvals).forEach((key) => { const card = this.convo.approvals[key]; if (card.toolCallId) out[card.toolCallId] = card; });
                 return out;
             },
-            // what Plan approved itself (a plan's file), and what Auto-approve did, has no card: its step says it
+            // what Plan approved itself (a plan's file), what the user's leave for a document let through, and what Auto-approve did, has no card:
+            // its step says it
             cardsByCall() {
                 const out = {};
-                Object.keys(this.approvalsByCall).forEach((key) => { const card = this.approvalsByCall[key]; if (card.decisionChannel !== "mode" && !(card.auto && card.decisionChannel === "auto") && !card.once) out[key] = card; });
+                Object.keys(this.approvalsByCall).forEach((key) => { const card = this.approvalsByCall[key]; if (card.decisionChannel !== "mode" && card.decisionChannel !== "grant" && !(card.auto && card.decisionChannel === "auto") && !card.once) out[key] = card; });
                 return out;
             },
             loose() {
@@ -3986,6 +4046,7 @@
                                 '<q-btn flat dense no-caps size="xs" icon="sym_o_content_copy" :label="labels.copy" @click="copy(row.arguments + \'\\n\' + row.result)"></q-btn>' +
                             '</div>' +
                             '<m-assist-step-mode v-if="modesOn" :tool-call-id="row.toolCallId" :approval="approvalsByCall[row.toolCallId]"></m-assist-step-mode>' +
+                            '<m-assist-step-tool v-if="approvalsByCall[row.toolCallId]" :approval="approvalsByCall[row.toolCallId]"></m-assist-step-tool>' +
                         '</div>' +
                         '<m-assist-card v-if="cardsByCall[row.toolCallId]" kind="approval" :card="cardsByCall[row.toolCallId]"></m-assist-card>' +
                     '</template>' +
@@ -4169,7 +4230,12 @@
                 return { label: this.statusLabel, color: s === "executed" || s === "approved" ? "positive" : s === "rejected" || s === "failed" || s === "conflict" ? "negative" : "grey" };
             },
             icon() { return this.own ? this.own.icon : this.card.classification === "destructive" ? "sym_o_warning" : "sym_o_approval"; },
-            approveLabel() { return this.card.targetKind === "file" ? this.labels.acceptAll : this.editing ? this.labels.approveEdited : this.labels.approve; },
+            // a screen's tool that changes one document: approving it is for the conversation, but where that cannot be
+            documentAsk() {
+                const doc = this.card.document;
+                return doc ? this.labels[doc.once ? "toolAskOnce" : "toolAsk"].split("{title}").join(doc.title) : "";
+            },
+            approveLabel() { return this.documentAsk && !this.editing ? this.labels.toolAllow : this.card.targetKind === "file" ? this.labels.acceptAll : this.editing ? this.labels.approveEdited : this.labels.approve; },
             editLabel() { return this.card.targetKind === "file" ? this.labels.reviewInEditor : this.labels.editInScreen; },
             statusLabel() {
                 const map = { approved: "approved", executing: "executing", executed: "executed", failed: "errorTitle", rejected: "rejected", expired: "expired",
@@ -4183,6 +4249,24 @@
             previewRows() { return (this.card.preview && this.card.preview.rows) || []; }
         },
         methods: {
+            // that a screen's tool works on another page than the one shown now, or that this cannot be told as a value is hidden
+            elsewhere() {
+                const page = this.card.screenTool && this.card.screenTool.page;
+                if (!page) return "";
+                const read = (name) => { try { return decodeURIComponent(name); } catch (err) { return name; } };
+                const names = (path) => String(path || "").split("?")[0].split("/").filter((name) => name).map(read).map((name, index) => (!index && name === "qapps" ? "apps" : name)).join("\n");
+                const now = assist.pageNow(), given = page.parameters || {}, keys = Object.keys(given);
+                const same = names(now.path) === names(page.path) && keys.every((key) => given[key] === "(hidden)" || String(now.parameters[key] === undefined ? "" : now.parameters[key]) === given[key]);
+                return !same ? this.labels.toolOtherPage : keys.some((key) => given[key] === "(hidden)") ? this.labels.toolHiddenPage : "";
+            },
+            pageText() {
+                const tool = this.card.screenTool, given = tool.page.parameters || {};
+                const query = Object.keys(given).map((key) => key + "=" + given[key]).join("&");
+                const address = tool.page.path + (query ? "?" + query : "");
+                return tool.screen + " (" + (address.length > 300 ? address.slice(0, 300) + "…" : address) + ")";
+            },
+            // where a value comes from that the agent did not give
+            originOf(change) { return change.origin ? " (" + (this.labels["from" + change.origin.charAt(0).toUpperCase() + change.origin.slice(1)] || change.origin) + ")" : ""; },
             approve() {
                 let args = null;
                 if (this.editing) {
@@ -4251,10 +4335,19 @@
                         '<div v-if="card.record && card.record.label" class="q-mt-xs"><q-chip dense square size="sm" icon="sym_o_link">{{card.record.label}}</q-chip></div>' +
                         '<div v-if="card.risk && card.risk.risk" class="text-caption q-mt-xs" :class="card.risk.risk === \'irreversible\' ? \'text-negative\' : \'m-muted\'" data-assist-risk>{{labels.risk}}: {{card.risk.risk}} ({{labels.riskFrom}} {{card.risk.skill}})</div>' +
                         '<div v-if="pending && card.auto && card.auto.reason" class="text-caption q-mt-xs" data-assist-auto-reason>{{labels.autoAsks}}: {{card.auto.reason}}</div>' +
+                        '<div v-if="documentAsk && pending" class="q-mt-xs" data-assist-document><div>{{documentAsk}}</div>' +
+                            '<div v-if="card.document.readers" class="text-caption m-muted">{{labels.toolReaders}}: {{card.document.readers}}</div>' +
+                            '<div v-if="(card.document.outside || []).length" class="text-caption text-warning" data-assist-outside>{{labels.toolOutside}}: {{card.document.outside.join(", ")}}</div>' +
+                            '<div v-if="card.document.unknown" class="text-caption text-warning">{{labels.toolUnknown}}</div></div>' +
+                        '<div v-if="card.screenTool && card.screenTool.page && pending" class="text-caption q-mt-xs" style="overflow-wrap:anywhere" data-assist-tool-page>{{labels.toolPage}} {{pageText()}}' +
+                            '<span v-if="elsewhere()" class="text-warning" data-assist-other-page> {{elsewhere()}}</span></div>' +
+                        '<div v-if="card.screenTool && card.screenTool.preview && pending" class="text-caption q-mt-xs"><span class="m-muted">{{labels.toolPreview}}:</span>' +
+                            '<div class="m-assist-pre" data-assist-tool-preview>{{card.screenTool.preview}}</div></div>' +
                         '<component v-if="renderer" :is="renderer" :card="card" :pending="pending" class="q-mt-xs" @arguments="customArgs = $event"></component>' +
                         '<table v-else-if="(card.changes || []).length && (pending || status === \'conflict\')" class="m-assist-changes q-mt-xs"><tbody>' +
-                            '<tr v-for="change in card.changes" :key="change.field" :data-field="change.field"><td class="text-weight-medium">{{change.label || change.field}}</td>' +
-                                '<td><span class="m-assist-current">{{change.current === null || change.current === undefined || change.current === \'\' ? \'—\' : change.current}}</span> → <span class="m-assist-proposed">{{change.proposed}}</span></td></tr>' +
+                            '<tr v-for="change in card.changes" :key="change.field" :data-field="change.field"><td class="text-weight-medium">{{change.label || change.field}}<span v-if="change.origin" class="m-muted" :data-origin="change.origin">{{originOf(change)}}</span></td>' +
+                                '<td v-if="card.screenTool"><span class="m-assist-proposed">{{change.proposed}}</span></td>' +
+                                '<td v-else><span class="m-assist-current">{{change.current === null || change.current === undefined || change.current === \'\' ? \'—\' : change.current}}</span> → <span class="m-assist-proposed">{{change.proposed}}</span></td></tr>' +
                         '</tbody></table>' +
                         '<div v-if="status === \'conflict\'" class="text-caption text-negative q-mt-xs">{{card.targetName}} {{labels.conflict}}</div>' +
                         '<div v-if="previewRows.length" class="m-assist-preview text-caption q-mt-xs" data-assist-preview>' +
@@ -4468,8 +4561,35 @@
                     '<q-btn v-if="running" unelevated round dense color="negative" icon="sym_o_stop" id="m-assist-stop" :aria-label="labels.stop" @click="stop"><q-tooltip>{{labels.stop}}</q-tooltip></q-btn>' +
                     '<q-btn unelevated round dense color="primary" icon="sym_o_send" id="m-assist-send" :aria-label="labels.send" :disable="!draft.trim() || uploading" @click="send"></q-btn>' +
                 '</div>' +
+                '<m-assist-grants></m-assist-grants>' +
                 '<m-assist-mode v-if="modesOn" class="q-mt-xs"></m-assist-mode>' +
             '</div>'
+    };
+
+    // Under the step of a screen's tool: what stays of one that failed, and Take back.
+    components["m-assist-step-tool"] = {
+        name: "mAssistStepTool",
+        props: { approval: Object },
+        computed: {
+            labels() { return labelsOf(this); },
+            stays() { return !!this.approval.stays || !!(this.approval.result && this.approval.result.stays); },
+            busy() { return !!st().busy["takeBack:" + this.approval.approvalId]; }
+        },
+        methods: { takeBack() { assist.takeBack(this.approval); } },
+        template: '<div v-if="stays" class="m-assist-step-mode text-negative" data-assist-tool-stays>{{labels.toolStays}}</div>' +
+            '<div v-else-if="approval.takeBack === \'done\'" class="m-assist-step-mode m-muted" data-assist-taken-back>{{labels.takenBack}}</div>' +
+            '<div v-else-if="approval.takeBack" class="m-assist-step-mode"><q-btn flat dense no-caps size="sm" icon="sym_o_undo" :label="labels.takeBack" :loading="busy" data-assist-action="take-back" @click="takeBack">' +
+                '<q-tooltip>{{labels.takeBackNote}}</q-tooltip></q-btn></div>'
+    };
+
+    // Over the mode, the documents the agent may change in this conversation without asking, each with its end.
+    components["m-assist-grants"] = {
+        name: "mAssistGrants",
+        computed: { labels() { return labelsOf(this); }, grants() { return st().convo.grants || []; } },
+        methods: { end(grant) { assist.grants(grant.grantId); }, busy(grant) { return !!st().busy["grant:" + grant.grantId]; } },
+        template: '<div v-if="grants.length" class="text-caption q-mt-xs" data-assist-grants><span class="m-muted">{{labels.toolGrants}}: </span>' +
+            '<span v-for="grant in grants" :key="grant.grantId" class="q-mr-sm" :data-grant="grant.grantId">{{grant.title}}' +
+                '<q-btn flat dense no-caps size="sm" class="q-ml-xs" :label="labels.toolGrantEnd" :aria-label="labels.toolGrantEnd + \' \' + grant.title" :loading="busy(grant)" data-assist-action="end-grant" @click="end(grant)"></q-btn></span></div>'
     };
 
     // History: the user's conversations, newest first, with search; one opens in the drawer.

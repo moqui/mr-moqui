@@ -265,6 +265,7 @@ impl Presented {
             label,
             current: String::new(),
             proposed: text.to_string(),
+            ..ChangeRow::default()
         };
         let steps = self.steps.iter().enumerate();
         std::iter::once(row("Summary".to_string(), &self.summary))
