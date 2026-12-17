@@ -110,7 +110,7 @@
         data() { return { local: [], remote: [], compare: null, loading: false, states: {} }; },
         mounted() { this.load(); },
         methods: {
-            t(text) { return moqui.l10n && moqui.l10n.localize ? moqui.l10n.localize(text) : text; },
+            t(text) { return moqui.t(text); },
             // a branch's page on the server (21.3), by the branch of the hosted remote it is (remote/x) or tracks
             onServer(remoteBranch) {
                 const hosted = this.ws.hosted;

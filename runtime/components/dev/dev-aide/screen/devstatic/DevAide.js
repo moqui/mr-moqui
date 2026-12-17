@@ -995,7 +995,7 @@
             "current.text"() { const tab = this.current; if (tab && tab.view !== "text") this.scheduleOutline(tab); }
         },
         methods: {
-            t(text) { return moqui.l10n && moqui.l10n.localize ? moqui.l10n.localize(text) : text; },
+            t(text) { return moqui.t(text); },
             get(name, params) { return moqui.request(this.base + "/" + name, { params: params || {} }).then((result) => result.json || {}); },
             post(name, params) { return moqui.request(this.base + "/" + name, { method: "POST", params: params || {} }).then((result) => result.json || {}); },
             // Notes and failures at the bottom: at the app's top right they would cover the editor's toolbar (Save) while shown.

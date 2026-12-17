@@ -589,7 +589,7 @@
     // ---- the components (registered by WebrootVue.qvt.js) ----
 
     const components = {};
-    const L = (text) => (moqui.l10n && moqui.l10n.localize ? moqui.l10n.localize(text) : text);
+    const L = (text) => moqui.t(text);
     const labelsOf = (vm) => {
         const shell = vm && vm.$root && vm.$root.labels ? vm.$root.labels : {};
         const out = {};

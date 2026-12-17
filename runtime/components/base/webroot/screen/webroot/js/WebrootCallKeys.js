@@ -40,7 +40,7 @@
     "use strict";
     const moqui = (root.moqui = root.moqui || {});
     const reactive = (obj) => (root.Vue && root.Vue.reactive ? root.Vue.reactive(obj) : obj);
-    const t = (text) => (moqui.l10n && moqui.l10n.localize ? moqui.l10n.localize(text) : text);
+    const t = (text) => moqui.t(text);
     const EVENT = "io.moqui.call.key";
     const KID_SPAN = 65536;
     const SWITCH_MS = 1000;

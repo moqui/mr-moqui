@@ -38,7 +38,7 @@
     "use strict";
     const moqui = (root.moqui = root.moqui || {});
     const reactive = (obj) => (root.Vue && root.Vue.reactive ? root.Vue.reactive(obj) : obj);
-    const t = (text) => (moqui.l10n && moqui.l10n.localize ? moqui.l10n.localize(text) : text);
+    const t = (text) => moqui.t(text);
 
     // The terminal's colors: the apps ask for the background (OSC 11), and xterm.js answers with these.
     const THEMES = {

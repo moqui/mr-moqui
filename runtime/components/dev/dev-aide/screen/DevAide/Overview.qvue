@@ -333,7 +333,7 @@ module.exports = {
                 .then(() => { if (this.ready) this.mapReady = true; })
                 .catch((err) => { this.error = this.t('The diagram could not load:') + ' ' + ((err && err.message) || err); });
         },
-        t(text) { return window.moqui.l10n ? window.moqui.l10n.localize(text) : text; },
+        t(text) { return moqui.t(text); },
         pure() { return window.moqui.devAide.pure; },
         url(name) { return this.base + '/' + name; },
         go(url) { if (url) this.$root.setUrl(url); },

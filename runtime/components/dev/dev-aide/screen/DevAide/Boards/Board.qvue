@@ -135,7 +135,7 @@ module.exports = {
     watch: { query() { this.load(); } },
     mounted() { this.load(); },
     methods: {
-        t(text) { return window.moqui.l10n ? window.moqui.l10n.localize(text) : text; },
+        t(text) { return moqui.t(text); },
         // the attributes of the note around an edit action: focusable and named with why while the set is read only
         disabledNote(label) {
             if (this.canEdit || !this.board) return {};
