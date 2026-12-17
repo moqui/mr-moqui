@@ -4,7 +4,7 @@
 // of them in between it is worked out anew, so nothing is written over.
 
 const COLLAB = 'org.moqui.resource.CollabServices.'
-const {board, short, given} = ec.resource.script('component://framework/service/org/moqui/resource/WikiBoardDraw.js')
+const {board, fileText, short, given} = ec.resource.script('component://framework/service/org/moqui/resource/WikiBoardDraw.js')
 const call = (name, parameters) => ec.service.sync().name(name).parameters(parameters).disableAuthz().call() || {}
 const find = (name, fields) => ec.entity.find(name).condition(fields).disableAuthz()
 const failed = () => { if (ec.message.hasError()) { const why = ec.message.errorsString; ec.message.clearErrors(); throw Error(why) } }
@@ -77,8 +77,10 @@ function takeBack(wikiPageId, inverse) {
 
 // In words what a call would do, for the card its user approves: worked out on the board as it is, so what cannot be done
 // is told before anyone is asked.
-function previewDraw(p) {
-    const asked = plan(p), made = drawing(p)(open(p.wikiPageId, true).board)
+const previewDraw = p => wordsOfDraw(p, open(p.wikiPageId, true).board)
+const previewChange = p => wordsOfChange(p, open(p.wikiPageId, true).board)
+function wordsOfDraw(p, b) {
+    const asked = plan(p), made = drawing(p)(b)
     if (given(p.mermaid)) return `Draws a Mermaid diagram of ${count(made.shapes.length, 'shape')} and ${count(made.arrows.length, 'line')} in the new frame "${short(p.frame || 'Mermaid', 60)}".`
     const texts = asked.items.map(item => short(item.text, 40)).filter(Boolean)
     const some = texts.slice(0, 12).map(text => `"${text}"`).join(', ') + (texts.length > 12 ? ` and ${texts.length - 12} more` : '')
@@ -86,8 +88,8 @@ function previewDraw(p) {
     return `Draws ${parts.join(' and ')}${made.frame ? ` in the ${made.newFrame ? 'new ' : ''}frame "${short(p.frame, 60)}"` : ' in free room'}.`
         + (made.overlaps.length ? `\n${made.overlaps.join('\n')}` : '')
 }
-function previewChange(p) {
-    const b = open(p.wikiPageId, true).board, changes = Array.from(p.changes || [])
+function wordsOfChange(p, b) {
+    const changes = Array.from(p.changes || [])
     const lines = changes.map((c, i) => {
         const e = b.find(c.id, `change ${i + 1}`), name = `${e.type} ${named(e.id, b.textOf(e))}`
         if (String(c.delete) === 'true') return `Deletes the ${name}${e.type === 'frame' ? ' with what is in it' : ''}`
@@ -100,6 +102,18 @@ function previewChange(p) {
     if (made.alsoDeleted.length) lines.push(`Deletes ${count(made.alsoDeleted.length, 'more part')} that hung on those`)
     return lines.slice(0, 40).join('\n') + (lines.length > 40 ? `\nand ${lines.length - 40} more` : '')
 }
+
+// A board kept as a file (Dev AIDE's): its text after a call's shapes or changes, made by the same rules, and what that does in
+// words. `text` is null for a board that is not there yet.
+function redraw(text, p) {
+    const scene = text ? JSON.parse(text) : {type: 'excalidraw', elements: []}
+    const changing = p.changes && p.changes.length
+    const words = changing ? wordsOfChange(p, board(scene)) : wordsOfDraw(p, board(scene))
+    const made = changing ? board(scene).change(Array.from(p.changes)) : drawing(p)(board(scene))
+    return {text: fileText(scene, made.elements), words, overlaps: made.overlaps}
+}
+// A board's text in words, as board_read tells it.
+const describe = (text, {frame, ids}) => board(text ? JSON.parse(text) : {elements: []}).describe({frame, ids: Array.from(ids || [])})
 
 // A new board in a space, or in the user's own notes, and the screen that shows it.
 function create({wikiSpaceId, pageName}) {
@@ -148,4 +162,4 @@ function readers(wikiPageId) {
     }
     return {title, readers: [...new Set(said)].join(', and '), outsideList}
 }
-;({read, draw, change, takeBack, previewDraw, previewChange, create, readers})
+;({read, draw, change, takeBack, previewDraw, previewChange, redraw, describe, create, readers})

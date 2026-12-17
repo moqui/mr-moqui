@@ -23,9 +23,12 @@
 
 use std::collections::BTreeMap;
 
+use moqui_core::context::ExecutionContext;
+use moqui_core::service::call::{sync_checked, CallOptions};
 use moqui_devkit::index::{self, extract};
 use moqui_devkit::{Problem, Severity};
 use moqui_lib::node::MNode;
+use moqui_lib::object::{to_plain_string, Value};
 use moqui_llm::approval::{
     self, auto, mode, ApprovalRequest, ChangeRow, HandoffTarget, PreviewMode, Requested, Resumed, TargetKind,
 };
@@ -79,6 +82,13 @@ pub struct FileChange {
     /// The file is deleted: one file, never a folder, and with no other change of it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub delete: bool,
+    /// Shapes drawn on a board, or changes of it, as the tools of a whiteboard take them: the server makes the file's whole
+    /// text of them as it is proposed ([`draw_board`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub board: Option<Json>,
+    /// What that does, in words, for the card: the server's, whatever the call gives.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub drawn: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -154,7 +164,8 @@ impl Default for ProposeEditTool {
             "propose_edit",
             "Propose a change set of Moqui component files for the user to accept: each file by XML operations (ops: \
              set-attribute, insert, remove, move, replace, set-text, wrap, unwrap, each element by a path or selector), \
-             by exact replacements (edits: old and new text, old there once), or by its whole text (a new file), or delete: true to delete it. Extend \
+             by exact replacements (edits: old and new text, old there once), or by its whole text (a new file), or delete: true to delete it; \
+             a board (.excalidraw) by board, never by its JSON. Extend \
              upstream components from the site component (extend-entity, screen-extend, seed data, ECA rules); every \
              file is checked first, and a problem comes back instead of a proposal. Needs the moqui-dev skill.",
             object(&[
@@ -162,7 +173,8 @@ impl Default for ProposeEditTool {
                 Property::required(
                     "files",
                     "array",
-                    "[{file: component://<component>/<path>, ops?: [...], edits?: [{old, new}], text?: whole text, delete?: true}]",
+                    "[{file: component://<component>/<path>, ops?: [...], edits?: [{old, new}], text?: whole text, delete?: true, \
+                     board?: {items, links, frame} or {changes} as board_draw and board_change take them}]",
                 ),
                 Property::optional("target", "string", "extend (the default) or in-place"),
             ]),
@@ -249,6 +261,8 @@ pub(crate) struct Prepared<'a> {
     pub deleted_hash: String,
     pub kind: moqui_devkit::ArtifactKind,
     pub location: String,
+    /// What is drawn on a board, in words.
+    pub drawn: Option<String>,
 }
 
 /// Read each file of `set` and apply its change, in the order the reload wants (entities, services, ECA rules, screens).
@@ -283,6 +297,7 @@ pub(crate) fn prepare<'a>(context: &'a Context, set: &ChangeSet) -> Result<Vec<P
             deleted_hash,
             kind,
             location,
+            drawn: change.drawn.clone(),
         });
     }
     if let Some(twice) = prepared.iter().enumerate().find_map(|(at, file)| {
@@ -297,6 +312,65 @@ pub(crate) fn prepare<'a>(context: &'a Context, set: &ChangeSet) -> Result<Vec<P
     // a deletion last, so a file moved to a new name is there before the old one goes
     prepared.sort_by_key(|file| (file.deleted, order_of(file.kind)));
     Ok(prepared)
+}
+
+/// How the file of a board ends.
+const BOARD: &str = ".excalidraw";
+
+impl FileChange {
+    /// What is drawn on a board, taken out of the change; None for a change of another file, or one that deletes a board.
+    ///
+    /// # Errors
+    ///
+    /// Says why not: a board's JSON is never the agent's to write, and what is drawn stands alone.
+    fn take_board(&mut self) -> Result<Option<Json>, String> {
+        self.drawn = None;
+        let board = self.board.take();
+        let written = self.text.is_some() || !self.edits.is_empty() || !self.ops.is_empty();
+        match (self.file.ends_with(BOARD), &board) {
+            (false, Some(_)) => Err(format!("{}: board is for a board's file ({BOARD})", self.file)),
+            (true, None) if written => Err(format!(
+                "{}: a board's JSON is not written by hand. Give board: {{items, links, frame}} to draw on it, or {{changes}}",
+                self.file
+            )),
+            (true, Some(_)) if written || self.delete => Err(format!("{}: give board alone", self.file)),
+            _ => Ok(board),
+        }
+    }
+}
+
+/// Make the whole text of a board's file of the shapes or changes `change` gives for it, by the rules of the whiteboard's
+/// own tools.
+fn draw_board(context: &Context, change: &mut FileChange) -> Result<(), ToolError> {
+    let refused = |why: String| Err(ToolError::new("does_not_apply", why));
+    let board = match change.take_board() {
+        Ok(Some(board)) => board,
+        Ok(None) => return Ok(()),
+        Err(why) => return refused(why),
+    };
+    let named = file(context, &change.file)?;
+    let current = std::fs::read_to_string(&named.path).unwrap_or_default();
+    let parameters = BTreeMap::from([
+        ("text".to_string(), Value::string(&current)),
+        ("board".to_string(), moqui_lib::json::from_json(&board)),
+    ]);
+    let options = CallOptions {
+        disable_authz: true,
+        ..CallOptions::default()
+    };
+    let made = sync_checked(
+        "org.moqui.devaide.BoardServices.make#HempBoardText",
+        &parameters,
+        &options,
+    );
+    ExecutionContext::with_current(|ec| ec.message().clear_errors());
+    let made = match made {
+        Ok(made) => made,
+        Err(err) => return refused(format!("{}: {}", change.file, err.message())),
+    };
+    change.text = made.get("text").map(to_plain_string);
+    change.drawn = made.get("words").map(to_plain_string);
+    Ok(())
 }
 
 /// Whether `change` may delete the file `named`: one file that is there, with no other change of it, where it says (a
@@ -354,6 +428,9 @@ fn propose(ctx: &mut TurnContext<'_>, args: &Json) -> Result<ToolOutcome, ToolEr
                 change.file = file;
             }
         }
+    }
+    for change in &mut set.files {
+        draw_board(&context, change)?;
     }
     let prepared = prepare(&context, &set)?;
     let plan_allows = mode::planning(ctx)
@@ -506,6 +583,7 @@ fn fact_of(context: &Context, file: &Prepared<'_>) -> Json {
         "new": file.current.is_none(),
         "git": status,
         "kind": format!("{:?}", file.kind),
+        "drawn": file.drawn,
     });
     // a whole new text and an operation do not show what they take from the file; a replacement has it in its arguments
     if let Some(told) = file
@@ -709,7 +787,10 @@ pub(crate) fn change_card(prepared: &[Prepared<'_>]) -> Json {
             rows.push(json!({"file": file.named.shown, "artifact": short_file(&file.named.shown), "change": change}));
             continue;
         }
-        let described = describe(file);
+        let described = file.drawn.as_ref().map_or_else(
+            || describe(file),
+            |words| vec![json!({"file": file.named.shown, "artifact": short_file(&file.named.shown), "change": words})],
+        );
         if described.is_empty() {
             rows.push(
                 json!({"file": file.named.shown, "artifact": short_file(&file.named.shown),
@@ -938,6 +1019,32 @@ mod tests {
             ..FileChange::default()
         };
         assert!(by_ops.apply(Some(base)).unwrap().contains("dueDate"));
+    }
+
+    /// A board's file is drawn on, never written as JSON, and what its card says is never the call's.
+    #[test]
+    fn a_boards_json_is_not_the_agents_to_write() {
+        let change = |fields: Json| -> FileChange {
+            let mut all = json!({"file": "component://x/hemp/board/Talk.excalidraw"});
+            for (key, value) in fields.as_object().unwrap() {
+                all[key] = value.clone();
+            }
+            serde_json::from_value(all).unwrap()
+        };
+        for written in [json!({"text": "{}"}), json!({"edits": [{"old": "a", "new": "b"}]})] {
+            assert!(change(written)
+                .take_board()
+                .unwrap_err()
+                .contains("not written by hand"));
+        }
+        let mut drawn = change(json!({"board": {"items": []}, "drawn": "Nothing much"}));
+        assert_eq!(drawn.take_board().unwrap(), Some(json!({"items": []})));
+        assert!(drawn.drawn.is_none() && drawn.board.is_none());
+        assert!(change(json!({"board": {}, "text": "{}"})).take_board().is_err());
+        assert!(change(json!({"delete": true})).take_board().unwrap().is_none());
+        assert!(change(json!({"file": "component://x/a.xml", "board": {}}))
+            .take_board()
+            .is_err());
     }
 
     #[test]

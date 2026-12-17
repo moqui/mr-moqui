@@ -986,7 +986,36 @@ function board(text) {
         for (; at < lines.length && out.length + lines[at].length + 1 <= maxChars; at++) out += '\n' + lines[at]
         return at < lines.length ? `${out}\n${lines.length - at} more lines: read one frame, or ids` : out
     }
-    return {draw, trace, change, takeBack, describe, find, textOf, get, frames, live}
+    return {draw, trace, change, takeBack, describe, overlaps, find, textOf, get, frames, live}
+}
+// The order key after `last` (a fractional index, as the editor makes them): the next whole one.
+function indexAfter(last) {
+    const digits = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz'
+    const head = last ? last.charCodeAt(0) : 0
+    const size = head >= 97 && head <= 122 ? head - 96 : head >= 65 && head <= 90 ? 91 - head : 0
+    const whole = Array.from(last || '').slice(1, size + 1).map(c => digits.indexOf(c))
+    if (!last) return 'a0'
+    if (!size || whole.length < size || whole.includes(-1)) return last + 'V'
+    for (let at = size - 1; at >= 0; at--) {
+        if (whole[at] < 61) { whole[at]++; return last[0] + whole.map(d => digits[d]).join('') }
+        whole[at] = 0
+    }
+    return head === 122 ? last + 'V' : head === 90 ? 'a0' : String.fromCharCode(head + 1) + '0'.repeat(head >= 97 ? size + 1 : size - 1)
+}
+// A board kept as a file, with `elements` written into its scene: its text, an element a line, as the editor saves it. A
+// board people have open gets its revisions and order from its room instead (moqui-collab).
+function fileText(scene, elements) {
+    const all = new Map((scene.elements || []).map(e => [e.id, e])), now = Number(ec.user.nowTimestamp)
+    let last = [...all.values()].map(e => e.index || '').reduce((a, b) => a > b ? a : b, '')
+    for (const e of elements) {
+        const had = all.get(e.id)
+        if (!had?.index) last = indexAfter(last)
+        all.set(e.id, {...e, version: (had?.version || 0) + 1, versionNonce: seed(), updated: now, index: had?.index || last})
+    }
+    const shown = [...all.values()].filter(e => !e.isDeleted).sort((a, b) => (a.index || '') < (b.index || '') ? -1 : (a.index || '') > (b.index || '') ? 1 : 0)
+    const used = new Set(shown.filter(e => e.type === 'image').map(e => e.fileId))
+    const files = Object.fromEntries(Object.entries(scene.files || {}).filter(([id]) => used.has(id)))
+    return `{"type":"excalidraw","version":2,"elements":[\n${shown.map(e => JSON.stringify(e)).join(',\n')}\n],"appState":${JSON.stringify(scene.appState || {})},"files":${JSON.stringify(files)}}\n`
 }
 const place = b => `${Math.round(b.left)},${Math.round(b.top)} ${Math.round(b.right - b.left)}x${Math.round(b.bottom - b.top)}`
 // Whether the line from a to b runs through a box, its edge aside.
@@ -1023,4 +1052,4 @@ function mark(e) {
     h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909)
     return (4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(36)
 }
-;({board, measure, wrap, layOut, short, given})
+;({board, measure, fileText, short, given})
