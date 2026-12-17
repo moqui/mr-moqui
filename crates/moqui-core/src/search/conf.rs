@@ -110,7 +110,7 @@ impl SearchConf {
                 read_statement_timeout: attr(&child, "read-statement-timeout").and_then(|text| text.parse().ok()),
                 text_config: attr(&child, "text-config"),
                 unaccent: attr(&child, "unaccent").is_some_and(|text| text == "true"),
-                partition_telemetry: attr(&child, "partition-telemetry").is_some_and(|text| text == "true"),
+                partition_telemetry: attr(&child, "partition-telemetry").map_or(true, |text| text == "true"),
                 partition_days_ahead: attr(&child, "partition-days-ahead").and_then(|text| text.parse().ok()),
             })
             .unwrap_or_default();

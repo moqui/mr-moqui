@@ -216,3 +216,35 @@ fn a_mirror_refuses_a_disabled_remote_and_keeps_a_public_one_off_internal_addres
     assert_eq!(seen.len(), 1);
     assert!(seen[0].deny_internal);
 }
+
+#[test]
+fn failure_alert_uses_param_then_property_and_formats_json_payload() {
+    assert_eq!(
+        super::alert_webhook(" https://hooks.example/param ", "https://hooks.example/prop").as_deref(),
+        Some("https://hooks.example/param")
+    );
+    assert_eq!(
+        super::alert_webhook("  ", "https://hooks.example/prop").as_deref(),
+        Some("https://hooks.example/prop")
+    );
+    assert_eq!(super::alert_webhook("", ""), None);
+
+    let outcome = crate::backup::BackupOutcome {
+        skipped: false,
+        backup_dir: PathBuf::new(),
+        archive_path: PathBuf::new(),
+        backup_kind: "dump".into(),
+        bytes_written: 0,
+        promoted: Vec::new(),
+        removed: Vec::new(),
+        keep: Vec::new(),
+        renames: Vec::new(),
+        rewritten: Vec::new(),
+        errors: vec!["pg_dump timed out after 7200 seconds".into()],
+    };
+    let payload: serde_json::Value =
+        serde_json::from_str(&super::failure_alert_payload(&outcome, "N")).unwrap();
+    assert_eq!(payload["event"], "backup_failed");
+    assert_eq!(payload["mirrored"], "N");
+    assert_eq!(payload["errors"][0], "pg_dump timed out after 7200 seconds");
+}

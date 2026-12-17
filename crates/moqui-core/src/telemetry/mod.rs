@@ -360,6 +360,10 @@ impl Capacity {
 #[derive(Clone, Debug)]
 pub struct Config {
     pub enabled: bool,
+    /// Store raw `otel_spans` rows for fast, successful (`2xx`/`3xx`) HTTP and job roots. Off by default:
+    /// every request is still counted and timed in aggregated `otel_metrics` buckets, while errors, slow roots,
+    /// synthetic checks, and head-sampled traces always store raw spans.
+    pub store_ok_roots: bool,
     /// The share of traces whose spans below the root are kept, decided from the trace id. At 0 only request and job
     /// roots are kept, with the whole trace of an error or a slow root (the tail rule).
     pub sample_ratio: f64,
@@ -382,6 +386,7 @@ impl Default for Config {
     fn default() -> Self {
         Self {
             enabled: cfg!(feature = "telemetry"),
+            store_ok_roots: false,
             sample_ratio: 0.0,
             slow_root: Duration::from_secs(1),
             interval: Duration::from_secs(60),
@@ -437,6 +442,9 @@ impl Config {
         }
         if let Some(node) = root.first_named("telemetry") {
             config.enabled &= setting(&node, "enabled").as_deref() != Some("false");
+            if let Some(text) = setting(&node, "store-ok-roots").filter(|text| !text.trim().is_empty()) {
+                config.store_ok_roots = text.trim().eq_ignore_ascii_case("true");
+            }
             if let Some(text) = setting(&node, "sample-ratio").filter(|text| !text.trim().is_empty()) {
                 match ratio(&text) {
                     Some(value) => config.sample_ratio = value,
@@ -1710,6 +1718,10 @@ fn true_field(document: &Document, key: &str) -> bool {
     matches!(document.get(key), Some(Value::Bool(true))) || string_field(document, key) == "true"
 }
 
+fn is_error_status(document: &Document) -> bool {
+    number(document, "http.response.status_code") >= 400.0
+}
+
 fn mandatory_root(document: &Document) -> bool {
     string_field(document, "kind") == "SERVER"
         || true_field(document, "moqui.job.root")
@@ -1959,6 +1971,7 @@ fn worker(shared: Arc<Shared>, receiver: mpsc::Receiver<Command>) {
                         let root = is_root(&document);
                         let sampled = true_field(&document, "sampled");
                         let important = has_exception(&document)
+                            || is_error_status(&document)
                             || number(&document, "duration_nano") > shared.live.load().slow_root.as_nanos() as f64;
                         if root {
                             let keep = sampled
@@ -1979,7 +1992,10 @@ fn worker(shared: Arc<Shared>, receiver: mpsc::Receiver<Command>) {
                                 add_dropped_spans(&mut document, unkept);
                             }
                             decisions.insert(&trace, keep, Instant::now());
-                            if mandatory_root || keep {
+                            let store_root = keep
+                                || true_field(&document, "moqui.synthetic.check")
+                                || (mandatory_root && shared.config.store_ok_roots);
+                            if store_root {
                                 ready.push(document);
                             }
                         } else if sampled || decisions.get(trace) == Some(true) {

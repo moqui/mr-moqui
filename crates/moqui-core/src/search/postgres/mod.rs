@@ -587,10 +587,18 @@ impl PostgresBackend {
                 "all_text tsvector GENERATED ALWAYS AS (jsonb_to_tsvector({config}, body, '[\"string\",\"numeric\"]')) STORED"
             ),
         ];
-        let mut indexes = vec![
-            format!("CREATE INDEX ON {table} USING gin (all_text)"),
-            format!("CREATE INDEX ON {table} (indexed_at)"),
-        ];
+        let is_metrics = mapping.document_id == crate::search::telemetry::METRICS;
+        let mut indexes = vec![format!("CREATE INDEX ON {table} (indexed_at)")];
+        if !is_metrics {
+            indexes.insert(0, format!("CREATE INDEX ON {table} USING gin (all_text)"));
+        } else {
+            // Supports rollup_metrics boundary() and period scans without full-table timeouts.
+            indexes.push(format!(
+                "CREATE INDEX ON {table} ({}, {})",
+                column("granularity"),
+                column("bucket_start")
+            ));
+        }
         for (name, field) in &mapping.root.fields {
             let Some(sql_type) = column_type(field.kind) else {
                 continue;

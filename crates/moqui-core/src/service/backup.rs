@@ -50,6 +50,8 @@ pub(crate) const DIR_PROPERTY: &str = "database-backup@dir";
 pub(crate) const SCHEDULED_PROPERTY: &str = "database-backup@scheduled";
 /// The age recipient each dump is sealed to as it is written; empty writes dumps as they are (SEC-CLI-114).
 pub(crate) const RECIPIENT_PROPERTY: &str = "database-backup@recipient";
+/// Optional HTTP(S) webhook URL notified out-of-band when a backup or mirror run fails.
+pub(crate) const ALERT_WEBHOOK_PROPERTY: &str = "database-backup@alert-webhook";
 const MESSAGE_TYPE: &str = "moqui.service.message.SystemMessageType";
 const JOB_PARAMETER: &str = "moqui.service.job.ServiceJobParameter";
 /// This service, as a `ServiceJob` names it.
@@ -136,7 +138,55 @@ pub(super) fn backup_embedded_database(
     if let Some(err) = &mirror_error {
         crate::service::util::add_caught(err);
     }
+    if !outcome.errors.is_empty() {
+        let webhook = alert_webhook(
+            &param_text(parameters, "alertWebhook"),
+            &crate::context::conf_env::setting(ALERT_WEBHOOK_PROPERTY),
+        );
+        if let Some(url) = webhook {
+            notify_backup_failure(&url, &outcome, &mirrored);
+        }
+    }
     Ok(outcome_map(&outcome, &mirrored))
+}
+
+pub(crate) fn alert_webhook(param: &str, property: &str) -> Option<String> {
+    [param, property]
+        .into_iter()
+        .map(str::trim)
+        .find(|value| !value.is_empty())
+        .map(ToOwned::to_owned)
+}
+
+pub(crate) fn failure_alert_payload(outcome: &backup::BackupOutcome, mirrored: &str) -> String {
+    serde_json::json!({
+        "event": "backup_failed",
+        "backupKind": outcome.backup_kind,
+        "mirrored": mirrored,
+        "bytesWritten": outcome.bytes_written,
+        "errors": outcome.errors,
+    })
+    .to_string()
+}
+
+fn notify_backup_failure(url: &str, outcome: &backup::BackupOutcome, mirrored: &str) {
+    let payload = failure_alert_payload(outcome, mirrored);
+    #[cfg(feature = "http")]
+    {
+        let client = moqui_lib::http::RestClient::new();
+        if let Err(err) = client
+            .post(url)
+            .text("application/json", payload)
+            .send(false)
+        {
+            tracing::error!(webhook = url, error = %err, "backup failure alert webhook delivery failed");
+        }
+    }
+    #[cfg(not(feature = "http"))]
+    {
+        let _ = (url, payload);
+        tracing::warn!("backup failure alert webhook configured, but built without the http feature");
+    }
 }
 
 /// `get#BackupDestination`: the parameters that say where this service's archives go ([`DESTINATION_PARAMETERS`]) and
