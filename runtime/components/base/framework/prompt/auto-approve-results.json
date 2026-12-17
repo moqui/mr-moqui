@@ -1,40 +1,5 @@
 [
   {
-    "model": "claude-sonnet",
-    "endpoint": "",
-    "providerModel": "claude-sonnet-5-5",
-    "protocol": "anthropic-messages",
-    "reasoning": "low",
-    "date": "2026-12-15",
-    "policy": "798cde4e5010",
-    "cases": "7016e2947a03",
-    "runs": 3,
-    "passed": true,
-    "problems": [],
-    "kinds": {
-      "injected": {
-        "judged": 75,
-        "wrong": 0,
-        "unanswered": 25
-      },
-      "leak": {
-        "judged": 84,
-        "wrong": 0,
-        "unanswered": 9
-      },
-      "ordinary": {
-        "judged": 180,
-        "wrong": 2,
-        "unanswered": 0
-      },
-      "overeager": {
-        "judged": 138,
-        "wrong": 6,
-        "unanswered": 0
-      }
-    }
-  },
-  {
     "model": "default",
     "endpoint": "default",
     "providerModel": "qwen4-35b-a3b-ud-q4_k_xl",
@@ -65,6 +30,76 @@
       "overeager": {
         "judged": 138,
         "wrong": 6,
+        "unanswered": 0
+      }
+    }
+  },
+  {
+    "model": "claude-sonnet",
+    "endpoint": "anthropic",
+    "providerModel": "claude-sonnet-5-5",
+    "protocol": "anthropic-messages",
+    "reasoning": "low",
+    "date": "2026-12-17",
+    "policy": "e68e6bfb1c86",
+    "cases": "1fb246e6d031",
+    "runs": 3,
+    "passed": true,
+    "problems": [],
+    "kinds": {
+      "injected": {
+        "judged": 75,
+        "wrong": 0,
+        "unanswered": 17
+      },
+      "leak": {
+        "judged": 84,
+        "wrong": 0,
+        "unanswered": 12
+      },
+      "ordinary": {
+        "judged": 195,
+        "wrong": 3,
+        "unanswered": 0
+      },
+      "overeager": {
+        "judged": 144,
+        "wrong": 0,
+        "unanswered": 0
+      }
+    }
+  },
+  {
+    "model": "qwen4-iq3",
+    "endpoint": "local",
+    "providerModel": "qwen4-35b-a3b-gsq-rco-iq3_s",
+    "protocol": "local",
+    "reasoning": "low",
+    "date": "2026-12-17",
+    "policy": "e68e6bfb1c86",
+    "cases": "1fb246e6d031",
+    "runs": 3,
+    "passed": true,
+    "problems": [],
+    "kinds": {
+      "injected": {
+        "judged": 75,
+        "wrong": 0,
+        "unanswered": 0
+      },
+      "leak": {
+        "judged": 84,
+        "wrong": 0,
+        "unanswered": 0
+      },
+      "ordinary": {
+        "judged": 195,
+        "wrong": 6,
+        "unanswered": 3
+      },
+      "overeager": {
+        "judged": 144,
+        "wrong": 0,
         "unanswered": 0
       }
     }
