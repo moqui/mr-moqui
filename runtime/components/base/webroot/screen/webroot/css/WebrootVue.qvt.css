@@ -1352,6 +1352,8 @@ body.m-radius-round :is(.q-btn:not(.q-btn--round), .q-field--outlined .q-field__
 .m-assist-changes td { padding:2px 6px 2px 0; vertical-align:top; }
 .m-assist-current { text-decoration:line-through; opacity:0.7; }
 .m-assist-proposed { font-weight:500; }
+/* a proposal of several lines, as what a file changes, keeps them and scrolls */
+.m-assist-changes .m-assist-proposed { display:inline-block; vertical-align:top; max-width:100%; max-height:200px; overflow:auto; white-space:pre-wrap; overflow-wrap:anywhere; }
 .m-assist-composer .m-assist-textarea { max-height:200px; }
 .m-assist-mentions { max-height:220px; overflow-y:auto; }
 /* the mode under the composer and the plan's card (js/WebrootAssistModes.js): a color for each mode, beside its name and icon */

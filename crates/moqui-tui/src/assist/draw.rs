@@ -302,22 +302,7 @@ fn card_lines(session: &Session, room: usize) -> Vec<CardLine> {
                 );
                 push(&card.summary, Look::role(Role::Text));
                 for change in &card.changes {
-                    let shown = |value: &str| {
-                        if value.is_empty() {
-                            "(empty)".to_string()
-                        } else {
-                            value.to_string()
-                        }
-                    };
-                    push(
-                        &format!(
-                            "{}: {} → {}",
-                            change.label,
-                            shown(&change.current),
-                            shown(&change.proposed)
-                        ),
-                        Look::role(Role::Changed),
-                    );
+                    push(&change.line(), Look::role(Role::Changed));
                 }
                 let buttons = if card.can_edit {
                     "[ Approve ]  [ Edit in screen ]  [ Reject ]"

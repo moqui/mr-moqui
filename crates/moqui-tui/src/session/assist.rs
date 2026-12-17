@@ -216,14 +216,7 @@ impl Session {
                     )
                 });
                 let changes = if plan.is_some() { &[][..] } else { &card.changes[..] };
-                lines.extend(changes.iter().map(|change| {
-                    format!(
-                        "{}: {} → {}",
-                        change.label,
-                        show(&change.current),
-                        show(&change.proposed)
-                    )
-                }));
+                lines.extend(changes.iter().map(crate::assist::state::Change::line));
                 self.overlays.push(Overlay::Confirm(Confirm {
                     kind: ConfirmKind::Approval(AssistApproval {
                         approval_id: card.approval_id,
@@ -1260,14 +1253,5 @@ impl Session {
         self.assist.focused = false;
         let name = self.assist.agent_name();
         self.set_message(format!("{name} filled {title} — review, then Enter on Save"), false);
-    }
-}
-
-/// A value of an approval's line: empty shows as `(empty)`.
-fn show(value: &str) -> &str {
-    if value.is_empty() {
-        "(empty)"
-    } else {
-        value
     }
 }
