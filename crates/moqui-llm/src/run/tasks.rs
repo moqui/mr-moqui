@@ -247,6 +247,11 @@ impl Task {
         text_of(&self.row, "settledDate").is_some()
     }
 
+    /// Whether it was canceled and its worker's run has not ended yet, or was never told to.
+    pub(crate) fn still_stopping(&self) -> bool {
+        self.state == TaskState::Canceled && !self.settled()
+    }
+
     /// Whether the manager waits for something of it: its end, or what its user sends of its result.
     pub(crate) fn is_open(&self) -> bool {
         self.state == TaskState::Working || self.delivery == Some(Delivery::WithUser)
@@ -818,6 +823,29 @@ pub(crate) fn wait_over(facade: &EntityFacade, run_id: &str, key: &str) -> Resul
         // with one that is with its user, its end is told first, and then what they send
         Until::All => none_open || (!at_work && !unread.is_empty()),
     })
+}
+
+/// The workers' runs of the tasks that were canceled and are not settled, at most `most`, the latest first: each is
+/// stopping, or was left at work by a server that stopped between the two.
+///
+/// # Errors
+///
+/// Returns an error when the rows cannot be read.
+pub(super) fn left_at_work(facade: &EntityFacade, most: i64) -> Result<Vec<String>, Error> {
+    let rows = facade
+        .find(TASK)?
+        .eq("statusId", Value::string(TaskState::Canceled.status_id()))
+        .condition(Condition::is_null("settledDate"))
+        .order_by("endedDate", true)
+        .order_by("taskId", true)
+        .limit(most)
+        .disable_authz()
+        .list()?;
+    Ok(rows
+        .values()
+        .iter()
+        .filter_map(|row| text_of(row, "childRunId"))
+        .collect())
 }
 
 /// Whether the run `run_id` has a task it may not end without.

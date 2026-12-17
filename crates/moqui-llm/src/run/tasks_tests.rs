@@ -942,6 +942,61 @@ fn what_a_stop_left_undone_is_done_after_it() {
     assert_eq!(run_of(&bed, &child).state, RunState::Canceled);
 }
 
+/// The server stopped between the commit of a canceled task and the stop of its worker: the sweep stops it, and so does the
+/// manager's call made again.
+#[test]
+fn a_worker_left_at_work_by_a_canceled_task_is_stopped() {
+    let bed = bed("half", BINDS);
+    let _entered = bed.ctx.enter();
+    let status = Step::Tool {
+        id: "look".to_string(),
+        name: "task_status".to_string(),
+        arguments: "{}".to_string(),
+        pieces: 1,
+    };
+    let looks = vec![
+        Step::Gate("half-m".to_string()),
+        status,
+        Step::Finish("tool_calls".to_string()),
+    ];
+    fake::script(
+        "half-a",
+        vec![calls(&[give("explore"), give("review")]), fake::Reply::steps(looks)],
+    );
+    fake::script("half-b", vec![behind("half-1", "Found A")]);
+    fake::script("half-c", vec![behind("half-2", "Found B")]);
+    let run_id = start(&bed);
+    until(|| asked("half-a") == 2 && asked("half-b") == 1 && asked("half-c") == 1);
+    let tasks = tasks_of(&bed, &run_id);
+    for task in &tasks {
+        assert!(cancel(&bed.facade, &run_id, &task.task_id).unwrap().unwrap().1);
+    }
+    let at_work = |task: &Task| {
+        let run = run_of(&bed, &task.child_run_id);
+        !run.state.is_terminal() && !run.cancel_requested
+    };
+    assert!(tasks.iter().all(at_work));
+    fake::script(
+        "half-a",
+        vec![
+            calls(&[("task_cancel", json!({"task": tasks[0].task_id}))]),
+            fake::Reply::text("Done"),
+        ],
+    );
+    fake::open_gate("half-m");
+    until(|| !at_work(&tasks[0]));
+    assert!(at_work(&tasks[1]));
+    super::super::lease::sweep_logged(&bed.factory);
+    assert!(!at_work(&tasks[1]));
+    fake::open_gate("half-1");
+    fake::open_gate("half-2");
+    assert_eq!(ended(&bed, &run_id), RunState::Completed);
+    until(|| tasks_of(&bed, &run_id).iter().all(Task::settled));
+    for task in tasks {
+        assert_eq!(run_of(&bed, &task.child_run_id).state, RunState::Canceled);
+    }
+}
+
 #[test]
 fn a_run_that_works_for_a_manager_is_settled_once_the_manager_is_gone() {
     let bed = bed("gone", BINDS);

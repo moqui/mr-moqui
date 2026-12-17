@@ -592,20 +592,18 @@ impl AgentTool for TaskCancel {
             Ok(None) => (task, false),
             Err(error) => return unread(&error),
         };
+        // a server that stopped after the task was canceled left its worker at work: a call made again stops it
+        if ended || task.still_stopping() {
+            if let Some(factory) = ExecutionContext::with_current(|ec| Arc::clone(ec.factory())) {
+                workers::stop(&factory, &task.child_run_id);
+            }
+        }
         if !ended {
             return ToolOutcome::text(format!(
                 "Task {} had ended already: {}.",
                 task.task_id,
                 task.state.as_str()
             ));
-        }
-        let stopped = ExecutionContext::with_current(|ec| Arc::clone(ec.factory()))
-            .map(|factory| crate::run::cancel_run(&factory, &task.child_run_id, None));
-        if let Some(Err(error)) = stopped {
-            tracing::error!(
-                "worker run {} of a canceled task was not stopped: {error}",
-                task.child_run_id
-            );
         }
         ToolOutcome::text(format!("Task {} is canceled.", task.task_id))
     }

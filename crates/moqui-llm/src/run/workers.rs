@@ -85,6 +85,13 @@ pub(crate) fn start(manager_id: &str, ask: &Ask<'_>, limits: RunLimits) -> Resul
     super::start_run(&factory, &request).map_err(|error| format!("The worker could not start: {error}"))
 }
 
+/// Stop the worker's run `run_id`; a failure is logged, and the recovery sweep stops it then ([`sweep`]).
+pub(crate) fn stop(factory: &Arc<ExecutionContextFactory>, run_id: &str) {
+    if let Err(error) = super::cancel_run(factory, run_id, None) {
+        tracing::error!("worker run {run_id} was not stopped: {error}");
+    }
+}
+
 /// A run ended: its workers still at work are canceled, each logged if it could not be.
 pub(crate) fn cancel_children(factory: &Arc<ExecutionContextFactory>, run_id: &str) {
     let Some(facade) = factory.entity() else {
@@ -109,17 +116,12 @@ pub(crate) fn cancel_children(factory: &Arc<ExecutionContextFactory>, run_id: &s
         if child.state.is_terminal() {
             continue;
         }
-        if let Err(error) = super::cancel_run(factory, &child.run_id, None) {
-            tracing::error!(
-                "worker run {} of the ended run {run_id} was not canceled: {error}",
-                child.run_id
-            );
-        }
+        stop(factory, &child.run_id);
     }
 }
 
-/// Stop the workers whose manager ended while nothing was there to stop them (the server stopped between the two), on the
-/// recovery sweep. Each is handled by itself; a failure is logged.
+/// Stop the workers whose manager ended, or canceled their task, while nothing was there to stop them (the server stopped
+/// between the two), on the recovery sweep. Each is handled by itself; a failure is logged.
 pub(crate) fn sweep(factory: &Arc<ExecutionContextFactory>) {
     let orphans = super::facade_of(factory).and_then(|facade| {
         quietly(|| -> Result<Vec<String>, Error> {
@@ -141,6 +143,14 @@ pub(crate) fn sweep(factory: &Arc<ExecutionContextFactory>) {
                 .disable_authz()
                 .list()?;
             let mut orphans = Vec::new();
+            for run_id in tasks::left_at_work(&facade, super::lease::SWEEP_MAX)? {
+                // one told to stop does as soon as its step sees it; a paused one has no step
+                let stops =
+                    |run: &super::RunRow| run.state.is_terminal() || (run.cancel_requested && !run.state.is_paused());
+                if load_run(&facade, &run_id)?.is_some_and(|run| !stops(&run)) {
+                    orphans.push(run_id);
+                }
+            }
             for worker in workers.values().iter().map(super::RunRow::of) {
                 let manager = worker.parent_run_id.as_deref().unwrap_or_default();
                 if load_run(&facade, manager)?.is_none_or(|run| run.state.is_terminal()) {
@@ -153,12 +163,10 @@ pub(crate) fn sweep(factory: &Arc<ExecutionContextFactory>) {
     match orphans {
         Ok(orphans) => {
             for run_id in orphans {
-                if let Err(error) = super::cancel_run(factory, &run_id, None) {
-                    tracing::error!("worker run {run_id} of a manager that ended was not canceled: {error}");
-                }
+                stop(factory, &run_id);
             }
         }
-        Err(error) => tracing::error!("the workers of managers that ended could not be read: {error}"),
+        Err(error) => tracing::error!("the workers that were left at work could not be read: {error}"),
     }
 }
 

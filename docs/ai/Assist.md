@@ -2686,7 +2686,7 @@ surface but MCP; a worker's run has none of them.
   then goes on, so no task outlives its run. Waiting holds no thread and no lease (pause kind `AgpsWorker`,
   [Long waits](#long-waits)) and has no longest time. The user's message wakes it at once; the tasks go on.
 - **The end of the manager** (a cancel, a failure) ends its tasks and stops their workers. The recovery sweep stops those
-  left by a server that stopped in between, and takes over a worker's run as any run. A `delegate_task` or `task_send`
+  left by a server that stopped in between, after a `task_cancel` too, and takes over a worker's run as any run. A `delegate_task` or `task_send`
   that a crash cut off is made again and finds what it started by its call's id.
 - **The budget.** A worker gets an equal share of the tokens and cost its manager has left, one part for each worker it may
   still start and one for itself. The share is set aside while the worker works, and when it ended, what it spent is added
