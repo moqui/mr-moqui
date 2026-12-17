@@ -491,6 +491,33 @@ fn it_calls_no_other_system() {
     assert!(told().concat().contains(SECRET), "{:?}", last_sent("out-near"));
 }
 
+/// The title of the plans [`Folder`] keeps, and their texts.
+const KEPT_PLAN: &str = "The plan of a local worker";
+static PLANS: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
+struct Folder;
+
+impl crate::tools::plan::PlanKeeper for Folder {
+    fn keep(
+        &self,
+        _ctx: &TurnContext<'_>,
+        title: &str,
+        text: &str,
+        _earlier: Option<&str>,
+    ) -> Result<Option<crate::tools::plan::PlanFile>, ToolError> {
+        if title == KEPT_PLAN {
+            moqui_lib::sync::lock(&PLANS).push(text.to_string());
+        }
+        Ok(None)
+    }
+
+    fn closing(&self, _factory: &moqui_core::context::ExecutionContextFactory, _file: &str) -> Option<String> {
+        None
+    }
+}
+
+crate::submit_plan_keeper!(&Folder);
+
 /// Such a worker is offered only reads, and nothing it calls all the same changes anything or asks to.
 #[test]
 fn it_writes_nothing() {
@@ -551,6 +578,27 @@ fn it_writes_nothing() {
         (false, false),
         "its manager writes as ever"
     );
+
+    // nor the file a plan is kept in, in a turn of its user's in Plan
+    let plan = |run: &RunRow| {
+        let mut run = run.clone();
+        run.caps = run.caps.with([crate::tools::caps::DEV]);
+        let args = json!({"title": KEPT_PLAN, "summary": "Pay them", "steps": ["Pay"], "text": SECRET});
+        in_call(&bed, &run, |mut ctx| {
+            ctx.approvals = crate::run::context::Approvals::new(crate::tools::ApprovalMode::Ask, true);
+            ctx.approvals = ctx.approvals.with_run_mode(Mode::Plan);
+            super::super::step::invoke(&crate::tools::plan::PresentPlan::default(), ctx, args, None)
+        })
+    };
+    let kept = || moqui_lib::sync::lock(&PLANS).len();
+    let outcome = plan(&child);
+    assert!(
+        matches!(&outcome, crate::tools::ToolOutcome::Failed(why) if why.contains("local_worker")),
+        "{outcome:?}"
+    );
+    assert_eq!(kept(), 0);
+    plan(&run_of(&bed, &run_id));
+    assert_eq!(kept(), 1, "its manager's is kept");
 
     // under a manager on a local model it writes as before, and that one's conversation is held to local models then
     set(

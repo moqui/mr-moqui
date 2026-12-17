@@ -379,10 +379,13 @@ pub(crate) fn aside(facade: &EntityFacade, run_id: &str) -> Result<(u64, Decimal
 /// The workers a share leaves room for, where their number has no limit.
 const PARTS: u32 = 3;
 
+/// The least tokens a worker does anything with: its instructions, the task and a short answer.
+const LEAST: u64 = 4_000;
+
 /// The share of one more task of `manager`, with `tasks` there and `open` of them at work: an equal part of what is left
-/// for each worker it may still start and one for itself. None where it has no cap; `Err` names the cap it has nothing
-/// left of.
-fn share(manager: &RunRow, tasks: &[Task], open: usize, most: u32) -> Result<Share, &'static str> {
+/// for each worker it may still start and one for itself. None where it has no cap; `Err` names the cap that has too
+/// little left for a worker: less than [`LEAST`] tokens, or than `least_cost`, what those cost it.
+fn share(manager: &RunRow, tasks: &[Task], open: usize, most: u32, least_cost: Decimal) -> Result<Share, &'static str> {
     let (aside_tokens, aside_cost) = set_aside(tasks);
     let most = if most == 0 { PARTS } else { most };
     let parts = most.saturating_sub(u32::try_from(open).unwrap_or(u32::MAX)).max(1) + 1;
@@ -395,10 +398,10 @@ fn share(manager: &RunRow, tasks: &[Task], open: usize, most: u32) -> Result<Sha
         // as the run's cap is stored
         left.trunc_with_scale(4)
     });
-    if tokens == Some(0) {
+    if tokens.is_some_and(|tokens| tokens < LEAST) {
         return Err("tokens");
     }
-    if cost.is_some_and(|cost| cost.is_zero()) {
+    if cost.is_some_and(|cost| cost.is_zero() || cost < least_cost) {
         return Err("cost");
     }
     Ok(Share { tokens, cost })
@@ -457,9 +460,11 @@ pub(super) fn admit(
             )));
         }
     }
-    let share = share(&manager, &tasks, open, most).map_err(|what| {
+    let least_cost = super::model::cost_of_reading(facade, &request.agent_id, &manager, LEAST);
+    let share = share(&manager, &tasks, open, most, least_cost).map_err(|what| {
         refused(format!(
-            "this run has no {what} left to give a worker: do it yourself, or say what is left to do"
+            "what this run may still spend ({what}) is too little for a worker to do anything with: do it yourself, or \
+             say what is left to do"
         ))
     })?;
     let lower = |own: Option<u64>, share: Option<u64>| own.into_iter().chain(share).min();

@@ -27,6 +27,7 @@ use moqui_core::context::ExecutionContext;
 use moqui_core::entity::EntityFacade;
 use moqui_lib::error::Error;
 use moqui_lib::object::Value;
+use rust_decimal::Decimal;
 
 use super::{load_run, quietly, AgentDef, RunRow, StartRequest, CONVERSATION};
 use crate::conf::Tier;
@@ -335,6 +336,18 @@ fn at_tier(
 fn of_worker(registry: &Registry, worker: &AgentDef, manager: &AgentDef, chose: Option<Tier>) -> Result<Target, Error> {
     let local_only = keeps_local_under(registry, worker, Some(manager));
     of_worker_held(registry, worker, manager, chose, local_only)
+}
+
+/// What `tokens` read by the model of the worker `worker_id` cost under the run `manager`, as far as its price is known;
+/// nothing for one that cannot be read, which its start then says.
+pub(super) fn cost_of_reading(facade: &EntityFacade, worker_id: &str, manager: &RunRow, tokens: u64) -> Decimal {
+    let read = || -> Option<Decimal> {
+        let registry = ExecutionContext::with_current(|ec| crate::facade(ec.factory()).registry(facade))?;
+        let agent = |id: &str| AgentDef::load(facade, id).ok().flatten();
+        let target = of_worker(&registry, &agent(worker_id)?, &agent(&manager.agent_id)?, manager.tier).ok()?;
+        Some(target.model.prices.input? * Decimal::from(tokens) / Decimal::from(1_000_000))
+    };
+    quietly(read).unwrap_or_default()
 }
 
 /// [`of_worker`], held to local endpoints when `local_only`.

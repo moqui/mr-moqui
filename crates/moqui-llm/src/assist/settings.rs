@@ -306,7 +306,7 @@ fn tool_rows(caller: &Caller, chosen: &Chosen) -> Result<Vec<ToolRow>, DrawerErr
     let user_id = caller.user_id.clone();
     let rows = run::narrow::on_own_context(&caller.factory, &username, None, || {
         let role_groups = agent.role_groups();
-        let own = tools::tasks::of_agent(facade, agent, false);
+        let own = tools::tasks::of_agent(facade, agent, &policy, false);
         let caps = if own.is_empty() {
             caps.clone()
         } else {
@@ -323,7 +323,8 @@ fn tool_rows(caller: &Caller, chosen: &Chosen) -> Result<Vec<ToolRow>, DrawerErr
                     // run_tool's write services) is shown as such, not as a plain read; ask pauses only for a question, and the
                     // tools of workers for their end
                     classification: if spec.may_pause
-                        && !["ask", "delegate_task", "task_wait"].contains(&spec.name.as_str())
+                        && spec.name != "ask"
+                        && !spec.needs.iter().any(|need| need == tools::caps::WORKERS)
                     {
                         "writes after approval"
                     } else {

@@ -1125,7 +1125,7 @@ fn step(factory: &Arc<ExecutionContextFactory>, run_id: &str, local: &Arc<LocalR
         None => withheld.as_ref().map(|held| held.tools.clone()).unwrap_or_default(),
     };
     let own = if run.caps.has(caps::WORKERS) {
-        tools::tasks::of_agent(&facade, &agent, local_only)
+        tools::tasks::of_agent(&facade, &agent, &policy, local_only)
     } else {
         Vec::new()
     };
@@ -1614,15 +1614,17 @@ impl Turn {
 
     /// What the next model call of the step may use ([`Budget::room`]), what the calls beside its own spent taken off.
     fn room(&self) -> Option<provider::Room> {
+        self.budget_now().room()
+    }
+
+    /// The budget with what the calls beside the step's own spent so far, for a call that a tool makes too (a judge's).
+    fn budget_now(&self) -> Budget {
         let spent = *moqui_lib::sync::lock(&self.side);
-        self.budget.room().map(|room| provider::Room {
-            tokens: room
-                .tokens
-                .map(|tokens| tokens.saturating_sub(spent.usage.input + spent.usage.output)),
-            cost: room
-                .cost
-                .map(|cost| (cost - spent.cost).max(rust_decimal::Decimal::ZERO)),
-        })
+        Budget {
+            side_tokens: spent.usage.input + spent.usage.output,
+            side_cost: spent.cost,
+            ..self.budget.clone()
+        }
     }
 
     /// A cap is reached: an interactive run asks whether to go on, a background one fails, and so does a worker that used
@@ -2478,6 +2480,7 @@ impl Turn {
         }
         self.budget.tokens += spent.usage.input + spent.usage.output;
         self.budget.cost += spent.cost;
+        (self.budget.side_tokens, self.budget.side_cost) = Default::default();
         let facade = self.facade.clone();
         let run_id = self.run.run_id.clone();
         let holder = self.sink.holder().clone();
@@ -3263,6 +3266,7 @@ impl Turn {
         let reference = call.reference();
         let can_ask = self.run.caps.has(caps::APPROVAL_INLINE) || self.run.caps.has(caps::APPROVAL_LINK);
         let approvals = self.approvals(offered, can_ask);
+        self.budget = self.budget_now();
         let ctx = TurnContext {
             run: Some(&self.run_ref),
             user: &self.user,
@@ -3300,7 +3304,7 @@ impl Turn {
                 .iter()
                 .map(|(call, offered, args)| {
                     let mut sink = this.sink.detached();
-                    let mut budget = this.budget.clone();
+                    let mut budget = this.budget_now();
                     let args = args.clone();
                     let mesh_session = mesh_session.clone();
                     scope.spawn(framework_thread(move || {

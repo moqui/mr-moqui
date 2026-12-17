@@ -225,6 +225,9 @@ pub struct Budget {
     /// Tokens and cost a tool spent on its own (a delegate's model calls), which the run adds to its totals.
     pub tool_tokens: u64,
     pub tool_cost: Decimal,
+    /// Tokens and cost of the calls made beside the step's own, which are not among its `tokens` and `cost` yet.
+    pub side_tokens: u64,
+    pub side_cost: Decimal,
     /// Tokens and cost set aside for the run's tasks ([`super::tasks`]): not spent by it, and not its to spend.
     pub aside_tokens: u64,
     pub aside_cost: Decimal,
@@ -292,13 +295,13 @@ impl Budget {
     /// What the next model call may use at most, when the run is held to what is left ([`Self::bounded`]) and has caps.
     pub fn room(&self) -> Option<crate::provider::Room> {
         let caps = &self.caps;
+        let tokens = self.tokens.saturating_add(self.side_tokens);
+        let cost = self.cost + self.side_cost + self.aside_cost;
         let room = crate::provider::Room {
             tokens: caps
                 .max_tokens
-                .map(|max| max.saturating_sub(self.tokens.saturating_add(self.aside_tokens))),
-            cost: caps
-                .max_cost
-                .map(|max| (max - self.cost - self.aside_cost).max(Decimal::ZERO)),
+                .map(|max| max.saturating_sub(tokens.saturating_add(self.aside_tokens))),
+            cost: caps.max_cost.map(|max| (max - cost).max(Decimal::ZERO)),
         };
         Some(room).filter(|room| self.bounded && *room != crate::provider::Room::default())
     }

@@ -2689,7 +2689,7 @@ surface but MCP; a worker's run has none of them.
   left by a server that stopped in between, after a `task_cancel` too, and takes over a worker's run as any run. A `delegate_task` or `task_send`
   that a crash cut off is made again and finds what it started by its call's id.
 - **The budget.** A worker gets an equal share of the tokens and cost its manager has left, one part for each worker it may
-  still start and one for itself. The share is set aside while the worker works, and when it ended, what it spent is added
+  still start and one for itself; one too small for a worker to do anything with is refused. The share is set aside while the worker works, and when it ended, what it spent is added
   to the manager's totals and the rest is the manager's again. A model call of a worker, and of a manager with open tasks, is held to
   what is left: its output is cut to that, and with no room for its prompt it is not made. So all together stay within the
   manager's caps, as well as a prompt's tokens can be estimated. A worker that used its share fails, saying so, and its
@@ -2701,7 +2701,8 @@ surface but MCP; a worker's run has none of them.
   is the node's, theirs too: a worker past it waits in line. All 8 work at the same time on the shipped connection pools; a much
   smaller pool serves fewer, which the log says at the start ([Run-Deploy](../Run-Deploy.md#content-database)).
 - **Plan** gives tasks only to a worker whose tool policy does nothing but read: each rule allows no more than a read, up
-  to one that fits every tool (`*`). In Manual and Auto-approve giving a task asks nothing, since each write of the worker's
+  to one that fits every tool (`*`). An agent whose own policy caps it at reads has only such workers too, in every mode, and the
+  tools are then reads. In Manual and Auto-approve giving a task asks nothing, since each write of the worker's
   asks or is judged by itself.
 - **Auto-approve's stops** count the denials of a manager and its workers together; the last one puts the manager's
   conversation in Manual, and all its workers with it. A worker is given no leave for a document
@@ -2730,7 +2731,8 @@ surface but MCP; a worker's run has none of them.
   link. With nobody to ask (a job, a chat run of no room) the manager is told that it is done, and no more.
   - *How it stands* is told in fixed words alone: working, waits for its user, completed, failed, canceled. `task_status` has no
     tool line, no count and no cost of it.
-  - *It writes nothing*: it is offered only the reads of its policy, and a write or a request for one is refused (`local_worker`).
+  - *It writes nothing*: it is offered only the reads of its policy, and a write or a request for one is refused (`local_worker`),
+    the file of a plan in a later turn of the user's too.
   - *It calls no other system*, to read there neither: no MCP tool, remote agent, page on the web or repository host is in its
     catalog, and any other remote call a tool of it makes is refused (an MCP server cannot be marked as local).
   - *Its thread* is closed to its manager: the services that show a conversation, a run, its events, an approval or a model call

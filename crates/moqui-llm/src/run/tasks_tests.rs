@@ -716,6 +716,88 @@ fn starts_at_the_same_moment_share_one_budget() {
     }
 }
 
+/// A share too small for a worker to do anything with is refused, of the tokens and of the cost.
+#[test]
+fn a_worker_is_not_started_with_too_little() {
+    let bed = bed("little", BINDS);
+    let _entered = bed.ctx.enter();
+    for (cap, value, what) in [("maxTokens", "12000", "tokens"), ("maxCost", "0.02", "cost")] {
+        fake::clear("little-a");
+        set(&bed, AGENT, ("agentId", "assist"), cap, value);
+        fake::script("little-a", vec![calls(&[give("review")]), fake::Reply::text("Done")]);
+        let run_id = start(&bed);
+        assert_eq!(ended(&bed, &run_id), RunState::Completed);
+        let sent = last_sent("little-a");
+        assert!(
+            sent.contains(&format!("may still spend ({what}) is too little")),
+            "{what}: {sent}"
+        );
+        assert!(tasks_of(&bed, &run_id).is_empty() && asked("little-c") == 0);
+        set(&bed, AGENT, ("agentId", "assist"), cap, "1000000");
+    }
+}
+
+/// What a step's calls beside its own spent is off what is left, for the judge of an act too.
+#[test]
+fn what_is_left_is_less_what_the_side_calls_spent() {
+    let budget = super::super::Budget {
+        bounded: true,
+        caps: RunLimits {
+            max_tokens: Some(1000),
+            max_cost: Some(Decimal::ONE),
+            ..RunLimits::default()
+        },
+        tokens: 100,
+        aside_tokens: 200,
+        side_tokens: 300,
+        side_cost: Decimal::new(25, 2),
+        ..super::super::Budget::default()
+    };
+    let room = budget.room().unwrap();
+    assert_eq!((room.tokens, room.cost), (Some(400), Some(Decimal::new(75, 2))));
+}
+
+/// A manager that may only read has the workers that only read, and they are a read of it; one that may write by now gets
+/// nothing to do.
+#[test]
+fn a_manager_that_only_reads_has_the_workers_that_do() {
+    let bed = bed("reader", BINDS);
+    let _entered = bed.ctx.enter();
+    for agent in ["assist", "explore"] {
+        let rule = [
+            ("agentToolPolicyId", agent),
+            ("agentId", agent),
+            ("sequenceNum", "1"),
+            ("toolPattern", "*"),
+            ("classificationEnumId", "AgclRead"),
+        ];
+        row(&bed.facade, "moqui.agent.AgentToolPolicy", &rule);
+    }
+    fake::script(
+        "reader-a",
+        vec![
+            calls(&[give("explore"), give("review")]),
+            fake::Reply::text("Wait."),
+            fake::Reply::text("Done"),
+        ],
+    );
+    fake::script("reader-b", vec![behind("reader-1", "Found it")]);
+    let run_id = start(&bed);
+    until(|| asked("reader-b") == 1 && waits(&bed, &run_id));
+    let sent = last_sent("reader-a");
+    assert!(sent.contains("review may change something"), "{sent}");
+    let agent = super::super::AgentDef::load(&bed.facade, "assist").unwrap().unwrap();
+    let policy = crate::tools::ToolPolicy::load(&bed.facade, "assist").unwrap();
+    let tools = crate::tools::tasks::of_agent(&bed.facade, &agent, &policy, false);
+    assert!(tools.iter().all(|tool| tool.spec().classification.is_read()));
+    let gives = &tools[0].spec().description;
+    assert!(gives.contains("- explore") && !gives.contains("- review"), "{gives}");
+    assert_eq!(tasks_of(&bed, &run_id).len(), 1);
+    fake::open_gate("reader-1");
+    assert_eq!(ended(&bed, &run_id), RunState::Completed);
+    assert!(last_sent("reader-a").contains("Found it"));
+}
+
 /// In Plan a worker that only reads is given a task, and one that may write is not.
 #[test]
 fn plan_gives_tasks_to_readers_alone() {

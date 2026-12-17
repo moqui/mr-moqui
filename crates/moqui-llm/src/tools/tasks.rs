@@ -27,7 +27,7 @@
 use std::sync::Arc;
 
 use moqui_core::context::ExecutionContext;
-use moqui_core::entity::EntityFacade;
+use moqui_core::entity::{fence, EntityFacade};
 use serde_json::{json, Value as Json};
 
 use super::format::ToolError;
@@ -63,13 +63,34 @@ pub(crate) fn workers_of(facade: &EntityFacade, agent: &AgentDef) -> Vec<AgentDe
     out
 }
 
+/// Whether the worker's tool policy lets it do nothing but read. One that cannot be read does not say so.
+fn only_reads(facade: &EntityFacade, worker_id: &str) -> bool {
+    quietly(|| ToolPolicy::load(facade, worker_id)).is_ok_and(|policy| policy.only_reads())
+}
+
 /// The tools of a run of `agent` that say what is its own: `delegate_task` with the agents it may name, and which of them
 /// keep to local models where the run itself does not (`keeps_local`).
-pub(crate) fn of_agent(facade: &EntityFacade, agent: &AgentDef, keeps_local: bool) -> Vec<Arc<dyn AgentTool>> {
-    let workers = workers_of(facade, agent);
+///
+/// They are what the workers are: a read where each of them only reads, else a write. An agent whose `policy` caps it at
+/// reads has the workers that only read.
+pub(crate) fn of_agent(
+    facade: &EntityFacade,
+    agent: &AgentDef,
+    policy: &ToolPolicy,
+    keeps_local: bool,
+) -> Vec<Arc<dyn AgentTool>> {
+    let mut workers = workers_of(facade, agent);
+    if !policy.rule_as(DELEGATE, Classification::Write).offered {
+        workers.retain(|worker| only_reads(facade, &worker.agent_id));
+    }
     if workers.is_empty() {
         return Vec::new();
     }
+    let class = if workers.iter().all(|worker| only_reads(facade, &worker.agent_id)) {
+        Classification::Read
+    } else {
+        Classification::Write
+    };
     let registry = ExecutionContext::with_current(|ec| crate::facade(ec.factory()).registry(facade));
     let walled = |worker: &AgentDef| {
         let feature = crate::run::model::worker_feature(worker);
@@ -85,7 +106,11 @@ pub(crate) fn of_agent(facade: &EntityFacade, agent: &AgentDef, keeps_local: boo
             (worker, walled)
         })
         .collect();
-    vec![Arc::new(DelegateTask::naming(&workers))]
+    vec![
+        Arc::new(DelegateTask::naming(&workers, class)),
+        Arc::new(TaskSend::of(class)),
+        Arc::new(TaskCancel::of(class)),
+    ]
 }
 
 /// How a manager elsewhere works with a worker that keeps to local models ([`crate::run::wall`]).
@@ -93,6 +118,8 @@ const WALLED: &str = "\nOne that keeps to local models reads what must not reach
 reads its answer, and you get of it what they send on. So ask for a small answer in a fixed form that a person can judge \
 at a glance: a number, a yes or no, a list of three. What the user wants to read themselves need not pass by you: say so \
 in the task, and tell them it is on the task's card. Such a worker only reads, and changes nothing.";
+
+const DELEGATE: &str = "delegate_task";
 
 fn spec(name: &str, description: &str, parameters: Json, class: Classification) -> ToolSpec {
     ToolSpec::new(name, description, parameters, class).needs(&[caps::WORKERS])
@@ -132,15 +159,25 @@ fn refused_in_plan(ctx: &TurnContext<'_>, facade: &EntityFacade, worker_id: &str
     if !mode::planning(ctx) {
         return None;
     }
-    let reads = quietly(|| ToolPolicy::load(facade, worker_id)).is_ok_and(|policy| policy.only_reads());
-    (!reads).then(|| mode::refuse(ctx)).flatten()
+    (!only_reads(facade, worker_id)).then(|| mode::refuse(ctx)).flatten()
+}
+
+/// The refusal of work for a worker whose policy lets it write by now, by a tool that is a read of `class`
+/// ([`of_agent`]).
+fn refused_to_read(class: Classification, facade: &EntityFacade, worker_id: &str) -> Option<ToolOutcome> {
+    (class.is_read() && !only_reads(facade, worker_id)).then(|| {
+        fails(
+            "not_allowed",
+            format!("{worker_id} may change something, and you may only read: give it nothing to do."),
+        )
+    })
 }
 
 /// `delegate_task`: start a worker.
 pub struct DelegateTask(ToolSpec);
 
 impl DelegateTask {
-    fn naming(workers: &[(AgentDef, bool)]) -> Self {
+    fn naming(workers: &[(AgentDef, bool)], class: Classification) -> Self {
         let mut about = String::from(
             "Give a task to another agent, a worker, which works on it alone while you go on. Answers at once with the \
              task's id; what the worker finds comes to you by itself when it ends. Give several in one reply to have them \
@@ -171,7 +208,7 @@ impl DelegateTask {
             about.push_str(WALLED);
         }
         let mut spec = spec(
-            "delegate_task",
+            DELEGATE,
             &about,
             object(&[
                 Property::required("agent", "string", "The worker's agent id"),
@@ -188,7 +225,7 @@ impl DelegateTask {
                     "async (default): you go on at once. wait: you go on when it ended",
                 ),
             ]),
-            Classification::Write,
+            class,
         );
         spec.title = "Give a task".to_string();
         spec.may_pause = true;
@@ -198,7 +235,7 @@ impl DelegateTask {
 
 impl Default for DelegateTask {
     fn default() -> Self {
-        Self::naming(&[])
+        Self::naming(&[], Classification::Write)
     }
 }
 
@@ -251,9 +288,13 @@ impl AgentTool for DelegateTask {
         let found = match known {
             Some(task) => task,
             None => {
-                if let Some(refused) = refused_in_plan(ctx, &facade, &worker.agent_id) {
+                let refused = refused_in_plan(ctx, &facade, &worker.agent_id);
+                let class = self.0.classification;
+                if let Some(refused) = refused.or_else(|| refused_to_read(class, &facade, &worker.agent_id)) {
                     return refused;
                 }
+                // the run of the worker is the runtime's own record, also where the tool is a read
+                let _lifted = fence::lift();
                 let ask = workers::Ask {
                     worker_id: &worker.agent_id,
                     text: &task,
@@ -455,6 +496,12 @@ pub struct TaskSend(ToolSpec);
 
 impl Default for TaskSend {
     fn default() -> Self {
+        Self::of(Classification::Write)
+    }
+}
+
+impl TaskSend {
+    fn of(class: Classification) -> Self {
         let mut spec = spec(
             "task_send",
             "One more message to the worker of a task: it reads it at its next step while it works, and goes on from where \
@@ -463,9 +510,11 @@ impl Default for TaskSend {
                 Property::required("task", "string", "The task's id"),
                 Property::required("message", "string", "What the worker is to know or do now"),
             ]),
-            Classification::Write,
+            class,
         );
         spec.title = "Write to a worker".to_string();
+        // it never pauses, but is no read to run beside others
+        spec.may_pause = true;
         Self(spec)
     }
 }
@@ -504,9 +553,11 @@ impl AgentTool for TaskSend {
             Ok(task) => task,
             Err(outcome) => return outcome,
         };
-        if let Some(refused) = refused_in_plan(ctx, &facade, &task.agent_id) {
+        let refused = refused_in_plan(ctx, &facade, &task.agent_id);
+        if let Some(refused) = refused.or_else(|| refused_to_read(self.0.classification, &facade, &task.agent_id)) {
             return refused;
         }
+        let _lifted = fence::lift();
         // a message to its run would be lost with it
         if task.state != TaskState::Working && !task.settled() {
             return fails(
@@ -551,13 +602,20 @@ pub struct TaskCancel(ToolSpec);
 
 impl Default for TaskCancel {
     fn default() -> Self {
+        Self::of(Classification::Write)
+    }
+}
+
+impl TaskCancel {
+    fn of(class: Classification) -> Self {
         let mut spec = spec(
             "task_cancel",
             "Stop the worker of a task whose result you no longer need.",
             object(&[Property::required("task", "string", "The task's id")]),
-            Classification::Write,
+            class,
         );
         spec.title = "Stop a worker".to_string();
+        spec.may_pause = true;
         Self(spec)
     }
 }
@@ -586,6 +644,7 @@ impl AgentTool for TaskCancel {
             Ok(task) => task,
             Err(outcome) => return outcome,
         };
+        let _lifted = fence::lift();
         let (task, ended) = match quietly(|| tasks::cancel(&facade, &run_id, &task.task_id)) {
             Ok(Some(found)) => found,
             // an earlier run's, which ended with it
