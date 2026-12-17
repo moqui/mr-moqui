@@ -180,11 +180,18 @@ feature("opening a server-search picker chooses nothing with the new form defaul
     expect() {
         const picker = (v2) => mount(`<div><m-drop-down id="pick" name="pick" v-model="fields.pick" server-search :server-min-length="0"
             options-url="/choices" :options="[]"></m-drop-down><m-drop-down id="only" name="only" v-model="fields.only" server-search
-            :server-min-length="0" options-url="/one" :options="[]"></m-drop-down></div>`, { fields: { pick: null, only: null } },
-            `moqui.qvt.formDefaultsV2 = ${v2};
-            moqui.request = (url, init) => Promise.resolve({json: url === '/one' ? [{value:'O',label:'Only'}]
-                : String(init.params.term || '').includes('Z') ? [{value:'Z',label:'Zebra'}] : [{value:'A',label:'Alpha'},{value:'B',label:'Beta'}]});`)
+            :server-min-length="0" options-url="/one" :options="[]"></m-drop-down><m-drop-down id="bare" name="bare" v-model="fields.bare"
+            allow-empty server-search options-url="/bare" :options="[]"></m-drop-down></div>`, { fields: { pick: null, only: null, bare: null } },
+            `moqui.qvt.formDefaultsV2 = ${v2}; window.asked = [];
+            moqui.request = (url, init) => (window.asked.push(url), Promise.resolve({json: url === '/one' || url === '/bare' ? [{value:'O',label:'Only'}]
+                : String(init.params.term || '').includes('Z') ? [{value:'Z',label:'Zebra'}] : [{value:'A',label:'Alpha'},{value:'B',label:'Beta'}]}));`)
         const old = picker(false)
+        // the list asks as it opens or not at all: by the time its menu shows it would have
+        old.locator("#bare").click()
+        old.waitFor(() => document.querySelector(".q-menu"))
+        assert.ok(!old.evaluate(() => window.asked.includes("/bare")), "with no server-min-length the old default waits for a letter")
+        old.keyboard.press("Escape")
+        old.waitFor(() => !document.querySelector(".q-menu"))
         old.locator("#pick").click()
         old.getByRole("option", {name:"Alpha",exact:true}).waitFor()
         assert.equal(old.evaluate(() => window.vm.fields.pick), "A", "the old answers take the first row on opening")
@@ -199,5 +206,9 @@ feature("opening a server-search picker chooses nothing with the new form defaul
         page.keyboard.press("Escape")
         page.locator("#only").click()
         page.waitFor(() => window.vm.fields.only === "O")
+        page.keyboard.press("Escape")
+        // with no server-min-length the new default, 0, searches as the list opens
+        page.locator("#bare").click()
+        page.waitFor(() => window.asked.includes("/bare"))
     },
 })

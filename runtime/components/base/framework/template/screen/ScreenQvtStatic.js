@@ -923,7 +923,7 @@
         const displayWidget = (n) => {
             const field = fieldOf(n);
             const name = nameOf(n);
-            const align = $F.align(at(field, "align"), !!field.parent && field.parent.name === "form-list" && $F.numberDisplay(n));
+            const align = columnAlign(field);
             const labelWrapper = field.parent && field.parent.name === "form-single";
             const dyn = !!at(n, "dynamic-transition");
             const [style, boundStyle] = styleOf(n);
@@ -1532,6 +1532,8 @@
 
         // a form-list field's column alignment, its head and its cells (ScreenSupport's columnAlign)
         const columnAlign = (field) => $F.align(at(field, "align"), !!field.parent && field.parent.name === "form-list" && $F.numberField(field));
+        // a field with anything in its header-field, as the server-merged renderer's headerForm counts one
+        const hasHeaderForm = (f) => { const sub = first(f, "header-field"); return !!sub && sub.children.length > 0; };
         // a field with find widgets in its header-field
         const hasHeaderWidgets = (f) => { const sub = first(f, "header-field"); return !!sub && sub.children.filter((x) => x.name !== "set").length > 0; };
         const cellStyle = (style, align) => cls("form-group", style || null, align === "right" ? "text-right" : align === "center" ? "text-center" : null);
@@ -2270,7 +2272,7 @@
             const flags = {
                 // with the new answers (header-dialog unset is true) only for a list with find widgets in its header fields, as in
                 // the server-merged renderer (needHeaderForm), or a list with none would get an empty dialog
-                headerDialog: $F.headerDialog(at(n, "header-dialog")) && (!$F.v2 || allFields.some(hasHeaderWidgets)), savedFinds: at(n, "saved-finds") === "true",
+                headerDialog: $F.headerDialog(at(n, "header-dialog")) && (!$F.v2 || allFields.some(hasHeaderForm)), savedFinds: at(n, "saved-finds") === "true",
                 csv: at(n, "show-csv-button") === "true", xlsx: at(n, "show-xlsx-button") === "true" && ec.screen.isRenderModeValid("xlsx"),
                 text: at(n, "show-text-button") === "true", pdf: at(n, "show-pdf-button") === "true", columns: at(n, "select-columns") === "true"
             };

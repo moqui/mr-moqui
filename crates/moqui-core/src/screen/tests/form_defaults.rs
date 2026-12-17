@@ -77,6 +77,13 @@ fn each_form_default_renders_its_old_and_new_answer_in_qvt_and_html() {
             ("text-right", false),
         ],
     );
+    // one rule for a column and its widgets: a number in a conditional-field only does not make a number column
+    let hours = new
+        .split(r#"<m-display name="hours""#)
+        .nth(1)
+        .and_then(|rest| rest.split('>').next())
+        .unwrap();
+    assert!(!hours.contains("text-right"), "{hours}");
     let (old, new) = (
         render("/FormDefaults", "html", false),
         render("/FormDefaults", "html", true),
@@ -105,16 +112,20 @@ fn each_form_default_renders_its_old_and_new_answer_in_qvt_and_html() {
 /// column right.
 #[test]
 fn each_form_default_renders_its_old_and_new_answer_in_static_tui_and_text() {
+    let words = |text: String| text.split_whitespace().collect::<Vec<_>>().join(" ");
     let (old, new) = (
-        render("/FormDefaultsStatic", "qvt", false),
-        render("/FormDefaultsStatic", "qvt", true),
+        words(render("/FormDefaultsStatic", "qvt", false)),
+        words(render("/FormDefaultsStatic", "qvt", true)),
     );
+    // a list with no find fields gets no Find Options dialog though header-dialog is unset (A1-5)
+    assert!(!new.contains("Plain_hdialog"), "{new}");
     differs(
         &old,
         &new,
         &[
             ("name: 'Plain_'+_ctx.rowIndex", true),
             ("Finds_hdialog", false),
+            (r#"name: "status", form: "Finds_header", "allow-empty": "","#, false),
             (r#""server-search": """#, false),
             (r#""server-min-length": 0"#, false),
             ("text-right", false),
@@ -156,4 +167,28 @@ fn the_browser_client_has_the_form_defaults_in_force() {
     .unwrap();
     let copy = format!("qvt.formDefaultsV2 = {};", moqui_lib::form_defaults::FORM_DEFAULTS_V2);
     assert!(client.contains(&copy), "WebrootVue.qvt.js has no {copy}");
+}
+
+/// The xlsx and html-print modes take a number column's alignment from the same rule.
+#[test]
+fn a_number_column_is_aligned_right_in_xlsx_and_print() {
+    let xml = std::fs::read_to_string(format!(
+        "{}/src/screen/testdata/Render/Render/FormDefaults.xml",
+        env!("CARGO_MANIFEST_DIR")
+    ))
+    .unwrap();
+    let generate =
+        |mode: &str, v2: bool| with_v2(v2, || crate::screen::generate::generate_xml(mode, &xml, false).unwrap());
+    let (old, new) = (generate("xlsx", false), generate("xlsx", true));
+    differs(
+        &old,
+        &new,
+        &[
+            (r##"["#,##0.00"], true, false);"##, true),
+            (r##"["#,##0.00"], true, true);"##, false),
+        ],
+    );
+    let (old, new) = (generate("html-print", false), generate("html-print", true));
+    let amount = |align: &str| format!("\"name\": \"amount\",\n        \"align\": \"{align}\",");
+    differs(&old, &new, &[(&amount(""), true), (&amount("right"), false)]);
 }

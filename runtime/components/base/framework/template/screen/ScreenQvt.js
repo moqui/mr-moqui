@@ -65,6 +65,12 @@
         names.forEach((name) => { if (attrs && attrs[name] !== undefined) out[name] = attrs[name]; });
         return out;
     };
+    // A field's attributes for the runtime, with its column's alignment as the macros resolve it (S.columnAlign), so a widget
+    // reads the same align as the column's head and cells; with the old answers that is the written one.
+    const fieldAttrs = (field) => {
+        const align = S.columnAlign(field);
+        return align && align !== attr(field, "align") ? Object.assign({}, field.attrs, { align }) : field.attrs || {};
+    };
     // A widget literal is made once for its unit (S.hoist), so a form-list row passes the same object to every call.
     const wlit = (node, withChildren) => S.hoist(wlitText(node, withChildren));
     const wlitText = (node, withChildren) => {
@@ -79,7 +85,7 @@
             // the field's require-when and visible-when, which a widget's required prop reads
             const whens = (sub.children || []).filter((kid) => kid.name === "require-when" || kid.name === "visible-when");
             const whenLit = whens.some((kid) => kid.name === "require-when") ? `,"children":[${whens.map(childLit).join(",")}]` : "";
-            parts.push(`"parent":{"name":${lit(sub.name)},"attrs":${JSON.stringify(sub.attrs || {})}${whenLit},"parent":{"name":"field","attrs":${JSON.stringify(field.attrs || {})}${formLit}}}`);
+            parts.push(`"parent":{"name":${lit(sub.name)},"attrs":${JSON.stringify(sub.attrs || {})}${whenLit},"parent":{"name":"field","attrs":${JSON.stringify(fieldAttrs(field))}${formLit}}}`);
         }
         return `{${parts.join(",")}}`;
     };
@@ -87,7 +93,7 @@
     const fieldLitOf = (field) => {
         const form = field.parent;
         const formLit = form ? `,"parent":{"name":${lit(form.name)},"attrs":${JSON.stringify(pick(form.attrs, ["name", "map"]))}}` : "";
-        return S.hoist(`{"name":"field","attrs":${JSON.stringify(field.attrs || {})}${formLit}}`);
+        return S.hoist(`{"name":"field","attrs":${JSON.stringify(fieldAttrs(field))}${formLit}}`);
     };
 
     const titleCode = (sub) => {
@@ -954,7 +960,8 @@
                 const field = fieldOf(n);
                 const sub = n.parent;
                 const alsoHidden = at(n, "also-hidden");
-                const align = $F.align(at(field, "align"), !!field.parent && field.parent.name === "form-list" && $F.numberDisplay(n));
+                // the column's, which the field literal carries (fieldAttrs)
+                const align = at(field, "align");
                 const titled = [sub, first(field, "header-field"), first(field, "default-field")]
                     .some((holder) => holder && holder.attrs && String(holder.attrs.title ?? "").indexOf("${") >= 0);
                 d = {
