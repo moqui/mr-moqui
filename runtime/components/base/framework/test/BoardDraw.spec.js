@@ -18,6 +18,15 @@ const flow = {frame: "Order process", items: [
     links: [{from: "check", to: "stock"}, {from: "stock", to: "ship", text: "yes"}, {from: "stock", to: "back", text: "no"}, {from: "back", to: "check", text: "when it came"}, {from: "ship", to: "Done"}]}
 const byId = scene => Object.fromEntries(scene.elements.map(e => [e.id, e]))
 
+feature("a note is read as a note, and a colored rectangle as a rectangle", {
+    expect() {
+        const drawn = board(empty).draw({items: [{id: "ask", shape: "note", text: "Who pays?"}, {id: "ship", text: "Ship", color: "green"}]})
+        const told = board(write(empty, drawn.elements)).describe()
+        assert.match(told, /ask note "Who pays\?" .* yellow/)
+        assert.match(told, /ship rectangle "Ship" .* green/)
+    }
+})
+
 feature("a flow is laid out in a frame with its words in its shapes and its arrows at them", {
     expect() {
         const drawn = board(empty).draw(flow), at = byId(write(empty, drawn.elements))
