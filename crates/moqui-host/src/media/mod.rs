@@ -227,6 +227,7 @@ fn current_pool(factory: &ExecutionContextFactory, settings: &MediaSettings) -> 
     );
     let spawn: Arc<dyn Spawn> = Arc::new(CommandSpawn {
         program: key.program.clone(),
+        env: Vec::new(),
     });
     let pool = Arc::new(Pool::start(
         pool_config(settings, presets, job_root(factory)),

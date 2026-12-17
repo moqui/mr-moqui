@@ -1257,10 +1257,12 @@ fn post_approval(facade: &EntityFacade, run: &RunRow, room: &Room, card: &Json) 
     let assist = json!({"kind": "approval", "runId": run.run_id, "conversationId": run.conversation_id,
         "itemId": approval_id, "requesterUserId": run.user_id, "requesterName": requester,
         "title": "Approval needed", "summary": summary, "rows": rows,
-        "classification": card.get("classification"), "risk": card.get("risk"),
+        "hidden": card.get("hidden"), "classification": card.get("classification"), "risk": card.get("risk"),
         "expiresAt": card.get("expiresAt"), "state": "pending", "moderatorsDecide": room.turn,
         // its card here is short of what is approved: the requester opens it in Assist
         "inAssist": in_short});
+    // the room's line and the mesh's say how much is hidden, which the card has a line for; first, as a radio's is cut
+    let summary = crate::approval::said_first(card);
     let text = format!("Approval needed for {requester}: {summary}");
     chat_call(
         "send#AssistCard",

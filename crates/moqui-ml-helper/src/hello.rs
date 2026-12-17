@@ -20,21 +20,43 @@
 
 use moqui_ml::device::{self, DeviceKind};
 use moqui_ml::hardware::{self, Gpu, GpuVendor, Hardware};
-use moqui_ml_proto::message::{DeviceInfo, Hello};
+use moqui_ml_proto::message::{DeviceInfo, Hello, CUDA_CACHE_ENV, CUDA_KERNELS};
 
 /// The most GPUs of one kind looked for.
 const MAX_GPUS: usize = 8;
 
 /// The environment the helper sets for itself first, before a GPU runtime starts: CUDA numbers its GPUs (`cuda:N`) in
 /// the PCI bus's order, as nvidia-smi does (the server's detection, this hello's names and memory), not its default
-/// fastest first, so `ml@device` `cuda:1` names the same GPU on both sides. The server passes none of its own
-/// (moqui-helper's scrubbed environment); `ml@device` is how a GPU is picked.
+/// fastest first, so `ml@device` `cuda:1` names the same GPU on both sides. The server passes none of its own but
+/// [`CUDA_CACHE_ENV`] (moqui-helper's scrubbed environment); `ml@device` is how a GPU is picked.
 pub const OWN_ENV: [(&str, &str); 1] = [("CUDA_DEVICE_ORDER", "PCI_BUS_ID")];
 
 /// Sets [`OWN_ENV`]: called first in the helper's `main`, while it has one thread and before CUDA starts.
 pub fn set_own_env() {
     for (name, value) in OWN_ENV {
         std::env::set_var(name, value);
+    }
+    if let Some(dir) = std::env::var_os(CUDA_CACHE_ENV) {
+        make_cuda_kernels(std::path::Path::new(&dir));
+    }
+}
+
+/// Has CUDA's driver keep its kernels in `kernel_cache`, for a helper that no server started: called before CUDA starts.
+pub fn keep_cuda_kernels(kernel_cache: &std::path::Path) {
+    let dir = kernel_cache.join(CUDA_KERNELS);
+    std::env::set_var(CUDA_CACHE_ENV, &dir);
+    make_cuda_kernels(&dir);
+}
+
+fn make_cuda_kernels(dir: &std::path::Path) {
+    if !device::built_with().cuda {
+        return;
+    }
+    if let Err(error) = std::fs::create_dir_all(dir) {
+        tracing::warn!(
+            "{} was not made, so CUDA compiles its kernels at each start: {error}",
+            dir.display()
+        );
     }
 }
 

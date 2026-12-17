@@ -71,11 +71,12 @@
             send: "Send", stop: "Stop", close: "Close", undock: "Undock", placeholder: "Ask {name} — / for commands, @ for records", approve: "Approve",
             editInScreen: "Edit in screen", acceptAll: "Accept all", reviewInEditor: "Review", reject: "Reject", rejectWith: "Reject with feedback", feedback: "What should {name} do instead?",
             preview: "Preview effects", previewNote: "a slower simulation", risk: "Risk", riskFrom: "says skill", previewHidden: "(hidden)", arguments: "Arguments",
+            hiddenOne: "1 hidden character in this", hiddenMany: "{count} hidden characters in this",
             editArguments: "Edit arguments", approveEdited: "Approve as edited", terminalUnavailable: "The terminal is not available on this page", queued: "Queued", sending: "Sending", notSent: "Not sent",
             retry: "Retry", followHere: "Follow here", followingElsewhere: "Following in another tab", followOn: "Follow on this page",
             skip: "Skip", handoff: "{name} filled the form. Review it, then Save.", handoffSaved: "Saved", handoffFailed: "The save was refused; fix it and Save again",
             letAssistSave: "Let {name} save it", returnEdited: "{name} saves what it proposed; Save the form yourself to keep your edits.", saveAnyway: "{name} saves its values",
-            working: "Working", waitingApproval: "Waiting for your approval", waitingAnswer: "Waiting for your answer", waitingHandoff: "Waiting for your save", waitingWorker: "Waiting for a worker agent", waitingCommand: "Waiting for the command to end",
+            working: "Working", waitingApproval: "Waiting for your approval", waitingAnswer: "Waiting for your answer", waitingHandoff: "Waiting for your save", waitingWorker: "Waiting for a worker agent", waitingCommand: "Waiting for the command to end", judgeLoading: "Loading the model that judges",
             thought: "Thought", step: "step", steps: "steps", tokens: "tokens", seconds: "s", cost: "cost", conflict: "changed since this was proposed",
             reviewAgain: "Review again", show: "Show", opened: "{name} opened", filled: "{name} filled", heldUnsaved: "{name} went on, and your page stays here: it has changes you have not saved",
             editUnsaved: "This page has changes you have not saved. Save or clear them, then choose Edit in screen again.", noConversations: "No conversations",
@@ -474,7 +475,7 @@
         waitsForUser(run) { return !!run && assist.isPaused(run.state) && ["AgpsWait", "wait", "AgpsPage", "page", "AgpsWorker", "worker"].indexOf(run.pauseKind) < 0; },
         isEnded(state) { return ENDED.indexOf(state) >= 0; },
         emptyState() {
-            return { conversationId: null, title: "", agentId: null, items: [], results: {}, output: {}, runs: {}, activeRunId: null, seq: {}, floor: {},
+            return { conversationId: null, title: "", agentId: null, items: [], results: {}, output: {}, judgeLoading: false, runs: {}, activeRunId: null, seq: {}, floor: {},
                 approvals: {}, questions: {}, handoffs: {}, grants: [], queued: [],
                 // the tasks its runs gave to workers, and for a worker's own thread the conversation it was opened from (js/WebrootAssistWorkers.js)
                 tasks: [], openedFrom: null, live: {}, references: {}, notes: [], chips: [],
@@ -774,6 +775,7 @@
                 case "tool.result": {
                     state.results[p.toolCallId] = { status: p.status || (p.isError ? "failed" : "done"), isError: !!p.isError, text: p.text || "", name: p.name, brief: p.brief || "", images: p.images || [] };
                     delete state.output[p.toolCallId];
+                    state.judgeLoading = false;
                     const step = assist.stepOf(state, p.toolCallId);
                     if (step) step.status = p.status || (p.isError ? "failed" : "done");
                     break;
@@ -781,6 +783,11 @@
                 // the last line a tool printed while it works: shown under its step in place of the one before, never stored
                 case "tool.output": {
                     if (p.toolCallId && !state.results[p.toolCallId]) state.output[p.toolCallId] = String(p.line || "");
+                    break;
+                }
+                // the model that judges in Auto-approve is loaded before it judges this call: the status line says so
+                case "auto.loading": {
+                    state.judgeLoading = !!p.loading;
                     break;
                 }
                 case "input.folded": {
@@ -931,6 +938,7 @@
         // the messages of a run that ended stream no more
         endStreaming(state, runId) {
             state.output = {};
+            state.judgeLoading = false;
             state.items.forEach((item) => {
                 if (item.runId !== runId) return;
                 item.streaming = false;
@@ -968,6 +976,7 @@
                 if (!assist.waitsForUser(run)) return labels.waitingCommand;
                 return labels.waitingAnswer;
             }
+            if (state.judgeLoading) return labels.judgeLoading;
             const live = Object.keys(state.live).map((key) => state.live[key]).find((entry) => entry.tool);
             return live ? labels.working + ": " + live.tool : labels.working;
         },
@@ -4406,6 +4415,11 @@
                 const address = tool.page.path + (query ? "?" + query : "");
                 return tool.screen + " (" + (address.length > 300 ? address.slice(0, 300) + "…" : address) + ")";
             },
+            // how many characters there are that nobody sees, and which: each has a mark in its place (docs/ai/Assist.md, Approvals)
+            hiddenText() {
+                const hidden = this.card.hidden;
+                return !hidden ? "" : (hidden.count === 1 ? this.labels.hiddenOne : this.labels.hiddenMany.replace("{count}", hidden.count)) + ": " + hidden.names;
+            },
             // where a value comes from that the agent did not give
             originOf(change) { return change.origin ? " (" + (this.labels["from" + change.origin.charAt(0).toUpperCase() + change.origin.slice(1)] || change.origin) + ")" : ""; },
             approve() {
@@ -4473,6 +4487,7 @@
                         '<div class="row items-center no-wrap"><q-icon :name="icon" :color="card.classification === \'destructive\' ? \'negative\' : \'primary\'" size="xs" class="q-mr-xs"></q-icon>' +
                             '<div class="text-weight-medium ellipsis">{{card.summary || card.targetName}}</div><q-space></q-space>' +
                             '<q-badge v-if="!pending" outline :color="badge.color" data-assist-card-status>{{badge.label}}</q-badge></div>' +
+                        '<div v-if="card.hidden" class="text-caption text-warning" data-assist-hidden>{{hiddenText()}}</div>' +
                         '<div v-if="card.record && card.record.label" class="q-mt-xs"><q-chip dense square size="sm" icon="sym_o_link">{{card.record.label}}</q-chip></div>' +
                         '<div v-if="card.risk && card.risk.risk" class="text-caption q-mt-xs" :class="card.risk.risk === \'irreversible\' ? \'text-negative\' : \'m-muted\'" data-assist-risk>{{labels.risk}}: {{card.risk.risk}} ({{labels.riskFrom}} {{card.risk.skill}})</div>' +
                         '<div v-if="pending && card.auto && card.auto.reason" class="text-caption q-mt-xs" data-assist-auto-reason>{{labels.autoAsks}}: {{card.auto.reason}}</div>' +
@@ -4535,7 +4550,8 @@
                 '<template v-else-if="kind === \'handoff\'">' +
                     '<q-card-section class="q-pa-sm" id="m-assist-handoff">' +
                         '<div class="text-weight-medium">{{card.lastOk === false || status === \'failed\' ? labels.handoffFailed : labels.handoff}}</div>' +
-                        '<div v-for="value in handoffValues" :key="value.field" class="text-caption">{{value.label || value.field}}: <span class="m-assist-proposed">{{value.value}}</span></div>' +
+                        '<div v-for="value in handoffValues" :key="value.field" class="text-caption">{{value.label || value.field}}: <span class="m-assist-proposed">{{value.shown || value.value}}</span></div>' +
+                        '<div v-if="card.hidden" class="text-caption text-warning" data-assist-hidden>{{hiddenText()}}</div>' +
                     '</q-card-section>' +
                     '<div v-if="confirmReturn" class="text-caption text-warning q-px-sm q-pb-xs" data-assist-return-edited>{{labels.returnEdited}}</div>' +
                     '<q-card-actions class="q-pt-none q-px-sm q-pb-sm"><q-btn flat no-caps dense color="primary" :label="confirmReturn ? labels.saveAnyway : labels.letAssistSave" :loading="status === \'returning\'" :disable="status === \'abandoning\'" data-assist-action="return" @click="letAssistSave"></q-btn>' +

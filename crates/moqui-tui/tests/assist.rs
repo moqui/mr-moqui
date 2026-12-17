@@ -221,6 +221,7 @@ fn a_card_that_does_not_fit_is_read_to_its_end_before_it_is_approved() {
                 "approval.requested",
                 json!({"approvalId": "ap1", "runId": "r1", "toolCallId": "t1", "classification": "write",
                     "targetKind": "screen-tool", "summary": "Note on the board", "status": "pending",
+                    "hidden": {"count": 2, "names": "U+202E right-to-left override (2)"},
                     "changes": [given("note", "N", ""), given("tenantId", "VICTIM", "screen"), given("a", &long, "pageOnly"), given("b", &long, "pageOnly")],
                     "screenTool": {"screen": "Board", "page": {"path": "/apps/board", "parameters": {"a": long, "b": long}}}}),
             ),
@@ -240,6 +241,7 @@ fn a_card_that_does_not_fit_is_read_to_its_end_before_it_is_approved() {
     for part in [
         "This is not the page you are on.",
         "tenantId (set by the screen): VICTIM",
+        "! 2 hidden characters in this: U+202E",
         "below: PgUp, PgDn",
         "[ Approve ]",
     ] {

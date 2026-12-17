@@ -18,6 +18,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 
 use moqui_lib::error::Error;
+use moqui_lib::visible::{self, Hidden};
 
 use super::marks::Mark;
 use crate::container_run::tree::secret_name;
@@ -58,6 +59,8 @@ pub(in super::super) struct File {
     pub diff: String,
     /// What of the change is not in `diff`, and why.
     pub cut: Option<String>,
+    /// What is hidden in all of the change.
+    pub hidden: Hidden,
 }
 
 impl File {
@@ -232,6 +235,7 @@ impl Between<'_> {
                 Text::Is(text) if text.contains('\0') => "not a text",
                 Text::Is(text) => {
                     file.lines = Some(count(text));
+                    visible::mark(text, &mut file.hidden);
                     whole.push(text.clone());
                     continue;
                 }
@@ -392,26 +396,20 @@ fn bounded(text: &str, most: usize) -> (String, Option<String>) {
     (shown, cut)
 }
 
-/// `text` with each character that shows nothing, or changes how those around it are read, by its number: a change never looks
-/// like another one.
+/// `text` with a mark for each character that is hidden in it ([`visible::mark`]), and for what ends a line without a newline: a change
+/// never looks like another one.
 pub(in super::super) fn plain(text: &str) -> String {
-    let hides = |ch: char| {
-        (ch.is_control() && ch != '\t')
-            || matches!(ch, '\u{ad}' | '\u{34f}' | '\u{61c}' | '\u{115f}' | '\u{1160}' | '\u{17b4}' | '\u{17b5}'
-                | '\u{180b}'..='\u{180f}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}'
-                | '\u{2800}' | '\u{3164}' | '\u{fe00}'..='\u{fe0f}' | '\u{feff}' | '\u{ffa0}' | '\u{fff9}'..='\u{fffb}'
-                | '\u{e0000}'..='\u{e0fff}')
-    };
-    if !text.contains(hides) {
-        return text.to_string();
+    let ends = |ch: char| matches!(ch, '\r' | '\u{85}' | '\u{2028}' | '\u{2029}' | '\u{2800}');
+    let shown = visible::mark(text, &mut Hidden::default());
+    if !shown.contains(ends) {
+        return shown.into_owned();
     }
-    let mut shown = String::new();
-    for ch in text.chars() {
-        if hides(ch) {
-            shown.push_str(&format!("<U+{:04X}>", u32::from(ch)));
+    let each = shown.chars().map(|ch| {
+        if ends(ch) {
+            format!("<U+{:04X}>", u32::from(ch))
         } else {
-            shown.push(ch);
+            ch.to_string()
         }
-    }
-    shown
+    });
+    each.collect()
 }

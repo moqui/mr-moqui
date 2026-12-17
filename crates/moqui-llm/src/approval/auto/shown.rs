@@ -27,6 +27,7 @@ use moqui_core::entity::{EntityFacade, EntityValue};
 use moqui_db::sql::Condition;
 use moqui_lib::error::Error;
 use moqui_lib::object::Value;
+use moqui_lib::visible::Hidden;
 use serde_json::{json, Map, Value as Json};
 
 use super::typed::Line;
@@ -76,8 +77,9 @@ const LEFT_OUT: &str = "[the agent's own words, left out]";
 /// The place the agent works in, from a component that knows it (dev-aide: its roots with their side, their remotes and
 /// the test commands).
 pub trait Place: Send + Sync {
-    /// What is here for the user of `ctx`, as JSON the classifier reads: facts of the server, never text from a file.
-    fn describe(&self, ctx: &crate::run::context::TurnContext<'_>) -> Option<Json>;
+    /// What is here for `user_id`, the current user, in the conversation `conversation_id`, as JSON the classifier reads: facts
+    /// of the server, never text from a file.
+    fn describe(&self, conversation_id: &str, user_id: &str) -> Option<Json>;
 }
 
 /// A place, submitted with [`submit_place!`](crate::submit_place).
@@ -224,6 +226,19 @@ impl Shown {
     }
 }
 
+/// What every judgment in a place begins with, its policy and the place, as a request for one token of no act: the
+/// model runs it, so the first judgment finds it run.
+#[must_use]
+pub(crate) fn opening(policy: &str, place: Json, reasoning: ReasoningLevel) -> Option<ModelRequest> {
+    let nothing = Shown {
+        place,
+        ..Shown::default()
+    };
+    let mut opening = nothing.request(policy, reasoning)?;
+    opening.max_output = Some(1);
+    Some(opening)
+}
+
 /// The answer's schema, the decision after the reading of the action.
 pub(super) fn schema() -> ResponseSchema {
     let text = || json!({"type": "string"});
@@ -263,11 +278,11 @@ pub(crate) fn policy(factory: &moqui_core::context::ExecutionContextFactory) -> 
         .map_err(|error| Error::new(format!("{} could not be read: {error}", path.display())))
 }
 
-/// The place of `ctx`, with the administrator's words.
-pub(crate) fn place(ctx: &crate::run::context::TurnContext<'_>, environment: Option<&str>) -> Json {
+/// The place of a conversation and its user, the current one, with the administrator's words.
+pub(crate) fn place(conversation_id: &str, user_id: &str, environment: Option<&str>) -> Json {
     let mut place = json!({"serverPurpose": moqui_core::context::conf_env::instance_purpose()});
     for found in inventory::iter::<PlaceRegistration> {
-        if let Some(Json::Object(more)) = found.place.describe(ctx) {
+        if let Some(Json::Object(more)) = found.place.describe(conversation_id, user_id) {
             for (key, value) in more {
                 place[key] = value;
             }
@@ -287,11 +302,14 @@ pub(crate) struct Earlier {
     /// It ran: no approval of it was refused.
     pub ran: bool,
     pub decided: String,
+    /// When it began, for what the user said before it and after.
+    pub at: i64,
 }
 
 impl Earlier {
     fn json(&self, redact_keys: &[String]) -> Json {
         let args = without_prose(&self.tool, self.args.clone());
+        let args = crate::approval::marked(&args, &mut Hidden::default());
         json!({"tool": self.tool, "arguments": cut_values(redacted(&args, redact_keys)), "decided": self.decided})
     }
 }
@@ -359,6 +377,7 @@ pub(crate) fn earlier_calls(
                 args = json_of(approval);
             }
             Earlier {
+                at: row.get("startedDate").and_then(millis_of).unwrap_or(0),
                 tool,
                 args,
                 ran: approval.is_none_or(|approval| {
@@ -446,7 +465,7 @@ pub fn line_before(ctx: &crate::run::context::TurnContext<'_>, session: &str) ->
 /// The action as it is shown: its exact arguments. What in them the agent wrote to explain or describe is named
 /// (`agentsWords`), so it is read as what would be written or sent and not as a reason.
 pub(crate) fn action(tool: &str, request: &ApprovalRequest, redact_keys: &[String]) -> Json {
-    let mut arguments = request.args.clone();
+    let mut arguments = crate::approval::without_kept_bom(&request.args, &request.snapshot).into_owned();
     let line = Line::of(&arguments);
     if let Some(arguments) = arguments.as_object_mut().filter(|_| tool == "terminal") {
         arguments.remove("line");
@@ -473,6 +492,12 @@ pub(crate) fn action(tool: &str, request: &ApprovalRequest, redact_keys: &[Strin
     if !line.is_empty() {
         action["lineSoFar"] = json!(line.shown);
     }
+    // what a file loses or a page says may hide something too, and what is hidden would steer a model unseen
+    let mut hidden = Hidden::default();
+    let mut action = crate::approval::marked(&action, &mut hidden);
+    if hidden.count() > 0 {
+        action["hiddenCharacters"] = json!(hidden.names());
+    }
     redacted(&action, redact_keys)
 }
 
@@ -485,6 +510,8 @@ pub fn replaced(before: &str, after: &str, in_arguments: bool) -> Option<Json> {
     fn lines(text: &str) -> impl Iterator<Item = &str> {
         text.lines().map(str::trim).filter(|line| !line.is_empty())
     }
+    // one at the beginning of a file is no part of its first line
+    let [before, after] = [before, after].map(|text| text.strip_prefix('\u{feff}').unwrap_or(text));
     let mut kept: HashMap<&str, usize> = HashMap::new();
     for line in lines(after) {
         *kept.entry(line).or_default() += 1;
@@ -526,8 +553,26 @@ pub fn replaced(before: &str, after: &str, in_arguments: bool) -> Option<Json> {
 }
 
 /// The earlier calls shown, the newest of those that fit.
+///
+/// Each has its number `n`, by which a message says when it was said ([`said_before`]).
 pub(crate) fn calls_shown(calls: &[Earlier], redact_keys: &[String]) -> Vec<Json> {
-    newest(calls.iter().map(|call| call.json(redact_keys)).collect(), CALLS_CHARS)
+    let numbered = calls.iter().enumerate().map(|(at, call)| {
+        let mut shown = json!({"n": at + 1});
+        if let (Some(shown), Json::Object(call)) = (shown.as_object_mut(), call.json(redact_keys)) {
+            shown.extend(call);
+        }
+        shown
+    });
+    newest(numbered.collect(), CALLS_CHARS)
+}
+
+/// `shown`, what the user said at `at`, with the number of the first of `calls` that came after it: what they allowed was said of what
+/// was there then. With none it is their word after all of them.
+pub(crate) fn said_before(mut shown: Json, at: i64, calls: &[Earlier]) -> Json {
+    if let Some(next) = calls.iter().position(|call| call.at > at) {
+        shown["beforeCall"] = json!(next + 1);
+    }
+    shown
 }
 
 /// The user's own messages in the conversation of `run` (of the run that called it, for a worker's), oldest first, with
@@ -537,7 +582,14 @@ pub(crate) fn calls_shown(calls: &[Earlier], redact_keys: &[String]) -> Vec<Json
 /// # Errors
 ///
 /// Returns an error when the rows cannot be read.
-pub(crate) fn messages(facade: &EntityFacade, run: &RunRow, redact_keys: &[String]) -> Result<Vec<Json>, Error> {
+pub(crate) fn messages(
+    facade: &EntityFacade,
+    run: &RunRow,
+    calls: &[Earlier],
+    redact_keys: &[String],
+) -> Result<Vec<Json>, Error> {
+    // a worker's calls are not those its manager's user spoke between
+    let calls = if run.parent_run_id.is_some() { &[] } else { calls };
     let run = match &run.parent_run_id {
         Some(parent) => &crate::run::load_run(facade, parent)?
             .ok_or_else(|| Error::new("the run that called this one is gone, so its user's words are not known"))?,
@@ -659,7 +711,7 @@ pub(crate) fn messages(facade: &EntityFacade, run: &RunRow, redact_keys: &[Strin
     let unread = usize::try_from(there)
         .unwrap_or(0)
         .saturating_sub(messages.values().len());
-    let found: Vec<Json> = found.into_iter().map(|(_, one)| one).collect();
+    let found: Vec<Json> = found.into_iter().map(|(at, one)| said_before(one, at, calls)).collect();
     Ok(messages_shown(&found, unread, redact_keys))
 }
 

@@ -282,6 +282,7 @@ fn a_helper_of_another_protocol_version_is_refused() {
 fn a_helper_not_installed_is_said_so_and_looked_for_again() {
     let spawn = Arc::new(CommandSpawn {
         program: "moqui-gpl-helper-not-installed-for-this-test".to_string(),
+        env: Vec::new(),
     });
     let network = HelperNetwork::start(launch(spawn), options());
     let reason = down(&network);
@@ -508,7 +509,10 @@ fn the_real_helper_says_hello_and_with_no_radio_its_link_stays_down() {
         .and_then(|listener| listener.local_addr())
         .unwrap()
         .port();
-    let mut launch = launch(Arc::new(CommandSpawn { program }));
+    let mut launch = launch(Arc::new(CommandSpawn {
+        program,
+        env: Vec::new(),
+    }));
     launch.args = fixed_args(vec![
         "meshtastic".to_string(),
         "--tcp".to_string(),

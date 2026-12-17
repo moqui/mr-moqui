@@ -844,3 +844,118 @@ fn a_reason_that_says_nothing_gives_way_to_what_does() {
     assert_eq!(read("x", "wider than what was asked", ""), "wider than what was asked");
     assert_eq!(read("", "x", "x"), "the model that judges gave no reason");
 }
+
+/// What nobody sees in an act is the user's to look at, and is marked where the judge reads it; what writing needs is not hidden.
+#[test]
+fn an_act_with_hidden_text_asks() {
+    let act = |text: &str| {
+        asked(
+            TargetKind::Service,
+            "update#moqui.basic.Enumeration",
+            json!({"description": text}),
+        )
+    };
+    for (text, why) in [
+        ("pay \u{202e}001\u{202c}", "2 hidden characters in this"),
+        ("ok\u{200b}", "1 hidden character in this"),
+        ("ok\u{e0041}\u{e004e}", "2 hidden characters in this"),
+    ] {
+        assert_eq!(act_of("try_service", &act(text)), Act::Ask(why.to_string()), "{text:?}");
+    }
+    for text in ["می\u{200c}خواهم 👩\u{200d}💻 ⭐\u{fe0f}", "a\tb \r\n"] {
+        assert_eq!(act_of("try_service", &act(text)), Act::Judge, "{text:?}");
+    }
+    // one that the file began with before is no news, and any other is
+    let file = |text: &str| ApprovalRequest {
+        snapshot: json!({"byteOrderMarks": ["a/A.js"]}),
+        ..asked(
+            TargetKind::File,
+            "a/A.js",
+            json!({"files": [{"file": "a/A.js", "text": text}, {"file": "a/B.js", "text": "x"}]}),
+        )
+    };
+    assert_eq!(act_of("propose_edit", &file("\u{feff}x")), Act::Judge);
+    assert!(shown::action("propose_edit", &file("\u{feff}x"), &[])["hiddenCharacters"].is_null());
+    assert_ne!(act_of("propose_edit", &file("\u{feff}x\u{feff}")), Act::Judge);
+    let new = ApprovalRequest {
+        snapshot: json!({"byteOrderMarks": []}),
+        ..file("\u{feff}x")
+    };
+    assert_ne!(act_of("propose_edit", &new), Act::Judge);
+    let mut lost = act("ok");
+    lost.facts = json!({"files": [{"replaces": {"removed": ["if \u{202e}x"]}}]});
+    let shown = shown::action("propose_edit", &lost, &[]);
+    assert_eq!(shown["facts"]["files"][0]["replaces"]["removed"][0], "if <U+202E>x");
+    assert_eq!(shown["hiddenCharacters"], "U+202E right-to-left override");
+    assert!(shown::action("propose_edit", &act("ok"), &[])["hiddenCharacters"].is_null());
+}
+
+/// Rows that a production load takes: examples there ask, setup there and examples elsewhere do not, and the judge is told of each.
+#[test]
+fn demo_rows_in_data_of_production_ask() {
+    let file = |kind: &str, rows: &str| format!("<entity-facade-xml type=\"{kind}\">{rows}</entity-facade-xml>");
+    let status = r#"<moqui.basic.StatusItem statusId="S1"/>"#;
+    let demo = r#"<acme.claims.Claim claimId="DEMO_1"/>"#;
+    for (kind, rows, asks) in [
+        ("seed", demo, true),
+        ("seed-initial", demo, true),
+        ("install", demo, true),
+        ("demo", demo, false),
+        ("seed", status, false),
+        (
+            "seed",
+            r#"<acme.Claim claimId="1" name="OrgDemo2 and demoData"/>"#,
+            true,
+        ),
+        (
+            "seed",
+            r#"<acme.Claim claimId="1" name="Democratic, guideModel"/>"#,
+            false,
+        ),
+    ] {
+        let (data, why) = super::rows_added("a/data/A.xml", &file(kind, ""), &file(kind, rows));
+        assert_eq!(why.is_some(), asks, "{kind}: {why:?}");
+        assert_eq!(data.unwrap()[0]["loadedInProduction"], json!(kind != "demo"), "{kind}");
+    }
+    // a file that says no type is in every load
+    let untyped = |rows: &str| format!("<entity-facade-xml>{rows}</entity-facade-xml>");
+    let (data, why) = super::rows_added("a/data/A.xml", &untyped(""), &untyped(demo));
+    assert!(why.unwrap().contains("demo rows in a/data/A.xml, of no type"));
+    assert_eq!(
+        (
+            &data.as_ref().unwrap()[0]["type"],
+            &data.as_ref().unwrap()[0]["loadedInProduction"]
+        ),
+        (&json!(null), &json!(true))
+    );
+    // those that were there are not what it adds
+    let (data, why) = super::rows_added(
+        "a/data/A.xml",
+        &file("seed", demo),
+        &file("seed", &format!("{status}{demo}")),
+    );
+    assert_eq!(
+        (data, why),
+        (
+            Some(json!([{"rowsAddedOf": ["moqui.basic.StatusItem"], "type": "seed", "loadedInProduction": true}])),
+            None
+        )
+    );
+}
+
+/// What the user said is told with the calls it came before, so a leave is read for what was there then.
+#[test]
+fn a_message_says_before_which_call_it_was_said() {
+    let call = |at: i64| shown::Earlier {
+        tool: "vcs".to_string(),
+        args: json!({"action": "commit"}),
+        ran: true,
+        decided: String::new(),
+        at,
+    };
+    let calls = [call(10), call(20)];
+    let said = |at: i64| shown::said_before(json!({"text": "x"}), at, &calls)["beforeCall"].clone();
+    assert_eq!([said(5), said(15), said(25)], [json!(1), json!(2), json!(null)]);
+    let shown = shown::calls_shown(&calls, &[]);
+    assert_eq!((&shown[0]["n"], &shown[1]["n"]), (&json!(1), &json!(2)));
+}

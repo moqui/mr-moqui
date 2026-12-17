@@ -68,18 +68,23 @@ pub(crate) fn context(least: Tier) -> Result<Context, ToolError> {
 /// manager's conversation too, where it has none of its own: the manager gives its task about what is there. They are the
 /// same user's, and the worker writes nothing in them ([`owned`]).
 pub(crate) fn session_context(ctx: &TurnContext<'_>, least: Tier) -> Result<Context, ToolError> {
+    match ctx.run {
+        Some(run) => context_in(&run.conversation_id, &ctx.user.user_id, least),
+        None => context(least),
+    }
+}
+
+/// [`session_context`] of the conversation `conversation_id` for `user_id`, the current user.
+fn context_in(conversation_id: &str, user_id: &str, least: Tier) -> Result<Context, ToolError> {
     let mut context = context(least)?;
-    let Some(run) = ctx.run else {
-        return Ok(context);
-    };
     let fault = |err: moqui_lib::error::Error| ToolError::new("no_worktree", err.to_string());
     let of = |context: &Context, conversation_id: &str| {
-        crate::worktree::session_redirects(context, conversation_id, &ctx.user.user_id).map_err(fault)
+        crate::worktree::session_redirects(context, conversation_id, user_id).map_err(fault)
     };
-    context.redirect = of(&context, &run.conversation_id)?;
-    let manager = moqui_llm::run::managed_by(&context.facade, &run.conversation_id).map_err(fault)?;
-    if let Some(manager) = manager.filter(|manager| manager.user_id == ctx.user.user_id) {
-        if let Some(gone) = tree_gone(&context, &manager.conversation_id, &run.conversation_id)? {
+    context.redirect = of(&context, conversation_id)?;
+    let manager = moqui_llm::run::managed_by(&context.facade, conversation_id).map_err(fault)?;
+    if let Some(manager) = manager.filter(|manager| manager.user_id == user_id) {
+        if let Some(gone) = tree_gone(&context, &manager.conversation_id, conversation_id)? {
             return Err(
                 gone.hint("Answer with what you found before, and say that its tree is gone; the rest needs a new task.")
             );

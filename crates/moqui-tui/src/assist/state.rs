@@ -147,6 +147,8 @@ pub struct Approval {
     pub plan: Option<PlanCard>,
     /// Why Auto-approve asks for it, or empty.
     pub auto: String,
+    /// How many hidden characters are in what is approved, and which, or empty.
+    pub hidden: String,
     /// The card of a screen's tool or of a landing, for [`super::tool::card_lines`].
     pub tool: Option<Value>,
 }
@@ -280,6 +282,8 @@ pub struct Thread {
     pub context_version: u64,
     /// The tool the active run calls now, for the status line.
     pub tool: Option<String>,
+    /// The model that judges in Auto-approve loads, which the call waits for.
+    pub judge_loading: bool,
     /// The agent the conversation is with, once the server said it.
     pub agent_id: String,
     /// The mode chosen; empty is Manual.
@@ -395,6 +399,11 @@ fn approval_of(card: &Value, run_id: &str) -> Approval {
         can_edit: card.get("canEdit").and_then(Value::as_bool).unwrap_or(false),
         plan: PlanCard::of(card),
         auto: card.get("auto").map(|auto| text(auto, "reason")).unwrap_or_default(),
+        hidden: match number(&card["hidden"], "count") {
+            0 => String::new(),
+            1 => format!("1 hidden character in this: {}", text(&card["hidden"], "names")),
+            count => format!("{count} hidden characters in this: {}", text(&card["hidden"], "names")),
+        },
         tool: matches!(text(card, "targetKind").as_str(), "screen-tool" | "landing").then(|| card.clone()),
     }
 }
@@ -432,7 +441,12 @@ fn handoff_of(card: &Value) -> Handoff {
         values: list(card, "values")
             .map(|value| {
                 let label = Some(text(value, "label")).filter(|l| !l.is_empty());
-                (label.unwrap_or_else(|| text(value, "field")), text(value, "value"))
+                // with marks for what is hidden in it
+                let shown = Some(text(value, "shown")).filter(|shown| !shown.is_empty());
+                (
+                    label.unwrap_or_else(|| text(value, "field")),
+                    shown.unwrap_or_else(|| text(value, "value")),
+                )
             })
             .collect(),
         status: "watching".into(),
@@ -905,7 +919,9 @@ impl Thread {
                     step.brief = brief_of(&p);
                 }
                 self.tool = None;
+                self.judge_loading = false;
             }
+            "auto.loading" => self.judge_loading = p["loading"] == true,
             "input.folded" => {
                 let input = text(&p, "inputId");
                 match self.queued.iter().position(|entry| entry.input_id == input) {
@@ -1108,6 +1124,7 @@ impl Thread {
             self.active_run = None;
         }
         self.tool = None;
+        self.judge_loading = false;
     }
 
     /// The active run.
@@ -1132,6 +1149,9 @@ impl Thread {
                 _ => "Waiting for your answer",
             }
             .to_string();
+        }
+        if self.judge_loading {
+            return "Loading the model that judges".to_string();
         }
         match &self.tool {
             Some(tool) if !tool.is_empty() => format!("Working: {tool}"),

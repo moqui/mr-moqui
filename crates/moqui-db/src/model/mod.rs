@@ -178,6 +178,8 @@ pub struct EntityDefinition {
     pub table_name: String,
     pub group: Option<String>,
     pub entity_use: String,
+    /// `use` is written on it, and not the default of an entity that says none.
+    pub entity_use_said: bool,
     pub cache: String,
     pub authorize_skip: String,
     pub create_only: bool,
@@ -1039,6 +1041,7 @@ fn parse_entity(
         table_name,
         group: optional_attr(node, "group").or_else(|| optional_attr(node, "group-name")),
         entity_use: optional_attr(node, "use").unwrap_or_else(|| "transactional".to_string()),
+        entity_use_said: optional_attr(node, "use").is_some(),
         cache: optional_attr(node, "cache").unwrap_or_else(|| "false".to_string()),
         authorize_skip: optional_attr(node, "authorize-skip").unwrap_or_else(|| "false".to_string()),
         create_only,

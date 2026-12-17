@@ -56,7 +56,7 @@ use moqui_lib::sync::lock;
 use moqui_ml_meta::catalog::{extension, FileLoad};
 use moqui_ml_meta::hardware::{self, Gpu, GpuVendor, Hardware};
 use moqui_ml_meta::store::need::{device_class, need_of_files_on, HeldOn, LoadOn, Need};
-use moqui_ml_proto::message::{Body, Configure, DeviceInfo, Envelope, Hello, Status};
+use moqui_ml_proto::message::{Body, Configure, DeviceInfo, Envelope, Hello, Status, CUDA_CACHE_ENV, CUDA_KERNELS};
 use moqui_ml_proto::types::{
     Chunk, DeviceKind, EngineConfig, ErrorKind, Fit, FitReport, LoadedModel, Mode, ModelSpec, Request, Response,
     SessionError,
@@ -783,7 +783,12 @@ impl RemoteEngine {
                 Choice::Chosen(chosen) => {
                     return Ok(Arc::new(CommandSpawn {
                         program: chosen.program.clone(),
-                    }))
+                        // read by CUDA's driver as it starts, before the configure
+                        env: kernel_cache(&inner.config)
+                            .map(|cache| (CUDA_CACHE_ENV.to_string(), cache.join(CUDA_KERNELS)))
+                            .into_iter()
+                            .collect(),
+                    }));
                 }
                 Choice::NotYet => {
                     *choice = choose_in_background(inner);
@@ -821,11 +826,7 @@ impl RemoteEngine {
             engine: inner.config.clone(),
             lib_roots: inner.conf.lib_roots.clone(),
             script_roots: inner.conf.script_roots.clone(),
-            kernel_cache: inner
-                .config
-                .models_location
-                .is_absolute()
-                .then(|| inner.config.models_location.join(".kernels")),
+            kernel_cache: kernel_cache(&inner.config),
             spill: Some(inner.conf.spill.clone()),
             files_locations: checked_again(
                 &lock(&inner.files_locations),
@@ -845,6 +846,12 @@ impl RemoteEngine {
         tracing::info!("starting the ML helper {program}");
         Run { supervisor, wire }
     }
+}
+
+/// Where the helper's GPU backends keep what they compile; none for a models location that is not resolved.
+fn kernel_cache(config: &EngineConfig) -> Option<PathBuf> {
+    let models = &config.models_location;
+    models.is_absolute().then(|| models.join(".kernels"))
 }
 
 /// What [`RemoteEngine::set_files_locations`] did: whether the locations changed, and the helper it took off, stopped
