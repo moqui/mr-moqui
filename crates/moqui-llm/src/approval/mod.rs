@@ -51,6 +51,7 @@ pub(crate) mod plan_tests;
 #[cfg(test)]
 mod tests;
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -467,13 +468,35 @@ impl ApprovalView {
 
     /// What is hidden in what is approved: in its arguments, and in a landing in all that lands.
     fn hidden(&self) -> Hidden {
-        let mut hidden = hidden_in(&self.args);
+        let mut hidden = hidden_in(&without_kept_bom(&self.args, &self.snapshot["changeSet"]));
         if hidden.count() == 0 {
             for shown in ["summary", "changes", "record", "screenTool", "document", "changeSet"] {
                 hidden.add(&hidden_in(&self.snapshot[shown]));
             }
         }
         hidden
+    }
+
+    /// [`hidden_json`] of what is approved, as its card has it.
+    pub(crate) fn hidden_json(&self) -> Json {
+        match &self.snapshot["landing"]["hidden"] {
+            Json::Null => hidden_json(&self.hidden()),
+            of_landing => of_landing.clone(),
+        }
+    }
+
+    /// The values of a hand-off: each as it goes into the form, and as its card shows it (`shown`) where something is hidden in it.
+    pub(crate) fn handoff_values(&self) -> Vec<Json> {
+        let each = self.changes().into_iter().map(|change| {
+            let mut value = json!({"field": change.field, "label": change.label, "value": change.proposed});
+            let mut hidden = Hidden::default();
+            let shown = visible::mark(&change.proposed, &mut hidden);
+            if hidden.count() > 0 {
+                value["shown"] = json!(shown);
+            }
+            value
+        });
+        each.collect()
     }
 
     /// Where an Edit in screen takes the user, when it is offered.
@@ -516,10 +539,7 @@ impl ApprovalView {
     /// What a card shows: never the hash. What is hidden in a text that is read there has a mark in its place, and `hidden`
     /// says how much there is and what; what an edit begins from (`arguments`, a change set's `values`) is as it is.
     pub fn to_json(&self) -> Json {
-        let hidden = match &self.snapshot["landing"]["hidden"] {
-            Json::Null => hidden_json(&self.hidden()),
-            of_landing => of_landing.clone(),
-        };
+        let hidden = self.hidden_json();
         let shown = |value: &Json| marked(value, &mut Hidden::default());
         let mut change_set = shown(&self.snapshot["changeSet"]);
         if let Some(values) = self.snapshot["changeSet"].get("values") {
@@ -586,6 +606,25 @@ pub(crate) fn marked(value: &Json, hidden: &mut Hidden) -> Json {
     }
 }
 
+/// The arguments of a change of files with no byte order mark at the beginning of a text whose file has one already: it
+/// stays as it is. Its change set's snapshot names those files (`byteOrderMarks`).
+pub(crate) fn without_kept_bom<'a>(args: &'a Json, change_set: &Json) -> Cow<'a, Json> {
+    let Some(had) = change_set["byteOrderMarks"].as_array().filter(|had| !had.is_empty()) else {
+        return Cow::Borrowed(args);
+    };
+    let mut args = args.clone();
+    for file in args["files"].as_array_mut().into_iter().flatten() {
+        let text = file["text"]
+            .as_str()
+            .filter(|_| had.contains(&file["file"]))
+            .and_then(|text| text.strip_prefix('\u{feff}'));
+        if let Some(text) = text.map(str::to_string) {
+            file["text"] = json!(text);
+        }
+    }
+    Cow::Owned(args)
+}
+
 pub(crate) fn hidden_in(value: &Json) -> Hidden {
     let mut hidden = Hidden::default();
     marked(value, &mut hidden);
@@ -598,6 +637,18 @@ pub fn hidden_json(hidden: &Hidden) -> Json {
     match hidden.count() {
         0 => Json::Null,
         count => json!({"count": count, "names": hidden.names()}),
+    }
+}
+
+/// The summary of `card` ([`ApprovalView::to_json`]) after how much is hidden in what is approved, for a line that may be cut.
+pub(crate) fn said_first(card: &Json) -> String {
+    let summary = card["summary"].as_str().unwrap_or_default();
+    match card["hidden"]["count"]
+        .as_u64()
+        .and_then(|count| usize::try_from(count).ok())
+    {
+        Some(count) => format!("{}: {summary}", hidden_said(count)),
+        None => summary.to_string(),
     }
 }
 

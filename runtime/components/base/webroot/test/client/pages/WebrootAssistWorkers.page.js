@@ -247,6 +247,10 @@ test("an approval says how many hidden characters are in it, and a plan is edite
     assert.ok(/Send <U\+202E>it/.test(said(shown())) && /a<U\+200B>b/.test(said(shown())));
     await open([], { pending: { approvals: [card({ hidden: { count: 1, names: "x" } })] } });
     assert.equal(said($("[data-assist-hidden]", shown())), "1 hidden character in this: x");
+    // the form gets the value as it is, and the card of the hand-off shows the marks
+    await open([], { pending: { handoffs: [{ handoffId: "H1", status: "watching", form: "F", hidden, values: [{ field: "a", label: "a", value: "b\u200bc", shown: "b<U+200B>c" }, { field: "d", label: "d", value: "e" }] }] } });
+    assert.ok(/a: b<U\+200B>c/.test(said($("#m-assist-handoff"))) && /d: e/.test(said($("#m-assist-handoff"))));
+    assert.ok(/^2 hidden/.test(said($("[data-assist-hidden]", $("#m-assist-handoff")))));
     await open([], { pending: { approvals: [card({ hidden: null })] } });
     assert.ok(!$("[data-assist-hidden]", shown()));
 });

@@ -4383,12 +4383,12 @@
                 const address = tool.page.path + (query ? "?" + query : "");
                 return tool.screen + " (" + (address.length > 300 ? address.slice(0, 300) + "…" : address) + ")";
             },
-            // where a value comes from that the agent did not give
             // how many characters there are that nobody sees, and which: each has a mark in its place (docs/ai/Assist.md, Approvals)
             hiddenText() {
                 const hidden = this.card.hidden;
                 return !hidden ? "" : (hidden.count === 1 ? this.labels.hiddenOne : this.labels.hiddenMany.replace("{count}", hidden.count)) + ": " + hidden.names;
             },
+            // where a value comes from that the agent did not give
             originOf(change) { return change.origin ? " (" + (this.labels["from" + change.origin.charAt(0).toUpperCase() + change.origin.slice(1)] || change.origin) + ")" : ""; },
             approve() {
                 let args = null;
@@ -4513,7 +4513,8 @@
                 '<template v-else-if="kind === \'handoff\'">' +
                     '<q-card-section class="q-pa-sm" id="m-assist-handoff">' +
                         '<div class="text-weight-medium">{{card.lastOk === false || status === \'failed\' ? labels.handoffFailed : labels.handoff}}</div>' +
-                        '<div v-for="value in handoffValues" :key="value.field" class="text-caption">{{value.label || value.field}}: <span class="m-assist-proposed">{{value.value}}</span></div>' +
+                        '<div v-for="value in handoffValues" :key="value.field" class="text-caption">{{value.label || value.field}}: <span class="m-assist-proposed">{{value.shown || value.value}}</span></div>' +
+                        '<div v-if="card.hidden" class="text-caption text-warning" data-assist-hidden>{{hiddenText()}}</div>' +
                     '</q-card-section>' +
                     '<div v-if="confirmReturn" class="text-caption text-warning q-px-sm q-pb-xs" data-assist-return-edited>{{labels.returnEdited}}</div>' +
                     '<q-card-actions class="q-pt-none q-px-sm q-pb-sm"><q-btn flat no-caps dense color="primary" :label="confirmReturn ? labels.saveAnyway : labels.letAssistSave" :loading="status === \'returning\'" :disable="status === \'abandoning\'" data-assist-action="return" @click="letAssistSave"></q-btn>' +

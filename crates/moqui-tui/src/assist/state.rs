@@ -433,7 +433,12 @@ fn handoff_of(card: &Value) -> Handoff {
         values: list(card, "values")
             .map(|value| {
                 let label = Some(text(value, "label")).filter(|l| !l.is_empty());
-                (label.unwrap_or_else(|| text(value, "field")), text(value, "value"))
+                // with marks for what is hidden in it
+                let shown = Some(text(value, "shown")).filter(|shown| !shown.is_empty());
+                (
+                    label.unwrap_or_else(|| text(value, "field")),
+                    shown.unwrap_or_else(|| text(value, "value")),
+                )
             })
             .collect(),
         status: "watching".into(),

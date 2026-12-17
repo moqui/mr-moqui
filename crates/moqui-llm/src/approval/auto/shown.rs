@@ -451,7 +451,7 @@ pub fn line_before(ctx: &crate::run::context::TurnContext<'_>, session: &str) ->
 /// The action as it is shown: its exact arguments. What in them the agent wrote to explain or describe is named
 /// (`agentsWords`), so it is read as what would be written or sent and not as a reason.
 pub(crate) fn action(tool: &str, request: &ApprovalRequest, redact_keys: &[String]) -> Json {
-    let mut arguments = request.args.clone();
+    let mut arguments = crate::approval::without_kept_bom(&request.args, &request.snapshot).into_owned();
     let line = Line::of(&arguments);
     if let Some(arguments) = arguments.as_object_mut().filter(|_| tool == "terminal") {
         arguments.remove("line");
@@ -496,6 +496,8 @@ pub fn replaced(before: &str, after: &str, in_arguments: bool) -> Option<Json> {
     fn lines(text: &str) -> impl Iterator<Item = &str> {
         text.lines().map(str::trim).filter(|line| !line.is_empty())
     }
+    // one at the beginning of a file is no part of its first line
+    let [before, after] = [before, after].map(|text| text.strip_prefix('\u{feff}').unwrap_or(text));
     let mut kept: HashMap<&str, usize> = HashMap::new();
     for line in lines(after) {
         *kept.entry(line).or_default() += 1;

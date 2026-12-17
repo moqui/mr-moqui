@@ -1141,11 +1141,30 @@ fn the_always_ask_list_knows_what_it_names_by_any_name() {
     ] {
         assert!(act(name, json!({"userId": "x"})), "{name}");
     }
-    assert!(act("acme.Things.update#Thing", json!({"entityName": "users"})));
-    assert!(!act(
-        "update#enums",
-        json!({"enumId": "x", "entityName": "enums", "label": "users"})
-    ));
+    let named = |args: Json| act("acme.Things.update#Thing", args);
+    for args in [
+        json!({"entityName": "users"}),
+        json!({"entityNames": ["enums", "users"]}),
+        json!({"targetEntity": "users"}),
+        json!({"run": "update#users"}),
+        json!({"run": "update-users"}),
+        // a dash after the last dot makes no service of a file
+        json!({"to": "/srv/app.v1-2/runtime/conf"}),
+        json!({"to": "/srv/.env.prod-eu"}),
+        json!({"to": "/home/u/.ssh/id.old-key"}),
+        json!({"run": "org.moqui.impl.UserServices.update-Password"}),
+    ] {
+        assert!(named(args.clone()), "{args}");
+    }
+    for args in [
+        json!({"site": "news.post-gazette"}),
+        json!({"identity": "users", "label": "users"}),
+        json!({"entityName": "enums", "run": "update#enums"}),
+    ] {
+        assert!(!named(args.clone()), "{args}");
+    }
+    // by its noun, whatever the whole name of the entity is
+    assert!(act("update#EmailServerAccessToken", json!({"tokenId": "x"})));
     // the work of users in a file of setup
     let seed = |rows: &str| format!("<entity-facade-xml type=\"seed\">{rows}</entity-facade-xml>");
     let added = |rows: &str| auto::rows_added("a/data/A.xml", &seed(""), &seed(rows)).1;
@@ -1153,6 +1172,8 @@ fn the_always_ask_list_knows_what_it_names_by_any_name() {
         .unwrap()
         .contains("which is no setup"));
     assert_eq!(added(r#"<enums enumId="E1"/>"#), None);
+    let none_said = r#"<moqui.test.TestEntity testId="S1"/>"#;
+    assert_eq!(added(none_said), None, "an entity that says no use");
 }
 
 /// A file is what a link on the way to it leads to, for a change of it and for a line of the terminal.
@@ -1211,6 +1232,13 @@ fn a_card_shows_what_is_hidden_in_what_is_approved() {
     );
     assert_eq!(sent.said(), format!("{marked} (1 hidden character in this)"));
     assert_eq!(super::link_data(&sent, "u")["hidden"]["count"], 1);
+    assert_eq!(
+        super::said_first(&shown),
+        format!("1 hidden character in this: {marked}")
+    );
+    // a hand-off fills its form with the text as it is, and shows the marks
+    let value = &sent.handoff_values()[0];
+    assert_eq!((&value["value"], &value["shown"]), (&json!(text), &json!(marked)));
     // its review is elsewhere, and the card says it all the same
     let file = card(
         TargetKind::File,

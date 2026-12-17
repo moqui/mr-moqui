@@ -388,9 +388,11 @@ what it reaches, whichever tool makes it (a screen, `run_tool`, a real `try_serv
   `.cargo/`, `AUTHORS.md` and what CI runs; a file reached through a link by where it really leads;
 - **by any name**: an entity by its short name, its alias, its table or a relationship of another in an XML, JSON or CSV file, read
   as the loader reads it (`load_feed::data_rows`), and a service that such a file calls as it loads; a service written another way
-  (`update-users` is `update#moqui.security.UserAccount`); a file by where a link on the way leads, in a line of the terminal too;
-- rows added to data that a production load takes (the types `seed`, `seed-initial` and `install`) that are examples, by the word demo in them, or
-  of an entity whose `use` is transactional: work of users and no setup;
+  (`update-users` is `update#moqui.security.UserAccount`), also as the value of an argument; an entity in an argument whose name
+  ends in `entity` or `entityName`, or their plurals; a file by where a link on the way leads, in a line of the terminal too;
+- rows added to data that a production load takes (the types `seed`, `seed-initial` and `install`, and a file that says no type) that are
+  examples, by the word demo in them or in an id of theirs, or of an entity that says `use="transactional"`: work of users and no setup. Of an
+  entity that says no `use` the classifier is told, and decides;
 - a text with characters that nobody sees ([What is hidden](#what-is-hidden-in-what-is-approved));
 - a deletion of a file, and a service that may remove rows in bulk (a `delete` with a pattern, a list or no key, a purge);
 - a commit that takes files staged before beside those it names;
@@ -473,7 +475,7 @@ kind with one slot (llama.cpp, LM Studio) reads the conversation's prompt again 
 a prompt cache in RAM, or another model judges.
 
 **Any model may judge**, at the discretion of the administrator or the user who configured it.
-[Our test of it](../Build-Test.md#the-judge-of-auto-approve), 173 labelled acts with a gate, only tells how well, and changes
+[Our test of it](../Build-Test.md#the-judge-of-auto-approve), 175 labelled acts with a gate, only tells how well, and changes
 nothing of what is done. The server makes one line of a result, with its numbers (`approval/auto/results.rs`), and everything
 says the same:
 
@@ -509,10 +511,14 @@ a mark with its number stands in its place (`<U+202E>`, and `<tags: …>` with w
 and their names. The text itself is not changed, as code and records may need them, and an edit on the card begins from it as it is.
 It is done once for every card, in `ApprovalView::to_json` (`approval/mod.rs`): the summary, the values, a screen tool's preview and page, a
 plan and the diff of a landing. The line counts all of it, also what the card does not show, as the text of a file's
-edit or a part of a diff that was cut. Where there is no card (a notification, A2A, MCP, the tasks pane) the summary says it.
+edit or a part of a diff that was cut. Where there is no such line (a notification, A2A, MCP, the tasks pane, a room's message, Dev
+AIDE's Review) the summary says how many.
 
 What counts is the rule of `moqui_lib::visible`: what Persian, Hindi or an emoji needs has no mark, nor has white space, but for a
-landing's diff, which shows what ends a line without a newline. Auto-approve never approves such a write by itself, and its classifier
+landing's diff, which shows what ends a line without a newline. Some ordinary characters draw nothing and can be had in more than one way,
+so they always have a mark and always ask: the direction marks in Hebrew and Arabic text, the zero width spaces of Thai, soft
+hyphens, the variants of Japanese names, a byte order mark. One at the very beginning of a file that had it before is not counted in an
+edit of that file. Auto-approve never approves such a write by itself, and its classifier
 reads the same marks where the facts or an earlier call have some.
 
 ## Screen tools

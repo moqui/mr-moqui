@@ -1270,7 +1270,7 @@
                 : _createCommentVNode("", true)
             }
         } },
-        "m-assist-card": { hash: "4df0eac9", make: function (Vue) {
+        "m-assist-card": { hash: "598bac61", make: function (Vue) {
             const { resolveComponent: _resolveComponent, createVNode: _createVNode, toDisplayString: _toDisplayString, createElementVNode: _createElementVNode, createTextVNode: _createTextVNode, withCtx: _withCtx, openBlock: _openBlock, createBlock: _createBlock, createCommentVNode: _createCommentVNode, createElementBlock: _createElementBlock, normalizeClass: _normalizeClass, resolveDynamicComponent: _resolveDynamicComponent, renderList: _renderList, Fragment: _Fragment, withKeys: _withKeys } = Vue
 
             return function render(_ctx, _cache) {
@@ -1813,9 +1813,16 @@
                                     class: "text-caption"
                                   }, [
                                     _createTextVNode(_toDisplayString(value.label || value.field) + ": ", 1),
-                                    _createElementVNode("span", { class: "m-assist-proposed" }, _toDisplayString(value.value), 1)
+                                    _createElementVNode("span", { class: "m-assist-proposed" }, _toDisplayString(value.shown || value.value), 1)
                                   ]))
-                                }), 128))
+                                }), 128)),
+                                (_ctx.card.hidden)
+                                  ? (_openBlock(), _createElementBlock("div", {
+                                      key: 0,
+                                      class: "text-caption text-warning",
+                                      "data-assist-hidden": ""
+                                    }, _toDisplayString(_ctx.hiddenText()), 1))
+                                  : _createCommentVNode("", true)
                               ]),
                               _: 1
                             }),

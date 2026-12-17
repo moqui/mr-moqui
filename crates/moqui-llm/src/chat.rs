@@ -1238,6 +1238,8 @@ fn post_approval(facade: &EntityFacade, run: &RunRow, room: &Room, card: &Json) 
         "expiresAt": card.get("expiresAt"), "state": "pending", "moderatorsDecide": room.turn,
         // its card here is short of what is approved: the requester opens it in Assist
         "inAssist": landing});
+    // the room's line and the mesh's say how much is hidden, which the card has a line for; first, as a radio's is cut
+    let summary = crate::approval::said_first(card);
     let text = format!("Approval needed for {requester}: {summary}");
     chat_call(
         "send#AssistCard",

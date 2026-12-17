@@ -865,6 +865,23 @@ fn an_act_with_hidden_text_asks() {
     for text in ["می\u{200c}خواهم 👩\u{200d}💻 ⭐\u{fe0f}", "a\tb \r\n"] {
         assert_eq!(act_of("try_service", &act(text)), Act::Judge, "{text:?}");
     }
+    // one that the file began with before is no news, and any other is
+    let file = |text: &str| ApprovalRequest {
+        snapshot: json!({"byteOrderMarks": ["a/A.js"]}),
+        ..asked(
+            TargetKind::File,
+            "a/A.js",
+            json!({"files": [{"file": "a/A.js", "text": text}, {"file": "a/B.js", "text": "x"}]}),
+        )
+    };
+    assert_eq!(act_of("propose_edit", &file("\u{feff}x")), Act::Judge);
+    assert!(shown::action("propose_edit", &file("\u{feff}x"), &[])["hiddenCharacters"].is_null());
+    assert_ne!(act_of("propose_edit", &file("\u{feff}x\u{feff}")), Act::Judge);
+    let new = ApprovalRequest {
+        snapshot: json!({"byteOrderMarks": []}),
+        ..file("\u{feff}x")
+    };
+    assert_ne!(act_of("propose_edit", &new), Act::Judge);
     let mut lost = act("ok");
     lost.facts = json!({"files": [{"replaces": {"removed": ["if \u{202e}x"]}}]});
     let shown = shown::action("propose_edit", &lost, &[]);
@@ -885,11 +902,32 @@ fn demo_rows_in_data_of_production_ask() {
         ("install", demo, true),
         ("demo", demo, false),
         ("seed", status, false),
+        (
+            "seed",
+            r#"<acme.Claim claimId="1" name="OrgDemo2 and demoData"/>"#,
+            true,
+        ),
+        (
+            "seed",
+            r#"<acme.Claim claimId="1" name="Democratic, guideModel"/>"#,
+            false,
+        ),
     ] {
         let (data, why) = super::rows_added("a/data/A.xml", &file(kind, ""), &file(kind, rows));
         assert_eq!(why.is_some(), asks, "{kind}: {why:?}");
         assert_eq!(data.unwrap()[0]["loadedInProduction"], json!(kind != "demo"), "{kind}");
     }
+    // a file that says no type is in every load
+    let untyped = |rows: &str| format!("<entity-facade-xml>{rows}</entity-facade-xml>");
+    let (data, why) = super::rows_added("a/data/A.xml", &untyped(""), &untyped(demo));
+    assert!(why.unwrap().contains("demo rows in a/data/A.xml, of no type"));
+    assert_eq!(
+        (
+            &data.as_ref().unwrap()[0]["type"],
+            &data.as_ref().unwrap()[0]["loadedInProduction"]
+        ),
+        (&json!(null), &json!(true))
+    );
     // those that were there are not what it adds
     let (data, why) = super::rows_added(
         "a/data/A.xml",

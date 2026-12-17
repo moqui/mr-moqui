@@ -1021,6 +1021,8 @@ pub(super) fn preview(caller: &Caller, params: &Params) -> Answer {
     let approval_id = params.required("approvalId")?;
     let preview = approval::preview::preview_approval(&caller.factory, &approval_id, &caller.user_id)
         .map_err(|error| decide_error(error, "approval", &approval_id))?;
+    // as its card shows it
+    let preview = approval::marked(&preview, &mut moqui_lib::visible::Hidden::default());
     Ok(json!({"approvalId": approval_id, "preview": preview}))
 }
 
