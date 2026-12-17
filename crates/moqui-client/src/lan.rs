@@ -676,6 +676,7 @@ impl Routes {
         }
         let tls = moqui_lib::lan::client_config(pins).map_err(|err| Error::new(format!("LAN TLS: {err}")))?;
         // a server's older set of pins (one it shares a pin with) is not used again
+        // no outbound address guard (moqui_lib::http): a local address by design, of a server whose key is pinned
         let client = reqwest::blocking::Client::builder()
             .use_preconfigured_tls(tls)
             .http1_only()

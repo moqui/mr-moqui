@@ -169,10 +169,11 @@ function liveRadios() {
         .map(radio => ({radio, bridge: bridges[radio.chatBridgeId]}))
 }
 
+// a 403, not a fault (Refusals.js)
 function denied(permission) {
-    const error = new Error("PERMISSION_DENIED: " + permission + " is required")
-    error.reason = "PERMISSION_DENIED"
-    throw error
+    throw ec.resource
+        .script("component://framework/service/org/moqui/Refusals.js")
+        .denied("PERMISSION_DENIED: " + permission + " is required")
 }
 
 function readiness(p) {

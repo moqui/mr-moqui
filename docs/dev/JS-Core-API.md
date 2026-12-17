@@ -72,6 +72,7 @@ The top-level members.
 | `factory` | [`ec.factory`](#ecfactory) |
 | `llm` | [`ec.llm`](#ecllm); only in a build with the `llm` feature |
 | `vault` | [`ec.vault`](#ecvault): a value from the vault lease the code runs under |
+| `mail` | [`ec.mail`](#ecmail): the verdict of a message's `Authentication-Results` on its From |
 | `getTool(name, ...parameters)` | The object of a component's Rust tool factory; the same as `ec.factory.getTool` ([tools](#tools)) |
 | `makeNotificationMessage()` | A notification builder ([below](#ecmakenotificationmessage)) |
 | `getNotificationMessages(topic)` | The signed-in user's notification messages, of one topic or of all, as plain objects; empty with nobody signed in |
@@ -500,7 +501,7 @@ context.
 | `pop()` | Removes the top frame |
 | `getStackNameString()` | The artifact names on the stack, top first, joined with `, ` |
 | `isPermitted(name, artifactType, action)` | Whether the user may reach one artifact |
-| `isPermittedOwn(name, artifactType, action)` | The same question of the user's own authorization records: nothing is inherited from the frames on the stack, so a screen mounted under another app's inheritable always-allow can ask whether the user holds an artifact's grant themselves (the System screens' instance administrator sections, `tools/template/AdminMount.js`) |
+| `isPermittedOwn(name, artifactType, action)` | The same question of the user's own authorization records: nothing is inherited from the frames on the stack, so a screen mounted under another app's inheritable always-allow can ask whether the user holds an artifact's grant themselves (the System screens' instance administrator sections, `tools/template/AdminMount.js`). It is asked with authorization required even where a caller disabled it (a `disableAuthz()` call, a job), so a deny or no record is false there too; a job's run-as user is asked, and a call with no user is allowed only by the records of every user (`ALL_USERS`) |
 | `disableAuthz()` | Authorization is not checked in this execution context until `enableAuthz()`. Returns whether it was already disabled |
 | `enableAuthz()` | Checks authorization again |
 | `authzDisabled()` | Whether authorization is disabled, by a script or by the caller (a call with `disableAuthz()`, a job); changes nothing |
@@ -1381,6 +1382,17 @@ queued call or a call's tx rules whose parameters or results hold one of its sec
 goes into a log or an event. The lease is the thread's while the operation runs, so every script on that thread under
 it (a rule a call fires, another service it calls) reads it too ([Vaults](../security/Vaults.md#leases)). A build
 without the `vault` feature throws that the vault is not built in.
+
+## `ec.mail`
+
+The one reader of a received message's `Authentication-Results` (RFC 8601), for code that trusts "the receiving server
+authenticated this sender": the mail client's remote images, a post by mail, a held message's sender. It reads quoted
+strings and comments as the RFC has them, so a sender's text inside a quoted property (`smtp.mailfrom="x; dmarc=pass
+header.from=a.org"`) is never a result. In every build (`moqui_lib::mail_auth`, which the mail listener reads with too).
+
+| Member | |
+|---|---|
+| `authVerdict(headers, from, trusted)` | `"pass"`, `"fail"` or null for the From address `from` (`ann@a.org` or `Ann <ann@a.org>`). `headers` is the raw header block (`headersString`), or a list of the `Authentication-Results` values, topmost first; `trusted` is an authserv-id or a list of them. `"fail"` when any field's first DMARC result is `fail`. `"pass"` only from the topmost field, when its authserv-id is one of `trusted` and its first DMARC result passed with `header.from` the From domain, or its first DKIM result passed with `header.d` (or `header.i`) that very domain (strict alignment). A lower field of a trusted id, another server's, another domain's or a later result of a method counts for nothing. With `trusted` empty there is no pass |
 
 ## Differences from Moqui Java
 

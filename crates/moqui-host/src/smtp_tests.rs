@@ -946,6 +946,30 @@ async fn internet_mode_counts_unknown_recipients_and_messages_a_connection() {
     assert_eq!(fake.delivered.lock().unwrap().len(), 2);
 }
 
+/// Rspamd's URL is the administrator's, so it may be on this machine (the fake above, on 127.0.0.1) or the private
+/// network, but never at a link-local or cloud metadata address (Big-Reviews1 R:A4): refused before any connection.
+#[tokio::test]
+async fn rspamd_is_never_asked_at_a_link_local_address() {
+    let session = moqui_mail::auth::Session {
+        client_ip: None,
+        helo: "gw.example.org".to_string(),
+        mail_from: "ann@example.org".to_string(),
+        hostname: "mx.test".to_string(),
+    };
+    for url in [
+        "http://169.254.169.254",
+        "http://[fe80::1]:11333",
+        "http://[::ffff:169.254.169.254]",
+    ] {
+        let asked = rspamd(url, b"Subject: x\r\n\r\nHello\r\n", &session, "Q1", &[]);
+        let err = match tokio::time::timeout(Duration::from_secs(5), asked).await {
+            Ok(answer) => answer.err().unwrap_or_default(),
+            Err(_) => "no answer in 5 seconds: a connection was tried".to_string(),
+        };
+        assert!(err.contains("link-local"), "{url}: {err}");
+    }
+}
+
 /// Internet mode with Rspamd not reached: the mail is taken (fail open, logged), as not spam.
 #[tokio::test]
 async fn internet_mode_takes_the_mail_when_rspamd_is_not_reached() {

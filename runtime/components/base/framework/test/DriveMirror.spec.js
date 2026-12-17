@@ -5,6 +5,8 @@
 // Run: ./moq test framework --spec DriveMirror
 const F = "org.moqui.resource.FileServices."
 const MANAGER = "DRIVE_MIRROR_MGR"
+// a manager of the drive who holds GIT_REPOSITORY_ADMIN and is no member of ADMIN (Big-Reviews1 2.2)
+const GIT_ADMIN = "DRIVE_MIRROR_GIT"
 const DRIVE = "SPEC_MIRROR"
 const REPO = "DRIVE_SPEC_MIRROR"
 function invoke(name, parameters) {
@@ -52,6 +54,19 @@ spec({
             rootLocation: "git://" + REPO + "/", repositoryId: REPO, ownerUserId: "EX_JOHN_DOE", createdDate: ec.user.nowTimestamp})
         store("moqui.resource.ResourceDriveMember", {resourceDriveMemberId: "SPEC_MIRROR_MGR", driveId: DRIVE, userId: MANAGER,
             permissionEnumId: "RdpManage", fromDate: ec.user.nowTimestamp})
+        // a manager of the drive holding GIT_REPOSITORY_ADMIN, no member of ADMIN
+        sys(() => {
+            if (ec.entity.find("moqui.security.UserAccount").condition("userId", GIT_ADMIN).count() === 0)
+                ec.entity.makeValue("moqui.security.UserAccount").setAll({userId: GIT_ADMIN, username: "drive.mirror.git",
+                    userFullName: "Mirror Repository Admin", disabled: "N"}).create()
+        })
+        store("moqui.security.UserGroup", {userGroupId: "SPEC_MIRROR_GIT", description: "Spec repository administrators"})
+        store("moqui.security.UserGroupPermission", {userGroupPermissionId: "SPEC_MIRROR_GIT", userGroupId: "SPEC_MIRROR_GIT",
+            userPermissionId: "GIT_REPOSITORY_ADMIN", fromDate: ec.user.nowTimestamp})
+        store("moqui.security.UserGroupMember", {userGroupId: "SPEC_MIRROR_GIT", userId: GIT_ADMIN, fromDate: ec.user.nowTimestamp})
+        store("moqui.security.UserGroupMember", {userGroupId: "SPEC_MIRROR_GRP", userId: GIT_ADMIN, fromDate: ec.user.nowTimestamp})
+        store("moqui.resource.ResourceDriveMember", {resourceDriveMemberId: "SPEC_MIRROR_GIT", driveId: DRIVE, userId: GIT_ADMIN,
+            permissionEnumId: "RdpManage", fromDate: ec.user.nowTimestamp})
     },
     cleanupSpec() {
         ec.user.internalLoginUser("john.doe")
@@ -62,9 +77,10 @@ spec({
             ec.entity.find("moqui.security.ArtifactAuthz").condition("artifactAuthzId", "SPEC_MIRROR_AUTHZ").deleteAll()
             ec.entity.find("moqui.security.ArtifactGroupMember").condition("artifactGroupId", "SPEC_MIRROR_ART").deleteAll()
             ec.entity.find("moqui.security.ArtifactGroup").condition("artifactGroupId", "SPEC_MIRROR_ART").deleteAll()
-            ec.entity.find("moqui.security.UserGroupMember").condition("userGroupId", "SPEC_MIRROR_GRP").deleteAll()
-            ec.entity.find("moqui.security.UserGroup").condition("userGroupId", "SPEC_MIRROR_GRP").deleteAll()
-            ec.entity.find("moqui.security.UserAccount").condition("userId", MANAGER).deleteAll()
+            ec.entity.find("moqui.security.UserGroupMember").condition("userGroupId", "in", ["SPEC_MIRROR_GRP", "SPEC_MIRROR_GIT"]).deleteAll()
+            ec.entity.find("moqui.security.UserGroupPermission").condition("userGroupId", "SPEC_MIRROR_GIT").deleteAll()
+            ec.entity.find("moqui.security.UserGroup").condition("userGroupId", "in", ["SPEC_MIRROR_GRP", "SPEC_MIRROR_GIT"]).deleteAll()
+            ec.entity.find("moqui.security.UserAccount").condition("userId", "in", [MANAGER, GIT_ADMIN]).deleteAll()
         })
     },
 })
@@ -92,5 +108,18 @@ feature("a mirror's manager renames it but does not repoint it; an administrator
         byAdmin.error == ""
         afterAdmin.remoteUrl == "https://git.example.org/docs.git"
         afterAdmin.accessToken == null
+    },
+})
+
+feature("a mirror's URL is GIT_REPOSITORY_ADMIN's, not the ADMIN group's: a manager holding it repoints the mirror", {
+    when() {
+        ec.user.internalLoginUser("drive.mirror.git")
+        const repointed = invoke(F + "update#Drive", {driveId: DRIVE, remoteUrl: "https://git.example.net/team/docs.git"})
+        ec.user.internalLoginUser("john.doe")
+        return {repointed, after: repo()}
+    },
+    then({repointed, after}) {
+        repointed.error == ""
+        after.remoteUrl == "https://git.example.net/team/docs.git"
     },
 })

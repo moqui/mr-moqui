@@ -1238,11 +1238,10 @@ function spaceSetup() {
 // check#ArchiveReadiness: the maps.archives provider, for ADMIN_OVERVIEW_VIEW
 function readiness(p) {
     if (text(p.providerKey) !== "maps.archives") throw new Error("Unknown Maps readiness check " + text(p.providerKey))
-    if (!ec.user.hasPermission("ADMIN_OVERVIEW_VIEW")) {
-        const error = new Error("PERMISSION_DENIED: ADMIN_OVERVIEW_VIEW is required")
-        error.reason = "PERMISSION_DENIED"
-        throw error
-    }
+    if (!ec.user.hasPermission("ADMIN_OVERVIEW_VIEW"))
+        throw ec.resource
+            .script("component://framework/service/org/moqui/Refusals.js")
+            .denied("PERMISSION_DENIED: ADMIN_OVERVIEW_VIEW is required")
     const layers = Array.from(
         ec.entity
             .find(LAYER_SOURCE)

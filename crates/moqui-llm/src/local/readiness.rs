@@ -219,7 +219,12 @@ pub(crate) fn check_local_model_readiness(parameters: &Parameters, facade: &Enti
     }
     let permitted = |name: &str| moqui_core::user::has_permission(name).unwrap_or(false);
     if !permitted("ADMIN_OVERVIEW_VIEW") && !permitted("AgentAdmin") {
-        return Err(LibError::new("PERMISSION_DENIED: ADMIN_OVERVIEW_VIEW is required"));
+        // a refusal of the caller (403), not a fault; Readiness.js reads its reason code
+        return Err(moqui_core::context::Error::of_kind(
+            moqui_core::context::ErrorKind::Unauthorized,
+            "PERMISSION_DENIED: ADMIN_OVERVIEW_VIEW is required",
+        )
+        .into());
     }
     let llm = ExecutionContext::with_current(|ec| crate::facade(ec.factory()))
         .ok_or_else(|| LibError::new("no execution context"))?;

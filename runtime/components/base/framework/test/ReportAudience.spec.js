@@ -994,14 +994,21 @@ feature("a definition is shared with a group of the saver's own, or one their ow
         )
         const afterRefused = group("rda-share-other")
         const offered = as("rda.other", "find#ShareGroups", {groupIds: ["RDA_WALL", "RDA_TEAM"]}).out
-        // a group the definition already has is kept by a later save, though its owner could not name it now
+        // a group the definition already has is kept by a later save, though its owner could not name it now: saved
+        // unshared, then given the group by a row write (a save with authorization off asks the owner's own grant too)
         sys(() => {
             ec.user.internalLoginUser("rda.other")
             try {
-                call(R + "save#Definition", board("rda-share-kept", "RDA_TEAM"))
+                call(R + "save#Definition", board("rda-share-kept", null))
             } finally {
                 login("john.doe")
             }
+            ec.entity
+                .find("moqui.report.ReportDefinition")
+                .condition("definitionId", "rda-share-kept")
+                .one()
+                .set("userGroupId", "RDA_TEAM")
+                .update()
         })
         const kept = error(as("rda.other", "save#Definition", board("rda-share-kept", "RDA_TEAM", "Kept")))
         const moved = error(as("rda.other", "save#Definition", board("rda-share-kept", "RDA_WALL", "Moved")))

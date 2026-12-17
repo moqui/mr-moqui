@@ -1402,3 +1402,87 @@ fn an_authz_record_that_does_not_evaluate_is_logged_at_error_naming_it() {
         );
     }
 }
+
+/// `test.Own#Held` for the members of `OWN_HOLDERS` (the user `holder`), `test.Own#Public` for every user, and a deny of
+/// `test.Own#Denied` for every user: the records [`super::permitted_own`] is asked of below.
+fn own_records(world: &World) {
+    {
+        let _guard = world.context.disable_authz();
+        create(
+            &world.facade,
+            "moqui.security.UserGroup",
+            &[("userGroupId", "OWN_HOLDERS"), ("description", "Own holders")],
+        );
+        member(world, "OWN_HOLDERS", "holder", None);
+        create(
+            &world.facade,
+            "moqui.security.ArtifactGroupMember",
+            &[
+                ("artifactGroupId", "OWN_HELD"),
+                ("artifactName", "test.Own#Held"),
+                ("artifactTypeEnumId", "AT_SERVICE"),
+                ("nameIsPattern", "N"),
+                ("inheritAuthz", "Y"),
+            ],
+        );
+        create(
+            &world.facade,
+            "moqui.security.ArtifactAuthz",
+            &[
+                ("artifactAuthzId", "OWN_HELD"),
+                ("userGroupId", "OWN_HOLDERS"),
+                ("artifactGroupId", "OWN_HELD"),
+                ("authzTypeEnumId", "AUTHZT_ALLOW"),
+                ("authzActionEnumId", "AUTHZA_ALL"),
+            ],
+        );
+    }
+    grant(
+        world,
+        "OWN_PUBLIC",
+        "AT_SERVICE",
+        "test.Own#Public",
+        "AUTHZT_ALLOW",
+        "N",
+    );
+    grant(world, "OWN_DENIED", "AT_SERVICE", "test.Own#Denied", "AUTHZT_DENY", "N");
+}
+
+fn own(name: &str) -> bool {
+    super::permitted_own("AT_SERVICE", name, "all").unwrap()
+}
+
+/// The user's own grant is asked with authorization required, whatever a caller disabled (Big-Reviews1 2.4): inside a
+/// `disableAuthz()` call a deny and a missing record refuse as they do with it on, a holder is still allowed, and the
+/// caller's state is as it was after.
+#[test]
+fn permitted_own_asks_with_authorization_required_when_a_caller_disabled_it() {
+    let world = world();
+    let _entered = world.context.enter();
+    own_records(&world);
+    let _disabled = world.context.disable_authz();
+    session::set_user("holder", "holder");
+    assert!(own("test.Own#Held"), "the holder's own grant");
+    session::set_user("nobody", "nobody");
+    assert!(!own("test.Own#Held"), "no record of the user's allows it");
+    assert!(!own("test.Own#Denied"), "a deny refuses");
+    assert!(own("test.Own#Public"), "a record of every user allows it");
+    assert!(
+        world.context.stack_authz_state().authz_disabled,
+        "the caller's disabled authorization is as it was"
+    );
+}
+
+/// A call with no user (a job with no run-as user, `runAsSystem`) has no grant of its own: only the records of every
+/// user (`ALL_USERS`) answer it, with authorization disabled as a job runs.
+#[test]
+fn permitted_own_with_no_user_answers_by_the_records_of_every_user() {
+    let world = world();
+    let _entered = world.context.enter();
+    own_records(&world);
+    session::clear_login();
+    let _disabled = world.context.disable_authz();
+    assert!(!own("test.Own#Held"), "a group's grant is not a call's with no user");
+    assert!(!own("test.Own#Denied"), "a deny refuses");
+    assert!(own("test.Own#Public"), "a record of every user allows it");
+}
