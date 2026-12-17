@@ -506,7 +506,8 @@ const VALUES = {
     inner: " a  b ",
     tab: "\t",
     tabbed: "\ta\t",
-    invalidDate: new Date(NaN)
+    invalidDate: new Date(NaN),
+    array: ["Y"]
 }
 const single = Object.fromEntries(Object.entries(VALUES).map(([name, value]) => [name, [value]]))
 const at = offset => String(NOW + offset)
@@ -568,7 +569,9 @@ const INPUTS = {
         reason: [{reason: "R_ONE"}],
         message: [new Error("CODE_X: m")],
         lower: [{message: "lower: x"}],
-        text: ["CODE_Y: text"]
+        text: ["CODE_Y: text"],
+        wrapped: [new Error("Wrapped: CODE_X: m")],
+        unspaced: [new Error("CODE_X:m")]
     },
     check: {
         passes: [() => true],
@@ -748,6 +751,37 @@ function depthAt(text, from, at) {
 
 // ----- the definitions of a file -----
 // every `const|let|var name = value`, `function name(...)`, and `const {a, b: c} = value`, in each script part
+// the `{...}` blocks of a script, as [start, end] in it
+function blocks(source) {
+    const found = []
+    const open = []
+    let previous = ""
+    for (let index = 0; index < source.length; ) {
+        const skipped = skipToken(source, index, regexAfter(previous.trimEnd()))
+        if (skipped >= 0) {
+            index = skipped
+            previous += "x"
+            continue
+        }
+        const char = source[index]
+        if (char === "{") open.push(index)
+        else if (char === "}" && open.length) found.push([open.pop(), index])
+        if (!/\s/.test(char)) previous = (previous + char).slice(-12)
+        index++
+    }
+    for (const start of open) found.push([start, source.length])
+    return found
+}
+// the innermost block that holds `at`, else the whole script
+function scopeAt(ranges, at, length) {
+    let best = [0, length]
+    for (const [start, end] of ranges) if (start < at && at < end && start >= best[0]) best = [start, end]
+    return best
+}
+
+// Each definition has its script (`part`, a <script> body of an XML file or the whole .js file), its index there (`at`)
+// and the block that holds it (`scope`): a name used by a definition is bound to one of the same script whose block
+// holds it, the innermost, then the nearest before.
 function definitions(file, text, xml) {
     const parts = []
     if (xml) {
@@ -757,9 +791,11 @@ function definitions(file, text, xml) {
             parts.push({start: match.index + match[0].indexOf(">") + 1, end: match.index + match[0].length - 9})
     } else parts.push({start: 0, end: text.length})
     const found = []
-    for (const part of parts) {
+    for (const [partIndex, part] of parts.entries()) {
         const body = text.slice(part.start, part.end)
         const source = xml ? unescapeXml(body.replace(/<!\[CDATA\[/g, "         ").replace(/\]\]>/g, "   ")) : body
+        const ranges = blocks(source)
+        const place = at => ({part: partIndex, at, scope: scopeAt(ranges, at, source.length)})
         const rx =
             /(^|[^\w$.])(?:(const|let|var)\s+(?:([A-Za-z_$][\w$]*)|(\{[^}=]*\}))\s*=(?!=)|(async\s+)?function\s*\*?\s*([A-Za-z_$][\w$]*)\s*\()/g
         let match
@@ -785,18 +821,30 @@ function definitions(file, text, xml) {
                     name: match[6],
                     kind: "function",
                     code: source.slice(at, end),
-                    offset: part.start + at
+                    offset: part.start + at,
+                    ...place(at)
                 })
             } else {
                 const init = at + match[0].length - match[1].length
                 const end = expressionEnd(source, init)
                 const code = source.slice(init, end).trim()
-                if (match[3]) found.push({file, line, depth, name: match[3], kind: "value", code, offset: part.start + at})
+                if (match[3])
+                    found.push({file, line, depth, name: match[3], kind: "value", code, offset: part.start + at, ...place(at)})
                 else
                     for (const piece of match[4].slice(1, -1).split(",")) {
                         const [key, alias] = piece.split(":").map(item => item.trim().split("=")[0].trim())
                         if (key)
-                            found.push({file, line, depth, name: alias || key, kind: "take", key, code, offset: part.start + at})
+                            found.push({
+                                file,
+                                line,
+                                depth,
+                                name: alias || key,
+                                kind: "take",
+                                key,
+                                code,
+                                offset: part.start + at,
+                                ...place(at)
+                            })
                     }
             }
         }
@@ -809,27 +857,32 @@ const memo = new Map()
 const evaluating = new Set()
 // the names a copy's runs read from outside it, each with the definition it was (none for a host name or a free one)
 let accessed = null
-function resolve(file, name, offset) {
+function resolve(file, name, from) {
     if (name in HOST) {
         accessed?.push({name, def: null})
         return HOST[name]
     }
-    const defs = file.defs.filter(def => def.name === name)
+    // the same script's definitions whose block holds the user, the innermost block first, then the nearest before it
+    const defs = file.defs.filter(
+        def => def.name === name && def.part === from.part && def.scope[0] <= from.at && from.at <= def.scope[1]
+    )
     if (!defs.length) {
         accessed?.push({name, def: null})
         return recorder("free:" + name)
     }
-    const before = defs.filter(def => def.offset < offset)
-    const def = before.length ? before[before.length - 1] : defs[0]
+    const inner = Math.max(...defs.map(def => def.scope[0]))
+    const scoped = defs.filter(def => def.scope[0] === inner)
+    const before = scoped.filter(def => def.at < from.at)
+    const def = before.length ? before[before.length - 1] : scoped[0]
     accessed?.push({name, def})
     return evaluate(file, def)
 }
-function scopeOf(file, offset) {
+function scopeOf(file, from) {
     return new Proxy(
         {},
         {
             has: (_, name) => typeof name === "string" && !(name in globalThis),
-            get: (_, name) => (name === Symbol.unscopables ? undefined : resolve(file, name, offset))
+            get: (_, name) => (name === Symbol.unscopables ? undefined : resolve(file, name, from))
         }
     )
 }
@@ -840,7 +893,7 @@ function evaluate(file, def) {
     evaluating.add(key)
     let value
     try {
-        const scope = scopeOf(file, def.offset)
+        const scope = scopeOf(file, def)
         const code = def.kind === "function" ? "(" + def.code + ")" : "(" + def.code + "\n)"
         const made = new Function("__scope", "with (__scope) { return " + code + " }")(scope)
         value = def.kind === "take" ? made?.[def.key] : made
