@@ -47,7 +47,7 @@
     moqui.t = (text, values) => {
         const localized = moqui.l10n && moqui.l10n.localize ? moqui.l10n.localize(text) : text;
         if (values === undefined || values === null) return localized;
-        return String(localized).replace(/\{(\w+)\}/g, (match, key) => (values[key] == null ? "" : String(values[key])));
+        return String(localized).replace(/\{(\w+)\}/g, (match, key) => (!Object.prototype.hasOwnProperty.call(values, key) || values[key] == null ? "" : String(values[key])));
     };
 
     // A quick range's name in the viewer's language ("Last 7 days"), or null for a range that is not one; a missing

@@ -3,7 +3,7 @@ spec({database: false})
 
 function browse() {
     const source = ec.resource.getLocationText("component://tools/screen/Maps/Browse.qvue").split("<script>")[1].split("</script>")[0]
-    const component = runInContext("const module = {}; const moqui = {}; const window = {innerWidth: 390, innerHeight: 844}; const document = {querySelector: () => ({offsetHeight: 29})};\n" + source + "\nmodule.exports", {})
+    const component = runInContext("const module = {}; const moqui = {t: (text) => text}; const window = {innerWidth: 390, innerHeight: 844}; const document = {querySelector: () => ({offsetHeight: 29})};\n" + source + "\nmodule.exports", {})
     return Object.assign(component.data(), component.methods, {computed: component.computed})
 }
 
