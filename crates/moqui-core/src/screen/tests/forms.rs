@@ -2461,3 +2461,94 @@ fn a_templated_text_renders_only_a_component_file() {
     }
     let _ = std::fs::remove_dir_all(&base);
 }
+
+/// The warnings an event logs, as text.
+struct WarnLines(std::sync::Arc<std::sync::Mutex<Vec<String>>>);
+
+impl tracing::Subscriber for WarnLines {
+    fn enabled(&self, _metadata: &tracing::Metadata<'_>) -> bool {
+        true
+    }
+
+    fn new_span(&self, _span: &tracing::span::Attributes<'_>) -> tracing::span::Id {
+        tracing::span::Id::from_u64(1)
+    }
+
+    fn record(&self, _span: &tracing::span::Id, _values: &tracing::span::Record<'_>) {}
+
+    fn record_follows_from(&self, _span: &tracing::span::Id, _follows: &tracing::span::Id) {}
+
+    fn event(&self, event: &tracing::Event<'_>) {
+        struct Text(String);
+        impl tracing::field::Visit for Text {
+            fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn std::fmt::Debug) {
+                self.0.push_str(&format!("{}={value:?} ", field.name()));
+            }
+        }
+        if *event.metadata().level() == tracing::Level::WARN {
+            let mut text = Text(String::new());
+            event.record(&mut text);
+            self.0.lock().unwrap().push(text.0);
+        }
+    }
+
+    fn enter(&self, _span: &tracing::span::Id) {}
+
+    fn exit(&self, _span: &tracing::span::Id) {}
+}
+
+/// Big-Reviews1 4.8: a form-list that draws more rows than `screen-facade@list-warn-rows` with no page keys is logged
+/// as a warning, once for the screen's form; one with its keys, or a csv render, which asks for every row, is not.
+#[test]
+fn a_list_drawn_long_with_no_page_keys_is_logged_once() {
+    let dir = std::env::temp_dir().join(format!("moqui-forms-list-warn-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let screen = |name: &str, keys: &str| {
+        let path = dir.join(name);
+        std::fs::write(
+            &path,
+            format!(
+                r#"<screen require-authentication="false">
+    <actions><script>rows = [1, 2, 3, 4, 5].map(n => ({{n}})){keys}</script></actions>
+    <widgets>
+        <form-list name="Rows" list="rows" skip-form="true">
+            <field name="n"><default-field title="N"><display/></default-field></field>
+        </form-list>
+    </widgets>
+</screen>"#
+            ),
+        )
+        .unwrap();
+        path.to_string_lossy().into_owned()
+    };
+    let unpaged = screen("Unpaged.xml", "");
+    let exported = screen("Exported.xml", "");
+    let paged = screen("Paged.xml", "; rowsCount = 5; rowsPageMaxIndex = 0");
+    let world = World::open(r#"<moqui-conf><screen-facade list-warn-rows="3"/></moqui-conf>"#);
+    let lines = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    tracing::subscriber::with_default(WarnLines(lines.clone()), || {
+        let mut csv = request("GET", "/");
+        csv.query.push(("renderMode".into(), "csv".into()));
+        assert!(serve_at(&world.factory, csv, &exported).body_text().contains('5'));
+        for _ in 0..2 {
+            assert!(serve_at(&world.factory, request("GET", "/"), &unpaged)
+                .body_text()
+                .contains(">5<"));
+        }
+        serve_at(&world.factory, request("GET", "/"), &paged);
+    });
+    let warned: Vec<String> = lines
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|line| line.contains("list-warn-rows"))
+        .cloned()
+        .collect();
+    assert_eq!(warned.len(), 1, "{warned:?}");
+    assert!(
+        warned[0].contains("Unpaged.xml") && warned[0].contains("rows=5"),
+        "{warned:?}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}

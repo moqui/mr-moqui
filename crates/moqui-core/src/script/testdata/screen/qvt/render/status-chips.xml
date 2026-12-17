@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- status-chip of a status (Big-Reviews1 5.1): the description and the color read from the StatusItem, its statusColor over
+     the framework's guess from its words; a text and a color of the app's own over the status's; an id with no StatusItem. -->
+<screen require-authentication="false">
+    <actions><set field="statusId" from="'EsRunning'"/></actions>
+    <widgets>
+        <status-chip status-id="${statusId}"/>
+        <status-chip status-id="ChipQueued"/>
+        <status-chip status-id="EsComplete" text="Synced" color="info"/>
+        <status-chip status-id="NoSuchStatus"/>
+    </widgets>
+</screen>

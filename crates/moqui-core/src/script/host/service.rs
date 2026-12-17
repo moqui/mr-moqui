@@ -89,6 +89,7 @@ pub(super) static SERVICE_CALL: HostClass = HostClass {
         ),
         method!("ec.service.sync()", "noRememberParameters", [], no_remember_parameters),
         method!("ec.service.sync()", "generic", [OptValue], generic),
+        method!("ec.service.sync()", "optional", [OptValue], optional),
         method!(
             "ec.service.sync()",
             "useTransactionCache",
@@ -138,6 +139,9 @@ struct ServiceCall {
     parameters: BTreeMap<String, Value>,
     options: CallOptions,
     is_async: bool,
+    /// `optional()`: the call is an optional call ([`crate::service::optional`]), and `call()` answers
+    /// `{out, failure}`.
+    optional: bool,
 }
 
 /// A call builder's state. A read lock is held while the call runs, so a change from a nested script is refused as
@@ -150,6 +154,7 @@ fn fresh(is_async: bool) -> Ret {
         parameters: BTreeMap::new(),
         options: CallOptions::default(),
         is_async,
+        optional: false,
     };
     Ret::Object(HostObject::new(Builder::new(call)), &SERVICE_CALL)
 }
@@ -322,6 +327,14 @@ fn generic(call: &mut Call<'_>) -> Result<Ret, HostError> {
     changed(call, |state| state.options.generic = on)
 }
 
+/// `optional()`, `optional(true)`: an optional call ([`crate::service::optional`]): it runs in a transaction of its own,
+/// its refusal or failure is taken back out of the message facade, and `call()` answers `{out, failure}`, `failure`
+/// null when it worked, else `{kind, code, reason}`.
+fn optional(call: &mut Call<'_>) -> Result<Ret, HostError> {
+    let on = flag(call, 0).unwrap_or(true);
+    changed(call, |state| state.optional = on)
+}
+
 fn use_transaction_cache(call: &mut Call<'_>) -> Result<Ret, HostError> {
     let on = flag(call, 0);
     changed(call, |state| state.options.use_transaction_cache = on)
@@ -441,6 +454,23 @@ fn call(call: &mut Call<'_>) -> Result<Ret, HostError> {
         plain.then(|| std::mem::take(&mut state.parameters))
     };
     let state = running(&builder)?;
+    if state.optional {
+        if state.is_async {
+            return Err(HostError::message(
+                "an async call cannot be optional: it gives no results",
+            ));
+        }
+        // a multi call's rows run in the caller's transaction, which a failing row marks for rollback
+        if state.options.multi {
+            return Err(HostError::message(
+                "a multi call cannot be optional: its rows run in the caller's transaction",
+            ));
+        }
+        let parameters = owned.unwrap_or_else(|| state.parameters.clone());
+        return Ok(Ret::Value(
+            crate::service::optional::call(&state.name, parameters, &state.options).to_value(),
+        ));
+    }
     if state.is_async {
         if let Err(err) = crate::service::call::async_call(&state.name, &state.parameters) {
             let (message, kind) = (err.message().to_string(), err.kind());
@@ -476,12 +506,15 @@ const XML_IGNORE_TRANSACTION: i32 = 4;
 const XML_REQUIRE_NEW: i32 = 8;
 const XML_SETS_CACHE: i32 = 16;
 const XML_CACHE: i32 = 32;
+/// `optional="true"`: an optional call ([`crate::service::optional`]); the result is `{out, failure}`.
+const XML_OPTIONAL: i32 = 64;
 
 /// `ec.service.callXml(name, flags, timeout, inMap, fields)`: a generated `<service-call>` in one crossing, where the
 /// builder chain (`sync().name(..)`, an option each, `.parameters(..)`, a `.parameter(..)` each, `.call()`) was five or
 /// more (plans/archive/Profiling3.md S3a). `flags` are the options' bits, `timeout` the transaction timeout in seconds
 /// or null, `inMap` the in-map (`ec.context` is the whole context, read as `parameters` reads it) or null, and `fields`
-/// the field-maps as an object or null, over the in-map. The result is `call()`'s.
+/// the field-maps as an object or null, over the in-map. The result is `call()`'s, or with `optional="true"` an optional
+/// call's `{out, failure}`.
 fn call_xml(call: &mut Call<'_>) -> Result<Ret, HostError> {
     let name = call.text_or_empty(0);
     let flags = call.int(1).unwrap_or(0);
@@ -535,6 +568,16 @@ fn call_xml(call: &mut Call<'_>) -> Result<Ret, HostError> {
     }
     if let Some(fields) = crate::script::value_map(&call.value_or_null(4)) {
         parameters.extend(fields);
+    }
+    if on(XML_OPTIONAL) {
+        if options.multi {
+            return Err(HostError::message(
+                "a multi call cannot be optional: its rows run in the caller's transaction",
+            ));
+        }
+        return Ok(Ret::Value(
+            crate::service::optional::call(&name, parameters, &options).to_value(),
+        ));
     }
     let called = if options.multi {
         crate::service::call::sync_multi(&name, &parameters, &options)

@@ -407,6 +407,10 @@ pub enum Node {
         text: String,
         #[serde(default)]
         style: String,
+        /// The color the text is drawn in, a Quasar color name (`positive`, `warning`, `grey-7`): a status-chip's.
+        /// Empty for the style's own; a name the theme has no role for is plain text.
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        tone: String,
     },
     #[serde(rename_all = "camelCase")]
     Link {

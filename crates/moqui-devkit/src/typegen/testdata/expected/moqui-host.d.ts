@@ -537,7 +537,23 @@ interface ServiceCallSync extends ServiceCallOptions<ServiceCallSync> {
 interface ServiceCallSyncNamed<S extends string> extends ServiceCallOptions<ServiceCallSyncNamed<S>> {
     parameters(parameters: MoquiIn<S>): ServiceCallSyncNamed<S>;
     parameter<K extends keyof MoquiIn<S> & string>(name: K, value: MoquiIn<S>[K]): ServiceCallSyncNamed<S>;
+    /** An optional call: in a transaction of its own, its errors taken back; `call()` answers `{out, failure}`. */
+    optional(flag?: boolean): ServiceCallOptional<S>;
     call(): MoquiOut<S>;
+}
+
+/** Why an optional call gave no results: `code` is a refusal's `CODE: ` prefix, `reason` text a page may show. */
+interface ServiceCallFailure {
+    kind: "refusal" | "unauthorized" | "authenticationRequired" | "fault" | "skipped";
+    code: string | null;
+    reason: string | null;
+}
+
+interface ServiceCallOptional<S extends string> extends ServiceCallOptions<ServiceCallOptional<S>> {
+    parameters(parameters: MoquiIn<S>): ServiceCallOptional<S>;
+    parameter<K extends keyof MoquiIn<S> & string>(name: K, value: MoquiIn<S>[K]): ServiceCallOptional<S>;
+    /** The results when it worked (`failure` null), else `out` null and why. */
+    call(): {out: MoquiOut<S> | null; failure: ServiceCallFailure | null};
 }
 
 interface ServiceCallAsync extends ServiceCallOptions<ServiceCallAsync> {
@@ -816,7 +832,7 @@ interface MoquiResourceFacade {
     readSheet(source: string | Uint8Array | { readAllBytes(): Uint8Array }, options?: { sheetName?: string | null; sheetIndex?: number | null; maxBytes?: number | null; maxRows?: number | null; maxColumns?: number | null; maxCellLength?: number | null; maxChars?: number | null } | null): { sheetNames: string[]; sheetName: string; rows: string[][]; rowNumbers: number[] } | null;
     /** Read-only SQL on a SQLite file (a location, bytes, an uploaded file or a stream) and its optional write-ahead log, in native code; a statement that writes is refused. */
     readSqlite(source: string | Uint8Array | { readAllBytes(): Uint8Array }, options?: { wal?: string | Uint8Array | { readAllBytes(): Uint8Array } | null; queries?: Record<string, string | { sql: string; params?: unknown[] }>; maxRows?: number | null; maxBytes?: number | null; timeoutSeconds?: number | null } | null): { tables: { name: string; type: string; sql: string | null }[]; userVersion: number; results: Record<string, Record<string, unknown>[]> };
-    /** The text of a PDF, spreadsheet or text file (maxChars, 100000), kept under runtime://tmp/file-text by cacheKey; "" when it has none; null with cacheOnly when not extracted yet. */
+    /** The text of a PDF, spreadsheet or text file (maxChars, 100000), kept under runtime://tmp/file-text by cacheKey; "" when it has none; null with cacheOnly when not extracted yet; a spreadsheet not read for want of a slot throws and keeps nothing. */
     extractText(location: string, cacheKey: string, maxChars?: number | null, cacheOnly?: boolean | null): string | null;
     /** A zip of the files at the entries' locations, each under its path, deflated or with stored true as it is; an entry that cannot be read is in failures. */
     writeZip(target: string, entries: { path: string; location: string; stored?: boolean | null }[]): { count: number; size: number; failures: { path: string; error: string }[] };

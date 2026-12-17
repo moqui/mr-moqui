@@ -37,6 +37,8 @@ mod localize;
 mod metadata_tests;
 #[cfg(all(test, feature = "sqlite"))]
 mod sqlite_tests;
+#[cfg(all(test, feature = "xlsx"))]
+mod sheet_text_tests;
 mod values;
 
 pub(crate) use crate::script::host::entities::{

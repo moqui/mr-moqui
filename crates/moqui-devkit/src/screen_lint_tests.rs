@@ -649,3 +649,48 @@ fn a_read_only_write_and_an_anchor_to_a_write_are_failures() {
         file.transition_reads
     );
 }
+
+/// Big-Reviews1 1.10: ten People lists set their page keys under the service's name (`payslipsPageMaxIndex`) while the list
+/// shown is another (`slipRows`), so the page bar, which reads the list's own keys, was never drawn. That shape fails; keys
+/// named for the list, an entity-find of the list, a file that sets no page keys at all, or one whose service results go
+/// onto the context do not.
+#[test]
+fn page_keys_set_for_another_name_than_the_paged_list_fail() {
+    let lint = |actions: &str| {
+        let text = format!(
+            r#"<screen><actions>{actions}</actions><widgets>
+    <form-list name="SlipList" list="slipRows" skip-form="true" paginate="true">
+        <field name="a"><default-field><display/></default-field></field></form-list>
+    <form-list name="Other" list="other" skip-form="true" paginate="false">
+        <field name="a"><default-field><display/></default-field></field></form-list>
+</widgets></screen>"#
+        );
+        super::lint_screen_text(std::path::Path::new("PageKeys.xml"), &text)
+            .unwrap()
+            .unwrap()
+            .page_keys
+    };
+    let found = lint(
+        r#"<script>slipRows = Array.from(found?.payslips || [])
+            payslipsCount = found?.payslipsCount || 0
+            payslipsPageMaxIndex = found?.payslipsPageMaxIndex || 0</script>"#,
+    );
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0].0, 4);
+    assert!(
+        found[0].1.contains("SlipList") && found[0].1.contains("payslipsPageMaxIndex"),
+        "{found:?}"
+    );
+    for fine in [
+        r#"<script>slipRows = Array.from(found?.payslips || [])
+            slipRowsCount = found?.payslipsCount || 0
+            slipRowsPageMaxIndex = found?.payslipsPageMaxIndex || 0</script>"#,
+        r#"<set field="slipRowsPageMaxIndex" from="found.max"/><set field="otherPageMaxIndex" from="0"/>"#,
+        r#"<entity-find entity-name="moqui.test.TestEntity" list="slipRows"/><script>xPageMaxIndex = 1</script>"#,
+        r#"<script>slipRows = found.rows</script>"#,
+        r#"<service-call name="a.b.find#Slips" out-map="context"/><script>xPageMaxIndex = 1</script>"#,
+        r#"<script>ec.context.put('slipRowsCount', 2); xPageMaxIndex = 1</script>"#,
+    ] {
+        assert!(lint(fine).is_empty(), "{fine}: {:?}", lint(fine));
+    }
+}

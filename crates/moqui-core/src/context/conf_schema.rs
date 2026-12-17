@@ -318,12 +318,15 @@ pub static CATALOG: &[Unit] = &[
             // each user's rich-text image limits (ResourceServices upload#RichTextImage; SEC-CLI-92)
             single("rich-text-images", Class::Live),
         ]),
-    single("screen-facade", SCREENS).children(&[
-        keyed("screen-text-output", &["type"], SCREENS),
-        keyed("screen-output", &["type"], SCREENS),
-        keyed("screen", &["location"], SCREENS).children(&[keyed("subscreens-item", &["name"], SCREENS)]),
-        single("pdf", Class::Live),
-    ]),
+    single("screen-facade", SCREENS)
+        // read at each list's draw (sri::forms warn_unpaged_rows)
+        .attrs(&[("list-warn-rows", Class::Live)])
+        .children(&[
+            keyed("screen-text-output", &["type"], SCREENS),
+            keyed("screen-output", &["type"], SCREENS),
+            keyed("screen", &["location"], SCREENS).children(&[keyed("subscreens-item", &["name"], SCREENS)]),
+            single("pdf", Class::Live),
+        ]),
     single(
         "service-facade",
         Class::Restart("the job pools and the scheduler start at boot"),

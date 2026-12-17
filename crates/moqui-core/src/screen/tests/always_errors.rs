@@ -602,6 +602,54 @@ fn a_validation_error_after_which_a_service_was_skipped_replaces_the_widgets() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// An optional call that fails takes back its errors and the calls skipped under it (Big-Reviews1 4.6 with 4.7): its own
+/// input does not validate, so it does not run, yet a report error after it keeps the widgets below its box, and the
+/// actions after the call ran with its failure in its failure-field.
+#[test]
+fn a_failed_optional_call_leaves_no_skip_and_a_report_error_keeps_the_widgets() {
+    let world = super::World::open("");
+    let context = world.factory.new_context();
+    let _entered = context.enter();
+    let _authz = context.disable_authz();
+    let dir = fixture("optional");
+    let services = dir.join("GuardServices.xml");
+    std::fs::write(
+        &services,
+        "<services><service verb=\"check\" noun=\"Access\" authenticate=\"false\" transaction=\"ignore\">\
+         <in-parameters><parameter name=\"amount\" type=\"BigDecimal\"/></in-parameters>\
+         <out-parameters><parameter name=\"allowed\"/></out-parameters>\
+         <actions><set field=\"allowed\" value=\"N\"/></actions></service></services>",
+    )
+    .unwrap();
+    let failures = crate::service::lint(std::slice::from_ref(&services)).unwrap();
+    assert!(failures.is_empty(), "{failures:?}");
+    std::fs::write(
+        dir.join("Root/Optional.xml"),
+        "<screen require-authentication=\"false\"><actions>\
+         <service-call name=\"check#Access\" optional=\"true\" failure-field=\"failure\" out-map=\"access\" \
+         in-map=\"{amount: 'abc'}\"/>\
+         <set field=\"failureKind\" from=\"failure.kind\"/>\
+         <script>ec.message.addReportError('Thru: abc is not a valid date', 'thruDate')</script>\
+         </actions><widgets><label text=\"WIDGETS-${failureKind}\"/></widgets></screen>",
+    )
+    .unwrap();
+    let body = get(
+        &world.factory,
+        &dir,
+        "/Optional",
+        Some("html"),
+        &[("lastStandalone", "true")],
+    )
+    .body_text();
+    crate::context::ExecutionContext::with_current(|ec| ec.message().clear());
+    assert!(
+        body.contains("m-screen-errors") && body.contains("is not a valid date"),
+        "{body}"
+    );
+    assert!(body.contains("WIDGETS-refusal"), "{body}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// The errors are the request's: the box is written once, above the widgets of the first section that keeps them, and
 /// the sections, includes and section-iterate entries below render without another. In csv the errors are written alone,
 /// with no rows after them.

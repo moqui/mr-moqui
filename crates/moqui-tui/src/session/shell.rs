@@ -1569,6 +1569,7 @@ impl Session {
                 id: "text/body".to_string(),
                 text: crate::model::clean_text(&text),
                 style: "pre".to_string(),
+                tone: String::new(),
             };
             self.set_extra(TEXT, "Export as text", vec![node]);
             self.show_extra(TEXT);
