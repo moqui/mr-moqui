@@ -966,6 +966,10 @@ dot products on the CPU for all but IQ1_M (IQ4_XS and IQ4_NL as well). The GSQ-R
   1,615 / 91.3; a row cache of the whole table 1,517 / 92.2 with 1.2 GB more of RSS. The Q8_0 table on disk with a small
   cache costs nothing here, and keeps 21.8 GB of RAM free.
 - *The catalog's entry* (the user, the same day: offered for CUDA and Vulkan too, `keeps_up_on` `["metal", "cuda", "vulkan"]`, as tested on 16 GB NVIDIA cards). `chat_on_gpu` at its settings (65536 tokens, fp8, one context) through the session on one card: CUDA's plan keeps 7 layers' experts in RAM (the drafting block loaded), every turn right, decode 90 to 111 tok/s, a 5,259-token prompt in 2.6 s. Vulkan's keeps 5, every reply right, but the prompt takes 11.2 s: a Vulkan prompt runs the experts held in RAM on the CPU, which has no expert-major kernel for the i-quants (CUDA copies them up). And one check fails on Vulkan: the reply after the shared opening and the same prompt run whole differ by a leading space ("Shelf 42 holds bin 297." against " Shelf 42 ..."), a near tie; the path itself agrees with llama.cpp at 3,000 tokens with 5 CPU layers (within 0.026 on average with f16, 0.019 with fp8), and UD-Q4_K_XL passes there.
+- *At 131,072 tokens* (fp8, no drafts, 2026-12-16): 126 tok/s on both cards with 1 context, the first 5 layers on the
+  5060 Ti, which keeps 12.5 GiB free (7.1 with 4 contexts); 84 on the 5070 Ti alone with 8 layers' experts in RAM, and
+  about 0.45 ms a token more for each layer moved there. What it does when other models need the GPU is measured in
+  [Assist-Upgrades2, part I](Assist-Upgrades2.md#measured).
 - *The CPU.* The AVX2 forms run IQ3_S at 4.7 GB/s a thread (portable 1.8) and IQ4_XS at 15.5 (1.7); the prompt went
   from 51 to 69 tok/s and decode from 13.3 to 14.3. What is left is the experts: 5.7 of the prompt's 7.5 s, as the
   i-quants have no expert-major prompt kernel (`moe_x86` has the K-quants), and decode is held by the grid types' dot

@@ -23,6 +23,7 @@ use serde_json::json;
 use super::*;
 use crate::catalog::{FileLoad, Mode};
 use crate::device::DeviceKind;
+use crate::session::{Aside, GpuHeld};
 use crate::store::need::Need;
 
 /// `body` written as a frame and read back.
@@ -265,6 +266,20 @@ fn the_engine_s_types_round_trip() {
         busy: 1,
         idle: 0,
         bytes: 42,
+        gpus: vec![GpuHeld {
+            device: "cuda:0".to_string(),
+            bytes: 40,
+            movable: 30,
+            steps: 3,
+            back: 2,
+        }],
+        aside: Some(Aside {
+            layers: 2,
+            of: 40,
+            rate: Some(70),
+            rate_before: Some(90),
+            model: Some("tts".to_string()),
+        }),
     };
     assert_eq!(LoadedModel::from(w::LoadedModel::from(loaded.clone())), loaded);
     for level in [
