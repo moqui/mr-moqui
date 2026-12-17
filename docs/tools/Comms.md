@@ -779,6 +779,10 @@ The design record is [Comms-Whiteboard](../../plans/archive/Comms-Whiteboard.md)
   refused (a production license key, a watermark without one) and draw.io (an iframe app, not a framework). Excalidraw's
   embeddables, AI, public library site, own collaboration UI and anything fetched from outside the server are off; an
   element that runs a page (`iframe`, `embeddable`, a magic frame, generated HTML) is refused by the server and the page.
+- **Text measured on the server.** What people draw is sized in their browser. What an agent draws is sized by the server,
+  with the widths of the board's fonts: `excalidraw/widths.json`, which `./moq build-js` reads from the font files
+  (`webroot/build/whiteboard/widths.mjs`). It has no kerning, so a text may come out up to 5% wide. The shapes are made by
+  `org/moqui/resource/WikiBoardDraw.js`.
 - **A board is a wiki page** of type `excalidraw` (`<Page>.excalidraw`, Excalidraw's scene JSON with images named by
   attachment), co-edited through `moqui-collab`'s board codec
   ([Revision-Management, Whiteboard revisions](../data/Revision-Management.md#whiteboard-revisions)). Only the background
