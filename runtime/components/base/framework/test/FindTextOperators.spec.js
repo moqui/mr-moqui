@@ -75,3 +75,50 @@ feature("contains, not-contains and begins find the text as typed, and like read
         seen.mapMatches
     }
 })
+
+feature("makeContains needs every word in one of the fields, ignoring case and taken as typed", {
+    when() {
+        seen = {}
+        const cf = ec.entity.conditionFactory
+        const authzOff = ec.artifactExecution.disableAuthz()
+        const began = ec.transaction.begin(null)
+        try {
+            for (const [testId, testMedium, value] of [
+                ["FtoMcA", "Order 1234", "big 50% sale"],
+                ["FtoMcB", "Order 99", "small sale"],
+                ["FtoMcC", "Invoice 1234", "A_1"]
+            ])
+                ec.entity.makeValue("moqui.test.TestEntity").setAll({testId, testMedium, value}).create()
+            const ids = (fields, text) => {
+                const find = ec.entity.find("moqui.test.TestEntity").condition("testId", "like", "FtoMc%")
+                const words = cf.makeContains(fields, text)
+                if (words != null) find.condition(words)
+                return Array.from(find.orderBy("testId").list(), row => row.testId).join()
+            }
+            seen.both = ids(["testMedium", "value"], "order SALE")
+            seen.across = ids(["testMedium", "value"], "1234 50%")
+            seen.literal = ids(["testMedium", "value"], "a_1")
+            seen.wildcard = ids(["testMedium", "value"], "a%1")
+            seen.one = ids("testMedium", "1234")
+            seen.empty = cf.makeContains(["testMedium"], "   ") === null && cf.makeContains("testMedium", null) === null
+            try {
+                cf.makeContains([], "x")
+                seen.noFields = false
+            } catch (e) {
+                seen.noFields = String(e).includes("makeContains")
+            }
+        } finally {
+            ec.transaction.rollback(began, "FindTextOperators spec leaves no rows", null)
+            if (!authzOff) ec.artifactExecution.enableAuthz()
+        }
+    },
+    then() {
+        seen.both === "FtoMcA,FtoMcB"
+        seen.across === "FtoMcA"
+        seen.literal === "FtoMcC"
+        seen.wildcard === ""
+        seen.one === "FtoMcA,FtoMcC"
+        seen.empty
+        seen.noFields
+    }
+})

@@ -504,6 +504,32 @@ fn contains_and_begins_escape_the_text_and_write_escape_for_each_database() {
     }
 }
 
+/// Big-Reviews1 4.2 (C-7), `makeContains`: every word in one of the fields, each ignoring case and escaped; the first
+/// ten words only; nothing for no word or no field.
+#[test]
+fn contains_words_needs_every_word_in_one_of_the_fields() {
+    let (_, dialects) = framework();
+    let postgres = dialects.get("postgres").unwrap();
+    let condition = Condition::contains_words(&["title", "body"], "  50% \tA_b ").unwrap();
+    let rendered = checked(render_condition(&condition, postgres).unwrap());
+    assert_eq!(
+        unquote(&rendered.sql),
+        "((UPPER(title) LIKE UPPER(?) ESCAPE '!' OR UPPER(body) LIKE UPPER(?) ESCAPE '!') AND \
+         (UPPER(title) LIKE UPPER(?) ESCAPE '!' OR UPPER(body) LIKE UPPER(?) ESCAPE '!'))"
+    );
+    assert_eq!(
+        rendered.params,
+        ["%50!%%", "%50!%%", "%A!_B%", "%A!_B%"].map(Value::string).to_vec()
+    );
+    let many = (0..12).map(|n| format!("w{n}")).collect::<Vec<_>>().join(" ");
+    let Some(Condition::And(words)) = Condition::contains_words(&["title"], &many) else {
+        panic!("an and of the words");
+    };
+    assert_eq!(words.len(), super::CONTAINS_WORDS);
+    assert_eq!(Condition::contains_words(&["title"], " \t "), None);
+    assert_eq!(Condition::contains_words::<&str>(&[], "word"), None);
+}
+
 #[test]
 fn mysql_limit_order_and_name_replace() {
     let (model, dialects) = framework();

@@ -175,6 +175,14 @@ pub(crate) static CONDITION_FACTORY: HostClass = HostClass {
         ),
         method!(
             "ec.entity.conditionFactory",
+            "makeContains",
+            [Value, OptValue],
+            None,
+            leaf,
+            make_contains
+        ),
+        method!(
+            "ec.entity.conditionFactory",
             "makeConditionWhere",
             [OptValue],
             None,
@@ -506,6 +514,24 @@ fn make_condition(call: &mut Call<'_>) -> Result<Ret, HostError> {
         }
         _ => Err(HostError::message("makeCondition needs a field, a list, or a map")),
     }
+}
+
+/// `makeContains(fields, text)`: a search by word, every word of the text in one of the fields (a list, or one name),
+/// ignoring case and taken as typed ([`Condition::contains_words`]); null when the text has no word.
+fn make_contains(call: &mut Call<'_>) -> Result<Ret, HostError> {
+    let fields: Vec<String> = match call.value(0) {
+        Some(Value::List(items)) => items.iter().map(string_value).collect::<Result<_, _>>()?,
+        Some(Value::String(name)) => vec![name.clone()],
+        _ => return Err(HostError::message("makeContains needs a field name or a list of them")),
+    };
+    if fields.is_empty() || fields.iter().any(String::is_empty) {
+        return Err(HostError::message("makeContains needs field names"));
+    }
+    let text = match call.value(1) {
+        None | Some(Value::Null) => String::new(),
+        Some(value) => moqui_lib::object::to_plain_string(value),
+    };
+    Ok(condition_ret(Condition::contains_words(&fields, &text)))
 }
 
 /// `makeConditionWhere(sql)`: a SQL fragment used as written, null for empty text.

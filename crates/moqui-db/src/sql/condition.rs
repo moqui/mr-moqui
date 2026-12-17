@@ -393,6 +393,28 @@ impl Condition {
         Self::Begins(field.into(), text)
     }
 
+    /// A search by word: every word of `text` (split on whitespace, the first [`CONTAINS_WORDS`]) in one of `fields`,
+    /// each ignoring case and taken as typed. An `And` of an `Or` per word, of [`Condition::Contains`] under
+    /// [`Condition::IgnoreCase`]; `None` when the text has no word or there is no field. Big-Reviews1 4.2 (C-7).
+    pub fn contains_words<F: AsRef<str>>(fields: &[F], text: &str) -> Option<Self> {
+        if fields.is_empty() {
+            return None;
+        }
+        let words: Vec<Self> = text
+            .split_whitespace()
+            .take(CONTAINS_WORDS)
+            .map(|word| {
+                Self::Or(
+                    fields
+                        .iter()
+                        .map(|field| Self::ignore_case(Self::contains(field.as_ref(), Value::string(word))))
+                        .collect(),
+                )
+            })
+            .collect();
+        (!words.is_empty()).then_some(Self::And(words))
+    }
+
     pub fn is_null(field: impl Into<FieldRef>) -> Self {
         Self::IsNull(field.into())
     }
@@ -977,6 +999,10 @@ impl<'a> Writer<'a> {
         Ok(())
     }
 }
+
+/// The most words [`Condition::contains_words`] reads of a search; the rest are left out, which bounds the SQL a long
+/// search writes.
+pub const CONTAINS_WORDS: usize = 10;
 
 /// The escape character of `contains`, `begins` and `not-contains`, written as `ESCAPE '!'`. Not the backslash: MySQL
 /// reads a backslash in a string literal as an escape itself unless `NO_BACKSLASH_ESCAPES` is set, so no one literal

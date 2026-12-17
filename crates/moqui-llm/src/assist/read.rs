@@ -38,8 +38,6 @@ const SUGGESTED: &str = "moqui.agent.AgentSuggestedPrompt";
 /// Conversations per page by default, and at most.
 const PAGE_SIZE: i64 = 25;
 const MAX_PAGE_SIZE: i64 = 100;
-/// The conversation search reads this many words of what was typed; each must match.
-const SEARCH_WORDS: usize = 10;
 /// Messages a conversation answers by default, and at most.
 const MESSAGES: i64 = 200;
 const MAX_MESSAGES: i64 = 500;
@@ -444,15 +442,13 @@ pub(super) fn conversations(caller: &Caller, params: &Params) -> Answer {
     Ok(json!({"conversations": list, "pageIndex": page_index, "pageSize": page_size, "hasMore": has_more}))
 }
 
-/// The drawer's search: every word of it (the first [`SEARCH_WORDS`]) in the title or the user's text, each ignoring case
-/// and taken as typed (a `%` or `_` is that character).
+/// The drawer's search: every word of it in the title or the user's text, each ignoring case and taken as typed (a `%`
+/// or `_` is that character), as `makeContains` searches.
 fn search_words(find: EntityFind, search: &str) -> EntityFind {
-    search.split_whitespace().take(SEARCH_WORDS).fold(find, |find, word| {
-        find.condition(Condition::or(vec![
-            Condition::ignore_case(Condition::contains("title", Value::string(word))),
-            Condition::ignore_case(Condition::contains("searchText", Value::string(word))),
-        ]))
-    })
+    match Condition::contains_words(&["title", "searchText"], search) {
+        Some(words) => find.condition(words),
+        None => find,
+    }
 }
 
 /// A run as the drawer shows it; the cost only for an admin.

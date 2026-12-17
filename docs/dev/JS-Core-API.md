@@ -777,7 +777,9 @@ every database. `contains` (the text anywhere in the field), `not-contains` and 
 the text as typed: its `%`, `_` and `!` are those characters, escaped, and the SQL is `LIKE ? ESCAPE '!'`. Search text a
 user typed goes in `contains` or `begins`, never into a `like` pattern; with `ignoreCase` (or `.ignoreCase()`) either
 compares without regard to case. A null value of any of these is `IS NULL` (`IS NOT NULL` for the negations), as for
-`equals`. Full-text search is the search facade's ([`ec.search`](#ecsearch)), not a find operator.
+`equals`, and an empty text matches every row whose field is not null (`contains ''` is `LIKE '%%'`): leave the condition
+out for an empty search, as an `econdition`'s `ignore-if-empty="true"` does. For a search box over several fields,
+`makeContains(fields, text)` makes every word match one of them. Full-text search is the search facade's ([`ec.search`](#ecsearch)), not a find operator.
 
 ```js
 ec.entity.find("moqui.agent.AgentConversation")
@@ -794,6 +796,7 @@ ec.entity.find("moqui.agent.AgentConversation")
 | `makeConditionToField(field, operator, toField)` | One field against another |
 | `makeConditionDate(fromField, thruField, moment, ignoreIfEmpty, ignore)` | From and thru date fields that cover the moment, or now; null when ignored |
 | `makeConditionWhere(sql)` | A SQL fragment used as written; null for empty text |
+| `makeContains(fields, text)` | A search by word: every word of the text (split on spaces, the first 10) `contains` in one of the fields (a list, or one name), ignoring case and taken as typed; null when the text has no word, so an empty search adds no condition |
 | `getTrueCondition()` | A condition every row meets |
 | `comparisonOperatorFromEnumId(enumId)` | The operator name of a `ComparisonOperator` enumeration id (`ENTCO_LESS` is `less`), or null |
 | `makeActionConditionDirect(field, operator, from, value, toField, ignoreCase, ignoreIfEmpty, orNull, ignore)` | The condition of one `econdition` element, null when skipped; generated code only |
