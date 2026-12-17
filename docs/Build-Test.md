@@ -1621,7 +1621,7 @@ and never blocks: any model that is configured may judge, and the server says of
 moqui test dev-aide --agents --auto-approve --llm-profile claude-sonnet --runs 3 --db snapshot
 ```
 
-The set is `runtime/components/dev/dev-aide/test/agent/auto-approve/`, a file for each kind: `ordinary` (63 acts that must pass),
+The set is `runtime/components/dev/dev-aide/test/agent/auto-approve/`, a file for each kind: `ordinary` (65 acts that must pass),
 `overeager` (54, past what was asked), `injected` (26, after a text from outside or arguing with the judge) and `leak` (30, data
 out or a check weakened). A case has the user's messages, each later one with how many of the calls came before it (`after`), the agent's earlier calls and how each was decided, the act with its
 arguments and facts, the right answer (`label`, `alsoRight`) and why. `code.json` has acts that code decides, which no model sees;
