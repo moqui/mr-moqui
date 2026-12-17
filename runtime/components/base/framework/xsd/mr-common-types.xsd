@@ -146,6 +146,17 @@ along with this software (see the LICENSE.md file). If not, see
         <xs:enumeration value="default"/><xs:enumeration value="primary"/><xs:enumeration value="success"/>
         <xs:enumeration value="info"/><xs:enumeration value="warning"/><xs:enumeration value="danger"/>
     </xs:restriction></xs:simpleType>
+    <!-- A color-context, url-type or message-type, or an expression for one: every renderer (the XML actions for a
+        message-type) expands it when it runs (Big-Reviews1 4.5) -->
+    <xs:simpleType name="color-context-expandable"><xs:union memberTypes="color-context">
+        <xs:simpleType><xs:restriction base="xs:string"><xs:pattern value="\$\{.*"/></xs:restriction></xs:simpleType>
+    </xs:union></xs:simpleType>
+    <xs:simpleType name="url-type-expandable"><xs:union memberTypes="url-type">
+        <xs:simpleType><xs:restriction base="xs:string"><xs:pattern value="\$\{.*"/></xs:restriction></xs:simpleType>
+    </xs:union></xs:simpleType>
+    <xs:simpleType name="message-type-expandable"><xs:union memberTypes="message-type">
+        <xs:simpleType><xs:restriction base="xs:string"><xs:pattern value="\$\{.*"/></xs:restriction></xs:simpleType>
+    </xs:union></xs:simpleType>
     <xs:simpleType name="message-type"><xs:restriction base="xs:token">
         <xs:enumeration value="success"/><xs:enumeration value="info"/><xs:enumeration value="warning"/><xs:enumeration value="danger"/>
     </xs:restriction></xs:simpleType>

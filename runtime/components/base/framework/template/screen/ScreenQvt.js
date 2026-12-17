@@ -1536,8 +1536,9 @@
             const listName = at(n, "list");
             const count = ctx(listName + "Count");
             const maxIndex = ctx(listName + "PageMaxIndex");
-            return at(n, "paginate") !== "false" && count !== "" && count > 0 &&
-                (!at(n, "paginate-always-show") || at(n, "paginate-always-show") === "true" || maxIndex > 0);
+            // paginate and paginate-always-show expanded, as in every renderer (Big-Reviews1 4.5)
+            const alwaysShow = xn(at(n, "paginate-always-show"));
+            return xn(at(n, "paginate")) !== "false" && count !== "" && count > 0 && (!alwaysShow || alwaysShow === "true" || maxIndex > 0);
         };
 
         // The page tools of a list, right-aligned in a row: the page size menu, the jump to a page and the page buttons. The nav row above
@@ -3199,15 +3200,17 @@
     const sectionIterateMacro = stmt((node) => {
         const name = attr(node, "name");
         const code = aiOffWrap(node, "section", `sri.renderSection(${lit(name)});\n`);
-        if (attr(node, "paginate") !== "true") return code;
-        return `$v.sectionPaginate(${lit(attr(node, "list"))});\n${code}`;
+        const paginate = S.attrFlag(node, "paginate", false);
+        if (paginate === "false") return code;
+        const bar = `$v.sectionPaginate(${lit(attr(node, "list"))});\n`;
+        return (paginate === "true" ? bar : `if (${paginate}) ${bar}`) + code;
     });
     const sectionMacro = stmt((node) => aiOffWrap(node, "section", `sri.renderSection(${lit(attr(node, "name"))});`));
 
     const sectionIncludeMacro = stmt((node) => js`
         {
             const $included = sri.getSectionIncludedNode(${bareLit(node)});
-            if ($included.attrs.paginate === "true") $v.sectionPaginate($included.attrs.list);
+            if (String(ec.resource.expandNoL10n($included.attrs.paginate || "")) === "true") $v.sectionPaginate($included.attrs.list);
             sri.renderSectionInclude(${bareLit(node)});
         }
     `);

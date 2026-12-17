@@ -43,6 +43,7 @@ JSON object per line. The exit status is 1 when there is an error and 0 otherwis
 - An attribute the schema does not define for the element is ignored.
 - A required attribute is missing.
 - The value is not one the attribute allows.
+- The attribute takes one of its listed values as written, so a ${} in it is not expanded.
 - The service does not register as written.
 
 The schemas are the framework's XSDs in `framework/xsd`; each element's documentation there says what it does. Schema

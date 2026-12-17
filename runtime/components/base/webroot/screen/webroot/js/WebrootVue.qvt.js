@@ -1526,6 +1526,9 @@
             const color = qvt.quasarColor(btnType === null || btnType === undefined ? "primary" : String(btnType).trim() || "primary");
             return color ? "text-" + color : "";
         },
+        // The color of a submit or a dialog's button by a type that is an expression (ScreenQvtStatic.js colorOf), primary
+        // when it is empty.
+        color: (type) => qvt.quasarColor(type === null || type === undefined ? "primary" : String(type).trim() || "primary") || null,
         // The classes of a row-col whose sizes are expressions, as the macros write them (ScreenQvt.js colOpen): each size given,
         // and the full width below the smallest one given.
         cols: (lg, md, sm, xs, plain) => {

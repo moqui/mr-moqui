@@ -225,6 +225,20 @@
 
     const expandExpr = (text) => `ec.resource.expand(${jsString(text)})`;
     const expandNoL10nExpr = (text) => `ec.resource.expandNoL10n(${jsString(text)})`;
+    // An attribute every renderer reads alike, whether it holds ${} or not (Big-Reviews1 4.5, Framework B1-1): the code of its
+    // text, the literal (else dflt) or, with ${}, its expansion without localization when it renders.
+    const attrText = (node, name, dflt = "") => {
+        const text = attr(node, name) || dflt;
+        return text.includes("${") ? `String(${expandNoL10nExpr(text)} ?? "")` : jsString(text);
+    };
+    // The code of a boolean attribute: with dflt false it holds only for "true", with dflt true unless "false"; a value with
+    // ${} is expanded when it renders and compared then.
+    const attrFlag = (node, name, dflt = false) => {
+        const text = attr(node, name);
+        if (!text) return String(dflt);
+        if (!text.includes("${")) return String(dflt ? text !== "false" : text === "true");
+        return `(String(${expandNoL10nExpr(text)} ?? "") ${dflt ? '!== "false"' : '=== "true"'})`;
+    };
 
     // Report attributes holding data are expressions, just like a form's list. The server computes and authorizes
     // frames before a widget renders; no renderer queries a dataset or executes transformations itself.
@@ -897,7 +911,7 @@ return $out;
     };
 
     return {
-        beginLits, endLits, hoist, allElements, opaqueElements, unknownElementCode, expandExpr, expandNoL10nExpr, reportPropsExpr, reportRenderExpr, htmlViewTextFn, htmlViewTextExpr, markdownTextExpr, statusTextExpr, mapViewExpr, mapViewHtmlFn, mapViewLinesFn, nodeLit, bareLit, conditionGuard, write, indent, widgetsSource,
+        beginLits, endLits, hoist, allElements, opaqueElements, unknownElementCode, expandExpr, expandNoL10nExpr, attrText, attrFlag, reportPropsExpr, reportRenderExpr, htmlViewTextFn, htmlViewTextExpr, markdownTextExpr, statusTextExpr, mapViewExpr, mapViewHtmlFn, mapViewLinesFn, nodeLit, bareLit, conditionGuard, write, indent, widgetsSource,
         setCode, widgetless, fieldChain, hideGuard, titleText, localizedTitle, fieldLit, renderTextCode, renderModeHelpers, renderModeTypeMatches, chooseRenderModeText, anyMacros,
         displayValueExpr, linkTextExpr, labelTextExpr, dateTimeFormat, listFieldHiddenWidget, takesInput, bufferedListRows, cellNeedsContext, formListColumns, headerSub, headerFindField, heldCode, columnLabelsCode, statusLabelsCode, parseOrder, exprEnd, noops, shortcutOf, statusShortcutsOf, showsOnly: T.showsOnly
     };

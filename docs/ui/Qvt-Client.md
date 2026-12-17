@@ -1947,7 +1947,8 @@ user-specific permission decisions.
   on the server), `merge`, `url` / `qs` (path and query from a parameter map), `link` (the url a `${}` expression of a link or number-card gave:
   a relative path resolved against the screen's own path, as the server render resolves a link's url; an absolute path or an external URL as
   it is), `shown` and `holds` (`visible-when` and `require-when`, with their operator; [Db-Forms](Db-Forms.md)), `btnKind` and `btnText` (the color and classes of a link or menu button whose `btn-type` is an expression, as
-  `ScreenQvt.js` writes them), `cols` (the classes of a `row-col` whose sizes are expressions).
+  `ScreenQvt.js` writes them), `color` (the color of a submit or a dialog's button whose `type` is an expression), `cols` (the
+  classes of a `row-col` whose sizes are expressions).
 - **Mobile columns.** The template is the same for every request, so a form-list with `columns type="mobile"` holds a list for each column set,
   `<template v-if="_uiType === 'mobile'">` and the default under `v-else`: the client shows the one of the `_uiType` its request carries
   (`moqui.loadComponent` sends `mobile` below 600 px, and the screen package has the parameter), as the merged render picks it on the server.

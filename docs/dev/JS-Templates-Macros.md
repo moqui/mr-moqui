@@ -156,6 +156,7 @@ Helpers a macro uses from `S`:
 | `fieldLit(widget)` | The literal of a widget's field and form, for `sri.getFieldValueString` and the other field methods |
 | `write(expression)` | `sri.write(expression);` |
 | `expandExpr(text)`, `expandNoL10nExpr(text)` | `ec.resource.expand(...)` and `expandNoL10n(...)` of an attribute's text, evaluated when the unit runs |
+| `attrText(node, name, dflt)`, `attrFlag(node, name, dflt)` | An attribute every renderer reads alike: its text, or a boolean (with `dflt` true, true unless `false`), as a literal, or expanded when the unit runs when it holds `${}`. An attribute of a `-expandable` type in the XSDs is read so; `moqui check` warns of a `${}` in one whose type only lists values (`schema.static-expression`) |
 | `fieldChain(field, emit)` | The code of a field: the first `conditional-field` whose condition holds, else the `default-field` |
 | `hideGuard(field, code)` | The code under the field's `hide` condition |
 | `setCode(sub)`, `widgetsSource(sub)`, `widgetless(sub)` | The `set` elements of a field sub-node, its widgets' code, and whether it shows nothing |

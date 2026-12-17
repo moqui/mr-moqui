@@ -480,7 +480,7 @@ along with this software (see the LICENSE.md file). If not, see
                     no pageSize and pageIndex parameters. Also adds a context field called "${entity-find.@list}Count"
                     with a count of the total possible results (ie without the offset/limit). Defaults to true.</xs:documentation></xs:annotation>
             </xs:attribute>
-            <xs:attribute name="require-parameters" default="false" type="boolean">
+            <xs:attribute name="require-parameters" default="false" type="boolean-expandable">
                 <xs:annotation><xs:documentation>If true only do find if there is at least one parameter</xs:documentation></xs:annotation>
             </xs:attribute>
         </xs:complexType>
@@ -982,7 +982,7 @@ along with this software (see the LICENSE.md file). If not, see
         <xs:complexType>
             <xs:simpleContent>
                 <xs:extension base="xs:string">
-                    <xs:attribute name="type" type="message-type" default="info"/>
+                    <xs:attribute name="type" type="message-type-expandable" default="info"/>
                     <xs:attribute name="public" type="boolean" default="false">
                         <xs:annotation><xs:documentation>If true make it a public message, not compatible with error (overrides this)</xs:documentation></xs:annotation>
                     </xs:attribute>
@@ -1005,7 +1005,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <xs:annotation><xs:documentation>Adds a message to the errors list (ec.message.errors) if error=true,
                     or the messages list (ec.message.messages) otherwise.</xs:documentation></xs:annotation>
             </xs:attribute>
-            <xs:attribute name="type" type="message-type" default="info"/>
+            <xs:attribute name="type" type="message-type-expandable" default="info"/>
             <xs:attribute name="public" type="boolean" default="false">
                 <xs:annotation><xs:documentation>If true make it a public message, not compatible with error (overrides this)</xs:documentation></xs:annotation>
             </xs:attribute>
