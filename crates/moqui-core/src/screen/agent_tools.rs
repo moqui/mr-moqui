@@ -534,6 +534,9 @@ pub struct ToolCall<'a> {
     pub page: &'a BTreeMap<String, Value>,
     /// What the model gave.
     pub arguments: &'a BTreeMap<String, Value>,
+    /// The values the path's screens set as the user was shown them ([`ToolAnswer::parameters`] of a preview), by the
+    /// parameter's name: a run where they set another is refused.
+    pub screen_values: Option<&'a BTreeMap<String, Value>>,
     /// Who calls: an agent's origin keeps the `ai-opt-out` parts of what the tool renders out of its answer.
     pub origin: RenderOrigin,
 }
@@ -544,7 +547,8 @@ pub struct CheckedCall {
     pub tool: ScreenTool,
     /// What was given, converted as the parameters say, without what is not a parameter.
     pub arguments: BTreeMap<String, Value>,
-    /// The names of the arguments that the call did not give: the parameters' defaults, which the screen may replace.
+    /// The names of the arguments that the call did not give: the parameters' defaults, which a script of the screen that
+    /// names them may replace ([`Self::may_set`]).
     pub defaults: BTreeSet<String>,
     /// What the tool takes from the page: its parameters that the page has a value for, which the call cannot give. With
     /// the arguments it is what the user is asked about.
@@ -552,6 +556,11 @@ pub struct CheckedCall {
     /// The page's values of the parameters that the path's screens set as they run: each stands, or is replaced by the
     /// screen's, which is not known before the call runs.
     pub replaceable: BTreeMap<String, Value>,
+    /// The parameters with no value here that the path's screens set as they run.
+    pub by_screen: BTreeSet<String>,
+    /// The parameters that the call does not give (with no value here, or a default) and that a script of the path's
+    /// always-actions names, so it may set them.
+    pub may_set: BTreeSet<String>,
     /// The document it changes: its parameter and the id there.
     pub document: Option<Document>,
 }
@@ -564,6 +573,8 @@ pub struct ToolAnswer {
     /// What undoes the call ([`take_back`]): the `inverse` of the answer of a tool with a `take-back`, which is not in
     /// `value`.
     pub inverse: Option<Value>,
+    /// The parameters it had, with what the path's screens set.
+    pub parameters: BTreeMap<String, Value>,
     /// The messages it left for the user.
     pub messages: Vec<String>,
 }
@@ -1024,7 +1035,7 @@ impl Checked {
             return Err(Error::of_kind(ErrorKind::Validation, fault));
         }
         let arguments = shape.given.clean(&given)?;
-        let defaults = arguments
+        let defaults: BTreeSet<String> = arguments
             .iter()
             .filter(|(name, value)| !is_empty(value) && given.get(*name).is_none_or(is_empty))
             .map(|(name, _)| name.clone())
@@ -1035,6 +1046,29 @@ impl Checked {
             .filter_map(|name| page.get(name).map(|value| (name.clone(), value.clone())))
             .filter(|(_, value)| !is_empty(value))
             .partition(|(name, _)| shape.pinned.contains(name));
+        let open = |name: &&String| {
+            !page_values.contains_key(*name)
+                && !replaceable.contains_key(*name)
+                && (defaults.contains(*name)
+                    || arguments
+                        .get(*name)
+                        .is_none_or(|value| value.is_null() && !call.arguments.contains_key(*name)))
+        };
+        let (by_screen, others): (BTreeSet<String>, BTreeSet<String>) = shape
+            .declared_names
+            .iter()
+            .filter(open)
+            .cloned()
+            .partition(|name| shape.pinned.contains(name));
+        let may_set = others
+            .into_iter()
+            .filter(|name| {
+                info.path_defs
+                    .iter()
+                    .filter_map(|def| def.always_actions.as_ref())
+                    .any(|actions| names_word(&actions.xml, name))
+            })
+            .collect();
         page.extend(arguments.iter().map(|(name, value)| (name.clone(), value.clone())));
         let document = match &tool.document {
             Some(field) if !tool.read_only() => {
@@ -1061,6 +1095,8 @@ impl Checked {
                 defaults,
                 page_values,
                 replaceable,
+                by_screen,
+                may_set,
                 document,
             },
             shape,
@@ -1156,6 +1192,7 @@ fn perform(
     let live_before = fence::live_changes();
     // set when the transaction has nothing left against its commit
     let to_commit = std::cell::Cell::new(false);
+    let had = std::cell::RefCell::new(BTreeMap::new());
     // held past the commit, whose hooks run on this thread
     let body = if only_reads {
         Some(fence::enter(label.clone()))
@@ -1203,6 +1240,10 @@ fn perform(
                 return Err(changed_by_screen(&document.field));
             }
         }
+        if !tool.read_only() {
+            held_to_shown(checked, call, &parameters, matches!(part, Part::Call))?;
+        }
+        had.borrow_mut().clone_from(&parameters);
         for name in &shape.declared_names {
             script::set_context_name(name, parameters.get(name).cloned().unwrap_or(Value::Null))?;
         }
@@ -1262,6 +1303,7 @@ fn perform(
     Ok(ToolAnswer {
         value,
         inverse,
+        parameters: had.into_inner(),
         messages,
     })
 }
@@ -1311,6 +1353,50 @@ fn tool_parameters(shape: &Shape, checked: &CheckedCall) -> Result<BTreeMap<Stri
         parameters.extend(value.map(|value| (name.clone(), value)));
     }
     shape.declared.clean(&parameters)
+}
+
+/// Refuse a write whose parameters are not what its user could be shown: a value that the path's screens set under a name
+/// nothing said they set, and in a `run` one that is not the value they set when the user was asked. No value is in the
+/// refusal, which the agent reads: one may be a secret that its card hides.
+fn held_to_shown(
+    checked: &CheckedCall,
+    call: &ToolCall<'_>,
+    parameters: &BTreeMap<String, Value>,
+    run: bool,
+) -> Result<(), Error> {
+    let refused = |message: String| Err(Error::of_kind(ErrorKind::Validation, message));
+    for (name, value) in parameters.iter().filter(|(_, value)| !is_empty(value)) {
+        let known = checked
+            .arguments
+            .get(name)
+            .is_some_and(|given| !given.is_null() && (!checked.defaults.contains(name) || same(given, value)))
+            || checked.page_values.contains_key(name)
+            || checked.replaceable.contains_key(name)
+            || checked.by_screen.contains(name)
+            || checked.may_set.contains(name);
+        if !known {
+            return refused(format!(
+                "the screen sets {name}, which its always-actions do not name, so nobody could be asked about it"
+            ));
+        }
+    }
+    for (name, shown) in call.screen_values.into_iter().flatten().filter(|_| run) {
+        let now = parameters.get(name).unwrap_or(&Value::Null);
+        if !same(shown, now) && !(is_empty(shown) && is_empty(now)) {
+            return refused(format!(
+                "the screen sets {name} to another value than the user was asked about"
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Whether `text` has `name` as a word of its own.
+fn names_word(text: &str, name: &str) -> bool {
+    let word = |ch: char| ch.is_ascii_alphanumeric() || ch == '_' || ch == '$';
+    text.match_indices(name).any(|(at, _)| {
+        !text[..at].chars().next_back().is_some_and(word) && !text[at + name.len()..].chars().next().is_some_and(word)
+    })
 }
 
 /// The refusal of a call whose parameter the screen set to another value than it was checked with.

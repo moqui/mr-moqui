@@ -256,6 +256,7 @@ fn agent_tool(call: &mut Call<'_>) -> Result<Ret, HostError> {
         tool: call.text(1).unwrap_or_default(),
         page: &std::collections::BTreeMap::new(),
         arguments: &arguments,
+        screen_values: None,
         origin: moqui_core::screen::RenderOrigin::Agent {
             agent_id: "test".to_string(),
             run_id: None,

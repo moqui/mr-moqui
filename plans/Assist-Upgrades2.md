@@ -698,10 +698,13 @@ A to D, F and G before H.
 | --- | --- |
 | Fence and J1 | merged 2026-12-16 |
 | Small fixes and A | merged 2026-12-16 |
-| B | fixing its review |
+| B | merged 2026-12-16 |
+| D's rules and C | building |
+| I | measuring |
 | F4 | merged 2026-12-16 |
-| J3 | fixing its review |
-| J2 | second review |
+| J3 | merged 2026-12-16 |
+| J2 | merged 2026-12-16 |
+| J4 | building |
 
 ## Settled before building
 

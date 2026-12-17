@@ -36,6 +36,7 @@ pub(crate) fn client_with(timeout: Duration) -> Result<reqwest::blocking::Client
     let builder = moqui_lib::dev_ca::builder(false)?;
     #[cfg(not(debug_assertions))]
     let builder = reqwest::blocking::Client::builder();
+    // no outbound address guard (moqui_lib::http): the app on the user's device, to the server they signed in to
     builder
         .redirect(reqwest::redirect::Policy::none())
         .timeout(timeout)

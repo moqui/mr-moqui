@@ -188,14 +188,20 @@ feature(
         when() {
             ec.user.internalLoginUser("ovt.spec.user")
             const user = invoke(S + "start#OvertureImport", {regionId, themeId: "PLACES"})
-            // with authorization off the service starts a run, and the run's read refuses the user by its own check
+            // with authorization off the start asks the user's own grant all the same (Big-Reviews1 2.4); and a run of
+            // theirs, as the import job runs it (authorization off, as its user), refuses them by its own check
             const before = http.count()
             const userNoAuthz = sys(() => invoke(S + "start#OvertureImport", {regionId, themeId: "PLACES"}))
-            const deadline = Date.now() + 15000
-            const going = () =>
-                ["OviPending", "OviRunning"].includes(one(IMPORT, {overtureImportId: userNoAuthz.importId || "_NA_"})?.statusId)
-            while (Date.now() < deadline && going()) sleep(50)
-            const userRun = one(IMPORT, {overtureImportId: userNoAuthz.importId || "_NA_"})
+            const pending = sys(() => {
+                const value = ec.entity
+                    .makeValue(IMPORT)
+                    .setAll({regionId, overtureThemeId: "PLACES", statusId: "OviPending", releaseVersion: R1, userId: USER})
+                value.setSequencedIdPrimary()
+                value.create()
+                return value.overtureImportId
+            })
+            sys(() => invoke(S + "run#OvertureImport", {importId: pending}))
+            const userRun = one(IMPORT, {overtureImportId: pending})
             ec.user.internalLoginUser("john.doe")
             const off = withConf("maps@external-requests", "false", () =>
                 invoke(S + "start#OvertureImport", {regionId, themeId: "PLACES"})
@@ -218,11 +224,13 @@ feature(
                 .requests()
                 .slice(before)
                 .filter(request => request.url.startsWith(DATA)).length
-            return {user, userRun, off, license, large, schema, dataRequests, runs: count(IMPORT, {regionId})}
+            return {user, userNoAuthz, userRun, off, license, large, schema, dataRequests, runs: count(IMPORT, {regionId})}
         },
-        then({user, userRun, off, license, large, schema, dataRequests, runs}) {
+        then({user, userNoAuthz, userRun, off, license, large, schema, dataRequests, runs}) {
             user.error != ""
             user.importId == null
+            userNoAuthz.error.includes("PERMISSION_DENIED")
+            userNoAuthz.importId == null
             userRun.statusId == "OviFailed"
             userRun.reasonCode == "PERMISSION_DENIED"
             off.error.includes("EXTERNAL_REQUESTS_OFF")

@@ -17,7 +17,7 @@
 //! The first change a tool with a `document` makes asks the user, as every write does; approving it lets the agent change
 //! that document, on that screen and in that conversation, without asking again. The tool is held to the document as it
 //! runs ([`moqui_core::screen::agent_tools`]), so the leave is for nothing else. It is asked for only where the user sits
-//! at the conversation and can end it (the drawer and the terminal), and it is looked up in [`super::request`] after the
+//! at the conversation and can end it (the drawer and the terminal), never for a tool that deletes, and it is looked up in [`super::request`] after the
 //! mode, so Plan refuses the change whatever was allowed.
 //!
 //! It ends when the user ends it ([`end`]) or the conversation is archived. It does not cover a change made when someone
@@ -32,10 +32,11 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value as Json};
 
 use super::audience::Audience;
-use super::ApprovalView;
+use super::{mode, ApprovalView};
 use crate::prompt::Surface;
 use crate::run::context::TurnContext;
 use crate::run::{self, quietly};
+use crate::tools::Classification;
 use crate::{millis_of, text_of};
 
 pub(crate) const GRANT: &str = "moqui.agent.AgentDocumentGrant";
@@ -63,9 +64,29 @@ impl DocumentAsk {
     }
 }
 
-/// Whether a run of `surface` may be given leave for a document: where the user sits at its conversation.
-pub(super) fn offered_on(surface: Surface) -> bool {
-    matches!(surface, Surface::Drawer | Surface::Tui)
+/// Whether the run of `ctx` may be given leave for a document it changes by a write of `class`: where the user sits at its
+/// conversation, by the surface its row names ([`mode::attended`]), and never for what deletes. A row that cannot be read
+/// gives none.
+pub(super) fn may_give(ctx: &TurnContext<'_>, facade: &EntityFacade, class: Classification) -> bool {
+    let Some(run) = ctx
+        .run
+        .filter(|_| matches!(ctx.surface, Surface::Drawer | Surface::Tui))
+    else {
+        return false;
+    };
+    class != Classification::Destructive
+        && quietly(|| {
+            facade
+                .find(run::RUN)?
+                .eq("agentRunId", Value::string(&run.run_id))
+                .disable_authz()
+                .one()
+        })
+        .unwrap_or_else(|error| {
+            tracing::error!("the surface of agent run {} could not be read: {error}", run.run_id);
+            None
+        })
+        .is_some_and(|row| mode::attended(&row))
 }
 
 fn open(facade: &EntityFacade, conversation_id: &str, user_id: &str) -> Result<Vec<EntityValue>, Error> {
@@ -88,9 +109,14 @@ fn is_of(row: &EntityValue, ask: &DocumentAsk) -> bool {
 
 /// The id of the grant that lets the call of `ctx` change the document of `ask` now, if there is one. One that cannot be
 /// read is none: the user is asked.
-pub(super) fn covering(ctx: &TurnContext<'_>, facade: &EntityFacade, ask: &DocumentAsk) -> Option<String> {
-    let run = ctx.run.filter(|_| offered_on(ctx.surface))?;
-    if ask.audience.unknown {
+pub(super) fn covering(
+    ctx: &TurnContext<'_>,
+    facade: &EntityFacade,
+    ask: &DocumentAsk,
+    class: Classification,
+) -> Option<String> {
+    let run = ctx.run?;
+    if ask.audience.unknown || !may_give(ctx, facade, class) {
         return None;
     }
     let found = quietly(|| open(facade, &run.conversation_id, &ctx.user.user_id)).unwrap_or_else(|error| {

@@ -20,7 +20,8 @@ procedure.
      `scripts/check-android.sh` for Android.
    - A golden's source (`moqui-host.d.ts`, a proto, the bundled screens): rewrite it by its variable, read the diff.
    - The framework's components, the conf or its XSDs, `moq`, `scripts/`: `./moq test-framework`.
-   - An application: `./moq test-apps`, and `moqui lint --screens` for a changed screen.
+   - An application: `./moq test-apps`, `moqui lint --screens` for a changed screen, and `moqui lint --scripts` for
+     changed JavaScript (no error, no new warning).
    - A component with a `hemp/` set, when its HEMP files or what they link or tag changed: `moqui check --hemp
      <component dir>` (`./moq run check --hemp ...`); its errors (a duplicate id, a detail loop) fail it.
    - An acceptance test you added or changed: that test alone (`./moq accept <component> --spec Name`). Its

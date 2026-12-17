@@ -162,8 +162,12 @@ read-only: a deny is never turned off.
   next step. In a narrowed session the user's authorization records of an artifact group turned off are dropped (a deny
   is kept, and a record with an authorization service counts only when it answers deny), and each check is decided twice,
   narrowed and as without the narrowing: it permits only when both do, a frame inherits only when both would, and its
-  row filters are those of both records. A permission turned off is not held (`ec.user.hasPermission` and every core
-  check). Narrowing therefore never permits or shows more than the user's own authority. A refusal the narrowing made says
+  row filters are those of both records. A permission turned off is not held (`ec.user.hasPermission`, every core
+  check, and Mantle's `has()` in `service/mantle/Access.js`, which otherwise passes an administrator). An agent's run that
+  withholds any every-organization reach (a sealed `*_ALL_ORGANIZATIONS`, or `PUBLIC_SITE_OPERATE`) is not Mantle's
+  `systemAdmin()` for the rest of its session either, so its exemptions for a system administrator go; a sign-in by a
+  narrow credential (an app password, an access token), whose floor withholds every sealed permission, loses them the
+  same way for an administrator. Narrowing therefore never permits or shows more than the user's own authority. A refusal the narrowing made says
   "the user turned off … for agents in Assist settings".
 - **Tools.** A conversation's tools are fixed when its prompt is first built: the tools turned off then are left out of
   its list (`AgentConversation.toolsWithheld`), and a tool turned off later is refused when called (`tool_off`), as is a
@@ -252,8 +256,8 @@ choice. Only the drawer's and the terminal's conversations have modes.
   session approved earlier too), and a presentation in a call. `crates/moqui-host/tests/it/plan_mode.rs` calls
   the writes and the reads of the registered tools, and fails when one is not in its table, which says where the few it
   cannot call are tested; remote agents' and MCP servers' tools are in `tools/remote_tests.rs`.
-- **What Plan allows.** Reads, `try_service` in the sim, `run_specs` (a scratch database of its own), questions, the
-  canvas, and reading a terminal session: its first read still asks, for reading alone. **An MCP server's tool that an
+- **What Plan allows.** Reads, `try_service` in the sim, `run_specs` (a scratch database of its own; with no container not
+  a worktree with changes), questions, the canvas, and reading a terminal session: its first read still asks, for reading alone. **An MCP server's tool that an
   administrator classed as a read runs too**, as in every mode, so class one as a read only when it changes nothing.
 - **Plan files** (Dev Assist). `propose_edit` takes one thing in Plan, a plan's own `.md` file, in `plan/` or `plans/` of
   a site component, a component developed here, or a repository developed here, the framework's included
@@ -471,10 +475,18 @@ Assist draws, in a sheet it writes cells. They work on the data on the server, a
 - **What holds**: the user's permission, asked as for a transition of the screen; the agent's tool policy, by the tool's
   name, and its role; and what the user turned off for agents, the tool by its name too. A tool for `view` is a read and
   runs at once in the read fence. One for `delete` is destructive, and any other is a write.
-- **A write asks**, with a card of its own kind (`targetKind` `screen-tool`). The card shows what the tool says it would
-  change, else Preview effects where the sim can run it, and each value: what the agent gave, a default, the
-  page's, and one of the page's that the screen may replace as it runs. The values the agent gave can be edited. The call
-  is checked again as it runs: when the tool, its page or a default is not what the card showed, nothing runs.
+- **A write asks**, with a card of its own kind (`targetKind` `screen-tool`). The card shows the screen and the page the call
+  works on with all its parameters, which the agent may have written itself, and says when that is not the page the user is
+  on. It shows what the tool says it would change, else Preview effects where the sim can run it, and each value and where
+  it comes from: the agent, a default, the page, or the screen. What the screen sets is known from the tool's `preview`;
+  without one the card says that the screen sets it. The page's parameters that are none of the tool's are listed too, since
+  the screen may go by them. A value shaped like a secret is hidden, and so is one under a secret's name that the tool does
+  not declare; the card then says that it cannot tell whether the page is the user's. The values the agent gave can be
+  edited: the edited call is checked before it is approved, may not name another document, and does not run when the
+  screen would put a value where the edit took one out.
+- **What runs is what was shown.** The call is checked again as it runs: when the tool, its page, a default or a value the
+  screen sets is not what the card showed, nothing runs. For a tool with no `document` so is its preview, so a preview must
+  say the same each time it is asked of the same data: no times and no random ids in it.
 - **Once for a document.** A tool with a `document` changes one open or versioned document and nothing else, and is held to
   it as it runs. Its first change asks "Let Assist change *Q3 flow* in this conversation?" and says who else sees that
   document. From then on that screen's tools change it without asking (`AgentDocumentGrant`, decision channel `grant`), also
@@ -484,6 +496,8 @@ Assist draws, in a sheet it writes cells. They work on the data on the server, a
   - It asks again when someone new from outside sees the document: a guest of a live call whose board it is, someone its own
     kind tells of (the tool's `readers`), or a guest of a call of the user's in which a screen or a page is shared, since
     what that shows cannot be told. When who sees it cannot be told at all, each change asks.
+    A tool that names no `readers` asks each time too.
+  - It is never for a tool that deletes (`authz-action="delete"`).
   - It is only for the drawer and the terminal, where the user can end it. In a chat room, over A2A and over MCP each write
     asks.
 - **A write without it** goes as other writes do in Auto-approve: by its screen, its service and its name, then the
@@ -711,9 +725,10 @@ messages before that sequence, for an earlier page).
   handed-off), decisionChannel, feedback, expiresAt, canEdit (Edit in screen is offered), preview, result, tool,
   canPreview}`. A plan's has `plan`: `{title, summary, steps: ["…"], text, file, artifactId, next}`, `text` in Markdown,
   `file` the plan's file or null and `next` the modes it may be approved with; its `changes` are the summary and the
-  steps, for a card that draws no plan. A [screen's tool](#screen-tools)'s has `screenTool`: `{tool, title, page, screen,
-  preview}`, `preview` what it says it would change or null; `arguments`, what the call gives, which may be edited; the
-  `origin` of a change the call does not give (`default`, `page`, `replaceable`); and for one of a document `document`:
+  steps, for a card that draws no plan. A [screen's tool](#screen-tools)'s has `screenTool`: `{tool, title, page: {path,
+  parameters}, screen, preview}`, `preview` what it says it would change or null; `arguments`, what the call gives, which may be edited; the
+  `origin` of a change the call does not give (`default`, `page`, `replaceable` when the screen may set another than the
+  page's, `screen`, `defaultOrScreen`, `maybeScreen`, and `pageOnly` for a parameter of the page alone); and for one of a document `document`:
   `{title, field, id, readers, outside: ["…"], unknown, once}`, `once` when approving it is for this call alone.
 - **The question card**: `{questionId, runId, toolCallId, text, options: [{label, recommended}], multi, fields: [{name,
   label, type, required?, options?, search?}], freeText, kind (ask|budget), status, createdDate, expiresAt}`. A budget
@@ -2227,7 +2242,9 @@ whose tool policy pins a dev tool (the seeded `dev` agent, Dev Assist), and the 
 and its `trace` action follows an artifact's HEMP links to the designs and activities it was built for or to the code
 built for a design, from an exact id only), `propose_edit` (WRITE), `preview` (READ, lazy; a
 page's pictures in light, dark and at 390 px, [Dev-AIDE](../tools/Dev-AIDE.md#dev-assist)), `try_service` (the sim; a real run is an approval), `run_specs` (lazy, pinned; a component's
-regression specs, server and client ones, in a scratch database, [Dev-AIDE](../tools/Dev-AIDE.md#dev-assist)), `vcs` (lazy)
+regression specs, server and client ones, on the conversation's worktree in a container with a scratch database; with no
+container a worktree with changes is a WRITE approval of target `specs of <component> on this machine`, whose arguments
+hold the hash of the worktree's files; what it printed is untrusted data, [Dev-AIDE](../tools/Dev-AIDE.md#dev-assist)), `vcs` (lazy)
 and `hosting` (lazy; a connected group server's merge requests, threads, checks, job logs and issues, the server's text
 as untrusted data; a merge request, comment or reply is an EXTERNAL approval; never an approve, merge, re-run, resolve
 or signature; [Dev-AIDE](../tools/Dev-AIDE.md#group-servers)) and `terminal` (lazy, also over MCP; the user's command lines and

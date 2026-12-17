@@ -113,6 +113,19 @@ pub struct Change {
     pub origin: String,
 }
 
+impl Change {
+    /// A card's line of it: `Status: Open → Closed`. Of a proposal of several lines, as what a file changes, the first with
+    /// how many more there are.
+    pub fn line(&self) -> String {
+        let shown = |value: &str| match value.split_once('\n') {
+            Some((first, rest)) => format!("{first} (… {} more lines, in the web app)", rest.lines().count()),
+            None if value.is_empty() => "(empty)".to_string(),
+            None => value.to_string(),
+        };
+        format!("{}: {} → {}", self.label, shown(&self.current), shown(&self.proposed))
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Approval {
     pub approval_id: String,

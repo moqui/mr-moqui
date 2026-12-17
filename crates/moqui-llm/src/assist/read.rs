@@ -811,7 +811,9 @@ pub(super) fn conversation(caller: &Caller, params: &Params) -> Answer {
                     compact["stays"] = json!(true);
                 }
                 let call = text_of(approval_row, "toolCallId").and_then(|id| calls.get(&id));
-                if let Some(state) = call.and_then(crate::tools::screen_tool::take_back_state) {
+                let view_status = ApprovalView::of(approval_row).status;
+                if let Some(state) = call.and_then(|call| crate::tools::screen_tool::take_back_state(call, view_status))
+                {
                     compact["takeBack"] = json!(state);
                 }
                 decided.insert(id, compact);

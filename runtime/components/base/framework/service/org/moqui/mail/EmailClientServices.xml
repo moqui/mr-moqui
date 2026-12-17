@@ -2019,11 +2019,19 @@ along with this software (see the LICENSE.md file). If not, see
             }
             // what the server's own verdict says of a received message's From (SEC-MAIL-10), so the reader loads remote
             // images for a forged own address or trusted sender no more than for a stranger: 'own' for a message of
-            // the account (a draft, one sent), 'pass' for DMARC passing for the From domain in an Authentication-Results
-            // of this server's authserv-id (smtp-server@authserv-id; none trusted when it is empty) on mail its listener
-            // delivered, 'fail' for any dmarc=fail, else null
+            // the account (a draft, one sent), else ec.mail.authVerdict's: 'pass' from the topmost Authentication-Results
+            // when it is of this server's listener's authserv-id (none trusted behind a gateway with none) on mail
+            // its listener delivered, and says DMARC passed for the From domain or DKIM for that very domain, 'fail'
+            // for a DMARC failure, else null
             const OWN_STATUSES = ['ES_DRAFT', 'ES_READY', 'ES_SCHEDULED', 'ES_SENT', 'ES_BOUNCED', 'ES_CANCELLED']
-            const authservId = String(ec.factory.getConfValue('smtp-server@authserv-id') || '').trim().toLowerCase()
+            // the id the listener writes its own field under, as delivery::listener_options reads it:
+            // smtp-server@authserv-id, else on a listener that checks mail itself (internet mode, or an edge node) its
+            // hostname (smtp-server@hostname, else the webroot's http-host, else localhost: mx::hostname)
+            const confText = (selector) => String(ec.factory.getConfValue(selector) ?? '').trim()
+            const checksItself = confText('smtp-server@internet').toLowerCase() === 'true' ||
+                    ['front', 'front_edge', 'edge'].includes(confText('instance@node-role').toLowerCase())
+            const authservId = (confText('smtp-server@authserv-id') || (checksItself ? (confText('smtp-server@hostname') ||
+                    confText('webapp-list/webapp[webroot]@http-host') || 'localhost') : '')).toLowerCase()
             // a pass is believed only for mail this server's listener delivered (an account with no incoming server):
             // a sync keeps the provider's header as it came, a field naming this server's authserv-id included
             const listenerAccounts = new Set()
@@ -2045,20 +2053,8 @@ along with this software (see the LICENSE.md file). If not, see
             }
             const fromVerdictOf = (row) => {
                 if (OWN_STATUSES.includes(row.statusId)) return 'own'
-                const fields = String(row.headersString || '').match(/^authentication-results:[^\n]*(?:\r?\n[ \t][^\n]*)*/gim) || []
-                const values = fields.map((field) => field.substring(field.indexOf(':') + 1).replace(/\s+/g, ' ').trim())
-                if (values.some((value) => /\bdmarc\s*=\s*fail\b/i.test(value))) return 'fail'
-                const fromDomain = String(row.fromAddress || '').toLowerCase().split('@').pop().trim()
-                if (!authservId || !fromDomain || !deliveredHere(row.emailAccountId)) return null
-                for (const value of values) {
-                    if (value.split(';')[0].trim().toLowerCase() !== authservId) continue
-                    for (const result of value.split(';').slice(1)) {
-                        const plain = result.replace(/\([^)]*\)/g, ' ')
-                        const domain = (plain.match(/\bheader\.from\s*=\s*"?([^\s";]+)/i) || [])[1]
-                        if (/^\s*dmarc\s*=\s*pass\b/i.test(plain) && domain && domain.toLowerCase() === fromDomain) return 'pass'
-                    }
-                }
-                return null
+                const trusted = authservId && deliveredHere(row.emailAccountId) ? [authservId] : []
+                return ec.mail.authVerdict(row.headersString || '', row.fromAddress || '', trusted)
             }
             const rows = Array.from(find.orderBy('messageDate').orderBy('emailMessageId').list())
             if (rows.length === 0) { ec.message.addError(`Email message ${wanted} not found`); return }

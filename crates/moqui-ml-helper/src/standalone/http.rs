@@ -49,6 +49,7 @@ impl Https {
         for der in roots {
             certificates.push(reqwest::Certificate::from_der(der).map_err(|error| error.to_string())?);
         }
+        // no outbound address guard (moqui_lib::http): `pull`, the operator's command, from the model catalog's hosts
         let mut builder = reqwest::blocking::Client::builder()
             .redirect(reqwest::redirect::Policy::none())
             .connect_timeout(CONNECT_TIMEOUT)

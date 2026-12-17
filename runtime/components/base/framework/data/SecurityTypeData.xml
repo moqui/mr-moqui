@@ -88,6 +88,18 @@ along with this software (see the LICENSE.md file). If not, see
     <moqui.security.UserPermission userPermissionId="EXTERNAL_USER" description="External user (no record rooms, records drive, others' presence or agents)"/>
     <moqui.security.UserPermission userPermissionId="ADMIN_PASSWORD" description="Admin Password Update"/>
     <moqui.security.UserGroupPermission userGroupPermissionId="SEED_UGP_0020" userGroupId="ADMIN" userPermissionId="ADMIN_PASSWORD" fromDate="0"/>
+    <!-- Any HTML in a wiki space (WikiSpace.allowAnyHtml Y: its pages are kept and shown as written, scripts and all; Wiki.eecas.xml,
+        WikiServices clone#WikiSpace; Big-Reviews1 2.2). Sealed (MoquiDefaultConf authz sealed-permissions), so only a holder grants
+        it; ADMIN's here. -->
+    <!-- The administrator of the hosted repositories (Big-Reviews1 2.2): a drive's and a wiki space's mirror made and its URL
+        changed (FileServices create#Drive and update#Drive, WikiServices make#WikiSpaceStorage), and, in an application's
+        screens that ask it before they call the GitServices (IronStone Projects' Code settings, Commons' Files and
+        Knowledge), a mirror made, changed and fetched and a repository collected, checked, exported and imported. Sealed
+        (MoquiDefaultConf authz sealed-permissions); ADMIN's here, an application grants it to its own group. -->
+    <moqui.security.UserPermission userPermissionId="GIT_REPOSITORY_ADMIN" description="Administer the hosted repositories: mirrors, fetch, collection, checks, export and import"/>
+    <moqui.security.UserGroupPermission userGroupPermissionId="SEED_UGP_GIT_REPOSITORY_ADMIN" userGroupId="ADMIN" userPermissionId="GIT_REPOSITORY_ADMIN" fromDate="0"/>
+    <moqui.security.UserPermission userPermissionId="WIKI_ANY_HTML" description="Wiki Any HTML (a wiki space whose pages keep any HTML)"/>
+    <moqui.security.UserGroupPermission userGroupPermissionId="SEED_UGP_WIKI_ANY_HTML" userGroupId="ADMIN" userPermissionId="WIKI_ANY_HTML" fromDate="0"/>
     <!-- Delegated administration (the org.moqui.admin services and an app's Admin screens): a view and a write permission
         per responsibility, each granted to ADMIN; an app grants them to its own groups. ADMIN_IDENTITY_GLOBAL (an
         account-wide change of an identity that works for several organizations), ADMIN_ACCESS_MANAGE (grants and

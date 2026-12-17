@@ -717,13 +717,33 @@ Its tools ([Assist, Development tools](../ai/Assist.md#development-tools)):
 - **`try_service`** runs a service in the sim, as it is saved, as a change set of yours defines it, or as files it
   names.
 - **`run_specs`** runs a component's regression specs (`test/`, not acceptance, load or agent specs; at most
-  five a call) as `moqui test <component> --spec ...` does, in a scratch database of the run's own, on the files as
-  saved, and answers each feature's result and each failure's text. A spec of `test/client/` runs as
+  five a call) as `moqui test <component> --spec ...` does, in a scratch database of the run's own, and answers each
+  feature's result and each failure's text. A spec of `test/client/` runs as
   `moqui test-client <component> --serve --spec ...` does, in a browser against a server of its own; the picture of a page
   that a feature failed on goes with the answer (four at most) and shows in the step, with what the page said beside the
-  failure. A dev instance only; one run on the server at a
-  time, stopped at five minutes or when the agent's run is, with its server, database and browser, as it is when this server
-  ends; the server's `moqui_conf__` settings are left out of the child's environment.
+  failure. A dev instance only.
+  - **What it tests** is the conversation's own tree, as its files are saved: its worktree where it has one, the main tree
+    else. The answer names it (`worktree of mr-mantle, 3 files changed`; committed on its branch or not, what differs from
+    where it left the main tree, compared by content and not by git's index), so a result is never read as another tree's. An add-on the conversation has no worktree of
+    runs as its main tree has it, and the answer says so. The specs run on the server's own `moqui`: when the tree changes
+    Rust code (`crates/`, a component's `src/`, a Cargo file) or a file built into `moqui` (the framework's `template/`,
+    `MoquiDefaultConf.xml`) the answer warns that they say nothing of it.
+  - **Where**: in [a container](#the-container-for-agents), several at once; one past the count waits, which its line
+    says. Where there is none (no engine, no image, turned off; for browser specs an image with no Chromium) the same tree is
+    put together in a folder under `runtime/tmp` and runs on this machine, one run at a time, for five minutes at most; a
+    conversation with no worktree runs the server's own tree there. The answer says where and why.
+  - **With no container a worktree's changes are asked for**, since nobody judged them and they run as the server's user:
+    the card says why there is no container, names each changed file and shows what the first twenty change (not
+    the text of one named as a secret's), and what runs is
+    those very files or nothing. Auto-approve judges it, and Plan refuses it. In a container, and with no change, it runs
+    without asking in every mode.
+  - A run in which no feature ran (none matched `feature`, or each was skipped) is no pass: the answer says that nothing was
+    tested.
+  - Over [MCP](../ai/MCP.md) a key or grant that only reads cannot call it, since a call may ask for an approval.
+  - What a run prints is the model's as untrusted text. Stop ends it with its server, database and browser, as it ends when
+    this server does; the server's `moqui_conf__` settings never reach it.
+  - Each run in which a feature ran to its end is kept for 30 days with the hash of the tree it tested (`moqui.dev.DevAideSpecRun`), but not one on
+    the server's own tree.
 - `vcs` (git reads and writes, each write an approval; a site extender's push is Publish, whose `activities` name the
   activities its commit delivers as `Activity:` lines, checked as Publish's own picker's are) and **`hosting`**: a
   connected group server's merge requests, review threads, checks, a job's log and failed tests, and an issue, as
@@ -732,10 +752,11 @@ Its tools ([Assist, Development tools](../ai/Assist.md#development-tools)):
 
 **Sessions** (a Workspace tab) makes a git **worktree** of a root for an Assist conversation, on a branch of its own
 under `runtime/worktrees`, so two sessions do not share uncommitted changes; that conversation's file and git tools work
-in it. A worktree is not loaded: its files are checked and committed there, not run live, which its banner says. When
+in it, and `run_specs` tests it. A worktree is not loaded: its files are checked and committed there, not run live, which its banner says. When
 the conversation is archived (Assist's History › Archive) or deleted, a clean worktree is removed (its branch stays) and
 one with changes is kept, with a notice; a conversation whose run is still at work keeps its worktree until a sweep job
-ends it.
+ends it. One whose directory is gone stops the conversation's dev tools, which never work in the main tree in its place:
+go on in a new conversation.
 
 **Plan** (a mode of Dev Assist, [Assist, Modes](../ai/Assist.md#modes)): it looks, tries services in the sim and runs
 specs, changes nothing, and ends with a plan you approve or send back with what to change. Approved, it does the steps,
@@ -775,8 +796,7 @@ coding-agent skill (`runtime/components/base/framework/skill/moqui-coding-agent.
 
 ### The container for agents
 
-What an agent's specs and commands run in, where Podman or Docker answers on this machine. No tool of the agent uses it yet:
-`run_specs` runs on the server's own tree.
+What an agent's specs run in (`run_specs`), where Podman or Docker answers on this machine.
 
 - **The tree.** Each run has a whole checkout of its own at `/workspace`: the files git lists (tracked, and untracked but
   not ignored) of mr-moqui and of the components it needs, with the session's worktrees in place of their main trees, and

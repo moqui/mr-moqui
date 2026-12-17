@@ -57,6 +57,16 @@ const waitFor = async (check, what) => {
     for (let i = 0; i < 100; i++) { if (check()) return; await new Promise((resolve) => setTimeout(resolve, 20)); }
     throw new Error("timed out waiting for " + what);
 };
+// Assist docked, its drawer open or shut, whatever the check before left
+const docked = async (open) => {
+    const float = floats.find("assist", "");
+    if (float) floats.close(float.id);
+    await settle();
+    if (s.open !== open) assist.toggle(false);
+    await settle();
+};
+// the heights of the thread's rows, for a failure that says which one changed
+const heights = (list) => Array.from(list.querySelectorAll("[data-assist-item]")).map((row) => Math.round(row.getBoundingClientRect().height)).join(" ");
 // whether an element is drawn inside another's box, and what is on top at its middle
 const inside = (el, box) => { const a = el.getBoundingClientRect(), b = box.getBoundingClientRect(); return a.top >= b.top - 1 && a.bottom <= b.bottom + 1; };
 const onTop = (el) => { const r = el.getBoundingClientRect(); return document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); };
@@ -76,6 +86,7 @@ test("docked: the body is in the drawer, which pushes the page; Undock is offere
 });
 
 test("Undock and Dock keep the run, the draft and the thread's scroll; Close in either place docks it shut", async () => {
+    await docked(true);
     s.draft = "a draft";
     await settle();
     const input = textarea(), list = thread();
@@ -84,6 +95,7 @@ test("Undock and Dock keep the run, the draft and the thread's scroll; Close in 
     list.scrollTop = 150;
     list.dispatchEvent(new Event("scroll"));
     assert.deepEqual(assist.threadScroll, { top: 150, pinned: false });
+    const before = heights(list);
     $("#m-assist-undock").click();
     await settle();
     assert.equal(where(), "float");
@@ -95,7 +107,7 @@ test("Undock and Dock keep the run, the draft and the thread's scroll; Close in 
     assert.equal(textarea(), input, "the same composer, not made again");
     assert.equal(thread(), list);
     assert.equal(input.value, "a draft");
-    assert.equal(list.scrollTop, 150, "the scroll put back after the move");
+    assert.equal(list.scrollTop, 150, "the scroll put back after the move; the rows were " + before + " and are " + heights(list));
     assert.equal(s.convo.activeRunId, "R1");
     assert.equal($("#m-float-body-assist #m-assist-status").textContent.trim(), "Working");
     assert.equal($("#m-assist-undock"), null, "no Undock while floated");
@@ -128,6 +140,7 @@ test("Undock and Dock keep the run, the draft and the thread's scroll; Close in 
 });
 
 test("Mod+J and the header button show and hide whichever form is current; a hidden float is still a float", async () => {
+    await docked(false);
     // docked: from the page Mod+J opens, from inside it closes; the button toggles
     $("#PageForm input").focus();
     assist.toggle(true);
@@ -161,8 +174,7 @@ test("Mod+J and the header button show and hide whichever form is current; a hid
 });
 
 test("Esc: the first gives the keys to the page in both forms, the second closes the drawer or hides the float", async () => {
-    assist.openDrawer();
-    await settle();
+    await docked(true);
     textarea().focus();
     esc(textarea());
     assert.equal(document.activeElement.id, "m-canvas");
@@ -184,6 +196,7 @@ test("Esc: the first gives the keys to the page in both forms, the second closes
 });
 
 test("reach: a floated Assist is out of it, a floated kind that says inReach is in, anything marked data-assist-self never", async () => {
+    await docked(false);
     floats.register("note", { title: "Note", inReach: true, dock() {} });
     floats.open("note", "");
     assist.undock(false);

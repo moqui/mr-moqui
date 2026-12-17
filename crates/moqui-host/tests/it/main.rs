@@ -154,6 +154,8 @@ mod sim_steps;
 #[cfg(feature = "sip")]
 mod sip;
 mod smtp;
+#[cfg(feature = "devtools")]
+mod spec_runs;
 mod ssh;
 mod sso;
 mod system_sync;

@@ -250,6 +250,18 @@ fn document_fault(
             "a tool that only reads (authz-action view) has no document to change".to_string(),
         ));
     }
+    // a leave once for the document is no leave to delete
+    if tool.authz_action() == "delete" {
+        return Some(Fault::Is(
+            "a tool that deletes (authz-action delete) asks each time, so it has no document".to_string(),
+        ));
+    }
+    if tool.readers.is_none() {
+        return Some(Fault::Is(format!(
+            "its document {document} has no readers, the service that tells who sees it, so nobody could be told what they \
+             allow"
+        )));
+    }
     if set_by_screen.contains(document) {
         return Some(Fault::Is(set_document(document)));
     }

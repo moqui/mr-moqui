@@ -45,6 +45,28 @@ fn a_flow_denied_the_private_network_sends_nothing_to_an_internal_address() {
     }
 }
 
+/// A flow allowed the private network still sends nothing to a link-local or cloud metadata address (Big-Reviews1
+/// R:A4), as `RestClient::deny_link_local_addresses` refuses for any configured endpoint.
+#[test]
+fn a_flow_allowed_the_private_network_sends_nothing_to_a_link_local_address() {
+    let transport = super::ReqwestTransport::new(false).unwrap();
+    for url in [
+        "http://169.254.169.254/latest/meta-data/",
+        "https://[fd00:ec2::254]/.well-known/openid-configuration",
+    ] {
+        let request = http::Request::get(url).body(bytes::Bytes::new()).unwrap();
+        let transport = transport.clone();
+        let err = crate::edge::block_on(async move {
+            tokio::time::timeout(std::time::Duration::from_secs(5), transport.send(request))
+                .await
+                .unwrap_or_else(|_| Err("no answer in 5 seconds: a connection was tried".to_string()))
+        })
+        .unwrap()
+        .unwrap_err();
+        assert!(err.contains("link-local"), "{url}: {err}");
+    }
+}
+
 fn username(kind: FlowKind, client_type: &str, claims: serde_json::Value) -> Option<String> {
     let flow = FlowConfig {
         auth_flow_id: "F".to_string(),

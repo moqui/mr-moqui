@@ -117,21 +117,27 @@ spec({
             }
         })
         ec.user.internalLoginUser(USERNAME)
-        // the author's dashboard, with the variable the mount fixes, shared with ADMIN for Tools' render
-        sys(() =>
+        // the author's dashboard, with the variable the mount fixes, shared with ADMIN for Tools' render: the author may not
+        // name ADMIN (a save with authorization off asks their own grant too), so the row is given it
+        sys(() => {
             call("org.moqui.report.ReportServices.save#Definition", {
                 definition: {
                     id: boardId,
                     type: "dashboard",
                     title: "Mount board",
-                    userGroupId: "ADMIN",
                     body: {
                         variables: [{name: "region", kind: "textbox"}],
                         panels: {note: {title: "Note", visualization: "text", text: "Mounted"}}
                     }
                 }
             })
-        )
+            ec.entity
+                .find("moqui.report.ReportDefinition")
+                .condition("definitionId", boardId)
+                .one()
+                .set("userGroupId", "ADMIN")
+                .update()
+        })
     },
     cleanupSpec() {
         ec.message.clearErrors()

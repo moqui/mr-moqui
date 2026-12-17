@@ -143,6 +143,17 @@ fn fixture(name: &str) -> Fixture {
                 <actions><script>return {ran: partyId}</script></actions></agent-tool>
             <widgets><label text="child"/></widgets></screen>"#,
     );
+    // what the screen sets of a write's parameters from the page: by a set, by a script that names it, and by one that does not
+    write(
+        "screen/Root/Sets.xml",
+        r#"<screen><always-actions><set field="orgId" from="org || 'ACTIVE'"/><script>
+                if (ec.context.get('mode')) modeId = ec.context.get('mode')
+                if (ec.context.get('kind')) ec.context.put('kind' + 'Id', ec.context.get('kind'))</script></always-actions>
+            <agent-tool name="note"><in-parameters><parameter name="note"/><parameter name="orgId"/><parameter name="modeId" default-value="plain"/>
+                    <parameter name="kindId"/></in-parameters><preview><script>return note</script></preview>
+                <actions><script>return {orgId, modeId, kindId}</script></actions></agent-tool>
+            <widgets><label text="sets"/></widgets></screen>"#,
+    );
     write(
         "screen/Root/Fields.xml",
         r#"<screen><always-actions><script>
@@ -307,6 +318,7 @@ impl Fixture {
             tool,
             page: &map(page),
             arguments: &map(arguments),
+            screen_values: None,
             origin: RenderOrigin::Internal,
         })
     }
@@ -768,6 +780,54 @@ fn includes_take_from_each_other_and_are_read_again_once_fixed() {
         assert!(def.proposed, "what it includes is proposed text");
         assert_eq!(names(&def), ["t_A"]);
         assert!(def.agent_tool_errors.is_empty());
+    });
+}
+
+/// What the screen sets of a write is told by its preview, which the run is held to; a value set under a name that the
+/// always-actions do not say is refused.
+#[test]
+fn a_write_is_held_to_what_the_screen_was_shown_to_set() {
+    let fixture = fixture("sets");
+    fixture.grant("DRAW", "drawer", "component://agenttools/.*", "AUTHZA_ALL");
+    fixture.as_user("drawer", |fixture| {
+        let factory = &fixture.world.factory;
+        let names = |set: &std::collections::BTreeSet<String>| set.iter().cloned().collect::<Vec<_>>();
+        let page = json!({"org": "VICTIM"});
+        let shown = fixture.with_call("/Sets", "note", &page, &json!({"note": "N"}), |call| {
+            let checked = agent_tools::check(factory, call).unwrap();
+            assert_eq!(names(&checked.by_screen), ["orgId"]);
+            assert_eq!(names(&checked.may_set), ["modeId"], "a script names it");
+            let shown = agent_tools::preview(factory, call).unwrap().unwrap().parameters;
+            assert_eq!(shown["orgId"], Value::string("VICTIM"));
+            shown
+        });
+        let held = |page: Json| {
+            fixture.with_call("/Sets", "note", &page, &json!({"note": "N"}), |call| {
+                let call = ToolCall {
+                    screen_values: Some(&shown),
+                    ..call.clone()
+                };
+                agent_tools::run(factory, &call).map(|answer| to_json(&answer.value))
+            })
+        };
+        assert_eq!(held(page).unwrap()["orgId"], "VICTIM");
+        for (page, part) in [
+            (json!({"org": "OTHER"}), "sets orgId to another value than the user"),
+            (
+                json!({"org": "VICTIM", "mode": "loud"}),
+                "sets modeId to another value than the user",
+            ),
+        ] {
+            let refused = held(page).unwrap_err();
+            assert!(refused.message().contains(part), "{refused:?}");
+        }
+        let unsaid = fixture
+            .run("/Sets", "note", &json!({"kind": "odd"}), &json!({}))
+            .unwrap_err();
+        assert!(
+            unsaid.message().contains("sets kindId, which") && !unsaid.message().contains("odd"),
+            "{unsaid:?}"
+        );
     });
 }
 

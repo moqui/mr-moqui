@@ -1085,7 +1085,7 @@ fn store_hosted_root(
     }
     row.create_or_update(&context.facade)?;
     // the id the roots give it, which a directory root of the same name would have made unique
-    let listed = roots::roots(&context.factory, &context.settings, Some(&context.facade));
+    let listed = roots::roots(&context.factory, &context.settings, Some(&context.facade))?;
     let id = listed
         .iter()
         .find(|root| root.hosted_branch.is_some() && root.path == Path::new(&location))

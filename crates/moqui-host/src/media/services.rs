@@ -519,7 +519,12 @@ fn check_media_readiness(parameters: &Parameters, _facade: &EntityFacade) -> Out
         )));
     }
     if !moqui_core::user::has_permission("ADMIN_OVERVIEW_VIEW").unwrap_or(false) {
-        return Err(LibError::new("PERMISSION_DENIED: ADMIN_OVERVIEW_VIEW is required"));
+        // a refusal of the caller (403), not a fault; Readiness.js reads its reason code
+        return Err(moqui_core::context::Error::of_kind(
+            moqui_core::context::ErrorKind::Unauthorized,
+            "PERMISSION_DENIED: ADMIN_OVERVIEW_VIEW is required",
+        )
+        .into());
     }
     let status = super::status(&*factory()?, true);
     let (state, reason, message) = readiness_of(&status);

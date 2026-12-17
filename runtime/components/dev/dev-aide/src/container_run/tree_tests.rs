@@ -48,7 +48,7 @@ pub(crate) fn git_in(dir: &Path, args: &[&str]) -> String {
     String::from_utf8_lossy(&out.stdout).into_owned()
 }
 
-fn git() -> Git {
+pub(crate) fn git() -> Git {
     Git {
         command: "git".into(),
         read_timeout: Duration::from_secs(30),
@@ -68,7 +68,7 @@ impl Scratch {
         Self(std::fs::canonicalize(dir).unwrap())
     }
 
-    fn write(&self, path: &str, text: &str) {
+    pub(crate) fn write(&self, path: &str, text: &str) {
         let path = self.0.join(path);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(path, text).unwrap();
@@ -77,7 +77,8 @@ impl Scratch {
 
 impl Drop for Scratch {
     fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
+        // one that a test shut goes too
+        remove_folder(&self.0);
     }
 }
 
@@ -87,11 +88,11 @@ fn commit(dir: &Path) {
     git_in(dir, &["commit", "-q", "-m", "Start"]);
 }
 
-const ADDON: &str = "runtime/components/addon";
+pub(crate) const ADDON: &str = "runtime/components/addon";
 
 /// A small checkout: the framework's repository with a component of its own, and two add-ons in repositories of their own,
 /// `shop` (which needs `stock`) and `stock`, beside `other`; and what a live one has that git ignores.
-fn checkout(scratch: &Scratch) -> Checkout {
+pub(crate) fn checkout(scratch: &Scratch) -> Checkout {
     scratch.write(
         "app/.gitignore",
         "/target\n/runtime/.env\n/runtime/db\n/runtime/cert\n/runtime/components/addon/*\n/runtime/worktrees\n\
@@ -394,6 +395,9 @@ fn a_folders_size_counts_what_is_in_it() {
     use std::os::unix::fs::PermissionsExt;
     std::fs::set_permissions(run.join("empty"), std::fs::Permissions::from_mode(0o311)).unwrap();
     assert_eq!(size(), Size::Unknown);
+    let dir = scratch.0.clone();
+    drop(scratch);
+    assert!(!dir.exists(), "with the folder that is shut");
 }
 
 /// Folders nested as deep as a run can make them in a moment take no stack and no more descriptors than one does: they are
@@ -485,6 +489,15 @@ fn a_secrets_name_is_known() {
         "secrets.json",
         "credentials.toml",
         "tls/server.key",
+        "id_ed25519_work",
+        "keys/id_rsa-old",
+        "credentials-prod.json",
+        "aws_credentials",
+        "client-secret.json",
+        ".secrets.yml",
+        ".env-prod",
+        ".env_prod",
+        "prod.env",
     ] {
         assert!(secret_name(name), "{name}");
     }
@@ -497,6 +510,11 @@ fn a_secrets_name_is_known() {
         "secrets.rs",
         "id_rsa_test.js",
         "environment/a.js",
+        ".environment",
+        "id_ed25519_work.pub",
+        "credentials-prod.md",
+        "secretsanta.json",
+        "grid_rsa.json",
     ] {
         assert!(!secret_name(name), "{name}");
     }

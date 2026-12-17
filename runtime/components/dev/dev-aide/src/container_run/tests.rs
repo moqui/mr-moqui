@@ -20,8 +20,8 @@ use moqui_git::ci::driver::docker::{start_local, Hardening, LocalRun};
 use moqui_lib::docker::fake::FakeEngine;
 
 use super::{
-    copies_dir, engine_for, engine_sockets, find_container, follow, followed, labels, lock, set_phase, sweep, Bounds,
-    End, Engine, Followed, Line, LocalEngine, NoRoom, Phase, Writes, LABEL_CONVERSATION,
+    copies_dir, engine_for, engine_sockets, find_container, follow, followed, labels, lock, sweep, Bounds, End, Engine,
+    Followed, Line, LocalEngine, NoRoom, Phase, Writes, LABEL_CONVERSATION,
 };
 
 /// A fake engine as one of this machine's.
@@ -125,7 +125,7 @@ fn a_followed_run_is_held_to_its_time_and_its_folder() {
         timeout: Duration::from_millis(1),
         writes: None,
     };
-    assert_eq!(follow(&host, &id, "follow-1", &bounds, &|| false, None), End::TimedOut);
+    assert_eq!(follow(&host, &id, "follow-1", &bounds, &|| false), End::TimedOut);
     assert_eq!(host.inspect(&id).unwrap().unwrap().status, "exited");
     // the folder grows while it runs
     let id = start("follow-2");
@@ -138,7 +138,7 @@ fn a_followed_run_is_held_to_its_time_and_its_folder() {
         }),
     };
     assert_eq!(
-        follow(&host, &id, "follow-2", &bounds, &|| false, None),
+        follow(&host, &id, "follow-2", &bounds, &|| false),
         End::NoRoom(NoRoom::Past)
     );
     assert_eq!(host.inspect(&id).unwrap().unwrap().status, "exited");
@@ -147,30 +147,24 @@ fn a_followed_run_is_held_to_its_time_and_its_folder() {
         timeout: hour,
         writes: None,
     };
-    assert_eq!(follow(&host, &id, "follow-3", &bounds, &|| true, None), End::Cancelled);
+    assert_eq!(follow(&host, &id, "follow-3", &bounds, &|| true), End::Cancelled);
     assert_eq!(host.inspect(&id).unwrap().unwrap().status, "exited", "stopped by it");
     // an engine that does not answer keeps neither Stop nor the time waiting
     let id = start("follow-slow");
     engine.slow(Duration::from_secs(20));
     let began = std::time::Instant::now();
     let soon = || began.elapsed() > Duration::from_millis(400);
-    assert_eq!(follow(&host, &id, "follow-slow", &bounds, &soon, None), End::Cancelled);
+    assert_eq!(follow(&host, &id, "follow-slow", &bounds, &soon), End::Cancelled);
     let short = Bounds {
         timeout: Duration::from_millis(400),
         writes: None,
     };
-    assert_eq!(
-        follow(&host, &id, "follow-slow", &short, &|| false, None),
-        End::TimedOut
-    );
+    assert_eq!(follow(&host, &id, "follow-slow", &short, &|| false), End::TimedOut);
     assert!(began.elapsed() < Duration::from_secs(5), "{:?}", began.elapsed());
     engine.slow(Duration::ZERO);
     engine.every_run_ends(3, "");
     let id = start("follow-4");
-    assert_eq!(
-        follow(&host, &id, "follow-4", &bounds, &|| false, None),
-        End::Exited(Some(3))
-    );
+    assert_eq!(follow(&host, &id, "follow-4", &bounds, &|| false), End::Exited(Some(3)));
 }
 
 /// Runs past the count wait, are told how many are before them, and have their turn in the order they came; one that is
@@ -265,18 +259,9 @@ fn the_sweep_removes_what_nobody_follows_and_nothing_else() {
     lock(followed()).remove("sweep-followed");
 }
 
-/// Stopping a conversation stops its runs alone; a run is found on the engine that has it.
+/// A run is found on the engine that has it.
 #[test]
-fn a_conversations_runs_are_stopped_together() {
-    follows("stop-1", Some("stop-conversation"));
-    follows("stop-2", Some("another"));
-    super::stop_conversation("stop-conversation");
-    assert!(super::cancelled("stop-1") && !super::cancelled("stop-2"));
-    assert!(set_phase("stop-1", Phase::Ended) && !set_phase("stop-2", Phase::Ended));
-    let mut runs = lock(followed());
-    runs.remove("stop-1");
-    runs.remove("stop-2");
-    drop(runs);
+fn a_run_is_found_on_the_engine_that_has_it() {
     let (podman, docker) = (FakeEngine::podman(), FakeEngine::docker());
     start_local(
         &docker.host(),
@@ -353,6 +338,13 @@ fn a_folder_is_deleted_only_once_its_container_ended() {
     super::sweep_folders(&scratch.0, &[]);
     super::sweep_folders(&scratch.0, &[local(&engine, Engine::Docker)]);
     assert!(dir.exists(), "its container runs, or its engine does not say");
+    // a mark that cannot be read is not the same as none
+    let mark = super::mark_of(&dir);
+    let written = std::fs::read(&mark).unwrap();
+    std::fs::write(&mark, [0xff, 0xfe]).unwrap();
+    super::sweep_folders(&scratch.0, &[local(&engine, Engine::Docker)]);
+    assert!(dir.exists(), "which container writes it is not known");
+    std::fs::write(&mark, written).unwrap();
     host.remove(&id).unwrap();
     super::sweep_folders(&scratch.0, &[local(&engine, Engine::Docker)]);
     assert_eq!(std::fs::read_dir(&scratch.0).unwrap().count(), 0, "with its mark");
