@@ -691,6 +691,12 @@ From [Assist-Upgrades](archive/Assist-Upgrades.md), checked against the code on 
   whoever changed it, so a viewer in another zone also sees the original day (about ten places read or write the key); a
   monthly rule moved over a week's or a month's edge shifts wrongly. Of J6 itself: Assist cannot make an event with a
   page of description and many people from outside, as the card would pass its size; the refusal says so.
+- **A clean build as proof**, a button on the landing card: the server builds `moqui` from the worktree itself, in a fresh slot
+  that no agent command used, and runs the specs on it (some 6 minutes, and 17 GB for a while). Specs on a `moqui` that the agent
+  built prove less, as its commands could change it, and the card says so. Later is fine (the user, 2026-12-17).
+- **Sheets calculated in a process of their own.** Assist's edits are tried in a child process with limits, but an open
+  sheet is calculated in the server, under its room's lock, so a person's slow formula holds up everyone in that sheet. Limits
+  inside the server were tried and taken out: ordinary sheets lost their values.
 - **The search index logs an error** for a note or board that was deleted before it was indexed ("not a file"). It is no
   error then.
 
@@ -700,8 +706,10 @@ From [Assist-Upgrades](archive/Assist-Upgrades.md), checked against the code on 
 | --- | --- | --- | --- |
 | 2026-12-17 | `boards.agent.js`, two tasks, three runs each | Sonnet 5.5 | 6 of 6, 5 to 7 s and about 0.012 USD a run |
 | 2026-12-17 | the same | `qwen4-iq3`, no reasoning | 6 of 6, 3 to 5 s a run once loaded |
+| 2026-12-17 | `calendar.agent.js` (mr-boss), a free hour for three people, three runs | Sonnet 5.5 | 3 of 3, 4 to 5 s and about 0.016 USD a run |
+| 2026-12-17 | the same | `qwen4-iq3`, no reasoning | 3 of 3, 3 s a run once loaded |
 
-Paid in all so far: about 0.22 USD of the 100 agreed.
+Paid in all so far: about 0.27 USD of the 100 agreed.
 
 ## Build order
 
