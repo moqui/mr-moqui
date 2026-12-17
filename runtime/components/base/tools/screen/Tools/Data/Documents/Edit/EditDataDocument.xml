@@ -139,7 +139,7 @@ along with this software (see the LICENSE.md file). If not, see
         </box-toolbar><box-body-nopad>
             <form-list name="LinkList" list="conditionList" transition="updateDataDocumentLink">
                 <entity-find entity-name="moqui.entity.document.DataDocumentLink">
-                    <econdition field-name="dataDocumentId"/><order-by field-name="fieldNameAlias"/></entity-find>
+                    <econdition field-name="dataDocumentId"/><order-by field-name="linkSeqId"/></entity-find>
 
                 <field name="dataDocumentId"><default-field><hidden/></default-field></field>
                 <field name="linkSeqId"><default-field><hidden/></default-field></field>
