@@ -681,7 +681,10 @@ fn project(factory: &ExecutionContextFactory, facade: &EntityFacade, state: &mut
     Ok(())
 }
 
-/// The outbox rows of a config's `run.state` events after `cursor`. Out: the new cursor, or `None` when the config is
+/// The stored events a notification is made of: the states of a task, and its workers' that wait for its owner.
+const PUSHED: [&str; 3] = ["run.state", "worker.waiting", "worker.ended"];
+
+/// The outbox rows of a config's [`PUSHED`] events after `cursor`. Out: the new cursor, or `None` when the config is
 /// gone.
 fn project_config(
     factory: &ExecutionContextFactory,
@@ -702,7 +705,7 @@ fn project_config(
     let events = facade
         .find(RUN_EVENT)?
         .eq("agentRunId", Value::string(task.id()))
-        .eq("eventType", Value::string("run.state"))
+        .condition(Condition::is_in("eventType", PUSHED.map(Value::string).to_vec()))
         .condition(Condition::greater("eventSeq", Value::I64(cursor)))
         .order_by("eventSeq", false)
         .limit(PROJECT_PAGE)

@@ -566,6 +566,21 @@ fn an_empty_reply_is_nudged_once_and_an_overflow_goes_to_the_compaction_hook() {
         .all(|body| body["system"] == sent[0]["system"] && body["tools"] == sent[0]["tools"]));
 }
 
+/// Wait until the run streamed `text`, which comes in pieces.
+fn streams(bed: &Bed, run_id: &str, text: &str) {
+    let (hub, deadline) = (engine(&bed.factory).hub(), Instant::now() + WAIT);
+    let (mut cursor, mut streamed) = (None, String::new());
+    while streamed != text {
+        assert!(Instant::now() < deadline, "it streams {streamed:?}");
+        for event in hub.wait(run_id, cursor, Duration::from_millis(100)) {
+            cursor = Some(event.index);
+            if event.event_type == "text.delta" {
+                streamed.push_str(event.payload["text"].as_str().unwrap_or_default());
+            }
+        }
+    }
+}
+
 #[test]
 fn a_cancel_mid_stream_stops_the_run_and_keeps_the_partial_answer() {
     let bed = bed("cancel");
@@ -580,7 +595,7 @@ fn a_cancel_mid_stream_stops_the_run_and_keeps_the_partial_answer() {
         ])],
     );
     let started = start_run(&bed.factory, &request("Talk slowly")).unwrap();
-    std::thread::sleep(Duration::from_millis(400));
+    streams(&bed, &started.run_id, "Partial answer");
     let asked = Instant::now();
     cancel_run(&bed.factory, &started.run_id, Some(USER)).unwrap();
     assert_eq!(
@@ -607,7 +622,7 @@ fn a_cancel_from_another_node_reaches_the_run_through_the_lease_renewal() {
         ])],
     );
     let started = start_run(&bed.factory, &request("Take your time")).unwrap();
-    std::thread::sleep(Duration::from_millis(400));
+    streams(&bed, &started.run_id, "Working on it");
     // another node sets the flag in the database; this node's token knows nothing yet
     bed.facade
         .find(RUN)
@@ -1723,6 +1738,14 @@ fn an_event_wakes_only_its_own_runs_followers_and_they_read_only_what_is_new() {
     }
     let end_of = |run_id: &str| hub.wait(run_id, None, Duration::ZERO).last().map(|event| event.index);
     let before = hub.stats();
+    // each read of a ring, and each wait as it begins, takes the hub's lock once
+    let taken = |times: u64| {
+        let deadline = Instant::now() + WAIT;
+        while hub.stats().locks - before.locks < times {
+            assert!(Instant::now() < deadline, "the waiters do not come");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    };
     let waiters: Vec<_> = quiet
         .iter()
         .map(|run_id| {
@@ -1730,6 +1753,7 @@ fn an_event_wakes_only_its_own_runs_followers_and_they_read_only_what_is_new() {
             std::thread::spawn(move || hub.wait(&run_id, cursor, Duration::from_millis(600)).len())
         })
         .collect();
+    taken(2 * 40);
     let follower = {
         let (hub, cursor) = (Arc::clone(&hub), end_of("run-busy"));
         std::thread::spawn(move || {
@@ -1744,7 +1768,7 @@ fn an_event_wakes_only_its_own_runs_followers_and_they_read_only_what_is_new() {
             got
         })
     };
-    std::thread::sleep(Duration::from_millis(50));
+    taken(2 * 40 + 2);
     let after_reads = hub.stats();
     for n in 0..100 {
         hub.push_live("run-busy", "text.delta", json!({"n": n}));

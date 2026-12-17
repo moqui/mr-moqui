@@ -215,11 +215,26 @@ fn transfer_reads_count_in_the_content_pool() {
     assert_eq!((transactional.pool.max, transactional.pool.reserve), (90, 8));
     assert_eq!((content.pool.max, content.pool.reserve), (90, 8));
     assert_eq!(caps(&text), (16, 22));
+    // the dev conf changes none of them
+    let dev = MNode::parse_file(framework_dir().join("../../../conf/MoquiDevConf.xml")).unwrap();
+    let merged = MNode::parse_text("moqui-conf", &text).unwrap();
+    crate::context::merge_conf(&merged, &dev);
+    for (group, shipped) in [("transactional", &transactional), ("content", &content)] {
+        let pool = crate::entity::datasource::datasource_conf(&merged, group).unwrap().pool;
+        assert_eq!(
+            (pool.max, pool.reserve),
+            (shipped.pool.max, shipped.pool.reserve),
+            "{group}"
+        );
+    }
+    assert_eq!(caps(&merged.write_string()), (16, 22));
     // (16 + 22) * 2 + 1 + 4 = 81 of 82: a content database of its own fits all 4 reads
     factory.set_entity(two_groups(transactional.pool.clone(), content.pool.clone()));
     check_serve_caps(factory).unwrap();
     assert_eq!(super::transfer_readers(factory), 4);
     assert_eq!(super::spare_connections(factory), Some(2));
+    // an agent worker takes a connection only between its model's answers: 82 less 38 first ones, 4 reads and 1
+    assert_eq!(super::agent_room(factory), Some(39));
     // and so does content sharing the transactional pool
     factory.set_entity(facade(transactional.pool));
     check_serve_caps(factory).unwrap();

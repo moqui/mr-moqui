@@ -20,6 +20,9 @@
 //! at the conversation and can end it (the drawer and the terminal), never for a tool that deletes, and it is looked up in [`super::request`] after the
 //! mode, so Plan refuses the change whatever was allowed.
 //!
+//! A worker is given none: its conversation is not one its user sits at, and the list of what they allowed is not seen
+//! there, so each change of a worker's asks.
+//!
 //! It ends when the user ends it ([`end`]) or the conversation is archived. It does not cover a change made when someone
 //! outside sees the document who did not when the user was last asked, or when that cannot be told ([`super::audience`]):
 //! the user is asked again, and their answer renews it for those who see it then.
@@ -65,8 +68,8 @@ impl DocumentAsk {
 }
 
 /// Whether the run of `ctx` may be given leave for a document it changes by a write of `class`: where the user sits at its
-/// conversation, by the surface its row names ([`mode::attended`]), and never for what deletes. A row that cannot be read
-/// gives none.
+/// conversation, by the surface its row names ([`mode::attended`]), never for what deletes, and never in a worker's
+/// conversation. A row that cannot be read gives none.
 pub(super) fn may_give(ctx: &TurnContext<'_>, facade: &EntityFacade, class: Classification) -> bool {
     let Some(run) = ctx
         .run
@@ -87,6 +90,7 @@ pub(super) fn may_give(ctx: &TurnContext<'_>, facade: &EntityFacade, class: Clas
             None
         })
         .is_some_and(|row| mode::attended(&row))
+        && quietly(|| run::model::manager_of(facade, &run.conversation_id)).is_ok_and(|manager| manager.is_none())
 }
 
 fn open(facade: &EntityFacade, conversation_id: &str, user_id: &str) -> Result<Vec<EntityValue>, Error> {

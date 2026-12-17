@@ -102,11 +102,12 @@ forwarded. Class: R read, W write, D destructive, X external.
 | Tool | Inputs | Class | Service |
 |---|---|---|---|
 | `orchestrator_capabilities` | `environmentId`, `search?` | R | `get#OrchestratorCapabilities` |
-| `delegate_task` | `task`, `target?` {`providerInstanceId?`, `driverKind?`, `model?`, `options?`, `environmentId?`, `projectId?`} (object or JSON string), `title?`, `role?`, `isolation?` (shared default, worktree), `mode?` (async default, wait), `timeoutMs?` (wait only, max 45 s), `clientRequestId?`, `runtimeMode?`, `interactionMode?` | W | `request#DelegatedTask` |
-| `task_status` | `taskId` | R | `get#DelegatedTask` |
-| `task_cancel` | `taskId`, `reason?`, `clientRequestId?` | W | `cancel#DelegatedTask` |
+| `delegate_task` | `agent`, `title`, `task`, `mode?` (async default, wait) | W, a read in Plan for a worker that only reads | native: `crates/moqui-llm/src/tools/tasks.rs` |
+| `task_status` | `task?` (an id; all of them without it) | R | native |
+| `task_wait` | `task?`, `until?` (all default, any) | R | native |
+| `task_send` | `task`, `message` | W | native |
+| `task_cancel` | `task` | W | native |
 | `code_workflow_stop` | `environmentId`, stop-workflow fields | W | `stop#Workflow` |
-| `code_background_wait` | `taskIds`, `waiting?` | R | `wait#BackgroundWork` |
 | `create_threads` | `threads[]` (1-20) of {`prompt`, `title`, `target`, `runtimeMode`, `interactionMode`}, `clientRequestId?`; local only | W | `create#Threads` |
 | `code_thread_list` | `environmentId`, `projectId`, `allProjects?`, `statuses?`, `titleContains?`, `settled?`, `snoozed?`, `includeSubagents?`, `cursor?`, `limit?` | R | `find#Threads` |
 | `code_thread_read` | `environmentId`, `threadId`, `itemId?`, `textOffset?`, `view?` (messages, activity), `afterPosition?`, `beforePosition?`, `limit?`, `runLimit?`, `maxCharsPerItem?` | R | `read#Thread` |
@@ -122,6 +123,20 @@ forwarded. Class: R read, W write, D destructive, X external.
 | `code_environment_links` | none | R | `find#EnvironmentLinks` |
 | `code_environment_link` | `environmentId?`, `url?`, `hint?`, `reason?`, `requestedAccess?`, `clientRequestId?` | X | `request#EnvironmentLink` (opens a card; the user pairs) |
 | `code_environment_unlink` | `environmentId` | D | `delete#EnvironmentLink` |
+
+The five task tools are the native engine's, built ([Assist, Workers](../../docs/ai/Assist.md#workers)), and one set for
+both plans (decision E15 of [Assist-Upgrades2](../Assist-Upgrades2.md#decisions), 2026-12-16). They differ from T3's on
+purpose:
+
+- `agent` takes the place of `target`, `role` and the modes: an agent's definition has its model, its tools and its
+  modes, and which agents may be named is an administrator's list (`allowedWorkers`). A harness as a worker is such an
+  agent.
+- `task_wait` takes the place of `code_background_wait` and of `timeoutMs`: a native manager that waits is paused, with no
+  thread held and no limit of time, and what ended comes to it by itself. Over MCP, where a call cannot pause, a wait
+  answers after at most 45 s and is called again.
+- `task_send` is `code_thread_send` for a task: it starts the task again when it had ended.
+- `clientRequestId` is not needed natively: a call made again is known by its own id. Over MCP it stays an argument.
+- `isolation`, with the paths a task may change, comes with writing workers (H there).
 
 ### 2.2 Thread control
 

@@ -42,6 +42,8 @@ enum Does {
     None(#[allow(dead_code)] &'static str),
 }
 
+/// What a manager does with its workers, which an agent without any has no tool for.
+const WORKERS: &str = "giving work asks nothing and is not judged: each act of the worker's asks or is judged by itself";
 const IN_RULES: &str = "a row of some_acts_always_ask";
 
 fn table() -> Vec<(&'static str, Does)> {
@@ -112,6 +114,11 @@ fn table() -> Vec<(&'static str, Does)> {
                 ],
             ),
         ),
+        ("delegate_task", Does::None(WORKERS)),
+        ("task_cancel", Does::None(WORKERS)),
+        ("task_send", Does::None(WORKERS)),
+        ("task_status", reads()),
+        ("task_wait", reads()),
         ("save_skill", Does::None(IN_RULES)),
         (
             "set_field",

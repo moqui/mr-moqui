@@ -39,7 +39,7 @@ const SEARCH_TEXT_CHARS: usize = 16_000;
 /// A feedback note is cut here.
 const NOTE_CHARS: usize = 2000;
 
-fn decide_error(error: DecideError, what: &str, id: &str) -> DrawerError {
+pub(super) fn decide_error(error: DecideError, what: &str, id: &str) -> DrawerError {
     match error {
         DecideError::NotFound => DrawerError::not_found(what, id),
         DecideError::Refused(text) => DrawerError::conflict(text),

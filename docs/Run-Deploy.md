@@ -1224,7 +1224,13 @@ On an external Postgres the content shares the transactional database and its po
 connections, within its default `max_connections` of 100 with a few left for other clients. When
 the content shares an external transactional database, that pool holds the same 71. The embedded cluster makes room for
 both pools. Startup refuses a pool too small for the workers, and warns about one too small for the downloads' reads,
-which then read fewer at once. A cluster of servers shares the content database as it shares the
+which then read fewer at once.
+
+**The agent runs that work at once** on a server are `llm-facade/limits@max-concurrent-runs`, 8, on the shipped pools, the dev
+conf's too: a manager and its three workers, twice. A run holds no connection while its model answers, so the pools keep none for
+each; a smaller pool serves as many as leave one ordinary connection when every request, service and agent worker and every
+download read holds one (`pool-maxsize` less the reserve, less 38 and 5 with the shipped workers: 39), and the log says at the start
+when that is fewer than the conf asks for. A run past them waits in line. A cluster of servers shares the content database as it shares the
 transactional one, so it needs both external.
 
 ### Search

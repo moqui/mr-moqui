@@ -57,7 +57,7 @@ pub use dbresource::{DbResourceChild, DbResourceInfo, DbResourceStat, DbResource
 pub use derived::{generation as definition_generation, ByDefinition};
 pub use etl::{EtlLoader, EtlTransactions, EtlWriter};
 // for the tests in moqui-core that run these with a context entered
-pub use exec::statement_stats;
+pub use exec::{is_transaction_conflict, statement_stats};
 pub use facade::{
     EntityFacade, EntityFlags, EntityGroup, FieldKeySource, SimStarter, WeakEntityFacade, WriteSwitchScope,
     WriteSwitches,

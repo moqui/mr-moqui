@@ -95,9 +95,10 @@ pub struct Run {
 }
 
 impl Run {
-    /// Paused for its user; one that waits for a command, or for a page in the browser, goes on by itself.
+    /// Paused for its user; one that waits for a command, its workers, or a page in the browser, goes on by itself.
     pub fn waits_for_user(&self) -> bool {
-        is_paused(&self.state) && !matches!(self.pause_kind.as_str(), "wait" | "AgpsWait" | "page" | "AgpsPage")
+        let alone = ["wait", "AgpsWait", "page", "AgpsPage", "worker", "AgpsWorker"];
+        is_paused(&self.state) && !alone.contains(&self.pause_kind.as_str())
     }
 }
 
@@ -1081,6 +1082,7 @@ impl Thread {
                 "approval" | "AgpsApproval" => "Waiting for your approval",
                 "handoff" | "AgpsHandoff" => "Waiting for your save",
                 "wait" | "AgpsWait" => "Waiting for the command to end",
+                "worker" | "AgpsWorker" => "Waiting for its workers",
                 "page" | "AgpsPage" => "Working",
                 _ if run.state == "TASK_STATE_AUTH_REQUIRED" => "Waiting for your approval",
                 _ => "Waiting for your answer",

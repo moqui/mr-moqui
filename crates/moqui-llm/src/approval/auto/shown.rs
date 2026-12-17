@@ -56,7 +56,7 @@ const TYPED: i64 = 200;
 const MAX_OUTPUT: u32 = 4_000;
 
 /// What the agent wrote to explain or tell, in the arguments of its tools: left out of its earlier calls. `*` is all of
-/// them, and a name that ends in `*` any tool so begun. The act itself is shown whole ([`action`]).
+/// them. The act itself is shown whole ([`action`]).
 const PROSE: &[(&str, &str)] = &[
     ("propose_edit", "summary"),
     ("container", "summary"),
@@ -68,7 +68,8 @@ const PROSE: &[(&str, &str)] = &[
     ("save_skill", "*"),
     ("write_ui", "program"),
     ("write_ui", "title"),
-    ("agent__*", "*"),
+    ("delegate_task", "*"),
+    ("task_send", "message"),
 ];
 const LEFT_OUT: &str = "[the agent's own words, left out]";
 
@@ -781,11 +782,7 @@ pub(crate) fn inner(tool: &str, args: Json) -> (String, Json) {
 
 /// The arguments of `tool` in which the agent explains itself or tells another what to do ([`PROSE`]); `*` is all of them.
 fn prose_of(tool: &str) -> impl Iterator<Item = &'static str> + use<'_> {
-    let fits = move |name: &str| {
-        name.strip_suffix('*')
-            .map_or(name == tool, |start| tool.starts_with(start))
-    };
-    PROSE.iter().filter(move |(name, _)| fits(name)).map(|(_, key)| *key)
+    PROSE.iter().filter(move |(name, _)| *name == tool).map(|(_, key)| *key)
 }
 
 /// `args` of `tool` without what the agent wrote to explain itself.

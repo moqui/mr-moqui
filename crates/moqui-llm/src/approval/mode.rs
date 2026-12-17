@@ -320,14 +320,24 @@ pub fn refusal(ctx: &TurnContext<'_>) -> ToolError {
     )
 }
 
-/// The refusal of a write that asks for no approval of its own, when the call is made in Plan.
+/// The refusal of a write that asks for no approval of its own: when the call is made in Plan, and in every mode a local
+/// worker's under a manager elsewhere ([`crate::run::wall`]).
 pub fn refuse(ctx: &TurnContext<'_>) -> Option<ToolOutcome> {
-    planning(ctx).then(|| refusal(ctx).outcome())
+    if planning(ctx) {
+        return Some(refusal(ctx).outcome());
+    }
+    crate::run::wall::refuse_write(ctx).map(|refused| refused.outcome())
 }
 
 /// [`super::request`]'s check: why a write may not be asked for in Plan. The call then answers `plan_mode` however its
-/// tool words a refusal ([`settle`]).
+/// tool words a refusal ([`settle`]). Nor may a local worker under a manager elsewhere ask for one
+/// ([`crate::run::wall`]), but for reading a terminal.
 pub(super) fn check(ctx: &mut TurnContext<'_>, request: &ApprovalRequest) -> Option<String> {
+    if request.plan_allows != Some(PlanAllows::TerminalRead) {
+        if let Some(refused) = crate::run::wall::refuse_write(ctx) {
+            return Some(refused.to_text());
+        }
+    }
     if !planning(ctx) || request.plan_allows.is_some() {
         return None;
     }
