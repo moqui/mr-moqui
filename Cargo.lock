@@ -4508,7 +4508,7 @@ dependencies = [
 [[package]]
 name = "ironcalc"
 version = "0.9.1"
-source = "git+https://github.com/moqui/IronCalc?rev=195ea2b8a22761e08f5d3f510f005f93475cb968#195ea2b8a22761e08f5d3f510f005f93475cb968"
+source = "git+https://github.com/moqui/IronCalc?rev=c9fdbae972f2b53cb193b2c181c35db71843f5f0#c9fdbae972f2b53cb193b2c181c35db71843f5f0"
 dependencies = [
  "bitcode",
  "chrono",
@@ -4523,7 +4523,7 @@ dependencies = [
 [[package]]
 name = "ironcalc_base"
 version = "0.9.1"
-source = "git+https://github.com/moqui/IronCalc?rev=195ea2b8a22761e08f5d3f510f005f93475cb968#195ea2b8a22761e08f5d3f510f005f93475cb968"
+source = "git+https://github.com/moqui/IronCalc?rev=c9fdbae972f2b53cb193b2c181c35db71843f5f0#c9fdbae972f2b53cb193b2c181c35db71843f5f0"
 dependencies = [
  "bitcode",
  "chrono",
@@ -5348,11 +5348,14 @@ dependencies = [
  "indexmap",
  "jiff",
  "moqui-core",
+ "moqui-helper",
  "moqui-lib",
  "moqui-tools",
  "regex",
+ "rustix",
  "serde_json",
  "sha2 0.11.3",
+ "sysinfo",
  "tracing",
  "unicode-normalization",
  "zip",

@@ -272,7 +272,7 @@ pub fn edit(
                 if let Some(read) = how.read_at {
                     let since = log.rows_after(read)?;
                     check_unmoved(&since, log.head.last_seq, read)?;
-                    room.check_unchanged(&since, &how.tried, user_id)?;
+                    room.check_unchanged(&since, &how.tried)?;
                 }
                 touched = true;
                 let charts = room.charts.clone();

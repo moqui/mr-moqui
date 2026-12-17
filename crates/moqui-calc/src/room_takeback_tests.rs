@@ -254,7 +254,7 @@ fn an_edit_by_place_is_refused_when_rows_moved_since_it_was_read() {
 fn edits_are_tried_on_a_copy() {
     let room = room();
     let before = cells(&room, "One!A1:C4");
-    let mut copy = room.trial()().unwrap();
+    let mut copy = Room::of_copy(room.copied()).unwrap();
     copy.edit(
         "assist:ana",
         &[json!({"op": "input", "ref": "One!C1", "value": "=B1+B2"})],

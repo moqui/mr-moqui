@@ -404,6 +404,13 @@ fn the_status_line_has_the_calculation_time_and_warns_when_it_is_slow() {
         .any(|span| span.text.ends_with("300 ms, slow") && span.role == Role::Warning));
     let allowed = status(json!({"evaluateMs": 300.0, "slowMs": 500}));
     assert!(allowed.iter().all(|span| span.role != Role::Warning), "{allowed:?}");
+    // a sheet that took too long says that instead, as a warning
+    let why = "This sheet was not calculated: it takes too long";
+    let gave_up = status(json!({"evaluateMs": 12.4, "uncalculated": why}));
+    assert_eq!(
+        (gave_up.len(), gave_up[0].text.as_str(), gave_up[0].role),
+        (1, why, Role::Warning)
+    );
 }
 
 /// CG3.4: a sheet whose session sends frames joins its room, polls only as a fallback once joined, and on another's

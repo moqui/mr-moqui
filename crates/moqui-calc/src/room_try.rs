@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! An agent's edit tried on a copy of the open workbook ([`Room::trial`]), before its user is asked and before it is made:
+//! An agent's edit tried on a copy of the open workbook ([`Room::of_copy`]), before its user is asked and before it is made:
 //! what it comes to elsewhere in the workbook ([`Room::try_edit`]), and whether it would write over what someone changed
 //! after the agent read it ([`Room::check_unchanged`]).
 
@@ -112,17 +112,17 @@ impl Room {
         format!("{name}!{column}{row}")
     }
 
-    /// Refuse an edit of `editor` with the ops `ops` ([`Tried::ops`]) that writes a cell, or takes one out, whose content
-    /// another changed in `since`, the log's rows after the edit the document was read at. No row, column or sheet moved
+    /// Refuse an edit with the ops `ops` ([`Tried::ops`]) that writes a cell, or takes one out, whose content was changed in
+    /// `since`, the log's rows after the edit the document was read at: whoever changed it, as an agent in another
+    /// conversation of the same user has the same editor. No row, column or sheet moved
     /// in them ([`super::check_unmoved`]).
     ///
     /// # Errors
     ///
     /// The refusal, naming a cell.
-    pub fn check_unchanged(&self, since: &[LogRow], ops: &[Json], editor: &str) -> Result<(), Error> {
+    pub fn check_unchanged(&self, since: &[LogRow], ops: &[Json]) -> Result<(), Error> {
         let theirs: Vec<(usize, Cells)> = since
             .iter()
-            .filter(|row| row.user_id != editor)
             .flat_map(|row| &row.ops)
             .filter(|op| writes(op))
             .filter_map(|op| Some((usize::try_from(int(op, "sheet", 0)).ok()?, area_of(op)?)))

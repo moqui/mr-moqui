@@ -77,13 +77,18 @@ pub const MAX_EDIT_CELLS: i64 = 100_000;
 /// The most cells one call's edits change in all ([`Room::apply_ops`]): each edit is held to [`MAX_EDIT_CELLS`], and a
 /// call of many is held to this, with the room locked for its whole run (SEC-TLS-93).
 pub const MAX_CALL_CELLS: i64 = 2 * MAX_EDIT_CELLS;
-/// The most cells an agent's edit changes in all, tried on a copy first ([`Room::trial`]).
+/// The most cells an agent's edit changes in all, tried on a copy first ([`Room::of_copy`]).
 pub const MAX_TRIED_CELLS: i64 = 50_000;
 /// How long the workbook may take to calculate with an agent's edit; its own formulas count too.
-const TRIED_TIME: Duration = Duration::from_secs(2);
+pub const TRIED_TIME: Duration = Duration::from_secs(2);
 /// The bytes of text its formulas may come to, and the cells one of them may hold as an array: two whole columns.
 const TRIED_TEXT: usize = 64 * 1024 * 1024;
 const TRIED_ELEMENTS: usize = 2 * 1_048_576;
+/// The same for an open workbook, whose people share its lock: its time is `calc@max-ms`.
+const OPEN_TEXT: usize = 1024 * 1024 * 1024;
+const OPEN_ELEMENTS: usize = 16 * 1_048_576;
+/// How long an open workbook may take, in milliseconds, when the conf does not say.
+const DEFAULT_MAX_MS: f64 = 10_000.0;
 /// How long a member's scope, found the room's, is taken as it was before it is read again (service.rs `room_of`).
 pub const SCOPE_RECHECK: Duration = Duration::from_secs(60);
 /// The rows and columns of a sheet, as the engine has them.
@@ -106,11 +111,29 @@ const DEFAULT_SLOW_MS: f64 = 250.0;
 /// past it, and the server logs the evaluation.
 #[must_use]
 pub fn slow_ms() -> f64 {
-    let set = moqui_core::context::conf_env::setting("calc@slow-ms");
+    millis("calc@slow-ms", DEFAULT_SLOW_MS)
+}
+
+/// How long an open workbook may take to calculate, in milliseconds: the conf setting `calc@max-ms`, read each time, or
+/// 10,000. Past it the workbook stays as it is typed and not calculated ([`Room::uncalculated`]).
+fn max_ms() -> f64 {
+    millis("calc@max-ms", DEFAULT_MAX_MS)
+}
+
+/// The positive milliseconds a conf setting says, or `default`.
+fn millis(setting: &str, default: f64) -> f64 {
+    let set = moqui_core::context::conf_env::setting(setting);
     let parsed: Option<f64> = set.parse().ok();
-    parsed
-        .filter(|ms| ms.is_finite() && *ms > 0.0)
-        .unwrap_or(DEFAULT_SLOW_MS)
+    parsed.filter(|ms| ms.is_finite() && *ms > 0.0).unwrap_or(default)
+}
+
+/// What the calculation of an open workbook may use.
+pub(crate) fn open_limits() -> EvaluationLimits {
+    EvaluationLimits {
+        deadline: Instant::now().checked_add(Duration::try_from_secs_f64(max_ms() / 1000.0).unwrap_or(Duration::MAX)),
+        text_bytes: OPEN_TEXT,
+        array_elements: OPEN_ELEMENTS,
+    }
 }
 
 /// The engine's model for a room. The room keeps its own history and log ([`Room::apply_ops`], [`crate::log`]), so the
@@ -225,6 +248,8 @@ pub struct Room {
     pub truncated: Vec<String>,
     /// How long the last evaluation took, in milliseconds.
     pub evaluate_ms: f64,
+    /// How long the last evaluation of the whole workbook took.
+    full_ms: f64,
     /// How many times the workbook was evaluated since the room opened.
     evaluations: u64,
     /// The last row of the log applied here: the document's ([`crate::log`]) for a shared room, its own for a scratch
@@ -258,10 +283,17 @@ pub struct Room {
     /// For each undo applied here, by its row, the places of its edit's ops whose steps were all passed by: its redo
     /// leaves them out (an added rule another changed is not added again beside theirs).
     skipped: BTreeMap<i64, Vec<usize>>,
-    /// A copy to try edits on ([`Room::trial`]), which nobody has open.
+    /// A copy to try edits on ([`Room::of_copy`]), which nobody has open.
     tried: bool,
-    /// The copy's last evaluation took more than one may, and its values are none.
+    /// The last evaluation took more than one may, and the workbook has no values to go by.
     gave_up: bool,
+}
+
+/// An open workbook copied ([`Room::copied`]), with what the edits of it go by.
+pub struct Copied {
+    pub head: Json,
+    /// The workbook with its data and values, as the engine stores it.
+    pub workbook: Vec<u8>,
 }
 
 /// What a room is opened with.
@@ -282,7 +314,7 @@ pub struct Opening {
 }
 
 impl Room {
-    fn build(opening: Opening) -> Result<Self, Error> {
+    pub(crate) fn build(opening: Opening) -> Result<Self, Error> {
         let id = match &opening.shared {
             Some((id, _)) => id.clone(),
             None => scratch_id(),
@@ -305,7 +337,7 @@ impl Room {
         let data_names: Vec<String> = data_rows.iter().map(|(name, _)| name.clone()).collect();
         rules::trim_rules(&mut model, &id, &data_names);
         let started = Instant::now();
-        model.evaluate();
+        let gave_up = !model.evaluate_within(open_limits());
         let took = elapsed_ms(started);
         let mut room = Self {
             id,
@@ -320,6 +352,7 @@ impl Room {
             data_rows,
             truncated,
             evaluate_ms: 0.0,
+            full_ms: 0.0,
             evaluations: 0,
             seq: opening.shared.map_or(0, |(_, seq)| seq),
             inverses: BTreeMap::new(),
@@ -336,70 +369,114 @@ impl Room {
             steps_skipped: 0,
             skipped: BTreeMap::new(),
             tried: false,
-            gave_up: false,
+            gave_up,
         };
         room.assign_rule_ids();
-        room.timed(took);
+        room.timed(took, true);
         Ok(room)
     }
 
-    /// A copy of the open workbook to try an agent's edits on ([`Room::edit`]): what a preview says of an edit comes from
-    /// one, and the room that people have open stays as it is. Its edits are no change of an open document, and are held
-    /// to the cells, the time and the memory that an agent's may take ([`MAX_TRIED_CELLS`]). What is answered makes the
-    /// copy, with the room let go.
-    pub fn trial(&self) -> impl FnOnce() -> Result<Self, Error> {
-        let bytes = self.model.to_bytes();
-        let (id, profile_id, definition_id) = (self.id.clone(), self.profile_id.clone(), self.definition_id.clone());
-        let (title, data_sheets, charts) = (self.title.clone(), self.data_sheets.clone(), self.charts.clone());
-        let (data_rows, truncated) = (self.data_rows.clone(), self.truncated.clone());
-        let (version, seq, filled_at, evaluate_ms) = (self.version, self.seq, self.filled_at, self.evaluate_ms);
-        move || {
-            let mut copy = Self {
-                id,
-                shared: false,
-                members: Arc::default(),
-                profile_id,
-                definition_id,
-                version,
-                title,
-                data_sheets,
-                charts,
-                data_rows,
-                truncated,
-                evaluate_ms,
-                evaluations: 0,
-                seq,
-                inverses: BTreeMap::new(),
-                own_log: Vec::new(),
-                model: user_model(fill::open_stored(&bytes)?),
-                filled_at,
-                changed: None,
-                values_only: true,
-                rule_ids: Vec::new(),
-                next_rule_id: 0,
-                rules_passed: 0,
-                rule_restore: Vec::new(),
-                rule_edits: HashMap::new(),
-                steps_skipped: 0,
-                skipped: BTreeMap::new(),
-                tried: true,
-                gave_up: false,
-            };
-            copy.assign_rule_ids();
-            Ok(copy)
+    /// The open workbook copied, to try an agent's edits on elsewhere ([`crate::apart`]).
+    #[must_use]
+    pub fn copied(&self) -> Copied {
+        let sheets: Vec<Json> = self
+            .data_sheets
+            .iter()
+            .map(|sheet| json!([sheet.name, sheet.spec]))
+            .collect();
+        Copied {
+            head: json!({"id": self.id, "title": self.title, "dataSheets": sheets, "charts": self.charts,
+                "dataRows": self.data_rows, "seq": self.seq}),
+            workbook: self.model.to_bytes(),
         }
     }
 
-    /// Keep how long an evaluation took (`ms`), and log one past [`slow_ms`] with the document it is of.
-    fn timed(&mut self, ms: f64) {
+    /// The copy made again, to try edits on ([`Room::edit`]): what a preview says of an edit comes from one, and the room
+    /// that people have open stays as it is. Its edits are no change of an open document, and are held to the cells, the
+    /// time and the memory that an agent's may take ([`MAX_TRIED_CELLS`]).
+    ///
+    /// # Errors
+    ///
+    /// Returns the engine's error.
+    pub fn of_copy(copied: Copied) -> Result<Self, Error> {
+        let Copied { mut head, workbook } = copied;
+        let text = |value: &Json| value.as_str().unwrap_or_default().to_string();
+        let mut copy = Self {
+            id: text(&head["id"]),
+            shared: false,
+            members: Arc::default(),
+            profile_id: None,
+            definition_id: None,
+            version: None,
+            title: text(&head["title"]),
+            data_sheets: head["dataSheets"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|sheet| DataSheet {
+                    name: text(&sheet[0]),
+                    spec: sheet[1].clone(),
+                })
+                .collect(),
+            charts: head["charts"].as_array_mut().map(std::mem::take).unwrap_or_default(),
+            data_rows: serde_json::from_value(head["dataRows"].take()).unwrap_or_default(),
+            truncated: Vec::new(),
+            evaluate_ms: 0.0,
+            full_ms: 0.0,
+            evaluations: 0,
+            seq: head["seq"].as_i64().unwrap_or(0),
+            inverses: BTreeMap::new(),
+            own_log: Vec::new(),
+            model: user_model(fill::open_stored(&workbook)?),
+            filled_at: Instant::now(),
+            changed: None,
+            values_only: true,
+            rule_ids: Vec::new(),
+            next_rule_id: 0,
+            rules_passed: 0,
+            rule_restore: Vec::new(),
+            rule_edits: HashMap::new(),
+            steps_skipped: 0,
+            skipped: BTreeMap::new(),
+            tried: true,
+            gave_up: false,
+        };
+        copy.assign_rule_ids();
+        Ok(copy)
+    }
+
+    /// Keep how long an evaluation took (`ms`), one of the whole workbook apart (`full`), and log one past [`slow_ms`]
+    /// with the document it is of.
+    fn timed(&mut self, ms: f64, full: bool) {
         self.evaluate_ms = ms;
         self.evaluations += 1;
+        if full {
+            self.full_ms = ms;
+        }
         let slow = slow_ms();
         if ms > slow {
             let document = self.definition_id.as_deref().unwrap_or(&self.id);
             tracing::warn!(document, room = %self.id, ms = (ms * 10.0).round() / 10.0, slow_ms = slow,
                 "A CalcGrid evaluation was slow");
         }
+    }
+
+    /// That the workbook takes longer to calculate than it may, so what its formulas show is not their value: the words
+    /// for its people. None for one that is calculated.
+    #[must_use]
+    pub fn uncalculated(&self) -> Option<String> {
+        self.gave_up.then(|| {
+            format!(
+                "This sheet is not calculated: that takes more than {} seconds. Take out or shorten the last formulas, and use ranges no larger than the data",
+                max_ms() / 1000.0
+            )
+        })
+    }
+
+    /// Whether the workbook by itself takes longer than an agent's edit may ([`TRIED_TIME`]), whatever the edit is.
+    #[must_use]
+    pub fn slow_for_agents(&self) -> bool {
+        self.gave_up || self.full_ms > TRIED_TIME.as_secs_f64() * 1000.0
     }
 
     /// How many times the workbook was evaluated since the room opened.
@@ -503,8 +580,8 @@ impl Room {
             .collect();
         let mut model = fill::fill(base, &rows)?;
         let started = Instant::now();
-        model.evaluate();
-        self.timed(elapsed_ms(started));
+        self.gave_up = !model.evaluate_within(open_limits());
+        self.timed(elapsed_ms(started), true);
         self.model = user_model(model);
         // the same sheets and rules, in the same order: the ids stay
         self.sync_rule_ids();
@@ -718,11 +795,8 @@ impl Room {
         let result = self.edit_own(user_id, ops, all_or_none);
         self.evaluate();
         result?;
-        if self.gave_up {
-            return Err(Error::new(format!(
-                "With this the sheet takes more than {} seconds, or too much memory, to calculate: use fewer formulas, and ranges no larger than the data",
-                TRIED_TIME.as_secs()
-            )));
+        if self.tried && self.gave_up {
+            return Err(Error::new(crate::apart::TOO_MUCH));
         }
         Ok(())
     }
@@ -824,19 +898,22 @@ impl Room {
     pub fn evaluate(&mut self) {
         self.model.resume_evaluation();
         let started = Instant::now();
-        if self.tried {
-            self.gave_up = !self.model.evaluate_within(EvaluationLimits {
+        let was = self.gave_up;
+        self.gave_up = !self.model.evaluate_within(if self.tried {
+            EvaluationLimits {
                 deadline: Some(started + TRIED_TIME),
                 text_bytes: TRIED_TEXT,
                 array_elements: TRIED_ELEMENTS,
-            });
+            }
         } else {
-            self.model.evaluate();
-        }
-        self.timed(elapsed_ms(started));
+            open_limits()
+        });
+        let full = self.model.last_changes().full;
+        self.timed(elapsed_ms(started), full);
         let changes = self.model.last_changes();
-        self.changed = (self.values_only && !changes.full && changes.areas.len() <= MAX_CHANGED_AREAS)
-            .then(|| changes.areas.clone());
+        self.changed =
+            (!was && !self.gave_up && self.values_only && !changes.full && changes.areas.len() <= MAX_CHANGED_AREAS)
+                .then(|| changes.areas.clone());
         self.values_only = true;
     }
 

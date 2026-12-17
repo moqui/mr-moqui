@@ -47,7 +47,7 @@ use serde_json::{json, Value as Json};
 use crate::fill::{self, CellData, SheetRows};
 use crate::log;
 use crate::profile::{self, Profile};
-use crate::room::{DataSheet, Opening, Room, Rooms, SharedRoom, Tried, REOPEN};
+use crate::room::{DataSheet, Opening, Room, Rooms, SharedRoom, REOPEN};
 use crate::together::{self, Presence};
 
 /// The functions a formula being typed completes to, in the browser and the terminal: the engine's list is not public,
@@ -803,6 +803,10 @@ fn room_out(facade: &EntityFacade, room: &Room, user_id: &str) -> BTreeMap<Strin
         room.definition_id.as_ref().map_or(Value::Null, Value::string),
     );
     out.insert("version".to_string(), room.version.map_or(Value::Null, Value::I64));
+    out.insert(
+        "uncalculated".to_string(),
+        room.uncalculated().map_or(Value::Null, Value::String),
+    );
     out.insert("sheets".to_string(), from_json(&room.layout()));
     out.insert("charts".to_string(), from_json(&room.charts()));
     out.insert(
@@ -1371,6 +1375,9 @@ fn export_calc_document(parameters: &BTreeMap<String, Value>, facade: &EntityFac
         return Ok(BTreeMap::new());
     };
     let room = moqui_lib::sync::lock(&room);
+    if let Some(why) = room.uncalculated() {
+        return refused(why);
+    }
     let written = if room.charts.is_empty() {
         workbook::model_xlsx(room.model())
     } else {
@@ -1538,9 +1545,9 @@ fn edit_calc_document(parameters: &BTreeMap<String, Value>, facade: &EntityFacad
     let mut broken = None;
     if editor != user && crate::room::single_kind(&ops).is_none() {
         match try_edits(facade, &room, &editor, &ops, &how, &[]) {
-            Ok((tried, _)) => {
-                how.tried = tried.ops;
-                broken = Some(tried.broken);
+            Ok((ops, mut told)) => {
+                how.tried = ops;
+                broken = told.remove("broken");
             }
             Err(err) => return refused(err.message()),
         }
@@ -1596,7 +1603,7 @@ fn edit_calc_document(parameters: &BTreeMap<String, Value>, facade: &EntityFacad
         out.insert("undo".to_string(), from_json(&undo));
     }
     if let Some(broken) = broken {
-        out.insert("broken".to_string(), from_json(&json!(broken)));
+        out.insert("broken".to_string(), broken);
     }
     if !ranges.is_empty() {
         // the edit is made: cells that do not read are no failure of it
@@ -1611,7 +1618,7 @@ fn edit_calc_document(parameters: &BTreeMap<String, Value>, facade: &EntityFacad
 fn edit_scratch(room: &mut Room, editor: &str, ops: &[Json], how: &together::How) -> Result<Option<Json>, Error> {
     if let Some(read) = how.read_at {
         let since = since_read(room, read)?;
-        room.check_unchanged(since, &how.tried, editor)?;
+        room.check_unchanged(since, &how.tried)?;
     }
     let (before, charts) = (room.seq, room.charts.clone());
     room.edit(editor, ops, how.all_or_none)?;
@@ -1633,9 +1640,10 @@ fn since_read(room: &Room, read: i64) -> Result<&[log::LogRow], Error> {
     Ok(since)
 }
 
-/// What `ops` would do, tried on a copy of the room ([`Room::trial`]) that nobody sees: the cells of `ranges` after them
-/// (`ranges`), and before them (`rangesBefore`) those that are there then, and the cells they make an error, wherever they
-/// are (`broken`). The room is locked while it is copied, not while the copy is calculated.
+/// What `ops` would do, tried on a copy of the room that nobody sees, in a process of its own ([`crate::apart`]): the
+/// cells of `ranges` after them (`ranges`), and before them (`rangesBefore`) those that are there then, and the cells
+/// they make an error, wherever they are (`broken`). The room is locked while it is copied, not while the copy is
+/// calculated.
 fn try_edits(
     facade: &EntityFacade,
     room: &SharedRoom,
@@ -1643,8 +1651,8 @@ fn try_edits(
     ops: &[Json],
     how: &together::How,
     ranges: &[String],
-) -> Result<(Tried, BTreeMap<String, Value>), Error> {
-    let (copy, since) = {
+) -> Result<(Vec<Json>, BTreeMap<String, Value>), Error> {
+    let request = {
         let held = moqui_lib::sync::lock(room);
         let since = match (how.read_at, held.definition_id.as_deref()) {
             (Some(read), Some(id)) if held.shared => {
@@ -1657,24 +1665,33 @@ fn try_edits(
             (Some(read), _) => since_read(&held, read)?.to_vec(),
             _ => Vec::new(),
         };
-        (held.trial(), since)
+        if held.slow_for_agents() {
+            return Err(Error::new(format!(
+                "This sheet by itself takes more than {} seconds to calculate, so Assist does not edit it, whatever the edit",
+                crate::room::TRIED_TIME.as_secs()
+            )));
+        }
+        crate::apart::Request {
+            copied: held.copied(),
+            editor: editor.to_string(),
+            ops: ops.to_vec(),
+            since,
+            ranges: ranges.to_vec(),
+        }
     };
-    let mut copy = copy()?;
-    let before: Vec<Json> = ranges
-        .iter()
-        .map(|range| {
-            copy.ranges(std::slice::from_ref(range))
-                .map_or(Json::Null, |mut read| read[0].take())
-        })
-        .collect();
-    let tried = copy.try_edit(editor, ops)?;
-    copy.check_unchanged(&since, &tried.ops, editor)?;
-    let mut out = BTreeMap::new();
-    out.insert("ranges".to_string(), from_json(&copy.ranges(ranges)?));
-    out.insert("rangesBefore".to_string(), from_json(&Json::Array(before)));
-    out.insert("charts".to_string(), from_json(&copy.charts()));
-    out.insert("broken".to_string(), from_json(&json!(tried.broken)));
-    Ok((tried, out))
+    let Json::Object(mut told) = crate::apart::run(request)? else {
+        return Err(Error::new("The edit was not tried"));
+    };
+    let ops = match told.remove("ops") {
+        Some(Json::Array(ops)) => ops,
+        _ => Vec::new(),
+    };
+    Ok((
+        ops,
+        told.iter()
+            .map(|(name, value)| (name.clone(), from_json(value)))
+            .collect(),
+    ))
 }
 
 /// `takeBack#CalcEdit`: one edit of an agent taken back on its own ([`Room::steps_back`]), by what `edit#CalcDocument`
@@ -1765,6 +1782,9 @@ fn get_calc_ranges(parameters: &BTreeMap<String, Value>, facade: &EntityFacade) 
         return Ok(BTreeMap::new());
     };
     let room = moqui_lib::sync::lock(&room);
+    if let Some(why) = room.uncalculated() {
+        return refused(why);
+    }
     match room.ranges(&requested_columns(parameters.get("ranges").cloned())) {
         Ok(read) => {
             let mut out = BTreeMap::new();
@@ -1883,6 +1903,9 @@ fn get_calc_frame(parameters: &BTreeMap<String, Value>, facade: &EntityFacade) -
             return refused(reason);
         }
     }
+    if let Some(why) = room.uncalculated() {
+        return refused(why);
+    }
     let mut out = BTreeMap::new();
     let framed = if chart.is_empty() {
         room.frame(&range, MAX_FRAME_ROWS)
@@ -1990,7 +2013,9 @@ fn render_calc_document(parameters: &BTreeMap<String, Value>, facade: &EntityFac
         Ok(model) => model,
         Err(err) => return refused(err.message()),
     };
-    model.evaluate();
+    if !model.evaluate_within(crate::room::open_limits()) {
+        return refused("The document takes too long to calculate, so it is not sent");
+    }
     let charts = body["charts"].as_array().map(Vec::as_slice).unwrap_or_default();
     if let Err(err) = add_charts(&mut model, charts) {
         return refused(err.message());

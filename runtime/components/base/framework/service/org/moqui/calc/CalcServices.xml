@@ -49,6 +49,8 @@
                 widths (pixels, by column), frozenRows, frozenColumns, data (a read-only data sheet), dataRows, hidden.</description></parameter>
             <parameter name="charts" type="List"><description>Each chart of the document (title, type, categories, series)
                 with labels and each series' data read from the ranges it names, or its error.</description></parameter>
+            <parameter name="uncalculated"><description>That the workbook takes longer to calculate than calc@max-ms allows, for its
+                people to read: what its formulas show then is not their value. Null when it is calculated.</description></parameter>
             <parameter name="evaluateMs" type="Double"/>
             <parameter name="slowMs" type="Double"><description>The conf setting calc@slow-ms: an evaluation that took
                 longer is shown to an author as a warning.</description></parameter>
@@ -99,6 +101,7 @@
             <parameter name="members" type="Long"/>
             <parameter name="sheets" type="List"/>
             <parameter name="charts" type="List"/>
+            <parameter name="uncalculated"/>
             <parameter name="evaluateMs" type="Double"/>
             <parameter name="slowMs" type="Double"/>
             <parameter name="memoryBytes" type="Long"/>
@@ -211,6 +214,7 @@
             <parameter name="members" type="Long"/>
             <parameter name="sheets" type="List"/>
             <parameter name="charts" type="List"/>
+            <parameter name="uncalculated"/>
             <parameter name="evaluateMs" type="Double"/>
             <parameter name="slowMs" type="Double"/>
             <parameter name="memoryBytes" type="Long"/>
@@ -319,6 +323,7 @@
             <parameter name="members" type="Long"/>
             <parameter name="sheets" type="List"/>
             <parameter name="charts" type="List"/>
+            <parameter name="uncalculated"/>
             <parameter name="evaluateMs" type="Double"/>
             <parameter name="slowMs" type="Double"/>
             <parameter name="memoryBytes" type="Long"/>
@@ -344,6 +349,7 @@
             <parameter name="members" type="Long"/>
             <parameter name="sheets" type="List"/>
             <parameter name="charts" type="List"/>
+            <parameter name="uncalculated"/>
             <parameter name="evaluateMs" type="Double"/>
             <parameter name="slowMs" type="Double"/>
             <parameter name="memoryBytes" type="Long"/>

@@ -650,7 +650,10 @@ Tools › Data › Grid) Assist has three tools, defined in `Dashboards/CalcGrid
   on a copy that nobody sees. The card and the answer also tell each cell of any sheet that the edit makes an error, and a
   number or a date that stays a text (`1,5`). An edit that would be refused is told before anyone is asked.
 - **What an edit may take.** It is made on the copy first, with the sheet free for the others: at most 50,000 cells, two
-  seconds to calculate the whole workbook, and a bound on the memory. One that takes more is refused.
+  seconds to calculate the whole workbook, and a bound on the memory. One that takes more is refused, and so is every edit
+  of a sheet that by itself takes longer. The copy is in a process of its own (`moqui calc-try`, `apart.rs`), which the
+  server ends when it takes over 6 seconds or a gigabyte, so no formula can stop the server. It adds some tens of
+  milliseconds to a preview and to an edit. Where the server cannot start one, Assist edits no sheet.
 - **Saving** keeps the group a sheet is shared with and its folder.
 - **Take back** sets back that call's cells, sizes and charts where they are now, also after a save, but for what was changed
   since: that is named. So is a formula that names a sheet renamed since, or reads cells that moved. Cells taken out and put

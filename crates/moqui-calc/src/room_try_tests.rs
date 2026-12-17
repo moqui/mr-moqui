@@ -62,7 +62,10 @@ fn input(place: &str, value: &str) -> Json {
 fn an_edit_that_uses_too_much_is_refused_on_the_copy() {
     let refused = |ops: &[Json]| {
         let started = std::time::Instant::now();
-        let refused = room().trial()().unwrap().try_edit("assist:ana", ops).err();
+        let refused = Room::of_copy(room().copied())
+            .unwrap()
+            .try_edit("assist:ana", ops)
+            .err();
         assert!(started.elapsed().as_secs() < 30);
         refused.map(|err| err.message().to_string()).unwrap_or_default()
     };
@@ -95,7 +98,13 @@ fn an_edit_that_uses_too_much_is_refused_on_the_copy() {
 #[test]
 fn an_error_that_an_edit_makes_is_told_wherever_it_is() {
     let room = room();
-    let tried = |ops: &[Json]| room.trial()().unwrap().try_edit("assist:ana", ops).unwrap().broken;
+    let tried = |ops: &[Json]| {
+        Room::of_copy(room.copied())
+            .unwrap()
+            .try_edit("assist:ana", ops)
+            .unwrap()
+            .broken
+    };
     assert_eq!(tried(&[input("Summary!A2", "0")]), ["Report!A1 #DIV/0!"]);
     assert_eq!(tried(&[input("Summary!A2", "8")]), [""; 0]);
     // an error that was there is none of the edit's, where it is now
@@ -113,14 +122,20 @@ fn a_cell_changed_after_it_was_read_is_not_written_over() {
     room.edit("assist:ana", &[input("Summary!B3", "its own")], true)
         .unwrap();
     let check = |ops: &[Json]| {
-        let tried = room.trial()().unwrap().try_edit("assist:ana", ops).unwrap();
+        let tried = Room::of_copy(room.copied())
+            .unwrap()
+            .try_edit("assist:ana", ops)
+            .unwrap();
         let since = &room.own_log()[1..];
         check_unmoved(since, room.seq, read).unwrap();
-        let checked = room.check_unchanged(since, &tried.ops, "assist:ana");
+        let checked = room.check_unchanged(since, &tried.ops);
         checked.err().map(|err| err.message().to_string()).unwrap_or_default()
     };
     assert!(check(&[input("Summary!B2", "5")]).starts_with("Summary!B2 was changed"));
-    assert_eq!(check(&[input("Summary!B3", "5")]), "", "its own edit is no one else's");
+    assert!(
+        check(&[input("Summary!B3", "5")]).starts_with("Summary!B3 was changed"),
+        "its user's other conversations have the same editor"
+    );
     assert_eq!(check(&[input("Report!B2", "5")]), "", "another sheet's");
     let bold = json!({"op": "style", "ref": "Summary!B2", "path": "font.b", "value": "true"});
     assert_eq!(check(&[bold]), "", "a format writes over nothing");

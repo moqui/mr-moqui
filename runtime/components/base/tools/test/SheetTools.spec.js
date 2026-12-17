@@ -165,3 +165,32 @@ feature("a change is taken back after everyone closed the saved sheet, and after
         r.gone.refused.includes("closed or saved as a document since")
     }
 })
+
+feature("a sheet that takes too long to calculate says so and stops nobody; one function that does is refused to Assist", {
+    when() {
+        const ask = (name, parameters) => call(CALC + name, parameters)
+        const {roomId} = open("moqui.basic.Enumeration")
+        const edit = ops => ask("edit#CalcDocument", {roomId, ops})
+        edit([{op: "addSheet"}, {op: "renameSheet", sheet: 1, name: "Sums"}, {op: "input", ref: "Sums!A1", value: "1"}, {op: "input", ref: "Sums!B1", value: "=A1*2"}])
+        const seq = tool("sheet_read", {roomId}).seq
+        // a process of its own takes these, whatever the engine does with them; the sheet answers at once after
+        const heavy = ["=FACT(1E18)", "=ROWS(EXPAND(1,1048576,16384))"].map(formula => tool("sheet_edit", {roomId, seq, cells: [{range: "Sums!C1", formula}]}, {preview: true}))
+        const many = tool("sheet_edit", {roomId, seq, cells: [{range: "Sums!C1:C40000", formula: "=SUMPRODUCT(A:A*(A:A>ROW()))"}]}, {preview: true}).refused
+        const over = withConf("calc@max-ms", "0.0001", () => {
+            const edited = edit([{op: "input", ref: "Sums!A1", value: "5"}])
+            return {edited, frame: ask("export#CalcDocument", {roomId}).error, agent: tool("sheet_edit", {roomId, seq: edited.seq, cells: [{range: "Sums!C1", formula: "1"}]}, {preview: true}).refused}
+        })
+        const back = edit([{op: "input", ref: "Sums!A1", value: "6"}])
+        const b1 = ask("get#CalcRanges", {roomId, ranges: ["Sums!B1"]}).ranges[0].texts[0][0]
+        return {heavy, many, over, back, b1}
+    },
+    then(r) {
+        // the engine stops both at once, and the card says what they come to
+        r.heavy[0].includes("Comes to an error in Sums!C1 #NUM!") && r.heavy[1].includes("Sums!C1 #ERROR!")
+        r.many.includes("too long, or too much memory, to calculate")
+        r.over.edited.error === "" && r.over.edited.uncalculated.includes("not calculated")
+        r.over.frame.includes("not calculated")
+        r.over.agent.includes("by itself takes more than 2 seconds")
+        r.back.uncalculated === null && r.b1 === "12"
+    }
+})

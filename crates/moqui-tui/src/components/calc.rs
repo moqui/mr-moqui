@@ -1743,7 +1743,9 @@ fn status_line(view: &View, props: &Value, lines: &mut Vec<Line>) {
     }
     let mut line = vec![Span::new(parts.join(" · "), Role::Muted)];
     // the last evaluation's time, a warning past the slow threshold the room's state sends (`calc@slow-ms`)
-    if let Some(millis) = view.room["evaluateMs"].as_f64() {
+    if let Some(why) = view.room["uncalculated"].as_str() {
+        line = vec![Span::new(why.to_string(), Role::Warning)];
+    } else if let Some(millis) = view.room["evaluateMs"].as_f64() {
         let slow = view.room["slowMs"]
             .as_f64()
             .filter(|slow| *slow > 0.0)
