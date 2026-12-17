@@ -23,7 +23,8 @@
 //! arguments are the page, the tool and what the call gives it, and its card shows what the tool's `preview` says it would
 //! change, else what the sim shows where it can run it. A tool held to one document asks once for it in a conversation
 //! ([`crate::approval::grant`]). As it begins, the call is checked again, and one whose page, defaults or document are not
-//! what the card showed, or whose document someone new from outside sees, runs nothing.
+//! what the card showed, or whose document someone new from outside sees, runs nothing. One that its user edited, and that
+//! then comes to something else than their edit, is shown again before it runs.
 //!
 //! The run and the preview make their own transaction and fence, so nothing here wraps them, and the read fence that
 //! `run_tool` is called under is lifted for an approved write.
@@ -57,6 +58,9 @@ use moqui_core::screen::RenderOrigin;
 use moqui_lib::error::Error;
 use moqui_lib::json::{from_json, to_json};
 use moqui_lib::object::Value;
+
+#[path = "screen_tool_said.rs"]
+mod said;
 
 /// The most pages kept for a conversation, the last told ones.
 const OFFERS: usize = 12;
@@ -613,10 +617,16 @@ fn screen_values(checked: &CheckedCall, ran: &BTreeMap<String, Value>) -> BTreeM
         .collect()
 }
 
+/// Whether the card of `view` had no words of a preview.
+fn shown_hash_is_none(view: &ApprovalView) -> bool {
+    view.snapshot["screenTool"]["previewHash"].is_null()
+}
+
 /// The rows of the card, each saying where its value comes from (`origin`): what the call gives, the defaults, the page's
 /// values, what the path's screens set (`set`, when the preview told it), and what the page has that is no parameter of the
 /// tool, which the screens may still go by. With a preview that says `all`, what the call gives and the page's own values
-/// are folded; what the screen adds or sets, and a value that is not shown whole, never is.
+/// are folded; what the screen adds or sets, and a value that is hidden, never is. A value of more than [`VALUE_CHARS`]
+/// characters is cut in its row, with how many more there are.
 fn rows(
     checked: &CheckedCall,
     set: Option<&BTreeMap<String, Value>>,
@@ -633,6 +643,7 @@ fn rows(
             proposed: secrets.shown(name, value),
             origin: origin.to_string(),
             folded: all && !hidden && matches!(origin, "" | "page" | "pageOnly"),
+            more: false,
         }
     };
     // the value the screen set, when that is known: the origin is the screen's where it is not the one it stood at
@@ -729,7 +740,7 @@ pub(crate) fn check_edit(
     ))
 }
 
-/// What a tool's preview says, whole, and the parameters it had.
+/// What a tool's preview says, whole (empty when it answers nothing), and the parameters it had.
 struct Previewed {
     text: String,
     ran: BTreeMap<String, Value>,
@@ -744,6 +755,7 @@ fn preview_of(
     Ok(shown.map(|shown| {
         let text = match &shown.value {
             Value::String(text) => text.to_string(),
+            value if moqui_lib::object::is_empty(value) => String::new(),
             other => serde_json::to_string_pretty(&lazy::strip_nulls(&lazy::plain_json(other, 0))).unwrap_or_default(),
         };
         Previewed {
@@ -893,7 +905,6 @@ fn begin(
     shapes: Option<&Json>,
 ) -> Result<ToolOutcome, ToolError> {
     let factory = factory()?;
-    let facade = lazy::facade()?;
     let schema = to_json(&target.tool.input_schema);
     let repaired = super::repair::repair(parameters, &schema);
     let mut args = repaired.args;
@@ -930,7 +941,6 @@ fn begin(
             agent_tools::check(&factory, call)
         })
         .map_err(|error| refused_by_check(entry, &error, &Secrets::of(&factory, None)))?;
-    let secrets = Secrets::of(&factory, Some(&checked));
     held.arguments = given(&checked);
     let ignored: Vec<String> = repaired
         .ignored
@@ -938,9 +948,9 @@ fn begin(
         .filter(|name| !checked.page_values.contains_key(name) && !checked.replaceable.contains_key(name))
         .collect();
     lazy::claim(ctx, entry)?;
-    let mut answer = Answer {
+    let answer = Answer {
         tool: entry.name.clone(),
-        page: secrets.address(&target.binding),
+        page: Secrets::of(&factory, Some(&checked)).address(&target.binding),
         ignored,
         resolved,
         ..Answer::default()
@@ -952,6 +962,24 @@ fn begin(
         return Ok(answer.outcome(ran));
     }
     lazy::set_write_rule(ctx, entry)?;
+    ask(ctx, entry, target, &held, &checked, answer, false)
+}
+
+/// Ask for a write, as the user's approval stands: run it when they gave it already. With `again` they edited the call,
+/// which then says something else than they saw: it asks whatever they allowed.
+fn ask(
+    ctx: &mut TurnContext<'_>,
+    entry: &Entry,
+    target: &ScreenTarget,
+    held: &Held,
+    checked: &CheckedCall,
+    mut answer: Answer,
+    again: bool,
+) -> Result<ToolOutcome, ToolError> {
+    let factory = factory()?;
+    let facade = lazy::facade()?;
+    let secrets = Secrets::of(&factory, Some(checked));
+    let (agent_id, run_id) = whose(ctx);
     let document = checked.document.as_ref().map(|document| {
         let audience = audience::of(
             &facade,
@@ -976,11 +1004,11 @@ fn begin(
     // a change the user already allowed shows no card
     let covered = document
         .as_ref()
-        .is_some_and(|document| approval::granted(ctx, document, entry.classification));
+        .is_some_and(|document| !again && approval::granted(ctx, document, entry.classification));
     let preview = if covered || !checked.tool.has_preview {
         None
     } else {
-        preview_of(&factory, &held, (&agent_id, run_id.as_deref())).map_err(|error| {
+        preview_of(&factory, held, (&agent_id, run_id.as_deref())).map_err(|error| {
             ToolError::new(
                 "preview",
                 format!(
@@ -991,21 +1019,28 @@ fn begin(
             )
         })?
     };
-    let set = preview.as_ref().map(|shown| screen_values(&checked, &shown.ran));
+    let set = preview.as_ref().map(|shown| screen_values(checked, &shown.ran));
     let hash = preview.as_ref().map(|shown| preview_hash(&shown.text));
-    let preview = preview.map(|shown| super::format::cut(&shown.text, PREVIEW_CHARS));
-    // a preview that is cut does not say all
-    let says_all = hash.is_some() && hash == preview.as_deref().map(preview_hash);
+    // one that says nothing is none, and one that is cut, or has a secret taken out, does not say all
+    let whole = preview.map(|shown| shown.text).filter(|text| !text.is_empty());
+    let preview = (whole.as_deref()).map(|text| super::format::cut(&secrets.out_of(text), PREVIEW_CHARS));
+    let says_all = whole.is_some() && whole == preview;
     answer.document = document.as_ref().map(named);
     let label = if entry.title.is_empty() {
         &entry.name
     } else {
         &entry.title
     };
-    let mut changes = rows(&checked, set.as_ref(), &target.binding, &secrets, says_all);
-    if let Some(document) = document.as_ref().filter(|document| document.audience.title.is_none()) {
-        for row in changes.iter_mut().filter(|row| row.field == document.field) {
-            row.folded = false;
+    let mut changes = rows(checked, set.as_ref(), &target.binding, &secrets, says_all);
+    for row in changes.iter_mut().filter(|row| row.folded) {
+        match document.as_ref().filter(|document| row.field == document.field) {
+            // its title says which it is
+            Some(document) => row.folded = document.audience.title.is_some(),
+            None => {
+                let value = checked.arguments.get(&row.field).filter(|_| row.origin.is_empty());
+                let words = preview.as_deref().unwrap_or_default();
+                row.more = value.is_some_and(|value| !said::says(words, &row.field, &to_json(value)));
+            }
         }
     }
     // the card has the Mermaid text, not the shapes it came to, which the preview counts
@@ -1019,6 +1054,8 @@ fn begin(
             .and_then(|value| value["source"].as_str())
         {
             row.proposed = super::format::cut(source, VALUE_CHARS);
+            // the words count what the source came to
+            row.more = false;
         }
     }
     let summary = match &document {
@@ -1028,17 +1065,22 @@ fn begin(
     let facts = json!({"tool": entry.name, "description": entry.description, "screen": target.screen_title,
         "service": checked.tool.service, "document": answer.document, "preview": preview,
         "outsideReaders": document.as_ref().map(|document| document.audience.outside.len())});
+    let mut snapshot = json!({"tool": entry.name, "title": label, "page": secrets.page(&target.binding),
+        "screen": target.screen_title, "preview": preview, "previewHash": hash,
+        "screenValues": set.as_ref().map(json_map), "around": around(checked)});
+    if again {
+        snapshot["again"] = json!(true);
+    }
     let request = ApprovalRequest {
         target_kind: TargetKind::ScreenTool,
         target_name: checked.tool.artifact.clone(),
         classification: entry.classification,
-        args: serde_json::to_value(&held).map_err(|error| ToolError::new("unavailable", error.to_string()))?,
+        args: serde_json::to_value(held).map_err(|error| ToolError::new("unavailable", error.to_string()))?,
         summary,
         changes,
-        snapshot: json!({"tool": entry.name, "title": label, "page": secrets.page(&target.binding),
-            "screen": target.screen_title, "preview": preview, "previewHash": hash,
-            "screenValues": set.as_ref().map(json_map), "around": around(&checked)}),
+        snapshot,
         preview: PreviewMode::OnDemand,
+        always_asks: again,
         document,
         facts,
         ..ApprovalRequest::default()
@@ -1185,8 +1227,8 @@ fn execute(
         if !same {
             approval::conflict(ctx, &view.approval_id, &json!({"preview": "changed"}));
             let now = match now {
-                Ok(Some(now)) => format!("it now says: {}", secrets.error(&now.text)),
-                Ok(None) => "it says nothing now".to_string(),
+                Ok(Some(now)) if !now.text.is_empty() => format!("it now says: {}", secrets.error(&now.text)),
+                Ok(_) => "it says nothing now".to_string(),
                 Err(error) => secrets.error(error.message()),
             };
             return Ok(ToolOutcome::text(format!(
@@ -1239,6 +1281,39 @@ fn execute(
             )));
         }
         answer.document = Some(named(document));
+    }
+    // the user edited the call and saw no words of what it comes to now: when those say more than the edit, they are asked
+    // again, and what they allowed of the document waits for that
+    if edited && !shown_hash_is_none(view) {
+        let again = match preview_of(factory, &held, (&agent_id, run_id.as_deref())) {
+            Ok(now) => {
+                let text = now.as_ref().map(|now| now.text.as_str()).unwrap_or_default();
+                let values = now.as_ref().map(|now| json_map(&screen_values(&checked, &now.ran)));
+                !said::is_the_edit(
+                    view,
+                    &json_map(&checked.arguments),
+                    &secrets.out_of(text),
+                    values.as_ref(),
+                )
+            }
+            Err(error) => {
+                let why = format!(
+                    "it could not say what the edited call would change: {}",
+                    secrets.error(error.message())
+                );
+                return Ok(lazy::refuse_approved(ctx, view, &name, &why));
+            }
+        };
+        if again {
+            let Target::ScreenTool(target) = &entry.target else {
+                return Ok(lazy::refuse_approved(ctx, view, &name, "it is no tool of a screen now"));
+            };
+            approval::conflict(ctx, &view.approval_id, &json!({"preview": "edited"}));
+            return ask(ctx, &entry, target, &held, &checked, answer, true);
+        }
+    }
+    if edited {
+        approval::edited_grant(ctx, facade, view);
     }
     let grant = match approval::begin(ctx, &view.approval_id, &view.args) {
         Ok(grant) => grant,

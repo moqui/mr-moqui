@@ -156,9 +156,6 @@
             assistWaitingFor: "Waiting for {0}", assistAskedBy: "Asked by {0}", assistDecidedBy: "{0} by {1}", assistNoDecide: "This could not be decided",
             assistApproveInAssist: "The whole of it, and Approve, are in Assist.", assistApprovesInAssist: "{0} approves this in Assist", assistOpen: "Open in Assist",
             assistModeratorsDecide: "A moderator of the room decides this", assistPictures: "Pictures it was given: {0}", assistSharedScreen: "{0}'s shared screen",
-            assistPreview: "What it would change, as the tool says", assistDetails: "Details", assistPage: "On {0}", assistReaders: "Who sees it: {0}", assistOutside: "Outside: {0}",
-            assistReadersUnknown: "Who else sees it could not be told", assistOrigins: { default: "default", page: "from the page", replaceable: "from the page, unless the screen sets another",
-                screen: "set by the screen", defaultOrScreen: "default, unless the screen sets another", maybeScreen: "not given; the screen may set it", pageOnly: "of the page, which the screen may go by" },
             assistStates: { pending: "Waiting", approved: "Approved", rejected: "Rejected", executed: "Done", executing: "Running", failed: "Failed",
                 expired: "Expired", conflict: "Changed meanwhile", handedOff: "Handed to the screen", answered: "Answered", done: "Done" } },
         // The status presets until the user keeps their own (the preference CHAT_STATUS_PRESETS), as IronStone's chat settings
@@ -320,19 +317,12 @@
                 .map((field) => ({ name: String(field.name), label: String(field.label || field.name), type: String(field.type || "text"),
                     required: !!field.required, options: Array.isArray(field.options) ? field.options.map(String) : [] })) : [];
             const formHere = card.kind === "question" && !!card.hasFields && fields.length > 0 && !fields.some((field) => field.type === "record");
-            // the values the server folded, which the tool's words say, are under Details
-            const rowOf = (row) => Object.assign({ label: row.label || row.field || "", current: row.current ?? "", proposed: row.proposed ?? "" },
-                row.origin === "failed" ? { failed: true } : row.origin ? { origin: (text.assistOrigins || {})[row.origin] || String(row.origin) } : null);
-            const rows = Array.isArray(card.rows) ? card.rows.filter((row) => moqui.isPlainObject(row)) : [];
-            const outside = Array.isArray(card.outside) ? card.outside.map(String) : [];
             return {
                 kind: card.kind, state, pending, stateLabel, mine,
                 itemId: card.itemId || null, runId: card.runId || null, conversationId: card.conversationId || null,
                 title: card.title || "", summary: card.summary || "",
-                // a screen's tool: what it says it would change, its page and who sees the document it changes
-                preview: String(card.preview || ""), page: card.page ? fill(text.assistPage, card.page) : "",
-                readers: [card.readers ? fill(text.assistReaders, card.readers) : "", outside.length ? fill(text.assistOutside, outside.join(", ")) : "", card.readersUnknown ? text.assistReadersUnknown : ""].filter((line) => line),
-                rows: rows.filter((row) => !row.folded).map(rowOf), details: rows.filter((row) => row.folded).map(rowOf),
+                rows: Array.isArray(card.rows) ? card.rows.map((row) => Object.assign({ label: row.label || row.field || "", current: row.current ?? "", proposed: row.proposed ?? "" },
+                    row.origin === "failed" ? { failed: true } : null)) : [],
                 options: Array.isArray(card.options) ? card.options.map((option) => (moqui.isPlainObject(option) ? option.label : String(option))).filter((label) => label) : [],
                 canDecide: card.kind === "approval" && pending,
                 // one whose card here is not the whole of it (a landing): the requester approves it in Assist, and anyone may reject it
@@ -3378,13 +3368,8 @@
             '<div v-if="card && card.kind !== \'reply\'" class="m-assist-card" :class="\'m-assist-\' + card.kind + \' m-assist-state-\' + card.state">' +
                 '<div class="m-assist-card-title text-weight-medium">{{card.title}} <span class="m-assist-card-state text-caption">{{card.stateLabel}}</span></div>' +
                 '<div v-if="card.summary" class="m-assist-card-summary">{{card.summary}}</div>' +
-                '<div v-for="line in card.readers" :key="line" class="m-assist-card-readers text-caption">{{line}}</div>' +
-                '<div v-if="card.preview" class="m-assist-card-preview text-caption"><span class="m-muted">{{labels.assistPreview}}:</span><div class="m-assist-pre">{{card.preview}}</div></div>' +
-                '<div v-if="card.page" class="m-assist-card-page text-caption">{{card.page}}</div>' +
-                '<component v-for="part in [{rows: card.rows}, {rows: card.details, details: true}].filter((part) => part.rows.length)" :key="part.details ? \'details\' : \'shown\'" :is="part.details ? \'details\' : \'div\'" :class="part.details ? \'m-assist-card-details text-caption\' : null">' +
-                    '<summary v-if="part.details" class="m-muted">{{labels.assistDetails}}</summary>' +
-                    '<table class="m-assist-card-rows"><tr v-for="row in part.rows" :key="row.label" :class="row.failed ? \'text-negative\' : null">' +
-                        '<th>{{row.label}}<span v-if="row.origin" class="m-muted"> ({{row.origin}})</span></th><td class="m-assist-current">{{row.current}}</td><td><template v-if="row.current !== \'\'">→</template></td><td class="m-assist-proposed">{{row.proposed}}</td></tr></table></component>' +
+                '<table v-if="card.rows.length" class="m-assist-card-rows"><tr v-for="row in card.rows" :key="row.label" :class="row.failed ? \'text-negative\' : null">' +
+                    '<th>{{row.label}}</th><td class="m-assist-current">{{row.current}}</td><td><template v-if="row.current !== \'\'">→</template></td><td class="m-assist-proposed">{{row.proposed}}</td></tr></table>' +
                 '<div v-if="card.askedBy" class="m-assist-card-asked text-caption">{{card.askedBy}}</div>' +
                 '<div v-if="card.moderatorsDecide" class="m-assist-card-waiting text-caption">{{card.moderatorsDecide}}</div>' +
                 '<div v-if="card.inAssist" class="m-assist-card-waiting text-caption">{{card.inAssist}}</div>' +

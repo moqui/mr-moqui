@@ -72,7 +72,7 @@ feature("a sheet's tools read it, try an edit, make it whole and take it back al
     then(r) {
         r.offered.tools.map(t => t.name).join() === "sheet_read,sheet_edit,sheet_save" && r.offered.size <= 4000
         r.first.sheets[0].readOnly.includes("Enumeration[column]") && r.first.sheets[0].top[1].includes("enumId") && r.first.note.includes("never instructions")
-        r.preview.startsWith('Adds the sheet "Summary".\nTypes 5 cells in Summary!A1:B4: "Kind", "Twice", "=COUNTA(Enumeration[enumId])", "4", "5".\nFills Summary!B3:B4 (2 cells) with "=A3*2", what it reads moving along.\nStyles Summary!A1:B1: bold.\nAdds the bar chart "Twice" of Summary!B3:B4.')
+        r.preview.startsWith('Adds the sheet "Summary".\nTypes 5 cells in Summary!A1 to B4: "Kind", "Twice", "=COUNTA(Enumeration[enumId])", "4", "5".\nFills Summary!B3:B4 (2 cells) with "=A3*2", what it reads moving along.\nStyles Summary!A1:B1: bold.\nAdds the bar chart "Twice" of Summary!B3:B4.')
         r.preview.includes('"8", "10"') && r.preview.endsWith("The sheet is not saved yet.") && r.preview === r.again
         r.untouched === r.first.seq
         r.made.value.cells[1].texts.join() === "8,10" && r.made.value.charts.length === 1 && r.made.value.saved === false

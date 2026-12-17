@@ -29,7 +29,7 @@ const ADDRESS_MAX: usize = 200;
 /// document it asks for and who sees it, then what the tool says it would change, each line marked as its words, whether the
 /// page it works on is another than the one shown (`path` with `parameters`), and each value that those words may not say,
 /// with where it comes from. The rest is Details: the values the server folded, and the page when it is the one shown. A
-/// landing has lines of its own ([`super::landing`]).
+/// landing has lines of its own ([`super::landing`]). What the words do not say whole is named as the last line.
 pub fn card_lines(
     card: Option<&Value>,
     changes: &[Change],
@@ -44,6 +44,9 @@ pub fn card_lines(
     }
     let mut lines = document_lines(&card["document"], agent);
     let tool = &card["screenTool"];
+    if tool["again"] == true {
+        lines.push("With your edit it would change more than the values you edited, so look again.".to_string());
+    }
     let preview = text(tool, "preview");
     if !preview.is_empty() {
         lines.push("What it would change, as the tool says:".to_string());
@@ -57,6 +60,12 @@ pub fn card_lines(
         .iter()
         .partition(|change| change.folded && (elsewhere.is_none() || change.origin.is_empty()));
     lines.extend(open.into_iter().map(change_line));
+    let more: Vec<&str> = details
+        .iter()
+        .filter(|change| change.more)
+        .map(|change| change.label.as_str())
+        .collect();
+    let more = (!more.is_empty()).then(|| format!("Details, more than is said above: {}", more.join(", ")));
     let mut details: Vec<String> = details.into_iter().map(change_line).collect();
     if page.is_object() {
         let given: Vec<String> = page["parameters"]
@@ -79,6 +88,7 @@ pub fn card_lines(
             lines.push(on);
         }
     }
+    lines.extend(more);
     (lines, details)
 }
 
@@ -227,6 +237,12 @@ mod tests {
             "the plain words first, marked as the tool's, then what they do not say"
         );
         assert_eq!(details, ["shapes: VICTIM"]);
+        let unsaid = Change {
+            more: true,
+            ..value("shapes", "", true)
+        };
+        let (lines, _) = card_lines(Some(&card), &[unsaid], "Assist", ("/apps/board", &none));
+        assert_eq!(lines.last().unwrap(), "Details, more than is said above: shapes");
         let here = BTreeMap::from([("org".to_string(), "VICTIM".to_string())]);
         let (lines, details) = card_lines(Some(&card), &values, "Assist", ("/apps/board", &here));
         assert_eq!(lines.last().unwrap(), "tenantId (set by the screen): VICTIM");

@@ -54,12 +54,15 @@ feature("rows are read, and a save of them is told, made, and refused when it is
         const typed = fields => tool("grid_save", {entity: "moqui.basic.Uom", creates: [{fields: {uomId: "SpecGridU", ...fields}}]}, {preview: true})
         const values = {right: typed({fractionDigits: "2"}), whole: typed({fractionDigits: "1.5"}).refused, number: typed({fractionDigits: "1,5"}).refused}
         const again = tool("grid_save", {entity: KIND, creates: [creates[0]]}, {preview: true}).refused
-        return {values, again, offered, told, made, read, total, change, unsaved, saved, stale, removal, refused}
+        // what is lost comes first, and a row whose values have no room is named by its key
+        const many = tool("grid_save", {entity: KIND, deletes: remove.deletes, creates: Array.from({length: 45}, (_, i) => ({fields: {enumTypeId: `SpecGridN${i}`, description: "New"}}))}, {preview: true})
+        return {many, values, again, offered, told, made, read, total, change, unsaved, saved, stale, removal, refused}
     },
     then(r) {
         r.offered.tools.map(t => t.name).join() === "grid_read,grid_count,grid_save,sheet_read,sheet_edit,sheet_save" && r.offered.size <= 4000
         r.told === `Adds 2 rows of ${KIND}:\n  SpecGridA: description "First"\n  SpecGridB: description "Second"`
         r.made.created === 2
+        r.many.startsWith("Deletes 1 row of ") && r.many.includes('SpecGridB: description "Second"') && r.many.includes("6 more, whose values are not told here: ") && Array.from({length: 45}, (_, i) => `SpecGridN${i}`).every(key => r.many.includes(key))
         r.values.right.includes('fractionDigits "2"') && r.values.whole.includes("not a whole number") && r.values.number.includes("not a number") && r.again.includes("there already")
         r.read.rows.map(row => row.enumTypeId).join() === "SpecGridB,SpecGridA" && r.read.columns[0] === "enumTypeId (text, key)" && r.total.count === 2
         r.change === `Changes 1 row of ${KIND}:\n  SpecGridA: description from "First" to "First of all"`

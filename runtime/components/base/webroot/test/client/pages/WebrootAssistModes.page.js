@@ -616,6 +616,13 @@ test("a screen's tool says in words what it would change; what the words say is 
         await at("/qapps/dashboards/CalcGrid");
         assert.deepEqual(shownIn("P9"), { closed: true, folded: ["cells", "roomId"], open: ["orgId"], page: "details" });
         assert.ok(card("P9").textContent.indexOf("Types 1 cell") < card("P9").textContent.indexOf("orgId"), "the words first");
+        assert.equal(card("P9").querySelector("summary").textContent, "Details");
+        assert.equal(card("P9").querySelector("[data-assist-again]"), null);
+        rows[0].more = true;
+        asked.screenTool.again = true;
+        await at("/qapps/dashboards/CalcGrid");
+        assert.equal(card("P9").querySelector("summary").textContent, "Details, more than is said above: cells");
+        assert.ok(card("P9").querySelector("[data-assist-again]"));
         assert.deepEqual(shownIn("P8"), { closed: null, folded: [], open: ["cells", "roomId", "orgId"], page: "open" }, "with no words the arguments are open");
         // on another page what the tool has of its own page is no longer said by the one shown
         read("assist", { mode: "manual", steps: [], approvals: [] });

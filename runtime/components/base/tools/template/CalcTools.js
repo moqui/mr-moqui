@@ -186,7 +186,9 @@ function plan(room, p) {
             typed += sizeOf(whole)
             const texts = rows.map(row => Array.from({length: width}, (_, c) => row[c] === null || row[c] === undefined ? "" : typeof row[c] === "object" ? JSON.stringify(row[c]) : String(row[c])))
             const values = texts.flat().filter(text => text !== "")
-            add({op: "paste", ref: refOf(whole), rows: texts}, `Types ${count(values.length, "cell")} in ${shown(whole)}: ${some(values.map(text => quoted(text, 80)), 12)}.`)
+            // the range as it was given is in the words, so that the card can tell that they say all
+            const place = String(cell.range).includes(":") ? shown(whole) : shown(whole).replace(/:(?=[A-Z]+[0-9]+$)/, " to ")
+            add({op: "paste", ref: refOf(whole), rows: texts}, `Types ${count(values.length, "cell")} in ${place}: ${some(values.map(text => quoted(text, 80)), 12, "more cells, not named here")}.`)
             volatile.push(values.some(text => VOLATILE.test(text)))
             written.push(whole)
         } else if (given(cell.formula)) {
@@ -203,7 +205,7 @@ function plan(room, p) {
             volatile.push(VOLATILE.test(value))
             written.push(area)
         } else {
-            add({op: "clear", ref: refOf(area)}, `Empties ${shown(area)}.`)
+            add({op: "clear", ref: refOf(area)}, `Clears ${shown(area)}.`)
             volatile.push(false)
             written.push(area)
         }
@@ -225,7 +227,7 @@ function plan(room, p) {
         if (given(chart.id) && !old) throw refused(`${what}: the document has no chart ${quoted(chart.id)}; it has ${some(list(room.charts).map(one => quoted(one.id)), 20) || "none"}`)
         if (String(chart.delete) === "true") {
             if (!old) throw refused(`${what}: give the id of the chart to take out`)
-            return add({op: "chart", chart: {id: old.id}, delete: true}, `Takes the chart ${quoted(old.title)} out.`)
+            return add({op: "chart", chart: {id: old.id}, delete: true}, `Deletes the chart ${quoted(old.title)}.`)
         }
         if (given(chart.type) && !CHARTS.includes(chart.type)) throw refused(`${what}: type is one of ${CHARTS.join(", ")}`)
         const series = chart.series === null || chart.series === undefined ? null : list(chart.series)
@@ -234,7 +236,7 @@ function plan(room, p) {
         ranges.forEach(range => { const area = areaOf(range, `${what}: range`); if (!names.some(one => one.name.toLowerCase() === area.sheet.trim().toLowerCase())) throw refused(`${what}: the document has no sheet ${quoted(area.sheet)}`) })
         const made = {...(old ? {id: old.id} : {title: "", type: "column", categories: ""}), ...(chart.title !== null && chart.title !== undefined ? {title: String(chart.title).slice(0, 200)} : {}), ...(given(chart.type) ? {type: chart.type} : {}),
             ...(chart.categories !== null && chart.categories !== undefined ? {categories: String(chart.categories)} : {}), ...(series ? {series: series.map((one, at) => ({name: String(one.name ?? `Series ${at + 1}`).slice(0, 100), values: String(one.range)}))} : {})}
-        add({op: "chart", chart: made}, old ? `Changes the chart ${quoted(old.title)}${given(chart.title) && chart.title !== old.title ? ` to ${quoted(chart.title)}` : ""}${ranges.length ? `, of ${ranges.map(range => plain(range, 60)).join(", ")}` : ""}.`
+        add({op: "chart", chart: made}, old ? `Changes the chart ${quoted(old.title)}${given(chart.title) && chart.title !== old.title ? ` to ${quoted(chart.title)}` : ""}${given(chart.type) && chart.type !== old.type ? `, from a ${old.type} to a ${chart.type} chart` : ""}${ranges.length ? `, of ${ranges.map(range => plain(range, 60)).join(", ")}` : ""}.`
             : `Adds the ${made.type} chart ${quoted(made.title)} of ${ranges.map(range => plain(range, 60)).join(", ")}.`)
     })
     if (!ops.length) throw refused("Nothing to change: give cells, move, style, charts or addSheet")
@@ -275,10 +277,10 @@ function previewEdit(p) {
     const broken = list(tried.charts).find(chart => chart.error && !list(room.charts).some(old => old.id === chart.id && old.error))
     if (broken) throw refused(`The chart ${quoted(broken.title)} cannot be drawn: ${plain(broken.error, 200)}`)
     const lines = made.lines.slice(0, 40)
-    if (made.lines.length > 40) lines.push(`and ${made.lines.length - 40} more changes`)
+    if (made.lines.length > 40) lines.push(`and ${made.lines.length - 40} more changes, not named here`)
     // what is written over, as it stands once the rows are moved
     const over = filled(made.moves && areas.length ? attempt(made.ops.slice(0, made.moves), areas.map(refOf)).ranges : tried.rangesBefore)
-    if (over.length) lines.push(`Writes over ${count(over.length, "cell")} that hold${over.length === 1 ? "s" : ""} something: ${some(over.map(text => quoted(text, 40)), 6)}.`)
+    if (over.length) lines.push(`Writes over ${count(over.length, "cell")} that hold${over.length === 1 ? "s" : ""} something: ${some(over.map(text => quoted(text, 40)), 6, "more, not named here")}.`)
     // what the formulas come to, but for those whose value is another each time
     const steady = made.volatile.some(Boolean) ? [] : list(tried.ranges)
     const results = steady.flatMap(range => list(range.contents).flatMap((cells, r) => list(cells).flatMap((cell, c) => String(cell).startsWith("=") ? [quoted(range.texts[r][c], 40)] : [])))

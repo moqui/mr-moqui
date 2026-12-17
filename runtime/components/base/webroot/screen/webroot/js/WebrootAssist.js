@@ -90,7 +90,7 @@
             landingInto: "lands on", landingCommits: "Commits", landingSigned: "the merge commit is signed as git is set up", landingUnsigned: "the merge commit is not signed", landingMessage: "Message of the merge commit",
             landingSpecs: "Specs that ran on exactly what lands", landingLive: "What goes live", landingGit: "Git runs on this machine with the merge, in", landingOthers: "Changes that are not committed stay as they are, and no spec ran with them, in",
             landingDecides: "Decides security, or what runs", landingRuns: "Runs on this machine once landed", landingRest: "Other files", landingMore: "Show the other files", landingNotWhole: "Files that are not shown whole here", landingWhole: "All of it, in", landingNotRun: "Hooks that are not run, as the merge commit is made beside the tree, in", landingOlder: "older commits are not listed", landingNoPush: "Nothing is pushed.", landingFiles: "Files",
-            toolPage: "On", toolOtherPage: "This is not the page you are on.", toolHiddenPage: "A value of its page is hidden, so it cannot be told whether it is the page you are on.", toolPreview: "What it would change, as the tool says", toolDetails: "Details",
+            toolPage: "On", toolOtherPage: "This is not the page you are on.", toolHiddenPage: "A value of its page is hidden, so it cannot be told whether it is the page you are on.", toolPreview: "What it would change, as the tool says", toolDetails: "Details", toolDetailsMore: "Details, more than is said above: {names}", toolAgain: "With your edit it would change more than the values you edited, so look again.",
             fromDefault: "default", fromPage: "from the page", fromReplaceable: "from the page, unless the screen sets another", fromScreen: "set by the screen",
             fromDefaultOrScreen: "default, unless the screen sets another", fromMaybeScreen: "not given; the screen may set it", fromPageOnly: "of the page, which the screen may go by",
             toolStays: "It failed after its change was made, and that stays. Look at it before you ask for it again.",
@@ -4336,7 +4336,9 @@
                 const folded = changes.filter((change) => tool && change.folded && !(away && change.origin));
                 const open = changes.filter((change) => folded.indexOf(change) < 0);
                 const parts = open.length ? [{ key: "shown", rows: open }] : [];
-                return folded.length ? parts.concat({ key: "details", details: true, rows: folded, page: !away && !!tool.page && this.pending }) : parts;
+                // what the words do not say whole is named on the fold
+                const more = folded.filter((change) => change.more).map((change) => change.label || change.field).join(", ");
+                return folded.length ? parts.concat({ key: "details", details: true, rows: folded, more, page: !away && !!tool.page && this.pending }) : parts;
             },
             // the page has a line of its own but where Details has it
             pageOpen() {
@@ -4423,6 +4425,7 @@
                             '<div v-if="card.document.readers" class="text-caption m-muted">{{labels.toolReaders}}: {{card.document.readers}}</div>' +
                             '<div v-if="(card.document.outside || []).length" class="text-caption text-warning" data-assist-outside>{{labels.toolOutside}}: {{card.document.outside.join(", ")}}</div>' +
                             '<div v-if="card.document.unknown" class="text-caption text-warning">{{labels.toolUnknown}}</div></div>' +
+                        '<div v-if="card.screenTool && card.screenTool.again && pending" class="text-caption text-warning q-mt-xs" data-assist-again>{{labels.toolAgain}}</div>' +
                         '<div v-if="card.screenTool && card.screenTool.preview && pending" class="text-caption q-mt-xs"><span class="m-muted">{{labels.toolPreview}}:</span>' +
                             '<div class="m-assist-pre" data-assist-tool-preview>{{card.screenTool.preview}}</div></div>' +
                         '<div v-if="pageOpen()" class="text-caption q-mt-xs" style="overflow-wrap:anywhere" data-assist-tool-page>{{labels.toolPage}} {{pageText()}}' +
@@ -4430,7 +4433,7 @@
                         '<component v-if="renderer" :is="renderer" :card="card" :pending="pending" class="q-mt-xs" @arguments="customArgs = $event"></component>' +
                         '<template v-else-if="pending || status === \'conflict\'">' +
                             '<component v-for="part in changeParts()" :key="part.key" :is="part.details ? \'details\' : \'div\'" :class="part.details ? \'text-caption q-mt-xs\' : null" :data-assist-details="part.details ? \'\' : null">' +
-                                '<summary v-if="part.details" class="m-muted">{{labels.toolDetails}}</summary>' +
+                                '<summary v-if="part.details" :class="part.more ? null : \'m-muted\'">{{part.more ? labels.toolDetailsMore.replace("{names}", part.more) : labels.toolDetails}}</summary>' +
                                 '<div v-if="part.page" style="overflow-wrap:anywhere" data-assist-tool-page>{{labels.toolPage}} {{pageText()}}</div>' +
                                 '<table v-if="part.rows.length" class="m-assist-changes" :class="part.details ? null : \'q-mt-xs\'"><tbody>' +
                                     '<tr v-for="change in part.rows" :key="change.field" :data-field="change.field"><td class="text-weight-medium">{{change.label || change.field}}<span v-if="change.origin" class="m-muted" :data-origin="change.origin">{{originOf(change)}}</span></td>' +

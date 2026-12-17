@@ -256,7 +256,10 @@ none: the `screen` tool works those. `agent-skill`, `agent-tool` and `agent-tool
   `document` it runs again once the user has approved, and another text is a conflict. With a preview the card also shows
   the values that the always-actions set, and the run is held to them, so do not set a parameter to the time there. The
   card keeps what the call gives under Details, closed, when there is a preview: say in it everything that the call would
-  change, and name records by their titles.
+  change, what is lost first, and name records by their titles. Say each value as it is given, and a yes or no by its name:
+  for one that the text does not have whole the card says "more than is said above". A `seq`, and a `stamp` beside a `pk`,
+  need not be said. Where there is no room for all, say how many are left out and their keys. A preview that returns nothing
+  or an empty text is none.
 - **`take-back`** undoes a call when its user takes it back from the call's line, once. The actions return what undoes the
   call as `inverse` (a plain value: the ids added, the values before), which is taken out of the answer, so the agent does
   not see it, and is kept with the call, up to 256 KB. The script has the call's parameters and that value as `inverse`. It

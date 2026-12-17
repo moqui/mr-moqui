@@ -99,7 +99,8 @@ function previewSave(p, page = unsavedOf()) {
     const lines = []
     const words = {update: "Changes", create: "Adds", delete: "Deletes"}
     let left = 40
-    for (const kind of ["update", "create", "delete"]) {
+    // what is lost first; a row that is not told whole is named by its key
+    for (const kind of ["delete", "update", "create"]) {
         const rows = list(told.rows).filter(row => row.kind === kind)
         if (!rows.length) continue
         lines.push(`${words[kind]} ${count(rows.length, "row")} of ${changes.entityName}:`)
@@ -108,7 +109,7 @@ function previewSave(p, page = unsavedOf()) {
             lines.push(`  ${named(row.pk, "a new row")}: ` + (fields.slice(0, 12).map(field => kind === "update" ? `${field.name} from ${shown(field.before)} to ${shown(field.after)}`
                 : `${field.name} ${shown(kind === "create" ? field.after : field.before)}`).join(", ") || "no other value") + (fields.length > 12 ? `, and ${fields.length - 12} more` : ""))
         }
-        if (rows.length > left) lines.push(`  and ${rows.length - left} more`)
+        if (rows.length > left) lines.push(`  and ${rows.length - left} more, whose values are not told here: ${rows.slice(left).map(row => named(row.pk, "a new row")).join(", ")}`)
         left = Math.max(0, left - rows.length)
     }
     const rules = list(told.rules)

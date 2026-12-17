@@ -505,18 +505,24 @@ Assist draws, in a sheet it writes cells. They work on the data on the server, a
 - **What holds**: the user's permission, asked as for a transition of the screen; the agent's tool policy, by the tool's
   name, and its role; and what the user turned off for agents, the tool by its name too. A tool for `view` is a read and
   runs at once in the read fence. One for `delete` is destructive, and any other is a write.
-- **A write asks**, with a card of its own kind (`targetKind` `screen-tool`), in the drawer, the terminal and a chat room. It
-  says first in plain words what the tool would change (its `preview`). Then come only the things those words may not say: a
+- **A write asks**, with a card of its own kind (`targetKind` `screen-tool`), in the drawer and the terminal. It says first in plain words what the tool would change (its `preview`). Then come only the things those words may not say: a
   default, a value the screen sets, a page that is not the one the user is on with its values, a value that is hidden, and
   the id of a document whose title is not known. What the agent gave and the page's own values are under **Details**,
-  closed; in the terminal the choice Details opens them. The server says which rows are folded (`folded`), never the tool,
-  and of a tool with no preview, or one too long for the card, it folds none.
+  closed; in the terminal the choice Details opens them. The server says which rows are folded (`folded`), never the tool.
+  Where the words do not have each text and number of a value whole (`more`), the fold says so: "Details, more than is said
+  above: updates". Of a tool with no preview, or whose preview says nothing, is too long for the card or has a secret taken
+  out, nothing is folded.
+- **A chat room's card** says which tool and document, and how many values the call gives and how many people outside see the
+  document. It shows nothing of what is in it, as the room's members may not read it. The person who asked opens it in
+  Assist and approves it there; anyone who may decide in the room may reject it. Over a mesh it is not asked at all.
 - **Where a value comes from** is said with it: a default, the page, or the screen. What the screen sets is known from the
   tool's `preview`; without one the card says that the screen sets it. The page's parameters that are none of the tool's are
   listed too, since the screen may go by them. A value shaped like a secret is hidden, and so is one under a secret's name
   that the tool does not declare; the card then says that it cannot tell whether the page is the user's. The values the agent gave can be
   edited: the edited call is checked before it is approved, may not name another document, and does not run when the
-  screen would put a value where the edit took one out.
+  screen would put a value where the edit took one out. When its preview then says more than the edit itself (who is told,
+  what the formulas come to, a value the screen sets), the card asks again with it before anything runs, and the leave for
+  the document waits for that.
 - **What runs is what was shown.** The call is checked again as it runs: when the tool, its page, a default or a value the
   screen sets is not what the card showed, nothing runs. For a tool with no `document` so is its preview, so a preview must
   say the same each time it is asked of the same data: no times and no random ids in it.
@@ -874,7 +880,8 @@ messages before that sequence, for an earlier page).
   parameters}, screen, preview}`, `preview` what it says it would change or null; `arguments`, what the call gives, which may be edited; the
   `origin` of a change the call does not give (`default`, `page`, `replaceable` when the screen may set another than the
   page's, `screen`, `defaultOrScreen`, `maybeScreen`, and `pageOnly` for a parameter of the page alone), `folded` on one that a card
-  keeps under Details, but for a value of a page that is not the one shown; and for one of a document `document`:
+  keeps under Details, but for a value of a page that is not the one shown, `more` on a folded one that the words do not say
+  whole, and `again` in `screenTool` for a call its user edited that is asked again; and for one of a document `document`:
   `{title, field, id, readers, outside: ["…"], unknown, once}`, `once` when approving it is for this call alone. A landing's has
   `landing`: `{repositories: [{label, into, head, branch, branchHead, message, signed, commitCount, olderCommits, commits: [{id, subject, author}],
   gitRuns: ["…"], notRun: ["…"], notWhole, diffCommand, others: ["…"], otherCount, fileCount}], files: [{repository, path, change, lines, mark (decides|runs|null), why,
@@ -2621,8 +2628,9 @@ tasks, `ec.llm.summarize`/`classify`/`extract`/`startRun`, `propose#AiFieldValue
   (`send#AssistCard`), changed in place by `update#AssistCard` (pushed as `update`, `fields.assist`); when the run ends
   each approval card shows how its approval ended. The answer is a message of kind `reply` naming the run, so a client
   offers "View run" to the requester. Steps stay out of the room.
-- **Who decides** (answered question 12). A landing's card is only rejected in the room: the person who asked approves it in
-  Assist, which the card opens. Any human user who may post in the room decides any other approval card, through
+- **Who decides** (answered question 12). The card of a landing or of a [screen's tool](#screen-tools) is only rejected in the
+  room: the person who asked approves it in Assist, which the card opens. A write that a remote member asks for by such a
+  tool has nobody to approve it there. Any human user who may post in the room decides any other approval card, through
   the card's button: `POST /chatAssistCard` (webroot.xml) → `org.moqui.agent.AgentServices.decide#ChatCard`, taken only
   from a browser session by its cookie with the session token (`approval::Decider::from_request` with channel `chat`, so a
   header login, an agent's context and internal code are refused); an agent member, the chat or run-as user of any agent,

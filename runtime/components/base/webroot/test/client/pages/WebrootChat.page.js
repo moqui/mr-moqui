@@ -485,13 +485,6 @@ test("an agent's room card: any member decides an approval, only the requester a
     assert.equal(chat.assistCard(landing, "ann").inAssist, "The whole of it, and Approve, are in Assist.");
     assert.equal(chat.assistCard(landing, "bob").inAssist, "Ann approves this in Assist");
     assert.ok(chat.assistCard(landing, "ann").rows[0].failed && !forBob.inAssist);
-    // a screen's tool: its words, its page and who sees the document; what the words say is under Details
-    const tool = chat.assistCard(event({ assist: Object.assign({}, approval.assist, { preview: "Types 1 cell", page: "/apps/dashboards/CalcGrid", readers: "Ana", outside: ["Gus"], readersUnknown: false,
-        rows: [{ label: "cells", proposed: "[[1]]", folded: true }, { label: "orgId", proposed: "OTHER", origin: "screen" }] }) }), "ann");
-    assert.equal(tool.preview, "Types 1 cell");
-    assert.deepEqual([tool.page, tool.readers], ["On /apps/dashboards/CalcGrid", ["Who sees it: Ana", "Outside: Gus"]]);
-    assert.deepEqual([tool.details.map((row) => row.label), tool.rows], [["cells"], [{ label: "orgId", current: "", proposed: "OTHER", origin: "set by the screen" }]]);
-    assert.deepEqual([forBob.details, forBob.preview, forBob.readers], [[], "", []]);
     const decided = event({ assist: Object.assign({}, approval.assist, { state: "executed", decidedBy: { userId: "bob", name: "Bob" } }) });
     const shown = chat.assistCard(decided, "ann");
     assert.ok(!shown.canDecide && !shown.pending);

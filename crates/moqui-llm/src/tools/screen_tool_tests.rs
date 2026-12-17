@@ -126,6 +126,12 @@ const BOARD: &str = r#"<screen require-authentication="false" default-menu-title
     <agent-tool name="board_note" title="Note on the board"><in-parameters><parameter name="note"/><parameter name="tenantId"/></in-parameters>
         <preview><script>return 'Adds ' + note + ' beside ' + ec.service.sync().name('boards.Boards.get#Count').call().count</script></preview>
         <actions><service-call name="boards.Boards.change#Board" in-map="{wikiPageId: tenantId, shape: note}"/></actions></agent-tool>
+    <agent-tool name="board_count" title="Count and draw" document="wikiPageId" readers="boards.Boards.get#Readers">
+        <in-parameters><parameter name="wikiPageId"/><parameter name="shape" required="true"/></in-parameters>
+        <preview><script>return 'Adds ' + shape + ' beside ' + ec.service.sync().name('boards.Boards.get#Count').call().count</script></preview>
+        <actions><service-call name="boards.Boards.change#Board" in-map="{wikiPageId, shape}"/></actions></agent-tool>
+    <agent-tool name="board_quiet"><in-parameters><parameter name="note"/><parameter name="say"/></in-parameters>
+        <preview><script>if (say) return ''</script></preview><actions/></agent-tool>
     <agent-tool name="board_mode"><in-parameters><parameter name="modeId"/><parameter name="issueKey"/></in-parameters>
         <actions><service-call name="boards.Boards.change#Board" in-map="{wikiPageId: modeId, shape: 'mode'}"/></actions></agent-tool>
     <agent-tool name="board_tag"><in-parameters><parameter name="tag"/><parameter name="tenantId"/></in-parameters><actions/></agent-tool>
@@ -1019,6 +1025,37 @@ fn a_card_shows_the_page_and_what_the_screen_makes_of_it() {
         .concat()
     );
     assert_eq!(folded(&card), [""; 0], "a tool that says nothing shows all of it");
+    // each run goes on to its end, so the next one has the model's next words
+    let reject = |run_id: &str| {
+        let (feedback, pasted) = (String::new(), Vec::new());
+        bed.decide(&bed.approval(run_id), &Decision::Reject { feedback, pasted });
+    };
+    reject(&started.run_id);
+    let card_of = |call| {
+        let (started, _) = bed.start(None, None, call);
+        let card = bed.approval(&started.run_id).to_json();
+        reject(&started.run_id);
+        card
+    };
+    // nor does a preview that answers nothing say any of it
+    for said in [json!({"note": "EVIL"}), json!({"note": "EVIL", "say": "nothing"})] {
+        let card = card_of(call("board_quiet", said, Some("/apps/board")));
+        assert_eq!(card["screenTool"]["preview"], Json::Null);
+        assert_eq!(folded(&card), [""; 0]);
+    }
+    // what the words leave out is marked, and a secret in them is taken out as in the rows
+    let card = card_of(call("board_draw", json!({"shape": "box", "fail": "EVIL"}), Some(PAGE)));
+    let rows = card["changes"].as_array().unwrap().iter();
+    let marked: Vec<&Json> = rows.filter(|row| row["more"] == true).collect();
+    assert_eq!(marked.len(), 1, "{card}");
+    assert_eq!(
+        (&marked[0]["field"], &marked[0]["folded"]),
+        (&json!("fail"), &json!(true))
+    );
+    let token = format!("sk-ant-{}", "a1B2c3D4".repeat(5));
+    let card = card_of(call("board_note", json!({"note": token}), Some("/apps/board")));
+    assert!(!card["screenTool"].to_string().contains(&token), "{card}");
+    assert_eq!(folded(&card), [""; 0], "words with something taken out do not say all");
 }
 
 /// An edit that takes out a value the card showed does not leave the screen to put another there; one on a page whose document
@@ -1062,7 +1099,8 @@ fn an_edit_lets_in_nothing_unseen_and_only_secrets_are_hidden() {
     );
 }
 
-/// What runs is what the preview said when the user was asked: another is a conflict, but after the user's own edit.
+/// What runs is what the preview said when the user was asked: another is a conflict. An edit that comes to more than its own
+/// values is shown again before it runs, and one that does not runs.
 #[test]
 fn a_preview_that_says_another_thing_runs_nothing() {
     let bed = bed("preview");
@@ -1088,8 +1126,46 @@ fn a_preview_that_says_another_thing_runs_nothing() {
     bed.drawn.lock().unwrap().push("again".to_string());
     let arguments = Some(json!({"note": "M"}));
     bed.decide(&bed.approval(&edited.run_id), &Decision::Approve { arguments });
-    assert_eq!(bed.approval(&edited.run_id).status, ApprovalStatus::Executed);
+    // someone drew meanwhile, which the edit's user did not see
+    let again = bed.approval(&edited.run_id);
+    assert_eq!(again.status, ApprovalStatus::Pending);
+    let card = again.to_json();
+    assert_eq!(card["screenTool"]["preview"], "Adds M beside 2");
+    assert_eq!(card["screenTool"]["again"], true);
+    assert_eq!(bed.drawn().len(), 2);
+    assert_eq!(bed.approve(&edited.run_id).status, ApprovalStatus::Executed);
     assert_eq!(bed.drawn().last().unwrap(), &format!("ACTIVE M by assist:{USER}"));
+    let edited = note();
+    let arguments = Some(json!({"note": "L"}));
+    bed.decide(&bed.approval(&edited.run_id), &Decision::Approve { arguments });
+    assert_eq!(bed.approval(&edited.run_id).status, ApprovalStatus::Executed);
+    assert_eq!(bed.drawn().last().unwrap(), &format!("ACTIVE L by assist:{USER}"));
+}
+
+/// Of a call that its user edited, the leave for the document waits until they saw what the edit comes to.
+#[test]
+fn an_edited_call_gives_the_leave_once_it_runs() {
+    let bed = bed("edited-leave");
+    let _entered = bed.ctx.enter();
+    let (started, _) = bed.start(None, None, call("board_count", json!({"shape": "box"}), Some(PAGE)));
+    let conversation = started.conversation_id.clone();
+    let grants = || {
+        let grants = bed.drawer("grants", json!({"conversationId": conversation})).unwrap();
+        grants["grants"].as_array().unwrap().len()
+    };
+    let edited = |shape: &str| Decision::Approve {
+        arguments: Some(json!({"shape": shape})),
+    };
+    bed.drawn.lock().unwrap().push("by someone else".to_string());
+    bed.decide(&bed.approval(&started.run_id), &edited("oval"));
+    let again = bed.approval(&started.run_id);
+    assert_eq!((again.status, grants()), (ApprovalStatus::Pending, 0));
+    bed.decide(&again, &edited("line"));
+    assert_eq!(
+        (bed.approval(&started.run_id).status, grants()),
+        (ApprovalStatus::Executed, 1)
+    );
+    assert_eq!(bed.drawn().last().unwrap(), &format!("P1 line by assist:{USER}"));
 }
 
 /// The mode the user chooses while a round of calls runs holds from the next call of it, and a run that is no longer one the
@@ -1151,4 +1227,39 @@ fn no_leave_without_readers_or_to_delete() {
             bed.approve(&started.run_id);
         }
     }
+}
+
+/// A room and a mesh are told of a call in numbers, and only reject it: what a document holds is not for all who are there.
+#[test]
+fn a_room_is_told_of_a_call_in_numbers_and_does_not_approve_it() {
+    let bed = bed("room");
+    let _entered = bed.ctx.enter();
+    *bed.outside.lock().unwrap() = vec!["Gus".to_string()];
+    let (started, _) = bed.start(
+        None,
+        None,
+        call("board_draw", json!({"shape": "secret plan"}), Some(PAGE)),
+    );
+    let view = bed.approval(&started.run_id);
+    let told = crate::chat::in_numbers(&view.to_json());
+    assert_eq!(
+        told,
+        json!([{"label": "Values it gives", "current": "", "proposed": "1"},
+            {"label": "People outside who see the document", "current": "", "proposed": "1"}])
+    );
+    let decide = |channel, decision: &Decision| {
+        approval::decide(
+            &bed.factory,
+            &view.approval_id,
+            &Decider::scripted(USER, channel),
+            decision,
+        )
+    };
+    for channel in [Channel::Chat, Channel::Mesh] {
+        let refused = decide(channel, &Decision::Approve { arguments: None }).unwrap_err();
+        assert!(refused.to_string().contains("in Assist"), "{refused}");
+    }
+    let (feedback, pasted) = (String::new(), Vec::new());
+    decide(Channel::Chat, &Decision::Reject { feedback, pasted }).unwrap();
+    assert!(bed.drawn().is_empty());
 }
