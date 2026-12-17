@@ -27,6 +27,9 @@
 //! - **What it writes** could be read elsewhere by the manager: it writes nothing. Its step offers it only reads, and a
 //!   write is refused before it runs and as it asks for its approval ([`refuse_write`], at the three places where Plan
 //!   refuses one, [`crate::approval::mode`]).
+//! - **What it calls** elsewhere could take its words along, a read too: no remote agent, MCP tool, site or host of
+//!   repositories is offered to it or called ([`refuse_out`]), and a tool call of it has any other remote call refused, a
+//!   service's and a screen's too ([`moqui_core::entity::fence::keep_in`]).
 //! - **Its thread, its tools' results, files and artifacts** are its conversation's: the tools that read a file, a spilled
 //!   result or a picture by name read their own conversation's. The services that show a conversation, a run, its events, an
 //!   approval or a call to its user refuse an agent's run on a model elsewhere ([`closed`]).
@@ -46,8 +49,10 @@ use moqui_lib::error::Error;
 use super::context::TurnContext;
 use super::model::{self, Standing};
 use super::{load_run, quietly, AgentDef, RunRow};
+use crate::approval;
 use crate::registry::Target;
 use crate::tools::format::ToolError;
+use crate::tools::{AgentTool, ToolInput, ToolOutcome};
 
 /// How a worker's run stands to its manager's model.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -131,12 +136,57 @@ pub(crate) fn of_step(
     }
 }
 
-/// The refusal of a write of the run of `ctx`, a worker's that keeps to local models under a manager elsewhere. One whose
-/// manager is on a local model writes, and holds it to local models from here on: what is written could be read there.
-pub(crate) fn refuse_write(ctx: &TurnContext<'_>) -> Option<ToolError> {
+/// The run of `ctx` as it is stored, and its wall; a run that cannot be read is behind one. None outside a run.
+fn of_context(ctx: &TurnContext<'_>) -> Option<(EntityFacade, Option<RunRow>, Wall)> {
     let run = ctx.run?;
     let factory = ExecutionContext::with_current(|ec| Arc::clone(ec.factory()))?;
     let facade = factory.entity()?;
+    Some(match quietly(|| load_run(&facade, &run.run_id)) {
+        Ok(Some(child)) => {
+            let wall = of_run(&factory, &facade, &child);
+            (facade, Some(child), wall)
+        }
+        _ => (facade, None, Wall::Shut),
+    })
+}
+
+/// Whether the run of `ctx` is a worker's that keeps to local models under a manager elsewhere.
+pub(crate) fn shut(ctx: &TurnContext<'_>) -> bool {
+    of_context(ctx).is_some_and(|(.., wall)| wall == Wall::Shut)
+}
+
+/// The refusal of a call, or of what goes on with one that waited, that would take what such a worker writes to another
+/// system ([`crate::tools::ToolSpec::goes_out`]), a read there too: its user would not see it go, and the manager may
+/// read it there. An approval it has fails with it.
+pub(crate) fn refuse_out(
+    ctx: &mut TurnContext<'_>,
+    tool: &dyn AgentTool,
+    input: Option<&ToolInput>,
+) -> Option<ToolOutcome> {
+    if !tool.spec().goes_out || !shut(ctx) {
+        return None;
+    }
+    let approved = input.and_then(|_| approval::for_call(ctx).ok().flatten());
+    if let Some(view) = approved.filter(|view| view.status == approval::ApprovalStatus::Approved) {
+        if let Ok(grant) = approval::begin(ctx, &view.approval_id, &view.args) {
+            let why = serde_json::json!({"error": "a local worker under an agent elsewhere calls no other system"});
+            approval::finish(ctx, &grant.approval_id, false, &why);
+        }
+    }
+    let name = &tool.spec().name;
+    let refusal = ToolError::new(
+        "local_worker",
+        format!(
+            "You keep to local models and the agent that gave you this task does not, so what you write goes to no other \
+             system: {name} did not run. Do without it, and say in your answer what is missing."
+        ),
+    );
+    Some(refusal.outcome())
+}
+
+/// The refusal of a write of the run of `ctx`, a worker's that keeps to local models under a manager elsewhere. One whose
+/// manager is on a local model writes, and holds it to local models from here on: what is written could be read there.
+pub(crate) fn refuse_write(ctx: &TurnContext<'_>) -> Option<ToolError> {
     let refusal = || {
         ToolError::new(
             "local_worker",
@@ -147,18 +197,13 @@ pub(crate) fn refuse_write(ctx: &TurnContext<'_>) -> Option<ToolError> {
             ),
         )
     };
-    let child = match quietly(|| load_run(&facade, &run.run_id)) {
-        Ok(Some(child)) => child,
+    let (facade, child) = match of_context(ctx)? {
+        (_, _, Wall::None | Wall::Kept { .. }) => return None,
+        (facade, Some(child), Wall::Near) => (facade, child),
         _ => return Some(refusal()),
     };
-    match of_run(&factory, &facade, &child) {
-        Wall::None | Wall::Kept { .. } => None,
-        Wall::Shut => Some(refusal()),
-        Wall::Near => {
-            let _lifted = moqui_core::entity::fence::lift();
-            hold_manager(&facade, &child).is_err().then(refusal)
-        }
-    }
+    let _lifted = moqui_core::entity::fence::lift();
+    hold_manager(&facade, &child).is_err().then(refusal)
 }
 
 /// Hold the conversation of the manager of `child` to local models.

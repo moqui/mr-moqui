@@ -1126,11 +1126,12 @@ fn step(factory: &Arc<ExecutionContextFactory>, run_id: &str, local: &Arc<LocalR
         tools::offered(&run.caps, variant, &policy, &agent.role_groups(), &own),
         &tools_off,
     );
-    // one that keeps to local models under a manager elsewhere writes nothing ([`super::wall`])
+    // one that keeps to local models under a manager elsewhere writes nothing and calls no other system
+    // ([`super::wall`])
     let offered = if local_only && super::wall::of_run(factory, &facade, &run) == super::wall::Wall::Shut {
         offered
             .into_iter()
-            .filter(|offered| offered.tool.spec().classification.is_read())
+            .filter(|offered| offered.tool.spec().classification.is_read() && !offered.tool.spec().goes_out)
             .collect()
     } else {
         offered
@@ -3735,6 +3736,11 @@ pub(crate) fn invoke(
     let name = tool.spec().name.clone();
     let fenced = tool.spec().classification.is_read();
     let guard = fenced.then(|| fence::enter(format!("tool {name}")));
+    // whatever the tool runs: a remote call of its own, a service's, a screen's
+    let _kept_in = super::wall::shut(&ctx).then(fence::keep_in);
+    if let Some(refused) = super::wall::refuse_out(&mut ctx, tool, input) {
+        return refused;
+    }
     let outcome = catch_unwind(AssertUnwindSafe(|| match input {
         Some(input) => tool.resume(&mut ctx, args, input),
         None => {

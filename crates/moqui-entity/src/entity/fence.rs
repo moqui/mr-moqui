@@ -49,6 +49,9 @@
 //! one call goes out while every write and every other effect is still refused. A permit is no lift: it lets through
 //! nothing but a remote call to that origin, and a sim preview refuses that too.
 //!
+//! A thread kept in ([`keep_in`]: a tool call of an agent whose words may not leave this server) has every remote call
+//! refused, under a permit and a lift too, and with no fence at all. A model provider's call is none of them.
+//!
 //! A firm fence ([`enter_firm`]: a request marked as an act of Assist's in the user's page) is one that no lift or permit
 //! under it lets anything through, for what must write nothing whatever it calls: the lifts are there for an agent's own
 //! run, which keeps its records, and such a request is no run. Work it hands to a context of its own on another thread
@@ -244,6 +247,7 @@ struct Frame {
 thread_local! {
     static FENCE: RefCell<Vec<Frame>> = const { RefCell::new(Vec::new()) };
     static LIVE_CHANGES: Cell<u64> = const { Cell::new(0) };
+    static KEPT_IN: Cell<u32> = const { Cell::new(0) };
 }
 
 /// Told by the code that changed an open document, or saved it in a transaction of its own, once it is done: no rollback
@@ -382,6 +386,29 @@ pub fn enter_remote(label: impl Into<String>, origin: &str) -> LiftGuard {
     }
 }
 
+/// Refuse every remote call of this thread until the guard drops, whatever is fenced, lifted or permitted
+/// ([`Effect::RemoteCall`]).
+pub fn keep_in() -> KeptIn {
+    KEPT_IN.with(|kept| kept.set(kept.get() + 1));
+    KeptIn { _thread: PhantomData }
+}
+
+/// Holds [`keep_in`] until dropped.
+#[must_use = "remote calls go out again when the guard drops"]
+pub struct KeptIn {
+    _thread: PhantomData<*const ()>,
+}
+
+impl Drop for KeptIn {
+    fn drop(&mut self) {
+        KEPT_IN.with(|kept| kept.set(kept.get().saturating_sub(1)));
+    }
+}
+
+fn kept_in() -> bool {
+    KEPT_IN.with(Cell::get) > 0
+}
+
 /// Fence this thread for a tool that changes `document` and nothing else, until the guard drops: the read fence, but a
 /// live change of that document goes on ([`check_live`]) and so does the save of it ([`own_save`]). Inside another
 /// fence it lets nothing more through: it is that fence again.
@@ -459,6 +486,7 @@ pub fn label() -> Option<String> {
 /// not fence the thread's later work.
 pub fn clear() {
     FENCE.with(|stack| stack.borrow_mut().clear());
+    KEPT_IN.with(|kept| kept.set(0));
 }
 
 /// Whether an entity (its full name) is written under the fence.
@@ -539,6 +567,7 @@ pub fn check_write(full_name: &str, operation: &str) -> Result<(), Error> {
 /// Returns the refusal, which is also kept on the fence.
 pub fn check_effect(effect: Effect, target: &str) -> Result<(), Error> {
     match in_force() {
+        _ if effect == Effect::RemoteCall && kept_in() => {}
         None => return Ok(()),
         // sim mode skips an async call and the tx-commit rules itself
         Some((_, Kind::Sim)) if effect == Effect::AsyncCall => return Ok(()),
@@ -581,11 +610,12 @@ pub fn check_live(names: &[(&str, &str)]) -> Result<(), Error> {
 /// Returns the refusal, which is also kept on the fence.
 pub fn check_remote(origin: &str, target: &str) -> Result<(), Error> {
     let Some((at, kind)) = in_force() else {
-        return Ok(());
+        return check_effect(Effect::RemoteCall, target);
     };
     let origin = origin.to_ascii_lowercase();
     // a render inside a sim preview is a read fence over the sim: the permit never lifts the sim
     let permitted = kind == Kind::Read
+        && !kept_in()
         && FENCE.with(|stack| {
             let stack = stack.borrow();
             !stack.iter().any(|frame| frame.kind == Kind::Sim)
@@ -667,10 +697,12 @@ pub fn check_sql(sql: &str) -> Result<(), Error> {
 }
 
 fn refuse(violation: Violation) -> Result<(), Error> {
-    let Some((at, kind)) = in_force() else {
-        return Ok(());
-    };
     let described = violation.describe();
+    let Some((at, kind)) = in_force() else {
+        let message = format!("{FENCE_ERROR} {described} is not allowed here, where nothing may go to another system");
+        tracing::warn!("{message}");
+        return Err(Error::new(message));
+    };
     let label = FENCE.with(|stack| {
         let mut stack = stack.borrow_mut();
         let frame = stack.get_mut(at)?;

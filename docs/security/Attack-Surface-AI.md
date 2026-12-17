@@ -346,7 +346,9 @@ it out. None of them reaches the manager's model but by the user's decision on t
 approval's: no agent, program or key), for exactly the result they were shown. The decision is asked as the manager's step folds the news in,
 by the model of that very call, its fallback included, so a manager that goes elsewhere after the worker ended is held too; a manager on a
 local model that was told it is held to local models from there on. The worker writes nothing, by the tools it is offered and where Plan
-refuses a write. Reads of its thread by its user's own agents go through `wall::closed`. A new service that shows a
+refuses a write. It calls no other system either, as a read's arguments would carry its words: the tools that say so (`ToolSpec::goes_out`: the
+MCP and A2A clients, the presenter's browser, the repository host) are neither offered nor run, also for a call that waited, and each tool call of it
+runs kept in (`fence::keep_in`), where every remote call but a model's is refused, whatever makes it (a service, a screen). Reads of its thread by its user's own agents go through `wall::closed`. A new service that shows a
 conversation's content must ask it. What this does not hold: a user who sends what they did not read; what the manager asks and
 the user then answers; a worker that tells by how it ends (completed or failed, and when), which is a bit or two for
 each task; and an administrator's agent with a terminal, SQL or the entity tools, which read the tables themselves

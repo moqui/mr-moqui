@@ -457,6 +457,14 @@ impl Catalog {
         self.settled()
     }
 
+    /// This catalog without the tools that call another system ([`super::ToolSpec::goes_out`]).
+    #[must_use]
+    pub fn without_outside(mut self) -> Self {
+        self.entries
+            .retain(|entry| !matches!(&entry.target, Target::AddOn(tool) if tool.spec().goes_out));
+        self
+    }
+
     /// The entry of a tool name, else of a service name (a skill may name the service).
     pub fn get(&self, name: &str) -> Option<&Entry> {
         let name = name.trim();

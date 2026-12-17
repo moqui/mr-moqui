@@ -353,6 +353,144 @@ fn its_pictures_go_with_what_is_sent() {
     }
 }
 
+/// Work as a call of the run in its step does.
+fn in_call<T>(bed: &Bed, run: &RunRow, body: impl FnOnce(TurnContext<'_>) -> T) -> T {
+    let agent = AgentDef::load(&bed.facade, &run.agent_id).unwrap().unwrap();
+    let user = crate::run::context::UserRef {
+        user_id: USER.to_string(),
+        username: USER.to_string(),
+    };
+    let run_ref = crate::run::context::RunRef {
+        run_id: run.run_id.clone(),
+        conversation_id: run.conversation_id.clone(),
+        step_seq: 1,
+    };
+    let mut budget = crate::run::Budget::default();
+    let mut sink = crate::run::EventSink::new(&bed.factory, &bed.facade, &run.run_id, USER);
+    let cancel = crate::provider::CancelToken::default();
+    let call = crate::run::context::ToolCallRef {
+        tool_call_id: "c".to_string(),
+        provider_call_id: "c".to_string(),
+        name: "screen".to_string(),
+        classification: crate::tools::Classification::Read,
+    };
+    let ctx = TurnContext {
+        run: Some(&run_ref),
+        user: &user,
+        agent: &agent,
+        surface: run.surface,
+        caps: &run.caps,
+        budget: &mut budget,
+        cancel: &cancel,
+        events: &mut sink,
+        screen: None,
+        approvals: crate::run::context::Approvals::new(crate::tools::ApprovalMode::Ask, true),
+        spill: crate::run::context::Spill {
+            result_cap: 8000,
+            list_limit: 0,
+            run_id: None,
+            tool_call_id: "c",
+        },
+        call: &call,
+    };
+    body(ctx)
+}
+
+/// What such a worker writes goes to no other system, by a read of one neither: no tool that calls one is in its catalog,
+/// one it has all the same does not run, and a remote call of any other tool is refused.
+#[test]
+fn it_calls_no_other_system() {
+    use crate::tools::catalog::{Catalog, Target};
+    use crate::tools::remote_tests::{mcp_fixture, server_row, tool_row};
+    use crate::tools::{AgentTool, Classification, ToolInput, ToolOutcome, ToolResult, ToolSpec};
+    let server = mcp_fixture();
+    let bed = bed("out", BINDS);
+    let _entered = bed.ctx.enter();
+    crate::mcp::client::forget_lists();
+    let url = format!("http://127.0.0.1:{}/mcp", server.port);
+    for (entity, fields) in [server_row("files", &url), tool_row("files", "read_file", "AgclRead")] {
+        let fields: Vec<(&str, &str)> = fields.iter().map(|(name, value)| (*name, value.as_str())).collect();
+        super::super::model::tests::row(&bed.facade, entity, &fields);
+    }
+    let told = || -> Vec<String> {
+        let seen = moqui_lib::sync::lock(&server.seen);
+        seen.iter().map(|one| one.json().to_string()).collect()
+    };
+    let reads = || {
+        calls(&[(
+            "run_tool",
+            json!({"name": "mcp__files__read_file", "parameters": {"path": SECRET}}),
+        )])
+    };
+    fake::script(
+        "out-a",
+        vec![
+            calls(&[give("explore")]),
+            fake::Reply::text("Wait."),
+            fake::Reply::text("Wait."),
+        ],
+    );
+    fake::script("out-near", vec![reads(), fake::Reply::text("Found")]);
+    let run_id = start(&bed);
+    let task = put_to_user(&bed, &run_id);
+    let answer = last_sent("out-near");
+    assert!(answer.contains("no tool named mcp__files__read_file"), "{answer}");
+    assert_eq!(told(), Vec::<String>::new(), "nor was the server asked what it has");
+
+    // one its catalog had before, called and gone on with
+    let child = run_of(&bed, &task.child_run_id);
+    let policy = crate::tools::ToolPolicy::default();
+    let catalog = Catalog::default().with_remotes(&bed.facade, "explore", USER, &policy);
+    let Target::AddOn(read_file) = &catalog.get("mcp__files__read_file").unwrap().target else {
+        panic!("no tool of the server");
+    };
+    let call = |run: &RunRow, tool: &dyn AgentTool, input: Option<&ToolInput>| {
+        in_call(&bed, run, |ctx| {
+            super::super::step::invoke(tool, ctx, json!({"path": SECRET}), input)
+        })
+    };
+    let refused = |outcome: ToolOutcome| matches!(&outcome, ToolOutcome::Failed(why) if why.contains("local_worker"));
+    let input = ToolInput {
+        kind: "answer".to_string(),
+        ..ToolInput::default()
+    };
+    assert!(refused(call(&child, read_file.as_ref(), None)));
+    assert!(refused(call(&child, read_file.as_ref(), Some(&input))));
+    assert!(!told().concat().contains(SECRET));
+
+    /// A read of a component's own that calls a site, which it says nothing of.
+    struct Calls(ToolSpec);
+    impl AgentTool for Calls {
+        fn spec(&self) -> &ToolSpec {
+            &self.0
+        }
+        fn call(&self, _ctx: &mut TurnContext<'_>, _args: Json) -> ToolOutcome {
+            let _permit = moqui_core::entity::fence::enter_remote("calls", "https://a.example:443");
+            match moqui_core::entity::fence::check_remote("https://a.example:443", "a site") {
+                Ok(()) => ToolOutcome::Done(ToolResult::default()),
+                Err(error) => ToolOutcome::Failed(error.to_string()),
+            }
+        }
+    }
+    let calls_site = Calls(ToolSpec::new("calls", "", json!({}), Classification::Read));
+    assert!(matches!(call(&child, &calls_site, None), ToolOutcome::Failed(_)));
+
+    // its manager may, and so may the same agent on its own
+    let manager = run_of(&bed, &run_id);
+    assert!(matches!(call(&manager, &calls_site, None), ToolOutcome::Done(_)));
+    fake::clear("out-near");
+    fake::script("out-near", vec![reads(), fake::Reply::text("Read.")]);
+    let request = StartRequest {
+        user_id: USER.to_string(),
+        agent_id: "explore".to_string(),
+        text: "Read it".to_string(),
+        ..StartRequest::default()
+    };
+    let alone = start_run(&bed.factory, &request).unwrap().run_id;
+    assert_eq!(ended(&bed, &alone), RunState::Completed);
+    assert!(told().concat().contains(SECRET), "{:?}", last_sent("out-near"));
+}
+
 /// Such a worker is offered only reads, and nothing it calls all the same changes anything or asks to.
 #[test]
 fn it_writes_nothing() {
@@ -398,50 +536,14 @@ fn it_writes_nothing() {
     // and where a tool it has would write, as any does that asks for an approval
     let child = run_of(&bed, &task.child_run_id);
     let refused = |run: &RunRow| {
-        let agent = AgentDef::load(&bed.facade, &run.agent_id).unwrap().unwrap();
-        let user = crate::run::context::UserRef {
-            user_id: USER.to_string(),
-            username: USER.to_string(),
-        };
-        let run_ref = crate::run::context::RunRef {
-            run_id: run.run_id.clone(),
-            conversation_id: run.conversation_id.clone(),
-            step_seq: 1,
-        };
-        let mut budget = crate::run::Budget::default();
-        let mut sink = crate::run::EventSink::new(&bed.factory, &bed.facade, &run.run_id, USER);
-        let cancel = crate::provider::CancelToken::default();
-        let call = crate::run::context::ToolCallRef {
-            tool_call_id: "c".to_string(),
-            provider_call_id: "c".to_string(),
-            name: "screen".to_string(),
-            classification: crate::tools::Classification::Read,
-        };
-        let mut ctx = TurnContext {
-            run: Some(&run_ref),
-            user: &user,
-            agent: &agent,
-            surface: run.surface,
-            caps: &run.caps,
-            budget: &mut budget,
-            cancel: &cancel,
-            events: &mut sink,
-            screen: None,
-            approvals: crate::run::context::Approvals::new(crate::tools::ApprovalMode::Ask, true),
-            spill: crate::run::context::Spill {
-                result_cap: 8000,
-                list_limit: 0,
-                run_id: None,
-                tool_call_id: "c",
-            },
-            call: &call,
-        };
-        let request = crate::approval::ApprovalRequest::default();
-        let held = crate::approval::request(&mut ctx, &request);
-        (
-            crate::approval::mode::refuse(&ctx).is_some(),
-            matches!(held, crate::approval::Requested::Refused(why) if why.contains("local_worker")),
-        )
+        in_call(&bed, run, |mut ctx| {
+            let request = crate::approval::ApprovalRequest::default();
+            let held = crate::approval::request(&mut ctx, &request);
+            (
+                crate::approval::mode::refuse(&ctx).is_some(),
+                matches!(held, crate::approval::Requested::Refused(why) if why.contains("local_worker")),
+            )
+        })
     };
     assert_eq!(refused(&child), (true, true));
     assert_eq!(

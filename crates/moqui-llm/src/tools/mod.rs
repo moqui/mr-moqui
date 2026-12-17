@@ -302,6 +302,10 @@ pub struct ToolSpec {
     /// A read tool the MCP server lists beside its own read tools when the caller's capabilities fit it (the dev
     /// tools `artifact`, `source` and `check`).
     pub mcp: bool,
+    /// Its calls take what the model writes to another system: a remote agent or tool server, a site, a host of
+    /// repositories. Neither offered to nor run by a worker whose words may not leave this server
+    /// ([`crate::run::wall::refuse_out`]).
+    pub goes_out: bool,
 }
 
 impl ToolSpec {
@@ -319,6 +323,7 @@ impl ToolSpec {
             may_pause: false,
             lazy: false,
             mcp: false,
+            goes_out: false,
         }
     }
 
@@ -904,4 +909,4 @@ mod lazy_tests;
 
 #[cfg(test)]
 #[path = "remote_tests.rs"]
-mod remote_tests;
+pub(crate) mod remote_tests;

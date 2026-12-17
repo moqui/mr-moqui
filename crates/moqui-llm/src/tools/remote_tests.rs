@@ -46,7 +46,7 @@ const WAIT: Duration = Duration::from_secs(20);
 
 /// A request a fixture server got: its method, path, headers (names in lower case) and body.
 #[derive(Clone, Debug)]
-struct Seen {
+pub(crate) struct Seen {
     method: String,
     path: String,
     headers: Vec<(String, String)>,
@@ -61,7 +61,7 @@ impl Seen {
             .map(|(_, value)| value.as_str())
     }
 
-    fn json(&self) -> Json {
+    pub(crate) fn json(&self) -> Json {
         serde_json::from_str(&self.body).unwrap_or(Json::Null)
     }
 }
@@ -105,9 +105,9 @@ impl Reply {
 type Handler = Arc<dyn Fn(&Seen, u16) -> Reply + Send + Sync>;
 
 /// A loopback HTTP/1.1 server that answers each request with `handler` and keeps what it got.
-struct Fixture {
-    port: u16,
-    seen: Arc<Mutex<Vec<Seen>>>,
+pub(crate) struct Fixture {
+    pub(crate) port: u16,
+    pub(crate) seen: Arc<Mutex<Vec<Seen>>>,
 }
 
 impl Fixture {
@@ -191,7 +191,7 @@ impl Fixture {
 /// A remote A2A agent: a card at `/card` (JSON-RPC at `/a2a`, streaming as asked), `ask me` answered with a question
 /// and then with the answer, `sign` with a link and then done, anything else echoed with a line that tries to leave
 /// the untrusted wrapper.
-fn a2a_fixture(streaming: bool) -> Fixture {
+pub(crate) fn a2a_fixture(streaming: bool) -> Fixture {
     let tasks: Arc<Mutex<Vec<(String, String)>>> = Arc::new(Mutex::new(Vec::new()));
     Fixture::start(Arc::new(move |seen: &Seen, port: u16| {
         if seen.path == "/card" {
@@ -301,7 +301,7 @@ fn a2a_fixture(streaming: bool) -> Fixture {
 
 /// A 2026-07-28 MCP server at `/mcp` (the headers checked as a server checks them): `read_file`, `write_note`,
 /// `approve_me` (a URL elicitation, then done on the retry with its state) and `big` (an answer past the test cap).
-fn mcp_fixture() -> Fixture {
+pub(crate) fn mcp_fixture() -> Fixture {
     Fixture::start(Arc::new(|seen: &Seen, _port: u16| {
         let request = seen.json();
         let id = request["id"].clone();
@@ -488,7 +488,7 @@ fn row(facade: &moqui_core::entity::EntityFacade, entity: &str, fields: &[(&str,
     value.create(facade).unwrap();
 }
 
-fn remote_row(id: &str, url: &str) -> (&'static str, Vec<(&'static str, String)>) {
+pub(crate) fn remote_row(id: &str, url: &str) -> (&'static str, Vec<(&'static str, String)>) {
     (
         remote::REMOTE_A2A,
         vec![
@@ -502,7 +502,7 @@ fn remote_row(id: &str, url: &str) -> (&'static str, Vec<(&'static str, String)>
     )
 }
 
-fn server_row(id: &str, url: &str) -> (&'static str, Vec<(&'static str, String)>) {
+pub(crate) fn server_row(id: &str, url: &str) -> (&'static str, Vec<(&'static str, String)>) {
     (
         remote::MCP_SERVER,
         vec![
@@ -515,7 +515,7 @@ fn server_row(id: &str, url: &str) -> (&'static str, Vec<(&'static str, String)>
     )
 }
 
-fn tool_row(server: &str, tool: &str, class: &str) -> (&'static str, Vec<(&'static str, String)>) {
+pub(crate) fn tool_row(server: &str, tool: &str, class: &str) -> (&'static str, Vec<(&'static str, String)>) {
     let mut fields = vec![("mcpServerId", server.to_string()), ("toolName", tool.to_string())];
     if !class.is_empty() {
         fields.push(("classificationEnumId", class.to_string()));
