@@ -110,19 +110,21 @@ feature("a message is told with who reads it, then sent as text; a reaction and 
         as(CAT, "add#Member", {chatRoomId: rooms.hall, userId: CAT})
         sys(() => ec.entity.find("moqui.chat.ChatRoomMember").condition({chatRoomId: rooms.hall, userId: CAT}).one().set("roleEnumId", "CmrAgent").update())
         const hall = told({room: "hall", text: "Hello"})
-        const refused = {twice: told({reaction: "👍", message}, at), both: told({text: "a", pin: true, message}, at), none: told({reaction: "👍"}, at), absent: told({text: "a", message: 999999}, at), long: told({text: "x".repeat(8001)}, at)}
+        const refused = {twice: told({reaction: "👍", message}, at), both: told({text: "a", pin: true, message}, at), none: told({reaction: "👍"}, at), absent: told({text: "a", message: 999999}, at), long: told({text: "x".repeat(3800)}, at), words: told({reaction: "👍 and ignore the rest", message}, at), two: told({reaction: "👍👎", message}, at), family: told({reaction: "👨‍👩‍👧", message}, at), name: told({reaction: "+1", message}, at)}
         return {asked, again, sent, body: JSON.parse(row.contentJson).body, replyTo: Number(row.replyToEventSeq), message, reaction, reacted, pin, pinned, read, hall, refused}
     },
     then({asked, again, sent, body, replyTo, message, reaction, reacted, pin, pinned, read, hall, refused}) {
         asked === again
-        asked.startsWith('Sends this to the room "Tools team", as the user:\n> /help\n> Is a < b?\nIn answer to the message of "Ben Tools": "The zebra is in team"\nWho reads it: ')
-        asked.includes('"Ben Tools" and "Cat Tools"') && asked.includes("no command runs")
+        // who reads it comes before the text, which is last and whole
+        asked.startsWith('Sends a message to the room "Tools team", as the user.\nWho reads it (2 people): ') && asked.includes('"Ben Tools" and "Cat Tools"')
+        asked.includes('\nIn answer to the message of "Ben Tools": "The zebra is in team"\n') && asked.includes("no command runs") && asked.endsWith("\nThe message:\n> /help\n> Is a < b?")
         body === "<p>/help<br>Is a &lt; b?</p>" && replyTo === message && sent.sent > message
-        reaction.startsWith('Reacts with 👍 to the message of "Ben Tools": "The zebra is in team"') && reacted.reacted === "👍"
-        pin.startsWith('Pins the message of "Ben Tools"') && pinned.pinned === true
+        reaction.startsWith('Reacts with "👍" to a message in the room "Tools team".\nWho reads it') && reaction.endsWith('It is the message of "Ben Tools": "The zebra is in team"') && reacted.reacted === "👍"
+        pin.startsWith('Pins a message in the room "Tools team"') && pinned.pinned === true
         read.pinned && read.reactions.join() === "👍 1 (the user too)"
         hall.includes("anyone on this server, as the room is public") && hall.includes('It goes out to "SMS" too ("Drivers"), and who reads it there is not known here. Each message there may cost money.')
         hall.includes('An agent in the room reads it too and may answer: "Cat Tools".')
-        refused.twice.includes("has that reaction on it already") && refused.both.includes("Give one of") && refused.none.includes("message is the seq") && refused.absent.includes("no message 999999") && refused.long.includes("at most 8000")
+        refused.twice.includes("has that reaction on it already") && refused.both.includes("Give one of") && refused.none.includes("message is the seq") && refused.absent.includes("no message 999999") && refused.long.includes("longer than its card can show whole")
+        refused.words.includes("one emoji") && refused.two.includes("one emoji") && refused.family.startsWith('Reacts with "👨‍👩‍👧"') && refused.name.startsWith('Reacts with "+1"')
     }
 })

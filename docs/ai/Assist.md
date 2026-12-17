@@ -606,9 +606,10 @@ defined in `Commons/Calendar.xml`, work by the functions that the screens' trans
 | `event_move` | Another time for an event, or for one, this and the following, or all of a repeating one | Commons, a project, Marketing | each time |
 | `event_respond` | The user's yes, maybe or no to an invitation, with a message | Commons, a project, Marketing | each time |
 
-- **The card** says in words what is made or moved, from when to when, and who is told: each person by name, and whether by a
-  notice in the app or by email, with the address. It says what they get, who is busy then and where the user is
-  not the organizer. What would be refused (a room that is taken, an event that the user may not change) is told to the agent, and nobody
+- **The card** says in words what is made or moved, from when to when, and right after it who is told: each person by name, and whether by a
+  notice in the app or by email, with the address, and whom nothing can reach. It says what they get (an email's calendar file
+  names everyone on the event), who is busy then and where the user is not the organizer. What people typed comes last and whole: a
+  call with more than a card can show is refused. The answer names only those who were in fact invited or told. What would be refused (a room that is taken, an event that the user may not change) is told to the agent, and nobody
   is asked. A change of it between the card and the approval, such as another booking of the room, stops the call.
 - **People** are named by name or by party id, among those the user may reach. A name that fits several is not guessed: the
   agent is told who they are, to ask.
@@ -616,8 +617,11 @@ defined in `Commons/Calendar.xml`, work by the functions that the screens' trans
   user may know it, and that of the calendar's second zone. `zone` takes a time as it is told in another place. An hour that a change of clocks leaves
   out or brings twice is refused.
 - **A repeating event** is never moved by guess: the call says which occurrence, and whether this one, the following too or all.
-- **Busy stays busy.** What the user sees only as Busy has no title, no id and no more here either. `calendar_free` and the
-  cards say that someone is busy, never with what.
+  All of them move by the clock of the series' own zone, which the card names when it is not the user's, with the user's hours for those
+  to come. One that was changed on its own stays as it is, also when the call names it.
+- **Busy stays busy.** What the calendar shows its user only as Busy has no title, no id and no more here either, and `calendar_free` and
+  the cards say that someone is busy, never with what. Who may open any event, as an administrator, can have one read by its id, as on its own
+  screen. Of someone with no user here nothing is known, and they are told apart from those who are free.
 - A milestone, a work item or a send has its day on the screen that the calendar names, and does not move here.
 
 They are tested by `CalendarTools.spec.js` (mr-boss).
@@ -639,12 +643,12 @@ On Chat (`BasicComms/Chat.xml`, also as an app mounts it) Assist has four tools 
   refused in the same words as one that names no room. So is a room the user cannot open, one in Spam & blocked, and the server's
   [command room](../tools/Chat-Commands.md).
 - **What a message does not give**: one that was removed, that disappears, that opens once, with a one-time code or of someone the
-  user blocked is told as that and nothing more. That a message disappears is kept from every agent's read by
-  `get#Timeline` itself.
+  user blocked is told as that and nothing more. What a disappearing message says, and all of a room kept from agents, is left out of every
+  agent's read of messages, lists, files, links, reactions and reminders by the chat services themselves (`ChatExpiry.js` `agentWithheld`).
 - **Reading marks nothing read**, and what others have read is not told.
-- **The card** has the text as it goes out, line by line, and who reads it: the people in the room, everyone when it is public,
-  those who see its record, a network it goes out to, with what may cost money there, and the agents in it, which may answer. The text can
-  be edited there (**Edit arguments**). It is sent as plain text: a `/` runs no command and an `@` calls nobody.
+- **The card** says who reads it first: the people in the room, everyone when it is public,
+  those who see its record, a network it goes out to, with what may cost money there, and the agents in it, which may answer. Then comes the
+  text, last and whole: one longer than the card shows is refused. It can be edited there (**Edit arguments**). It is sent as plain text: a `/` runs no command and an `@` calls nobody.
 - `room` names the room by its id or its name. Without it a call works in the one the page shows.
 
 They are tested by `ChatTools.spec.js` (basic-comms).

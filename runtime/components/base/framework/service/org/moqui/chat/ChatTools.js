@@ -124,7 +124,10 @@ function unread() {
 }
 
 // ===== chat_send =====
-const MAX_SENT = 8000
+// an approval shows at most 4,000 characters of a card, and what its user cannot see whole is not sent
+const CARD = 3800
+// an emoji, or a short name as +1
+const REACTION = /^(?:\p{RI}\p{RI}|[0-9#*]\uFE0F?\u20E3|\p{Extended_Pictographic}(?:\uFE0F|\p{Emoji_Modifier})?(?:\u200D\p{Extended_Pictographic}(?:\uFE0F|\p{Emoji_Modifier})?)*|[+-]?[A-Za-z0-9_]{1,24})$/u
 // What a call sends, checked: a message (or an answer to one), a reaction to one, or a pin.
 function plan(p) {
     const does = [...(given(p.text) ? ['text'] : []), ...(given(p.reaction) ? ['reaction'] : []), ...(given(p.pin) ? ['pin'] : [])]
@@ -133,7 +136,6 @@ function plan(p) {
     if (!room.isMember) throw refused('The user reads this room and is not in it: joining it is theirs to do')
     if (room.archivedDate) throw refused('This room is archived: nothing is sent there')
     if (what === 'text' && !String(p.text).trim()) throw refused('text is empty')
-    if (what === 'text' && String(p.text).length > MAX_SENT) throw refused(`text is at most ${MAX_SENT} characters`)
     if (what !== 'text' && !seq) throw refused('message is the seq of the message that gets it')
     if (what !== 'text' && thread) throw refused('thread is for a text')
     const one = (number) => {
@@ -144,7 +146,7 @@ function plan(p) {
     const target = seq ? one(seq) : null, root = thread ? one(thread) : null
     if (what === 'reaction') {
         const key = String(p.reaction).trim()
-        if (!key || Array.from(key).length > 32 || /[<>\u0000-\u001f]/.test(key)) throw refused('A reaction is an emoji')
+        if (!REACTION.test(key)) throw refused('A reaction is one emoji, or a short name of letters and digits')
         if (list(target.reactions).some((reaction) => reaction.key === key && reaction.mine)) throw refused('The user has that reaction on it already')
         if (call('check#BridgeSupport', {chatRoomId: room.chatRoomId, eventSeq: seq, operation: 'reaction'}).supported === false) throw refused('Reactions do not reach the network that this message is of')
     }
@@ -152,29 +154,32 @@ function plan(p) {
     return {what, room, target, root}
 }
 const ofMessage = (item) => `the message of ${quoted(item.senderName || 'someone', 60)}: ${withheldOf(item) ? WITHHELD[withheldOf(item)] : quoted(item.bodyText || '(no text)', 160)}`
-// who reads what is sent there, and where else it goes
+// Who reads what is sent there, and where else it goes: those outside first, as they are fewest and matter most.
 function readersOf(chatRoomId) {
     const out = call('get#Room', {chatRoomId}), room = out.room, people = list(out.memberList).filter((person) => person.userId !== ec.user.userId)
     const agents = people.filter((person) => person.isAgent), guests = people.filter((person) => person.external), others = people.filter((person) => !person.isAgent && !person.external)
-    const bridges = list(room.bridges).filter((bridge) => bridge.outbound), lines = []
-    lines.push(`Who reads it: ${others.length ? some(others.map((person) => quoted(person.name, 60)), 12) : 'nobody else is in the room now'}${room.visibilityEnumId === 'CrvUsers' ? ', and anyone on this server, as the room is public' : room.visibilityEnumId === 'CrvRecord' ? ', and whoever sees the record that the room is of' : ''}.`)
-    if (guests.length) lines.push(`People from outside read it too: ${some(guests.map((person) => quoted(person.name, 60) + (person.networkName ? ` (${plain(person.networkName, 40)})` : '')), 12)}.`)
+    const bridges = list(room.bridges).filter((bridge) => bridge.outbound), lines = [], how = (all) => all.length > 1 ? ` (${all.length} people)` : ''
+    if (guests.length) lines.push(`People from outside read it${how(guests)}: ${some(guests.map((person) => quoted(person.name, 40) + (person.networkName ? ` (${plain(person.networkName, 40)})` : '')), 12)}.`)
     for (const bridge of bridges.slice(0, 6)) lines.push(`It goes out to ${quoted(bridge.networkName || 'another network', 40)} too${bridge.externalRoomName ? ` (${quoted(bridge.externalRoomName, 60)})` : ''}, and who reads it there is not known here${/^(sms|rcs|sim|whatsapp)/.test(String(bridge.network || '')) ? '. Each message there may cost money' : ''}.`)
-    if (agents.length) lines.push(`${agents.length === 1 ? 'An agent in the room reads' : 'Agents in the room read'} it too and may answer: ${some(agents.map((person) => quoted(person.name, 60)), 6)}.`)
+    if (bridges.length > 6) lines.push(`It goes out to ${bridges.length - 6} more networks.`)
+    lines.push(`Who reads it${how(others)}: ${others.length ? some(others.map((person) => quoted(person.name, 40)), 12) : 'nobody else is in the room now'}${room.visibilityEnumId === 'CrvUsers' ? ', and anyone on this server, as the room is public' : room.visibilityEnumId === 'CrvRecord' ? ', and whoever sees the record that the room is of' : ''}.`)
+    if (agents.length) lines.push(`${agents.length === 1 ? 'An agent in the room reads' : 'Agents in the room read'} it too and may answer: ${some(agents.map((person) => quoted(person.name, 40)), 6)}.`)
     return {room, lines}
 }
 function previewSend(p) {
     const {what, room, target, root} = plan(p), {room: full, lines: readers} = readersOf(room.chatRoomId), where = `the ${room.roomType === 'direct' ? 'direct chat' : 'room'} ${quoted(nameOf(room), 80)}`
-    if (what === 'pin') return [`${p.pin ? 'Pins' : 'Takes the pin off'} ${ofMessage(target)}`, `In ${where}, for everyone in it.`, ...readers].join('\n')
-    if (what === 'reaction') return [`Reacts with ${plain(p.reaction, 32)} to ${ofMessage(target)}`, `In ${where}.`, ...readers, ...(target.assist?.runId && /^(👍|👎)/u.test(String(p.reaction).trim()) ? ['On an agent\'s answer it is the user\'s score of that answer too.'] : [])].join('\n')
-    const text = String(p.text).replace(/\r\n?/g, '\n').trim(), lines = [`Sends this to ${where}, as the user:`, ...text.split('\n').map((line) => '> ' + line.replace(/[\u0000-\u001f\u007f\u2028\u2029]+/g, ' '))]
+    if (what === 'pin') return [`${p.pin ? 'Pins' : 'Takes the pin off'} a message in ${where}, for everyone in it.`, ...readers, `It is ${ofMessage(target)}`].join('\n')
+    if (what === 'reaction') return [`Reacts with ${quoted(p.reaction, 32)} to a message in ${where}.`, ...readers, ...(target.assist?.runId && /^(👍|👎)/u.test(String(p.reaction).trim()) ? ['On an agent\'s answer it is the user\'s score of that answer too.'] : []), `It is ${ofMessage(target)}`].join('\n')
+    const text = String(p.text).replace(/\r\n?/g, '\n').trim(), lines = [`Sends a message to ${where}, as the user.`, ...readers]
+    if (full.messageTimerSeconds) lines.push('Messages of this room disappear after a time.')
+    lines.push('The room counts as read for the user then.')
     if (target) lines.push(`In answer to ${ofMessage(target)}`)
     if (root) lines.push(`In the thread of ${ofMessage(root)}`)
-    lines.push(...readers)
-    if (full.messageTimerSeconds) lines.push('Messages of this room disappear after a time.')
     if (/^\//.test(text)) lines.push('It is sent as text: no command runs.')
-    lines.push('The room counts as read for the user then.')
-    return lines.join('\n')
+    lines.push('The message:', ...text.split('\n').map((line) => '> ' + line.replace(/[\u0000-\u001f\u007f\u2028\u2029]+/g, ' ')))
+    const shown = lines.join('\n'), over = shown.length - CARD
+    if (over > 0) throw refused(`The text is ${over} characters longer than its card can show whole: shorten it, or send it in parts`)
+    return shown
 }
 function send(p) {
     const {what, room, target, root} = plan(p), chatRoomId = room.chatRoomId

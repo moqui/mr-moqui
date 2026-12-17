@@ -326,6 +326,19 @@ function timelineView(p) {
 
 // ---------- what an agent is not given ----------
 
+/** Of messageList ({chatRoomId, eventSeq}), those an agent's read gets nothing of, as keyList chatRoomId:eventSeq: of a room
+ * kept from agents (find#AgentHiddenRooms, also hiddenRoomIdList) and the disappearing ones. None for a person's read. Each
+ * service that answers what messages say asks it, or get#MessageSummaries, which does. */
+function agentWithheld(p) {
+  const asked = Array.from(p.messageList || []).filter((item) => item && item.chatRoomId)
+  if (!ec.user.agentId || !asked.length) return { keyList: [], hiddenRoomIdList: [] }
+  const hidden = new Set(ec.service.sync().name('org.moqui.chat.ChatServices.find#AgentHiddenRooms')
+    .parameter('chatRoomIdList', Array.from(new Set(asked.map((item) => item.chatRoomId)))).disableAuthz().call()?.hiddenRoomIdList || [])
+  const sent = asked.filter((item) => item.eventSeq != null)
+  return { hiddenRoomIdList: Array.from(hidden), keyList: sent.filter((item) => hidden.has(item.chatRoomId)).map((item) => item.chatRoomId + ':' + Number(item.eventSeq))
+    .concat(expiringOf({ messageList: sent.filter((item) => !hidden.has(item.chatRoomId)) }).keyList) }
+}
+
 /** Of messageList ({chatRoomId, eventSeq}), the disappearing ones, as keyList chatRoomId:eventSeq. */
 function expiringOf(p) {
   const asked = Array.from(p.messageList || []).filter((item) => item && item.eventSeq != null)
@@ -544,7 +557,7 @@ function expireRoom(p) {
 }
 
 const operations = {
-  expiryOf, checkForward, checkViewOnce, checkBridge, setRoomTimer, openViewOnce, viewOnceFile, fileKind, timelineView, expiringOf, agentView, expireDue, expireRoom,
+  expiryOf, checkForward, checkViewOnce, checkBridge, setRoomTimer, openViewOnce, viewOnceFile, fileKind, timelineView, agentWithheld, agentView, expireDue, expireRoom,
 }
 
 function execute(op, parameters) {

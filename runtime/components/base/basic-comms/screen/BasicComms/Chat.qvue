@@ -6573,12 +6573,12 @@ module.exports = {
     },
     computed: {
         params() { return this.$root.currentParameters || {}; },
-        // what an agent is told of this page with each message: the room open and where in it. Nothing of an encrypted room or of
-        // the phone's own texts
+        // what an agent is told of this page with each message: where in the room it is and that a text waits there. The room is
+        // not named, as the page cannot tell one that is kept from agents; of an encrypted one nothing is told
         contextState() {
             const room = this.simOpen ? null : this.rooms.find((one) => one.chatRoomId === this.roomId);
             if (!room || room.encrypted) return {};
-            return { openRoom: room.displayName || '', thread: this.thread || '', unsentText: this.drafts[this.roomId] ? 'yes' : '' };
+            return { thread: this.thread || '', unsentText: this.drafts[this.roomId] ? 'yes' : '' };
         },
         // the room open is a SIM thread on the phone
         simOpen() { return !!(moqui.chat && moqui.chat.sim && moqui.chat.sim.isRoomId(this.roomId)); },

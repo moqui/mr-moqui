@@ -1772,20 +1772,38 @@ fn an_agents_read_of_a_room_it_may_not_read_gets_no_message_text() {
 #[test]
 fn an_agents_read_gets_nothing_of_a_disappearing_message() {
     // in a room an agent may read: the message is told as one that disappears, and no list, snippet, quote or search has it
+    let agent = read_as_person_and_agent("olaf", Some(3600));
+    assert!(agent[0].contains("\"withheld\":\"expiring\""), "{}", agent[0]);
+}
+
+#[test]
+fn no_list_gives_an_agent_a_message_of_a_room_kept_from_it() {
+    // the same lists, of a room with someone from outside; its timeline is refused and its name may be listed
+    read_as_person_and_agent("oscar", None);
+}
+
+/// The reads of a room of erin and `other` with a message, a reply that quotes it, a link, a file, a reaction and a reminder,
+/// each checked to have the words as erin reads it and to have none as her agent does. The agent's are answered.
+fn read_as_person_and_agent(other: &str, timer: Option<i64>) -> Vec<String> {
     let bed = bed();
     let _entered = bed.ctx.enter();
-    let room = room_with(&["olaf"]);
+    let room = room_with(&[other]);
     {
         let _authz = bed.ctx.disable_authz();
         bed.facade
             .find("moqui.chat.ChatRoom")
             .unwrap()
             .eq("chatRoomId", text(&room))
-            .update_all([("messageTimerSeconds".to_string(), Value::I64(3600))])
+            .update_all([("messageTimerSeconds".to_string(), timer.map_or(Value::Null, Value::I64))])
             .unwrap();
     }
-    let root = send(&bed, "erin", &room, "<p>root words</p>");
-    login("olaf");
+    let root = send(
+        &bed,
+        "erin",
+        &room,
+        "<p>root words <a href=\"https://example.com/words\">here</a></p>",
+    );
+    login(other);
     call(
         "org.moqui.chat.ChatServices.send#Message",
         &[
@@ -1799,26 +1817,79 @@ fn an_agents_read_gets_nothing_of_a_disappearing_message() {
         ],
     );
     drain(&bed);
+    call(
+        "org.moqui.chat.ChatServices.react#Message",
+        &[
+            ("chatRoomId", text(&room)),
+            ("eventSeq", Value::I64(root)),
+            ("key", text("words")),
+        ],
+    );
+    drain(&bed);
+    {
+        let _authz = bed.ctx.disable_authz();
+        row(
+            &bed.facade,
+            "moqui.chat.ChatAttachment",
+            &[
+                ("chatAttachmentId", "WORDS"),
+                ("chatRoomId", &room),
+                ("eventSeq", &root.to_string()),
+                ("fileName", "words.txt"),
+                ("contentType", "text/plain"),
+                ("location", "dbresource://chat/words.txt"),
+            ],
+        );
+    }
     login("erin");
-    let chat = |service: &str, parameters: &[(&str, Value)]| {
-        let out = call(&format!("org.moqui.chat.ChatServices.{service}"), parameters);
-        moqui_lib::json::to_json(&Value::Map(out.into_iter().collect())).to_string()
+    let in_an_hour = moqui_lib::json::from_json(&json!(crate::run::now_millis() + 3_600_000));
+    call(
+        "org.moqui.chat.ChatScheduleServices.set#Reminder",
+        &[
+            ("chatRoomId", text(&room)),
+            ("eventSeq", Value::I64(root)),
+            ("remindDate", in_an_hour),
+        ],
+    );
+    let in_room = || ("chatRoomId", text(&room));
+    let read = |service: &str, parameters: &[(&str, Value)]| {
+        let parameters = parameters
+            .iter()
+            .map(|(name, value)| ((*name).to_string(), value.clone()))
+            .collect();
+        let out = moqui_core::service::sync(&format!("org.moqui.chat.{service}"), &parameters);
+        let refused = ExecutionContext::with_current(|ec| {
+            let errors = ec.message().errors().join("; ");
+            ec.message().clear_errors();
+            errors
+        });
+        let said = out.map(|out| moqui_lib::json::to_json(&Value::Map(out.into_iter().collect())).to_string());
+        format!("{} {}", said.unwrap_or_default(), refused.unwrap_or_default())
     };
-    let read = || {
-        [
-            chat("get#Timeline", &[("chatRoomId", text(&room))]),
-            chat(
-                "get#Timeline",
-                &[("chatRoomId", text(&room)), ("threadRootEventSeq", Value::I64(root))],
+    let reads = || {
+        vec![
+            read("ChatServices.get#Timeline", &[in_room()]),
+            read(
+                "ChatServices.get#Timeline",
+                &[in_room(), ("threadRootEventSeq", Value::I64(root))],
             ),
-            chat("get#Room", &[("chatRoomId", text(&room))]),
-            chat("find#Rooms", &[]),
-            chat("find#RoomThreads", &[("chatRoomId", text(&room))]),
-            chat("find#ChatActivity", &[]),
-            chat("search#ChatEvents", &[("searchText", text("words"))]),
+            read("ChatServices.get#Room", &[in_room()]),
+            read("ChatServices.find#Rooms", &[]),
+            read("ChatServices.find#RoomThreads", &[in_room()]),
+            read("ChatServices.find#ChatActivity", &[]),
+            read("ChatServices.search#ChatEvents", &[("searchText", text("words"))]),
+            read("ChatServices.find#RoomReactions", &[in_room()]),
+            read("ChatServices.find#RoomFiles", &[in_room()]),
+            read("ChatServices.find#RoomLinks", &[in_room()]),
+            read(
+                "ChatServices.get#MessageSummaries",
+                &[in_room(), ("eventSeqList", moqui_lib::json::from_json(&json!([root])))],
+            ),
+            read("ChatServices.get#Attachment", &[("chatAttachmentId", text("WORDS"))]),
+            read("ChatScheduleServices.get#ChatSchedule", &[]),
         ]
     };
-    for (nth, said) in read().iter().enumerate() {
+    for (nth, said) in reads().iter().enumerate() {
         assert!(said.contains("words"), "a person reads it ({nth}): {said}");
     }
     ExecutionContext::with_current(|ec| {
@@ -1830,12 +1901,12 @@ fn an_agents_read_gets_nothing_of_a_disappearing_message() {
             withheld: None,
         }));
     });
-    let agent = read();
+    let agent = reads();
     ExecutionContext::with_current(|ec| ec.set_agent_origin(None));
     for (nth, said) in agent.iter().enumerate() {
         assert!(!said.contains("words"), "read {nth}: {said}");
     }
-    assert!(agent[0].contains("\"withheld\":\"expiring\""), "{}", agent[0]);
+    agent
 }
 
 #[test]
