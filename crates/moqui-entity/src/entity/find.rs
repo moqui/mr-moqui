@@ -220,8 +220,9 @@ impl EntityFind {
         self.condition_field(Condition::equals(field, value))
     }
 
-    pub fn matches(mut self, field: &str, value: Value) -> Self {
-        self.conditions.push(Condition::matches(field, value));
+    /// A full-text search of the field, by the database's `fts-style` (Rust only; scripts use the search facade).
+    pub fn full_text(mut self, field: &str, value: Value) -> Self {
+        self.conditions.push(Condition::full_text(field, value));
         self
     }
 

@@ -225,6 +225,20 @@
 
     const expandExpr = (text) => `ec.resource.expand(${jsString(text)})`;
     const expandNoL10nExpr = (text) => `ec.resource.expandNoL10n(${jsString(text)})`;
+    // An attribute every renderer reads alike, whether it holds ${} or not (Big-Reviews1 4.5, Framework B1-1): the code of its
+    // text, the literal (else dflt) or, with ${}, its expansion without localization when it renders.
+    const attrText = (node, name, dflt = "") => {
+        const text = attr(node, name) || dflt;
+        return text.includes("${") ? `String(${expandNoL10nExpr(text)} ?? "")` : jsString(text);
+    };
+    // The code of a boolean attribute: with dflt false it holds only for "true", with dflt true unless "false"; a value with
+    // ${} is expanded when it renders and compared then.
+    const attrFlag = (node, name, dflt = false) => {
+        const text = attr(node, name);
+        if (!text) return String(dflt);
+        if (!text.includes("${")) return String(dflt ? text !== "false" : text === "true");
+        return `(String(${expandNoL10nExpr(text)} ?? "") ${dflt ? '!== "false"' : '=== "true"'})`;
+    };
 
     // Report attributes holding data are expressions, just like a form's list. The server computes and authorizes
     // frames before a widget renders; no renderer queries a dataset or executes transformations itself.
@@ -507,6 +521,17 @@
         return code;
     };
 
+    // The expression of a text element's whole text, as renderTextCode writes it, for a mode that writes it as one value (a
+    // csv cell, which guards and quotes it); empty in a preview, where renderTextCode writes a placeholder.
+    const renderTextValueExpr = (node) => {
+        const template = attr(node, "template");
+        const parts = [];
+        if (attr(node, "location")) parts.push(`sri.renderTextValue(${expandNoL10nExpr(attr(node, "location"))}, ${jsString(template)})`);
+        const inline = node.text || "";
+        if (inline.trim() !== "") parts.push(!template || template === "true" ? `sri.renderInlineText(${jsString(inline)})` : jsString(inline));
+        return parts.length ? `(sri.isOverlaid() ? "" : String(${parts.join(") + String(")}))` : '""';
+    };
+
     // Self-contained so the static renderer can embed the same chooser in its isolated runtime.
     const renderModeHelpers = function () {
         const renderModeTypeMatches = (type, mode) => {
@@ -638,7 +663,11 @@
     const { renderModeTypeMatches, chooseRenderModeText, exprEnd } = renderModeHelpers();
 
     // The macros every mode shares: include-screen, render-mode, text and the subscreen and section calls.
-    const anyMacros = (mode) => {
+    // fieldValue, for a mode that writes a field's value as text (csv, text), gives the statements that write the value of
+    // the field a render-mode is a widget of: a render-mode in a field with no text for the mode writes that, so an
+    // html-only status chip exports its value rather than an empty cell. cellText, for a mode whose cell is one value
+    // (csv), gives the statements that write the chosen text of a render-mode in a field as that value.
+    const anyMacros = (mode, fieldValue, cellText) => {
         // A text type list names the mode; xsl-fo is the older name of html-print.
         const typeMatches = (type) => renderModeTypeMatches(type, mode);
         // A qvt page is a Vue template: its encoder writes an opening brace as a character reference too (ScreenQvt.js, t).
@@ -648,7 +677,9 @@
                 `sri.renderIncludeScreen(${jsString(attr(node, "location"))}, ${jsString(attr(node, "share-scope"))});`),
             "render-mode": stmt((node) => {
                 const chosen = chooseRenderModeText(node, mode);
-                return chosen ? textCode(chosen) : "";
+                const inField = !!node.parent && ["default-field", "conditional-field"].includes(node.parent.name);
+                if (chosen) return cellText && inField ? cellText(chosen) : textCode(chosen);
+                return fieldValue && inField ? fieldValue(node) : "";
             }),
             "text": stmt((node) => {
                 const type = attr(node, "type");
@@ -892,8 +923,8 @@ return $out;
     };
 
     return {
-        beginLits, endLits, hoist, allElements, opaqueElements, unknownElementCode, expandExpr, expandNoL10nExpr, reportPropsExpr, reportRenderExpr, htmlViewTextFn, htmlViewTextExpr, markdownTextExpr, statusTextExpr, mapViewExpr, mapViewHtmlFn, mapViewLinesFn, nodeLit, bareLit, conditionGuard, write, indent, widgetsSource,
-        setCode, widgetless, fieldChain, hideGuard, titleText, localizedTitle, fieldLit, renderTextCode, renderModeHelpers, renderModeTypeMatches, chooseRenderModeText, anyMacros,
+        beginLits, endLits, hoist, allElements, opaqueElements, unknownElementCode, expandExpr, expandNoL10nExpr, attrText, attrFlag, reportPropsExpr, reportRenderExpr, htmlViewTextFn, htmlViewTextExpr, markdownTextExpr, statusTextExpr, mapViewExpr, mapViewHtmlFn, mapViewLinesFn, nodeLit, bareLit, conditionGuard, write, indent, widgetsSource,
+        setCode, widgetless, fieldChain, hideGuard, titleText, localizedTitle, fieldLit, renderTextCode, renderTextValueExpr, renderModeHelpers, renderModeTypeMatches, chooseRenderModeText, anyMacros,
         displayValueExpr, linkTextExpr, labelTextExpr, dateTimeFormat, listFieldHiddenWidget, takesInput, bufferedListRows, cellNeedsContext, formListColumns, headerSub, headerFindField, heldCode, columnLabelsCode, statusLabelsCode, parseOrder, exprEnd, noops, shortcutOf, statusShortcutsOf, showsOnly: T.showsOnly
     };
 })

@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- A form-list whose cells are render-mode widgets, as a status chip: one with only html and qvt texts, one with a csv and a
+     text text of its own, one with a csv text a spreadsheet would read as a formula. In csv and text a render-mode in a
+     field with no text for the mode writes the field's value. -->
+<screen require-authentication="false" default-menu-title="Render Mode Cells">
+    <actions>
+        <set field="rowList" from="[{statusText: 'Approved', code: 'A'}, {statusText: '=1+1', code: 'B'}]"/>
+    </actions>
+    <widgets>
+        <form-list name="RowList" list="rowList">
+            <field name="statusText">
+                <default-field title="Status">
+                    <render-mode>
+                        <text type="qvt"><![CDATA[<q-chip dense square>${statusText}</q-chip>]]></text>
+                        <text type="html">${statusText}</text>
+                    </render-mode>
+                </default-field>
+            </field>
+            <field name="code">
+                <default-field>
+                    <render-mode>
+                        <text type="csv">code-${code}</text>
+                        <text type="text">text-${code}</text>
+                        <text type="html">html-${code}</text>
+                    </render-mode>
+                </default-field>
+            </field>
+            <!-- a csv text is the cell's one value: guarded and quoted as a field value is -->
+            <field name="formula">
+                <default-field>
+                    <render-mode><text type="csv">=1+1, ${code}</text><text type="html">html formula</text></render-mode>
+                </default-field>
+            </field>
+        </form-list>
+        <!-- outside a field a render-mode with no text for the mode still writes nothing -->
+        <render-mode><text type="html">html only</text></render-mode>
+    </widgets>
+</screen>

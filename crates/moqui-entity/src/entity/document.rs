@@ -1046,6 +1046,9 @@ pub(crate) fn document_condition(cond: &DocCondition) -> Result<Condition, Error
         "not-in" => Condition::not_in(field, list()),
         "like" => Condition::like(field, value),
         "not-like" => Condition::not_like(field, value),
+        "contains" => Condition::contains(field, value),
+        "not-contains" => Condition::not_contains(field, value),
+        "begins" => Condition::begins(field, value),
         "is-null" => Condition::is_null(field),
         "is-not-null" => Condition::is_not_null(field),
         other => {

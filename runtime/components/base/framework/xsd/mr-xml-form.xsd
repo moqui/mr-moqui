@@ -716,7 +716,7 @@ along with this software (see the LICENSE.md file). If not, see
             </xs:simpleType>
         </xs:attribute>
         <xs:attribute name="url" type="xs:string" use="required"/>
-        <xs:attribute name="url-type" type="url-type" default="transition"><xs:annotation><xs:documentation>
+        <xs:attribute name="url-type" type="url-type-expandable" default="transition"><xs:annotation><xs:documentation>
             The type for the url attribute. Defaults to transition (on this screen).
         </xs:documentation></xs:annotation></xs:attribute>
         <xs:attribute name="url-noparam" type="boolean" default="false">
@@ -758,7 +758,7 @@ along with this software (see the LICENSE.md file). If not, see
                 default-response points to instead of a URL to this transition.</xs:documentation></xs:annotation>
         </xs:attribute>
         <xs:attribute name="style" type="xs:string"/>
-        <xs:attribute name="btn-type" type="color-context" default="primary"><xs:annotation><xs:documentation>
+        <xs:attribute name="btn-type" type="color-context-expandable" default="primary"><xs:annotation><xs:documentation>
             The color of a button link. Without this attribute the button is the tonal (soft tinted) secondary kind; with
             success, info, warning or danger it is tonal in that color; with primary written explicitly it is the filled
             primary button, for the one main action of a title row. A text link (link-type anchor, or a screen link in a
@@ -1427,7 +1427,7 @@ along with this software (see the LICENSE.md file). If not, see
         <xs:attribute name="confirmation" type="xs:string"><xs:annotation><xs:documentation>
             If there is a message here it will show in a confirmation box when the button is clicked on.
         </xs:documentation></xs:annotation></xs:attribute>
-        <xs:attribute name="type" type="color-context" default="primary"/>
+        <xs:attribute name="type" type="color-context-expandable" default="primary"/>
         <xs:attribute name="icon" type="xs:string"><xs:annotation><xs:documentation>
             An icon before the text: a Material Icons name (check, arrow_forward) or, with a space or an fa prefix (fa fa-check),
             CSS classes for an 'i' element.</xs:documentation></xs:annotation></xs:attribute>

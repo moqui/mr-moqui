@@ -433,7 +433,7 @@
         },
         beforeUnmount() { if (this.offSaved) this.offSaved(); },
         methods: {
-            t(text) { return moqui.l10n && moqui.l10n.localize ? moqui.l10n.localize(text) : text; },
+            t(text) { return moqui.t(text); },
             pickEntity() {
                 if (this.isData) return;
                 const asked = String(this.tab.artifact || "").replace(/^(entity|view-entity):/, "");

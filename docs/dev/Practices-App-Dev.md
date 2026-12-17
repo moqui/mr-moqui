@@ -235,8 +235,13 @@ References: [JS-Service-Scripts](JS-Service-Scripts.md) (what a service body see
   `AcctgTrans` write, a framework entity, `service=".*"`) without a narrow `<condition>`.
 - **Nothing for tests in production files.** Test entities, services, SECAs and scripts under `test/` are not loaded by
   `entity/` or `service/` files; a spec makes its own data and faults.
-- Sequenced ids (`entity-sequenced-id-primary`, the `create#` services), not `ec.user.randomString`; status and kind
-  fields are `StatusItem` or `Enumeration` ids with relationships, not free text.
+- Sequenced ids (`entity-sequenced-id-primary`, the `create#` services, `value.setSequencedIdPrimary()` or
+  `ec.entity.sequencedIdPrimary(entityName)` where the id is needed before the create), not `ec.user.randomString`;
+  status and kind fields are `StatusItem` or `Enumeration` ids with relationships, not free text. A random id is kept
+  only for a public record, one the public sees by its id in a URL (a forum post, an attachment, a poll, a paging
+  cursor), whose id should neither be guessed nor show volume, and for a secret one, whose id works as a credential (an
+  invitation, an export, a token in a link). Every other record is sequenced, and is reached by its id only through a
+  scope check. The forum's are sorted in ForumCore.js (`id`, `seqId`).
 
 ### Heavy work: scripts or Rust
 
@@ -306,7 +311,9 @@ to Rust:
   `ec.message.pushErrors()`/`popErrors()` around it ([Services](../logic/Services.md) "A probe call"). Clearing the errors
   does not clear the transaction's rollback mark.
 - Check concurrency: pass `lastUpdatedStamp` or the service's `expectedRevision` back on update so a stale write is
-  refused.
+  refused. Compare it under a lock, or two people saving at once both pass: for one row, after the caller's right to it
+  is checked, Mantle's `EntityLib.lockRevision(entity, key, expected, label)` reads it for update and refuses a changed
+  revision with `REVISION_CHANGED`.
 
 ### Conf settings
 

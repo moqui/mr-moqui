@@ -39,7 +39,7 @@
     "use strict";
     const moqui = (root.moqui = root.moqui || {});
     const reactive = (obj) => (root.Vue && root.Vue.reactive ? root.Vue.reactive(obj) : obj);
-    const t = (text) => (moqui.l10n && moqui.l10n.localize ? moqui.l10n.localize(text) : text);
+    const t = (text) => moqui.t(text);
     const SETTINGS_KEY = "moqui.call.settings";
     // the direct path: how long two pages that know each other try to connect peer to peer before the media server
     const DIRECT_WAIT_MS = 8000;

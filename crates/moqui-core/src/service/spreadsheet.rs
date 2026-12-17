@@ -12,10 +12,14 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! `org.moqui.resource.SpreadsheetServices`: read a spreadsheet (xlsx, xlsm, xlsb, xls, or ods) into rows, and load those
+//! `org.moqui.resource.SpreadsheetServices`: read a spreadsheet (xlsx, xlsm, xlsb, or ods) into rows, and load those
 //! rows into an entity. New with the moqui-poi port; the Java component wrote xlsx and read nothing.
 //!
-//! The file is `contentBytes` or the resource at `location`. The format is found from the content. A cell keeps its
+//! The file is `contentBytes` or the resource at `location`. The format is found from the content. Every read passes
+//! [`check_book`] before calamine opens the file, in one of the server's [`BOOK_SLOTS`]: a zip is held to
+//! [`MAX_EXPANDED_BYTES`] and its parts to [`MAX_STYLES`] and [`MAX_SHARED_STRINGS`], an ods to the cells and text calamine
+//! would make of it ([`REQUEST_CELLS`] for a read a request waits on, [`MAX_SHEET_CELLS`] for one that asks for more),
+//! and an xls is refused (`spreadsheet_guard.rs` says why). A cell keeps its
 //! type: text, a number (a whole number is a `Long`), a boolean, or a date as a time stamp in the user's zone. An empty
 //! or error cell is null, and a row of only empty cells is skipped.
 //!
@@ -28,7 +32,10 @@
 mod calc;
 #[path = "spreadsheet_formula.rs"]
 mod formula;
+#[path = "spreadsheet_guard.rs"]
+mod guard;
 pub use formula::{open_formula_to_excel, SheetFormula};
+pub use guard::{book_slot, check_book, BookSlot, BOOK_SLOTS, MAX_BOOK_TEXT, MAX_SHARED_STRINGS, MAX_STYLES};
 
 use std::collections::BTreeMap;
 use std::io::Cursor;
@@ -47,9 +54,15 @@ use crate::service::call::{sync_with, CallOptions};
 /// Whole numbers up to this size read as a `Long`; Excel keeps every number as a double.
 const WHOLE_LIMIT: f64 = 9_007_199_254_740_992.0;
 
-/// The most cells, empty ones included, the used area of an xlsx or xlsb sheet may span. calamine makes a dense grid
-/// from the first used cell to the last, so two cells far apart would ask for billions.
-const MAX_SHEET_CELLS: u64 = 10_000_000;
+/// The most cells, empty ones included, the used area of a sheet may span for a caller that keeps a whole sheet or book
+/// (the ETL and grid readers, CalcGrid's open): calamine makes a dense grid from the first used cell to the last, so two
+/// cells far apart would ask for billions, and an ods book is made whole. A cell is some 60 bytes there, with its
+/// formula, so this is about 120 MB a read.
+pub const MAX_SHEET_CELLS: u64 = 2_000_000;
+
+/// The most cells a read made while a request waits may make ([`MAX_SHEET_CELLS`] for one that asks for more):
+/// `read#Spreadsheet` and `load#SpreadsheetEntity`, the Files preview and `extractText`.
+pub const REQUEST_CELLS: u64 = 500_000;
 
 pub(in crate::service) fn register(
     map: &mut BTreeMap<&'static str, crate::service::rust_services::RustServiceFn>,
@@ -100,14 +113,14 @@ pub struct SheetData {
     pub first_column: u32,
 }
 
-/// Read sheet `sheet_name` (by index `sheet_index` when empty) of a spreadsheet's bytes (xlsx, xlsm, xlsb, xls or
-/// ods), refusing a used area over [`MAX_SHEET_CELLS`] cells.
+/// Read sheet `sheet_name` (by index `sheet_index` when empty) of a spreadsheet's bytes (xlsx, xlsm, xlsb or ods; an
+/// xls is refused by [`check_book`]), refusing a used area over [`MAX_SHEET_CELLS`] cells.
 ///
 /// # Errors
 ///
 /// Returns an error when the bytes are not a spreadsheet, it has no such sheet, or the sheet is too large.
 pub fn read_sheet_bytes(bytes: &[u8], sheet_name: &str, sheet_index: usize) -> Result<SheetData, LibError> {
-    let mut book = open_book(bytes)?;
+    let (mut book, _slot) = open_book(bytes, MAX_SHEET_CELLS)?;
     let names = book.sheet_names();
     let chosen = if sheet_name.is_empty() {
         names.get(sheet_index).cloned().ok_or_else(|| {
@@ -124,7 +137,7 @@ pub fn read_sheet_bytes(bytes: &[u8], sheet_name: &str, sheet_index: usize) -> R
             names.join(", ")
         )));
     };
-    book_sheet(&mut book, names, chosen)
+    book_sheet(&mut book, names, chosen, MAX_SHEET_CELLS)
 }
 
 /// Every sheet of a spreadsheet's bytes, in order, from one read of the file ([`BookSheets`]).
@@ -133,20 +146,26 @@ pub fn read_sheet_bytes(bytes: &[u8], sheet_name: &str, sheet_index: usize) -> R
 ///
 /// Returns an error when the bytes are not a spreadsheet.
 pub fn read_book_bytes(bytes: &[u8]) -> Result<BookSheets, LibError> {
-    let book = open_book(bytes)?;
+    let (book, slot) = open_book(bytes, MAX_SHEET_CELLS)?;
     let names = book.sheet_names();
-    Ok(BookSheets { book, names, next: 0 })
+    Ok(BookSheets {
+        book,
+        names,
+        next: 0,
+        _slot: slot,
+    })
 }
 
 /// The sheets of an open spreadsheet, each turned into rows when it is asked for, so one is used and dropped before the
 /// next: each sheet's name and what [`read_sheet_bytes`] answers for it, a sheet that cannot be read or is too large as
-/// its error. An xlsx or xlsb sheet is also parsed only then; calamine parses an xls or ods book whole when it opens,
+/// its error. An xlsx or xlsb sheet is also parsed only then; calamine parses an ods book whole when it opens,
 /// so for those only the rows are made a sheet at a time. A sheet's `sheet_names` is left empty: [`BookSheets::names`]
-/// has them once.
+/// has them once. It holds one of the server's [`BOOK_SLOTS`] while it lives.
 pub struct BookSheets {
     book: Sheets<Cursor<Vec<u8>>>,
     names: Vec<String>,
     next: usize,
+    _slot: BookSlot,
 }
 
 impl BookSheets {
@@ -174,14 +193,19 @@ impl Iterator for BookSheets {
     fn next(&mut self) -> Option<Self::Item> {
         let name = self.names.get(self.next)?.clone();
         self.next += 1;
-        let read = book_sheet(&mut self.book, Vec::new(), name.clone());
+        let read = book_sheet(&mut self.book, Vec::new(), name.clone(), MAX_SHEET_CELLS);
         Some((name, read))
     }
 }
 
-/// Sheet `chosen` of an open book whose sheets are `names`.
-fn book_sheet(book: &mut Sheets<Cursor<Vec<u8>>>, names: Vec<String>, chosen: String) -> Result<SheetData, LibError> {
-    let range = sheet_range(book, &chosen)?;
+/// Sheet `chosen` of an open book whose sheets are `names`, its used area at most `cells`.
+fn book_sheet(
+    book: &mut Sheets<Cursor<Vec<u8>>>,
+    names: Vec<String>,
+    chosen: String,
+    cells: u64,
+) -> Result<SheetData, LibError> {
+    let range = sheet_range(book, &chosen, cells)?;
     let zone = crate::l10n::time_zone();
     let (first_row, first_column) = range.start().unwrap_or((0, 0));
     let mut rows = Vec::new();
@@ -240,8 +264,7 @@ fn file_bytes(parameters: &BTreeMap<String, Value>) -> Result<Vec<u8>, LibError>
 
 fn read_sheet(parameters: &BTreeMap<String, Value>) -> Result<Sheet, LibError> {
     let bytes = file_bytes(parameters)?;
-    let mut book = calamine::open_workbook_auto_from_rs(Cursor::new(bytes))
-        .map_err(|err| LibError::new(format!("Could not read spreadsheet: {err}")))?;
+    let (mut book, _slot) = open_book(&bytes, REQUEST_CELLS)?;
     let names = book.sheet_names();
     let sheet_name = param_text(parameters, "sheetName");
     let chosen = if sheet_name.is_empty() {
@@ -258,16 +281,17 @@ fn read_sheet(parameters: &BTreeMap<String, Value>) -> Result<Sheet, LibError> {
             names.join(", ")
         )));
     };
-    let range = sheet_range(&mut book, &chosen)?;
+    let range = sheet_range(&mut book, &chosen, REQUEST_CELLS)?;
     let max_rows = number(parameters, "maxRows");
     let (headers, rows) = sheet_rows(&range, flag(parameters, "headerRow", true), max_rows);
     Ok(Sheet { names, headers, rows })
 }
 
-/// The used area of sheet `name`, refused when it spans more than [`MAX_SHEET_CELLS`]. An xlsx or xlsb sheet is read
-/// cell by cell and refused as soon as it spans more; calamine reads an xls or ods sheet whole (an xls sheet is at most
-/// 65,536 rows by 256 columns, and calamine caps the cells of an ods one), and its range is checked after.
-fn sheet_range(book: &mut Sheets<Cursor<Vec<u8>>>, name: &str) -> Result<Range<Data>, LibError> {
+/// The used area of sheet `name`, refused when it spans more than `cells` or its text passes
+/// [`MAX_EXPANDED_BYTES`]. An xlsx or xlsb sheet is read cell by cell and refused as soon as it passes either; an ods
+/// book calamine read whole when it opened, after [`check_book`] held it to `cells` and [`MAX_BOOK_TEXT`],
+/// and its range is checked after. An xls never opens.
+fn sheet_range(book: &mut Sheets<Cursor<Vec<u8>>>, name: &str, cells: u64) -> Result<Range<Data>, LibError> {
     let failed = |err: &dyn std::fmt::Display| LibError::new(format!("Could not read sheet {name}: {err}"));
     match book {
         Sheets::Xlsx(xlsx) => {
@@ -276,15 +300,15 @@ fn sheet_range(book: &mut Sheets<Cursor<Vec<u8>>>, name: &str) -> Result<Range<D
                 Err(calamine::XlsxError::NotAWorksheet(_)) => return Ok(Range::default()),
                 Err(err) => return Err(failed(&err)),
             };
-            bounded_range(name, || reader.next_cell().map_err(|err| failed(&err)))
+            bounded_range(name, cells, || reader.next_cell().map_err(|err| failed(&err)))
         }
         Sheets::Xlsb(xlsb) => {
             let mut reader = xlsb.worksheet_cells_reader(name).map_err(|err| failed(&err))?;
-            bounded_range(name, || reader.next_cell().map_err(|err| failed(&err)))
+            bounded_range(name, cells, || reader.next_cell().map_err(|err| failed(&err)))
         }
         _ => {
             let range = book.worksheet_range(name).map_err(|err| failed(&err))?;
-            match span_refusal(name, range.get_size()) {
+            match span_refusal(name, range.get_size(), cells) {
                 Some(refusal) => Err(refusal),
                 None => Ok(range),
             }
@@ -292,37 +316,47 @@ fn sheet_range(book: &mut Sheets<Cursor<Vec<u8>>>, name: &str) -> Result<Range<D
     }
 }
 
-/// The refusal of a sheet whose used area of `(rows, columns)` spans more than [`MAX_SHEET_CELLS`], else none.
-fn span_refusal(name: &str, (rows, columns): (usize, usize)) -> Option<LibError> {
+/// The refusal of a sheet whose used area of `(rows, columns)` spans more than `cells`, else none.
+fn span_refusal(name: &str, (rows, columns): (usize, usize), cells: u64) -> Option<LibError> {
     let span = u64::try_from(rows)
         .unwrap_or(u64::MAX)
         .saturating_mul(u64::try_from(columns).unwrap_or(u64::MAX));
-    (span > MAX_SHEET_CELLS).then(|| {
+    (span > cells).then(|| {
         LibError::new(format!(
-            "Sheet {name} spans more than {MAX_SHEET_CELLS} cells: {rows} rows by {columns} columns"
+            "Sheet {name} spans more than {cells} cells: {rows} rows by {columns} columns"
         ))
     })
 }
 
 /// The non-empty cells `next` reads, as calamine's `worksheet_range` makes them, or an error once their area spans
-/// more than [`MAX_SHEET_CELLS`].
+/// more than `max_cells`.
 fn bounded_range<'a>(
     name: &str,
+    max_cells: u64,
     mut next: impl FnMut() -> Result<Option<Cell<DataRef<'a>>>, LibError>,
 ) -> Result<Range<Data>, LibError> {
     let mut cells = Vec::new();
     let (mut first, mut last) = ((u32::MAX, u32::MAX), (0_u32, 0_u32));
+    // a shared string is kept once in the file and copied into each cell that names it
+    let mut text: u64 = 0;
     while let Some(cell) = next()? {
         if matches!(cell.get_value(), DataRef::Empty) {
             continue;
+        }
+        text = text.saturating_add(data_ref_text(cell.get_value()));
+        if text > expanded_limit() {
+            return Err(LibError::new(format!(
+                "Sheet {name} holds more than {} MiB of text",
+                expanded_limit() / (1024 * 1024)
+            )));
         }
         let (row, column) = cell.get_position();
         first = (first.0.min(row), first.1.min(column));
         last = (last.0.max(row), last.1.max(column));
         let span = (u64::from(last.0 - first.0) + 1) * (u64::from(last.1 - first.1) + 1);
-        if span > MAX_SHEET_CELLS {
+        if span > max_cells {
             return Err(LibError::new(format!(
-                "Sheet {name} spans more than {MAX_SHEET_CELLS} cells, from row {} column {} to row {} column {}",
+                "Sheet {name} spans more than {max_cells} cells, from row {} column {} to row {} column {}",
                 first.0 + 1,
                 first.1 + 1,
                 last.0 + 1,
@@ -333,6 +367,15 @@ fn bounded_range<'a>(
     }
     // calamine's own limit (MAX_CELLS) is well above ours, which the loop has already held to
     Range::from_sparse(cells).map_err(|err| LibError::new(format!("Sheet {name}: {err}")))
+}
+
+/// The bytes of a cell's text, for the text a read may copy.
+fn data_ref_text(value: &DataRef<'_>) -> u64 {
+    match value {
+        DataRef::String(text) | DataRef::DateTimeIso(text) | DataRef::DurationIso(text) => text.len() as u64,
+        DataRef::SharedString(text) => text.len() as u64,
+        _ => 0,
+    }
 }
 
 fn sheet_rows(range: &Range<Data>, header_row: bool, max_rows: Option<usize>) -> (Vec<String>, Vec<Vec<Value>>) {
@@ -400,7 +443,7 @@ fn excel_timestamp(serial: f64, zone: &jiff::tz::TimeZone) -> Option<Value> {
 }
 
 /// Visit the non-empty cells of sheet `name` in row order until `visit` returns false. An xlsx or xlsb sheet is read
-/// cell by cell, so a visit that stops early reads no more of it; an xls or ods sheet is read whole first.
+/// cell by cell, so a visit that stops early reads no more of it; an ods sheet was read whole when the book opened.
 fn visit_cells(
     book: &mut Sheets<Cursor<Vec<u8>>>,
     name: &str,
@@ -453,9 +496,16 @@ fn visit_cells(
     Ok(())
 }
 
-/// A cell as a preview shows it: [`cell_value`], with a date as its text in `zone` (the time left off at midnight).
+/// The most characters a preview shows of a cell, the rest cut: a shared string may be named by every cell of a sheet.
+const PREVIEW_CELL_CHARS: usize = 1000;
+
+/// A cell as a preview shows it: [`cell_value`], with a date as its text in `zone` (the time left off at midnight), and
+/// text cut at [`PREVIEW_CELL_CHARS`].
 fn preview_cell(cell: &Data, zone: &jiff::tz::TimeZone) -> Value {
     match cell_value(cell, zone) {
+        Value::String(text) if text.chars().count() > PREVIEW_CELL_CHARS => {
+            Value::string(text.chars().take(PREVIEW_CELL_CHARS).collect::<String>())
+        }
         Value::Timestamp(stamp) => {
             let zoned = stamp.to_zoned_datetime(zone.clone());
             let format = if zoned.hour() == 0 && zoned.minute() == 0 && zoned.second() == 0 {
@@ -511,10 +561,42 @@ pub fn check_expanded_size(bytes: &[u8], limit: u64) -> Result<(), LibError> {
     Ok(())
 }
 
-fn open_book(bytes: &[u8]) -> Result<Sheets<Cursor<Vec<u8>>>, LibError> {
-    check_expanded_size(bytes, MAX_EXPANDED_BYTES)?;
-    calamine::open_workbook_auto_from_rs(Cursor::new(bytes.to_vec()))
-        .map_err(|err| LibError::new(format!("Could not read spreadsheet: {err}")))
+#[cfg(test)]
+thread_local! {
+    /// A test's smaller [`MAX_EXPANDED_BYTES`], so a bomb that passes it is small.
+    static EXPANDED_LIMIT: std::cell::Cell<u64> = const { std::cell::Cell::new(MAX_EXPANDED_BYTES) };
+}
+
+/// [`MAX_EXPANDED_BYTES`], or a test's smaller one.
+fn expanded_limit() -> u64 {
+    #[cfg(test)]
+    {
+        EXPANDED_LIMIT.with(std::cell::Cell::get)
+    }
+    #[cfg(not(test))]
+    {
+        MAX_EXPANDED_BYTES
+    }
+}
+
+/// An open book and the slot it is read in.
+type OpenBook = (Sheets<Cursor<Vec<u8>>>, BookSlot);
+
+/// The book of `bytes` after [`check_book`] held it to `cells`, read in one of the server's [`BOOK_SLOTS`] (the slot
+/// with it); none when calamine does not read it as a spreadsheet.
+fn open_checked(bytes: &[u8], cells: u64) -> Result<Option<OpenBook>, LibError> {
+    Ok(open_guarded(bytes, cells)?.ok())
+}
+
+fn open_book(bytes: &[u8], cells: u64) -> Result<OpenBook, LibError> {
+    open_guarded(bytes, cells)?.map_err(|err| LibError::new(format!("Could not read spreadsheet: {err}")))
+}
+
+/// The book, or calamine's refusal of it, after [`check_book`], in a slot.
+fn open_guarded(bytes: &[u8], cells: u64) -> Result<Result<OpenBook, calamine::Error>, LibError> {
+    let slot = book_slot()?;
+    check_book(bytes, cells)?;
+    Ok(calamine::open_workbook_auto_from_rs(Cursor::new(bytes.to_vec())).map(|book| (book, slot)))
 }
 
 /// The first rows of one sheet, for a preview.
@@ -540,7 +622,7 @@ pub fn preview_rows(
     max_rows: usize,
     max_cols: usize,
 ) -> Result<SheetPreview, LibError> {
-    let mut book = open_book(bytes)?;
+    let (mut book, _slot) = open_book(bytes, REQUEST_CELLS)?;
     let names = book.sheet_names();
     let chosen = if sheet_name.is_empty() {
         match names.first() {
@@ -614,7 +696,7 @@ pub fn preview_rows(
 /// Returns an error when the bytes are not a spreadsheet calamine reads. A sheet that cannot be read is logged and
 /// left out.
 pub(crate) fn sheet_text(bytes: &[u8], max_chars: usize) -> Result<String, LibError> {
-    let mut book = open_book(bytes)?;
+    let (mut book, _slot) = open_book(bytes, REQUEST_CELLS)?;
     let zone = crate::l10n::time_zone();
     let mut text = String::new();
     let mut chars = 0;
@@ -646,6 +728,220 @@ pub(crate) fn sheet_text(bytes: &[u8], max_chars: usize) -> Result<String, LibEr
         }
     }
     Ok(text)
+}
+
+/// The limits of [`sheet_text_rows`]: a sheet past any of them is refused, never cut short.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TextLimits {
+    /// The most rows with a value, a header row among them.
+    pub max_rows: usize,
+    /// The most columns, from the first used one to the last.
+    pub max_columns: usize,
+    /// The most characters of one cell's text.
+    pub max_cell_chars: usize,
+    /// The most characters of all the cells' text together.
+    pub max_chars: usize,
+}
+
+/// One sheet's rows as text ([`sheet_text_rows`]).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SheetText {
+    pub sheet_names: Vec<String>,
+    pub sheet_name: String,
+    /// The rows with a value, from the first used column, each as wide as the widest; an empty cell is `""`.
+    pub rows: Vec<Vec<String>>,
+    /// The sheet row number of each of `rows`, from 1.
+    pub row_numbers: Vec<u32>,
+}
+
+/// Sheet `sheet_name` (by index `sheet_index` when empty) of a spreadsheet's bytes as rows of text, as a delimited
+/// file would give them, for an import that reads a workbook as it reads a CSV. A cell's text is its cached value: a
+/// formula is never evaluated, and its value is the one the writer saved. A whole number has no decimals (a code
+/// typed as a number has already lost its leading zeros), a date is ISO (`2024-03-01`, `2024-03-01T12:30:00`, a time
+/// alone `08:30:00`, with no time zone), a boolean `true` or `false`, and an error cell its code (`#DIV/0!`). Rows
+/// with no value are left out. The file passes [`check_book`] first (an xls is refused, an ods held to what calamine
+/// would make of it when it opens, at most twice the cells `limits` allow, from 100,000 to [`MAX_SHEET_CELLS`]); an
+/// xlsx or xlsb sheet is then read cell by cell, so a sheet past `limits`, or whose rows by its width would pass that
+/// many cells, is refused before more of it is read. An ods sheet is held to the same limits after calamine has read
+/// the book.
+///
+/// `Ok(None)` when the bytes are not a spreadsheet this build reads.
+///
+/// # Errors
+///
+/// When [`check_book`] refuses the file, the book has no such sheet, a sheet does not read, or it passes `limits`.
+pub fn sheet_text_rows(
+    bytes: &[u8],
+    sheet_name: &str,
+    sheet_index: usize,
+    limits: TextLimits,
+) -> Result<Option<SheetText>, LibError> {
+    let cap = (limits.max_rows as u64)
+        .saturating_mul(limits.max_columns as u64)
+        .saturating_mul(2)
+        .clamp(100_000, MAX_SHEET_CELLS);
+    let Some((mut book, _slot)) = open_checked(bytes, cap)? else {
+        return Ok(None);
+    };
+    let names = book.sheet_names();
+    let chosen = if sheet_name.is_empty() {
+        names.get(sheet_index).cloned().ok_or_else(|| {
+            LibError::new(format!(
+                "The spreadsheet has no sheet {}, it has {}",
+                sheet_index + 1,
+                names.len()
+            ))
+        })?
+    } else if names.iter().any(|name| name == sheet_name) {
+        sheet_name.to_string()
+    } else {
+        return Err(LibError::new(format!(
+            "The spreadsheet has no sheet named {sheet_name}, it has {}",
+            names.join(", ")
+        )));
+    };
+    let mut cells: Vec<(u32, u32, String)> = Vec::new();
+    let (mut left, mut right) = (u32::MAX, 0_u32);
+    let (mut last_row, mut rows) = (None, 0_usize);
+    let mut chars = 0_usize;
+    let mut refused = None;
+    visit_cells(&mut book, &chosen, |row, column, data| {
+        let text = cell_text(&data);
+        if text.is_empty() {
+            return true;
+        }
+        let new_row = last_row != Some(row);
+        let width = u64::from(right.max(column) - left.min(column)) + 1;
+        let problem = if new_row && rows >= limits.max_rows {
+            Some(format!("Sheet {chosen} has more than {} rows", limits.max_rows))
+        } else if usize::try_from(width).unwrap_or(usize::MAX) > limits.max_columns {
+            Some(format!("Sheet {chosen} has more than {} columns", limits.max_columns))
+        } else if (rows as u64 + u64::from(new_row)).saturating_mul(width) > cap {
+            Some(format!(
+                "Sheet {chosen} spans more than {cap} cells, its rows with a value by its columns"
+            ))
+        } else {
+            let length = text.chars().count();
+            chars = chars.saturating_add(length);
+            if length > limits.max_cell_chars {
+                Some(format!(
+                    "Cell {} of sheet {chosen} is longer than {} characters",
+                    cell_name(row, column),
+                    limits.max_cell_chars
+                ))
+            } else if chars > limits.max_chars {
+                Some(format!(
+                    "The text of sheet {chosen} is longer than {} characters",
+                    limits.max_chars
+                ))
+            } else {
+                None
+            }
+        };
+        if let Some(problem) = problem {
+            refused = Some(LibError::new(problem));
+            return false;
+        }
+        if last_row != Some(row) {
+            (last_row, rows) = (Some(row), rows + 1);
+        }
+        (left, right) = (left.min(column), right.max(column));
+        cells.push((row, column, text));
+        true
+    })?;
+    if let Some(refused) = refused {
+        return Err(refused);
+    }
+    let (rows, row_numbers) = text_grid(cells, left, right);
+    Ok(Some(SheetText {
+        sheet_names: names,
+        sheet_name: chosen,
+        rows,
+        row_numbers,
+    }))
+}
+
+/// The rows of `cells` (row, column, text), in row order, each from column `left` to `right` with `""` where a row has
+/// no value, and the sheet row number of each, from 1.
+fn text_grid(cells: Vec<(u32, u32, String)>, left: u32, right: u32) -> (Vec<Vec<String>>, Vec<u32>) {
+    let width = if cells.is_empty() {
+        0
+    } else {
+        (right - left) as usize + 1
+    };
+    let mut rows: BTreeMap<u32, Vec<String>> = BTreeMap::new();
+    for (row, column, text) in cells {
+        let cells = rows.entry(row).or_insert_with(|| vec![String::new(); width]);
+        cells[(column - left) as usize] = text;
+    }
+    let numbers = rows.keys().map(|row| row.saturating_add(1)).collect();
+    (rows.into_values().collect(), numbers)
+}
+
+/// A cell's name as Excel writes it, from 0-based `row` and `column`: `B7`.
+fn cell_name(row: u32, column: u32) -> String {
+    let mut letters = Vec::new();
+    let mut left = column + 1;
+    while left > 0 {
+        let digit = (left - 1) % 26;
+        letters.push(char::from(b'A' + u8::try_from(digit).unwrap_or(0)));
+        left = (left - 1) / 26;
+    }
+    letters.iter().rev().collect::<String>() + &(u64::from(row) + 1).to_string()
+}
+
+/// A cell as the text [`sheet_text_rows`] gives it.
+fn cell_text(cell: &Data) -> String {
+    match cell {
+        Data::Empty => String::new(),
+        Data::String(text) | Data::DateTimeIso(text) | Data::DurationIso(text) => text.clone(),
+        Data::Bool(flag) => flag.to_string(),
+        Data::Int(number) => number.to_string(),
+        #[allow(clippy::cast_possible_truncation)]
+        Data::Float(number) => {
+            if number.fract() == 0.0 && number.abs() < WHOLE_LIMIT {
+                (*number as i64).to_string()
+            } else {
+                number.to_string()
+            }
+        }
+        Data::Error(error) => error.to_string(),
+        Data::DateTime(stamp) => excel_date_text(stamp),
+    }
+}
+
+/// An Excel date, time or duration as ISO text: a date alone at midnight, a time alone for a serial under one day, and a
+/// duration as hours, minutes and seconds (`36:00:00`). Seconds keep their milliseconds when there are any.
+#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+fn excel_date_text(stamp: &calamine::ExcelDateTime) -> String {
+    let fraction = |milli: u16| {
+        if milli == 0 {
+            String::new()
+        } else {
+            format!(".{milli:03}")
+        }
+    };
+    if stamp.is_duration() {
+        let millis = (stamp.as_f64().abs() * 86_400_000.0).round() as u64;
+        let sign = if stamp.as_f64() < 0.0 { "-" } else { "" };
+        let (seconds, milli) = (millis / 1000, (millis % 1000) as u16);
+        return format!(
+            "{sign}{:02}:{:02}:{:02}{}",
+            seconds / 3600,
+            seconds / 60 % 60,
+            seconds % 60,
+            fraction(milli)
+        );
+    }
+    let (year, month, day, hour, minute, second, milli) = stamp.to_ymd_hms_milli();
+    let time = format!("{hour:02}:{minute:02}:{second:02}{}", fraction(milli));
+    if (0.0..1.0).contains(&stamp.as_f64()) {
+        time
+    } else if hour == 0 && minute == 0 && second == 0 && milli == 0 {
+        format!("{year:04}-{month:02}-{day:02}")
+    } else {
+        format!("{year:04}-{month:02}-{day:02}T{time}")
+    }
 }
 
 /// `read#Spreadsheet`: the sheet names and the rows of one sheet, each a map by header or, without a header row, a
@@ -773,14 +1069,14 @@ mod tests {
         assert!(refused.to_string().contains("bytes in front"), "{refused}");
     }
 
-    /// An xls or ods sheet, which calamine reads whole, is held to the same cell cap as an xlsx one after it is read.
+    /// An ods sheet, which calamine reads whole, is held to the same cell cap as an xlsx one after it is read.
     #[test]
     fn a_whole_read_sheet_past_the_cell_cap_is_refused() {
         // an xls sheet at its largest: 65,536 rows by 256 columns
-        let refused = super::span_refusal("Huge", (65_536, 256)).expect("past the cap");
+        let refused = super::span_refusal("Huge", (65_536, 256), MAX_SHEET_CELLS).expect("past the cap");
         assert!(refused.to_string().contains("Sheet Huge spans more than"), "{refused}");
-        assert!(super::span_refusal("Small", (1_000, 26)).is_none());
-        assert!(super::span_refusal("Empty", (0, 0)).is_none());
+        assert!(super::span_refusal("Small", (1_000, 26), MAX_SHEET_CELLS).is_none());
+        assert!(super::span_refusal("Empty", (0, 0), MAX_SHEET_CELLS).is_none());
     }
 
     #[test]
@@ -911,5 +1207,517 @@ mod tests {
             row_map(&sheet.headers, &sheet.rows[1]).get("qty"),
             Some(&Value::F64(3.5))
         );
+    }
+
+    const WIDE: TextLimits = TextLimits {
+        max_rows: 100,
+        max_columns: 20,
+        max_cell_chars: 100,
+        max_chars: 10_000,
+    };
+
+    /// A workbook of an import: a header row, values of each kind, a formula whose saved value is not what it would
+    /// calculate to, and a second sheet.
+    fn import_book() -> Vec<u8> {
+        use rust_xlsxwriter::{ExcelDateTime, Format, Formula, Workbook};
+        let mut book = Workbook::new();
+        let notes = book.add_worksheet().set_name("Notes").unwrap();
+        notes.write_string(0, 0, "Read me").unwrap();
+        let sheet = book.add_worksheet().set_name("Rows").unwrap();
+        let day = Format::new().set_num_format("yyyy-mm-dd");
+        let stamp = Format::new().set_num_format("yyyy-mm-dd hh:mm");
+        let clock = Format::new().set_num_format("hh:mm:ss");
+        for (column, header) in ["code", "qty", "price", "day", "at", "time", "flag", "sum"]
+            .iter()
+            .enumerate()
+        {
+            sheet.write_string(1, column as u16 + 1, *header).unwrap();
+        }
+        sheet.write_number(2, 1, 7.0).unwrap();
+        sheet.write_number(2, 2, 3.0).unwrap();
+        sheet.write_number(2, 3, 2.5).unwrap();
+        let date = ExcelDateTime::from_ymd(2024, 3, 1).unwrap();
+        sheet.write_datetime_with_format(2, 4, &date, &day).unwrap();
+        let at = ExcelDateTime::from_ymd(2024, 3, 1).unwrap().and_hms(12, 30, 0).unwrap();
+        sheet.write_datetime_with_format(2, 5, &at, &stamp).unwrap();
+        let time = ExcelDateTime::from_hms(8, 30, 0).unwrap();
+        sheet.write_datetime_with_format(2, 6, &time, &clock).unwrap();
+        sheet.write_boolean(2, 7, true).unwrap();
+        sheet.write_formula(2, 8, Formula::new("=1+1").set_result("7")).unwrap();
+        // a blank row, then a row with only its last cell
+        sheet.write_string(4, 8, "last").unwrap();
+        book.save_to_buffer().unwrap()
+    }
+
+    /// An OpenDocument spreadsheet of two sheets, written as a zip of its parts.
+    fn import_ods(rows: &str) -> Vec<u8> {
+        ods_of(&format!(
+            r#"<table:table table:name="Notes"><table:table-row><table:table-cell office:value-type="string"><text:p>Read me</text:p></table:table-cell></table:table-row></table:table>
+<table:table table:name="Rows">{rows}</table:table>"#
+        ))
+    }
+
+    /// An OpenDocument spreadsheet of these tables.
+    fn ods_of(tables: &str) -> Vec<u8> {
+        use std::io::Write as _;
+        let content = format!(
+            r#"<?xml version="1.0" encoding="UTF-8"?>
+<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0"
+ xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0"
+ office:version="1.2"><office:body><office:spreadsheet>{tables}</office:spreadsheet></office:body></office:document-content>"#
+        );
+        let manifest = r#"<?xml version="1.0" encoding="UTF-8"?>
+<manifest:manifest xmlns:manifest="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0" manifest:version="1.2">
+<manifest:file-entry manifest:full-path="/" manifest:media-type="application/vnd.oasis.opendocument.spreadsheet"/>
+<manifest:file-entry manifest:full-path="content.xml" manifest:media-type="text/xml"/>
+</manifest:manifest>"#;
+        let mut zipped = std::io::Cursor::new(Vec::new());
+        {
+            let mut writer = zip::ZipWriter::new(&mut zipped);
+            let stored = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+            writer.start_file("mimetype", stored).unwrap();
+            writer
+                .write_all(b"application/vnd.oasis.opendocument.spreadsheet")
+                .unwrap();
+            for (name, part) in [("META-INF/manifest.xml", manifest), ("content.xml", content.as_str())] {
+                writer.start_file(name, stored).unwrap();
+                writer.write_all(part.as_bytes()).unwrap();
+            }
+            writer.finish().unwrap();
+        }
+        zipped.into_inner()
+    }
+
+    const ODS_ROWS: &str = r#"<table:table-row><table:table-cell office:value-type="string"><text:p>code</text:p></table:table-cell><table:table-cell office:value-type="string"><text:p>day</text:p></table:table-cell><table:table-cell office:value-type="string"><text:p>sum</text:p></table:table-cell></table:table-row>
+<table:table-row><table:table-cell office:value-type="string"><text:p>007</text:p></table:table-cell><table:table-cell office:value-type="date" office:date-value="2024-03-01"/><table:table-cell table:formula="of:=1+1" office:value-type="float" office:value="7"/></table:table-row>"#;
+
+    /// 6.6 (Big-Reviews1, E:A2-02): an import reads a workbook's sheet as a CSV's rows: from the used area, every cell
+    /// its text, a date ISO, a formula its saved value and never calculated.
+    #[test]
+    fn a_sheet_reads_as_rows_of_text_with_saved_values_and_iso_dates() {
+        let bytes = import_book();
+        let read = sheet_text_rows(&bytes, "Rows", 0, WIDE).unwrap().unwrap();
+        assert_eq!(read.sheet_names, vec!["Notes", "Rows"]);
+        assert_eq!(read.sheet_name, "Rows");
+        assert_eq!(
+            read.rows,
+            vec![
+                vec!["code", "qty", "price", "day", "at", "time", "flag", "sum"],
+                vec![
+                    "7",
+                    "3",
+                    "2.5",
+                    "2024-03-01",
+                    "2024-03-01T12:30:00",
+                    "08:30:00",
+                    "true",
+                    "7"
+                ],
+                vec!["", "", "", "", "", "", "", "last"],
+            ]
+        );
+        // by index; the first sheet when none is named
+        let first = sheet_text_rows(&bytes, "", 0, WIDE).unwrap().unwrap();
+        assert_eq!(
+            (first.sheet_name.as_str(), first.rows.clone()),
+            ("Notes", vec![vec!["Read me".to_string()]])
+        );
+        assert_eq!(
+            sheet_text_rows(&bytes, "", 1, WIDE).unwrap().unwrap().sheet_name,
+            "Rows"
+        );
+        let missing = sheet_text_rows(&bytes, "Other", 0, WIDE).unwrap_err();
+        assert!(
+            missing.message().contains("no sheet named Other, it has Notes, Rows"),
+            "{missing}"
+        );
+        let past = sheet_text_rows(&bytes, "", 2, WIDE).unwrap_err();
+        assert!(past.message().contains("no sheet 3, it has 2"), "{past}");
+
+        let ods = import_ods(ODS_ROWS);
+        let read = sheet_text_rows(&ods, "Rows", 0, WIDE).unwrap().unwrap();
+        assert_eq!(read.sheet_names, vec!["Notes", "Rows"]);
+        assert_eq!(
+            read.rows,
+            vec![vec!["code", "day", "sum"], vec!["007", "2024-03-01", "7"]]
+        );
+
+        // not a spreadsheet: none, for the caller to say so
+        assert_eq!(sheet_text_rows(b"a,b\n1,2\n", "", 0, WIDE).unwrap(), None);
+        assert_eq!(sheet_text_rows(b"PK\x03\x04 not a zip", "", 0, WIDE).unwrap(), None);
+    }
+
+    #[test]
+    fn a_date_cell_is_iso_text_in_either_date_system() {
+        use calamine::{ExcelDateTime, ExcelDateTimeType};
+        let text = |serial, kind, is_1904| excel_date_text(&ExcelDateTime::new(serial, kind, is_1904));
+        assert_eq!(text(45352.0, ExcelDateTimeType::DateTime, false), "2024-03-01");
+        assert_eq!(text(45352.5, ExcelDateTimeType::DateTime, false), "2024-03-01T12:00:00");
+        assert_eq!(text(43890.0, ExcelDateTimeType::DateTime, true), "2024-03-01");
+        assert_eq!(text(0.25, ExcelDateTimeType::DateTime, false), "06:00:00");
+        assert_eq!(text(1.5, ExcelDateTimeType::TimeDelta, false), "36:00:00");
+        assert_eq!(cell_name(6, 1), "B7");
+        assert_eq!(cell_name(0, 27), "AB1");
+    }
+
+    /// A sheet past a limit is refused with what to change, before more of it is read; a zip that expands too far is
+    /// refused before it is parsed.
+    #[test]
+    fn a_sheet_past_a_limit_is_refused_with_the_limit_named() {
+        let bytes = import_book();
+        let limited = |limits: TextLimits| sheet_text_rows(&bytes, "Rows", 0, limits).unwrap_err().to_string();
+        let rows = limited(TextLimits { max_rows: 2, ..WIDE });
+        assert!(rows.contains("Sheet Rows has more than 2 rows"), "{rows}");
+        let columns = limited(TextLimits { max_columns: 7, ..WIDE });
+        assert!(columns.contains("Sheet Rows has more than 7 columns"), "{columns}");
+        let cell = limited(TextLimits {
+            max_cell_chars: 10,
+            ..WIDE
+        });
+        assert!(
+            cell.contains("Cell F3 of sheet Rows is longer than 10 characters"),
+            "{cell}"
+        );
+        let text = limited(TextLimits { max_chars: 40, ..WIDE });
+        assert!(
+            text.contains("The text of sheet Rows is longer than 40 characters"),
+            "{text}"
+        );
+        // at the limits exactly, read
+        let exact = TextLimits {
+            max_rows: 3,
+            max_columns: 8,
+            max_cell_chars: 19,
+            max_chars: 1000,
+        };
+        assert_eq!(
+            sheet_text_rows(&bytes, "Rows", 0, exact).unwrap().unwrap().rows.len(),
+            3
+        );
+        // an ods, read whole by calamine, is held to the same limits
+        let ods = import_ods(ODS_ROWS);
+        let refused = sheet_text_rows(&ods, "Rows", 0, TextLimits { max_columns: 2, ..WIDE }).unwrap_err();
+        assert!(refused.to_string().contains("more than 2 columns"), "{refused}");
+    }
+
+    /// The entry points of a read: `readSheet` (sheet_text_rows), `read#Spreadsheet` and `load#SpreadsheetEntity`
+    /// (read_sheet), the Files preview (preview_rows) and `extractText` (sheet_text). Each refusal of `bytes`, each
+    /// expected to contain `expected`.
+    fn every_entry_point_refuses(bytes: &[u8], expected: &str) {
+        let started = std::time::Instant::now();
+        let mut parameters = BTreeMap::new();
+        parameters.insert("contentBytes".to_string(), Value::Bytes(bytes.to_vec()));
+        let refusals = [
+            ("readSheet", sheet_text_rows(bytes, "", 0, WIDE).map(|_| ()).err()),
+            ("read#Spreadsheet", read_sheet(&parameters).map(|_| ()).err()),
+            ("readSheetPreview", preview_rows(bytes, "", 5, 5).map(|_| ()).err()),
+            ("extractText", sheet_text(bytes, 1000).map(|_| ()).err()),
+            ("read_sheet_bytes", read_sheet_bytes(bytes, "", 0).map(|_| ()).err()),
+            ("read_book_bytes", read_book_bytes(bytes).map(|_| ()).err()),
+            (
+                "open_xlsx (CalcGrid, calculate#Spreadsheet)",
+                crate::workbook::open_xlsx(bytes, "hostile")
+                    .map(|_| ())
+                    .err()
+                    .map(|err| LibError::new(err.message())),
+            ),
+        ];
+        for (entry, refused) in refusals {
+            let refused = refused.unwrap_or_else(|| panic!("{entry} read it"));
+            assert!(refused.message().contains(expected), "{entry}: {refused}");
+        }
+        // refused before anything of its size is made
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(5),
+            "{:?}",
+            started.elapsed()
+        );
+    }
+
+    /// Big-Reviews1 6.6 review: an ods row repeated to a million rows, of a cell repeated 95 times, is about 1 KB and
+    /// would make about 100 million cells when calamine opens it; a `text:s` asking for billions of spaces is a few
+    /// bytes. Both are refused from content.xml, before calamine opens the book.
+    #[test]
+    fn an_ods_that_repeats_its_way_past_the_limits_is_refused_before_it_opens() {
+        let repeated = ods_of(
+            r#"<table:table table:name="Huge"><table:table-row table:number-rows-repeated="1048576"><table:table-cell table:number-columns-repeated="95" office:value-type="string"><text:p>x</text:p></table:table-cell></table:table-row></table:table>"#,
+        );
+        assert!(repeated.len() < 4096, "{}", repeated.len());
+        every_entry_point_refuses(&repeated, "cells (its repeated rows and columns counted)");
+        let spaces = ods_of(
+            r#"<table:table table:name="Spaces"><table:table-row><table:table-cell office:value-type="string"><text:p><text:s text:c="4000000000"/></text:p></table:table-cell></table:table-row></table:table>"#,
+        );
+        every_entry_point_refuses(&spaces, "MiB of text");
+        // a cell of a few thousand characters repeated across a row and down the sheet
+        let long = "y".repeat(4000);
+        let text = ods_of(&format!(
+            r#"<table:table table:name="Text"><table:table-row table:number-rows-repeated="20000"><table:table-cell table:number-columns-repeated="20" office:value-type="string"><text:p>{long}</text:p></table:table-cell></table:table-row></table:table>"#
+        ));
+        every_entry_point_refuses(&text, "would make more than");
+        // empty rows in the middle are made too: two values a million rows apart, 20 columns wide
+        let apart = ods_of(
+            r#"<table:table table:name="Apart"><table:table-row><table:table-cell table:number-columns-repeated="20" office:value="1" office:value-type="float"/></table:table-row><table:table-row table:number-rows-repeated="1000000"><table:table-cell/></table:table-row><table:table-row><table:table-cell office:value="2" office:value-type="float"/></table:table-row></table:table>"#,
+        );
+        every_entry_point_refuses(&apart, "cells (its repeated rows and columns counted)");
+    }
+
+    /// A LibreOffice file ends each sheet with its unused rows and columns, repeated to the sheet's edge and empty:
+    /// calamine makes none of them, and the file reads.
+    #[test]
+    fn an_ods_with_the_empty_repeats_a_spreadsheet_program_writes_reads() {
+        let saved = ods_of(
+            r#"<table:table table:name="Saved"><table:table-row table:number-rows-repeated="3"><table:table-cell/></table:table-row><table:table-row><table:table-cell office:value-type="string"><text:p>a</text:p></table:table-cell><table:table-cell table:number-columns-repeated="16383"/></table:table-row><table:table-row table:number-rows-repeated="2"><table:table-cell table:number-columns-repeated="1024"/></table:table-row><table:table-row><table:table-cell table:number-columns-repeated="2"/><table:table-cell office:value="5" office:value-type="float"/><table:table-cell table:number-columns-repeated="16381"/></table:table-row><table:table-row table:number-rows-repeated="1048569"><table:table-cell table:number-columns-repeated="16384"/></table:table-row></table:table>"#,
+        );
+        check_book(&saved, REQUEST_CELLS).unwrap();
+        let read = sheet_text_rows(&saved, "", 0, WIDE).unwrap().unwrap();
+        assert_eq!(read.rows, vec![vec!["a", "", ""], vec!["", "", "5"]]);
+        assert_eq!(read.row_numbers, vec![4, 7]);
+        assert_eq!(preview_rows(&saved, "", 10, 10).unwrap().rows.len(), 4);
+    }
+
+    /// The first bytes of an xls (an OLE compound file), then BIFF records: the content does not matter, since an xls
+    /// is refused by its signature before calamine reads anything of it.
+    fn xls_with(records: &[u8]) -> Vec<u8> {
+        let mut bytes = vec![0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1];
+        bytes.resize(512, 0);
+        bytes.extend_from_slice(records);
+        bytes
+    }
+
+    /// A BIFF record: its type, its length and its data.
+    fn biff(kind: u16, data: &[u8]) -> Vec<u8> {
+        let mut record = kind.to_le_bytes().to_vec();
+        record.extend_from_slice(&u16::try_from(data.len()).unwrap().to_le_bytes());
+        record.extend_from_slice(data);
+        record
+    }
+
+    /// Big-Reviews1 6.6 review: an xls is read whole when calamine opens it, and a 14-byte LABELSST copies a shared
+    /// string of up to 65,535 characters, and two cells far apart make a dense grid; an xls is refused at every entry
+    /// point.
+    #[test]
+    fn an_xls_is_refused_at_every_entry_point() {
+        // an SST of one long string, then many LABELSST records naming it
+        let mut sst = 1_u32.to_le_bytes().to_vec();
+        sst.extend_from_slice(&1_u32.to_le_bytes());
+        sst.extend_from_slice(&8000_u16.to_le_bytes());
+        sst.push(0);
+        sst.extend(std::iter::repeat_n(b'z', 8000));
+        let mut records = biff(0x00FC, &sst);
+        for row in 0..75_000_u32 {
+            let mut label = u16::try_from(row % 65_536).unwrap().to_le_bytes().to_vec();
+            label.extend_from_slice(&[0, 0, 0, 0]);
+            label.extend_from_slice(&0_u32.to_le_bytes());
+            records.extend(biff(0x00FD, &label));
+        }
+        every_entry_point_refuses(
+            &xls_with(&records),
+            "An xls spreadsheet (Excel 97-2003) is not read here",
+        );
+        // a NUMBER at A1 and another at IV65536
+        let number = |row: u16, column: u16| {
+            let mut data = row.to_le_bytes().to_vec();
+            data.extend_from_slice(&column.to_le_bytes());
+            data.extend_from_slice(&[0, 0]);
+            data.extend_from_slice(&1.0_f64.to_le_bytes());
+            biff(0x0203, &data)
+        };
+        let span = [number(0, 0), number(65_535, 255)].concat();
+        every_entry_point_refuses(&xls_with(&span), "save it as xlsx or ods");
+    }
+
+    /// A zip that expands past the limit is refused at every entry point (SEC-TLS-114), here under a test's 1 MiB limit
+    /// so the bomb is small; and a shared string named by every cell is held to the same bytes of text.
+    #[test]
+    fn a_zip_bomb_and_a_repeated_shared_string_are_refused_at_every_entry_point() {
+        use std::io::Write as _;
+        EXPANDED_LIMIT.with(|limit| limit.set(1024 * 1024));
+        let mut bomb = std::io::Cursor::new(Vec::new());
+        {
+            let mut writer = zip::ZipWriter::new(&mut bomb);
+            let deflated =
+                zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
+            writer.start_file("xl/worksheets/sheet1.xml", deflated).unwrap();
+            writer.write_all(&vec![b' '; 2 * 1024 * 1024]).unwrap();
+            writer.finish().unwrap();
+        }
+        every_entry_point_refuses(&bomb.into_inner(), "expands to more than 1 MiB");
+
+        // one shared string of 4,000 characters in 500 cells: 2 MB of text from a file of a few KB
+        let mut book = rust_xlsxwriter::Workbook::new();
+        let sheet = book.add_worksheet();
+        let long = "s".repeat(4000);
+        for row in 0..500 {
+            sheet.write_string(row, 0, &long).unwrap();
+        }
+        let bytes = book.save_to_buffer().unwrap();
+        let mut parameters = BTreeMap::new();
+        parameters.insert("contentBytes".to_string(), Value::Bytes(bytes.clone()));
+        let refused = read_sheet(&parameters).map(|_| ()).unwrap_err();
+        assert!(refused.message().contains("holds more than 1 MiB of text"), "{refused}");
+        let refused = read_sheet_bytes(&bytes, "", 0).unwrap_err();
+        assert!(refused.message().contains("holds more than 1 MiB of text"), "{refused}");
+        // the preview cuts each cell, extractText and readSheet stop at their own limits
+        let preview = preview_rows(&bytes, "", 3, 3).unwrap();
+        assert_eq!(preview.rows[0][0], Value::string("s".repeat(PREVIEW_CELL_CHARS)));
+        assert_eq!(sheet_text(&bytes, 10_000).unwrap().chars().count(), 10_000);
+        let refused = sheet_text_rows(
+            &bytes,
+            "",
+            0,
+            TextLimits {
+                max_cell_chars: 5000,
+                ..WIDE
+            },
+        )
+        .unwrap_err();
+        assert!(refused.message().contains("longer than 10000 characters"), "{refused}");
+        EXPANDED_LIMIT.with(|limit| limit.set(MAX_EXPANDED_BYTES));
+    }
+
+    /// readSheet's grid, rows with a value by the width, is held to the sheet cell cap even where the script's own
+    /// limits are the largest a workbook has.
+    #[test]
+    fn a_text_grid_past_the_cell_cap_is_refused() {
+        let mut book = rust_xlsxwriter::Workbook::new();
+        let sheet = book.add_worksheet();
+        sheet.write_string(0, 16_000, "far").unwrap();
+        for row in 1..700 {
+            sheet.write_number(row, 0, 1.0).unwrap();
+        }
+        let widest = TextLimits {
+            max_rows: 1_048_576,
+            max_columns: 16_384,
+            max_cell_chars: 32_767,
+            max_chars: 64 * 1024 * 1024,
+        };
+        let refused = sheet_text_rows(&book.save_to_buffer().unwrap(), "", 0, widest).unwrap_err();
+        assert!(refused.message().contains("spans more than 2000000 cells"), "{refused}");
+    }
+
+    /// Big-Reviews1 6.6 re-review: the guard fails closed. An attribute quick-xml cannot read (`a` with no value), which
+    /// calamine reads past to the next, would have hidden a repeat, a `text:c` or a table's name; a cell inside a text
+    /// cell, which calamine ends at the inner cell's end and then reads the rest as the row's cells, would have hidden
+    /// 94 repeated cells of a million rows. Each is refused.
+    #[test]
+    fn an_ods_the_guard_cannot_read_as_calamine_does_is_refused() {
+        let junk_repeat = ods_of(
+            r#"<table:table table:name="Junk"><table:table-row a b="" table:number-rows-repeated="1048576"><table:table-cell table:number-columns-repeated="95" office:value-type="string"><text:p>x</text:p></table:table-cell></table:table-row></table:table>"#,
+        );
+        every_entry_point_refuses(&junk_repeat, "a malformed attribute in table:table-row");
+        let junk_spaces = ods_of(
+            r#"<table:table table:name="Junk"><table:table-row><table:table-cell office:value-type="string"><text:p><text:s a b="" text:c="4000000000"/></text:p></table:table-cell></table:table-row></table:table>"#,
+        );
+        every_entry_point_refuses(&junk_spaces, "a malformed attribute in text:s");
+        let junk_name = ods_of(
+            r#"<table:table a b="" table:name="Junk"><table:table-row table:number-rows-repeated="1048576"><table:table-cell table:number-columns-repeated="95" office:value-type="string"><text:p>x</text:p></table:table-cell></table:table-row></table:table>"#,
+        );
+        every_entry_point_refuses(&junk_name, "a malformed attribute in table:table");
+        // the same key twice, which calamine takes the first of
+        let twice = ods_of(
+            r#"<table:table table:name="Twice"><table:table-row table:number-rows-repeated="1" table:number-rows-repeated="1048576"><table:table-cell table:number-columns-repeated="95" office:value-type="string"><text:p>x</text:p></table:table-cell></table:table-row></table:table>"#,
+        );
+        every_entry_point_refuses(&twice, "a malformed attribute");
+        let nested = ods_of(
+            r#"<table:table table:name="Nested"><table:table-row table:number-rows-repeated="1048576"><table:table-cell office:value-type="string"><text:p>x</text:p><table:table-cell/><table:table-cell table:number-columns-repeated="94" office:value-type="string"><text:p>y</text:p></table:table-cell></table:table-cell></table:table-row></table:table>"#,
+        );
+        every_entry_point_refuses(&nested, "a cell inside a cell");
+        // a repeat in entities, as calamine reads it, is counted; one that is not a number is refused
+        let entity = ods_of(
+            r#"<table:table table:name="Entity"><table:table-row table:number-rows-repeated="&#49;048576"><table:table-cell table:number-columns-repeated="95" office:value-type="string"><text:p>x</text:p></table:table-cell></table:table-row></table:table>"#,
+        );
+        every_entry_point_refuses(&entity, "cells (its repeated rows and columns counted)");
+        let word = ods_of(
+            r#"<table:table table:name="Word"><table:table-row table:number-rows-repeated="many"><table:table-cell office:value-type="string"><text:p>x</text:p></table:table-cell></table:table-row></table:table>"#,
+        );
+        every_entry_point_refuses(&word, "is not a number");
+    }
+
+    /// An xlsx as a spreadsheet program writes it (`import_book`), with one of its parts put in place of its own.
+    fn xlsx_with_part(path: &str, part: &[u8]) -> Vec<u8> {
+        use std::io::{Read as _, Write as _};
+        let source = import_book();
+        let mut archive = zip::ZipArchive::new(Cursor::new(source)).unwrap();
+        let mut out = Cursor::new(Vec::new());
+        {
+            let mut writer = zip::ZipWriter::new(&mut out);
+            let deflated =
+                zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
+            let mut placed = false;
+            for index in 0..archive.len() {
+                let mut entry = archive.by_index(index).unwrap();
+                let name = entry.name().unwrap().to_string();
+                let mut bytes = Vec::new();
+                entry.read_to_end(&mut bytes).unwrap();
+                writer.start_file(name.as_str(), deflated).unwrap();
+                if name == path {
+                    writer.write_all(part).unwrap();
+                    placed = true;
+                } else {
+                    writer.write_all(&bytes).unwrap();
+                }
+            }
+            if !placed {
+                writer.start_file(path, deflated).unwrap();
+                writer.write_all(part).unwrap();
+            }
+            writer.finish().unwrap();
+        }
+        out.into_inner()
+    }
+
+    /// Big-Reviews1 6.6 re-review: calamine (and the engine) read every style and shared string when a book opens, and a
+    /// 5-byte `<xf/>` is a style of a couple of hundred bytes: a styles part of 100,000 of them, an sst of 2 million
+    /// empty strings and an xlsb's 1.1 million empty BrtSSTItem records are refused at every entry point, an xlsx of
+    /// ordinary shape reads.
+    #[test]
+    fn a_book_of_too_many_styles_or_shared_strings_is_refused_at_every_entry_point() {
+        let mut styles = String::from(
+            r#"<?xml version="1.0" encoding="UTF-8"?><styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><cellXfs count="100001">"#,
+        );
+        for _ in 0..=MAX_STYLES {
+            styles.push_str("<xf/>");
+        }
+        styles.push_str("</cellXfs></styleSheet>");
+        let bytes = xlsx_with_part("xl/styles.xml", styles.as_bytes());
+        assert!(bytes.len() < 64 * 1024, "{}", bytes.len());
+        every_entry_point_refuses(&bytes, "more than 100000 styles (xf)");
+
+        let mut strings = String::from(
+            r#"<?xml version="1.0" encoding="UTF-8"?><sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">"#,
+        );
+        for _ in 0..2_000_000 {
+            strings.push_str("<si/>");
+        }
+        strings.push_str("</sst>");
+        let bytes = xlsx_with_part("xl/sharedStrings.xml", strings.as_bytes());
+        every_entry_point_refuses(&bytes, "more than 1048576 shared strings");
+
+        let records: Vec<u8> = std::iter::repeat_n([0x13_u8, 0x00], 1_100_000).flatten().collect();
+        let bytes = xlsx_with_part("xl/sharedStrings.bin", &records);
+        every_entry_point_refuses(&bytes, "more than 1048576 shared strings");
+
+        // a part that does not parse is refused, whichever it is
+        let bytes = xlsx_with_part("xl/theme/theme1.xml", b"<a:theme><a:x></a:y></a:theme>");
+        every_entry_point_refuses(&bytes, "Could not read spreadsheet: its part xl/theme/theme1.xml");
+
+        // as a spreadsheet program writes one: styles, strings, dates, a formula
+        let ordinary = import_book();
+        check_book(&ordinary, REQUEST_CELLS).unwrap();
+        assert_eq!(read_sheet_bytes(&ordinary, "Rows", 0).unwrap().rows.len(), 3);
+        crate::workbook::open_xlsx(&ordinary, "ordinary").unwrap();
+    }
+
+    /// A book is read in one of a few slots across the server: past them a read waits, and is refused once its wait
+    /// ends.
+    #[test]
+    fn books_are_read_a_few_at_a_time() {
+        let held: Vec<BookSlot> = (0..BOOK_SLOTS).map(|_| book_slot().unwrap()).collect();
+        let started = std::time::Instant::now();
+        let refused = guard::book_slot_within(std::time::Duration::from_millis(50)).unwrap_err();
+        assert!(refused.message().contains("other spreadsheets"), "{refused}");
+        assert!(started.elapsed() >= std::time::Duration::from_millis(50));
+        drop(held);
+        drop(book_slot().unwrap());
     }
 }

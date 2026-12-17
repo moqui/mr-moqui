@@ -1738,7 +1738,7 @@ fn replay(facade: &EntityFacade, run_id: &str) -> Json {
 }
 
 /// The wait of a retry on a thread of its own: until the approval is decided (`for_decision`) or the run ends or
-/// pauses again, at most `approval-wait`; then the stored answer of an ended run, else `input_required` with the same
+/// pauses again, at most `approval-wait-seconds`; then the stored answer of an ended run, else `input_required` with the same
 /// state (no new elicitation), which the client retries at once.
 fn waiter(
     ctx: &Ctx<'_>,

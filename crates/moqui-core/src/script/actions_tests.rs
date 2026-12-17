@@ -422,6 +422,21 @@ fn distribute_is_a_load_error() {
     assert!(err.to_string().contains("distribute"), "{err}");
 }
 
+/// An async call gives no results, so an out-map on one is refused when the actions load; it was dropped and the next
+/// line read null (Big-Reviews1 4.5, Framework B1-5). `async="false"` is a sync call and keeps its out-map.
+#[test]
+fn an_out_map_on_an_async_call_is_a_load_error() {
+    for actions in [
+        r#"<actions><service-call name="example.do#It" async="true" out-map="result"/></actions>"#,
+        r#"<actions><if condition="true"><service-call name="example.do#It" async="true" out-map="context"/></if></actions>"#,
+    ] {
+        let err = generate(actions).unwrap_err();
+        assert!(err.to_string().contains("no out-map"), "{actions}: {err}");
+    }
+    generate(r#"<actions><service-call name="example.do#It" async="false" out-map="result"/></actions>"#).unwrap();
+    generate(r#"<actions><service-call name="example.do#It" async="true"/></actions>"#).unwrap();
+}
+
 #[test]
 fn entity_data_is_not_implemented() {
     let err = run_actions("<actions><entity-data/></actions>").unwrap_err();

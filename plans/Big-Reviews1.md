@@ -198,6 +198,22 @@ sequenced ids, as the house rule says. About 60 places make these ids. Two cauti
   its id cannot be guessed.
 - **An id that works as a secret stays random**: reply tokens, invitations, export and unsubscribe links. Each record is
   sorted into public, secret or internal first, and the list goes in this file. Practices-App-Dev states the exception.
+- **The records, sorted** (ForumCore.js `id()` random, `seqId(entity)` sequenced):
+  - **Public, random:** `CommunicationEvent` of a post or topic (topic and post URLs; Forum, ForumImport, ForumLists,
+    SmithyImport, SmithyIssues, SmithyReviews); `ForumAttachment` (`download?attachmentId=`, and its file's name in the
+    media root); `ForumPoll` (the topic page's `poll-<id>` and its vote form); `ForumCursor` (`?cursor=` in list URLs,
+    and `page()` checks its 32-character form); `ForumDraft`, kept random because a client may name a new draft's id
+    (`storeDraft` takes `draftId`), which a sequenced id could collide with.
+  - **Secret, random:** `PublicSiteInvitation` (its id and token), `ForumReplyToken`, the held mail's claim token, the
+    unsubscribe token of a notice, `ForumExport` (named in the archive's file name).
+  - **Internal, sequenced:** `ForumOutbox`, `ForumDelivery`, `ForumJobRun` (with Tracking and the bootstrap),
+    `ForumImportRun`, `ForumReviewItem`, `ForumReviewNote`, `ForumModerationAction`, `ForumSanction`, `ForumRule`,
+    `ForumTopicTimer`, `ForumMailRoute`, `ForumHeldMail`, `ForumDataRequest`, `ForumTag`, `ForumBookmark`,
+    `PublicAccessGrant`, `PublicDiscussionLink`, `PublicSite`, and an imported member's `UserAccount`. Each is read by
+    its id only with its site and a staff, owner or member check (`site`, `staff`, `reviewStaff`, `importRow`, the
+    bookmark's and notice's `partyId`), so none relied on its id being unguessable.
+  - **Not record ids, left random:** an operation key or topic branch name (SmithyReviews, SmithySite), a fallback
+    handle or username (ForumLists, SmithyImport), an imported upload's file name (ForumImport).
 
 ## 7. Step 6: joins
 

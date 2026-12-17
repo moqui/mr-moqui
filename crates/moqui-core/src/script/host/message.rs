@@ -35,6 +35,14 @@ pub(super) static MESSAGE: HostClass = HostClass {
             leaf,
             add_validation_error
         ),
+        method!(
+            "ec.message",
+            "addReportError",
+            [Text, OptText],
+            None,
+            leaf,
+            add_report_error
+        ),
         method!("ec.message", "addMessage", [Text, OptText], None, leaf, add_message),
         method!("ec.message", "addPublic", [Text, OptText], None, leaf, add_public),
         method!("ec.message", "hasError", [], None, leaf, has_error),
@@ -96,6 +104,15 @@ fn add_validation_error(call: &mut Call<'_>) -> Result<Ret, HostError> {
         call.text_or_empty(3),
     );
     with_ec(|ec| ec.message().add_validation_error(&form, &field, &service, &message))?;
+    Ok(Ret::Undefined)
+}
+
+/// `addReportError(message, field)`: a validation error a screen adds on purpose for a value of its request it could
+/// not read, whose widgets are safe to show with it (`MessageFacade::add_report_error`).
+fn add_report_error(call: &mut Call<'_>) -> Result<Ret, HostError> {
+    let message = call.text(0).unwrap_or_default().to_string();
+    let field = call.opt_text(1).unwrap_or_default().to_string();
+    with_ec(|ec| ec.message().add_report_error("", &field, &message))?;
     Ok(Ret::Undefined)
 }
 

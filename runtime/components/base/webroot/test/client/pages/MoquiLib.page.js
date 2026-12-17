@@ -889,3 +889,23 @@ test("the desktop client's connection follows its host's answers, and the web ne
         moqui.connection.offline = false;
     }
 });
+
+test("moqui.t is the text in the page's catalog, else the text itself, with its {name} filled from values", () => {
+    // no MoquiL10n on this page: the text as written, and a value given anything
+    assert.equal(moqui.t("Open"), "Open");
+    assert.equal(moqui.t(null), null);
+    assert.equal(moqui.t("{count} members", { count: 3 }), "3 members");
+    const catalog = { Open: "Abrir", "{count} members": "{count} miembros", "Last {0} days": "Últimos {0} días" };
+    moqui.l10n = { localize: (text) => (text == null ? "" : catalog[text] !== undefined ? catalog[text] : text) };
+    try {
+        assert.equal(moqui.t("Open"), "Abrir");
+        assert.equal(moqui.t("Close"), "Close", "not in the catalog");
+        assert.equal(moqui.t("{count} members"), "{count} miembros", "no values: nothing filled");
+        assert.equal(moqui.t("{count} members", { count: 3 }), "3 miembros");
+        assert.equal(moqui.t("{by} added {user}", { by: "Ann", user: null }), "Ann added ", "a value it does not have is empty");
+        assert.equal(moqui.t("Last {0} days", [7]), "Últimos 7 días", "{0} from an array");
+        assert.equal(moqui.timeRangeName({ from: "now-7d" }), "Últimos 7 días");
+    } finally {
+        delete moqui.l10n;
+    }
+});

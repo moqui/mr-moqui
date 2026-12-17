@@ -227,7 +227,7 @@ const $formList = (name, cols) => {
         return attr(node, "condition") ? `if (${attr(node, "condition")}) {\n${body}}\n` : body;
     });
 
-    const macros = Object.assign({}, noops(S.allElements), S.anyMacros(MODE), {
+    const macros = Object.assign({}, noops(S.allElements), S.anyMacros(MODE, (node) => pad(`sri.getFieldValueString(${nodeLit(node, false)})`)), {
         "report-panel": reportWidget,
         "report-dashboard": reportWidget,
         "report-embed": reportWidget,

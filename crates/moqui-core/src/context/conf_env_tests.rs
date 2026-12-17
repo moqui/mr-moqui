@@ -228,25 +228,60 @@ fn a_secret_at_changeme_is_made_into_the_seal_never_dotenv_unless_an_override_se
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// Each renamed attribute, set in a conf file (under keyed elements, each given a key, where its path has them), is
+/// refused naming it and its replacement, both by selector and environment name, with the hint; a replacement on the
+/// same elements is named on the element that set the old one. A set while running is refused the same way.
 #[test]
 fn a_renamed_attribute_is_refused_naming_its_replacement_from_a_file_or_the_environment() {
+    use moqui_lib::node::path::{self, AttrPath, Keying};
     for (retired, replacement, hint) in super::RETIRED_ATTRIBUTES {
-        let (element, attribute) = retired.split_once('@').unwrap();
-        let xml = match element.split_once('/') {
-            Some((outer, inner)) => {
-                format!("<moqui-conf><{outer}><{inner} {attribute}=\"4318\"/></{outer}></moqui-conf>")
+        let mut set = AttrPath::parse(retired).unwrap();
+        let mut names = Vec::new();
+        for step in &mut set.steps {
+            names.push(step.element.clone());
+            let joined: Vec<&str> = names.iter().map(String::as_str).collect();
+            if let (Keying::By(attrs), true) = (super::conf_schema::keying(&joined), step.keys.is_empty()) {
+                step.keys = attrs.iter().map(|_| "k1".to_string()).collect();
             }
-            None => format!("<moqui-conf><{element} {attribute}=\"4318\"/></moqui-conf>"),
+        }
+        let file = MNode::new("moqui-conf");
+        let target = path::resolve(&file, &set, &super::conf_schema::keying, true).unwrap();
+        target.node.set_attribute(&target.attribute, "4318");
+        let new = AttrPath::parse(replacement).unwrap();
+        let expected = if new.steps.len() == set.steps.len()
+            && new
+                .steps
+                .iter()
+                .zip(&set.steps)
+                .all(|(new, old)| new.element == old.element)
+        {
+            AttrPath {
+                steps: set.steps.clone(),
+                attribute: new.attribute.clone(),
+            }
+        } else {
+            new
         };
-        let file = MNode::parse_text("moqui-conf", &xml).unwrap();
         let err = super::refuse_retired(&file).unwrap_err().to_string();
-        assert!(err.contains(retired) && err.contains(replacement), "{err}");
-        assert!(err.contains(&super::env_name_of(replacement)), "{err}");
+        assert!(
+            err.contains(&format!("{} ({})", set.selector(), set.env_name().unwrap())),
+            "{err}"
+        );
+        assert!(
+            err.contains(&format!(
+                "set {} ({})",
+                expected.selector(),
+                expected.env_name().unwrap()
+            )),
+            "{err}"
+        );
         assert!(err.contains(hint), "{err}");
         // a set while running is refused the same way (plans/archive/Runtime-Config.md §8.2)
-        let path = moqui_lib::node::path::AttrPath::parse(retired).unwrap();
-        let refused = super::retired_attribute(&path).unwrap();
-        assert!(refused.contains(replacement) && refused.contains(hint), "{refused}");
+        let refused = super::retired_attribute(&set).unwrap();
+        assert!(
+            refused.contains(&expected.selector()) && refused.contains(hint),
+            "{refused}"
+        );
     }
     // the SSH login dialog's flag names the access mode each value became (plans/archive/Runtime-Config.md §3.4)
     let dialog = MNode::parse_text(
@@ -289,6 +324,95 @@ fn a_renamed_attribute_is_refused_naming_its_replacement_from_a_file_or_the_envi
     )
     .unwrap();
     assert!(super::refuse_retired(&current).is_ok());
+}
+
+/// The times MR Moqui added that gave no unit name it now (plans/Big-Reviews1.md 4.1, with no alias): a conf that still
+/// sets an old name is refused at boot, naming the new one on the same element, a keyed one (each `ban`, each LLM
+/// `endpoint`) by its own key; a ban that uses the new names is not.
+#[test]
+fn a_time_renamed_for_its_unit_is_refused_naming_the_new_name_on_the_same_element() {
+    let conf = MNode::parse_text(
+        "moqui-conf",
+        r#"<moqui-conf><webapp-list><webapp name="webroot"><web-protection>
+                <ban name="abuse" threshold="3" seconds="60" duration="300"/>
+                <ban name="quiet" threshold="3" window-seconds="60" duration-seconds="300"/>
+            </web-protection></webapp></webapp-list>
+            <llm-facade><endpoint id="openai" connect-timeout="5"/><a2a blocking-wait="9"><push timeout="3"/></a2a>
+                <mcp call-timeout="1" approval-wait="2"/><gateway timeout="4"/></llm-facade>
+            <dev-aide git-network-timeout="300"/></moqui-conf>"#,
+    )
+    .unwrap();
+    let err = super::refuse_retired(&conf).unwrap_err().to_string();
+    let ban = "webapp-list/webapp[webroot]/web-protection/ban[abuse]";
+    let renames = [
+        (format!("{ban}@duration"), format!("{ban}@duration-seconds")),
+        (format!("{ban}@seconds"), format!("{ban}@window-seconds")),
+        (
+            "llm-facade/endpoint[openai]@connect-timeout".to_string(),
+            "llm-facade/endpoint[openai]@connect-timeout-seconds".to_string(),
+        ),
+        (
+            "llm-facade/a2a/push@timeout".to_string(),
+            "llm-facade/a2a/push@timeout-seconds".to_string(),
+        ),
+        (
+            "llm-facade/a2a@blocking-wait".to_string(),
+            "llm-facade/a2a@blocking-wait-seconds".to_string(),
+        ),
+        (
+            "llm-facade/mcp@call-timeout".to_string(),
+            "llm-facade/mcp@call-timeout-seconds".to_string(),
+        ),
+        (
+            "llm-facade/mcp@approval-wait".to_string(),
+            "llm-facade/mcp@approval-wait-seconds".to_string(),
+        ),
+        (
+            "llm-facade/gateway@timeout".to_string(),
+            "llm-facade/gateway@timeout-seconds".to_string(),
+        ),
+        (
+            "dev-aide@git-network-timeout".to_string(),
+            "dev-aide@git-network-timeout-seconds".to_string(),
+        ),
+    ];
+    for (old, new) in &renames {
+        let said = format!(
+            "{old} ({}) is renamed: set {new} ({}) instead",
+            super::env_name_of(old),
+            super::env_name_of(new)
+        );
+        assert!(err.contains(&said), "{said} in {err}");
+    }
+    assert_eq!(err.matches("is renamed").count(), renames.len(), "{err}");
+    assert!(!err.contains("ban[quiet]"), "the new names are not refused: {err}");
+    // the environment form, onto a ban the files do not have
+    let file = MNode::parse_text(
+        "moqui-conf",
+        r#"<moqui-conf><webapp-list><webapp name="webroot"/></webapp-list></moqui-conf>"#,
+    )
+    .unwrap();
+    let _ = apply_from(
+        &file,
+        vec![name(
+            "moqui_conf__webapp_list__webapp__WEBROOT__web_protection__ban__SCAN__duration",
+            "600",
+            Source::Environment,
+        )],
+    );
+    let err = super::refuse_retired(&file).unwrap_err().to_string();
+    assert!(
+        err.contains("moqui_conf__webapp_list__webapp__WEBROOT__web_protection__ban__SCAN__duration")
+            && err.contains("moqui_conf__webapp_list__webapp__WEBROOT__web_protection__ban__SCAN__duration_seconds"),
+        "{err}"
+    );
+    // a set while running names the new one too
+    let path = moqui_lib::node::path::AttrPath::parse(&format!("{ban}@seconds")).unwrap();
+    assert!(super::retired_attribute(&path)
+        .unwrap()
+        .contains(&format!("set {ban}@window-seconds")));
+    let current = moqui_lib::node::path::AttrPath::parse(&format!("{ban}@window-seconds")).unwrap();
+    assert_eq!(super::retired_attribute(&current), None);
 }
 
 /// A retired value is refused by name wherever it is set (plans/archive/Runtime-Config.md §8.2): in a conf file, under a keyed

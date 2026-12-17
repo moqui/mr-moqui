@@ -650,6 +650,8 @@ interface MoquiEntityFacade {
         makeCondition(field: string, operator: string, value: unknown, orNull?: boolean, ignoreCase?: boolean): EntityCondition;
         /** A SQL fragment used as written, as in a view entity's aliases; null for empty text. */
         makeConditionWhere(sql: string): EntityCondition | null;
+        /** A search by word: every word of `text` (the first 10) in one of the fields, ignoring case and taken as typed (`contains`); null when the text has no word. */
+        makeContains(fields: string | string[], text: string | null): EntityCondition | null;
         /** A map in the list is its entries compared with `mapOperator` (equals) and joined by `mapJoinOperator` (and). */
         makeCondition(conditions: (EntityCondition | MoquiMap)[], joinOperator?: string, mapOperator?: string, mapJoinOperator?: string): EntityCondition;
         /** The entries compared with `operator` (equals) and joined by `joinOperator` (and). */
@@ -810,6 +812,8 @@ interface MoquiResourceFacade {
     makePdfPreview(source: string, target: string, maxSize?: number | null): { width: number; height: number; pages: number; contentType: string } | null;
     /** The first rows of a sheet (the first when sheetName is empty), from the first used row and column; null when it is not a spreadsheet. */
     readSheetPreview(location: string, sheetName?: string | null, maxRows?: number | null, maxCols?: number | null): { sheetNames: string[]; sheetName: string; rows: unknown[][]; truncated: boolean } | null;
+    /** One sheet of an xlsx, xlsb or ods as a CSV's rows of text, with each row's row in the sheet: each cell its saved value (a formula never calculated), a date ISO; an xls, or a sheet past a limit, is refused; null when it is not a spreadsheet. */
+    readSheet(source: string | Uint8Array | { readAllBytes(): Uint8Array }, options?: { sheetName?: string | null; sheetIndex?: number | null; maxBytes?: number | null; maxRows?: number | null; maxColumns?: number | null; maxCellLength?: number | null; maxChars?: number | null } | null): { sheetNames: string[]; sheetName: string; rows: string[][]; rowNumbers: number[] } | null;
     /** Read-only SQL on a SQLite file (a location, bytes, an uploaded file or a stream) and its optional write-ahead log, in native code; a statement that writes is refused. */
     readSqlite(source: string | Uint8Array | { readAllBytes(): Uint8Array }, options?: { wal?: string | Uint8Array | { readAllBytes(): Uint8Array } | null; queries?: Record<string, string | { sql: string; params?: unknown[] }>; maxRows?: number | null; maxBytes?: number | null; timeoutSeconds?: number | null } | null): { tables: { name: string; type: string; sql: string | null }[]; userVersion: number; results: Record<string, Record<string, unknown>[]> };
     /** The text of a PDF, spreadsheet or text file (maxChars, 100000), kept under runtime://tmp/file-text by cacheKey; "" when it has none; null with cacheOnly when not extracted yet. */
@@ -911,6 +915,8 @@ interface MoquiMessageFacade {
     /** Clear the errors, the messages and the public messages. */
     clearAll(): void;
     addValidationError(form: string | null, field: string | null, serviceName: string | null, message: string): void;
+    /** A validation error a screen adds on purpose for a value of its request it could not read; only report errors let the screen keep its widgets. */
+    addReportError(message: string, field?: string | null): void;
     /** The error texts, a validation error's message among them; empty when there are none. */
     readonly errors: string[];
     getErrors(): string[];

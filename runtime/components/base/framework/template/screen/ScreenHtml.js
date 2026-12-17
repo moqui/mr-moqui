@@ -1206,8 +1206,10 @@
             const formId = cfg.formId;
             const countValue = ec.context.get(listName + "Count");
             const maxIndex = ec.context.get(listName + "PageMaxIndex");
-            const paginated = at(n, "paginate") !== "false" && countValue !== null && countValue !== undefined && countValue > 0 &&
-                (!at(n, "paginate-always-show") || at(n, "paginate-always-show") === "true" || maxIndex > 0);
+            // paginate and paginate-always-show expanded, as in every renderer (Big-Reviews1 4.5)
+            const alwaysShow = xn(at(n, "paginate-always-show"));
+            const paginated = xn(at(n, "paginate")) !== "false" && countValue !== null && countValue !== undefined && countValue > 0 &&
+                (!alwaysShow || alwaysShow === "true" || maxIndex > 0);
             const savedFinds = cfg.savedFinds;
             const selectColumns = cfg.selectColumns;
             // an export alone is a tool too (COM-UI-006, as ScreenQvt.js nav)
@@ -2444,7 +2446,7 @@
                     let $icon = ${lit(attr(node, "icon"))};
                     if (!$icon && $text) $icon = sri.getThemeIconClass($text) || "";
                     const $badge = ec.resource.expand(${lit(attr(node, "badge"))}, "");
-                    sri.write("<details class=\\"menu\\"" + $h.A({id: ${attr(node, "id") ? lit(attr(node, "id")) : "null"}}) + "><summary" + $h.A({"data-btn": ${lit(attr(node, "btn-type") || "primary")}, class: ${attr(node, "style") ? noL10n(attr(node, "style")) : "null"}}) + ">" +
+                    sri.write("<details class=\\"menu\\"" + $h.A({id: ${attr(node, "id") ? lit(attr(node, "id")) : "null"}}) + "><summary" + $h.A({"data-btn": ${(attr(node, "btn-type") || "").includes("${") ? `(${S.attrText(node, "btn-type")} || "primary")` : lit(attr(node, "btn-type") || "primary")}, class: ${attr(node, "style") ? noL10n(attr(node, "style")) : "null"}}) + ">" +
                         ($icon ? "<i class=\\"" + $h.e($icon) + "\\"></i> " : "") + $text + ($badge ? " <span class=\\"badge\\">" + $h.e($badge) + "</span>" : "") + "</summary><ul>");
                     ${linkItems.map((kid) => `sri.write("<li>");\n${kid.source}sri.write("</li>");\n`).join("")}
                     sri.write("</ul></details>\\n");

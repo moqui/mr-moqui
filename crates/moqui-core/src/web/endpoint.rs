@@ -13,7 +13,7 @@
  */
 
 //! The switch of a WebSocket endpoint of the `webroot` webapp: `<endpoint path="..." enabled="..."/>`, whose
-//! `enabled` is `true`, `false`, or `dev` (on only on a dev instance), the XSD type `endpoint-enabled`. `/notws`,
+//! `enabled` is `true`, `false`, or `dev` (on only on a dev instance), the XSD type `switch`. `/notws`,
 //! `/termws` and `/agentws` read it here, and so do the Agent Code services, for which `/agentws` is the one switch
 //! (plans/agent-code/14-Security.md section 1).
 
