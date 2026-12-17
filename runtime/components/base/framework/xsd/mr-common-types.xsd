@@ -118,7 +118,8 @@ along with this software (see the LICENSE.md file). If not, see
         <xs:enumeration value="not-like"/>
         <xs:enumeration value="contains"><xs:annotation><xs:documentation>The value's text anywhere in the field, taken
             as written: its % and _ are those characters, escaped for the database (LIKE '%text%' ESCAPE '!').
-            With ignore-case, without regard to case.</xs:documentation></xs:annotation></xs:enumeration>
+            With ignore-case, without regard to case. An empty value matches every row whose field has a value: with
+            search text, set ignore-if-empty="true".</xs:documentation></xs:annotation></xs:enumeration>
         <xs:enumeration value="not-contains"><xs:annotation><xs:documentation>The value's text nowhere in the field,
             escaped as for contains. A field with no value matches neither.</xs:documentation></xs:annotation></xs:enumeration>
         <xs:enumeration value="begins"><xs:annotation><xs:documentation>The field starts with the value's text, escaped as

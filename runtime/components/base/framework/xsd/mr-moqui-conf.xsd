@@ -3764,8 +3764,8 @@ along with this software (see the LICENSE.md file). If not, see
                 <xs:annotation><xs:documentation>
                     The full-text index of a text-fts field, and the full-text condition of the Rust entity API that
                     searches it. postgres-tsvector makes a generated tsvector column ({column}_tsv) with a GIN index;
-                    mysql-fulltext a FULLTEXT index. The column or index must exist (see fts-ddl): with none the
-                    full-text condition fails the find. none makes neither, and the full-text condition is an error.
+                    mysql-fulltext a FULLTEXT index. The column or index must exist (see fts-ddl): when it is missing
+                    the full-text condition fails the find. none makes neither, and the full-text condition is an error.
                     LIKE and NOT LIKE on a text-fts field are always SQL LIKE.
                 </xs:documentation></xs:annotation>
                 <xs:simpleType><xs:restriction base="xs:token">
