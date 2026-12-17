@@ -87,9 +87,8 @@ const nowMs = () => ms(ec.user.nowTimestamp)
 const find = (entity) => ec.entity.find(entity).disableAuthz()
 const one = (entity, fields) => find(entity).condition(fields).one()
 const rows = (entity, fields) => Array.from(find(entity).condition(fields || {}).list())
-const yes = (value) => value === true || value === 'Y' || value === 'true'
+const {yes, blank} = ec.resource.script('component://framework/service/org/moqui/ScriptLib.js')
 const flag = (value) => (yes(value) ? 'Y' : 'N')
-const blank = (value) => value == null || String(value).trim() === ''
 const list = (text) => String(text || '').split(',').map((x) => x.trim()).filter((x) => x)
 
 function calls(op, parameters) {

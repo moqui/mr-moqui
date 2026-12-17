@@ -49,7 +49,7 @@ const nowMs = () => ms(ec.user.nowTimestamp)
 const find = (entity) => ec.entity.find(entity).disableAuthz()
 const one = (entity, fields) => find(entity).condition(fields).one()
 const rows = (entity, fields) => Array.from(find(entity).condition(fields || {}).list())
-const blank = (value) => value == null || String(value).trim() === ''
+const {blank} = ec.resource.script('component://framework/service/org/moqui/ScriptLib.js')
 const isTrue = (value) => value === true || value === 'true' || value === 'Y'
 
 function voice(op, parameters) {

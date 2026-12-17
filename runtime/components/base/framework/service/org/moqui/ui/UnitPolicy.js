@@ -1,6 +1,6 @@
 // Global non-currency unit maintenance. Currency writes belong to the finance entry points.
 const U='moqui.basic.Uom',C='moqui.basic.UomConversion'
-const find=(n,p={})=>ec.entity.find(n).condition(p).disableAuthz(),one=(n,p)=>find(n,p).one(),rows=(n,p={})=>Array.from(find(n,p).list()),map=r=>r?.getMap?r.getMap():Object.assign({},r||{})
+const {find, one, rows, map}=ec.resource.script('component://framework/service/org/moqui/ScriptLib.js')
 const ms=v=>v==null||v===''?null:Number.isFinite(Number(String(v)))?Number(String(v)):Date.parse(String(v)),iso=v=>new Date(ms(v)).toISOString(),active=(r,d)=>(ms(r.fromDate)??-Infinity)<=ms(d)&&(ms(r.thruDate)??Infinity)>ms(d),pick=(p,fields)=>Object.fromEntries(fields.filter(k=>Object.keys(p).includes(k)).map(k=>[k,p[k]===''?null:p[k]]))
 const call=(n,p)=>{const out=ec.service.sync().name(n).parameters(p).disableAuthz().call()||{};if(ec.message.hasError())throw new Error(ec.message.getErrorsString());return out},revision=r=>ec.user.singleUseCodeHash(JSON.stringify(map(r)))
 function signedIn(){if(!ec.user.userId)throw new Error(ec.l10n.localize('Sign in to read units'))}

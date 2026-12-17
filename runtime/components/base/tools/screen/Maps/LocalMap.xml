@@ -163,7 +163,7 @@ along with this software (see the LICENSE.md file). If not, see
         version the dialog read and the point; its refusal (a changed record, no right to write) comes back as the error -->
     <transition name="storeLocation">
         <actions><script><![CDATA[
-            const blank = value => value == null || String(value).trim() === ''
+            const {blank} = ec.resource.script('component://framework/service/org/moqui/ScriptLib.js')
             let key = null
             try { key = typeof recordKey === 'string' ? JSON.parse(recordKey) : recordKey } catch (err) { key = null }
             const lat = Number(String(latitude ?? '').trim()), lon = Number(String(longitude ?? '').trim())

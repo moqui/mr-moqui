@@ -61,12 +61,8 @@ const EVENT_ID = /^[sm]:[0-9]{1,19}:[0-9]{1,15}(:[0-9]{1,2})?$/
 
 const find = entity => ec.entity.find(entity).disableAuthz()
 const one = (entity, fields) => find(entity).condition(fields).one()
-const blank = value => value == null || String(value).trim() === ""
+const {blank, nowMillis: nowMs} = ec.resource.script("component://framework/service/org/moqui/ScriptLib.js")
 const L = text => ec.l10n.localize(text)
-const nowMs = () => {
-    const at = Number(ec.user.nowTimestamp)
-    return Number.isNaN(at) ? new Date(String(ec.user.nowTimestamp)).getTime() : at
-}
 
 /** A refusal of the phone's post: no error (the transition's transaction stays), its reason in the answer. */
 function deny(reasonCode, text) {

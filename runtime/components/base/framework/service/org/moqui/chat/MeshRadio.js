@@ -42,7 +42,7 @@ const KEY_PERMISSION = "MESH_RADIO_KEY"
 
 const find = entity => ec.entity.find(entity).disableAuthz()
 const one = (entity, fields) => find(entity).condition(fields).one()
-const blank = value => value == null || String(value).trim() === ""
+const {blank} = ec.resource.script("component://framework/service/org/moqui/ScriptLib.js")
 const L = text => ec.l10n.localize(text)
 const say = (text, values) => ec.resource.expand(L(text), "", values || {})
 const toMillis = value => {

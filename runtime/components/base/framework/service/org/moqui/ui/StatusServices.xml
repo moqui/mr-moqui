@@ -106,7 +106,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="next" type="Map"/>
         </out-parameters>
         <actions><script><![CDATA[
-            const text = (value) => (value == null ? '' : String(value).trim())
+            const {text} = ec.resource.script('component://framework/service/org/moqui/ScriptLib.js')
             const currentId = text(statusId) || null
             const flowId = text(statusFlowId) || 'Default'
             const itemOf = (id) => id ? ec.entity.find('moqui.basic.StatusItem').condition('statusId', id).useCache(true).disableAuthz().one() : null
@@ -217,7 +217,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="flow" type="List"><parameter name="step" type="Map"><description>statusId, toStatusId</description></parameter></parameter>
         </out-parameters>
         <actions><script><![CDATA[
-            const text = (value) => (value == null ? '' : String(value).trim())
+            const {text} = ec.resource.script('component://framework/service/org/moqui/ScriptLib.js')
             const given = Array.from(values || []).map(text).filter((value) => value)
             const find = (entity, field, value) => ec.entity.find(entity).condition(field, value).useCache(true).disableAuthz().one()
             const items = []

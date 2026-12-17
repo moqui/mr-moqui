@@ -80,7 +80,7 @@ const JID = /^[^\s@\/,<>"]+@[^\s@\/,<>"]+$/
 
 const find = (entity) => ec.entity.find(entity).disableAuthz()
 const one = (entity, fields) => find(entity).condition(fields).one()
-const blank = (value) => value == null || String(value).trim() === ''
+const {blank} = ec.resource.script('component://framework/service/org/moqui/ScriptLib.js')
 const message = (err) => (err && err.message ? err.message : String(err))
 const toMillis = (value) => {
   if (value == null || value === '') return null

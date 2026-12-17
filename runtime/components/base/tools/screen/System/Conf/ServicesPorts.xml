@@ -48,8 +48,7 @@ along with this software (see the LICENSE.md file). If not, see
     <transition name="setListener" begin-transaction="false">
         <condition><expression>ec.user.hasPermission('LISTENER_CONTROL')</expression></condition>
         <actions><script><![CDATA[
-            const yes = value => value === true || value === 'true' || value === 'Y'
-            const text = value => value === null || value === undefined ? '' : String(value).trim()
+            const {yes, text} = ec.resource.script('component://framework/service/org/moqui/ScriptLib.js')
             const asked = {name: text(name), service: text(service), serviceValue: text(serviceValue), enabled: yes(enabled),
                 port: text(port), host: text(host),
                 access: text(access), reason: text(reason), persist: yes(persist), endNow: yes(endNow),

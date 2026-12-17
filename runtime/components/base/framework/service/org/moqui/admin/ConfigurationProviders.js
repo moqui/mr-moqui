@@ -100,7 +100,7 @@ const mappableFields = {
 const secretFields = ["secret", "keystorePassword", "privateKeyPassword"]
 const has = permission => ec.user.hasPermission(permission)
 const given = value => value !== undefined && value !== null
-const yes = value => value === true || value === "true" || value === "Y"
+const {yes} = ec.resource.script("component://framework/service/org/moqui/ScriptLib.js")
 const no = value => value === false || value === "false" || value === "N"
 
 function requireRead() {

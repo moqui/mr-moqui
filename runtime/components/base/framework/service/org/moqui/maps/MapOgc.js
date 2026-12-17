@@ -30,7 +30,7 @@
 // and a tile, a time's characters, a WFS count of at most maps@max-features); the rule's own query is added.
 const mapConfig = ec.resource.script("component://framework/service/org/moqui/maps/MapConfig.js")
 
-const text = value => (value == null ? "" : String(value).trim())
+const {text} = ec.resource.script("component://framework/service/org/moqui/ScriptLib.js")
 const L = value => ec.l10n.localize(value)
 const say = (value, values) => ec.resource.expand(L(value), "", values || {})
 const own = (object, key) => !!object && typeof object === "object" && Object.hasOwn(object, key)

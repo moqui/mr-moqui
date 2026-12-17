@@ -4,10 +4,7 @@
 // permission with ec.user.hasPermission, never a group name. A refusal a person can act on (an unregistered key, a value out of
 // range, a stale revision) is answered as a reason (applied false, reasonCode, reason), never written; a missing permission or
 // a malformed request is an error. No dependency on Mantle or an app.
-const find = (entity, conditions = {}) => ec.entity.find(entity).condition(conditions).disableAuthz()
-const one = (entity, conditions) => find(entity, conditions).one()
-const rows = (entity, conditions) => Array.from(find(entity, conditions).list())
-const map = row => (row?.getMap ? row.getMap() : Object.assign({}, row || {}))
+const {find, one, rows, map, text, refusal: refused} = ec.resource.script("component://framework/service/org/moqui/ScriptLib.js")
 const ms = value =>
     value == null || value === ""
         ? null
@@ -19,7 +16,6 @@ const ms = value =>
 const iso = value => (value == null ? null : new Date(ms(value)).toISOString())
 // A row's revision: its lastUpdatedStamp, as the caller read it; "" for no row.
 const stamp = row => String(ms(row?.lastUpdatedStamp) ?? "")
-const text = value => String(value ?? "").trim()
 
 function signedIn() {
     if (!ec.user.userId) throw new Error(ec.l10n.localize("Sign in to administer the configuration"))
@@ -33,7 +29,6 @@ function requireManage(manage) {
     signedIn()
     if (!ec.user.hasPermission(manage)) throw new Error(manage + " is required")
 }
-const refused = (reasonCode, reason, extra = {}) => Object.assign({applied: false, reasonCode, reason}, extra)
 function reasonText(p) {
     const reason = text(p.reason)
     if (reason.length > 255) throw new Error(ec.l10n.localize("Give a reason of at most 255 characters"))

@@ -73,7 +73,7 @@ const DISK_ROOT = "runtime://maps/"
 
 const L = value => ec.l10n.localize(value)
 const say = (value, values) => ec.resource.expand(L(value), "", values || {})
-const text = value => (value == null ? "" : String(value).trim())
+const {text} = ec.resource.script("component://framework/service/org/moqui/ScriptLib.js")
 const refusal = (reasonCode, reason, status) => ({ok: false, reasonCode, reason, status: status || 404})
 const find = (entity, conditions) =>
     ec.entity
@@ -642,7 +642,7 @@ function registerCogUrl(layer, refused) {
 
 // register#ArchiveLayer
 function register(p) {
-    const refused = (reasonCode, reason, extra) => Object.assign({applied: false, reasonCode, reason}, extra || {})
+    const {refusal: refused} = ec.resource.script("component://framework/service/org/moqui/ScriptLib.js")
     if (!canConfigure() || !canChangeConfiguration())
         return refused("PERMISSION_DENIED", L("Changing the maps configuration is not available to you"))
     const layerId = text(p.layerId)

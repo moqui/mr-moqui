@@ -44,7 +44,7 @@ const ms = (value) => {
 const find = (entity) => ec.entity.find(entity).disableAuthz()
 const one = (entity, fields) => find(entity).condition(fields).one()
 const rows = (entity, fields) => Array.from(find(entity).condition(fields || {}).list())
-const blank = (value) => value == null || String(value).trim() === ''
+const {blank} = ec.resource.script('component://framework/service/org/moqui/ScriptLib.js')
 const clamp = (value, low, high) => Math.min(Math.max(value, low), high)
 const ringSeconds = () => clamp(Math.round(Number(ec.factory.getConfValue('calls@transfer-ring-seconds') || 30)) || 30, 10, 120)
 

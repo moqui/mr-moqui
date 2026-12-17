@@ -8,7 +8,7 @@
 //   (plans/archive/Security-Review-Medium.md SEC-ADM-82).
 // - A relay's link base URL (the start of every link in the mail it sends) is on one of the instance's own names
 //   (ConfigurationServices.get#OwnHostNames; SEC-ADM-83).
-const text = value => String(value ?? "").trim()
+const {text} = ec.resource.script("component://framework/service/org/moqui/ScriptLib.js")
 
 const SIGN_IN_TEMPLATES = [
     "PASSWORD_RESET",

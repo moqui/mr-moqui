@@ -60,7 +60,7 @@ const REASONS = {
 
 const find = (entity) => ec.entity.find(entity).disableAuthz()
 const one = (entity, fields) => find(entity).condition(fields).one()
-const blank = (value) => value == null || String(value).trim() === ''
+const {blank} = ec.resource.script('component://framework/service/org/moqui/ScriptLib.js')
 const message = (err) => (err && err.message ? err.message : String(err))
 const millis = (value) => (value == null || value === '' ? null : Number(value))
 const now = () => Number(ec.user.nowTimestamp)

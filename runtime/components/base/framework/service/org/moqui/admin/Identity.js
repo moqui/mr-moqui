@@ -31,10 +31,7 @@
 // is shared beyond the caller's scope (design §4.1).
 const ADMIN_GROUP = "ADMIN"
 const MEMBER = "moqui.security.UserGroupMember"
-const find = (entity, conditions = {}) => ec.entity.find(entity).condition(conditions).disableAuthz()
-const one = (entity, conditions) => find(entity, conditions).one()
-const rows = (entity, conditions) => Array.from(find(entity, conditions).list())
-const map = row => (row?.getMap ? row.getMap() : Object.assign({}, row || {}))
+const {find, one, rows, map, text} = ec.resource.script("component://framework/service/org/moqui/ScriptLib.js")
 const ms = value =>
     value == null || value === ""
         ? null
@@ -188,7 +185,6 @@ const FACTOR = "moqui.security.UserAuthcFactor"
 const ACCOUNT = "moqui.security.UserAccount"
 const DAY = 86400000
 const accessKinds = ["sessions", "loginKeys", "appPasswords", "sshKeys", "sipDevices", "agents"]
-const text = value => String(value ?? "").trim()
 const signedInUser = () => {
     if (!ec.user.userId) throw new Error(ec.l10n.localize("Sign in to see sessions"))
     return ec.user.userId

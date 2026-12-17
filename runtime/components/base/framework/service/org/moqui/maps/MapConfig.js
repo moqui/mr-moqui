@@ -98,8 +98,7 @@ const OVERRIDES = ["basemap", "layers", "extent", "units"]
 
 const L = value => ec.l10n.localize(value)
 const say = (value, values) => ec.resource.expand(L(value), "", values || {})
-const text = value => (value == null ? "" : String(value).trim())
-const yes = value => value === true || value === "true" || value === "Y"
+const {text, yes, refusal: refused} = ec.resource.script("component://framework/service/org/moqui/ScriptLib.js")
 const find = (entity, conditions) =>
     ec.entity
         .find(entity)
@@ -1355,7 +1354,6 @@ function getPreferences() {
         basemapOptions: basemapOptions()
     }
 }
-const refused = (reasonCode, reason, extra) => Object.assign({applied: false, reasonCode, reason}, extra || {})
 const given = value => value !== undefined && value !== null
 function storePreferences(p) {
     if (!ec.user.userId) throw new Error(L("Sign in to change map preferences"))

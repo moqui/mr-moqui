@@ -2,7 +2,8 @@
 // live scoring scores a sample of an agent's finished runs. One item or run that fails is logged and the rest go on.
 const P='moqui.agent.'
 const find=(n,c={})=>ec.entity.find(P+n).condition(c).disableAuthz(),one=(n,c)=>find(n,c).one(),rows=(n,c={},order)=>Array.from((order?find(n,c).orderBy(order):find(n,c)).list())
-const map=r=>r?.getMap?r.getMap():Object.assign({},r||{}),num=v=>v==null||v===''?null:typeof v=='object'&&v.toNumber?v.toNumber():Number(String(v))
+const {map}=ec.resource.script('component://framework/service/org/moqui/ScriptLib.js')
+const num=v=>v==null||v===''?null:typeof v=='object'&&v.toNumber?v.toNumber():Number(String(v))
 const ms=v=>v==null||v===''?null:Number.isFinite(Number(String(v)))?Number(String(v)):Date.parse(String(v)),now=()=>ec.user.nowTimestamp
 // The errors a call left, taken off ec.message into the Error thrown, so the writes after it (the catch that marks a
 // result failed) are not refused by them; an Error the call threw keeps its own text.
