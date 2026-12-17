@@ -852,7 +852,7 @@ The card shows, what decides first:
 - every file with its change, each opened by itself: first those that decide security or what runs, then those this machine
   runs once landed, then the others. Those that decide are the files of [the list that always asks](../ai/Assist.md#auto-approve),
   but a file of data goes by the rows it would load before and after, read as the loader reads them: one is marked when those that
-  decide who may do what are others, load for another type or cannot be read, wherever the file is. The words of documents and of a
+  decide who may do what are others, load for another type or cannot be read, and when it calls other services as it loads, wherever the file is. The words of documents and of a
   test's code do not count. Every file with a mark is
   named and shows a part of its change, the short ones whole: one file at most 800 lines, the card 400,000 characters, and
   what is cut stands beside its name. The text of a file named as a secret's is not shown, and a character that shows nothing, or hides

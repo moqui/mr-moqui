@@ -36,6 +36,8 @@ pub struct DataRow {
     pub text: String,
     /// A short name in it that `facade` knows as no entity, relationship or service: what it loads is not known.
     pub unknown: Option<String>,
+    /// The service that it calls, where it is no record.
+    pub service: Option<String>,
 }
 
 /// The rows of the data file `name`, by its extension, with `text` in it. Those of an XML file that holds no data, as a screen,
@@ -72,6 +74,7 @@ impl<'a> Writing<'a> {
                 file_type: file_type.map(str::to_string),
                 text: String::new(),
                 unknown: None,
+                service: None,
             },
         }
     }
@@ -90,6 +93,9 @@ impl<'a> Writing<'a> {
             let named = related.as_deref().unwrap_or(key);
             shape_of(facade, named).ok().map(|shape| shape.full_name.clone())
         });
+        if parent.is_none() && entity.is_none() && self.row.text.is_empty() {
+            self.row.service = data_service_name(key);
+        }
         if let Some(facade) = self.facade.filter(|_| entity.is_none()) {
             // a field's own element, a service, or a name of its package, which says what it is
             let field =

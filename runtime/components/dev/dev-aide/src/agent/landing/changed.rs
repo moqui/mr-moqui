@@ -47,7 +47,7 @@ pub(super) fn is_data_kind(path: &str) -> bool {
 }
 
 /// Why a change of the data file `path` decides who may do what: the rows that do are others than before, in their fields, their
-/// number or the type they load for, or one of the two texts cannot be read. `None` when they are the same, wherever they stand.
+/// number, their order or the type they load for, it calls other services, or one of the two texts cannot be read. `None` when they are the same, wherever they stand.
 pub(super) fn rows(facade: Option<&EntityFacade>, path: &str, hunks: &str) -> Option<String> {
     let unread = || {
         // where the loader looks, or what it knows by its words
@@ -69,14 +69,20 @@ pub(super) fn rows(facade: Option<&EntityFacade>, path: &str, hunks: &str) -> Op
             Err(_) => return unread(),
         }
     }
-    let deciding = |rows: &[DataRow], which: &dyn Fn(&DataRow) -> bool| {
-        let mut some: Vec<DataRow> = rows.iter().filter(|row| which(row)).cloned().collect();
-        some.sort();
-        some
+    // in their order, as the last of two with one key is what stays
+    let differ = |which: &dyn Fn(&DataRow) -> bool| {
+        let of = |rows: &[DataRow]| rows.iter().filter(|row| which(row)).cloned().collect::<Vec<_>>();
+        of(&sets[0]) != of(&sets[1])
     };
-    let differ = |which: &dyn Fn(&DataRow) -> bool| deciding(&sets[0], which) != deciding(&sets[1], which);
     if differ(&|row| row_decides(&row.text)) {
         return Some("has rows that decide who may do what".into());
+    }
+    if differ(&|row| row.service.is_some()) {
+        let name = sets[1].iter().find_map(|row| row.service.clone());
+        return Some(match name {
+            Some(name) => format!("calls a service as it loads: {name}"),
+            None => "called a service as it loaded, and does not any more".into(),
+        });
     }
     // the name of what this server does not have yet, as an alias that lands with it
     let name = sets[1].iter().find_map(|row| row.unknown.clone());
@@ -124,6 +130,18 @@ mod tests {
              +<moqui.security.UserGroupMember userId=\"X\"\n+  userGroupId=\"ADMIN\"/>\n </entity-facade-xml>\n"
         );
         assert_eq!(says("data/a.xml", &moved), None);
+        let other = member.replace("ADMIN", "NONE");
+        assert!(decides(
+            "data/a.xml",
+            &format!(" <seed-data>\n-{other}\n {member}\n+{other}\n </seed-data>\n")
+        ));
+        // a load calls a service that a row names, whatever it does
+        let call = "+<org.moqui.impl.UserServices.update-PasswordInternal userId=\"X\"/>\n+<a.b.C.run-Thing/>\n";
+        let why = says("data/a.xml", &format!(" <seed-data>\n{call} </seed-data>\n")).unwrap();
+        assert!(why.contains("UserServices.update#PasswordInternal"), "{why}");
+        // a comment is not ended by its own beginning
+        let hidden = format!("+<seed-data><!-->{member}<!-- --></seed-data>\n");
+        assert_eq!(says("data/a.xml", &hidden), None);
         // what cannot be read is data only where it may be loaded
         assert!(says("data/a.xml", "-<a/>\n+<a>\n")
             .unwrap()

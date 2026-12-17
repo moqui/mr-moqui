@@ -167,7 +167,7 @@ fn not_whole(landing: &Landing) -> usize {
 fn diff_command(landing: &Landing) -> String {
     // whole ids, as a branch may be called like a short one, and no setting or attribute that leaves a file out
     format!(
-        "git diff --text --no-ext-diff --no-textconv {}...{}",
+        "git diff --text --no-ext-diff --no-textconv --ignore-submodules=none --no-relative {}...{}",
         landing.head, landing.branch_head
     )
 }

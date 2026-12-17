@@ -1375,3 +1375,107 @@ fn the_rows_of_a_data_file_are_what_it_loads() {
         assert!(super::data_rows(None, name, text).is_err(), "{text}");
     }
 }
+
+/// The reader that loads and the one that parses a whole document see the same records in a text, however its comments,
+/// instructions and sections begin and end: a file is judged by the second and loaded by the first.
+#[test]
+fn both_xml_readers_see_the_same_records() {
+    let facade = open_empty();
+    let loaded = |text: &str| -> Option<Vec<String>> {
+        let options = LoadOptions::default();
+        let load = || super::loader::load_entity_xml_text(&facade, "a.xml", text, &options);
+        let (_, result) = super::list_with(load).ok()?;
+        let ids = result.values.iter().filter_map(|value| value.get("enumId").cloned());
+        Some(ids.map(|id| moqui_lib::object::to_plain_string(&id)).collect())
+    };
+    let parsed = |text: &str| -> Option<Vec<String>> {
+        let rows = super::data_rows(Some(&facade), "a.xml", text).ok()?;
+        let id = |row: &super::DataRow| {
+            row.text
+                .split("enumId=\"")
+                .nth(1)?
+                .split('"')
+                .next()
+                .map(str::to_string)
+        };
+        // what is no entity is a service to the loader, with all that is in it
+        Some(rows.iter().filter(|row| row.service.is_none()).filter_map(id).collect())
+    };
+    let row = |id: usize| format!("<moqui.basic.Enumeration enumId=\"E{id}\"/>");
+    for (begins, ends) in [
+        ("<!-->", "<!-- -->"),
+        ("<!--->", "<!-- -->"),
+        ("<?>", "<? ?>"),
+        ("<!---->", ""),
+    ] {
+        let text = format!(
+            "<entity-facade-xml>{begins}{}{ends}{}</entity-facade-xml>",
+            row(1),
+            row(2)
+        );
+        let seen = loaded(&text);
+        let one: &[&str] = if ends.is_empty() { &["E1", "E2"] } else { &["E2"] };
+        assert_eq!(
+            seen.as_deref(),
+            Some(&one.iter().map(ToString::to_string).collect::<Vec<_>>()[..]),
+            "{text}"
+        );
+        assert_eq!(parsed(&text), seen, "{text}");
+    }
+    let pieces = [
+        "<!--",
+        "-->",
+        "<!-->",
+        "<!--->",
+        "--->",
+        "<!---->",
+        "<?",
+        "?>",
+        "<?>",
+        "<?a b?>",
+        "<![CDATA[",
+        "]]>",
+        "-",
+        ">",
+        "'",
+        "\"",
+        " ",
+        "\n",
+        "&amp;",
+        "<seed-data>",
+        "</seed-data>",
+    ];
+    let before = [
+        "",
+        "<?xml version=\"1.0\"?>",
+        "<!-- ' -->",
+        "<!DOCTYPE a>",
+        "<!DOCTYPE a [<!-- ' > -->]>",
+        "\u{a0}",
+    ];
+    // a fixed sequence (xorshift), so a failure comes again
+    let mut state = 0x2545_f491_4f6c_dd1d_u64;
+    let mut next = |most: usize| {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        usize::try_from(state % most as u64).unwrap()
+    };
+    let mut both = 0;
+    for _ in 0..3_000 {
+        let mut text = format!("{}<entity-facade-xml>", before[next(before.len())]);
+        for id in 0..=next(7) {
+            match next(3) {
+                0 => text.push_str(&row(id)),
+                _ => text.push_str(pieces[next(pieces.len())]),
+            }
+        }
+        text.push_str("</entity-facade-xml>");
+        // what the second cannot read is judged as not known
+        if let (Some(loaded), Some(parsed)) = (loaded(&text), parsed(&text)) {
+            assert_eq!(loaded, parsed, "{text}");
+            both += 1;
+        }
+    }
+    assert!(both > 300, "{both} texts were read by both");
+}
