@@ -163,7 +163,7 @@ pub(crate) fn row(facade: &EntityFacade, entity: &str, fields: &[(&str, &str)]) 
 }
 
 /// `assist` with the workers `explore` and `review`; each model is on an endpoint of its own, `<name>-a` and so on.
-/// `binds` are the conf's, with NAME for `name`.
+/// Those of `near`, and `own` where it is bound, are local. `binds` are the conf's, with NAME for `name`.
 pub(crate) fn bed(name: &str, binds: &str) -> Bed {
     let conf = format!(
         r#"<moqui-conf><llm-facade>
@@ -175,8 +175,16 @@ pub(crate) fn bed(name: &str, binds: &str) -> Bed {
             <model id="NAME-near" endpoint="NAME-near" name="near" context-window="32768"/>
             <model id="NAME-off" endpoint="NAME-a" name="off" context-window="32768" disabled="true"/>{binds}
         </llm-facade></moqui-conf>"#
-    )
-    .replace("NAME", name);
+    );
+    // a second local one, which would answer for the first, only for a bed that binds it
+    let own = r#"<llm-facade><endpoint id="NAME-own" protocol="fake" local="true"/>
+            <model id="NAME-own" endpoint="NAME-own" name="own" context-window="32768"/>"#;
+    let conf = if binds.contains("NAME-own") {
+        conf.replace("<llm-facade>", own)
+    } else {
+        conf
+    };
+    let conf = conf.replace("NAME", name);
     let ctx = ExecutionContextFactory::test_context_in(
         &conf,
         moqui_core::service::ServicePools::idle(),
@@ -199,7 +207,7 @@ pub(crate) fn bed(name: &str, binds: &str) -> Bed {
     );
     facade.assume_db_tables();
     ctx.factory().set_entity(facade.clone());
-    for endpoint in ["a", "b", "c", "near"] {
+    for endpoint in ["a", "b", "c", "near", "own"] {
         fake::clear(&format!("{name}-{endpoint}"));
     }
     row(

@@ -224,13 +224,7 @@ pub(crate) fn after_end(
             return;
         };
         match quietly(|| tasks::of_child(&facade, &run_id)) {
-            Ok(Some(task)) => tell(
-                &factory,
-                &facade,
-                &parent,
-                "worker.ended",
-                &json!({"taskId": task.task_id, "workerRunId": run_id, "state": task.state.as_str()}),
-            ),
+            Ok(Some(task)) => tell(&factory, &facade, &parent, "worker.ended", &tasks::event(&task)),
             Ok(None) => {}
             Err(error) => tracing::error!("the task of worker run {run_id} could not be read: {error}"),
         }

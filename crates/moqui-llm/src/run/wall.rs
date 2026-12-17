@@ -1,0 +1,206 @@
+/*
+ * This software is in the public domain under CC0 1.0 Universal plus a
+ * Grant of Patent License.
+ *
+ * To the extent possible under law, the author(s) have dedicated all
+ * copyright and related and neighboring rights to this software to the
+ * public domain worldwide. This software is distributed without any
+ * warranty.
+ *
+ * You should have received a copy of the CC0 Public Domain Dedication
+ * along with this software (see the LICENSE.md file). If not, see
+ * <http://creativecommons.org/publicdomain/zero/1.0/>.
+ */
+
+//! What a worker that keeps to local models may let out to a manager on a model elsewhere (docs/ai/Assist.md "Workers";
+//! Assist-Upgrades2 F5): nothing, until its user sends it. Keeping to local models goes down to a manager's workers
+//! ([`super::model`]), and this is the way up. It holds in every mode, and no judge, policy, lesson, leave or earlier
+//! answer is asked: only the user's decision on the task lets a worker's words through ([`super::tasks::decide`]).
+//!
+//! The ways out of such a worker, and what closes each:
+//!
+//! - **Its answer, its errors and the pictures it names** are on the task alone. They reach the manager's model in one
+//!   place, [`super::tasks::tell`], which asks [`Standing`] of the very model the step calls.
+//! - **How it stands**, between the two: fixed words ([`super::tasks::status_line`]), with no line of its tools, no count
+//!   and no cost.
+//! - **Its questions and approvals** go to its user and never to its manager, whatever the models are.
+//! - **What it writes** could be read elsewhere by the manager: it writes nothing. Its step offers it only reads, and a
+//!   write is refused before it runs and as it asks for its approval ([`refuse_write`], at the three places where Plan
+//!   refuses one, [`crate::approval::mode`]).
+//! - **Its thread, its tools' results, files and artifacts** are its conversation's: the tools that read a file, a spilled
+//!   result or a picture by name read their own conversation's. The services that show a conversation, a run, its events, an
+//!   approval or a call to its user refuse an agent's run on a model elsewhere ([`closed`]).
+//!
+//! A manager on a local model is told a worker's words as before. Its conversation then has them, so it is held to local
+//! models from there on ([`super::model::hold_local`]), as any conversation a local run put its words in: a fallback
+//! elsewhere after that would take them along. The same when such a worker writes something while its manager is local.
+//!
+//! What cannot be read counts as a manager elsewhere.
+
+use std::sync::Arc;
+
+use moqui_core::context::{ExecutionContext, ExecutionContextFactory};
+use moqui_core::entity::EntityFacade;
+use moqui_lib::error::Error;
+
+use super::context::TurnContext;
+use super::model::{self, Standing};
+use super::{load_run, quietly, AgentDef, RunRow};
+use crate::registry::Target;
+use crate::tools::format::ToolError;
+
+/// How a worker's run stands to its manager's model.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Wall {
+    /// It does not keep to local models, or is no worker's: what it has goes to its manager as any text does.
+    None,
+    /// It keeps to local models, as its manager does by a rule: the manager never calls one elsewhere while that holds.
+    /// `own` when the worker would without it.
+    Kept { own: bool },
+    /// It keeps to local models, and its manager is on one now by no rule.
+    Near,
+    /// It keeps to local models, and its manager's calls go elsewhere now.
+    Shut,
+}
+
+/// The wall between the worker's run `child` and its manager as they are now.
+pub(crate) fn of_run(factory: &Arc<ExecutionContextFactory>, facade: &EntityFacade, child: &RunRow) -> Wall {
+    let read = quietly(|| -> Result<Wall, Error> {
+        let standing = Standing::of(facade, child)?;
+        let Some(manager) = &standing.manager else {
+            return Ok(Wall::None);
+        };
+        let registry = crate::facade(factory).registry(facade);
+        let agent = AgentDef::load(facade, &child.agent_id)?.ok_or_else(|| Error::new("the worker's agent is gone"))?;
+        if !standing.keeps_local(&registry, &agent) {
+            return Ok(Wall::None);
+        }
+        if model::run_keeps_local(&registry, facade, &manager.run.run_id) {
+            let own = registry.local_only(Some(model::worker_feature(&agent)), agent.local_only);
+            return Ok(Wall::Kept { own });
+        }
+        Ok(if at_local(factory, facade, &manager.run)? {
+            Wall::Near
+        } else {
+            Wall::Shut
+        })
+    });
+    read.unwrap_or_else(|error| {
+        tracing::error!(
+            "what worker run {} may tell its manager could not be read, so it waits for its user: {error}",
+            child.run_id
+        );
+        Wall::Shut
+    })
+}
+
+/// Whether the next call of `run` goes to a local endpoint, as far as is known outside its own step: by its model now, by
+/// where it went since that did not answer, and by its last step.
+fn at_local(factory: &Arc<ExecutionContextFactory>, facade: &EntityFacade, run: &RunRow) -> Result<bool, Error> {
+    let registry = crate::facade(factory).registry(facade);
+    let agent = AgentDef::load(facade, &run.agent_id)?.ok_or_else(|| Error::new("the manager's agent is gone"))?;
+    let (target, local_only) = model::of_run(&registry, facade, &agent, run)?;
+    if !target.endpoint.local {
+        return Ok(false);
+    }
+    if super::step::fallen_back(factory, &run.run_id, &target, local_only).is_some_and(|now| !now.endpoint.local) {
+        return Ok(false);
+    }
+    // on another node the fallback is known by the step alone
+    Ok(match model::last_model(facade, &run.run_id)? {
+        Some((model, Some(_))) => registry
+            .resolve_model(&model, target.reasoning)
+            .is_ok_and(|last| last.endpoint.local),
+        _ => true,
+    })
+}
+
+/// What the manager's own step, whose calls go to `target`, may be told of `child`: the wall as that call will have it.
+pub(crate) fn of_step(
+    factory: &Arc<ExecutionContextFactory>,
+    facade: &EntityFacade,
+    child: &RunRow,
+    target: &Target,
+) -> Wall {
+    match of_run(factory, facade, child) {
+        Wall::Near | Wall::Shut if target.endpoint.local => Wall::Near,
+        Wall::Near => Wall::Shut,
+        // a manager held to local models is on none elsewhere
+        Wall::Kept { .. } if !target.endpoint.local => Wall::Shut,
+        wall => wall,
+    }
+}
+
+/// The refusal of a write of the run of `ctx`, a worker's that keeps to local models under a manager elsewhere. One whose
+/// manager is on a local model writes, and holds it to local models from here on: what is written could be read there.
+pub(crate) fn refuse_write(ctx: &TurnContext<'_>) -> Option<ToolError> {
+    let run = ctx.run?;
+    let factory = ExecutionContext::with_current(|ec| Arc::clone(ec.factory()))?;
+    let facade = factory.entity()?;
+    let refusal = || {
+        ToolError::new(
+            "local_worker",
+            format!(
+                "You keep to local models and the agent that gave you this task does not, so you change nothing: this call \
+                 of {} did not run. Put what you found in your answer; the user reads it.",
+                ctx.call.name
+            ),
+        )
+    };
+    let child = match quietly(|| load_run(&facade, &run.run_id)) {
+        Ok(Some(child)) => child,
+        _ => return Some(refusal()),
+    };
+    match of_run(&factory, &facade, &child) {
+        Wall::None | Wall::Kept { .. } => None,
+        Wall::Shut => Some(refusal()),
+        Wall::Near => {
+            let _lifted = moqui_core::entity::fence::lift();
+            hold_manager(&facade, &child).is_err().then(refusal)
+        }
+    }
+}
+
+/// Hold the conversation of the manager of `child` to local models.
+fn hold_manager(facade: &EntityFacade, child: &RunRow) -> Result<(), Error> {
+    quietly(|| {
+        let standing = Standing::of(facade, child)?;
+        let manager = standing.manager.ok_or_else(|| Error::new("it has no manager"))?;
+        model::hold_local(facade, &manager.run.conversation_id)
+    })
+    .inspect_err(|error| {
+        tracing::error!(
+            "the manager of run {} was not held to local models: {error}",
+            child.run_id
+        )
+    })
+}
+
+/// Whether the conversation `conversation_id` is closed to the agent run the current context works for: it keeps to local
+/// models, the run is of another conversation and its calls go elsewhere. A person's own session is closed to nothing.
+pub(crate) fn closed(facade: &EntityFacade, conversation_id: &str) -> bool {
+    let Some(run_id) = model::context_run() else {
+        return false;
+    };
+    let Some(factory) = ExecutionContext::with_current(|ec| Arc::clone(ec.factory())) else {
+        return true;
+    };
+    let read = quietly(|| -> Result<bool, Error> {
+        let reader = load_run(facade, &run_id)?.ok_or_else(|| Error::new("the run is gone"))?;
+        if reader.conversation_id == conversation_id {
+            return Ok(false);
+        }
+        let registry = crate::facade(&factory).registry(facade);
+        Ok(model::conversation_keeps_local(&registry, facade, conversation_id)?
+            && !model::run_keeps_local(&registry, facade, &run_id)
+            && !at_local(&factory, facade, &reader)?)
+    });
+    read.unwrap_or_else(|error| {
+        tracing::error!("whether run {run_id} may read conversation {conversation_id} is not known: {error}");
+        true
+    })
+}
+
+#[cfg(test)]
+#[path = "wall_tests.rs"]
+mod tests;

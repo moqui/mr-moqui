@@ -14,13 +14,14 @@
 
 //! The workers of a conversation as its user sees them (docs/ai/Assist.md "Workers"): a card for each task its runs gave,
 //! in `GET conversation` (`tasks`). A worker's own thread is its conversation, which its user opens as any of theirs; its
-//! approvals and questions are among the conversation's cards.
+//! approvals and questions are among the conversation's cards. The result of a worker that keeps to local models is on its
+//! card whole, and goes on to a manager elsewhere as its user says ([`task_answer`]).
 
 use serde_json::{json, Value as Json};
 
 use super::read::pause_code;
-use super::{Caller, DrawerError};
-use crate::run::tasks::{self, Task, TaskState};
+use super::{Answer, Caller, DrawerError, Params};
+use crate::run::tasks::{self, Delivery, SentAs, Task, TaskState};
 use crate::run::{self, quietly, AgentDef};
 
 /// The tasks a conversation answers at most, the newest.
@@ -31,6 +32,21 @@ pub(super) fn cards(caller: &Caller, conversation_id: &str, admin: bool) -> Resu
     let tasks = quietly(|| tasks::of_conversation(&caller.facade, conversation_id))?;
     let from = tasks.len().saturating_sub(CARDS);
     tasks[from..].iter().map(|task| card(caller, task, admin)).collect()
+}
+
+/// `POST taskAnswer`: what the user lets go on to the manager of a result that waits for them (`taskId`; `as` `send`, `edit`
+/// with the `text` to send instead, or `done`, that it is done and no more; `shown`, the card's mark of what they read).
+/// Decided as an approval is, only from the user's own session.
+pub(super) fn task_answer(caller: &Caller, params: &Params) -> Answer {
+    let task_id = params.required("taskId")?;
+    let decider = super::write::drawer_decider(params)?;
+    let sent = params.required("as")?;
+    let sent = SentAs::parse(&sent)
+        .ok_or_else(|| DrawerError::invalid(format!("{sent} is not a way to send it; it is send, edit or done")))?;
+    let (text, shown) = (params.text("text"), params.required("shown")?);
+    tasks::decide(&caller.factory, &task_id, &decider, sent, text.as_deref(), &shown)
+        .map_err(|error| super::write::decide_error(error, "task", &task_id))?;
+    Ok(json!({"taskId": task_id, "sentAs": sent.as_str()}))
 }
 
 /// A task's card: who has it, how it stands, what its worker does now, the model that answers it and what it spent.
@@ -65,6 +81,14 @@ fn card(caller: &Caller, task: &Task, admin: bool) -> Result<Json, DrawerError> 
         "modelId": model.as_ref().map(|(model, _)| model),
         "fellBackFrom": model.as_ref().and_then(|(_, from)| from.as_ref()),
         "spend": spent,
+        // the result that waits for the user: whole, whatever they let go on of it
+        "answer": if task.delivery == Some(Delivery::WithUser) {
+            json!({"text": task.result, "images": super::pictures::shown(&task.images), "shown": task.shown()})
+        } else {
+            Json::Null
+        },
+        "delivery": task.delivery.map(Delivery::as_str),
+        "sentAs": task.sent_as.map(SentAs::as_str),
         "createdDate": task.created,
         "endedDate": task.ended,
     }))

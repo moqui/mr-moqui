@@ -33,7 +33,7 @@ const BINDS: &str = r#"<bind feature="assist" model="NAME-a"/><bind feature="exp
     <bind feature="review" model="NAME-c"/>"#;
 
 /// A reply of tool calls, each `(name, arguments)`.
-fn calls(calls: &[(&str, Json)]) -> fake::Reply {
+pub(crate) fn calls(calls: &[(&str, Json)]) -> fake::Reply {
     let mut steps: Vec<Step> = calls
         .iter()
         .enumerate()
@@ -48,7 +48,7 @@ fn calls(calls: &[(&str, Json)]) -> fake::Reply {
     fake::Reply::steps(steps)
 }
 
-fn give(agent: &str) -> (&'static str, Json) {
+pub(crate) fn give(agent: &str) -> (&'static str, Json) {
     (
         "delegate_task",
         json!({"agent": agent, "title": format!("Look, {agent}"), "task": "Look"}),
@@ -56,7 +56,7 @@ fn give(agent: &str) -> (&'static str, Json) {
 }
 
 /// `text` once the gate opens.
-fn behind(gate: &str, text: &str) -> fake::Reply {
+pub(crate) fn behind(gate: &str, text: &str) -> fake::Reply {
     fake::Reply::steps(vec![
         Step::Gate(gate.to_string()),
         Step::Text(text.to_string()),
@@ -64,21 +64,21 @@ fn behind(gate: &str, text: &str) -> fake::Reply {
     ])
 }
 
-fn run_of(bed: &Bed, run_id: &str) -> RunRow {
+pub(crate) fn run_of(bed: &Bed, run_id: &str) -> RunRow {
     load_run(&bed.facade, run_id).unwrap().unwrap()
 }
 
-fn tasks_of(bed: &Bed, run_id: &str) -> Vec<Task> {
+pub(crate) fn tasks_of(bed: &Bed, run_id: &str) -> Vec<Task> {
     of_run(&bed.facade, run_id).unwrap()
 }
 
 /// What was sent to an endpoint last.
-fn last_sent(endpoint: &str) -> String {
+pub(crate) fn last_sent(endpoint: &str) -> String {
     fake::requests(endpoint).last().map(Json::to_string).unwrap_or_default()
 }
 
 /// The manager waits for its workers.
-fn waits(bed: &Bed, run_id: &str) -> bool {
+pub(crate) fn waits(bed: &Bed, run_id: &str) -> bool {
     let run = run_of(bed, run_id);
     run.state == RunState::InputRequired && run.pause_kind == Some(PauseKind::Worker)
 }
@@ -894,7 +894,7 @@ fn what_a_stop_left_undone_is_done_after_it() {
     super::super::in_tx(&bed.facade, || {
         let mut row = rows(&bed, RUN, "agentRunId", &child).remove(0);
         row.set("statusId", Value::string(RunState::Completed.status_id()));
-        super::ended(&bed.facade, &row)
+        super::ended(Some(&bed.factory), &bed.facade, &row)
     })
     .unwrap();
     std::thread::sleep(std::time::Duration::from_millis(300));

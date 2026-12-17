@@ -336,6 +336,18 @@ The worker reads only the manager's messages. What it leaves comes back as untru
 that no text of its own can close, as a message that is none of the user's: Auto-approve's classifier does not take it
 for their words (`crates/moqui-llm/src/run/tasks.rs`, `run/workers.rs`, `tools/tasks.rs`).
 
+**A worker that keeps to local models under a manager elsewhere** (`run/wall.rs` names each way out and what closes it).
+What such a worker read may be in its answer, its errors, the titles of its tool calls and its pictures, and a text it read may try to carry
+it out. None of them reaches the manager's model but by the user's decision on the task (`tasks::decide`, with a `Decider` as an
+approval's: no agent, program or key), for exactly the result they were shown. The decision is asked as the manager's step folds the news in,
+by the model of that very call, its fallback included, so a manager that goes elsewhere after the worker ended is held too; a manager on a
+local model that was told it is held to local models from there on. The worker writes nothing, by the tools it is offered and where Plan
+refuses a write. Reads of its thread by its user's own agents go through `wall::closed`. A new service that shows a
+conversation's content must ask it. What this does not hold: a user who sends what they did not read; what the manager asks and
+the user then answers; a worker that tells by how it ends (completed or failed, and when), which is a bit or two for
+each task; and an administrator's agent with a terminal, SQL or the entity tools, which read the tables themselves
+(`AgentDelegatedTask` is kept from the generic tools, the messages are not).
+
 ### The presenter
 
 A presenter profile's browser (plans/archive/Assist-Presenter.md) is signed in as the profile's run-as user by a

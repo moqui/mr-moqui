@@ -127,6 +127,10 @@ pub(crate) fn may_read(
     let Some(viewer) = viewer else {
         return Ok((false, false));
     };
+    // not to an agent on a model elsewhere, where the conversation keeps to local ones
+    if conversation_id.is_some_and(|id| run::wall::closed(facade, id)) {
+        return Ok((false, false));
+    }
     if target == Some(viewer.as_str()) {
         return Ok((true, false));
     }

@@ -2701,13 +2701,32 @@ surface but MCP; a worker's run has none of them.
   manager reads.
 - **The spend by model.** `run/spend.rs` adds up the tokens and cost of a run by model, with its side calls and its
   workers' runs: on the run's page (System › LLM › Runs) and `spendList` of `get#AgentAuditView`.
+- **A worker that keeps to local models may work for a manager that does not** (`run/wall.rs`): it reads what is private, and
+  the manager only coordinates. **What it leaves waits for its user.** Its answer, why it failed and the pictures it names
+  are on its card, whole, and the manager is told that they are with the user. The user chooses: **Send it** (text and
+  pictures), **Edit and send** (the text they write, and no picture) or **Say only that it is done**. `POST taskAnswer` (`taskId`, `as` `send`,
+  `edit` with `text`, or `done`, and `shown`, the card's mark of what was read) takes the decision, as an approval is taken: from
+  the user's own session and never from an agent, a program or a key. It holds in every mode, and no judge, policy, lesson or earlier answer
+  decides it. The manager waits for it as for a task's end. With nobody to ask (a job) the manager is told that it is done, and no more.
+  - *How it stands* is told in fixed words alone: working, waits for its user, completed, failed, canceled. `task_status` has no
+    tool line, no count and no cost of it.
+  - *It writes nothing*: it is offered only the reads of its policy, and a write or a request for one is refused (`local_worker`).
+  - *Its thread* is closed to its manager: the services that show a conversation, a run, its events, an approval or a model call
+    to their user answer an agent on a model elsewhere with nothing of a conversation that keeps to local models. An administrator's agent that
+    reads the database's tables by other ways (a terminal, SQL, the entity tools) is not held by this.
+  - *When*: the worker keeps to local models by its agent, its feature or its conversation, and the call in which its manager
+    would read it goes elsewhere, by its binding, a tier or a fallback at that moment.
+  - *A manager on a local model* reads it as any answer. Its conversation then has the worker's words, so it keeps to local models from there
+    on (`AgentConversation.localOnly`), and has no fallback elsewhere; so it is when such a worker writes while its manager is on a local model.
+  - The manager is told, with the tool, which of its workers keep to local models and how to work with them: to ask for a small answer in a fixed form, which
+    a person can judge at a glance, and that a result may go to the user without passing by it.
 - **What the user sees.** `GET conversation` gives a card for each task (`tasks`: title, agent, state, what it waits for, its
-  last tool line, the model that answers and what it stands in for, the spend by model, and the worker's run and conversation to
-  open or stop) beside the approvals and questions of the conversation's runs and of their workers' runs, which are the
+  last tool line, the model that answers and what it stands in for, the spend by model, the result that waits for the user
+  (`answer`), and the worker's run and conversation to open or stop) beside the approvals and questions of the conversation's runs and of their workers' runs, which are the
   user's to decide there, each by itself, while the others work on. A worker's question is never answered by its manager:
   `task_send` is refused while it waits for the user. The manager's stream carries `worker.started`, `worker.waiting`
-  (`{runId, workerRunId, pauseKind}`) and `worker.ended` (`{runId, taskId, workerRunId, state}`), also sent as signals
-  to the user's tabs.
+  (`{runId, workerRunId, pauseKind}`), `worker.ended` (`{runId, taskId, workerRunId, state, withUser}`) and `worker.sent`
+  (`{runId, taskId, sentAs}`), also sent as signals to the user's tabs.
 - **One level.** A worker gives no tasks, nor does a later turn in its conversation, the user's own too. An agent is not
   its own worker, and a name that is not an agent is refused when the agent is saved.
 

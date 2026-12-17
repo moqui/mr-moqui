@@ -379,12 +379,12 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="terminalCause" type="text-short"><description>What ended it first: answered, failed, stopped (its user
             did), canceled (the manager did) or manager-ended</description></field>
         <field name="deliveryStatusId" type="id"/>
-        <field name="resultSummary" type="text-very-long"><description>What the worker left, whole: its last answer, or why it
+        <field name="resultSummary" type="text-very-long" ai-opt-out="true"><description>What the worker left, whole: its last answer, or why it
             failed. Its user reads it here when it is theirs to send</description></field>
-        <field name="resultImagesJson" type="text-very-long"><description>The pictures its answer names</description></field>
+        <field name="resultImagesJson" type="text-very-long" ai-opt-out="true"><description>The pictures its answer names</description></field>
         <field name="sentAs" type="text-short"><description>How its user let it go on: send, edit (sentText is what they made
             of it) or done (that it is done, and no more); none when nobody was asked</description></field>
-        <field name="sentText" type="text-very-long"/>
+        <field name="sentText" type="text-very-long" ai-opt-out="true"/>
         <field name="decisionUserId" type="id"/>
         <field name="decisionDate" type="date-time"/>
         <field name="decisionChannel" type="text-short"/>

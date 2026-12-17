@@ -49,6 +49,7 @@ pub(crate) fn register(map: &mut BTreeMap<&'static str, RustServiceFn>) -> Resul
     rust_service!(map, check_quota)?;
     rust_service!(map, get_dashboard_totals)?;
     rust_service!(map, get_call_content)?;
+    rust_service!(map, check_conversation_closed)?;
     rust_service!(map, get_prompt_preview)?;
     rust_service!(map, start_agent_run)?;
     rust_service!(map, cancel_agent_run)?;
@@ -1140,6 +1141,16 @@ fn get_dashboard_totals(_parameters: &Parameters, facade: &EntityFacade) -> Out 
     ]))
 }
 
+/// Why an agent on a model elsewhere reads nothing of a conversation that keeps to local ones ([`super::run::wall`]).
+const CLOSED: &str = "This conversation keeps to local models, and the agent that asks does not.";
+
+/// `check#ConversationClosed`: whether a conversation is closed to the agent run this is called for
+/// ([`super::run::wall::closed`]); never to a person.
+fn check_conversation_closed(parameters: &Parameters, facade: &EntityFacade) -> Out {
+    let closed = text(parameters, "conversationId").is_some_and(|id| super::run::wall::closed(facade, &id));
+    Ok(out([("closed", Value::Bool(closed))]))
+}
+
 /// `get#LlmCallContent`: the request and response of a call for its own user, or for a user with AgentAudit, whose
 /// read is logged in `AgentAuditLog` (D12): AgentAdmin alone does not show another user's content.
 fn get_call_content(parameters: &Parameters, facade: &EntityFacade) -> Out {
@@ -1163,6 +1174,18 @@ fn get_call_content(parameters: &Parameters, facade: &EntityFacade) -> Out {
         ]));
     };
     let owner = super::text_of(&row, "userId");
+    let closed = match super::text_of(&row, "agentRunId") {
+        Some(run_id) => super::run::load_run(facade, &run_id)?
+            .is_some_and(|run| super::run::wall::closed(facade, &run.conversation_id)),
+        None => false,
+    };
+    if closed {
+        return Ok(out([
+            ("contentShown", Value::Bool(false)),
+            ("audited", Value::Bool(false)),
+            ("reason", Value::string(CLOSED)),
+        ]));
+    }
     let own = viewer.is_some() && owner == viewer;
     let audit = !own && viewer.is_some() && moqui_core::user::has_permission("AgentAudit").unwrap_or(false);
     if !own && !audit {
@@ -1665,6 +1688,10 @@ fn get_agent_run_events(parameters: &Parameters, facade: &EntityFacade) -> Out {
         add_error(format!("there is no agent run {run_id}"));
         return Ok(BTreeMap::new());
     };
+    if super::run::wall::closed(facade, &run.conversation_id) {
+        add_error(CLOSED);
+        return Ok(BTreeMap::new());
+    }
     let events = super::run::events::stored_after(facade, &run_id, after, 1000)?;
     let last = events.last().map_or(after, |event| event.seq);
     Ok(out([

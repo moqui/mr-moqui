@@ -153,6 +153,9 @@ along with this software (see the LICENSE.md file). If not, see
         <actions><script>ec.service.sync().name('org.moqui.agent.AssistServices.call#Drawer').parameter('call', 'grants').disableAuthz().call()</script></actions>
         <default-response type="none"/>
     </transition>
+    <transition name="taskAnswer" method="post" begin-transaction="false">
+        <actions><script>ec.service.sync().name('org.moqui.agent.AssistServices.call#Drawer').parameter('call', 'taskAnswer').disableAuthz().call()</script></actions>
+        <default-response type="none"/></transition>
     <transition name="takeBack" method="post" begin-transaction="false">
         <actions><script>ec.service.sync().name('org.moqui.agent.AssistServices.call#Drawer').parameter('call', 'takeBack').disableAuthz().call()</script></actions>
         <default-response type="none"/>

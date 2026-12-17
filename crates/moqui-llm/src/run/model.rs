@@ -75,8 +75,13 @@ impl Standing {
     /// Returns an error when the rows cannot be read, or the manager or its agent is gone: what it keeps to is not
     /// known then.
     pub(crate) fn of(facade: &EntityFacade, run: &RunRow) -> Result<Self, Error> {
-        let (named, mut held) = conversation_of(facade, &run.conversation_id)?;
-        let Some(parent) = run.parent_run_id.clone().or(named) else {
+        Self::in_conversation(facade, &run.conversation_id, run.parent_run_id.clone())
+    }
+
+    /// What a run of the conversation goes by, called by the run `parent` where that is another than made it.
+    fn in_conversation(facade: &EntityFacade, conversation_id: &str, parent: Option<String>) -> Result<Self, Error> {
+        let (named, mut held) = conversation_of(facade, conversation_id)?;
+        let Some(parent) = parent.or(named) else {
             return Ok(Self { manager: None, held });
         };
         let gone = || {
@@ -219,6 +224,30 @@ pub(crate) fn of_run(
         ))
     })?;
     Ok((target, local_only))
+}
+
+/// Whether the runs of a conversation keep to local endpoints.
+///
+/// # Errors
+///
+/// Returns an error when what they go by cannot be read.
+pub(crate) fn conversation_keeps_local(
+    registry: &Registry,
+    facade: &EntityFacade,
+    conversation_id: &str,
+) -> Result<bool, Error> {
+    let agent_id = facade
+        .find(CONVERSATION)?
+        .eq("conversationId", Value::string(conversation_id))
+        .disable_authz()
+        .one()?
+        .and_then(|row| text_of(&row, "agentId"));
+    let standing = Standing::in_conversation(facade, conversation_id, None)?;
+    let agent = match agent_id {
+        Some(id) => AgentDef::load(facade, &id)?,
+        None => None,
+    };
+    Ok(agent.map_or(standing.held, |agent| standing.keeps_local(registry, &agent)))
 }
 
 /// Whether the model calls made for run `run_id` outside its own steps (a service its tool calls, the words it searches

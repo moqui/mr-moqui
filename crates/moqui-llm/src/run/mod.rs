@@ -43,6 +43,7 @@ pub mod step;
 pub mod stream;
 pub(crate) mod tasks;
 pub mod waits;
+pub(crate) mod wall;
 pub(crate) mod workers;
 
 #[cfg(test)]
@@ -1902,7 +1903,7 @@ pub(crate) fn transition(
             crate::approval::expire_for_run(facade, sink, run_id)?;
             // its own tasks end with it, and a worker's end is recorded for its manager
             tasks::manager_ended(facade, run_id)?;
-            tasks::ended(facade, &row)?;
+            tasks::ended(sink.factory().as_ref(), facade, &row)?;
             // once it is committed: its workers end, and a worker's manager goes on
             workers::after_end(facade, sink.factory(), run_id, text_of(&row, "parentRunId"));
         }

@@ -380,6 +380,16 @@ fn down_endpoints(factory: &ExecutionContextFactory) -> Arc<DownEndpoints> {
     factory.extension(|_| DownEndpoints::default())
 }
 
+/// Where the calls of `run_id` go in place of `target`, whose endpoint this node's steps of it found down.
+pub(super) fn fallen_back(
+    factory: &ExecutionContextFactory,
+    run_id: &str,
+    target: &Target,
+    local_only: bool,
+) -> Option<Target> {
+    down_endpoints(factory).recall(run_id, target, local_only)
+}
+
 /// Input for a run not taken yet.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct OpenInput {
@@ -1108,7 +1118,7 @@ fn step(factory: &Arc<ExecutionContextFactory>, run_id: &str, local: &Arc<LocalR
         None => withheld.as_ref().map(|held| held.tools.clone()).unwrap_or_default(),
     };
     let own = if run.caps.has(caps::WORKERS) {
-        tools::tasks::of_agent(&facade, &agent)
+        tools::tasks::of_agent(&facade, &agent, local_only)
     } else {
         Vec::new()
     };
@@ -1116,6 +1126,15 @@ fn step(factory: &Arc<ExecutionContextFactory>, run_id: &str, local: &Arc<LocalR
         tools::offered(&run.caps, variant, &policy, &agent.role_groups(), &own),
         &tools_off,
     );
+    // one that keeps to local models under a manager elsewhere writes nothing ([`super::wall`])
+    let offered = if local_only && super::wall::of_run(factory, &facade, &run) == super::wall::Wall::Shut {
+        offered
+            .into_iter()
+            .filter(|offered| offered.tool.spec().classification.is_read())
+            .collect()
+    } else {
+        offered
+    };
     let per_tool = quietly(|| tool_counts(&facade, run_id))?;
     let mode = quietly(|| crate::approval::mode::of_run(&facade, &run))?;
     let mut bounded = run.parent_run_id.is_some();
@@ -1380,6 +1399,10 @@ impl Turn {
             }
         }
         let holder = self.sink.holder().clone();
+        // where the next call goes, which decides what it may be told of a worker that keeps to local models
+        let calls = fallen_back(&self.factory, &run_id, target, self.local_only);
+        let calls = calls.as_ref().unwrap_or(target);
+        let (mut held_local, mut told_events) = (false, Vec::new());
         for input in inputs {
             let folded = quietly(|| {
                 in_tx(&facade, || {
@@ -1396,9 +1419,11 @@ impl Turn {
                     if input.kind == "task" {
                         consume_input(&facade, &input.input_id)?;
                         let news = input.data.clone().unwrap_or(Json::Null);
-                        let Some(told) = super::tasks::tell(&self.factory, &facade, &self.run, &news)? else {
+                        let Some(told) = super::tasks::tell(&self.factory, &facade, &self.run, calls, &news)? else {
                             return Ok(false);
                         };
+                        held_local |= told.holds_local;
+                        told_events.extend(told.event);
                         super::mode_note::store_parts(&facade, &self.run, &told.parts, &told.metadata)?;
                         return Ok(true);
                     }
@@ -1456,6 +1481,18 @@ impl Turn {
                     .emit("input.folded", json!({"inputId": input.input_id, "kind": input.kind}));
             }
         }
+        for (event, payload) in told_events {
+            self.sink.emit(event, payload);
+        }
+        // the conversation has a local worker's words from here on, so no call of this step goes elsewhere either
+        let calls = calls.clone();
+        let target = if held_local {
+            self.local_only = true;
+            self.target = Some(calls.clone());
+            &calls
+        } else {
+            target
+        };
         if let Some(exhausted) = self.budget.exhausted() {
             return self.at_cap(exhausted);
         }
@@ -1889,8 +1926,12 @@ impl Turn {
         let facade = self.facade.clone();
         let run_id = self.run.run_id.clone();
         // an endpoint this run found down: its fallback at once, with its window, not the timeouts again
-        let remembered = down_endpoints(&self.factory).recall(&run_id, target, self.local_only);
+        let remembered = fallen_back(&self.factory, &run_id, target, self.local_only);
         let target = remembered.as_ref().unwrap_or(target);
+        if self.local_only && !target.endpoint.local {
+            let text = format!("this run keeps to local models, and model {} is not", target.model.id);
+            return fail(&facade, &mut self.sink, &run_id, "no_model", &text);
+        }
         let (mut request, mut history, frozen) = self.build_request(target)?;
         if target.model.behavior.intent_hint && self.intent_hint(target, &mut history) {
             request = request_from(&frozen, &history, target, &self.run.conversation_id);

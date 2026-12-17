@@ -306,7 +306,7 @@ fn tool_rows(caller: &Caller, chosen: &Chosen) -> Result<Vec<ToolRow>, DrawerErr
     let user_id = caller.user_id.clone();
     let rows = run::narrow::on_own_context(&caller.factory, &username, None, || {
         let role_groups = agent.role_groups();
-        let own = tools::tasks::of_agent(facade, agent);
+        let own = tools::tasks::of_agent(facade, agent, false);
         let caps = if own.is_empty() {
             caps.clone()
         } else {

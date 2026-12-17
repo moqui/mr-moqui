@@ -1,0 +1,694 @@
+/*
+ * This software is in the public domain under CC0 1.0 Universal plus a
+ * Grant of Patent License.
+ *
+ * To the extent possible under law, the author(s) have dedicated all
+ * copyright and related and neighboring rights to this software to the
+ * public domain worldwide. This software is distributed without any
+ * warranty.
+ *
+ * You should have received a copy of the CC0 Public Domain Dedication
+ * along with this software (see the LICENSE.md file). If not, see
+ * <http://creativecommons.org/publicdomain/zero/1.0/>.
+ */
+
+//! Each way out of a worker that keeps to local models to a manager on a model elsewhere, on the scripted provider:
+//! `explore` is the worker, held to the local endpoint `<bed>-near`, and `assist` the manager, on `<bed>-a`. Nothing sent to
+//! `<bed>-a` may have [`SECRET`] but by its user's decision.
+
+use std::sync::{Arc, Barrier};
+
+use moqui_core::context::AgentOrigin;
+use moqui_lib::object::Value;
+use serde_json::{json, Value as Json};
+
+use super::super::model::tests::{asked, bed, down, ended, rows, set, start, until, Bed, USER};
+use super::super::tasks::tests::{behind, calls, give, last_sent, run_of, tasks_of, waits};
+use super::super::tasks::{decide, Delivery, SentAs, TaskState};
+use super::super::{cancel_run, start_run, submit_input, RunState, StartRequest, CONVERSATION, RUN};
+use super::*;
+use crate::approval::mode::Mode;
+use crate::approval::{Channel, DecideError, Decider};
+use crate::prompt::Surface;
+use crate::provider::fake;
+use crate::text_of;
+
+const SECRET: &str = "PAYROLL-8841";
+const AGENT: &str = "moqui.agent.AgentDefinition";
+const BINDS: &str = r#"<bind feature="assist" model="NAME-a"/><bind feature="explore" model="NAME-near" local-only="true"/>
+    <bind feature="review" model="NAME-c"/>"#;
+
+/// What was ever sent to an endpoint.
+fn sent_to(endpoint: &str) -> String {
+    Json::Array(fake::requests(endpoint)).to_string()
+}
+
+fn by(user: &str) -> Decider {
+    Decider::scripted(user, Channel::Drawer)
+}
+
+/// The one task of a run, once its result waits for its user, and the manager for that.
+fn put_to_user(bed: &Bed, run_id: &str) -> super::super::tasks::Task {
+    until(|| {
+        tasks_of(bed, run_id)
+            .first()
+            .is_some_and(|task| task.delivery == Some(Delivery::WithUser))
+            && waits(bed, run_id)
+            && super::super::tasks::wait_over(&bed.facade, run_id, "all").is_ok_and(|over| !over)
+    });
+    tasks_of(bed, run_id).remove(0)
+}
+
+/// A drawer call as the user.
+fn drawer(name: &str, params: &[(&str, &str)]) -> crate::assist::Answer {
+    moqui_core::user::internal_login_user(USER).unwrap();
+    let params = params
+        .iter()
+        .map(|(name, value)| ((*name).to_string(), Value::string(*value)));
+    crate::assist::call(name, &crate::assist::Params::new(params.collect()))
+}
+
+/// Work as a tool of the run `run_id` does.
+fn as_run<T>(bed: &Bed, run_id: &str, body: impl FnOnce() -> T) -> T {
+    bed.ctx.set_agent_origin(Some(AgentOrigin {
+        agent_id: "assist".to_string(),
+        run_id: Some(run_id.to_string()),
+        withheld: None,
+        floor_scope: None,
+        mesh_session: None,
+    }));
+    let out = body();
+    bed.ctx.set_agent_origin(None);
+    out
+}
+
+/// In every mode the answer waits for its user, whole on its card, and reaches the manager as they say: all of it, what
+/// they made of it, or that it is done. No model judges it.
+#[test]
+fn the_answer_reaches_the_manager_only_as_its_user_sends_it() {
+    let bed = bed(
+        "wall",
+        &format!(r#"{BINDS}<bind feature="auto-approve" model="NAME-b"/><auto-approve enabled="true"/>"#),
+    );
+    let _entered = bed.ctx.enter();
+    for agent in ["assist", "explore"] {
+        set(&bed, AGENT, ("agentId", agent), "modes", "plan,auto");
+    }
+    let rule = |agent: &str| {
+        let row = [
+            ("agentToolPolicyId", agent),
+            ("agentId", agent),
+            ("sequenceNum", "1"),
+            ("toolPattern", "*"),
+            ("classificationEnumId", "AgclRead"),
+        ];
+        super::super::model::tests::row(&bed.facade, "moqui.agent.AgentToolPolicy", &row);
+    };
+    rule("explore");
+    let edited = "Three people";
+    let answers = [
+        (Mode::Manual, SentAs::Send, None, Some(SECRET)),
+        (Mode::Plan, SentAs::Edit, Some(edited), Some(edited)),
+        (Mode::Auto, SentAs::Done, None, None),
+        (Mode::Auto, SentAs::Send, None, Some(SECRET)),
+    ];
+    for (round, (mode, sent, text, reads)) in answers.into_iter().enumerate() {
+        fake::clear("wall-a");
+        fake::clear("wall-near");
+        fake::script(
+            "wall-a",
+            vec![
+                calls(&[give("explore")]),
+                fake::Reply::text("It is with you."),
+                fake::Reply::text("Still."),
+                fake::Reply::text("Done"),
+            ],
+        );
+        fake::script("wall-near", vec![behind("wall-1", &format!("It is {SECRET}."))]);
+        let request = StartRequest {
+            user_id: USER.to_string(),
+            text: "Look into it".to_string(),
+            mode: Some(mode),
+            ..StartRequest::default()
+        };
+        let started = start_run(&bed.factory, &request).unwrap();
+        let run_id = started.run_id;
+        until(|| waits(&bed, &run_id) && asked("wall-near") == 1);
+        fake::open_gate("wall-1");
+        let task = put_to_user(&bed, &run_id);
+        until(|| asked("wall-a") == 3 && waits(&bed, &run_id));
+        assert!(
+            last_sent("wall-a").contains("its result is with the user"),
+            "round {round}"
+        );
+        assert!(!sent_to("wall-a").contains(SECRET), "round {round}");
+        // the user reads all of it
+        let read = drawer("conversation", &[("conversationId", &started.conversation_id)]).unwrap();
+        let card = &read["tasks"][0];
+        assert_eq!(card["answer"]["text"], format!("It is {SECRET}."), "{card}");
+        assert_eq!(
+            (&card["state"], &card["delivery"]),
+            (&json!("completed"), &json!("with-user"))
+        );
+        let shown = card["answer"]["shown"].as_str().unwrap();
+
+        // theirs alone to decide, once, and for what they read
+        let decide = |who: &str, text, shown| decide(&bed.factory, &task.task_id, &by(who), sent, text, shown);
+        assert!(matches!(decide("another", text, shown), Err(DecideError::NotFound)));
+        assert!(matches!(decide(USER, text, "another"), Err(DecideError::Refused(_))));
+        if sent == SentAs::Edit {
+            assert!(matches!(decide(USER, Some("  "), shown), Err(DecideError::Refused(_))));
+        }
+        assert!(!sent_to("wall-a").contains(SECRET));
+        decide(USER, text, shown).unwrap();
+        assert!(matches!(decide(USER, text, shown), Err(DecideError::Refused(_))));
+        assert_eq!(ended(&bed, &run_id), RunState::Completed);
+        let last = last_sent("wall-a");
+        assert_eq!(last.contains(SECRET), reads == Some(SECRET), "round {round}: {last}");
+        assert!(reads.is_none_or(|reads| last.contains(reads)), "round {round}: {last}");
+        assert_eq!(last.contains("stays with the user"), reads.is_none());
+        let delivery = tasks_of(&bed, &run_id)[0].delivery;
+        let expected = if reads.is_some() {
+            Delivery::Delivered
+        } else {
+            Delivery::Withheld
+        };
+        assert_eq!(delivery, Some(expected));
+        // sent by its user, it holds the manager to nothing
+        let conversation = rows(&bed, CONVERSATION, "conversationId", &started.conversation_id);
+        assert_eq!(text_of(&conversation[0], "localOnly"), None);
+    }
+    assert_eq!(asked("wall-b"), 0, "no model was asked whether it may go");
+}
+
+/// A program, a key's session and the agent itself decide nothing.
+#[test]
+fn only_a_person_at_the_conversation_decides() {
+    let bed = bed("who", BINDS);
+    let _entered = bed.ctx.enter();
+    let params = [("taskId", "1"), ("as", "send"), ("shown", "x")];
+    assert_eq!(drawer("taskAnswer", &params).unwrap_err().status, 403);
+    fake::script("who-a", vec![fake::Reply::text("Hello.")]);
+    let run_id = start(&bed);
+    assert_eq!(ended(&bed, &run_id), RunState::Completed);
+    let status = as_run(&bed, &run_id, || drawer("taskAnswer", &params).unwrap_err().status);
+    assert_eq!(status, 403);
+}
+
+/// Why it failed, what it asks its user and how it stands are as closed as its answer.
+#[test]
+fn its_errors_its_questions_and_its_state_say_nothing_of_what_it_read() {
+    let bed = bed("words", BINDS);
+    let _entered = bed.ctx.enter();
+    let question = json!({"question": format!("Is {SECRET} right?"), "options": ["Yes", "No"]});
+    fake::script(
+        "words-a",
+        vec![
+            calls(&[give("explore")]),
+            calls(&[("task_wait", json!({}))]),
+            calls(&[("task_status", json!({}))]),
+            fake::Reply::text("Wait."),
+            calls(&[("task_status", json!({}))]),
+            fake::Reply::text("Done"),
+        ],
+    );
+    let mut replies = vec![
+        calls(&[("data", json!({"entity": SECRET}))]),
+        calls(&[("ask", question)]),
+        // what it wrote last, before its model was gone
+        fake::Reply::steps(vec![
+            fake::Step::Text(format!("So far {SECRET}")),
+            fake::Step::Tool {
+                id: "d".to_string(),
+                name: "dates".to_string(),
+                arguments: "{}".to_string(),
+                pieces: 1,
+            },
+            fake::Step::Finish("tool_calls".to_string()),
+        ]),
+    ];
+    replies.extend(down());
+    fake::script("words-near", replies);
+    let run_id = start(&bed);
+    until(|| {
+        waits(&bed, &run_id)
+            && tasks_of(&bed, &run_id)
+                .first()
+                .is_some_and(|task| run_of(&bed, &task.child_run_id).waits_for_user())
+    });
+    let child = tasks_of(&bed, &run_id)[0].child_run_id.clone();
+    let last_line = super::super::tasks::last_line(&bed.facade, &child).unwrap();
+    assert!(last_line.is_some(), "its user sees what it does");
+    submit_input(&bed.factory, &run_id, USER, "message", "How is it going?", None).unwrap();
+    until(|| asked("words-a") == 4 && waits(&bed, &run_id));
+    let status = last_sent("words-a");
+    assert!(status.contains("): waits for its user\""), "{status}");
+    submit_input(&bed.factory, &child, USER, "answer", "Yes", None).unwrap();
+    let task = put_to_user(&bed, &run_id);
+    assert_eq!(task.state, TaskState::Failed);
+    assert!(
+        task.result.contains("It failed:") && task.result.contains(SECRET),
+        "{}",
+        task.result
+    );
+    until(|| asked("words-a") >= 6 && waits(&bed, &run_id));
+    let all = sent_to("words-a");
+    assert!(all.contains("The worker failed. It keeps to local models"), "{all}");
+    assert!(all.contains("): failed; its result is with the user"), "{all}");
+    assert!(!all.contains(SECRET) && !all.contains("could not be reached"), "{all}");
+    fake::script("words-a", vec![fake::Reply::text("Done")]);
+    decide(
+        &bed.factory,
+        &task.task_id,
+        &by(USER),
+        SentAs::Done,
+        None,
+        &task.shown(),
+    )
+    .unwrap();
+    assert_eq!(ended(&bed, &run_id), RunState::Completed);
+    assert!(!sent_to("words-a").contains(SECRET));
+}
+
+/// Its pictures are on the card, and go with what its user sends whole, as pictures of the manager's conversation; with a
+/// text of the user's own none goes.
+#[test]
+fn its_pictures_go_with_what_is_sent() {
+    let bed = bed("seen", BINDS);
+    let _entered = bed.ctx.enter();
+    for (round, sent) in [SentAs::Send, SentAs::Edit].into_iter().enumerate() {
+        fake::clear("seen-a");
+        fake::clear("seen-near");
+        let gate = format!("seen-{round}");
+        fake::script(
+            "seen-a",
+            vec![
+                calls(&[give("explore")]),
+                fake::Reply::text("Wait."),
+                fake::Reply::text("Wait."),
+                fake::Reply::text("Done"),
+            ],
+        );
+        fake::script(
+            "seen-near",
+            vec![
+                calls(&[("dates", json!({}))]),
+                behind(&gate, "See the-failed-spec.png."),
+            ],
+        );
+        let run_id = start(&bed);
+        until(|| waits(&bed, &run_id) && asked("seen-near") == 2);
+        // the picture a tool of the worker's gave, and one its answer does not name
+        let child = run_of(&bed, &tasks_of(&bed, &run_id)[0].child_run_id);
+        let place = crate::images::store::Place {
+            user_id: USER,
+            conversation_id: Some(&child.conversation_id),
+            run_id: Some(&child.run_id),
+        };
+        let image = |name: &str| {
+            let bytes = include_bytes!("../images/probe.png");
+            crate::images::store::store(bed.factory.resource(), &bed.facade, &place, name, bytes).unwrap()
+        };
+        let (named, other) = (image("the-failed-spec.png"), image("unnamed.png"));
+        let message = rows(&bed, super::super::MESSAGE, "agentRunId", &child.run_id)
+            .iter()
+            .find(|row| text_of(row, "role").as_deref() == Some("tool"))
+            .and_then(|row| text_of(row, "agentMessageId"))
+            .unwrap();
+        let data = crate::images::result_data(&[named.clone(), other]).unwrap().to_string();
+        bed.facade
+            .find(super::super::PART)
+            .unwrap()
+            .eq("agentMessageId", Value::string(&message))
+            .disable_authz()
+            .update_all([("dataJson".to_string(), Value::string(data))])
+            .unwrap();
+        fake::open_gate(&gate);
+        let task = put_to_user(&bed, &run_id);
+        assert_eq!(task.images, [named.clone()]);
+        assert!(!sent_to("seen-a").contains("failed-spec"));
+        decide(
+            &bed.factory,
+            &task.task_id,
+            &by(USER),
+            sent,
+            Some("It failed"),
+            &task.shown(),
+        )
+        .unwrap();
+        assert_eq!(ended(&bed, &run_id), RunState::Completed);
+        let last = last_sent("seen-a");
+        assert_eq!(last.contains("the-failed-spec.png"), sent == SentAs::Send, "{last}");
+        let conversation_id = run_of(&bed, &run_id).conversation_id;
+        let carried = rows(&bed, "moqui.agent.AgentArtifact", "conversationId", &conversation_id);
+        assert_eq!(carried.len(), usize::from(sent == SentAs::Send), "a copy of its own");
+        if let Some(copy) = carried.first() {
+            let id = text_of(copy, "agentArtifactId").unwrap();
+            assert_ne!(id, named.artifact_id);
+            assert!(
+                last.contains(&format!("F{id}")),
+                "the manager may look at it again: {last}"
+            );
+        }
+    }
+}
+
+/// Such a worker is offered only reads, and nothing it calls all the same changes anything or asks to.
+#[test]
+fn it_writes_nothing() {
+    let bed = bed("reads", BINDS);
+    let _entered = bed.ctx.enter();
+    fake::script(
+        "reads-a",
+        vec![
+            calls(&[give("explore")]),
+            fake::Reply::text("Wait."),
+            fake::Reply::text("Wait."),
+        ],
+    );
+    let remembers = calls(&[("remember", json!({"fact": format!("The number is {SECRET}")}))]);
+    fake::script("reads-near", vec![remembers, fake::Reply::text("Found")]);
+    let run_id = start(&bed);
+    let task = put_to_user(&bed, &run_id);
+    let refused = fake::requests("reads-near")[1].to_string();
+    assert!(refused.contains("local_worker"), "{refused}");
+    assert!(rows(&bed, "moqui.agent.AgentMemory", "userId", USER).is_empty());
+
+    // nor is it offered a tool that writes, in a later turn of its user's neither
+    let offered = |conversation_id: Option<String>| {
+        fake::clear("reads-near");
+        fake::script("reads-near", vec![fake::Reply::text("Yes.")]);
+        let request = StartRequest {
+            user_id: USER.to_string(),
+            agent_id: "explore".to_string(),
+            conversation_id,
+            text: "And now?".to_string(),
+            extra_caps: vec![crate::tools::tests::TEST_CAP.to_string()],
+            ..StartRequest::default()
+        };
+        let turn = start_run(&bed.factory, &request).unwrap().run_id;
+        assert_eq!(ended(&bed, &turn), RunState::Completed);
+        let tools = fake::requests("reads-near").remove(0)["tools"].clone();
+        let has = |name: &str| tools.as_array().unwrap().iter().any(|tool| tool["name"] == name);
+        (has("test_read"), has("test_write"))
+    };
+    assert_eq!(offered(Some(task.child_conversation_id.clone())), (true, false));
+    assert_eq!(offered(None), (true, true), "the same agent on its own");
+
+    // and where a tool it has would write, as any does that asks for an approval
+    let child = run_of(&bed, &task.child_run_id);
+    let refused = |run: &RunRow| {
+        let agent = AgentDef::load(&bed.facade, &run.agent_id).unwrap().unwrap();
+        let user = crate::run::context::UserRef {
+            user_id: USER.to_string(),
+            username: USER.to_string(),
+        };
+        let run_ref = crate::run::context::RunRef {
+            run_id: run.run_id.clone(),
+            conversation_id: run.conversation_id.clone(),
+            step_seq: 1,
+        };
+        let mut budget = crate::run::Budget::default();
+        let mut sink = crate::run::EventSink::new(&bed.factory, &bed.facade, &run.run_id, USER);
+        let cancel = crate::provider::CancelToken::default();
+        let call = crate::run::context::ToolCallRef {
+            tool_call_id: "c".to_string(),
+            provider_call_id: "c".to_string(),
+            name: "screen".to_string(),
+            classification: crate::tools::Classification::Read,
+        };
+        let mut ctx = TurnContext {
+            run: Some(&run_ref),
+            user: &user,
+            agent: &agent,
+            surface: run.surface,
+            caps: &run.caps,
+            budget: &mut budget,
+            cancel: &cancel,
+            events: &mut sink,
+            screen: None,
+            approvals: crate::run::context::Approvals::new(crate::tools::ApprovalMode::Ask, true),
+            spill: crate::run::context::Spill {
+                result_cap: 8000,
+                list_limit: 0,
+                run_id: None,
+                tool_call_id: "c",
+            },
+            call: &call,
+        };
+        let request = crate::approval::ApprovalRequest::default();
+        let held = crate::approval::request(&mut ctx, &request);
+        (
+            crate::approval::mode::refuse(&ctx).is_some(),
+            matches!(held, crate::approval::Requested::Refused(why) if why.contains("local_worker")),
+        )
+    };
+    assert_eq!(refused(&child), (true, true));
+    assert_eq!(
+        refused(&run_of(&bed, &run_id)),
+        (false, false),
+        "its manager writes as ever"
+    );
+
+    // under a manager on a local model it writes as before, and that one's conversation is held to local models then
+    set(
+        &bed,
+        "moqui.llm.LlmFeatureBinding",
+        ("featureId", "assist"),
+        "modelId",
+        "reads-near",
+    );
+    assert_eq!(refused(&child).0, false);
+    let conversation = rows(
+        &bed,
+        CONVERSATION,
+        "conversationId",
+        &run_of(&bed, &run_id).conversation_id,
+    );
+    assert_eq!(text_of(&conversation[0], "localOnly").as_deref(), Some("Y"));
+}
+
+/// The services that show a conversation to its user show nothing of it to an agent elsewhere that works for them, the
+/// worker's manager above all; to the user, and to the worker itself, they do.
+#[test]
+fn its_thread_is_closed_to_its_manager() {
+    let bed = bed("thread", BINDS);
+    let _entered = bed.ctx.enter();
+    fake::script(
+        "thread-a",
+        vec![
+            calls(&[give("explore")]),
+            fake::Reply::text("Wait."),
+            fake::Reply::text("Wait."),
+        ],
+    );
+    fake::script("thread-near", vec![fake::Reply::text(&format!("It is {SECRET}."))]);
+    let run_id = start(&bed);
+    let task = put_to_user(&bed, &run_id);
+    moqui_core::user::internal_login_user(USER).unwrap();
+    let mut services = std::collections::BTreeMap::new();
+    crate::assist::audit::register(&mut services).unwrap();
+    crate::services::register(&mut services).unwrap();
+    let call_id = rows(&bed, "moqui.llm.LlmCall", "agentRunId", &task.child_run_id)
+        .first()
+        .and_then(|row| text_of(row, "callId"))
+        .unwrap();
+    bed.facade
+        .find("moqui.llm.LlmCall")
+        .unwrap()
+        .eq("callId", Value::string(&call_id))
+        .disable_authz()
+        .update_all([("responseJson".to_string(), Value::string(SECRET))])
+        .unwrap();
+    let reads = |service: &str, name: &str, id: &str| {
+        let parameters = [(name.to_string(), Value::string(id))].into_iter().collect();
+        let out = services[service](&parameters, &bed.facade).unwrap();
+        let shown = format!("{out:?}").contains(SECRET);
+        ExecutionContext::with_current(|ec| ec.message().clear_errors());
+        shown
+    };
+    let doors = || {
+        [
+            reads(
+                "moqui_llm::assist::audit::get_audit_view",
+                "conversationId",
+                &task.child_conversation_id,
+            ),
+            reads("moqui_llm::assist::audit::get_audit_view", "runId", &task.child_run_id),
+            reads("moqui_llm::services::get_agent_run_events", "runId", &task.child_run_id),
+            reads("moqui_llm::services::get_call_content", "callId", &call_id),
+        ]
+    };
+    assert_eq!(doors(), [true; 4], "its user");
+    assert_eq!(as_run(&bed, &run_id, doors), [false; 4], "its manager");
+    assert_eq!(as_run(&bed, &task.child_run_id, doors), [true; 4], "the worker");
+    assert!(as_run(&bed, &run_id, || closed(
+        &bed.facade,
+        &task.child_conversation_id
+    )));
+    // nor by the names a tool reads a file or a result by, which are its own conversation's
+    let manager = run_of(&bed, &run_id).conversation_id;
+    let image = crate::images::store::Place {
+        user_id: USER,
+        conversation_id: Some(&task.child_conversation_id),
+        run_id: None,
+    };
+    let bytes = include_bytes!("../images/probe.png");
+    let image = crate::images::store::store(bed.factory.resource(), &bed.facade, &image, "p.png", bytes).unwrap();
+    let of = |conversation: &str| {
+        crate::images::store::of_conversation(&bed.facade, USER, conversation, &image.reference()).unwrap()
+    };
+    assert!(of(&manager).is_none() && of(&task.child_conversation_id).is_some());
+    assert!(moqui_core::entity::sensitive::is_restricted_entity_or_view(
+        &bed.facade,
+        super::super::tasks::TASK
+    ));
+}
+
+/// What counts is the model as the manager is told: one whose local endpoint went down while the worker worked is elsewhere.
+#[test]
+fn a_manager_that_fell_back_elsewhere_is_elsewhere() {
+    let bed = bed(
+        "fled",
+        r#"<bind feature="assist" model="NAME-own" fallback="NAME-a"/>
+            <bind feature="explore" model="NAME-near" local-only="true"/>"#,
+    );
+    let _entered = bed.ctx.enter();
+    let mut replies = vec![calls(&[give("explore")])];
+    replies.extend(down());
+    fake::script("fled-own", replies);
+    fake::script(
+        "fled-a",
+        vec![
+            fake::Reply::text("Wait."),
+            fake::Reply::text("It is with you."),
+            fake::Reply::text("Done"),
+        ],
+    );
+    fake::script("fled-near", vec![behind("fled-1", &format!("It is {SECRET}."))]);
+    let run_id = start(&bed);
+    until(|| waits(&bed, &run_id) && asked("fled-a") == 1 && asked("fled-near") == 1);
+    fake::open_gate("fled-1");
+    let task = put_to_user(&bed, &run_id);
+    until(|| asked("fled-a") == 2 && waits(&bed, &run_id));
+    assert!(!sent_to("fled-a").contains(SECRET));
+    decide(
+        &bed.factory,
+        &task.task_id,
+        &by(USER),
+        SentAs::Send,
+        None,
+        &task.shown(),
+    )
+    .unwrap();
+    assert_eq!(ended(&bed, &run_id), RunState::Completed);
+    assert!(last_sent("fled-a").contains(SECRET));
+}
+
+/// Both on local models: the answer comes as any does, and from there on the manager's conversation goes nowhere else, also
+/// when its endpoint goes down with the answer in hand.
+#[test]
+fn a_local_manager_is_told_and_held_to_local_models_from_there() {
+    let bed = bed(
+        "both",
+        r#"<bind feature="assist" model="NAME-own" fallback="NAME-a"/>
+            <bind feature="explore" model="NAME-near" local-only="true"/>"#,
+    );
+    let _entered = bed.ctx.enter();
+    let mut replies = vec![calls(&[give("explore")]), calls(&[("task_wait", json!({}))])];
+    replies.extend(down());
+    fake::script("both-own", replies);
+    fake::script("both-near", vec![behind("both-1", &format!("It is {SECRET}."))]);
+    let run_id = start(&bed);
+    until(|| waits(&bed, &run_id) && asked("both-near") == 1);
+    // a local endpoint answers in place of the one that is down
+    fake::script("both-near", vec![fake::Reply::text("Done")]);
+    fake::open_gate("both-1");
+    assert_eq!(ended(&bed, &run_id), RunState::Completed);
+    assert_eq!(tasks_of(&bed, &run_id)[0].delivery, Some(Delivery::Delivered));
+    assert!(sent_to("both-own").contains(SECRET));
+    assert_eq!(asked("both-a"), 0, "never elsewhere");
+    let conversation = rows(
+        &bed,
+        CONVERSATION,
+        "conversationId",
+        &run_of(&bed, &run_id).conversation_id,
+    );
+    assert_eq!(text_of(&conversation[0], "localOnly").as_deref(), Some("Y"));
+}
+
+/// With nobody to ask, the manager is told that it is done and no more, and does not wait.
+#[test]
+fn with_nobody_to_ask_nothing_is_sent() {
+    let bed = bed("alone", BINDS);
+    let _entered = bed.ctx.enter();
+    set(&bed, AGENT, ("agentId", "assist"), "surfaces", "drawer,job");
+    fake::script(
+        "alone-a",
+        vec![
+            calls(&[give("explore")]),
+            calls(&[("task_wait", json!({}))]),
+            fake::Reply::text("Done"),
+        ],
+    );
+    fake::script("alone-near", vec![fake::Reply::text(&format!("It is {SECRET}."))]);
+    let request = StartRequest {
+        user_id: USER.to_string(),
+        surface: Surface::Job,
+        text: "Look into it".to_string(),
+        ..StartRequest::default()
+    };
+    let run_id = start_run(&bed.factory, &request).unwrap().run_id;
+    assert_eq!(ended(&bed, &run_id), RunState::Completed);
+    let all = sent_to("alone-a");
+    assert!(all.contains("stays with the user") && !all.contains(SECRET), "{all}");
+    assert_eq!(tasks_of(&bed, &run_id)[0].delivery, Some(Delivery::Withheld));
+}
+
+/// Two decisions at the same moment, and the manager stopped as its user decides: one is taken, and a manager that ended
+/// is sent nothing.
+#[test]
+fn decisions_at_the_same_moment_leave_one() {
+    let bed = bed("twice", BINDS);
+    let _entered = bed.ctx.enter();
+    for round in 0..10 {
+        fake::clear("twice-a");
+        fake::clear("twice-near");
+        fake::script("twice-a", vec![calls(&[give("explore")])]);
+        fake::script("twice-a", vec![fake::Reply::text("Ok."); 5]);
+        fake::script("twice-near", vec![fake::Reply::text(&format!("It is {SECRET}."))]);
+        let run_id = start(&bed);
+        let task = put_to_user(&bed, &run_id);
+        let stops = round % 2 == 1;
+        let together = Arc::new(Barrier::new(3));
+        let decided: Vec<bool> = std::thread::scope(|scope| {
+            let threads: Vec<_> = [SentAs::Send, SentAs::Done]
+                .into_iter()
+                .map(|sent| {
+                    let (factory, task, together) = (&bed.factory, &task, Arc::clone(&together));
+                    scope.spawn(move || {
+                        let context = factory.new_context();
+                        let _entered = context.enter();
+                        together.wait();
+                        decide(factory, &task.task_id, &by(USER), sent, None, &task.shown()).is_ok()
+                    })
+                })
+                .collect();
+            together.wait();
+            if stops {
+                cancel_run(&bed.factory, &run_id, None).unwrap();
+            }
+            threads.into_iter().map(|thread| thread.join().unwrap()).collect()
+        });
+        let taken = decided.iter().filter(|decided| **decided).count();
+        let state = ended(&bed, &run_id);
+        if stops {
+            assert!(taken <= 1 && state.is_terminal(), "round {round}");
+        } else {
+            assert_eq!((taken, state), (1, RunState::Completed), "round {round}");
+            assert_eq!(last_sent("twice-a").contains(SECRET), decided[0], "round {round}");
+        }
+        let runs = rows(&bed, RUN, "parentRunId", &run_id);
+        assert!(runs.iter().all(|row| text_of(row, "endedDate").is_some()));
+    }
+}

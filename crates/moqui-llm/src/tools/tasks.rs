@@ -63,14 +63,36 @@ pub(crate) fn workers_of(facade: &EntityFacade, agent: &AgentDef) -> Vec<AgentDe
     out
 }
 
-/// The tools of a run of `agent` that say what is its own: `delegate_task` with the agents it may name.
-pub(crate) fn of_agent(facade: &EntityFacade, agent: &AgentDef) -> Vec<Arc<dyn AgentTool>> {
+/// The tools of a run of `agent` that say what is its own: `delegate_task` with the agents it may name, and which of them
+/// keep to local models where the run itself does not (`keeps_local`).
+pub(crate) fn of_agent(facade: &EntityFacade, agent: &AgentDef, keeps_local: bool) -> Vec<Arc<dyn AgentTool>> {
     let workers = workers_of(facade, agent);
     if workers.is_empty() {
         return Vec::new();
     }
+    let registry = ExecutionContext::with_current(|ec| crate::facade(ec.factory()).registry(facade));
+    let walled = |worker: &AgentDef| {
+        let feature = crate::run::model::worker_feature(worker);
+        !keeps_local
+            && registry
+                .as_ref()
+                .is_some_and(|registry| registry.local_only(Some(feature), worker.local_only))
+    };
+    let workers: Vec<(AgentDef, bool)> = workers
+        .into_iter()
+        .map(|worker| {
+            let walled = walled(&worker);
+            (worker, walled)
+        })
+        .collect();
     vec![Arc::new(DelegateTask::naming(&workers))]
 }
+
+/// How a manager elsewhere works with a worker that keeps to local models ([`crate::run::wall`]).
+const WALLED: &str = "\nOne that keeps to local models reads what must not reach yours. You are told when it ended; the user \
+reads its answer, and you get of it what they send on. So ask for a small answer in a fixed form that a person can judge \
+at a glance: a number, a yes or no, a list of three. What the user wants to read themselves need not pass by you: say so \
+in the task, and tell them it is on the task's card. Such a worker only reads, and changes nothing.";
 
 fn spec(name: &str, description: &str, parameters: Json, class: Classification) -> ToolSpec {
     ToolSpec::new(name, description, parameters, class).needs(&[caps::WORKERS])
@@ -118,7 +140,7 @@ fn refused_in_plan(ctx: &TurnContext<'_>, facade: &EntityFacade, worker_id: &str
 pub struct DelegateTask(ToolSpec);
 
 impl DelegateTask {
-    fn naming(workers: &[AgentDef]) -> Self {
+    fn naming(workers: &[(AgentDef, bool)]) -> Self {
         let mut about = String::from(
             "Give a task to another agent, a worker, which works on it alone while you go on. Answers at once with the \
              task's id; what the worker finds comes to you by itself when it ends. Give several in one reply to have them \
@@ -128,7 +150,7 @@ impl DelegateTask {
         if !workers.is_empty() {
             about.push_str("\nThe agents:");
         }
-        for worker in workers {
+        for (worker, walled) in workers {
             let says = worker.row.as_ref().and_then(|row| text_of(row, "description"));
             let name = if worker.name.is_empty() {
                 &worker.agent_id
@@ -141,6 +163,12 @@ impl DelegateTask {
                 worker.agent_id,
                 crate::prompt::one_line(&says, 300)
             ));
+            if *walled {
+                about.push_str(" (keeps to local models)");
+            }
+        }
+        if workers.iter().any(|(_, walled)| *walled) {
+            about.push_str(WALLED);
         }
         let mut spec = spec(
             "delegate_task",
