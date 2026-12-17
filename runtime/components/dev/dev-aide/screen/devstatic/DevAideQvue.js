@@ -230,7 +230,7 @@
         },
         beforeUnmount() { clearTimeout(this.renderTimer); root.removeEventListener("resize", this.onScroll); if (this.offSaved) this.offSaved(); },
         methods: {
-            t(text) { return moqui.l10n && moqui.l10n.localize ? moqui.l10n.localize(text) : text; },
+            t(text) { return moqui.t(text); },
             load() {
                 // the sibling XML as a companion buffer of this tab, so its unsaved text renders and Save writes it
                 if (this.ctx.companion) this.ctx.companion(this.ctx.rootId, this.xmlPath).then((buffer) => { this.xml = buffer; }, () => {});

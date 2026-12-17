@@ -23,7 +23,7 @@
     "use strict"
 
     const moqui = root.moqui
-    const t = (text) => (moqui.l10n && moqui.l10n.localize ? moqui.l10n.localize(text) : text)
+    const t = (text) => moqui.t(text)
     const RECENT_MAX = 24
     const SEARCH_MAX = 160
     const ICONS = {

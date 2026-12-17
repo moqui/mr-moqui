@@ -478,8 +478,9 @@ fn universal_search_results() {
         5.0,
         "three orders and two invoices for the fixture customers: {titles:?}"
     );
+    // no result links to the raw entity editor (Big-Reviews1 6.1): the apps link each hit to its record's screen
     for result in list(out.get("results")) {
-        assert!(text(result.get("url")).contains("AutoEditMaster"), "{result:?}");
+        assert!(!text(result.get("url")).contains("AutoEditMaster"), "{result:?}");
     }
     let suggest = call(
         "mantle.search.UniversalSearchServices.search#Universal",

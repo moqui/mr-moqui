@@ -408,7 +408,7 @@ const roomImageOf = (room) => {
     const photo = room && room.phonePhoto ? String(room.phonePhoto) : '';
     return /^data:image\/(png|jpe?g|gif|webp);base64,/i.test(photo) ? photo : '';
 };
-const t = (text) => (moqui.l10n && moqui.l10n.localize ? moqui.l10n.localize(text) : text);
+const t = (text) => moqui.t(text);
 const DAY = 86400000;
 const GROUP_MILLIS = 5 * 60000;
 // in bubbles, a time line between two messages an hour or more apart

@@ -16,7 +16,8 @@
 //! Unix socket, no TLS) cannot show: a query, a statement timeout that fires, and a cancel sent over its own TLS
 //! connection. Ignored unless `PG_EXTERNAL_URL` names the server (`postgresql://host:port/database?sslmode=...` and
 //! `&sslrootcert=...`), with `PG_EXTERNAL_USER` and `PG_EXTERNAL_PASSWORD`. The embedded cluster tests in
-//! `db/embedded.rs` cover a session the server ends mid-transaction, mid-pipeline and mid-stream.
+//! `crates/moqui-drivers/src/embedded/cluster/tests.rs` cover a session the server ends mid-transaction, mid-pipeline
+//! and mid-stream.
 
 #![cfg(feature = "postgres")]
 

@@ -16,7 +16,7 @@
     const moqui = root.moqui;
     const qvt = { components: {}, config: null };
     moqui.qvt = qvt;
-    const locText = (text) => (moqui.l10n && moqui.l10n.localize ? moqui.l10n.localize(text) : text);
+    const locText = (text) => moqui.t(text);
 
     const markRaw = (obj) => (root.Vue && root.Vue.markRaw ? root.Vue.markRaw(obj) : obj);
     const component = (name, definition) => { qvt.components[name] = definition; return definition; };
@@ -2358,7 +2358,7 @@
                 '</q-card>' +
             '</q-dialog>',
         methods: {
-            t(text) { return moqui.l10n && moqui.l10n.localize ? moqui.l10n.localize(text) : text; },
+            t(text) { return moqui.t(text); },
             // one of the page's modal dialogs for Assist (moqui.assist.pageModal), once while shown
             count(open) {
                 if (open === this.counted || this.id === "m-keys-help") return;
@@ -3581,7 +3581,7 @@
                 '</div>' +
             '</m-form>',
         methods: {
-            t(text) { return moqui.l10n && moqui.l10n.localize ? moqui.l10n.localize(text) : text; },
+            t(text) { return moqui.t(text); },
             focusField(fieldId, action, fallbackAction) {
                 this.$nextTick(() => {
                     const row = Array.from(this.$el.querySelectorAll("[data-column-field]"))
@@ -4336,7 +4336,7 @@
             } else { this.curOptions = list; this.allOptions = list; }
         } },
         methods: {
-            t(text) { return moqui.l10n && moqui.l10n.localize ? moqui.l10n.localize(text) : text; },
+            t(text) { return moqui.t(text); },
             hasValue(value) { return Array.isArray(value) ? value.length > 0 : value !== null && value !== undefined && value !== ""; },
             handleInput(value) {
                 if (this.onSelectGoTo && this.onSelectGoTo.length) {
@@ -4602,7 +4602,7 @@
             }
         },
         methods: {
-            L(text) { return moqui.l10n ? moqui.l10n.localize(text) : text; },
+            L(text) { return moqui.t(text); },
             matchText(match) { return qvt.scanMatchText(match); },
             onInput(value) {
                 this.text = value === null || value === undefined ? "" : String(value);
@@ -5700,7 +5700,7 @@
             canEdit(value) { if (this.editor) this.editor.setEditable(value); }
         },
         methods: {
-            t(text) { return moqui.l10n && moqui.l10n.localize ? moqui.l10n.localize(text) : text; },
+            t(text) { return moqui.t(text); },
             start() {
                 const T = root.Tiptap;
                 if (this.editor) { this.editor.destroy(); this.editor = null; }
@@ -6481,7 +6481,7 @@
             }
         },
         methods: {
-            t(text) { return moqui.l10n && moqui.l10n.localize ? moqui.l10n.localize(text) : text; },
+            t(text) { return moqui.t(text); },
             setStatus(status) {
                 this.status = status;
                 this.$emit("status", status);
@@ -6655,7 +6655,7 @@
 
     /* ========== wizard and stack panels, and the split container ========== */
 
-    const localized = (text) => (moqui.l10n && moqui.l10n.localize ? moqui.l10n.localize(text) : text);
+    const localized = (text) => moqui.t(text);
     const fieldControlLabel = (text, label, name) => localized(text).replace("{field}", () => label || name || localized("field"));
 
     // The URL of a step: its path with the current parameters, then its own, then those the step's answer gave (screenParameters),
@@ -7340,7 +7340,7 @@
     // m-list-views draws them. Times are wall clock in the user's time zone as UTC day numbers and minutes, so the browser's own zone
     // never counts: a row's time stamp (epoch millis) is read in the zone, and a moved one is posted back as epoch millis.
     const lvText = (value) => (value === null || value === undefined ? "" : String(value));
-    const lvLocalize = (text) => (moqui.l10n && moqui.l10n.localize ? moqui.l10n.localize(text) : text);
+    const lvLocalize = (text) => moqui.t(text);
     const LV_DAY_MS = 86400000;
     const LV_PALETTE = ["primary", "secondary", "accent", "info", "positive", "warning", "negative"];
     const lvFormatters = {};
@@ -10434,7 +10434,7 @@
             if (this.timers) this.timers.forEach((timer) => root.clearTimeout(timer));
         },
         methods: {
-            t(text) { return moqui.l10n && moqui.l10n.localize ? moqui.l10n.localize(text) : text; },
+            t(text) { return moqui.t(text); },
             render() {
                 const count = ++this.renderCount;
                 const hv = moqui.htmlView;
@@ -11451,8 +11451,7 @@
                     settled();
                     // the server out of reach (the desktop app offline): said once while the palette is open, no error each time
                     if (moqui.unreachable && moqui.unreachable(err)) {
-                        if (!this.offlineSaid) moqui.notifyMessages([{ type: "info", message: moqui.l10n && moqui.l10n.localize
-                            ? moqui.l10n.localize("Searching needs a connection to the server: screens and actions are still found") : "Searching needs a connection to the server: screens and actions are still found" }]);
+                        if (!this.offlineSaid) moqui.notifyMessages([{ type: "info", message: moqui.t("Searching needs a connection to the server: screens and actions are still found") }]);
                         this.offlineSaid = true;
                         return;
                     }
@@ -12063,7 +12062,7 @@
     });
 
     // The text of the suite shell when the page's labels (qapps.xml, localized there) do not have it.
-    qvt.shellLabels = { terminal: "Terminal UI", menu: "Menu", applications: "Applications", allApplications: "All applications", search: "Search", quickCreate: "Create",
+    qvt.shellLabels = { terminal: "Terminal UI", menu: "Menu", applications: "Applications", allApplications: "All applications", search: "Search", quickCreate: "Create", paletteCreate: "Create: {label}",
         quickCreateFirst: "Create in this app", today: "Today", chat: "Chat", mail: "Mail", messages: "Messages", notifications: "Notifications", dialer: "Dialer", trayNotifications: "Alerts", trayDialer: "Call", missedCalls: "Missed calls", close: "Close", closeTray: "Close tray", undockTab: "Undock this tab", openInWindow: "Open in a window",
         closeTopmost: "Close the dialog, menu or panel", keyboardShortcuts: "Keyboard shortcuts", keysEverywhere: "Everywhere", keysScreen: "This screen", recent: "Recent",
         keysList: "A list row", listMove: "Move to the row before or after", listEnds: "Go to the first or last row", listOpen: "Open the row", listEdit: "Edit the row",
@@ -13211,6 +13210,17 @@
                     seen[action.url] = true;
                     out.push({ title: action.label, subtitle: app.title, icon: action.icon || "sym_o_bolt", url: action.url });
                 }));
+                // the + menu's kinds too, as Create: <label> (Big-Reviews1 6.3, A1-2): those the + menu offers (a kind that needs a
+                // record only with one, a condition-service's kind only where the shell data kept it), each opening its quick-create
+                // dialog; a kind whose screen a palette-action already names is left to that action
+                const titles = {};
+                this.shellApps.forEach((app) => { titles[app.name] = app.title; });
+                this.quickCreateItems.forEach((item) => {
+                    if (seen[item.url]) return;
+                    seen[item.url] = true;
+                    out.push({ title: this.labels.paletteCreate.replace("{label}", item.label || ""), subtitle: titles[item.app] || item.app,
+                        icon: item.icon || "sym_o_add", run: () => this.openQuickCreate(item) });
+                });
                 if (this.canFloatScreen)
                     out.push({ title: this.labels.openInWindow, subtitle: this.headerTitle || "", icon: "sym_o_open_in_new", run: () => this.openScreenWindow() });
                 return out.concat(palette.clientActions());
@@ -13377,7 +13387,7 @@
 
     // QZ Tray printing, when the user turned it on: qz-tray.js and the print component are loaded now and not before.
     qvt.rootMethods = {
-        t(text) { return moqui.l10n && moqui.l10n.localize ? moqui.l10n.localize(text) : text; },
+        t(text) { return moqui.t(text); },
         loadQz() {
             Promise.all([moqui.loadScript("/libs/qz-tray/qz-tray.js", null, () => !!root.qz), moqui.loadScript("/js/MoquiQzComponent.js")]).then(() => {
                 if (moqui.qzComponent) this.qzVue = markRaw(moqui.qzComponent);

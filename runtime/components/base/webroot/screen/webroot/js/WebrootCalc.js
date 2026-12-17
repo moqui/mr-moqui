@@ -42,7 +42,7 @@
     "use strict";
 
     const moqui = root.moqui || (root.moqui = {});
-    const L = (text) => (moqui.l10n && moqui.l10n.localize ? moqui.l10n.localize(text) : text);
+    const L = (text) => moqui.t(text);
     const calc = moqui.calc = moqui.calc || {};
 
     /** How many rows beyond the ones in view are asked for, each way. */

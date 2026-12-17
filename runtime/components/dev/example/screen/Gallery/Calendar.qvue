@@ -139,7 +139,7 @@ module.exports = {
         }
     },
     methods: {
-        t(text) { return moqui.l10n && moqui.l10n.localize ? moqui.l10n.localize(text) : text; },
+        t(text) { return moqui.t(text); },
         pad(n) { return String(n).padStart(2, '0'); },
         dateText(d) { return d.getFullYear() + '-' + this.pad(d.getMonth() + 1) + '-' + this.pad(d.getDate()); },
         colorClass(kind) {

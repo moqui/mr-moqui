@@ -571,7 +571,7 @@
         beforeUnmount() { if (this.offSaved) this.offSaved(); },
         watch: { outline() { if (!this.name) this.pick(); } },
         methods: {
-            t(text) { return moqui.l10n && moqui.l10n.localize ? moqui.l10n.localize(text) : text; },
+            t(text) { return moqui.t(text); },
             prefixOf() {
                 const path = String(this.tab.path || "").replace(/\\/g, "/");
                 const at = path.indexOf("service/");
@@ -956,7 +956,7 @@
                     this.conditionResult = { holds: answer.holds, result: answer.result || {} };
                 }, (error) => { this.conditionResult = null; this.ctx.fail(error); });
             },
-            t(text) { return moqui.l10n && moqui.l10n.localize ? moqui.l10n.localize(text) : text; },
+            t(text) { return moqui.t(text); },
             updateLabel(update) { return ops.updateLabel(update); },
             // a gitECA rule against a push of the push log (10): the repositories its pattern takes, a change, then the
             // contexts the rule's event had from it, one of which becomes the Try's context

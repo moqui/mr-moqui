@@ -266,11 +266,14 @@ pub fn model_xlsx(model: &Model<'_>) -> Result<Vec<u8>, Error> {
 ///
 /// # Errors
 ///
-/// Returns the reader's error, or an error for a file whose parts expand past
-/// [`crate::service::spreadsheet::MAX_EXPANDED_BYTES`].
+/// Returns the reader's error, or the refusal of [`crate::service::spreadsheet::check_book`]: a file whose parts expand
+/// past [`crate::service::spreadsheet::MAX_EXPANDED_BYTES`], do not read, or hold more styles or shared strings than its
+/// caps; or of [`crate::service::spreadsheet::book_slot`] when the server is reading as many books as it reads at once.
 pub fn open_xlsx(bytes: &[u8], name: &str) -> Result<Model<'static>, Error> {
-    // the engine's reader builds each part's XML tree in memory with no bound of its own (SEC-TLS-114)
-    crate::service::spreadsheet::check_expanded_size(bytes, crate::service::spreadsheet::MAX_EXPANDED_BYTES)
+    // the engine's reader builds each part's XML tree in memory with no bound of its own (SEC-TLS-114), and makes a
+    // style of each one the part lists
+    let _slot = crate::service::spreadsheet::book_slot().map_err(|err| Error::new(err.to_string()))?;
+    crate::service::spreadsheet::check_book(bytes, crate::service::spreadsheet::MAX_SHEET_CELLS)
         .map_err(|err| Error::new(err.to_string()))?;
     let workbook = ironcalc::import::load_from_xlsx_bytes(bytes, name, "en", "UTC")
         .map_err(|err| Error::new(format!("Error reading xlsx: {err}")))?;
