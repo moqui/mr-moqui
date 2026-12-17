@@ -4302,7 +4302,7 @@
     // The form defaults Big-Reviews1 4.3 and 4.4 change are in force: a copy of moqui_lib::form_defaults::FORM_DEFAULTS_V2,
     // which a moqui-core test holds this to. With them a server search starts at no letters (serverMinLength) and its
     // answer chooses nothing on its own (checkCurrentValue).
-    qvt.formDefaultsV2 = false;
+    qvt.formDefaultsV2 = true;
 
     component("m-drop-down", {
         name: "mDropDown",

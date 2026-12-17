@@ -18,15 +18,15 @@
 //! `moqui lint --report-defaults`) from here, and the browser's m-drop-down takes [`FORM_DEFAULTS_V2`] for what opening a
 //! server search chooses (4.4).
 //!
-//! [`FORM_DEFAULTS_V2`] says which answers are in force. It stays false until the sweep that writes the old value on the
-//! sites that must keep it turns it over, so no screen changes before then ("How a default is changed safely",
-//! plans/Big-Reviews1.md 4.3).
+//! [`FORM_DEFAULTS_V2`] says which answers are in force: the new ones, since the sweep that wrote the old value on the
+//! sites that must keep it ("How a default is changed safely", plans/Big-Reviews1.md 4.3). `mr-xml-form.xsd` documents
+//! each rule, and plans/Parity-Diffs.md each difference from Moqui Java.
 
 use crate::node::MNode;
 
 /// The new answers are in force. The browser client keeps a copy (`formDefaultsV2` in WebrootVue.qvt.js) that a
 /// moqui-core test holds to this one.
-pub const FORM_DEFAULTS_V2: bool = false;
+pub const FORM_DEFAULTS_V2: bool = true;
 
 /// A boolean attribute as every renderer reads one (ScreenSupport's `attrFlag`): unset or empty is `default`; with
 /// default false only `true` holds, with default true anything but `false`.
