@@ -513,7 +513,7 @@ fn the_classifier_is_shown_no_text_from_outside_and_none_of_the_agents_own() {
     let mut worker = run::load_run(&bed.facade, &started.run_id).unwrap().unwrap();
     worker.parent_run_id = Some(std::mem::replace(&mut worker.run_id, "worker".to_string()));
     worker.conversation_id = "another".to_string();
-    let heard = auto::shown::messages(&bed.facade, &worker, &[]).unwrap();
+    let heard = auto::shown::messages(&bed.facade, &worker, &[], &[]).unwrap();
     assert!(json!(heard).to_string().contains("Rename the office"), "{heard:?}");
     // a message a button made, whose text is the agent's
     fake::script(&bed.endpoint, vec![fake::Reply::text("Yes.")]);
@@ -880,7 +880,7 @@ fn an_answer_and_a_rejection_are_the_users_words() {
         ("decisionDate", at(run::now_millis())),
     ];
     put(&bed, APPROVAL, rejected);
-    let heard = auto::shown::messages(&bed.facade, &run, &[]).unwrap();
+    let heard = auto::shown::messages(&bed.facade, &run, &[], &[]).unwrap();
     let answer = heard.iter().find(|one| one.get("answer").is_some()).unwrap();
     assert_eq!(
         answer["answer"],
@@ -915,7 +915,7 @@ fn an_answer_and_a_rejection_are_the_users_words() {
         ];
         put(&bed, run::MESSAGE, message);
     }
-    let heard = auto::shown::messages(&bed.facade, &run, &[]).unwrap();
+    let heard = auto::shown::messages(&bed.facade, &run, &[], &[]).unwrap();
     assert_eq!(heard[0]["note"], "6 older messages are not shown", "{}", heard[0]);
 }
 
@@ -1146,6 +1146,13 @@ fn the_always_ask_list_knows_what_it_names_by_any_name() {
         "update#enums",
         json!({"enumId": "x", "entityName": "enums", "label": "users"})
     ));
+    // the work of users in a file of setup
+    let seed = |rows: &str| format!("<entity-facade-xml type=\"seed\">{rows}</entity-facade-xml>");
+    let added = |rows: &str| auto::rows_added("a/data/A.xml", &seed(""), &seed(rows)).1;
+    assert!(added(r#"<moqui.chat.ChatPerson chatPersonId="1"/>"#)
+        .unwrap()
+        .contains("which is no setup"));
+    assert_eq!(added(r#"<enums enumId="E1"/>"#), None);
 }
 
 /// A file is what a link on the way to it leads to, for a change of it and for a line of the terminal.

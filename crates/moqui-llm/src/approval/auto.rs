@@ -22,7 +22,9 @@
 //! forms of a command line that do the same ([`line`]). A command line can hide what it does, so
 //! those are only the plain forms, and the classifier has the same list as its own rule to answer ask.
 
-use moqui_core::entity::load_feed::data_rows;
+use std::collections::{BTreeMap, BTreeSet};
+
+use moqui_core::entity::load_feed::{data_rows, DataRow};
 use moqui_core::entity::EntityFacade;
 use serde_json::{json, Value as Json};
 
@@ -375,6 +377,68 @@ fn loads(facade: Option<&EntityFacade>, name: &str, text: &str, data: bool) -> O
             .map(|unknown| format!("has rows of {unknown}, which this server does not know"))
     })
 }
+
+/// What a change of the data file `name` from `before` to `after` adds, for the facts of the act and for why it asks: the rows of a
+/// type that a production load takes ([`LOADED_IN_PRODUCTION`]) that are examples, by the word demo in them, or the records
+/// of users' work (an entity whose use is transactional) and no setup.
+#[must_use]
+pub fn rows_added(name: &str, before: &str, after: &str) -> (Option<Json>, Option<String>) {
+    let facade = facade();
+    let read = |text: &str| data_rows(facade.as_ref(), name, text).unwrap_or_default();
+    let mut had = read(before);
+    let added: Vec<DataRow> = read(after)
+        .into_iter()
+        .filter(|row| match had.iter().position(|one| one == row) {
+            Some(at) => {
+                had.swap_remove(at);
+                false
+            }
+            None => true,
+        })
+        .collect();
+    let mut names: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    let mut asks = None;
+    for row in &added {
+        let mut words = row.text.split_whitespace();
+        let key = words.next().and_then(|key| key.strip_prefix('<')).unwrap_or_default();
+        let entity = if words.next() == Some("is") { words.next() } else { None }.unwrap_or(key);
+        let kind = row.file_type.clone().unwrap_or_default();
+        if LOADED_IN_PRODUCTION.contains(&kind.as_str()) {
+            let work = || {
+                let of = facade.as_ref()?;
+                of.with_model(|model| {
+                    model
+                        .entity(entity)
+                        .ok()
+                        .map(|entity| entity.entity_use == "transactional")
+                })
+            };
+            let demo = row.text.to_ascii_lowercase().contains("demo");
+            if demo || work() == Some(true) {
+                let what = if demo {
+                    "demo rows".to_string()
+                } else {
+                    format!("rows of {entity}, which is no setup,")
+                };
+                asks.get_or_insert_with(|| {
+                    format!("it puts {what} in {name}, of the type {kind}, which a production load takes")
+                });
+            }
+        }
+        names.entry(kind).or_default().insert(entity.to_string());
+    }
+    let facts: Vec<Json> = names
+        .into_iter()
+        .map(|(kind, entities)| {
+            let production = LOADED_IN_PRODUCTION.contains(&kind.as_str());
+            json!({"rowsAddedOf": entities, "type": kind, "loadedInProduction": production})
+        })
+        .collect();
+    ((!facts.is_empty()).then_some(Json::Array(facts)), asks)
+}
+
+/// The types of data that a load with the production conf takes.
+const LOADED_IN_PRODUCTION: &[&str] = &["seed", "seed-initial", "install"];
 
 /// The entities and services this server knows; none in a test with no database.
 fn facade() -> Option<EntityFacade> {

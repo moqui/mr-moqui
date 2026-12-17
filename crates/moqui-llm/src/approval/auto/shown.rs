@@ -288,6 +288,8 @@ pub(crate) struct Earlier {
     /// It ran: no approval of it was refused.
     pub ran: bool,
     pub decided: String,
+    /// When it began, for what the user said before it and after.
+    pub at: i64,
 }
 
 impl Earlier {
@@ -361,6 +363,7 @@ pub(crate) fn earlier_calls(
                 args = json_of(approval);
             }
             Earlier {
+                at: row.get("startedDate").and_then(millis_of).unwrap_or(0),
                 tool,
                 args,
                 ran: approval.is_none_or(|approval| {
@@ -534,8 +537,26 @@ pub fn replaced(before: &str, after: &str, in_arguments: bool) -> Option<Json> {
 }
 
 /// The earlier calls shown, the newest of those that fit.
+///
+/// Each has its number `n`, by which a message says when it was said ([`said_before`]).
 pub(crate) fn calls_shown(calls: &[Earlier], redact_keys: &[String]) -> Vec<Json> {
-    newest(calls.iter().map(|call| call.json(redact_keys)).collect(), CALLS_CHARS)
+    let numbered = calls.iter().enumerate().map(|(at, call)| {
+        let mut shown = json!({"n": at + 1});
+        if let (Some(shown), Json::Object(call)) = (shown.as_object_mut(), call.json(redact_keys)) {
+            shown.extend(call);
+        }
+        shown
+    });
+    newest(numbered.collect(), CALLS_CHARS)
+}
+
+/// `shown`, what the user said at `at`, with the number of the first of `calls` that came after it: what they allowed was said of what
+/// was there then. With none it is their word after all of them.
+pub(crate) fn said_before(mut shown: Json, at: i64, calls: &[Earlier]) -> Json {
+    if let Some(next) = calls.iter().position(|call| call.at > at) {
+        shown["beforeCall"] = json!(next + 1);
+    }
+    shown
 }
 
 /// The user's own messages in the conversation of `run` (of the run that called it, for a worker's), oldest first, with
@@ -545,7 +566,14 @@ pub(crate) fn calls_shown(calls: &[Earlier], redact_keys: &[String]) -> Vec<Json
 /// # Errors
 ///
 /// Returns an error when the rows cannot be read.
-pub(crate) fn messages(facade: &EntityFacade, run: &RunRow, redact_keys: &[String]) -> Result<Vec<Json>, Error> {
+pub(crate) fn messages(
+    facade: &EntityFacade,
+    run: &RunRow,
+    calls: &[Earlier],
+    redact_keys: &[String],
+) -> Result<Vec<Json>, Error> {
+    // a worker's calls are not those its manager's user spoke between
+    let calls = if run.parent_run_id.is_some() { &[] } else { calls };
     let run = match &run.parent_run_id {
         Some(parent) => &crate::run::load_run(facade, parent)?
             .ok_or_else(|| Error::new("the run that called this one is gone, so its user's words are not known"))?,
@@ -667,7 +695,7 @@ pub(crate) fn messages(facade: &EntityFacade, run: &RunRow, redact_keys: &[Strin
     let unread = usize::try_from(there)
         .unwrap_or(0)
         .saturating_sub(messages.values().len());
-    let found: Vec<Json> = found.into_iter().map(|(_, one)| one).collect();
+    let found: Vec<Json> = found.into_iter().map(|(at, one)| said_before(one, at, calls)).collect();
     Ok(messages_shown(&found, unread, redact_keys))
 }
 

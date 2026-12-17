@@ -584,6 +584,7 @@ pub(super) fn offer(
             auto::file_asks(&real, &texts)
                 .or_else(|| auto::file_asks(&file.named.relative, &texts))
                 .or_else(|| auto::file_asks(&file.named.shown, &texts))
+                .or_else(|| auto::rows_added(&file.named.shown, before, &file.new_text).1)
         }),
         facts: if mode::judging(ctx) && place != ActPlace::Worktree {
             json!({"files": prepared.iter().map(|file| fact_of(context, file)).collect::<Vec<_>>(),
@@ -638,6 +639,10 @@ fn fact_of(context: &Context, file: &Prepared<'_>) -> Json {
         .and_then(|before| auto::shown::replaced(before, &file.new_text, file.by_edits))
     {
         fact["replaces"] = told;
+    }
+    let before = file.current.as_deref().unwrap_or_default();
+    if let Some(data) = auto::rows_added(&file.named.shown, before, &file.new_text).0 {
+        fact["data"] = data;
     }
     fact
 }

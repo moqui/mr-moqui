@@ -176,12 +176,12 @@ fn classify(
         tracing::error!("{error}");
         "its policy is not there".to_string()
     })?;
+    let calls = quietly(|| shown::earlier_calls(facade, &run, &ctx.call.tool_call_id, &[], shown::CALLS));
+    let calls = calls.map_err(unread)?;
     let shown = Shown {
         place: shown::place(ctx, conf.auto_approve.environment.as_deref()),
-        messages: quietly(|| shown::messages(facade, &run, keys)).map_err(unread)?,
-        calls: quietly(|| shown::earlier_calls(facade, &run, &ctx.call.tool_call_id, &[], shown::CALLS))
-            .map(|calls| shown::calls_shown(&calls, keys))
-            .map_err(unread)?,
+        messages: quietly(|| shown::messages(facade, &run, &calls, keys)).map_err(unread)?,
+        calls: shown::calls_shown(&calls, keys),
         action: shown::action(&tool, request, keys),
     };
     let Some(mut asked) = shown.request(&policy, reasoning) else {
