@@ -35,7 +35,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use moqui_core::context::{Error, ExecutionContextFactory};
 use moqui_core::entity::fence;
 use moqui_core::workbook::ironcalc::base::expressions::types::Area;
-use moqui_core::workbook::ironcalc::base::{Model, UserModel};
+use moqui_core::workbook::ironcalc::base::types::CellType;
+use moqui_core::workbook::ironcalc::base::{EvaluationLimits, Model, UserModel};
 use moqui_core::workbook::parse_area;
 use moqui_lib::sync::lock;
 use serde_json::{json, Value as Json};
@@ -48,13 +49,18 @@ use crate::structured;
 mod displace;
 #[path = "room_formats.rs"]
 mod formats;
+#[path = "room_places.rs"]
+mod places;
 #[path = "room_rules.rs"]
 mod rules;
 #[path = "room_takeback.rs"]
 mod takeback;
+#[path = "room_try.rs"]
+mod trying;
 pub use formats::{hex_color, MAX_SHEET_MERGES, MAX_VIEW_MERGES};
 pub use rules::{range_cells, MAX_SHEET_RULES, MAX_WORKBOOK_RULES};
 pub use takeback::{check_unmoved, Back};
+pub use trying::Tried;
 
 /// A room not used for this long is dropped.
 pub const IDLE: Duration = Duration::from_secs(20 * 60);
@@ -71,6 +77,13 @@ pub const MAX_EDIT_CELLS: i64 = 100_000;
 /// The most cells one call's edits change in all ([`Room::apply_ops`]): each edit is held to [`MAX_EDIT_CELLS`], and a
 /// call of many is held to this, with the room locked for its whole run (SEC-TLS-93).
 pub const MAX_CALL_CELLS: i64 = 2 * MAX_EDIT_CELLS;
+/// The most cells an agent's edit changes in all, tried on a copy first ([`Room::trial`]).
+pub const MAX_TRIED_CELLS: i64 = 50_000;
+/// How long the workbook may take to calculate with an agent's edit; its own formulas count too.
+const TRIED_TIME: Duration = Duration::from_secs(2);
+/// The bytes of text its formulas may come to, and the cells one of them may hold as an array: two whole columns.
+const TRIED_TEXT: usize = 64 * 1024 * 1024;
+const TRIED_ELEMENTS: usize = 2 * 1_048_576;
 /// How long a member's scope, found the room's, is taken as it was before it is read again (service.rs `room_of`).
 pub const SCOPE_RECHECK: Duration = Duration::from_secs(60);
 /// The rows and columns of a sheet, as the engine has them.
@@ -247,6 +260,8 @@ pub struct Room {
     skipped: BTreeMap<i64, Vec<usize>>,
     /// A copy to try edits on ([`Room::trial`]), which nobody has open.
     tried: bool,
+    /// The copy's last evaluation took more than one may, and its values are none.
+    gave_up: bool,
 }
 
 /// What a room is opened with.
@@ -321,51 +336,58 @@ impl Room {
             steps_skipped: 0,
             skipped: BTreeMap::new(),
             tried: false,
+            gave_up: false,
         };
         room.assign_rule_ids();
         room.timed(took);
         Ok(room)
     }
 
-    /// A copy of the open workbook to try edits on ([`Room::edit`]): what a preview says of an edit comes from one, and
-    /// the room that people have open stays as it is. Its edits are no change of an open document.
-    ///
-    /// # Errors
-    ///
-    /// Returns the engine's error.
-    pub fn trial(&self) -> Result<Self, Error> {
-        let mut copy = Self {
-            id: self.id.clone(),
-            shared: false,
-            members: Arc::default(),
-            profile_id: self.profile_id.clone(),
-            definition_id: self.definition_id.clone(),
-            version: self.version,
-            title: self.title.clone(),
-            data_sheets: self.data_sheets.clone(),
-            charts: self.charts.clone(),
-            data_rows: self.data_rows.clone(),
-            truncated: self.truncated.clone(),
-            evaluate_ms: self.evaluate_ms,
-            evaluations: 0,
-            seq: self.seq,
-            inverses: BTreeMap::new(),
-            own_log: Vec::new(),
-            model: user_model(fill::open_stored(&self.model.to_bytes())?),
-            filled_at: self.filled_at,
-            changed: None,
-            values_only: true,
-            rule_ids: Vec::new(),
-            next_rule_id: 0,
-            rules_passed: 0,
-            rule_restore: Vec::new(),
-            rule_edits: HashMap::new(),
-            steps_skipped: 0,
-            skipped: BTreeMap::new(),
-            tried: true,
-        };
-        copy.assign_rule_ids();
-        Ok(copy)
+    /// A copy of the open workbook to try an agent's edits on ([`Room::edit`]): what a preview says of an edit comes from
+    /// one, and the room that people have open stays as it is. Its edits are no change of an open document, and are held
+    /// to the cells, the time and the memory that an agent's may take ([`MAX_TRIED_CELLS`]). What is answered makes the
+    /// copy, with the room let go.
+    pub fn trial(&self) -> impl FnOnce() -> Result<Self, Error> {
+        let bytes = self.model.to_bytes();
+        let (id, profile_id, definition_id) = (self.id.clone(), self.profile_id.clone(), self.definition_id.clone());
+        let (title, data_sheets, charts) = (self.title.clone(), self.data_sheets.clone(), self.charts.clone());
+        let (data_rows, truncated) = (self.data_rows.clone(), self.truncated.clone());
+        let (version, seq, filled_at, evaluate_ms) = (self.version, self.seq, self.filled_at, self.evaluate_ms);
+        move || {
+            let mut copy = Self {
+                id,
+                shared: false,
+                members: Arc::default(),
+                profile_id,
+                definition_id,
+                version,
+                title,
+                data_sheets,
+                charts,
+                data_rows,
+                truncated,
+                evaluate_ms,
+                evaluations: 0,
+                seq,
+                inverses: BTreeMap::new(),
+                own_log: Vec::new(),
+                model: user_model(fill::open_stored(&bytes)?),
+                filled_at,
+                changed: None,
+                values_only: true,
+                rule_ids: Vec::new(),
+                next_rule_id: 0,
+                rules_passed: 0,
+                rule_restore: Vec::new(),
+                rule_edits: HashMap::new(),
+                steps_skipped: 0,
+                skipped: BTreeMap::new(),
+                tried: true,
+                gave_up: false,
+            };
+            copy.assign_rule_ids();
+            Ok(copy)
+        }
     }
 
     /// Keep how long an evaluation took (`ms`), and log one past [`slow_ms`] with the document it is of.
@@ -529,8 +551,8 @@ impl Room {
     }
 
     /// The cells of each of `references` (`Summary!B2:D20`) as they are: the `sheet` (its place) and `sheetName`, `row` and
-    /// `column` of the first, and by row what was typed (`contents`, as [`Room::cell_content`]) and what is shown
-    /// (`texts`); at most [`MAX_BLOCK_CELLS`] in all.
+    /// `column` of the first, and by row what was typed (`contents`, as [`Room::cell_content`]), what is shown
+    /// (`texts`) and what it is kept as (`kinds`: `number`, which a date is too, `text`, `boolean` or `error`); at most [`MAX_BLOCK_CELLS`] in all.
     ///
     /// # Errors
     ///
@@ -546,9 +568,9 @@ impl Room {
                 return Err(Error::new(format!("At most {MAX_BLOCK_CELLS} cells are read at once")));
             }
             let name = self.sheet_name(area.sheet).unwrap_or_default();
-            let (mut contents, mut texts) = (Vec::new(), Vec::new());
+            let (mut contents, mut texts, mut kinds) = (Vec::new(), Vec::new(), Vec::new());
             for row in area.row..=area.last_row {
-                let (mut typed, mut shown) = (Vec::new(), Vec::new());
+                let (mut typed, mut shown, mut kept) = (Vec::new(), Vec::new(), Vec::new());
                 for column in area.column..=area.last_column {
                     let content = self.model.get_cell_content(area.sheet, row, column).map_err(engine)?;
                     typed.push(if content.starts_with('=') {
@@ -561,13 +583,23 @@ impl Room {
                             .get_formatted_cell_value(area.sheet, row, column)
                             .map_err(engine)?,
                     );
+                    kept.push(
+                        match self.model().get_cell_type(area.sheet, row, column).map_err(engine)? {
+                            CellType::Number => "number",
+                            CellType::Text => "text",
+                            CellType::LogicalValue => "boolean",
+                            CellType::ErrorValue => "error",
+                            _ => "other",
+                        },
+                    );
                 }
                 contents.push(typed);
                 texts.push(shown);
+                kinds.push(kept);
             }
             out.push(
                 json!({"sheet": area.sheet, "sheetName": name, "row": area.row, "column": area.column,
-                "contents": contents, "texts": texts}),
+                "contents": contents, "texts": texts, "kinds": kinds}),
             );
         }
         Ok(Json::Array(out))
@@ -613,10 +645,13 @@ impl Room {
         if tables.is_empty() || (kind != "input" && kind != "paste") {
             return None;
         }
-        let sheet = op["sheet"]
-            .as_u64()
-            .and_then(|sheet| u32::try_from(sheet).ok())
-            .unwrap_or(0);
+        let sheet = match op["ref"].as_str() {
+            Some(reference) => parse_area(self.model(), reference).ok()?.sheet,
+            None => op["sheet"]
+                .as_u64()
+                .and_then(|sheet| u32::try_from(sheet).ok())
+                .unwrap_or(0),
+        };
         let context = self.sheet_name(sheet).unwrap_or_default();
         let named = |text: &Json| match text.as_str() {
             Some(formula) if formula.starts_with('=') => {
@@ -682,7 +717,14 @@ impl Room {
         self.model.pause_evaluation();
         let result = self.edit_own(user_id, ops, all_or_none);
         self.evaluate();
-        result
+        result?;
+        if self.gave_up {
+            return Err(Error::new(format!(
+                "With this the sheet takes more than {} seconds, or too much memory, to calculate: use fewer formulas, and ranges no larger than the data",
+                TRIED_TIME.as_secs()
+            )));
+        }
+        Ok(())
     }
 
     /// The names of its document for the write fence: the room's, and its saved document's.
@@ -782,7 +824,15 @@ impl Room {
     pub fn evaluate(&mut self) {
         self.model.resume_evaluation();
         let started = Instant::now();
-        self.model.evaluate();
+        if self.tried {
+            self.gave_up = !self.model.evaluate_within(EvaluationLimits {
+                deadline: Some(started + TRIED_TIME),
+                text_bytes: TRIED_TEXT,
+                array_elements: TRIED_ELEMENTS,
+            });
+        } else {
+            self.model.evaluate();
+        }
         self.timed(elapsed_ms(started));
         let changes = self.model.last_changes();
         self.changed = (self.values_only && !changes.full && changes.areas.len() <= MAX_CHANGED_AREAS)
@@ -808,10 +858,9 @@ impl Room {
             };
             let op = op.as_ref();
             cells = cells.saturating_add(self.op_cells(op));
-            if cells > MAX_CALL_CELLS {
-                refused = Some(Error::new(format!(
-                    "The edits of one call change at most {MAX_CALL_CELLS} cells"
-                )));
+            let most = if self.tried { MAX_TRIED_CELLS } else { MAX_CALL_CELLS };
+            if cells > most {
+                refused = Some(Error::new(format!("The edits of one call change at most {most} cells")));
                 break;
             }
             let taken = self.inverse(op).and_then(|mut inverse| {

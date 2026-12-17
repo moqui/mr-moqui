@@ -47,7 +47,7 @@ use serde_json::{json, Value as Json};
 use crate::fill::{self, CellData, SheetRows};
 use crate::log;
 use crate::profile::{self, Profile};
-use crate::room::{DataSheet, Opening, Room, Rooms, SharedRoom, REOPEN};
+use crate::room::{DataSheet, Opening, Room, Rooms, SharedRoom, Tried, REOPEN};
 use crate::together::{self, Presence};
 
 /// The functions a formula being typed completes to, in the browser and the terminal: the engine's list is not public,
@@ -1152,32 +1152,40 @@ fn overlay_of(room: &Room) -> Result<Vec<u8>, Error> {
     Ok(overlay)
 }
 
-/// Write the room's document as the definition `id` with `save#Definition`, at `version` when it is one already: the
-/// version saved.
+/// Who reads a document once it is saved.
+enum Share {
+    /// Those who read it: the group it is shared with, if any.
+    AsItIs,
+    With(String),
+    NoOne,
+}
+
+/// Write the room's document as the definition `id` with `save#Definition`, as a new version of `stored` when it is one
+/// already: the version saved. What the room does not hold stays as it is stored (the folder, the group).
 fn write_document(
     room: &Room,
     id: &str,
     title: &str,
-    version: Option<i64>,
-    group: &str,
+    stored: Option<(Json, Option<i64>)>,
+    share: &Share,
     note: &str,
 ) -> Result<Option<i64>, Error> {
     let overlay = overlay_of(room)?;
-    let mut definition = json!({
-        "id": id,
-        "type": DEFINITION_TYPE,
-        "title": title,
-        "body": {
-            "dataSheets": room.data_sheets.iter().map(|sheet| sheet.spec.clone()).collect::<Vec<Json>>(),
-            "charts": room.charts,
-            "overlay": base64::engine::general_purpose::STANDARD.encode(&overlay),
-        },
-    });
+    let (mut definition, version) = stored.unwrap_or_else(|| (json!({"body": {}}), None));
+    definition["id"] = json!(id);
+    definition["type"] = json!(DEFINITION_TYPE);
+    definition["title"] = json!(title);
+    let sheets = room.data_sheets.iter().map(|sheet| sheet.spec.clone());
+    definition["body"]["dataSheets"] = sheets.collect();
+    definition["body"]["charts"] = json!(room.charts);
+    definition["body"]["overlay"] = json!(base64::engine::general_purpose::STANDARD.encode(&overlay));
     if let Some(version) = version {
         definition["version"] = json!(version);
     }
-    if !group.is_empty() {
-        definition["userGroupId"] = Json::String(group.to_string());
+    match share {
+        Share::AsItIs => {}
+        Share::With(group) => definition["userGroupId"] = json!(group),
+        Share::NoOne => definition["userGroupId"] = Json::Null,
     }
     let mut call_parameters = BTreeMap::new();
     call_parameters.insert("definition".to_string(), from_json(&definition));
@@ -1192,7 +1200,7 @@ fn write_document(
 /// `save#CalcDocument`: the room's document saved as a report definition of type `calcgrid`. A saved document's room
 /// saves that document, under its edit log's lock, at the version the log last saved. A scratch room saves a new one
 /// under `definitionId` (or an id made from the title), and becomes the new document's room for the saver's scope
-/// (`roomId` is its new id).
+/// (`roomId` is its new id). It is shared as it is stored, unless a `userGroupId` or `makePrivate` says otherwise.
 fn save_calc_document(parameters: &BTreeMap<String, Value>, facade: &EntityFacade) -> Out {
     let Some(access) = Access::of(parameters, facade) else {
         return Ok(BTreeMap::new());
@@ -1208,7 +1216,11 @@ fn save_calc_document(parameters: &BTreeMap<String, Value>, facade: &EntityFacad
     };
     let user = user_id();
     let given = text(parameters, "definitionId");
-    let group = text(parameters, "userGroupId");
+    let share = match text(parameters, "userGroupId") {
+        group if !group.is_empty() => Share::With(group),
+        _ if text(parameters, "makePrivate") == "true" => Share::NoOne,
+        _ => Share::AsItIs,
+    };
     let note = text(parameters, "note");
     let mut room = moqui_lib::sync::lock(&shared_room);
     // the room is marked saved, so a sim, which keeps no version, would leave it wrong
@@ -1230,7 +1242,8 @@ fn save_calc_document(parameters: &BTreeMap<String, Value>, facade: &EntityFacad
             return refused("A document open with others is saved as itself; copy it from the list of documents");
         }
         let saved = together::save(facade, &mut room, &user, |room, version| {
-            write_document(room, &id, &title, version, &group, &note)
+            let stored = read_definition(&id)?;
+            write_document(room, &id, &title, Some((stored, version)), &share, &note)
         });
         return match saved {
             Ok(version) => {
@@ -1263,7 +1276,7 @@ fn save_calc_document(parameters: &BTreeMap<String, Value>, facade: &EntityFacad
     } else {
         given
     };
-    let version = match write_document(&room, &id, &title, None, &group, &note) {
+    let version = match write_document(&room, &id, &title, None, &share, &note) {
         Ok(version) => version,
         Err(err) => return refused(err.message()),
     };
@@ -1507,14 +1520,30 @@ fn edit_calc_document(parameters: &BTreeMap<String, Value>, facade: &EntityFacad
             .get(key)
             .is_some_and(|value| to_plain_string(value) == "true")
     };
-    let how = together::How {
+    let mut how = together::How {
         all_or_none: flag("allOrNone"),
         read_at: text(parameters, "readSeq").parse().ok(),
         keeps_undo: flag("keepUndo"),
+        tried: Vec::new(),
     };
     let ranges = requested_columns(parameters.get("readRanges").cloned());
     if flag("tryOnly") {
-        return try_edits(facade, &room, &editor, &ops, how, &ranges);
+        return match try_edits(facade, &room, &editor, &ops, &how, &ranges) {
+            Ok((_, out)) => Ok(out),
+            Err(err) => refused(err.message()),
+        };
+    }
+    // an agent's edit is made on a copy first, whatever it may take, so the people who have the sheet open do not wait
+    // on one that is not to be made
+    let mut broken = None;
+    if editor != user && crate::room::single_kind(&ops).is_none() {
+        match try_edits(facade, &room, &editor, &ops, &how, &[]) {
+            Ok((tried, _)) => {
+                how.tried = tried.ops;
+                broken = Some(tried.broken);
+            }
+            Err(err) => return refused(err.message()),
+        }
     }
     let mut undo = None;
     let mut held = moqui_lib::sync::lock(&room);
@@ -1537,7 +1566,7 @@ fn edit_calc_document(parameters: &BTreeMap<String, Value>, facade: &EntityFacad
             Err(err) => add_caught(&err),
         }
     } else {
-        match edit_scratch(&mut held, &editor, &ops, how) {
+        match edit_scratch(&mut held, &editor, &ops, &how) {
             Ok(kept) => undo = kept,
             Err(err) => add_error(err.message()),
         }
@@ -1566,6 +1595,9 @@ fn edit_calc_document(parameters: &BTreeMap<String, Value>, facade: &EntityFacad
     if let Some(undo) = undo {
         out.insert("undo".to_string(), from_json(&undo));
     }
+    if let Some(broken) = broken {
+        out.insert("broken".to_string(), from_json(&json!(broken)));
+    }
     if !ranges.is_empty() {
         // the edit is made: cells that do not read are no failure of it
         if let Ok(read) = held.ranges(&ranges) {
@@ -1576,10 +1608,10 @@ fn edit_calc_document(parameters: &BTreeMap<String, Value>, facade: &EntityFacad
 }
 
 /// A new edit of a scratch room, as [`together::edit`] makes one of a shared room; what takes it back when asked for.
-fn edit_scratch(room: &mut Room, editor: &str, ops: &[Json], how: together::How) -> Result<Option<Json>, Error> {
+fn edit_scratch(room: &mut Room, editor: &str, ops: &[Json], how: &together::How) -> Result<Option<Json>, Error> {
     if let Some(read) = how.read_at {
-        let since = room.own_log().partition_point(|row| row.seq <= read);
-        crate::room::check_unmoved(&room.own_log()[since..], room.seq, read)?;
+        let since = since_read(room, read)?;
+        room.check_unchanged(since, &how.tried, editor)?;
     }
     let (before, charts) = (room.seq, room.charts.clone());
     room.edit(editor, ops, how.all_or_none)?;
@@ -1593,34 +1625,41 @@ fn edit_scratch(room: &mut Room, editor: &str, ops: &[Json], how: together::How)
         .and_then(|applied| room.kept_undo(room.seq, &applied, &charts)))
 }
 
+/// The edits of a scratch room since the edit `read`, when no row, column or sheet moved in them.
+fn since_read(room: &Room, read: i64) -> Result<&[log::LogRow], Error> {
+    let from = room.own_log().partition_point(|row| row.seq <= read);
+    let since = &room.own_log()[from..];
+    crate::room::check_unmoved(since, room.seq, read)?;
+    Ok(since)
+}
+
 /// What `ops` would do, tried on a copy of the room ([`Room::trial`]) that nobody sees: the cells of `ranges` after them
-/// (`ranges`), and before them (`rangesBefore`) those that are there then. A refusal is the call's error.
+/// (`ranges`), and before them (`rangesBefore`) those that are there then, and the cells they make an error, wherever they
+/// are (`broken`). The room is locked while it is copied, not while the copy is calculated.
 fn try_edits(
     facade: &EntityFacade,
     room: &SharedRoom,
     editor: &str,
     ops: &[Json],
-    how: together::How,
+    how: &together::How,
     ranges: &[String],
-) -> Out {
-    let mut copy = {
+) -> Result<(Tried, BTreeMap<String, Value>), Error> {
+    let (copy, since) = {
         let held = moqui_lib::sync::lock(room);
-        if let (true, Some(read), Some(id)) = (held.shared, how.read_at, held.definition_id.as_deref()) {
-            let since = log::rows_after(facade, id, read)?;
-            if let Err(err) = crate::room::check_unmoved(&since, held.seq, read) {
-                return refused(err.message());
+        let since = match (how.read_at, held.definition_id.as_deref()) {
+            (Some(read), Some(id)) if held.shared => {
+                let since = log::rows_after(facade, id, read)?;
+                // the rows the room has not followed yet count as well
+                let last = since.last().map_or(held.seq, |row| row.seq.max(held.seq));
+                crate::room::check_unmoved(&since, last, read)?;
+                since
             }
-        } else if let Some(read) = how.read_at {
-            let since = held.own_log().partition_point(|row| row.seq <= read);
-            if let Err(err) = crate::room::check_unmoved(&held.own_log()[since..], held.seq, read) {
-                return refused(err.message());
-            }
-        }
-        match held.trial() {
-            Ok(copy) => copy,
-            Err(err) => return refused(err.message()),
-        }
+            (Some(read), _) => since_read(&held, read)?.to_vec(),
+            _ => Vec::new(),
+        };
+        (held.trial(), since)
     };
+    let mut copy = copy()?;
     let before: Vec<Json> = ranges
         .iter()
         .map(|range| {
@@ -1628,19 +1667,14 @@ fn try_edits(
                 .map_or(Json::Null, |mut read| read[0].take())
         })
         .collect();
-    if let Err(err) = copy.edit(editor, ops, true) {
-        return refused(err.message());
-    }
+    let tried = copy.try_edit(editor, ops)?;
+    copy.check_unchanged(&since, &tried.ops, editor)?;
     let mut out = BTreeMap::new();
-    match copy.ranges(ranges) {
-        Ok(read) => {
-            out.insert("ranges".to_string(), from_json(&read));
-            out.insert("rangesBefore".to_string(), from_json(&Json::Array(before)));
-            out.insert("charts".to_string(), from_json(&copy.charts()));
-            Ok(out)
-        }
-        Err(err) => refused(err.message()),
-    }
+    out.insert("ranges".to_string(), from_json(&copy.ranges(ranges)?));
+    out.insert("rangesBefore".to_string(), from_json(&Json::Array(before)));
+    out.insert("charts".to_string(), from_json(&copy.charts()));
+    out.insert("broken".to_string(), from_json(&json!(tried.broken)));
+    Ok((tried, out))
 }
 
 /// `takeBack#CalcEdit`: one edit of an agent taken back on its own ([`Room::steps_back`]), by what `edit#CalcDocument`
@@ -1691,22 +1725,29 @@ fn take_back_calc_edit(parameters: &BTreeMap<String, Value>, facade: &EntityFaca
     }
 }
 
-/// `get#CalcRoom`: which document a room is that the caller has open, and what it is called. It reads no cell, so it asks
-/// neither the access nor the scope, which a caller outside the sheet's screen does not have.
+/// `get#CalcRoom`: whether the caller has a room open (`isOpen`), and then which document it is, what it is called and
+/// the access it is read under. It reads no cell, so it asks neither the access nor the scope, which a caller outside the
+/// sheet's screen does not have. A room that is not open is an answer and no error, for a caller that then opens one.
 fn get_calc_room(parameters: &BTreeMap<String, Value>, _facade: &EntityFacade) -> Out {
     let room_id = text(parameters, "roomId");
     let found = ExecutionContext::with_current(|ec| Rooms::of(ec.factory()))
         .filter(|rooms| rooms.has_member(&user_id(), &room_id))
         .and_then(|rooms| rooms.get(&user_id(), &room_id));
+    let mut out = BTreeMap::new();
+    out.insert("isOpen".to_string(), Value::Bool(false));
     let Some(room) = found else {
-        return refused(ROOM_GONE);
+        return Ok(out);
     };
     if let Err(reason) = may_still_read(&room) {
         tracing::info!(room = %room_id, reason, "A CalcGrid room's document is not told: it may no longer be read");
-        return refused(ROOM_GONE);
+        return Ok(out);
     }
     let room = moqui_lib::sync::lock(&room);
-    let mut out = BTreeMap::new();
+    out.insert("isOpen".to_string(), Value::Bool(true));
+    out.insert(
+        "profileId".to_string(),
+        room.profile_id.as_ref().map_or(Value::Null, Value::string),
+    );
     out.insert("title".to_string(), Value::string(&room.title));
     out.insert(
         "definitionId".to_string(),

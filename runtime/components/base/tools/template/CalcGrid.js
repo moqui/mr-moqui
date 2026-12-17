@@ -185,15 +185,17 @@ const refresh = () => ask(CALC + ".refresh#CalcDocument", {profileId: profileId(
 const state = () => ask(CALC + ".get#CalcState", {profileId: profileId(), roomId: ec.context.get("roomId")})
 // Discard everyone's edits since the document was saved (an author's): the room again, as open answers it.
 const revert = () => ask(CALC + ".revert#CalcDocument", {profileId: profileId(), roomId: ec.context.get("roomId")})
-// Save the room's document; a group is named only where the mount's policy lets the viewer share.
+// Save the room's document; a group is named only where the mount's policy lets the viewer share. With no userGroupId sent
+// it is shared as it is; with an empty one, with no one.
 function save() {
-    const group = text(ec.context.get("userGroupId"))
+    const sent = ec.context.get("userGroupId"), group = text(sent)
     if (group && mountLib.state().policy.features.share !== true) return {errors: ec.l10n.localize("Sharing is not offered to you here")}
     return ask(CALC + ".save#CalcDocument", {
         profileId: profileId(),
         roomId: ec.context.get("roomId"),
         title: text(ec.context.get("title")) || null,
-        userGroupId: group || null
+        userGroupId: group || null,
+        makePrivate: sent !== null && sent !== undefined && !group
     })
 }
 const exported = () => ask(CALC + ".export#CalcDocument", {profileId: profileId(), roomId: ec.context.get("roomId")})

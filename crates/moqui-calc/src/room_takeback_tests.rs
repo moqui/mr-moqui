@@ -188,8 +188,15 @@ fn rows_put_in_are_taken_out_only_while_nothing_else_changed() {
         .edit("ana", &[json!({"op": "input", "ref": "One!B2", "value": "9"})], true)
         .unwrap();
     let left = joined.take_back_own("assist:ana", &kept).unwrap();
-    assert_eq!(left, ["the rows put in at One 2"]);
+    assert_eq!(left, ["the rows put in at One 2 (something else changed since)"]);
     assert_eq!(cells(&joined, "One!A1:B3"), json!([["a", "1"], ["", "9"], ["b", "2"]]));
+
+    let mut saved = room();
+    let kept = assist(&mut saved, &ops);
+    let seq = saved.seq;
+    saved.saved_through(seq);
+    let left = saved.take_back_own("assist:ana", &kept).unwrap();
+    assert_eq!(left, ["the rows put in at One 2 (the sheet was saved since)"]);
 }
 
 #[test]
@@ -247,7 +254,7 @@ fn an_edit_by_place_is_refused_when_rows_moved_since_it_was_read() {
 fn edits_are_tried_on_a_copy() {
     let room = room();
     let before = cells(&room, "One!A1:C4");
-    let mut copy = room.trial().unwrap();
+    let mut copy = room.trial()().unwrap();
     copy.edit(
         "assist:ana",
         &[json!({"op": "input", "ref": "One!C1", "value": "=B1+B2"})],
@@ -259,4 +266,191 @@ fn edits_are_tried_on_a_copy() {
         json!([["3"]])
     );
     assert_eq!((cells(&room, "One!A1:C4"), room.seq), (before, 1));
+}
+
+/// A formula set back reads sheets by their names, which are as they were or are not.
+#[test]
+fn a_formula_that_names_a_sheet_renamed_since_is_left_and_told() {
+    let read = |edits: &[Json]| {
+        let mut room = room();
+        let start = [
+            json!({"op": "input", "ref": "One!C1", "value": "=Two!A1+1"}),
+            json!({"op": "input", "ref": "One!C2", "value": "=B1+1"}),
+            json!({"op": "input", "ref": "Two!A1", "value": "41"}),
+        ];
+        room.edit("ana", &start, true).unwrap();
+        let kept = assist(
+            &mut room,
+            &[json!({"op": "paste", "ref": "One!C1", "rows": [["0"], ["0"]]})],
+        );
+        for edit in edits {
+            room.edit("ana", std::slice::from_ref(edit), true).unwrap();
+        }
+        let left = room.take_back_own("assist:ana", &kept).unwrap();
+        (left, cells(&room, "One!C1:C2"))
+    };
+    let renamed = json!({"op": "renameSheet", "sheet": 1, "name": "Data"});
+    let (left, formulas) = read(std::slice::from_ref(&renamed));
+    assert_eq!(left, ["One!C1"]);
+    assert_eq!(formulas, json!([["0"], ["=B1+1"]]), "one that names no sheet goes back");
+    let (left, formulas) = read(&[renamed, json!({"op": "undo"})]);
+    assert_eq!(left, [""; 0]);
+    assert_eq!(formulas, json!([["=Two!A1+1"], ["=B1+1"]]));
+}
+
+/// A deletion that was undone brings back what the agent wrote there.
+#[test]
+fn what_was_taken_out_and_put_back_is_taken_back_too() {
+    let typed = json!({"op": "paste", "ref": "One!A2", "rows": [["x", "y"], ["z", "w"]]});
+    for gone in [
+        json!({"op": "deleteRows", "sheet": 0, "row": 2, "count": 1}),
+        json!({"op": "deleteColumns", "sheet": 0, "column": 1, "count": 1}),
+        json!({"op": "deleteSheet", "sheet": 0}),
+    ] {
+        let mut room = room();
+        let before = cells(&room, "One!A1:C5");
+        let kept = assist(&mut room, std::slice::from_ref(&typed));
+        room.edit("ana", std::slice::from_ref(&gone), true).unwrap();
+        room.edit("ana", &[json!({"op": "undo"})], true).unwrap();
+        let saved = room.seq;
+        room.saved_through(saved);
+        assert_eq!(room.take_back_own("assist:ana", &kept).unwrap(), [""; 0], "{gone}");
+        assert_eq!(cells(&room, "One!A1:C5"), before, "{gone}");
+    }
+}
+
+/// The engine gives a sheet added again the id of one that went.
+#[test]
+fn another_sheet_with_the_id_of_one_that_went_is_not_written() {
+    let mut room = room();
+    room.edit("ana", &[json!({"op": "addSheet"})], true).unwrap();
+    room.edit(
+        "ana",
+        &[json!({"op": "input", "sheet": 2, "row": 1, "column": 1, "value": "old"})],
+        true,
+    )
+    .unwrap();
+    let kept = assist(
+        &mut room,
+        &[json!({"op": "input", "sheet": 2, "row": 1, "column": 1, "value": "new"})],
+    );
+    room.edit("ana", &[json!({"op": "undo"})], true).unwrap();
+    room.edit("ana", &[json!({"op": "undo"})], true).unwrap();
+    room.edit("ana", &[json!({"op": "redo"})], true).unwrap();
+    assert_eq!(
+        room.take_back_own("assist:ana", &kept).unwrap(),
+        ["a sheet that is no longer there"]
+    );
+    let name = room.sheet_name(2).unwrap();
+    assert_eq!(cells(&room, &format!("{name}!A1")), json!([[""]]));
+}
+
+struct Dice(u64);
+
+impl Dice {
+    fn roll(&mut self, sides: u64) -> u64 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        self.0 % sides
+    }
+}
+
+/// What each cell holds, by its sheet's place, row and column.
+fn held(room: &Room) -> std::collections::BTreeMap<(usize, usize, usize), String> {
+    let mut held = std::collections::BTreeMap::new();
+    for (sheet, worksheet) in room.model().workbook.worksheets.iter().enumerate() {
+        let read = cells(room, &format!("{}!A1:M30", worksheet.get_name()));
+        for (r, row) in read.as_array().unwrap().iter().enumerate() {
+            for (c, cell) in row.as_array().unwrap().iter().enumerate() {
+                if cell != "" {
+                    held.insert((sheet, r, c), cell.as_str().unwrap().to_string());
+                }
+            }
+        }
+    }
+    held
+}
+
+/// Edits of three at random, then each of the agent's taken back: a value of it that stays is told of, another's is never
+/// changed, and a room that follows the log comes to the same.
+#[test]
+fn whatever_came_after_nothing_is_left_without_a_word() {
+    for seed in 1..=300_u64 {
+        let mut dice = Dice(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15));
+        let mut room = room();
+        let (mut kept, mut wrote) = (Vec::new(), 0);
+        for _ in 0..6 + dice.roll(8) {
+            let sheets = room.model().workbook.worksheets.len() as u64;
+            let (sheet, row, column) = (dice.roll(sheets), 1 + dice.roll(6), 1 + dice.roll(4));
+            let (height, width) = (1 + dice.roll(3), 1 + dice.roll(3));
+            let who = ["ana", "otto", "assist:ana"][usize::try_from(dice.roll(3)).unwrap()];
+            if who == "assist:ana" {
+                let edit = kept.len();
+                let rows: Vec<Vec<String>> = (0..height)
+                    .map(|_| {
+                        let cell = |_| {
+                            wrote += 1;
+                            format!("k{edit}-{wrote}")
+                        };
+                        (0..width).map(cell).collect()
+                    })
+                    .collect();
+                let mut ops = vec![json!({"op": "paste", "sheet": sheet, "row": row, "column": column, "rows": rows})];
+                if dice.roll(4) == 0 {
+                    ops.insert(
+                        0,
+                        json!({"op": "insertRows", "sheet": sheet, "row": 1 + dice.roll(5), "count": 1}),
+                    );
+                }
+                kept.push((edit, assist(&mut room, &ops)));
+                continue;
+            }
+            let op = match dice.roll(14) {
+                0 | 1 => json!({"op": "insertRows", "sheet": sheet, "row": row, "count": height}),
+                2 | 3 => json!({"op": "deleteRows", "sheet": sheet, "row": row, "count": 1}),
+                4 => json!({"op": "insertColumns", "sheet": sheet, "column": column, "count": 1}),
+                5 => json!({"op": "deleteColumns", "sheet": sheet, "column": column, "count": 1}),
+                6 => json!({"op": "moveSheet", "sheet": sheet, "to": dice.roll(sheets)}),
+                7 => json!({"op": "addSheet"}),
+                8 => {
+                    json!({"op": "clear", "sheet": sheet, "row": row, "column": column, "width": width, "height": height})
+                }
+                9 | 10 => json!({"op": "undo"}),
+                11 => json!({"op": "redo"}),
+                _ => {
+                    json!({"op": "input", "sheet": sheet, "row": row, "column": column, "value": format!("{who}{seed}")})
+                }
+            };
+            let _ = room.edit(who, &[op], true);
+        }
+        if dice.roll(3) == 0 {
+            let saved = room.seq;
+            room.saved_through(saved);
+        }
+        while !kept.is_empty() {
+            let (edit, kept) = kept.remove(usize::try_from(dice.roll(kept.len() as u64)).unwrap());
+            let before = held(&room);
+            let Ok(left) = room.take_back_own("assist:ana", &kept) else {
+                continue;
+            };
+            if room.own_log().last().unwrap().kind == log::UNDO {
+                continue;
+            }
+            let (after, own) = (held(&room), format!("k{edit}-"));
+            let told = left.iter().any(|text| !text.starts_with("the rows"));
+            for (cell, was) in &before {
+                if after.get(cell) == Some(was) {
+                    assert!(!was.starts_with(&own) || told, "seed {seed}: {was} at {cell:?} is left");
+                } else {
+                    assert!(
+                        was.starts_with(&own),
+                        "seed {seed}: {was} at {cell:?} was not the edit's"
+                    );
+                }
+            }
+            let filled = after.keys().find(|cell| !before.contains_key(cell));
+            assert!(filled.is_none(), "seed {seed}: {filled:?} held nothing");
+        }
+    }
 }

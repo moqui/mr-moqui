@@ -118,7 +118,10 @@
             <parameter name="profileId"><description>Under a profile only an author saves (update on org.moqui.calc.document).</description></parameter>
             <parameter name="title"/>
             <parameter name="definitionId"/>
-            <parameter name="userGroupId"><description>Share the document with this group, as save#Definition allows.</description></parameter>
+            <parameter name="userGroupId"><description>Share the document with this group, as save#Definition allows. With none a
+                saved one is shared as it is.</description></parameter>
+            <parameter name="makePrivate" type="Boolean" default="false"><description>With no userGroupId: share the document with
+                no one.</description></parameter>
             <parameter name="note"/>
         </in-parameters>
         <out-parameters>
@@ -188,9 +191,10 @@
             <parameter name="allOrNone" type="Boolean" default="false"><description>Take back the edits before a refused
                 one, so a refusal leaves the room as it was: for a caller with no one at the sheet to see what stayed.</description></parameter>
             <parameter name="readSeq" type="Long"><description>The document's last edit (seq) when the caller read the cells it
-                names: refused when rows, columns or sheets moved since.</description></parameter>
+                names: refused when rows, columns or sheets moved since, or another changed a cell that the edits write.</description></parameter>
             <parameter name="tryOnly" type="Boolean" default="false"><description>Try the edits on a copy that nobody sees: ranges
-                after them, rangesBefore and charts, and a refusal as the error. The room stays as it is.</description></parameter>
+                after them, rangesBefore, charts and broken, and a refusal as the error. The room stays as it is. Edits that take
+                over two seconds to calculate, or change over 50,000 cells, are refused, here and when an agent makes them.</description></parameter>
             <parameter name="readRanges" type="List"><description>Ranges answered as they are after the edits, as get#CalcRanges
                 answers them.</description></parameter>
             <parameter name="keepUndo" type="Boolean" default="false"><description>Answer what takes these edits back on their
@@ -221,6 +225,8 @@
             <parameter name="rangesBefore" type="List"><description>With tryOnly: each range before the edits, null for one that
                 was not there.</description></parameter>
             <parameter name="undo" type="Map"/>
+            <parameter name="broken" type="List"><description>With tryOnly and for an agent's edit: the cells of any sheet that the
+                edits make an error, each with the error (Summary!B2 #REF!).</description></parameter>
         </out-parameters>
     </service>
     <service verb="takeBack" noun="CalcEdit" type="rust" location="moqui_calc::service::take_back_calc_edit" transaction="ignore" allow-remote="false">
@@ -243,6 +249,9 @@
             the sheet's screen who reads it. It answers nothing of the sheet.</description>
         <in-parameters><parameter name="roomId" required="true"/></in-parameters>
         <out-parameters>
+            <parameter name="isOpen" type="Boolean"><description>False, and nothing else, for a room that the caller does not have open
+                here.</description></parameter>
+            <parameter name="profileId"><description>The access profile it is read under; null for the Tools app's own.</description></parameter>
             <parameter name="title"/>
             <parameter name="definitionId"><description>Null for a sheet not saved yet.</description></parameter>
         </out-parameters>

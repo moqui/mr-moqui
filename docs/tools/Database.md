@@ -217,6 +217,7 @@ workbook on the server's spreadsheet engine (IronCalc; plan [IronCalc-DB](../../
   ![Dashboards › CalcGrid as John Doe sees it while Hannah Okafor has the document open: her selection outlined in her colour, her name by the sheet tabs, and her unsaved edit in G3](../images/calcgrid-together.png)
 - **Undo is each person's own** (Ctrl+Z, Ctrl+Y): it takes back the person's own last edit since the document was
   saved, whoever edited after it, with what the room took of the cells before the edit (their contents as typed and
+  A save keeps the group it is shared with unless another, or none, is chosen.
   their own styles, the widths and heights, the sheet; for a border, the ring of cells around it too, whose facing
   sides it changes; the merged cells a merge, an unmerge, a fill or a deletion of rows, columns or a sheet met; the one
   conditional format the edit touched, found by an id the room keeps for each rule, and for a deletion of rows or

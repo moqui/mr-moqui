@@ -641,15 +641,22 @@ Tools › Data › Grid) Assist has three tools, defined in `Dashboards/CalcGrid
   selected and how many edits are not saved), so an edit shows at once to everyone who has it open. `sheet_read` with a
   `documentId` opens a saved one. A sheet not saved yet lives on one server: on another the tool says to save it first.
 - **An edit is whole or nothing**, and an agent's own: "Assist for Ana" in the document's log. The user's undo never takes it
-  back, nor the reverse. Cells are named by their place, so an edit gives the `seq` it read the sheet at, and is refused when
-  rows, columns or sheets moved since.
+  back, nor the reverse. Cells are named by their place, so an edit gives the `seq` it read the sheet at. It is refused when
+  rows, columns or sheets moved since, or another changed a cell that it writes.
 - **The card** says what is typed, filled, styled and drawn, what is written over, and what the formulas come to: it is tried
-  on a copy that nobody sees. An edit that would be refused is told before anyone is asked.
+  on a copy that nobody sees. The card and the answer also tell each cell of any sheet that the edit makes an error, and a
+  number or a date that stays a text (`1,5`). An edit that would be refused is told before anyone is asked.
+- **What an edit may take.** It is made on the copy first, with the sheet free for the others: at most 50,000 cells, two
+  seconds to calculate the whole workbook, and a bound on the memory. One that takes more is refused.
+- **Saving** keeps the group a sheet is shared with and its folder.
 - **Take back** sets back that call's cells, sizes and charts where they are now, also after a save, but for what was changed
-  since. Rows, columns and sheets it put in or took out go back only while nothing else changed. After a discard, or for a
-  sheet that was closed or first saved since, it says that it cannot.
+  since: that is named. So is a formula that names a sheet renamed since, or reads cells that moved. Cells taken out and put
+  back by an undo are followed. Rows, columns and sheets it put in or took out go back only while nothing else changed and
+  the sheet was not saved. After a discard, or for a sheet not saved yet that was closed or first saved since, it says that
+  it cannot.
 - **What a sheet may not tell.** A sheet with a data sheet whose entity has an [opted-out](#ai-opt-out) field, or one over
-  SQL, is refused whole to an agent, its panels on a dashboard too: a formula beside it may hold the value.
+  SQL, is refused whole to an agent, its panels on a dashboard too: a formula beside it may hold the value. One over a search
+  dataset is not looked at so: a DataDocument that indexes such a text gives it to a sheet as it does to `search`.
 
 On the rows of Tools › Data › Grid, for administrators (`Tools/Data/Grid.xml`, `tools/template/GridTools.js`):
 

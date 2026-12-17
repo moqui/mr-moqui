@@ -56,19 +56,18 @@ function accesses() {
     if (!ids.length) throw denied("CalcGrid is not set up for this user: no access profile is granted to a group of theirs")
     return [...new Set(ids)]
 }
-// The state of a room the user has open, with the access it is read under.
+// The state of a room the user has open, with the access it is read under; null when it is not open here. It is asked for
+// first: a call that fails takes the whole tool call with it, and nothing could be tried after it.
+function openRoom(roomId) {
+    const room = call("get#CalcRoom", {roomId})
+    const profileId = room.profileId || null
+    return room.isOpen && accesses().includes(profileId || "") ? Object.assign({}, call("get#CalcState", {roomId, profileId}), {profileId}) : null
+}
 function roomOf(roomId) {
     if (!given(roomId)) throw refused("roomId is required: the state of the user's page says it, or sheet_read with a documentId answers it")
-    let gone = null
-    for (const profileId of accesses()) {
-        try {
-            return Object.assign({}, call("get#CalcState", {roomId, profileId: profileId || null}), {profileId: profileId || null})
-        } catch (error) {
-            if (error.message !== GONE) throw error
-            gone = error
-        }
-    }
-    throw gone
+    const room = openRoom(roomId)
+    if (!room) throw refused(GONE)
+    return room
 }
 function openDocument(documentId) {
     const profileId = accesses()[0] || null
@@ -253,6 +252,13 @@ function readBack(written) {
 }
 const errorsIn = (ranges, areas) => list(ranges).flatMap((range, i) => list(range.texts).flatMap((texts, r) => list(texts).flatMap((text, c) =>
     ERROR.test(String(text)) && String(range.contents[r][c]).startsWith("=") ? [`${refOf({sheet: areas[i].sheet, row: areas[i].row + r, column: areas[i].column + c, lastRow: areas[i].row + r, lastColumn: areas[i].column + c})} ${text}`] : [])))
+// What was typed as a number or a date and is kept as a text, which no formula counts: a sheet reads numbers as 1,234.5 and
+// dates as 2026-12-31.
+const NUMERIC = /^[-+(]?[$€£¥]?\s?\d[\d.,\s/:-]*\s?[%$€£¥)]?$/
+function asTexts(ranges) {
+    const found = list(ranges).flatMap(range => list(range.contents).flatMap((cells, r) => list(cells).filter((cell, c) => list(list(range.kinds)[r])[c] === "text" && NUMERIC.test(String(cell)))))
+    return found.length ? [`Kept as ${found.length === 1 ? "a text, not a number or a date" : "texts, not numbers or dates"}: ${some(found.map(text => quoted(text, 40)), 6)}.`] : []
+}
 const seqOf = p => { if (!/^\d+$/.test(String(p.seq ?? ""))) throw refused("seq is required: the one sheet_read answered, so cells are not named where they no longer are"); return String(p.seq) }
 
 // In words what a call would do, for the card its user approves: tried on a copy, so what is refused is told before anyone is
@@ -277,33 +283,35 @@ function previewEdit(p) {
     const steady = made.volatile.some(Boolean) ? [] : list(tried.ranges)
     const results = steady.flatMap(range => list(range.contents).flatMap((cells, r) => list(cells).flatMap((cell, c) => String(cell).startsWith("=") ? [quoted(range.texts[r][c], 40)] : [])))
     if (results.length) lines.push(`The ${results.length === 1 ? "formula comes" : "formulas come"} to ${some(results, 6)}.`)
-    const errors = errorsIn(tried.ranges, areas)
+    const inCells = errorsIn(tried.ranges, areas), errors = [...inCells, ...list(tried.broken).filter(text => !inCells.includes(text))]
     if (errors.length) lines.push(`Comes to an error in ${some(errors.map(text => plain(text, 60)), 6)}.`)
+    lines.push(...asTexts(tried.ranges))
     if (!room.definitionId) lines.push("The sheet is not saved yet.")
     return lines.join("\n")
 }
 function edit(p) {
     const room = roomOf(p.roomId), made = plan(room, p), areas = readBack(made.written).filter(Boolean)
     const out = call("edit#CalcDocument", {roomId: room.roomId, profileId: room.profileId, ops: made.ops, readSeq: seqOf(p), allOrNone: true, keepUndo: true, readRanges: areas.map(refOf)})
-    const errors = errorsIn(out.ranges, areas)
+    const inCells = errorsIn(out.ranges, areas), errors = [...inCells, ...list(out.broken).filter(text => !inCells.includes(text))]
+    const texts = asTexts(out.ranges)
     const results = list(out.ranges).slice(0, 5).map((range, i) => ({range: refOf(areas[i]), texts: list(range.texts).slice(0, 5).map(texts => list(texts).slice(0, 10).map(text => plain(text, 60)))}))
     return {seq: Number(out.seq), cells: results, ...(made.ops.some(op => op.op === "chart") ? {charts: chartsOf(out).map(({id, title, error}) => ({id, title, ...(error ? {error} : {})}))} : {}),
-        ...(errors.length ? {errors: errors.slice(0, 20), hint: "Put these right, or tell the user."} : {}), saved: false,
+        ...(errors.length ? {errors: errors.slice(0, 20), hint: "Put these right, or tell the user."} : {}),
+        ...(texts.length ? {texts: texts[0] + " A number is written 1234.5 and a date 2026-12-31."} : {}), saved: false,
         ...(out.undo ? {inverse: {undo: JSON.stringify(out.undo), documentId: room.definitionId || null}} : {})}
 }
 function takeBack(roomId, inverse) {
-    let room
-    try {
-        room = roomOf(roomId)
-    } catch (error) {
+    let room = openRoom(roomId)
+    if (!room) {
         // nobody has had it open for a while: a saved sheet opens again in the same room
-        if (error.message !== GONE) throw error
         if (!inverse.documentId) throw refused("This sheet was closed or saved as a document since, so the change is not taken back here: use the sheet's own undo, or change it back")
         room = openDocument(inverse.documentId)
         if (room.roomId !== roomId) throw refused("What the user may read of this sheet changed since, so the change is not taken back")
     }
     const left = list(call("takeBack#CalcEdit", {roomId, profileId: room.profileId, undo: JSON.parse(inverse.undo)}).left)
-    if (left.length) ec.message.addMessage("Left as they are, since something changed there since: " + left.map(text => plain(text, 80)).join(", "))
+    const [changed, stays] = [left.filter(text => !text.endsWith(")")), left.filter(text => text.endsWith(")"))]
+    if (changed.length) ec.message.addMessage("Left as they are, since something changed there since: " + changed.map(text => plain(text, 80)).join(", "))
+    if (stays.length) ec.message.addMessage("Not taken back: " + stays.map(text => plain(text, 120)).join(", "))
     return {undone: true, left: left.length}
 }
 
@@ -332,7 +340,8 @@ function save({roomId, title, note}) {
 // It is asked outside the screen, where the access and the scope of the sheet are not known, so it looks at neither.
 function readers(roomId) {
     const room = call("get#CalcRoom", {roomId})
-    if (!room.definitionId) return {title: room.title, readers: "only you: the sheet is not saved yet", outsideList: []}
+    if (!room.isOpen) throw refused(GONE)
+    if (!room.definitionId) return {title: "an unsaved sheet", readers: "only you: the sheet is not saved yet", outsideList: []}
     const definition = ec.service.sync().name("org.moqui.report.ReportServices.get#Definition").parameters({definitionId: room.definitionId}).call()?.definition
     if (ec.message.hasError() || !definition) throw refused("The document could not be read")
     return Object.assign(readersOf(definition), {title: room.title})

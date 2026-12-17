@@ -59,7 +59,15 @@ feature("a sheet's tools read it, try an edit, make it whole and take it back al
         const d1 = tool("sheet_read", {roomId, range: "Summary!D1"}).cells
         call(CALC + "edit#CalcDocument", {roomId, ops: [{op: "insertRows", sheet: 1, row: 1, count: 1}]})
         const stale = tool("sheet_edit", {roomId, seq, cells: [{range: "Summary!D1", rows: [["x"]]}]}).refused
-        return {offered, first, preview, again, untouched, made, over, changed, typed, back, after, undone, refused, moved, broken, d1, stale}
+        // what an edit breaks on another sheet, what stays a text, and a cell the user changed after it was read
+        call(CALC + "edit#CalcDocument", {roomId, ops: [{op: "addSheet"}, {op: "renameSheet", sheet: 2, name: "Report"}, {op: "input", ref: "Report!A1", value: "=1/Summary!E1"}, {op: "input", ref: "Summary!E1", value: "4"}]})
+        const read = tool("sheet_read", {roomId}).seq
+        const zero = {roomId, seq: read, cells: [{range: "Summary!E1", rows: [[0, "1,5"]]}]}
+        const told = {card: tool("sheet_edit", zero, {preview: true}), answer: tool("sheet_edit", zero)}
+        call(CALC + "edit#CalcDocument", {roomId, ops: [{op: "input", ref: "Summary!E2", value: "mine"}]})
+        const over2 = {roomId, seq: tool("sheet_read", {roomId}).seq - 1, cells: [{range: "Summary!E1:E2", formula: "1"}]}
+        const theirs = [tool("sheet_edit", over2, {preview: true}).refused, tool("sheet_edit", over2).refused]
+        return {told, theirs, offered, first, preview, again, untouched, made, over, changed, typed, back, after, undone, refused, moved, broken, d1, stale}
     },
     then(r) {
         r.offered.tools.map(t => t.name).join() === "sheet_read,sheet_edit,sheet_save" && r.offered.size <= 4000
@@ -79,6 +87,9 @@ feature("a sheet's tools read it, try an edit, make it whole and take it back al
         r.broken.includes("Comes to an error in Summary!D1 #NAME?")
         r.d1[1][1] === ""
         r.stale.includes("read it again")
+        r.told.card.includes("Comes to an error in Report!A1 #DIV/0!.") && r.told.card.includes('Kept as a text, not a number or a date: "1,5".')
+        r.told.answer.errors.join() === "Report!A1 #DIV/0!" && r.told.answer.texts.includes("1,5")
+        r.theirs.every(text => String(text).includes("Summary!E2 was changed since the sheet was read"))
     }
 })
 
@@ -89,8 +100,15 @@ feature("a sheet is saved by its owner, its card says who reads it, and one with
         const asked = tool("sheet_save", {roomId, title: "Kinds of artifact"}, {preview: true})
         const saved = call(CALC + "save#CalcDocument", {roomId, definitionId: DOC, title: "Kinds", userGroupId: "ADMIN"})
         const shared = readers(saved.roomId)
+        const stored = () => call(REPORT + "get#Definition", {definitionId: DOC}).definition
+        call(REPORT + "save#Definition", {definition: {...stored(), body: {...stored().body, folder: "Goods"}}})
+        call(CALC + "close#CalcDocument", {roomId: saved.roomId})
+        call(CALC + "open#CalcDocument", {definitionId: DOC})
         const again = tool("sheet_save", {roomId: saved.roomId}, {preview: true})
         const made = tool("sheet_save", {roomId: saved.roomId})
+        const kept1 = stored()
+        call(CALC + "save#CalcDocument", {roomId: saved.roomId, makePrivate: true})
+        const kept2 = stored()
         const other = parallel(1, (n, a) => {
             ec.user.internalLoginUser("joe@public.com")
             const out = ec.service.sync().name("moqui.tools.AssistToolServices.get#SheetReaders").parameters({documentId: a.roomId}).disableAuthz().call() || {}
@@ -102,16 +120,48 @@ feature("a sheet is saved by its owner, its card says who reads it, and one with
         const sql = call(CALC + "open#CalcDocument", {source: {type: "sql", sql: "select user_id from user_account"}, title: "By SQL"})
         const kept = tool("sheet_read", {roomId: sql.roomId}).refused
         const gone = tool("sheet_read", {roomId: "r0"}).refused
-        return {scratch, asked, saved, shared, again, made, other, sql, kept, gone}
+        return {scratch, asked, saved, shared, again, made, kept1, kept2, other, sql, kept, gone}
     },
     then(r) {
-        r.scratch.title === "Kinds" && r.scratch.readers === "only you: the sheet is not saved yet"
+        r.scratch.title === "an unsaved sheet" && r.scratch.readers === "only you: the sheet is not saved yet"
         r.asked === 'Saves the sheet "Kinds of artifact" as a new document, for the user alone. No row of the data is saved.'
         r.saved.error === "" && r.shared.readers.startsWith("you and the group ")
         r.again.startsWith('Saves "Kinds" as a new version') && r.again.includes("you and the group")
-        r.made.version === 2 && r.made.documentId === "spec-sheet-tools"
+        r.made.version === 3 && r.made.documentId === "spec-sheet-tools"
+        // what the card says of the readers stays so: the group and the folder are kept until someone says otherwise
+        r.kept1.userGroupId === "ADMIN" && r.kept1.body.folder === "Goods" && r.kept1.body.dataSheets.length === 1
+        r.kept2.version === 4 && !r.kept2.userGroupId && r.kept2.body.folder === "Goods"
         r.other.title === null && r.other.readers === null && r.other.error.length > 0
         r.sql.error === "" && r.kept.includes("read by SQL")
         r.gone.includes("save it first")
+    }
+})
+
+feature("a change is taken back after everyone closed the saved sheet, and after it was saved", {
+    when() {
+        const {roomId} = open("moqui.basic.Enumeration")
+        const saved = call(CALC + "save#CalcDocument", {roomId, definitionId: DOC + "-2", title: "Closed"})
+        const seq = tool("sheet_read", {roomId: saved.roomId}).seq
+        const edit = {roomId: saved.roomId, seq, addSheet: "Notes", cells: [{range: "Notes!A1", rows: [["by Assist"]]}]}
+        const first = tool("sheet_edit", edit, {inverse: true})
+        const next = {roomId: saved.roomId, seq: first.value.seq, cells: [{range: "Notes!A1", rows: [["again"]]}]}
+        const second = tool("sheet_edit", next, {inverse: true})
+        call(CALC + "save#CalcDocument", {roomId: saved.roomId})
+        call(CALC + "close#CalcDocument", {roomId: saved.roomId})
+        const back = tool("sheet_edit", next, {takeBack: second.inverse})
+        const read = tool("sheet_read", {roomId: saved.roomId, range: "Notes!A1"}).cells
+        // one that was never saved is gone with its page, and says so
+        const scratch = open("moqui.basic.Enumeration").roomId
+        const lost = {roomId: scratch, seq: tool("sheet_read", {roomId: scratch}).seq, addSheet: "Notes"}
+        const made = tool("sheet_edit", lost, {inverse: true})
+        call(CALC + "close#CalcDocument", {roomId: scratch})
+        const gone = tool("sheet_edit", lost, {takeBack: made.inverse})
+        call(REPORT + "delete#Definition", {definitionId: DOC + "-2"})
+        return {back, read, gone}
+    },
+    then(r) {
+        r.back.undone === true && r.back.left === 0
+        r.read[1][1] === "by Assist"
+        r.gone.refused.includes("closed or saved as a document since")
     }
 })

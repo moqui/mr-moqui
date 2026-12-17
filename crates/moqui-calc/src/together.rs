@@ -158,13 +158,16 @@ pub struct Edited {
 }
 
 /// How a caller's edits are applied.
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Default)]
 pub struct How {
     /// A refusal takes back the edits before it.
     pub all_or_none: bool,
     /// The edit the caller read the document at: refused when rows, columns or sheets moved since
     /// ([`crate::room::check_unmoved`]).
     pub read_at: Option<i64>,
+    /// The edit as it came out on a copy ([`crate::room::Tried`]): with `read_at`, refused when what it writes was changed
+    /// since ([`Room::check_unchanged`]).
+    pub tried: Vec<Json>,
     /// Answer what takes the edit back on its own ([`Room::kept_undo`]).
     pub keeps_undo: bool,
 }
@@ -269,6 +272,7 @@ pub fn edit(
                 if let Some(read) = how.read_at {
                     let since = log.rows_after(read)?;
                     check_unmoved(&since, log.head.last_seq, read)?;
+                    room.check_unchanged(&since, &how.tried, user_id)?;
                 }
                 touched = true;
                 let charts = room.charts.clone();

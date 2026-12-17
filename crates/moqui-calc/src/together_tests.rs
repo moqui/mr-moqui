@@ -703,21 +703,21 @@ fn an_agents_edit_is_taken_back_after_a_save_in_every_room() {
         json!({"op": "renameSheet", "sheet": 1, "name": "Summary"}),
         json!({"op": "paste", "ref": "Summary!A1", "rows": [["1"], ["=SUM(Orders[amount])"]]}),
     ];
-    let read = edit(&facade, &mut lock(&west), "ann", &start, all).unwrap().seq;
+    let read = edit(&facade, &mut lock(&west), "ann", &start, all.clone()).unwrap().seq;
     let how = How {
         read_at: Some(read),
         keeps_undo: true,
-        ..all
+        ..all.clone()
     };
     let fill = [json!({"op": "paste", "ref": "Summary!A1", "rows": [["7"], ["8"], ["9"]]})];
-    let kept = edit(&facade, &mut lock(&west), "assist:ann", &fill, how)
+    let kept = edit(&facade, &mut lock(&west), "assist:ann", &fill, how.clone())
         .unwrap()
         .undo
         .unwrap();
     save(&facade, &mut lock(&west), "ann", |_, version| Ok(version)).unwrap();
     catch_up(&facade, &mut lock(&east)).unwrap();
     let typed = [json!({"op": "input", "ref": "Summary!A1", "value": "5"})];
-    edit(&facade, &mut lock(&east), "otto", &typed, all).unwrap();
+    edit(&facade, &mut lock(&east), "otto", &typed, all.clone()).unwrap();
 
     let left = take_back(&facade, &mut lock(&west), "assist:ann", &kept).unwrap();
     assert_eq!(left, ["Summary!A1"]);
@@ -731,7 +731,9 @@ fn an_agents_edit_is_taken_back_after_a_save_in_every_room() {
 
     // rows moved since it was read: an edit by place is refused, and changes nothing
     let moved = [json!({"op": "insertRows", "sheet": 1, "row": 1, "count": 1})];
-    let at = edit(&facade, &mut lock(&east), "otto", &moved, all).unwrap().seq;
+    let at = edit(&facade, &mut lock(&east), "otto", &moved, all.clone())
+        .unwrap()
+        .seq;
     assert!(edit(&facade, &mut lock(&west), "assist:ann", &fill, how).is_err());
     assert_eq!(
         (lock(&west).seq, log::head(&facade, "doc-1").unwrap().unwrap().last_seq),
