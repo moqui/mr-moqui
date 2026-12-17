@@ -63,6 +63,7 @@ pub(crate) fn base_url(server: &str) -> Result<String, Error> {
 
 impl Remote {
     pub(crate) fn new(server: &str) -> Result<Remote, Error> {
+        // no outbound address guard (moqui_lib::http): the operator's own command, to the server they name on their machine
         let http = reqwest::blocking::Client::builder()
             .redirect(reqwest::redirect::Policy::none())
             .timeout(Duration::from_secs(60))

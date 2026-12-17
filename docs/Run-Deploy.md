@@ -2000,6 +2000,20 @@ organization's) keeps its old rule ids and holds on every rule; reset or edit it
    loaded on its own. To load it, stop the server, run `cd /opt/moqui && sudo -u moqui ./moqui load types=seed`, and start it
    again. Leave out `seed-initial`, whose rows the deployment may have changed since.
 
+   The framework's `GIT_REPOSITORY_ADMIN` and `WIKI_ANY_HTML` (Big-Reviews1 2.2) are such seed rows: on a database made
+   before them ADMIN holds neither until that seed load, so until then no one makes or repoints a drive's or a wiki
+   space's mirror or allows any HTML in a space.
+
+   Since Big-Reviews1 2.6 an internal note on an invoice, payment or order two of the organizations share is its writer's
+   organization's. The filters that hold it, the `NoteWriter` rows of Mantle's `data/10-seed/01OrganizationFilterSets.xml`
+   and of Marble's `data/ZmeMarbleErpSetupPermissionData.xml`, are seed data, so the seed load above adds them. Notes
+   written before keep the record's visibility. Also since then, a REST client or user that is not a system administrator
+   makes a payment from one of the organizations (`create#Payment`, `create#InvoicePayment`, `create#RefundPayment`,
+   `add#OrderPartPayment`) only Proposed or Promised, and only for an organization it works for; an incoming payment
+   received may still be recorded Delivered. Such a payment moves on by the reviewed services: a draft
+   (`create#PaymentDraft`) by `preview#PaymentState` and `change#PaymentState`, a bill's payment by a payment run or
+   `preview#Settlement` and `apply#Settlement`, and a refund by `preview#PaymentRefund` and `refund#ReviewedPayment`.
+
    For the record registry update, rename `user_recent_record.record_entity` to `record_entity_name`,
    keeping its primary key position. The home screen protocol still calls the parameter `recordEntity`.
    For a BOSS database, rename `resource_trash.attachment_record_entity` and

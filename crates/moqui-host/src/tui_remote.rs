@@ -51,6 +51,7 @@ const CONNECT_SECONDS: u64 = 10;
 
 /// The client of [`Http`], with its connect and whole-request timeouts.
 fn client(connect: std::time::Duration, whole: std::time::Duration) -> Result<reqwest::blocking::Client, Error> {
+    // no outbound address guard (moqui_lib::http): the operator's own command, to the server they name on their machine
     moqui_lib::dev_ca::builder(false)?
         // Session attributes (including one-time values across redirects) belong to this live connection.
         // The jar stays in memory; only the existing device login key is written to the key file.

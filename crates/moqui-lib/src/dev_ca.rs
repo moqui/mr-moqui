@@ -183,6 +183,7 @@ pub fn platform_config() -> Result<Option<rustls::ClientConfig>, Error> {
 }
 
 pub fn builder(insecure: bool) -> Result<reqwest::blocking::ClientBuilder, Error> {
+    // no outbound address guard (`http`): the clients of the CLIs and the apps, to the server their user names
     let builder = reqwest::blocking::Client::builder();
     if insecure {
         return Ok(builder.tls_danger_accept_invalid_certs(true));

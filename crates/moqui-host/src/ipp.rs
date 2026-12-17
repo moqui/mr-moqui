@@ -93,8 +93,10 @@ fn ipp_uri(server: &PrintServer, path: &str) -> String {
 }
 
 /// The HTTP clients for every print server, so connections and the TLS setup are reused: the second sends nothing to
-/// an internal address (a name by its resolver; an address written out is refused in [`send`]). Neither follows a
-/// redirect.
+/// an internal address, the first nothing to a cloud metadata address. A printer on a LAN without DHCP has a
+/// self-assigned link-local address, so the first allows link-local ones (a name by its resolver; an address written
+/// out is refused in [`refused_address`]). Neither follows a redirect or uses a proxy named in the environment, which
+/// would resolve the name past the resolver.
 fn client(deny_internal: bool) -> Result<&'static reqwest::Client, String> {
     static OPEN: OnceLock<Result<reqwest::Client, String>> = OnceLock::new();
     static PUBLIC: OnceLock<Result<reqwest::Client, String>> = OnceLock::new();
@@ -103,9 +105,11 @@ fn client(deny_internal: bool) -> Result<&'static reqwest::Client, String> {
         let mut builder = reqwest::Client::builder()
             .timeout(TIMEOUT)
             .redirect(reqwest::redirect::Policy::none());
-        if deny_internal {
-            builder = builder.no_proxy().dns_resolver(Arc::new(moqui_lib::http::PublicOnly));
-        }
+        builder = if deny_internal {
+            builder.no_proxy().dns_resolver(Arc::new(moqui_lib::http::PublicOnly))
+        } else {
+            builder.no_proxy().dns_resolver(Arc::new(moqui_lib::http::NotMetadata))
+        };
         builder.build().map_err(|err| err.to_string())
     })
     .as_ref()
@@ -196,6 +200,25 @@ fn add_job_attributes(message: &mut IppRequestResponse, document: &PrintDocument
     Ok(())
 }
 
+/// Why `url` of `server` is not sent to, when it is an address written out that the server's client refuses (the
+/// resolver sees a name only).
+fn refused_address(server: &PrintServer, url: &str) -> Option<Error> {
+    let parsed = reqwest::Url::parse(url).ok();
+    if server.deny_internal && parsed.as_ref().is_none_or(moqui_lib::http::internal_literal) {
+        return Some(Error::new(format!(
+            "{} is an internal address, which this printer may not use",
+            server.host
+        )));
+    }
+    if parsed.as_ref().is_some_and(moqui_lib::http::metadata_literal) {
+        return Some(Error::new(format!(
+            "{} is a cloud metadata address, which no printer may use",
+            server.host
+        )));
+    }
+    None
+}
+
 /// Post one request and parse the response.
 fn send(server: &PrintServer, path: &str, request: IppRequestResponse) -> Result<IppRequestResponse, Error> {
     let mut body = Vec::new();
@@ -206,17 +229,8 @@ fn send(server: &PrintServer, path: &str, request: IppRequestResponse) -> Result
     let url = format!("{}{path}", base_url(server));
     let shown = url.clone();
     let deny_internal = server.deny_internal;
-    if deny_internal {
-        // the resolver sees a name only: an internal address written out is refused here
-        let internal = reqwest::Url::parse(&url)
-            .ok()
-            .is_none_or(|parsed| moqui_lib::http::internal_literal(&parsed));
-        if internal {
-            return Err(Error::new(format!(
-                "{} is an internal address, which this printer may not use",
-                server.host
-            )));
-        }
+    if let Some(refused) = refused_address(server, &url) {
+        return Err(refused);
     }
     let response = crate::edge::block_on(async move {
         let response = client(deny_internal)?
@@ -225,17 +239,8 @@ fn send(server: &PrintServer, path: &str, request: IppRequestResponse) -> Result
             .body(body)
             .send()
             .await
-            .map_err(|err| {
-                // the resolver's refusal of an internal address is the reason, under reqwest's own text
-                let mut source: Option<&dyn std::error::Error> = Some(&err);
-                while let Some(cause) = source {
-                    if cause.to_string().contains("is an internal address") {
-                        return "an internal address, which this printer may not use".to_string();
-                    }
-                    source = cause.source();
-                }
-                err.to_string()
-            })?;
+            // the resolver's refusal of an address is the reason, under reqwest's own text
+            .map_err(|err| moqui_lib::http::guard_refusal(&err).unwrap_or_else(|| err.to_string()))?;
         let status = response.status();
         let bytes = response.bytes().await.map_err(|err| err.to_string())?;
         if !status.is_success() {
@@ -501,6 +506,57 @@ mod tests {
             deny_internal: false,
         };
         assert_eq!(base_url(&tls), "https://cups.example:443");
+    }
+
+    /// A printer allowed the private network still sends nothing to a cloud metadata address (Big-Reviews1 R:A4).
+    #[test]
+    fn a_printer_allowed_the_private_network_sends_nothing_to_a_metadata_address() {
+        for host in ["169.254.169.254", "[fd00:ec2::254]"] {
+            let server = PrintServer {
+                host: host.to_string(),
+                port: 631,
+                deny_internal: false,
+            };
+            let started = std::time::Instant::now();
+            let err = send(&server, "/", request(Operation::CupsGetPrinters, None).unwrap())
+                .err()
+                .map(|err| err.to_string())
+                .unwrap_or_default();
+            assert!(err.contains("metadata"), "{host}: {err}");
+            assert!(
+                started.elapsed() < std::time::Duration::from_secs(5),
+                "{host}: a connection was tried"
+            );
+        }
+    }
+
+    /// A printer on a LAN without DHCP has a self-assigned link-local address, IPv4 or IPv6: one allowed the private
+    /// network may use it; a cloud metadata address stays refused, and a printer denied the private network uses none.
+    #[test]
+    fn a_printer_may_have_a_self_assigned_address_but_not_a_metadata_one() {
+        let refused = |host: &str, deny_internal: bool| {
+            let server = PrintServer {
+                host: host.to_string(),
+                port: 631,
+                deny_internal,
+            };
+            refused_address(&server, &format!("{}/", base_url(&server))).map(|err| err.to_string())
+        };
+        assert_eq!(refused("169.254.10.5", false), None);
+        assert_eq!(refused("[fe80::1]", false), None);
+        assert_eq!(refused("cups.local", false), None);
+        for host in [
+            "169.254.169.254",
+            "100.100.100.200",
+            "[fd00:ec2::254]",
+            "[::ffff:169.254.169.254]",
+        ] {
+            assert!(
+                refused(host, false).is_some_and(|err| err.contains("metadata")),
+                "{host}"
+            );
+        }
+        assert!(refused("169.254.10.5", true).is_some_and(|err| err.contains("internal")));
     }
 
     #[test]

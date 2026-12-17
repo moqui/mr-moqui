@@ -2269,7 +2269,11 @@ struct Rspamd {
 }
 
 /// Ask Rspamd at `url` about `raw` from `session` (its address, EHLO name, sender and this node's name), to
-/// `recipients`, within 20 seconds; `queue_id` names it in Rspamd's log.
+/// `recipients`, within 20 seconds; `queue_id` names it in Rspamd's log. The URL is the administrator's
+/// (`smtp-server@rspamd-url`), so it may be this machine or the private network, as for any configured endpoint
+/// (`moqui_lib::http::RestClient::deny_link_local_addresses`), but never a link-local or cloud metadata address: the
+/// resolver leaves such addresses out of a name, an address written out is refused here, and no redirect or proxy is
+/// followed.
 async fn rspamd(
     url: &str,
     raw: &[u8],
@@ -2277,13 +2281,21 @@ async fn rspamd(
     queue_id: &str,
     recipients: &[String],
 ) -> Result<Rspamd, String> {
+    let endpoint = format!("{}/checkv2", url.trim_end_matches('/'));
+    let parsed = reqwest::Url::parse(&endpoint).map_err(|err| format!("{url}: {err}"))?;
+    if moqui_lib::http::link_local_literal(&parsed) {
+        return Err(format!("{url} is a link-local address and is never allowed"));
+    }
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(20))
+        .redirect(reqwest::redirect::Policy::none())
+        .no_proxy()
+        .dns_resolver(std::sync::Arc::new(moqui_lib::http::NotLinkLocal))
         .build()
         .map_err(|err| err.to_string())?;
     let ip = session.client_ip.map(|ip| ip.to_string()).unwrap_or_default();
     let mut request = client
-        .post(format!("{}/checkv2", url.trim_end_matches('/')))
+        .post(endpoint)
         .header("IP", ip)
         .header("Helo", session.helo.as_str())
         .header("From", session.mail_from.as_str())
@@ -2292,11 +2304,10 @@ async fn rspamd(
     for recipient in recipients {
         request = request.header("Rcpt", recipient.as_str());
     }
-    let response = request
-        .body(raw.to_vec())
-        .send()
-        .await
-        .map_err(|err| format!("{url}: {err}"))?;
+    let response = request.body(raw.to_vec()).send().await.map_err(|err| {
+        let reason = moqui_lib::http::guard_refusal(&err).unwrap_or_else(|| err.to_string());
+        format!("{url}: {reason}")
+    })?;
     if !response.status().is_success() {
         return Err(format!("{url}: {}", response.status()));
     }

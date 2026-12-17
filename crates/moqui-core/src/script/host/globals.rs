@@ -177,6 +177,11 @@ const GLOBALS_JS: &str = concat!(
     ec.vault = Object.freeze({
         leased: (binding, field) => hidden.leased(String(binding), field == null ? null : String(field))
     });
+    // the one verdict of a message's Authentication-Results on its From (`moqui_lib::mail_auth`)
+    ec.mail = Object.freeze({
+        authVerdict: (headers, from, trusted) => hidden.authVerdict(headers == null ? null : headers,
+            from == null ? null : String(from), trusted == null ? null : trusted)
+    });
     const resource = ec.resource || (ec.resource = {});
     for (const name of ["code128Svg", "barcodeSvg", "parseGs1", "isValidGs1CheckDigit", "template",
         "getTemplateRendererExtensionSet"]) resource[name] = hidden[name];
@@ -462,6 +467,14 @@ pub(crate) static SHIM: Shim = Shim {
         method!("ec.transaction", "beginNew", [OptValue], super::transaction::begin_new),
         // writes the use's event, so not a leaf
         method!("ec.vault", "leased", [Text, OptText], None, vault_leased),
+        method!(
+            "ec.mail",
+            "authVerdict",
+            [Value, NullableText, OptValue],
+            None,
+            leaf,
+            mail_auth_verdict
+        ),
         // they read the entities, so not leaves
         method!(
             "UserSecurityChecks",
@@ -1410,6 +1423,24 @@ fn vault_leased(call: &mut Call<'_>) -> Result<Ret, HostError> {
     crate::vault_hooks::leased(&binding, field.as_deref())
         .map(Ret::Value)
         .map_err(HostError::Lib)
+}
+
+/// `ec.mail.authVerdict(headers, from, trusted)`: [`moqui_lib::mail_auth::from_verdict`] of the `Authentication-Results`
+/// of a header block (a string) or of a list of their values (topmost first), for the address `from` and the
+/// authserv-ids `trusted` (one or a list): `"pass"`, `"fail"` or null.
+fn mail_auth_verdict(call: &mut Call<'_>) -> Result<Ret, HostError> {
+    let values = match call.value_or_null(0) {
+        Value::String(head) => moqui_lib::mail_auth::field_values(&head, "Authentication-Results"),
+        other => super::host_texts(other),
+    };
+    let from = call.text_or_empty(1);
+    let trusted: Vec<String> = super::host_texts(call.value_or_null(2))
+        .iter()
+        .map(|id| id.trim().to_ascii_lowercase())
+        .filter(|id| !id.is_empty())
+        .collect();
+    let verdict = moqui_lib::mail_auth::from_verdict(&values, &from, &trusted);
+    Ok(verdict.map(|verdict| verdict.as_str().to_string()).into())
 }
 
 /// The transaction manager of the default entity group.

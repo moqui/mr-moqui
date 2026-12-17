@@ -144,6 +144,7 @@ pub(crate) fn read_capped(reader: impl Read, max: usize) -> Result<Vec<u8>, Stri
 ///
 /// Returns the last endpoint's failure when none answers.
 pub(crate) fn fetch_feed(endpoints: &[String], vars: &FeedVars) -> Result<Option<serde_json::Value>, String> {
+    // no outbound address guard (moqui_lib::http): the feed's endpoints are the app's own, fixed in its bundled config
     let client = reqwest::blocking::Client::builder()
         .https_only(true)
         .timeout(Duration::from_secs(FEED_SECONDS))

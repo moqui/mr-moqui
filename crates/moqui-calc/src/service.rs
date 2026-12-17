@@ -297,7 +297,6 @@ impl Access {
     /// None, with nothing added, when they have none.
     pub(crate) fn current(facade: &EntityFacade) -> Option<Self> {
         let tools = || {
-            let _required = ExecutionContext::with_current(ExecutionContext::require_authz);
             moqui_core::user::permitted_own("AT_XML_SCREEN", "component://tools/screen/Tools.xml", "view")
                 .unwrap_or(false)
         };
@@ -1352,10 +1351,8 @@ fn close_calc_document(parameters: &BTreeMap<String, Value>, _facade: &EntityFac
 /// `get#CalcProfiles`: how the caller may use CalcGrid: `tools` (the Tools app's own access: every source of the data
 /// grid, no filter), the access `profiles` they hold (`profileId`, `description`), and `canAuthor`.
 fn get_calc_profiles(_parameters: &BTreeMap<String, Value>, facade: &EntityFacade) -> Out {
-    let tools = {
-        let _required = ExecutionContext::with_current(ExecutionContext::require_authz);
-        moqui_core::user::permitted_own("AT_XML_SCREEN", "component://tools/screen/Tools.xml", "view").unwrap_or(false)
-    };
+    let tools =
+        moqui_core::user::permitted_own("AT_XML_SCREEN", "component://tools/screen/Tools.xml", "view").unwrap_or(false);
     let mut profiles = Vec::new();
     for id in Profile::held_ids(facade).map_err(|err| LibError::new(err.message()))? {
         if let Ok(held) = Profile::held(facade, &id) {
