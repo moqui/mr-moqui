@@ -210,13 +210,13 @@ impl TreeCopy {
     }
 
     /// The bytes copied so far.
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     pub fn bytes(&self) -> u64 {
         self.total
     }
 
     /// The files and links put in it, by path.
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     pub fn entries(&self) -> &BTreeMap<String, Entry> {
         &self.entries
     }

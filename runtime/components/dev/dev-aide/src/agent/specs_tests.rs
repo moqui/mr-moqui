@@ -13,8 +13,9 @@
  */
 
 use super::*;
-use crate::container_run::base::{ChangedFile, InTree};
-use crate::container_run::tree::tests::git;
+use crate::container_run::base::ChangedFile;
+#[cfg(unix)]
+use crate::container_run::{base::InTree, tree::tests::git};
 
 /// A component directory of its own, with `files` (paths under it) made empty.
 fn component(name: &str, files: &[&str]) -> PathBuf {
@@ -169,6 +170,7 @@ fn changed(files: usize, more: &[&str]) -> Changed {
 
 /// The approval of a worktree's run on this machine names each changed file, says that no container is around it, and is for
 /// those very files: its arguments hold their hash.
+#[cfg(unix)]
 #[test]
 fn a_worktrees_run_on_this_machine_is_asked_for_by_its_files() {
     let made = |hash: &str| Made {

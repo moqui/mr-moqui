@@ -15,6 +15,8 @@
 //! let through unjudged in Auto-approve. Where no container runs for agents, its specs are asked for before they run on this
 //! machine, refused in Plan, judged in Auto-approve with the changed files named, and what runs is what was approved.
 
+#![cfg(unix)]
+
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
