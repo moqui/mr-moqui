@@ -56,15 +56,18 @@ pub(super) fn stays(dir: &Path, relative: &str) -> bool {
 }
 
 /// Where a commit in `root` takes effect, and the programs of this machine it would run: one on the worktree's own branch stays
-/// in the worktree, unless the repository has git run something with it, which may be the worktree's code.
+/// in the worktree, unless the repository has git run something with it, which may be the worktree's code. One that no
+/// person approved is not signed, so no program signs it.
 pub(crate) fn of_commit(context: &Context, root: &Root) -> (ActPlace, Vec<String>) {
     if !is_own(context, root) {
         return (ActPlace::Live, Vec::new());
     }
     let row = crate::roots::root_row(&context.facade, &root.path);
-    let made_on = row.and_then(|row| row.get("worktreeBranch").map(moqui_lib::object::to_plain_string));
+    let text = |field: &str| row.as_ref()?.get(field).map(moqui_lib::object::to_plain_string);
+    // a branch that was there before it may be anyone's, the repository's own too
+    let made_with = text("worktreeBranch").filter(|_| text("worktreeBranchMade").as_deref() == Some("Y"));
     let git = context.git();
-    if !made_on.is_some_and(|branch| on_branch(&git, &root.path, &branch)) {
+    if !made_with.is_some_and(|branch| on_branch(&git, &root.path, &branch)) {
         return (ActPlace::Live, Vec::new());
     }
     let runs = runs_with_commit(&git, &root.path).unwrap_or_else(|err| vec![format!("not known: {err}")]);
@@ -128,7 +131,7 @@ fn runs_with_commit(git: &Git, dir: &Path) -> Result<Vec<String>, Error> {
                 value.to_ascii_lowercase().as_str(),
                 "" | "true" | "false" | "yes" | "no" | "on" | "off" | "1" | "0"
             ),
-            _ => key.starts_with("filter.") && (value.is_empty() || value.starts_with("git-lfs ")),
+            _ => key.starts_with("filter.") && (value.is_empty() || moqui_lib::git_read::is_lfs(&key, &value, dir)),
         };
         if !plain {
             runs.push(key);

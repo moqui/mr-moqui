@@ -18,6 +18,7 @@
 //! activities its commit delivers (plans/Dev-HEMP.md H21), checked as publish#Site checks them. Each runs the dev-aide's
 //! own VcsServices as the user, so the git layer's rules (argv, no prompt, the author, the audit) hold. Auto-approve lets a
 //! commit on the branch of the session's own worktree through unjudged, when git runs nothing with it ([`super::act_place`]).
+//! A commit that no person approved is not signed.
 
 use std::collections::BTreeMap;
 
@@ -29,7 +30,7 @@ use moqui_llm::tools::schema::{object, Property};
 use moqui_llm::tools::{caps, title, AgentTool, Classification, ToolInput, ToolOutcome, ToolSpec};
 use serde_json::{json, Value as Json};
 
-use super::{arg, list_arg, session_context, session_root};
+use super::{arg, list_arg, session_context, session_root, unjudged};
 use crate::tier::Tier;
 
 const VCS: &str = "org.moqui.devaide.VcsServices.";
@@ -159,6 +160,7 @@ fn run(ctx: &mut TurnContext<'_>, args: &Json) -> Result<ToolOutcome, ToolError>
                 facts = commit_facts(&context, &root, &files);
                 if !runs.is_empty() {
                     facts["runsOnThisMachine"] = json!(runs);
+                    facts["worktrees"] = unjudged::facts(ctx, &context);
                 }
             }
             // git commits all that is staged, not the files named alone
@@ -301,6 +303,8 @@ fn approved(ctx: &mut TurnContext<'_>, approval_id: &str, args: &Json) -> ToolOu
                         ("rootId", root.clone()),
                         ("summary", args["summary"].as_str().unwrap_or("").to_string()),
                         ("body", args["body"].as_str().unwrap_or("").to_string()),
+                        // a signature is its owner's word for the commit, which nobody has given for this one
+                        ("unsigned", (!approval::decided_by_person(approval_id)).to_string()),
                     ],
                 )
             })

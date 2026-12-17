@@ -317,7 +317,6 @@ pub(crate) fn approval_call(ctx: &mut TurnContext<'_>, args: Json) -> ToolOutcom
         }),
         place: match args["place"].as_str() {
             Some("worktree") => ActPlace::Worktree,
-            Some("container") => ActPlace::Container,
             Some("worktree-host") => ActPlace::WorktreeHost,
             _ => ActPlace::Live,
         },

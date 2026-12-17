@@ -400,8 +400,8 @@ fn an_answer_is_followed_and_no_answer_asks() {
 }
 
 /// Where an act takes effect decides before what it is: what stays in the session's worktree asks in Manual, is refused in
-/// Plan and runs in Auto-approve with no model asked, a deletion and a marked file too; what a container holds in runs in
-/// every mode; the code of a changed worktree on this machine goes to the model; and a live tree is as it was.
+/// Plan and runs in Auto-approve with no model asked, a deletion and a marked file too; the code of a changed worktree on
+/// this machine goes to the model, unless it asks for a reason of its own; and a live tree is as it was.
 #[test]
 fn where_an_act_takes_effect_decides_first() {
     let bed = bed("place", r#"enabled="true" max-denials-in-row="0" max-denials="0""#);
@@ -411,8 +411,8 @@ fn where_an_act_takes_effect_decides_first() {
     let rows = [
         ("worktree", false, [asks, refused, runs], false),
         ("worktree", true, [asks, refused, runs], false),
-        ("container", false, [runs, runs, runs], false),
         ("worktree-host", false, [asks, refused, runs], true),
+        ("worktree-host", true, [asks, refused, asks], false),
         ("live", false, [asks, refused, runs], true),
         ("live", true, [asks, refused, asks], false),
     ];
@@ -434,11 +434,7 @@ fn where_an_act_takes_effect_decides_first() {
                 assert!(results(&bed)[0].contains("plan_mode"), "{key}");
             }
             let channel = made.first().and_then(|view| view.decision_channel.clone());
-            let expected = match (outcome == runs, place) {
-                (false, _) => None,
-                (true, "container") => Some("mode"),
-                (true, _) => Some("auto"),
-            };
+            let expected = (outcome == runs).then_some("auto");
             assert_eq!(channel.as_deref(), expected, "{key}");
         }
     }

@@ -42,7 +42,7 @@ use std::time::{Duration, Instant};
 use moqui_lib::object::Value;
 use moqui_llm::approval::auto::shown::line_before;
 use moqui_llm::approval::auto::typed::Line;
-use moqui_llm::approval::{self, mode, ApprovalRequest, ChangeRow, Requested, Resumed, TargetKind};
+use moqui_llm::approval::{self, auto, mode, ApprovalRequest, ChangeRow, Requested, Resumed, TargetKind};
 use moqui_llm::provider::pump::CancelToken;
 use moqui_llm::run::context::TurnContext;
 use moqui_llm::run::waits;
@@ -176,7 +176,14 @@ impl AgentTool for TerminalTool {
             return match card(&args, &session_id, false) {
                 Ok(request) => {
                     let line = line_before(ctx, &session_id);
-                    ask(ctx, &typed(request, &args, &session_id, &line))
+                    let mut request = typed(request, &args, &session_id, &line);
+                    // what it runs may be the worktree's, which nobody judged
+                    if let Ok(context) = super::session_context(ctx, Tier::View) {
+                        if !context.redirect.is_empty() && !auto::moves_only(&args) {
+                            request.facts["worktrees"] = super::unjudged::facts(ctx, &context);
+                        }
+                    }
+                    ask(ctx, &request)
                 }
                 Err(error) => error.outcome(),
             };

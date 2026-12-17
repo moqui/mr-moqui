@@ -80,7 +80,7 @@ fn a_worktrees_own_branch_is_the_one_it_was_made_on() {
 }
 
 /// What git would run with a commit: a hook where it looks for them, which may be a folder of the tree itself, a monitor and
-/// a filter. Not a hook that git does not run, one of a push, or Git LFS's filter.
+/// a filter. Not a hook that git does not run, or one of a push.
 #[test]
 fn what_a_commit_runs_on_this_machine_is_found() {
     let scratch = Scratch::new("place-hooks");
@@ -102,7 +102,6 @@ fn what_a_commit_runs_on_this_machine_is_found() {
     assert_eq!(runs(), Vec::<String>::new());
     hook("main/.git/hooks/pre-commit", 0o644);
     hook("main/.git/hooks/pre-push", 0o755);
-    git_in(&main, &["config", "filter.lfs.clean", "git-lfs clean -- %f"]);
     git_in(&main, &["config", "core.fsmonitor", "true"]);
     assert_eq!(runs(), Vec::<String>::new());
     hook("main/.git/hooks/pre-commit", 0o755);

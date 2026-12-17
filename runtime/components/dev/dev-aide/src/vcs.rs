@@ -821,6 +821,9 @@ fn commit(
     if flag(parameters, "skipHooks") {
         args.push("--no-verify");
     }
+    if flag(parameters, "unsigned") {
+        args.push("--no-gpg-sign");
+    }
     let env = author_env(context);
     let output = context.git().run(&root.path, Mode::Write, &args, &env, Some(message))?;
     let shown = format!("{}{}", output.stdout, output.stderr);

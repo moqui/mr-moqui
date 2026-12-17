@@ -344,7 +344,7 @@ later, and in a conversation's own worktree or a container nothing is:
 
 | Act | `place` | Manual | Auto-approve | Plan |
 | --- | --- | --- | --- | --- |
-| What runs in [a container](../tools/Dev-AIDE.md#the-container-for-agents) (`run_specs`, `container` with no `keep`) | asks nothing; `Container` for a tool that does | runs | runs | runs |
+| What runs in [a container](../tools/Dev-AIDE.md#the-container-for-agents) (`run_specs`, `container` with no `keep`) | it asks for nothing | runs | runs | runs |
 | `run_specs` of a worktree with changes on this machine, where no container runs | `WorktreeHost` | asks | the classifier | refused |
 | A change, a new file or a deletion in the conversation's worktree, or one that `container` brings back there, a file of the list below too | `Worktree` | asks | runs, no classifier | refused |
 | A commit on the worktree's own branch | `Worktree` | asks | runs, no classifier | refused |
@@ -352,9 +352,15 @@ later, and in a conversation's own worktree or a container nothing is:
 
 Dev AIDE (`dev-aide/src/agent/act_place.rs`) takes for the worktree only what it sees to stay in it: the conversation's own
 worktree under `runtime/worktrees`, never another's; a file that its own folders lead to, with no link on the way and nothing of
-`.git`; every file of a change set. A commit stays when `HEAD` is the branch the worktree was made on and no other tree has it,
+`.git`; every file of a change set. A commit stays when `HEAD` is the branch that was made with the worktree (not one that was there before) and no other tree has it,
 and git runs nothing with it: with a hook (`core.hooksPath` may be a folder of the tree), a monitor of files or a filter (but Git
 LFS's) the worktree's code may run on this machine, so it goes to the classifier with their names. Anything else is live.
+**A commit that no person approved is not signed**, whatever git's config says: a signature is its owner's word for it. One
+you approve on its card is signed as git is set up.
+
+What runs the worktree's code on this machine all the same is judged with what nobody judged before: a line in a terminal, a
+commit with a hook and `run_specs` with no container tell the classifier each file the worktree changes, those that decide
+security or steer what runs apart (`worktrees` in the facts).
 
 **What always asks** in a live place, whatever the classifier would say. The list is in one place, `approval/auto.rs`, and goes by the act and
 what it reaches, whichever tool makes it (a screen, `run_tool`, a real `try_service`, a canvas):

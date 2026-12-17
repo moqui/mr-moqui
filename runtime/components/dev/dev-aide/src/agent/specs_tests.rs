@@ -228,7 +228,7 @@ fn what_a_run_printed_is_untrusted_text() {
         "{known}"
     );
     assert!(
-        known.contains("src/a.rs and 1 more") && known.contains("built before"),
+        known.contains("changes 2 files that moqui is built from") && known.contains("built before"),
         "{known}"
     );
     assert!(!known.contains("obey") && !known.contains("a.pem"), "{known}");

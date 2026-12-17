@@ -757,7 +757,7 @@ Its tools ([Assist, Development tools](../ai/Assist.md#development-tools)):
     Manual asks and Auto-approve lets it through; in the main tree it is judged; Plan refuses `keep`. The other changed files are
     named and dropped; those that git ignores are only counted.
   - **What never comes back**, whatever `keep` says: a link, a part of `.git`, a file that git ignores, a change of permissions, what is
-    no text, a file in a main tree when the conversation has a worktree, and a file that changed here meanwhile. The answer names
+    no text, a name that would be taken for another file's, a file in a main tree when the conversation has a worktree, and a file that changed here meanwhile. The answer names
     each with why. Nothing comes back of a command that was stopped, nor more than 200 files or 4 MB at once.
   - It needs the extend tier on a dev instance, and is off where the container is, which its answer says.
 - `vcs` (git reads and writes, each write an approval; a site extender's push is Publish, whose `activities` name the
@@ -792,8 +792,9 @@ it; a plan partly done keeps its file.
 (`moqui_conf__llm_facade__auto_approve__enabled=true`; off by default, on in the development conf). A classifier lets safe
 changes you asked for through, asks you about the others and denies what looks harmful. Every change set in a main tree is judged, specs and
 docs too, and so is every line typed in a terminal, each by itself. **In a conversation's worktree** its edits, deletions and
-commits on the worktree's own branch run without asking and without the classifier, since nothing there is live; a commit that
-runs a git hook is judged, and Manual still asks for each. So make a worktree first (Sessions) for work you want done alone. Opening or ending a shell, a push, what goes to the group
+commits on the branch made with the worktree run without asking and without the classifier, since nothing there is live; a commit that
+runs a git hook is judged, as is a command in a terminal, with the files nobody judged named, and Manual still asks for each. A commit
+that you did not approve yourself is not signed. So make a worktree first (Sessions) for work you want done alone. Opening or ending a shell, a push, what goes to the group
 server, deletions, and files that decide security (conf, `.env`, permissions, agent definitions, `AUTHORS.md`, CI) always ask.
 Any model may be the judge; the dialog, the mode's menu and System › LLM › Models say which one it is and how it did in our test.
 A step it let through has an "auto" mark with the reason; one it denied has **Allow once**. Say what you want done and what

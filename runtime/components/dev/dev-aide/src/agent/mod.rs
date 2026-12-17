@@ -34,6 +34,7 @@ pub mod specs;
 mod specs_output;
 pub mod terminal;
 pub mod try_service;
+mod unjudged;
 pub mod vcs;
 
 use std::path::{Path, PathBuf};

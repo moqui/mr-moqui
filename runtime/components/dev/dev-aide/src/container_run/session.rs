@@ -159,6 +159,20 @@ impl Session {
         })
     }
 
+    /// What each of the session's worktrees changes, with no tree made: at most `max_bytes` of files are looked through.
+    ///
+    /// # Errors
+    ///
+    /// When git did not say, or there is more.
+    pub(crate) fn worktree_changes(&self, git: &Git, max_bytes: u64) -> Result<Vec<Changed>, String> {
+        let mut made = Made::default();
+        for worktree in &self.worktrees {
+            made.worktrees
+                .push(tree::look(git, &self.swaps(), &worktree.swap.worktree, max_bytes)?);
+        }
+        self.changed(&made)
+    }
+
     /// The directory of a loaded component as the session has it: in its worktree, or its main tree.
     pub(crate) fn component_dir(&self, name: &str) -> Option<PathBuf> {
         let component = self.checkout.loaded.iter().find(|component| component.name == name)?;

@@ -15,8 +15,7 @@
 //! Approvals (plans/archive/LLM-A2A-Assist.md 4.8, D3 and D4): every write an agent makes is an `AgentApproval` the server
 //! issues, bound to the user, the agent, the tool and the canonical hash of exactly what runs, single use and
 //! expiring, and decided by its user in an interactive session. Five things decide in the user's place, each named by the
-//! row's `decisionChannel`: a background agent's policy rule (`policy`), the mode for a plan's own file in Plan and for what a
-//! container holds in (`mode`), the leave the
+//! row's `decisionChannel`: a background agent's policy rule (`policy`), Plan for a plan's own file (`mode`), the leave the
 //! user gave for a document in the conversation (`grant`, [`grant`]), and in Auto-approve, which the user turned on for the
 //! conversation, its classifier and its rules (`auto`, [`auto`]), which may approve or deny; a room member decides a chat
 //! run's card in its requester's place. An approval of any of them runs through
@@ -292,7 +291,7 @@ impl PreviewMode {
 }
 
 /// Where an act takes effect: a fact that its tool's code on the server checked, never the model's word. The modes' rules go by
-/// it before all else ([`mode::check`], [`auto::act_of`]): what stays in a worktree or a container is not live.
+/// it before all else ([`auto::act_of`]): what stays in a worktree is not live.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ActPlace {
     /// The main tree, this server, or anything else outside the other places.
@@ -301,8 +300,6 @@ pub enum ActPlace {
     /// The session's own worktree and nothing outside it: files that no server loads, or a commit on its own branch that runs
     /// no program of the repository.
     Worktree,
-    /// A container that the server made, with no network, on a copy of the tree.
-    Container,
     /// This machine, which runs the code of a changed worktree: nobody judged those changes as they were made.
     WorktreeHost,
 }
@@ -612,8 +609,7 @@ fn factory_and_facade() -> Option<(Arc<ExecutionContextFactory>, EntityFacade)> 
 /// (its write rule, or a DESTRUCTIVE call without `allowDestructive`), when the call has no run, or when nobody can be
 /// asked and no policy decides; approved at once by a policy rule of a background agent; else a Pending row, the
 /// `approval.requested` event and a pause. A tool with `previewMode` always (or a DESTRUCTIVE one that has not turned
-/// it off) is previewed first when the sim is available. In Plan only what [`mode::PlanAllows`] names is asked for. What a
-/// container holds in ([`ActPlace::Container`]) is approved at once in every mode.
+/// it off) is previewed first when the sim is available. In Plan only what [`mode::PlanAllows`] names is asked for.
 ///
 /// In Auto-approve the act is judged first ([`auto::judge`]): approved it runs at once, denied the call fails, and asked it
 /// is the card it would have been, with the reason on it. Whatever the mode, an Allow once of the user's for exactly this
@@ -694,7 +690,7 @@ pub fn request(ctx: &mut TurnContext<'_>, request: &ApprovalRequest) -> Requeste
         }
     }
     let mut judged = None;
-    if mode::judging(ctx) && !by_policy && !by_mode && by_grant.is_none() {
+    if mode::judging(ctx) && !by_policy && by_grant.is_none() {
         let Some(verdict) = auto::judge::judge(ctx, &factory, &facade, request) else {
             return Requested::Refused("the run was stopped, so nothing was changed".to_string());
         };
@@ -779,7 +775,6 @@ pub fn request(ctx: &mut TurnContext<'_>, request: &ApprovalRequest) -> Requeste
         _ => Channel::Policy,
     };
     let policy_name = policy.then(|| match (&ctx.approvals.mcp_policy, rule.sequence) {
-        _ if request.place == ActPlace::Container => "container".to_string(),
         _ if by_mode => Mode::Plan.as_str().to_string(),
         _ if by_grant.is_some() => format!("AgentDocumentGrant {}", by_grant.as_deref().unwrap_or_default()),
         _ if by_auto => auto::judge::FEATURE.to_string(),
@@ -1113,6 +1108,64 @@ fn executed_with(ctx: &TurnContext<'_>, target_name: &str, but: &[Channel]) -> b
             }))
     })
     .unwrap_or(false)
+}
+
+/// Whether a person decided `approval_id`: not the mode, a policy, a leave given for a document or Auto-approve in their
+/// place. An approval that cannot be read was no person's.
+#[must_use]
+pub fn decided_by_person(approval_id: &str) -> bool {
+    let Some((_, facade)) = factory_and_facade() else {
+        return false;
+    };
+    let view = quietly(|| load(&facade, approval_id)).ok().flatten();
+    let channel = view.and_then(|view| view.decision_channel);
+    channel.and_then(|channel| Channel::parse(&channel)).is_some_and(|channel| {
+        !matches!(
+            channel,
+            Channel::Policy | Channel::Mode | Channel::Grant | Channel::Auto
+        )
+    })
+}
+
+/// The files that this conversation's change sets wrote with nobody judging them, as Auto-approve lets what stays in its
+/// worktree through ([`ActPlace::Worktree`]): each once, as its tool named it. Empty with no run, and when the rows cannot be
+/// read.
+#[must_use]
+pub fn unjudged_files(ctx: &TurnContext<'_>) -> Vec<String> {
+    let (Some(run), Some((_, facade))) = (ctx.run, factory_and_facade()) else {
+        return Vec::new();
+    };
+    let read = || -> Result<Vec<String>, Error> {
+        let runs = facade
+            .find(run::RUN)?
+            .eq("conversationId", Value::string(&run.conversation_id))
+            .disable_authz()
+            .list()?;
+        let runs = runs.values().iter().filter_map(|row| text_of(row, "agentRunId"));
+        let rows = facade
+            .find(APPROVAL)?
+            .condition(Condition::is_in("agentRunId", runs.map(Value::string).collect()))
+            .condition(Condition::is_null("verdictModelId"))
+            .eq("targetKind", Value::string(TargetKind::File.as_str()))
+            .eq("decisionChannel", Value::string(Channel::Auto.as_str()))
+            .disable_authz()
+            .list()?;
+        let mut files: Vec<String> = rows
+            .values()
+            .iter()
+            .filter_map(|row| serde_json::from_str::<Json>(&text_of(row, "resultJson")?).ok())
+            .flat_map(|result| result["written"].as_array().cloned().unwrap_or_default())
+            .filter_map(|written| written["file"].as_str().map(str::to_string))
+            .collect();
+        files.sort();
+        files.dedup();
+        Ok(files)
+    };
+    let _lifted = fence::lift();
+    quietly(read).unwrap_or_else(|error| {
+        tracing::error!("the files written in agent run {} could not be read: {error}", run.run_id);
+        Vec::new()
+    })
 }
 
 /// The arguments of the run's executed approvals of `target_name`, oldest first: what each grant was for, when the

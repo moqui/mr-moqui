@@ -348,6 +348,7 @@ fn create_worktree(
     row.set("label", Value::string(&label));
     row.set("worktreeOf", Value::string(main.path.display().to_string()));
     row.set("worktreeBranch", Value::string(&branch));
+    row.set("worktreeBranchMade", Value::string(if exists { "N" } else { "Y" }));
     row.set("worktreeUserId", Value::string(&user));
     if !conversation.is_empty() {
         row.set("conversationId", Value::string(&conversation));
@@ -612,7 +613,13 @@ fn end_one(context: &Context, root: &Root) -> Result<bool, LibError> {
             let location = root.path.display().to_string();
             context
                 .git()
-                .run(&main.path, Mode::QuietWrite, &["worktree", "remove", &location], &[], None)?
+                .run(
+                    &main.path,
+                    Mode::QuietWrite,
+                    &["worktree", "remove", &location],
+                    &[],
+                    None,
+                )?
                 .checked("worktree remove")?;
             if let Some(row) = row {
                 row.delete(&context.facade)?;

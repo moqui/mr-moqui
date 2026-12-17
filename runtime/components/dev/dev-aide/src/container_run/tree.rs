@@ -866,6 +866,13 @@ fn add_worktree(
     })
 }
 
+/// [`add_worktree`] of the whole worktree `dir`, with nothing written.
+pub(super) fn look(git: &Git, swaps: &[Swap], dir: &Path, max_bytes: u64) -> Result<InTree, String> {
+    let mut copy = TreeCopy::unwritten(max_bytes, "agent-run-disk-mb");
+    let files = listed(git, dir)?.files;
+    add_worktree(&mut copy, git, swaps, dir.to_path_buf(), &files, "")
+}
+
 /// Put a whole checkout in `copy`, for a run for the component `asked` (any when `None`): the framework's files, then those
 /// of each component it needs ([`Checkout::needed`]), each from its own repository, with the session's worktrees (`swaps`) in
 /// place of their main trees, and the generated files ([`generated`]) of the main trees. The conf files are as they were
