@@ -75,9 +75,9 @@ along with this software (see the LICENSE.md file). If not, see
 
             What a status means here is the bar's own, not the color it is shown in (an app may seed a cancelled status grey
             and a submitted one warning): it ended badly when it is cancelled (its id ends in Cancelled or Canceled, as every
-            framework and Mantle cancelled status's does) or its seeded color or the words of its id or description
-            (get#StatusColors byWords) are negative, such as Rejected or Failed; it waits when its words are warning, such as
-            On Hold or Pending.
+            framework and Mantle cancelled status's does), its words (get#StatusColors byWords) are negative, such as
+            Rejected or Failed, or its seeded color is negative and its words do not wait; it waits when its words are warning,
+            such as On Hold or Pending, whatever its seeded color.
 
             transitions: the StatusFlowTransition rows of the flow (statusFlowId, Default when not given) from the current
             status, in transitionSequence order, that the user may take: a transition with a userPermissionId needs that
@@ -137,7 +137,9 @@ along with this software (see the LICENSE.md file). If not, see
             // or waiting (by its words)
             const words = ec.service.sync().name('org.moqui.ui.StatusServices.get#StatusColors').parameter('statusIdList', allIds)
                     .parameter('byWords', true).call()?.colors || {}
-            const endedBadly = (id) => /cancel+ed$/i.test(String(id || '')) || colorOf(id) === 'negative' || words[id] === 'negative'
+            // a seeded negative that waits by its words (On Hold seeded red) waits: its words win
+            const endedBadly = (id) => /cancel+ed$/i.test(String(id || '')) || words[id] === 'negative'
+                    || (colorOf(id) === 'negative' && words[id] !== 'warning')
             const offPath = (id) => endedBadly(id) || words[id] === 'warning'
 
             // the stages: given, else the type's statuses in order without the ones that wait or end badly

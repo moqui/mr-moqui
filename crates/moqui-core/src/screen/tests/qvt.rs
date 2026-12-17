@@ -2797,7 +2797,7 @@ pub(super) fn add_statuses(
 /// The status-bar reads what a status means apart from the color it is shown in (Big-Reviews1 5.1): a cancelled status
 /// seeded grey-7 still ended badly, so its transition is the danger one and a cancelled record's bar has no stage done with
 /// Cancelled last; a status seeded warning whose words do not wait (Submitted) stays a stage, and one whose words do (On Hold)
-/// is off the stages.
+/// is off the stages and has not ended badly, even when it is seeded negative.
 #[test]
 fn a_status_bar_reads_cancelled_and_waiting_apart_from_the_seeded_color() {
     let context = status_context();
@@ -2807,12 +2807,14 @@ fn a_status_bar_reads_cancelled_and_waiting_apart_from_the_seeded_color() {
         "EntitySync",
         &[
             ("EsSubmitted", "3", "Submitted", "warning"),
-            ("EsOnHold", "3", "On Hold", ""),
+            ("EsOnHold", "3", "On Hold", "negative"),
             ("EsCancelled", "99", "Cancelled", "grey-7"),
         ],
         &[
             ("EsRunning", "EsCancelled", "Cancel"),
             ("EsCancelled", "EsRunning", "Reopen"),
+            ("EsRunning", "EsOnHold", "Hold"),
+            ("EsOnHold", "EsRunning", "Resume"),
         ],
     );
     let out = make_render(context.factory())
@@ -2878,4 +2880,19 @@ fn a_status_bar_reads_cancelled_and_waiting_apart_from_the_seeded_color() {
         ],
         "{out}"
     );
+    // held, though seeded negative: its words wait, so it is off the stages, shown where its sequence puts it, and Hold is
+    // no danger (an order on hold has not ended)
+    let held = bar("Held");
+    assert_eq!(
+        states(&held),
+        [
+            "EsNotStarted:done",
+            "EsRunning:done",
+            "EsSubmitted:done",
+            "EsOnHold:current",
+            "EsComplete:todo"
+        ],
+        "{out}"
+    );
+    assert!(danger(&held).is_empty(), "{out}");
 }
