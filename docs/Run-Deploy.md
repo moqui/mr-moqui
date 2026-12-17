@@ -1819,7 +1819,7 @@ still running then holds what it decrypted, so the process ends with status 75, 
 starts it again, sealed by that file. A signal while sealed, or after the unseal and before the listener opens, ends
 the process. The unit takes the socket from `moqui-operator.socket` and sets `LimitCORE=0`; the server also turns core
 dumps off itself, and on Linux makes itself not dumpable (`PR_SET_DUMPABLE=0`, so another process of its user cannot
-read its memory) and locks the root key's page out of swap (`mlock`; a `LimitMEMLOCK` too low for it is logged). The
+read its memory; a server in the environment variable `MOQUI_AGENT_RUN`, which Dev AIDE gives an agent's command in a container, leaves that out with a warning, but for a `production` one, which takes it for an error) and locks the root key's page out of swap (`mlock`; a `LimitMEMLOCK` too low for it is logged). The
 server logs an error when it runs as root, since every child of it would be root too.
 
 #### Where secrets live

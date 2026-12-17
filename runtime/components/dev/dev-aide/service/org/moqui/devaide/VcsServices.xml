@@ -118,6 +118,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="amend" type="Boolean"/>
             <parameter name="signOff" type="Boolean"/>
             <parameter name="skipHooks" type="Boolean"/>
+            <parameter name="unsigned" type="Boolean"><description>Not signed, whatever git's config says: for a commit that no person approved, as a signature is its owner's word for it.</description></parameter>
         </in-parameters>
         <out-parameters>
             <parameter name="commitId"/>

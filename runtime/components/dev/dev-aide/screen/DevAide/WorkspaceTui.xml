@@ -463,7 +463,8 @@ along with this software (see the LICENSE.md file). If not, see
         // ---- Changes ----
         changeRows = entries.map((entry) => ({path: entry.path, letter: entry.letter,
             stateText: entry.conflicted ? ec.l10n.localize('conflicted') : entry.untracked ? ec.l10n.localize('new')
-                : entry.staged && entry.unstaged ? ec.l10n.localize('staged, changed since') : entry.staged ? ec.l10n.localize('staged') : ec.l10n.localize('changed'),
+                : entry.staged && entry.unstaged ? ec.l10n.localize('staged, changed since') : entry.staged ? ec.l10n.localize('staged')
+                : entry.filtered ? ec.l10n.localize('touched, filtered by git') : ec.l10n.localize('changed'),
             diffStaged: entry.staged && !entry.unstaged ? 'true' : '', bothSides: !!(entry.staged && entry.unstaged)}))
         changeDiff = ''
         if (tab === 'changes' && isGit && changePath) {

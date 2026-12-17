@@ -110,6 +110,11 @@ fn table() -> Vec<(&'static str, Does)> {
         ),
         ("rule", Does::Reads(json!({"id": "C01"}))),
         (
+            "container",
+            Does::Writes(vec![json!({"command": "ls", "keep": ["**"]})]),
+        ),
+        ("test_keeps", Does::Elsewhere("a test's, for container: spec_runs.rs")),
+        (
             "run_specs",
             Does::Elsewhere(
                 "a process of its own with a database thrown away; a worktree's on this machine: spec_runs.rs",

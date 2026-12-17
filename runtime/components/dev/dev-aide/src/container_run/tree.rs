@@ -67,7 +67,7 @@ pub struct Change {
     /// Relative to the tree, with `/`.
     pub path: String,
     pub what: What,
-    /// A file kept or changed whose permissions are not what they were.
+    /// A file kept or changed whose permissions are not what they were, or an added one that may be executed.
     pub mode_changed: bool,
     /// The bytes of an added or modified file.
     pub size: u64,
@@ -194,6 +194,19 @@ impl TreeCopy {
     /// Whether one held it before.
     pub fn hold(&self, held: bool) -> bool {
         self.held.swap(held, Ordering::Relaxed)
+    }
+
+    /// Whether a container that may write it was not seen to end ([`Self::hold`]).
+    pub fn is_held(&self) -> bool {
+        self.held.load(Ordering::Relaxed)
+    }
+
+    /// The hash of the file that the server put at `path`; `None` for a link, or when it put none there.
+    pub fn file_before(&self, path: &str) -> Option<&[u8; 32]> {
+        match self.entries.get(path)? {
+            Entry::File { sha256, .. } => Some(sha256),
+            Entry::Link(_) => None,
+        }
     }
 
     /// The bytes copied so far.
@@ -360,8 +373,6 @@ impl TreeCopy {
     /// # Errors
     ///
     /// When the run left more than the server looks through.
-    // for a tool that brings files back: none does yet
-    #[allow(dead_code)]
     pub fn changes(&self) -> Result<Vec<Change>, String> {
         let mut seen: HashSet<&str> = HashSet::new();
         let mut shut: HashSet<String> = HashSet::new();
@@ -454,7 +465,7 @@ impl TreeCopy {
             },
         )) = before
         else {
-            return changed(What::Added, false, entry.size());
+            return changed(What::Added, cfg!(unix) && entry.mode() & 0o111 != 0, entry.size());
         };
         let mode_changed = cfg!(unix) && entry.mode() & 0o777 != *mode;
         let same = entry.size() == *size
@@ -660,7 +671,7 @@ impl Checkout {
     }
 
     /// The folder of a component in the tree: where it is in the checkout, so paths in a run's output are the host's.
-    fn place(&self, component: &Loaded) -> String {
+    pub(super) fn place(&self, component: &Loaded) -> String {
         match component.dir.strip_prefix(&self.top) {
             Ok(relative) => relative.to_string_lossy().replace('\\', "/"),
             Err(_) => format!("{ELSEWHERE}/{}", component.name),
@@ -668,7 +679,6 @@ impl Checkout {
     }
 
     /// The folder of `component` in the tree.
-    #[cfg(test)]
     pub(crate) fn place_of(&self, component: &str) -> Option<String> {
         self.loaded
             .iter()
@@ -854,6 +864,13 @@ fn add_worktree(
         changed: base.map(Base::changed),
         dir,
     })
+}
+
+/// [`add_worktree`] of the whole worktree `dir`, with nothing written.
+pub(super) fn look(git: &Git, swaps: &[Swap], dir: &Path, max_bytes: u64) -> Result<InTree, String> {
+    let mut copy = TreeCopy::unwritten(max_bytes, "agent-run-disk-mb");
+    let files = listed(git, dir)?.files;
+    add_worktree(&mut copy, git, swaps, dir.to_path_buf(), &files, "")
 }
 
 /// Put a whole checkout in `copy`, for a run for the component `asked` (any when `None`): the framework's files, then those

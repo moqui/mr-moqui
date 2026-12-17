@@ -647,12 +647,13 @@ A to D, F and G before H.
 | Fence and J1 | merged 2026-12-16 |
 | Small fixes and A | merged 2026-12-16 |
 | B | merged 2026-12-16 |
-| D's rules and C | building |
-| I | measuring |
+| D's rules and C | merged 2026-12-16 |
+| D, landing | building |
+| I | built, fixing its review |
 | F4 | merged 2026-12-16 |
 | J3 | merged 2026-12-16 |
 | J2 | merged 2026-12-16 |
-| J4 | building |
+| J4 | second review |
 
 ## Settled before building
 
@@ -799,3 +800,5 @@ The user's, 2026-12-15:
 - **E17** (2026-12-16) The local model of the tests is Qwen4 at 3 bits (`qwen4-35b-a3b-gsq-rco-iq3_s`), which leaves room on the
   GPUs for the small models. The evals on Claude may cost up to $100 in all.
 - **E18** (2026-12-16) A suite over its regression budget at the end is raised to its measured time, with a dated note.
+- **E19** (2026-12-16) A commit of an agent that no person approved is not signed, so the owner's signature says that someone
+  looked. One that a person approved, and the merge commit of a landing, are signed as git is configured.

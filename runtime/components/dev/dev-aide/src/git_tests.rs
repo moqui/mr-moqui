@@ -189,3 +189,126 @@ fn activities_are_read_from_whole_lines() {
     );
     assert!(activity_lines("Activity: my-site:story/X#a1b2").is_empty());
 }
+
+/// The server looks at a worktree by itself, after each save and when its conversation ends, so neither its status nor its
+/// removal runs a filter that the main repository's config has in the tree: nobody looked at that file.
+#[cfg(unix)]
+#[test]
+fn a_look_at_a_worktree_and_its_removal_run_no_filter_of_it() {
+    use crate::container_run::tree::tests::{git, git_in, Scratch};
+    let scratch = Scratch::new("git-filter");
+    scratch.write("main/a.txt", "a");
+    scratch.write("main/.gitattributes", "*.txt filter=tidy\n");
+    let main = scratch.0.join("main");
+    let ran = scratch.0.join("ran");
+    git_in(&main, &["init", "-q"]);
+    git_in(&main, &["add", "."]);
+    git_in(&main, &["commit", "-q", "-m", "Start"]);
+    let tree = scratch.0.join("tree");
+    let location = tree.display().to_string();
+    git_in(&main, &["worktree", "add", "-q", "-b", "one", &location]);
+    git_in(&main, &["config", "filter.tidy.clean", "sh tidy.sh"]);
+    scratch.write("tree/tidy.sh", &format!("touch {}\ncat\n", ran.display()));
+    scratch.write("tree/a.txt", "b");
+    let status = git().status(&tree, &[]).unwrap();
+    let told: Vec<(&str, char, bool)> = status
+        .entries
+        .iter()
+        .map(|one| (one.path.as_str(), one.worktree, one.filtered))
+        .collect();
+    assert_eq!(told, [("a.txt", 'M', true), ("tidy.sh", '?', false)]);
+    assert!(!ran.exists());
+    git_in(&tree, &["status", "--porcelain"]);
+    assert!(
+        std::fs::remove_file(&ran).is_ok(),
+        "an ordinary status does not run it, so nothing is proven"
+    );
+    let args = ["worktree", "remove", "--force", &location];
+    assert!(git().run(&main, Mode::QuietWrite, &args, &[], None).unwrap().success());
+    assert!(!ran.exists() && !tree.exists());
+}
+
+/// With a filter that writes another text than the committed one, git's own status has a fresh checkout as modified now and
+/// then. A file that nobody wrote since is not changed, by what the index has of it; one that was written is not known to be,
+/// unless it is staged. A worktree's own config counts, and a filter whose name is no text stops the read.
+#[cfg(unix)]
+#[test]
+fn what_is_known_of_a_file_that_a_filter_writes() {
+    use crate::container_run::tree::tests::{git, git_in, Scratch};
+    let scratch = Scratch::new("git-smudge");
+    scratch.write("main/a.txt", "a\n");
+    scratch.write("main/b.md", "b\n");
+    scratch.write("main/.gitattributes", "*.txt filter=up\n");
+    let main = scratch.0.join("main");
+    git_in(&main, &["init", "-q"]);
+    git_in(&main, &["add", "."]);
+    git_in(&main, &["commit", "-q", "-m", "Start"]);
+    git_in(&main, &["config", "filter.up.smudge", "tr a A"]);
+    git_in(&main, &["config", "filter.up.clean", "tr A a"]);
+    let tree = scratch.0.join("tree");
+    git_in(
+        &main,
+        &["worktree", "add", "-q", "-b", "one", &tree.display().to_string()],
+    );
+    let file = tree.join("a.txt");
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "A\n");
+    let told = || -> Vec<(String, char, char, bool)> {
+        let status = git().status(&tree, &["--untracked-files=all"]).unwrap();
+        let told = |one: StatusEntry| (one.path, one.index, one.worktree, one.filtered);
+        status.entries.into_iter().map(told).collect()
+    };
+    // a checkout that takes less than a second leaves an index as young as the file, so git compares the text: so made here
+    let index = std::fs::File::options()
+        .write(true)
+        .open(main.join(".git/worktrees/tree/index"))
+        .unwrap();
+    index
+        .set_modified(std::time::UNIX_EPOCH + Duration::from_secs(1))
+        .unwrap();
+    assert_eq!(git().read(&tree, &["status", "--porcelain"]).unwrap(), " M a.txt\n");
+    assert_eq!(told(), []);
+    // another text of the same size and time of writing, as a program may set it: the time of the change tells
+    let written = std::fs::metadata(&file).unwrap().modified().unwrap();
+    std::fs::write(&file, "B\n").unwrap();
+    let opened = std::fs::File::options().write(true).open(&file).unwrap();
+    opened.set_modified(written).unwrap();
+    std::fs::write(tree.join("b.md"), "B\n").unwrap();
+    let entry = |path: &str, index, worktree, filtered| (path.to_string(), index, worktree, filtered);
+    assert_eq!(told(), [entry("a.txt", '.', 'M', true), entry("b.md", '.', 'M', false)]);
+    assert_eq!(git().filtered(&tree, &["a.txt", "b.md"]).unwrap().len(), 1);
+    git_in(&tree, &["add", "a.txt", "b.md"]);
+    assert_eq!(
+        told(),
+        [entry("a.txt", 'M', '.', false), entry("b.md", 'M', '.', false)]
+    );
+
+    git_in(&main, &["config", "extensions.worktreeConfig", "true"]);
+    git_in(&tree, &["config", "--worktree", "filter.mine.clean", "sh mine.sh"]);
+    let ran = scratch.0.join("ran");
+    scratch.write("tree/mine.sh", &format!("touch {}\ncat\n", ran.display()));
+    scratch.write("tree/.gitattributes", "*.md filter=mine\n");
+    std::fs::write(tree.join("b.md"), "C\n").unwrap();
+    assert!(told().contains(&entry("b.md", 'M', 'M', true)));
+    assert!(!ran.exists());
+    let config = main.join(".git/config");
+    let mut bytes = std::fs::read(&config).unwrap();
+    bytes.extend_from_slice(b"[filter \"\xff\xfe\"]\n\tclean = sh mine.sh\n");
+    std::fs::write(&config, bytes).unwrap();
+    let refused = git().status(&tree, &[]).unwrap_err().to_string();
+    assert!(refused.contains("no UTF-8"), "{refused}");
+}
+
+#[test]
+fn the_index_is_parsed_by_path() {
+    let known = "  ctime: 17:5\n  mtime: 16:4\n  dev: 1\tino: 2\n  uid: 1\tgid: 1\n  size: 3\tflags: 0\n";
+    let found = parse_index(&format!("a b\0{known}c\0  ctime: x\n"));
+    let first = &found[0];
+    assert_eq!(
+        (first.path.as_str(), first.changed, first.written, first.size),
+        ("a b", (17, 5), (16, 4), 3)
+    );
+    assert_eq!(
+        (found[1].path.as_str(), found[1].changed, found.len()),
+        ("c", (0, 0), 2)
+    );
+}

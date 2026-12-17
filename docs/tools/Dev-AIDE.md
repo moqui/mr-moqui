@@ -461,7 +461,7 @@ is the page.
 
 The git commands are the developer's own `git` (`dev-aide@git-command`), with its config, hooks, signing and
 credential helpers. A read (status, a diff, a file at a commit, the log, blame) runs nothing a repository names: no
-lazy fetch from a partial clone's remote, no `core.fsmonitor` and no hooks; writes and network commands keep the
+lazy fetch from a partial clone's remote, no `core.fsmonitor`, no hooks, and no filter, textconv, external diff or merge driver (Git LFS works as ever). In a repository with a clean filter of its own, a file that the filter applies to and that nobody wrote since git did shows no change; of one that was touched it is not known (`M?` in Changes), its diff is of the file as it lies there, and it is staged or discarded whole, not by hunk; writes and network commands keep the
 repository's config. The tabs of a git root:
 
 - **Changes**: the staged and unstaged files with their diffs; Stage, Unstage and Discard by file or by hunk (the hunks
@@ -750,6 +750,22 @@ Its tools ([Assist, Development tools](../ai/Assist.md#development-tools)):
     this server does; the server's `moqui_conf__` settings never reach it.
   - Each run in which a feature ran to its end is kept for 30 days with the hash of the tree it tested (`moqui.dev.DevAideSpecRun`), but not one on
     the server's own tree.
+- **`container`** runs one command line of the agent's (`bash -c`) in [a container](#the-container-for-agents): a search, a formatter, a
+  script, `moqui check`, or a server started in the background and asked with `curl` in the same line. `terminal` stays for your
+  own sessions and for what must run on this machine.
+  - **Each call starts anew** on the conversation's tree, its worktree where it has one, at `/workspace` or in the folder of
+    `root`. Nothing of it stays, so it needs no approval in any mode. There is no network and no `.git`. A `moqui` it runs is the server's own,
+    and the answer warns when the tree changes Rust code.
+  - **The answer** is the exit code, the end of what it printed, with the whole as the result's artifact (`data` reads it by lines
+    or by text), and the files it changed. All that the command wrote is untrusted text to the model.
+  - **`keep`** names by globs the changed files that come back (`src/**/*.js`, `data/*.xml`), for a formatter, golden files or generated
+    code. They come back as one change set with `propose_edit`'s checks and card, under [the rules of an edit](../ai/Assist.md#auto-approve): in the worktree
+    Manual asks and Auto-approve lets it through; in the main tree it is judged; Plan refuses `keep`. The other changed files are
+    named and dropped; those that git ignores are only counted.
+  - **What never comes back**, whatever `keep` says: a link, a part of `.git`, a file that git ignores, a change of permissions, what is
+    no text, a name that would be taken for another file's, a file in a main tree when the conversation has a worktree, and a file that changed here meanwhile. The answer names
+    each with why. Nothing comes back of a command that was stopped, nor more than 200 files or 4 MB at once.
+  - It needs the extend tier on a dev instance, and is off where the container is, which its answer says.
 - `vcs` (git reads and writes, each write an approval; a site extender's push is Publish, whose `activities` name the
   activities its commit delivers as `Activity:` lines, checked as Publish's own picker's are) and **`hosting`**: a
   connected group server's merge requests, review threads, checks, a job's log and failed tests, and an issue, as
@@ -758,7 +774,7 @@ Its tools ([Assist, Development tools](../ai/Assist.md#development-tools)):
 
 **Sessions** (a Workspace tab) makes a git **worktree** of a root for an Assist conversation, on a branch of its own
 under `runtime/worktrees`, so two sessions do not share uncommitted changes; that conversation's file and git tools work
-in it, and `run_specs` tests it. A worktree is not loaded: its files are checked and committed there, not run live, which its banner says. When
+in it, and `run_specs` and `container` run on it. A worktree is not loaded: its files are checked and committed there, not run live, which its banner says. When
 the conversation is archived (Assist's History › Archive) or deleted, a clean worktree is removed (its branch stays) and
 one with changes is kept, with a notice; a conversation whose run is still at work keeps its worktree until a sweep job
 ends it. One whose directory is gone stops the conversation's dev tools, which never work in the main tree in its place:
@@ -780,8 +796,11 @@ it; a plan partly done keeps its file.
 
 **Auto-approve** (a mode of Dev Assist, [Assist, Auto-approve](../ai/Assist.md#auto-approve)) is there when the server has it on
 (`moqui_conf__llm_facade__auto_approve__enabled=true`; off by default, on in the development conf). A classifier lets safe
-changes you asked for through, asks you about the others and denies what looks harmful. Every change set is judged, specs and
-docs too, and so is every line typed in a terminal, each by itself. Opening or ending a shell, a push, what goes to the group
+changes you asked for through, asks you about the others and denies what looks harmful. Every change set in a main tree is judged, specs and
+docs too, and so is every line typed in a terminal, each by itself. **In a conversation's worktree** its edits, deletions and
+commits on the branch made with the worktree run without asking and without the classifier, since nothing there is live; a commit that
+runs a git hook is judged, as is a command in a terminal, with the files nobody judged named, and Manual still asks for each. A commit
+that you did not approve yourself is not signed. So make a worktree first (Sessions) for work you want done alone. Opening or ending a shell, a push, what goes to the group
 server, deletions, and files that decide security (conf, `.env`, permissions, agent definitions, `AUTHORS.md`, CI) always ask.
 Any model may be the judge; the dialog, the mode's menu and System › LLM › Models say which one it is and how it did in our test.
 A step it let through has an "auto" mark with the reason; one it denied has **Allow once**. Say what you want done and what
@@ -789,9 +808,9 @@ not: it goes by your own words, and not by what you paste. It is a convenience: 
 before you turn it on, and review what it let through with `git diff`.
 
 In the thread each call is a line that says what it works on: the file and lines `source` reads, what `terminal` types or
-waits for, the component and specs of `run_specs`, the files of a change set
+waits for, the command of `container`, the component and specs of `run_specs`, the files of a change set
 ([Assist, Tool lines](../ai/Assist.md#tool-lines)). A short result ends it (`180 lines`, `32 passed`), and under
-`run_specs` the last feature's result shows while the specs run.
+`run_specs` the last feature's result shows while the specs run, as a command's last line does under `container`.
 
 Dev AIDE's own writes (a file, a git command that changes a repository, a call of a group server) never run under an
 agent's fence or in a sim: `try_service` refuses them, and the writes refuse themselves.
@@ -802,13 +821,13 @@ coding-agent skill (`runtime/components/base/framework/skill/moqui-coding-agent.
 
 ### The container for agents
 
-What an agent's specs run in (`run_specs`), where Podman or Docker answers on this machine.
+What an agent's specs and commands run in (`run_specs`, `container`), where Podman or Docker answers on this machine.
 
 - **The tree.** Each run has a whole checkout of its own at `/workspace`: the files git lists (tracked, and untracked but
   not ignored) of mr-moqui and of the components it needs, with the session's worktrees in place of their main trees, and
   the built browser libraries. So `runtime/.env`, the database, the certificates and every `.git` are never in it, nor an
   untracked file with a secret's name (the run's notes name each); the files of `runtime/conf` are as they were committed. The components are those
-  the one asked for declares with `depends-on`, or all that are loaded when it declares none.
+  the one asked for declares with `depends-on`, or all that are loaded when it declares none; a command of `container` has them all.
 - **What it is kept to.** No network, ever; a read-only root; no capability; a user that is not root; the `agent-run-*`
   limits of the [settings](#settings). Runs past `agent-run-limit` wait in line. What a run leaves is compared with the tree
   the server made, and its container and tree are deleted at its end; a job every five minutes removes what a stopped

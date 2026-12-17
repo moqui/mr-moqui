@@ -19,7 +19,8 @@
 //! kind `file`: the card reads the change as artifacts with Preview, Accept all, Review and Reject. Accept writes each
 //! file through the save pipeline when it is still at its base, or when the change still applies to what it is now (a
 //! three-way merge by the change's own operations); Review hands the change set to the Workspace's editor, whose save
-//! resolves it with what the user did.
+//! resolves it with what the user did. A change set that stays in the session's own worktree is not live, so Auto-approve lets it
+//! through unjudged ([`act_place`]).
 
 use std::collections::BTreeMap;
 
@@ -30,17 +31,17 @@ use moqui_devkit::{Problem, Severity};
 use moqui_lib::node::MNode;
 use moqui_lib::object::{to_plain_string, Value};
 use moqui_llm::approval::{
-    self, auto, mode, ApprovalRequest, ChangeRow, HandoffTarget, PreviewMode, Requested, Resumed, TargetKind,
+    self, auto, mode, ActPlace, ApprovalRequest, ChangeRow, HandoffTarget, PreviewMode, Requested, Resumed, TargetKind,
 };
 use moqui_llm::run::context::TurnContext;
 use moqui_llm::tools::format::ToolError;
 use moqui_llm::tools::schema::{object, Property};
-use moqui_llm::tools::{caps, title, AgentTool, Classification, ToolInput, ToolOutcome, ToolSpec};
+use moqui_llm::tools::{caps, title, AgentTool, Classification, Pause, ToolInput, ToolOutcome, ToolSpec};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value as Json};
 
 use super::check::{problems_of, upstream_problem};
-use super::plan_files;
+use super::{act_place, plan_files};
 use super::{file, session_context, NamedFile};
 use crate::tier::Tier;
 use crate::workspace::{remove_path, save_text, sha256, Context};
@@ -216,7 +217,7 @@ impl AgentTool for ProposeEditTool {
             .outcome();
         }
         match propose(ctx, &args) {
-            Ok(outcome) => outcome,
+            Ok(came) => came.outcome(),
             Err(error) => error.outcome(),
         }
     }
@@ -228,7 +229,7 @@ impl AgentTool for ProposeEditTool {
             Err(error) => return ToolOutcome::Failed(error.to_string()),
         };
         match approval::resumed(&view) {
-            Ok(Resumed::Approved) => write(ctx, &view.approval_id, &view.args, By::User),
+            Ok(Resumed::Approved) => write(ctx, &view.approval_id, &view.args, By::User).outcome(),
             Ok(Resumed::Done(text) | Resumed::HandedOff(text)) => ToolOutcome::text(text),
             Ok(Resumed::Waiting(pause)) => ToolOutcome::Pause(pause),
             Err(error) => ToolOutcome::Failed(error.to_string()),
@@ -239,10 +240,42 @@ impl AgentTool for ProposeEditTool {
 /// Who let a change set through: the user on its card, Plan for its own file, or with no card Auto-approve, an Allow once
 /// or a policy.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum By {
+pub(super) enum By {
     User,
     Plan,
     Auto,
+}
+
+/// What a change set came to.
+pub(super) enum Came {
+    Pause(Pause),
+    /// Nothing of it was asked for or written, in the server's words or those of who decided.
+    Refused(String),
+    /// Auto-approve denied it, with the judge's reason, which may say a name it read in the files.
+    Denied(String),
+    /// Nothing was proposed, for these problems of its files.
+    Problems(Json),
+    /// What was written: `said` names no file, and `named` is the rest, which does.
+    Told {
+        said: String,
+        named: String,
+    },
+}
+
+impl Came {
+    fn outcome(self) -> ToolOutcome {
+        match self {
+            Came::Pause(pause) => ToolOutcome::Pause(pause),
+            Came::Refused(why) | Came::Denied(why) => ToolOutcome::Failed(why),
+            Came::Problems(problems) => super::json(&json!({
+                "proposed": false,
+                "instruction": "Nothing was proposed: fix these problems and propose again. Each names its rule and the \
+                    skill section with it.",
+                "problems": problems,
+            })),
+            Came::Told { said, named } => ToolOutcome::text(format!("{said} {named}").trim_end()),
+        }
+    }
 }
 
 /// A file of a change set, read and changed.
@@ -412,14 +445,11 @@ fn order_of(kind: moqui_devkit::ArtifactKind) -> u8 {
     }
 }
 
-fn propose(ctx: &mut TurnContext<'_>, args: &Json) -> Result<ToolOutcome, ToolError> {
+fn propose(ctx: &mut TurnContext<'_>, args: &Json) -> Result<Came, ToolError> {
     let mut set = ChangeSet::deserialize(args).map_err(|err| {
         ToolError::new("bad_arguments", format!("The change set does not read: {err}"))
             .hint("files is a list of {file, ops | edits | text}.")
     })?;
-    if set.files.is_empty() {
-        return Err(ToolError::new("no_files", "A change set names at least one file."));
-    }
     let context = session_context(ctx, Tier::Extend)?;
     if mode::planning(ctx) {
         for change in &mut set.files {
@@ -432,18 +462,32 @@ fn propose(ctx: &mut TurnContext<'_>, args: &Json) -> Result<ToolOutcome, ToolEr
     for change in &mut set.files {
         draw_board(&context, change)?;
     }
-    let prepared = prepare(&context, &set)?;
+    offer(ctx, &context, set, Json::Null)
+}
+
+/// Check `set` as it would be written, then ask for its approval, or write it when that is given at once: a problem comes back
+/// in its place. `kept` is what the tool needs when its call resumes ([`approval::ApprovalView::kept`]).
+pub(super) fn offer(
+    ctx: &mut TurnContext<'_>,
+    context: &Context,
+    mut set: ChangeSet,
+    kept: Json,
+) -> Result<Came, ToolError> {
+    if set.files.is_empty() {
+        return Err(ToolError::new("no_files", "A change set names at least one file."));
+    }
+    let prepared = prepare(context, &set)?;
     let plan_allows = mode::planning(ctx)
-        .then(|| plan_files::allowed(ctx, &context, &prepared))
+        .then(|| plan_files::allowed(ctx, context, &prepared))
         .transpose()?;
     // every file is checked first: an error goes back to the model, and nothing is proposed
     let mut problems: Vec<Problem> = Vec::new();
     for file in &prepared {
         if !file.deleted {
-            problems.extend(problems_of(&context, &file.named.path, &file.new_text));
+            problems.extend(problems_of(context, &file.named.path, &file.new_text));
         }
         problems.extend(upstream_problem(
-            &context,
+            context,
             file.named.root,
             &file.named.relative,
             &file.named.path,
@@ -454,16 +498,11 @@ fn propose(ctx: &mut TurnContext<'_>, args: &Json) -> Result<ToolOutcome, ToolEr
         .filter(|problem| problem.severity == Severity::Error)
         .collect();
     if !errors.is_empty() {
-        return Ok(super::json(&json!({
-            "proposed": false,
-            "instruction": "Nothing was proposed: fix these problems and propose again. Each names its rule and the \
-                skill section with it.",
-            "problems": errors,
-        })));
+        return Ok(Came::Problems(json!(errors)));
     }
     // each file's base, which the approval binds and Accept checks
     for change in &mut set.files {
-        let named = file(&context, &change.file)?;
+        let named = file(context, &change.file)?;
         change.base_hash = std::fs::read(&named.path)
             .map(|bytes| sha256(&bytes))
             .unwrap_or_default();
@@ -501,7 +540,14 @@ fn propose(ctx: &mut TurnContext<'_>, args: &Json) -> Result<ToolOutcome, ToolEr
         0 => summary,
         count => format!("{summary} (deletes {})", title::counted(count, "file")),
     };
+    let place = act_place::of_files(
+        context,
+        prepared
+            .iter()
+            .map(|file| (file.named.root, file.named.relative.as_str())),
+    );
     let request = ApprovalRequest {
+        place,
         target_kind: TargetKind::File,
         target_name: prepared
             .iter()
@@ -539,16 +585,17 @@ fn propose(ctx: &mut TurnContext<'_>, args: &Json) -> Result<ToolOutcome, ToolEr
                 .or_else(|| auto::file_asks(&file.named.relative, &texts))
                 .or_else(|| auto::file_asks(&file.named.shown, &texts))
         }),
-        facts: if mode::judging(ctx) {
-            json!({"files": prepared.iter().map(|file| fact_of(&context, file)).collect::<Vec<_>>(),
+        facts: if mode::judging(ctx) && place != ActPlace::Worktree {
+            json!({"files": prepared.iter().map(|file| fact_of(context, file)).collect::<Vec<_>>(),
                 "target": set.target, "entities": entities_of(&prepared)})
         } else {
             Json::Null
         },
         document: None,
+        kept,
     };
     Ok(match approval::request(ctx, &request) {
-        Requested::Pause(pause) => ToolOutcome::Pause(pause),
+        Requested::Pause(pause) => Came::Pause(pause),
         Requested::Approved(grant) => {
             let by = if request.plan_allows == Some(mode::PlanAllows::OwnPlanFile) {
                 By::Plan
@@ -557,7 +604,8 @@ fn propose(ctx: &mut TurnContext<'_>, args: &Json) -> Result<ToolOutcome, ToolEr
             };
             write(ctx, &grant.approval_id, &request.args, by)
         }
-        Requested::Refused(why) | Requested::Denied(why) => ToolOutcome::Failed(why),
+        Requested::Refused(why) => Came::Refused(why),
+        Requested::Denied(why) => Came::Denied(why),
     })
 }
 
@@ -566,14 +614,12 @@ fn propose(ctx: &mut TurnContext<'_>, args: &Json) -> Result<ToolOutcome, ToolEr
 fn fact_of(context: &Context, file: &Prepared<'_>) -> Json {
     let status = context
         .git()
-        .read(
-            &file.named.root.path,
-            &["status", "--porcelain", "--", &file.named.relative],
-        )
+        .status(&file.named.root.path, &["--", &file.named.relative])
         .ok()
-        .map(|out| match out.split_whitespace().next() {
+        .map(|status| match status.entries.first() {
             None => "as committed",
-            Some("??") => "not in git",
+            Some(entry) if entry.index == '?' => "not in git",
+            Some(entry) if entry.filtered => "touched; whether it is changed is not known, as git runs a filter on it",
             Some(_) => "changes not committed",
         });
     let mut fact = json!({
@@ -619,39 +665,44 @@ fn entities_of(prepared: &[Prepared<'_>]) -> Vec<String> {
 }
 
 /// Accept: each file still at its base, or the change still applying to it now, is written through the save pipeline;
-/// nothing is written when one does not.
-fn write(ctx: &mut TurnContext<'_>, approval_id: &str, args: &Json, by: By) -> ToolOutcome {
+/// nothing is written when one does not. The fence of a tool classed as a read lifts for it, as it is approved.
+pub(super) fn write(ctx: &mut TurnContext<'_>, approval_id: &str, args: &Json, by: By) -> Came {
     let set = match ChangeSet::deserialize(args) {
         Ok(set) => set,
-        Err(err) => return ToolOutcome::Failed(format!("the approved change set does not read: {err}")),
+        Err(err) => return Came::Refused(format!("the approved change set does not read: {err}")),
     };
     let context = match session_context(ctx, Tier::Extend) {
         Ok(context) => context,
-        Err(error) => return error.outcome(),
+        Err(error) => return Came::Refused(error.to_text()),
     };
+    const MOVED_ON: &str =
+        "The files changed since the proposal, so nothing was written. Read the files again and propose anew.";
     let prepared = match prepare(&context, &set) {
         Ok(prepared) => prepared,
         Err(error) => {
             approval::conflict(ctx, approval_id, &json!([{"reason": error.instruction}]));
-            return ToolOutcome::text(format!(
-                "The files changed since the proposal and the change no longer applies ({}), so nothing was written. \
-                 Read the files again and propose anew.",
-                error.instruction
-            ));
+            return Came::Told {
+                said: MOVED_ON.to_string(),
+                named: error.instruction,
+            };
         }
     };
     let stale: Vec<&str> = prepared.iter().filter_map(|file| file.stale.as_deref()).collect();
     if !stale.is_empty() {
         let reasons: Vec<Json> = stale.iter().map(|reason| json!({ "reason": reason })).collect();
         approval::conflict(ctx, approval_id, &Json::Array(reasons));
-        return ToolOutcome::text(format!(
-            "The files changed since the proposal ({}), so nothing was written. Read the files again and propose anew.",
-            stale.join("; ")
-        ));
+        return Came::Told {
+            said: MOVED_ON.to_string(),
+            named: stale.join("; "),
+        };
     }
     if let Err(why) = approval::begin(ctx, approval_id, args) {
-        return ToolOutcome::text(why);
+        return Came::Told {
+            said: why,
+            named: String::new(),
+        };
     }
+    let _lifted = moqui_core::entity::fence::lift();
     let detail = json!({
         "agentRunId": ctx.run.map(|run| run.run_id.clone()),
         "approvalId": approval_id,
@@ -734,9 +785,12 @@ fn write(ctx: &mut TurnContext<'_>, approval_id: &str, args: &Json, by: By) -> T
     let result = json!({"written": written, "failed": failed, "plan": mode::planning(ctx)});
     approval::finish(ctx, approval_id, ok, &result);
     if by == By::Plan && ok {
-        return ToolOutcome::text(plan_files::written_text(&written));
+        return Came::Told {
+            said: plan_files::written_text(&written),
+            named: String::new(),
+        };
     }
-    let mut text = format!(
+    let mut said = format!(
         "{} {} of {} files written.",
         match by {
             By::Plan => "The plan's files, which need no approval:",
@@ -748,13 +802,14 @@ fn write(ctx: &mut TurnContext<'_>, approval_id: &str, args: &Json, by: By) -> T
     );
     let deleted = written.iter().filter(|entry| entry["deleted"] == true).count();
     if deleted > 0 {
-        text.push_str(&format!(" {} deleted.", title::counted(deleted, "file")));
+        said.push_str(&format!(" {} deleted.", title::counted(deleted, "file")));
     }
+    let mut named = serde_json::to_string(&written).unwrap_or_default();
     if let Some(why) = failed {
-        text.push_str(&format!(" Stopped: {why}."));
+        said.push_str(" It stopped part way.");
+        named = format!("Stopped: {why}. {named}");
     }
-    text.push_str(&format!(" {}", serde_json::to_string(&written).unwrap_or_default()));
-    ToolOutcome::text(text)
+    Came::Told { said, named }
 }
 
 // ---------------------------------------------------------------------------------------------------------------------

@@ -290,6 +290,20 @@ impl PreviewMode {
     }
 }
 
+/// Where an act takes effect: a fact that its tool's code on the server checked, never the model's word. The modes' rules go by
+/// it before all else ([`auto::act_of`]): what stays in a worktree is not live.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ActPlace {
+    /// The main tree, this server, or anything else outside the other places.
+    #[default]
+    Live,
+    /// The session's own worktree and nothing outside it: files that no server loads, or a commit on its own branch that runs
+    /// no program of the repository.
+    Worktree,
+    /// This machine, which runs the code of a changed worktree: nobody judged those changes as they were made.
+    WorktreeHost,
+}
+
 /// What a tool asks the user to approve, after its precheck.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ApprovalRequest {
@@ -311,7 +325,9 @@ pub struct ApprovalRequest {
     pub preview: PreviewMode,
     /// Edit in screen is offered: where it takes the user.
     pub handoff: Option<HandoffTarget>,
-    /// Only a person decides it: no policy approves it (a file's deletion).
+    /// Where it takes effect.
+    pub place: ActPlace,
+    /// Only a person decides it: no policy approves it (a file's deletion in a live tree).
     pub always_asks: bool,
     /// Why it may be asked for in Plan; `None` is a write, refused there ([`mode`]).
     pub plan_allows: Option<mode::PlanAllows>,
@@ -322,6 +338,8 @@ pub struct ApprovalRequest {
     pub facts: Json,
     /// The one document it changes, for a tool held to it: the user is asked once for it in a conversation ([`grant`]).
     pub document: Option<grant::DocumentAsk>,
+    /// What the tool needs again when its call resumes ([`ApprovalView::kept`]); no card shows it.
+    pub kept: Json,
 }
 
 /// What [`request`] came to. A tool gives the model the text of [`Requested::Denied`] as it is.
@@ -420,6 +438,11 @@ impl ApprovalView {
             .get("changes")
             .and_then(|changes| serde_json::from_value(changes.clone()).ok())
             .unwrap_or_default()
+    }
+
+    /// What the tool kept for the call's resume ([`ApprovalRequest::kept`]).
+    pub fn kept(&self) -> &Json {
+        &self.snapshot["kept"]
     }
 
     pub fn summary(&self) -> String {
@@ -714,6 +737,9 @@ pub fn request(ctx: &mut TurnContext<'_>, request: &ApprovalRequest) -> Requeste
         }
         snapshot
     };
+    if !request.kept.is_null() {
+        snapshot["kept"] = request.kept.clone();
+    }
     if let Some(target) = &request.handoff {
         snapshot["handoff"] = serde_json::to_value(target).unwrap_or(Json::Null);
     }
@@ -1082,6 +1108,66 @@ fn executed_with(ctx: &TurnContext<'_>, target_name: &str, but: &[Channel]) -> b
             }))
     })
     .unwrap_or(false)
+}
+
+/// Whether a person decided `approval_id`: not the mode, a policy, a leave given for a document or Auto-approve in their
+/// place. An approval that cannot be read was no person's.
+#[must_use]
+pub fn decided_by_person(approval_id: &str) -> bool {
+    let Some((_, facade)) = factory_and_facade() else {
+        return false;
+    };
+    let view = quietly(|| load(&facade, approval_id)).ok().flatten();
+    let channel = view.and_then(|view| view.decision_channel);
+    channel
+        .and_then(|channel| Channel::parse(&channel))
+        .is_some_and(|channel| {
+            !matches!(
+                channel,
+                Channel::Policy | Channel::Mode | Channel::Grant | Channel::Auto
+            )
+        })
+}
+
+/// The files that this conversation's change sets wrote with nobody judging them, as Auto-approve lets what stays in its
+/// worktree through ([`ActPlace::Worktree`]): each once, as its tool named it. None with no run.
+///
+/// # Errors
+///
+/// When the rows cannot be read.
+pub fn unjudged_files(ctx: &TurnContext<'_>) -> Result<Vec<String>, Error> {
+    let Some(run) = ctx.run else {
+        return Ok(Vec::new());
+    };
+    let (_, facade) = factory_and_facade().ok_or_else(|| Error::new("the database is not there"))?;
+    let read = || -> Result<Vec<String>, Error> {
+        let runs = facade
+            .find(run::RUN)?
+            .eq("conversationId", Value::string(&run.conversation_id))
+            .disable_authz()
+            .list()?;
+        let runs = runs.values().iter().filter_map(|row| text_of(row, "agentRunId"));
+        let rows = facade
+            .find(APPROVAL)?
+            .condition(Condition::is_in("agentRunId", runs.map(Value::string).collect()))
+            .condition(Condition::is_null("verdictModelId"))
+            .eq("targetKind", Value::string(TargetKind::File.as_str()))
+            .eq("decisionChannel", Value::string(Channel::Auto.as_str()))
+            .disable_authz()
+            .list()?;
+        let mut files: Vec<String> = rows
+            .values()
+            .iter()
+            .filter_map(|row| serde_json::from_str::<Json>(&text_of(row, "resultJson")?).ok())
+            .flat_map(|result| result["written"].as_array().cloned().unwrap_or_default())
+            .filter_map(|written| written["file"].as_str().map(str::to_string))
+            .collect();
+        files.sort();
+        files.dedup();
+        Ok(files)
+    };
+    let _lifted = fence::lift();
+    quietly(read)
 }
 
 /// The arguments of the run's executed approvals of `target_name`, oldest first: what each grant was for, when the

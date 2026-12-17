@@ -103,3 +103,37 @@ fn the_root_key_buffer_and_the_crypt_pass_are_cleared() {
     zeroize::Zeroize::zeroize(&mut config.pass);
     assert!(config.pass.is_empty());
 }
+
+/// A server shuts its memory and its open files to its user's other processes, but for one in an agent's run, whose files are
+/// measured, and which is no production server. Asked of processes of their own, since it is the process that changes.
+#[cfg(target_os = "linux")]
+#[test]
+fn only_a_server_in_an_agents_run_stays_readable() {
+    const CHILD: &str = "MOQUI_TEST_HARDENED";
+    if std::env::var_os(CHILD).is_some() {
+        super::harden_process();
+        println!("is {:?}", rustix::process::dumpable_behavior().unwrap());
+        for purpose in ["dev", "production"] {
+            super::close_production(crate::seal::SealConf::with_purpose(purpose).production());
+            println!("{purpose} {:?}", rustix::process::dumpable_behavior().unwrap());
+        }
+        return;
+    }
+    let hardened = |agents: bool| {
+        let mut child = std::process::Command::new(std::env::current_exe().unwrap());
+        let this = "seal::memory::tests::only_a_server_in_an_agents_run_stays_readable";
+        child.args(["--exact", this, "--nocapture"]).env(CHILD, "1");
+        child.env_remove(super::AGENT_RUN);
+        if agents {
+            child.env(super::AGENT_RUN, "1");
+        }
+        String::from_utf8(child.output().unwrap().stdout).unwrap()
+    };
+    let (server, agents) = (hardened(false), hardened(true));
+    assert!(server.contains("is NotDumpable"), "{server}");
+    assert!(
+        agents.contains("is Dumpable") && agents.contains("dev Dumpable"),
+        "{agents}"
+    );
+    assert!(agents.contains("production NotDumpable"), "{agents}");
+}
