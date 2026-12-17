@@ -242,14 +242,24 @@ impl PostgresBackend {
     }
 
     /// Keep a partitioned table's day partitions made ahead, or warn, once a process, that a table made before the
-    /// option was on is not partitioned. Nothing without the option.
+    /// option was on is not partitioned. Nothing without the option. The first use waits for the days to be made, and
+    /// so does any other writer of the table meanwhile (this server's own slow spans, say): a row written before its
+    /// day's partition would land in the default partition, and that day's partition could then not be made.
     pub(super) fn maintain(&self, mapping: &DocumentMapping, once: bool) {
         let Some(split) = self.new_split(mapping) else {
             return;
         };
-        if once && !lock(&self.maintained).insert(mapping.document_id.clone()) {
+        let _maintaining = once.then(|| lock(&self.maintaining));
+        if once && lock(&self.maintained).contains(&mapping.document_id) {
             return;
         }
+        self.keep_days(mapping, split);
+        if once {
+            lock(&self.maintained).insert(mapping.document_id.clone());
+        }
+    }
+
+    fn keep_days(&self, mapping: &DocumentMapping, split: Split) {
         if self.is_partitioned(mapping) {
             let table = self.table(mapping);
             self.add_days(mapping, &table, split, &self.upcoming_days());

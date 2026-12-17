@@ -82,6 +82,8 @@ pub struct PostgresBackend {
     partitioned: Mutex<HashMap<String, bool>>,
     /// Telemetry tables whose partitions this process has kept ahead.
     maintained: Mutex<HashSet<String>>,
+    /// Held while a table's days are made at its first use, so its other writers wait for them.
+    maintaining: Mutex<()>,
     /// Telemetry tables warned about as not partitioned.
     warned: Mutex<HashSet<String>>,
 }
@@ -222,6 +224,7 @@ impl PostgresBackend {
             partitioning: None,
             partitioned: Mutex::new(HashMap::new()),
             maintained: Mutex::new(HashSet::new()),
+            maintaining: Mutex::new(()),
             warned: Mutex::new(HashSet::new()),
         })
     }
