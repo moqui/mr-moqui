@@ -1,0 +1,252 @@
+# The statusColor seed of Big-Reviews1 5.1 (plans/big-reviews1/scan/colors.py --out). rule: single (one color in
+# every map), Q8 (two or more colors, settled by the rule), cancelled (cancelled is grey-7). seeded: the statusColor
+# the row had before. guess: the framework's word guess. colors: the colors of the maps today, with their sites.
+statusId	color	rule	seeded	guess	defined	colors
+SmiCancelled	grey-7	cancelled		negative	addon/mr-mantle/data/10-seed/Collaboration.xml:92	
+PICancelled	grey-7	single		negative	addon/mr-mantle/data/10-seed/InventoryAndQuality.xml:34	grey addon/mr-boss/service/ironstone/warehouse/Counts.js:20
+PicOpen	grey-7	single		primary	addon/mr-mantle/data/10-seed/InventoryAndQuality.xml:52	grey-8 addon/mr-boss/service/ironstone/warehouse/Counts.js:21
+PicCounted	primary	single		grey-7	addon/mr-mantle/data/10-seed/InventoryAndQuality.xml:53	primary addon/mr-boss/service/ironstone/warehouse/Counts.js:22
+PicSkipped	grey-7	single		grey-7	addon/mr-mantle/data/10-seed/InventoryAndQuality.xml:55	grey addon/mr-boss/service/ironstone/warehouse/Counts.js:23
+PicConflict	negative	single		grey-7	addon/mr-mantle/data/10-seed/InventoryAndQuality.xml:57	negative addon/mr-boss/service/ironstone/warehouse/Counts.js:24
+PicApproved	warning	single		primary	addon/mr-mantle/data/10-seed/InventoryAndQuality.xml:59	warning addon/mr-boss/service/ironstone/warehouse/Counts.js:25
+PicPosted	positive	single		grey-7	addon/mr-mantle/data/10-seed/InventoryAndQuality.xml:61	positive addon/mr-boss/service/ironstone/warehouse/Counts.js:26
+PicFailed	negative	single		negative	addon/mr-mantle/data/10-seed/InventoryAndQuality.xml:62	negative addon/mr-boss/service/ironstone/warehouse/Counts.js:27
+QtDraft	grey-7	single		grey-7	addon/mr-mantle/data/10-seed/InventoryAndQuality.xml:196	grey-8 addon/mr-boss/service/ironstone/manufacturing/Quality.js:20 addon/mr-boss/service/ironstone/purchasing/Receipts.js:593 addon/mr-boss/service/ironstone/purchasing/Receipts.js:601 (+1)
+QtPublished	positive	single		grey-7	addon/mr-mantle/data/10-seed/InventoryAndQuality.xml:197	positive addon/mr-boss/service/ironstone/manufacturing/Quality.js:21 addon/mr-boss/service/ironstone/purchasing/Receipts.js:593 addon/mr-boss/service/ironstone/purchasing/Receipts.js:601 (+1)
+QtRetired	grey-7	single		grey-7	addon/mr-mantle/data/10-seed/InventoryAndQuality.xml:199	grey addon/mr-boss/service/ironstone/manufacturing/Quality.js:22 addon/mr-boss/service/ironstone/purchasing/Receipts.js:593 addon/mr-boss/service/ironstone/purchasing/Receipts.js:601 (+1)
+QiDraft	grey-7	single		grey-7	addon/mr-mantle/data/10-seed/InventoryAndQuality.xml:210	grey-8 addon/mr-boss/service/ironstone/manufacturing/Quality.js:15 addon/mr-boss/service/ironstone/purchasing/Receipts.js:41 addon/mr-boss/service/ironstone/warehouse/Inspections.js:15
+QiSubmitted	warning	single		info	addon/mr-mantle/data/10-seed/InventoryAndQuality.xml:211	warning addon/mr-boss/service/ironstone/manufacturing/Quality.js:16 addon/mr-boss/service/ironstone/purchasing/Receipts.js:42 addon/mr-boss/service/ironstone/warehouse/Inspections.js:16
+QiVerified	primary	single		grey-7	addon/mr-mantle/data/10-seed/InventoryAndQuality.xml:213	primary addon/mr-boss/service/ironstone/manufacturing/Quality.js:17 addon/mr-boss/service/ironstone/purchasing/Receipts.js:43 addon/mr-boss/service/ironstone/warehouse/Inspections.js:17
+QiDisposed	positive	single		grey-7	addon/mr-mantle/data/10-seed/InventoryAndQuality.xml:214	positive addon/mr-boss/service/ironstone/manufacturing/Quality.js:18 addon/mr-boss/service/ironstone/purchasing/Receipts.js:44 addon/mr-boss/service/ironstone/warehouse/Inspections.js:18
+QiCancelled	grey-7	single		negative	addon/mr-mantle/data/10-seed/InventoryAndQuality.xml:215	grey addon/mr-boss/service/ironstone/manufacturing/Quality.js:19 addon/mr-boss/service/ironstone/purchasing/Receipts.js:45 addon/mr-boss/service/ironstone/warehouse/Inspections.js:19
+CrsCancelled	grey-7	cancelled		negative	addon/mr-mantle/data/10-seed/MarketingAndCommerce.xml:164	
+CsSampleSent	info	single		info	addon/mr-mantle/data/10-seed/MarketingAndCommerce.xml:195	info addon/mr-mantle/service/mantle/marketing/MarketingSends.js:79
+PchRequested	warning	single		grey-7	addon/mr-mantle/data/10-seed/Production.xml:22	warning addon/mr-mantle/service/mantle/work/ProductionChanges.js:986
+PchApplied	positive	single		grey-7	addon/mr-mantle/data/10-seed/Production.xml:24	positive addon/mr-mantle/service/mantle/work/ProductionChanges.js:986
+PchRefused	negative	single		negative	addon/mr-mantle/data/10-seed/Production.xml:25	negative addon/mr-mantle/service/mantle/work/ProductionChanges.js:986
+PdtOpen	negative	single		primary	addon/mr-mantle/data/10-seed/Production.xml:171	negative addon/mr-mantle/service/mantle/work/ProductionDowntime.js:36
+PdtClosed	positive	single		positive	addon/mr-mantle/data/10-seed/Production.xml:172	positive addon/mr-mantle/service/mantle/work/ProductionDowntime.js:36
+PdtCorrected	grey-7	single		grey-7	addon/mr-mantle/data/10-seed/Production.xml:173	grey-8 addon/mr-mantle/service/mantle/work/ProductionDowntime.js:36
+SalesOppOpen	primary	single		primary	addon/mr-mantle/data/10-seed/Sales.xml:82	primary addon/mr-mantle/service/mantle/sales/SalesOpportunities.js:41
+SalesOppWon	positive	single		positive	addon/mr-mantle/data/10-seed/Sales.xml:83	positive addon/mr-mantle/service/mantle/sales/SalesOpportunities.js:41
+SalesOppLost	negative	single		negative	addon/mr-mantle/data/10-seed/Sales.xml:84	negative addon/mr-mantle/service/mantle/sales/SalesOpportunities.js:41
+EaReceived	info	single		info	addon/mr-mantle/data/15-seed-initial/People.xml:214	info addon/mr-mantle/service/mantle/humanres/Recruiting.js:58
+EaScreening	info	single		grey-7	addon/mr-mantle/data/15-seed-initial/People.xml:215	info addon/mr-mantle/service/mantle/humanres/Recruiting.js:59
+EaInterview	primary	single		grey-7	addon/mr-mantle/data/15-seed-initial/People.xml:216	primary addon/mr-mantle/service/mantle/humanres/Recruiting.js:60
+EaOffer	warning	single		grey-7	addon/mr-mantle/data/15-seed-initial/People.xml:217	warning addon/mr-mantle/service/mantle/humanres/Recruiting.js:61
+EaHired	positive	single		grey-7	addon/mr-mantle/data/15-seed-initial/People.xml:218	positive addon/mr-mantle/service/mantle/humanres/Recruiting.js:62
+EaRefused	negative	single		negative	addon/mr-mantle/data/15-seed-initial/People.xml:219	negative addon/mr-mantle/service/mantle/humanres/Recruiting.js:63
+EaWithdrawn	grey-7	single		grey-7	addon/mr-mantle/data/15-seed-initial/People.xml:220	grey addon/mr-mantle/service/mantle/humanres/Recruiting.js:64
+FaActive	positive	single		primary	addon/mr-mantle/entity/account/BillingAndFinancialEntities.xml:208	positive addon/mr-boss/service/ironstone/accounting/Banking.js:69
+FaNegPendRepl	warning	single		warning	addon/mr-mantle/entity/account/BillingAndFinancialEntities.xml:211	warning addon/mr-boss/service/ironstone/accounting/Banking.js:69
+FaManFrozen	negative	single		grey-7	addon/mr-mantle/entity/account/BillingAndFinancialEntities.xml:214	negative addon/mr-boss/service/ironstone/accounting/Banking.js:69
+FaCancelled	grey-7	single		negative	addon/mr-mantle/entity/account/BillingAndFinancialEntities.xml:215	grey addon/mr-boss/service/ironstone/accounting/Banking.js:69
+FatCancelled	grey-7	cancelled		negative	addon/mr-mantle/entity/account/BillingAndFinancialEntities.xml:326	
+InvoiceInProcess	grey-7	single		primary	addon/mr-mantle/entity/account/InvoiceEntities.xml:172	grey-7 addon/mr-boss/service/ironstone/accounting/Payables.js:14 addon/mr-boss/service/ironstone/accounting/Receivables.js:10
+InvoiceFinalized	primary	single		grey-7	addon/mr-mantle/entity/account/InvoiceEntities.xml:173	primary addon/mr-boss/service/ironstone/accounting/Payables.js:15 addon/mr-boss/service/ironstone/accounting/Receivables.js:14 addon/mr-boss/service/ironstone/projects/BillingServices.xml:443
+InvoiceSent	info	single		info	addon/mr-mantle/entity/account/InvoiceEntities.xml:174	info addon/mr-boss/service/ironstone/accounting/Receivables.js:15 addon/mr-boss/service/ironstone/projects/BillingServices.xml:444
+InvoiceAcked	info	single		grey-7	addon/mr-mantle/entity/account/InvoiceEntities.xml:175	info addon/mr-boss/service/ironstone/accounting/Receivables.js:16 addon/mr-boss/service/ironstone/projects/BillingServices.xml:444
+InvoicePmtRecvd	positive	single		info	addon/mr-mantle/entity/account/InvoiceEntities.xml:176	positive addon/mr-boss/service/ironstone/accounting/Receivables.js:17 addon/mr-boss/service/ironstone/projects/BillingServices.xml:444
+InvoiceWriteOff	negative	Q8		grey-7	addon/mr-mantle/entity/account/InvoiceEntities.xml:177	negative addon/mr-boss/service/ironstone/accounting/Receivables.js:20; warning addon/mr-boss/service/ironstone/projects/BillingServices.xml:444
+InvoiceIncoming	grey-7	single		grey-7	addon/mr-mantle/entity/account/InvoiceEntities.xml:179	grey-7 addon/mr-boss/service/ironstone/accounting/Payables.js:9 addon/mr-boss/service/ironstone/accounting/Receivables.js:11; grey-8 addon/mr-boss/service/ironstone/purchasing/Bills.js:36
+InvoiceReceived	warning	Q8		info	addon/mr-mantle/entity/account/InvoiceEntities.xml:180	grey-7 addon/mr-boss/service/ironstone/accounting/Receivables.js:12; warning addon/mr-boss/service/ironstone/accounting/Payables.js:10 addon/mr-boss/service/ironstone/purchasing/Bills.js:37
+InvoiceApproved	primary	single		primary	addon/mr-mantle/entity/account/InvoiceEntities.xml:181	primary addon/mr-boss/service/ironstone/accounting/Payables.js:11 addon/mr-boss/service/ironstone/accounting/Receivables.js:13 addon/mr-boss/service/ironstone/projects/BillingServices.xml:443 (+1)
+InvoicePmtSent	positive	single		info	addon/mr-mantle/entity/account/InvoiceEntities.xml:182	positive addon/mr-boss/service/ironstone/accounting/Payables.js:12 addon/mr-boss/service/ironstone/accounting/Receivables.js:18 addon/mr-boss/service/ironstone/projects/BillingServices.xml:444 (+1)
+InvoiceCancelled	grey-7	Q8		negative	addon/mr-mantle/entity/account/InvoiceEntities.xml:185	grey-6 addon/mr-boss/service/ironstone/projects/BillingServices.xml:444; grey-8 addon/mr-boss/service/ironstone/purchasing/Bills.js:40; negative addon/mr-boss/service/ironstone/accounting/Payables.js:13 addon/mr-boss/service/ironstone/accounting/Receivables.js:19
+CprCancelled	grey-7	cancelled		negative	addon/mr-mantle/entity/account/InvoiceEntities.xml:718	
+DrnPreview	primary	single		grey-7	addon/mr-mantle/entity/account/InvoiceEntities.xml:777	primary addon/mr-boss/service/ironstone/accounting/Collections.js:88
+DrnPartial	warning	single		info	addon/mr-mantle/entity/account/InvoiceEntities.xml:778	warning addon/mr-boss/service/ironstone/accounting/Collections.js:88
+DrnSent	positive	single		info	addon/mr-mantle/entity/account/InvoiceEntities.xml:780	positive addon/mr-boss/service/ironstone/accounting/Collections.js:88
+IschActive	positive	single		primary	addon/mr-mantle/entity/account/InvoiceEntities.xml:893	positive addon/mr-boss/service/ironstone/accounting/Collections.js:185
+IschPaused	warning	single		warning	addon/mr-mantle/entity/account/InvoiceEntities.xml:894	warning addon/mr-boss/service/ironstone/accounting/Collections.js:185
+IschEnded	grey-7	single		grey-7	addon/mr-mantle/entity/account/InvoiceEntities.xml:895	grey-7 addon/mr-boss/service/ironstone/accounting/Collections.js:185
+PmntProposed	grey-7	single		grey-7	addon/mr-mantle/entity/account/PaymentEntities.xml:261	grey-7 addon/mr-boss/service/ironstone/accounting/Payments.js:10
+PmntPromised	primary	single		grey-7	addon/mr-mantle/entity/account/PaymentEntities.xml:262	primary addon/mr-boss/service/ironstone/accounting/Payments.js:11
+PmntAuthorized	info	single		grey-7	addon/mr-mantle/entity/account/PaymentEntities.xml:263	info addon/mr-boss/service/ironstone/accounting/Payments.js:12
+PmntDelivered	positive	single		positive	addon/mr-mantle/entity/account/PaymentEntities.xml:264	positive addon/mr-boss/service/ironstone/accounting/Payments.js:13
+PmntConfirmed	positive	single		positive	addon/mr-mantle/entity/account/PaymentEntities.xml:265	positive addon/mr-boss/service/ironstone/accounting/Payments.js:14
+PmntCancelled	grey-7	cancelled		negative	addon/mr-mantle/entity/account/PaymentEntities.xml:266	negative addon/mr-boss/service/ironstone/accounting/Payments.js:15
+PmntVoid	negative	single		negative	addon/mr-mantle/entity/account/PaymentEntities.xml:267	negative addon/mr-boss/service/ironstone/accounting/Payments.js:16
+PmntDeclined	negative	single		negative	addon/mr-mantle/entity/account/PaymentEntities.xml:268	negative addon/mr-boss/service/ironstone/accounting/Payments.js:17
+PrunDraft	grey-7	single		grey-7	addon/mr-mantle/entity/account/PaymentEntities.xml:467	grey-7 addon/mr-boss/service/ironstone/accounting/PaymentRuns.js:7
+PrunApproved	primary	single		primary	addon/mr-mantle/entity/account/PaymentEntities.xml:468	primary addon/mr-boss/service/ironstone/accounting/PaymentRuns.js:7
+PrunExecuted	positive	single		grey-7	addon/mr-mantle/entity/account/PaymentEntities.xml:469	positive addon/mr-boss/service/ironstone/accounting/PaymentRuns.js:7
+PrunCancelled	grey-7	cancelled		negative	addon/mr-mantle/entity/account/PaymentEntities.xml:470	negative addon/mr-boss/service/ironstone/accounting/PaymentRuns.js:7
+ApvPending	warning	Q8		warning	addon/mr-mantle/entity/approval/ApprovalEntities.xml:177	info addon/mr-boss/service/ironstone/projects/PlanningServices.xml:1640; warning addon/mr-boss/screen/People/Staffing/PositionDetail.xml:96 addon/mr-boss/screen/Shared/PeopleSelfService.xml:106
+ApvApproved	positive	single		primary	addon/mr-mantle/entity/approval/ApprovalEntities.xml:178	positive addon/mr-boss/screen/People/Staffing/PositionDetail.xml:96 addon/mr-boss/screen/Shared/PeopleSelfService.xml:106 addon/mr-boss/service/ironstone/projects/PlanningServices.xml:1640
+ApvRefused	negative	single		negative	addon/mr-mantle/entity/approval/ApprovalEntities.xml:179	negative addon/mr-boss/screen/People/Staffing/PositionDetail.xml:96 addon/mr-boss/screen/Shared/PeopleSelfService.xml:106 addon/mr-boss/service/ironstone/projects/PlanningServices.xml:1640
+ApvReturned	warning	single		grey-7	addon/mr-mantle/entity/approval/ApprovalEntities.xml:180	warning addon/mr-boss/screen/People/Staffing/PositionDetail.xml:96 addon/mr-boss/screen/Shared/PeopleSelfService.xml:106
+ApvSuperseded	grey-7	single		grey-7	addon/mr-mantle/entity/approval/ApprovalEntities.xml:181	grey-7 addon/mr-boss/service/ironstone/projects/PlanningServices.xml:1640; grey-8 addon/mr-boss/screen/People/Staffing/PositionDetail.xml:96 addon/mr-boss/screen/Shared/PeopleSelfService.xml:106
+ApvVoided	grey-7	single		negative	addon/mr-mantle/entity/approval/ApprovalEntities.xml:182	grey-8 addon/mr-boss/screen/People/Staffing/PositionDetail.xml:96 addon/mr-boss/screen/Shared/PeopleSelfService.xml:106
+FjrCancelled	grey-7	cancelled		negative	addon/mr-mantle/entity/forum/ForumEntities.xml:152	
+FttCancelled	grey-7	cancelled		negative	addon/mr-mantle/entity/forum/ForumEntities.xml:186	
+FdrCancelled	grey-7	cancelled		negative	addon/mr-mantle/entity/forum/ForumEntities.xml:205	
+FirCancelled	grey-7	cancelled		negative	addon/mr-mantle/entity/forum/ForumEntities.xml:223	
+QlVerPending	warning	single		warning	addon/mr-mantle/entity/humanres/AbilityEntities.xml:142	warning addon/mr-boss/screen/People/Development/Qualifications.xml:89
+QlVerVerified	positive	single		grey-7	addon/mr-mantle/entity/humanres/AbilityEntities.xml:143	positive addon/mr-boss/screen/People/Development/Qualifications.xml:89
+QlVerRejected	negative	single		negative	addon/mr-mantle/entity/humanres/AbilityEntities.xml:144	negative addon/mr-boss/screen/People/Development/Qualifications.xml:89
+QlVerRevoked	grey-7	single		grey-7	addon/mr-mantle/entity/humanres/AbilityEntities.xml:145	grey-8 addon/mr-boss/screen/People/Development/Qualifications.xml:89
+EchRequested	warning	single		grey-7	addon/mr-mantle/entity/humanres/EmploymentEntities.xml:364	warning addon/mr-boss/screen/Shared/Employee360.xml:273
+EchApplied	positive	single		grey-7	addon/mr-mantle/entity/humanres/EmploymentEntities.xml:365	positive addon/mr-boss/screen/Shared/Employee360.xml:273
+EchRefused	negative	single		negative	addon/mr-mantle/entity/humanres/EmploymentEntities.xml:366	negative addon/mr-boss/screen/Shared/Employee360.xml:273
+EchSuperseded	grey-7	single		grey-7	addon/mr-mantle/entity/humanres/EmploymentEntities.xml:367	grey-8 addon/mr-boss/screen/Shared/Employee360.xml:273
+EchWithdrawn	grey-7	single		grey-7	addon/mr-mantle/entity/humanres/EmploymentEntities.xml:368	grey-8 addon/mr-boss/screen/Shared/Employee360.xml:273
+PinProposed	primary	single		grey-7	addon/mr-mantle/entity/humanres/PayrollEntities.xml:487	primary addon/mr-boss/screen/People/Payroll/PayAdjustments.xml:114
+PinApproved	positive	single		primary	addon/mr-mantle/entity/humanres/PayrollEntities.xml:488	positive addon/mr-boss/screen/People/Payroll/PayAdjustments.xml:114
+PinRefused	negative	single		negative	addon/mr-mantle/entity/humanres/PayrollEntities.xml:489	negative addon/mr-boss/screen/People/Payroll/PayAdjustments.xml:114
+PinVoided	grey-7	single		negative	addon/mr-mantle/entity/humanres/PayrollEntities.xml:490	grey-8 addon/mr-boss/screen/People/Payroll/PayAdjustments.xml:114
+PrnDraft	grey-7	single		grey-7	addon/mr-mantle/entity/humanres/PayrollEntities.xml:581	grey-8 addon/mr-boss/screen/People/Payroll/PayRuns.xml:56
+PrnCalculating	primary	single		grey-7	addon/mr-mantle/entity/humanres/PayrollEntities.xml:582	primary addon/mr-boss/screen/People/Payroll/PayRuns.xml:56
+PrnApproved	positive	single		primary	addon/mr-mantle/entity/humanres/PayrollEntities.xml:584	positive addon/mr-boss/screen/People/Payroll/PayRuns.xml:56
+PrnFinalizing	primary	single		grey-7	addon/mr-mantle/entity/humanres/PayrollEntities.xml:585	primary addon/mr-boss/screen/People/Payroll/PayRuns.xml:56
+PrnFinalized	positive	single		grey-7	addon/mr-mantle/entity/humanres/PayrollEntities.xml:586	positive addon/mr-boss/screen/People/Payroll/PayRuns.xml:57
+PrnCancelled	grey-7	single		negative	addon/mr-mantle/entity/humanres/PayrollEntities.xml:587	grey-8 addon/mr-boss/screen/People/Payroll/PayRuns.xml:57
+JoDraft	warning	single		grey-7	addon/mr-mantle/entity/humanres/RecruitmentAndScheduleEntities.xml:60	warning addon/mr-mantle/service/mantle/humanres/Recruiting.js:75
+JoOpen	positive	single		primary	addon/mr-mantle/entity/humanres/RecruitmentAndScheduleEntities.xml:61	positive addon/mr-mantle/service/mantle/humanres/Recruiting.js:75
+JoClosed	grey-7	single		positive	addon/mr-mantle/entity/humanres/RecruitmentAndScheduleEntities.xml:62	grey addon/mr-mantle/service/mantle/humanres/Recruiting.js:75
+OfrDraft	grey-7	single		grey-7	addon/mr-mantle/entity/humanres/RecruitmentAndScheduleEntities.xml:168	grey-8 addon/mr-mantle/service/mantle/humanres/Offers.js:51
+OfrSubmitted	warning	single		info	addon/mr-mantle/entity/humanres/RecruitmentAndScheduleEntities.xml:169	warning addon/mr-mantle/service/mantle/humanres/Offers.js:52
+OfrApproved	info	single		primary	addon/mr-mantle/entity/humanres/RecruitmentAndScheduleEntities.xml:170	info addon/mr-mantle/service/mantle/humanres/Offers.js:53
+OfrIssued	primary	single		grey-7	addon/mr-mantle/entity/humanres/RecruitmentAndScheduleEntities.xml:171	primary addon/mr-mantle/service/mantle/humanres/Offers.js:54
+OfrAccepted	positive	single		positive	addon/mr-mantle/entity/humanres/RecruitmentAndScheduleEntities.xml:172	positive addon/mr-mantle/service/mantle/humanres/Offers.js:56
+OfrDeclined	negative	single		negative	addon/mr-mantle/entity/humanres/RecruitmentAndScheduleEntities.xml:173	negative addon/mr-mantle/service/mantle/humanres/Offers.js:57
+OfrHired	positive	single		grey-7	addon/mr-mantle/entity/humanres/RecruitmentAndScheduleEntities.xml:174	positive addon/mr-mantle/service/mantle/humanres/Offers.js:58
+OfrWithdrawn	grey-7	single		grey-7	addon/mr-mantle/entity/humanres/RecruitmentAndScheduleEntities.xml:175	grey-8 addon/mr-mantle/service/mantle/humanres/Offers.js:59
+PrnPreview	primary	single		grey-7	addon/mr-mantle/entity/ledger/ReconciliationAndTransactionEntities.xml:139	primary addon/mr-boss/screen/Accounting/FixedAssets/DepreciationRunDetail.xml:64 addon/mr-boss/service/ironstone/accounting/PeriodRunServices.xml:72
+PrnPosted	positive	single		grey-7	addon/mr-mantle/entity/ledger/ReconciliationAndTransactionEntities.xml:141	positive addon/mr-boss/screen/Accounting/FixedAssets/DepreciationRunDetail.xml:64 addon/mr-boss/service/ironstone/accounting/PeriodRunServices.xml:72
+PrnPartial	warning	single		negative	addon/mr-mantle/entity/ledger/ReconciliationAndTransactionEntities.xml:143	warning addon/mr-boss/screen/Accounting/FixedAssets/DepreciationRunDetail.xml:64 addon/mr-boss/service/ironstone/accounting/PeriodRunServices.xml:72
+PrnFailed	negative	single		negative	addon/mr-mantle/entity/ledger/ReconciliationAndTransactionEntities.xml:145	negative addon/mr-boss/screen/Accounting/FixedAssets/DepreciationRunDetail.xml:64 addon/mr-boss/service/ironstone/accounting/PeriodRunServices.xml:72
+PrnSuperseded	grey-7	single		grey-7	addon/mr-mantle/entity/ledger/ReconciliationAndTransactionEntities.xml:147	grey-8 addon/mr-boss/screen/Accounting/FixedAssets/DepreciationRunDetail.xml:65 addon/mr-boss/service/ironstone/accounting/PeriodRunServices.xml:73
+PrnReversed	grey-7	single		grey-7	addon/mr-mantle/entity/ledger/ReconciliationAndTransactionEntities.xml:149	grey-8 addon/mr-boss/screen/Accounting/FixedAssets/DepreciationRunDetail.xml:65 addon/mr-boss/service/ironstone/accounting/PeriodRunServices.xml:73
+PrrFailed	negative	single		negative	addon/mr-mantle/entity/ledger/ReconciliationAndTransactionEntities.xml:187	negative addon/mr-boss/service/ironstone/accounting/PaymentRuns.js:8
+MaDraft	grey-7	single		grey-7	addon/mr-mantle/entity/marketing/AutomationEntities.xml:101	grey-7 addon/mr-mantle/service/mantle/marketing/MarketingAutomations.js:113
+MaAwaitingApproval	warning	single		warning	addon/mr-mantle/entity/marketing/AutomationEntities.xml:102	warning addon/mr-mantle/service/mantle/marketing/MarketingAutomations.js:114
+MaApproved	info	single		primary	addon/mr-mantle/entity/marketing/AutomationEntities.xml:103	info addon/mr-mantle/service/mantle/marketing/MarketingAutomations.js:115
+MaActive	positive	single		primary	addon/mr-mantle/entity/marketing/AutomationEntities.xml:104	positive addon/mr-mantle/service/mantle/marketing/MarketingAutomations.js:116
+MaPaused	warning	single		warning	addon/mr-mantle/entity/marketing/AutomationEntities.xml:105	warning addon/mr-mantle/service/mantle/marketing/MarketingAutomations.js:117
+MaEnded	grey-7	single		grey-7	addon/mr-mantle/entity/marketing/AutomationEntities.xml:106	grey-7 addon/mr-mantle/service/mantle/marketing/MarketingAutomations.js:118
+AenActive	positive	single		primary	addon/mr-mantle/entity/marketing/AutomationEntities.xml:240	positive addon/mr-mantle/service/mantle/marketing/MarketingAutomations.js:119
+AenCompleted	info	single		positive	addon/mr-mantle/entity/marketing/AutomationEntities.xml:241	info addon/mr-mantle/service/mantle/marketing/MarketingAutomations.js:120
+AenStopped	grey-7	single		grey-7	addon/mr-mantle/entity/marketing/AutomationEntities.xml:242	grey-7 addon/mr-mantle/service/mantle/marketing/MarketingAutomations.js:121
+MKTG_CAMP_CANCELLED	grey-7	cancelled		negative	addon/mr-mantle/entity/marketing/CampaignEntities.xml:73	
+CsDraft	warning	single		grey-7	addon/mr-mantle/entity/marketing/CampaignEntities.xml:316	warning addon/mr-mantle/service/mantle/marketing/MarketingSends.js:73
+CsAwaitingApproval	info	single		warning	addon/mr-mantle/entity/marketing/CampaignEntities.xml:317	info addon/mr-mantle/service/mantle/marketing/MarketingSends.js:74
+CsApproved	positive	single		primary	addon/mr-mantle/entity/marketing/CampaignEntities.xml:318	positive addon/mr-mantle/service/mantle/marketing/MarketingSends.js:75
+CsScheduled	primary	single		info	addon/mr-mantle/entity/marketing/CampaignEntities.xml:319	primary addon/mr-mantle/service/mantle/marketing/MarketingSends.js:76
+CsSending	primary	single		primary	addon/mr-mantle/entity/marketing/CampaignEntities.xml:320	primary addon/mr-mantle/service/mantle/marketing/MarketingSends.js:77
+CsPaused	warning	single		warning	addon/mr-mantle/entity/marketing/CampaignEntities.xml:321	warning addon/mr-mantle/service/mantle/marketing/MarketingSends.js:78
+CsCompleted	positive	single		positive	addon/mr-mantle/entity/marketing/CampaignEntities.xml:323	positive addon/mr-mantle/service/mantle/marketing/MarketingSends.js:80
+CsCompletedFailures	negative	single		negative	addon/mr-mantle/entity/marketing/CampaignEntities.xml:324	negative addon/mr-mantle/service/mantle/marketing/MarketingSends.js:81
+CsCancelled	grey-7	single		negative	addon/mr-mantle/entity/marketing/CampaignEntities.xml:325	grey-7 addon/mr-mantle/service/mantle/marketing/MarketingSends.js:82
+MlcPending	grey-7	single		warning	addon/mr-mantle/entity/marketing/LeadAndSegmentAndTrackingEntities.xml:125	grey addon/mr-mantle/service/mantle/marketing/MarketingLeads.js:63
+MlcHandedOff	positive	single		grey-7	addon/mr-mantle/entity/marketing/LeadAndSegmentAndTrackingEntities.xml:126	positive addon/mr-mantle/service/mantle/marketing/MarketingLeads.js:63
+MlcSkipped	grey-7	single		grey-7	addon/mr-mantle/entity/marketing/LeadAndSegmentAndTrackingEntities.xml:127	grey addon/mr-mantle/service/mantle/marketing/MarketingLeads.js:63
+MlcFailed	negative	single		negative	addon/mr-mantle/entity/marketing/LeadAndSegmentAndTrackingEntities.xml:128	negative addon/mr-mantle/service/mantle/marketing/MarketingLeads.js:63
+OrderOpen	grey-7	single		primary	addon/mr-mantle/entity/order/OrderEntities.xml:154	grey-8 addon/mr-boss/service/ironstone/purchasing/Orders.js:40
+OrderRequested	warning	single		grey-7	addon/mr-mantle/entity/order/OrderEntities.xml:156	warning addon/mr-boss/service/ironstone/purchasing/Sourcing.js:50
+OrderProposed	primary	single		grey-7	addon/mr-mantle/entity/order/OrderEntities.xml:158	primary addon/mr-boss/service/ironstone/purchasing/Sourcing.js:50
+OrderPlaced	warning	single		primary	addon/mr-mantle/entity/order/OrderEntities.xml:160	warning addon/mr-boss/service/ironstone/purchasing/Orders.js:41
+OrderHold	negative	single		warning	addon/mr-mantle/entity/order/OrderEntities.xml:161	negative addon/mr-boss/service/ironstone/purchasing/Orders.js:45
+OrderProcessing	primary	single		primary	addon/mr-mantle/entity/order/OrderEntities.xml:163	primary addon/mr-boss/service/ironstone/purchasing/Orders.js:44
+OrderApproved	primary	single		primary	addon/mr-mantle/entity/order/OrderEntities.xml:164	primary addon/mr-boss/service/ironstone/purchasing/Orders.js:42
+OrderSent	positive	single		info	addon/mr-mantle/entity/order/OrderEntities.xml:165	positive addon/mr-boss/service/ironstone/purchasing/Orders.js:43
+OrderCompleted	positive	single		positive	addon/mr-mantle/entity/order/OrderEntities.xml:167	positive addon/mr-boss/service/ironstone/purchasing/Orders.js:46
+OrderRejected	negative	Q8		negative	addon/mr-mantle/entity/order/OrderEntities.xml:170	grey-8 addon/mr-boss/service/ironstone/purchasing/Sourcing.js:50; negative addon/mr-boss/service/ironstone/purchasing/Orders.js:48
+OrderCancelled	grey-7	single		negative	addon/mr-mantle/entity/order/OrderEntities.xml:172	grey-8 addon/mr-boss/service/ironstone/purchasing/Orders.js:47 addon/mr-boss/service/ironstone/purchasing/Sourcing.js:50
+ScoCancelled	grey-7	cancelled		negative	addon/mr-mantle/entity/order/OrderEntities.xml:875	
+ReturnCreated	grey-7	single		grey-7	addon/mr-mantle/entity/order/ReturnEntities.xml:99	grey-8 addon/mr-boss/service/ironstone/purchasing/Returns.js:31 addon/mr-boss/service/ironstone/warehouse/Returns.js:19 addon/mr-mantle/service/mantle/order/ReturnPolicies.js:1476
+ReturnRequested	warning	Q8		grey-7	addon/mr-mantle/entity/order/ReturnEntities.xml:100	info addon/mr-boss/service/ironstone/warehouse/Returns.js:20 addon/mr-mantle/service/mantle/order/ReturnPolicies.js:1477; warning addon/mr-boss/service/ironstone/purchasing/Returns.js:32
+ReturnApproved	primary	single		primary	addon/mr-mantle/entity/order/ReturnEntities.xml:101	primary addon/mr-boss/service/ironstone/accounting/Returns.js:13 addon/mr-boss/service/ironstone/purchasing/Returns.js:33 addon/mr-boss/service/ironstone/warehouse/Returns.js:21 (+1)
+ReturnShipped	info	Q8		positive	addon/mr-mantle/entity/order/ReturnEntities.xml:102	info addon/mr-boss/service/ironstone/purchasing/Returns.js:34; primary addon/mr-boss/service/ironstone/accounting/Returns.js:14 addon/mr-boss/service/ironstone/warehouse/Returns.js:22 addon/mr-mantle/service/mantle/order/ReturnPolicies.js:1479
+ReturnReceived	warning	Q8		info	addon/mr-mantle/entity/order/ReturnEntities.xml:103	info addon/mr-boss/service/ironstone/purchasing/Returns.js:35; warning addon/mr-boss/service/ironstone/accounting/Returns.js:15 addon/mr-boss/service/ironstone/warehouse/Returns.js:23 addon/mr-mantle/service/mantle/order/ReturnPolicies.js:1480
+ReturnCompleted	positive	single		positive	addon/mr-mantle/entity/order/ReturnEntities.xml:104	positive addon/mr-boss/service/ironstone/accounting/Returns.js:17 addon/mr-boss/service/ironstone/purchasing/Returns.js:37 addon/mr-boss/service/ironstone/warehouse/Returns.js:25 (+1)
+ReturnManResp	warning	Q8		grey-7	addon/mr-mantle/entity/order/ReturnEntities.xml:105	negative addon/mr-boss/service/ironstone/accounting/Returns.js:16; warning addon/mr-boss/service/ironstone/purchasing/Returns.js:36 addon/mr-boss/service/ironstone/warehouse/Returns.js:24 addon/mr-mantle/service/mantle/order/ReturnPolicies.js:1481
+ReturnCancelled	grey-7	single		negative	addon/mr-mantle/entity/order/ReturnEntities.xml:106	grey addon/mr-mantle/service/mantle/order/ReturnPolicies.js:1483; grey-7 addon/mr-boss/service/ironstone/accounting/Returns.js:18 addon/mr-boss/service/ironstone/warehouse/Returns.js:26; grey-8 addon/mr-boss/service/ironstone/purchasing/Returns.js:38
+BudgetDraft	grey-7	single		grey-7	addon/mr-mantle/entity/other/BudgetAndTaxEntities.xml:57	grey addon/mr-boss/service/ironstone/accounting/Budgets.js:10
+BudgetApproved	positive	single		primary	addon/mr-mantle/entity/other/BudgetAndTaxEntities.xml:58	positive addon/mr-boss/service/ironstone/accounting/Budgets.js:11
+BudgetClosed	info	single		positive	addon/mr-mantle/entity/other/BudgetAndTaxEntities.xml:59	info addon/mr-boss/service/ironstone/accounting/Budgets.js:12
+BudgetCancelled	grey-7	cancelled		negative	addon/mr-mantle/entity/other/BudgetAndTaxEntities.xml:60	negative addon/mr-boss/service/ironstone/accounting/Budgets.js:13
+BcReserved	info	single		grey-7	addon/mr-mantle/entity/other/BudgetAndTaxEntities.xml:333	info addon/mr-boss/service/ironstone/accounting/Budgets.js:14
+BcConverted	grey-7	single		grey-7	addon/mr-mantle/entity/other/BudgetAndTaxEntities.xml:335	grey addon/mr-boss/service/ironstone/accounting/Budgets.js:15
+BcActual	positive	single		grey-7	addon/mr-mantle/entity/other/BudgetAndTaxEntities.xml:337	positive addon/mr-boss/service/ironstone/accounting/Budgets.js:16
+BcReleased	grey-7	single		grey-7	addon/mr-mantle/entity/other/BudgetAndTaxEntities.xml:339	grey addon/mr-boss/service/ironstone/accounting/Budgets.js:17
+BcBlocked	negative	single		grey-7	addon/mr-mantle/entity/other/BudgetAndTaxEntities.xml:341	negative addon/mr-boss/service/ironstone/accounting/Budgets.js:18
+AgmStDraft	grey-7	single		grey-7	addon/mr-mantle/entity/party/AgreementEntities.xml:271	grey-8 addon/mr-boss/service/ironstone/purchasing/Agreements.js:29
+AgmStActive	positive	single		primary	addon/mr-mantle/entity/party/AgreementEntities.xml:272	positive addon/mr-boss/service/ironstone/purchasing/Agreements.js:30
+AgmStExpired	warning	single		warning	addon/mr-mantle/entity/party/AgreementEntities.xml:273	warning addon/mr-boss/service/ironstone/purchasing/Agreements.js:31
+AgmStClosed	grey-7	single		positive	addon/mr-mantle/entity/party/AgreementEntities.xml:274	grey-8 addon/mr-boss/service/ironstone/purchasing/Agreements.js:32
+AgmStCancelled	grey-7	single		negative	addon/mr-mantle/entity/party/AgreementEntities.xml:275	grey-8 addon/mr-boss/service/ironstone/purchasing/Agreements.js:33
+CeInProgress	grey-7	single		primary	addon/mr-mantle/entity/party/CommunicationEntities.xml:131	grey-7 addon/mr-boss/service/ironstone/shared/ChatterServices.xml:813
+CeReady	grey-7	single		info	addon/mr-mantle/entity/party/CommunicationEntities.xml:132	grey-7 addon/mr-boss/service/ironstone/shared/ChatterServices.xml:813
+CeSent	info	single		info	addon/mr-mantle/entity/party/CommunicationEntities.xml:133	info addon/mr-boss/service/ironstone/shared/ChatterServices.xml:812
+CeReceived	info	single		info	addon/mr-mantle/entity/party/CommunicationEntities.xml:134	info addon/mr-boss/service/ironstone/shared/ChatterServices.xml:812
+CeViewed	info	single		info	addon/mr-mantle/entity/party/CommunicationEntities.xml:135	info addon/mr-boss/service/ironstone/shared/ChatterServices.xml:812
+CeResolved	positive	single		positive	addon/mr-mantle/entity/party/CommunicationEntities.xml:137	positive addon/mr-boss/service/ironstone/shared/ChatterServices.xml:813
+CeBounced	negative	single		grey-7	addon/mr-mantle/entity/party/CommunicationEntities.xml:139	negative addon/mr-boss/service/ironstone/shared/ChatterServices.xml:812
+CeCancelled	grey-7	cancelled		negative	addon/mr-mantle/entity/party/CommunicationEntities.xml:141	negative addon/mr-boss/service/ironstone/shared/ChatterServices.xml:812
+SupaPending	warning	single		warning	addon/mr-mantle/entity/party/SupplierEntities.xml:64	warning addon/mr-boss/service/ironstone/purchasing/Suppliers.js:16
+SupaApproved	positive	single		primary	addon/mr-mantle/entity/party/SupplierEntities.xml:66	positive addon/mr-boss/service/ironstone/purchasing/Suppliers.js:16
+SupaRejected	negative	single		negative	addon/mr-mantle/entity/party/SupplierEntities.xml:68	negative addon/mr-boss/service/ironstone/purchasing/Suppliers.js:16
+SupaSuspended	negative	single		warning	addon/mr-mantle/entity/party/SupplierEntities.xml:70	negative addon/mr-boss/service/ironstone/purchasing/Suppliers.js:16
+AstAvailable	positive	single		grey-7	addon/mr-mantle/entity/product/AssetEntities.xml:342	positive addon/mr-boss/service/ironstone/warehouse/Inventory.js:20 addon/mr-boss/service/ironstone/warehouse/Moves.js:17 addon/mr-boss/service/ironstone/warehouse/Putaway.js:16
+AstOnHold	warning	single		warning	addon/mr-mantle/entity/product/AssetEntities.xml:347	warning addon/mr-boss/service/ironstone/warehouse/Inventory.js:21 addon/mr-boss/service/ironstone/warehouse/Moves.js:17 addon/mr-boss/service/ironstone/warehouse/Putaway.js:16
+AstInTransfer	info	single		grey-7	addon/mr-mantle/entity/product/AssetEntities.xml:350	info addon/mr-boss/service/ironstone/warehouse/Inventory.js:25
+AstInTransferPromise	info	single		grey-7	addon/mr-mantle/entity/product/AssetEntities.xml:351	info addon/mr-boss/service/ironstone/warehouse/Inventory.js:26
+AstDefective	negative	single		grey-7	addon/mr-mantle/entity/product/AssetEntities.xml:353	negative addon/mr-boss/service/ironstone/warehouse/Inventory.js:24
+AstQuarantine	negative	single		grey-7	addon/mr-mantle/entity/product/AssetEntities.xml:354	negative addon/mr-boss/service/ironstone/warehouse/Inventory.js:22 addon/mr-boss/service/ironstone/warehouse/Moves.js:17 addon/mr-boss/service/ironstone/warehouse/Putaway.js:16
+AstMorgue	grey-7	single		grey-7	addon/mr-mantle/entity/product/AssetEntities.xml:355	grey-8 addon/mr-boss/service/ironstone/warehouse/Inventory.js:23 addon/mr-boss/service/ironstone/warehouse/Moves.js:17 addon/mr-boss/service/ironstone/warehouse/Putaway.js:16
+PIInPlanning	grey-7	single		grey-7	addon/mr-mantle/entity/product/AssetEntities.xml:756	grey-8 addon/mr-boss/service/ironstone/warehouse/Counts.js:16
+PIInProgress	primary	single		primary	addon/mr-mantle/entity/product/AssetEntities.xml:757	primary addon/mr-boss/service/ironstone/warehouse/Counts.js:17
+PIInValidation	warning	single		grey-7	addon/mr-mantle/entity/product/AssetEntities.xml:758	warning addon/mr-boss/service/ironstone/warehouse/Counts.js:18
+PIComplete	positive	single		positive	addon/mr-mantle/entity/product/AssetEntities.xml:759	positive addon/mr-boss/service/ironstone/warehouse/Counts.js:19
+AsMntCancelled	grey-7	cancelled		negative	addon/mr-mantle/entity/product/MaintenanceAndSubscriptionEntities.xml:62	
+ReqDraft	grey-7	single		grey-7	addon/mr-mantle/entity/request/RequestEntities.xml:141	grey-8 addon/mr-boss/service/ironstone/purchasing/Requests.js:30 addon/mr-boss/service/ironstone/purchasing/Sourcing.js:43 addon/mr-boss/service/ironstone/warehouse/Transfers.js:28
+ReqSubmitted	warning	Q8		info	addon/mr-mantle/entity/request/RequestEntities.xml:142	primary addon/mr-boss/service/ironstone/purchasing/Sourcing.js:44 addon/mr-boss/service/ironstone/warehouse/Transfers.js:28; warning addon/mr-boss/service/ironstone/maintenance/Requests.js:10 addon/mr-boss/service/ironstone/purchasing/Requests.js:31 addon/mr-mantle/service/mantle/request/PeopleCases.js:47
+ReqReviewed	warning	Q8		info	addon/mr-mantle/entity/request/RequestEntities.xml:143	primary addon/mr-boss/service/ironstone/maintenance/Requests.js:11 addon/mr-boss/service/ironstone/warehouse/Transfers.js:28; warning addon/mr-boss/service/ironstone/purchasing/Requests.js:32 addon/mr-boss/service/ironstone/purchasing/Sourcing.js:45 addon/mr-mantle/service/mantle/request/PeopleCases.js:48
+ReqInProgress	primary	Q8		primary	addon/mr-mantle/entity/request/RequestEntities.xml:144	info addon/mr-boss/service/ironstone/warehouse/Transfers.js:28; positive addon/mr-boss/service/ironstone/maintenance/Requests.js:12; primary addon/mr-boss/service/ironstone/purchasing/Requests.js:33 addon/mr-boss/service/ironstone/purchasing/Sourcing.js:46 addon/mr-mantle/service/mantle/request/PeopleCases.js:49
+ReqCompleted	positive	single		positive	addon/mr-mantle/entity/request/RequestEntities.xml:145	positive addon/mr-boss/service/ironstone/purchasing/Requests.js:34 addon/mr-boss/service/ironstone/purchasing/Sourcing.js:47 addon/mr-boss/service/ironstone/warehouse/Transfers.js:29 (+1)
+ReqCancelled	grey-7	Q8		negative	addon/mr-mantle/entity/request/RequestEntities.xml:146	grey-7 addon/mr-boss/service/ironstone/maintenance/Requests.js:14 addon/mr-mantle/service/mantle/request/PeopleCases.js:51; grey-8 addon/mr-boss/service/ironstone/purchasing/Requests.js:35 addon/mr-boss/service/ironstone/purchasing/Sourcing.js:48; negative addon/mr-boss/service/ironstone/warehouse/Transfers.js:29
+ShipInput	grey-7	single		grey-7	addon/mr-mantle/entity/shipment/ShipmentEntities.xml:127	grey-8 addon/mr-boss/service/ironstone/purchasing/Receipts.js:34 addon/mr-boss/service/ironstone/warehouse/Picking.js:30 addon/mr-boss/service/ironstone/warehouse/Receipts.js:18 (+2)
+ShipScheduled	primary	single		info	addon/mr-mantle/entity/shipment/ShipmentEntities.xml:128	primary addon/mr-boss/service/ironstone/purchasing/Receipts.js:35 addon/mr-boss/service/ironstone/warehouse/Picking.js:31 addon/mr-boss/service/ironstone/warehouse/Receipts.js:19 (+2)
+ShipPicked	info	Q8		grey-7	addon/mr-mantle/entity/shipment/ShipmentEntities.xml:129	info addon/mr-boss/service/ironstone/warehouse/Picking.js:32 addon/mr-boss/service/ironstone/warehouse/Returns.js:28; primary addon/mr-boss/service/ironstone/warehouse/Transfers.js:21
+ShipPacked	info	Q8		grey-7	addon/mr-mantle/entity/shipment/ShipmentEntities.xml:130	info addon/mr-boss/service/ironstone/warehouse/Picking.js:33 addon/mr-boss/service/ironstone/warehouse/Returns.js:28; primary addon/mr-boss/service/ironstone/warehouse/Transfers.js:22
+ShipShipped	info	Q8		positive	addon/mr-mantle/entity/shipment/ShipmentEntities.xml:131	info addon/mr-boss/service/ironstone/warehouse/Receipts.js:20 addon/mr-boss/service/ironstone/warehouse/Transfers.js:23; positive addon/mr-boss/service/ironstone/warehouse/Picking.js:34; primary addon/mr-boss/service/ironstone/purchasing/Receipts.js:36
+ShipDelivered	positive	single		positive	addon/mr-mantle/entity/shipment/ShipmentEntities.xml:132	positive addon/mr-boss/service/ironstone/purchasing/Receipts.js:37 addon/mr-boss/service/ironstone/warehouse/Picking.js:35 addon/mr-boss/service/ironstone/warehouse/Receipts.js:21 (+1)
+ShipCancelled	grey-7	Q8		negative	addon/mr-mantle/entity/shipment/ShipmentEntities.xml:134	grey addon/mr-boss/service/ironstone/purchasing/Receipts.js:38; negative addon/mr-boss/service/ironstone/warehouse/Picking.js:36 addon/mr-boss/service/ironstone/warehouse/Receipts.js:22 addon/mr-boss/service/ironstone/warehouse/Transfers.js:25
+SisCancelled	grey-7	cancelled		negative	addon/mr-mantle/entity/shipment/ShipmentEntities.xml:341	
+WeInPlanning	grey-7	single		grey-7	addon/mr-mantle/entity/work/EffortEntities.xml:404	grey-8 addon/mr-boss/screen/Maintenance/Procedures/Find.xml:40 addon/mr-boss/screen/Maintenance/Procedures/ProcedureDetail.xml:59 addon/mr-boss/screen/Maintenance/WorkOrders/WorkOrderDetail.xml:97 (+5)
+WeApproved	primary	Q8		primary	addon/mr-mantle/entity/work/EffortEntities.xml:405	grey-8 addon/mr-boss/screen/Manufacturing/ShopFloor/OperationExecution.xml:178; positive addon/mr-boss/screen/Maintenance/Procedures/Find.xml:40 addon/mr-boss/screen/Maintenance/Procedures/ProcedureDetail.xml:59; primary addon/mr-boss/screen/Maintenance/WorkOrders/WorkOrderDetail.xml:97 addon/mr-boss/screen/Manufacturing/WorkOrders/WorkOrderDetail.xml:76 addon/mr-boss/service/ironstone/maintenance/WorkOrders.js:14 (+2)
+WeInProgress	primary	Q8		primary	addon/mr-mantle/entity/work/EffortEntities.xml:406	info addon/mr-boss/service/ironstone/warehouse/Picking.js:26; positive addon/mr-boss/screen/Maintenance/WorkOrders/WorkOrderDetail.xml:97 addon/mr-boss/screen/Manufacturing/WorkOrders/WorkOrderDetail.xml:76 addon/mr-boss/service/ironstone/maintenance/WorkOrders.js:15 (+1); primary addon/mr-boss/screen/Maintenance/WorkOrders/WorkOrderDetail/Procedure.xml:221 addon/mr-boss/screen/Manufacturing/ShopFloor/OperationExecution.xml:178 addon/mr-boss/screen/People/Performance/Goals.xml:74
+WeOnHold	warning	single		warning	addon/mr-mantle/entity/work/EffortEntities.xml:407	warning addon/mr-boss/screen/Maintenance/WorkOrders/WorkOrderDetail.xml:97 addon/mr-boss/screen/Manufacturing/ShopFloor/OperationExecution.xml:178 addon/mr-boss/screen/Manufacturing/WorkOrders/WorkOrderDetail.xml:76 (+2)
+WeComplete	positive	single		positive	addon/mr-mantle/entity/work/EffortEntities.xml:411	positive addon/mr-boss/screen/Maintenance/WorkOrders/WorkOrderDetail/Procedure.xml:221 addon/mr-boss/screen/Manufacturing/ShopFloor/OperationExecution.xml:178 addon/mr-boss/screen/People/Performance/Goals.xml:74 (+1)
+WeClosed	grey-7	Q8		positive	addon/mr-mantle/entity/work/EffortEntities.xml:412	grey-6 addon/mr-boss/screen/Maintenance/Procedures/Find.xml:40 addon/mr-boss/screen/Maintenance/Procedures/ProcedureDetail.xml:59; grey-7 addon/mr-boss/screen/Maintenance/WorkOrders/WorkOrderDetail.xml:98 addon/mr-boss/screen/Maintenance/WorkOrders/WorkOrderDetail/Procedure.xml:221 addon/mr-boss/screen/Manufacturing/WorkOrders/WorkOrderDetail.xml:77 (+2); positive addon/mr-boss/service/ironstone/warehouse/Picking.js:28
+WeCancelled	grey-7	Q8		negative	addon/mr-mantle/entity/work/EffortEntities.xml:413	grey addon/mr-boss/screen/Manufacturing/ShopFloor/OperationExecution.xml:179; grey-6 addon/mr-boss/screen/Maintenance/WorkOrders/WorkOrderDetail/Procedure.xml:222; grey-8 addon/mr-boss/screen/People/Performance/Goals.xml:74; negative addon/mr-boss/screen/Maintenance/WorkOrders/WorkOrderDetail.xml:98 addon/mr-boss/screen/Manufacturing/WorkOrders/WorkOrderDetail.xml:77 addon/mr-boss/service/ironstone/maintenance/WorkOrders.js:19 (+2)
+WepdCancelled	grey-7	cancelled		negative	addon/mr-mantle/entity/work/EffortEntities.xml:949	
+WealRequested	grey-7	single		grey-7	addon/mr-mantle/entity/work/EffortEntities.xml:1254	grey addon/mr-boss/service/ironstone/projects/ResourceServices.xml:296; grey-7 addon/mr-boss/screen/Projects/Resources/TeamPlanner.qvue:414
+WealAllocated	primary	single		grey-7	addon/mr-mantle/entity/work/EffortEntities.xml:1255	primary addon/mr-boss/screen/Projects/Resources/TeamPlanner.qvue:414 addon/mr-boss/service/ironstone/projects/ResourceServices.xml:296
+WealRejected	negative	single		negative	addon/mr-mantle/entity/work/EffortEntities.xml:1256	negative addon/mr-boss/screen/Projects/Resources/TeamPlanner.qvue:414 addon/mr-boss/service/ironstone/projects/ResourceServices.xml:296
+WealCancelled	grey-7	cancelled		negative	addon/mr-mantle/entity/work/EffortEntities.xml:1257	negative addon/mr-boss/screen/Projects/Resources/TeamPlanner.qvue:414 addon/mr-boss/service/ironstone/projects/ResourceServices.xml:296
+MschDraft	grey-7	single		grey-7	addon/mr-mantle/entity/work/EstimateAndMaintenanceAndMethodAndTimeEntities.xml:229	grey-8 addon/mr-mantle/service/mantle/work/MaintenancePlans.js:878
+MschActive	positive	single		primary	addon/mr-mantle/entity/work/EstimateAndMaintenanceAndMethodAndTimeEntities.xml:230	positive addon/mr-mantle/service/mantle/work/MaintenancePlans.js:878
+MschEnded	grey-7	single		grey-7	addon/mr-mantle/entity/work/EstimateAndMaintenanceAndMethodAndTimeEntities.xml:231	grey-6 addon/mr-mantle/service/mantle/work/MaintenancePlans.js:878
+MocGenerated	primary	single		grey-7	addon/mr-mantle/entity/work/EstimateAndMaintenanceAndMethodAndTimeEntities.xml:351	primary addon/mr-mantle/service/mantle/work/MaintenancePlans.js:1866
+MocCompleted	positive	single		positive	addon/mr-mantle/entity/work/EstimateAndMaintenanceAndMethodAndTimeEntities.xml:352	positive addon/mr-mantle/service/mantle/work/MaintenancePlans.js:1866
+MocSkipped	grey-7	single		grey-7	addon/mr-mantle/entity/work/EstimateAndMaintenanceAndMethodAndTimeEntities.xml:353	grey-8 addon/mr-mantle/service/mantle/work/MaintenancePlans.js:1866
+MocCoalesced	warning	single		grey-7	addon/mr-mantle/entity/work/EstimateAndMaintenanceAndMethodAndTimeEntities.xml:354	warning addon/mr-mantle/service/mantle/work/MaintenancePlans.js:1866
+TmshInProcess	grey-7	single		primary	addon/mr-mantle/entity/work/EstimateAndMaintenanceAndMethodAndTimeEntities.xml:585	grey-8 addon/mr-boss/screen/Manufacturing/ShopFloor/ProductionTime.xml:81 addon/mr-boss/service/ironstone/projects/TimeServices.xml:526
+TmshCompleted	info	Q8		positive	addon/mr-mantle/entity/work/EstimateAndMaintenanceAndMethodAndTimeEntities.xml:586	info addon/mr-boss/screen/Projects/Time/MyTime.qvue:333 addon/mr-boss/screen/Projects/Time/TimesheetDetail.xml:49 addon/mr-boss/service/ironstone/projects/TimeServices.xml:526; warning addon/mr-boss/screen/Manufacturing/ShopFloor/ProductionTime.xml:81
+TmshApproved	positive	single		primary	addon/mr-mantle/entity/work/EstimateAndMaintenanceAndMethodAndTimeEntities.xml:587	positive addon/mr-boss/screen/Manufacturing/ShopFloor/ProductionTime.xml:81 addon/mr-boss/screen/Projects/Time/MyTime.qvue:333 addon/mr-boss/screen/Projects/Time/TimesheetDetail.xml:49 (+1)
+EroDraft	grey-7	single		grey-7	addon/mr-mantle/entity/work/MeasurementAndRegistrationEntities.xml:200	grey-8 addon/mr-mantle/service/mantle/work/EventRegistrations.js:50
+EroPublished	positive	single		grey-7	addon/mr-mantle/entity/work/MeasurementAndRegistrationEntities.xml:201	positive addon/mr-mantle/service/mantle/work/EventRegistrations.js:50
+EroClosed	grey-7	single		positive	addon/mr-mantle/entity/work/MeasurementAndRegistrationEntities.xml:202	grey-7 addon/mr-mantle/service/mantle/work/EventRegistrations.js:50
+EvrHeld	warning	single		grey-7	addon/mr-mantle/entity/work/MeasurementAndRegistrationEntities.xml:345	warning addon/mr-mantle/service/mantle/work/EventRegistrationPlaces.js:59
+EvrConfirmed	positive	single		positive	addon/mr-mantle/entity/work/MeasurementAndRegistrationEntities.xml:347	positive addon/mr-mantle/service/mantle/work/EventRegistrationPlaces.js:61
+EvrExpired	grey-7	single		warning	addon/mr-mantle/entity/work/MeasurementAndRegistrationEntities.xml:349	grey-7 addon/mr-mantle/service/mantle/work/EventRegistrationPlaces.js:63
+EvrCancelled	grey-7	single		negative	addon/mr-mantle/entity/work/MeasurementAndRegistrationEntities.xml:350	grey-7 addon/mr-mantle/service/mantle/work/EventRegistrationPlaces.js:64
+EvrReview	negative	single		positive	addon/mr-mantle/entity/work/MeasurementAndRegistrationEntities.xml:353	negative addon/mr-mantle/service/mantle/work/EventRegistrationPlaces.js:65
+EvrPending	info	single		warning	base/framework/data/AgentEvalData.xml:24	info addon/mr-mantle/service/mantle/work/EventRegistrationPlaces.js:60
+DbjsRunning	primary	single		primary	base/framework/data/DatabaseSetupData.xml:28	primary base/tools/screen/Tools/Database/JobDetail.qvue:91
+DbjsDone	positive	single	positive	positive	base/framework/data/DatabaseSetupData.xml:29	positive base/tools/screen/Tools/Database/JobDetail.qvue:91
+DbjsFailed	negative	single	negative	negative	base/framework/data/DatabaseSetupData.xml:30	negative base/tools/screen/Tools/Database/JobDetail.qvue:91
+DbjsCancelled	grey-7	cancelled	warning	negative	base/framework/data/DatabaseSetupData.xml:31	warning base/tools/screen/Tools/Database/JobDetail.qvue:91
+DbjsSkipped	warning	single	warning	grey-7	base/framework/data/DatabaseSetupData.xml:32	warning base/tools/screen/Tools/Database/JobDetail.qvue:91
