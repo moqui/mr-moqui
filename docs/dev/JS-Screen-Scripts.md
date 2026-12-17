@@ -234,7 +234,8 @@ none: the `screen` tool works those. `agent-skill`, `agent-tool` and `agent-tool
 - **The always-actions see what the call gives**, as they see a request's parameters, so a record guard there holds for
   a tool as it is. They may not change it, nor the page's value of a parameter: a call is refused when they do, since
   the user was asked about the one shown. A `default-value` they may replace. A name they set in a `<script>` is better
-  set with `<set>`, which keeps it from being asked for.
+  set with `<set>`, which keeps it from being asked for. A write is refused when they set one of its parameters under a name
+  that their text does not say (a `putAll`), since its card could not say so.
 - **`authz-action`** is the service's for a `service-call`, else `update`. The tool is authorized as a transition of its
   name is: an `AT_XML_SCREEN_TRANS` record for `<screen location>/<tool name>`, or the screen's inheritable grant for
   that action. An included tool is the including screen's.
@@ -250,7 +251,9 @@ none: the `screen` tool works those. `agent-skill`, `agent-tool` and `agent-tool
   deletes one or sends.
 - **`preview`** says what the call would change, for the card the user approves: a text, or a value the card shows. It has
   the same names as the actions and runs in the read fence. Write one for what the sim cannot show, such as a change of an
-  open document.
+  open document. It must say the same each time for the same data, with no time and no random id in it: for a tool with no
+  `document` it runs again once the user has approved, and another text is a conflict. With a preview the card also shows
+  the values that the always-actions set, and the run is held to them, so do not set a parameter to the time there.
 - **`take-back`** undoes a call when its user takes it back from the call's line, once. The actions return what undoes the
   call as `inverse` (a plain value: the ids added, the values before), which is taken out of the answer, so the agent does
   not see it, and is kept with the call, up to 256 KB. The script has the call's parameters and that value as `inverse`. It
@@ -263,7 +266,8 @@ none: the `screen` tool works those. `agent-skill`, `agent-tool` and `agent-tool
   `org.moqui.agent.AgentServices.get#DocumentReaders`: from `documentId` the `title` the card calls it by, `readers` (a
   line, such as "Ana, Ben and the members of Design"), and `outsideList`, the people outside who see it (`id`, the same at
   each look, and `name`), such as by a public link. It runs as the user in the read fence. When someone new is outside, the
-  user is asked again; when the service fails, each change asks. The guests of live calls are looked at without it.
+  user is asked again; when the service fails, each change asks. `moqui check` refuses a `document` tool without it, and
+  one whose `authz-action` is `delete`: what deletes asks each time. The guests of live calls are looked at without it.
 - **No request reaches a tool**: it has no URL, and a transition does not call it. Put what a button and a tool both do
   in a service or a script module. Screens outside a component, a proposed screen, a preview, and a screen that has
   `ai-opt-out` or is under one offer no tools.

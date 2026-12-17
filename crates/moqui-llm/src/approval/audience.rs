@@ -79,11 +79,14 @@ impl Audience {
 }
 
 /// Who sees the document `id`, an id of `field`, that `user_id` (the current user) asks an agent to change; `readers` is
-/// the service that tells it for its kind.
+/// the service that tells it for its kind, without which it is not known.
 pub fn of(facade: &EntityFacade, user_id: &str, field: &str, id: &str, readers: Option<&str>) -> Audience {
     let _fence = fence::enter(format!("who sees {field} {id}"));
     let mut audience = match readers.map(|service| told(service, id)).transpose() {
-        Ok(told) => told.unwrap_or_default(),
+        Ok(told) => told.unwrap_or_else(|| Audience {
+            unknown: true,
+            ..Audience::default()
+        }),
         Err(error) => {
             tracing::error!("who sees the document {id} could not be told: {error}");
             Audience {

@@ -236,8 +236,10 @@ pub struct ChangeRow {
     pub label: String,
     pub current: String,
     pub proposed: String,
-    /// Where a value of a screen's tool comes from when the call does not give it: `default`, `page`, or `replaceable`, the
-    /// page's unless the screen sets another.
+    /// Where a value of a screen's tool comes from when the call does not give it: `default`; `page`; `replaceable`, the
+    /// page's unless the screen sets another; `screen`, what the screen sets (no value when that is not known before it
+    /// runs); `defaultOrScreen` and `maybeScreen`, a default or none unless a script of the screen sets one; and
+    /// `pageOnly`, of the page and no parameter of the tool.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub origin: String,
 }
@@ -491,7 +493,7 @@ impl ApprovalView {
             "changeSet": self.snapshot.get("changeSet").cloned().unwrap_or(Json::Null),
             "plan": self.plan(),
             // a screen's tool: its page, what it says it would change, and the document it asks for
-            "screenTool": self.snapshot.get("screenTool").cloned().unwrap_or(Json::Null),
+            "screenTool": crate::tools::screen_tool::card(&self.snapshot["screenTool"]),
             "document": self.document(),
             // a change set's, and a card whose Approve acts in the page first (`pageAction` in its snapshot: the drawer's
             // moqui.assist.approvalActions, as the dev tools' terminal open), which approves with them
@@ -591,7 +593,8 @@ fn factory_and_facade() -> Option<(Arc<ExecutionContextFactory>, EntityFacade)> 
 /// call is taken before anything is judged.
 pub fn request(ctx: &mut TurnContext<'_>, request: &ApprovalRequest) -> Requested {
     // the round's calls began in a mode that a stop, or the user, may have ended since
-    if mode::judging(ctx) {
+    // a call the user's leave may let through is as good as judged: it never runs by a mode they have ended
+    if mode::judging(ctx) || (request.document.is_some() && !mode::planning(ctx)) {
         ctx.approvals.run_mode = mode::now(ctx);
     }
     if let Some(why) = mode::check(ctx, request) {
@@ -618,7 +621,7 @@ pub fn request(ctx: &mut TurnContext<'_>, request: &ApprovalRequest) -> Requeste
         .as_ref()
         .filter(|_| !request.always_asks)
         .zip(factory_and_facade())
-        .and_then(|(document, (_, facade))| grant::covering(ctx, &facade, document));
+        .and_then(|(document, (_, facade))| grant::covering(ctx, &facade, document, class));
     let by_policy =
         (ctx.approvals.mode == ApprovalMode::Policy && is_background(ctx)) || ctx.approvals.mcp_policy.is_some();
     let what = if request.summary.is_empty() {
@@ -717,7 +720,7 @@ pub fn request(ctx: &mut TurnContext<'_>, request: &ApprovalRequest) -> Requeste
     if let Some(document) = &request.document {
         snapshot["document"] = serde_json::to_value(document).unwrap_or(Json::Null);
         // approving it lets the agent go on
-        snapshot["grants"] = json!(grant::offered_on(ctx.surface) && !document.audience.unknown);
+        snapshot["grants"] = json!(!document.audience.unknown && grant::may_give(ctx, &facade, class));
     }
     let auto_preview = match request.preview {
         PreviewMode::Always => true,
@@ -858,9 +861,10 @@ pub fn request(ctx: &mut TurnContext<'_>, request: &ApprovalRequest) -> Requeste
 
 /// Whether the user's leave for `document` in the conversation lets the call of `ctx` change it now ([`grant`]), in the mode
 /// it works in.
-pub(crate) fn granted(ctx: &TurnContext<'_>, document: &grant::DocumentAsk) -> bool {
+pub(crate) fn granted(ctx: &TurnContext<'_>, document: &grant::DocumentAsk, class: Classification) -> bool {
     !mode::planning(ctx)
-        && factory_and_facade().is_some_and(|(_, facade)| grant::covering(ctx, &facade, document).is_some())
+        && mode::now(ctx) != Mode::Plan
+        && factory_and_facade().is_some_and(|(_, facade)| grant::covering(ctx, &facade, document, class).is_some())
 }
 
 /// An approved call that its user took back: Executed goes to Reverted. Answers it as it is now.
@@ -1836,6 +1840,8 @@ fn decide_in(
             }
             let mut args = view.args.clone();
             args["arguments"] = arguments.clone();
+            // refused while it waits: approving it lets the agent go on with the document the card names
+            crate::tools::screen_tool::check_edit(&view, &args).map_err(DecideError::Refused)?;
             edited = Decision::Approve { arguments: Some(args) };
             &edited
         }

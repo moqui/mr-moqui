@@ -218,7 +218,7 @@ impl Session {
                 for line in card
                     .tool
                     .iter()
-                    .flat_map(|card| tool::card_lines(card, &self.assist.agent_name()))
+                    .flat_map(|card| tool::card_lines(card, &self.assist.agent_name(), self.path(), self.parameters()))
                 {
                     lines.extend(crate::layout::wrap(&line, 72));
                 }

@@ -304,7 +304,7 @@ fn card_lines(session: &Session, room: usize) -> Vec<CardLine> {
                 for line in card
                     .tool
                     .iter()
-                    .flat_map(|card| tool::card_lines(card, &assist.agent_name()))
+                    .flat_map(|card| tool::card_lines(card, &assist.agent_name(), session.path(), session.parameters()))
                 {
                     push(&line, Look::role(Role::Text));
                 }

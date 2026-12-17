@@ -65,6 +65,8 @@ const INVERSE_MAX: usize = 256 * 1024;
 /// The most characters of a preview, and of a value, that the card shows.
 const PREVIEW_CHARS: usize = 4_000;
 const VALUE_CHARS: usize = 2_000;
+/// In place of a secret-named value on a card.
+const HIDDEN: &str = "(hidden)";
 
 /// The page a screen's tools are offered on and work on.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -416,6 +418,7 @@ impl Held {
             tool: &self.tool,
             page: &self.binding.page(),
             arguments: &arguments,
+            screen_values: None,
             origin: RenderOrigin::Agent {
                 agent_id: agent_id.to_string(),
                 run_id: run_id.map(str::to_string),
@@ -461,36 +464,165 @@ fn around(checked: &CheckedCall) -> Json {
     let mut defaults = json_map(&checked.arguments);
     defaults.retain(|name, _| checked.defaults.contains(name));
     json!({"defaults": defaults, "pageValues": json_map(&checked.page_values),
-        "replaceable": json_map(&checked.replaceable), "document": checked.document.as_ref().map(|document| &document.id),
+        "replaceable": json_map(&checked.replaceable), "byScreen": checked.by_screen, "maySet": checked.may_set, "document": checked.document.as_ref().map(|document| &document.id),
         "authzAction": checked.tool.authz_action, "service": checked.tool.service})
 }
 
-/// The rows of the card: what the call gives, the defaults, and the page's values, each said to be so (`origin`).
-fn rows(checked: &CheckedCall) -> Vec<ChangeRow> {
+/// The text of the value of `name` on a card.
+fn shown_value(name: &str, value: &Value) -> String {
+    if super::data::secret_name(name) {
+        HIDDEN.to_string()
+    } else {
+        super::format::cut(&lazy::plain(&to_json(value)), VALUE_CHARS)
+    }
+}
+
+/// What the path's screens set of the tool's parameters, as `preview` ran with them: those the call does not give and that
+/// are not the page's alone. The run is held to them ([`ToolCall::screen_values`]).
+fn screen_values(checked: &CheckedCall, ran: &BTreeMap<String, Value>) -> BTreeMap<String, Value> {
+    checked
+        .by_screen
+        .iter()
+        .chain(&checked.may_set)
+        .chain(checked.replaceable.keys())
+        .chain(&checked.defaults)
+        .map(|name| (name.clone(), ran.get(name).cloned().unwrap_or(Value::Null)))
+        .collect()
+}
+
+/// The rows of the card, each saying where its value comes from (`origin`): what the call gives, the defaults, the page's
+/// values, what the path's screens set (`set`, when the preview told it), and what the page has that is no parameter of the
+/// tool, which the screens may still go by.
+fn rows(checked: &CheckedCall, set: Option<&BTreeMap<String, Value>>, page: &ScreenBinding) -> Vec<ChangeRow> {
     let row = |name: &String, value: &Value, origin: &str| {
-        let shown = if super::data::secret_name(name) {
-            "(hidden)".to_string()
-        } else {
-            super::format::cut(&lazy::plain(&to_json(value)), VALUE_CHARS)
-        };
+        let shown = shown_value(name, value);
         ChangeRow {
             field: name.clone(),
-            label: name.clone(),
+            label: crate::prompt::one_line(name, 100),
             current: String::new(),
             proposed: shown,
             origin: origin.to_string(),
         }
     };
-    let call = checked.arguments.iter().map(|(name, value)| {
-        let origin = if checked.defaults.contains(name) { "default" } else { "" };
-        row(name, value, origin)
-    });
-    let page = checked.page_values.iter().map(|(name, value)| row(name, value, "page"));
-    let replaceable = checked
-        .replaceable
+    // the value the screen set, when that is known: the origin is the screen's where it is not the one it stood at
+    let told = |name: &String, stood: &Value, origin: &str, unknown: &str| match set.and_then(|set| set.get(name)) {
+        Some(now) if to_json(now) == to_json(stood) => row(name, now, origin),
+        Some(now) => row(name, now, "screen"),
+        None => row(name, stood, unknown),
+    };
+    let mut rows = Vec::new();
+    for (name, value) in &checked.arguments {
+        if !checked.defaults.contains(name) {
+            if !value.is_null() || !checked.may_set.contains(name) && !checked.by_screen.contains(name) {
+                rows.push(row(name, value, ""));
+            }
+            continue;
+        }
+        let unknown = if checked.may_set.contains(name) {
+            "defaultOrScreen"
+        } else {
+            "default"
+        };
+        rows.push(told(name, value, "default", unknown));
+    }
+    rows.extend(checked.page_values.iter().map(|(name, value)| row(name, value, "page")));
+    rows.extend(
+        checked
+            .replaceable
+            .iter()
+            .map(|(name, value)| told(name, value, "page", "replaceable")),
+    );
+    for name in &checked.by_screen {
+        let now = set.and_then(|set| set.get(name)).unwrap_or(&Value::Null);
+        rows.push(row(name, now, "screen"));
+    }
+    for name in checked.may_set.difference(&checked.defaults) {
+        // a script that names it and, as the preview ran, set nothing
+        match set.map(|set| set.get(name).filter(|value| !moqui_lib::object::is_empty(value))) {
+            Some(Some(now)) => rows.push(row(name, now, "screen")),
+            Some(None) => {}
+            None => rows.push(row(name, &Value::Null, "maybeScreen")),
+        }
+    }
+    let own: Vec<String> = rows.iter().map(|row| row.field.clone()).collect();
+    rows.extend(
+        page.parameters
+            .iter()
+            .filter(|(name, _)| !own.contains(name))
+            .map(|(name, value)| row(name, &Value::string(value), "pageOnly")),
+    );
+    rows
+}
+
+/// The page as its card shows it: the path, and the parameters with no secret in them.
+fn page_json(page: &ScreenBinding) -> Json {
+    let parameters: Map<String, Json> = page
+        .parameters
         .iter()
-        .map(|(name, value)| row(name, value, "replaceable"));
-    call.chain(page).chain(replaceable).collect()
+        .map(|(name, value)| (name.clone(), json!(shown_value(name, &Value::string(value)))))
+        .collect();
+    json!({"path": page.path, "parameters": parameters})
+}
+
+/// What a card has of the `screenTool` of an approval's snapshot: not what the server alone checks the call against, whose
+/// values a row may hide.
+pub(crate) fn card(snapshot: &Json) -> Json {
+    let mut card = snapshot.clone();
+    if let Some(card) = card.as_object_mut() {
+        for key in ["around", "screenValues", "previewHash"] {
+            card.remove(key);
+        }
+    }
+    card
+}
+
+/// Why the edited arguments `args` of the approval `view` may not be approved: they name another document than its card.
+pub(crate) fn check_edit(view: &ApprovalView, args: &Json) -> Result<(), String> {
+    let document = &view.snapshot["document"];
+    let (Some(field), Some(id)) = (document["field"].as_str(), document["id"].as_str()) else {
+        return Ok(());
+    };
+    let given = &args["arguments"][field];
+    let now = if given.is_null() {
+        &args["parameters"][field]
+    } else {
+        given
+    };
+    if lazy::plain(now) == id {
+        return Ok(());
+    }
+    Err(format!(
+        "an edit may not change which document the agent writes ({field} {id}); reject it and say which one you mean"
+    ))
+}
+
+/// What a tool's preview says, whole, and the parameters it had.
+struct Previewed {
+    text: String,
+    ran: BTreeMap<String, Value>,
+}
+
+fn preview_of(
+    factory: &Arc<ExecutionContextFactory>,
+    held: &Held,
+    (agent_id, run_id): (&str, Option<&str>),
+) -> Result<Option<Previewed>, ContextError> {
+    let shown = held.with(factory, agent_id, run_id, |call| agent_tools::preview(factory, call))?;
+    Ok(shown.map(|shown| {
+        let text = match &shown.value {
+            Value::String(text) => text.to_string(),
+            other => serde_json::to_string_pretty(&lazy::strip_nulls(&lazy::plain_json(other, 0))).unwrap_or_default(),
+        };
+        Previewed {
+            text: text.trim().to_string(),
+            ran: shown.parameters,
+        }
+    }))
+}
+
+/// What a preview is compared by: a cut text does not say all that changed.
+fn preview_hash(text: &str) -> String {
+    moqui_lib::json::canonical_sha256(&json!(text))
 }
 
 /// Run a call of a screen's tool: a read now, a write through its approval.
@@ -590,34 +722,24 @@ fn begin(
     // a change the user already allowed shows no card
     let covered = document
         .as_ref()
-        .is_some_and(|document| approval::granted(ctx, document));
+        .is_some_and(|document| approval::granted(ctx, document, entry.classification));
     let preview = if covered || !checked.tool.has_preview {
         None
     } else {
-        let shown = held
-            .with(&factory, &agent_id, run_id.as_deref(), |call| {
-                agent_tools::preview(&factory, call)
-            })
-            .map_err(|error| {
-                ToolError::new(
-                    "preview",
-                    format!(
-                        "{} could not say what it would change: {}. So nothing was asked; fix the call.",
-                        entry.name,
-                        super::format::cut(error.message(), 600)
-                    ),
-                )
-            })?;
-        shown.map(|shown| {
-            let text = match &shown.value {
-                Value::String(text) => text.to_string(),
-                other => {
-                    serde_json::to_string_pretty(&lazy::strip_nulls(&lazy::plain_json(other, 0))).unwrap_or_default()
-                }
-            };
-            super::format::cut(text.trim(), PREVIEW_CHARS)
-        })
+        preview_of(&factory, &held, (&agent_id, run_id.as_deref())).map_err(|error| {
+            ToolError::new(
+                "preview",
+                format!(
+                    "{} could not say what it would change: {}. So nothing was asked; fix the call.",
+                    entry.name,
+                    super::format::cut(error.message(), 600)
+                ),
+            )
+        })?
     };
+    let set = preview.as_ref().map(|shown| screen_values(&checked, &shown.ran));
+    let hash = preview.as_ref().map(|shown| preview_hash(&shown.text));
+    let preview = preview.map(|shown| super::format::cut(&shown.text, PREVIEW_CHARS));
     answer.document = document.as_ref().map(named);
     let label = if entry.title.is_empty() {
         &entry.name
@@ -637,9 +759,10 @@ fn begin(
         classification: entry.classification,
         args: serde_json::to_value(&held).map_err(|error| ToolError::new("unavailable", error.to_string()))?,
         summary,
-        changes: rows(&checked),
-        snapshot: json!({"tool": entry.name, "title": label, "page": answer.page, "screen": target.screen_title,
-            "preview": preview, "around": around(&checked)}),
+        changes: rows(&checked, set.as_ref(), &target.binding),
+        snapshot: json!({"tool": entry.name, "title": label, "page": page_json(&target.binding),
+            "screen": target.screen_title, "preview": preview, "previewHash": hash,
+            "screenValues": set.as_ref().map(json_map), "around": around(&checked)}),
         preview: PreviewMode::OnDemand,
         document,
         facts,
@@ -753,7 +876,9 @@ fn execute(
     let mut now = around(&checked);
     if edited {
         // the user's own values: a default they gave a value for, or took one from, is no change behind their back
-        now["defaults"].clone_from(&shown["defaults"]);
+        for key in ["defaults", "maySet"] {
+            now[key].clone_from(&shown[key]);
+        }
     }
     if now["document"] != shown["document"] && edited {
         let why = "an edit may not change which document it writes; propose it for the other document anew";
@@ -773,6 +898,32 @@ fn execute(
         return Ok(lazy::refuse_approved(ctx, view, &name, why));
     }
     let document: Option<DocumentAsk> = serde_json::from_value(view.snapshot["document"].clone()).ok().flatten();
+    // what the user approved is what the preview said: of an open document it changes as others work there, and the leave is
+    // for the document
+    let shown_hash = view.snapshot["screenTool"]["previewHash"].as_str();
+    if let Some(shown_hash) = shown_hash.filter(|_| !edited && document.is_none()) {
+        let now = preview_of(factory, &held, (&agent_id, run_id.as_deref()));
+        let same = matches!(&now, Ok(Some(now)) if preview_hash(&now.text) == shown_hash);
+        if !same {
+            approval::conflict(ctx, &view.approval_id, &json!({"preview": "changed"}));
+            let now = match now {
+                Ok(Some(now)) => format!("it now says: {}", super::format::cut(&now.text, 600)),
+                Ok(None) => "it says nothing now".to_string(),
+                Err(error) => super::format::cut(error.message(), 600),
+            };
+            return Ok(ToolOutcome::text(format!(
+                "What {name} would change is not what the user approved any more, so nothing ran ({now}). Propose the \
+                 call anew if it is still wanted."
+            )));
+        }
+    }
+    // an edit may give a value for a default
+    let set: Option<BTreeMap<String, Value>> = view.snapshot["screenTool"]["screenValues"].as_object().map(|set| {
+        set.iter()
+            .filter(|(name, _)| !held.arguments.contains_key(*name))
+            .map(|(name, value)| (name.clone(), from_json(value)))
+            .collect()
+    });
     if let Some(document) = &document {
         let seen = audience::of(
             facade,
@@ -808,7 +959,11 @@ fn execute(
     let ran = {
         let _lifted = fence::lift();
         held.with(factory, &agent_id, run_id.as_deref(), |call| {
-            agent_tools::run(factory, call)
+            let call = ToolCall {
+                screen_values: set.as_ref(),
+                ..call.clone()
+            };
+            agent_tools::run(factory, &call)
         })
     };
     let result = match &ran {
@@ -828,10 +983,18 @@ fn execute(
     let mut line = match (&ran, by_user) {
         (Ok(_), true) => format!("The user approved {name}, and it ran."),
         (Ok(_), false) => format!("The user allowed changes of this document, and {name} ran."),
-        (Err(failed), _) if failed.stays => {
-            format!("The user approved {name}; it failed after it made its change, which stays. Do not run it again as it is.")
+        (Err(failed), by_user) => {
+            let came = if by_user {
+                format!("The user approved {name}")
+            } else {
+                format!("The user allowed changes of this document, and {name} was called")
+            };
+            if failed.stays {
+                format!("{came}; it failed after it made its change, which stays. Do not run it again as it is.")
+            } else {
+                format!("{came}, but it failed; nothing was saved.")
+            }
         }
-        (Err(_), _) => format!("The user approved {name}, but it failed; nothing was saved."),
     };
     if edited {
         line.push_str(" The user edited its parameters.");
@@ -1040,12 +1203,15 @@ pub(crate) fn take_back(
     }
 }
 
-/// Whether a call can be taken back: `open`, or `done` when it was; None for one that keeps nothing to undo it.
-pub(crate) fn take_back_state(call: &EntityValue) -> Option<&'static str> {
-    if call.get("takenBackDate").is_some_and(|date| !date.is_null()) {
-        return Some("done");
+/// Whether a call can be taken back, by its approval's `status`: `open`, or `done` when it was; None for one that keeps
+/// nothing to undo it, and for one whose taking back runs, or failed with a change that stays.
+pub(crate) fn take_back_state(call: &EntityValue, status: ApprovalStatus) -> Option<&'static str> {
+    let taken = call.get("takenBackDate").is_some_and(|date| !date.is_null());
+    match status {
+        ApprovalStatus::Reverted => Some("done"),
+        ApprovalStatus::Executed if !taken => text_of(call, "inverseJson").map(|_| "open"),
+        _ => None,
     }
-    text_of(call, "inverseJson").map(|_| "open")
 }
 
 /// The calls of the conversation that its user took back since their last message, each as `board_draw on wikiPageId 100`: ids
@@ -1102,6 +1268,7 @@ pub(crate) fn taken_back_since(facade: &EntityFacade, conversation_id: &str) -> 
             .map(|id| approval::load(facade, &id))
             .transpose()?
             .flatten()
+            .filter(|view| view.status == ApprovalStatus::Reverted)
         else {
             continue;
         };

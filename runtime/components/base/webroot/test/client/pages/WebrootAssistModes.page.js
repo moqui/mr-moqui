@@ -541,8 +541,9 @@ test("a card it asks with gives the reason; after too many denials the conversat
 
 test("a screen's tool asks for its document with what it would change and who sees it; a later change is a step with Take back, and its leave has an End", async () => {
     const asked = { approvalId: "P9", runId: "R1", toolCallId: "T1", targetKind: "screen-tool", summary: "Draw on the board: Q3 flow", status: "pending", canPreview: false,
-        changes: [{ field: "items", label: "items", current: "", proposed: "[box]" }, { field: "wikiPageId", label: "wikiPageId", current: "", proposed: "P1", origin: "page" }],
-        screenTool: { preview: "Adds 1 shape" }, arguments: { items: ["box"] }, document: { title: "Q3 flow", readers: "Ana and Ben", outside: ["Gus (a guest of a call)"], unknown: false, once: false } };
+        changes: [{ field: "items", label: "items", current: "", proposed: "[box]" }, { field: "wikiPageId", label: "wikiPageId", current: "", proposed: "P1", origin: "page" },
+            { field: "orgId", label: "orgId", current: "", proposed: "VICTIM", origin: "screen" }, { field: "org", label: "org", current: "", proposed: "VICTIM", origin: "pageOnly" }],
+        screenTool: { preview: "Adds 1 shape", screen: "Board", page: { path: "/apps/comms/Board", parameters: { wikiPageId: "P1", org: "VICTIM" } } }, arguments: { items: ["box"] }, document: { title: "Q3 flow", readers: "Ana and Ben", outside: ["Gus (a guest of a call)"], unknown: false, once: false } };
     await open(ASSIST);
     read("assist", { mode: "manual", steps: [step("T1", "run_tool")], approvals: [asked] });
     await settle();
@@ -552,6 +553,17 @@ test("a screen's tool asks for its document with what it would change and who se
     assert.ok(said("[data-assist-document]").indexOf("Ana and Ben") > 0 && said("[data-assist-outside]").indexOf("Gus") > 0);
     assert.equal(said("[data-assist-tool-preview]"), "Adds 1 shape");
     assert.ok(said('[data-origin="page"]').indexOf("from the page") > 0);
+    assert.ok(said('[data-origin="screen"]').indexOf("set by the screen") > 0 && said('[data-origin="pageOnly"]').indexOf("of the page") > 0);
+    // the page it works on, with all it has, and that it is another than the one shown; nothing to say when it is the one
+    assert.ok(said("[data-assist-tool-page]").indexOf("On Board (/apps/comms/Board?wikiPageId=P1&org=VICTIM)") >= 0, said("[data-assist-tool-page]"));
+    assert.ok(said("[data-assist-other-page]").indexOf("not the page you are on") > 0);
+    const { otherPage } = assist.components["m-assist-card"].methods;
+    const pageNow = assist.currentPageState;
+    const other = (path, parameters) => { assist.currentPageState = () => ({ path, parameters }); return otherPage.call({ card: asked }); };
+    try {
+        assert.equal(other("/qapps/comms/Board", { wikiPageId: "P1", org: "VICTIM", pageIndex: 1 }), false);
+        assert.equal(other("/qapps/comms/Board", { wikiPageId: "P1" }), true);
+    } finally { assist.currentPageState = pageNow; }
     answers.decide = () => ({ approvalId: "P9", status: "approved" });
     answers.grants = (params) => ({ grants: params.end ? [] : [{ grantId: "G1", title: "Q3 flow" }] });
     assert.equal(button(ask, "approve").textContent.trim(), "Allow");

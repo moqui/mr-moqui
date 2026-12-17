@@ -67,7 +67,7 @@ const WAIT: Duration = Duration::from_secs(15);
 const PAGE: &str = "/apps/board?wikiPageId=P1";
 
 const BOARD: &str = r#"<screen require-authentication="false" default-menu-title="Board"><parameter name="wikiPageId"/>
-    <always-actions><set field="orgId" from="orgId || 'ACTIVE'"/></always-actions>
+    <always-actions><set field="orgId" from="orgId || 'ACTIVE'"/><set field="tenantId" from="org || 'ACTIVE'"/></always-actions>
     <agent-tool name="board_read" title="Read the board" authz-action="view"><description>What is on the board.</description>
         <in-parameters><parameter name="wikiPageId"/></in-parameters>
         <actions><script>return {on: wikiPageId}</script></actions></agent-tool>
@@ -83,12 +83,21 @@ const BOARD: &str = r#"<screen require-authentication="false" default-menu-title
             <script>return {drew: shape, inverse: {shape}}</script></actions></agent-tool>
     <agent-tool name="board_name" title="Name the board"><in-parameters><parameter name="enumId" required="true"/>
         <parameter name="description"/></in-parameters><service-call name="update#moqui.basic.Enumeration"/></agent-tool>
+    <agent-tool name="board_note" title="Note on the board"><in-parameters><parameter name="note"/><parameter name="tenantId"/></in-parameters>
+        <preview><script>return 'Adds ' + note + ' beside ' + ec.service.sync().name('boards.Boards.get#Count').call().count</script></preview>
+        <actions><service-call name="boards.Boards.change#Board" in-map="{wikiPageId: tenantId, shape: note}"/></actions></agent-tool>
+    <agent-tool name="board_tag"><in-parameters><parameter name="tag"/><parameter name="tenantId"/></in-parameters><actions/></agent-tool>
+    <agent-tool name="board_mark" document="wikiPageId"><in-parameters><parameter name="wikiPageId"/></in-parameters><actions/></agent-tool>
+    <agent-tool name="board_clear" document="wikiPageId" readers="boards.Boards.get#Readers" authz-action="delete">
+        <in-parameters><parameter name="wikiPageId"/></in-parameters><actions/></agent-tool>
     <agent-tool name="discover"><actions><script>return 1</script></actions></agent-tool>
     <widgets><label text="board"/></widgets></screen>"#;
 
 const SERVICES: &str = r#"<services>
     <service verb="change" noun="Board" type="rust" location="boards::change"><in-parameters><parameter name="wikiPageId"/>
         <parameter name="shape"/></in-parameters></service>
+    <service verb="get" noun="Count" type="rust" location="boards::count" authz-action="view"><out-parameters>
+        <parameter name="count"/></out-parameters></service>
     <service verb="get" noun="Readers" type="rust" location="boards::readers" authz-action="view"><in-parameters>
         <parameter name="documentId"/></in-parameters><out-parameters><parameter name="title"/><parameter name="readers"/>
         <parameter name="outsideList" type="List"/></out-parameters></service></services>"#;
@@ -102,8 +111,12 @@ struct Bed {
     drawn: Arc<Mutex<Vec<String>>>,
     /// Who outside sees each board by a link; `fail` makes the service fail.
     outside: Arc<Mutex<Vec<String>>>,
+    /// Done once, as the next change of a board is made.
+    meanwhile: Arc<Mutex<Option<Meanwhile>>>,
     dir: PathBuf,
 }
+
+type Meanwhile = Box<dyn FnOnce(&EntityFacade) + Send>;
 
 impl Drop for Bed {
     fn drop(&mut self) {
@@ -166,6 +179,8 @@ fn bed(name: &str) -> Bed {
     factory.set_entity(facade.clone());
     let (drawn, outside) = (Arc::new(Mutex::new(Vec::new())), Arc::new(Mutex::new(Vec::new())));
     let board = Arc::clone(&drawn);
+    let meanwhile: Arc<Mutex<Option<Meanwhile>>> = Arc::default();
+    let (next, database) = (Arc::clone(&meanwhile), facade.clone());
     factory
         .register_service("boards::change", move |_, _, parameters| {
             let text = |name: &str| {
@@ -177,6 +192,10 @@ fn bed(name: &str) -> Bed {
             let page = text("wikiPageId");
             fence::check_live(&[("wikiPageId", &page)])?;
             fence::note_live_change();
+            if let Some(act) = next.lock().unwrap().take() {
+                let _lifted = fence::lift();
+                act(&database);
+            }
             let user = moqui_core::user::current_user_id().ok().flatten().unwrap_or_default();
             let editor = agent_tools::editor_key(&user);
             board
@@ -184,6 +203,13 @@ fn bed(name: &str) -> Bed {
                 .unwrap()
                 .push(format!("{page} {} by {editor}", text("shape")));
             Ok(BTreeMap::new())
+        })
+        .unwrap();
+    let shapes = Arc::clone(&drawn);
+    factory
+        .register_service("boards::count", move |_, _, _| {
+            let count = i64::try_from(shapes.lock().unwrap().len()).unwrap_or_default();
+            Ok(BTreeMap::from([("count".to_string(), Value::I64(count))]))
         })
         .unwrap();
     let links = Arc::clone(&outside);
@@ -217,6 +243,7 @@ fn bed(name: &str) -> Bed {
         endpoint,
         drawn,
         outside,
+        meanwhile,
         dir,
     };
     bed.row(
@@ -244,19 +271,31 @@ fn bed(name: &str) -> Bed {
 
 /// A call of `run_tool` for the tool `name` with `parameters`, on the page `screen` when it is given.
 fn call(name: &str, parameters: Json, screen: Option<&str>) -> fake::Reply {
+    calls(&[(name, parameters, screen)])
+}
+
+/// Several calls of one reply, which the run makes one after another.
+fn calls(all: &[(&str, Json, Option<&str>)]) -> fake::Reply {
+    let mut steps: Vec<Step> = all
+        .iter()
+        .enumerate()
+        .map(|(at, (name, parameters, screen))| step(at, name, parameters, *screen))
+        .collect();
+    steps.push(Step::Finish("tool_calls".to_string()));
+    fake::Reply::steps(steps)
+}
+
+fn step(at: usize, name: &str, parameters: &Json, screen: Option<&str>) -> Step {
     let mut arguments = json!({"name": name, "parameters": parameters});
     if let Some(screen) = screen {
         arguments["screen"] = json!(screen);
     }
-    fake::Reply::steps(vec![
-        Step::Tool {
-            id: "t1".to_string(),
-            name: "run_tool".to_string(),
-            arguments: arguments.to_string(),
-            pieces: 1,
-        },
-        Step::Finish("tool_calls".to_string()),
-    ])
+    Step::Tool {
+        id: format!("t{}", at + 1),
+        name: "run_tool".to_string(),
+        arguments: arguments.to_string(),
+        pieces: 1,
+    }
 }
 
 impl Bed {
@@ -466,7 +505,7 @@ fn a_document_is_asked_for_once_in_a_conversation() {
             row("color", "black", "default"),
             row("shape", "box", ""),
             row("wikiPageId", "P1", "page"),
-            row("orgId", "ORG", "replaceable"),
+            row("orgId", "ORG", "page"),
         ]
     );
     assert!(!view.can_preview(), "it says itself what it would change");
@@ -771,18 +810,32 @@ fn an_edit_a_late_failure_and_a_failed_preview() {
     assert_eq!(bed.drawn(), [format!("P1 red oval by assist:{USER}")]);
     assert!(bed.result().contains("edited its parameters"), "{}", bed.result());
 
+    // an edit that names another document is refused while the card waits, so it allows nothing
     let (started, _) = bed.draw(&conversation, "box", "/apps/board?wikiPageId=P2");
     let view = bed.approval(&started.run_id);
-    bed.decide(&view, &edited(json!({"shape": "box", "wikiPageId": "P3"})));
-    assert_eq!(bed.approval(&started.run_id).status, ApprovalStatus::Failed);
-    assert_eq!(bed.drawn().len(), 1, "an edit writes no other document");
+    let refused = approval::decide(
+        &bed.factory,
+        &view.approval_id,
+        &Decider::scripted(USER, Channel::Drawer),
+        &edited(json!({"shape": "box", "wikiPageId": "P3"})),
+    )
+    .unwrap_err();
+    assert!(refused.to_string().contains("wikiPageId P2"), "{refused}");
+    assert_eq!(bed.approval(&started.run_id).status, ApprovalStatus::Pending);
+    let grants = bed.drawer("grants", json!({"conversationId": conversation})).unwrap();
+    assert_eq!(grants["grants"].as_array().unwrap().len(), 1, "of P1 alone: {grants}");
+    let (feedback, pasted) = (String::new(), Vec::new());
+    bed.decide(&view, &Decision::Reject { feedback, pasted });
 
     let fails = call("board_draw", json!({"shape": "dot", "fail": "Y"}), Some(PAGE));
     let (failed, state) = bed.start(Some(&conversation), None, fails);
     assert_eq!((state, bed.drawn().len()), (RunState::Completed, 2));
     let result = bed.result();
     assert!(
-        result.contains("Too late") && result.contains("failed after it made its change"),
+        result.contains("Too late")
+            && result.contains(
+                "allowed changes of this document, and board_draw was called; it failed after it made its change"
+            ),
         "{result}"
     );
     let view = bed.approval(&failed.run_id);
@@ -814,7 +867,7 @@ fn a_call_is_taken_back_once_by_its_user() {
             .one();
         rows.unwrap().unwrap()
     };
-    assert_eq!(take_back_state(&call()), Some("open"));
+    assert_eq!(take_back_state(&call(), ApprovalStatus::Executed), Some("open"));
     let back = |user: &str| take_back(&bed.factory, &bed.facade, user, id);
     bed.row(
         "moqui.security.UserAccount",
@@ -827,7 +880,12 @@ fn a_call_is_taken_back_once_by_its_user() {
         (ApprovalStatus::Reverted, vec!["One shape was moved since".to_string()])
     );
     assert_eq!(bed.drawn().last().unwrap(), &format!("P1 -line by assist:{USER}"));
-    assert_eq!(take_back_state(&call()), Some("done"));
+    assert_eq!(take_back_state(&call(), ApprovalStatus::Reverted), Some("done"));
+    assert_eq!(
+        take_back_state(&call(), ApprovalStatus::Executed),
+        None,
+        "claimed, and not undone: it runs, or it failed with a change that stays"
+    );
     assert!(matches!(back(USER), Err(TakeBackError::Refused(_))), "once");
     assert_eq!(bed.approval(&second.run_id).status, ApprovalStatus::Reverted);
     assert_eq!(
@@ -848,4 +906,148 @@ fn a_call_is_taken_back_once_by_its_user() {
     let failed = bed.approval(&failed.run_id);
     let refused = take_back(&bed.factory, &bed.facade, USER, &failed.tool_call_id);
     assert!(matches!(refused, Err(TakeBackError::Refused(_))));
+}
+
+/// The card has the page with all its parameters, what the screens set from them and what they may go by, so nothing the agent
+/// put in the address runs unseen; nothing it keeps for the server's own check; and for a tool with no preview, that the
+/// screen sets the value.
+#[test]
+fn a_card_shows_the_page_and_what_the_screen_makes_of_it() {
+    let bed = bed("page");
+    let _entered = bed.ctx.enter();
+    let page = "/apps/board?org=VICTIM&other=HIDDEN&apiKey=s3cret";
+    let (started, _) = bed.start(None, None, call("board_note", json!({"note": "N"}), Some(page)));
+    let card = bed.approval(&started.run_id).to_json();
+    assert_eq!(
+        card["screenTool"],
+        json!({"tool": "board_note", "title": "Note on the board", "screen": "Board", "preview": "Adds N beside 0",
+            "page": {"path": "/apps/board", "parameters": {"org": "VICTIM", "other": "HIDDEN", "apiKey": "(hidden)"}}})
+    );
+    let rows = |card: &Json| -> Vec<(String, String, String)> {
+        let text = |row: &Json, key: &str| row[key].as_str().unwrap_or_default().to_string();
+        let changes = card["changes"].as_array().unwrap();
+        changes
+            .iter()
+            .map(|row| (text(row, "field"), text(row, "proposed"), text(row, "origin")))
+            .collect()
+    };
+    let row = |field: &str, value: &str, origin: &str| (field.to_string(), value.to_string(), origin.to_string());
+    let of_page = [
+        row("apiKey", "(hidden)", "pageOnly"),
+        row("org", "VICTIM", "pageOnly"),
+        row("other", "HIDDEN", "pageOnly"),
+    ];
+    assert_eq!(
+        rows(&card),
+        [
+            &[row("note", "N", ""), row("tenantId", "VICTIM", "screen")],
+            of_page.as_slice()
+        ]
+        .concat()
+    );
+    assert!(!card.to_string().contains("s3cret"), "{card}");
+    assert_eq!(bed.approve(&started.run_id).status, ApprovalStatus::Executed);
+    assert_eq!(bed.drawn(), [format!("VICTIM N by assist:{USER}")]);
+
+    let (started, _) = bed.start(None, None, call("board_tag", json!({"tag": "T"}), Some(page)));
+    let card = bed.approval(&started.run_id).to_json();
+    assert_eq!(
+        rows(&card),
+        [
+            &[row("tag", "T", ""), row("tenantId", "", "screen")],
+            of_page.as_slice()
+        ]
+        .concat()
+    );
+}
+
+/// What runs is what the preview said when the user was asked: another is a conflict, but after the user's own edit.
+#[test]
+fn a_preview_that_says_another_thing_runs_nothing() {
+    let bed = bed("preview");
+    let _entered = bed.ctx.enter();
+    let note = || {
+        bed.start(
+            None,
+            None,
+            call("board_note", json!({"note": "N"}), Some("/apps/board")),
+        )
+        .0
+    };
+    let changed = note();
+    bed.drawn.lock().unwrap().push("by someone else".to_string());
+    assert_eq!(bed.approve(&changed.run_id).status, ApprovalStatus::Conflict);
+    assert!(
+        bed.result().contains("it now says: Adds N beside 1"),
+        "{}",
+        bed.result()
+    );
+    assert_eq!(bed.drawn().len(), 1);
+    let edited = note();
+    bed.drawn.lock().unwrap().push("again".to_string());
+    let arguments = Some(json!({"note": "M"}));
+    bed.decide(&bed.approval(&edited.run_id), &Decision::Approve { arguments });
+    assert_eq!(bed.approval(&edited.run_id).status, ApprovalStatus::Executed);
+    assert_eq!(bed.drawn().last().unwrap(), &format!("ACTIVE M by assist:{USER}"));
+}
+
+/// The mode the user chooses while a round of calls runs holds from the next call of it, and a run that is no longer one the
+/// user sits at is let through nothing.
+#[test]
+fn what_changes_in_a_round_holds_for_its_next_call() {
+    let bed = bed("round");
+    let _entered = bed.ctx.enter();
+    let conversation = bed.allowed();
+    let two = || {
+        let shape = |name: &str| ("board_draw", json!({"shape": name}), Some(PAGE));
+        calls(&[shape("first"), shape("second")])
+    };
+    let chosen = conversation.clone();
+    *bed.meanwhile.lock().unwrap() = Some(Box::new(move |facade| {
+        approval::mode::choose(facade, &chosen, Mode::Plan).unwrap();
+    }));
+    let drawn = bed.drawn().len();
+    let (_, state) = bed.start(Some(&conversation), None, two());
+    assert_eq!((state, bed.drawn().len()), (RunState::Completed, drawn + 1));
+    assert!(bed.result().contains("plan_mode"), "{}", bed.result());
+
+    *bed.meanwhile.lock().unwrap() = Some(Box::new(|facade| {
+        let runs = facade.find(run::RUN).unwrap();
+        runs.update_all([("surfaceEnumId".to_string(), Value::string("AgsfCode"))])
+            .unwrap();
+    }));
+    let (asked, state) = bed.start(Some(&conversation), Some(Mode::Manual), two());
+    assert_eq!((state, bed.drawn().len()), (RunState::InputRequired, drawn + 2));
+    assert_eq!(bed.approval(&asked.run_id).to_json()["document"]["once"], json!(true));
+}
+
+/// A tool that does not say who sees its document, and one that deletes, ask each time.
+#[test]
+fn no_leave_without_readers_or_to_delete() {
+    let bed = bed("each");
+    let _entered = bed.ctx.enter();
+    bed.row(
+        "moqui.agent.AgentToolPolicy",
+        &[
+            ("agentToolPolicyId", "CLEAR"),
+            ("agentId", "assist"),
+            ("sequenceNum", "1"),
+            ("toolPattern", "board_clear"),
+            ("allowDestructive", "Y"),
+        ],
+    );
+    let conversation = bed.allowed();
+    for (tool, unknown) in [("board_mark", true), ("board_clear", false)] {
+        for _ in 0..2 {
+            let (started, state) = bed.start(Some(&conversation), None, call(tool, json!({}), Some(PAGE)));
+            assert_eq!(state, RunState::InputRequired, "{tool}: {}", bed.result());
+            let document = bed.approval(&started.run_id).to_json()["document"].clone();
+            assert_eq!(
+                (&document["unknown"], &document["once"]),
+                (&json!(unknown), &json!(true)),
+                "{tool}"
+            );
+            bed.approve(&started.run_id);
+        }
+    }
 }

@@ -87,7 +87,9 @@
             approved: "Approved", rejected: "Rejected", executed: "Done", executing: "Running", unknownOutcome: "Outcome unknown", reverted: "Reverted", handedOff: "Handed to you", decided: "Decided",
             toolAsk: "Let {name} change {title} in this conversation?", toolAskOnce: "Let {name} change {title} this once?", toolAllow: "Allow",
             toolReaders: "Who sees it", toolOutside: "Outside", toolUnknown: "Who else sees it could not be told, so each change asks.",
-            toolPage: "On", fromDefault: "default", fromPage: "from the page", fromReplaceable: "from the page, unless the screen sets another",
+            toolPage: "On", toolOtherPage: "This is not the page you are on.", toolPreview: "What it would change, as the tool says",
+            fromDefault: "default", fromPage: "from the page", fromReplaceable: "from the page, unless the screen sets another", fromScreen: "set by the screen",
+            fromDefaultOrScreen: "default, unless the screen sets another", fromMaybeScreen: "not given; the screen may set it", fromPageOnly: "of the page, which the screen may go by",
             toolStays: "It failed after its change was made, and that stays. Look at it before you ask for it again.",
             takeBack: "Take back", takeBackNote: "Undoes what this step changed, but for what someone changed since", takenBack: "You took it back",
             toolGrants: "{name} may change without asking", toolGrantEnd: "End",
@@ -4224,8 +4226,20 @@
             previewRows() { return (this.card.preview && this.card.preview.rows) || []; }
         },
         methods: {
+            // whether a screen's tool works on another page than the one shown now
+            otherPage() {
+                const page = this.card.screenTool && this.card.screenTool.page, now = page && assist.currentPageState();
+                if (!now) return false;
+                const path = (text) => String(text || "").replace(/^\/qapps(?=\/|$)/, "/apps").replace(/\/$/, ""), here = now.parameters || {}, given = page.parameters || {};
+                return path(now.path) !== path(page.path) || Object.keys(given).some((key) => given[key] !== "(hidden)" && String(here[key] === undefined ? "" : here[key]) !== given[key]);
+            },
+            pageText() {
+                const tool = this.card.screenTool, given = tool.page.parameters || {};
+                const query = Object.keys(given).map((key) => key + "=" + given[key]).join("&");
+                return tool.screen + " (" + tool.page.path + (query ? "?" + query : "") + ")";
+            },
             // where a value comes from that the agent did not give
-            originOf(change) { return change.origin ? " (" + (this.labels[{ default: "fromDefault", page: "fromPage", replaceable: "fromReplaceable" }[change.origin]] || change.origin) + ")" : ""; },
+            originOf(change) { return change.origin ? " (" + (this.labels["from" + change.origin.charAt(0).toUpperCase() + change.origin.slice(1)] || change.origin) + ")" : ""; },
             approve() {
                 let args = null;
                 if (this.editing) {
@@ -4298,7 +4312,10 @@
                             '<div v-if="card.document.readers" class="text-caption m-muted">{{labels.toolReaders}}: {{card.document.readers}}</div>' +
                             '<div v-if="(card.document.outside || []).length" class="text-caption text-warning" data-assist-outside>{{labels.toolOutside}}: {{card.document.outside.join(", ")}}</div>' +
                             '<div v-if="card.document.unknown" class="text-caption text-warning">{{labels.toolUnknown}}</div></div>' +
-                        '<div v-if="card.screenTool && card.screenTool.preview && pending" class="m-assist-pre text-caption q-mt-xs" data-assist-tool-preview>{{card.screenTool.preview}}</div>' +
+                        '<div v-if="card.screenTool && card.screenTool.page && pending" class="text-caption q-mt-xs" style="overflow-wrap:anywhere" data-assist-tool-page>{{labels.toolPage}} {{pageText()}}' +
+                            '<span v-if="otherPage()" class="text-warning" data-assist-other-page> {{labels.toolOtherPage}}</span></div>' +
+                        '<div v-if="card.screenTool && card.screenTool.preview && pending" class="text-caption q-mt-xs"><span class="m-muted">{{labels.toolPreview}}:</span>' +
+                            '<div class="m-assist-pre" data-assist-tool-preview>{{card.screenTool.preview}}</div></div>' +
                         '<component v-if="renderer" :is="renderer" :card="card" :pending="pending" class="q-mt-xs" @arguments="customArgs = $event"></component>' +
                         '<table v-else-if="(card.changes || []).length && (pending || status === \'conflict\')" class="m-assist-changes q-mt-xs"><tbody>' +
                             '<tr v-for="change in card.changes" :key="change.field" :data-field="change.field"><td class="text-weight-medium">{{change.label || change.field}}<span v-if="change.origin" class="m-muted" :data-origin="change.origin">{{originOf(change)}}</span></td>' +

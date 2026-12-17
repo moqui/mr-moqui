@@ -463,10 +463,15 @@ Assist draws, in a sheet it writes cells. They work on the data on the server, a
 - **What holds**: the user's permission, asked as for a transition of the screen; the agent's tool policy, by the tool's
   name, and its role; and what the user turned off for agents, the tool by its name too. A tool for `view` is a read and
   runs at once in the read fence. One for `delete` is destructive, and any other is a write.
-- **A write asks**, with a card of its own kind (`targetKind` `screen-tool`). The card shows what the tool says it would
-  change, else Preview effects where the sim can run it, and each value: what the agent gave, a default, the
-  page's, and one of the page's that the screen may replace as it runs. The values the agent gave can be edited. The call
-  is checked again as it runs: when the tool, its page or a default is not what the card showed, nothing runs.
+- **A write asks**, with a card of its own kind (`targetKind` `screen-tool`). The card shows the screen and the page the call
+  works on with all its parameters, which the agent may have written itself, and says when that is not the page the user is
+  on. It shows what the tool says it would change, else Preview effects where the sim can run it, and each value and where
+  it comes from: the agent, a default, the page, or the screen. What the screen sets is known from the tool's `preview`;
+  without one the card says that the screen sets it. The page's parameters that are none of the tool's are listed too, since
+  the screen may go by them. The values the agent gave can be edited, but not to name another document.
+- **What runs is what was shown.** The call is checked again as it runs: when the tool, its page, a default or a value the
+  screen sets is not what the card showed, nothing runs. For a tool with no `document` so is its preview, so a preview must
+  say the same each time it is asked of the same data: no times and no random ids in it.
 - **Once for a document.** A tool with a `document` changes one open or versioned document and nothing else, and is held to
   it as it runs. Its first change asks "Let Assist change *Q3 flow* in this conversation?" and says who else sees that
   document. From then on that screen's tools change it without asking (`AgentDocumentGrant`, decision channel `grant`), also
@@ -476,6 +481,8 @@ Assist draws, in a sheet it writes cells. They work on the data on the server, a
   - It asks again when someone new from outside sees the document: a guest of a live call whose board it is, someone its own
     kind tells of (the tool's `readers`), or a guest of a call of the user's in which a screen or a page is shared, since
     what that shows cannot be told. When who sees it cannot be told at all, each change asks.
+    A tool that names no `readers` asks each time too.
+  - It is never for a tool that deletes (`authz-action="delete"`).
   - It is only for the drawer and the terminal, where the user can end it. In a chat room, over A2A and over MCP each write
     asks.
 - **A write without it** goes as other writes do in Auto-approve: by its screen, its service and its name, then the
@@ -655,9 +662,10 @@ messages before that sequence, for an earlier page).
   handed-off), decisionChannel, feedback, expiresAt, canEdit (Edit in screen is offered), preview, result, tool,
   canPreview}`. A plan's has `plan`: `{title, summary, steps: ["…"], text, file, artifactId, next}`, `text` in Markdown,
   `file` the plan's file or null and `next` the modes it may be approved with; its `changes` are the summary and the
-  steps, for a card that draws no plan. A [screen's tool](#screen-tools)'s has `screenTool`: `{tool, title, page, screen,
-  preview}`, `preview` what it says it would change or null; `arguments`, what the call gives, which may be edited; the
-  `origin` of a change the call does not give (`default`, `page`, `replaceable`); and for one of a document `document`:
+  steps, for a card that draws no plan. A [screen's tool](#screen-tools)'s has `screenTool`: `{tool, title, page: {path,
+  parameters}, screen, preview}`, `preview` what it says it would change or null; `arguments`, what the call gives, which may be edited; the
+  `origin` of a change the call does not give (`default`, `page`, `replaceable` when the screen may set another than the
+  page's, `screen`, `defaultOrScreen`, `maybeScreen`, and `pageOnly` for a parameter of the page alone); and for one of a document `document`:
   `{title, field, id, readers, outside: ["…"], unknown, once}`, `once` when approving it is for this call alone.
 - **The question card**: `{questionId, runId, toolCallId, text, options: [{label, recommended}], multi, fields: [{name,
   label, type, required?, options?, search?}], freeText, kind (ask|budget), status, createdDate, expiresAt}`. A budget
