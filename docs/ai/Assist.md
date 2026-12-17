@@ -478,8 +478,10 @@ a prompt cache in RAM, or another model judges.
 the background as a step of a run in Auto-approve begins (a conversation's first, one taken up again, a worker's) and when the user turns the mode on. It is
 the model that would judge there. Nothing waits for it, and a failure is a line in the log. There is one load for all who need the model, which has
 the room on the GPU that a call of it would have and no more; where the conversation works with another built-in model it is begun only
-once that one is loaded and both fit. One that failed is begun ahead again after 5 minutes. The model stays for its usual idle time. A judgment that comes while it loads, or finds it unloaded, waits for that load
-at most `load-timeout-seconds`, and `timeout-seconds` count from its end; the status line says "Loading the model that judges" (`auto.loading`). Past
+once that one is loaded and both fit. One that failed is begun ahead again after 5 minutes. The load ends with the model warm: what every judgment
+begins with, the policy and the place, has run on it for one token (no judgment, in nobody's quota), as a model's first call takes much longer than
+the next. The model stays for its usual idle time. A judgment that comes while it loads, or finds it unloaded, waits for that load
+and for that at most `load-timeout-seconds`, and `timeout-seconds` count from its end; the status line says "Loading the model that judges" (`auto.loading`). Past
 the limit the act asks.
 
 **Any model may judge**, at the discretion of the administrator or the user who configured it.

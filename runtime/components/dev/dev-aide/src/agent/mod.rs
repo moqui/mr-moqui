@@ -65,11 +65,17 @@ pub(crate) fn context(least: Tier) -> Result<Context, ToolError> {
 /// [`context`] for a tool call of an agent's session: the conversation's worktrees (21.8, `crate::worktree`) stand in
 /// for their main trees, so the session's file and git tools are rooted in them.
 pub(crate) fn session_context(ctx: &TurnContext<'_>, least: Tier) -> Result<Context, ToolError> {
-    let mut context = context(least)?;
-    if let Some(run) = ctx.run {
-        context.redirect = crate::worktree::session_redirects(&context, &run.conversation_id, &ctx.user.user_id)
-            .map_err(|err| ToolError::new("no_worktree", err.to_string()))?;
+    match ctx.run {
+        Some(run) => context_in(&run.conversation_id, &ctx.user.user_id, least),
+        None => context(least),
     }
+}
+
+/// [`session_context`] of the conversation `conversation_id` for `user_id`, the current user.
+fn context_in(conversation_id: &str, user_id: &str, least: Tier) -> Result<Context, ToolError> {
+    let mut context = context(least)?;
+    context.redirect = crate::worktree::session_redirects(&context, conversation_id, user_id)
+        .map_err(|err| ToolError::new("no_worktree", err.to_string()))?;
     Ok(context)
 }
 

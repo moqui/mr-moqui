@@ -1313,7 +1313,13 @@ fn the_model_that_judges_loads_before_it_judges() {
     let agent = AgentDef::load(&bed.facade, "assist").unwrap().unwrap();
     auto::ready::begin_for(&bed.factory, &bed.facade, &run.conversation_id, &agent);
     assert!(soon(name), "put in Auto-approve");
-    fake::script(&bed.judge, vec![answer("approve", "explicit", "You asked for it.")]);
+    fake::script(
+        &bed.judge,
+        vec![
+            fake::Reply::text("{"),
+            answer("approve", "explicit", "You asked for it."),
+        ],
+    );
     let run = say(
         &bed,
         Some(&run.conversation_id),
@@ -1334,6 +1340,15 @@ fn the_model_that_judges_loads_before_it_judges() {
         .map(|event| event.payload["loading"].clone())
         .collect();
     assert_eq!(told, [json!(true), json!(false)]);
+    // the load ends with what each judgment begins with run for a token, which is no call of the user's
+    let [opening, judged] = &fake::requests(&bed.judge)[..] else {
+        panic!("{:?}", fake::requests(&bed.judge));
+    };
+    assert_eq!(opening["system"], judged["system"]);
+    assert!(judged.to_string().contains("Write it") && !opening.to_string().contains("Write it"));
+    let calls = bed.facade.find("moqui.llm.LlmCall").unwrap();
+    let calls = calls.eq("featureId", Value::string("auto-approve")).disable_authz();
+    assert_eq!(calls.list().unwrap().values().len(), 1);
 
     // a run that begins in it loads it too, and one that still loads past its own limit asks
     let slow = bed_that_loads(

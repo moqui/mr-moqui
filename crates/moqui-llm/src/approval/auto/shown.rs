@@ -77,8 +77,9 @@ const LEFT_OUT: &str = "[the agent's own words, left out]";
 /// The place the agent works in, from a component that knows it (dev-aide: its roots with their side, their remotes and
 /// the test commands).
 pub trait Place: Send + Sync {
-    /// What is here for the user of `ctx`, as JSON the classifier reads: facts of the server, never text from a file.
-    fn describe(&self, ctx: &crate::run::context::TurnContext<'_>) -> Option<Json>;
+    /// What is here for `user_id`, the current user, in the conversation `conversation_id`, as JSON the classifier reads: facts
+    /// of the server, never text from a file.
+    fn describe(&self, conversation_id: &str, user_id: &str) -> Option<Json>;
 }
 
 /// A place, submitted with [`submit_place!`](crate::submit_place).
@@ -225,6 +226,19 @@ impl Shown {
     }
 }
 
+/// What every judgment in a place begins with, its policy and the place, as a request for one token of no act: the
+/// model runs it, so the first judgment finds it run.
+#[must_use]
+pub(crate) fn opening(policy: &str, place: Json, reasoning: ReasoningLevel) -> Option<ModelRequest> {
+    let nothing = Shown {
+        place,
+        ..Shown::default()
+    };
+    let mut opening = nothing.request(policy, reasoning)?;
+    opening.max_output = Some(1);
+    Some(opening)
+}
+
 /// The answer's schema, the decision after the reading of the action.
 pub(super) fn schema() -> ResponseSchema {
     let text = || json!({"type": "string"});
@@ -264,11 +278,11 @@ pub(crate) fn policy(factory: &moqui_core::context::ExecutionContextFactory) -> 
         .map_err(|error| Error::new(format!("{} could not be read: {error}", path.display())))
 }
 
-/// The place of `ctx`, with the administrator's words.
-pub(crate) fn place(ctx: &crate::run::context::TurnContext<'_>, environment: Option<&str>) -> Json {
+/// The place of a conversation and its user, the current one, with the administrator's words.
+pub(crate) fn place(conversation_id: &str, user_id: &str, environment: Option<&str>) -> Json {
     let mut place = json!({"serverPurpose": moqui_core::context::conf_env::instance_purpose()});
     for found in inventory::iter::<PlaceRegistration> {
-        if let Some(Json::Object(more)) = found.place.describe(ctx) {
+        if let Some(Json::Object(more)) = found.place.describe(conversation_id, user_id) {
             for (key, value) in more {
                 place[key] = value;
             }
