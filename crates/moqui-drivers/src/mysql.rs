@@ -313,12 +313,14 @@ mod driver {
             if self.guard == moqui_core::driver::AddressGuard::Off {
                 return Ok(vec![self.endpoint.clone()]);
             }
-            let addresses = self.guard.resolve(&self.endpoint.host, self.endpoint.port)?;
             if !self.endpoint.names_host() {
+                let addresses = self.guard.resolve(&self.endpoint.host, self.endpoint.port)?;
                 return Ok(self.endpoint.pinned(&addresses));
             }
+            // one lookup, each address checked: a second lookup to compare would refuse a name whose answer rotates
+            // (a cluster's reader endpoint)
             let all = moqui_core::driver::AddressGuard::Off.resolve(&self.endpoint.host, self.endpoint.port)?;
-            self.endpoint.by_name(&all, &addresses).map(|endpoint| vec![endpoint])
+            self.endpoint.by_name(self.guard, &all).map(|endpoint| vec![endpoint])
         }
     }
 
@@ -345,10 +347,14 @@ mod driver {
                 .collect()
         }
 
-        /// This endpoint by its name, which the client looks up again, when the guard `kept` every address of `all`
-        /// the name resolves to; refused when it left one out, which the client could connect to.
-        fn by_name(&self, all: &[std::net::SocketAddr], kept: &[std::net::SocketAddr]) -> Result<Endpoint, Error> {
-            match all.iter().find(|address| !kept.contains(address)) {
+        /// This endpoint by its name, which the client looks up again, when `guard` takes every address of
+        /// `addresses`, the name's; refused when it does not take one, which the client could connect to.
+        fn by_name(
+            &self,
+            guard: moqui_core::driver::AddressGuard,
+            addresses: &[std::net::SocketAddr],
+        ) -> Result<Endpoint, Error> {
+            match addresses.iter().find(|address| !guard.allows(address.ip())) {
                 Some(left_out) => Err(Error::new(format!(
                     "connect {}:{}: under verify-full the client connects by the name, which also resolves to {}, an \
                      address not allowed here",

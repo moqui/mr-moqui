@@ -597,10 +597,11 @@ fn a_guarded_connection_goes_to_an_address_that_was_checked() {
 }
 
 /// Under verify-full the client connects by the name and looks it up again, as the mysql crate takes no TLS server
-/// name apart from the address it connects to: so a name with an address the guard left out (a link-local one beside
-/// the others) is refused, and one whose every address the guard kept connects by the name.
+/// name apart from the address it connects to: so a name with an address the guard does not take (a link-local one
+/// beside the others), in its one lookup, is refused, and one whose every address it takes connects by the name.
 #[test]
 fn under_verify_full_a_name_the_guard_narrowed_is_refused() {
+    use moqui_core::driver::AddressGuard;
     use moqui_core::entity::datasource::TlsVerify;
     let at = |text: &str| text.parse::<std::net::SocketAddr>().unwrap();
     let public = [at("192.0.2.10:3306"), at("[2001:db8::10]:3306")];
@@ -611,9 +612,21 @@ fn under_verify_full_a_name_the_guard_narrowed_is_refused() {
         ..endpoint_at(3306)
     };
     assert!(full.names_host());
-    let err = full.by_name(&with_link_local, &public).err().expect("refused");
+    let err = full
+        .by_name(AddressGuard::LinkLocal, &with_link_local)
+        .err()
+        .expect("refused");
     assert!(err.to_string().contains("fe80::1"), "{err}");
-    assert_eq!(full.by_name(&public, &public).unwrap().host, "db.example");
+    assert_eq!(
+        full.by_name(AddressGuard::LinkLocal, &public).unwrap().host,
+        "db.example"
+    );
+    // a metadata address is link-local too; a private one passes the link-local guard and not the internal one
+    let metadata = [public[0], at("169.254.169.254:3306")];
+    assert!(full.by_name(AddressGuard::LinkLocal, &metadata).is_err());
+    let private = [at("10.0.0.5:3306")];
+    assert!(full.by_name(AddressGuard::LinkLocal, &private).is_ok());
+    assert!(full.by_name(AddressGuard::Internal, &private).is_err());
     // under verify-ca the client goes to each address the guard kept, by its text
     let ca = Endpoint {
         tls_verify: TlsVerify::Ca,
