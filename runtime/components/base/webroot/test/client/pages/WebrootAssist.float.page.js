@@ -66,7 +66,7 @@ const docked = async (open) => {
     await settle();
 };
 // the heights of the thread's rows, for a failure that says which one changed
-const heights = (list) => Array.from(list.children).map((row) => Math.round(row.getBoundingClientRect().height)).join(" ");
+const heights = (list) => Array.from(list.querySelectorAll("[data-assist-item]")).map((row) => Math.round(row.getBoundingClientRect().height)).join(" ");
 // whether an element is drawn inside another's box, and what is on top at its middle
 const inside = (el, box) => { const a = el.getBoundingClientRect(), b = box.getBoundingClientRect(); return a.top >= b.top - 1 && a.bottom <= b.bottom + 1; };
 const onTop = (el) => { const r = el.getBoundingClientRect(); return document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); };
@@ -196,6 +196,7 @@ test("Esc: the first gives the keys to the page in both forms, the second closes
 });
 
 test("reach: a floated Assist is out of it, a floated kind that says inReach is in, anything marked data-assist-self never", async () => {
+    await docked(false);
     floats.register("note", { title: "Note", inReach: true, dock() {} });
     floats.open("note", "");
     assist.undock(false);
