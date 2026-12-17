@@ -31,6 +31,7 @@
 //! The order of the locks: a worker's run, its conversation, its manager's run, the manager's tasks. A manager's own
 //! transactions begin at its run.
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use moqui_core::context::{ExecutionContext, ExecutionContextFactory};
@@ -825,6 +826,65 @@ pub(crate) fn wait_over(facade: &EntityFacade, run_id: &str, key: &str) -> Resul
 /// Returns an error when the rows cannot be read.
 pub(super) fn any_open(facade: &EntityFacade, run_id: &str) -> Result<bool, Error> {
     Ok(of_run(facade, run_id)?.iter().any(Task::is_open))
+}
+
+/// What a run's workers wait for its user with: the approval, question or hand-off of one, or a result that is the user's
+/// to send.
+#[derive(Clone, Debug)]
+pub(crate) struct Waiting {
+    pub task: Task,
+    /// What names it: what the worker is paused for, or the turn of the task whose result it is.
+    pub item: String,
+}
+
+/// What waits for the user among the workers of the runs `run_ids`, by run, oldest first. It is told in fixed words on the
+/// surfaces that have no card of it (a chat room, a task of A2A): what a worker says is in the manager's conversation in
+/// Assist alone.
+///
+/// # Errors
+///
+/// Returns an error when the rows cannot be read.
+pub(crate) fn waiting(facade: &EntityFacade, run_ids: Vec<Value>) -> Result<BTreeMap<String, Vec<Waiting>>, Error> {
+    let mut waiting: BTreeMap<String, Vec<Waiting>> = BTreeMap::new();
+    if run_ids.is_empty() {
+        return Ok(waiting);
+    }
+    let rows = facade
+        .find(TASK)?
+        .condition(Condition::is_in("parentRunId", run_ids))
+        .condition(Condition::or(vec![
+            Condition::equals("statusId", Value::string(TaskState::Working.status_id())),
+            Condition::equals("deliveryStatusId", Value::string(Delivery::WithUser.status_id())),
+        ]))
+        .order_by("createdDate", false)
+        .order_by("taskId", false)
+        .disable_authz()
+        .list()?;
+    let tasks: Vec<Task> = rows.values().iter().map(Task::of).collect();
+    let at_work = tasks.iter().filter(|task| task.state == TaskState::Working);
+    let child_ids: Vec<Value> = at_work.map(|task| Value::string(&task.child_run_id)).collect();
+    let mut paused: BTreeMap<String, String> = BTreeMap::new();
+    if !child_ids.is_empty() {
+        let runs = facade
+            .find(RUN)?
+            .condition(Condition::is_in("agentRunId", child_ids))
+            .disable_authz()
+            .list()?;
+        let waiting = runs.values().iter().map(RunRow::of).filter(RunRow::waits_for_user);
+        paused.extend(waiting.map(|run| (run.run_id.clone(), run.pause_ref.unwrap_or(run.run_id))));
+    }
+    for task in tasks {
+        let item = if task.state == TaskState::Working {
+            paused.remove(&task.child_run_id)
+        } else {
+            Some(format!("{}-{}", task.task_id, task.turn))
+        };
+        if let Some(item) = item {
+            let of_run = waiting.entry(task.run_id.clone()).or_default();
+            of_run.push(Waiting { task, item });
+        }
+    }
+    Ok(waiting)
 }
 
 // ---- what the manager's model reads ----

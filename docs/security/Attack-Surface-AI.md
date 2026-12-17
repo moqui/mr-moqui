@@ -336,6 +336,10 @@ The worker reads only the manager's messages. What it leaves comes back as untru
 that no text of its own can close, as a message that is none of the user's: Auto-approve's classifier does not take it
 for their words (`crates/moqui-llm/src/run/tasks.rs`, `run/workers.rs`, `tools/tasks.rs`).
 
+Over A2A a worker's run is no task and its conversation no context, of any agent: it is not listed, read, followed, pushed,
+messaged or canceled there (`a2a/ops.rs` `owned`, `list`, `start_task`). What it waits for its owner with is on the task of its manager,
+in fixed words with the link to Assist.
+
 **A worker that keeps to local models under a manager elsewhere** (`run/wall.rs` names each way out and what closes it).
 What such a worker read may be in its answer, its errors, the titles of its tool calls and its pictures, and a text it read may try to carry
 it out. None of them reaches the manager's model but by the user's decision on the task (`tasks::decide`, with a `Decider` as an

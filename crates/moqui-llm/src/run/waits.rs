@@ -147,6 +147,16 @@ pub(crate) fn for_tasks(until: &tasks::Until, event: Option<(String, Json)>) -> 
     }
 }
 
+/// Whether what the run waits for of its tasks has come, so that it goes on in a moment.
+///
+/// # Errors
+///
+/// Returns an error when the rows cannot be read.
+pub(crate) fn tasks_over(facade: &EntityFacade, run: &super::RunRow) -> Result<bool, Error> {
+    let reference = run.pause_ref.as_deref().unwrap_or_default();
+    Ok(waits_for_tasks(run) && tasks::wait_over(facade, &run.run_id, parts(reference).0)?)
+}
+
 /// Something came of a task of `run_id`: the run goes on when that is what it waits for. A failure is logged, and the
 /// watcher looks again.
 pub(crate) fn tasks_moved(factory: &Arc<ExecutionContextFactory>, facade: &EntityFacade, run_id: &str) {
