@@ -650,6 +650,17 @@ fn its_thread_is_closed_to_its_manager() {
         .disable_authz()
         .update_all([("responseJson".to_string(), Value::string(SECRET))])
         .unwrap();
+    let approval = [
+        ("agentApprovalId", "WALLED"),
+        ("agentRunId", &task.child_run_id),
+        ("userId", USER),
+        ("agentId", "explore"),
+        ("statusId", "AgaPending"),
+        ("targetKind", "service"),
+        ("targetName", "a#B"),
+        ("snapshotJson", "{\"summary\": \"Pay PAYROLL-8841\"}"),
+    ];
+    super::super::model::tests::row(&bed.facade, "moqui.agent.AgentApproval", &approval);
     let reads = |service: &str, name: &str, id: &str| {
         let parameters = [(name.to_string(), Value::string(id))].into_iter().collect();
         let out = services[service](&parameters, &bed.facade).unwrap();
@@ -667,11 +678,25 @@ fn its_thread_is_closed_to_its_manager() {
             reads("moqui_llm::assist::audit::get_audit_view", "runId", &task.child_run_id),
             reads("moqui_llm::services::get_agent_run_events", "runId", &task.child_run_id),
             reads("moqui_llm::services::get_call_content", "callId", &call_id),
+            reads("moqui_llm::services::get_agent_approval", "approvalId", "WALLED"),
         ]
     };
-    assert_eq!(doors(), [true; 4], "its user");
-    assert_eq!(as_run(&bed, &run_id, doors), [false; 4], "its manager");
-    assert_eq!(as_run(&bed, &task.child_run_id, doors), [true; 4], "the worker");
+    assert_eq!(doors(), [true; 5], "its user");
+    assert_eq!(as_run(&bed, &run_id, doors), [false; 5], "its manager");
+    assert_eq!(as_run(&bed, &task.child_run_id, doors), [true; 5], "the worker");
+    let preview = || {
+        let parameters = [("approvalId".to_string(), Value::string("WALLED"))]
+            .into_iter()
+            .collect();
+        services["moqui_llm::services::preview_agent_approval"](&parameters, &bed.facade).unwrap();
+        ExecutionContext::with_current(|ec| {
+            let said = ec.message().errors().join("\n");
+            ec.message().clear_errors();
+            said.contains("keeps to local models")
+        })
+        .unwrap()
+    };
+    assert_eq!((preview(), as_run(&bed, &run_id, preview)), (false, true));
     assert!(as_run(&bed, &run_id, || closed(
         &bed.facade,
         &task.child_conversation_id
@@ -688,7 +713,7 @@ fn its_thread_is_closed_to_its_manager() {
     bed.ctx.set_agent_origin(Some(read_only));
     let shown = doors();
     bed.ctx.set_agent_origin(None);
-    assert_eq!(shown, [false; 4], "an MCP client");
+    assert_eq!(shown, [false; 5], "an MCP client");
     // and so is what a run on their surfaces reads, though its model is local by a rule
     let alone = |agent: &str| {
         fake::script("thread-near", vec![fake::Reply::text("Yes.")]);
@@ -710,19 +735,19 @@ fn its_thread_is_closed_to_its_manager() {
     let by_rule = alone("explore");
     assert_eq!(
         as_run(&bed, &by_rule, doors),
-        [true; 4],
+        [true; 5],
         "another conversation of the local agent"
     );
     for surface in ["AgsfMcp", "AgsfA2a"] {
         set(&bed, RUN, ("agentRunId", &by_rule), "surfaceEnumId", surface);
-        assert_eq!(as_run(&bed, &by_rule, doors), [false; 4], "{surface}");
+        assert_eq!(as_run(&bed, &by_rule, doors), [false; 5], "{surface}");
     }
     // an agent on a local model by no rule may read it, and keeps to local models from there on
     let binding = ("featureId", "assist");
     set(&bed, "moqui.llm.LlmFeatureBinding", binding, "modelId", "thread-near");
     let by_chance = alone("assist");
     assert!(!held(&by_chance));
-    assert_eq!(as_run(&bed, &by_chance, doors), [true; 4]);
+    assert_eq!(as_run(&bed, &by_chance, doors), [true; 5]);
     assert!(held(&by_chance));
     set(&bed, "moqui.llm.LlmFeatureBinding", binding, "modelId", "thread-a");
     // nor by the names a tool reads a file or a result by, which are its own conversation's
@@ -741,6 +766,20 @@ fn its_thread_is_closed_to_its_manager() {
         &bed.facade,
         super::super::tasks::TASK
     ));
+}
+
+/// An ordinary run whose row cannot be read is told that, and nothing of local models.
+#[test]
+fn a_run_that_cannot_be_read_is_told_so() {
+    let bed = bed("gone-row", BINDS);
+    let _entered = bed.ctx.enter();
+    fake::script("gone-row-a", vec![fake::Reply::text("Yes.")]);
+    let run_id = start(&bed);
+    assert_eq!(ended(&bed, &run_id), RunState::Completed);
+    let mut run = run_of(&bed, &run_id);
+    run.run_id = "no-such-run".to_string();
+    let said = in_call(&bed, &run, |ctx| refuse_write(&ctx)).unwrap().to_text();
+    assert!(said.contains("could not be read") && !said.contains("local"), "{said}");
 }
 
 /// What counts is the model as the manager is told: one whose local endpoint went down while the worker worked is elsewhere.

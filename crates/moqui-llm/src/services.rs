@@ -1142,7 +1142,7 @@ fn get_dashboard_totals(_parameters: &Parameters, facade: &EntityFacade) -> Out 
 }
 
 /// Why an agent on a model elsewhere reads nothing of a conversation that keeps to local ones ([`super::run::wall`]).
-const CLOSED: &str = "This conversation keeps to local models, and the agent that asks does not.";
+pub(crate) const CLOSED: &str = "This conversation keeps to local models, and the agent that asks does not.";
 
 /// `check#ConversationClosed`: whether a conversation is closed to the agent run this is called for
 /// ([`super::run::wall::closed`]); never to a person.
@@ -1765,13 +1765,37 @@ fn decide_agent_approval(parameters: &Parameters, _facade: &EntityFacade) -> Out
     }
 }
 
+/// Whether the approval of `user_id` is of a conversation closed to the agent this is called for
+/// ([`super::run::wall::closed`]).
+fn approval_closed(facade: &EntityFacade, approval_id: &str, user_id: &str) -> Result<bool, moqui_lib::error::Error> {
+    super::run::quietly(|| {
+        let Some(view) = super::approval::load_for_owner(facade, approval_id, user_id)? else {
+            return Ok(false);
+        };
+        let run = super::run::load_run(facade, &view.run_id)?;
+        // with its run gone, what it kept to is not known: an agent reads none of it
+        Ok(run.map_or_else(
+            || {
+                ExecutionContext::with_current(|ec| ec.agent_origin())
+                    .flatten()
+                    .is_some()
+            },
+            |run| super::run::wall::closed(facade, &run.conversation_id),
+        ))
+    })
+}
+
 /// `preview#AgentApproval`: the effects of one of the current user's pending approvals, run in the sim; another
 /// user's is not found.
-fn preview_agent_approval(parameters: &Parameters, _facade: &EntityFacade) -> Out {
+fn preview_agent_approval(parameters: &Parameters, facade: &EntityFacade) -> Out {
     let (Some(user_id), Some(factory)) = (agent_user(), factory()) else {
         return Ok(BTreeMap::new());
     };
     let approval_id = text(parameters, "approvalId").unwrap_or_default();
+    if approval_closed(facade, &approval_id, &user_id)? {
+        add_error(CLOSED);
+        return Ok(BTreeMap::new());
+    }
     match super::approval::preview::preview_approval(&factory, &approval_id, &user_id) {
         Ok(preview) => Ok(out([("preview", moqui_lib::json::from_json(&preview))])),
         Err(error) => {
@@ -1788,6 +1812,10 @@ fn get_agent_approval(parameters: &Parameters, facade: &EntityFacade) -> Out {
     };
     let approval_id = text(parameters, "approvalId").unwrap_or_default();
     let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
+    if approval_closed(facade, &approval_id, &user_id)? {
+        add_error(CLOSED);
+        return Ok(BTreeMap::new());
+    }
     match super::approval::load_for_owner(facade, &approval_id, &user_id)? {
         Some(view) => {
             let mut card = view.to_json();

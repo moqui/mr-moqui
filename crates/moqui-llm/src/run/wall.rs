@@ -71,7 +71,17 @@ pub(crate) enum Wall {
 
 /// The wall between the worker's run `child` and its manager as they are now.
 pub(crate) fn of_run(factory: &Arc<ExecutionContextFactory>, facade: &EntityFacade, child: &RunRow) -> Wall {
-    let read = quietly(|| -> Result<Wall, Error> {
+    read_of(factory, facade, child).unwrap_or_else(|error| {
+        tracing::error!(
+            "what worker run {} may tell its manager could not be read, so it waits for its user: {error}",
+            child.run_id
+        );
+        Wall::Shut
+    })
+}
+
+fn read_of(factory: &Arc<ExecutionContextFactory>, facade: &EntityFacade, child: &RunRow) -> Result<Wall, Error> {
+    quietly(|| {
         let standing = Standing::of(facade, child)?;
         let Some(manager) = &standing.manager else {
             return Ok(Wall::None);
@@ -90,13 +100,6 @@ pub(crate) fn of_run(factory: &Arc<ExecutionContextFactory>, facade: &EntityFaca
         } else {
             Wall::Shut
         })
-    });
-    read.unwrap_or_else(|error| {
-        tracing::error!(
-            "what worker run {} may tell its manager could not be read, so it waits for its user: {error}",
-            child.run_id
-        );
-        Wall::Shut
     })
 }
 
@@ -137,23 +140,33 @@ pub(crate) fn of_step(
     }
 }
 
-/// The run of `ctx` as it is stored, and its wall; a run that cannot be read is behind one. None outside a run.
-fn of_context(ctx: &TurnContext<'_>) -> Option<(EntityFacade, Option<RunRow>, Wall)> {
+/// The run of `ctx` as it is stored, and its wall; None outside a run.
+///
+/// # Errors
+///
+/// For the model, logged: the run could not be read, so what it may do is not known.
+fn of_context(ctx: &TurnContext<'_>) -> Option<Result<(EntityFacade, RunRow, Wall), ToolError>> {
     let run = ctx.run?;
     let factory = ExecutionContext::with_current(|ec| Arc::clone(ec.factory()))?;
     let facade = factory.entity()?;
-    Some(match quietly(|| load_run(&facade, &run.run_id)) {
-        Ok(Some(child)) => {
-            let wall = of_run(&factory, &facade, &child);
-            (facade, Some(child), wall)
-        }
-        _ => (facade, None, Wall::Shut),
-    })
+    let read = || {
+        let child = quietly(|| load_run(&facade, &run.run_id))?.ok_or_else(|| Error::new("its row is gone"))?;
+        let wall = read_of(&factory, &facade, &child)?;
+        Ok((facade.clone(), child, wall))
+    };
+    Some(read().map_err(|error: Error| {
+        tracing::error!("agent run {} could not be read for a call of it: {error}", run.run_id);
+        let name = &ctx.call.name;
+        ToolError::new(
+            "unavailable",
+            format!("This run could not be read now, so {name} did not run. Try again, or tell the user."),
+        )
+    }))
 }
 
-/// Whether the run of `ctx` is a worker's that keeps to local models under a manager elsewhere.
+/// Whether the run of `ctx` is a worker's that keeps to local models under a manager elsewhere, or cannot be read.
 pub(crate) fn shut(ctx: &TurnContext<'_>) -> bool {
-    of_context(ctx).is_some_and(|(.., wall)| wall == Wall::Shut)
+    of_context(ctx).is_some_and(|read| read.map_or(true, |(.., wall)| wall == Wall::Shut))
 }
 
 /// The refusal of a call, or of what goes on with one that waited, that would take what such a worker writes to another
@@ -164,15 +177,27 @@ pub(crate) fn refuse_out(
     tool: &dyn AgentTool,
     input: Option<&ToolInput>,
 ) -> Option<ToolOutcome> {
-    if !tool.spec().goes_out || !shut(ctx) {
+    if !tool.spec().goes_out {
         return None;
     }
+    let unread = match of_context(ctx)? {
+        Ok((.., Wall::Shut)) => None,
+        Ok(_) => return None,
+        Err(unread) => Some(unread),
+    };
     let approved = input.and_then(|_| approval::for_call(ctx).ok().flatten());
     if let Some(view) = approved.filter(|view| view.status == approval::ApprovalStatus::Approved) {
         if let Ok(grant) = approval::begin(ctx, &view.approval_id, &view.args) {
-            let why = serde_json::json!({"error": "a local worker under an agent elsewhere calls no other system"});
+            let why = match &unread {
+                Some(unread) => unread.instruction.as_str(),
+                None => "a local worker under an agent elsewhere calls no other system",
+            };
+            let why = serde_json::json!({ "error": why });
             approval::finish(ctx, &grant.approval_id, false, &why);
         }
+    }
+    if let Some(unread) = unread {
+        return Some(unread.outcome());
     }
     let name = &tool.spec().name;
     let refusal = ToolError::new(
@@ -199,9 +224,10 @@ pub(crate) fn refuse_write(ctx: &TurnContext<'_>) -> Option<ToolError> {
         )
     };
     let (facade, child) = match of_context(ctx)? {
-        (_, _, Wall::None | Wall::Kept { .. }) => return None,
-        (facade, Some(child), Wall::Near) => (facade, child),
-        _ => return Some(refusal()),
+        Ok((_, _, Wall::None | Wall::Kept { .. })) => return None,
+        Ok((facade, child, Wall::Near)) => (facade, child),
+        Ok(_) => return Some(refusal()),
+        Err(unread) => return Some(unread),
     };
     let _lifted = moqui_core::entity::fence::lift();
     hold_manager(&facade, &child).is_err().then(refusal)
