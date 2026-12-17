@@ -174,8 +174,8 @@ fn fixture(name: &str) -> Fixture {
         r#"<screen><always-actions><set field="orgId" from="orgId || 'ACTIVE'"/></always-actions>
             <agent-tool name="add" document="wikiPageId" readers="agenttools.Tools.get#Readers"><in-parameters><parameter name="wikiPageId"/><parameter name="orgId"/></in-parameters>
                 <take-back><script>if (inverse.ids[1] === 'kept') ec.message.addMessage('One part was changed since')
-                    return {gone: inverse.ids[0], of: wikiPageId, by: ec.service.sync().name('agenttools.Later.who#Edits').call().key}</script></take-back>
-                <actions><script>return {orgId, by: ec.service.sync().name('agenttools.Later.who#Edits').call().key, inverse: {ids: ['a', 'kept']}}</script></actions></agent-tool>
+                    return {gone: inverse.ids[0], of: wikiPageId, worksFor: ec.user.agentId, by: ec.service.sync().name('agenttools.Later.who#Edits').call().key}</script></take-back>
+                <actions><script>return {orgId, worksFor: ec.user.agentId, by: ec.service.sync().name('agenttools.Later.who#Edits').call().key, inverse: {ids: ['a', 'kept']}}</script></actions></agent-tool>
             <agent-tool name="add_plain"><actions><script>return {inverse: 1}</script></actions></agent-tool>
             <agent-tool name="nobody" readers="agenttools.Tools.make#Type"><actions/></agent-tool>
             <agent-tool name="reads" authz-action="view"><take-back/><actions><script>return 1</script></actions></agent-tool>
@@ -359,6 +359,15 @@ fn properties(tools: &ScreenTools, name: &str) -> Vec<String> {
         .keys()
         .cloned()
         .collect::<Vec<_>>()
+}
+
+#[test]
+fn a_skill_text_has_no_indent_that_its_lines_share() {
+    let text =
+        "<agent-skill><![CDATA[\n        Read first.\n          Then draw.\n        Say what.\n    ]]></agent-skill>";
+    let node = moqui_lib::node::MNode::parse_text("skill", text).unwrap();
+    let skill = agent_tools::AgentSkill::read(&node).unwrap();
+    assert_eq!(skill.text, "Read first.\n  Then draw.\nSay what.");
 }
 
 #[test]
@@ -969,9 +978,11 @@ fn a_call_is_taken_back_by_its_inverse_as_assists_own_edit() {
             let answer = agent_tools::run(factory, &call).unwrap();
             assert_eq!(
                 to_json(&answer.value),
-                json!({"orgId": "PAGE", "by": "assist:drawer"}),
+                json!({"orgId": "PAGE", "worksFor": "assist", "by": "assist:drawer"}),
                 "the page's value stood, and the inverse is apart"
             );
+            let works_for = ExecutionContext::with_current(ExecutionContext::agent_origin);
+            assert_eq!(works_for, Some(None), "the context is its user's again");
             answer.inverse.unwrap()
         });
         let plain = fixture.run("/Undone", "add_plain", &page, &json!({})).unwrap();
@@ -992,7 +1003,7 @@ fn a_call_is_taken_back_by_its_inverse_as_assists_own_edit() {
         let undone = undo("add", &page).unwrap();
         assert_eq!(
             to_json(&undone.value),
-            json!({"gone": "a", "of": "P1", "by": "assist:drawer"})
+            json!({"gone": "a", "of": "P1", "worksFor": null, "by": "assist:drawer"})
         );
         assert_eq!(undone.messages, ["One part was changed since"]);
         assert!(undone.inverse.is_none());
