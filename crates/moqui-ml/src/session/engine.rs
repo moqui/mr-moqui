@@ -53,8 +53,8 @@ use std::time::{Duration, Instant};
 use serde::Serialize;
 
 use super::reply;
-use super::worker::{self, Control, Start, ToWorker};
-use super::{ErrorKind, Event, Mode, Request, Response, SessionError};
+use super::worker::{self, Control, Held, Start, ToWorker};
+use super::{Aside, ErrorKind, Event, GpuHeld, Mode, Request, Response, SessionError};
 use crate::catalog::{extension, CatalogEntry, FileLoad};
 use crate::device::{self, DeviceKind};
 use crate::hardware::{self, Memory};
@@ -261,6 +261,46 @@ const AFFINITIES_KEPT: usize = 64;
 /// How often a waiting caller's [`OpenBounds::give_up`] is asked.
 const GIVE_UP_POLL: Duration = Duration::from_millis(25);
 
+/// How long a model asked to make room for another has to do it: a running call's step ends first, which may be an
+/// image's turn on a CPU.
+const ROOM_WAIT: Duration = Duration::from_secs(30);
+
+/// How long a GPU has room before a model that moved a part to RAM takes it back, so that others in turn do not move it
+/// each time.
+const BACK_AFTER: Duration = Duration::from_secs(60);
+
+/// GPU memory left free beside what goes back; and with other models loaded there, whose calls take theirs at any time,
+/// so that nothing goes back to the room just made for them.
+const BACK_MARGIN: u64 = 128 * MIB;
+const BACK_MARGIN_SHARED: u64 = 1024 * MIB;
+
+/// What a loaded model does when another needs its GPU's memory: its `make_room` setting.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(super) enum MakeRoom {
+    /// Unloaded when it is idle (the default).
+    #[default]
+    Unload,
+    /// Moves a part to RAM for a model other than a chat's, running or idle, and is unloaded when that is not enough.
+    StepAside,
+    /// Neither: it goes at its idle time alone.
+    Stay,
+}
+
+impl MakeRoom {
+    /// `spec`'s; a name that is none is logged and unloads.
+    fn of(spec: &ModelSpec) -> MakeRoom {
+        match spec.settings.get("make_room").and_then(serde_json::Value::as_str) {
+            None | Some("" | "unload") => MakeRoom::Unload,
+            Some("step-aside") => MakeRoom::StepAside,
+            Some("stay") => MakeRoom::Stay,
+            Some(other) => {
+                tracing::warn!(model = %spec.id, "make_room {other:?} is not unload, step-aside or stay: unload is used");
+                MakeRoom::Unload
+            }
+        }
+    }
+}
+
 /// The bounds of one [`Engine::open_bounded`]: how long the caller may wait in the queue, and when it stops waiting.
 #[derive(Clone, Copy, Default)]
 pub struct OpenBounds<'a> {
@@ -382,8 +422,13 @@ pub struct LoadedModel {
     /// Held by a caller, loading, or finishing a release.
     pub busy: usize,
     pub idle: usize,
-    /// Its weights once (per dtype and device) and each session's working memory.
+    /// Its weights once (per dtype and device) and each session's working memory; for a model that places itself what it
+    /// holds on its GPUs.
     pub bytes: u64,
+    /// What of them is on which GPU.
+    pub gpus: Vec<GpuHeld>,
+    /// What it keeps in RAM for want of room on its GPUs.
+    pub aside: Option<Aside>,
 }
 
 struct Slot {
@@ -408,6 +453,16 @@ struct Slot {
     gpu_charged: u64,
     /// What of its weights on the host are a file's pages ([`Placement::mapped`]).
     mapped: u64,
+    /// For a model that places itself, what it holds on each GPU as it says ([`Held::gpus`]), while it loads what its plan
+    /// takes; empty for another, which `gpu` and `need` say.
+    placed: Vec<GpuHeld>,
+    /// What it moved to RAM ([`Held::aside`]).
+    aside: Option<Aside>,
+    /// The layers among it that its load had no room for.
+    aside_at_load: usize,
+    make_room: MakeRoom,
+    /// Since when its GPU has had room for what is aside.
+    room_since: Option<Instant>,
     control: Arc<Control>,
     /// `None` while it loads.
     tx: Option<Sender<ToWorker>>,
@@ -433,6 +488,45 @@ impl Slot {
 
     fn serves(&self, affinity: &str) -> bool {
         self.affinities.iter().any(|a| a == affinity)
+    }
+
+    /// What it holds, or a load of it takes, on `gpu` by its own placement.
+    fn placed_on(&self, gpu: &str) -> Option<&GpuHeld> {
+        self.placed.iter().find(|held| held.device == gpu)
+    }
+
+    /// Whether it has anything on `gpu`.
+    fn is_on(&self, gpu: &str) -> bool {
+        self.gpu.as_deref() == Some(gpu) || self.placed_on(gpu).is_some_and(|held| held.bytes > 0)
+    }
+
+    /// What it says it holds now; its mapped bytes where they are the host's (`maps_on_host`).
+    fn holds(&mut self, held: Held, maps_on_host: bool) {
+        if let Some(mapped) = held.mapped_bytes.filter(|_| maps_on_host) {
+            self.mapped = mapped;
+        }
+        // until what its load had no room for is all that is left
+        let for_model = self.aside.take().and_then(|aside| aside.model);
+        self.aside = held.aside.map(|aside| Aside {
+            model: for_model.filter(|_| aside.layers > self.aside_at_load),
+            ..aside
+        });
+        self.placed = held.gpus;
+    }
+
+    /// Whether another model's load may unload it.
+    fn may_go(&self) -> bool {
+        !self.busy && self.make_room != MakeRoom::Stay
+    }
+
+    /// What it can free on `gpu` by moving a part to RAM: for one that may, and can be asked between its steps.
+    fn can_free(&self, gpu: &str) -> u64 {
+        let asked = self.tx.is_some() && !self.control.dead() && !self.control.closed();
+        // the steps of a session that is not shared are its caller's: it would answer once its call ends
+        if self.make_room != MakeRoom::StepAside || !asked || (self.busy && self.capacity == 0) {
+            return 0;
+        }
+        self.placed_on(gpu).map_or(0, |held| held.movable)
     }
 }
 
@@ -502,6 +596,9 @@ impl State {
         let (mut host, mut on_gpu) = (0u64, 0u64);
         for (_, slot) in self.slots.iter().enumerate().filter(|(i, _)| !gone.contains(i)) {
             host = host.saturating_add(slot.need.working_bytes);
+            if let Some(held) = gpu.and_then(|gpu| slot.placed_on(gpu)) {
+                on_gpu = on_gpu.saturating_add(held.bytes);
+            }
             let weights = match slot.gpu.as_deref() {
                 None => &mut host_weights,
                 Some(on) if Some(on) == gpu => {
@@ -537,12 +634,95 @@ impl State {
         mapped.values().fold(0u64, |sum, m| sum.saturating_add(*m))
     }
 
+    /// What the loaded models' calls take on the GPU `gpu` beside what they hold there, the slots `gone` left out: their
+    /// working memory, or for one that placed itself what its steps need. An idle GPU shows it free.
+    fn gpu_calls(&self, gpu: &str, gone: &[usize]) -> u64 {
+        let loaded = self
+            .slots
+            .iter()
+            .enumerate()
+            .filter(|(i, s)| !s.loading && !gone.contains(i));
+        loaded.fold(0, |sum, (_, s)| {
+            let working = if s.gpu.as_deref() == Some(gpu) {
+                s.need.working_bytes
+            } else {
+                0
+            };
+            let steps = s.placed_on(gpu).map_or(0, |held| held.steps);
+            sum.saturating_add(working).saturating_add(steps)
+        })
+    }
+
     /// What loads under way on the GPU `gpu` will take there.
     fn gpu_loading(&self, gpu: &str) -> u64 {
-        self.slots
+        self.slots.iter().filter(|s| s.loading).fold(0, |sum, s| {
+            let own = s.placed_on(gpu).map_or(0, |held| held.bytes);
+            let charged = if s.gpu.as_deref() == Some(gpu) {
+                s.gpu_charged
+            } else {
+                0
+            };
+            sum.saturating_add(own).saturating_add(charged)
+        })
+    }
+
+    /// The slots, but `gone`, that together can free what `gpu` is short of by moving a part to RAM, idle ones first;
+    /// `None` where they cannot, or the RAM has no room for what they would move.
+    fn stepping_aside(&self, gpu: &str, at: &Check, gone: &[usize]) -> Option<Vec<u64>> {
+        let after = at.host_now.saturating_add(at.gpu_short);
+        if at.available.is_some_and(|available| after > available) {
+            return None;
+        }
+        let mut can: Vec<(&Slot, u64)> = self
+            .slots
             .iter()
-            .filter(|s| s.loading && s.gpu.as_deref() == Some(gpu))
-            .fold(0, |sum, s| sum.saturating_add(s.gpu_charged))
+            .enumerate()
+            .filter(|(i, _)| !gone.contains(i))
+            .map(|(_, s)| (s, s.can_free(gpu)))
+            .filter(|(_, bytes)| *bytes > 0)
+            .collect();
+        can.sort_by_key(|(s, _)| (s.busy, s.last_used));
+        let mut freed = 0u64;
+        let mut ids = Vec::new();
+        for (slot, bytes) in can {
+            ids.push(slot.id);
+            freed = freed.saturating_add(bytes);
+            if freed >= at.gpu_short {
+                return Some(ids);
+            }
+        }
+        None
+    }
+
+    /// The loaded models with a part in RAM whose GPU, by `free`, has had the room for the next of it since
+    /// [`BACK_AFTER`] before `now`, with that GPU and what is to stay free there (the other models' calls and
+    /// a margin); those whose GPU has it first now are noted.
+    fn going_back(&mut self, now: Instant, free: &dyn Fn(&str) -> Option<u64>) -> Vec<(Sender<ToWorker>, String, u64)> {
+        let mut going = Vec::new();
+        for index in 0..self.slots.len() {
+            let slot = &self.slots[index];
+            let room = slot.placed.iter().find_map(|held| {
+                // a load under way there comes first
+                if held.back == 0 || self.gpu_loading(&held.device) > 0 {
+                    return None;
+                }
+                let others = self.gpu_calls(&held.device, &[index]);
+                let margin = if others > 0 { BACK_MARGIN_SHARED } else { BACK_MARGIN };
+                let keep = others.saturating_add(margin);
+                let room = free(&held.device)? >= held.back.saturating_add(keep);
+                room.then(|| (held.device.clone(), keep))
+            });
+            let slot = &mut self.slots[index];
+            let Some((gpu, keep)) = room.filter(|_| !slot.loading) else {
+                slot.room_since = None;
+                continue;
+            };
+            let since = *slot.room_since.get_or_insert(now);
+            if now.saturating_duration_since(since) >= BACK_AFTER {
+                going.extend(slot.tx.clone().map(|tx| (tx, gpu, keep)));
+            }
+        }
+        going
     }
 
     fn take(&mut self, caller: &str) {
@@ -570,6 +750,7 @@ struct Inner {
     /// The engine has shut down (read without the lock by a session's send).
     shut: AtomicBool,
     workers: Arc<Workers>,
+    speech: Arc<worker::Speech>,
     /// The [`Engine`] handles: the last one dropped shuts the engine down. Counted apart from `Arc<Inner>`, which a
     /// session, a session thread and the idle unloader hold too.
     handles: AtomicUsize,
@@ -701,6 +882,7 @@ impl Engine {
             compute_threads,
             shut: AtomicBool::new(false),
             workers: Arc::default(),
+            speech: Arc::default(),
             handles: AtomicUsize::new(1),
             gpu_needs: Mutex::new(HashMap::new()),
             mapped_bytes: Mutex::new(HashMap::new()),
@@ -891,14 +1073,17 @@ impl Engine {
             let (id, tx, control) = (slot.id, slot.tx.clone().expect("reusable"), Arc::clone(&slot.control));
             return Ok(self.session(id, tx, control, spec, caller, options));
         }
-        let (charged, gpu_charged) = match inner.admit(&mut st, &place, &device, &weights_key) {
-            Ok(charged) => charged,
+        let (mut st, admitted) = inner.admit_once_loaded(st, &place, &device, &weights_key, &bounds);
+        let admitted = match admitted {
+            Ok(admitted) => admitted,
             Err(refusal) => {
                 st.give_back(caller);
                 inner.dispatch(&mut st);
                 return Err(fail(ErrorKind::Admission(refusal)));
             }
         };
+        let (charged, gpu_charged) = admitted.charged;
+        let placed = inner.place_itself(&mut st, spec, &device);
         let id = st.next_id();
         let control = Arc::new(Control::new(inner.config.stop_grace));
         st.slots.push(Slot {
@@ -917,6 +1102,11 @@ impl Engine {
             gpu: place.gpu.clone(),
             gpu_charged,
             mapped: place.mapped,
+            placed,
+            aside: None,
+            aside_at_load: 0,
+            make_room: MakeRoom::of(spec),
+            room_since: None,
             control: Arc::clone(&control),
             tx: None,
             affinities: VecDeque::new(),
@@ -929,6 +1119,18 @@ impl Engine {
         let mut leaving: Vec<u64> = inner.workers.live().iter().copied().collect();
         leaving.retain(|live| !st.slots.iter().any(|s| s.id == *live));
         drop(st);
+        if let Some(gpu) = place.gpu.as_deref().filter(|_| !admitted.aside.is_empty()) {
+            // its place is taken above (a load under way), so nothing else is admitted to the room made for it
+            inner.workers.wait_for(&leaving, inner.config.stop_grace);
+            if let Err(refusal) = inner.step_aside(&admitted.aside, &spec.id, id, &place, gpu, &device) {
+                let mut st = inner.lock();
+                st.slots.retain(|s| s.id != id);
+                st.give_back(caller);
+                inner.dispatch(&mut st);
+                inner.changed.notify_all();
+                return Err(fail(ErrorKind::Admission(refusal)));
+            }
+        }
         // on Metal what it maps is the GPU's, whose figure counts it (device::gpu_memory)
         let maps_on_host = !device.is_metal();
         let started = Inner::spawn(inner, spec, id, Arc::clone(&control), &need, device, leaving);
@@ -942,10 +1144,9 @@ impl Engine {
                     if slot.capacity > 0 {
                         slot.capacity = made.places.max(1);
                     }
-                    // what it mapped by the plan it loaded with, over the estimate made before the load
-                    if let Some(mapped) = made.mapped_bytes.filter(|_| maps_on_host) {
-                        slot.mapped = mapped;
-                    }
+                    // what it holds by the plan it loaded with, over the estimate made before the load
+                    slot.holds(made.held, maps_on_host);
+                    slot.aside_at_load = slot.aside.as_ref().map_or(0, |aside| aside.layers);
                 }
                 // sessions waiting to share it
                 inner.changed.notify_all();
@@ -1052,7 +1253,7 @@ impl Engine {
             let key = spec.key();
             let loaded = inner.lock().slots.iter().any(|s| s.key == key);
             let mut report = host(place.need);
-            report.plan = (!loaded).then(|| self_plan(spec, &device)).flatten();
+            report.plan = (!loaded).then(|| self_plan(spec, &device, &|_| 0)).flatten();
             if report.plan.as_ref().is_some_and(|plan| plan.refused.is_some()) {
                 report.fit = Fit::TooLarge;
             }
@@ -1116,6 +1317,8 @@ impl Engine {
                 busy: 0,
                 idle: 0,
                 bytes: 0,
+                gpus: Vec::new(),
+                aside: None,
             });
             if slot.busy {
                 model.busy += 1;
@@ -1123,11 +1326,30 @@ impl Engine {
                 model.idle += 1;
             }
             let counted = weights.entry(slot.weights_key.as_str()).or_default();
+            let mut bytes = slot.need.working_bytes;
             if *counted < slot.need.weights_bytes {
-                model.bytes += slot.need.weights_bytes - *counted;
+                bytes += slot.need.weights_bytes - *counted;
                 *counted = slot.need.weights_bytes;
             }
-            model.bytes += slot.need.working_bytes;
+            model.bytes += bytes;
+            if slot.aside.is_some() {
+                model.aside.clone_from(&slot.aside);
+            }
+            let own = slot.gpu.iter().map(|gpu| GpuHeld {
+                device: gpu.clone(),
+                bytes,
+                ..GpuHeld::default()
+            });
+            model.bytes += slot.placed.iter().map(|held| held.bytes).sum::<u64>();
+            for held in own.chain(slot.placed.iter().cloned()) {
+                match model.gpus.iter_mut().find(|gpu| gpu.device == held.device) {
+                    Some(gpu) => {
+                        gpu.bytes += held.bytes;
+                        gpu.movable += held.movable;
+                    }
+                    None => model.gpus.push(held),
+                }
+            }
         }
         models.into_values().collect()
     }
@@ -1254,6 +1476,18 @@ struct Placement {
     /// from its body). Its quantized blocks are the file's; the repacked tiles built beside them at the first multiply
     /// are not counted, as they were not before the blocks were mapped.
     mapped: u64,
+    /// One of the small models (speech, embedding, reranking: every mode but a chat's), for which a large one steps
+    /// aside ([`MakeRoom::StepAside`]).
+    small: bool,
+}
+
+/// What [`Inner::admit`] counted for a load.
+#[derive(Debug, PartialEq, Eq)]
+struct Admitted {
+    /// On the host and on the GPU.
+    charged: (u64, u64),
+    /// The slots that are to free a part of it there first ([`Inner::step_aside`]).
+    aside: Vec<u64>,
 }
 
 impl Placement {
@@ -1277,6 +1511,9 @@ struct Check {
     held: u64,
     available: Option<u64>,
     device_available: Option<u64>,
+    /// What the GPU lacks for it with the loads under way there and the loaded models' calls ([`State::gpu_calls`]): what
+    /// others are to free by stepping aside.
+    gpu_short: u64,
     threads_full: bool,
     over_limit: bool,
     over_free: bool,
@@ -1286,6 +1523,11 @@ struct Check {
 impl Check {
     fn fits(&self) -> bool {
         !self.threads_full && !self.over_limit && !self.over_free && !self.over_gpu
+    }
+
+    /// Short of the GPU's memory and nothing else.
+    fn gpu_only(&self) -> bool {
+        self.over_gpu && !self.threads_full && !self.over_limit && !self.over_free
     }
 }
 
@@ -1342,11 +1584,50 @@ pub(super) fn batches(spec: &ModelSpec) -> usize {
 
 /// The plan of a model that places itself on `device` at its settings, where the engine has its planner: Qwen4's
 /// (`ml/qwen4.js`, [`crate::ops::qwen4::preview`]). `None` for another model, or one whose files are not its own.
-pub(super) fn self_plan(spec: &ModelSpec, device: &Device) -> Option<moqui_ml_proto::types::PlanReport> {
+/// `freed` is what unloading others would free of a GPU.
+pub(super) fn self_plan(
+    spec: &ModelSpec,
+    device: &Device,
+    freed: &dyn Fn(&str) -> u64,
+) -> Option<moqui_ml_proto::types::PlanReport> {
     if !places_itself(spec) || spec.script.file_name().and_then(|name| name.to_str()) != Some("qwen4.js") {
         return None;
     }
-    crate::ops::qwen4::preview::report_of(&spec.dir, &spec.files, &spec.settings, &device::device_name(device))
+    let on = device::device_name(device);
+    crate::ops::qwen4::preview::report_of(&spec.dir, &spec.files, &spec.settings, &on, freed)
+}
+
+/// Which `idle` slots (their places, whether a chat model's, in the order they would go) are unloaded for a model that
+/// places itself, and its plan then (`plan` with those gone): other chat models while the plan leaves layers in RAM,
+/// unless the settings choose that (`in_ram_by_choice`); the small ones too only where it refuses. None where that does
+/// not better the plan.
+fn unloads_for_plan(
+    idle: &[(usize, bool)],
+    in_ram_by_choice: bool,
+    plan: impl Fn(&[usize]) -> Option<moqui_ml_proto::types::PlanReport>,
+) -> (Vec<usize>, Option<moqui_ml_proto::types::PlanReport>) {
+    let Some(now) = plan(&[]) else {
+        return (Vec::new(), None);
+    };
+    let in_ram = |plan: &moqui_ml_proto::types::PlanReport| match &plan.refused {
+        Some(_) => usize::MAX,
+        None if in_ram_by_choice => 0,
+        None => plan.cpu_layers,
+    };
+    let mut gone = Vec::new();
+    let (mut kept, mut best) = (0, now);
+    for &(index, chat) in idle {
+        if in_ram(&best) == 0 || (!chat && best.refused.is_none()) {
+            break;
+        }
+        gone.push(index);
+        match plan(&gone) {
+            Some(then) if in_ram(&then) < in_ram(&best) => (kept, best) = (gone.len(), then),
+            _ => {}
+        }
+    }
+    gone.truncate(kept);
+    (gone, Some(best))
 }
 
 /// The host bytes `spec`'s settings give it for parked conversations (`parked_mb`).
@@ -1392,6 +1673,7 @@ fn reaper(weak: &Weak<Inner>, period: Duration) {
             return;
         }
         inner.reap(Instant::now());
+        inner.move_back(Instant::now());
     }
 }
 
@@ -1429,6 +1711,7 @@ impl Inner {
     /// loads at there (kept per spec and device, as the files are read only for that), else
     /// [`Inner::effective_need`].
     fn placement(&self, spec: &ModelSpec, device: &Device) -> Placement {
+        let small = spec.mode != Mode::Chat;
         if places_itself(spec) {
             return Placement {
                 gpu: None,
@@ -1438,6 +1721,7 @@ impl Inner {
                     exact: true,
                 },
                 mapped: self.mapped_bytes(spec, device),
+                small,
             };
         }
         if device.is_cpu() {
@@ -1446,6 +1730,7 @@ impl Inner {
                 gpu: None,
                 need,
                 mapped: self.mapped_bytes(spec, device),
+                small,
             };
         }
         let gpu = device::device_name(device);
@@ -1455,6 +1740,7 @@ impl Inner {
                 gpu: Some(gpu),
                 need: *need,
                 mapped: 0,
+                small,
             };
         }
         let class = DeviceKind::parse(&gpu)
@@ -1477,6 +1763,7 @@ impl Inner {
             gpu: Some(gpu),
             need,
             mapped: 0,
+            small,
         }
     }
 
@@ -1516,7 +1803,7 @@ impl Inner {
             crate::ops::qwen4::preview::body_of(&spec.dir, &spec.files, &spec.settings)
                 .and_then(|body| moqui_ml_meta::store::gguf::quantized_bytes_except(&body, &["token_embd.weight"]))
         } else {
-            self_plan(spec, device)
+            self_plan(spec, device, &|_| 0)
                 .filter(|plan| plan.refused.is_none())
                 .map(|plan| plan.host_experts)
         };
@@ -1682,17 +1969,50 @@ impl Inner {
         }
     }
 
+    /// [`Inner::admit`], a small model refused while one that steps aside loads on its GPU waiting for that load to end
+    /// (within `bounds` and the queue's timeout): what it can free is known then. A call's speech and the model that
+    /// answers it load together.
+    fn admit_once_loaded<'a>(
+        &'a self,
+        mut st: MutexGuard<'a, State>,
+        place: &Placement,
+        device: &Device,
+        weights_key: &str,
+        bounds: &OpenBounds<'_>,
+    ) -> (MutexGuard<'a, State>, Result<Admitted, Refusal>) {
+        let limit = self.config.queue_timeout;
+        let until = Instant::now() + bounds.wait.map_or(limit, |wait| wait.min(limit));
+        loop {
+            let admitted = self.admit(&mut st, place, device, weights_key);
+            let coming = |s: &Slot| {
+                let on = place.gpu.as_deref().is_some_and(|gpu| s.placed_on(gpu).is_some());
+                s.loading && on && s.make_room == MakeRoom::StepAside
+            };
+            let now = Instant::now();
+            let waits = place.small && !st.shutdown && st.slots.iter().any(coming);
+            if admitted.is_ok() || !waits || now >= until || bounds.give_up.is_some_and(|give_up| give_up()) {
+                return (st, admitted);
+            }
+            st = self
+                .changed
+                .wait_timeout(st, (until - now).min(GIVE_UP_POLL))
+                .unwrap_or_else(PoisonError::into_inner)
+                .0;
+        }
+    }
+
     /// Admits a model placed as `place` on `device`, unloading idle sessions (least recently used first) for a thread
-    /// or memory, and only when unloading them makes it fit; refuses with the numbers when it cannot fit. The memory
-    /// free is read here, under the lock and after any wait for a thread, so a load that finished meanwhile is seen.
-    /// Answers what it charged the host and the GPU.
+    /// or memory, and only when unloading them makes it fit; refuses with the numbers when it cannot fit. Where only a
+    /// GPU's memory is short for a small model, those that step aside are to free it ([`Admitted::aside`]) before any is
+    /// unloaded. The memory free is read here, under the lock and after any wait for a thread, so a load that finished
+    /// meanwhile is seen.
     fn admit(
         &self,
         st: &mut State,
         place: &Placement,
         device: &Device,
         weights_key: &str,
-    ) -> Result<(u64, u64), Refusal> {
+    ) -> Result<Admitted, Refusal> {
         let max = self.config.max_concurrent.max(1);
         let limit = self.limit();
         let need = &place.need;
@@ -1720,12 +2040,11 @@ impl Inner {
                 a.saturating_add(host_held.saturating_sub(host_left))
                     .saturating_sub(loading)
             });
-            let device_available = gpu.and(gpu_free).map(|free| {
-                free.saturating_add(gpu_held.saturating_sub(gpu_left))
-                    .saturating_sub(gpu_loading)
-            });
-            // with every slot left busy, the thread was granted: only memory can refuse
-            let threads_full = left().count() >= max && left().any(|(_, s)| !s.busy);
+            let gpu_then = gpu_free.map(|free| free.saturating_add(gpu_held.saturating_sub(gpu_left)));
+            let device_available = gpu_then.map(|free| free.saturating_sub(gpu_loading));
+            // with every slot left busy, the thread was granted: only memory can refuse; one that stays takes none
+            let threads = left().filter(|(_, s)| s.busy || s.may_go()).count();
+            let threads_full = threads >= max && left().any(|(_, s)| s.may_go());
             Check {
                 need_now,
                 host_now,
@@ -1733,6 +2052,13 @@ impl Inner {
                 held: host_left,
                 available,
                 device_available,
+                gpu_short: gpu.zip(gpu_then).map_or(0, |(gpu, free)| {
+                    let calls = st.gpu_calls(gpu, gone);
+                    gpu_loading
+                        .saturating_add(gpu_now)
+                        .saturating_add(calls)
+                        .saturating_sub(free)
+                }),
                 threads_full,
                 over_limit: limit.is_some_and(|l| host_left.saturating_add(host_now) > l),
                 over_free: available.is_some_and(|a| host_now > a),
@@ -1742,31 +2068,31 @@ impl Inner {
         let now = check(st, &[]);
         let mut gone: Vec<usize> = Vec::new();
         let mut then = now.clone();
-        while !then.fits() {
+        let mut aside = Vec::new();
+        loop {
+            let gpu_only = then.gpu_only();
+            // it may fit in what is free now and leave the others' calls no memory
+            if let Some(slots) = gpu
+                .filter(|_| place.small && then.gpu_short > 0 && (gpu_only || then.fits()))
+                .and_then(|gpu| st.stepping_aside(gpu, &then, &gone))
+            {
+                aside = slots;
+                break;
+            }
+            if then.fits() {
+                break;
+            }
             // short only of the GPU's memory: an idle session elsewhere would free none of it
-            let gpu_only = then.over_gpu && !then.threads_full && !then.over_limit && !then.over_free;
             let next = st
                 .slots
                 .iter()
                 .enumerate()
-                .filter(|(i, s)| !s.busy && !gone.contains(i) && (!gpu_only || s.gpu.as_deref() == gpu))
+                .filter(|(i, s)| s.may_go() && !gone.contains(i) && (!gpu_only || gpu.is_some_and(|gpu| s.is_on(gpu))))
                 .min_by_key(|(_, s)| s.last_used)
                 .map(|(i, _)| i);
             let Some(index) = next else {
                 // nothing is unloaded for a load that would not fit after all
-                return Err(Refusal {
-                    need: *need,
-                    need_now: now.need_now,
-                    available: now.available,
-                    limit,
-                    held: now.held,
-                    gpu: place.gpu.clone().map(|device| {
-                        Box::new(OnGpu {
-                            device,
-                            available: now.device_available,
-                        })
-                    }),
-                });
+                return Err(self.refusal(place, &now));
             };
             gone.push(index);
             then = check(st, &gone);
@@ -1775,7 +2101,157 @@ impl Inner {
         for index in gone.into_iter().rev() {
             st.slots.remove(index);
         }
-        Ok((then.host_now, then.gpu_now))
+        Ok(Admitted {
+            charged: (then.host_now, then.gpu_now),
+            aside,
+        })
+    }
+
+    /// The refusal of a load placed as `place`, with the numbers it stood at.
+    fn refusal(&self, place: &Placement, at: &Check) -> Refusal {
+        Refusal {
+            need: place.need,
+            need_now: at.need_now,
+            available: at.available,
+            limit: self.limit(),
+            held: at.held,
+            gpu: place.gpu.clone().map(|device| {
+                Box::new(OnGpu {
+                    device,
+                    available: at.device_available,
+                })
+            }),
+        }
+    }
+
+    /// Has the slots `ids` free the GPU `gpu` (`device`) for the load of slot `load`, model `model`, admitted to the room
+    /// they will make: each in turn until there is enough. Called with no lock held, since each does so on its own thread
+    /// between two steps; the load's slot has its place meanwhile. A refusal where it did not come to enough.
+    fn step_aside(
+        &self,
+        ids: &[u64],
+        model: &str,
+        load: u64,
+        place: &Placement,
+        gpu: &str,
+        device: &Device,
+    ) -> Result<(), Refusal> {
+        let free = || (self.hooks.device_memory)(device).and_then(|memory| memory.available_bytes);
+        let deadline = Instant::now() + ROOM_WAIT;
+        for id in ids {
+            let (done, answer) = mpsc::channel();
+            {
+                let st = self.lock();
+                // every load under way there, this one among them, and the loaded models' calls; or all it can
+                let wanted = st.gpu_loading(gpu).saturating_add(st.gpu_calls(gpu, &[]));
+                let Some(slot) = st.slots.iter().find(|s| s.id == *id) else {
+                    continue;
+                };
+                let most = free().unwrap_or(0).saturating_add(slot.can_free(gpu));
+                let message = ToWorker::MakeRoom {
+                    device: gpu.to_string(),
+                    bytes: wanted.min(most),
+                    done,
+                };
+                if !slot.tx.as_ref().is_some_and(|tx| tx.send(message).is_ok()) {
+                    continue;
+                }
+            }
+            // its failure is logged there, and seen in what is free below
+            let _ = answer.recv_timeout(deadline.saturating_duration_since(Instant::now()));
+            let mut st = self.lock();
+            if let Some(slot) = st.slots.iter_mut().find(|s| s.id == *id) {
+                slot.room_since = None;
+                if let Some(aside) = &mut slot.aside {
+                    aside.model = Some(model.to_string());
+                    tracing::info!(
+                        "{} keeps {} of its {} layers' experts in RAM, to make room on {gpu} for {model}",
+                        slot.model,
+                        aside.layers,
+                        aside.of
+                    );
+                }
+            }
+            drop(st);
+            if self.still_short(load, gpu, free()) == 0 {
+                return Ok(());
+            }
+        }
+        if self.still_short(load, gpu, free()) == 0 {
+            return Ok(());
+        }
+        let st = self.lock();
+        let need_now = st.slots.iter().find(|s| s.id == load).map_or(0, |s| s.gpu_charged);
+        Err(Refusal {
+            need: place.need,
+            need_now,
+            available: (self.hooks.memory)(st.mapped_held()).available_bytes,
+            limit: self.limit(),
+            held: st.host_held(),
+            gpu: Some(Box::new(OnGpu {
+                device: gpu.to_string(),
+                available: free(),
+            })),
+        })
+    }
+
+    /// What the GPU `gpu`, with `free` bytes free, lacks for slot `load`'s load.
+    fn still_short(&self, load: u64, gpu: &str, free: Option<u64>) -> u64 {
+        let st = self.lock();
+        let charged = |s: &&Slot| s.id == load && s.gpu.as_deref() == Some(gpu);
+        let needed = st.slots.iter().find(charged).map_or(0, |s| s.gpu_charged);
+        free.map_or(0, |free| needed.saturating_sub(free))
+    }
+
+    /// What a load of `spec` takes on each GPU by its own plan, for a model that places itself (none for another, or one
+    /// whose plan refuses). Idle models are unloaded for it as [`unloads_for_plan`] says.
+    fn place_itself(&self, st: &mut State, spec: &ModelSpec, device: &Device) -> Vec<GpuHeld> {
+        if !places_itself(spec) {
+            return Vec::new();
+        }
+        let plan = |gone: &[usize]| {
+            self_plan(spec, device, &|gpu| {
+                let held = |gone: &[usize]| st.held(Some(gpu), gone).1;
+                held(&[]).saturating_sub(held(gone))
+            })
+        };
+        let mut idle: Vec<(usize, &Slot)> = st
+            .slots
+            .iter()
+            .enumerate()
+            .filter(|(_, s)| s.may_go() && (s.gpu.is_some() || !s.placed.is_empty()))
+            .collect();
+        idle.sort_by_key(|(_, s)| (s.mode != Mode::Chat, s.last_used));
+        let idle: Vec<(usize, bool)> = idle.iter().map(|(i, s)| (*i, s.mode == Mode::Chat)).collect();
+        let in_ram_by_choice = spec.settings.get("cpu_expert_layers").is_some_and(|n| !n.is_null());
+        let (mut gone, plan) = unloads_for_plan(&idle, in_ram_by_choice, plan);
+        gone.sort_unstable();
+        for index in gone.into_iter().rev() {
+            st.slots.remove(index);
+        }
+        let Some(plan) = plan.filter(|plan| plan.refused.is_none() && plan.device != "cpu") else {
+            return Vec::new();
+        };
+        let held = |device: String, bytes: u64| GpuHeld {
+            device,
+            bytes,
+            ..GpuHeld::default()
+        };
+        let first = held(plan.device, plan.fixed + plan.device_experts);
+        let second = plan.second_device.map(|device| held(device, plan.second_used));
+        std::iter::once(first).chain(second).collect()
+    }
+
+    /// Has the models that moved a part to RAM take it back where their GPU has had the room for [`BACK_AFTER`]
+    /// ([`State::going_back`]).
+    fn move_back(&self, now: Instant) {
+        let free = |gpu: &str| {
+            let device = DeviceKind::parse(gpu).ok().and_then(|kind| device::device(kind).ok())?;
+            (self.hooks.device_memory)(&device)?.available_bytes
+        };
+        for (tx, device, keep) in self.lock().going_back(now, &free) {
+            let _ = tx.send(ToWorker::MoveBack { device, keep });
+        }
     }
 
     /// Starts slot `id`'s session thread for `spec` and waits for its load (for at most the load's deadline and the
@@ -1790,6 +2266,8 @@ impl Inner {
         device: Device,
         leaving: Vec<u64>,
     ) -> Result<(Sender<ToWorker>, worker::LoadedAs), SessionError> {
+        let maps_on_host = !device.is_metal();
+        let holder = Arc::downgrade(self);
         let fail = |kind| SessionError::new(&spec.id, spec.mode, kind);
         let heap = script_heap_bytes(self.config.heap_floor_mb, need);
         let (tx, inbox) = mpsc::channel();
@@ -1798,6 +2276,8 @@ impl Inner {
         let model = spec.id.clone();
         let weak = Arc::downgrade(self);
         let start = Start {
+            speech: Arc::clone(&self.speech),
+            gpu: (!device.is_cpu()).then(|| device::device_name(&device)),
             model: spec.id.clone(),
             mode: spec.mode,
             script: spec.script.clone(),
@@ -1817,6 +2297,13 @@ impl Inner {
             released: Box::new(move |fresh| {
                 if let Some(inner) = weak.upgrade() {
                     inner.released(id, fresh);
+                }
+            }),
+            holds: Box::new(move |held| {
+                if let Some(inner) = holder.upgrade() {
+                    if let Some(slot) = inner.lock().slots.iter_mut().find(|s| s.id == id) {
+                        slot.holds(held, maps_on_host);
+                    }
                 }
             }),
         };

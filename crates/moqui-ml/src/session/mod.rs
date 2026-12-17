@@ -49,6 +49,7 @@ use std::fmt;
 use serde::{Deserialize, Serialize};
 
 pub use crate::catalog::Mode;
+pub use moqui_ml_proto::types::{Aside, GpuHeld};
 pub use engine::{
     DeviceMemory, DownloadPolicy, Engine, EngineConfig, EngineHooks, Fit, FitReport, Isolation, LoadedModel, ModelSpec,
     OnGpu, OpenBounds, Pending, Refusal, Session,

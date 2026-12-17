@@ -19,8 +19,8 @@ use serde_json::json;
 
 use super::*;
 use crate::types::{
-    Classification, DeviceKind, DownloadPolicy, EmbedKind, ErrorKind, FileLoad, Isolation, PlanReport, Refusal,
-    Segment, SpeechEvent, Transcript, Word,
+    Aside, Classification, DeviceKind, DownloadPolicy, EmbedKind, ErrorKind, FileLoad, GpuHeld, Isolation, PlanReport,
+    Refusal, Segment, SpeechEvent, Transcript, Word,
 };
 
 /// A directory of its own for a test, removed when it drops.
@@ -345,6 +345,18 @@ fn every_message_round_trips() {
                 busy: 1,
                 idle: 2,
                 bytes: 900 << 20,
+                gpus: vec![GpuHeld {
+                    device: "cuda:0".to_string(),
+                    bytes: 800 << 20,
+                    movable: 700 << 20,
+                    steps: 100 << 20,
+                    back: 0,
+                }],
+                aside: Some(Aside {
+                    layers: 2,
+                    of: 40,
+                    ..Aside::default()
+                }),
             }],
             queued: vec![Queued {
                 mode: Mode::Chat,

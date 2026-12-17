@@ -557,6 +557,16 @@ fn working_rows(config: &PlacementConfig) -> u64 {
     (config.prefill_chunk + contexts_of(config) * (1 + super::context::MAX_DRAFTS)) as u64
 }
 
+/// What a step of `contexts` contexts takes on a GPU beyond what the model holds there: its working area and the run's
+/// own ([`RUNTIME`]).
+pub fn working_bytes(config: &PlacementConfig, contexts: usize) -> u64 {
+    let at = PlacementConfig {
+        contexts: Some(contexts),
+        ..config.clone()
+    };
+    WORK_PER_TOKEN * working_rows(&at) + RUNTIME
+}
+
 /// What the contexts past the first add of a layer's recurrent state `state`.
 fn more_states(config: &PlacementConfig, state: u64) -> u64 {
     state * STEP_STATES * (contexts_of(config) as u64 - 1)
@@ -579,8 +589,7 @@ fn fixed_bytes(config: &PlacementConfig, sizes: &ModelSizes) -> u64 {
         + caches(config, sizes)
         + sizes.state
         + more_states(config, sizes.state)
-        + WORK_PER_TOKEN * working_rows(config)
-        + RUNTIME
+        + working_bytes(config, contexts_of(config))
         + sizes.mtp * u64::from(config.mtp)
 }
 
@@ -683,6 +692,14 @@ impl Plan {
         };
         self.vision = Some((place, vision));
         self
+    }
+
+    /// What it puts on the device and on the second GPU besides the layers' experts (`experts`, each layer's) and the
+    /// `working` area: the other weights, the caches and the states.
+    pub fn besides_experts(&self, working: u64, experts: impl Iterator<Item = u64>) -> (u64, u64) {
+        let second: u64 = experts.take(self.second_layers).sum();
+        let on_second = self.second_used.saturating_sub(working + second);
+        (self.fixed.saturating_sub(working), on_second)
     }
 
     /// What it leaves free of the device's budget.
@@ -872,7 +889,7 @@ impl Plan {
                 + sizes.layer_state[l]
                 + more_states(config, sizes.layer_state[l])
         };
-        let working = WORK_PER_TOKEN * working_rows(config) + RUNTIME;
+        let working = working_bytes(config, contexts_of(config));
         let outside = sizes.dense - sizes.layer_dense.iter().sum::<u64>() + mtp_bytes(config, sizes);
         // From the last layer down, while they fit on the device.
         let mut used = outside + working;

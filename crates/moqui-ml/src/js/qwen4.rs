@@ -226,6 +226,13 @@ fn placement(s: &mut Scope<'_>, ml: &Ml, o: Option<&ObjectRef>) -> Res<Placement
     Ok(config)
 }
 
+/// The device an argument names (`cuda:1`).
+fn device_at(s: &mut Scope<'_>, i: usize, what: &str) -> Res<crate::tensor::Device> {
+    let name = arg_string(s, i, what)?;
+    let kind = crate::device::DeviceKind::parse(&name).map_err(|e| Fail::Range(format!("{what}: {e}")))?;
+    Ok(crate::device::device(kind)?)
+}
+
 /// Token ids from an array or a typed array.
 fn ids_at(s: &mut Scope<'_>, i: usize, what: &str) -> Res<Vec<u32>> {
     let value = s.arg(i);
@@ -498,11 +505,45 @@ pub(crate) fn install(context: &mut JsContext, ml: &Rc<Ml>, target: &ObjectRef) 
     getter(context, ml, &model_proto, "contexts", |s, _| {
         Ok(Value::from(this_model(s, "contexts")?.contexts as f64))
     })?;
-    // what its load mapped (the engine's admission counts it held: session/worker.rs, `mapped_bytes`)
-    getter(context, ml, &model_proto, "mapped_bytes", |s, _| {
-        Ok(Value::from(
-            this_model(s, "mapped_bytes")?.model.borrow().mapped_bytes as f64,
-        ))
+    // what it holds now, for the engine's admission (session/worker.rs, `held_of`)
+    func(context, ml, &model_proto, "held", 0, |s, _| {
+        let m = this_model(s, "held")?;
+        let model = m.model.borrow();
+        let tower = m.vision.as_ref().and_then(|vision| vision.kept_on());
+        let gpus: Vec<serde_json::Value> = model
+            .gpus()
+            .into_iter()
+            .map(|gpu| {
+                let images = tower
+                    .as_ref()
+                    .filter(|(on, _)| *on == gpu.device)
+                    .map_or(0, |(_, bytes)| *bytes);
+                serde_json::json!({
+                    "device": gpu.device, "bytes": gpu.bytes + images, "movable": gpu.movable, "steps": gpu.steps,
+                    "back": gpu.back
+                })
+            })
+            .collect();
+        let held = serde_json::json!({
+            "mapped_bytes": model.mapped_bytes(),
+            "gpus": gpus,
+            "aside": {"layers": model.aside().len(), "of": model.layers.len()},
+        });
+        super::convert::json_to_js(s, &held)
+    })?;
+    func(context, ml, &model_proto, "make_room", 2, |s, _| {
+        let m = this_model(s, "make_room")?;
+        let device = device_at(s, 0, "Qwen4.make_room")?;
+        let bytes = arg_usize(s, 1, "Qwen4.make_room bytes")? as u64;
+        let moved = m.model.borrow_mut().make_room(&device, bytes)?;
+        Ok(Value::from(moved as f64))
+    })?;
+    func(context, ml, &model_proto, "move_back", 2, |s, _| {
+        let m = this_model(s, "move_back")?;
+        let device = device_at(s, 0, "Qwen4.move_back")?;
+        let keep = arg_usize(s, 1, "Qwen4.move_back bytes")? as u64;
+        let layer = m.model.borrow_mut().move_back(&device, keep)?;
+        Ok(Value::Bool(layer.is_some()))
     })?;
     getter(context, ml, &model_proto, "image_token", |s, _| {
         let token = this_model(s, "image_token")?.model.borrow().image_token;

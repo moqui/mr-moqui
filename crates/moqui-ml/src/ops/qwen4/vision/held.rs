@@ -107,6 +107,14 @@ impl Vision {
         &self.place
     }
 
+    /// The GPU its tower is kept on and the tower's bytes there.
+    pub fn kept_on(&self) -> Option<(String, u64)> {
+        match (&self.place, self.tower.get()) {
+            (VisionPlace::Kept(device), Some(tower)) => Some((device.clone(), tower.bytes())),
+            _ => None,
+        }
+    }
+
     fn tower(&self) -> Result<&Tower> {
         let _one = self.loading.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(tower) = self.tower.get() {

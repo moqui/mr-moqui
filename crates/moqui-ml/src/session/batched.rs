@@ -62,9 +62,12 @@ pub(super) fn run(mut session: Loaded, start: &Start, control: &Arc<Control>, in
         reply.done(Event::Done(result.map_err(fail)));
         control.forget(seq);
     };
+    let gpus: Vec<String> = held_of(&session).gpus.into_iter().map(|gpu| gpu.device).collect();
     let mut active: Vec<Job> = Vec::new();
     let mut waiting: VecDeque<Waiting> = VecDeque::new();
     let mut release = false;
+    // what is to go back to a GPU, a part before each step
+    let mut back: Option<(String, u64)> = None;
     loop {
         // Messages: waited for when nothing runs (a release once all is done), else those that came.
         let mut messages = Vec::new();
@@ -83,15 +86,18 @@ pub(super) fn run(mut session: Loaded, start: &Start, control: &Arc<Control>, in
                 if !fresh {
                     control.mark_dead();
                 }
+                (start.holds)(held_of(&session));
                 (start.released)(fresh);
                 if !fresh {
                     return;
                 }
                 continue;
             }
-            match inbox.recv() {
-                Ok(message) => messages.push(message),
-                Err(_) => return,
+            if back.is_none() {
+                match inbox.recv() {
+                    Ok(message) => messages.push(message),
+                    Err(_) => return,
+                }
             }
         }
         while let Ok(message) = inbox.try_recv() {
@@ -100,6 +106,14 @@ pub(super) fn run(mut session: Loaded, start: &Start, control: &Arc<Control>, in
         for message in messages {
             match message {
                 ToWorker::Release => release = true,
+                ToWorker::MakeRoom { device, bytes, done } => {
+                    back = None;
+                    let _ = done.send(make_room(&session, start, control, &device, bytes));
+                    if control.dead() {
+                        return end(&mut active, &mut waiting, control, &fail, closed());
+                    }
+                }
+                ToWorker::MoveBack { device, keep } => back = Some((device, keep)),
                 ToWorker::Call {
                     seq,
                     request,
@@ -148,6 +162,14 @@ pub(super) fn run(mut session: Loaded, start: &Start, control: &Arc<Control>, in
                 }
             }
         }
+        if let Some((device, keep)) = &back {
+            if !move_back(&session, start, control, device, *keep) {
+                back = None;
+            }
+            if control.dead() {
+                return end(&mut active, &mut waiting, control, &fail, closed());
+            }
+        }
         // Calls started while there is room.
         while active.len() < start.batch {
             let Some(w) = waiting.pop_front() else { break };
@@ -178,6 +200,10 @@ pub(super) fn run(mut session: Loaded, start: &Start, control: &Arc<Control>, in
         }
         if active.is_empty() {
             continue;
+        }
+        // A prompt's piece lets the speech on its GPUs end first; a call is in its prompt until its first token.
+        if active.iter().any(|job| job.tokens.get() == 0) {
+            start.speech.give_way(&gpus, GIVE_WAY);
         }
         // A step of every running call; one past its deadline is told to stop, and ends at this step.
         let now = Instant::now();
