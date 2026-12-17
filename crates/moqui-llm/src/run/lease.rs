@@ -243,6 +243,7 @@ pub(crate) fn sweep_logged(factory: &Arc<ExecutionContextFactory>) {
         Err(error) => tracing::error!("the agent recovery sweep failed: {error}"),
     }
     super::workers::sweep(factory);
+    super::answers::sweep(factory);
     super::waits::sweep(factory);
 }
 

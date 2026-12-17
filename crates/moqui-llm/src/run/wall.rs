@@ -124,6 +124,29 @@ fn at_local(factory: &Arc<ExecutionContextFactory>, facade: &EntityFacade, run: 
     })
 }
 
+/// The model the next call of `run` goes to, as far as is known outside its own step: the one that stands in for its own
+/// where that did not answer.
+///
+/// # Errors
+///
+/// Returns an error when the rows cannot be read, or no model can take its calls.
+pub(crate) fn calls_now(
+    factory: &Arc<ExecutionContextFactory>,
+    facade: &EntityFacade,
+    run: &RunRow,
+) -> Result<String, Error> {
+    let registry = crate::facade(factory).registry(facade);
+    let agent = AgentDef::load(facade, &run.agent_id)?.ok_or_else(|| Error::new("the run's agent is gone"))?;
+    let (target, local_only) = model::of_run(&registry, facade, &agent, run)?;
+    if let Some(now) = super::step::fallen_back(factory, &run.run_id, &target, local_only) {
+        return Ok(now.model.id);
+    }
+    Ok(match model::last_model(facade, &run.run_id)? {
+        Some((model, Some(_))) => model,
+        _ => target.model.id,
+    })
+}
+
 /// What the manager's own step, whose calls go to `target`, may be told of `child`: the wall as that call will have it.
 pub(crate) fn of_step(
     factory: &Arc<ExecutionContextFactory>,

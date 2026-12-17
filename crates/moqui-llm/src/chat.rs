@@ -1259,7 +1259,7 @@ fn show_waiting(
         // the message says it, above its card
         let says = format!("A worker waits for {requester} to decide: {}", one.task.title);
         let assist = json!({"kind": "waiting", "runId": run.run_id, "conversationId": run.conversation_id,
-            "itemId": one.item, "waitsFor": run.run_id, "requesterUserId": run.user_id, "requesterName": requester,
+            "itemId": one.item, "taskId": one.task.task_id, "waitsFor": run.run_id, "requesterUserId": run.user_id, "requesterName": requester,
             "title": "Decision needed", "state": "pending"});
         chat_call(
             "send#AssistCard",

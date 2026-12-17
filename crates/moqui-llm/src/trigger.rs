@@ -1076,6 +1076,17 @@ pub fn inbox(_factory: &ExecutionContextFactory, user_ids: &[String], title: &st
     if user_ids.is_empty() {
         return;
     }
+    if let Err(error) = inbox_message(user_ids, title, message).send() {
+        tracing::error!("the agent inbox message \"{title}\" could not be sent: {error}");
+    }
+}
+
+/// A message to users' agent inbox, not sent yet.
+pub(crate) fn inbox_message(
+    user_ids: &[String],
+    title: &str,
+    message: &Json,
+) -> moqui_core::notify::NotificationMessage {
     let mut map = match moqui_lib::json::from_json(message) {
         Value::Map(map) => map,
         _ => indexmap::IndexMap::default(),
@@ -1084,15 +1095,13 @@ pub fn inbox(_factory: &ExecutionContextFactory, user_ids: &[String], title: &st
     // or an administrator wrote (an approval's summary, an agent or trigger id): taken from the message by name, it is
     // expanded once and nothing in it runs.
     map.insert("inboxTitle".to_string(), Value::string(title));
-    let sent = moqui_core::notify::NotificationMessage::new()
+    let mut notice = moqui_core::notify::NotificationMessage::new();
+    notice
         .topic(INBOX_TOPIC)
         .user_ids(user_ids.iter().cloned())
         .title("${inboxTitle}")
-        .message_map(map)
-        .send();
-    if let Err(error) = sent {
-        tracing::error!("the agent inbox message \"{title}\" could not be sent: {error}");
-    }
+        .message_map(map);
+    notice
 }
 
 /// The observer of background runs: the breaker of a trigger's run, and the inbox of a job-surface run (its result or

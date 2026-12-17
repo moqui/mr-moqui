@@ -347,7 +347,9 @@ in fixed words with the link to Assist.
 **A worker that keeps to local models under a manager elsewhere** (`run/wall.rs` names each way out and what closes it).
 What such a worker read may be in its answer, its errors, the titles of its tool calls and its pictures, and a text it read may try to carry
 it out. None of them reaches the manager's model but by the user's decision on the task (`tasks::decide`, with a `Decider` as an
-approval's: no agent, program or key), for exactly the result they were shown. The decision is asked as the manager's step folds the news in,
+approval's: no agent, program or key), for exactly the result they were shown. Where they do not decide in time (`run/answers.rs`,
+`limits@worker-answer-days`) nothing of it goes: the manager is told that the task is done. The reminder and the links name the
+task by the manager's own title for it, and a link tells another user what a made-up one does (404). The decision is asked as the manager's step folds the news in,
 by the model of that very call, its fallback included, so a manager that goes elsewhere after the worker ended is held too; a manager on a
 local model that was told it is held to local models from there on. The worker writes nothing, by the tools it is offered and where Plan
 refuses a write. It calls no other system either, as a read's arguments would carry its words: the tools that say so (`ToolSpec::goes_out`: the

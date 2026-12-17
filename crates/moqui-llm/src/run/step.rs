@@ -2745,6 +2745,7 @@ impl Turn {
                 "arguments": call.arguments, "classification": call.classification.map(Classification::as_str)});
             self.sink
                 .emit("tool.call", with_text(payload, "title", title.as_deref()));
+            super::workers::does(&self.factory, &run, title.as_deref().unwrap_or(&call.name));
         }
         for (call, error) in &bad {
             let text = format!(

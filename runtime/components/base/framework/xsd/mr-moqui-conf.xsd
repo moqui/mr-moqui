@@ -1859,6 +1859,13 @@ along with this software (see the LICENSE.md file). If not, see
                 <xs:attribute name="run-workers" type="xs:string" default="3">
                     <xs:annotation><xs:documentation>The most worker agents one agent run has at work at once (delegate_task);
                         one more is refused until one ends. 0 is no limit.</xs:documentation></xs:annotation></xs:attribute>
+                <xs:attribute name="worker-answer-remind-hours" type="xs:string" default="24">
+                    <xs:annotation><xs:documentation>The hours after which a user is reminded, once, that the answer of a worker
+                        agent that keeps to local models waits for their decision. 0 is never.</xs:documentation></xs:annotation></xs:attribute>
+                <xs:attribute name="worker-answer-days" type="xs:string" default="7">
+                    <xs:annotation><xs:documentation>The days after which such an answer is settled without its user: the agent that
+                        gave the task is told only that it is done, and the answer stays with the user. 0 is
+                        never.</xs:documentation></xs:annotation></xs:attribute>
                 <xs:attribute name="long-wait-seconds" type="xs:string" default="1800">
                     <xs:annotation><xs:documentation>The longest a drawer or terminal run waits for a command that is still
                         going when the agent's own wait is over: the run is paused and holds no worker until the command

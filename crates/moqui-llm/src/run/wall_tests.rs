@@ -61,7 +61,11 @@ fn put_to_user(bed: &Bed, run_id: &str) -> super::super::tasks::Task {
 
 /// A drawer call as the user.
 fn drawer(name: &str, params: &[(&str, &str)]) -> crate::assist::Answer {
-    moqui_core::user::internal_login_user(USER).unwrap();
+    drawer_as(USER, name, params)
+}
+
+fn drawer_as(user: &str, name: &str, params: &[(&str, &str)]) -> crate::assist::Answer {
+    moqui_core::user::internal_login_user(user).unwrap();
     let params = params
         .iter()
         .map(|(name, value)| ((*name).to_string(), Value::string(*value)));
@@ -91,6 +95,9 @@ fn the_answer_reaches_the_manager_only_as_its_user_sends_it() {
         &format!(r#"{BINDS}<bind feature="auto-approve" model="NAME-b"/><auto-approve enabled="true"/>"#),
     );
     let _entered = bed.ctx.enter();
+    let other = [("userId", "another"), ("username", "another")];
+    super::super::model::tests::row(&bed.facade, "moqui.security.UserAccount", &other);
+    crate::run::test_support::grant_agent_use(&bed.facade, "another");
     for agent in ["assist", "explore"] {
         set(&bed, AGENT, ("agentId", agent), "modes", "plan,auto");
     }
@@ -105,6 +112,20 @@ fn the_answer_reaches_the_manager_only_as_its_user_sends_it() {
         super::super::model::tests::row(&bed.facade, "moqui.agent.AgentToolPolicy", &row);
     };
     rule("explore");
+    let model = [
+        ("modelId", "wall-a"),
+        ("llmEndpointId", "wall-a"),
+        ("providerModel", "a"),
+        ("description", "Sonnet"),
+    ];
+    let endpoint = [
+        ("llmEndpointId", "wall-a"),
+        ("protocol", "fake"),
+        ("description", "Far"),
+        ("baseUrl", "https://someone@api.far.example:443/v1"),
+    ];
+    super::super::model::tests::row(&bed.facade, "moqui.llm.LlmModel", &model);
+    super::super::model::tests::row(&bed.facade, "moqui.llm.LlmEndpoint", &endpoint);
     let edited = "Three people";
     let answers = [
         (Mode::Manual, SentAs::Send, None, Some(SECRET)),
@@ -151,10 +172,47 @@ fn the_answer_reaches_the_manager_only_as_its_user_sends_it() {
             (&json!("completed"), &json!("with-user"))
         );
         let shown = card["answer"]["shown"].as_str().unwrap();
+        // where it would go, by the endpoint itself, and until when they may say
+        let to = json!({"modelId": "wall-a", "name": "Sonnet", "at": "Far (api.far.example)", "local": false, "agentName": "assist"});
+        assert_eq!(card["answer"]["to"], to, "{card}");
+        assert_eq!(
+            card["answer"]["until"].as_i64(),
+            task.asked.map(|asked| asked + 7 * 86_400_000)
+        );
+        assert_eq!(card["model"]["local"], true, "{card}");
+        // among what waits for them everywhere, with no word of it; and its own thread says where it was opened from
+        let waits = drawer("tasks", &[]).unwrap();
+        assert!(
+            waits["waiting"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|one| one["taskId"] == task.task_id.as_str()),
+            "{waits}"
+        );
+        assert!(!waits.to_string().contains(SECRET));
+        let thread = drawer("conversation", &[("conversationId", &task.child_conversation_id)]).unwrap();
+        let from = &thread["conversation"]["openedFrom"];
+        assert_eq!(
+            (&from["conversationId"], &from["taskId"]),
+            (&json!(task.conversation_id), &json!(task.task_id))
+        );
+        assert_eq!(read["conversation"]["openedFrom"], Json::Null);
 
         // theirs alone to decide, once, and for what they read
         let decide = |who: &str, text, shown| decide(&bed.factory, &task.task_id, &by(who), sent, text, shown);
         assert!(matches!(decide("another", text, shown), Err(DecideError::NotFound)));
+        // nor does the link to the card tell anyone else more than a made-up one
+        let other = |id: &str| {
+            drawer_as("another", "conversation", &[("conversationId", id)])
+                .unwrap_err()
+                .to_json()
+        };
+        let (there, none) = (other(&task.conversation_id), other("no-such"));
+        assert_eq!(
+            there.to_string().replace(&task.conversation_id, "no-such"),
+            none.to_string()
+        );
         assert!(matches!(decide(USER, text, "another"), Err(DecideError::Refused(_))));
         if sent == SentAs::Edit {
             assert!(matches!(decide(USER, Some("  "), shown), Err(DecideError::Refused(_))));

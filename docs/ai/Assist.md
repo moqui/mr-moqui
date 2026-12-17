@@ -873,9 +873,14 @@ messages before that sequence, for an earlier page).
 - `grants` are the documents the agent may change here without asking, as [`GET grants`](#get-grants-post-grants) has them.
 - `tasks` are the cards of the tasks its runs gave to [workers](#workers), the newest 50, oldest first: `taskId`, `title`,
   `agentId`, `agentName`, `managerRunId`, the worker's `runId` and `conversationId`, `turn`, `state` (`working`, `completed`,
-  `failed`, `canceled`), `cause`, `waitsFor` (a pause kind, while it works), `lastLine`, `modelId`, `fellBackFrom`, `spend` by
-  model, `delivery` (`pending`, `with-user`, `delivered`, `withheld`, `disposed`), `sentAs`, the dates, and while the result waits for the
-  user `answer` (`{text, images, shown}`; an image is read as one of the worker's conversation).
+  `failed`, `canceled`), `cause`, `waitsFor` (a pause kind, while it works), `lastLine`, `seconds` it worked, `model` (`{modelId,
+  name, at, local}`, the one that answers and where its endpoint is), `fellBackFrom`, `spend` by
+  model, `delivery` (`pending`, `with-user`, `delivered`, `withheld`, `disposed`), `sentAs`, `timedOut` (the time for the user's
+  decision ran out), the dates, and while the result waits for the
+  user `answer` (`{text, images, shown, to, until}`: `to` is the model and the endpoint the manager's next call goes to, read as the
+  call would choose it, with the manager's `agentName`, and null when that cannot be read; `until` is when the time to decide is over;
+  an image is read as one of the worker's conversation).
+- `conversation.openedFrom`, of a worker's thread: `{conversationId, title, taskId, taskTitle}`, the manager's conversation.
 - `follow` is the follow owner (`clientId`), the page version the server has (`contextVersion`), and whether the
   asking tab is the owner.
 - `canvas` is the conversation's canvas (null when it has none): the merged program, its version, its statement and
@@ -1126,8 +1131,8 @@ empty removes it), as a reaction in a room gives (below). `{"messageId", "feedba
 ### `GET tasks`
 
 The tasks pane, across every surface: `{"waiting": [...], "running": [...], "failed": [...], "done": [...], "inbox": [],
-"counts": {"waiting": 2, "running": 1}}`. A waiting item is `{"kind": "approval|question|budget|handoff", the card's id
-(approvalId, questionId or handoffId), runId, conversationId, conversationTitle, surface, summary, createdDate,
+"counts": {"waiting": 2, "running": 1}}`. A waiting item is `{"kind": "approval|question|budget|handoff|workerAnswer", the card's id
+(approvalId, questionId, handoffId or taskId), runId, conversationId, conversationTitle, surface, summary, createdDate,
 expiresAt}`; a run item is `{"kind": "run", runId, agentId, conversationId, conversationTitle, surface, state,
 pauseKind, submittedDate, endedDate, errorCode, errorText}`. A run in a [long wait](#long-waits) is
 a running one, here and in the conversations' `running` filter. `failed` covers the last 7 days, `done` the last day;
@@ -1321,7 +1326,8 @@ the caller's own rows only; anything of another user's is 404.
   its name and its steps), and a `save` of it (or of it edited: the same name, or one of its steps word for word), or
   one that names a `runId`, is learned whatever `learned` says.
 - **`GET events`**: `runId`, `after`: the run's stored events as `/assist/runs/{runId}/events.json` gives them, through
-  a screen transition, for a client of the screen API (the terminal's pane) that has no host route.
+  a screen transition, for a client of the screen API (the terminal's pane) that has no host route. While the run has workers,
+  `tasks` are the cards of the open ones as they stand now, which such a client does not hear live.
 
 **Memory** (plan 7.6, answered question 5). The agent makes a memory only with `remember`, when the user asks, and the
 user makes one in the drawer's Memory pane. Creation is the user's choice: the permanent gate is the `ASSIST_MEMORY`
@@ -1396,6 +1402,11 @@ The events (`crates/moqui-llm/src/run/events.rs` is the sink; the payloads are b
 | `tool.call` | stored | `toolCallId, messageId, name, title?, arguments, classification`; [Tool lines](#tool-lines) |
 | `tool.output` | live | `toolCallId, line`: the last line a tool printed while it works, in place of the one before |
 | `tool.result` | stored | `toolCallId, name, status (done|failed|unknown-outcome|denied), isError, text, brief?, images?` |
+| `worker.started` | stored | `taskId, workerRunId, …`: a [worker](#workers) began |
+| `worker.waiting`, `worker.working` | stored | `workerRunId`, and `pauseKind` of the wait: a worker waits for the user, or goes on |
+| `worker.ended` | stored | `taskId, workerRunId, state, withUser` (its result waits for the user's decision) |
+| `worker.sent` | stored | `taskId, sentAs (send|edit|done), timedOut?`: what the manager gets of that result, or that the time to decide ran out |
+| `worker.step` | live | `workerRunId, line`: the tool line a worker is at |
 | `input.folded` | stored | `inputId, kind`: a queued message became part of the history |
 | `mode.changed` | stored | `conversationId, mode`: the run works in this mode from here on, and the model was told |
 | `usage` | stored | `stepSeq, modelId, input, cachedInput, cacheRatio, output, reasoning, cost` (`cacheRatio`, the share of the prompt read from the provider's cache, is the cache-hit ratio of the call) |
@@ -2448,7 +2459,9 @@ Sessions tab, or `vcs` `worktree`) has its file and git tools rooted in the work
   keeps; a run completing checks for one under the conversation's lock (the lock a queued message takes first) and goes
   on one more step instead (`Change::unless_input`).
 - **Links from other surfaces.** An approval of an A2A task or an MCP call ([MCP.md](MCP.md)) is decided in the drawer:
-  its link (`/qapps?assist=<conversationId>`) opens the conversation, whose `pending.approvals` has the card. An MCP
+  its link (`/qapps?assist=<conversationId>`) opens the conversation, whose `pending.approvals` has the card. With
+  `&assistTask=<taskId>` it opens at the card of that [worker](#workers). For anyone but the conversation's user it is a
+  conversation that does not exist. An MCP
   call's conversation (surface `mcp`, agent `mcp`) holds a user line naming the client, the tool call and its result;
   its run is never stepped by the pool, so a decision there is read by the MCP client's retry, which runs the write.
 - **The tier.** `AgentRun.tier` keeps the client's choice; a step uses the agent's feature binding unless the agent
@@ -2791,6 +2804,12 @@ surface but MCP; a worker's run has none of them.
   decides it. The manager waits for it as for a task's end. The user learns of it where the manager answers: on its card in the drawer and the
   terminal, by a card in the chat room that opens Assist ([Chat agent members](#chat-agent-members)), and on the task over A2A, by its
   link. With nobody to ask (a job, a chat run of no room) the manager is told that it is done, and no more.
+  - *The time to decide.* After `llm-facade/limits@worker-answer-remind-hours` (24) the user gets one reminder in their agent
+    inbox, with the task's title and the link to the decision. After `worker-answer-days` (7) the manager is told that the task is done and that
+    nobody decided in time, and nothing of the answer; the card says so too. 0 is never, for each. The recovery sweep does both, on any
+    node and at a start, each once; a decision made at the same moment wins or loses as a whole. The answer stays in the
+    worker's thread, where the user can read it and tell the manager what they want of it, until
+    retention (`llm-facade/retention@conversation-days`) removes the conversation.
   - *How it stands* is told in fixed words alone: working, waits for its user, completed, failed, canceled. `task_status` has no
     tool line, no count and no cost of it.
   - *It writes nothing*: it is offered only the reads of its policy, and a write or a request for one is refused (`local_worker`),
@@ -2811,9 +2830,8 @@ surface but MCP; a worker's run has none of them.
   last tool line, the model that answers and what it stands in for, the spend by model, the result that waits for the user
   (`answer`), and the worker's run and conversation to open or stop) beside the approvals and questions of the conversation's runs and of their workers' runs, which are the
   user's to decide there, each by itself, while the others work on. A worker's question is never answered by its manager:
-  `task_send` is refused while it waits for the user. The manager's stream carries `worker.started`, `worker.waiting`
-  (`{runId, workerRunId, pauseKind}`), `worker.ended` (`{runId, taskId, workerRunId, state, withUser}`) and `worker.sent`
-  (`{runId, taskId, sentAs}`), also sent as signals to the user's tabs.
+  `task_send` is refused while it waits for the user. The manager's stream carries the `worker.` events
+  ([The event stream](#the-event-stream)), the stored ones also sent as signals to the user's tabs.
 - **One level.** A worker gives no tasks, nor does a later turn in its conversation, the user's own too. An agent is not
   its own worker, and a name that is not an agent is refused when the agent is saved.
 
