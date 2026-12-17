@@ -414,7 +414,14 @@ fn a_drawers_message_carries_its_page_also_when_it_is_sent_again_or_queued() {
             json!({"text": "Go on", "conversationId": conversation, "clientId": "tab", "clientMessageId": id, "state": state}),
         )
     };
+    let before = fake::requests(&bed.endpoint).len();
     let (_, run_id) = turn("m3", "/qapps/Plain");
+    // at work, and not about to begin, when it would take both messages at once
+    let began = std::time::Instant::now();
+    while fake::requests(&bed.endpoint).len() == before {
+        assert!(began.elapsed() < WAIT, "the model was not asked");
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
     turn("m4", "/qapps/Board");
     fake::open_gate("note-turn");
     wait_for(&bed.factory, &run_id, WAIT).unwrap();

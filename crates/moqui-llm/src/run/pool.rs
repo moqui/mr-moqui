@@ -15,9 +15,10 @@
 //! The agent pool (plan 4.4): a [`RequestPool`] of its own, as the git pool has, so step jobs take no request worker
 //! from the screens: the conf's `limits` `max-concurrent-runs` (8) workers and a queue of `run-queue` (64). Each job
 //! runs in a fresh execution context. Its workers join the startup check of the connection pool
-//! ([`moqui_core::service::check_serve_caps`], which makes room for one): the pool takes as many of its workers as the
-//! connections the request and service workers leave ([`moqui_core::service::spare_connections`]), at least one, and says
-//! so when that is fewer than the conf asks for.
+//! ([`moqui_core::service::check_serve_caps`], which makes room for one). A step opens only short transactions and none
+//! across a model call, so the pool keeps no connection for each worker: it takes as many as the connections serve beside
+//! the request and service workers ([`moqui_core::service::agent_room`]), all 8 with the shipped pools, and says so when
+//! that is fewer than the conf asks for.
 
 use std::sync::Arc;
 
@@ -33,10 +34,10 @@ pub struct AgentPool {
 }
 
 impl AgentPool {
-    pub(crate) fn start(limits: &LimitsConf, spare: Option<u32>) -> Self {
+    pub(crate) fn start(limits: &LimitsConf, room: Option<u32>) -> Self {
         let pool = RequestPool::idle();
         let asked = limits.max_concurrent_runs.max(1);
-        let fits = spare.map_or(asked, |spare| asked.min(spare.max(1)));
+        let fits = room.map_or(asked, |room| asked.min(room.max(1)));
         if fits < asked {
             tracing::warn!(
                 "the agent pool runs {fits} of the {asked} concurrent runs llm-facade limits max-concurrent-runs asks for: \

@@ -115,6 +115,8 @@ const AUDIT_ENTITY_KEYS: &[&str] = &[
     "contentblob",
     "contentblobchunk",
     "contentblobupload",
+    // what a worker agent said may be its user's alone to send on (docs/ai/Assist.md, Workers): its run engine reads it
+    "agentdelegatedtask",
     "databaseconnection",
     "databasejob",
     "databasejobstatement",

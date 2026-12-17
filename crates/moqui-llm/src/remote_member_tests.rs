@@ -40,7 +40,7 @@ use crate::run::observe;
 use moqui_core::context::{ExecutionContext, ExecutionContextFactory};
 use moqui_core::entity::EntityFacade;
 
-const WAIT: Duration = Duration::from_secs(10);
+const WAIT: Duration = Duration::from_secs(60);
 const MEMBER: &str = "claude.member";
 const GEMINI: &str = "gemini.member";
 const ASSIST: &str = "_AGENT_ASSIST_";

@@ -725,3 +725,126 @@ fn a_browser_origin_is_allowed_only_as_an_exact_https_origin_the_conf_lists() {
     assert!(!super::origin_listed("", "https://app.example.com"));
     assert!(!super::origin_listed(list, "null"));
 }
+
+/// A worker that keeps to local models, under an agent elsewhere that another system called: its run and conversation are
+/// no task and no context of that caller, read, listed, messaged, followed or canceled, and that it waits for the owner is
+/// on the task of its manager, with the link and no word of what it found.
+#[test]
+fn a_workers_run_is_no_task_and_what_it_waits_for_is_on_its_managers() {
+    use crate::provider::fake;
+    use crate::run::model::tests::{bed, ended, set, until, USER};
+    use crate::run::tasks::tests::{calls, give, run_of, tasks_of, waits};
+    const SECRET: &str = "PAYROLL-7730";
+    let bed = bed(
+        "a2aw",
+        r#"<bind feature="assist" model="NAME-a"/><bind feature="explore" model="NAME-near" local-only="true"/>"#,
+    );
+    let _entered = bed.ctx.enter();
+    // the worker's agent too may be called for itself
+    for (agent, field, value) in [
+        ("assist", "surfaces", "drawer,a2a"),
+        ("assist", "exposeA2a", "Y"),
+        ("explore", "surfaces", "drawer,a2a"),
+        ("explore", "exposeA2a", "Y"),
+    ] {
+        set(&bed, "moqui.agent.AgentDefinition", ("agentId", agent), field, value);
+    }
+    let reply = fake::Reply::text;
+    fake::script(
+        "a2aw-a",
+        vec![
+            calls(&[give("explore")]),
+            reply("Asked."),
+            reply("Still."),
+            reply("Done"),
+        ],
+    );
+    fake::script("a2aw-near", vec![reply(&format!("It is {SECRET}."))]);
+    let caller = Caller {
+        user_id: USER.to_string(),
+        base_url: "https://moqui.example.com".to_string(),
+        agents: None,
+    };
+    let ctx = super::ops::Ctx::new(&bed.factory, &caller).unwrap();
+    let message = |more: serde_json::Value| {
+        let mut message = json!({"messageId": format!("m{more}"), "role": "ROLE_USER", "parts": [{"text": "Look"}]});
+        message
+            .as_object_mut()
+            .unwrap()
+            .extend(more.as_object().unwrap().clone());
+        json!({ "message": message })
+    };
+    let Ok(sent) = super::ops::send(&ctx, &message(json!({"metadata": {"agentId": "assist"}}))) else {
+        panic!("not sent");
+    };
+    let run_id = sent.task.id().to_string();
+    // the answer to a send that waits comes once the owner is asked, not at the end of the wait
+    let began = std::time::Instant::now();
+    let minute = std::time::Duration::from_secs(60);
+    super::ops::wait_settled(&bed.factory, &sent.task, &caller.base_url, minute, &|| false).unwrap();
+    assert!(began.elapsed() < minute / 2, "{:?}", began.elapsed());
+    until(|| {
+        waits(&bed, &run_id)
+            && !crate::run::tasks::waiting(&bed.facade, vec![moqui_lib::object::Value::string(&run_id)])
+                .unwrap()
+                .is_empty()
+    });
+
+    let list = |params: serde_json::Value| super::ops::list(&ctx, &params).unwrap_or_default();
+    let all = list(json!({"includeArtifacts": true}));
+    let ids: Vec<&str> = all["tasks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|task| task["id"].as_str())
+        .collect();
+    assert_eq!((ids, &all["totalSize"]), (vec![run_id.as_str()], &json!(1)));
+    let status = &all["tasks"][0]["status"];
+    let link = format!(
+        "https://moqui.example.com/qapps?assist={}",
+        run_of(&bed, &run_id).conversation_id
+    );
+    assert_eq!(status["state"], "TASK_STATE_AUTH_REQUIRED", "{status}");
+    assert_eq!(status["message"]["parts"][1]["data"]["url"], json!(link), "{status}");
+    assert!(status["message"]["parts"][0]["text"]
+        .as_str()
+        .unwrap()
+        .contains("Look, explore"));
+
+    let worker = run_of(&bed, &tasks_of(&bed, &run_id)[0].child_run_id);
+    let of_worker = json!({"id": worker.run_id});
+    assert!(super::ops::get(&ctx, &of_worker).is_err());
+    assert!(super::ops::cancel(&ctx, &of_worker).is_err());
+    assert!(super::ops::subscribe(&ctx, &of_worker).is_err());
+    assert!(super::push::create_op(&ctx, &json!({"taskId": worker.run_id, "url": "https://h.example.com"})).is_err());
+    assert_eq!(list(json!({"contextId": worker.conversation_id}))["totalSize"], 0);
+    for to in [
+        json!({"taskId": worker.run_id}),
+        json!({"contextId": worker.conversation_id}),
+    ] {
+        assert!(super::ops::send(&ctx, &message(to.clone())).is_err(), "{to}");
+    }
+
+    // a stream from the start shows the same, and no word of the worker's either
+    let mut seen = Vec::new();
+    let follow = super::ops::Follow {
+        after: 0,
+        text: true,
+        close_on_pause: true,
+        ..super::ops::Follow::of(&sent.task, &caller.base_url)
+    };
+    super::ops::follow(&bed.factory, &follow, None, &|| false, &mut |update| {
+        seen.extend(update);
+        true
+    })
+    .unwrap();
+    let last = seen.last().unwrap().to_string();
+    assert!(
+        last.contains("TASK_STATE_AUTH_REQUIRED") && last.contains(&link),
+        "{last}"
+    );
+    assert!(!format!("{seen:?}{all}").contains(SECRET));
+
+    crate::run::cancel_run(&bed.factory, &run_id, None).unwrap();
+    ended(&bed, &run_id);
+}

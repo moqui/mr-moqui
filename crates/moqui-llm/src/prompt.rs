@@ -86,7 +86,7 @@ pub const ELIDED_MARKER: &str = "[elided-context-marker]";
 
 /// The tags whose markers are elided inside wrapped text: the wrappers, and the blocks the history carries (a
 /// compaction's summary, a JSON-mode tool result).
-const WRAPPER_TAGS: &[&str] = &["untrusted", "context", "summary", "result", "mode", "screen-tools"];
+const WRAPPER_TAGS: &[&str] = &["untrusted", "context", "summary", "result", "mode", "screen-tools", "worker-task"];
 
 /// The note of the tail's `<context>` block.
 pub const TAIL_NOTE: &str =
@@ -324,7 +324,7 @@ fn cut(text: &str, cap: usize) -> String {
 }
 
 /// `text` with every wrapper marker (`<untrusted`, `</untrusted`, `<context`, `</context`, and the same of `summary`,
-/// `result` and `mode`, in any case, with spaces after `<` or `/`) replaced by [`ELIDED_MARKER`], so text from outside cannot close or open a wrapper.
+/// `result`, `mode` and `worker-task`, in any case, with spaces after `<` or `/`) replaced by [`ELIDED_MARKER`], so text from outside cannot close or open a wrapper.
 pub fn elide_markers(text: &str) -> String {
     let lower = text.to_ascii_lowercase();
     let bytes = lower.as_bytes();

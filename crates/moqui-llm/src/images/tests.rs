@@ -453,10 +453,14 @@ fn another_side_takes_the_reasoning_made_with_the_old_one_along() {
 fn a_picture_not_read_is_never_sent_as_something_else() {
     let bed = bed("unread", r#"image-max-side="500" reasoning-replay="all""#);
     let _entered = bed.ctx.enter();
+    // ids of its own, as the reads that fail are named by them to every test of the process
+    let ids = [("seqName", "moqui.agent.AgentArtifact"), ("seqNum", "7700000")];
+    row(&bed.facade, "moqui.entity.SequenceValueItem", &ids);
     see(&bed);
     let conversation_id = turn(&bed, None, &json!({}));
     let before = results(&bed);
     let id = image_ids(&bed, &conversation_id)[0].clone();
+    assert!(id.starts_with("77"), "{id}");
     // the step's own read, and the first attempt of its call
     moqui_lib::sync::lock(&store::FAIL_ONCE).extend([id.clone(), id.clone()]);
     turn(&bed, Some(&conversation_id), &json!({}));

@@ -204,6 +204,14 @@ fn clean_conversations(
                         .find(crate::approval::grant::GRANT)?
                         .eq("conversationId", Value::string(conversation_id))
                         .delete_all()?;
+                    // the tasks it gave, and the one it is of: each holds what a worker said
+                    facade
+                        .find(crate::run::tasks::TASK)?
+                        .condition(Condition::or(vec![
+                            Condition::equals("parentConversationId", Value::string(conversation_id)),
+                            Condition::equals("childConversationId", Value::string(conversation_id)),
+                        ]))
+                        .delete_all()?;
                     facade
                         .find(CONVERSATION)?
                         .eq("conversationId", Value::string(conversation_id))

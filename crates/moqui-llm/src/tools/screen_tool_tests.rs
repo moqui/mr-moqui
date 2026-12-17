@@ -621,6 +621,46 @@ fn a_document_is_asked_for_once_in_a_conversation() {
     asks(Some(&conversation), PAGE, "it was archived");
 }
 
+/// What a worker changes of a document asks each time, in its own conversation and whatever its manager's user allowed:
+/// the list of what they allowed is not seen there.
+#[test]
+fn a_worker_is_given_no_leave_for_a_document() {
+    let bed = bed("grant-worker");
+    let _entered = bed.ctx.enter();
+    let manager = bed.allowed();
+    let (worker, state) = bed.start(None, None, fake::Reply::text("Yes."));
+    assert_eq!(state, RunState::Completed);
+    fake::clear(&bed.endpoint);
+    let manager_run = first_run_of(&bed, &manager);
+    bed.set(
+        "moqui.agent.AgentConversation",
+        ("conversationId", &worker.conversation_id),
+        "parentRunId",
+        Value::string(manager_run),
+    );
+    for shape in ["box", "line"] {
+        let (started, state) = bed.draw(&worker.conversation_id, shape, PAGE);
+        assert_eq!(state, RunState::InputRequired, "{shape} asks: {}", bed.result());
+        assert_eq!(bed.approval(&started.run_id).to_json()["document"]["once"], json!(true));
+        bed.approve(&started.run_id);
+    }
+    let grants = bed
+        .drawer("grants", json!({"conversationId": worker.conversation_id}))
+        .unwrap();
+    assert_eq!(grants["grants"], json!([]));
+}
+
+fn first_run_of(bed: &Bed, conversation_id: &str) -> String {
+    let runs = bed
+        .facade
+        .find(run::RUN)
+        .unwrap()
+        .eq("conversationId", Value::string(conversation_id))
+        .list()
+        .unwrap();
+    crate::text_of(&runs.values()[0], "agentRunId").unwrap()
+}
+
 /// A guest of a call who comes to see the document, and someone outside its kind tells of, makes the next change ask, once;
 /// a share whose page cannot be told is taken to show it; and when nothing can be told each change asks.
 #[test]

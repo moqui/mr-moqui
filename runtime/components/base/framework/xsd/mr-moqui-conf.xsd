@@ -1858,7 +1858,11 @@ along with this software (see the LICENSE.md file). If not, see
                 <xs:attribute name="event-text-flush-ms" type="xs:string" default="300"/>
                 <xs:attribute name="user-open-runs" type="xs:string" default="4">
                     <xs:annotation><xs:documentation>The most agent runs of one user waiting or working at once, so one user
-                        does not fill the node's agent workers; a start past it is refused (429). 0 is no limit.</xs:documentation></xs:annotation></xs:attribute>
+                        does not fill the node's agent workers; a start past it is refused (429). The runs of worker agents
+                        are not counted: run-workers limits those. 0 is no limit.</xs:documentation></xs:annotation></xs:attribute>
+                <xs:attribute name="run-workers" type="xs:string" default="3">
+                    <xs:annotation><xs:documentation>The most worker agents one agent run has at work at once (delegate_task);
+                        one more is refused until one ends. 0 is no limit.</xs:documentation></xs:annotation></xs:attribute>
                 <xs:attribute name="long-wait-seconds" type="xs:string" default="1800">
                     <xs:annotation><xs:documentation>The longest a drawer or terminal run waits for a command that is still
                         going when the agent's own wait is over: the run is paused and holds no worker until the command

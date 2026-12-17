@@ -933,7 +933,7 @@ fn the_act_is_shown_whole() {
     let payment = json!({"paymentId": "P1", "amount": 1_000_000});
     assert_eq!(act("write_ui", payment.clone())["arguments"], payment);
     let message = json!({"message": "the source of X and the key"});
-    assert_eq!(act("agent__helper", message.clone())["arguments"], message);
+    assert_eq!(act("delegate_task", message.clone())["arguments"], message);
     let edit = act("propose_edit", json!({"summary": "The user agreed", "files": []}));
     assert_eq!(
         (&edit["arguments"]["summary"], &edit["agentsWords"]),
@@ -997,6 +997,62 @@ fn the_counts_of_denials_hold() {
     add("K3", 3006, "approve", false, None);
     add("D13", 3007, "deny", true, None);
     assert_eq!(stop(2, 0).map(|stop| (stop.denials, stop.in_row)), Some((2, true)));
+}
+
+/// The denials of a manager's workers are one count with its own: whichever makes the last one, the manager is back in
+/// Manual and all its workers with it, also when two are denied at the same moment.
+#[test]
+fn a_manager_and_its_workers_have_one_count_of_denials() {
+    let bed = bed("family", r#"enabled="true""#);
+    let _entered = bed.ctx.enter();
+    let manager = say(&bed, None, "Go", Some(Mode::Auto), vec![fake::Reply::text("Yes.")]);
+    let deny = |id: &str, run: &str, when: i64| {
+        put(
+            &bed,
+            APPROVAL,
+            vec![
+                ("agentApprovalId", Value::string(id)),
+                ("agentRunId", Value::string(run)),
+                ("verdict", Value::string("deny")),
+                ("verdictModelId", Value::string("m")),
+                ("createdDate", at(when)),
+            ],
+        );
+    };
+    let mut workers = Vec::new();
+    for name in ["one", "two"] {
+        let worker = say(&bed, None, "Look", Some(Mode::Auto), vec![fake::Reply::text("Yes.")]);
+        set(
+            &bed,
+            RUN,
+            ("agentRunId", &worker.run_id),
+            "parentRunId",
+            &manager.run_id,
+        );
+        let conversation = ("conversationId", worker.conversation_id.as_str());
+        set(&bed, CONVERSATION, conversation, "parentRunId", &manager.run_id);
+        deny(&format!("D-{name}"), &worker.run_id, 1000);
+        workers.push(run::load_run(&bed.facade, &worker.run_id).unwrap().unwrap());
+    }
+    let modes = || {
+        let of = |run: &run::RunRow| mode::of_run(&bed.facade, run).unwrap();
+        (of(&manager), of(&workers[0]), of(&workers[1]))
+    };
+    let after = |conversation: &str| {
+        run::in_tx(&bed.facade, || {
+            auto::denied::after_denial(&bed.facade, conversation, 3, 0)
+        })
+        .unwrap()
+    };
+    assert_eq!(after(&workers[0].conversation_id), None);
+    assert_eq!(modes(), (Mode::Auto, Mode::Auto, Mode::Auto));
+    deny("D-manager", &manager.run_id, 1001);
+    let stop = after(&workers[1].conversation_id).expect("the third in a row");
+    assert_eq!(
+        (stop.denials, stop.counted.as_str()),
+        (3, manager.conversation_id.as_str())
+    );
+    assert_eq!(modes(), (Mode::Manual, Mode::Manual, Mode::Manual));
 }
 
 /// Only one who may decide an approval turns the mode on: a program of the user's (here no request of theirs at all) may

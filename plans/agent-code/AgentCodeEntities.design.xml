@@ -251,23 +251,6 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="createdDate" type="date-time"/>
         <field name="consumedDate" type="date-time"/>
     </entity>
-    <entity entity-name="AgentDelegatedTask" package="moqui.agent.code" use="transactional" cache="never">
-        <field name="taskId" type="id" is-pk="true"/>
-        <field name="parentConversationId" type="id"/>
-        <field name="parentRunId" type="id"/>
-        <field name="parentToolCallId" type="id"/>
-        <field name="childConversationId" type="id"/>
-        <field name="linkId" type="id"/>
-        <field name="remoteConversationId" type="id"/>
-        <field name="title" type="text-long"/>
-        <field name="task" type="text-very-long"/>
-        <field name="wakeEnumId" type="id"><description>always, settled_only</description></field>
-        <field name="statusId" type="id"/>
-        <field name="deliveryStatusId" type="id"><description>pending, delivered, acknowledged, disposed</description></field>
-        <field name="resultSummary" type="text-very-long"/>
-        <field name="createdDate" type="date-time"/>
-        <field name="endedDate" type="date-time"/>
-    </entity>
     <entity entity-name="AgentConversationLink" package="moqui.agent.code" use="transactional" cache="never">
         <field name="conversationId" type="id" is-pk="true"/>
         <field name="linkSeq" type="number-integer" is-pk="true"/>

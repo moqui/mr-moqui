@@ -101,19 +101,33 @@ fn store(
     quietly(|| {
         in_tx(facade, || {
             held(facade, &run.run_id, holder, Hold::Lease)?;
-            append_message(
-                facade,
-                &run.conversation_id,
-                Some(&run.run_id),
-                ROLE,
-                None,
-                None,
-                &[Part::text(text)],
-                Some(&Json::Object(metadata.clone())),
-                None,
-            )
+            store_parts(facade, run, &[Part::text(text)], metadata)
         })
     })
+}
+
+/// Store a note of `parts` in the transaction in place, which holds the run. Out: its message.
+///
+/// # Errors
+///
+/// Returns an error when it cannot be stored.
+pub(crate) fn store_parts(
+    facade: &EntityFacade,
+    run: &RunRow,
+    parts: &[Part],
+    metadata: &Map<String, Json>,
+) -> Result<String, Error> {
+    append_message(
+        facade,
+        &run.conversation_id,
+        Some(&run.run_id),
+        ROLE,
+        None,
+        None,
+        parts,
+        Some(&Json::Object(metadata.clone())),
+        None,
+    )
 }
 
 /// [`store`] a note and put it at the end of `history`, which has every message before it.

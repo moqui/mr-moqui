@@ -306,7 +306,13 @@ fn tool_rows(caller: &Caller, chosen: &Chosen) -> Result<Vec<ToolRow>, DrawerErr
     let user_id = caller.user_id.clone();
     let rows = run::narrow::on_own_context(&caller.factory, &username, None, || {
         let role_groups = agent.role_groups();
-        let mut rows: Vec<ToolRow> = tools::offered(&caps, PromptVariant::Standard, &policy, &role_groups, &[])
+        let own = tools::tasks::of_agent(facade, agent, &policy, false);
+        let caps = if own.is_empty() {
+            caps.clone()
+        } else {
+            caps.clone().with([tools::caps::WORKERS])
+        };
+        let mut rows: Vec<ToolRow> = tools::offered(&caps, PromptVariant::Standard, &policy, &role_groups, &own)
             .iter()
             .map(|offered| {
                 let spec = offered.tool.spec();
@@ -314,8 +320,12 @@ fn tool_rows(caller: &Caller, chosen: &Chosen) -> Result<Vec<ToolRow>, DrawerErr
                     name: spec.name.clone(),
                     kind: "builtin",
                     // a read tool that holds the writes it proposes for the user's approval (the screen tool's saves,
-                    // run_tool's write services) is shown as such, not as a plain read; ask pauses only for a question
-                    classification: if spec.may_pause && spec.name != "ask" {
+                    // run_tool's write services) is shown as such, not as a plain read; ask pauses only for a question, and the
+                    // tools of workers for their end
+                    classification: if spec.may_pause
+                        && spec.name != "ask"
+                        && !spec.needs.iter().any(|need| need == tools::caps::WORKERS)
+                    {
                         "writes after approval"
                     } else {
                         spec.classification.as_str()

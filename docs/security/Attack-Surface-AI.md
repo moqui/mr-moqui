@@ -324,14 +324,43 @@ The Agent Code services (`org.moqui.code.*`, `crates/moqui-code`) check `AgentCo
 
 ### Worker agents
 
-A manager agent's run may start a worker's run with `agent__<id>`, for an agent its `allowedWorkers` names (an admin's
-field of the agent, checked when saved). The worker runs as the same requesting user, narrowed as the manager's run is
-(its `narrowUserId`, `narrowScope` and `runAsUserId` copied) and bounded by its own role group, so it reaches nothing
-the user and its own agent could not. Its writes need approvals as any run's do, decided by the user in the manager's
-conversation through the same decider. Its caps are what the manager has left, and its spend is charged to the
-manager. A worker cannot start workers, and the manager's end cancels its workers. The worker reads only the manager's
-message; its answer comes back to the manager as untrusted text (`crates/moqui-llm/src/tools/worker.rs`,
-`run/workers.rs`; plans/archive/LLM-A2A-Assist2.md AS30).
+A manager agent's run may start runs of other agents with `delegate_task`, for the agents its `allowedWorkers` names (an
+admin's field of the agent, checked when saved), several at once. A worker runs as the same requesting user, narrowed as
+the manager's run is (its `narrowUserId`, `narrowScope` and `runAsUserId` copied) and bounded by its own role group and
+tool policy, so it reaches nothing the user and its own agent could not. Its writes need approvals as any run's do,
+decided by the user in the manager's conversation through the same decider, each by itself; it is given no leave for a document, and in Auto-approve its
+denials count with its manager's, so several workers have no more tries than one agent. In Plan only a worker whose policy does nothing
+but read is started. Its question to the user is never answered by its manager's message.
+
+A worker cannot start workers, by its run or by its conversation, and the manager's end stops its workers. How many work
+at once is `limits@run-workers` (3) for each run; they do not count in `user-open-runs`, so a user may have up to 4 managers with 3 workers
+each waiting for the node's `max-concurrent-runs` (8), one for each place. Their tokens and cost are shares of what the manager has left,
+set aside under the lock of its run and read from the rows, so starts at the same moment, a cancel or a crash give none of it twice, and
+each model call of theirs is held to what is left. The user's daily quota holds for all of them beside that.
+
+The worker reads only the manager's messages. What it leaves comes back as untrusted text in a form (`<worker-task>`)
+that no text of its own can close, as a message that is none of the user's: Auto-approve's classifier does not take it
+for their words (`crates/moqui-llm/src/run/tasks.rs`, `run/workers.rs`, `tools/tasks.rs`).
+
+Over A2A a worker's run is no task and its conversation no context, of any agent: it is not listed, read, followed, pushed,
+messaged or canceled there (`a2a/ops.rs` `owned`, `list`, `start_task`). What it waits for its owner with is on the task of its manager,
+in fixed words with the link to Assist.
+
+**A worker that keeps to local models under a manager elsewhere** (`run/wall.rs` names each way out and what closes it).
+What such a worker read may be in its answer, its errors, the titles of its tool calls and its pictures, and a text it read may try to carry
+it out. None of them reaches the manager's model but by the user's decision on the task (`tasks::decide`, with a `Decider` as an
+approval's: no agent, program or key), for exactly the result they were shown. The decision is asked as the manager's step folds the news in,
+by the model of that very call, its fallback included, so a manager that goes elsewhere after the worker ended is held too; a manager on a
+local model that was told it is held to local models from there on. The worker writes nothing, by the tools it is offered and where Plan
+refuses a write. It calls no other system either, as a read's arguments would carry its words: the tools that say so (`ToolSpec::goes_out`: the
+MCP and A2A clients, the presenter's browser, the repository host) are neither offered nor run, also for a call that waited, and each tool call of it
+runs kept in (`fence::keep_in`), where every remote call but a model's is refused, whatever makes it (a service, a screen). Reads of its thread by its user's own agents go through `wall::closed`:
+closed to a run whose calls go elsewhere, to every run that answers an MCP or A2A client, whatever its model, and to an MCP client's read with
+no run. A run on a local model by no rule may read it, and its conversation is held to local models from then on. A new service that shows a
+conversation's content must ask it. What this does not hold: a user who sends what they did not read; what the manager asks and
+the user then answers; a worker that tells by how it ends (completed or failed, and when), which is a bit or two for
+each task; and an administrator's agent with a terminal, SQL or the entity tools, which read the tables themselves
+(`AgentDelegatedTask` is kept from the generic tools, the messages are not).
 
 ### The presenter
 
