@@ -80,7 +80,7 @@ feature("call device tests report pending and failed requests and release cancel
         let timerId = 0, stopped = 0
         const scope = {
             module: {exports: {}},
-            moqui: {call: {getMedia: () => ({then: (resolve, reject) => requests.push({resolve, reject})})}},
+            moqui: {t: (text) => text, call: {getMedia: () => ({then: (resolve, reject) => requests.push({resolve, reject})})}},
             window: {navigator: {mediaDevices: {enumerateDevices: () => ({then: resolve => resolve([])})}}},
             setTimeout: callback => { timers.set(++timerId, callback); return timerId },
             clearTimeout: id => timers.delete(id)

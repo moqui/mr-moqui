@@ -389,6 +389,41 @@ fn the_drawer_calls_over_http_on_postgres() {
     );
     let (_, list) = john.get("conversations", "search=nothing-like-it");
     assert_eq!(list["conversations"].as_array().unwrap().len(), 0);
+    // Big-Reviews1 4.2: every word must be in the title or the user's text, anywhere and ignoring case, as typed: a part
+    // of a word, a short or common word and a number are found, and a `%` or `_` is that character
+    {
+        let context = factory.new_context();
+        let _entered = context.enter();
+        let _authz = context.disable_authz();
+        let facade = factory.entity().unwrap();
+        let mut row = facade
+            .find("moqui.agent.AgentConversation")
+            .unwrap()
+            .eq("conversationId", Value::string(&conversation_id))
+            .one()
+            .unwrap()
+            .unwrap();
+        row.set(
+            "searchText",
+            Value::string("Say hello\nplease\nthe order 1234 is 50_off"),
+        );
+        row.update(&facade).unwrap();
+    }
+    let found = |search: &str| {
+        let (status, list) = john.get("conversations", &format!("search={}", urlencoding(search)));
+        assert_eq!(status, 200, "{list}");
+        list["conversations"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|row| row["conversationId"] == conversation_id.as_str())
+    };
+    for search in ["ord", "the", "1234", "LEAS", "please say", "order   HELLO", "50_off"] {
+        assert!(found(search), "{search}");
+    }
+    for search in ["please nothing-like-it", "%", "50%off", "1_34", "hello please!"] {
+        assert!(!found(search), "{search}");
+    }
     let (_, list) = ann.get("conversations", "");
     assert!(!list.to_string().contains(&conversation_id), "{list}");
 

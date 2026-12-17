@@ -15,13 +15,13 @@
 //! Condition tree. `EntityFind` builds it. This module renders it and collects the bound values.
 //!
 //! As Java `FieldValueCondition` does, a null value turns equals, like, in, and between into
-//! `IS NULL`, and their negations into `IS NOT NULL`. An empty `In` list is false: `1 = 0`. An
-//! empty `NotIn` list is true: `1 = 1`. A part of an `And` or `Or` with nothing to render is
+//! `IS NULL`, and their negations into `IS NOT NULL`; so it does contains and begins. An empty
+//! `In` list is false: `1 = 0`. An empty `NotIn` list is true: `1 = 1`. A part of an `And` or `Or` with nothing to render is
 //! dropped, and an `And` or `Or` left with nothing is omitted. An `Or` of no parts is false
 //! (`1 = 0`), and `Not` of nothing is false.
 
 use moqui_lib::error::Error;
-use moqui_lib::object::Value;
+use moqui_lib::object::{to_plain_string, Value};
 
 use crate::dialect::Dialect;
 
@@ -214,15 +214,23 @@ pub enum Condition {
     NotIn(FieldRef, Vec<Value>),
     Between(FieldRef, Value, Value),
     NotBetween(FieldRef, Value, Value),
+    /// SQL `LIKE` with the pattern as given: its `%` and `_` are wildcards, and nothing else is rewritten.
     Like(FieldRef, Value),
     NotLike(FieldRef, Value),
+    /// The text anywhere in the field: `LIKE '%text%'` with the text's `%`, `_` and the escape character escaped, and
+    /// `ESCAPE '!'` written.
+    Contains(FieldRef, Value),
+    NotContains(FieldRef, Value),
+    /// The field starts with the text: `LIKE 'text%'`, escaped as [`Condition::Contains`].
+    Begins(FieldRef, Value),
     IsNull(FieldRef),
     IsNotNull(FieldRef),
     And(Vec<Condition>),
     Or(Vec<Condition>),
     Not(Box<Condition>),
-    /// Full text. The SQL comes from the dialect `fts-style` and `fts-config`.
-    Matches(FieldRef, Value),
+    /// Full text. The SQL comes from the dialect `fts-style` and `fts-config`. Rust only: no operator name reaches it,
+    /// and the search facade is the full-text API of scripts.
+    FullText(FieldRef, Value),
     /// One field against another: `to-field-name` on an `econdition`.
     CompareFields(FieldRef, CompareOp, FieldRef),
     /// A comparison made on `UPPER(field)` and `UPPER(value)` when the field is text. The inner
@@ -301,6 +309,9 @@ pub fn comparison(field: impl Into<FieldRef>, operator: &str, value: Value) -> R
         "greater-equals" | ">=" => Condition::GreaterEqual(field, value),
         "like" => Condition::Like(field, value),
         "not-like" => Condition::NotLike(field, value),
+        "contains" => Condition::Contains(field, value),
+        "not-contains" => Condition::NotContains(field, value),
+        "begins" => Condition::Begins(field, value),
         "in" if value.is_null() => Condition::IsNull(field),
         "in" => Condition::In(field, list(value)),
         "not-in" if value.is_null() => Condition::IsNotNull(field),
@@ -370,6 +381,40 @@ impl Condition {
         Self::NotLike(field.into(), value)
     }
 
+    pub fn contains(field: impl Into<FieldRef>, text: Value) -> Self {
+        Self::Contains(field.into(), text)
+    }
+
+    pub fn not_contains(field: impl Into<FieldRef>, text: Value) -> Self {
+        Self::NotContains(field.into(), text)
+    }
+
+    pub fn begins(field: impl Into<FieldRef>, text: Value) -> Self {
+        Self::Begins(field.into(), text)
+    }
+
+    /// A search by word: every word of `text` (split on whitespace, the first [`CONTAINS_WORDS`]) in one of `fields`,
+    /// each ignoring case and taken as typed. An `And` of an `Or` per word, of [`Condition::Contains`] under
+    /// [`Condition::IgnoreCase`]; `None` when the text has no word or there is no field. Big-Reviews1 4.2 (C-7).
+    pub fn contains_words<F: AsRef<str>>(fields: &[F], text: &str) -> Option<Self> {
+        if fields.is_empty() {
+            return None;
+        }
+        let words: Vec<Self> = text
+            .split_whitespace()
+            .take(CONTAINS_WORDS)
+            .map(|word| {
+                Self::Or(
+                    fields
+                        .iter()
+                        .map(|field| Self::ignore_case(Self::contains(field.as_ref(), Value::string(word))))
+                        .collect(),
+                )
+            })
+            .collect();
+        (!words.is_empty()).then_some(Self::And(words))
+    }
+
     pub fn is_null(field: impl Into<FieldRef>) -> Self {
         Self::IsNull(field.into())
     }
@@ -390,8 +435,8 @@ impl Condition {
         Self::Not(Box::new(condition))
     }
 
-    pub fn matches(field: impl Into<FieldRef>, value: Value) -> Self {
-        Self::Matches(field.into(), value)
+    pub fn full_text(field: impl Into<FieldRef>, value: Value) -> Self {
+        Self::FullText(field.into(), value)
     }
 
     pub fn compare_fields(left: impl Into<FieldRef>, op: CompareOp, right: impl Into<FieldRef>) -> Self {
@@ -429,9 +474,12 @@ impl Condition {
             Self::NotBetween(field, low, high) => Self::NotBetween(change(field), low, high),
             Self::Like(field, value) => Self::Like(change(field), value),
             Self::NotLike(field, value) => Self::NotLike(change(field), value),
+            Self::Contains(field, value) => Self::Contains(change(field), value),
+            Self::NotContains(field, value) => Self::NotContains(change(field), value),
+            Self::Begins(field, value) => Self::Begins(change(field), value),
             Self::IsNull(field) => Self::IsNull(change(field)),
             Self::IsNotNull(field) => Self::IsNotNull(change(field)),
-            Self::Matches(field, value) => Self::Matches(change(field), value),
+            Self::FullText(field, value) => Self::FullText(change(field), value),
             Self::Bound(field, op) => Self::Bound(change(field), op),
             Self::Where(sql) => Self::Where(sql),
             Self::CompareFields(left, op, right) => {
@@ -471,10 +519,13 @@ impl Condition {
             | Self::NotBetween(field, _, _)
             | Self::Like(field, _)
             | Self::NotLike(field, _)
+            | Self::Contains(field, _)
+            | Self::NotContains(field, _)
+            | Self::Begins(field, _)
             | Self::IsNull(field)
             | Self::IsNotNull(field)
             | Self::Bound(field, _)
-            | Self::Matches(field, _) => visit(field),
+            | Self::FullText(field, _) => visit(field),
             Self::CompareFields(left, _, right) => {
                 visit(left);
                 visit(right);
@@ -672,9 +723,9 @@ impl<'a> Writer<'a> {
                 self.push(")");
                 Ok(())
             }
-            Condition::Matches(field, value) => {
+            Condition::FullText(field, value) => {
                 let column = columns(field)?;
-                self.matches(&column, value.clone())
+                self.full_text(&column, value.clone())
             }
             other => self.compare(other, columns, false),
         }
@@ -693,12 +744,6 @@ impl<'a> Writer<'a> {
     /// One field against values. `ignore_case` upper-cases the column when it is text, and
     /// every text value, as Java does.
     fn compare(&mut self, condition: &Condition, columns: &Columns<'_>, ignore_case: bool) -> Result<(), Error> {
-        if let Condition::Like(field, value) | Condition::NotLike(field, value) = condition {
-            let column = columns(field)?;
-            if self.fts_like(&column, value, matches!(condition, Condition::NotLike(..)))? {
-                return Ok(());
-            }
-        }
         let fold = |value: &Value| -> Value {
             match value {
                 Value::String(text) if ignore_case => Value::String(text.to_uppercase()),
@@ -710,6 +755,24 @@ impl<'a> Writer<'a> {
             Condition::NotEquals(field, value) => (field, "<>", vec![fold(value)], Some(" IS NOT NULL")),
             Condition::Like(field, value) => (field, "LIKE", vec![fold(value)], Some(" IS NULL")),
             Condition::NotLike(field, value) => (field, "NOT LIKE", vec![fold(value)], Some(" IS NOT NULL")),
+            Condition::Contains(field, text) => (
+                field,
+                "LIKE",
+                vec![fold(&self.escaped(text, "%", "%"))],
+                Some(" IS NULL"),
+            ),
+            Condition::NotContains(field, text) => (
+                field,
+                "NOT LIKE",
+                vec![fold(&self.escaped(text, "%", "%"))],
+                Some(" IS NOT NULL"),
+            ),
+            Condition::Begins(field, text) => (
+                field,
+                "LIKE",
+                vec![fold(&self.escaped(text, "", "%"))],
+                Some(" IS NULL"),
+            ),
             Condition::Less(field, value) => (field, "<", vec![fold(value)], None),
             Condition::Greater(field, value) => (field, ">", vec![fold(value)], None),
             Condition::LessEqual(field, value) => (field, "<=", vec![fold(value)], None),
@@ -784,7 +847,28 @@ impl<'a> Writer<'a> {
                 }
             }
         }
+        if matches!(
+            condition,
+            Condition::Contains(..) | Condition::NotContains(..) | Condition::Begins(..)
+        ) {
+            self.push(" ESCAPE '");
+            self.push(LIKE_ESCAPE);
+            self.push("'");
+        }
         Ok(())
+    }
+
+    /// The `LIKE` pattern of a `contains` or `begins` text: `before`, the text with each character the database's
+    /// `LIKE` reads specially escaped by [`LIKE_ESCAPE`], and `after`. A null value stays null (`IS NULL`); another
+    /// value is its text.
+    fn escaped(&self, text: &Value, before: &str, after: &str) -> Value {
+        if text.is_null() {
+            return Value::Null;
+        }
+        Value::String(format!(
+            "{before}{}{after}",
+            like_escape(self.dialect, &to_plain_string(text))
+        ))
     }
 
     /// An `Or` of no parts is false.
@@ -822,72 +906,7 @@ impl<'a> Writer<'a> {
         Ok(())
     }
 
-    /// Java's `FtsSql.appendIfRewritten`: a `LIKE` or `NOT LIKE` on a `text-fts` field of a plain entity is a full-text
-    /// search that every word of three or more characters must match, with a `LOWER(column) LIKE` per word so a stemmed
-    /// match alone is not enough. A prefix-only pattern (`foo%`), a pattern with no such word, a pattern that still
-    /// contains a Han character after its wildcards are stripped (Latin mixed in stays too, so the Han is not dropped),
-    /// and a group with no `fts-style` stay SQL `LIKE`; false then, with nothing written. The English stemmer and the
-    /// existing index are left as they are. The predicate is in parentheses, where Java appends the `AND`s bare. Unlike
-    /// Java, a view alias (no `fts` column here) stays `LIKE`, and there is no `FtsSql.disable`: with no `_tsv` column
-    /// the find fails, as the table check logged its DDL failure.
-    fn fts_like(&mut self, column: &Column, value: &Value, not: bool) -> Result<bool, Error> {
-        let (Some(tsv), Value::String(pattern)) = (&column.fts, value) else {
-            return Ok(false);
-        };
-        if fts_prefix_only(pattern) || fts_has_han(pattern) {
-            return Ok(false);
-        }
-        let words = fts_words(pattern);
-        if words.is_empty() {
-            return Ok(false);
-        }
-        let (predicate, query) = match self.dialect.fts_style.as_deref() {
-            Some("postgres-tsvector") => {
-                let config = fts_config(self.dialect)?;
-                (format!("{tsv} @@ plainto_tsquery('{config}', "), words.join(" "))
-            }
-            Some("mysql-fulltext") => {
-                // Letters, digits and underscore only: boolean-mode syntax characters are dropped, not escaped.
-                let plain: Vec<String> = words
-                    .iter()
-                    .map(|word| {
-                        word.chars()
-                            .filter(|ch| ch.is_alphanumeric() || *ch == '_')
-                            .collect::<String>()
-                    })
-                    .filter(|word| word.chars().count() >= 3)
-                    .collect();
-                if plain.is_empty() {
-                    return Ok(false);
-                }
-                let query = plain
-                    .iter()
-                    .map(|word| format!("+{word}"))
-                    .collect::<Vec<_>>()
-                    .join(" ");
-                (format!("MATCH ({}) AGAINST (", column.sql), query)
-            }
-            _ => return Ok(false),
-        };
-        self.push(if not { "NOT (" } else { "(" });
-        self.push(&predicate);
-        self.bind(Value::String(query));
-        self.push(if self.dialect.fts_style.as_deref() == Some("mysql-fulltext") {
-            " IN BOOLEAN MODE)"
-        } else {
-            ")"
-        });
-        for word in &words {
-            self.push(" AND LOWER(");
-            self.push(&column.sql);
-            self.push(") LIKE ");
-            self.bind(Value::String(format!("%{}%", word.to_lowercase())));
-        }
-        self.push(")");
-        Ok(true)
-    }
-
-    fn matches(&mut self, column: &Column, value: Value) -> Result<(), Error> {
+    fn full_text(&mut self, column: &Column, value: Value) -> Result<(), Error> {
         match self.dialect.fts_style.as_deref() {
             Some("postgres-tsvector") => {
                 let config = fts_config(self.dialect)?;
@@ -910,9 +929,9 @@ impl<'a> Writer<'a> {
                 self.push(" IN NATURAL LANGUAGE MODE)");
                 Ok(())
             }
-            Some(style) => Err(Error::new(format!("matches does not support fts-style {style}"))),
+            Some(style) => Err(Error::new(format!("full text does not support fts-style {style}"))),
             None => Err(Error::new(
-                "matches needs fts-style mysql-fulltext or postgres-tsvector",
+                "full text needs fts-style mysql-fulltext or postgres-tsvector",
             )),
         }
     }
@@ -981,38 +1000,32 @@ impl<'a> Writer<'a> {
     }
 }
 
-/// True when `pattern` without its `%` and `_` wildcards still contains a Han character. A mixed pattern stays
-/// SQL `LIKE` as well: rewriting would search only the Latin words and hide rows the `LIKE` would find.
-fn fts_has_han(pattern: &str) -> bool {
-    pattern.chars().filter(|ch| *ch != '%' && *ch != '_').any(is_han)
+/// The most words [`Condition::contains_words`] reads of a search; the rest are left out, which bounds the SQL a long
+/// search writes.
+pub const CONTAINS_WORDS: usize = 10;
+
+/// The escape character of `contains`, `begins` and `not-contains`, written as `ESCAPE '!'`. Not the backslash: MySQL
+/// reads a backslash in a string literal as an escape itself unless `NO_BACKSLASH_ESCAPES` is set, so no one literal
+/// for it suits every database, where `'!'` reads the same in all of them.
+pub(crate) const LIKE_ESCAPE: &str = "!";
+
+/// `text` with each character `LIKE` reads specially escaped by [`LIKE_ESCAPE`]: `%`, `_` and the escape character, and
+/// on SQL Server `[`, which opens a character class there. Oracle and DB2 refuse an escape before any other character,
+/// so nothing else is escaped.
+pub(crate) fn like_escape(dialect: &Dialect, text: &str) -> String {
+    let brackets = is_mssql(dialect);
+    let mut out = String::with_capacity(text.len() + 4);
+    for ch in text.chars() {
+        if matches!(ch, '%' | '_' | '!') || (brackets && ch == '[') {
+            out.push('!');
+        }
+        out.push(ch);
+    }
+    out
 }
 
-/// Unified ideographs, extension A, the compatibility block, and the supplementary-plane extensions. Kana and
-/// hangul are not Han.
-fn is_han(ch: char) -> bool {
-    matches!(
-        u32::from(ch),
-        0x3400..=0x4DBF | 0x4E00..=0x9FFF | 0xF900..=0xFAFF | 0x20000..=0x2EBEF | 0x2F800..=0x2FA1F | 0x30000..=0x3134F
-    )
-}
-
-/// Java's `FtsSql.prefixOnly`: `foo%` with no other wildcard, which stays SQL `LIKE`.
-fn fts_prefix_only(pattern: &str) -> bool {
-    pattern.chars().count() >= 2
-        && !pattern.contains('_')
-        && pattern.ends_with('%')
-        && pattern.find('%') == Some(pattern.len() - 1)
-}
-
-/// Java's `FtsSql.tokens(stripWildcards(pattern))`: the words of the pattern without its wildcards, three or more
-/// characters long.
-fn fts_words(pattern: &str) -> Vec<String> {
-    let stripped: String = pattern.chars().filter(|ch| *ch != '%' && *ch != '_').collect();
-    stripped
-        .split_whitespace()
-        .filter(|word| word.chars().count() >= 3)
-        .map(str::to_string)
-        .collect()
+fn is_mssql(dialect: &Dialect) -> bool {
+    dialect.name == "mssql" || dialect.lb_name.as_deref() == Some("mssql")
 }
 
 pub(crate) fn fts_config(dialect: &Dialect) -> Result<String, Error> {

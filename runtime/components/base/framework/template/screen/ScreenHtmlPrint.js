@@ -370,8 +370,9 @@ a { color: blue; }
             "[" + column.map(columnField).join(",\n") + "]").join(",\n");
         // The page range is read from the context after the list is opened, which sets it.
         const list = attr(node, "list");
-        const range = attr(node, "paginate") !== "false" && /^\w+$/.test(list) ?
-            `() => ({low: ${list}PageRangeLow, high: ${list}PageRangeHigh, count: ${list}Count})` : "null";
+        const paginate = S.attrFlag(node, "paginate", true);
+        const range = paginate !== "false" && /^\w+$/.test(list) ?
+            `() => (${paginate === "true" ? "" : `!${paginate} ? null : `}{low: ${list}PageRangeLow, high: ${list}PageRangeHigh, count: ${list}Count})` : "null";
         return js`
             $formList(${jsString(attr(node, "name"))}, ${range}, [
                 ${columns}

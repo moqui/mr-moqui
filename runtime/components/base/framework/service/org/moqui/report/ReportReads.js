@@ -37,6 +37,9 @@ const OPERATORS = [
     "not-between",
     "like",
     "not-like",
+    "contains",
+    "not-contains",
+    "begins",
     "is-null",
     "is-not-null"
 ]

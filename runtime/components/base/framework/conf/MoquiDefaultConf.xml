@@ -913,11 +913,11 @@
                 <rate-limit name="git-anonymous" anonymous="true" requests="120" seconds="60" burst="240"
                         path="/git/**,/**/info/refs,/**/git-upload-pack,/**/git-receive-pack,/**/*.git/info/lfs/**"/>
 
-                <ban name="auth-failure" events="auth-failure" threshold="20" seconds="600" duration="900"/>
+                <ban name="auth-failure" events="auth-failure" threshold="20" window-seconds="600" duration-seconds="900"/>
                 <!-- a well-formed CI token that is not known (runners share addresses, so more are allowed than of
                     auth-failure; a token of a job that ended is no failure) -->
-                <ban name="ci-token-failure" events="ci-token-failure" threshold="100" seconds="600" duration="900"/>
-                <ban name="abuse" events="rate-limited,denied" threshold="300" seconds="60" duration="300"/>
+                <ban name="ci-token-failure" events="ci-token-failure" threshold="100" window-seconds="600" duration-seconds="900"/>
+                <ban name="abuse" events="rate-limited,denied" threshold="300" window-seconds="60" duration-seconds="300"/>
 
                 <!-- a rule with a name merges by it, so a component can change it or turn it off with enabled="false" -->
                 <client-rule name="loopback" action="exempt" cidr="127.0.0.0/8,::1"/>
@@ -1246,16 +1246,16 @@
         <user-facts service="mycomponent.MyServices.get#AgentUserFacts"/> -->
         <!-- The A2A server (docs/ai/A2A.md): public-url is its address in the agent card, with agent-name,
             agent-description and agent-version; security oidc-issuer and oidc-audience: the OIDC tokens it takes. -->
-        <a2a enabled="false" public-url="" default-agent="assist" blocking-wait="120"
+        <a2a enabled="false" public-url="" default-agent="assist" blocking-wait-seconds="120"
                 max-part-bytes="65536" max-parts="32" trust-forwarded-headers="false" allow-origins="" agent-name="Moqui"
                 agent-description="The agents of this Moqui server: they work its screens and data for you"
                 agent-version="1.0.0">
-            <push allow-http="false" allow-hosts="" timeout="15" max-attempts="6"/>
+            <push allow-http="false" allow-hosts="" timeout-seconds="15" max-attempts="6"/>
             <security api-key="true" bearer="true" oidc-issuer="" oidc-audience=""/>
         </a2a>
         <!-- The MCP server (docs/ai/MCP.md): agent names the AgentDefinition whose tool policy and role group bound its
             tools; request-state-key (standard base64, 32 bytes or more) signs the requestState of a write waiting for
-            its approval, else a key derived from the session cookie key (webapp session-config cookie-key) does; approval-wait is the seconds a retry waits
+            its approval, else a key derived from the session cookie key (webapp session-config cookie-key) does; approval-wait-seconds is how long a retry waits
             for the owner's decision. oauth-enabled serves OAuth 2.1 for it (docs/ai/MCP.md "OAuth"): the metadata
             documents, client registration, the consent page and the token endpoint; an access token lasts
             oauth-access-minutes, a grant's refresh tokens oauth-refresh-days from its consent, a code oauth-code-seconds;
@@ -1266,19 +1266,19 @@
             turn-minutes and turn-replies bound a remote chat member's turn (docs/ai/Assist.md "Remote members"): how long
             after the message that woke it the member may reply and ask for approvals in its room, and how many replies
             (chat_reply) it may post in it. -->
-        <mcp server-enabled="false" protocol-version="2026-07-28" tools-ttl-ms="300000" call-timeout="60"
+        <mcp server-enabled="false" protocol-version="2026-07-28" tools-ttl-ms="300000" call-timeout-seconds="60"
                 client-enabled="true" max-result-bytes="1000000" agent="mcp" public-url=""
-                trust-forwarded-headers="false" request-state-key="" approval-wait="20"
+                trust-forwarded-headers="false" request-state-key="" approval-wait-seconds="20"
                 max-direct-tools="40" oauth-enabled="false" oauth-access-minutes="60" oauth-refresh-days="30"
                 oauth-code-seconds="60" oauth-registration="open" oauth-redirect-hosts="claude.ai" turn-minutes="30"
                 turn-replies="3"/>
         <!-- the OpenAI-compatible gateway at /llm/v1 (docs/ai/Gateway.md): each alias names a model or a feature; callers
             use a login key or app password that an LlmApiClient with the gateway scope names
-        <gateway enabled="true" require-client="true" timeout="300">
+        <gateway enabled="true" require-client="true" timeout-seconds="300">
             <alias name="fast" model="local-qwen"/>
             <alias name="default" feature="assist"/>
         </gateway> -->
-        <gateway enabled="false" require-client="true" timeout="300"/>
+        <gateway enabled="false" require-client="true" timeout-seconds="300"/>
         <!-- The Assist drawer's composer extras and memory (docs/ai/Assist.md "The calls of 13.14"): the files a message may
             carry, the audio of a dictation (through a model bound to the transcribe feature), the browser's speech API
             when no model is bound (off: it sends the audio to the browser's vendor), the longest inline text action, and
@@ -2192,7 +2192,7 @@
             in bytes -->
         <dictionary-type type="text-long" java-type="String" default-sql-type="VARCHAR(4095)"/>
         <dictionary-type type="text-very-long" java-type="String" default-sql-type="CLOB"/>
-        <!-- text-fts is a string column whose LIKE / NOT LIKE use the database fts-style. Storage matches text-very-long per database. -->
+        <!-- text-fts is a string column with the full-text index of the database fts-style; its LIKE is SQL LIKE. Storage matches text-very-long per database. -->
         <dictionary-type type="text-fts" java-type="String" default-sql-type="CLOB"/>
 
         <dictionary-type type="binary-very-long" java-type="Blob" default-sql-type="BLOB"/>
@@ -2251,7 +2251,7 @@
 
         NOTE: for MS SQL Server 2012 and later can use offset-style=fetch for better performance and consistent behavior
         -->
-        <database name="mssql" fts-style="mssql-contains" fts-config="english" join-style="ansi" default-isolation-level="ReadCommitted" offset-style="fetch" from-lateral-style="apply"
+        <database name="mssql" fts-style="none" join-style="ansi" default-isolation-level="ReadCommitted" offset-style="fetch" from-lateral-style="apply"
                 default-test-query="SELECT 1" default-jdbc-driver="com.microsoft.sqlserver.jdbc.SQLServerDriver"
                 default-xa-ds-class="com.microsoft.sqlserver.jdbc.SQLServerXADataSource"
                 default-startup-add-missing="true" default-runtime-add-missing="false" never-nulls="true">
@@ -2377,7 +2377,7 @@
             <inline-jdbc jdbc-uri="jdbc:oracle:thin:@127.0.0.1:1521:moqui" jdbc-username="moqui" jdbc-password="moqui"/>
         </datasource>
         -->
-        <database name="oracle" fts-style="oracle-text" fts-config="english" add-unique-as="true" join-style="ansi" from-lateral-style="apply" default-isolation-level="ReadCommitted"
+        <database name="oracle" fts-style="none" add-unique-as="true" join-style="ansi" from-lateral-style="apply" default-isolation-level="ReadCommitted"
                 default-test-query="SELECT 1 FROM DUAL" default-jdbc-driver="oracle.jdbc.driver.OracleDriver"
                 default-xa-ds-class="oracle.jdbc.xa.client.OracleXADataSource"
                 default-startup-add-missing="true" default-runtime-add-missing="false">

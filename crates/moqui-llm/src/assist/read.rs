@@ -28,7 +28,7 @@ use crate::run::{self, quietly, AgentDef, RunRow, RunState};
 use crate::skills::Skill;
 use crate::tools::PauseKind;
 use crate::{int_of, millis_of, text_of};
-use moqui_core::entity::{EntityFacade, EntityValue};
+use moqui_core::entity::{EntityFacade, EntityFind, EntityValue};
 
 const AGENT: &str = "moqui.agent.AgentDefinition";
 const APPROVAL: &str = "moqui.agent.AgentApproval";
@@ -405,11 +405,7 @@ pub(super) fn conversations(caller: &Caller, params: &Params) -> Answer {
         find = find.eq("agentId", Value::string(agent_id));
     }
     if let Some(search) = params.text("search") {
-        let pattern = format!("%{}%", search.replace(['%', '_'], " ").trim());
-        find = find.condition(Condition::or(vec![
-            Condition::ignore_case(Condition::like("title", Value::string(&pattern))),
-            Condition::ignore_case(Condition::like("searchText", Value::string(&pattern))),
-        ]));
+        find = search_words(find, &search);
     }
     let rows = quietly(|| {
         find.order_by("lastMessageDate", true)
@@ -444,6 +440,15 @@ pub(super) fn conversations(caller: &Caller, params: &Params) -> Answer {
         })
         .collect();
     Ok(json!({"conversations": list, "pageIndex": page_index, "pageSize": page_size, "hasMore": has_more}))
+}
+
+/// The drawer's search: every word of it in the title or the user's text, each ignoring case and taken as typed (a `%`
+/// or `_` is that character), as `makeContains` searches.
+fn search_words(find: EntityFind, search: &str) -> EntityFind {
+    match Condition::contains_words(&["title", "searchText"], search) {
+        Some(words) => find.condition(words),
+        None => find,
+    }
 }
 
 /// A run as the drawer shows it; the cost only for an admin.

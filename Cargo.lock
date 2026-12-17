@@ -5485,6 +5485,7 @@ dependencies = [
  "pbkdf2 0.13.0",
  "prost",
  "pulldown-cmark",
+ "quick-xml",
  "quickjs-oxide",
  "rcgen",
  "regex",

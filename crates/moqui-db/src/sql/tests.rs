@@ -375,12 +375,12 @@ fn insert_if_missing_does_nothing_on_a_primary_key_conflict() {
 }
 
 #[test]
-fn matches_uses_the_profile_fts_style() {
+fn full_text_uses_the_profile_fts_style() {
     let (model, dialects) = framework();
     let fts = model.entity("moqui.test.TestFts").unwrap();
     let postgres = dialects.get("postgres").unwrap();
     let mysql = dialects.get("mysql").unwrap();
-    let condition = Condition::matches("body", Value::string("warehouse"));
+    let condition = Condition::full_text("body", Value::string("warehouse"));
 
     let pg = checked(select(fts, postgres, &[], Some(&condition), &[], LimitOffset::default()).unwrap());
     // The `text-fts` field searches its generated column, which has the GIN index.
@@ -411,76 +411,123 @@ fn matches_uses_the_profile_fts_style() {
     );
 }
 
-/// P3-20, Java's `FtsSql`: a `LIKE` on a `text-fts` field is the full-text predicate and a `LOWER(col) LIKE` per word of
-/// three or more characters; a prefix-only pattern, one with no such word, one that still contains a Han character
-/// after its wildcards are stripped (Latin mixed in stays `LIKE` too), a field that is not `text-fts`, and a profile
-/// with no `fts-style` stay SQL `LIKE`.
+/// Big-Reviews1 4.2: `like` is SQL `LIKE` with the pattern as given, on a `text-fts` field too, on every database:
+/// no full-text predicate, no words dropped, nothing stripped from the pattern, and no `ESCAPE`.
 #[test]
-fn like_on_a_text_fts_field_is_a_full_text_search() {
+fn like_is_sql_like_on_a_text_fts_field() {
     let (model, dialects) = framework();
     let fts = model.entity("moqui.test.TestFts").unwrap();
-    let postgres = dialects.get("postgres").unwrap();
-    let mysql = dialects.get("mysql").unwrap();
-    let render = |dialect, condition: &Condition| {
-        select(fts, dialect, &[], Some(condition), &[], LimitOffset::default()).unwrap()
-    };
+    for name in ["postgres", "mysql", "sqlite"] {
+        let dialect = dialects.get(name).unwrap();
+        for pattern in ["%Big Warehouse%", "%an%", "ware%", "%合同管理%", "%50!%"] {
+            for condition in [
+                Condition::like("body", Value::string(pattern)),
+                Condition::not_like("body", Value::string(pattern)),
+            ] {
+                let rendered =
+                    checked(select(fts, dialect, &[], Some(&condition), &[], LimitOffset::default()).unwrap());
+                let sql = unquote(&rendered.sql);
+                let operator = if matches!(condition, Condition::NotLike(..)) {
+                    "body NOT LIKE ?"
+                } else {
+                    "body LIKE ?"
+                };
+                assert!(
+                    sql.ends_with(&format!("WHERE {operator}")),
+                    "{name} {pattern}: {}",
+                    rendered.sql
+                );
+                assert_eq!(rendered.params, vec![Value::string(pattern)], "{name}");
+            }
+        }
+    }
+}
 
-    let like = Condition::like("body", Value::string("%Big Warehouse%"));
-    let pg = render(postgres, &like);
-    assert!(
-        pg.sql.contains(
-            "(\"body_tsv\" @@ plainto_tsquery('english', ?) AND LOWER(\"body\") LIKE ? AND LOWER(\"body\") LIKE ?)"
-        ),
-        "{}",
-        pg.sql
-    );
-    assert_eq!(
-        pg.params,
-        vec![
-            Value::string("Big Warehouse"),
-            Value::string("%big%"),
-            Value::string("%warehouse%")
-        ]
-    );
-    let not = render(postgres, &Condition::not_like("body", Value::string("%warehouse%")));
-    assert!(
-        not.sql
-            .contains("NOT (\"body_tsv\" @@ plainto_tsquery('english', ?) AND LOWER(\"body\") LIKE ?)"),
-        "{}",
-        not.sql
-    );
+/// Big-Reviews1 4.2: `contains`, `not-contains` and `begins` escape the text's `%`, `_` and escape character (and `[`
+/// on SQL Server) and write `ESCAPE '!'`, the one literal every database reads the same; Han text, and the other
+/// characters, are as given. A null text is `IS NULL` or `IS NOT NULL`, as `like`'s.
+#[test]
+fn contains_and_begins_escape_the_text_and_write_escape_for_each_database() {
+    let (_, dialects) = framework();
+    assert!(dialects.len() >= 8, "every database profile of the conf");
+    let text = Value::string("50%_a!b [x] 合同");
+    for (name, dialect) in dialects.iter() {
+        let render = |condition: Condition| checked(render_condition(&condition, dialect).unwrap());
+        let brackets = if name == "mssql" { "![x]" } else { "[x]" };
+        let escaped = format!("50!%!_a!!b {brackets} 合同");
 
-    let my = render(mysql, &Condition::like("body", Value::string("%ware-house +big%")));
-    assert!(
-        my.sql
-            .contains("(MATCH (`body`) AGAINST (? IN BOOLEAN MODE) AND LOWER(`body`) LIKE ? AND LOWER(`body`) LIKE ?)"),
-        "{}",
-        my.sql
-    );
-    assert_eq!(my.params[0], Value::string("+warehouse +big"));
+        let contains = render(Condition::contains("name", text.clone()));
+        assert_eq!(unquote(&contains.sql), "name LIKE ? ESCAPE '!'", "{name}");
+        assert_eq!(contains.params, vec![Value::string(format!("%{escaped}%"))], "{name}");
 
-    for (dialect, pattern) in [
-        (postgres, "ware%"),
-        (postgres, "%an%"),
-        (postgres, "%合同管理%"),
-        (postgres, "%合同 management%"),
-        (mysql, "%%"),
-        (mysql, "%合同管理%"),
-        (mysql, "%合同 management%"),
-    ] {
-        let plain = render(dialect, &Condition::like("body", Value::string(pattern)));
-        assert!(
-            plain.sql.contains("LIKE ?") && !plain.sql.contains("tsquery") && !plain.sql.contains("MATCH"),
-            "{pattern}: {}",
-            plain.sql
+        let not = render(Condition::not_contains("name", text.clone()));
+        assert_eq!(unquote(&not.sql), "name NOT LIKE ? ESCAPE '!'", "{name}");
+        assert_eq!(not.params, vec![Value::string(format!("%{escaped}%"))], "{name}");
+
+        let begins = render(Condition::begins("name", text.clone()));
+        assert_eq!(unquote(&begins.sql), "name LIKE ? ESCAPE '!'", "{name}");
+        assert_eq!(begins.params, vec![Value::string(format!("{escaped}%"))], "{name}");
+
+        let ignore = render(Condition::ignore_case(Condition::contains(
+            "name",
+            Value::string("50% off"),
+        )));
+        assert_eq!(unquote(&ignore.sql), "UPPER(name) LIKE UPPER(?) ESCAPE '!'", "{name}");
+        assert_eq!(ignore.params, vec![Value::string("%50!% OFF%")], "{name}");
+
+        assert_eq!(
+            unquote(&render(Condition::contains("name", Value::Null)).sql),
+            "name IS NULL"
+        );
+        assert_eq!(
+            unquote(&render(Condition::begins("name", Value::Null)).sql),
+            "name IS NULL"
+        );
+        assert_eq!(
+            unquote(&render(Condition::not_contains("name", Value::Null)).sql),
+            "name IS NOT NULL"
         );
     }
-    let note = render(postgres, &Condition::like("note", Value::string("%warehouse%")));
-    assert!(!note.sql.contains("tsquery"), "{}", note.sql);
-    let mut no_style = postgres.clone();
-    no_style.fts_style = None;
-    let off = render(&no_style, &like);
-    assert!(!off.sql.contains("tsquery"), "{}", off.sql);
+    // The operator names, as an `econdition` or a view's condition gives them.
+    let postgres = dialects.get("postgres").unwrap();
+    for (operator, sql, param) in [
+        ("contains", "name LIKE ? ESCAPE '!'", "%a!_b%"),
+        ("not-contains", "name NOT LIKE ? ESCAPE '!'", "%a!_b%"),
+        ("begins", "name LIKE ? ESCAPE '!'", "a!_b%"),
+    ] {
+        let condition = super::comparison("name", operator, Value::string("a_b")).unwrap();
+        let rendered = checked(render_condition(&condition, postgres).unwrap());
+        assert_eq!(
+            (unquote(&rendered.sql).as_str(), rendered.params),
+            (sql, vec![Value::string(param)])
+        );
+    }
+}
+
+/// Big-Reviews1 4.2 (C-7), `makeContains`: every word in one of the fields, each ignoring case and escaped; the first
+/// ten words only; nothing for no word or no field.
+#[test]
+fn contains_words_needs_every_word_in_one_of_the_fields() {
+    let (_, dialects) = framework();
+    let postgres = dialects.get("postgres").unwrap();
+    let condition = Condition::contains_words(&["title", "body"], "  50% \tA_b ").unwrap();
+    let rendered = checked(render_condition(&condition, postgres).unwrap());
+    assert_eq!(
+        unquote(&rendered.sql),
+        "((UPPER(title) LIKE UPPER(?) ESCAPE '!' OR UPPER(body) LIKE UPPER(?) ESCAPE '!') AND \
+         (UPPER(title) LIKE UPPER(?) ESCAPE '!' OR UPPER(body) LIKE UPPER(?) ESCAPE '!'))"
+    );
+    assert_eq!(
+        rendered.params,
+        ["%50!%%", "%50!%%", "%A!_B%", "%A!_B%"].map(Value::string).to_vec()
+    );
+    let many = (0..12).map(|n| format!("w{n}")).collect::<Vec<_>>().join(" ");
+    let Some(Condition::And(words)) = Condition::contains_words(&["title"], &many) else {
+        panic!("an and of the words");
+    };
+    assert_eq!(words.len(), super::CONTAINS_WORDS);
+    assert_eq!(Condition::contains_words(&["title"], " \t "), None);
+    assert_eq!(Condition::contains_words::<&str>(&[], "word"), None);
 }
 
 #[test]

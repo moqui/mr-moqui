@@ -1485,18 +1485,30 @@ pub mod sts {
         }))
     }
 
+    /// The client every policy fetch shares, so its connections and TLS setup are reused. The policy host is the
+    /// recipient domain's to name, so only a public address is fetched from (SEC-MAIL-66): its resolver gives only
+    /// public addresses, and it follows no redirect and uses no proxy named in the environment, which would resolve
+    /// the name past the resolver. Each of these is the client's, not the call's, so one client keeps them all.
+    fn client() -> Result<&'static reqwest::blocking::Client, String> {
+        static CLIENT: std::sync::OnceLock<Result<reqwest::blocking::Client, String>> = std::sync::OnceLock::new();
+        CLIENT
+            .get_or_init(|| {
+                reqwest::blocking::Client::builder()
+                    .timeout(Duration::from_secs(30))
+                    .redirect(reqwest::redirect::Policy::none())
+                    .no_proxy()
+                    .dns_resolver(std::sync::Arc::new(moqui_lib::http::PublicOnly))
+                    .build()
+                    .map_err(|err| err.to_string())
+            })
+            .as_ref()
+            .map_err(Clone::clone)
+    }
+
     /// The policy file of `domain`.
     fn fetch(domain: &str) -> Result<String, String> {
         let url = format!("https://mta-sts.{domain}/.well-known/mta-sts.txt");
-        // the policy host is the recipient domain's to name: only a public address is fetched from (SEC-MAIL-66)
-        let client = reqwest::blocking::Client::builder()
-            .timeout(Duration::from_secs(30))
-            .redirect(reqwest::redirect::Policy::none())
-            .no_proxy()
-            .dns_resolver(std::sync::Arc::new(moqui_lib::http::PublicOnly))
-            .build()
-            .map_err(|err| err.to_string())?;
-        let response = client.get(&url).send().map_err(|err| format!("{url}: {err}"))?;
+        let response = client()?.get(&url).send().map_err(|err| format!("{url}: {err}"))?;
         if !response.status().is_success() {
             return Err(format!("{url}: {}", response.status()));
         }

@@ -56,7 +56,7 @@ pub(super) fn bed_with(extra: &str, conf: &str) -> Bed {
 /// asynchronously (a code mailed for a re-authentication).
 pub(super) fn bed_with_pools(extra: &str, conf: &str, pools: moqui_core::service::ServicePools) -> Bed {
     let conf = format!(
-        r#"<moqui-conf><llm-facade><mcp server-enabled="true" request-state-key="{KEY}" approval-wait="1"
+        r#"<moqui-conf><llm-facade><mcp server-enabled="true" request-state-key="{KEY}" approval-wait-seconds="1"
             tools-ttl-ms="120000" {extra}/></llm-facade>{conf}</moqui-conf>"#
     );
     let ctx = ExecutionContextFactory::test_context_in(&conf, pools, moqui_core::context::framework_dir());

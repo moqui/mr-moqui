@@ -437,8 +437,10 @@ impl TransitionDef {
         if let Some(call) = node.first_named("service-call") {
             has_actions = true;
             let call = call.deep_copy();
+            // an async call gives no results, so it has no out-map to default (an out-map on one is refused)
+            let async_call = call.has_attribute("async") && !call.attribute_is("async", "false");
             for (key, value) in [("in-map", "true"), ("out-map", "context")] {
-                if call.attribute(key).is_none_or(|text| text.is_empty()) {
+                if (key != "out-map" || !async_call) && call.attribute(key).is_none_or(|text| text.is_empty()) {
                     call.set_attribute(key, value);
                 }
             }

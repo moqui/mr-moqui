@@ -17,7 +17,7 @@
     "use strict";
 
     const moqui = root.moqui;
-    const L = (text) => (moqui.l10n && moqui.l10n.localize ? moqui.l10n.localize(text) : text);
+    const L = (text) => moqui.t(text);
     const qz = root.qz;
     if (!qz || !moqui || !moqui.qvt) {
         console.info("Not creating the QZ component, qz: " + qz + ", moqui: " + moqui);

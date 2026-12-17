@@ -508,7 +508,7 @@ impl Failure {
 pub(crate) type Wrap = Box<dyn Fn(Result<Json, Failure>) -> Reply + Send>;
 
 /// The answer to a non-streaming send: `{task}` now when the caller asked for it at once or the task waits for no one
-/// here, else after the task ends or pauses, up to `a2a blocking-wait`, waited for on a thread of its own.
+/// here, else after the task ends or pauses, up to `a2a@blocking-wait-seconds`, waited for on a thread of its own.
 pub(crate) fn send_answer(
     factory: &Arc<ExecutionContextFactory>,
     caller: &Caller,

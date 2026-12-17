@@ -2733,13 +2733,16 @@ fn write_condition(condition: &Condition, out: &mut String) {
         Condition::GreaterEqual(field, value) => write_cmp("ge", field, std::slice::from_ref(value), out),
         Condition::Like(field, value) => write_cmp("like", field, std::slice::from_ref(value), out),
         Condition::NotLike(field, value) => write_cmp("nlike", field, std::slice::from_ref(value), out),
+        Condition::Contains(field, value) => write_cmp("contains", field, std::slice::from_ref(value), out),
+        Condition::NotContains(field, value) => write_cmp("ncontains", field, std::slice::from_ref(value), out),
+        Condition::Begins(field, value) => write_cmp("begins", field, std::slice::from_ref(value), out),
         Condition::Between(field, low, high) => write_cmp("between", field, &[low.clone(), high.clone()], out),
         Condition::NotBetween(field, low, high) => write_cmp("nbetween", field, &[low.clone(), high.clone()], out),
         Condition::In(field, values) => write_cmp("in", field, values, out),
         Condition::NotIn(field, values) => write_cmp("nin", field, values, out),
         Condition::IsNull(field) => write_cmp("null", field, &[], out),
         Condition::IsNotNull(field) => write_cmp("nnull", field, &[], out),
-        Condition::Matches(field, value) => write_cmp("match", field, std::slice::from_ref(value), out),
+        Condition::FullText(field, value) => write_cmp("match", field, std::slice::from_ref(value), out),
         Condition::CompareFields(left, op, right) => {
             out.push_str("cmpf(");
             write_field(left, out);
@@ -3060,10 +3063,19 @@ fn eval_condition(condition: &Condition, fields: &FieldMap) -> bool {
             !got.is_null() && !same_value(&got, expected)
         }
         // A null value is IS NULL and IS NOT NULL in the SQL, as Java writes it.
-        Condition::Like(field, pattern) | Condition::Between(field, pattern, _) if pattern.is_null() => {
+        Condition::Like(field, pattern)
+        | Condition::Contains(field, pattern)
+        | Condition::Begins(field, pattern)
+        | Condition::Between(field, pattern, _)
+            if pattern.is_null() =>
+        {
             field_value(fields, &field.name).is_null()
         }
-        Condition::NotLike(field, pattern) | Condition::NotBetween(field, pattern, _) if pattern.is_null() => {
+        Condition::NotLike(field, pattern)
+        | Condition::NotContains(field, pattern)
+        | Condition::NotBetween(field, pattern, _)
+            if pattern.is_null() =>
+        {
             !field_value(fields, &field.name).is_null()
         }
         Condition::Less(field, expected) => {
@@ -3108,12 +3120,22 @@ fn eval_condition(condition: &Condition, fields: &FieldMap) -> bool {
         Condition::Bound(..) => false,
         Condition::Like(field, pattern) => compare_like(&field_value(fields, &field.name), pattern),
         Condition::NotLike(field, pattern) => !compare_like(&field_value(fields, &field.name), pattern),
+        // As the SQL reads them: the text taken literally, and a null field matches neither.
+        Condition::Contains(field, text) => {
+            text_of(&field_value(fields, &field.name)).is_some_and(|got| got.contains(&to_plain_string(text)))
+        }
+        Condition::NotContains(field, text) => {
+            text_of(&field_value(fields, &field.name)).is_some_and(|got| !got.contains(&to_plain_string(text)))
+        }
+        Condition::Begins(field, text) => {
+            text_of(&field_value(fields, &field.name)).is_some_and(|got| got.starts_with(&to_plain_string(text)))
+        }
         Condition::IsNull(field) => field_value(fields, &field.name).is_null(),
         Condition::IsNotNull(field) => !field_value(fields, &field.name).is_null(),
         Condition::And(list) => list.iter().all(|child| eval_condition(child, fields)),
         Condition::Or(list) => list.iter().any(|child| eval_condition(child, fields)),
         Condition::Not(inner) => !eval_condition(inner, fields),
-        Condition::Matches(_, _) => false,
+        Condition::FullText(_, _) => false,
         // As Java's `WhereCondition.mapMatches`: raw SQL cannot be checked here, so the row stays.
         Condition::Where(_) => true,
         Condition::CompareFields(left, op, right) => {
@@ -3155,6 +3177,9 @@ fn upper_values(condition: Condition) -> Condition {
         Condition::GreaterEqual(field, value) => Condition::GreaterEqual(field, upper(value)),
         Condition::Like(field, value) => Condition::Like(field, upper(value)),
         Condition::NotLike(field, value) => Condition::NotLike(field, upper(value)),
+        Condition::Contains(field, value) => Condition::Contains(field, upper(value)),
+        Condition::NotContains(field, value) => Condition::NotContains(field, upper(value)),
+        Condition::Begins(field, value) => Condition::Begins(field, upper(value)),
         Condition::In(field, values) => Condition::In(field, values.into_iter().map(upper).collect()),
         Condition::NotIn(field, values) => Condition::NotIn(field, values.into_iter().map(upper).collect()),
         Condition::Between(field, low, high) => Condition::Between(field, upper(low), upper(high)),
@@ -3165,6 +3190,11 @@ fn upper_values(condition: Condition) -> Condition {
 
 fn field_value(fields: &FieldMap, name: &str) -> Value {
     fields.get(name).cloned().unwrap_or(Value::Null)
+}
+
+/// A row's value as text, `None` when it is null.
+fn text_of(value: &Value) -> Option<String> {
+    (!value.is_null()).then(|| to_plain_string(value))
 }
 
 /// Whether a row's value equals a condition's as the database would compare them: the same value, or of other types

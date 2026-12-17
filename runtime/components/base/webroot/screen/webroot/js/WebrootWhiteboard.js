@@ -155,7 +155,7 @@
             }
         },
         methods: {
-            t(text) { return moqui.l10n ? moqui.l10n.localize(text) : text; },
+            t(text) { return moqui.t(text); },
             report(err) { this.error = String(err.message || err); this.$emit("error", this.error); },
             initial() {
                 return (typeof this.scene === "string" ? JSON.parse(this.scene) : this.scene) || { elements: [], appState: {}, files: {} };

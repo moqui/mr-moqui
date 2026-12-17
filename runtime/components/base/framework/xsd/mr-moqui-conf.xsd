@@ -750,11 +750,12 @@ along with this software (see the LICENSE.md file). If not, see
                             executionContextFactory, and maxIdleTimeout (set to value of @timeout).</xs:documentation></xs:annotation></xs:attribute>
                         <xs:attribute name="timeout" type="xs:integer"><xs:annotation><xs:documentation>
                             Milliseconds with nothing from the client before the socket closes.</xs:documentation></xs:annotation></xs:attribute>
-                        <xs:attribute name="enabled" type="endpoint-enabled" default="true"><xs:annotation><xs:documentation>
+                        <xs:attribute name="enabled" type="switch" default="true"><xs:annotation><xs:documentation>
                             true, false, or dev: on only on a dev instance (the default of /agentws, plans/agent-code/14-Security.md
-                            section 1). Any other value is logged as an error and the endpoint is off. Read on each request, so
-                            it switches while the server runs: off, the path answers as one the server does not know (404) and
-                            its open sockets end at once (plans/archive/Runtime-Config.md 3.8).</xs:documentation></xs:annotation></xs:attribute>
+                            section 1); empty is the endpoint's own default. Any other value is logged as an error and
+                            the endpoint is off. Read on each request, so it switches while the server runs: off, the path
+                            answers as one the server does not know (404) and its open sockets end at once
+                            (plans/archive/Runtime-Config.md 3.8).</xs:documentation></xs:annotation></xs:attribute>
                     </xs:complexType>
                 </xs:element>
                 <xs:element minOccurs="0" maxOccurs="unbounded" name="response-header"><xs:complexType>
@@ -806,7 +807,8 @@ along with this software (see the LICENSE.md file). If not, see
                 screen/transition requests in a session after the first.</xs:documentation></xs:annotation></xs:attribute>
             <!-- Needed? Not yet implemented: <xs:attribute name="cookie-domain" type="xs:string"/> -->
             <xs:attribute name="websocket-timeout" type="xs:integer"><xs:annotation><xs:documentation>
-                The default WebSocket session max idle timeout for the whole server.</xs:documentation></xs:annotation></xs:attribute>
+                Java: the default WebSocket session max idle timeout for the whole server, in milliseconds. Not read by
+                this server: each endpoint's timeout is.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="upload-executable-allow" type="boolean-expandable" default="false"/>
             <xs:attribute name="client-ip-header" type="xs:string"><xs:annotation><xs:documentation>
                 Set this if there is a reverse proxy in front of the Moqui server.
@@ -1025,8 +1027,8 @@ along with this software (see the LICENSE.md file). If not, see
                     <xs:attribute name="enabled" type="xs:string" default="true"/>
                 </xs:complexType></xs:element>
                 <xs:element minOccurs="0" maxOccurs="unbounded" name="ban"><xs:complexType>
-                    <xs:annotation><xs:documentation>Per client: threshold of events within seconds bans the client for
-                        duration seconds. A banned client's connections are closed and its requests answered 403. Merged
+                    <xs:annotation><xs:documentation>Per client: threshold of events within window-seconds bans the
+                        client for duration-seconds. A banned client's connections are closed and its requests answered 403. Merged
                         by name. The events of every host count. A ban started on one server is told to the other members
                         of its cluster and to the edge node it is paired with, which ban the client too; one
                         a paired node tells an edge node holds there for that node's hosts only (plans/archive/Edge-Node2.md
@@ -1037,8 +1039,10 @@ along with this software (see the LICENSE.md file). If not, see
                         or login key, git), rate-limited (a 429), denied (a rule refused the request), ci-token-failure
                         (a well-formed CI job, runner or pool token that was not known).</xs:documentation></xs:annotation></xs:attribute>
                     <xs:attribute name="threshold" type="xs:string"/>
-                    <xs:attribute name="seconds" type="xs:string"/>
-                    <xs:attribute name="duration" type="xs:string"/>
+                    <xs:attribute name="window-seconds" type="xs:string"><xs:annotation><xs:documentation>
+                        Seconds the threshold's events are counted over (was seconds).</xs:documentation></xs:annotation></xs:attribute>
+                    <xs:attribute name="duration-seconds" type="xs:string"><xs:annotation><xs:documentation>
+                        Seconds a ban lasts (was duration).</xs:documentation></xs:annotation></xs:attribute>
                     <xs:attribute name="enabled" type="xs:string" default="true"/>
                 </xs:complexType></xs:element>
                 <xs:element minOccurs="0" maxOccurs="unbounded" name="client-rule"><xs:complexType>
@@ -1739,7 +1743,9 @@ along with this software (see the LICENSE.md file). If not, see
                     Authorization, or x-api-key for anthropic-messages</xs:documentation></xs:annotation></xs:attribute>
                 <xs:attribute name="auth-scheme" type="xs:string"><xs:annotation><xs:documentation>The prefix of the key,
                     Bearer by default; none for anthropic-messages</xs:documentation></xs:annotation></xs:attribute>
-                <xs:attribute name="connect-timeout" type="xs:string" default="10"/>
+                <xs:attribute name="connect-timeout-seconds" type="xs:string" default="10"><xs:annotation><xs:documentation>
+                    Seconds a connection may take to open (was connect-timeout). Not applied yet: a call's connection
+                    opens within the call's own time.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="idle-timeout" type="xs:string" default="120"><xs:annotation><xs:documentation>
                     Seconds without a byte of the response before the call fails as retryable.</xs:documentation></xs:annotation></xs:attribute>
                 <xs:attribute name="max-concurrent" type="xs:string"/>
@@ -1949,7 +1955,8 @@ along with this software (see the LICENSE.md file). If not, see
                     <xs:element name="push" minOccurs="0"><xs:complexType>
                         <xs:attribute name="allow-http" type="boolean-expandable" default="false"/>
                         <xs:attribute name="allow-hosts" type="xs:string"/>
-                        <xs:attribute name="timeout" type="xs:string" default="15"/>
+                        <xs:attribute name="timeout-seconds" type="xs:string" default="15"><xs:annotation><xs:documentation>
+                            Seconds one push notification's request may take (was timeout).</xs:documentation></xs:annotation></xs:attribute>
                         <xs:attribute name="max-attempts" type="xs:string" default="6"/>
                     </xs:complexType></xs:element>
                     <xs:element name="security" minOccurs="0"><xs:complexType>
@@ -1965,7 +1972,8 @@ along with this software (see the LICENSE.md file). If not, see
                     llm-facade's own enabled is read once.</xs:documentation></xs:annotation></xs:attribute>
                 <xs:attribute name="public-url" type="xs:string"/>
                 <xs:attribute name="default-agent" type="xs:string" default="assist"/>
-                <xs:attribute name="blocking-wait" type="xs:string" default="120"/>
+                <xs:attribute name="blocking-wait-seconds" type="xs:string" default="120"><xs:annotation><xs:documentation>
+                    Seconds a blocking SendMessage waits for its task to end or pause (was blocking-wait).</xs:documentation></xs:annotation></xs:attribute>
                 <xs:attribute name="max-part-bytes" type="xs:string" default="65536"/>
                 <xs:attribute name="max-parts" type="xs:string" default="32"/>
                 <xs:attribute name="trust-forwarded-headers" type="boolean-expandable" default="false"/>
@@ -1992,14 +2000,17 @@ along with this software (see the LICENSE.md file). If not, see
                     the llm-facade's own enabled is read once.</xs:documentation></xs:annotation></xs:attribute>
                 <xs:attribute name="protocol-version" type="xs:string" default="2026-07-28"/>
                 <xs:attribute name="tools-ttl-ms" type="xs:string" default="300000"/>
-                <xs:attribute name="call-timeout" type="xs:string" default="60"/>
+                <xs:attribute name="call-timeout-seconds" type="xs:string" default="60"><xs:annotation><xs:documentation>
+                    Seconds the MCP client's call of a remote server's tool may take, when the server's row gives none
+                    (was call-timeout).</xs:documentation></xs:annotation></xs:attribute>
                 <xs:attribute name="client-enabled" type="boolean-expandable" default="true"/>
                 <xs:attribute name="max-result-bytes" type="xs:string" default="1000000"/>
                 <xs:attribute name="agent" type="xs:string" default="mcp"/>
                 <xs:attribute name="public-url" type="xs:string"/>
                 <xs:attribute name="trust-forwarded-headers" type="boolean-expandable" default="false"/>
                 <xs:attribute name="request-state-key" type="xs:string"/>
-                <xs:attribute name="approval-wait" type="xs:string" default="20"/>
+                <xs:attribute name="approval-wait-seconds" type="xs:string" default="20"><xs:annotation><xs:documentation>
+                    Seconds a retry of a call whose approval is pending waits for the decision (was approval-wait).</xs:documentation></xs:annotation></xs:attribute>
                 <xs:attribute name="max-direct-tools" type="xs:string" default="40"/>
                 <xs:attribute name="oauth-enabled" type="boolean-expandable" default="false"><xs:annotation><xs:documentation>
                     Serve OAuth 2.1 for the MCP server (docs/ai/MCP.md "OAuth"): the protected resource and authorization
@@ -2032,7 +2043,7 @@ along with this software (see the LICENSE.md file). If not, see
             <xs:element name="gateway" minOccurs="0"><xs:complexType>
                 <xs:annotation><xs:documentation>The OpenAI-compatible gateway at /llm/v1 (docs/ai/Gateway.md), off by
                     default. require-client: only a key or app password an LlmApiClient with the gateway scope names may
-                    call. timeout: seconds a call may take. A conf that lists aliases replaces the earlier ones.</xs:documentation></xs:annotation>
+                    call. timeout-seconds: how long a call may take. A conf that lists aliases replaces the earlier ones.</xs:documentation></xs:annotation>
                 <xs:sequence>
                     <xs:element name="alias" minOccurs="0" maxOccurs="unbounded"><xs:complexType>
                         <xs:annotation><xs:documentation>A model name the gateway answers to: the model it calls, or the
@@ -2049,7 +2060,8 @@ along with this software (see the LICENSE.md file). If not, see
                     Read on each request, so it switches while the server runs (plans/archive/Runtime-Config.md 3.8); the
                     llm-facade's own enabled is read once.</xs:documentation></xs:annotation></xs:attribute>
                 <xs:attribute name="require-client" type="boolean-expandable" default="true"/>
-                <xs:attribute name="timeout" type="non-neg-int-expandable" default="300"/>
+                <xs:attribute name="timeout-seconds" type="non-neg-int-expandable" default="300"><xs:annotation><xs:documentation>
+                    Seconds a call may take in all (was timeout).</xs:documentation></xs:annotation></xs:attribute>
             </xs:complexType></xs:element>
             <xs:element name="assist" minOccurs="0"><xs:complexType>
                 <xs:annotation><xs:documentation>The Assist drawer's composer extras and memory (docs/ai/Assist.md): the
@@ -2355,8 +2367,8 @@ along with this software (see the LICENSE.md file). If not, see
             <xs:attribute name="run-as-exec" type="xs:string" default=""><xs:annotation><xs:documentation>The moqui binary sudo runs as root to start a program as another account (term-exec --run-as), named in the sudoers line; empty is this binary. It and each directory above it must be root's and writable by no one else, or term-exec refuses: whoever could replace it would have root. When this binary's directory is the server user's (/opt/moqui), install a copy only root can change, again at each upgrade (moqui term-exec --print-setup prints how; /usr/local/libexec/moqui/moqui).</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="token-key" type="xs:string"><xs:annotation><xs:documentation>The key a command or host session's MOQUI_TERMINAL_TOKEN is signed with, so moqui term inside it reads and drives its user's sessions (generated into runtime/.env as moqui_conf__terminal__token_key).</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="screen-scrollback" type="non-neg-int-expandable" default="1000"><xs:annotation><xs:documentation>The lines above the screen that a command or host session's screen as text keeps, for a program or an agent that reads it (get#TerminalScreen).</xs:documentation></xs:annotation></xs:attribute>
-            <xs:attribute name="command-line" type="xs:string" default="dev"><xs:annotation><xs:documentation>The moqui> command line in the browser: dev (on a dev instance), true (on for any purpose) or false (off); any other value, empty included, is off and logged as an error.</xs:documentation></xs:annotation></xs:attribute>
-            <xs:attribute name="host-sessions" type="xs:string" default="dev"><xs:annotation><xs:documentation>Programs on the server's operating system: dev (on a dev instance), true (on for any purpose) or false (off); any other value, empty included, is off and logged as an error.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="command-line" type="switch" default="dev"><xs:annotation><xs:documentation>The moqui> command line in the browser: dev (on a dev instance), true (on for any purpose) or false (off); any other value, empty included, is off and logged as an error.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="host-sessions" type="switch" default="dev"><xs:annotation><xs:documentation>Programs on the server's operating system: dev (on a dev instance), true (on for any purpose) or false (off); any other value, empty included, is off and logged as an error.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="remote" type="boolean-expandable" default="false"><xs:annotation><xs:documentation>Command and host sessions from anywhere but the server's own machine, over a secure request with a recent sign-in.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="remote-reauth-minutes" type="non-neg-int-expandable" default="60"><xs:annotation><xs:documentation>How recent the sign-in of a remote command or host session must be.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="host-max-sessions" type="non-neg-int-expandable" default="32"><xs:annotation><xs:documentation>The most host sessions at once.</xs:documentation></xs:annotation></xs:attribute>
@@ -2684,7 +2696,7 @@ along with this software (see the LICENSE.md file). If not, see
             <xs:attribute name="enabled" type="xs:string" default="true"><xs:annotation><xs:documentation>The LAN
                 path: true (the link key's certificate for moqui-lan/1, the pin and addresses in the client config) or
                 false (none: an app stays on the public name).</xs:documentation></xs:annotation></xs:attribute>
-            <xs:attribute name="discovery" type="xs:string" default="dev"><xs:annotation><xs:documentation>The DNS-SD
+            <xs:attribute name="discovery" type="switch" default="dev"><xs:annotation><xs:documentation>The DNS-SD
                 responder for _moqui._tcp on the LAN, with this server's name and its link key's fingerprint in TXT: dev
                 (on a dev instance), true (on for any purpose) or false (off); any other value, empty included, is off and
                 logged as an error. The apps also try the addresses they remember and those announced or entered, which
@@ -3004,10 +3016,14 @@ along with this software (see the LICENSE.md file). If not, see
                 </xs:complexType></xs:element>
                 <xs:element minOccurs="0" name="registrar"><xs:complexType>
                     <xs:attribute name="enabled" type="xs:string" default="false"/>
-                    <xs:attribute name="min-expires" type="xs:string" default="60"/>
-                    <xs:attribute name="max-expires" type="xs:string" default="3600"/>
-                    <xs:attribute name="default-expires" type="xs:string" default="600"/>
-                    <xs:attribute name="nat-expires" type="xs:string" default="60"/>
+                    <xs:attribute name="min-expires" type="xs:string" default="60"><xs:annotation><xs:documentation>
+                        Seconds, as SIP's Expires is: the shortest registration taken (shorter is answered 423).</xs:documentation></xs:annotation></xs:attribute>
+                    <xs:attribute name="max-expires" type="xs:string" default="3600"><xs:annotation><xs:documentation>
+                        Seconds: the longest registration granted.</xs:documentation></xs:annotation></xs:attribute>
+                    <xs:attribute name="default-expires" type="xs:string" default="600"><xs:annotation><xs:documentation>
+                        Seconds: a registration that asks for none.</xs:documentation></xs:annotation></xs:attribute>
+                    <xs:attribute name="nat-expires" type="xs:string" default="60"><xs:annotation><xs:documentation>
+                        Seconds: the longest registration from behind a NAT without Outbound, whose REGISTER refreshes the NAT's mapping.</xs:documentation></xs:annotation></xs:attribute>
                 </xs:complexType></xs:element>
             </xs:sequence>
             <xs:attribute name="enabled" type="boolean" default="false"><xs:annotation><xs:documentation>Whether the SIP engine is on (plans/archive/Runtime-Config.md 3.2); it needs this server's call media.</xs:documentation></xs:annotation></xs:attribute>
@@ -3750,17 +3766,16 @@ along with this software (see the LICENSE.md file). If not, see
             </xs:attribute>
             <xs:attribute name="fts-style" default="none">
                 <xs:annotation><xs:documentation>
-                    How LIKE / NOT LIKE on a text-fts field is evaluated. none keeps SQL LIKE.
-                    h2-native, postgres-tsvector, mysql-fulltext, mssql-contains, and oracle-text use that
-                    database's full-text index. A missing index falls back to SQL LIKE.
+                    The full-text index of a text-fts field, and the full-text condition of the Rust entity API that
+                    searches it. postgres-tsvector makes a generated tsvector column ({column}_tsv) with a GIN index;
+                    mysql-fulltext a FULLTEXT index. The column or index must exist (see fts-ddl): when it is missing
+                    the full-text condition fails the find. none makes neither, and the full-text condition is an error.
+                    LIKE and NOT LIKE on a text-fts field are always SQL LIKE.
                 </xs:documentation></xs:annotation>
                 <xs:simpleType><xs:restriction base="xs:token">
                     <xs:enumeration value="none"/>
-                    <xs:enumeration value="h2-native"/>
                     <xs:enumeration value="postgres-tsvector"/>
                     <xs:enumeration value="mysql-fulltext"/>
-                    <xs:enumeration value="mssql-contains"/>
-                    <xs:enumeration value="oracle-text"/>
                 </xs:restriction></xs:simpleType>
             </xs:attribute>
             <xs:attribute name="fts-ddl" default="true" type="xs:boolean">
@@ -4067,7 +4082,8 @@ along with this software (see the LICENSE.md file). If not, see
             <xs:attribute name="git-command" type="xs:string" default="git"/>
             <xs:attribute name="git-read-timeout" type="xs:string" default="15"><xs:annotation><xs:documentation>Seconds
                 a git read may run.</xs:documentation></xs:annotation></xs:attribute>
-            <xs:attribute name="git-network-timeout" type="xs:string" default="300"/>
+            <xs:attribute name="git-network-timeout-seconds" type="xs:string" default="300"><xs:annotation><xs:documentation>
+                Seconds a git command over the network (a fetch, pull or push) may run (was git-network-timeout).</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="git-write-timeout" type="xs:string" default="120"><xs:annotation><xs:documentation>Seconds a write (which may run hooks) may take.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="max-edit-bytes" type="xs:string" default="2097152"><xs:annotation><xs:documentation>A
                 text over this many bytes opens read only.</xs:documentation></xs:annotation></xs:attribute>

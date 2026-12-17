@@ -24,7 +24,7 @@ fn a_component_web_protection_merges_by_name_and_appends_rules() {
                     <load-shedding mode="off" cpu-trip="0.85" retry-after="5"/>
                     <rate-limit name="all" requests="50" burst="500"/>
                     <rate-limit name="login" requests="10" seconds="60"/>
-                    <ban name="abuse" events="denied" threshold="300" seconds="60" duration="300"/>
+                    <ban name="abuse" events="denied" threshold="300" window-seconds="60" duration-seconds="300"/>
                     <client-rule name="loopback" action="exempt" cidr="127.0.0.0/8"/>
                 </web-protection>
             </webapp></webapp-list></moqui-conf>"#,
@@ -99,7 +99,7 @@ fn the_llm_facade_merges_endpoints_models_and_binds_by_key() {
                 <model id="m" endpoint="local" name="qwen"><reasoning level="low">{"a":1}</reasoning><api-config>{"b":1}</api-config></model>
                 <bind feature="assist" model="m" reasoning="low"/>
                 <limits max-steps="40" user-daily-tokens="100"/>
-                <a2a enabled="false"><push timeout="15"/><security bearer="true"/></a2a>
+                <a2a enabled="false"><push timeout-seconds="15"/><security bearer="true"/></a2a>
             </llm-facade></moqui-conf>"#,
     )
     .unwrap();
@@ -139,7 +139,7 @@ fn the_llm_facade_merges_endpoints_models_and_binds_by_key() {
     let a2a = facade.first_named("a2a").unwrap();
     assert_eq!(a2a.attribute("enabled").as_deref(), Some("true"));
     assert_eq!(
-        a2a.first_named("push").unwrap().attribute("timeout").as_deref(),
+        a2a.first_named("push").unwrap().attribute("timeout-seconds").as_deref(),
         Some("15")
     );
     assert_eq!(

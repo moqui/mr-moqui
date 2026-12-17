@@ -641,9 +641,12 @@ pub fn declared_secret(selector: &str) -> bool {
 
 /// The conf attributes renamed away, each with the attribute that replaced it and a hint saying what to write there
 /// (empty when the value carries over): the gRPC listener's port and address moved to the webroot webapp beside the
-/// HTTP and HTTPS ports (`grpc-listen-port`, `grpc-listen-bind`), which every gRPC service shares, and the SSH login
-/// dialog's flag became one of the SSH access modes (plans/archive/Runtime-Config.md §3.4). Nothing reads the old ones, so a
-/// conf that sets one is refused rather than silently ignored.
+/// HTTP and HTTPS ports (`grpc-listen-port`, `grpc-listen-bind`), which every gRPC service shares; the SSH login
+/// dialog's flag became one of the SSH access modes (plans/archive/Runtime-Config.md §3.4); and the times MR Moqui
+/// added that gave no unit name it now (plans/Big-Reviews1.md 4.1), with no alias. Nothing reads the old ones, so a
+/// conf that sets one is refused rather than silently ignored. A step written without its key values (`ban` of
+/// `web-protection/ban@duration`) stands for every element of its list, and a replacement on the same elements is
+/// named on the element that set the old one.
 pub const RETIRED_ATTRIBUTES: &[(&str, &str, &str)] = &[
     (
         "pass-authority@grpc-host",
@@ -670,31 +673,129 @@ pub const RETIRED_ATTRIBUTES: &[(&str, &str, &str)] = &[
         "ssh-server@access",
         "true is access=\"open\", false is access=\"login\"",
     ),
+    (
+        "webapp-list/webapp/web-protection/ban@duration",
+        "webapp-list/webapp/web-protection/ban@duration-seconds",
+        "",
+    ),
+    (
+        "webapp-list/webapp/web-protection/ban@seconds",
+        "webapp-list/webapp/web-protection/ban@window-seconds",
+        "",
+    ),
+    (
+        "llm-facade/endpoint@connect-timeout",
+        "llm-facade/endpoint@connect-timeout-seconds",
+        "",
+    ),
+    ("llm-facade/a2a/push@timeout", "llm-facade/a2a/push@timeout-seconds", ""),
+    (
+        "llm-facade/a2a@blocking-wait",
+        "llm-facade/a2a@blocking-wait-seconds",
+        "",
+    ),
+    ("llm-facade/mcp@call-timeout", "llm-facade/mcp@call-timeout-seconds", ""),
+    (
+        "llm-facade/mcp@approval-wait",
+        "llm-facade/mcp@approval-wait-seconds",
+        "",
+    ),
+    ("llm-facade/gateway@timeout", "llm-facade/gateway@timeout-seconds", ""),
+    (
+        "dev-aide@git-network-timeout",
+        "dev-aide@git-network-timeout-seconds",
+        "",
+    ),
 ];
 
 /// Why setting the attribute at `path` is refused, when it is a renamed one ([`RETIRED_ATTRIBUTES`]): the message
 /// names it and its environment name, and its replacement, its own and the hint; `None` for any other attribute.
 #[must_use]
 pub fn retired_attribute(path: &AttrPath) -> Option<String> {
-    let key = compare_key(path);
     RETIRED_ATTRIBUTES.iter().find_map(|(retired, replacement, hint)| {
         let retired_path = AttrPath::parse(retired).ok()?;
-        (compare_key(&retired_path) == key).then(|| retired_attribute_message(retired, replacement, hint))
+        names_retired(&retired_path, path).then(|| retired_attribute_message(path, replacement, hint))
     })
 }
 
-/// The message for a renamed attribute `retired` that is set: its replacement, both environment names and the hint.
-fn retired_attribute_message(retired: &str, replacement: &str, hint: &str) -> String {
+/// Whether `path` is an attribute the renamed selector `retired` names: the same elements and attribute, and the same
+/// key values where `retired` gives them (a step without them stands for every element of its list).
+fn names_retired(retired: &AttrPath, path: &AttrPath) -> bool {
+    retired.steps.len() == path.steps.len()
+        && path::same_name(&retired.attribute, &path.attribute)
+        && retired.steps.iter().zip(&path.steps).all(|(want, step)| {
+            path::same_name(&want.element, &step.element)
+                && (want.keys.is_empty()
+                    || (want.keys.len() == step.keys.len()
+                        && want.keys.iter().zip(&step.keys).all(|(a, b)| path::same_name(a, b))))
+        })
+}
+
+/// The message for the renamed attribute at `path` that is set: its replacement (on the same element when the
+/// replacement is on the same elements), both environment names and the hint.
+fn retired_attribute_message(path: &AttrPath, replacement: &str, hint: &str) -> String {
     let hint = if hint.is_empty() {
         String::new()
     } else {
         format!(" ({hint})")
     };
+    let replacement = AttrPath::parse(replacement).map_or_else(
+        |_| replacement.to_string(),
+        |new| {
+            let same_elements = new.steps.len() == path.steps.len()
+                && new
+                    .steps
+                    .iter()
+                    .zip(&path.steps)
+                    .all(|(new, old)| path::same_name(&new.element, &old.element));
+            if same_elements {
+                AttrPath {
+                    steps: path.steps.clone(),
+                    attribute: new.attribute,
+                }
+                .selector()
+            } else {
+                new.selector()
+            }
+        },
+    );
     format!(
-        "{retired} ({}) is renamed: set {replacement} ({}) instead{hint}",
-        env_name_of(retired),
-        env_name_of(replacement)
+        "{} ({}) is renamed: set {replacement} ({}) instead{hint}",
+        path.selector(),
+        path.env_name().unwrap_or_default(),
+        env_name_of(&replacement)
     )
+}
+
+/// Each attribute under `conf` that the renamed selector `retired` names, by its path with the key values it has.
+fn retired_set(conf: &MNode, retired: &AttrPath) -> Vec<AttrPath> {
+    let mut nodes = vec![conf.clone()];
+    for step in &retired.steps {
+        nodes = nodes
+            .iter()
+            .flat_map(|node| {
+                node.child_iter()
+                    .filter(|child| path::same_name(&child.name(), &step.element))
+                    .collect::<Vec<_>>()
+            })
+            .collect();
+    }
+    nodes
+        .iter()
+        .flat_map(|node| {
+            node.attributes()
+                .into_iter()
+                .filter(|(attribute, _)| path::same_name(attribute, &retired.attribute))
+                .map(|(attribute, _)| {
+                    AttrPath::of(node, &attribute, &conf_schema::keying).unwrap_or_else(|| AttrPath {
+                        steps: retired.steps.clone(),
+                        attribute,
+                    })
+                })
+                .collect::<Vec<_>>()
+        })
+        .filter(|found| names_retired(retired, found))
+        .collect()
 }
 
 /// A conf value retired while its attribute stays (plans/archive/Runtime-Config.md §3.2): the attribute's selector, the values
@@ -800,12 +901,11 @@ pub fn refuse_retired(conf: &MNode) -> Result<(), Error> {
 pub(crate) fn refuse_retired_with(conf: &MNode, values: &[RetiredValue]) -> Result<(), Error> {
     let mut found = Vec::new();
     for (retired, replacement, hint) in RETIRED_ATTRIBUTES {
-        let set = AttrPath::parse(retired)
-            .ok()
-            .and_then(|path| path::resolve(conf, &path, &conf_schema::keying, false).ok())
-            .is_some_and(|target| target.node.attribute(&target.attribute).is_some());
-        if set {
-            found.push(retired_attribute_message(retired, replacement, hint));
+        let Ok(retired) = AttrPath::parse(retired) else {
+            continue;
+        };
+        for set in retired_set(conf, &retired) {
+            found.push(retired_attribute_message(&set, replacement, hint));
         }
     }
     for row in values {

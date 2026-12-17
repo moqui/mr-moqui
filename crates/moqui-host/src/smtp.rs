@@ -2268,6 +2268,26 @@ struct Rspamd {
     required: f64,
 }
 
+/// The client every Rspamd check shares, so a message does not pay for a new connection and TLS setup. Its guards are
+/// the client's, not the call's, so one client keeps them all: a 20-second timeout, no redirect, no proxy named in the
+/// environment (which would resolve the name past the resolver), and a resolver that leaves link-local and cloud
+/// metadata addresses out of a name. An address written out in the URL is checked in [`rspamd`] at each call.
+fn rspamd_client() -> Result<&'static reqwest::Client, String> {
+    static CLIENT: std::sync::OnceLock<Result<reqwest::Client, String>> = std::sync::OnceLock::new();
+    CLIENT
+        .get_or_init(|| {
+            reqwest::Client::builder()
+                .timeout(Duration::from_secs(20))
+                .redirect(reqwest::redirect::Policy::none())
+                .no_proxy()
+                .dns_resolver(std::sync::Arc::new(moqui_lib::http::NotLinkLocal))
+                .build()
+                .map_err(|err| err.to_string())
+        })
+        .as_ref()
+        .map_err(Clone::clone)
+}
+
 /// Ask Rspamd at `url` about `raw` from `session` (its address, EHLO name, sender and this node's name), to
 /// `recipients`, within 20 seconds; `queue_id` names it in Rspamd's log. The URL is the administrator's
 /// (`smtp-server@rspamd-url`), so it may be this machine or the private network, as for any configured endpoint
@@ -2286,15 +2306,8 @@ async fn rspamd(
     if moqui_lib::http::link_local_literal(&parsed) {
         return Err(format!("{url} is a link-local address and is never allowed"));
     }
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(20))
-        .redirect(reqwest::redirect::Policy::none())
-        .no_proxy()
-        .dns_resolver(std::sync::Arc::new(moqui_lib::http::NotLinkLocal))
-        .build()
-        .map_err(|err| err.to_string())?;
     let ip = session.client_ip.map(|ip| ip.to_string()).unwrap_or_default();
-    let mut request = client
+    let mut request = rspamd_client()?
         .post(endpoint)
         .header("IP", ip)
         .header("Helo", session.helo.as_str())

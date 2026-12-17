@@ -153,6 +153,33 @@ fn conditions_on_one_field_are_anded_and_only_a_second_field_value_replaces() {
     holds(r#"mapped?.enumId === "E2""#);
 }
 
+/// A join operator is `and`, `or` (in any case) or empty: any other is an error, in each form that takes one, where it
+/// was taken as AND and a typo narrowed a find without a word (Big-Reviews1 4.5, Framework B1-3).
+#[test]
+fn an_unknown_join_operator_is_an_error() {
+    let context = enumerations();
+    let _entered = context.enter();
+    holds(
+        r#"(() => { const cf = ec.entity.conditionFactory; const a = cf.makeCondition("enumId", "equals", "E1");
+            return cf.makeCondition([a, a], "OR") != null && cf.makeCondition([a, a], "And") != null
+                && cf.makeCondition([a, a]) != null && cf.makeCondition({enumId: "E1", enumTypeId: "T1"}, "equals", "or") != null; })()"#,
+    );
+    for call in [
+        r#"makeCondition([a, a], "OR ")"#,
+        r#"makeCondition([a], "xor")"#,
+        r#"makeCondition(a, "nor", a)"#,
+        r#"makeCondition({enumId: "E1"}, "equals", "andd")"#,
+        r#"makeCondition([{enumId: "E1"}], "and", "equals", "ro")"#,
+        r#"makeCondition([a], "and", "equals", "ro")"#,
+    ] {
+        let script = format!(
+            r#"(() => {{ const cf = ec.entity.conditionFactory; const a = cf.makeCondition("enumId", "equals", "E1"); cf.{call}; }})()"#
+        );
+        let err = run_script(&script).unwrap_err();
+        assert!(err.to_string().contains("unknown join operator"), "{call}: {err}");
+    }
+}
+
 #[test]
 fn tx_cache_db_refuses_flush_mode_and_needs_an_overlay() {
     let context = enumerations();

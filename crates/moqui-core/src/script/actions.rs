@@ -462,6 +462,17 @@ fn reject(node: &MNode) -> Result<(), Error> {
     if node.has_name("service-call") && node.attribute_is("async", "distribute") {
         return Err(Error::new("async=\"distribute\" is not a host method"));
     }
+    // An async call has no results to give: its out-map was dropped and the next line read null (Big-Reviews1 4.5).
+    if node.has_name("service-call")
+        && node.has_attribute("async")
+        && !node.attribute_is("async", "false")
+        && node.attribute("out-map").is_some_and(|text| !text.is_empty())
+    {
+        return Err(Error::new(format!(
+            "service-call {}: an async call has no out-map, it gives no results",
+            node.attribute("name").unwrap_or_default()
+        )));
+    }
     for child in node.child_iter() {
         reject(&child)?;
     }
