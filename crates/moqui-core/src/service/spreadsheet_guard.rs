@@ -372,8 +372,9 @@ fn named_parts(archive: &mut zip::ZipArchive<Cursor<&[u8]>>) -> Result<Vec<Strin
 }
 
 /// Refuse a book whose XML parts do not read cleanly, or that holds more of what [`COUNTED`] lists than its cap (and,
-/// for the engine, more than `engine_cells` cells); every XML part is read (every part ending `.xml` or `.rels`, and the
-/// workbook the relationships name), and an xlsb's shared-string and workbook parts.
+/// for the engine, more than `engine_cells` cells or `engine_elements` elements); every XML part is read (every part
+/// ending `.xml` or `.rels`, and the workbook the relationships name), an xlsb's shared-string and workbook parts, and
+/// for the engine every other part outside `media/` and `embeddings/` ([`engine_part`]).
 fn check_parts(
     archive: &mut zip::ZipArchive<Cursor<&[u8]>>,
     counts: &mut [u64; COUNTED.len()],
@@ -427,9 +428,45 @@ fn check_parts(
             counts[SHEETS] = counts[SHEETS].saturating_add(sheets);
             counts[NAMES] = counts[NAMES].saturating_add(names);
             refuse_counts(counts, engine_cells)?;
+        } else if engine_elements != u64::MAX && !name.contains("media/") && !name.contains("embeddings/") {
+            // the engine follows a relationship to a part of any name (a worksheet `s1.dat`) and builds its tree
+            engine_part(&mut entry, counts, &mut elements, engine_cells, engine_elements)?;
         }
     }
     Ok(())
+}
+
+/// The elements and cells of a part not named as XML, as the engine reads it (quick-xml's defaults, an empty element a
+/// node too): counted to the first error, where the engine stops too, without refusing the part for it, so a picture or
+/// a printer's settings pass.
+fn engine_part(
+    part: &mut impl Read,
+    counts: &mut [u64; COUNTED.len()],
+    elements: &mut u64,
+    engine_cells: u64,
+    engine_elements: u64,
+) -> Result<(), LibError> {
+    let mut reader = quick_xml::Reader::from_reader(BufReader::new(part));
+    let mut buf = Vec::new();
+    loop {
+        match reader.read_event_into(&mut buf) {
+            Ok(Event::Start(element) | Event::Empty(element)) => {
+                *elements += 1;
+                if *elements > engine_elements {
+                    return Err(LibError::new(format!(
+                        "The spreadsheet has more than {engine_elements} elements in its parts"
+                    )));
+                }
+                if element.local_name().as_ref() == "c" {
+                    counts[CELLS] += 1;
+                    refuse_counts(counts, engine_cells)?;
+                }
+            }
+            Ok(Event::Eof) | Err(_) => return Ok(()),
+            Ok(_) => {}
+        }
+        buf.clear();
+    }
 }
 
 fn refuse_counts(counts: &[u64; COUNTED.len()], engine_cells: u64) -> Result<(), LibError> {
