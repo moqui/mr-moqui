@@ -78,6 +78,9 @@ pub(crate) fn comparison(field: &str, operator: &str, value: Value) -> Result<Co
         "greater-equals" | ">=" => Condition::greater_equal(field, value),
         "like" => Condition::like(field, value),
         "not-like" => Condition::not_like(field, value),
+        "contains" => Condition::contains(field, value),
+        "not-contains" => Condition::not_contains(field, value),
+        "begins" => Condition::begins(field, value),
         "in" => Condition::is_in(field, list_values(value)),
         "not-in" => Condition::not_in(field, list_values(value)),
         "between" => {
@@ -172,6 +175,14 @@ pub(crate) static CONDITION_FACTORY: HostClass = HostClass {
         ),
         method!(
             "ec.entity.conditionFactory",
+            "makeContains",
+            [Value, OptValue],
+            None,
+            leaf,
+            make_contains
+        ),
+        method!(
+            "ec.entity.conditionFactory",
             "makeConditionWhere",
             [OptValue],
             None,
@@ -205,7 +216,7 @@ pub(crate) static CONDITION_FACTORY: HostClass = HostClass {
 /// another id. Operators are names here, so the result is what `makeCondition` takes.
 const FACTORY_JS: &str = r#"(function (proto) {
     const operators = { ENTCO_LESS: "less", ENTCO_GREATER: "greater", ENTCO_LESS_EQ: "less-equals",
-        ENTCO_GTR_EQ: "greater-equals", ENTCO_EQUALS: "equals", ENTCO_NOT_EQUALS: "not-equals", ENTCO_IN: "in",
+        ENTCO_GREATER_EQ: "greater-equals", ENTCO_EQUALS: "equals", ENTCO_NOT_EQUALS: "not-equals", ENTCO_IN: "in",
         ENTCO_NOT_IN: "not-in", ENTCO_BETWEEN: "between", ENTCO_NOT_BETWEEN: "not-between", ENTCO_LIKE: "like",
         ENTCO_NOT_LIKE: "not-like", ENTCO_IS_NULL: "is-null", ENTCO_IS_NOT_NULL: "is-not-null" };
     Object.defineProperty(proto, "comparisonOperatorFromEnumId", { writable: true, configurable: true,
@@ -343,7 +354,10 @@ fn condition_text(call: &mut Call<'_>) -> Result<Ret, HostError> {
             }
             Condition::Like(field, pattern) => format!("{} LIKE {}", field.name, value(pattern)),
             Condition::NotLike(field, pattern) => format!("{} NOT LIKE {}", field.name, value(pattern)),
-            Condition::Matches(field, words) => format!("{} MATCHES {}", field.name, value(words)),
+            Condition::Contains(field, text) => format!("{} CONTAINS {}", field.name, value(text)),
+            Condition::NotContains(field, text) => format!("{} NOT CONTAINS {}", field.name, value(text)),
+            Condition::Begins(field, text) => format!("{} BEGINS {}", field.name, value(text)),
+            Condition::FullText(field, words) => format!("{} FULL TEXT {}", field.name, value(words)),
             Condition::IsNull(field) => format!("{} IS NULL", field.name),
             Condition::IsNotNull(field) => format!("{} IS NOT NULL", field.name),
             Condition::And(parts) | Condition::Or(parts) => {
@@ -518,6 +532,24 @@ fn make_condition(call: &mut Call<'_>) -> Result<Ret, HostError> {
         }
         _ => Err(HostError::message("makeCondition needs a field, a list, or a map")),
     }
+}
+
+/// `makeContains(fields, text)`: a search by word, every word of the text in one of the fields (a list, or one name),
+/// ignoring case and taken as typed ([`Condition::contains_words`]); null when the text has no word.
+fn make_contains(call: &mut Call<'_>) -> Result<Ret, HostError> {
+    let fields: Vec<String> = match call.value(0) {
+        Some(Value::List(items)) => items.iter().map(string_value).collect::<Result<_, _>>()?,
+        Some(Value::String(name)) => vec![name.clone()],
+        _ => return Err(HostError::message("makeContains needs a field name or a list of them")),
+    };
+    if fields.is_empty() || fields.iter().any(String::is_empty) {
+        return Err(HostError::message("makeContains needs field names"));
+    }
+    let text = match call.value(1) {
+        None | Some(Value::Null) => String::new(),
+        Some(value) => moqui_lib::object::to_plain_string(value),
+    };
+    Ok(condition_ret(Condition::contains_words(&fields, &text)))
 }
 
 /// `makeConditionWhere(sql)`: a SQL fragment used as written, null for empty text.

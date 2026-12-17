@@ -295,7 +295,7 @@ fn the_switches_of_the_services_carried_on_a_listener_apply_while_the_server_run
     assert_eq!(attribute_class(&["llm-facade", "mcp"], "protocol-version"), LLM);
     assert_eq!(attribute_class(&["llm-facade", "a2a"], "public-url"), LLM);
     assert_eq!(attribute_class(&["llm-facade", "a2a", "security"], "bearer"), LLM);
-    assert_eq!(attribute_class(&["llm-facade", "gateway"], "timeout"), LLM);
+    assert_eq!(attribute_class(&["llm-facade", "gateway"], "timeout-seconds"), LLM);
     assert_eq!(attribute_class(&["git-server"], "max-concurrent"), LISTENER);
     assert_eq!(attribute_class(&["git-server"], "max-request"), Class::Live);
     assert_eq!(attribute_class(&["dav-server"], "max-file"), Class::Live);

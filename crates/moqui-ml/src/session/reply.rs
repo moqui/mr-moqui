@@ -97,11 +97,15 @@ impl Reply {
 
     /// Sends a chunk, first waiting while `bound` chunks wait for the caller. `stop` is asked every few milliseconds
     /// while it waits: true ends the wait, and the chunk is sent all the same (never dropped) and answered
-    /// [`Sent::Stopping`].
-    pub(super) fn chunk(&self, chunk: Chunk, stop: impl Fn() -> bool) -> Sent {
+    /// [`Sent::Stopping`]. `waits` is called with true as a wait begins and with false as it ends.
+    pub(super) fn chunk(&self, chunk: Chunk, stop: impl Fn() -> bool, waits: impl Fn(bool)) -> Sent {
         let budget = &self.budget;
         let mut queued = budget.lock();
         let mut stopping = false;
+        let full = *queued >= self.bound && !budget.gone.load(Ordering::SeqCst);
+        if full {
+            waits(true);
+        }
         while *queued >= self.bound && !budget.gone.load(Ordering::SeqCst) {
             if stop() {
                 stopping = true;
@@ -112,6 +116,9 @@ impl Reply {
                 .wait_timeout(queued, WAIT_POLL)
                 .unwrap_or_else(PoisonError::into_inner)
                 .0;
+        }
+        if full {
+            waits(false);
         }
         if budget.gone.load(Ordering::SeqCst) {
             return Sent::Gone;

@@ -141,6 +141,8 @@ pub struct PlacementConfig {
     pub kv_cache: KvCache,
     /// The vision tower to place too; `None` for a model that sees no images.
     pub vision: Option<VisionSizes>,
+    /// By GPU (its name), the bytes of its free memory other models will take, or free (negative): the plan has the rest.
+    pub others: Vec<(String, i64)>,
 }
 
 impl Default for PlacementConfig {
@@ -160,6 +162,7 @@ impl Default for PlacementConfig {
             mtp: false,
             kv_cache: KvCache::Auto,
             vision: None,
+            others: Vec::new(),
         }
     }
 }
@@ -212,7 +215,7 @@ pub enum VisionPlace {
     /// Kept on this GPU, in what the decoder leaves free there.
     Kept(String),
     /// In RAM, and copied to this GPU for an image. Where its free memory is not enough then, the experts of as many
-    /// layers as that takes move to RAM at the first image, and stay there: `moves` as the plan sees it.
+    /// layers as that takes move to RAM at the image, until there is room again: `moves` as the plan sees it.
     Copied { device: String, moves: usize },
     /// On the CPU, where no GPU can take it.
     Cpu,
@@ -506,6 +509,19 @@ impl ContextsLimit {
     }
 }
 
+impl PlacementConfig {
+    /// What the other models ([`Self::others`]) leave of `free` bytes on the GPU `name`.
+    pub fn left_of(&self, name: &str, free: u64) -> u64 {
+        let on = |(gpu, _): &&(String, i64)| gpu == name;
+        let taken = self
+            .others
+            .iter()
+            .filter(on)
+            .fold(0i64, |sum, (_, n)| sum.saturating_add(*n));
+        free.saturating_add_signed(taken.saturating_neg())
+    }
+}
+
 /// A cache's bytes at f32 (`ModelSizes`' `kv_per_token`) at the config's cache type.
 pub fn cache_bytes(config: &PlacementConfig, at_f32: u64) -> u64 {
     at_f32 / 4 * config.kv_cache.bytes()
@@ -557,6 +573,16 @@ fn working_rows(config: &PlacementConfig) -> u64 {
     (config.prefill_chunk + contexts_of(config) * (1 + super::context::MAX_DRAFTS)) as u64
 }
 
+/// What a step of `contexts` contexts takes on a GPU beyond what the model holds there: its working area and the run's
+/// own ([`RUNTIME`]).
+pub fn working_bytes(config: &PlacementConfig, contexts: usize) -> u64 {
+    let at = PlacementConfig {
+        contexts: Some(contexts),
+        ..config.clone()
+    };
+    WORK_PER_TOKEN * working_rows(&at) + RUNTIME
+}
+
 /// What the contexts past the first add of a layer's recurrent state `state`.
 fn more_states(config: &PlacementConfig, state: u64) -> u64 {
     state * STEP_STATES * (contexts_of(config) as u64 - 1)
@@ -579,8 +605,7 @@ fn fixed_bytes(config: &PlacementConfig, sizes: &ModelSizes) -> u64 {
         + caches(config, sizes)
         + sizes.state
         + more_states(config, sizes.state)
-        + WORK_PER_TOKEN * working_rows(config)
-        + RUNTIME
+        + working_bytes(config, contexts_of(config))
         + sizes.mtp * u64::from(config.mtp)
 }
 
@@ -683,6 +708,14 @@ impl Plan {
         };
         self.vision = Some((place, vision));
         self
+    }
+
+    /// What it puts on the device and on the second GPU besides the layers' experts (`experts`, each layer's) and the
+    /// `working` area: the other weights, the caches and the states.
+    pub fn besides_experts(&self, working: u64, experts: impl Iterator<Item = u64>) -> (u64, u64) {
+        let second: u64 = experts.take(self.second_layers).sum();
+        let on_second = self.second_used.saturating_sub(working + second);
+        (self.fixed.saturating_sub(working), on_second)
     }
 
     /// What it leaves free of the device's budget.
@@ -872,7 +905,7 @@ impl Plan {
                 + sizes.layer_state[l]
                 + more_states(config, sizes.layer_state[l])
         };
-        let working = WORK_PER_TOKEN * working_rows(config) + RUNTIME;
+        let working = working_bytes(config, contexts_of(config));
         let outside = sizes.dense - sizes.layer_dense.iter().sum::<u64>() + mtp_bytes(config, sizes);
         // From the last layer down, while they fit on the device.
         let mut used = outside + working;

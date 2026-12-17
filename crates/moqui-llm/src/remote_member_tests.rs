@@ -175,7 +175,7 @@ fn bed_with(attempts: u32) -> Bed {
     let conf = format!(
         r#"<moqui-conf><llm-facade>
             <a2a><push allow-http="true" allow-hosts="127.0.0.1" max-attempts="{attempts}"/></a2a>
-            <mcp server-enabled="true" request-state-key="{KEY}" approval-wait="1" tools-ttl-ms="0" turn-replies="2"/>
+            <mcp server-enabled="true" request-state-key="{KEY}" approval-wait-seconds="1" tools-ttl-ms="0" turn-replies="2"/>
         </llm-facade></moqui-conf>"#
     );
     let ctx = ExecutionContextFactory::test_context_in(

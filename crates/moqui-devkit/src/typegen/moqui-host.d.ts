@@ -649,6 +649,8 @@ interface MoquiEntityFacade {
         makeCondition(field: string, operator: string, value: unknown, orNull?: boolean, ignoreCase?: boolean): EntityCondition;
         /** A SQL fragment used as written, as in a view entity's aliases; null for empty text. */
         makeConditionWhere(sql: string): EntityCondition | null;
+        /** A search by word: every word of `text` (the first 10) in one of the fields, ignoring case and taken as typed (`contains`); null when the text has no word. */
+        makeContains(fields: string | string[], text: string | null): EntityCondition | null;
         /** A map in the list is its entries compared with `mapOperator` (equals) and joined by `mapJoinOperator` (and). */
         makeCondition(conditions: (EntityCondition | MoquiMap)[], joinOperator?: string, mapOperator?: string, mapJoinOperator?: string): EntityCondition;
         /** The entries compared with `operator` (equals) and joined by `joinOperator` (and). */
@@ -2450,8 +2452,21 @@ interface MoquiMlQwen4 {
     readonly context_length: number;
     /** The contexts its plan left room for on the device. */
     readonly contexts: number;
-    /** The bytes of its weights borrowed from a map of the body (its experts in RAM), which admission counts held. */
-    readonly mapped_bytes: number;
+    /**
+     * What it holds now: the bytes of its weights borrowed from a map of the body (its experts in RAM), its bytes on each
+     * GPU, what `make_room` could free there (`movable`), what its steps need free beside that (`steps`) and what must be
+     * free for `move_back` to bring a layer (`back`, 0 with none to), and how many layers' experts are in RAM for want of
+     * room on their GPU.
+     */
+    held(): {
+        mapped_bytes: number;
+        gpus: { device: string; bytes: number; movable: number; steps: number; back: number }[];
+        aside: { layers: number; of: number };
+    };
+    /** Moves layers' experts to RAM until `bytes` of the GPU are free; how many moved. */
+    make_room(device: string, bytes: number): number;
+    /** Brings one such layer back where that leaves `keep` bytes more than its steps need; whether one came. */
+    move_back(device: string, keep: number): boolean;
     /** Whether it has its multi-token prediction block. */
     readonly mtp: boolean;
     /** Where its vision tower is, in words, or null without one. */

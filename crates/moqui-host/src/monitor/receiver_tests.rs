@@ -20,7 +20,7 @@ use super::{note_refusal, Refusal};
 fn a_refused_ingest_key_is_a_failed_sign_in_of_its_client() {
     let guard = crate::guard::tests::guard(
         r#"<web-protection enabled="true">
-                <ban name="auth-failure" events="auth-failure" threshold="3" seconds="600" duration="900"/>
+                <ban name="auth-failure" events="auth-failure" threshold="3" window-seconds="600" duration-seconds="900"/>
             </web-protection>"#,
         "",
     );

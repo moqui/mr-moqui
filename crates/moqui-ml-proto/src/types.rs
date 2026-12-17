@@ -661,6 +661,43 @@ pub struct LoadedModel {
     pub busy: usize,
     pub idle: usize,
     pub bytes: u64,
+    /// What of `bytes` is on which GPU, and what it moved to RAM for another model: absent from a helper before them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub gpus: Vec<GpuHeld>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub aside: Option<Aside>,
+}
+
+/// What a loaded model holds on a GPU (`cuda:0`).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GpuHeld {
+    pub device: String,
+    pub bytes: u64,
+    /// What it can free there for another model by moving a part to RAM (Qwen4's experts); 0 for one that cannot.
+    #[serde(default)]
+    pub movable: u64,
+    /// What its steps need free there beside that.
+    #[serde(default)]
+    pub steps: u64,
+    /// What must be free there for the next of what it moved to come back; 0 when nothing is to.
+    #[serde(default)]
+    pub back: u64,
+}
+
+/// What a loaded model keeps in RAM for want of room on its GPUs, and what that costs.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Aside {
+    /// The layers whose experts are in RAM, of how many.
+    pub layers: usize,
+    pub of: usize,
+    /// Its tokens a second in a reply since, and in one before, when there was one of each.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rate: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rate_before: Option<u64>,
+    /// The model it last made room for; `None` for layers its load had no room for.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
 }
 
 /// Numbers as they cross: finite, as JSON holds them (serde_json writes a NaN or an infinity as `null`, which does not

@@ -43,7 +43,20 @@ fn search(pairs: &[(&str, &str)]) -> super::SearchFormResult {
 fn operators_build_the_conditions_java_builds() {
     assert_eq!(
         conditions(&search(&[("testMedium", "alp"), ("testMedium_op", "contains")])),
-        [Condition::like("testMedium", Value::string("%alp%"))]
+        [Condition::contains("testMedium", Value::string("alp"))]
+    );
+    // The text as typed, which the condition escapes: not a pattern (Big-Reviews1 4.2).
+    assert_eq!(
+        conditions(&search(&[
+            ("testMedium", "50%_"),
+            ("testMedium_op", "contains"),
+            ("testMedium_not", "Y")
+        ])),
+        [Condition::not_contains("testMedium", Value::string("50%_"))]
+    );
+    assert_eq!(
+        conditions(&search(&[("testMedium", "a%"), ("testMedium_op", "like")])),
+        [Condition::like("testMedium", Value::string("a%"))]
     );
     assert_eq!(
         conditions(&search(&[
@@ -51,7 +64,7 @@ fn operators_build_the_conditions_java_builds() {
             ("testMedium_op", "begins"),
             ("testMedium_not", "Y")
         ])),
-        [Condition::not_like("testMedium", Value::string("alp%"))]
+        [Condition::negate(Condition::begins("testMedium", Value::string("alp")))]
     );
     assert_eq!(
         conditions(&search(&[("testId", "A,B"), ("testId_op", "in")])),
@@ -92,9 +105,9 @@ fn ignore_case_is_not_for_in_and_not_also_finds_the_empty_rows() {
             ("testMedium_op", "begins"),
             ("testMedium_ic", "Y")
         ])),
-        [Condition::ignore_case(Condition::like(
+        [Condition::ignore_case(Condition::begins(
             "testMedium",
-            Value::string("alp%")
+            Value::string("alp")
         ))]
     );
     // Java's `orNull`: "not" on equals and in also finds the rows with no value.

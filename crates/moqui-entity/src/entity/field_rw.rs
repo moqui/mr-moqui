@@ -695,6 +695,18 @@ impl ConditionSeal<'_> {
                 self.never(&field, "match a pattern (not like) on")?;
                 Condition::NotLike(field, value)
             }
+            Condition::Contains(field, value) => {
+                self.never(&field, "search the text (contains) of")?;
+                Condition::Contains(field, value)
+            }
+            Condition::NotContains(field, value) => {
+                self.never(&field, "search the text (not contains) of")?;
+                Condition::NotContains(field, value)
+            }
+            Condition::Begins(field, value) => {
+                self.never(&field, "match the start (begins) of")?;
+                Condition::Begins(field, value)
+            }
             Condition::Between(field, low, high) => {
                 self.never(&field, "take a range (between) of")?;
                 Condition::Between(field, low, high)
@@ -707,9 +719,9 @@ impl ConditionSeal<'_> {
                 self.never(&field, "compare a list of values with (not in)")?;
                 Condition::NotIn(field, values)
             }
-            Condition::Matches(field, value) => {
-                self.never(&field, "search the text of")?;
-                Condition::Matches(field, value)
+            Condition::FullText(field, value) => {
+                self.never(&field, "search the full text of")?;
+                Condition::FullText(field, value)
             }
             Condition::CompareFields(left, op, right) => {
                 self.never(&left, "compare another field with")?;
@@ -757,6 +769,9 @@ fn compared_field(condition: &Condition) -> Option<&FieldRef> {
         | Condition::NotBetween(field, _, _)
         | Condition::Like(field, _)
         | Condition::NotLike(field, _)
+        | Condition::Contains(field, _)
+        | Condition::NotContains(field, _)
+        | Condition::Begins(field, _)
         | Condition::CompareFields(field, _, _) => Some(field),
         _ => None,
     }

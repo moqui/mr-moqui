@@ -37,8 +37,8 @@ use crate::common::{exchange, http_request, merge_cookies, session_token, sign_i
 
 const ENDPOINT: &str = "a2a-fake";
 
-const CONF: &str = r#"<llm-facade><a2a enabled="true" blocking-wait="60" allow-origins="https://App.Example.com">
-    <push allow-http="false" allow-hosts="127.0.0.1" timeout="5" max-attempts="3"/></a2a></llm-facade>"#;
+const CONF: &str = r#"<llm-facade><a2a enabled="true" blocking-wait-seconds="60" allow-origins="https://App.Example.com">
+    <push allow-http="false" allow-hosts="127.0.0.1" timeout-seconds="5" max-attempts="3"/></a2a></llm-facade>"#;
 
 const DATA: &str = r#"<entity-facade-xml type="seed">
     <moqui.llm.LlmEndpoint llmEndpointId="a2a-fake" protocol="fake" description="A2A fake" isLocal="Y"/>

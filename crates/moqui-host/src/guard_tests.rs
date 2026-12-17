@@ -222,7 +222,7 @@ fn rules_deny_by_client_method_path_and_agent_and_exempt_skips_them() {
 fn events_past_a_threshold_ban_the_client_and_its_connections() {
     let guard = guard(
         r#"<web-protection enabled="true">
-                <ban name="auth-failure" events="auth-failure" threshold="3" seconds="600" duration="900"/>
+                <ban name="auth-failure" events="auth-failure" threshold="3" window-seconds="600" duration-seconds="900"/>
             </web-protection>"#,
         "",
     );
@@ -304,8 +304,8 @@ fn a_table_full_of_bans_drops_a_ban_for_a_new_client() {
     let guard = guard(
         r#"<web-protection enabled="true" max-tracked-clients="2">
                 <rate-limit name="all" requests="1" seconds="60" burst="1"/>
-                <ban name="auth-failure" events="auth-failure" threshold="1" seconds="600" duration="900"/>
-                <ban name="denied" events="denied" threshold="1" seconds="600" duration="60"/>
+                <ban name="auth-failure" events="auth-failure" threshold="1" window-seconds="600" duration-seconds="900"/>
+                <ban name="denied" events="denied" threshold="1" window-seconds="600" duration-seconds="60"/>
             </web-protection>"#,
         "",
     );
@@ -343,7 +343,7 @@ fn ssh_sign_ins_count_toward_the_login_limit_and_the_auth_failure_ban() {
                 <rate-limit name="login" methods="POST" path="/Login/**" requests="3" seconds="60" burst="3"/>
                 <rate-limit name="git" path="/git/**" requests="1" seconds="60" burst="1"/>
                 <rate-limit name="shop" host="shop.example.com" requests="1" seconds="60" burst="1"/>
-                <ban name="auth-failure" events="auth-failure" threshold="3" seconds="600" duration="900"/>
+                <ban name="auth-failure" events="auth-failure" threshold="3" window-seconds="600" duration-seconds="900"/>
                 <client-rule name="office" action="exempt" cidr="198.51.100.0/24"/>
                 <client-rule name="blocked" action="deny" cidr="192.0.2.0/24"/>
             </web-protection>"#,
@@ -386,7 +386,7 @@ fn ssh_sign_ins_count_toward_the_login_limit_and_the_auth_failure_ban() {
     let behind = self::guard(
         r#"<web-protection>
                 <rate-limit name="login" methods="POST" path="/Login/**" requests="1" seconds="60" burst="1"/>
-                <ban name="auth-failure" events="auth-failure" threshold="2" seconds="600" duration="900"/>
+                <ban name="auth-failure" events="auth-failure" threshold="2" window-seconds="600" duration-seconds="900"/>
             </web-protection>"#,
         "10.0.0.0/8",
     );
@@ -400,7 +400,7 @@ fn ssh_sign_ins_count_toward_the_login_limit_and_the_auth_failure_ban() {
     // written off: nothing
     let off = self::guard(
         r#"<web-protection enabled="false">
-                <ban name="auth-failure" events="auth-failure" threshold="1" seconds="600" duration="900"/>
+                <ban name="auth-failure" events="auth-failure" threshold="1" window-seconds="600" duration-seconds="900"/>
             </web-protection>"#,
         "",
     );
@@ -493,7 +493,7 @@ fn bad_entries_are_left_out_and_the_rest_apply() {
                 <rate-limit name="bad" requests="many"/>
                 <rate-limit name="off" requests="1" burst="1" enabled="false"/>
                 <rate-limit name="good" requests="1" seconds="60" burst="1"/>
-                <ban name="bad" events="nonsense" threshold="1" seconds="1" duration="1"/>
+                <ban name="bad" events="nonsense" threshold="1" window-seconds="1" duration-seconds="1"/>
             </web-protection>"#,
         "",
     );
@@ -640,7 +640,7 @@ fn a_host_whose_port_is_not_digits_is_refused() {
 fn shared_bans_are_told_applied_scoped_and_lifted() {
     let guard = guard(
         r#"<web-protection enabled="true">
-                <ban name="denied" events="denied" threshold="1" seconds="60" duration="600"/>
+                <ban name="denied" events="denied" threshold="1" window-seconds="60" duration-seconds="600"/>
                 <path-rule action="deny" path="/.env"/>
                 <client-rule action="exempt" cidr="192.0.2.0/24"/>
             </web-protection>"#,
@@ -806,8 +806,8 @@ fn only_a_ci_token_found_good_passes_the_rate_limits_by_its_token() {
 fn unknown_ci_tokens_count_toward_their_own_ban() {
     let guard = guard(
         r#"<web-protection enabled="true">
-            <ban name="auth-failure" events="auth-failure" threshold="2" seconds="600" duration="900"/>
-            <ban name="ci-token-failure" events="ci-token-failure" threshold="4" seconds="600" duration="900"/>
+            <ban name="auth-failure" events="auth-failure" threshold="2" window-seconds="600" duration-seconds="900"/>
+            <ban name="ci-token-failure" events="ci-token-failure" threshold="4" window-seconds="600" duration-seconds="900"/>
         </web-protection>"#,
         "",
     );
@@ -826,7 +826,7 @@ fn load_shedding_enforces_503_with_headers_exempts_probes_and_never_bans() {
         r#"<web-protection enabled="true">
             <load-shedding mode="enforce" cpu-trip="0.85" cpu-release="0.65" cpu-alpha="1.0"
                 queue-wait-trip-ms="2000" queue-wait-release-ms="500" step-seconds="7" retry-after="9"/>
-            <ban name="abuse" events="rate-limited,denied" threshold="2" seconds="60" duration="300"/>
+            <ban name="abuse" events="rate-limited,denied" threshold="2" window-seconds="60" duration-seconds="300"/>
             <client-rule name="loopback" action="exempt" cidr="127.0.0.0/8,::1"/>
         </web-protection>"#,
         "",
@@ -853,11 +853,7 @@ fn load_shedding_enforces_503_with_headers_exempts_probes_and_never_bans() {
         "9"
     );
     assert_eq!(
-        refused
-            .response
-            .headers()
-            .get(crate::shed::OVERLOAD_HEADER)
-            .unwrap(),
+        refused.response.headers().get(crate::shed::OVERLOAD_HEADER).unwrap(),
         crate::shed::OVERLOAD_VALUE
     );
     assert!(guard.check_load(steady, "", "/apps", &headers).is_ok());
@@ -882,7 +878,10 @@ fn load_shedding_enforces_503_with_headers_exempts_probes_and_never_bans() {
         "",
     );
     guard.replace_conf(shadow);
-    guard.tick_shedder(std::time::Instant::now() + std::time::Duration::from_secs(1), Some(0.95));
+    guard.tick_shedder(
+        std::time::Instant::now() + std::time::Duration::from_secs(1),
+        Some(0.95),
+    );
     let note = guard
         .check_load(surger, "", "/apps", &headers)
         .ok()

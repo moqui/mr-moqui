@@ -1,7 +1,7 @@
 ---
 name: dev-worktree
 title: Working in a worktree and landing it
-description: Use before a change of more than a file or two, always in Auto-approve, and when work in this conversation's worktree is to be merged.
+description: Use when a change takes more than a file or two, always in Auto-approve, and when this conversation's worktree is to be landed.
 kind: procedure
 agents: [dev]
 surfaces: [drawer, chat, tui]

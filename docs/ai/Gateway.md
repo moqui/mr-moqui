@@ -21,14 +21,14 @@ The gateway is off by default; while it is off everything under `/llm/v1` answer
 
 ```xml
 <llm-facade>
-    <gateway enabled="false" require-client="true" timeout="300">
+    <gateway enabled="false" require-client="true" timeout-seconds="300">
         <alias name="fast" model="local-qwen"/>
         <alias name="default" feature="assist"/>
     </gateway>
 </llm-facade>
 ```
 
-- `moqui_conf__llm_facade__gateway__enabled=true` turns it on. `timeout` is the seconds one call may take in all.
+- `moqui_conf__llm_facade__gateway__enabled=true` turns it on. `timeout-seconds` is how long one call may take in all.
 - **Aliases** are the model names callers use: `model` names a model of the registry (System › LLM › Models), `feature`
   a feature whose binding (with its fallback and its reasoning level) the alias follows. `LlmModelAlias` rows (`alias`,
   `modelId` or `featureId`) replace a conf alias of the same name, and `disabled="Y"` turns one off. A conf that lists
@@ -106,12 +106,12 @@ client.chat.completions.create(model='fast', messages=[{'role': 'user', 'content
   upstream request. Every upstream request (a stream, a whole call, an embedding) is sent abortably
   (`RestClient::open_abortable`): within moments of a cancel its connection is closed, before the response headers or
   in the body, so the model server stops working on it, and the endpoint slot it held is given back then. A one-slot
-  local server (llama.cpp) takes the next call at once instead of after the abandoned one's answer or `timeout`.
+  local server (llama.cpp) takes the next call at once instead of after the abandoned one's answer or `timeout-seconds`.
 - **Errors** are in the OpenAI shape `{"error": {"message", "type", "param", "code"}}`, with generic messages: the model
   server's detail (which may name its internal URL) is logged and kept in `LlmCall.errorText`. A model server's refusal
   of a request is its status (400, 409, 413, 422), its rate limit 429 with its `Retry-After`, a refusal of the central
   key, a failure or a bad response 502, a timeout 504. `/llm/v1` is exempt from the webapp's `request-timeout`: the
-  gateway's own `timeout` bounds a call and answers 504 in this shape.
+  gateway's own `timeout-seconds` bounds a call and answers 504 in this shape.
 
 ## Chat on the built-in engine
 

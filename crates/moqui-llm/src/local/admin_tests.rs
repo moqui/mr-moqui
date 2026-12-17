@@ -901,3 +901,57 @@ fn a_models_device_is_any_name_ml_device_takes() {
         assert!(!valid_device(device), "{device}");
     }
 }
+
+/// The Built-in page says what a loaded model holds on each GPU, and what it moved to RAM, for which model and at what
+/// cost; before a reply since, that it costs.
+#[cfg(feature = "ml")]
+#[test]
+fn the_page_says_what_a_model_holds_and_moved() {
+    use super::engine_side::{aside_text, held_text, sessions_on};
+    use moqui_ml_meta::device::DeviceKind;
+    use moqui_ml_proto::types::{Aside, GpuHeld, LoadedModel};
+    let gib = 1u64 << 30;
+    let on = |device: &str, bytes: u64| GpuHeld {
+        device: device.to_string(),
+        bytes,
+        ..GpuHeld::default()
+    };
+    let mut model = LoadedModel {
+        id: "qwen4".to_string(),
+        mode: moqui_ml_meta::catalog::Mode::Chat,
+        busy: 0,
+        idle: 1,
+        bytes: 17 * gib,
+        gpus: vec![on("cuda:0", 14 * gib), on("cuda:1", 2 * gib)],
+        aside: None,
+    };
+    assert_eq!(held_text(&model), "17.0 GiB: 14.0 GiB on cuda:0, 2.0 GiB on cuda:1");
+    model.gpus.remove(0);
+    let (auto, cuda) = (DeviceKind::Auto, DeviceKind::Cuda(0));
+    assert_eq!(
+        sessions_on(cuda, auto, Some(&model)),
+        "cuda:1",
+        "the one it took, not the one it was tried on"
+    );
+    assert_eq!(sessions_on(cuda, auto, None), "a GPU");
+    assert_eq!(sessions_on(cuda, cuda, None), "cuda:0");
+    assert_eq!(sessions_on(DeviceKind::Cpu, auto, Some(&model)), "cpu");
+    model.gpus.clear();
+    assert_eq!(held_text(&model), "17.0 GiB");
+    let mut aside = Aside {
+        layers: 12,
+        of: 40,
+        rate: Some(56),
+        rate_before: Some(126),
+        model: Some("qwen3-tts-0.6b".to_string()),
+    };
+    assert_eq!(
+        aside_text(&aside),
+        "The experts of 12 of its 40 layers are in RAM to make room for qwen3-tts-0.6b: 56 tokens a second, 126 before"
+    );
+    (aside.model, aside.rate) = (None, None);
+    assert_eq!(
+        aside_text(&aside),
+        "The experts of 12 of its 40 layers are in RAM for want of room on its GPU: its replies are slower for it"
+    );
+}

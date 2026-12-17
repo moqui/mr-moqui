@@ -289,6 +289,7 @@ struct Joined {
 pub struct ConfirmRoom(std::sync::Mutex<(usize, usize)>);
 
 impl ConfirmRoom {
+    #[cfg(feature = "ui")]
     pub(crate) fn set(&self, room: usize, lines: usize) {
         *self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = (room, lines);
     }
