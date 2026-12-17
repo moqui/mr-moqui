@@ -151,16 +151,19 @@ fn evaluated(bytes: &[u8], name: &str) -> moqui_core::workbook::ironcalc::base::
     model
 }
 
-/// plans/archive/IronCalc-DB2.md CG5.3: an xls and an ods (`testdata/formulas.xls` and `.ods`, made from
-/// `formulas.fods` by `soffice --headless --convert-to xls formulas.fods` and `--convert-to ods`) open with their
-/// formulas, calculated by the engine: over the sheet, from another sheet, with a text; the ods's OpenFormula
-/// translated.
+/// plans/archive/IronCalc-DB2.md CG5.3: an ods (`testdata/formulas.ods`, made from `formulas.fods` by `soffice
+/// --headless --convert-to ods`) opens with its formulas, calculated by the engine: over the sheet, from another sheet,
+/// with a text; its OpenFormula translated. The same workbook as an xls (`formulas.xls`, `--convert-to xls`) is refused
+/// before it is parsed (Big-Reviews1 6.6 review: calamine parses an xls whole, and a few bytes of one can ask it for
+/// gigabytes).
 #[test]
-fn an_xls_and_an_ods_open_with_their_formulas() {
-    for (name, bytes) in [
-        ("formulas.xls", &include_bytes!("testdata/formulas.xls")[..]),
-        ("formulas.ods", &include_bytes!("testdata/formulas.ods")[..]),
-    ] {
+fn an_ods_opens_with_its_formulas_and_an_xls_is_refused() {
+    let refused = workbook_model(include_bytes!("testdata/formulas.xls"), "formulas.xls")
+        .err()
+        .expect("an xls is refused");
+    assert!(refused.to_string().contains("save it as xlsx or ods"), "{refused}");
+    {
+        let (name, bytes) = ("formulas.ods", &include_bytes!("testdata/formulas.ods")[..]);
         let model = evaluated(bytes, name);
         assert_eq!(model.workbook.get_worksheet_names(), ["Costs", "Totals"], "{name}");
         let value = |sheet, row, column| model.get_formatted_cell_value(sheet, row, column).unwrap();
@@ -175,29 +178,10 @@ fn an_xls_and_an_ods_open_with_their_formulas() {
         assert_eq!(value(0, 4, 2), "200.5", "{name}");
         assert_eq!(formula(0, 5, 2).as_deref(), Some("=B4*2"), "{name}");
         assert_eq!(value(0, 5, 2), "401", "{name}");
-        // another sheet's: the ods's translated; calamine decodes the xls's with another column (Costs!E$4), so its
-        // cells keep the file's values (calamine reads a text a formula gave as 0)
-        if name.ends_with(".ods") {
-            assert_eq!(formula(1, 1, 1).as_deref(), Some("=Costs!B4+1"));
-            assert_eq!(value(1, 1, 2), "big");
-        } else {
-            assert!(formula(1, 1, 1).is_none(), "{:?}", formula(1, 1, 1));
-            assert!(formula(1, 1, 2).is_none(), "{:?}", formula(1, 1, 2));
-        }
+        // another sheet's, translated
+        assert_eq!(formula(1, 1, 1).as_deref(), Some("=Costs!B4+1"));
+        assert_eq!(value(1, 1, 2), "big");
         assert_eq!(value(1, 1, 1), "201.5", "{name}");
-    }
-}
-
-/// An xls's mixed references (`testdata/mixed.xls`, made from `mixed.fods` by `soffice --headless --convert-to xls`:
-/// `=$A1*10+B$1` and `=SUM($A1:B$1)`) come out of calamine 0.38 with each `$` on the other part, so their cells keep the
-/// file's values rather than calculate other cells (CG5 review).
-#[test]
-fn an_xls_formula_with_a_mixed_reference_keeps_its_value() {
-    let model = evaluated(include_bytes!("testdata/mixed.xls"), "mixed.xls");
-    assert_eq!(model.workbook.get_worksheet_names(), ["Mixed"]);
-    for (column, value) in [(3, "23"), (4, "5")] {
-        assert!(model.get_cell_formula(0, 1, column).unwrap().is_none(), "{column}");
-        assert_eq!(model.get_formatted_cell_value(0, 1, column).unwrap(), value);
     }
 }
 

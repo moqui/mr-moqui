@@ -158,6 +158,14 @@ pub struct EventSink {
     detached: bool,
 }
 
+/// An [`EventSink`] at a moment ([`EventSink::mark`]).
+#[derive(Clone)]
+pub(crate) struct Mark {
+    holder: super::Holder,
+    pending: Vec<(String, Json)>,
+    signals: Vec<Json>,
+}
+
 impl EventSink {
     pub fn new(factory: &Arc<ExecutionContextFactory>, facade: &EntityFacade, run_id: &str, user_id: &str) -> Self {
         let flush_ms = crate::facade(factory).conf().limits.event_text_flush_ms;
@@ -223,6 +231,21 @@ impl EventSink {
     /// Write under the claim at `generation` from now on, or (`None`) as a writer that claimed nothing.
     pub(crate) fn hold_at(&mut self, generation: Option<i64>) {
         self.holder.set_generation(generation);
+    }
+
+    /// What is pending and who it is written for, as they are now, for work that is done again ([`Self::back_to`]).
+    pub(crate) fn mark(&self) -> Mark {
+        Mark {
+            holder: self.holder.clone(),
+            pending: self.pending.clone(),
+            signals: self.signals.clone(),
+        }
+    }
+
+    /// As it was at `mark`: the transaction since then was taken back.
+    pub(crate) fn back_to(&mut self, mark: &Mark) {
+        let mark = mark.clone();
+        (self.holder, self.pending, self.signals) = (mark.holder, mark.pending, mark.signals);
     }
 
     /// Drop what is pending: the run's lease went to another node, which writes its events now.

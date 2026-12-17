@@ -1224,7 +1224,13 @@ On an external Postgres the content shares the transactional database and its po
 connections, within its default `max_connections` of 100 with a few left for other clients. When
 the content shares an external transactional database, that pool holds the same 71. The embedded cluster makes room for
 both pools. Startup refuses a pool too small for the workers, and warns about one too small for the downloads' reads,
-which then read fewer at once. A cluster of servers shares the content database as it shares the
+which then read fewer at once.
+
+**The agent runs that work at once** on a server are `llm-facade/limits@max-concurrent-runs`, 8, on the shipped pools, the dev
+conf's too: a manager and its three workers, twice. A run holds no connection while its model answers, so the pools keep none for
+each; a smaller pool serves as many as leave one ordinary connection when every request, service and agent worker and every
+download read holds one (`pool-maxsize` less the reserve, less 38 and 5 with the shipped workers: 39), and the log says at the start
+when that is fewer than the conf asks for. A run past them waits in line. A cluster of servers shares the content database as it shares the
 transactional one, so it needs both external.
 
 ### Search
@@ -2105,6 +2111,27 @@ organization's) keeps its old rule ids and holds on every rule; reset or edit it
    DELETE FROM instance_preference WHERE setting_key IN ('instance.defaultLocale', 'instance.defaultTimeZone');
    DELETE FROM instance_setting WHERE setting_key IN ('instance.defaultLocale', 'instance.defaultTimeZone');
    ```
+
+   Since Big-Reviews1 4.1 (December 2026) the times MR Moqui added to the conf name their unit, with no alias:
+   `web-protection/ban@seconds` is `window-seconds` and `ban@duration` is `duration-seconds`; under `llm-facade`,
+   `endpoint@connect-timeout`, `a2a/push@timeout`, `a2a@blocking-wait`, `mcp@call-timeout`, `mcp@approval-wait` and
+   `gateway@timeout` each end in `-seconds`; and `dev-aide@git-network-timeout` is `git-network-timeout-seconds`. The
+   values carry over. A conf file or an environment name (`moqui_conf__llm_facade__mcp__approval_wait`) that still sets
+   an old name is refused at boot, naming the new one: rename it in a component's `MoquiConf.xml`, `runtime/conf` and
+   `.env`.
+
+   Since Big-Reviews1 4.2 (mid December 2026) `AgentConversation.searchText` and `AgentSkill.body` are `text-very-long`,
+   no longer `text-fts`, and a `like` on any field is SQL `LIKE`. On Postgres the generated full-text columns and their
+   GIN indexes stay on a database made before, unread, and the schema compare lists the columns as extra; on MySQL the
+   FULLTEXT indexes stay. Drop them by hand when convenient (each a rewrite of a small table):
+
+   ```sql
+   -- Postgres
+   ALTER TABLE agent_conversation DROP COLUMN search_text_tsv;
+   ALTER TABLE agent_skill DROP COLUMN body_tsv;
+   ```
+
+   On MySQL, `SHOW INDEX FROM agent_conversation` and `agent_skill` name the FULLTEXT indexes to `DROP INDEX`.
 
    The data model review's second batch (late December 2026) renames and moves fields of the framework's own entities
    (the retry, lease, expiry, hash and JSON names, running state moved to companion rows such as `VoiceTrunkState`,

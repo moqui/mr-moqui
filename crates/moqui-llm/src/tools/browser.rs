@@ -74,6 +74,7 @@ impl Default for BrowserTool {
         // the worker's answer is awaited on the run's thread; it never runs beside other reads, which keeps the acts
         // in the order the model gave them
         spec.may_pause = true;
+        spec.goes_out = true;
         Self(spec)
     }
 }

@@ -78,6 +78,9 @@ pub(crate) fn comparison(field: &str, operator: &str, value: Value) -> Result<Co
         "greater-equals" | ">=" => Condition::greater_equal(field, value),
         "like" => Condition::like(field, value),
         "not-like" => Condition::not_like(field, value),
+        "contains" => Condition::contains(field, value),
+        "not-contains" => Condition::not_contains(field, value),
+        "begins" => Condition::begins(field, value),
         "in" => Condition::is_in(field, list_values(value)),
         "not-in" => Condition::not_in(field, list_values(value)),
         "between" => {
@@ -172,6 +175,14 @@ pub(crate) static CONDITION_FACTORY: HostClass = HostClass {
         ),
         method!(
             "ec.entity.conditionFactory",
+            "makeContains",
+            [Value, OptValue],
+            None,
+            leaf,
+            make_contains
+        ),
+        method!(
+            "ec.entity.conditionFactory",
             "makeConditionWhere",
             [OptValue],
             None,
@@ -205,7 +216,7 @@ pub(crate) static CONDITION_FACTORY: HostClass = HostClass {
 /// another id. Operators are names here, so the result is what `makeCondition` takes.
 const FACTORY_JS: &str = r#"(function (proto) {
     const operators = { ENTCO_LESS: "less", ENTCO_GREATER: "greater", ENTCO_LESS_EQ: "less-equals",
-        ENTCO_GTR_EQ: "greater-equals", ENTCO_EQUALS: "equals", ENTCO_NOT_EQUALS: "not-equals", ENTCO_IN: "in",
+        ENTCO_GREATER_EQ: "greater-equals", ENTCO_EQUALS: "equals", ENTCO_NOT_EQUALS: "not-equals", ENTCO_IN: "in",
         ENTCO_NOT_IN: "not-in", ENTCO_BETWEEN: "between", ENTCO_NOT_BETWEEN: "not-between", ENTCO_LIKE: "like",
         ENTCO_NOT_LIKE: "not-like", ENTCO_IS_NULL: "is-null", ENTCO_IS_NOT_NULL: "is-not-null" };
     Object.defineProperty(proto, "comparisonOperatorFromEnumId", { writable: true, configurable: true,
@@ -343,7 +354,10 @@ fn condition_text(call: &mut Call<'_>) -> Result<Ret, HostError> {
             }
             Condition::Like(field, pattern) => format!("{} LIKE {}", field.name, value(pattern)),
             Condition::NotLike(field, pattern) => format!("{} NOT LIKE {}", field.name, value(pattern)),
-            Condition::Matches(field, words) => format!("{} MATCHES {}", field.name, value(words)),
+            Condition::Contains(field, text) => format!("{} CONTAINS {}", field.name, value(text)),
+            Condition::NotContains(field, text) => format!("{} NOT CONTAINS {}", field.name, value(text)),
+            Condition::Begins(field, text) => format!("{} BEGINS {}", field.name, value(text)),
+            Condition::FullText(field, words) => format!("{} FULL TEXT {}", field.name, value(words)),
             Condition::IsNull(field) => format!("{} IS NULL", field.name),
             Condition::IsNotNull(field) => format!("{} IS NOT NULL", field.name),
             Condition::And(parts) | Condition::Or(parts) => {
@@ -392,7 +406,7 @@ fn map_condition(
     for (key, value) in entries {
         parts.push(comparison(&key, operator, value).map_err(HostError::Lib)?);
     }
-    Ok(join(parts, join_operator))
+    join(parts, join_operator)
 }
 
 /// A condition as a script value, or null.
@@ -403,14 +417,30 @@ pub(crate) fn condition_ret(condition: Option<Condition>) -> Ret {
     }
 }
 
-/// The conditions joined: none, the one, or an `and` (an `or` for the operator `or`) of them.
-pub(crate) fn join(conditions: Vec<Condition>, operator: &str) -> Option<Condition> {
+/// The conditions joined: none, the one, or an `and` (an `or` for the operator `or`) of them. The operator is `and`, `or`
+/// (in any case) or empty for `and`; any other is an error, where Java takes it as `and` and a typo (`"OR "`) narrows a
+/// find without a word (Big-Reviews1 4.5).
+pub(crate) fn join(conditions: Vec<Condition>, operator: &str) -> Result<Option<Condition>, HostError> {
+    let or = join_is_or(operator)?;
     let mut conditions = conditions;
-    match conditions.len() {
+    Ok(match conditions.len() {
         0 => None,
         1 => conditions.pop(),
-        _ if operator.eq_ignore_ascii_case("or") => Some(Condition::or(conditions)),
+        _ if or => Some(Condition::or(conditions)),
         _ => Some(Condition::and(conditions)),
+    })
+}
+
+/// Whether a join operator is `or`: `and` and empty are not, any other is an error.
+fn join_is_or(operator: &str) -> Result<bool, HostError> {
+    if operator.eq_ignore_ascii_case("or") {
+        Ok(true)
+    } else if operator.is_empty() || operator.eq_ignore_ascii_case("and") {
+        Ok(false)
+    } else {
+        Err(HostError::message(format!(
+            "unknown join operator \"{operator}\": use \"and\" or \"or\""
+        )))
     }
 }
 
@@ -461,10 +491,12 @@ fn make_condition(call: &mut Call<'_>) -> Result<Ret, HostError> {
             Some(right) => vec![left, right],
             None => vec![left],
         };
-        return Ok(condition_ret(join(parts, &text_or_blank(call, 1))));
+        return Ok(condition_ret(join(parts, &text_or_blank(call, 1))?));
     }
     match &first {
         Value::List(items) => {
+            // the maps' join operator is checked even when the list holds no map
+            join_is_or(&text_or_blank(call, 3))?;
             let mut parts = Vec::with_capacity(items.len());
             for item in items {
                 if let Some(condition) = condition_in(item) {
@@ -474,7 +506,7 @@ fn make_condition(call: &mut Call<'_>) -> Result<Ret, HostError> {
                     parts.extend(of_map);
                 }
             }
-            Ok(condition_ret(join(parts, &text_or_blank(call, 1))))
+            Ok(condition_ret(join(parts, &text_or_blank(call, 1))?))
         }
         Value::String(field) => {
             let operator = text_or_blank(call, 1);
@@ -500,6 +532,24 @@ fn make_condition(call: &mut Call<'_>) -> Result<Ret, HostError> {
         }
         _ => Err(HostError::message("makeCondition needs a field, a list, or a map")),
     }
+}
+
+/// `makeContains(fields, text)`: a search by word, every word of the text in one of the fields (a list, or one name),
+/// ignoring case and taken as typed ([`Condition::contains_words`]); null when the text has no word.
+fn make_contains(call: &mut Call<'_>) -> Result<Ret, HostError> {
+    let fields: Vec<String> = match call.value(0) {
+        Some(Value::List(items)) => items.iter().map(string_value).collect::<Result<_, _>>()?,
+        Some(Value::String(name)) => vec![name.clone()],
+        _ => return Err(HostError::message("makeContains needs a field name or a list of them")),
+    };
+    if fields.is_empty() || fields.iter().any(String::is_empty) {
+        return Err(HostError::message("makeContains needs field names"));
+    }
+    let text = match call.value(1) {
+        None | Some(Value::Null) => String::new(),
+        Some(value) => moqui_lib::object::to_plain_string(value),
+    };
+    Ok(condition_ret(Condition::contains_words(&fields, &text)))
 }
 
 /// `makeConditionWhere(sql)`: a SQL fragment used as written, null for empty text.
@@ -611,7 +661,7 @@ fn get_data_documents(call: &mut Call<'_>) -> Result<Ret, HostError> {
                         .map(|(field, value)| Condition::equals(field.as_str(), value.clone()))
                         .collect(),
                     "and",
-                ),
+                )?,
                 _ => return Err(HostError::message("getDataDocuments takes a condition or a map")),
             },
         },

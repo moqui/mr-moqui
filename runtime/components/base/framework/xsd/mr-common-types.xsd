@@ -43,9 +43,11 @@ along with this software (see the LICENSE.md file). If not, see
         <xs:simpleType><xs:restriction base="xs:token"><xs:enumeration value="true"/><xs:enumeration value="false"/></xs:restriction></xs:simpleType>
         <xs:simpleType><xs:restriction base="xs:string"><xs:pattern value="\$\{.*"/></xs:restriction></xs:simpleType>
     </xs:union></xs:simpleType>
-    <!-- The switch of a webapp's WebSocket endpoint: true, false, or dev (on only on a dev instance); any other value
-        is logged as an error and counts as off (moqui_core::web::endpoint) -->
-    <xs:simpleType name="endpoint-enabled"><xs:union>
+    <!-- A switch of something meant for development: true (on for any purpose), false (off), or dev (on only on a dev
+        instance). Any other value is logged as an error and counts as off, so a typo never turns one on; what empty
+        does is said on each attribute. Used by a webapp's WebSocket endpoint (moqui_core::web::endpoint), the
+        terminal's command line and host sessions, and the LAN's DNS-SD responder. -->
+    <xs:simpleType name="switch"><xs:union>
         <xs:simpleType><xs:restriction base="xs:token"><xs:enumeration value="true"/><xs:enumeration value="false"/><xs:enumeration value="dev"/></xs:restriction></xs:simpleType>
         <xs:simpleType><xs:restriction base="xs:string"><xs:pattern value="\$\{.*"/></xs:restriction></xs:simpleType>
     </xs:union></xs:simpleType>
@@ -111,8 +113,17 @@ along with this software (see the LICENSE.md file). If not, see
         <xs:enumeration value="not-in"/>
         <xs:enumeration value="between"/>
         <xs:enumeration value="not-between"/>
-        <xs:enumeration value="like"/>
+        <xs:enumeration value="like"><xs:annotation><xs:documentation>SQL LIKE with the value as the pattern: its % and _
+            are wildcards, and nothing else is rewritten.</xs:documentation></xs:annotation></xs:enumeration>
         <xs:enumeration value="not-like"/>
+        <xs:enumeration value="contains"><xs:annotation><xs:documentation>The value's text anywhere in the field, taken
+            as written: its % and _ are those characters, escaped for the database (LIKE '%text%' ESCAPE '!').
+            With ignore-case, without regard to case. An empty value matches every row whose field has a value: with
+            search text, set ignore-if-empty="true".</xs:documentation></xs:annotation></xs:enumeration>
+        <xs:enumeration value="not-contains"><xs:annotation><xs:documentation>The value's text nowhere in the field,
+            escaped as for contains. A field with no value matches neither.</xs:documentation></xs:annotation></xs:enumeration>
+        <xs:enumeration value="begins"><xs:annotation><xs:documentation>The field starts with the value's text, escaped as
+            for contains (LIKE 'text%' ESCAPE '!').</xs:documentation></xs:annotation></xs:enumeration>
         <xs:enumeration value="is-null"/>
         <xs:enumeration value="is-not-null"/>
     </xs:restriction></xs:simpleType>
@@ -146,6 +157,17 @@ along with this software (see the LICENSE.md file). If not, see
         <xs:enumeration value="default"/><xs:enumeration value="primary"/><xs:enumeration value="success"/>
         <xs:enumeration value="info"/><xs:enumeration value="warning"/><xs:enumeration value="danger"/>
     </xs:restriction></xs:simpleType>
+    <!-- A color-context, url-type or message-type, or an expression for one: every renderer (the XML actions for a
+        message-type) expands it when it runs (Big-Reviews1 4.5) -->
+    <xs:simpleType name="color-context-expandable"><xs:union memberTypes="color-context">
+        <xs:simpleType><xs:restriction base="xs:string"><xs:pattern value="\$\{.*"/></xs:restriction></xs:simpleType>
+    </xs:union></xs:simpleType>
+    <xs:simpleType name="url-type-expandable"><xs:union memberTypes="url-type">
+        <xs:simpleType><xs:restriction base="xs:string"><xs:pattern value="\$\{.*"/></xs:restriction></xs:simpleType>
+    </xs:union></xs:simpleType>
+    <xs:simpleType name="message-type-expandable"><xs:union memberTypes="message-type">
+        <xs:simpleType><xs:restriction base="xs:string"><xs:pattern value="\$\{.*"/></xs:restriction></xs:simpleType>
+    </xs:union></xs:simpleType>
     <xs:simpleType name="message-type"><xs:restriction base="xs:token">
         <xs:enumeration value="success"/><xs:enumeration value="info"/><xs:enumeration value="warning"/><xs:enumeration value="danger"/>
     </xs:restriction></xs:simpleType>

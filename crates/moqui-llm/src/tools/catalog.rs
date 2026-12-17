@@ -454,8 +454,15 @@ impl Catalog {
         self.entries.extend(super::delegate::entries(facade, agent_id, policy));
         self.entries
             .extend(super::mcp_client::entries(facade, agent_id, user_id, policy));
-        self.entries.extend(super::worker::entries(facade, agent_id, policy));
         self.settled()
+    }
+
+    /// This catalog without the tools that call another system ([`super::ToolSpec::goes_out`]).
+    #[must_use]
+    pub fn without_outside(mut self) -> Self {
+        self.entries
+            .retain(|entry| !matches!(&entry.target, Target::AddOn(tool) if tool.spec().goes_out));
+        self
     }
 
     /// The entry of a tool name, else of a service name (a skill may name the service).

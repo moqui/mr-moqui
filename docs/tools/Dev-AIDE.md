@@ -1147,7 +1147,7 @@ The `dev-aide` conf element (the component's `MoquiConf.xml`; Settings stores so
 | `allow-upstream-edits` | false | The default of Allow editing upstream components (`DEV_AIDE_UPSTREAM_EDITS`) |
 | `shared` | false | A shared dev server |
 | `git-command` | git | The git command |
-| `git-read-timeout`, `git-network-timeout`, `git-write-timeout` | 15, 300, 120 | Seconds |
+| `git-read-timeout`, `git-network-timeout-seconds`, `git-write-timeout` | 15, 300, 120 | Seconds |
 | `max-edit-bytes` | 2097152 | The largest file the editor and Replace write |
 | `local-run-memory-mb`, `local-run-pids` | 4096, 1024 | Each run in a job's image |
 | `local-run-timeout-minutes` | 60 | After which a run in the image is stopped |

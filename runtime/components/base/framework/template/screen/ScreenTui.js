@@ -432,7 +432,7 @@ $w("]");
             const $isTransition = !!$made && $made.isTransition();
             if ($isTransition && !$made.isReadOnly()) $link.writes = true;
             ${kind ? `$link.kind = ${jsString(kind)};` : ""}
-            ${attr(node, "btn-type") ? `$link.btnType = ${jsString(attr(node, "btn-type"))};` : ""}${keyOfNode(node) ? `$link.shortcut = ${jsString(keyOfNode(node))};` : ""}
+            ${attr(node, "btn-type") ? `$link.btnType = ${S.attrText(node, "btn-type")};` : ""}${keyOfNode(node) ? `$link.shortcut = ${jsString(keyOfNode(node))};` : ""}
             ${attr(node, "icon") ? `$link.icon = String(${S.expandExpr(attr(node, "icon"))} || "");` : ""}
             ${attr(node, "badge") ? `$link.badge = String(${S.expandNoL10nExpr(attr(node, "badge"))} || "");` : ""}
             ${attr(node, "tooltip") ? `$link.tooltip = String(${S.expandExpr(attr(node, "tooltip"))} || "");` : ""}
@@ -1850,7 +1850,7 @@ $closeRender();
             const header = child(node, "box-header");
             const title = header ? attr(header, "title") : "";
             const body = node.children.filter((kid) => kid.name !== "box-toolbar").map((kid) => kid.source || "").join("");
-            const code = `$openChildren({t:"box",id:$uid(${jsString(idOf(node))}),title:${titleOf(title)},type:${jsString(attr(node, "type"))},initial:${jsString(attr(node, "initial"))}${attr(node, "initial") ? ",memory:$screenKey()" : ""}});
+            const code = `$openChildren({t:"box",id:$uid(${jsString(idOf(node))}),title:${titleOf(title)},type:${S.attrText(node, "type")},initial:${jsString(attr(node, "initial"))}${attr(node, "initial") ? ",memory:$screenKey()" : ""}});
 ${regionCode(node, child(node, "box-toolbar"), "toolbar")}${body}$closeChildren();
 `;
             // a condition is the host's, as a section's (sri.checkCondition); one that failed is an error node in the box's place

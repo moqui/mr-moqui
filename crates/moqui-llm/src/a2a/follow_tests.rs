@@ -264,7 +264,7 @@ fn a_client_that_left_or_a_stop_ends_the_follow_within_a_second() {
 }
 
 /// The blocking `message:send` wait follows the run emitting nothing; the host's stop (the client closed the request,
-/// the server stops) ends it within a second rather than at `blocking-wait`.
+/// the server stops) ends it within a second rather than at `blocking-wait-seconds`.
 #[test]
 fn a_blocking_wait_ends_at_the_hosts_stop_not_its_whole_wait() {
     let bed = bed();

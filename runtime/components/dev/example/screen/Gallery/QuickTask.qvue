@@ -39,7 +39,7 @@ module.exports = {
         }
     },
     methods: {
-        t(text) { return moqui.l10n && moqui.l10n.localize ? moqui.l10n.localize(text) : text; },
+        t(text) { return moqui.t(text); },
         // the tray's refresh of its tab: in place, so what the user typed stays
         shellRefresh() { this.refreshes += 1; },
         discard() {

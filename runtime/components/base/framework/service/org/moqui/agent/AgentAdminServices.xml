@@ -170,6 +170,14 @@ along with this software (see the LICENSE.md file). If not, see
         </out-parameters>
     </service>
 
+    <service verb="check" noun="ConversationClosed" type="rust" location="moqui_llm::services::check_conversation_closed"
+            allow-remote="false">
+        <description>Whether a conversation that keeps to local models is closed to the agent run this is called in, whose own
+            model is elsewhere (docs/ai/Assist.md, Workers). Never closed to a person's own session.</description>
+        <in-parameters><parameter name="conversationId" required="true"/></in-parameters>
+        <out-parameters><parameter name="closed" type="Boolean"/></out-parameters>
+    </service>
+
     <service verb="get" noun="DashboardTotals" type="rust" location="moqui_llm::services::get_dashboard_totals">
         <description>For System > LLM > Dashboard: the calls, tokens and cost of today (from LlmCall) and of this month
             (the rollup of its earlier days and today) over all users, as maps with callCount, errorCount, inputTokens,

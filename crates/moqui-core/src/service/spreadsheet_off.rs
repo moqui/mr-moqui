@@ -84,6 +84,36 @@ pub fn preview_rows(
     Err(LibError::new(NOT_BUILT))
 }
 
+/// The limits of `sheet_text_rows`; see the `xlsx` build's.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TextLimits {
+    pub max_rows: usize,
+    pub max_columns: usize,
+    pub max_cell_chars: usize,
+    pub max_chars: usize,
+}
+
+/// One sheet's rows as text; see the `xlsx` build's.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SheetText {
+    pub sheet_names: Vec<String>,
+    pub sheet_name: String,
+    pub rows: Vec<Vec<String>>,
+    pub row_numbers: Vec<u32>,
+}
+
+/// # Errors
+///
+/// Always: spreadsheets are not built in.
+pub fn sheet_text_rows(
+    _bytes: &[u8],
+    _sheet_name: &str,
+    _sheet_index: usize,
+    _limits: TextLimits,
+) -> Result<Option<SheetText>, LibError> {
+    Err(LibError::new(NOT_BUILT))
+}
+
 /// A run of an inline ETL mapping in place of `load#SpreadsheetEntity`, which this build does not have.
 pub type InlineLoad = fn(&BTreeMap<String, Value>) -> Result<BTreeMap<String, Value>, LibError>;
 

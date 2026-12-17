@@ -27,6 +27,7 @@ use moqui_lib::sync::{lock, wait};
 
 use super::pool::WorkCleanup;
 use crate::context::{Error, ErrorKind, ExecutionContextFactory};
+use crate::transaction::TransactionManager;
 
 const DEFAULT_REQUEST_WORKERS: u32 = 16;
 const DEFAULT_REQUEST_QUEUE: u32 = 64;
@@ -226,7 +227,7 @@ pub fn caps(conf_text: &str) -> (u32, u32) {
 /// Errors when `(request cap + service cap) * 2` does not fit the default group's pool, or the pool of a group linked
 /// to it (a database of its own that each transaction spans, such as `content`), with room for one agent worker more
 /// in a binary that links the agent runtime (crate::llm_hooks): the agent pool takes as many of its
-/// `max-concurrent-runs` as the rest of the pool leaves ([`spare_connections`]), at least one.
+/// `max-concurrent-runs` as the pool serves beside them ([`agent_room`]), at least one.
 ///
 /// The pool the `content` group reads from also holds a connection for each streamed database download reading a
 /// window ([`transfer_readers`]). When the webapp's `transfer-workers` do not fit beside the workers and the agent
@@ -290,9 +291,7 @@ pub fn transfer_readers(factory: &ExecutionContextFactory) -> u32 {
 
 /// The manager the `content` group reads from, with the name of a group it serves: the group's own, or the default
 /// group's when the content shares the transactional database.
-fn content_manager(
-    facade: &crate::entity::EntityFacade,
-) -> Result<(String, crate::transaction::TransactionManager), Error> {
+fn content_manager(facade: &crate::entity::EntityFacade) -> Result<(String, TransactionManager), Error> {
     let manager = match crate::service::content::content_transactions(facade) {
         Some(manager) => manager,
         None => default_manager(facade)?,
@@ -305,9 +304,7 @@ fn content_manager(
 }
 
 /// The default group's manager and the managers linked to it, each with the name of a group it serves.
-fn linked_managers(
-    facade: &crate::entity::EntityFacade,
-) -> Result<Vec<(String, crate::transaction::TransactionManager)>, Error> {
+fn linked_managers(facade: &crate::entity::EntityFacade) -> Result<Vec<(String, TransactionManager)>, Error> {
     let default = default_manager(facade)?;
     let mut out = vec![(facade.default_group().to_string(), default.clone())];
     for manager in default.linked() {
@@ -320,7 +317,7 @@ fn linked_managers(
     Ok(out)
 }
 
-fn default_manager(facade: &crate::entity::EntityFacade) -> Result<crate::transaction::TransactionManager, Error> {
+fn default_manager(facade: &crate::entity::EntityFacade) -> Result<TransactionManager, Error> {
     let group = facade.default_group();
     facade
         .groups()
@@ -333,6 +330,19 @@ fn default_manager(facade: &crate::entity::EntityFacade) -> Result<crate::transa
 /// `(request cap + service cap) * 2`), and of the `content` group's pool the streamed downloads' reads leave too
 /// ([`transfer_readers`]): the fewest of it and the pools linked to it; `None` with no entity facade.
 pub fn spare_connections(factory: &ExecutionContextFactory) -> Option<u32> {
+    fewest(factory, TransactionManager::spare_connections)
+}
+
+/// The agent workers the pools serve beside the request and service workers and the streamed downloads' reads
+/// ([`crate::transaction::Pool::waiting_workers`]): an agent run holds no connection while its model answers, which is
+/// most of its time, so none is kept for each. At least one, which the start makes room for ([`check_serve_caps`]).
+pub fn agent_room(factory: &ExecutionContextFactory) -> Option<u32> {
+    fewest(factory, TransactionManager::waiting_workers).map(|room| room.max(1))
+}
+
+/// The fewest of what `left` says of each pool a transaction of the default group takes a connection from, what the
+/// streamed downloads read less for the `content` group's.
+fn fewest(factory: &ExecutionContextFactory, left: fn(&TransactionManager, u32, u32) -> u32) -> Option<u32> {
     let facade = factory.entity()?;
     let (request_cap, service_cap) = caps(&factory.conf_text());
     let content = content_manager(&facade).ok().map(|(_, manager)| manager);
@@ -341,7 +351,7 @@ pub fn spare_connections(factory: &ExecutionContextFactory) -> Option<u32> {
         managers
             .iter()
             .map(|(_, manager)| {
-                let spare = manager.spare_connections(request_cap, service_cap);
+                let spare = left(manager, request_cap, service_cap);
                 if content.as_ref().is_some_and(|content| content.shares_stack(manager)) {
                     spare.saturating_sub(transfers)
                 } else {

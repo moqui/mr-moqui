@@ -163,7 +163,7 @@ if (true) {
 | `disable-authz="true"` | The call runs with authorization off |
 | `multi="true"` | A multi call: once for each row of `name_0`, `name_1` parameters, each row's value first and the plain one for a name the row lacks. In a multi call a screen transition makes itself (not one of the services it calls), a posted `name_N` is taken only for a row field of the screen's multi forms that post to the transition (all in-parameters when none does, or a form's fields are assembled), and never for a name the path's screens or the transition pin: an always-actions `set` field, a `parameter` with `from` or `value`; a name a `script` assigns is not seen (SEC-RTE-81). `multi="parameter"` does that when the request's `_isMulti` is `true` |
 | `ignore-error="true"` | An error the call leaves is logged and cleared. An error that stood before it (which keeps the call from running) stays. Otherwise the actions return |
-| `async="true"` | `ec.service.async().name(...).parameters(...).call()`. `async="distribute"` is refused when the actions load |
+| `async="true"` | `ec.service.async().name(...).parameters(...).call()`. `async="distribute"` is refused when the actions load, and so is an `out-map` on an async call, which has no results to give |
 | `web-send-json-response` | `true` sends the results as the JSON response, a name sends that out-parameter; sent before the error check |
 
 ### Entity finds
@@ -198,7 +198,7 @@ it uses the fields of the context; `auto-field-map` may also be an expression fo
 
 | Child of a find | Becomes |
 |---|---|
-| `<econdition field-name from value/>` | `.condition("field", "equals", value)` for a plain equals: with the operator, so two econditions on one field are both ANDed, where a second `.condition("field", value)` would replace the first. With `operator`, `ignore-case`, `ignore-if-empty`, `or-null`, `to-field-name` or `ignore`: `.condition(ec.entity.conditionFactory.makeActionConditionDirect(...))` |
+| `<econdition field-name from value/>` | `.condition("field", "equals", value)` for a plain equals: with the operator, so two econditions on one field are both ANDed, where a second `.condition("field", value)` would replace the first. With `operator`, `ignore-case`, `ignore-if-empty`, `or-null`, `to-field-name` or `ignore`: `.condition(ec.entity.conditionFactory.makeActionConditionDirect(...))`. The operators are the find conditions' ([JS-Core-API, Conditions](JS-Core-API.md#conditions)): `like` is SQL `LIKE` with the value as the pattern, and `contains`, `not-contains` and `begins` take the value as typed, escaping its `%` and `_` |
 | `<econditions combine>` | `.condition(ec.entity.conditionFactory.makeCondition([...], "and"))`, nested ones inside it |
 | `<econdition-object field/>` | `.condition(field)`, a condition object held in the context |
 | `<date-filter from-field-name thru-field-name valid-date ignore-if-empty ignore/>` | `.condition(ec.entity.conditionFactory.makeConditionDate(...))`. On a cached find the result is filtered: `list = list.filterByDate(...)` |

@@ -428,7 +428,7 @@ fn conf(port: u16, hang: u16) -> String {
     <model id="gw-embed-hang" endpoint="gw-hang" name="upstream-embed"/>
     <model id="gw-r" endpoint="gw-resp" name="upstream-resp"/>
     <bind feature="embed" model="gw-embed" reasoning="none"/>
-    <gateway enabled="true" require-client="true" timeout="60">
+    <gateway enabled="true" require-client="true" timeout-seconds="60">
         <alias name="fast" model="gw-chat"/>
         <alias name="nolimit" model="gw-chat2"/>
         <alias name="tight" model="gw-tight"/>
@@ -1516,7 +1516,7 @@ fn the_gateway_bounds_a_call_by_its_own_timeout_and_app_passwords_need_a_client(
     <model id="gw-local" endpoint="local" name="fake:embed"><api-config>{{"dimensions": 4}}</api-config></model>
     <model id="gw-stt" endpoint="local" name="fake:stt"/>
     <model id="gw-tts" endpoint="local" name="fake:tts"/>
-    <gateway enabled="true" require-client="false" timeout="3"><alias name="fast" model="gw-chat"/>
+    <gateway enabled="true" require-client="false" timeout-seconds="3"><alias name="fast" model="gw-chat"/>
         <alias name="local-embed" model="gw-local"/><alias name="local-tts" model="gw-tts"/></gateway>
 </llm-facade>"#,
         upstream.port

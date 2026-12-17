@@ -90,12 +90,11 @@ pub(super) fn without_screens(ctx: &TurnContext<'_>, facade: &EntityFacade, poli
     if ctx.surface == crate::prompt::Surface::Mcp {
         Catalog::for_mcp(facade, ctx.caps, policy, &ctx.agent.role_groups())
     } else {
-        Catalog::for_run(facade, ctx.caps, policy, &ctx.agent.role_groups()).with_remotes(
-            facade,
-            &ctx.agent.agent_id,
-            &ctx.user.user_id,
-            policy,
-        )
+        let here = Catalog::for_run(facade, ctx.caps, policy, &ctx.agent.role_groups());
+        if crate::run::wall::shut(ctx) {
+            return here.without_outside();
+        }
+        here.with_remotes(facade, &ctx.agent.agent_id, &ctx.user.user_id, policy)
     }
 }
 
@@ -783,6 +782,9 @@ fn run_add_on(
     parameters: &Json,
     input: Option<&ToolInput>,
 ) -> ToolOutcome {
+    if let Some(refused) = crate::run::wall::refuse_out(ctx, tool, input) {
+        return refused;
+    }
     let repaired = super::repair::repair(parameters, &tool.spec().parameters);
     if let Err(problem) = super::schema::check_arguments(&repaired.args, &tool.spec().parameters) {
         return ToolError::new(

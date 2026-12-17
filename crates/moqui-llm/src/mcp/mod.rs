@@ -38,7 +38,7 @@
 //! opened on the call's conversation, which shows the approval card) and a `requestState` ([`state`]) bound to the
 //! principal, the tool, a digest of the arguments and the approval's expiry. The owner decides in Moqui; the MCP
 //! client never can. The retry with that state checks it, then the approval: still pending, it waits up to
-//! `approval-wait` and answers `input_required` again; decided, the call goes on once (Approved moves to Executing
+//! `approval-wait-seconds` and answers `input_required` again; decided, the call goes on once (Approved moves to Executing
 //! only once) and its result is stored on the run, so a later retry replays it.
 //!
 //! Auth is a Bearer login key, HTTP Basic with an app password (or a login key as the password) or the

@@ -471,7 +471,7 @@
 
         isPaused(state) { return PAUSED.indexOf(state) >= 0; },
         // a run paused for its user; one that waits for a command (wait) or this page (page) goes on by itself, and its stream with it
-        waitsForUser(run) { return !!run && assist.isPaused(run.state) && ["AgpsWait", "wait", "AgpsPage", "page"].indexOf(run.pauseKind) < 0; },
+        waitsForUser(run) { return !!run && assist.isPaused(run.state) && ["AgpsWait", "wait", "AgpsPage", "page", "AgpsWorker", "worker"].indexOf(run.pauseKind) < 0; },
         isEnded(state) { return ENDED.indexOf(state) >= 0; },
         emptyState() {
             return { conversationId: null, title: "", agentId: null, items: [], results: {}, output: {}, runs: {}, activeRunId: null, seq: {}, floor: {},
@@ -677,7 +677,9 @@
             const run = assist.runOf(state, id);
             const type = event.type;
             switch (type) {
-                // a worker of this run asks the user something (plans/archive/LLM-A2A-Assist2.md AS30): its card is read with the conversation
+                // a worker of this run started, ended or asks the user something: its card is read with the conversation
+                case "worker.started":
+                case "worker.ended":
                 case "worker.waiting":
                     effects.push({ kind: "refresh" });
                     break;
@@ -4168,7 +4170,7 @@
             }
         },
         methods: {
-            t(text) { return moqui.l10n && moqui.l10n.localize ? moqui.l10n.localize(text) : text; },
+            t(text) { return moqui.t(text); },
             changed(index, value) {
                 this.values[index] = value;
                 // the edited titles written into the change set's arguments: the first title="old" of the file's changes

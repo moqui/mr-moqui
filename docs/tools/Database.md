@@ -133,19 +133,24 @@ workbook on the server's spreadsheet engine (IronCalc; plan [IronCalc-DB](../../
   data sheet can also be a search dataset's documents, in CalcGrid and in Calc: see [CalcGrid and access
   profiles](#calcgrid-and-access-profiles).
 - **A spreadsheet file** opens as a workbook from the File dialog (Open as a workbook): every sheet, and for an xlsx
-  its formulas, styles and names, calculated by the engine. An xls, xlsb or ods opens as its values with its formulas
-  typed over them, in a pass of their own, and calculated by the engine, with no styles: an xls's and an xlsb's where
-  calamine decodes them as the file has them (not one it cannot decode, which on an xlsb sheet is passed by and the
-  rest read, nor one that names another sheet, which calamine 0.38 writes with another column, nor an xlsb area with
+  its formulas, styles and names, calculated by the engine. An xlsb or ods opens as its values with its formulas
+  typed over them, in a pass of their own, and calculated by the engine, with no styles: an xlsb's where
+  calamine decodes them as the file has them (not one it cannot decode, which is passed by and the
+  rest read, nor one that names another sheet, which calamine 0.38 writes with another column, nor an area with
   relative columns, nor a mixed reference, `$A1` or `A$1`, whose `$` it puts on the other part), and an ods's
   OpenFormula (`of:=SUM([.A1:.A3])`) translated to Excel's (`SUM(A1:A3)`, `COM.MICROSOFT.` dropped from a function's
   name; a reference across sheets or to another file is not); a cell whose formula is not taken keeps the file's
   value, as one the engine does not take does (a parse error, or a function or name it does not know, which would be
   `#NAME?`: an ods's `ORG.OPENOFFICE.` functions, any defined name), counted in the log. An xlsx the engine does not take opens as values. A
-  sheet that cannot be read (or spans more than 10 million cells) is left out, logged and named to the opener, and the
+  sheet that cannot be read (or spans more than 2 million cells) is left out, logged and named to the opener, and the
   file is refused only when no sheet can be read; a sheet whose formulas cannot be read opens with its values. The
   sheets are written into the workbook one at a time; an xlsx or xlsb sheet is also read from the file only then,
-  while an xls or ods file is parsed whole when it opens.
+  while an ods file is parsed whole when it opens, after a read of its `content.xml` has refused one whose repeated
+  rows and cells would make more than 2 million cells or 64 MiB of text; any workbook, the engine's xlsx too, is refused first
+  when an XML part does not parse or it holds more than 100,000 of a kind of style or 1,048,576 shared strings, and at most
+  4 are read at once across the server. An xls (Excel 97-2003) is refused, to be
+  saved as xlsx or ods: it too is parsed whole, and a few bytes of it can name a long string many times or span a
+  sheet's whole grid (`crates/moqui-core/src/service/spreadsheet_guard.rs`).
 - **The view** (`js/WebrootCalc.js`) holds no data: the server answers the cells in view and a margin
   (`get#CalcCells`, at most 20,000 cells a request, with the merged cells that meet them), so a jump to a far row loads
   nothing between. Sheet tabs are below the sheet, a data sheet marked; the document's charts are below those. A cell

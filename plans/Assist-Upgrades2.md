@@ -332,7 +332,8 @@ model as it was (E20).
 - **The answer waits for its user.** It is shown whole on the worker's card, where its user reads it whether or not it goes on.
   They choose: **Send it**; **Edit and send**; or **Say only that it is done**, after which the manager knows the state
   and no more. This asks in every mode, also in Auto-approve with no judge, and no policy, lesson or earlier
-  answer decides it. While it waits, the manager is told that the result is with the user.
+  answer decides it. While it waits, the manager is told that the result is with the user. The user is reminded after a day, and
+  after 7 days is settled as **Say only that it is done** (E21).
 - **All that comes back is held, not the answer alone**: its questions, its errors, its pictures and its files. What the manager
   is told without asking is fixed words: started, works, asks its user, ended, failed. The title and the task are the
   manager's own.
@@ -748,14 +749,16 @@ A to D, F and G before H.
 | B | merged 2026-12-16 |
 | D's rules and C | merged 2026-12-16 |
 | D, landing | merged 2026-12-16 |
-| F1, F2, F5 | second review |
+| F1, F2, F5 | merged 2026-12-17 |
+| F3, E21 | building |
+| E | building |
 | I | merged 2026-12-17 |
 | J6, J8 | merged 2026-12-17 |
 | F4 | merged 2026-12-16 |
 | J3 | merged 2026-12-16 |
 | J2 | merged 2026-12-16 |
 | J4 | merged 2026-12-16 |
-| J5, J7 | fixing their second review |
+| J5, J7 | third review |
 
 ## Settled before building
 
@@ -907,3 +910,6 @@ The user's, 2026-12-15:
 - **E20** (2026-12-16) The answer of a worker that keeps to local models goes to a manager on a remote model only when its user
   sends it, in every mode, and such a worker writes nothing (F5). Marking data itself as for local models alone is a plan
   of its own ([Future-Plans](Future-Plans.md#data-for-local-models-only)).
+- **E21** (2026-12-17) A user's decision on a local worker's answer does not wait for ever: one reminder after 1 day, and after
+  7 days, within one or two sprints, the manager is told only that the work is done. The answer stays the user's to read.
+  Both times are conf settings.

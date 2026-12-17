@@ -203,6 +203,7 @@ fn classify(
             Some(Instant::now() + Duration::from_secs(u64::from(conf.auto_approve.timeout_seconds.max(1))));
         options.length_retry = false;
         options.quota = Some("agent");
+        options.room = ctx.budget.room();
         options.recorder = Some(Recorder { llm: &llm, facade });
         call(&target, &mut asked, &mut options)
     };

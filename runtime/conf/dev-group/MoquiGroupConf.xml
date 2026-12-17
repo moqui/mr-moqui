@@ -31,7 +31,7 @@
 
     <llm-facade>
         <mcp server-enabled="false"/>
-        <gateway enabled="true" require-client="true" timeout="300">
+        <gateway enabled="true" require-client="true" timeout-seconds="300">
             <alias name="default" feature="assist"/>
         </gateway>
     </llm-facade>

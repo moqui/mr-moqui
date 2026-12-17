@@ -27,6 +27,7 @@ use moqui_core::context::ExecutionContext;
 use moqui_core::entity::EntityFacade;
 use moqui_lib::error::Error;
 use moqui_lib::object::Value;
+use rust_decimal::Decimal;
 
 use super::{load_run, quietly, AgentDef, RunRow, StartRequest, CONVERSATION};
 use crate::conf::Tier;
@@ -75,8 +76,13 @@ impl Standing {
     /// Returns an error when the rows cannot be read, or the manager or its agent is gone: what it keeps to is not
     /// known then.
     pub(crate) fn of(facade: &EntityFacade, run: &RunRow) -> Result<Self, Error> {
-        let (named, mut held) = conversation_of(facade, &run.conversation_id)?;
-        let Some(parent) = run.parent_run_id.clone().or(named) else {
+        Self::in_conversation(facade, &run.conversation_id, run.parent_run_id.clone())
+    }
+
+    /// What a run of the conversation goes by, called by the run `parent` where that is another than made it.
+    fn in_conversation(facade: &EntityFacade, conversation_id: &str, parent: Option<String>) -> Result<Self, Error> {
+        let (named, mut held) = conversation_of(facade, conversation_id)?;
+        let Some(parent) = parent.or(named) else {
             return Ok(Self { manager: None, held });
         };
         let gone = || {
@@ -99,6 +105,34 @@ impl Standing {
     pub(crate) fn keeps_local(&self, registry: &Registry, agent: &AgentDef) -> bool {
         self.held || keeps_local_under(registry, agent, self.manager.as_ref().map(|manager| &manager.agent))
     }
+}
+
+/// The model that answered the last step of a run, and the one it answered in place of; none before its first.
+///
+/// # Errors
+///
+/// Returns an error when the row cannot be read.
+pub(crate) fn last_model(facade: &EntityFacade, run_id: &str) -> Result<Option<(String, Option<String>)>, Error> {
+    let steps = facade
+        .find("moqui.agent.AgentRunStep")?
+        .eq("agentRunId", Value::string(run_id))
+        .order_by("stepSeq", true)
+        .limit(1)
+        .disable_authz()
+        .list()?;
+    Ok(steps
+        .values()
+        .first()
+        .and_then(|step| Some((text_of(step, "modelId")?, text_of(step, "fellBackFromModelId")))))
+}
+
+/// The run that made a conversation, for a worker's.
+///
+/// # Errors
+///
+/// Returns an error when the row cannot be read.
+pub(crate) fn manager_of(facade: &EntityFacade, conversation_id: &str) -> Result<Option<String>, Error> {
+    Ok(conversation_of(facade, conversation_id)?.0)
 }
 
 /// The run that made a conversation, for a worker's, and whether it is held to local models.
@@ -193,6 +227,30 @@ pub(crate) fn of_run(
     Ok((target, local_only))
 }
 
+/// Whether the runs of a conversation keep to local endpoints.
+///
+/// # Errors
+///
+/// Returns an error when what they go by cannot be read.
+pub(crate) fn conversation_keeps_local(
+    registry: &Registry,
+    facade: &EntityFacade,
+    conversation_id: &str,
+) -> Result<bool, Error> {
+    let agent_id = facade
+        .find(CONVERSATION)?
+        .eq("conversationId", Value::string(conversation_id))
+        .disable_authz()
+        .one()?
+        .and_then(|row| text_of(&row, "agentId"));
+    let standing = Standing::in_conversation(facade, conversation_id, None)?;
+    let agent = match agent_id {
+        Some(id) => AgentDef::load(facade, &id)?,
+        None => None,
+    };
+    Ok(agent.map_or(standing.held, |agent| standing.keeps_local(registry, &agent)))
+}
+
 /// Whether the model calls made for run `run_id` outside its own steps (a service its tool calls, the words it searches
 /// by) keep to local endpoints, as its steps do. One that cannot be read counts as keeping to them.
 pub(crate) fn run_keeps_local(registry: &Registry, facade: &EntityFacade, run_id: &str) -> bool {
@@ -278,6 +336,18 @@ fn at_tier(
 fn of_worker(registry: &Registry, worker: &AgentDef, manager: &AgentDef, chose: Option<Tier>) -> Result<Target, Error> {
     let local_only = keeps_local_under(registry, worker, Some(manager));
     of_worker_held(registry, worker, manager, chose, local_only)
+}
+
+/// What `tokens` read by the model of the worker `worker_id` cost under the run `manager`, as far as its price is known;
+/// nothing for one that cannot be read, which its start then says.
+pub(super) fn cost_of_reading(facade: &EntityFacade, worker_id: &str, manager: &RunRow, tokens: u64) -> Decimal {
+    let read = || -> Option<Decimal> {
+        let registry = ExecutionContext::with_current(|ec| crate::facade(ec.factory()).registry(facade))?;
+        let agent = |id: &str| AgentDef::load(facade, id).ok().flatten();
+        let target = of_worker(&registry, &agent(worker_id)?, &agent(&manager.agent_id)?, manager.tier).ok()?;
+        Some(target.model.prices.input? * Decimal::from(tokens) / Decimal::from(1_000_000))
+    };
+    quietly(read).unwrap_or_default()
 }
 
 /// [`of_worker`], held to local endpoints when `local_only`.
@@ -420,4 +490,4 @@ fn enabled(facade: &EntityFacade) -> Result<Vec<AgentDef>, Error> {
 
 #[cfg(test)]
 #[path = "model_tests.rs"]
-mod tests;
+pub(crate) mod tests;

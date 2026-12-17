@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Attributes whose schema lists their values and that also take a ${} expression: each renderer expands them when they
+     render (Big-Reviews1 4.5). ExpressionsStatic.xml is the same screen, server-static. -->
+<screen require-authentication="false">
+    <actions>
+        <set field="rowList" from="[{rowId: 'R1'}, {rowId: 'R2'}]"/>
+        <set field="rowListCount" from="40"/><set field="rowListPageIndex" from="0"/><set field="rowListPageSize" from="20"/>
+        <set field="rowListPageMaxIndex" from="1"/><set field="rowListPageRangeLow" from="1"/><set field="rowListPageRangeHigh" from="20"/>
+        <set field="noPages" value="false"/>
+        <set field="tone" value="warning"/>
+        <set field="emptyOk" value="true"/>
+    </actions>
+    <widgets>
+        <link url="." text="Toned" btn-type="${tone}"/>
+        <container-box type="${tone}"><box-header title="Toned Box"/><box-body><label text="in the box"/></box-body></container-box>
+        <button-menu text="Toned Menu" btn-type="${tone}"><link url="." text="Menu Item"/></button-menu>
+        <form-list name="Rows" list="rowList" paginate="${noPages}">
+            <field name="rowId"><default-field><display/></default-field></field>
+        </form-list>
+        <section-iterate name="Pages" list="rowList" entry="row" paginate="${noPages}">
+            <widgets><label text="entry ${row.rowId}"/></widgets>
+        </section-iterate>
+        <form-single name="Pick">
+            <field name="pick"><default-field><drop-down allow-empty="${emptyOk}" allow-multiple="${noPages}">
+                <option key="A" text="Option A"/></drop-down></default-field></field>
+            <field name="go"><default-field><submit type="${tone}"/></default-field></field>
+        </form-single>
+    </widgets>
+</screen>

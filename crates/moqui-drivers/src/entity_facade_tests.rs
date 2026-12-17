@@ -113,7 +113,7 @@ fn empty_database_check_create_view_matches_and_stream() {
     let matched = facade
         .find("moqui.test.TestFts")
         .unwrap()
-        .matches("body", Value::string("quick brown"))
+        .full_text("body", Value::string("quick brown"))
         .list()
         .unwrap();
     assert_eq!(matched.len(), 1);
@@ -162,7 +162,7 @@ fn empty_database_check_create_view_matches_and_stream() {
     let rematched = facade
         .find("moqui.test.TestFts")
         .unwrap()
-        .matches("body", Value::string("lazy dog"))
+        .full_text("body", Value::string("lazy dog"))
         .count()
         .unwrap();
     assert_eq!(rematched, 1);

@@ -311,7 +311,7 @@ and gains a link, so one worktree shows in both apps.
 | `AgentHarnessThread` | harnessThreadId | conversationId, providerInstanceId, harnessSessionId, ownerToolCallId, nativeRef, nativeHeadRef, statusId (AghtNotLoaded, AghtIdle, AghtActive, AghtArchived, AghtClosed, AghtError), firstRunOrdinal, lastRunOrdinal, forkedFromId, importedDate, resumeJson |
 | `AgentRunAttempt` | runId, attemptSeq | reasonEnumId, statusId, harnessThreadId, harnessTurnRef, startedDate, endedDate, errorText |
 | `AgentContextTransfer` | transferId | transferTypeEnumId, sourceConversationId, targetConversationId, sourcePointJson, basePointJson, statusId, resolutionEnumId (native, portable), payloadLocation, tokenEstimate, createdByKind, createdDate, consumedDate |
-| `AgentDelegatedTask` | taskId | parentConversationId, parentRunId, parentToolCallId, childConversationId, linkId, remoteConversationId, title, task, wakeEnumId (always, settled_only), statusId, deliveryStatusId (pending, delivered, acknowledged, disposed), resultSummary, createdDate, endedDate |
+| `AgentDelegatedTask` | taskId | parentConversationId, parentRunId, parentToolCallId, childConversationId, title, task, statusId, deliveryStatusId, resultSummary, createdDate, endedDate and the rest: in the framework's `AgentEntities.xml` (package `moqui.agent`), written by the native engine ([Assist, Workers](../../docs/ai/Assist.md#workers)). Still to add with the code that uses them: linkId, remoteConversationId, wakeEnumId (always, settled_only) |
 | `AgentConversationUser` | conversationId, userId | see §2.1 |
 | `AgentConversationTag` | conversationId, tag | taggedDate, userId |
 | `AgentConversationLink` | conversationId, linkSeq | linkKindEnumId (AgclPr, AgclIssue), sourceEnumId (manual, created, agent, stack, stack-dismissed), hostKindEnumId, host, owner, repository, number, url, repositoryWebUrl, mergeRequestId, workEffortId, displayKey, title, snapshotJson, linkedDate, syncedDate, dismissedDate |
@@ -382,7 +382,7 @@ The rest are seed in `runtime/components/base/agent-code/data/AgentCodeTypeData.
 - New `AgentRun` statuses AgrQueued, AgrPrepared, AgrInterrupted, AgrRolledBack, AgrLimited, with transitions in
   `StatusFlowTransition`.
 - New statuses for `AgentHarnessSession`, `AgentHarnessThread`, `AgentCheckpoint`, `AgentCodeLaunch`,
-  `AgentRunAttempt`, `AgentContextTransfer`, `AgentDelegatedTask`, `AgentReviewGuide`, `AgentSecretRequest`,
+  `AgentRunAttempt`, `AgentContextTransfer`, `AgentReviewGuide`, `AgentSecretRequest`,
   `AgentGuestMessage`, `AgentPreviewRecording`, `AgentDeviceSession`.
 - AgentPartKind: AgpkCommand, AgpkFileChange. AgentSurface: AgsfCode. AgentTriggerType: AgttInterval, AgttOnce,
   AgttWebhook. AgentConversation status: AgcDeleted. PushProvider: PushApns.

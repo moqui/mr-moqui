@@ -359,7 +359,7 @@
         },
         beforeUnmount() { clearTimeout(this.renderTimer); root.removeEventListener("resize", this.onScroll); if (this.offSaved) this.offSaved(); },
         methods: {
-            t(text) { return moqui.l10n && moqui.l10n.localize ? moqui.l10n.localize(text) : text; },
+            t(text) { return moqui.t(text); },
             followSelection(which, outline) {
                 const selection = this.selection;
                 if (!selection || !selection.node || selection.which !== which || !outline) return;

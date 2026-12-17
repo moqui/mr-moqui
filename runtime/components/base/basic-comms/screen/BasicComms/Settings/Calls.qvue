@@ -50,7 +50,7 @@ along with this software (see the LICENSE.md file). If not, see
 </div></template>
 
 <script>
-const t = (text) => (moqui.l10n && moqui.l10n.localize ? moqui.l10n.localize(text) : text);
+const t = (text) => moqui.t(text);
 module.exports = {
     name: 'CallSettings',
     data() { return { devices: [], pending: false, testing: false, testError: null, testRequest: 0, stopTimer: null, level: 0, stream: null, meter: null,

@@ -48,6 +48,7 @@ pub(crate) mod read;
 pub(crate) use read::surface_agents;
 mod settings;
 pub mod state;
+mod workers;
 pub(crate) mod write;
 
 #[cfg(test)]
@@ -99,6 +100,7 @@ pub const CALLS: &[&str] = &[
     "preview",
     "grants",
     "takeBack",
+    "taskAnswer",
     "answer",
     "feedback",
     "tasks",
@@ -432,6 +434,7 @@ pub fn call(name: &str, params: &Params) -> Answer {
         "preview" => write::preview(&caller, params),
         "grants" => write::grants(&caller, params),
         "takeBack" => write::take_back(&caller, params),
+        "taskAnswer" => workers::task_answer(&caller, params),
         "answer" => write::answer(&caller, params),
         "feedback" => write::feedback(&caller, params),
         "queued" => extras::queued(&caller, params),
