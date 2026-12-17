@@ -1454,12 +1454,16 @@ impl GitProvider {
                 continue;
             }
             if let Some(url) = untrusted_host_remote(row) {
-                tracing::error!(
-                    repository = %id,
-                    "git fetch skipped: its remoteUrl {} is not https and was not stored by a holder of \
-                     GIT_REPOSITORY_ADMIN or the system (trustedRemoteUrl, Git.eecas.xml); such a holder saves it again",
-                    moqui_core::outbound::redacted(&url)
-                );
+                // once a repository and URL in the process, not each pass
+                if lock_set(&SKIPPED_HOST_REMOTES).insert((id.clone(), url.clone())) {
+                    tracing::error!(
+                        repository = %id,
+                        "git fetch skipped: its remoteUrl {} is not https and was not stored by a holder of \
+                         GIT_REPOSITORY_ADMIN or the system (trustedRemoteUrl, Git.eecas.xml); such a holder saves it \
+                         again",
+                        moqui_core::outbound::redacted(&url)
+                    );
+                }
                 failed.push(id);
                 continue;
             }
@@ -2329,6 +2333,14 @@ pub(crate) fn http_url(url: &str) -> bool {
     url.trim()
         .split_once("://")
         .is_some_and(|(scheme, _)| scheme.eq_ignore_ascii_case("https") || scheme.eq_ignore_ascii_case("http"))
+}
+
+/// The repositories and URLs `fetch_due` skipped and logged, so each is logged once in the process.
+static SKIPPED_HOST_REMOTES: std::sync::Mutex<std::collections::BTreeSet<(String, String)>> =
+    std::sync::Mutex::new(std::collections::BTreeSet::new());
+
+fn lock_set<T>(set: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    set.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 /// A repository row's `remoteUrl` when it is not [`http_url`] and its `trustedRemoteUrl` is not that URL: one stored

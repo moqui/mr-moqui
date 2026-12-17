@@ -445,10 +445,10 @@ fn own_remote_allowed(provider: &GitProvider, id: &str, remote_only: bool) -> Re
     if crate::http_url(url) || moqui_core::user::has_permission(HOST_REMOTE_PERMISSION).unwrap_or(false) {
         return Ok(());
     }
+    // the URL is left out: a caller refused here may not have the right to read the repository's settings
     Err(format!(
-        "git repository {id} fetches from {}, which is not an https URL: only a holder of {HOST_REMOTE_PERMISSION} \
-         fetches it",
-        moqui_core::outbound::redacted(url)
+        "git repository {id} fetches from a remoteUrl that is not https: only a holder of {HOST_REMOTE_PERMISSION} \
+         fetches it"
     ))
 }
 
