@@ -164,6 +164,7 @@ Helpers a macro uses from `S`:
 | `formListColumns(node)`, `headerSub(field)` | The columns of a form-list and a field's header sub-node |
 | `displayValueExpr(widget)`, `linkTextExpr(node)`, `labelTextExpr(node)`, `dateTimeFormat(node)` | The text of a `display`, a `link`, a `label`, and a `date-time`'s pattern |
 | `renderTextCode(node)` | The statements of a `text` element |
+| `statusChipExpr(node)`, `statusChipCode(node, body)`, `statusChipInField(node)` | A `status-chip`'s `{text, color, statusId}` (`statusChipFn`: the text localized, with a `status-id` and no text the StatusItem's description, with no color `get#StatusColors`, a color that is no color name `grey-7`; null with no text), the statements `body` that read it as `$chip` under its condition, and whether it is in a field (csv, xml and xlsx write it only there) |
 | `heldCode(expr, what)` | A condition that logs and gives false when it throws, so one bad condition leaves its part out |
 
 Literals are hoisted: each distinct `nodeLit` is made once when the unit is compiled, as `$lits[i]`, and frozen.

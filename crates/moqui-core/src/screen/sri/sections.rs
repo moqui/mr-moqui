@@ -596,7 +596,8 @@ fn render_single(
         // place. Any other error replaces them, a validation error of a find or of a service's parameters too: after it a
         // service-call or a script's hasError check may have left the rest of the actions out, a guard among them, so
         // the widgets could show what it hides. Not either when a service call was skipped since the render started; the
-        // count of skips is never taken back, so no clearErrors, pushErrors or popErrors hides one. A path screen a guard refused
+        // count of skips is not taken back by a clearErrors, pushErrors or popErrors, so none hides one (only an optional call
+        // that failed takes back its own skips, as it gives its caller none of its results). A path screen a guard refused
         // is stopped before its sections (render_def), and while one stands no section keeps its widgets. A csv, text or
         // xlsx document has no place for the box above its rows, so there the errors are written alone, as before.
         let boxed = matches!(state.output_kind, OutputKind::Html | OutputKind::Vue | OutputKind::Json);

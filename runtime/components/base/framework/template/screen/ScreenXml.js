@@ -134,6 +134,8 @@
         "container-dialog": stmt((node, children) => children),
         "link": stmt((node) => node.parent && node.parent.name.includes("-field") ?
             `sri.write(${expandExpr(attr(node, "text"))});` : ""),
+        // a status-chip in a field is the attribute's value, its text (Big-Reviews1 5.1)
+        "status-chip": stmt((node) => (S.statusChipInField(node) ? S.statusChipCode(node, attribute("$chip.text").trimEnd()) : "")),
         "form-list": formListMacro,
         "field": stmt((node, children) => children),
         "conditional-field": stmt((node, children) => children),
