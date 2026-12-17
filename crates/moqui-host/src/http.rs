@@ -355,7 +355,7 @@ pub(crate) async fn listen(
     let app = app.merge(carried::gated(
         &state,
         Carried::Agentws,
-        Router::new()
+        crate::agentws::t3::routes(Router::new())
             .route(
                 "/agentws",
                 get(crate::agentws::upgrade).connect(crate::agentws::upgrade),

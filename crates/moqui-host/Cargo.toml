@@ -97,7 +97,7 @@ overture = ["dep:moqui-maps"]
 # The agents and the model providers (crates/moqui-llm).
 llm = ["dep:moqui-llm"]
 # Agent Code (crates/moqui-code): its commands, change feed, effects and settings, and the /agentws socket with axum.
-code = ["dep:moqui-code"]
+code = ["dep:moqui-code", "dep:getrandom", "dep:form_urlencoded"]
 # Calls (crates/moqui-rtc, plans/archive/Comms-Framework.md §6): the media socket and its SFU (src/rtc/), and the call signaling
 # on /notws (src/notws/rtc.rs). The media socket starts only when media-server@enabled is true. In Maximal, Enterprise
 # and Debug; not Lite. tungstenite is the voice agent's bridge to its speech worker (src/rtc/agent.rs).

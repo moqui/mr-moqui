@@ -206,6 +206,7 @@ pub struct Session {
     pub user_id: String,
     pub grant: Grant,
     streams: BTreeMap<u64, Stream>,
+    t3: Option<crate::t3::Connection>,
 }
 
 fn error_frame(id: &Value, code: &str, message: &str) -> String {
@@ -270,7 +271,27 @@ impl Session {
             user_id: user_id.into(),
             grant,
             streams: BTreeMap::new(),
+            t3: None,
         }
+    }
+
+    /// Use Effect RPC framing for the stock browser on a dedicated socket.
+    #[must_use]
+    pub fn browser(user_id: String, https: bool) -> Self {
+        let mut session = Self::new(
+            user_id,
+            Grant {
+                key_scopes: None,
+                is_browser_session: true,
+            },
+        );
+        session.t3 = Some(crate::t3::Connection::new(https));
+        session
+    }
+
+    #[must_use]
+    pub fn is_t3(&self) -> bool {
+        self.t3.is_some()
     }
 
     /// The first frame, to a caller signed in with `AgentCodeUse`: with the exact version, the label (the host name when
@@ -295,11 +316,17 @@ impl Session {
     /// The open streams.
     #[must_use]
     pub fn stream_count(&self) -> usize {
+        if let Some(t3) = self.t3.as_ref() {
+            return t3.count();
+        }
         self.streams.len()
     }
 
     /// The frames that answer one text frame.
     pub fn on_text(&mut self, env: &Env<'_>, text: &str) -> Vec<String> {
+        if let Some(t3) = self.t3.as_mut() {
+            return t3.receive(env, &self.user_id, text);
+        }
         if text.len() > MAX_FRAME {
             return vec![error_frame(
                 &Value::Null,
@@ -692,6 +719,9 @@ impl Session {
 
     /// The stream items after a wake (a change committed) or a ping.
     pub fn on_wake(&mut self, env: &Env<'_>) -> Vec<String> {
+        if let Some(t3) = self.t3.as_mut() {
+            return t3.wake(env, &self.user_id);
+        }
         let ids: Vec<u64> = self.streams.keys().copied().collect();
         ids.into_iter().flat_map(|id| self.read_stream(env, id)).collect()
     }

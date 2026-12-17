@@ -382,6 +382,7 @@ fn run(
                 .map_err(failed)?
                 .filter(|row| text_of(row, "userId").as_deref() == Some(user_id))
                 .filter(|row| text_of(row, "statusId").as_deref() != Some("AgcDeleted"))
+                .filter(|row| text_of(row, "surfaceEnumId").as_deref() == Some(crate::shell::SURFACE))
                 .ok_or_else(|| CommandError::not_found(format!("there is no thread {id}")))?;
             Some(row)
         }

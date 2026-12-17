@@ -108,7 +108,10 @@ pub fn snapshot(facade: &EntityFacade, user_id: &str, thread_id: &str) -> Result
     else {
         return Ok(None);
     };
-    if text_of(&conversation, "userId").as_deref() != Some(user_id) {
+    if text_of(&conversation, "userId").as_deref() != Some(user_id)
+        || text_of(&conversation, "surfaceEnumId").as_deref() != Some(shell::SURFACE)
+        || text_of(&conversation, "statusId").as_deref() == Some("AgcDeleted")
+    {
         return Ok(None);
     }
     let summary = shell::thread_for(facade, thread_id, user_id)?.unwrap_or(Json::Null);
@@ -144,9 +147,13 @@ pub fn snapshot(facade: &EntityFacade, user_id: &str, thread_id: &str) -> Result
             "runId": run_id,
             "ordinal": int_of(&run, "runOrdinal"),
             "status": run_status(&status),
+            "submitted":status=="AgrSubmitted",
+            "parentRunId":text_of(&run,"parentRunId"),
+            "errorCode":text_of(&run,"errorCode"),
+            "harnessThreadId":text_of(&run,"harnessThreadId"),
             "statusReason": text_of(&run, "statusReason"),
             "dispatchMode": text_of(&run, "dispatchModeEnumId"),
-            "createdAt": date(&run, "createdDate"),
+            "createdAt": date(&run, "submittedDate"),
             "startedAt": date(&run, "startedDate"),
             "endedAt": date(&run, "endedDate"),
             "checkpoint": checkpoint,
@@ -168,6 +175,9 @@ pub fn snapshot(facade: &EntityFacade, user_id: &str, thread_id: &str) -> Result
                 "runId": run_id,
                 "toolCallId": text_of(&approval, "toolCallId"),
                 "status": approval_status(&text_of(&approval, "statusId").unwrap_or_default()),
+                "notResumable":text_of(&approval,"notResumable").as_deref()==Some("Y"),
+                "hasRequest":text_of(&approval,"harnessRequestRef").is_some(),
+                "resolvedAt":date(&approval,"decisionDate"),
                 "target": text_of(&approval, "targetName"),
                 "input": json_of(&approval, "argumentsJson"),
                 "createdAt": date(&approval, "createdDate"),
@@ -189,13 +199,14 @@ pub fn snapshot(facade: &EntityFacade, user_id: &str, thread_id: &str) -> Result
                         Some("AgpkToolCall") => "tool",
                         _ => "other",
                     },
-                    "text": text_of(part, "textValue"),
+                    "text": crate::support::body_of(part, "textValue"),
                     "toolCallId": text_of(part, "toolCallId"),
                 })
             })
             .collect();
         messages.push(json!({
             "messageId": message_id,
+            "clientMessageId":text_of(&message,"clientMessageId"),
             "runId": run_id,
             "role": text_of(&message, "role"),
             "rolledBack": run_id.as_ref().is_some_and(|id| rolled_back.contains(id)),

@@ -56,6 +56,12 @@ pub(super) const TYPES: &[CommandType] = &[
         internal: false,
         creates_thread: true,
     },
+    CommandType {
+        name: "thread.launch",
+        handler: launch,
+        internal: false,
+        creates_thread: true,
+    },
     client("thread.archive", archive),
     client("thread.unarchive", unarchive),
     client("thread.delete", delete),
@@ -184,6 +190,12 @@ fn max_runtime_mode(call: &Call<'_>) -> String {
 
 fn runtime_mode(call: &Call<'_>, name: &str) -> Result<&'static str, CommandError> {
     let mode = runtime_mode_enum(name).ok_or_else(|| CommandError::invalid(format!("{name} is not a runtime mode")))?;
+    if mode == "AgrmFull"
+        && crate::support::current_user().is_some()
+        && !crate::support::has_permission(crate::HOST_PERMISSION)
+    {
+        return Err(CommandError::forbidden(crate::HOST_PERMISSION));
+    }
     let ceiling = max_runtime_mode(call);
     if runtime_mode_rank(mode) > runtime_mode_rank(&ceiling) {
         return Err(CommandError::invalid(format!(
@@ -396,6 +408,96 @@ fn create(call: &mut Call<'_>) -> Result<Outcome, CommandError> {
     upserted(call, &thread_id)
 }
 
+/// One command receipt owns the new thread, its initial run and the effect to start that run.
+/// Joining the command transaction lets a rejected message roll the whole launch back.
+fn launch(call: &mut Call<'_>) -> Result<Outcome, CommandError> {
+    let command = call.command;
+    let workspace = &command["workspaceStrategy"];
+    if !command["group"].is_null()
+        || !workspace["repositories"].is_null()
+        || !workspace["plainProjectBaseRef"].is_null()
+        || command["initialMessage"].get("context").is_some()
+        || !command["modelSelection"]["model"].is_string()
+        || !command["modelSelection"]["instanceId"].is_string()
+        || call.text("projectId").is_none()
+        || call.text("title").is_none()
+    {
+        return Err(CommandError::invalid(
+            "unsupported launch or missing project, title or model",
+        ));
+    }
+    let resumed = call.flag("reuseExistingThread") == Some(true);
+    let mut outcome = if resumed {
+        let id = call
+            .text("threadId")
+            .ok_or_else(|| CommandError::invalid("missing threadId"))?;
+        let row = call
+            .facade
+            .find(CONVERSATION)
+            .and_then(|find| {
+                find.eq("conversationId", Value::string(&id))
+                    .for_update(true)
+                    .disable_authz()
+                    .one()
+            })
+            .map_err(|err| failed(&err))?
+            .filter(|row| {
+                text_of(row, "userId").as_deref() == Some(call.user_id)
+                    && text_of(row, "surfaceEnumId").as_deref() == Some(SURFACE)
+                    && text_of(row, "statusId").as_deref() == Some("AgcActive")
+                    && text_of(row, "projectId") == call.text("projectId")
+            })
+            .ok_or_else(|| CommandError::not_found("unknown thread"))?;
+        let current = crate::shell::thread_summary(&row, None, &[]);
+        if !may_work_in(call, &call.text("projectId").unwrap_or_default())?
+            || workspace["type"] != "root"
+            || workspace.get("branch").is_some_and(|v| *v != current["branch"])
+            || ["runtimeMode", "interactionMode", "modelSelection"]
+                .iter()
+                .any(|key| command[*key] != current[*key])
+        {
+            return Err(CommandError::conflict(
+                "the existing thread has a different workspace, mode or model",
+            ));
+        }
+        Outcome {
+            result: json!({"threadId":id}),
+            ..Outcome::default()
+        }
+    } else {
+        create(call)?
+    };
+    outcome.result["resumed"] = json!(resumed);
+    if let Some(message) = command.get("initialMessage") {
+        let id = outcome.result["threadId"]
+            .as_str()
+            .ok_or_else(|| CommandError::invalid("missing thread"))?;
+        let thread = call
+            .facade
+            .find(CONVERSATION)
+            .and_then(|find| {
+                find.eq("conversationId", Value::string(id))
+                    .for_update(true)
+                    .disable_authz()
+                    .one()
+            })
+            .map_err(|err| failed(&err))?;
+        let input = json!({"text":message["text"],"messageId":message["messageId"],"attachments":message["attachments"],
+            "dispatchMode":{"type":"start_immediately"}});
+        let mut child = Call {
+            facade: call.facade,
+            user_id: call.user_id,
+            command: &input,
+            now: call.now,
+            thread,
+        };
+        let mut dispatched = super::run::dispatch(&mut child)?;
+        outcome.changes.append(&mut dispatched.changes);
+        outcome.effects.append(&mut dispatched.effects);
+    }
+    Ok(outcome)
+}
+
 /// Whether the user may start threads in the project: an `AgentProjectMember` row as owner or member (not viewer)
 /// that has not ended (agent-code 02 section 1.1: projects one is a member of).
 fn may_work_in(call: &Call<'_>, project_id: &str) -> Result<bool, CommandError> {
@@ -410,7 +512,10 @@ fn may_work_in(call: &Call<'_>, project_id: &str) -> Result<bool, CommandError> 
         })
         .map_err(|err| failed(&err))?;
     Ok(member.is_some_and(|member| {
-        text_of(&member, "roleEnumId").as_deref() != Some("AgpmViewer")
+        matches!(
+            text_of(&member, "roleEnumId").as_deref(),
+            Some("AgpmMember" | "AgpmOwner")
+        ) && millis_of(&member, "fromDate").is_none_or(|from| from <= call.now)
             && millis_of(&member, "thruDate").is_none_or(|thru| thru > call.now)
     }))
 }

@@ -229,7 +229,13 @@ fn run_text(facade: &EntityFacade, run_id: &str) -> Result<String, Error> {
             .order_by("partSeq", false)
             .disable_authz()
             .list()?;
-        text.extend(parts.iter().filter_map(|part| text_of(part, "textValue")));
+        let body: String = parts
+            .iter()
+            .filter_map(|part| crate::support::body_of(part, "textValue"))
+            .collect();
+        if !body.is_empty() {
+            text.push(body);
+        }
     }
     Ok(text.join("\n\n"))
 }
@@ -238,8 +244,8 @@ fn run_text(facade: &EntityFacade, run_id: &str) -> Result<String, Error> {
 fn fail_run(facade: &EntityFacade, run_id: &str, code: &str, text: &str) -> Result<(), Error> {
     let _append = super::chain::append_lock(run_id);
     in_tx(facade, RUN, || {
-        let mut run = run_row(facade, run_id)?;
-        if super::is_terminal(&text_of(&run, "statusId").unwrap_or_default()) {
+        let mut run = super::lease::lock_run(facade, run_id)?.ok_or_else(|| Error::new("missing run"))?;
+        if text_of(&run, "statusId").as_deref() != Some(SUBMITTED) || text_of(&run, "leaseOwner").is_some() {
             return Ok(());
         }
         let now = now_millis();
@@ -253,7 +259,34 @@ fn fail_run(facade: &EntityFacade, run_id: &str, code: &str, text: &str) -> Resu
         let mut event = facade.make_value(super::RUN_EVENT)?;
         let payload = json!({"status": FAILED, "errorCode": code, "detail": text});
         super::chain::fill(facade, &mut event, run_id, seq, "run.done", &payload, now)?;
-        event.create(facade)
+        event.create(facade)?;
+        // Failure before a harness session opens has no event pump to wake the browser or drain the queue.
+        let thread = text_of(&run, "conversationId").ok_or_else(|| Error::new("missing run thread"))?;
+        let Some(user) = text_of(&run, "userId") else {
+            tracing::warn!(run_id, "cannot publish a run failure without its owner");
+            return Ok(());
+        };
+        crate::change::append(
+            facade,
+            &crate::change::ChangeSpec {
+                change_type: "run.updated".into(),
+                conversation_id: Some(thread.clone()),
+                project_id: None,
+                user_id: Some(user),
+                payload: json!({"runId":run_id,"threadId":thread,"status":FAILED,"errorCode":code}),
+            },
+        )?;
+        if text_of(&run, "parentRunId").is_none() {
+            crate::effect::enqueue(
+                facade,
+                &crate::effect::EffectSpec {
+                    effect_type: super::effects::QUEUE_NEXT.into(),
+                    conversation_id: Some(thread.clone()),
+                    payload: json!({"threadId":thread}),
+                },
+            )?;
+        }
+        Ok(())
     })
 }
 
@@ -281,6 +314,30 @@ fn requeue(facade: &EntityFacade, run_id: &str, conversation_id: &str) -> Result
 /// The next queued run of the thread, made submitted; `None` with no run or a held queue.
 fn take_next(facade: &EntityFacade, conversation_id: &str) -> Result<Option<String>, Error> {
     in_tx(facade, RUN, || {
+        // A different node can own a submitted turn that has no local live session yet.
+        let Some(_row) = facade
+            .find(CONVERSATION)?
+            .eq("conversationId", Value::string(conversation_id))
+            .for_update(true)
+            .disable_authz()
+            .one()?
+        else {
+            return Ok(None);
+        };
+        if facade
+            .find(RUN)?
+            .eq("conversationId", Value::string(conversation_id))
+            .condition(Condition::is_null("parentRunId"))
+            .condition(Condition::is_in(
+                "statusId",
+                super::ACTIVE.iter().map(|s| Value::string(*s)).collect(),
+            ))
+            .disable_authz()
+            .count()?
+            > 0
+        {
+            return Ok(None);
+        }
         let queued = facade
             .find(RUN)?
             .eq("conversationId", Value::string(conversation_id))
@@ -586,7 +643,7 @@ impl Supervisor {
                     .is_some_and(|target| target.run_id == run_id)
             })
             .ok_or_else(|| Error::new(format!("run {run_id} has no live turn")))?;
-        let text = text_of(&input, "messageText").unwrap_or_default();
+        let text = crate::support::body_of(&input, "messageText").unwrap_or_default();
         live.session()
             .as_mut()
             .ok_or_else(|| Error::new("the session is stopped"))?

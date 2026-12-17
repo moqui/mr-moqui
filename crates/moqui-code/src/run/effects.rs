@@ -78,6 +78,10 @@ fn steer(facade: &EntityFacade, effect: &Effect) -> Result<(), Error> {
 /// second run. The steer's own message moves out of the ended run: the follow-up's message holds the text. Returns
 /// false while the run is still active (its turn is on another node, or not up yet): the outbox tries again.
 pub(crate) fn late_steer(facade: &EntityFacade, effect: &Effect, run_id: &str, input_id: &str) -> Result<bool, Error> {
+    crate::support::in_tx(facade, RUN, || move_late_steer(facade, effect, run_id, input_id))
+}
+
+fn move_late_steer(facade: &EntityFacade, effect: &Effect, run_id: &str, input_id: &str) -> Result<bool, Error> {
     let one = |entity: &str, name: &str, id: &str| {
         facade
             .find(entity)
@@ -89,7 +93,14 @@ pub(crate) fn late_steer(facade: &EntityFacade, effect: &Effect, run_id: &str, i
     if !is_terminal(&text_of(&run, "statusId").unwrap_or_default()) {
         return Ok(false);
     }
-    let Some(mut input) = one(INPUT, "inputId", input_id)? else {
+    let Some(mut input) = facade
+        .find(INPUT)?
+        .eq("inputId", Value::string(input_id))
+        .eq("agentRunId", Value::string(run_id))
+        .for_update(true)
+        .disable_authz()
+        .one()?
+    else {
         return Ok(false);
     };
     if text_of(&input, "consumedDate").is_some() {
@@ -102,15 +113,26 @@ pub(crate) fn late_steer(facade: &EntityFacade, effect: &Effect, run_id: &str, i
         "type": "message.dispatch",
         "commandId": format!("steer-follow-up-{}", effect.effect_id),
         "threadId": thread_id,
-        "text": text_of(&input, "messageText").unwrap_or_default(),
+        "text": crate::support::body_of(&input, "messageText").unwrap_or_default(),
         "dispatchMode": "start_immediately",
     });
     if let Some(client_id) = text_of(&input, "clientMessageId") {
         command["messageId"] = json!(client_id);
     }
-    let receipt = crate::command::dispatch(facade, &user_id, &command, false)
-        .map_err(|err| Error::new(format!("the late steer's follow-up failed: {err}")))?;
+    // Move the unique clientMessageId to the follow-up in the same transaction. A failed
+    // admission restores the original message, all of its parts and the pending input.
     if let Some(message_id) = effect.payload.get("messageId").and_then(serde_json::Value::as_str) {
+        let message = facade
+            .find(MESSAGE)?
+            .eq("agentMessageId", Value::string(message_id))
+            .eq("agentRunId", Value::string(run_id))
+            .eq("conversationId", Value::string(&thread_id))
+            .eq("userId", Value::string(&user_id))
+            .eq("role", Value::string("user"))
+            .for_update(true)
+            .disable_authz()
+            .one()?
+            .ok_or_else(|| Error::new("the steer does not belong to the indicated run"))?;
         let parts = facade
             .find(PART)?
             .eq("agentMessageId", Value::string(message_id))
@@ -119,10 +141,10 @@ pub(crate) fn late_steer(facade: &EntityFacade, effect: &Effect, run_id: &str, i
         for part in parts.iter() {
             part.delete(facade)?;
         }
-        if let Some(message) = one(MESSAGE, "agentMessageId", message_id)? {
-            message.delete(facade)?;
-        }
+        message.delete(facade)?;
     }
+    let receipt = crate::command::dispatch(facade, &user_id, &command, false)
+        .map_err(|err| Error::new(format!("the late steer's follow-up failed: {err}")))?;
     input.set("consumedDate", stamp(now_millis()));
     input.update(facade)?;
     tracing::info!(

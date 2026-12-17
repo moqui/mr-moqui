@@ -205,7 +205,12 @@ mod pipeline {
         );
         set_status(&facade, &first, WORKING);
 
-        let steer = send(&facade, "c-2", json!({"type": "message.dispatch", "text": "more"})).unwrap();
+        let steer = send(
+            &facade,
+            "c-2",
+            json!({"type": "message.dispatch", "messageId":"wire-steer", "text": "  more \n"}),
+        )
+        .unwrap();
         assert_eq!(id(&steer, "runId"), first);
         let input = facade
             .find(INPUT)
@@ -216,6 +221,10 @@ mod pipeline {
             .unwrap()
             .unwrap();
         assert_eq!(text_of(&input, "inputKindEnumId").as_deref(), Some("AgikSteer"));
+        assert_eq!(
+            crate::support::body_of(&input, "messageText").as_deref(),
+            Some("  more \n")
+        );
 
         let queued = send(
             &facade,
@@ -302,7 +311,12 @@ mod pipeline {
             "runId",
         );
         set_status(&facade, &first, WORKING);
-        let steer = send(&facade, "c-2", json!({"type": "message.dispatch", "text": "more"})).unwrap();
+        let steer = send(
+            &facade,
+            "c-2",
+            json!({"type": "message.dispatch", "messageId":"wire-steer", "text": "  more \n"}),
+        )
+        .unwrap();
         let effect = crate::effect::Effect {
             effect_id: "E9".to_string(),
             effect_type: effects::STEER.to_string(),
@@ -330,6 +344,9 @@ mod pipeline {
             .find(|run_id| *run_id != first)
             .unwrap();
         assert_eq!(status(&facade, &follow_up), SUBMITTED);
+        let snapshot = crate::thread::snapshot(&facade, USER, "C1").unwrap().unwrap();
+        assert_eq!(snapshot["messages"][1]["clientMessageId"], "wire-steer");
+        assert_eq!(snapshot["messages"][1]["parts"][0]["text"], "  more \n");
         let messages = |run_id: &str| {
             facade
                 .find(crate::run::MESSAGE)

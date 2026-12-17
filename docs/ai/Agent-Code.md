@@ -1,9 +1,8 @@
 # Agent Code
 
-Agent Code runs coding agents on `AgentConversation` threads: MR Moqui's own engine, and later Codex, Claude and the
-other harnesses. It is a port of T3 Code's features ([NOTICE](../../runtime/components/base/agent-code/NOTICE)). The
-plan is [plans/agent-code](../../plans/agent-code/README.md); phase P0, the base, is built. The app screens come in
-phase P1.
+Agent Code uses Moqui conversations, runs and approvals for coding work. It supports the native socket
+and a subset of the T3 Code browser protocol. See the [NOTICE](../../runtime/components/base/agent-code/NOTICE)
+and [design](../../plans/agent-code/README.md).
 
 The code: the component [runtime/components/base/agent-code](../../runtime/components/base/agent-code/README.md), the
 crate [crates/moqui-code](../../crates/moqui-code), and the socket in `crates/moqui-host/src/agentws.rs` (the host's
@@ -39,6 +38,50 @@ Give each user a group:
 
 `ADMIN` has `AgentCodeUse` and `AgentCodeAdmin`. `AgentCodeHost` and `AgentCodeAdmin` are sealed: only a holder grants
 them.
+
+## Use a T3 Code browser build
+
+The browser uses the same Moqui origin and session. Enable the Agent Code endpoint as described above.
+The server package includes the protocol adapter. The operator supplies the browser bundle.
+
+1. Prepare a dedicated T3 Code checkout at `0fb94661942672102b35eccca076c4c8a7573e51`.
+2. Install its locked dependencies with the upstream build tools.
+3. Run the [bundle helper](../../scripts/build-agent-web.sh) from the MR Moqui checkout.
+4. Keep the output read-only and separate from all project workspaces.
+5. Set `MOQUI_AGENT_WEB_DIST` to the absolute output directory before starting the host.
+6. Sign in to Moqui with `AgentCodeUse`. Open `/agent-code/` on that origin.
+
+```sh
+scripts/build-agent-web.sh /srv/src/t3code /srv/bundles/agent-web
+export MOQUI_AGENT_WEB_DIST=/srv/bundles/agent-web
+./moq run
+```
+
+The output directory must be new. Its parent must exist. The helper sets the router and asset base paths.
+It restores the source router on exit. Keep the upstream license and third-party notices with the output.
+Only deploy trusted builds. Their scripts have access to the signed-in user's origin.
+Unset the variable and restart to remove the browser mount. This leaves the API available under the endpoint switch.
+
+| Route | Purpose |
+|---|---|
+| `/.well-known/t3/environment` | Public environment ID, compatibility version and capabilities |
+| `/api/auth/session` | Check the signed Moqui session |
+| `/api/auth/websocket-ticket/rpc` | Issue a session-bound ticket for one connection on this node within 30 seconds |
+| `/api/projects`, `/api/orchestration/shell` | Read available projects and the user's active and archived threads |
+| `/api/orchestration/threads/{id}` | Read detail, or append `/bounded` or `/transcript` |
+| `/ws?orchestrationProtocol=2` | Effect JSON RPC with a same-origin session cookie and optional ticket |
+
+Use a project with an active member or owner record. Configure its work root and an installed harness driver.
+The model picker reads checked provider instances. It omits unchecked instances, private paths and credentials.
+The server accepts launch, text turns, queue controls, runtime approvals and supported thread commands.
+The launch transaction records the first message and effect together. Failed provider startup remains visible on the run.
+A reconnect reads a fresh snapshot. The browser must acknowledge stream chunks to receive updates.
+
+The adapter currently sends full snapshots. Each socket allows 64 streams. A stream snapshot must fit in 1 MiB.
+Each browser asset must fit in 64 MiB. The server rejects symbolic links, source maps and hidden files.
+Use the native Moqui interface for Assist turns. Remote pairing, desktop integrations, attachments,
+structured output and the complete T3 RPC catalog remain outside this browser interface.
+Unsupported calls fail. They do not route to a second server.
 
 ## Commands
 

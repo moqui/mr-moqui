@@ -63,6 +63,16 @@ mod live {
         moqui_core::testing::open_groups_with_components("logging", &[dir])
     }
 
+    #[test]
+    fn user_message_parts_keep_indentation_and_whitespace_between_parts() {
+        let facade = facade();
+        let message = new_message(&facade, "C1", Some("R1"), "user", Some("U1"), now_millis()).unwrap();
+        for (seq, text) in [(1, "  draft 🌐東京 "), (2, " \n  "), (3, "next line\n")] {
+            new_part(&facade, &message, seq, "AgpkText", text, None).unwrap();
+        }
+        assert_eq!(run_text(&facade, "R1").unwrap(), "  draft 🌐東京  \n  next line\n");
+    }
+
     fn work_dir(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("moqui-code-sup-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);

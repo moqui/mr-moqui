@@ -62,6 +62,7 @@ pub(super) const TYPES: &[CommandType] = &[
     client("message.dispatch", dispatch),
     client("run.interrupt", interrupt),
     client("runtime-request.respond", respond),
+    client("prepared-run.release", release),
     client("queue.resume", queue_resume),
     client("queued-run.cancel", queued_cancel),
     client("queued-run.start", queued_start),
@@ -289,8 +290,37 @@ fn dispatch_options(command: &serde_json::Value) -> Result<(Mode, Option<String>
     Ok((mode, target))
 }
 
-fn dispatch(call: &mut Call<'_>) -> Result<Outcome, CommandError> {
+fn record_client_message(call: &Call<'_>, message_id: &str) -> Result<(), CommandError> {
+    let facade = call.facade;
+    if let Some(client_id) = call.text("messageId") {
+        let mut message = facade
+            .find(crate::run::MESSAGE)
+            .and_then(|find| {
+                find.eq("agentMessageId", Value::string(message_id))
+                    .disable_authz()
+                    .one()
+            })
+            .map_err(|err| failed(&err))?
+            .ok_or_else(|| CommandError::invalid("the message row is missing"))?;
+        message.set("clientMessageId", Value::string(client_id));
+        message.update(facade).map_err(|err| failed(&err))?;
+    }
+    Ok(())
+}
+
+fn check_execution_mode(thread: &EntityValue) -> Result<(), CommandError> {
+    if text_of(thread, "runtimeModeEnumId").as_deref() == Some("AgrmFull")
+        && crate::support::current_user().is_some()
+        && !crate::support::has_permission(crate::HOST_PERMISSION)
+    {
+        return Err(CommandError::forbidden(crate::HOST_PERMISSION));
+    }
+    Ok(())
+}
+
+pub(super) fn dispatch(call: &mut Call<'_>) -> Result<Outcome, CommandError> {
     let thread = call.thread()?.clone();
+    check_execution_mode(&thread)?;
     if text_of(&thread, "statusId").as_deref() != Some("AgcActive") {
         return Err(CommandError::conflict("the thread is archived"));
     }
@@ -334,6 +364,7 @@ fn dispatch(call: &mut Call<'_>) -> Result<Outcome, CommandError> {
         let message_id = new_message(facade, &thread_id, Some(run_id), "user", Some(call.user_id), call.now)
             .map_err(|err| failed(&err))?;
         new_part(facade, &message_id, 1, "AgpkText", &text, None).map_err(|err| failed(&err))?;
+        record_client_message(call, &message_id)?;
         let mut input = facade.make_value(INPUT).map_err(|err| failed(&err))?;
         input.set_sequenced_id_primary(facade).map_err(|err| failed(&err))?;
         input.set("agentRunId", Value::string(run_id));
@@ -423,19 +454,7 @@ fn dispatch(call: &mut Call<'_>) -> Result<Outcome, CommandError> {
     let message_id = new_message(facade, &thread_id, Some(&run_id), "user", Some(call.user_id), call.now)
         .map_err(|err| failed(&err))?;
     new_part(facade, &message_id, 1, "AgpkText", &text, None).map_err(|err| failed(&err))?;
-    if let Some(client_id) = call.text("messageId") {
-        let mut message = facade
-            .find(crate::run::MESSAGE)
-            .and_then(|find| {
-                find.eq("agentMessageId", Value::string(&message_id))
-                    .disable_authz()
-                    .one()
-            })
-            .map_err(|err| failed(&err))?
-            .ok_or_else(|| CommandError::invalid("the message row is missing"))?;
-        message.set("clientMessageId", Value::string(client_id));
-        message.update(facade).map_err(|err| failed(&err))?;
-    }
+    record_client_message(call, &message_id)?;
     if status == SUBMITTED {
         effects_out.push(effect(call, effects::START, json!({"runId": run_id})));
     }
@@ -548,7 +567,7 @@ fn respond(call: &mut Call<'_>) -> Result<Outcome, CommandError> {
     approval.set("decisionUserId", Value::string(call.user_id));
     approval.set("decisionDate", crate::support::stamp(call.now));
     approval.set("decisionChannel", Value::string("agent-code"));
-    if decision_name == "allowForSession" {
+    if matches!(decision_name.as_str(), "allowForSession" | "acceptForSession") {
         approval.set("scopeEnumId", Value::string("AgasSession"));
     }
     if let Some(feedback) = &feedback {
@@ -580,6 +599,39 @@ fn queue_resume(call: &mut Call<'_>) -> Result<Outcome, CommandError> {
         result: json!({"threadId": call.thread_id(), "released": released}),
         changes: Vec::new(),
         effects: vec![effect(call, effects::QUEUE_NEXT, json!({"threadId": call.thread_id()}))],
+    })
+}
+
+/// Release only the caller's prepared top-level harness run. Keep the current queue order.
+fn release(call: &mut Call<'_>) -> Result<Outcome, CommandError> {
+    let id = call
+        .text("runId")
+        .ok_or_else(|| CommandError::invalid("missing runId"))?;
+    let mut row = run_of_thread(call, &id)?;
+    check_execution_mode(&row)?;
+    if text_of(call.thread()?, "statusId").as_deref() != Some("AgcActive")
+        || text_of(&row, "statusId").as_deref() != Some(PREPARED)
+        || text_of(&row, "parentRunId").is_some()
+        || text_of(&row, "externalHarnessId").is_none()
+        || text_of(&row, "userId").as_deref() != Some(call.user_id)
+    {
+        return Err(CommandError::conflict("not a prepared top-level harness run"));
+    }
+    let (status, effects) = if runs(call, ACTIVE)?.is_empty() && runs(call, &[QUEUED])?.is_empty() {
+        (SUBMITTED, vec![effect(call, effects::START, json!({"runId":id}))])
+    } else {
+        row.set("queueOrderKey", Value::string(queue_key(call, false)?));
+        (
+            QUEUED,
+            vec![effect(call, effects::QUEUE_NEXT, json!({"threadId":call.thread_id()}))],
+        )
+    };
+    row.set("statusId", Value::string(status));
+    row.update(call.facade).map_err(|err| failed(&err))?;
+    Ok(Outcome {
+        result: json!({"threadId":call.thread_id(),"runId":id,"status":status}),
+        changes: vec![run_changed(call, &id, status)],
+        effects,
     })
 }
 
