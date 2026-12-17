@@ -36,6 +36,7 @@ pub(crate) mod model;
 pub mod narrow;
 pub mod observe;
 pub mod pool;
+pub mod screen_note;
 pub mod spend;
 pub mod state;
 pub mod step;
@@ -495,6 +496,8 @@ pub struct StartRequest {
     pub text: String,
     /// The volatile `<context>` block of this message ([`crate::prompt::build_tail`]).
     pub tail: Option<String>,
+    /// The page it was sent from, whose tools the agent is told of ([`screen_note`]).
+    pub page: Option<crate::tools::screen_tool::ScreenBinding>,
     /// The caller's id of the request: the same request again gets the same run.
     pub client_request_id: Option<String>,
     pub client_message_id: Option<String>,
@@ -537,11 +540,15 @@ pub struct StartRequest {
     pub said: Option<Json>,
 }
 
-/// The metadata of a user message: the `<context>` it was sent with, and the mark that its user wrote it.
-fn message_metadata(tail: Option<&str>, said: Option<&Json>) -> Option<Json> {
+/// The metadata of a user message: the `<context>` it was sent with, the page it was sent from, and the mark that its user
+/// wrote it.
+fn message_metadata(tail: Option<&str>, page: Option<&Json>, said: Option<&Json>) -> Option<Json> {
     let mut metadata = serde_json::Map::new();
     if let Some(tail) = tail.filter(|tail| !tail.is_empty()) {
         metadata.insert("tail".to_string(), json!(tail));
+    }
+    if let Some(page) = page {
+        metadata.insert(screen_note::PAGE.to_string(), page.clone());
     }
     if let Some(said) = said {
         metadata.insert(crate::approval::auto::shown::SAID.to_string(), said.clone());
@@ -931,7 +938,8 @@ fn begin_run(
                 let state = load_run(facade, &active)?.map(|run| run.state);
                 match state {
                     Some(state) if !state.is_terminal() => {
-                        let mut attached = message_metadata(None, request.said.as_ref());
+                        let page = request.page.as_ref().map(|page| json!(page));
+                        let mut attached = message_metadata(None, page.as_ref(), request.said.as_ref());
                         if !request.attachments.is_empty() {
                             attached.get_or_insert_with(|| json!({}))["attachments"] = json!(request.attachments);
                         }
@@ -1132,7 +1140,8 @@ fn begin_run(
     // the AT_LLM tarpit counts a run where it is made, under the conversation's lock: never a message handed to the
     // active run, a step, a start that found the conversation taken, or a send again (J25); a refusal rolls this back
     count_run_hit(&agent.agent_id)?;
-    let metadata = message_metadata(request.tail.as_deref(), request.said.as_ref());
+    let page = request.page.as_ref().map(|page| json!(page));
+    let metadata = message_metadata(request.tail.as_deref(), page.as_ref(), request.said.as_ref());
     step::append_message(
         facade,
         &conversation_id,

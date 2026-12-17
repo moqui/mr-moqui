@@ -32,6 +32,9 @@
 //! path frames ([`moqui_core::service::rest_operation_decision`]) and name the catalog tool that runs their service.
 //! `needs` names the groups of user groups the user is not in; when the user is in one, a deny or a condition applies.
 //!
+//! The tools a screen defines for agents are named with it when the user and the agent may run them, and match the words
+//! as a service's do, in `services` and `screens` ([`super::screen_find`]).
+//!
 //! Discovery names artifacts, paths and the groups that would grant them, never record data, and runs nothing: every
 //! decision is a check that is asked and not used, which records no `ArtifactAuthzFailure` and counts no tarpit
 //! (`authorize_unrecorded`, the screens' isolated checks). An authorization service of a record still runs to decide,
@@ -46,6 +49,7 @@ use super::apps::{self, ShellEntry};
 use super::catalog::{self, Catalog, Entry};
 use super::format::{cut, ToolError};
 use super::schema::{object, Property};
+use super::screen_find::Search;
 use super::{caps, registered, AgentTool, Classification, ToolOutcome, ToolPolicy, ToolSpec};
 use crate::conf::PromptVariant;
 use crate::run::context::TurnContext;
@@ -55,7 +59,7 @@ use moqui_core::screen::{PathDecision, PathRefusal};
 use moqui_core::service::call::ToolService;
 use moqui_core::user::withhold::{self, ArtifactGroupRef, Withheld};
 
-const NAME: &str = "discover";
+pub(super) const NAME: &str = "discover";
 const DEFAULT_LIMIT: usize = 10;
 const MAX_LIMIT: usize = 25;
 /// The most characters of a summary.
@@ -272,7 +276,11 @@ impl AgentTool for Discover {
                 };
                 let dev = DevTools::of(ctx, &factory, &facade);
                 match what {
-                    What::Services => services_text(&catalog, &judge, dev.as_ref(), &text, limit),
+                    What::Services => {
+                        let root = crate::screen::root_screen(&factory);
+                        let search = Search::of(&judge, &factory, Place::apps(&root));
+                        services_text(&catalog, &judge, dev.as_ref(), search.as_ref(), &text, limit)
+                    }
                     What::Rest => rest_text(&catalog, &judge, &text, &under, limit),
                     _ => summary_text(&summary_parts(ctx, &judge, &catalog, dev)),
                 }
@@ -582,8 +590,13 @@ impl<'a> Judge<'a> {
     }
 
     /// Whether the agent may use the tool `name` here: offered, and not turned off by the user.
-    fn usable(&self, name: &str) -> bool {
+    pub(super) fn usable(&self, name: &str) -> bool {
         self.offered.contains(name) && !self.tools_off.contains(name)
+    }
+
+    /// Whether the agent may go to a screen and run the tools it has there.
+    pub(super) fn searches_screens(&self) -> bool {
+        self.usable(SCREEN_TOOL) && self.usable(super::lazy::RUN)
     }
 
     /// Why no tool here reads a screen (`screen` or `data`): the user turned them off, or the agent has neither.
@@ -771,7 +784,7 @@ fn with_verbs(text: &str) -> String {
 }
 
 /// The query's words and their forms, as `find_tools` matches them: three letters or more, no stop words.
-fn query_of(text: &str) -> Vec<Vec<String>> {
+pub(super) fn query_of(text: &str) -> Vec<Vec<String>> {
     name_words(text)
         .into_iter()
         .filter(|word| word.chars().count() >= 3 && !STOP_WORDS.contains(&word.as_str()))
@@ -794,7 +807,7 @@ fn query_with_reads(text: &str) -> Vec<Vec<String>> {
 
 /// A score as `find_tools` scores: 4 for a word of the name, 3 of the title, 1 of the description, 10 more for the
 /// whole text in the name or title; 0 is no match. A caller with no query words keeps everything.
-fn score(query: &[Vec<String>], whole: &str, name: &str, title: &str, description: &str) -> i64 {
+pub(super) fn score(query: &[Vec<String>], whole: &str, name: &str, title: &str, description: &str) -> i64 {
     let (names, titles, descriptions) = (name_words(name), name_words(title), name_words(description));
     let mut score = 0;
     for forms in query {
@@ -1032,11 +1045,13 @@ fn entry_status_for(entry: &Entry, judge: &Judge<'_>) -> (Status, String) {
 }
 
 /// `discover what=services`: the catalog's matches with their status (the best 3×limit judged), then the defined
-/// services no exposure offers that match the words, and the development tools another agent has (`dev`).
-pub(crate) fn services_text(
+/// services no exposure offers that match the words, the development tools another agent has (`dev`) and the tools of
+/// screens (`screens`).
+pub(super) fn services_text(
     catalog: &Catalog,
     judge: &Judge<'_>,
     dev: Option<&DevTools>,
+    screens: Option<&Search<'_>>,
     text: &str,
     limit: usize,
 ) -> String {
@@ -1085,6 +1100,22 @@ pub(crate) fn services_text(
         }));
         // the tool that does it, in another agent, is the answer rather than one more match: it keeps its place
         elsewhere = dev.map(|dev| dev.matching(&query)).unwrap_or_default();
+        elsewhere.extend(
+            screens
+                .map(|screens| screens.matching(text, BETTER_PLACES, |name| catalog.get(name).is_some()))
+                .unwrap_or_default()
+                .into_iter()
+                .map(|found| {
+                    let line = Found {
+                        status: entry_status_for(&found.entry, judge).0,
+                        head: found.entry.name.clone(),
+                        title: entry_title(&found.entry).trim_end_matches('.').to_string(),
+                        why: format!("a tool of {}: screen go there first", found.paths.join(", ")),
+                    };
+                    (found.score, line)
+                }),
+        );
+        elsewhere.sort_by_key(|(score, _)| std::cmp::Reverse(*score));
         total += elsewhere.len();
         elsewhere.truncate(BETTER_PLACES.min(limit.saturating_sub(1)));
     }
@@ -1244,11 +1275,45 @@ pub(crate) struct Place<'a> {
     pub under: &'a str,
 }
 
+impl<'a> Place<'a> {
+    /// All the agent's screens.
+    pub fn apps(root: &'a str) -> Self {
+        Self {
+            root,
+            top: APPS,
+            under: "",
+        }
+    }
+
+    /// Whether `path` is at or below the prefix.
+    pub fn within(&self, path: &str) -> bool {
+        self.under.is_empty() || path == self.under || path.starts_with(&format!("{}/", self.under))
+    }
+}
+
+/// The user's groups, for the screens whose subscreens items are limited to some.
+pub(super) struct Reach(Option<std::sync::Arc<std::collections::HashSet<String>>>);
+
+impl Reach {
+    pub fn now() -> Self {
+        Self(moqui_core::user::current_user_groups().ok())
+    }
+
+    /// Whether the user is in every one of `groups`, those the items of a screen's path are limited to.
+    pub fn to(&self, groups: &[String]) -> bool {
+        groups.is_empty()
+            || self
+                .0
+                .as_ref()
+                .is_some_and(|mine| groups.iter().all(|group| mine.contains(group)))
+    }
+}
+
 /// `discover what=screens|actions`: the screens (or the transitions that run something) of the index under the top,
 /// ranked by `text` as `search` ranks screens, the best 3×limit judged. A screen behind a subscreens item limited to
 /// a user group the user is not in is left out, as a render refuses it and the menu hides it.
 fn screens_text(
-    factory: &ExecutionContextFactory,
+    factory: &std::sync::Arc<ExecutionContextFactory>,
     place: &Place<'_>,
     judge: &Judge<'_>,
     kind: Kind,
@@ -1263,19 +1328,13 @@ fn screens_text(
         }
     };
     let under = place.under;
-    let within = |path: &str| under.is_empty() || path == under || path.starts_with(&format!("{under}/"));
-    let mine = moqui_core::user::current_user_groups().ok();
-    let reachable = |groups: &[String]| {
-        groups.is_empty()
-            || mine
-                .as_ref()
-                .is_some_and(|mine| groups.iter().all(|group| mine.contains(group)))
-    };
+    let within = |path: &str| place.within(path);
+    let reach = Reach::now();
     // each entry, and for an action the screen and transition it is
     let mut entries: Vec<ShellEntry> = Vec::new();
     let mut targets: HashMap<String, (usize, Option<usize>)> = HashMap::new();
     for (at, screen) in index.screens.iter().enumerate() {
-        if !reachable(&screen.user_groups) {
+        if !reach.to(&screen.user_groups) {
             continue;
         }
         match kind {
@@ -1311,7 +1370,7 @@ fn screens_text(
             }
         }
     }
-    let ranked: Vec<String> = if text.is_empty() {
+    let mut ranked: Vec<String> = if text.is_empty() {
         entries.iter().map(|entry| entry.path.clone()).collect()
     } else {
         let aliases = SkillIndex::with_aliases(factory);
@@ -1327,6 +1386,20 @@ fn screens_text(
         }
         hits.into_iter().map(|hit| hit.path).collect()
     };
+    // a screen whose own tools are what was asked for keeps a place though its title says nothing of it
+    let tools = (kind == Kind::Screens)
+        .then(|| Search::of(judge, factory, Place { ..*place }))
+        .flatten();
+    if let Some(tools) = tools.as_ref().filter(|_| !text.is_empty()) {
+        for found in tools.matching(text, BETTER_PLACES, |_| false) {
+            for path in found.paths {
+                if !ranked.iter().take(limit).any(|known| *known == path) {
+                    ranked.retain(|known| *known != path);
+                    ranked.insert(ranked.len().min(limit.saturating_sub(BETTER_PLACES)), path);
+                }
+            }
+        }
+    }
     let label = if kind == Kind::Actions { "Actions" } else { "Screens" };
     if ranked.is_empty() {
         return format!(
@@ -1378,6 +1451,22 @@ fn screens_text(
             Some(note) if why.is_empty() => note,
             Some(note) => format!("{why}; {note}"),
             None => why,
+        };
+        // what it has for an agent, which a go there describes
+        let own = (tools.as_ref())
+            .filter(|_| status == Status::Ready && !screen.tools.is_empty())
+            .map(|tools| tools.of_screen(&path))
+            .unwrap_or_default();
+        let why = if own.is_empty() {
+            why
+        } else {
+            let names: Vec<&str> = own.iter().map(|entry| entry.name.as_str()).collect();
+            let has = format!("tools: {}", names.join(", "));
+            if why.is_empty() {
+                has
+            } else {
+                format!("{has}; {why}")
+            }
         };
         let title = match transition {
             Some(transition) => format!("{} on {}", humanized(&transition.name), screen.title),

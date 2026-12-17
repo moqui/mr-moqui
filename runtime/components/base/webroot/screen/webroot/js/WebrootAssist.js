@@ -1171,8 +1171,24 @@
             if (Array.isArray(value)) return value.every((item) => item === null || ["string", "number", "boolean"].indexOf(typeof item) >= 0) ? value.join(",") : null;
             return null;
         },
+        // What the components of the page show (the state of each m-screen-context, vms, a later one's over an earlier's): up to 20
+        // values by name, as text. Left out: one in a place kept from AI (why(el) says so), a secret name, the name of an
+        // ai-opt-out field (kept {aiOff}) and a value that is not text, a number, a boolean or a list of them.
+        screenState(vms, why, kept, secretFields) {
+            const state = {};
+            (vms || []).forEach((vm) => {
+                if (!vm || !vm.state || typeof vm.state !== "object" || !vm.$el || !vm.$el.isConnected || why(vm.$el)) return;
+                Object.keys(vm.state).forEach((name) => {
+                    if (assist.isSecret(name, secretFields) || assist.isAiOff(kept, name)) return;
+                    const text = assist.valueText(vm.state[name]);
+                    if (text === null || text === "") delete state[name];
+                    else if (name in state || Object.keys(state).length < 20) state[name] = text.slice(0, 200);
+                });
+            });
+            return state;
+        },
         // The page state a turn and context carry (docs/ai/Assist.md "The page state"), from the root's screenContext and what the
-        // page adds: {title, forms (follow.unsaved), dialogs, canvas}.
+        // page adds: {title, forms (follow.unsaved), dialogs, state (screenState), canvas}.
         pageState(context, extra) {
             const ctx = context || {};
             const more = extra || {};
@@ -1194,6 +1210,7 @@
                 if (typeof form.rows === "number") info.rows = form.rows;
                 return info;
             });
+            if (more.state && Object.keys(more.state).length) state.state = more.state;
             if (more.canvas) state.canvas = more.canvas;
             if (typeof assist.editorState === "function") {
                 try { const editor = assist.editorState(); if (editor && editor.path) state.editor = editor; } catch (err) { console.info("the editor state was not read", err); }
@@ -2647,12 +2664,13 @@
             // what is found by is as confidential as what is shown: a parameter or a filter of a field kept from AI stays here
             const kept = { aiOff: assist.page ? assist.page.offNames() : [] };
             const open = (values) => Object.fromEntries(Object.entries(values || {}).filter(([name]) => !assist.isAiOff(kept, name)));
+            const reader = assist.page ? assist.page.reader() : null;
             const context = Object.assign({}, vm.screenContext);
             context.parameters = open(context.parameters);
             if (Array.isArray(context.filters)) context.filters = context.filters.map((filter) => Object.assign({}, filter, { parameters: open(filter.parameters) }))
                 .filter((filter) => Object.keys(filter.parameters).length);
             return assist.pageState(context, { title: vm.ScreenTitle, forms: assist.follow.unsaved(forms, assist.secretFields(), assist.limits()),
-                dialogs: assist.openDialogs() });
+                dialogs: assist.openDialogs(), state: reader ? assist.screenState(moqui.screenStates, reader.why, kept, assist.secretFields()) : {} });
         },
         // The registered forms of the page and its open dialogs, in DOM order, as follow.locate and follow.unsaved read them.
         gatherForms() {

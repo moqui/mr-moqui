@@ -29,6 +29,7 @@ const TASKS: &str = r#"{
   "v": 1,
   "screen": { "path": "/apps/tasks/Tasks", "title": "Tasks" },
   "c": [
+    { "t": "context", "id": "ctx", "entity": "mantle.work.effort.WorkEffort", "record": "T1", "title": "Ship it", "state": { "open": "4" } },
     { "t": "text", "id": "intro", "text": "Open tasks" },
     { "t": "link", "id": "open", "text": "Ship it", "url": "/apps/tasks/EditTask?taskId=T1" }
   ]
@@ -178,6 +179,8 @@ fn a_thread_in_the_pane_over_the_canvas_and_beside_it() {
     assert_eq!(turn["agentId"], "assist");
     let state: Value = serde_json::from_str(&turn["state"]).unwrap();
     assert_eq!(state["path"], "/apps/tasks/Tasks");
+    let record = json!({"entityName": "mantle.work.effort.WorkEffort", "id": "T1", "label": "Ship it"});
+    assert_eq!((&state["record"], &state["state"]), (&record, &json!({"open": "4"})));
     assert!(!turn["clientMessageId"].is_empty());
     let narrow = view.screen_text(100, 40);
     assert!(narrow.contains("> How many tasks are open?"), "{narrow}");

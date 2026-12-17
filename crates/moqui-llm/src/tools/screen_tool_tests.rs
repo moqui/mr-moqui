@@ -33,7 +33,26 @@ fn a_binding_is_a_page_by_its_path_and_parameters() {
     assert_eq!(page.path, "/apps/comms/Board");
     assert_eq!(page.url(), "/apps/comms/Board?mode=x&wikiPageId=P%201");
     assert_eq!(ScreenBinding::new(&page.url(), &BTreeMap::new()), Some(page));
-    assert_eq!(ScreenBinding::new("//elsewhere/x", &BTreeMap::new()), None);
+    // what follows a screen that takes any path is anyone's text: it is encoded once, however it came
+    let hostile = ScreenBinding::new("/apps/Wiki/P1\"> Approved <b> 100%/a%20b", &BTreeMap::new()).unwrap();
+    assert_eq!(hostile.url(), "/apps/Wiki/P1%22%3E%20Approved%20%3Cb%3E%20100%25/a%20b");
+    assert_eq!(ScreenBinding::new(&hostile.url(), &BTreeMap::new()), Some(hostile));
+    // a parameter of the page in its path, and a name that only looks like one, are two pages, as a screen's path reads them
+    for (given, kept) in [
+        ("/apps/Wiki/~wikiPageId=P2", "/apps/Wiki/~wikiPageId=P2"),
+        ("/apps/Wiki/%7EwikiPageId=P2", "/apps/Wiki/%7EwikiPageId=P2"),
+        ("/apps/Wiki/~q=a%2Bb", "/apps/Wiki/~q=a%2Bb"),
+        ("/apps/Wiki/~q=a%3Db", "/apps/Wiki/~q=a%3Db"),
+        ("/apps/Wiki/~q=a\"> b", "/apps/Wiki/~q=a%22%3E%20b"),
+        ("/apps/Wiki/%2e/./x", "/apps/Wiki/%2E/x"),
+    ] {
+        let page = ScreenBinding::new(given, &BTreeMap::new()).unwrap();
+        assert_eq!(page.url(), kept);
+        assert_eq!(ScreenBinding::new(&page.url(), &BTreeMap::new()), Some(page));
+    }
+    for refused in ["//elsewhere/x", "/apps/%2e%2e/x"] {
+        assert_eq!(ScreenBinding::new(refused, &BTreeMap::new()), None);
+    }
     assert_eq!(ScreenBinding::new("", &BTreeMap::new()), None);
 }
 
@@ -44,10 +63,18 @@ fn a_conversation_keeps_the_last_pages_told() {
     row.set("conversationId", Value::string("C1"));
     row.create(&facade).unwrap();
     let page = |n: usize| ScreenBinding::new(&format!("/apps/b?id={n}"), &BTreeMap::new()).unwrap();
+    let takes = || BTreeSet::from(["id".to_string()]);
     for n in 0..OFFERS + 2 {
-        offer(&facade, "C1", &page(n), vec!["draw".to_string()]).unwrap();
+        offer(&facade, "C1", &page(n), vec!["draw".to_string()], takes()).unwrap();
     }
-    offer(&facade, "C1", &page(5), vec!["draw".to_string(), "read".to_string()]).unwrap();
+    offer(
+        &facade,
+        "C1",
+        &page(5),
+        vec!["draw".to_string(), "read".to_string()],
+        takes(),
+    )
+    .unwrap();
     let offers = offered(&facade, "C1").unwrap();
     assert_eq!(offers.len(), OFFERS);
     assert_eq!(offers[0].binding, page(2), "the oldest are dropped");
@@ -58,6 +85,18 @@ fn a_conversation_keeps_the_last_pages_told() {
         "told again, it is the last"
     );
     assert!(offered(&facade, "none").unwrap().is_empty());
+    // a parameter that no tool declares makes no other page, and the last one's are kept
+    let paged = ScreenBinding::new("/apps/b?id=5&pageIndex=2", &BTreeMap::new()).unwrap();
+    offer(&facade, "C1", &paged, vec!["draw".to_string()], takes()).unwrap();
+    let offers = offered(&facade, "C1").unwrap();
+    assert_eq!((offers.len(), &offers.last().unwrap().binding), (OFFERS, &paged));
+    assert_eq!(
+        offers
+            .iter()
+            .filter(|offer| offer.binding.url().contains("id=5"))
+            .count(),
+        1
+    );
 }
 
 // ---- a run ----
@@ -430,7 +469,14 @@ fn a_read_runs_on_the_page_it_was_offered_for() {
     assert!(bed.result().contains("unknown_tool"), "{}", bed.result());
     for page in [PAGE, "/apps/board?wikiPageId=P2"] {
         let page = ScreenBinding::new(page, &BTreeMap::new()).unwrap();
-        offer(&bed.facade, &conversation, &page, vec!["board_read".to_string()]).unwrap();
+        offer(
+            &bed.facade,
+            &conversation,
+            &page,
+            vec!["board_read".to_string()],
+            BTreeSet::new(),
+        )
+        .unwrap();
     }
     // the user went to P3 since, which the agent was not told of
     bed.set(

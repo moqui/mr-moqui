@@ -479,6 +479,11 @@ pub struct ScreenTools {
     pub title: String,
     pub skill: Option<AgentSkill>,
     pub tools: Vec<ScreenTool>,
+    /// The names of every parameter the tools declare, what the page or the screen has among them: two pages of the screen
+    /// with the same values of these are one to its tools.
+    pub parameters: BTreeSet<String>,
+    /// The names of the parameters the screen declares itself.
+    pub screen_parameters: BTreeSet<String>,
 }
 
 /// A tool as it is offered on a page.
@@ -630,6 +635,12 @@ pub fn screen_tools(
         title: crate::l10n::without_suffix(&screen.default_menu_title).to_string(),
         skill: None,
         tools: Vec::new(),
+        parameters: BTreeSet::new(),
+        screen_parameters: screen
+            .parameters
+            .iter()
+            .map(|parameter| parameter.name.clone())
+            .collect(),
     };
     if !path_offers(&info) {
         return Ok(offered);
@@ -642,7 +653,10 @@ pub fn screen_tools(
         }
         // one whose service is gone is left out, the others stay
         match Shape::of(&info, tool, &page) {
-            Ok(shape) => offered.tools.push(shape.offered),
+            Ok(shape) => {
+                offered.parameters.extend(shape.declared_names);
+                offered.tools.push(shape.offered);
+            }
             Err(err) => tracing::error!(
                 "{}: agent-tool {} is not offered: {}",
                 screen.location,

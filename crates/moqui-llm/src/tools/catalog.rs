@@ -627,8 +627,34 @@ pub fn all_names(facade: &EntityFacade) -> Vec<String> {
 }
 
 /// The values of a JSON schema's properties as `describe_tools` writes them, one line each: `- name: type, required,
-/// format, one of a|b|c (+N), default x: description`.
+/// format, one of a|b|c (+N), default x: description`, and under a list or a map its own, indented.
 pub fn parameter_lines(schema: &Json) -> Vec<String> {
+    let mut lines = parameter_text(schema, 120);
+    let mut within = 0;
+    let before = lines.len();
+    lines.retain(|line| {
+        within += usize::from(line.starts_with(' '));
+        !line.starts_with(' ') || within <= NESTED_LINES
+    });
+    let left = before - lines.len();
+    if left > 0 {
+        lines.push(format!("({left} more parameters within these are left out)"));
+    }
+    lines
+}
+
+/// The most lines of parameters within parameters that `describe_tools` gives of a tool.
+const NESTED_LINES: usize = 30;
+
+/// [`parameter_lines`] with each description cut at `most` characters.
+pub(crate) fn parameter_text(schema: &Json, most: usize) -> Vec<String> {
+    parameters_at(schema, most, 0)
+}
+
+/// How deep the parameters within parameters are given.
+const PARAMETER_DEPTH: usize = 4;
+
+fn parameters_at(schema: &Json, most: usize, depth: usize) -> Vec<String> {
     let required: Vec<&str> = schema
         .get("required")
         .and_then(Json::as_array)
@@ -639,7 +665,7 @@ pub fn parameter_lines(schema: &Json) -> Vec<String> {
     };
     properties
         .iter()
-        .map(|(name, property)| {
+        .flat_map(|(name, property)| {
             let mut parts = vec![property.get("type").and_then(Json::as_str).unwrap_or("any").to_string()];
             if required.contains(&name.as_str()) {
                 parts.push("required".to_string());
@@ -665,11 +691,17 @@ pub fn parameter_lines(schema: &Json) -> Vec<String> {
                 .map(|text| {
                     format!(
                         ": {}",
-                        super::format::cut(text.split('\n').next().unwrap_or_default().trim(), 120)
+                        super::format::cut(text.split('\n').next().unwrap_or_default().trim(), most)
                     )
                 })
                 .unwrap_or_default();
-            format!("- {name}: {}{description}", parts.join(", "))
+            let mut lines = vec![format!("{}- {name}: {}{description}", "  ".repeat(depth), parts.join(", "))];
+            // the entries of a list are its items' parameters
+            let within = property.get("items").unwrap_or(property);
+            if depth < PARAMETER_DEPTH {
+                lines.extend(parameters_at(within, most, depth + 1));
+            }
+            lines
         })
         .collect()
 }

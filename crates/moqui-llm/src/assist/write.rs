@@ -29,7 +29,7 @@ use crate::run::{self, in_tx, quietly, AgentDef, StartRequest, Started};
 use crate::skills;
 use crate::tools::PauseKind;
 use crate::{int_of, text_of};
-use moqui_core::context::ExecutionContext;
+use moqui_core::context::{ExecutionContext, ExecutionContextFactory};
 use moqui_core::entity::EntityValue;
 
 /// A conversation's title is the first line of its first message, cut here.
@@ -99,7 +99,41 @@ pub(super) fn decider_ticket(caller: &Caller, params: &Params) -> Answer {
 /// The state of the `state` parameter, if any, with the conf's secret keys dropped.
 pub(super) fn state_of(caller: &Caller, params: &Params) -> Option<DrawerState> {
     let extra = crate::facade(&caller.factory).conf().content_log.redact_keys.clone();
-    params.json("state").map(|value| DrawerState::of(&value, &extra))
+    params.json("state").map(|value| {
+        let mut state = DrawerState::of(&value, &extra);
+        // what is opted out of AI is not shown here, whatever the client says: the terminal does not know its fields
+        if !state.shown.is_empty() {
+            drop_opted_out(&caller.factory, &mut state);
+        }
+        state
+    })
+}
+
+/// Leave out of what the page shows what its screens keep from AI (`ai-opt-out`): all of it on a screen that is opted out or
+/// below one, else the values with the name of an opted-out field, or that name as a multi row's or a find's has it.
+fn drop_opted_out(factory: &ExecutionContextFactory, state: &mut DrawerState) {
+    const ENDS: [&str; 8] = ["op", "not", "ic", "from", "thru", "period", "poffset", "pdate"];
+    let root = crate::screen::root_screen(factory);
+    let Ok(info) = moqui_core::screen::ScreenUrlInfo::parse(factory, &root, &state.path, 0) else {
+        return;
+    };
+    if info.path_defs.iter().any(|def| def.ai_opt_out) {
+        state.shown.clear();
+        return;
+    }
+    for def in &info.path_defs {
+        for field in moqui_core::screen::form::ai_opt_out_fields(factory, def) {
+            state.shown.retain(|name, _| {
+                name.strip_prefix(&field).is_none_or(|rest| {
+                    let end = rest.strip_prefix('_');
+                    let of_field = end.is_some_and(|end| {
+                        ENDS.contains(&end) || (!end.is_empty() && end.bytes().all(|byte| byte.is_ascii_digit()))
+                    });
+                    !rest.is_empty() && !of_field
+                })
+            });
+        }
+    }
 }
 
 /// Make `client_id` the conversation's follow owner (or, with `release`, give it up when it is), and raise its page
@@ -428,6 +462,7 @@ pub(super) fn turn(caller: &Caller, params: &Params) -> Answer {
         surface,
         text: text.clone(),
         tail: Some(tail),
+        page: state.as_ref().and_then(DrawerState::binding),
         client_message_id: Some(client_message_id),
         tier,
         screen_state: state.as_ref().and_then(DrawerState::screen_state),
@@ -654,6 +689,10 @@ pub(super) fn retry(caller: &Caller, params: &Params) -> Answer {
         )),
         None => stored["tail"].as_str().map(str::to_string),
     };
+    let page = match &state {
+        Some(state) => state.binding(),
+        None => serde_json::from_value(stored[run::screen_note::PAGE].clone()).ok(),
+    };
     let tier = params.text("tier").and_then(|name| Tier::parse(&name));
     let request = StartRequest {
         user_id: caller.user_id.clone(),
@@ -662,6 +701,7 @@ pub(super) fn retry(caller: &Caller, params: &Params) -> Answer {
         surface,
         text,
         tail,
+        page,
         client_message_id: Some(client_message_id),
         tier,
         defer_submit: true,

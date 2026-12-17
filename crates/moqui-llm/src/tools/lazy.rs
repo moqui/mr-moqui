@@ -46,7 +46,7 @@ use moqui_core::service::call::ToolService;
 const FIND: &str = "find_tools";
 const TOOL_CALL: &str = "moqui.agent.AgentToolCall";
 const DESCRIBE: &str = "describe_tools";
-pub(super) const RUN: &str = "run_tool";
+pub(crate) const RUN: &str = "run_tool";
 
 /// The most names one `describe_tools` call describes.
 const DESCRIBE_MAX: usize = 8;
@@ -163,8 +163,47 @@ impl AgentTool for FindTools {
             Ok(catalog) => catalog,
             Err(error) => return error.outcome(),
         };
-        ToolOutcome::text(find_text(&catalog, &text))
+        let mut answer = find_text(&catalog, &text);
+        answer.push_str(&screens_text(ctx, &facade, &catalog, &text));
+        ToolOutcome::text(answer)
     }
+}
+
+/// The most tools of screens `find_tools` names.
+const SCREEN_TOOLS: usize = 4;
+
+/// What `find_tools` adds of the tools of screens that match `text`, those of the catalog left out: each with the screens
+/// to go to, where the agent is told its parameters. Empty when there are none.
+fn screens_text(ctx: &TurnContext<'_>, facade: &EntityFacade, catalog: &Catalog, text: &str) -> String {
+    let (Ok(factory), Ok(policy)) = (super::apps::factory(), policy_of(ctx, facade)) else {
+        return String::new();
+    };
+    let role_groups = ctx.agent.role_groups();
+    let judge = super::discover::Judge::of(ctx, &policy, &role_groups);
+    let root = crate::screen::root_screen(&factory);
+    let place = super::discover::Place::apps(&root);
+    let Some(search) = super::screen_find::Search::of(&judge, &factory, place).filter(|_| !text.is_empty()) else {
+        return String::new();
+    };
+    if !search.ready() && !judge.usable(super::discover::NAME) {
+        return String::new();
+    }
+    if !search.ready() {
+        // the first look at every screen takes seconds, which a look for services is not to wait for
+        return "\nTools of screens are not among these yet: discover with the same text finds them.".to_string();
+    }
+    let lines: Vec<String> = search
+        .matching(text, SCREEN_TOOLS, |name| catalog.get(name).is_some())
+        .iter()
+        .map(|found| format!("{} has {}", found.paths.join(", "), found.entry.line()))
+        .collect();
+    if lines.is_empty() {
+        return String::new();
+    }
+    format!(
+        "\nTools of screens, each used on its screen: screen go=<path> tells you its parameters.\n{}",
+        lines.join("\n")
+    )
 }
 
 /// The answer of `find_tools`: the matches the user may run, one line each, and what to do next; and how many more

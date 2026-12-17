@@ -2369,6 +2369,7 @@
             plainAttr(out, "record-id", at(n, "record-id"), n);
             textAttr(out, "title", at(n, "title"), n, true);
             plainAttr(out, "selection-form", at(n, "selection-form"), n);
+            if (at(n, "state")) out[":state"] = X(at(n, "state"), n, "state");
             w("<m-screen-context" + A(out) + "></m-screen-context>\n");
         };
 

@@ -1566,8 +1566,8 @@ along with this software (see the LICENSE.md file). If not, see
         The screen context of the suite shell: what this screen shows, for quick create (the link chip and prefills),
         Chatter, record files, the Today panel and Assist. In qvt it is an m-screen-context, which registers the values
         with the shell's root while the screen is shown (the root's screenContext); in a server-static qvt screen the
-        expressions are bound in the browser over the screen's actions data. It renders nothing in the other modes. The
-        attributes may hold ${} expressions.
+        expressions are bound in the browser over the screen's actions data. The terminal gets the record and the state. It
+        draws nothing in any mode. The attributes but state may hold ${} expressions.
     </xs:documentation></xs:annotation><xs:complexType>
         <xs:attribute name="record-entity" type="xs:string"><xs:annotation><xs:documentation>The entity of the record the
             screen shows (mantle.order.OrderHeader).</xs:documentation></xs:annotation></xs:attribute>
@@ -1576,6 +1576,10 @@ along with this software (see the LICENSE.md file). If not, see
         <xs:attribute name="title" type="xs:string"><xs:annotation><xs:documentation>The record's title, localized.</xs:documentation></xs:annotation></xs:attribute>
         <xs:attribute name="selection-form" type="xs:string"><xs:annotation><xs:documentation>The form-list whose selected
             rows are the selection.</xs:documentation></xs:annotation></xs:attribute>
+        <xs:attribute name="state" type="xs:string"><xs:annotation><xs:documentation>An expression that gives a Map of what
+            the screen shows now, for an agent: up to 20 short values by name, such as the number of unsaved rows. Assist's
+            context has them in one line. A component of its own (.qvue) gives them live: an m-screen-context with only a
+            :state adds to the screen's.</xs:documentation></xs:annotation></xs:attribute>
     </xs:complexType></xs:element>
     <xs:attributeGroup name="AttlistRecordPanel">
         <xs:attribute name="id" type="xs:string"><xs:annotation><xs:documentation>The id of the panel's dynamic container,

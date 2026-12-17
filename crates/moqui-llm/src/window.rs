@@ -198,6 +198,7 @@ impl History {
                 Role::Tool => {
                     if let Some(digest) = &entry.digest {
                         message.text.clone_from(digest);
+                        message.told = 0;
                     }
                 }
             }
@@ -1175,6 +1176,7 @@ pub fn load(facade: &EntityFacade, conversation_id: &str) -> Result<History, Err
                         text_of(part, "textValue").unwrap_or_default(),
                     );
                     message.is_error = meta.get("isError").and_then(Json::as_bool).unwrap_or(false);
+                    message.told = crate::run::screen_note::told_length(&meta);
                     message.images = crate::images::of_result(&json_map(text_of(part, "dataJson")));
                     image_tokens::mark(&mut message.images, &meta);
                     let mut entry = Entry::new(message, &message_id, seq);

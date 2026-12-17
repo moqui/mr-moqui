@@ -247,6 +247,7 @@ fn services_sort_by_status_and_say_what_grants_or_why_not() {
         &catalog,
         &judge(&ToolPolicy::default(), &[], &[]),
         None,
+        None,
         "enumeration status",
         25,
     );
@@ -322,6 +323,7 @@ fn what_the_user_turned_off_is_off_and_named() {
             &catalog,
             &judge(&ToolPolicy::default(), &[], &[]),
             None,
+            None,
             "enumeration",
             25,
         );
@@ -351,6 +353,7 @@ fn what_the_user_turned_off_is_off_and_named() {
     let text = services_text(
         &catalog,
         &judge(&ToolPolicy::default(), &[], &[]),
+        None,
         None,
         "enumeration",
         25,
@@ -725,6 +728,7 @@ fn discovery_records_no_failure_row() {
         &catalog,
         &judge(&ToolPolicy::default(), &[], &[]),
         None,
+        None,
         "enumeration",
         25,
     );
@@ -795,7 +799,7 @@ fn a_policy_rule_runs_writes_only_for_a_background_agent() {
         }],
     };
     let mut drawer = judge(&policy, &[], &[]);
-    let text = services_text(&catalog, &drawer, None, "enumeration", 25);
+    let text = services_text(&catalog, &drawer, None, None, "enumeration", 25);
     assert_eq!(
         line_of(&text, "enum_create"),
         "[approval] enum_create — Add an enumeration",
@@ -806,7 +810,7 @@ fn a_policy_rule_runs_writes_only_for_a_background_agent() {
         "{text}"
     );
     drawer.background = true;
-    let text = services_text(&catalog, &drawer, None, "enumeration", 25);
+    let text = services_text(&catalog, &drawer, None, None, "enumeration", 25);
     assert!(
         line_of(&text, "enum_create").ends_with("; the agent's policy runs it without asking"),
         "{text}"
@@ -1032,7 +1036,7 @@ fn a_dev_tool_of_another_agent_is_named_with_the_agent() {
     let catalog = catalog_of(&bed);
     let policy = ToolPolicy::default();
     let judge = judge(&policy, &[], &[]);
-    let text = services_text(&catalog, &judge, Some(&dev), "read file workspace", 5);
+    let text = services_text(&catalog, &judge, Some(&dev), None, "read file workspace", 5);
     let line = line_of(&text, "source");
     assert!(line.starts_with("[agent] source — Read a workspace file"), "{text}");
     assert!(
@@ -1040,7 +1044,7 @@ fn a_dev_tool_of_another_agent_is_named_with_the_agent() {
         "{text}"
     );
     assert!(!text.contains("propose_edit"), "{text}");
-    assert!(!services_text(&catalog, &judge, None, "read file workspace", 5).contains("] source "));
+    assert!(!services_text(&catalog, &judge, None, None, "read file workspace", 5).contains("] source "));
 
     let query = query_with_reads("read file");
     assert_eq!(

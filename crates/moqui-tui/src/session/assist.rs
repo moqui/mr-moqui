@@ -745,10 +745,18 @@ impl Session {
         ])
     }
 
-    /// The screen as the turn's `state`: its path and parameters, as JSON text.
+    /// The screen as the turn's `state`, as JSON text: its path, parameters and title, its record and what it shows (the
+    /// `context` element). The terminal draws no component of its own, so it has no live state of one.
     pub(super) fn page_state(&self) -> String {
-        serde_json::json!({"path": self.path(), "parameters": self.parameters(), "title": self.model().screen.title})
-            .to_string()
+        let mut state = serde_json::json!({"path": self.path(), "parameters": self.parameters(), "title": self.model().screen.title});
+        if let Some((entity, id, label)) = self.screen_record() {
+            state["record"] = serde_json::json!({"entityName": entity, "id": id, "label": label});
+        }
+        let shown = self.screen_state();
+        if !shown.is_empty() {
+            state["state"] = serde_json::json!(shown);
+        }
+        state.to_string()
     }
 
     pub(super) fn read_conversation(&mut self, id: &str) {

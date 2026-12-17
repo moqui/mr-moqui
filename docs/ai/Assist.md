@@ -77,6 +77,7 @@ password widgets.
   "selections": [{"form": "UserAccountList", "ids": ["EX_JOHN_DOE", "EX_JANE"], "total": 5}],
   "filters": [{"form": "UserAccountList", "values": {"username": "john"}}],
   "formInfo": [{"name": "UserAccountList", "kind": "list", "fields": ["Username", "Email"], "rows": 25}],
+  "state": {"unsaved": "3", "range": "A1:C9"},
   "canvas": {"title": "Logins by day", "version": 3},
   "editor": {"root": "my-site", "path": "entity/SiteEntities.xml", "language": "xml", "view": "text", "unsaved": true,
              "element": "<extend-entity entity-name=\"Example\">", "line": 12, "selection": "", "problems": 0}
@@ -90,7 +91,14 @@ password widgets.
   100 values of 4000 characters); `dialogs` are the open container dialogs' ids.
 - The sync-in (below) takes `path`, `parameters`, the dirty values and `dialogs`. The tail of the message (plan 7.1)
   takes `now` (the user's time zone), `page` (path, query and title), `record`, `selections`, `filters`, `formInfo`,
-  `canvas` and `editor`. All of it is optional.
+  `state`, `canvas` and `editor`. All of it is optional.
+- `state` is what the page's own components show now, by name: the shapes selected on a board, a sheet's range, how many
+  cells are not saved. A component gives it with `<m-screen-context :state="...">`, a screen with the `state` of its
+  [`context`](../ui/Qvt-Client.md#shell-data-and-providers) element. At most 20 names with plain values of 200 characters;
+  a secret name, the name of an `ai-opt-out` field and a component in an `ai-opt-out` section or screen are left out; the
+  server leaves out the names of the opted-out fields of the path's screens too, whatever a client sends. The
+  tail has it in one line of at most 400 characters, each value in quotes. The terminal sends the `context` element's
+  record and state, as the server rendered them.
 - `editor` is a dev-aide page's file ([Dev-AIDE](../tools/Dev-AIDE.md#the-guided-tools-and-the-workspace)): its root and
   path, language and view, whether it has unsaved edits, the element at the cursor and its line, the selection (at most
   2,000 characters), its problem count and artifact. The Workspace sets `moqui.assist.editorState` while it is the page;
@@ -496,7 +504,55 @@ Assist draws, in a sheet it writes cells. They work on the data on the server, a
 - **In the terminal client** the card says the same. `/back` takes the last such call back, and `/grants` lists the documents
   that change without asking and ends that.
 
-The tests are in `tools/screen_tool_tests.rs`, and of MCP in `tests/mcp_present.rs` of `moqui-llm`.
+### How the agent learns of them
+
+It is told when it comes to the screen (`crates/moqui-llm/src/run/screen_note.rs`), in a block with the screen's
+`agent-skill` text, and each tool's name, class, title, description and parameters. So it needs neither `find_tools` nor
+`describe_tools`:
+
+```
+<screen-tools screen="/apps/comms/Board?wikiPageId=100" title="Board">
+This screen has tools for you. Run one with run_tool, with its name and the parameters as they are here: ...
+
+Read the board before you change it. ...
+
+board_draw (write): Draw on the board. Add shapes, text and arrows, or a flow that the server lays out.
+- items: array, required: What to add
+  - kind: string
+</screen-tools>
+```
+
+- **The user is on the screen.** The first message sent from it is followed by the block, a note stored as a
+  [mode's](#modes) is and apart from the message's `<context>` tail. Each later message from there is followed by one line
+  with the names and the page. `turn` and `retry` keep the page with the message (`page` in its metadata).
+- **The agent goes there.** The answer of `screen` `go`, or of a press that leads to another screen, ends with the same
+  block, and so does that of `page` `go`, outside the text of the page, which is untrusted. It is not cut with a long
+  answer. Another page of a screen already told (another board) gives the line, and the page told last nothing more.
+- **A page** is the screen's path with the parameters its tools declare; others, as a list's page, make no other. The URL told
+  is encoded, its path too, and leaves out parameters named or shaped like secrets.
+- **Once for a screen in a conversation.** Each message that told has a mark in its metadata (`screenTools`: the path and a
+  hash of the block), so the messages still sent say what was told. The block is told again when it changed (other tools,
+  or other parameters since the page has a value for one), and at the end of the history after a compaction that took it
+  out, when the user's page or the agent's own screen is still there. The page told last stays the last, as a call without
+  `screen` works on it. Nothing sent before is changed, so the provider's cache holds.
+- **An MCP client** keeps a context of its own, so each `screen` `go` there has the whole block, which says to name the page
+  in `run_tool`'s `screen`.
+- **From elsewhere** `find_tools` and `discover` (`screens` and `services`) name the tools of screens that match the words,
+  with the paths to go to. They are matched in the screen index, which is in memory; a search then asks at most 50 screens
+  what the user may run there, until 12 have something. The first look at every screen takes seconds, so until `discover`
+  has made it `find_tools` only points there.
+- **What it names** is what the user may run, the agent's policy and role offer, and the user did not
+  [turn off for agents](#turning-things-off-for-agents). A screen in an `ai-opt-out` place, a proposed screen and a preview
+  have none. A screen with nothing to tell adds nothing to the prompt.
+- **The skill** that `agent-skill` names is mentioned with how to load it, when the agent may load it.
+- **Budget**: 8 tools and 4,000 characters for a screen, which `moqui check` holds a screen to. One past it at run time (an
+  extension of another component) has its words cut to 2,000 characters, then its last tools left out by name, for
+  `describe_tools`.
+- **What the page shows now** (the shapes selected, a sheet's range) is the `state` line of the tail
+  ([The page state](#the-page-state)).
+
+The tests are in `tools/screen_tool_tests.rs` and `run/screen_note_tests.rs`, and of MCP in `tests/mcp_present.rs` of
+`moqui-llm`.
 
 ## Choosing a model
 
@@ -1643,8 +1699,8 @@ and the conversation when it is this tab's and the tab does not stream that run 
   off (kept as `localStorage` `ASSIST_FOLLOW`) turns the page actions into chips.
 - **The page state** of a turn, retry and context (`assist.currentPageState`, `assist.pageState`): the root's
   `screenContext` (path, parameters, record, selection, filters and form summaries) as the contract names them, the screen
-  title, the open dialogs, and `assist.follow.unsaved`: per form (by its qvt id) the values that differ from what it came
-  with and their names in `dirty`. A secret name (`bootstrap.secretFields`) is never read, a hidden, password or file
+  title, the open dialogs, what the components show (`assist.screenState`), and `assist.follow.unsaved`: per form (by its
+  qvt id) the values that differ from what it came with and their names in `dirty`. A secret name (`bootstrap.secretFields`) is never read, a hidden, password or file
   widget and the transition parameters are left out, a list value is joined with commas; at most 20 forms of 100 values of
   4000 characters (`bootstrap.limits`).
 - **The hand-off.** Edit in screen posts `decide` with `edit`, the tab's `clientId` and its `contextVersion`, which makes the

@@ -35,10 +35,12 @@ use std::sync::Arc;
 use serde_json::{json, Value as Json};
 
 use super::schema::{object, Property};
+use super::screen_tool::ScreenBinding;
 use super::{caps, AgentTool, Classification, ToolInput, ToolOutcome, ToolResult, ToolSpec};
 use crate::approval::{self, ApprovalRequest, ChangeRow, HandoffTarget, PreviewMode, Requested, Resumed, TargetKind};
 use crate::assist::FollowStamp;
 use crate::run::context::{ScreenHandle, TurnContext};
+use crate::run::screen_note;
 use crate::screen::{
     self, ApprovalGrant, OpenSpec, PendingWrite, ScreenAnswer, ScreenCommand, ScreenError, ScreenSessions, ScreenState,
     StateWriter,
@@ -213,6 +215,8 @@ impl AgentTool for ScreenTool {
                 answer.follow = events;
             }
         }
+        // a record's text cannot write a block of the server's, such as the screen's tools told after it
+        answer.text = crate::prompt::elide_markers(&answer.text);
         if let Some(problem) = refused {
             answer.ok = false;
             answer.text = replace_outcome(&answer.text, &format!("--- error {problem}"));
@@ -226,6 +230,9 @@ impl AgentTool for ScreenTool {
             Some(None)
         };
         keep_state(ctx, &factory, &conversation_id, &answer.state);
+        let told = (answer.held.is_none())
+            .then(|| told_of(ctx, &answer, command.go.is_some()))
+            .flatten();
         // the lessons of the screen it went to (plan 7.5): the approved ones and the user's own, wrapped as untrusted
         if command.go.is_some() && answer.held.is_none() {
             add_lessons(ctx, &mut answer.text, &answer.path);
@@ -241,6 +248,7 @@ impl AgentTool for ScreenTool {
                     json!({"ok": answer.ok, "path": answer.path, "parameters": answer.parameters,
                     "title": answer.title}),
                 ),
+                told,
                 ..ToolResult::default()
             }),
         }
@@ -270,6 +278,12 @@ impl AgentTool for ScreenTool {
             Err(error) => ToolOutcome::Failed(format!("the approval could not be read: {error}")),
         }
     }
+}
+
+/// The tools of the page an answer came to, by a `go` or by a press that led there.
+fn told_of(ctx: &TurnContext<'_>, answer: &ScreenAnswer, went: bool) -> Option<Box<screen_note::Told>> {
+    let page = ScreenBinding::new(&answer.path, &answer.parameters)?;
+    screen_note::on_go(ctx, &page, went)
 }
 
 /// Keep the session's state for the conversation: a step writes it only while its node holds the run's lease, a
@@ -615,14 +629,17 @@ fn execute(ctx: &mut TurnContext<'_>, factory: &ExecutionContextFactory, view: &
             // a save may answer with a secret it made, in a message ("token: …"): the user reads it in their own page
             let llm = crate::facade(factory);
             answer.text = super::title::without_secrets(&answer.text, &llm.conf().content_log.redact_keys);
+            answer.text = crate::prompt::elide_markers(&answer.text);
             approval::finish(
                 ctx,
                 &grant.approval_id,
                 answer.ok,
                 &json!({"ok": answer.ok, "path": answer.path, "text": super::format::cut(&answer.text, 2000)}),
             );
+            let mut told = None;
             if let Some(conversation_id) = ctx.screen.as_deref().map(|handle| handle.conversation_id.clone()) {
                 keep_state(ctx, factory, &conversation_id, &answer.state);
+                told = told_of(ctx, &answer, false);
             }
             if ctx.caps.has(caps::SCREEN_FOLLOW) {
                 let stamp = follow_stamp_of(factory, ctx);
@@ -639,6 +656,7 @@ fn execute(ctx: &mut TurnContext<'_>, factory: &ExecutionContextFactory, view: &
                     json!({"ok": answer.ok, "path": answer.path, "parameters": answer.parameters, "title": answer.title,
                     "approval": if answer.ok { "executed" } else { "failed" }, "approvalId": grant.approval_id}),
                 ),
+                told,
                 ..ToolResult::default()
             })
         }
