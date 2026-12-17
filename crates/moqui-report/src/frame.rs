@@ -605,6 +605,11 @@ pub fn transform(mut frame: Frame, steps: &[Value]) -> Result<Frame, Error> {
         }
         match kind {
             "organize" => {
+                if let Some(kept) = step["keep"].as_array() {
+                    frame
+                        .fields
+                        .retain(|f| kept.iter().any(|n| n.as_str() == Some(&f.name)));
+                }
                 if let Some(hidden) = step["hide"].as_array() {
                     frame
                         .fields
@@ -1490,6 +1495,15 @@ mod tests {
         .unwrap();
         assert_eq!(grouped.rows()[0]["a.sum"], 9.0);
         assert_eq!(grouped.rows()[0]["b.max"], 20.0);
+    }
+
+    /// `keep` leaves the fields it names, whatever else the records hold; `order` puts them in order.
+    #[test]
+    fn organize_keeps_the_fields_it_names() {
+        let step = json!({"type":"organize","keep":["b","a"],"order":["b","a"]});
+        let kept = transform(series(), &[step]).unwrap();
+        let names: Vec<_> = kept.fields.iter().map(|f| f.name.as_str()).collect();
+        assert_eq!(names, ["b", "a"]);
     }
 
     #[test]

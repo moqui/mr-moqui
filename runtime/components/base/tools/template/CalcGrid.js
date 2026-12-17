@@ -245,18 +245,17 @@ function addPanel() {
     if (read && (read.errors || !read.frame)) return {errors: read.errors || ec.l10n.localize("The document has no such chart")}
     const found = ask(REPORT + ".get#Definition", {definitionId: dashboardId})
     if (found.errors || !found.definition || found.definition.type !== "dashboard") return {errors: found.errors || "Choose a dashboard"}
-    const dashboard = found.definition
-    dashboard.body = dashboard.body || {}
-    dashboard.body.panels = dashboard.body.panels || {}
+    const panels = found.definition.body?.panels || {}
     let panelId = "calc-" + definitionId.replace(/[^a-zA-Z0-9_.:-]/g, "-").slice(0, 60)
-    for (let n = 2; dashboard.body.panels[panelId]; n++) panelId = panelId.replace(/(-\d+)?$/, "-" + n)
+    for (let n = 2; panels[panelId]; n++) panelId = panelId.replace(/(-\d+)?$/, "-" + n)
     const source = chart ? {definitionId, chart} : {definitionId, range}
-    dashboard.body.panels[panelId] = Object.assign(
+    const panel = Object.assign(
         {title: text(ec.context.get("panelTitle")) || (read && text(read.chartTitle)) || document.definition.title || "CalcGrid"},
         read ? CHART_PANELS[text(read.chartType)] || CHART_PANELS.column : {visualization},
         {queries: [{datasetId: "calcgrid", parameters: Object.assign(source, panelProfile ? {profileId: panelProfile} : {})}]}
     )
-    const saved = ask(REPORT + ".save#Definition", {definition: dashboard, note: chart ? "Added a CalcGrid chart" : "Added a CalcGrid range"})
+    const saved = ask(REPORT + ".change#DashboardPanels", {definitionId: dashboardId, expectedVersion: found.definition.version, changes: [{do: "add", id: panelId, panel}],
+        note: chart ? "Added a CalcGrid chart" : "Added a CalcGrid range"})
     return {errors: saved.errors, dashboardId, panelId, link: mountLib.state().links.dashboard}
 }
 // The groups the viewer may share a document with: their own.

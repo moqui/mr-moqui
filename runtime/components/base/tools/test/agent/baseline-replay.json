@@ -97,6 +97,14 @@
       "passAt1": 1.0,
       "tokens": 10179
     },
+    "documents/add-a-panel-that-answers-a-question": {
+      "passAt1": 1.0,
+      "tokens": 20327
+    },
+    "documents/fill-a-column-by-a-formula": {
+      "passAt1": 1.0,
+      "tokens": 14303
+    },
     "headless/headless-answer-from-data": {
       "passAt1": 1.0,
       "tokens": 8551

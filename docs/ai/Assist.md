@@ -664,6 +664,29 @@ On the rows of Tools › Data › Grid, for administrators (`Tools/Data/Grid.xml
 - **The user's unsaved cells** stay theirs. The grid's state names the rows that hold some, and a save of one of those is
   refused. Where no page of theirs follows, the stamp of the row still keeps the later save from writing over the earlier.
 
+### Dashboards
+
+On a saved [dashboard](../tools/Monitoring.md#the-dashboards-app) (Dashboards, and Insights in BOSS) Assist has three tools,
+defined in `Dashboards/Dashboard.xml` (`tools/template/DashboardTools.js`):
+
+| Tool | Does | Asks |
+| --- | --- | --- |
+| `dashboard_read` | The panels with the data each shows on the user's page (its time, variables and filters), the variables and the datasets; a dataset's fields | no |
+| `dashboard_change` | Adds, copies, removes and places panels | once for the dashboard |
+| `dashboard_filter` | The address that shows it with other values of its variables or another time | no |
+
+- **A new panel** is a library panel, or a dataset with a list of records or one measure, grouped and filtered. Its query is run
+  before the user is asked, so one that the engine refuses (an amount across currencies) is told. A variable over a field that
+  the dataset does not have is left out of it, which the card says.
+- **A change is a version** of the dashboard, its owner's alone, saved for all its readers, whom the card names. The folder and
+  the group it is shared with stay. One that comes with an application is copied first. Take back leaves out a panel that
+  someone changed since, and where the panels stand when that was changed.
+- **The filter saves nothing**, as the screen's own does not: the agent opens the address on the user's page. Each viewer sees
+  the rows they may read, so what Assist reads there is what its user may.
+
+The tools are tested by `SheetTools.spec.js`, `GridTools.spec.js` and `DashboardTools.spec.js` (tools), taking back by
+`room_takeback_tests.rs` (`crates/moqui-calc`), and two tasks of the agent evaluation are in `tools/test/agent/documents.agent.js`.
+
 ## Choosing a model
 
 The agent evaluation ([Build-Test, Agent evaluation](../Build-Test.md#agent-evaluation)) runs the same tasks on each

@@ -102,6 +102,60 @@
             not asked again.</description>
         <in-parameters><parameter name="definition" type="Map" required="true"/><parameter name="note"/></in-parameters><out-parameters><parameter name="definition" type="Map"/></out-parameters>
     </service>
+    <service verb="change" noun="DashboardPanels">
+        <description>Add, copy, take out and place the panels of a dashboard the caller owns (DashboardPanels.js), in order, as
+            one new version by save#Definition, whose checks are the save's; with tryOnly nothing is saved. Each change is a map
+            of do and: add, the panel (as a definition's body holds one) and an id (one is made of its title without it); copy,
+            the id copied and a newId; remove, an id; place, an id. Where a panel goes (add, copy, place): before or after
+            another's id, or in a section (a row's or tab's title), and in a grid x, y, w and h of 24 columns, what stands there
+            going below it; with none the end, or after the panel copied.</description>
+        <in-parameters>
+            <parameter name="definitionId" required="true"/>
+            <parameter name="changes" type="List" required="true" allow-html="any"/>
+            <parameter name="expectedVersion" type="Long"><description>Refused when the dashboard is at another version.</description></parameter>
+            <parameter name="note"/>
+            <parameter name="tryOnly" type="Boolean" default-value="false"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="done" type="List"><description>Each change: do, id (the panel it is of, with the id a new one got) and of
+                (the panel copied).</description></parameter>
+            <parameter name="body" type="Map"><description>The dashboard's body after them.</description></parameter>
+            <parameter name="before" type="Map"/>
+            <parameter name="version" type="Long"/>
+        </out-parameters>
+        <actions><script><![CDATA[
+            const definition = ec.service.sync().name('org.moqui.report.ReportServices.get#Definition').parameters({definitionId}).call()?.definition
+            if (ec.message.hasError() || !definition) return
+            const {change} = ec.resource.script('component://framework/service/org/moqui/report/DashboardPanels.js')
+            const {refused} = ec.resource.script('component://framework/service/org/moqui/Refusals.js')
+            if (definition.type !== 'dashboard') throw refused(`${definitionId} is not a dashboard`)
+            if (definition.readOnly) throw refused('This dashboard comes with the application and is not changed: save a copy of it, and change that')
+            if (definition.ownerId !== ec.user.userId) throw refused('Only its owner changes a dashboard: save a copy of it, and change that')
+            if (expectedVersion != null && Number(expectedVersion) !== Number(definition.version)) throw refused('The dashboard changed since it was read: read it again')
+            before = definition.body || {}
+            const made = change(before, changes)
+            done = made.done
+            body = made.body
+            version = definition.version
+            if (tryOnly !== true) {
+                const saved = ec.service.sync().name('org.moqui.report.ReportServices.save#Definition').parameters({definition: Object.assign({}, definition, {body}), note: note || ''}).call()
+                version = saved?.definition?.version
+            }
+        ]]></script></actions>
+    </service>
+    <service verb="get" noun="DefinitionReaders" allow-remote="false" read-only="true">
+        <implements service="org.moqui.agent.AgentServices.get#DocumentReaders"/>
+        <description>Who reads a saved definition (documentId its definitionId), for the card of an agent's tool that changes it: its
+            owner and the members of the group it is shared with. For one the current user reads.</description>
+        <actions><script><![CDATA[
+            const definition = ec.service.sync().name('org.moqui.report.ReportServices.get#Definition').parameters({definitionId: documentId}).call()?.definition
+            if (ec.message.hasError() || !definition) return
+            const out = ec.resource.script('component://framework/service/org/moqui/report/DefinitionReaders.js').readersOf(definition)
+            title = out.title
+            readers = out.readers
+            outsideList = out.outsideList
+        ]]></script></actions>
+    </service>
     <service verb="copy" noun="Definition" type="rust" location="moqui_core::report::copy_definition">
         <in-parameters><parameter name="definitionId" required="true"/><parameter name="newDefinitionId" required="true"/><parameter name="title"/></in-parameters><out-parameters><parameter name="definition" type="Map"/></out-parameters>
     </service>
