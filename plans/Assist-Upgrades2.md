@@ -759,14 +759,16 @@ A to D, F and G before H.
 | D, landing | merged 2026-12-16 |
 | F1, F2, F5 | merged 2026-12-17 |
 | F3, E21 | merged 2026-12-17 |
-| E | last small fixes after the second review |
+| E | merged 2026-12-17 |
 | I | merged 2026-12-17 |
 | J6, J8 | merged 2026-12-17 |
 | F4 | merged 2026-12-16 |
 | J3 | merged 2026-12-16 |
 | J2 | merged 2026-12-16 |
 | J4 | merged 2026-12-16 |
-| J5, J7 | third review |
+| J5, J7 | fourth review, with the engine's commits |
+| Approval cards and Auto-approve | building |
+| G | building |
 
 ## Settled before building
 
