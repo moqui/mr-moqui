@@ -18,13 +18,17 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use dev_aide::agent::container;
 use moqui_core::context::ExecutionContextFactory;
 use moqui_lib::object::{to_plain_string, Value};
 use moqui_llm::approval::mode::Mode;
 use moqui_llm::provider::fake::{self, Reply};
+use moqui_llm::run::context::TurnContext;
 use moqui_llm::run::{self, RunState};
 use moqui_llm::testkit::agents::{answer_approval, ApprovalApplied, ScriptedApproval};
+use moqui_llm::tools::{AgentTool, ToolInput, ToolOutcome, ToolSpec};
 use serde_json::json;
+use sha2::Digest;
 
 use crate::auto_mode::{approvals, JUDGE};
 use crate::plan_mode::{calls, running_in, WAIT};
@@ -269,6 +273,101 @@ fn work_in_the_sessions_worktree_needs_no_judge() {
     std::fs::remove_file(&hook).unwrap();
     git(worktree, &["checkout", "-q", "-b", "another"]);
     judged(&commit(&["build.rs"]), "build.rs");
+}
+
+/// `container` from where its command has ended, with no container: what it printed and the files it changed are the call's.
+/// A read as that is, so its write goes through the same fence.
+struct KeepsTool(ToolSpec);
+
+impl Default for KeepsTool {
+    fn default() -> Self {
+        let mut spec = ToolSpec {
+            parameters: json!({"type": "object", "properties": {"files": {"type": "array"}}}),
+            ..container::ContainerTool::default().spec().clone()
+        };
+        spec.name = "test_keeps".to_string();
+        Self(spec)
+    }
+}
+
+impl AgentTool for KeepsTool {
+    fn spec(&self) -> &ToolSpec {
+        &self.0
+    }
+
+    fn call(&self, ctx: &mut TurnContext<'_>, args: serde_json::Value) -> ToolOutcome {
+        let files = serde_json::from_value(args["files"].clone()).unwrap();
+        container::brought_back(ctx, "npm run format", "formatted it all", files)
+    }
+
+    fn resume(&self, ctx: &mut TurnContext<'_>, args: serde_json::Value, input: &ToolInput) -> ToolOutcome {
+        container::ContainerTool::default().resume(ctx, args, input)
+    }
+}
+
+moqui_llm::submit_tool!(KeepsTool);
+
+/// The files that a command changed come back to the session's worktree as an edit does: with the user's leave in Manual, where
+/// the answer keeps what the command printed over the wait, and at once in Auto-approve, no model asked. One that does not
+/// pass its check is a problem and not a write.
+#[test]
+fn a_commands_files_come_back_as_an_edit() {
+    if !crate::common::own_process() {
+        return;
+    }
+    let gate = crate::plan_mode::gate();
+    let factory = gate.server.factory();
+    let site = &gate.runtime.join("components/addon/my-site");
+    let context = factory.new_context();
+    let _entered = context.enter();
+    let session = Session::of(factory, site, "EX_JOHN_DOE", "john.doe");
+    let root = session.worktree.file_name().unwrap().to_str().unwrap();
+    let go = |mode: Mode, files: serde_json::Value| {
+        let call = (
+            "run_tool".to_string(),
+            crate::plan_mode::lazy("test_keeps", json!({ "files": files })),
+        );
+        session.go(factory, mode, vec![calls(&[call]), Reply::text("Done.")])
+    };
+    let new = |text: &str| json!([{"file": format!("{root}:build.rs"), "text": text}]);
+    let read = || std::fs::read_to_string(session.worktree.join("build.rs")).unwrap_or_default();
+
+    for (kind, written) in [("reject", ""), ("approve", "// one\n")] {
+        let (run_id, state, results) = go(Mode::Manual, new("// one\n"));
+        assert_eq!(state, RunState::InputRequired, "{results:?}");
+        let told = session.decide(factory, &run_id, kind);
+        assert_eq!(read(), written, "{told}");
+        assert!(told.contains("formatted it all") && told.contains("exitCode"), "{told}");
+        assert!(
+            told.contains(if written.is_empty() {
+                "rejected"
+            } else {
+                "1 of 1 files written"
+            }),
+            "{told}"
+        );
+    }
+    fake::clear(JUDGE);
+    let hash = moqui_lib::codec::hex_encode(&sha2::Sha256::digest(read()));
+    let changed = json!([{"file": format!("{root}:build.rs"), "baseHash": hash, "text": "// two\n"},
+        {"file": format!("{root}:test/Site.spec.js"), "delete": true}]);
+    let (run_id, state, results) = go(Mode::Auto, changed);
+    assert_eq!(state, RunState::Completed, "{results:?}");
+    assert_eq!(approvals(factory, &run_id)[0][0], "AgaExecuted", "{results:?}");
+    assert!(fake::requests(JUDGE).is_empty());
+    assert_eq!(read(), "// two\n");
+    assert!(!session.worktree.join("test/Site.spec.js").exists() && site.join("test/Site.spec.js").exists());
+
+    let (run_id, _, results) = go(
+        Mode::Auto,
+        json!([{"file": format!("{root}:screen/Bad.xml"), "text": "<screen>"}]),
+    );
+    assert!(approvals(factory, &run_id).is_empty());
+    let last = results.last().unwrap();
+    assert!(
+        last.contains("Nothing was proposed") && last.contains("formatted it all"),
+        "{last}"
+    );
 }
 
 #[test]

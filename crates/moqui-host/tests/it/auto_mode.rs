@@ -61,6 +61,11 @@ fn table() -> Vec<(&'static str, Does)> {
         ("find_tools", reads()),
         ("rule", reads()),
         (
+            "container",
+            Does::None("it reads, and its files come back as propose_edit's: spec_runs.rs"),
+        ),
+        ("test_keeps", Does::None("a test's, for container: spec_runs.rs")),
+        (
             "run_specs",
             Does::None("it reads; a worktree's on this machine is judged: spec_runs.rs"),
         ),

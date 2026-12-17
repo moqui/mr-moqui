@@ -28,6 +28,9 @@ along with this software (see the LICENSE.md file). If not, see
         session's files as saved; a lazy tool the dev agent pins, so what it wrote is tested without the user running ./moq
         test for it. With no container, a worktree with changes runs on the server's machine, which is a write that asks -->
     <moqui.agent.AgentToolPolicy agentToolPolicyId="DEV_AIDE_55" agentId="dev" sequenceNum="55" toolPattern="run_specs" classificationEnumId="AgclWrite" approvalModeEnumId="AgamAsk"/>
+    <!-- container: a command line in a container, on a copy of the session's tree with no network; a lazy tool the dev agent
+        pins. Only the changed files it brings back are a write, which asks as propose_edit does -->
+    <moqui.agent.AgentToolPolicy agentToolPolicyId="DEV_AIDE_57" agentId="dev" sequenceNum="57" toolPattern="container" classificationEnumId="AgclWrite" approvalModeEnumId="AgamAsk"/>
     <!-- terminal: the user's command lines and shells (plans/archive/Terminal-Fancy2.md §4.3, D4); a run's first read or keystroke in a
         session asks, and ending one is destructive and asks each time -->
     <moqui.agent.AgentToolPolicy agentToolPolicyId="DEV_AIDE_60" agentId="dev" sequenceNum="60" toolPattern="terminal" classificationEnumId="AgclDestructive" allowDestructive="Y" approvalModeEnumId="AgamAsk"/>

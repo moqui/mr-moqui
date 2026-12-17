@@ -302,8 +302,13 @@ fn refused(why: Refused) -> ToolError {
     match why {
         Refused::Unavailable(why) => ToolError::new("no_container", why),
         Refused::Canceled => ToolError::new("stopped", "The specs were stopped with the run."),
-        Refused::Failed(why) => ToolError::new("no_tree", format!("The tree to test was not made: {why}")),
+        Refused::Failed(why) => no_tree(&why),
     }
+}
+
+/// That the tree to run on was not made.
+pub(super) fn no_tree(why: &str) -> ToolError {
+    ToolError::new("no_tree", format!("The tree to run on was not made: {why}"))
 }
 
 /// What a call runs, the server specs first.
@@ -480,7 +485,7 @@ fn tree_into(job: &Job<'_>, made: Option<&Made>, answer: &mut Json) {
     let (tree, warning) = match session.changed(made) {
         Ok(changed) => (
             tree_told(job.component, session.is_main_copy(job.component), &changed),
-            old_binary(&changed),
+            old_binary(&changed, "the specs"),
         ),
         Err(why) => (format!("this session's worktrees; {why}"), None),
     };
@@ -501,8 +506,8 @@ fn tree_told(component: &str, main_copy: bool, changed: &[Changed]) -> String {
     format!("the main tree of {component}, as this session has no worktree of it{beside}")
 }
 
-/// What a result does not say of Rust code that the session's tree changed.
-fn old_binary(changed: &[Changed]) -> Option<String> {
+/// What the result of `what` does not say of Rust code that the session's tree changed.
+pub(super) fn old_binary(changed: &[Changed], what: &str) -> Option<String> {
     let built: Vec<&str> = changed.iter().flat_map(Changed::built).collect();
     let first = built.first()?;
     let more = match built.len() - 1 {
@@ -510,8 +515,8 @@ fn old_binary(changed: &[Changed]) -> Option<String> {
         more => format!(" and {more} more"),
     };
     Some(format!(
-        "This tree changes what moqui is built from ({first}{more}), and the specs ran on the server's moqui, built before \
-         that: they say nothing of those changes."
+        "This tree changes what moqui is built from ({first}{more}), and {what} ran on the server's moqui, built before \
+         that: the result says nothing of those changes."
     ))
 }
 
@@ -542,7 +547,7 @@ fn worded(answer: &Json) -> String {
 }
 
 /// The line while a run is made.
-fn progress_line(progress: Progress) -> String {
+pub(super) fn progress_line(progress: Progress) -> String {
     match progress {
         Progress::Waits(0) => "Waiting for its turn: it is the next".to_string(),
         Progress::Waits(before) => format!("Waiting for its turn: {} before it", title::counted(before, "run")),
@@ -598,12 +603,8 @@ fn in_container(
     Ok(Ran {
         ended: match outcome.ended {
             container::Ended::Exited(code) => Ended::Exited(code),
-            container::Ended::TimedOut => Ended::past(limit),
             container::Ended::Canceled => Ended::Canceled,
-            container::Ended::OutOfMemory => {
-                Ended::Stopped("stopped: it took more memory than a run may (dev-aide agent-run-memory-mb)".into())
-            }
-            container::Ended::NoRoom(why) => Ended::Stopped(format!("stopped: {why}")),
+            other => Ended::Stopped(other.stopped(limit).unwrap_or_default()),
         },
         took: outcome.took,
         place: format!("in a container, on {}", run.image.engine.name()),

@@ -22,6 +22,16 @@ use super::tree::{self, Checkout, Made, Swap, TreeCopy};
 use crate::git::Git;
 use crate::workspace::Context;
 
+/// Where a path of a run's tree is from.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Origin {
+    /// The top of its repository: the session's worktree, where it has one, or the main tree.
+    pub top: PathBuf,
+    /// The path in it, with `/`.
+    pub relative: String,
+    pub in_worktree: bool,
+}
+
 /// What a session's run works on.
 pub(crate) struct Session {
     checkout: Checkout,
@@ -92,6 +102,61 @@ impl Session {
     /// As it says.
     pub(crate) fn fill(&self, copy: &mut TreeCopy, git: &Git, component: Option<&str>) -> Result<Made, String> {
         tree::fill(copy, git, &self.checkout, component, &self.swaps())
+    }
+
+    /// Whether the session has a worktree of any root.
+    pub(crate) fn has_worktrees(&self) -> bool {
+        !self.worktrees.is_empty()
+    }
+
+    /// The folder in a tree of the loaded component `name`, or of the repository `top` (a main tree's): "" for the framework's.
+    pub(crate) fn folder_of(&self, name: &str, top: Option<&Path>) -> Option<String> {
+        self.checkout.place_of(name).or_else(|| {
+            let top = top?;
+            if let Ok(inside) = top.strip_prefix(&self.checkout.top) {
+                return Some(inside.to_string_lossy().replace('\\', "/"));
+            }
+            let mut loaded = self.checkout.loaded.iter();
+            loaded
+                .find(|component| component.dir.starts_with(top))
+                .map(|component| self.checkout.place(component))
+        })
+    }
+
+    /// Where `path` of a tree `made` is from: the component's repository it is in, the innermost, else the framework's. `None`
+    /// for one in a component that no repository holds.
+    pub(crate) fn origin(&self, made: &Made, path: &str) -> Option<Origin> {
+        let components = self
+            .checkout
+            .loaded
+            .iter()
+            .filter(|one| made.components.contains(&one.name));
+        let held = components
+            .filter_map(|component| {
+                let place = self.checkout.place(component);
+                let rest = path.strip_prefix(&place)?.strip_prefix('/')?;
+                Some((place.len(), component, rest))
+            })
+            .max_by_key(|(length, _, _)| *length);
+        let (top, relative) = match held {
+            Some((_, component, rest)) => {
+                let dir = tree::swapped(&component.dir, &self.swaps());
+                let top = crate::roots::git_top(&dir)?;
+                let inside = dir.strip_prefix(&top).ok()?.to_string_lossy().replace('\\', "/");
+                let relative = if inside.is_empty() {
+                    rest.to_string()
+                } else {
+                    format!("{inside}/{rest}")
+                };
+                (top, relative)
+            }
+            None => (tree::swapped(&self.checkout.top, &self.swaps()), path.to_string()),
+        };
+        Some(Origin {
+            in_worktree: self.worktrees.iter().any(|worktree| worktree.swap.worktree == top),
+            top,
+            relative,
+        })
     }
 
     /// The directory of a loaded component as the session has it: in its worktree, or its main tree.
@@ -176,4 +241,4 @@ pub(crate) fn told(changed: &[Changed]) -> String {
 
 #[cfg(all(test, unix))]
 #[path = "session_tests.rs"]
-mod tests;
+pub(crate) mod tests;

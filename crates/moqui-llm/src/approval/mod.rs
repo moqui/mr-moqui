@@ -341,6 +341,8 @@ pub struct ApprovalRequest {
     pub facts: Json,
     /// The one document it changes, for a tool held to it: the user is asked once for it in a conversation ([`grant`]).
     pub document: Option<grant::DocumentAsk>,
+    /// What the tool needs again when its call resumes ([`ApprovalView::kept`]); no card shows it.
+    pub kept: Json,
 }
 
 /// What [`request`] came to. A tool gives the model the text of [`Requested::Denied`] as it is.
@@ -439,6 +441,11 @@ impl ApprovalView {
             .get("changes")
             .and_then(|changes| serde_json::from_value(changes.clone()).ok())
             .unwrap_or_default()
+    }
+
+    /// What the tool kept for the call's resume ([`ApprovalRequest::kept`]).
+    pub fn kept(&self) -> &Json {
+        &self.snapshot["kept"]
     }
 
     pub fn summary(&self) -> String {
@@ -734,6 +741,9 @@ pub fn request(ctx: &mut TurnContext<'_>, request: &ApprovalRequest) -> Requeste
         }
         snapshot
     };
+    if !request.kept.is_null() {
+        snapshot["kept"] = request.kept.clone();
+    }
     if let Some(target) = &request.handoff {
         snapshot["handoff"] = serde_json::to_value(target).unwrap_or(Json::Null);
     }

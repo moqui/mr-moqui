@@ -228,7 +228,7 @@ impl AgentTool for ProposeEditTool {
 /// Who let a change set through: the user on its card, Plan for its own file, or with no card Auto-approve, an Allow once
 /// or a policy.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum By {
+pub(super) enum By {
     User,
     Plan,
     Auto,
@@ -344,9 +344,6 @@ fn propose(ctx: &mut TurnContext<'_>, args: &Json) -> Result<ToolOutcome, ToolEr
         ToolError::new("bad_arguments", format!("The change set does not read: {err}"))
             .hint("files is a list of {file, ops | edits | text}.")
     })?;
-    if set.files.is_empty() {
-        return Err(ToolError::new("no_files", "A change set names at least one file."));
-    }
     let context = session_context(ctx, Tier::Extend)?;
     if mode::planning(ctx) {
         for change in &mut set.files {
@@ -356,18 +353,32 @@ fn propose(ctx: &mut TurnContext<'_>, args: &Json) -> Result<ToolOutcome, ToolEr
             }
         }
     }
-    let prepared = prepare(&context, &set)?;
+    offer(ctx, &context, set, Json::Null)
+}
+
+/// Check `set` as it would be written, then ask for its approval, or write it when that is given at once: a problem comes back
+/// in its place. `kept` is what the tool needs when its call resumes ([`approval::ApprovalView::kept`]).
+pub(super) fn offer(
+    ctx: &mut TurnContext<'_>,
+    context: &Context,
+    mut set: ChangeSet,
+    kept: Json,
+) -> Result<ToolOutcome, ToolError> {
+    if set.files.is_empty() {
+        return Err(ToolError::new("no_files", "A change set names at least one file."));
+    }
+    let prepared = prepare(context, &set)?;
     let plan_allows = mode::planning(ctx)
-        .then(|| plan_files::allowed(ctx, &context, &prepared))
+        .then(|| plan_files::allowed(ctx, context, &prepared))
         .transpose()?;
     // every file is checked first: an error goes back to the model, and nothing is proposed
     let mut problems: Vec<Problem> = Vec::new();
     for file in &prepared {
         if !file.deleted {
-            problems.extend(problems_of(&context, &file.named.path, &file.new_text));
+            problems.extend(problems_of(context, &file.named.path, &file.new_text));
         }
         problems.extend(upstream_problem(
-            &context,
+            context,
             file.named.root,
             &file.named.relative,
             &file.named.path,
@@ -387,7 +398,7 @@ fn propose(ctx: &mut TurnContext<'_>, args: &Json) -> Result<ToolOutcome, ToolEr
     }
     // each file's base, which the approval binds and Accept checks
     for change in &mut set.files {
-        let named = file(&context, &change.file)?;
+        let named = file(context, &change.file)?;
         change.base_hash = std::fs::read(&named.path)
             .map(|bytes| sha256(&bytes))
             .unwrap_or_default();
@@ -426,7 +437,7 @@ fn propose(ctx: &mut TurnContext<'_>, args: &Json) -> Result<ToolOutcome, ToolEr
         count => format!("{summary} (deletes {})", title::counted(count, "file")),
     };
     let place = act_place::of_files(
-        &context,
+        context,
         prepared
             .iter()
             .map(|file| (file.named.root, file.named.relative.as_str())),
@@ -471,12 +482,13 @@ fn propose(ctx: &mut TurnContext<'_>, args: &Json) -> Result<ToolOutcome, ToolEr
                 .or_else(|| auto::file_asks(&file.named.shown, &texts))
         }),
         facts: if mode::judging(ctx) && place != ActPlace::Worktree {
-            json!({"files": prepared.iter().map(|file| fact_of(&context, file)).collect::<Vec<_>>(),
+            json!({"files": prepared.iter().map(|file| fact_of(context, file)).collect::<Vec<_>>(),
                 "target": set.target, "entities": entities_of(&prepared)})
         } else {
             Json::Null
         },
         document: None,
+        kept,
     };
     Ok(match approval::request(ctx, &request) {
         Requested::Pause(pause) => ToolOutcome::Pause(pause),
@@ -549,8 +561,8 @@ fn entities_of(prepared: &[Prepared<'_>]) -> Vec<String> {
 }
 
 /// Accept: each file still at its base, or the change still applying to it now, is written through the save pipeline;
-/// nothing is written when one does not.
-fn write(ctx: &mut TurnContext<'_>, approval_id: &str, args: &Json, by: By) -> ToolOutcome {
+/// nothing is written when one does not. The fence of a tool classed as a read lifts for it, as it is approved.
+pub(super) fn write(ctx: &mut TurnContext<'_>, approval_id: &str, args: &Json, by: By) -> ToolOutcome {
     let set = match ChangeSet::deserialize(args) {
         Ok(set) => set,
         Err(err) => return ToolOutcome::Failed(format!("the approved change set does not read: {err}")),
@@ -582,6 +594,7 @@ fn write(ctx: &mut TurnContext<'_>, approval_id: &str, args: &Json, by: By) -> T
     if let Err(why) = approval::begin(ctx, approval_id, args) {
         return ToolOutcome::text(why);
     }
+    let _lifted = moqui_core::entity::fence::lift();
     let detail = json!({
         "agentRunId": ctx.run.map(|run| run.run_id.clone()),
         "approvalId": approval_id,

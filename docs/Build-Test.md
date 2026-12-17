@@ -1686,3 +1686,6 @@ environment, nightly and before a phase closes; the design's `--live` is `--llm-
 `moqui test dev-aide --agents --llm-profile <profile> --runs 3 --min-pass 0.8`, a pass being the checks of the task: the
 files proposed and written are the expected ones and check clean. Copy a passing run's transcript into the replay set to
 keep it.
+`container.agent.js` beside it runs real commands in [the container for agents](tools/Dev-AIDE.md#the-container-for-agents), a
+formatter whose file comes back, what never comes back, and a server asked with `curl`; it needs Podman or Docker with
+that image, so without one name the other set alone (`--spec dev`).

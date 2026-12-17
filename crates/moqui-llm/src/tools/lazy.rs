@@ -1203,6 +1203,7 @@ fn approval_request(
         handoff: None,
         always_asks: false,
         place: approval::ActPlace::Live,
+        kept: Json::Null,
         plan_allows: None,
         asks: None,
         facts,

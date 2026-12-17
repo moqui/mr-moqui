@@ -31,7 +31,7 @@ use moqui_lib::sync::lock;
 use serde::Serialize;
 
 use super::session::Session;
-use super::tree::{Made, TreeCopy};
+use super::tree::{Change, Made, TreeCopy};
 use super::{Bounds, End, Followed, Line, LocalEngine, NoRoom, Phase, Turn, Writes, LABEL_CONVERSATION};
 use crate::settings::Settings;
 use crate::workspace::Context;
@@ -467,6 +467,21 @@ pub(crate) enum Ended {
     Canceled,
 }
 
+impl Ended {
+    /// Why it was stopped, for the agent, with the `limit` of its time; `None` when it ended by itself.
+    pub(crate) fn stopped(self, limit: Duration) -> Option<String> {
+        Some(match self {
+            Ended::Exited(_) => return None,
+            Ended::Canceled => "stopped with the run".to_string(),
+            Ended::TimedOut => format!("stopped after {} seconds", limit.as_secs()),
+            Ended::OutOfMemory => {
+                "stopped: it took more memory than a run may (dev-aide agent-run-memory-mb)".to_string()
+            }
+            Ended::NoRoom(why) => format!("stopped: {why}"),
+        })
+    }
+}
+
 /// What came of a command.
 #[derive(Clone, Debug)]
 pub(crate) struct Outcome {
@@ -880,6 +895,18 @@ impl AgentRun {
     /// The run's tree.
     pub(crate) fn tree(&self) -> &TreeCopy {
         &self.kept.0
+    }
+
+    /// What its commands did to the tree ([`TreeCopy::changes`]).
+    ///
+    /// # Errors
+    ///
+    /// When that is too much to look through, or a container that may write the tree was not seen to end.
+    pub(crate) fn changes(&self) -> Result<Vec<Change>, String> {
+        if self.tree().is_held() {
+            return Err("its container was not seen to end, so its files are not read".into());
+        }
+        self.tree().changes()
     }
 
     /// Run `command` on the tree in a new container, to its end, and remove the container. `live` hears its newest line.

@@ -57,6 +57,7 @@ use crate::tier::Tier;
 
 #[path = "terminal_title.rs"]
 mod title;
+pub(super) use title::typed as one_line;
 
 const SERVICES: &str = "org.moqui.terminal.TerminalServices.";
 /// What a run reads and types in once approved for a session.

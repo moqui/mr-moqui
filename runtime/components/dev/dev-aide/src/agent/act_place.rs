@@ -44,7 +44,7 @@ pub(crate) fn of_files<'a>(context: &Context, files: impl IntoIterator<Item = (&
 
 /// Whether the file `relative` is in `dir` itself: reached by its folders alone, with no link on the way nor in its place, and
 /// no part of `.git` by any of the names a file system takes for it.
-fn stays(dir: &Path, relative: &str) -> bool {
+pub(super) fn stays(dir: &Path, relative: &str) -> bool {
     let mut at = dir.to_path_buf();
     !relative.is_empty()
         && relative.split('/').all(|part| {
@@ -85,13 +85,14 @@ fn on_branch(git: &Git, dir: &Path, branch: &str) -> bool {
 }
 
 /// The hooks that a commit runs.
-const HOOKS: [&str; 6] = [
+const HOOKS: [&str; 7] = [
     "pre-commit",
     "prepare-commit-msg",
     "commit-msg",
     "post-commit",
     "post-index-change",
     "reference-transaction",
+    "pre-auto-gc",
 ];
 
 /// What git runs on this machine with a commit in `dir`, by its settings: its hooks, a monitor of the files, and a filter
