@@ -566,17 +566,18 @@ fn an_empty_reply_is_nudged_once_and_an_overflow_goes_to_the_compaction_hook() {
         .all(|body| body["system"] == sent[0]["system"] && body["tools"] == sent[0]["tools"]));
 }
 
-/// Wait until the run streams an answer.
-fn streams(bed: &Bed, run_id: &str) {
+/// Wait until the run streamed `text`, which comes in pieces.
+fn streams(bed: &Bed, run_id: &str, text: &str) {
     let (hub, deadline) = (engine(&bed.factory).hub(), Instant::now() + WAIT);
-    let mut cursor = None;
-    loop {
-        let events = hub.wait(run_id, cursor, Duration::from_millis(100));
-        if events.iter().any(|event| event.event_type == "text.delta") {
-            return;
+    let (mut cursor, mut streamed) = (None, String::new());
+    while streamed != text {
+        assert!(Instant::now() < deadline, "it streams {streamed:?}");
+        for event in hub.wait(run_id, cursor, Duration::from_millis(100)) {
+            cursor = Some(event.index);
+            if event.event_type == "text.delta" {
+                streamed.push_str(event.payload["text"].as_str().unwrap_or_default());
+            }
         }
-        assert!(Instant::now() < deadline, "it streams nothing");
-        cursor = events.last().map(|event| event.index).or(cursor);
     }
 }
 
@@ -594,7 +595,7 @@ fn a_cancel_mid_stream_stops_the_run_and_keeps_the_partial_answer() {
         ])],
     );
     let started = start_run(&bed.factory, &request("Talk slowly")).unwrap();
-    streams(&bed, &started.run_id);
+    streams(&bed, &started.run_id, "Partial answer");
     let asked = Instant::now();
     cancel_run(&bed.factory, &started.run_id, Some(USER)).unwrap();
     assert_eq!(
@@ -621,7 +622,7 @@ fn a_cancel_from_another_node_reaches_the_run_through_the_lease_renewal() {
         ])],
     );
     let started = start_run(&bed.factory, &request("Take your time")).unwrap();
-    streams(&bed, &started.run_id);
+    streams(&bed, &started.run_id, "Working on it");
     // another node sets the flag in the database; this node's token knows nothing yet
     bed.facade
         .find(RUN)
