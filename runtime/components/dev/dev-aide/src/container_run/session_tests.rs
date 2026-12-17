@@ -220,6 +220,17 @@ fn a_change_is_shown_by_its_lines() {
     scratch.write("wt-stock/big.txt", &"x\n".repeat(50_000));
     scratch.write("wt-stock/long.txt", &"line\n".repeat(100));
     std::fs::remove_file(scratch.0.join("wt-stock/component.xml")).unwrap();
+    // what it is, where that is no plain file: a link's target is no text of it
+    std::os::unix::fs::symlink("/etc/passwd", scratch.0.join("wt-stock/away")).unwrap();
+    scratch.write("wt-stock/run.sh", "#!/bin/sh\n");
+    let executable = |path: &str| {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(scratch.0.join(path), std::fs::Permissions::from_mode(0o755)).unwrap();
+    };
+    executable("wt-stock/run.sh");
+    // git tracks this one, so it is in the tree: its text is no card's
+    scratch.write("wt-stock/credentials-prod.json", "SECRET");
+    git_in(&scratch.0.join("wt-stock"), &["add", "credentials-prod.json"]);
     let changed = changed_of(&session);
     let shown = |path: &str| {
         let file = changed.files.iter().find(|file| file.path == path).unwrap();
@@ -231,6 +242,17 @@ fn a_change_is_shown_by_its_lines() {
     let (was, now) = shown("new.txt");
     assert!(was == "none" && now.ends_with("\n+here"), "{was} {now}");
     assert_eq!(shown("component.xml").1, "deleted");
+    assert_eq!(shown("away").1, "new link to /etc/passwd");
+    assert!(
+        shown("run.sh").1.starts_with("new, executable\n"),
+        "{}",
+        shown("run.sh").1
+    );
+    let secret = shown("credentials-prod.json").1;
+    assert!(
+        secret.starts_with("new; not shown") && !secret.contains("SECRET"),
+        "{secret}"
+    );
     assert!(shown("pic.png").1.contains("not a text"));
     assert!(shown("big.txt").1.contains("too large"));
     assert!(
@@ -238,6 +260,24 @@ fn a_change_is_shown_by_its_lines() {
         "{}",
         shown("long.txt").1
     );
+}
+
+/// A file that becomes another kind of thing is said to, with no line of its text changed.
+#[test]
+fn another_kind_of_file_is_said() {
+    use std::os::unix::fs::PermissionsExt;
+    let scratch = Scratch::new("session-kind");
+    let session = session(&scratch, &["stock"]);
+    let file = scratch.0.join("wt-stock/service/stock.xml");
+    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let shown = || {
+        let changed = changed_of(&session);
+        changed.files[0].told(&git(), &changed.dir).1
+    };
+    assert_eq!(shown(), "changed, now executable");
+    std::fs::remove_file(&file).unwrap();
+    std::os::unix::fs::symlink("stock2.xml", &file).unwrap();
+    assert_eq!(shown(), "changed to a link to stock2.xml");
 }
 
 fn changed_of(session: &Session) -> Changed {

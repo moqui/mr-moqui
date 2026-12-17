@@ -733,7 +733,8 @@ Its tools ([Assist, Development tools](../ai/Assist.md#development-tools)):
     put together in a folder under `runtime/tmp` and runs on this machine, one run at a time, for five minutes at most; a
     conversation with no worktree runs the server's own tree there. The answer says where and why.
   - **With no container a worktree's changes are asked for**, since nobody judged them and they run as the server's user:
-    the card says why there is no container, names each changed file and shows what the first twenty change, and what runs is
+    the card says why there is no container, names each changed file and shows what the first twenty change (not
+    the text of one named as a secret's), and what runs is
     those very files or nothing. Auto-approve judges it, and Plan refuses it. In a container, and with no change, it runs
     without asking in every mode.
   - A run in which no feature ran (none matched `feature`, or each was skipped) is no pass: the answer says that nothing was

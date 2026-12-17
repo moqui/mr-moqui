@@ -268,8 +268,7 @@ fn a_linked_spec_is_none() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
-/// What a child leaves running is ended with it, and keeps no one waiting: it would hold the child's output open. One that
-/// left the child's group is not waited for long.
+/// What a child leaves running is ended with it, and keeps no one waiting: it would hold the child's output open.
 #[cfg(unix)]
 #[test]
 fn what_a_child_leaves_running_is_ended() {
@@ -279,17 +278,38 @@ fn what_a_child_leaves_running_is_ended() {
     let (output, ended) = run_child(command, TIMEOUT, TIMEOUT, &|| false, &mut |_| ()).unwrap();
     assert_eq!(ended, Ended::Exited(0));
     assert!(started.elapsed() < PIPE_WAIT, "{:?}", started.elapsed());
-    let left = std::process::Command::new("kill")
-        .args(["-0", output.trim()])
-        .output()
-        .unwrap();
-    assert!(!left.status.success(), "{output} runs still");
-    let mut outer = Command::new("sh");
-    outer.args(["-c", "setsid sleep 8 & echo said; exit 0"]);
+    // gone, or ended and not yet taken by the system's first process: a signal it would have to be there for is no answer
+    let pid = output.trim().to_string();
+    let runs = || {
+        let state = std::process::Command::new("ps")
+            .args(["-o", "state=", "-p", &pid])
+            .output()
+            .unwrap();
+        let state = String::from_utf8_lossy(&state.stdout).trim().to_string();
+        !state.is_empty() && !state.starts_with('Z')
+    };
+    let until = Instant::now() + Duration::from_secs(5);
+    while runs() && Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(!runs(), "{pid} runs still");
+}
+
+/// A process that left the child's group and holds its output open is not waited for long: what was read is the output.
+#[cfg(unix)]
+#[test]
+fn an_output_that_does_not_end_is_not_waited_for_long() {
+    // the writing end is held here, as such a process holds it
+    let (reading, writing) = std::io::pipe().unwrap();
+    std::io::Write::write_all(&mut &writing, b"said\n").unwrap();
+    let printed = Printed::read(Some(reading), &Arc::default());
     let started = Instant::now();
-    let (output, _) = run_child(outer, TIMEOUT, TIMEOUT, &|| false, &mut |_| ()).unwrap();
-    assert_eq!(output, "said\n");
-    assert!(started.elapsed() < Duration::from_secs(7), "{:?}", started.elapsed());
+    while lock(&printed.bytes).is_empty() && started.elapsed() < Duration::from_secs(5) {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(printed.text(Instant::now() + Duration::from_millis(100)), "said\n");
+    assert!(started.elapsed() < Duration::from_secs(5), "{:?}", started.elapsed());
+    drop(writing);
 }
 
 /// The pictures of a browser run have a folder on a server that has made no `tmp` yet.

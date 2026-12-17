@@ -23,7 +23,7 @@ use std::path::{Path, PathBuf};
 use moqui_lib::error::Error;
 use sha2::{Digest, Sha256};
 
-use super::tree::Swap;
+use super::tree::{secret_name, Swap};
 use crate::git::{Git, Mode};
 
 /// The most bytes of a changed file, and of all those of a worktree, that are kept to show what changed.
@@ -46,17 +46,12 @@ pub(super) enum Kind {
 pub struct ChangedFile {
     /// Relative to the worktree, with `/`.
     pub path: String,
-    /// The blob it was; `None` for one that is new.
-    before: Option<String>,
-    after: After,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-enum After {
-    Gone,
-    Text(Vec<u8>),
-    /// Too large to keep for showing it.
-    Large,
+    /// The mode and the blob it was; `None` for one that is new.
+    before: Option<(String, String)>,
+    /// What it is now; `None` for one that is gone.
+    kind: Option<Kind>,
+    /// What is in it, when that is not too large to keep for showing it.
+    after: Option<Vec<u8>>,
 }
 
 /// A worktree in a run's tree.
@@ -115,26 +110,26 @@ impl Base {
         {
             return;
         }
-        let after = if bytes.len() > FILE_BYTES || self.kept + bytes.len() > ALL_BYTES {
-            After::Large
-        } else {
+        let keep = bytes.len() <= FILE_BYTES && self.kept + bytes.len() <= ALL_BYTES;
+        if keep {
             self.kept += bytes.len();
-            After::Text(bytes.to_vec())
-        };
+        }
         self.changed.push(ChangedFile {
             path: path.to_string(),
-            before: before.map(|(_, id)| id),
-            after,
+            before,
+            kind: Some(kind),
+            after: keep.then(|| bytes.to_vec()),
         });
     }
 
     /// Every file that differs, those the copy does not have among them.
     pub(super) fn changed(mut self) -> Vec<ChangedFile> {
         let gone = self.left.into_iter().filter(|(_, (mode, _))| mode != SUBMODULE);
-        self.changed.extend(gone.map(|(path, (_, id))| ChangedFile {
+        self.changed.extend(gone.map(|(path, before)| ChangedFile {
             path,
-            before: Some(id),
-            after: After::Gone,
+            before: Some(before),
+            kind: None,
+            after: None,
         }));
         self.changed.sort_by(|one, other| one.path.cmp(&other.path));
         self.changed
@@ -143,10 +138,11 @@ impl Base {
 
 /// The mode of a submodule, whose directory is in no copy.
 const SUBMODULE: &str = "160000";
+const LINK: &str = "120000";
 
 fn same_kind(mode: &str, kind: Kind) -> bool {
     match mode {
-        "120000" => kind == Kind::Link,
+        LINK => kind == Kind::Link,
         // a system with no such permission says nothing of it
         "100755" => kind == Kind::Executable || (cfg!(not(unix)) && kind == Kind::File),
         _ => kind == Kind::File,
@@ -186,40 +182,50 @@ impl ChangedFile {
         Self {
             path: path.to_string(),
             before: None,
-            after: After::Text(b"a line\n".to_vec()),
+            kind: Some(Kind::File),
+            after: Some(b"a line\n".to_vec()),
         }
     }
 
-    /// What was there and what becomes of it, for a person: the change as a diff's lines, cut.
+    /// What was there and what becomes of it, for a person: the change as a diff's lines, cut. The text of a file named as a
+    /// secret's is not in it, as an approval keeps what its card shows.
     pub(crate) fn told(&self, git: &Git, dir: &Path) -> (&'static str, String) {
         let was = if self.before.is_some() {
             "the main tree's"
         } else {
             "none"
         };
-        let after = match &self.after {
-            After::Gone => return (was, "deleted".into()),
-            After::Large => return (was, "changed; too large to show".into()),
-            After::Text(bytes) => bytes,
+        let Some(kind) = self.kind else {
+            return (was, "deleted".into());
+        };
+        let word = self.word(kind);
+        let only = |why: &str| (was, format!("{word}; {why}"));
+        if secret_name(&self.path) {
+            return only("not shown: its name is usually a secret's");
+        }
+        let Some(after) = &self.after else {
+            return only("too large to show");
         };
         let before = match self
             .before
-            .as_deref()
-            .map(|id| git.read_capped(dir, &["cat-file", "blob", id], FILE_BYTES))
+            .as_ref()
+            .map(|(_, id)| git.read_capped(dir, &["cat-file", "blob", id], FILE_BYTES))
         {
             None => String::new(),
             Some(Ok((out, false))) if out.success() => out.stdout,
-            Some(_) => return (was, "changed; too large to show".into()),
+            Some(_) => return only("too large to show"),
         };
         let Some(after) = std::str::from_utf8(after).ok().filter(|text| !text.contains('\0')) else {
-            return (was, "changed; not a text".into());
+            return only("not a text");
         };
-        let word = if self.before.is_some() { "changed" } else { "new" };
+        if kind == Kind::Link {
+            return (was, format!("{word} {after}"));
+        }
         let diff = moqui_core::resource::textdiff::unified(&before, after, "a", "b");
         // after the two lines that name the file
         let lines: Vec<&str> = diff.lines().skip(2).collect();
         if lines.is_empty() {
-            return (was, "changed; its permissions or line ends".into());
+            return (was, word);
         }
         let shown = moqui_llm::tools::format::cut(&lines[..lines.len().min(DIFF_LINES)].join("\n"), DIFF_CHARS);
         let more = match lines.len().saturating_sub(DIFF_LINES) {
@@ -227,5 +233,26 @@ impl ChangedFile {
             more => format!("\n… {more} more lines"),
         };
         (was, format!("{word}\n{shown}{more}"))
+    }
+
+    /// What becomes of it in a few words, with what it is when that is no plain file or another thing than before.
+    fn word(&self, kind: Kind) -> String {
+        let Some((mode, _)) = &self.before else {
+            return match kind {
+                Kind::File => "new",
+                Kind::Executable => "new, executable",
+                Kind::Link => "new link to",
+            }
+            .to_string();
+        };
+        match kind {
+            Kind::Link if same_kind(mode, kind) => "changed link to",
+            Kind::Link => "changed to a link to",
+            _ if mode == LINK => "changed, a link before",
+            Kind::Executable if !same_kind(mode, kind) => "changed, now executable",
+            Kind::File if !same_kind(mode, kind) => "changed, no longer executable",
+            _ => "changed",
+        }
+        .to_string()
     }
 }

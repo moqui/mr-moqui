@@ -693,7 +693,7 @@ pub(super) fn swapped(dir: &Path, swaps: &[Swap]) -> PathBuf {
 /// Whether a file's name is one that usually holds a secret, with what people add to one (`id_ed25519_work`,
 /// `credentials-prod.json`, `.env-prod`): an untracked one stays out of a run even when no ignore rule names it. A name that
 /// source has too (`CredentialServices.xml`, `secrets.rs`) is not.
-fn secret_name(path: &str) -> bool {
+pub(super) fn secret_name(path: &str) -> bool {
     let name = path.rsplit('/').next().unwrap_or(path).to_ascii_lowercase();
     let stem = name.trim_start_matches('.').split('.').next().unwrap_or_default();
     let extension = name.rsplit_once('.').filter(|(before, _)| !before.is_empty());

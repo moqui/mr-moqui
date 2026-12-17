@@ -1348,12 +1348,16 @@ body.m-radius-round :is(.q-btn:not(.q-btn--round), .q-field--outlined .q-field__
 .m-assist-step-output { padding-left:18px; font-family:var(--m-font-mono); font-size:0.8em; }
 .m-assist-step-detail { font-family:var(--m-font-mono); font-size:0.8em; max-height:240px; overflow:auto; }
 .m-assist-note { padding:6px 8px; border-radius:6px; background:rgba(127,127,127,0.1); }
-.m-assist-changes { border-collapse:collapse; width:100%; font-size:0.9em; }
-.m-assist-changes td { padding:2px 6px 2px 0; vertical-align:top; }
+/* the rows of an approval, in the drawer and in a chat room: a short name has its values beside it, a long one (a file's
+   path) is a line of its own above them, so no value starts past the card's edge */
+.m-assist-changes, .m-assist-changes > tbody, .m-assist-card-rows, .m-assist-card-rows > tbody { display:block; width:100%; font-size:0.9em; }
+.m-assist-changes tr, .m-assist-card-rows tr { display:flex; flex-wrap:wrap; column-gap:6px; padding:2px 0; }
+.m-assist-changes td, .m-assist-card-rows th, .m-assist-card-rows td { padding:0; min-width:0; max-width:100%; overflow-wrap:anywhere; text-align:start; }
+.m-assist-changes td + td { flex:1 1 60%; }
 .m-assist-current { text-decoration:line-through; opacity:0.7; }
 .m-assist-proposed { font-weight:500; }
 /* a proposal of several lines, as what a file changes, keeps them and scrolls */
-.m-assist-changes .m-assist-proposed { display:inline-block; vertical-align:top; max-width:100%; max-height:200px; overflow:auto; white-space:pre-wrap; overflow-wrap:anywhere; }
+.m-assist-changes .m-assist-proposed, .m-assist-card-rows .m-assist-proposed { display:inline-block; vertical-align:top; max-width:100%; max-height:200px; overflow:auto; white-space:pre-wrap; overflow-wrap:anywhere; }
 .m-assist-composer .m-assist-textarea { max-height:200px; }
 .m-assist-mentions { max-height:220px; overflow-y:auto; }
 /* the mode under the composer and the plan's card (js/WebrootAssistModes.js): a color for each mode, beside its name and icon */
