@@ -17,6 +17,7 @@ along with this software (see the LICENSE.md file). If not, see
 
     <transition name="callDetail"><default-response url="../Calls/CallDetail"/></transition>
     <transition name="callList"><default-response url="../Calls/CallList"/></transition>
+    <transition name="runDetail"><default-response url="../Runs/RunDetail"/></transition>
     <transition name="usage"><default-response url="../Usage"/></transition>
     <transition name="models"><default-response url="../Models"/></transition>
 
@@ -24,9 +25,12 @@ along with this software (see the LICENSE.md file). If not, see
         <service-call name="org.moqui.agent.AgentAdminServices.get#DashboardTotals" out-map="totals"/>
         <set field="today" from="totals.today || {}"/>
         <set field="month" from="totals.month || {}"/>
+        <!-- why they failed is content: it comes only through the run's and the call's pages, which check who reads it -->
         <entity-find entity-name="moqui.agent.AgentRun" list="failedRunList" limit="10">
+            <select-field field-name="agentRunId,agentId,userId,errorCode,endedDate"/>
             <econdition field-name="statusId" value="AgrFailed"/><order-by field-name="-endedDate"/></entity-find>
         <entity-find entity-name="moqui.llm.LlmCall" list="failedCallList" limit="10">
+            <select-field field-name="callId,modelId,source,httpStatus,errorClass,startDate"/>
             <econdition field-name="errorClass" operator="is-not-null"/><order-by field-name="-startDate"/></entity-find>
     </actions>
     <widgets>
@@ -58,12 +62,12 @@ along with this software (see the LICENSE.md file). If not, see
 
         <container-box><box-header title="Recent Failed Runs"/><box-body>
             <form-list name="FailedRunList" list="failedRunList" skip-form="true">
-                <field name="agentRunId"><default-field title="Run"><display/></default-field></field>
+                <field name="agentRunId"><default-field title="Run"><link url="runDetail" text="${agentRunId}" link-type="anchor"
+                        parameter-map="{runId:agentRunId}"/></default-field></field>
                 <field name="agentId"><default-field><display/></default-field></field>
                 <field name="userId"><default-field title="User">
                     <display-entity entity-name="moqui.security.UserAccount" text="${username ?? userId}"/></default-field></field>
                 <field name="errorCode"><default-field><display/></default-field></field>
-                <field name="errorText"><default-field><display/></default-field></field>
                 <field name="endedDate"><default-field><display/></default-field></field>
             </form-list>
         </box-body></container-box>
@@ -74,7 +78,6 @@ along with this software (see the LICENSE.md file). If not, see
                 <field name="source"><default-field><display/></default-field></field>
                 <field name="httpStatus"><default-field><display/></default-field></field>
                 <field name="errorClass"><default-field><display/></default-field></field>
-                <field name="errorText"><default-field><display/></default-field></field>
                 <field name="startDate"><default-field><display/></default-field></field>
             </form-list>
         </box-body></container-box>
