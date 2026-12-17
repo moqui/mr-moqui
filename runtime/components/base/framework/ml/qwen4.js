@@ -26,9 +26,14 @@
 //   (what contexts the plan chooses leave on each GPU for the other models, 8192), `decode_threads`,
 //   `mtp_drafts` (tokens the block drafts a step, 2; 0 loads no block), and `contexts` (conversations held on the
 //   device at once, each with its caches for the whole context; when not set, as many as the plan finds room for
-//   beside the weights, 1 to 8). The model says them as `contexts`, the sessions the engine shares it among, and
-//   `mapped_bytes`, what its load mapped from the body (the experts left in RAM; on Metal all), which the engine
-//   counts held.
+//   beside the weights, 1 to 8). The model says them as `contexts`, the sessions the engine shares it among.
+// - **Room for other models.** `held(model)` says what the model holds now: `mapped_bytes`, its body's mapped pages (the
+//   experts in RAM; on Metal all), what it holds on each GPU and could free there, and how many layers' experts are in RAM
+//   for want of room with its tokens a second then and before. The engine counts it, and calls
+//   `make_room(model, device, bytes)` to have experts go to RAM until another model has so much of a GPU, and
+//   `move_back(model, device, keep)` to have a layer's come back, where the GPU has the room. A job says `prompting` while
+//   its prompt runs, which the engine then holds back for a speech call on the same GPU. Whether it does, the
+//   `make_room` setting says (`unload`, `step-aside`, `stay`; docs/ai/Built-In-Models.md).
 // - **Thinking.** `reasoning_effort` (`off`, `low`, `high`, `xhigh`: the template's; the conf's levels send it) says how
 //   much it thinks, `off` not at all; without it `enable_thinking` (false) says whether, at the template's `high`.
 // - **Sampling.** `temperature`, `top_k`, `top_p`, `min_p`, `presence_penalty` and `repetition_penalty`, each a call
@@ -140,8 +145,6 @@ function load(weights, conf) {
         slots,
         // the sessions the engine lets share the model: a place each (its plan's number when the settings set none)
         contexts: slots.length,
-        // what its load mapped from the body, which the engine counts held
-        mapped_bytes: q.mapped_bytes,
         eos,
         media: MEDIA,
         // a `Qwen4Image` of an image's file; null for a model with no vision tower
@@ -159,8 +162,47 @@ function load(weights, conf) {
         most_prefixes: Math.max(0, Math.floor(pick("prefixes", {}, c, 8))),
         // what the parked conversations and the openings take
         parked_bytes: 0,
-        parked_budget: Math.max(0, pick("parked_mb", {}, c, 8192)) * 1048576
+        parked_budget: Math.max(0, pick("parked_mb", {}, c, 8192)) * 1048576,
+        // the tokens a second of the last reply with as few layers in RAM as ever, and with how many now
+        rates: {least: null, before: null, now: null}
     })
+}
+
+// What the model holds now (the header).
+function held(model) {
+    // a helper of before this has no `held`
+    if (!model.q.held) return {}
+    const out = model.q.held()
+    out.parked = model.parked_bytes
+    const r = model.rates
+    if (r.now !== null && r.least !== null && out.aside.layers > r.least) {
+        out.aside.rate = r.now
+        out.aside.rate_before = r.before
+    }
+    return out
+}
+
+function make_room(model, device, bytes) {
+    model.rates.now = null
+    return model.q.make_room(device, bytes)
+}
+
+function move_back(model, device, keep) {
+    const moved = model.q.move_back(device, keep)
+    if (moved) model.rates.now = null
+    return moved
+}
+
+// Notes a finished reply's speed: one that ran alone, of enough tokens to tell.
+function rate(model, j, output, decode_ms) {
+    if (!model.q.held || j.together || output < 32 || decode_ms <= 0) return
+    const layers = model.q.held().aside.layers
+    const r = model.rates
+    r.now = Math.round((output * 1000) / decode_ms)
+    if (r.least === null || layers <= r.least) {
+        r.least = layers
+        r.before = r.now
+    }
 }
 
 function info(model) {
@@ -561,7 +603,7 @@ function lay_out(model, job) {
     job.base = taken.base
     // the prompt queued a segment at a time, each `marks` entry where one ends (an opening kept for others there, or the
     // messages' end, a snapshot taken for the next turn)
-    job.ids = ids
+    job.ids = Uint32Array.from(ids)
     job.images = images
     try {
         in_time(model, job)
@@ -660,6 +702,7 @@ function step(model, jobs) {
 }
 
 function stepped(model, jobs) {
+    if (jobs.length > 1) for (const j of jobs) j.together = true
     const outs = new Map()
     for (const j of jobs) {
         if (j.done || !j.prompting) continue
@@ -758,6 +801,7 @@ function finish(model, j, stopped) {
         few(model, j.space)
     }
     const decode_ms = Date.now() - j.started - j.prefill_ms
+    rate(model, j, done.output, decode_ms)
     j.done = j.result(
         done.text,
         done.finish,
@@ -823,5 +867,5 @@ function reset(model) {
     return model
 }
 
-return {load, info, generate, start, step, reset}
+return {load, info, generate, start, step, reset, held, make_room, move_back}
 })()

@@ -59,13 +59,23 @@ fn the_body_is_the_first_shard_or_the_one_named() {
         Some(dir.join("UD-Q4_K_XL/Qwen4-UD-Q4_K_XL-00002-of-00002.gguf"))
     );
     // not a Qwen4 model's files: no plan to give
-    assert_eq!(report_of(dir, &["model.gguf".to_string()], &json!({}), "cpu"), None);
+    assert_eq!(
+        report_of(dir, &["model.gguf".to_string()], &json!({}), "cpu", &[]),
+        None
+    );
 }
 
 #[test]
 fn a_missing_body_is_a_refusal_that_says_why() {
     let files = vec!["Qwen4-00001-of-00002.gguf".to_string()];
-    let report = report_of(Path::new("/nonexistent"), &files, &json!({"max_tokens": 4096}), "cpu").unwrap();
+    let report = report_of(
+        Path::new("/nonexistent"),
+        &files,
+        &json!({"max_tokens": 4096}),
+        "cpu",
+        &[],
+    )
+    .unwrap();
     assert_eq!(report.context, 4096);
     assert!(
         report

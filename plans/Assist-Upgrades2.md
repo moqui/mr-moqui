@@ -416,6 +416,68 @@ layers on one GPU took it from 70 to 58), and the time from an unload to the nex
 engine's start in it; the load alone about 15 s). Then the case it is for: a call with ASR and TTS on the GPU while Qwen4
 answers as Assist. If stepping aside does not keep speech live and Qwen4 usable, say so here and leave the unload alone.
 
+### Measured
+
+2026-12-16, `crates/moqui-ml/tests/qwen4_room.rs` on the reference box: the 3 bit file (GSQ-RCO IQ3_S) at 131,072 tokens,
+fp8 caches, no drafts, a release build. Other lanes were at work, so the machine's load was 2 to 6 unless said; Qwen4's
+speeds alone are the best of three runs, and the speech figures the worst of four.
+
+**What its contexts leave** (GiB free on the 5070 Ti / the 5060 Ti once each context has run). Speech to text and text to
+speech at 0.6B, the embedder and the reranker all load beside it on the second GPU, and none on the first.
+
+| Contexts | With the vision tower | Without it | The second GPU with the four small models too |
+| --- | --- | --- | --- |
+| 1 | 0.8 / 12.5 | 1.0 / 13.1 | 6.6, 7.1 without the tower |
+| 2 | 0.9 / 10.6 | 0.8 / 11.6 | 4.7, 5.6 |
+| 3 | 0.9 / 8.7 | 0.9 / 9.7 | 2.9, 3.7 |
+| 4 | 1.1 / 7.1 | 1.0 / 8.0 | 1.3, 2.2 |
+
+**A layer moved** takes 2 to 3 ms to RAM (its pages are the file's) and 0.09 to 0.15 s back, once the body's header is kept
+and not read again for each (0.26 and 0.37 s before). On one GPU, from the plan's 8 layers in RAM: 84 tokens a second, 70.9 at 12, 62.2 at 16,
+56.0 at 20, 47.9 at 28, about 0.45 ms a token for each layer; a 2,048-token prompt goes from 2,450 tokens a second to
+1,007. On two GPUs 8 layers from the first take 126 to 77 and 5 from the second 126 to 87 (load 4 to 8).
+
+**An unload** costs 6 to 8 s to the next answer, on one GPU or two, with the files in the page cache; from the engine's start
+34 to 38 s, most of it the SHA-256 of 38 GB. A conversation then runs its prompt again: 5,800 tokens 1.8 s on two GPUs
+(2.9 on one), 24,000 7.8 s (11.7), 75,500 26.5 s, against 0.1 to 0.3 s to park it and 0.3 to 1 GiB of RAM each. So parked
+conversations go with the model: keeping them would hold up to `parked_mb` of RAM for a model that is not loaded, to save
+about 2 s of 9 for a usual Assist conversation.
+
+**A call beside Qwen4**: the 0.6B speech models, each sentence and each 9 s turn over and over. "Late" is the longest a 100 ms
+push of a turn was held up, "waited" how long a player that starts at the first sound would have stood still in all, in a
+sentence of about 6 s. The machine's load was 6 to 14.
+
+| | Qwen4 alone | Speech alone | Speech while it writes a reply | Speech while it runs 4,600-token prompts |
+| --- | --- | --- | --- | --- |
+| Two GPUs, no device named: speech goes to the second and nothing moves | 125 tok/s | RTF 0.25, first sound 26 ms, late 93 ms | RTF 0.40, 56 ms, late 134 ms, waited 48 ms | RTF 0.29, 90 ms, late 139 ms, waited 20 ms |
+| Two GPUs, speech set to the first: 20 layers aside | 51 tok/s | 0.22, 27 ms, 69 ms | 0.41, 51 ms, 489 ms, waited 57 ms | 0.36, 32 ms, 562 ms, waited 0.45 s |
+| One GPU: 18 layers aside, 26 in RAM | 44 tok/s (78 before) | 0.22, 30 ms, 76 ms | 0.39, 43 ms, 125 ms, waited 48 ms | 0.68, 0.62 s, 824 ms, waited 0.59 s |
+
+- **Moving layers alone did not keep speech live.** Beside prompts the RTF was 4.6 to 4.9 on one GPU, with 25 s of waiting, and 1.3 to
+  1.4 on two: the GPU runs all models' work in turn, and each of speech's small steps waited behind a prompt's. So while a
+  speech call runs on its GPU a prompt is left out of the steps, for a second at most before each piece and in all for about
+  as long as it runs. Another caller's reply goes on: beside a 20,000-token prompt and speech at once its longest wait
+  between two tokens was 0.4 to 0.5 s, as beside the prompt alone, and the prompt took 38 s instead of 17.
+- **Nor with no more room than the load asks.** A long prompt ran out of GPU memory beside speech, because the loaded models' working
+  memory was free when the room was counted. What steps aside now leaves that, and what its own steps need. The speech
+  models take 0.2 to 0.4 GiB of it, not the 1 and 1.5 their catalog entries said for a CPU too, so a GPU counts 0.5 and 0.75.
+- With both, speech stays live and Qwen4 is usable, so 3 to 5 are built. After the speech models' unload the layers
+  were back in 70 to 91 s, and the same prompt gave the same reply at the first speed.
+- **A long prompt ran out of memory by itself**: some 30,000 to 120,000 tokens, with the model alone on the GPUs and 0.9 GiB free,
+  3 times of 5. The sparse attention's scores came in tensors of 64 MiB that grew with each piece, and CUDA's pool, which takes
+  memory 32 MiB at a time, took new parts for each though only 0.2 GiB was in use. In tensors of 8 MiB a prompt of 120,000
+  tokens takes 0.2 GiB.
+- **After a cycle the pool holds 0.4 GiB more** with every layer back, in parts other tensors still hold a piece of; trimming it
+  gives none of that back. So layers return as soon as they fit with what a step needs, with no margin more.
+- **On two GPUs the better answer is the second one**, so a model set to no device goes to a GPU that has room before
+  anything moves.
+- **Opened within a moment of each other**, the speech models and Qwen4 all load and work: it waits for their loads, and
+  they for its own.
+- **Two callers at once** (two contexts, two GPUs, 300-token replies): 83 tokens a second each, 33 with the speech
+  models on the first GPU and 18 layers aside, 84 once they are unloaded and the layers back. On one GPU 40, 23 and 41.
+
+Not measured: the 1.7B speech models, the 4 bit file, and the voice agent in a real call.
+
 ## J. Screen tools
 
 A screen defines tools for agents in its own XML, with their script and a few words of skill. The agent gets them when

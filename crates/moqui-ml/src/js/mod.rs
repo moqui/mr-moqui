@@ -88,6 +88,9 @@ pub struct MlEnv {
     pub lib_roots: Vec<PathBuf>,
     /// Its engine's `ml@map-weights`: a GGUF's CPU tensors mapped from the file rather than copied.
     pub map_weights: bool,
+    /// By GPU, the bytes of its free memory that other models will take (a negative number: that they will free), which
+    /// a model that places itself leaves out of its plan ([`crate::ops::qwen4::PlacementConfig::others`]).
+    pub others: Vec<(String, i64)>,
 }
 
 /// Where `ec.logger` writes.
@@ -102,6 +105,7 @@ impl MlEnv {
             logger: Arc::new(|_, _| {}),
             lib_roots: Vec::new(),
             map_weights: true,
+            others: Vec::new(),
         }
     }
 }

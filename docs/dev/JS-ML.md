@@ -46,13 +46,20 @@ resource or network access, and weight files only inside the model's directory. 
 A callback that returns `false` ends a `speak` or `generate` loop. A script may have `reset(model)`, which gives the
 next caller of the session its model (the framework's chat script keeps its conversations' caches there).
 
+A script whose model places itself over the GPUs and the RAM (its settings' `places_itself`) may have three functions more,
+called between its steps: `held(model)`, giving what it holds now, which admission counts, as `{mapped_bytes, parked, gpus:
+[{device, bytes, movable, steps, back}], aside: {layers, of, rate, rate_before}}`; `make_room(model, device, bytes)`, which moves a part of it
+to RAM until so much of the GPU is free; and `move_back(model, device, keep)`, which takes a part back and says
+whether it did, so that it is called again ([Built-in models, Room on a GPU](../ai/Built-In-Models.md#room-on-a-gpu)).
+
 A chat model whose catalog settings say `batches` (Qwen4) is shared: up to `contexts` sessions (with none set, as many
 as its loaded model says as its own `contexts`, one until it has loaded: Qwen4's plan's number) hold one loaded model
 at once (their callers join it rather than load another; past them a caller waits for a place), and its script steps
 their calls together. It has `start(model, messages, opts, onToken)`, which takes a call's prompt (Qwen4's queues it,
 to run a piece a step) and gives back a job of its own, and `step(model, jobs)`, a step of every running call that
 streams each one's tokens through its own `onToken` and answers, aligned with the jobs, a finished call's result or
-`null` for one that goes on; calls start between steps. A result of `{error: "..."}` alone fails that call and no other;
+`null` for one that goes on; calls start between steps. A job whose prompt still runs says so (`prompting: true`): a step
+may then leave it out, while speech runs on the same GPU. A result of `{error: "..."}` alone fails that call and no other;
 a `step` that throws fails every running call, so a script catches what is one call's fault. A call's stop or deadline reaches it alone (its `onToken`
 answers `false`, the script ends it at the next step; past its deadline its answer is an interruption), and its tokens
 go to its caller without waiting on a slow one. `onToken()` with no token sends nothing and answers the same, so a
@@ -295,8 +302,11 @@ A model whose forward pass, sampling and drafting run whole in Rust, the script 
   (with none given, as many as its plan finds room for beside the weights, 1 to 8, each GPU it uses keeping
   `reserve_others_mb` (8192) free for the other models), with the multi-token prediction
   block unless `mtp` is false. A plan that does not fit refuses the load. `plan`
-  (what went where), `context_length`, `contexts`, `mapped_bytes` (the bytes of its weights borrowed from a map of
-  the body, the experts left in RAM or on Metal all of them: file pages, which the engine's admission counts held),
+  (what went where), `context_length`, `contexts`, `held()` (what it holds now: `mapped_bytes`, its weights
+  borrowed from a map of the body, the experts in RAM or on Metal all of them; `gpus`, its bytes on each, what it can
+  free there, what its steps need free beside that and what must be free for a layer to come back; `aside`, the layers
+  whose experts are in RAM for want of room), `make_room(device, bytes)` (layers' experts moved to RAM until so much of
+  the GPU is free; how many), `move_back(device, keep)` (one layer's back, where the GPU then has `keep` more than that),
   `mtp`, `image_token`, `vision`, `encode(bytes)`, `image(embeds, {rows, cols, hash})` and `is_image(value)` (Images,
   below), `meta(key)` (the body's GGUF
   metadata), `tokenizer()` (the body's), `context({seed})`: a `Qwen4Context` for
