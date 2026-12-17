@@ -305,6 +305,48 @@ fn a_withheld_permission_is_not_held_and_other_users_are_not_affected() {
     );
 }
 
+/// A permission that makes its holder see less (an app's client contact: Mantle's `PROJECT_CLIENT`, as the framework's
+/// `EXTERNAL_USER`) stays held in a narrowed session, or every client rule would stop applying to the agent's run, and
+/// it is not offered to withhold.
+#[test]
+fn a_restricting_permission_stays_held_when_withheld_and_is_not_offered() {
+    let world = world();
+    let _entered = world.context.enter();
+    create(
+        &world,
+        "moqui.security.UserGroupMember",
+        &[("userGroupId", "R_CLIENT"), ("userId", "nobody"), ("fromDate", "")],
+    );
+    let restricting = [super::super::EXTERNAL_USER, "PROJECT_CLIENT"];
+    for permission in restricting.iter().copied().chain(["R_VIEW"]) {
+        create(
+            &world,
+            "moqui.security.UserGroupPermission",
+            &[
+                ("userGroupId", "R_CLIENT"),
+                ("userPermissionId", permission),
+                ("fromDate", ""),
+            ],
+        );
+    }
+    session::set_user("nobody", "nobody");
+    set_withheld(Some(perms(&[super::super::EXTERNAL_USER, "PROJECT_CLIENT", "R_VIEW"])));
+    assert!(!super::super::has_permission("R_VIEW").unwrap());
+    for permission in restricting {
+        assert!(
+            super::super::has_permission(permission).unwrap(),
+            "{permission} restricts, so it is never withheld"
+        );
+        assert!(super::super::user_has_permission("nobody", permission).unwrap());
+    }
+    let offered: Vec<String> = super::held_permissions("nobody")
+        .unwrap()
+        .into_iter()
+        .map(|held| held.id)
+        .collect();
+    assert_eq!(offered, ["R_VIEW"]);
+}
+
 /// The service security checks keep a copy of the permission read (`service/security_checks.rs`), which the narrowing
 /// reaches too, and its refusal names what the user turned off.
 #[test]
