@@ -324,6 +324,32 @@ function timelineView(p) {
   return {}
 }
 
+// ---------- what an agent is not given ----------
+
+/** Of messageList ({chatRoomId, eventSeq}), the disappearing ones, as keyList chatRoomId:eventSeq. */
+function expiringOf(p) {
+  const asked = Array.from(p.messageList || []).filter((item) => item && item.eventSeq != null)
+  if (!asked.length) return { keyList: [] }
+  const keys = new Set(asked.map((item) => item.chatRoomId + ':' + Number(item.eventSeq)))
+  const rows = find(EVENT).condition('chatRoomId', 'in', Array.from(new Set(asked.map((item) => item.chatRoomId))))
+    .condition('eventSeq', 'in', Array.from(new Set(asked.map((item) => Number(item.eventSeq))))).condition('expireDate', 'not-equals', null)
+    .selectField('chatRoomId').selectField('eventSeq').list()
+  return { keyList: Array.from(rows).map((row) => row.chatRoomId + ':' + Number(row.eventSeq)).filter((key) => keys.has(key)) }
+}
+
+/** A page of get#Timeline for an agent: a disappearing message says that it is one and nothing else, also where a reply
+ * quotes it (repliedRows, the rows that replies of the page are to). */
+function agentView(p) {
+  const expiring = new Set(Array.from(p.repliedRows || []).filter((row) => row.expireDate != null && String(row.expireDate) !== '').map((row) => Number(row.eventSeq)))
+  for (const item of Array.from(p.eventList || [])) {
+    if (item.replyTo && expiring.has(Number(item.replyTo.eventSeq))) item.replyTo.snippet = null
+    if (item.expireDate == null) continue
+    Object.assign(item, { withheld: 'expiring', body: null, bodyText: null, mentions: [], attachments: [], records: [], forwardOf: null, poll: null, calEvent: null,
+      calChange: null, sticker: null, location: null, otp: null, mesh: null, assist: null, rich: null, postback: null, linkPreviews: [], reactions: [] })
+  }
+  return {}
+}
+
 // ---------- the delete ----------
 
 /** The rounds' work: the due events, each room on its own in its own transaction. */
@@ -518,7 +544,7 @@ function expireRoom(p) {
 }
 
 const operations = {
-  expiryOf, checkForward, checkViewOnce, checkBridge, setRoomTimer, openViewOnce, viewOnceFile, fileKind, timelineView, expireDue, expireRoom,
+  expiryOf, checkForward, checkViewOnce, checkBridge, setRoomTimer, openViewOnce, viewOnceFile, fileKind, timelineView, expiringOf, agentView, expireDue, expireRoom,
 }
 
 function execute(op, parameters) {

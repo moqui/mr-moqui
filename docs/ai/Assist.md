@@ -622,6 +622,33 @@ defined in `Commons/Calendar.xml`, work by the functions that the screens' trans
 
 They are tested by `CalendarTools.spec.js` (mr-boss).
 
+### Chat
+
+On Chat (`BasicComms/Chat.xml`, also as an app mounts it) Assist has four tools over the services the screen and the
+[MCP tools](Connect-Claude.md) call (`org/moqui/chat/ChatTools.js`):
+
+| Tool | Does | Asks |
+| --- | --- | --- |
+| `chat_read` | The latest messages of a room, those before, after or around one, a thread, the pinned ones; or the list of rooms | no |
+| `chat_search` | Messages with words, in the user's rooms or in one | no |
+| `chat_unread` | The rooms with something the user has not read, and from where to read on | no |
+| `chat_send` | A text, also in answer to a message or in a thread; a reaction; a pin, or taking one off | each time |
+
+- **Rooms kept from agents** are in none of them: encrypted rooms, and rooms with a person from outside the organization
+  (`ChatServices.find#AgentHiddenRooms`). They are not in the list, the counts or a search, and a call that names one is
+  refused in the same words as one that names no room. So is a room the user cannot open, one in Spam & blocked, and the server's
+  [command room](../tools/Chat-Commands.md).
+- **What a message does not give**: one that was removed, that disappears, that opens once, with a one-time code or of someone the
+  user blocked is told as that and nothing more. That a message disappears is kept from every agent's read by
+  `get#Timeline` itself.
+- **Reading marks nothing read**, and what others have read is not told.
+- **The card** has the text as it goes out, line by line, and who reads it: the people in the room, everyone when it is public,
+  those who see its record, a network it goes out to, with what may cost money there, and the agents in it, which may answer. The text can
+  be edited there (**Edit arguments**). It is sent as plain text: a `/` runs no command and an `@` calls nobody.
+- `room` names the room by its id or its name. Without it a call works in the one the page shows.
+
+They are tested by `ChatTools.spec.js` (basic-comms).
+
 ### Whiteboards
 
 On a [whiteboard](../tools/Comms.md#whiteboards) (Boards › Board) Assist has four tools, defined in `Boards/Board.xml`:

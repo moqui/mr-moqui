@@ -12463,6 +12463,13 @@ module.exports = {
     },
     computed: {
         params() { return this.$root.currentParameters || {}; },
+        // what an agent is told of this page with each message: the room open and where in it. Nothing of an encrypted room or of
+        // the phone's own texts
+        contextState() {
+            const room = this.simOpen ? null : this.rooms.find((one) => one.chatRoomId === this.roomId);
+            if (!room || room.encrypted) return {};
+            return { openRoom: room.displayName || '', thread: this.thread || '', unsentText: this.drafts[this.roomId] ? 'yes' : '' };
+        },
         // the room open is a SIM thread on the phone
         simOpen() { return !!(moqui.chat && moqui.chat.sim && moqui.chat.sim.isRoomId(this.roomId)); },
         // the SIM thread open: its row, or the new thread of a compose
@@ -13336,6 +13343,7 @@ module.exports = {
                 const { resolveComponent: _resolveComponent, createVNode: _createVNode, toDisplayString: _toDisplayString, createElementVNode: _createElementVNode, renderList: _renderList, Fragment: _Fragment, openBlock: _openBlock, createElementBlock: _createElementBlock, normalizeClass: _normalizeClass, withCtx: _withCtx, createTextVNode: _createTextVNode, resolveDirective: _resolveDirective, createBlock: _createBlock, withDirectives: _withDirectives, createCommentVNode: _createCommentVNode, withKeys: _withKeys, withModifiers: _withModifiers, vShow: _vShow, normalizeStyle: _normalizeStyle } = Vue
 
                 return function render(_ctx, _cache) {
+                  const _component_m_screen_context = _resolveComponent("m-screen-context")
                   const _component_m_avatar = _resolveComponent("m-avatar")
                   const _component_q_icon = _resolveComponent("q-icon")
                   const _component_q_item_section = _resolveComponent("q-item-section")
@@ -13371,6 +13379,7 @@ module.exports = {
                       class: "m-chat row no-wrap",
                       style: _normalizeStyle({height: _ctx.height + 'px'})
                     }, [
+                      _createVNode(_component_m_screen_context, { state: _ctx.contextState }, null, 8, ["state"]),
                       _withDirectives(_createElementVNode("div", {
                         class: "column no-wrap",
                         style: _normalizeStyle(_ctx.stacked ? 'width:100%' : 'width:300px;min-width:300px')

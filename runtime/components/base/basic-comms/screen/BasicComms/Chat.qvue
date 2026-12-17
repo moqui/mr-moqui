@@ -76,6 +76,7 @@ along with this software (see the LICENSE.md file). If not, see
     the thread of its numbers, a synced room's draft, or a new thread (plans/archive/Comms-Messaging2.md §2). Brand
     color names and Quasar classes only (style-guide §4.8, §5); the m-* inputs for what is typed. -->
 <template><div class="m-chat-root" :class="single ? 'm-chat-single-room' : ''"><div class="m-chat row no-wrap" :style="{height: height + 'px'}">
+    <m-screen-context :state="contextState"></m-screen-context>
     <!-- the rail (none in the single-room mode) -->
     <div v-show="!single && (!stacked || !(roomId || pendingDirect))" class="column no-wrap" :style="stacked ? 'width:100%' : 'width:300px;min-width:300px'">
         <div class="row items-center no-wrap q-px-sm q-pt-sm q-pb-xs">
@@ -6572,6 +6573,13 @@ module.exports = {
     },
     computed: {
         params() { return this.$root.currentParameters || {}; },
+        // what an agent is told of this page with each message: the room open and where in it. Nothing of an encrypted room or of
+        // the phone's own texts
+        contextState() {
+            const room = this.simOpen ? null : this.rooms.find((one) => one.chatRoomId === this.roomId);
+            if (!room || room.encrypted) return {};
+            return { openRoom: room.displayName || '', thread: this.thread || '', unsentText: this.drafts[this.roomId] ? 'yes' : '' };
+        },
         // the room open is a SIM thread on the phone
         simOpen() { return !!(moqui.chat && moqui.chat.sim && moqui.chat.sim.isRoomId(this.roomId)); },
         // the SIM thread open: its row, or the new thread of a compose

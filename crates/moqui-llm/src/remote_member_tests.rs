@@ -1770,6 +1770,75 @@ fn an_agents_read_of_a_room_it_may_not_read_gets_no_message_text() {
 }
 
 #[test]
+fn an_agents_read_gets_nothing_of_a_disappearing_message() {
+    // in a room an agent may read: the message is told as one that disappears, and no list, snippet, quote or search has it
+    let bed = bed();
+    let _entered = bed.ctx.enter();
+    let room = room_with(&["olaf"]);
+    {
+        let _authz = bed.ctx.disable_authz();
+        bed.facade
+            .find("moqui.chat.ChatRoom")
+            .unwrap()
+            .eq("chatRoomId", text(&room))
+            .update_all([("messageTimerSeconds".to_string(), Value::I64(3600))])
+            .unwrap();
+    }
+    let root = send(&bed, "erin", &room, "<p>root words</p>");
+    login("olaf");
+    call(
+        "org.moqui.chat.ChatServices.send#Message",
+        &[
+            ("chatRoomId", text(&room)),
+            (
+                "body",
+                text("<p><span data-mention-id=\"erin\">@Erin</span> reply words</p>"),
+            ),
+            ("threadRootEventSeq", Value::I64(root)),
+            ("replyToEventSeq", Value::I64(root)),
+        ],
+    );
+    drain(&bed);
+    login("erin");
+    let chat = |service: &str, parameters: &[(&str, Value)]| {
+        let out = call(&format!("org.moqui.chat.ChatServices.{service}"), parameters);
+        moqui_lib::json::to_json(&Value::Map(out.into_iter().collect())).to_string()
+    };
+    let read = || {
+        [
+            chat("get#Timeline", &[("chatRoomId", text(&room))]),
+            chat(
+                "get#Timeline",
+                &[("chatRoomId", text(&room)), ("threadRootEventSeq", Value::I64(root))],
+            ),
+            chat("get#Room", &[("chatRoomId", text(&room))]),
+            chat("find#Rooms", &[]),
+            chat("find#RoomThreads", &[("chatRoomId", text(&room))]),
+            chat("find#ChatActivity", &[]),
+            chat("search#ChatEvents", &[("searchText", text("words"))]),
+        ]
+    };
+    for (nth, said) in read().iter().enumerate() {
+        assert!(said.contains("words"), "a person reads it ({nth}): {said}");
+    }
+    ExecutionContext::with_current(|ec| {
+        ec.set_agent_origin(Some(moqui_core::context::AgentOrigin {
+            mesh_session: None,
+            floor_scope: None,
+            agent_id: "assist".to_string(),
+            run_id: None,
+            withheld: None,
+        }));
+    });
+    let agent = read();
+    ExecutionContext::with_current(|ec| ec.set_agent_origin(None));
+    for (nth, said) in agent.iter().enumerate() {
+        assert!(!said.contains("words"), "read {nth}: {said}");
+    }
+    assert!(agent[0].contains("\"withheld\":\"expiring\""), "{}", agent[0]);
+}
+
+#[test]
 fn the_routine_body_keeps_the_names_people_wrote_inside_the_untrusted_block() {
     let wake = super::Wake {
         turn_id: "T1".to_string(),
