@@ -1247,3 +1247,141 @@ fn auto_approve_is_explained_once_and_a_denied_call_is_allowed_once() {
         ("ap2", "auto")
     );
 }
+
+/// The task cards of `GET conversation`: one worker at work, one that asks, and one whose answer waits for the user.
+fn workers() -> Value {
+    let card = |id: &str, title: &str, more: Value| {
+        let mut card = json!({"taskId": id, "title": title, "agentName": "Explore", "managerRunId": "r1", "runId": format!("r{id}"),
+            "conversationId": format!("c{id}"), "state": "working", "seconds": 130,
+            "spend": [{"modelId": "q", "inputTokens": 4000, "outputTokens": 120}], "model": {"name": "Qwen4", "local": true}});
+        card.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        card
+    };
+    let long: String = (1..=30).map(|at| format!("Line {at} of it\n")).collect();
+    let to = json!({"name": "Claude Sonnet", "at": "Anthropic (api.anthropic.com)", "local": false});
+    json!([
+        card("T1", "Read the orders", json!({"lastLine": "search orders of May"})),
+        card("T2", "Check the stock", json!({"waitsFor": "question"})),
+        card(
+            "T3",
+            "Count the staff",
+            json!({"state": "completed", "answer": {"text": long, "shown": "mark", "to": to, "images": []}})
+        ),
+        card(
+            "T4",
+            "Look up the rate",
+            json!({"state": "completed", "sentAs": "done", "timedOut": true})
+        ),
+    ])
+}
+
+/// What its workers do is in the pane as lines: each at work with its last line, one's question under its title, a finished
+/// one as a line of the thread. Keys stop one and open its thread, which is read and left by Enter; an answer is read to its
+/// end before it is sent, sent as another text, or told as done.
+#[test]
+fn the_workers_of_a_run_are_lines_with_keys_to_stop_open_and_decide() {
+    let (mut view, link, _) = asked("Plan the move");
+    let question =
+        json!({"questionId": "q1", "runId": "rT2", "text": "Which store?", "options": ["A", "B"], "freeText": false});
+    let read = |tasks: Value| {
+        json!({"conversation": {"conversationId": "c1", "title": "Plan the move", "agentId": "assist"},
+            "activeRun": {"runId": "r1", "state": "TASK_STATE_INPUT_REQUIRED", "pauseKind": "worker", "lastEventSeq": 1},
+            "items": [{"messageId": "m1", "role": "user", "runId": "r1", "parts": [{"kind": "text", "text": "Plan the move"}]}],
+            "tasks": tasks, "pending": {"questions": [question]}})
+    };
+    link.answer_json("/assist/conversation", BTreeMap::new(), read(workers()));
+    events(
+        &link,
+        0,
+        vec![event(1, "worker.started", json!({"taskId": "T1"}))],
+        "TASK_STATE_INPUT_REQUIRED",
+    );
+    press(&mut view, Key::Enter);
+    let shown = view.screen_text(100, 50);
+    for line in [
+        "· Read the orders: Working",
+        "Explore · 2 min · 4120 tokens · Qwen4",
+        "search orders of May",
+        "! Check the stock: Waits for you",
+        "? Which store?",
+        "! Count the staff: Waits for your decision",
+        "| Line 3 of it",
+        "Look up the rate · Done",
+        "A worker waits for you",
+    ] {
+        assert!(shown.contains(line), "{line} in\n{shown}");
+    }
+    assert!(!shown.contains("Line 4 of it"), "{shown}");
+
+    // the cards: the first is the one at work
+    press(&mut view, Key::Tab);
+    press(&mut view, Key::Char('s'));
+    assert_eq!(assist_calls(&link, "cancel").last().unwrap()["runId"], "rT1");
+    // the third, after the question of the second: read to its end before it goes
+    (0..3).for_each(|_| press(&mut view, Key::Down));
+    press(&mut view, Key::Enter);
+    let shown = view.screen_text(100, 24);
+    assert!(
+        shown.contains("The answer of a worker") && shown.contains("[ Say only that it is done ]"),
+        "{shown}"
+    );
+    press(&mut view, Key::Enter);
+    assert!(assist_calls(&link, "taskAnswer").is_empty(), "not all of it was read");
+    for _ in 0..4 {
+        press(&mut view, Key::PageDown);
+        view.screen_text(100, 24);
+    }
+    let shown = view.screen_text(100, 24);
+    assert!(
+        shown.contains("Assist runs on Claude Sonnet, at Anthropic") && shown.contains("0 below"),
+        "{shown}"
+    );
+    link.answer_json(
+        "/assist/taskAnswer",
+        BTreeMap::new(),
+        json!({"taskId": "T3", "sentAs": "send"}),
+    );
+    press(&mut view, Key::Enter);
+    let sent = assist_calls(&link, "taskAnswer").pop().unwrap();
+    let of = |name: &str| sent.get(name).map(String::as_str);
+    assert_eq!(
+        (of("taskId"), of("as"), of("shown"), of("text")),
+        (Some("T3"), Some("send"), Some("mark"), None)
+    );
+
+    // a text of the user's in its place, begun from it
+    press(&mut view, Key::Enter);
+    press(&mut view, Key::Right);
+    press(&mut view, Key::Enter);
+    typed(&mut view, "Thirty");
+    view.on_key(&KeyPress {
+        alt: true,
+        ..KeyPress::plain(Key::Enter)
+    });
+    let sent = assist_calls(&link, "taskAnswer").pop().unwrap();
+    assert_eq!(sent["as"], "edit");
+    assert!(
+        sent["text"].starts_with("Line 1 of it") && sent["text"].ends_with("Thirty"),
+        "{sent:?}"
+    );
+
+    // its thread, to be read, and back
+    let thread = json!({"conversation": {"conversationId": "cT3", "title": "Count the staff", "agentId": "explore",
+        "openedFrom": {"conversationId": "c1", "title": "Plan the move", "taskId": "T3"}}, "items": []});
+    link.answer_json("/assist/conversation", BTreeMap::new(), thread);
+    press(&mut view, Key::Char('o'));
+    assert_eq!(
+        assist_calls(&link, "conversation").last().unwrap()["conversationId"],
+        "cT3"
+    );
+    while !view.screen_text(100, 40).contains("Enter=Back") {
+        press(&mut view, Key::Tab);
+    }
+    typed(&mut view, "hello");
+    press(&mut view, Key::Enter);
+    assert_eq!(
+        assist_calls(&link, "conversation").last().unwrap()["conversationId"],
+        "c1"
+    );
+    assert_eq!(assist_calls(&link, "turn").len(), 1, "nothing was written there");
+}

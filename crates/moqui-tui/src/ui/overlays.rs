@@ -105,7 +105,7 @@ pub fn draw(paint: &mut Painter, session: &Session, breakpoints: &Breakpoints, c
             Overlay::AssistSettings(settings) => settings_box(paint, settings, canvas),
             Overlay::Prompt(prompt) => {
                 let mut lines = match prompt.then {
-                    PromptThen::AssistText => {
+                    PromptThen::AssistText | PromptThen::WorkerAnswer { .. } => {
                         // a message of several lines, the cursor at its end
                         let text = format!("{}_", prompt.text);
                         text.split('\n').map(|line| format!("{line:<50}")).collect()
@@ -122,6 +122,7 @@ pub fn draw(paint: &mut Painter, session: &Session, breakpoints: &Breakpoints, c
                     match prompt.then {
                         PromptThen::SaveFind(_) => "Enter=Save  Esc=Cancel",
                         PromptThen::AssistText => "Alt+Enter=Send  Esc=Back to the composer",
+                        PromptThen::WorkerAnswer { .. } => "Alt+Enter=Send this text  Esc=Cancel",
                         PromptThen::AssistConfirm | PromptThen::AssistCode(_) => "Enter=Confirm  Esc=Cancel",
                         PromptThen::AssistName | PromptThen::AssistTurns => {
                             "Enter=Save (empty: the default)  Esc=Cancel"
@@ -156,8 +157,9 @@ pub fn draw(paint: &mut Painter, session: &Session, breakpoints: &Breakpoints, c
                     }
                     ConfirmKind::Approval(card) if card.plan.is_some() => ("Review the plan", card.lines.clone()),
                     ConfirmKind::Approval(card) => ("Assist asks to", card.lines.clone()),
+                    ConfirmKind::Answer(answer) => ("The answer of a worker", answer.lines()),
                 };
-                if let ConfirmKind::Approval(_) = &confirm.kind {
+                if let ConfirmKind::Approval(_) | ConfirmKind::Answer(_) = &confirm.kind {
                     // cut to the box here, so no line goes on past its edge
                     let width = usize::from(canvas.width).saturating_sub(4).clamp(1, 76);
                     let all: Vec<String> = lines.iter().flat_map(|line| crate::layout::wrap(line, width)).collect();

@@ -26,7 +26,7 @@ use super::{encode, shell, Intent, MenuAct, MenuEntry, Overlay, Prompt, PromptTh
 use crate::assist::settings::Settings;
 use crate::assist::state::{is_ended, Effect, Follow};
 use crate::assist::{answered_error, error_text, Act, Area, Assist, Bootstrap, Card, Thread};
-use crate::assist::{plan, tool};
+use crate::assist::{plan, tool, workers};
 use crate::edit::{self, Edited, Limits};
 use crate::forms;
 use crate::keys::{Action, Key, KeyPress};
@@ -130,6 +130,28 @@ impl Session {
                 self.assist.cursor = 0;
                 return true;
             }
+            // a worker's thread is there to be read: Enter goes back to where it was opened
+            Key::Enter if area == Area::Composer && self.assist.thread.opened_from.is_some() => {
+                self.worker_back();
+                return true;
+            }
+            Key::Char('s') if area == Area::Cards && press.is_plain() => {
+                if let Some(Card::Worker(at)) = self.assist.card() {
+                    let task = &self.assist.thread.tasks[at];
+                    let run_id = task.working.then(|| task.run_id.clone());
+                    if let Some(run_id) = run_id {
+                        self.run_assist_act(Act::StopWorker(run_id));
+                    }
+                }
+                return true;
+            }
+            Key::Char('o') if matches!((area, self.assist.card()), (Area::Cards, Some(Card::Worker(_)))) => {
+                if let Some(Card::Worker(at)) = self.assist.card() {
+                    let id = self.assist.thread.tasks[at].conversation_id.clone();
+                    self.run_assist_act(Act::Open(id));
+                }
+                return true;
+            }
             Key::Enter if area == Area::Composer => {
                 let text = std::mem::take(&mut self.assist.composer);
                 self.assist.cursor = 0;
@@ -169,7 +191,7 @@ impl Session {
             }
             _ => {}
         }
-        if area == Area::Composer {
+        if area == Area::Composer && self.assist.thread.opened_from.is_none() {
             let (mut text, mut cursor) = (std::mem::take(&mut self.assist.composer), self.assist.cursor);
             let edited = edit::apply(&mut text, &mut cursor, press, &Limits::default());
             self.assist.composer = text;
@@ -261,6 +283,28 @@ impl Session {
                     });
                 }
                 self.open_menu(&card.text, items);
+            }
+            Some(Card::Worker(at)) => {
+                let task = self.assist.thread.tasks[at].clone();
+                if let Some(answer) = task.answer {
+                    self.overlays.push(Overlay::Confirm(Confirm {
+                        kind: ConfirmKind::Answer(answer),
+                        then: Then::Nothing,
+                        at: 0,
+                        from: 0,
+                        seen: 0,
+                    }));
+                    return;
+                }
+                let items = [
+                    ("Open its thread", Act::Open(task.conversation_id)),
+                    ("Stop", Act::StopWorker(task.run_id)),
+                ];
+                let items = items.into_iter().map(|(label, act)| MenuEntry {
+                    label: label.to_string(),
+                    act: MenuAct::Assist(act),
+                });
+                self.open_menu(&task.title, items.collect());
             }
             Some(Card::Handoff(at)) => {
                 let card = self.assist.thread.handoffs[at].clone();
@@ -385,6 +429,10 @@ impl Session {
                 self.read_settings();
             }
             Act::Open(id) => self.read_conversation(&id),
+            Act::StopWorker(run_id) => {
+                let params = BTreeMap::from([("runId".to_string(), run_id.clone())]);
+                self.assist_call(&format!("stopWorker:{run_id}"), "cancel", "post", params);
+            }
             Act::Answer {
                 run_id,
                 question_id,
@@ -407,10 +455,10 @@ impl Session {
 
     /// The pane's prompts: a message of several lines, a rejection's feedback, a question's answer.
     pub(super) fn assist_prompt_key(&mut self, mut prompt: Prompt, press: &KeyPress) {
-        let multiline = prompt.then == PromptThen::AssistText;
+        let multiline = matches!(prompt.then, PromptThen::AssistText | PromptThen::WorkerAnswer { .. });
         let send = match &press.key {
             Key::Escape | Key::F(12) => {
-                if multiline {
+                if prompt.then == PromptThen::AssistText {
                     self.assist.cursor = prompt.text.chars().count();
                     self.assist.composer = prompt.text;
                 }
@@ -442,6 +490,7 @@ impl Session {
         let text = prompt.text.trim().to_string();
         match prompt.then {
             PromptThen::AssistText => self.assist_send(&text),
+            PromptThen::WorkerAnswer { task_id, shown } => self.send_answer(&task_id, "edit", &shown, Some(text)),
             PromptThen::AssistReject(approval_id) => {
                 let mut params = self.assist_ids();
                 params.extend([
@@ -527,6 +576,52 @@ impl Session {
             params.insert("mode".to_string(), mode.to_string());
         }
         self.assist_call(&format!("decide:{approval_id}"), "decide", "post", params);
+    }
+
+    /// The user's choice for a worker's answer: all of it, a text of theirs begun from it, or that it is done; or its thread.
+    pub(super) fn worker_decide(&mut self, answer: &workers::Answer, choice: &str) {
+        match choice {
+            workers::SEND => self.send_answer(&answer.task_id, "send", &answer.shown, None),
+            workers::DONE => self.send_answer(&answer.task_id, "done", &answer.shown, None),
+            workers::EDIT => self.overlays.push(Overlay::Prompt(Prompt {
+                title: format!("What {} gets · Enter is a new line, Alt+Enter sends", answer.manager),
+                text: answer.text.clone(),
+                then: PromptThen::WorkerAnswer {
+                    task_id: answer.task_id.clone(),
+                    shown: answer.shown.clone(),
+                },
+            })),
+            workers::OPEN => {
+                let task = self
+                    .assist
+                    .thread
+                    .tasks
+                    .iter()
+                    .find(|task| task.task_id == answer.task_id);
+                if let Some(id) = task.map(|task| task.conversation_id.clone()) {
+                    self.run_assist_act(Act::Open(id));
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn send_answer(&mut self, task_id: &str, sent: &str, shown: &str, text: Option<String>) {
+        let mut params = self.assist_ids();
+        params.extend([
+            ("taskId".to_string(), task_id.to_string()),
+            ("as".to_string(), sent.to_string()),
+            ("shown".to_string(), shown.to_string()),
+        ]);
+        params.extend(text.map(|text| ("text".to_string(), text)));
+        self.assist_call(&format!("taskAnswer:{task_id}"), "taskAnswer", "post", params);
+    }
+
+    /// From a worker's thread to the conversation it was opened from.
+    fn worker_back(&mut self) {
+        if let Some((id, _)) = self.assist.thread.opened_from.clone() {
+            self.run_assist_act(Act::Open(id));
+        }
     }
 
     /// A key in Assist settings: Space turns the row at on or off (posted at once), Tab and Shift+Tab (or Right and
@@ -677,7 +772,7 @@ impl Session {
         // likewise what turns on Auto-approve, and with a ticket a message and an answer are the user's own words there
         let decides = matches!(
             call,
-            "decide" | "allowOnce" | "takeBack" | "submitted" | "returnHandoff"
+            "decide" | "taskAnswer" | "allowOnce" | "takeBack" | "submitted" | "returnHandoff"
         ) || (matches!(call, "mode" | "turn")
             && parameters.get("mode").is_some_and(|mode| mode == plan::AUTO));
         if decides || matches!(call, "turn" | "answer") {
@@ -875,7 +970,14 @@ impl Session {
                 let call = lane.split(':').next().unwrap_or(lane);
                 if matches!(
                     call,
-                    "decide" | "allowOnce" | "takeBack" | "submitted" | "returnHandoff" | "mode" | "turn"
+                    "decide"
+                        | "taskAnswer"
+                        | "allowOnce"
+                        | "takeBack"
+                        | "submitted"
+                        | "returnHandoff"
+                        | "mode"
+                        | "turn"
                 ) && result_code.as_deref() == Some("decider_ticket")
                 {
                     // the key this terminal signs in by is a program's: the user confirms who they are once
@@ -901,6 +1003,11 @@ impl Session {
                 }
                 if call == "mode" {
                     self.mode_refused(lane);
+                }
+                // decided elsewhere meanwhile, or out of time: the card says which
+                if matches!(call, "taskAnswer" | "stopWorker") {
+                    let id = self.assist.thread.conversation_id.clone();
+                    self.read_conversation(&id);
                 }
                 if lane == "bootstrap" {
                     self.assist.bootstrap = Some(Bootstrap {
@@ -929,7 +1036,7 @@ impl Session {
         }
         if matches!(
             call,
-            "decide" | "allowOnce" | "takeBack" | "submitted" | "returnHandoff" | "mode" | "turn"
+            "decide" | "taskAnswer" | "allowOnce" | "takeBack" | "submitted" | "returnHandoff" | "mode" | "turn"
         ) {
             let own = self.assist.decider_pending.as_ref().is_some_and(|(of, ..)| of == lane);
             let decided = if own { self.assist.decider_pending.take() } else { None };
@@ -971,6 +1078,7 @@ impl Session {
                     .cloned()
                     .unwrap_or_default();
                 self.assist_apply(&run_id, &events);
+                self.assist.thread.take_tasks(&value);
                 let state = value.get("state").and_then(Value::as_str).unwrap_or("");
                 let stale = self.assist.thread.active_run.as_deref() == Some(run_id.as_str()) && is_ended(state);
                 if stale && events.is_empty() {
@@ -992,6 +1100,13 @@ impl Session {
             }
             "mode" => {
                 self.mode_answered(lane, &value);
+            }
+            // its card as it stands now, and the manager that may go on
+            "taskAnswer" | "stopWorker" => {
+                let said = if call == "stopWorker" { "Stopped." } else { "Decided." };
+                self.set_message(said.to_string(), false);
+                let id = self.assist.thread.conversation_id.clone();
+                self.read_conversation(&id);
             }
             "allowOnce" => self.allowed_once(),
             "takeBack" => self.taken_back(&value),
