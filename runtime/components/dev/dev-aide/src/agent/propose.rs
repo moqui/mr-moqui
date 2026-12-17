@@ -709,13 +709,20 @@ fn write(ctx: &mut TurnContext<'_>, approval_id: &str, args: &Json, by: By) -> T
                 failed = Some(format!("{} changed while it was written", file.named.shown));
                 break;
             }
-            Ok(out) => written.push(json!({
-                "file": file.named.shown,
-                "hash": std::fs::read(&file.named.path).map(|bytes| sha256(&bytes)).ok(),
-                "reload": out.get("reload").map(moqui_lib::json::to_json),
-                "problems": out.get("problems").map(moqui_lib::json::to_json),
-                "status": out.get("status").map(moqui_lib::object::to_plain_string),
-            })),
+            Ok(out) => {
+                let mut entry = json!({
+                    "file": file.named.shown,
+                    "hash": std::fs::read(&file.named.path).map(|bytes| sha256(&bytes)).ok(),
+                    "reload": out.get("reload").map(moqui_lib::json::to_json),
+                    "problems": out.get("problems").map(moqui_lib::json::to_json),
+                    "status": out.get("status").map(moqui_lib::object::to_plain_string),
+                });
+                // what a board shows now, and what then stands on something else, for the agent to put right
+                if let Some(drawn) = &file.drawn {
+                    entry["drawn"] = json!(drawn);
+                }
+                written.push(entry);
+            }
             Err(err) => {
                 failed = Some(format!("{}: {err}", file.named.shown));
                 break;
