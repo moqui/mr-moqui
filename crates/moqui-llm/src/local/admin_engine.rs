@@ -26,7 +26,7 @@ use moqui_ml_meta::catalog::{Catalog, CatalogEntry, Mode};
 use moqui_ml_meta::device::DeviceKind;
 use moqui_ml_meta::hardware::{self, Hardware};
 use moqui_ml_meta::store::{Status, Store};
-use moqui_ml_proto::types::{Fit, FitReport};
+use moqui_ml_proto::types::{Aside, Fit, FitReport, LoadedModel};
 
 use super::{add_error, EntityFacade, ExecutionContext, LocalModelRow, Value};
 use super::{
@@ -206,21 +206,25 @@ fn fit_fields(report: Option<&FitReport>) -> [(&'static str, Value); 4] {
 /// What the page shows of each model besides its own fields.
 struct Shared {
     device: String,
-    loaded: HashMap<String, u64>,
+    loaded: HashMap<String, LoadedModel>,
     features: HashMap<String, Vec<String>>,
     speeds: HashMap<String, Vec<String>>,
 }
 
 impl Shared {
     fn of(&self, id: &str) -> Vec<(&'static str, Value)> {
-        let memory = self.loaded.get(id).copied();
+        let loaded = self.loaded.get(id);
         vec![
-            ("loaded", Value::Bool(memory.is_some())),
+            ("loaded", Value::Bool(loaded.is_some())),
             (
                 "loadedLabel",
-                Value::string(if memory.is_some() { "Loaded" } else { "Not loaded" }),
+                Value::string(if loaded.is_some() { "Loaded" } else { "Not loaded" }),
             ),
-            ("memoryText", opt(memory.map(size_text))),
+            ("memoryText", opt(loaded.map(held_text))),
+            (
+                "asideText",
+                opt(loaded.and_then(|model| model.aside.as_ref()).map(aside_text)),
+            ),
             (
                 "featuresText",
                 Value::string(self.features.get(id).map(|f| f.join(", ")).unwrap_or_default()),
@@ -231,6 +235,33 @@ impl Shared {
             ),
         ]
     }
+}
+
+/// What a loaded model holds, and where of it on GPUs: `17.1 GiB: 14.1 GiB on cuda:0, 2.0 GiB on cuda:1`.
+pub(super) fn held_text(model: &LoadedModel) -> String {
+    let gpus: Vec<String> = model
+        .gpus
+        .iter()
+        .map(|gpu| format!("{} on {}", size_text(gpu.bytes), gpu.device))
+        .collect();
+    if gpus.is_empty() {
+        return size_text(model.bytes);
+    }
+    format!("{}: {}", size_text(model.bytes), gpus.join(", "))
+}
+
+/// What a loaded model keeps in RAM for want of room on its GPUs, for which model, and what that costs its replies.
+pub(super) fn aside_text(aside: &Aside) -> String {
+    let why = match &aside.model {
+        Some(model) => format!("to make room for {model}"),
+        None => "for want of room on its GPU".to_string(),
+    };
+    let cost = match (aside.rate, aside.rate_before) {
+        (Some(now), Some(before)) => format!("{now} tokens a second, {before} before"),
+        _ => "its replies are slower for it".to_string(),
+    };
+    let (layers, of) = (aside.layers, aside.of);
+    format!("The experts of {layers} of its {of} layers are in RAM {why}: {cost}")
 }
 
 /// The settings fields of a model's row.
@@ -467,7 +498,7 @@ pub(super) fn get(_parameters: &Parameters, facade: &EntityFacade) -> Out {
     };
     if let Ok(engine) = &here.engine {
         for loaded in engine.engine().loaded() {
-            shared.loaded.insert(loaded.id, loaded.bytes);
+            shared.loaded.insert(loaded.id.clone(), loaded);
         }
     }
     if let (Some(registry), Some(endpoint)) = (&registry, &endpoint) {
