@@ -36,6 +36,7 @@ along with this software (see the LICENSE.md file). If not, see
         <entity-find entity-name="moqui.agent.AgentTriggerEvent" list="eventList" limit="50">
             <econdition field-name="triggerId"/><order-by field-name="-receivedDate"/></entity-find>
         <entity-find entity-name="moqui.agent.AgentRun" list="runList" limit="50">
+            <select-field field-name="agentRunId,triggerRef,statusId,submittedDate"/>
             <econdition field-name="triggerId"/><order-by field-name="-submittedDate"/></entity-find>
     </actions>
     <widgets>
@@ -89,7 +90,6 @@ along with this software (see the LICENSE.md file). If not, see
                 <field name="statusId"><header-field title="Status"/><default-field>
                     <display-entity entity-name="moqui.basic.StatusItem" text="${description}"/></default-field></field>
                 <field name="submittedDate"><header-field title="Submitted"/><default-field><display/></default-field></field>
-                <field name="errorText"><header-field title="Error"/><default-field><display/></default-field></field>
             </form-list>
         </box-body></container-box>
     </widgets>

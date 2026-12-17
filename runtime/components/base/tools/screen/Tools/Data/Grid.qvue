@@ -30,6 +30,7 @@ along with this software (see the LICENSE.md file). If not, see
     formula bar, each edit sent to the server); a document is saved, opened and deleted from Documents, refreshed from its
     sources and exported as XLSX. -->
 <template><div class="q-pa-sm">
+    <m-screen-context v-if="mode === 'records'" :state="gridState"></m-screen-context>
     <div class="row items-center q-col-gutter-sm q-mb-sm">
         <div class="col-12 col-sm-5 col-md-4">
             <q-select dense outlined use-input fill-input hide-selected input-debounce="250" v-model="chosenEntity" :options="entityOptions"
@@ -220,7 +221,7 @@ module.exports = {
     data() {
         return {
             source: null, sourceLabel: '', columnMeta: [], saveEntity: null, readOnlyReason: '', hasStamp: false, keyColumns: null, stampColumn: null,
-            related: null, ready: false, saving: false, counting: false, countText: '', changeCount: 0, filtersShown: true, hiddenColumns: [],
+            related: null, ready: false, saving: false, counting: false, countText: '', changeCount: 0, unsavedRows: '', filtersShown: true, hiddenColumns: [],
             chosenEntity: null, entityOptions: [], userId: '', gridViews: [], viewOpen: false, viewDescription: '', viewShared: false, viewId: null,
             exportOpen: false, exportLocation: '', exportFormat: 'csv', pendingLayout: null,
             // Calc: the mode, the sheet component once loaded, and the open document's room with what opened it
@@ -235,6 +236,10 @@ module.exports = {
         mutedClass() { return this.$q.dark.isActive ? 'text-grey-5' : 'text-grey-7'; },
         parameters() { return this.$root.currentParameters || {}; },
         editable() { return !!this.saveEntity && this.ready; },
+        // what Assist is told of the grid (tools/template/GridTools.js): its entity, and which rows hold changes not saved
+        gridState() {
+            return { entity: this.saveEntity || (this.source && this.source.entityName) || '', unsavedChanges: this.changeCount || '', unsavedRows: this.unsavedRows };
+        },
         isWorkbookFile() { return /\.(xlsx|xlsm|xlsb|xls|ods)$/i.test(String(this.file.location || '')); },
         keyFields() { return this.columnMeta.filter((column) => column.pk).map((column) => column.name); },
         // a column's name in the grid (a SQL result's label, enum_id) to the entity field it saves to (enumId)
@@ -567,7 +572,7 @@ module.exports = {
         build() {
             const element = this.$refs.grid;
             if (this.grid) { try { this.grid.destroy(); } catch (_) { /* gone */ } this.grid = null; }
-            this.ready = false; this.changeCount = 0; this.undoGroups = []; this.redoGroups = [];
+            this.ready = false; this.changeCount = 0; this.unsavedRows = ''; this.undoGroups = []; this.redoGroups = [];
             if (!element || !window.Tabulator || !this.source || !this.columnMeta.length) return;
             const vm = this;
             let rowId = 0;
@@ -702,9 +707,20 @@ module.exports = {
             }
             return { updates, creates, deletes, rows };
         },
+        // the keys of rows as GridTools.js `keyOf` writes them, with spaces between; with … after them when there are too many
+        rowKeys(rows) {
+            let keys = '';
+            for (const row of rows) {
+                const key = Object.keys(row.pk).sort().map((name) => name + '=' + encodeURIComponent(String(row.pk[name]))).join('&');
+                if (keys.length + key.length > 180) return keys + ' …';
+                keys += (keys ? ' ' : '') + key;
+            }
+            return keys;
+        },
         countChanges() {
             const pending = this.pending();
             this.changeCount = pending.updates.length + pending.creates.length + pending.deletes.length;
+            this.unsavedRows = this.rowKeys(pending.updates.concat(pending.deletes));
             this.lockSorting(this.changeCount > 0);
         },
         // while there are unsaved changes the rows are not read again: a sort or a filter would replace them, so the header's
@@ -718,7 +734,7 @@ module.exports = {
         forgetChanges() {
             this.edits = new Map(); this.undoGroups = []; this.redoGroups = [];
             if (this.grid) this.grid.clearHistory();
-            this.changeCount = 0;
+            this.changeCount = 0; this.unsavedRows = '';
             this.lockSorting(false);
         },
         // whether the page may move on from these rows: none unsaved, or the user lets them go

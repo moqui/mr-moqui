@@ -468,8 +468,16 @@ pub struct LimitsConf {
     pub lease_seconds: u32,
     pub heartbeat_seconds: u32,
     pub event_text_flush_ms: u32,
-    /// `limits@user-open-runs`: the most runs of one user waiting or working at once (SEC-AI-89); 0 is no limit.
+    /// `limits@user-open-runs`: the most runs of one user waiting or working at once, its workers' not counted
+    /// (SEC-AI-89); 0 is no limit.
     pub user_open_runs: u32,
+    /// `limits@run-workers`: the most workers one run has at work at once ([`crate::run::tasks`]); 0 is no limit.
+    pub run_workers: u32,
+    /// `limits@worker-answer-remind-hours`: when the user is reminded of a decision on a worker's answer, once; 0 never
+    /// ([`crate::run::answers`]).
+    pub worker_answer_remind_hours: u32,
+    /// `limits@worker-answer-days`: when the time for that decision runs out; 0 never.
+    pub worker_answer_days: u32,
     /// `limits@long-wait-seconds`: the longest a run waits for a command to end with no worker held; 0 is not at all.
     pub long_wait_seconds: u32,
 }
@@ -490,6 +498,9 @@ impl Default for LimitsConf {
             heartbeat_seconds: 15,
             event_text_flush_ms: 300,
             user_open_runs: 4,
+            run_workers: 3,
+            worker_answer_remind_hours: 24,
+            worker_answer_days: 7,
             long_wait_seconds: 1800,
         }
     }
@@ -892,6 +903,10 @@ impl LlmConf {
                 heartbeat_seconds: number(&limits, "heartbeat-seconds").unwrap_or(base.heartbeat_seconds),
                 event_text_flush_ms: number(&limits, "event-text-flush-ms").unwrap_or(base.event_text_flush_ms),
                 user_open_runs: number(&limits, "user-open-runs").unwrap_or(base.user_open_runs),
+                run_workers: number(&limits, "run-workers").unwrap_or(base.run_workers),
+                worker_answer_remind_hours: number(&limits, "worker-answer-remind-hours")
+                    .unwrap_or(base.worker_answer_remind_hours),
+                worker_answer_days: number(&limits, "worker-answer-days").unwrap_or(base.worker_answer_days),
                 long_wait_seconds: number(&limits, "long-wait-seconds").unwrap_or(base.long_wait_seconds),
             }
         });

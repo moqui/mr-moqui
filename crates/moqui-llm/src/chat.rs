@@ -58,6 +58,7 @@ use crate::approval::{self, ApprovalView, Channel, Decider, Decision, TargetKind
 use crate::prompt::Surface;
 use crate::run::observe::RunEvents;
 use crate::run::{self, quietly, RunRow, RunState};
+use crate::tools::PauseKind;
 use crate::{chat_pictures, int_of, text_of};
 use moqui_core::context::{ExecutionContext, ExecutionContextFactory};
 use moqui_core::entity::EntityFacade;
@@ -452,8 +453,31 @@ fn external_actor_name(facade: &EntityFacade, actor_id: &str) -> Option<String> 
     text_of(&row, "displayName").or_else(|| text_of(&row, "externalUserId"))
 }
 
-/// The conversation of `(room, thread root, sender)` with the agent, if there is one.
+/// The conversation of `(room, thread root, sender)` that a new run of the agent goes on with, if there is one: not one that
+/// keeps to another provider than the agent's model is at now ([`run::wall::has_left`]), where each run would fail and the
+/// room has no way to start another.
 pub(crate) fn conversation_of(
+    facade: &EntityFacade,
+    room_id: &str,
+    thread_root: Option<i64>,
+    sender: &str,
+    agent_id: &str,
+) -> Result<Option<String>, Error> {
+    let last = last_conversation_of(facade, room_id, thread_root, sender, agent_id)?;
+    Ok(match last {
+        Some(id) if has_left(facade, &id, agent_id)? => None,
+        last => last,
+    })
+}
+
+fn has_left(facade: &EntityFacade, conversation_id: &str, agent_id: &str) -> Result<bool, Error> {
+    factory().map_or(Ok(false), |factory| {
+        run::wall::has_left(&factory, facade, conversation_id, agent_id)
+    })
+}
+
+/// The last conversation of `(room, thread root, sender)` with the agent.
+fn last_conversation_of(
     facade: &EntityFacade,
     room_id: &str,
     thread_root: Option<i64>,
@@ -666,6 +690,9 @@ fn handle_chat_message(parameters: &Parameters, facade: &EntityFacade) -> Out {
     }
     if prepared.conversation_id.is_none() && !started.existing && !started.queued {
         tie_conversation(facade, &started, &room_id, prepared.thread_root, &prepared.body_text);
+        if prepared.left {
+            post_reply(&room_id, &agent_user_id, prepared.thread_root, NEW_CONVERSATION, None);
+        }
     }
     run::submit_started(&factory, &started)?;
     Ok(out([
@@ -673,6 +700,11 @@ fn handle_chat_message(parameters: &Parameters, facade: &EntityFacade) -> Out {
         ("conversationId", Value::string(&started.conversation_id)),
     ]))
 }
+
+/// What the room reads when the agent could not go on with the conversation before.
+const NEW_CONVERSATION: &str =
+    "I started a new conversation: I run on another model now, and the one before keeps to the \
+    provider that an answer in it was sent to. I do not have what we said there.";
 
 /// Tie a new run's conversation to the room and thread its answer goes to, titled by the message (logged when it
 /// cannot be).
@@ -715,6 +747,8 @@ struct Prepared {
     sender_name: String,
     agent_id: String,
     conversation_id: Option<String>,
+    /// There was one, and the agent cannot go on with it: it starts anew and says so.
+    left: bool,
     thread_root: Option<i64>,
     text: String,
     body_text: String,
@@ -766,7 +800,7 @@ fn prepare(facade: &EntityFacade, room_id: &str, seq: i64, agent_user_id: &str) 
         .get("mentions")
         .and_then(Json::as_array)
         .is_some_and(|mentions| mentions.iter().any(|id| id.as_str() == Some(agent_user_id)));
-    let conversation_id = conversation_of(facade, room_id, thread_root, &message.sender, &agent_id)?;
+    let conversation_id = last_conversation_of(facade, room_id, thread_root, &message.sender, &agent_id)?;
     if !mentioned && !direct && conversation_id.is_none() {
         return Ok(None);
     }
@@ -783,6 +817,11 @@ fn prepare(facade: &EntityFacade, room_id: &str, seq: i64, agent_user_id: &str) 
         );
         return Ok(None);
     }
+    let left = match &conversation_id {
+        Some(id) => has_left(facade, id, &agent_id)?,
+        None => false,
+    };
+    let conversation_id = conversation_id.filter(|_| !left);
     let mut text = message.body_text.clone();
     if text.trim().is_empty() {
         text = "(a message with no text)".to_string();
@@ -804,6 +843,7 @@ fn prepare(facade: &EntityFacade, room_id: &str, seq: i64, agent_user_id: &str) 
         sender: message.sender,
         agent_id,
         conversation_id,
+        left,
         thread_root,
         text,
         body_text: message.body_text,
@@ -896,6 +936,15 @@ fn room_of(facade: &EntityFacade, run: &RunRow) -> Result<Option<Room>, Error> {
     }))
 }
 
+/// Whether what `run` says goes to a chat room.
+///
+/// # Errors
+///
+/// Returns an error when the rows cannot be read.
+pub(crate) fn answers_in_room(facade: &EntityFacade, run: &RunRow) -> Result<bool, Error> {
+    Ok(room_of(facade, run)?.is_some())
+}
+
 /// The card message of an approval or a question (`content.assist.itemId`), the newest first.
 fn card_of(facade: &EntityFacade, room: &Room, item_id: &str) -> Result<Option<i64>, Error> {
     Ok(facade
@@ -922,6 +971,8 @@ struct Typing {
 }
 
 struct TypingRun {
+    /// The run waits for its workers, which go on: shown while it does.
+    waits: bool,
     room_id: String,
     agent_user_id: String,
     status: String,
@@ -948,12 +999,14 @@ fn start_typing(factory: &ExecutionContextFactory, run_id: &str, room: &Room, st
     let typing = typing(factory);
     let mut runs = moqui_lib::sync::lock(&typing.runs);
     let entry = runs.entry(run_id.to_string()).or_insert_with(|| TypingRun {
+        waits: false,
         room_id: room.room_id.clone(),
         agent_user_id: room.agent_user_id.clone(),
         status: String::new(),
         sent: None,
         node: room.node.then(|| (Instant::now(), false)),
     });
+    entry.waits = status == WORKERS;
     if !status.is_empty() && entry.status != status {
         entry.status = status.to_string();
         // a new status goes at once
@@ -975,6 +1028,8 @@ fn stop_typing(factory: &ExecutionContextFactory, run_id: &str) {
 pub(crate) struct Due {
     /// Each working run's typing status that has not been sent for 3 seconds: `(room, agent user, status)`.
     typing: Vec<(String, String, String)>,
+    /// Those of them that wait for their workers, by run.
+    waiting: Vec<(String, (String, String, String))>,
     /// The runs of `assist` in a user's room with the node working for [`WORKING_AFTER`] that have not said so:
     /// `(room, node)`.
     working: Vec<(String, String)>,
@@ -982,7 +1037,7 @@ pub(crate) struct Due {
 
 impl Due {
     pub(crate) fn is_empty(&self) -> bool {
-        self.typing.is_empty() && self.working.is_empty()
+        self.typing.is_empty() && self.waiting.is_empty() && self.working.is_empty()
     }
 }
 
@@ -991,11 +1046,15 @@ pub(crate) fn typing_due(factory: &ExecutionContextFactory) -> Due {
     let typing = typing(factory);
     let mut runs = moqui_lib::sync::lock(&typing.runs);
     let mut due = Due::default();
-    for run in runs.values_mut() {
+    for (run_id, run) in runs.iter_mut() {
         if run.sent.is_none_or(|sent| sent.elapsed() >= TYPING_EVERY) {
             run.sent = Some(Instant::now());
-            due.typing
-                .push((run.room_id.clone(), run.agent_user_id.clone(), run.status.clone()));
+            let status = (run.room_id.clone(), run.agent_user_id.clone(), run.status.clone());
+            if run.waits {
+                due.waiting.push((run_id.clone(), status));
+            } else {
+                due.typing.push(status);
+            }
         }
         if let Some((began, said)) = &mut run.node {
             if !*said && began.elapsed() >= WORKING_AFTER {
@@ -1009,13 +1068,31 @@ pub(crate) fn typing_due(factory: &ExecutionContextFactory) -> Due {
 
 /// Send what [`typing_due`] gave, in the execution context in place: the typing statuses, and a node's one line that
 /// it is working (a network with no typing indicator, a mesh, shows nothing else).
-pub(crate) fn send_typing(due: &Due) {
-    for (room_id, agent_user_id, status) in &due.typing {
+pub(crate) fn send_typing(factory: &ExecutionContextFactory, due: &Due) {
+    // a run that waits may go on at another node, which then says so itself
+    let still = due.waiting.iter().filter(|(run_id, _)| {
+        let waits = factory
+            .entity()
+            .and_then(|facade| quietly(|| run::load_run(&facade, run_id)).ok().flatten())
+            .is_some_and(|run| waits_for_workers(&run));
+        if !waits {
+            moqui_lib::sync::lock(&typing(factory).runs).remove(run_id);
+        }
+        waits
+    });
+    for (room_id, agent_user_id, status) in due.typing.iter().chain(still.map(|(_, status)| status)) {
         signal_typing(room_id, agent_user_id, true, status);
     }
     for (room_id, node_user_id) in &due.working {
         post_reply(room_id, node_user_id, None, "Working on it; the answer follows.", None);
     }
+}
+
+/// What a run that waits for its workers shows as the agent's status.
+const WORKERS: &str = "Waiting for its workers…";
+
+fn waits_for_workers(run: &RunRow) -> bool {
+    run.state.is_paused() && run.pause_kind == Some(PauseKind::Worker)
 }
 
 /// What a tool call shows as the agent's status.
@@ -1045,6 +1122,23 @@ pub(crate) fn observe(factory: &ExecutionContextFactory, batch: &RunEvents) {
             return;
         }
     };
+    if let Some(manager_id) = run.parent_run_id.as_ref().filter(|_| run.surface != Surface::Mcp) {
+        // a worker answers its manager alone: the room hears that it waits for its user, and that it goes on
+        let state = |event_type: &str| matches!(event_type, "run.state" | "run.done");
+        if batch.events.iter().any(|(_, event_type, _)| state(event_type)) {
+            let shown = run::load_run(&facade, manager_id).and_then(|manager| {
+                let Some(manager) = manager else { return Ok(()) };
+                let Some(room) = room_of(&facade, &manager)? else {
+                    return Ok(());
+                };
+                show_waiting(factory, &facade, &manager, &room)
+            });
+            if let Err(error) = shown {
+                tracing::error!("chat: the room of agent run {manager_id} was not told of its worker: {error}");
+            }
+        }
+        return;
+    }
     let room = match room_of(&facade, &run) {
         Ok(Some(room)) => room,
         Ok(None) => return,
@@ -1072,6 +1166,15 @@ pub(crate) fn observe(factory: &ExecutionContextFactory, batch: &RunEvents) {
                     .and_then(RunState::from_wire)
                 {
                     Some(RunState::Working) => start_typing(factory, &run.run_id, &room, &status_of("")),
+                    // what it said before it waits is an answer, and no end of the run
+                    Some(state) if state.is_paused() && payload["pauseKind"] == PauseKind::Worker.enum_id() => {
+                        if let Err(error) = post_said(&facade, &run, &room) {
+                            tracing::error!("chat: what agent run {} said was not posted: {error}", run.run_id);
+                        }
+                        if let Err(error) = show_waiting(factory, &facade, &run, &room) {
+                            tracing::error!("chat: what agent run {} waits for was not shown: {error}", run.run_id);
+                        }
+                    }
                     Some(state) if state.is_paused() || state.is_terminal() => stop_typing(factory, &run.run_id),
                     _ => {}
                 }
@@ -1089,9 +1192,16 @@ pub(crate) fn observe(factory: &ExecutionContextFactory, batch: &RunEvents) {
             "approval.requested" => post_approval(&facade, &run, &room, payload),
             "approval.decided" => update_approval(&facade, &room, payload),
             "question.asked" => post_question(&facade, &run, &room, payload),
+            "worker.sent" => show_waiting(factory, &facade, &run, &room),
             "run.done" => {
                 stop_typing(factory, &run.run_id);
                 settle_cards(&facade, &run, &room);
+                if let Err(error) = show_waiting(factory, &facade, &run, &room) {
+                    tracing::warn!(
+                        "chat: the cards of agent run {}'s workers were not updated: {error}",
+                        run.run_id
+                    );
+                }
                 if !mcp {
                     post_answer(&facade, &run, &room, payload);
                 }
@@ -1109,6 +1219,23 @@ pub(crate) fn observe(factory: &ExecutionContextFactory, batch: &RunEvents) {
     }
 }
 
+/// What a room is told of the call of a screen's tool: how many values it gives and how many people outside see its
+/// document, and nothing of what is in them, as the room's members may not read that document.
+pub(crate) fn in_numbers(card: &Json) -> Json {
+    let count = |list: &Json| list.as_array().map_or(0, Vec::len);
+    let given = card["changes"].as_array().into_iter().flatten();
+    let given = given
+        .filter(|row| row["origin"].as_str().unwrap_or_default().is_empty())
+        .count();
+    let outside = count(&card["document"]["outside"]);
+    let row = |label: &str, number: usize| json!({"label": label, "current": "", "proposed": number.to_string()});
+    let mut rows = vec![row("Values it gives", given)];
+    if outside > 0 {
+        rows.push(row("People outside who see the document", outside));
+    }
+    Json::Array(rows)
+}
+
 fn post_approval(facade: &EntityFacade, run: &RunRow, room: &Room, card: &Json) -> Result<(), Error> {
     let approval_id = card.get("approvalId").and_then(Json::as_str).unwrap_or_default();
     if approval_id.is_empty() || card_of(facade, room, approval_id)?.is_some() {
@@ -1120,14 +1247,20 @@ fn post_approval(facade: &EntityFacade, run: &RunRow, room: &Room, card: &Json) 
         .unwrap_or_default()
         .to_string();
     let requester = display_name(facade, &run.user_id);
-    let landing = card["targetKind"] == TargetKind::Landing.as_str();
+    let kind = card["targetKind"].as_str().and_then(TargetKind::parse);
+    let in_short = kind.is_some_and(TargetKind::is_shown_in_short);
+    let rows = if kind == Some(TargetKind::ScreenTool) {
+        in_numbers(card)
+    } else {
+        card.get("changes").cloned().unwrap_or(json!([]))
+    };
     let assist = json!({"kind": "approval", "runId": run.run_id, "conversationId": run.conversation_id,
         "itemId": approval_id, "requesterUserId": run.user_id, "requesterName": requester,
-        "title": "Approval needed", "summary": summary, "rows": card.get("changes").cloned().unwrap_or(json!([])),
+        "title": "Approval needed", "summary": summary, "rows": rows,
         "classification": card.get("classification"), "risk": card.get("risk"),
         "expiresAt": card.get("expiresAt"), "state": "pending", "moderatorsDecide": room.turn,
         // its card here is short of what is approved: the requester opens it in Assist
-        "inAssist": landing});
+        "inAssist": in_short});
     let text = format!("Approval needed for {requester}: {summary}");
     chat_call(
         "send#AssistCard",
@@ -1137,9 +1270,113 @@ fn post_approval(facade: &EntityFacade, run: &RunRow, room: &Room, card: &Json) 
     .map(|_| ())?;
     // a run an unlocked mesh admin session started: the address is asked `confirm <n>: <summary>` too, a second way to
     // decide (plans/archive/Chat-Mesh.md §4.5); silence leaves the card for the web
-    if !landing {
+    if !in_short {
         moqui_core::service::mesh_admin::approval_requested(facade, &room.room_id, &run.run_id, approval_id, &summary);
     }
+    Ok(())
+}
+
+/// What the workers of `run` wait for its user with now, as cards in the room: one for each, in fixed words with the
+/// task's title, that opens the run's conversation in Assist, where the user sees what it is and decides. Never what a
+/// worker asks or found, which may be what it keeps from the room's agent. A card whose wait is over says so; and while
+/// the run waits for its workers and nobody is asked, the agent shows as waiting.
+fn show_waiting(
+    factory: &ExecutionContextFactory,
+    facade: &EntityFacade,
+    run: &RunRow,
+    room: &Room,
+) -> Result<(), Error> {
+    if !run.caps.has(crate::tools::caps::WORKERS) || run::tasks::of_run(facade, &run.run_id)?.is_empty() {
+        return Ok(());
+    }
+    let waiting = run::tasks::waiting(facade, vec![Value::string(&run.run_id)])?
+        .remove(&run.run_id)
+        .unwrap_or_default();
+    let shown = facade
+        .find(EVENT)?
+        .eq("chatRoomId", Value::string(&room.room_id))
+        .eq("senderUserId", Value::string(&room.agent_user_id))
+        .condition(moqui_db::sql::Condition::like(
+            "contentJson",
+            Value::string(format!("%\"waitsFor\":\"{}\"%", run.run_id)),
+        ))
+        .disable_authz()
+        .list()?;
+    let mut had = Vec::new();
+    for row in shown.values() {
+        let content: Json = text_of(row, "contentJson")
+            .and_then(|text| serde_json::from_str(&text).ok())
+            .unwrap_or_default();
+        let item = content["assist"]["itemId"].as_str().unwrap_or_default().to_string();
+        if content["assist"]["state"] == "pending" && !waiting.iter().any(|one| one.item == item) {
+            chat_call(
+                "update#AssistCard",
+                &json!({"chatRoomId": room.room_id, "eventSeq": int_of(row, "eventSeq"), "fields": {"state": "answered"}}),
+            )?;
+        }
+        had.push(item);
+    }
+    let requester = display_name(facade, &run.user_id);
+    for one in waiting.iter().filter(|one| !had.contains(&one.item)) {
+        // the message says it, above its card
+        let says = format!("A worker waits for {requester} to decide: {}", one.task.title);
+        let assist = json!({"kind": "waiting", "runId": run.run_id, "conversationId": run.conversation_id,
+            "itemId": one.item, "taskId": one.task.task_id, "waitsFor": run.run_id, "requesterUserId": run.user_id, "requesterName": requester,
+            "title": "Decision needed", "state": "pending"});
+        chat_call(
+            "send#AssistCard",
+            &json!({"chatRoomId": room.room_id, "senderUserId": room.agent_user_id, "body": html_of(&says),
+                "bodyText": says, "threadRootEventSeq": room.thread_root, "assist": assist}),
+        )?;
+    }
+    if waits_for_workers(run) {
+        if waiting.is_empty() {
+            start_typing(factory, &run.run_id, room, WORKERS);
+        } else {
+            stop_typing(factory, &run.run_id);
+        }
+    }
+    Ok(())
+}
+
+/// What `run` wrote last, posted as it pauses for its workers, when the room does not have it.
+fn post_said(facade: &EntityFacade, run: &RunRow, room: &Room) -> Result<(), Error> {
+    let last = facade
+        .find(run::MESSAGE)?
+        .eq("agentRunId", Value::string(&run.run_id))
+        .eq("role", Value::string("assistant"))
+        .order_by("messageSeq", true)
+        .limit(1)
+        .disable_authz()
+        .list()?;
+    let Some(message_id) = last.values().first().and_then(|row| text_of(row, "agentMessageId")) else {
+        return Ok(());
+    };
+    let parts = facade
+        .find(run::PART)?
+        .eq("agentMessageId", Value::string(&message_id))
+        .eq("partKindEnumId", Value::string("AgpkText"))
+        .order_by("partSeq", false)
+        .disable_authz()
+        .list()?;
+    let text: Vec<String> = parts
+        .values()
+        .iter()
+        .filter_map(|part| text_of(part, "textValue"))
+        .collect();
+    let text = text.join("\n\n");
+    if text.trim().is_empty() || card_of(facade, room, &message_id)?.is_some() {
+        return Ok(());
+    }
+    let assist = json!({"kind": "reply", "runId": run.run_id, "conversationId": run.conversation_id,
+        "requesterUserId": run.user_id, "itemId": message_id, "state": "working"});
+    post_reply(
+        &room.room_id,
+        &room.agent_user_id,
+        room.thread_root,
+        &text,
+        Some(assist),
+    );
     Ok(())
 }
 
@@ -1332,7 +1569,10 @@ fn post_answer(facade: &EntityFacade, run: &RunRow, room: &Room, payload: &Json)
             format!("I could not finish that: {}", crate::tools::format::cut(&why, 300))
         }
     };
-    if text.trim().is_empty() {
+    let message_id = payload["result"]["messageId"].as_str();
+    // posted already, as the run paused with it
+    let posted = message_id.is_some_and(|id| quietly(|| card_of(facade, room, id)).is_ok_and(|seq| seq.is_some()));
+    if text.trim().is_empty() || posted {
         return;
     }
     let mut assist = json!({"kind": "reply", "runId": run.run_id, "conversationId": run.conversation_id,

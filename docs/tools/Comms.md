@@ -400,6 +400,9 @@ menus, queues and transfers are `org.moqui.call.IvrServices`, `CallQueueServices
     its text: a plain room's notification shows the message's start (unless message previews are off), an encrypted
     room's does not. A reminder of a message deleted since, or of a room you can no longer read, does not come, nor one
     of an account closed or without the app; a sign-in lock only makes it wait.
+- **Assist in Chat** ([Assist, Chat](../ai/Assist.md#chat); `org/moqui/chat/ChatTools.js`). Assist reads a room, searches,
+  says what is unread, and sends a text, an answer, a reaction or a pin once the user approved its card, which says who reads
+  it. Reading marks nothing read. Encrypted rooms, rooms with people from outside and disappearing messages are kept from it.
 - **Events** (plans/archive/Comms-Messaging.md §18.3 phase 19; `org.moqui.chat.ChatCalServices`). The composer's More menu (+)
   has Event: a title, all day or a start and end, the time zone (yours first), a place and details. The event is a card
   in the room: its date, the time in your zone (and the event's own when yours differs), the place (a tap searches

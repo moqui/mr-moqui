@@ -323,6 +323,45 @@ pub fn parse_decimal(text: &str, locale: &str) -> Option<Decimal> {
     plain.parse().ok()
 }
 
+/// [`parse_decimal`] of a number written as one: its grouping separators stand between groups, so `1,5` is none where a
+/// comma groups, and not 15; and one with no separator but a `.` (`1234.5`) is read as a program writes it, where a `.`
+/// between groups does not say otherwise.
+pub fn parse_decimal_strict(text: &str, locale: &str) -> Option<Decimal> {
+    let text = text.trim();
+    let digits = text.strip_prefix(['-', '+']).unwrap_or(text);
+    let (grouping, decimal) = separators(locale);
+    let all_digits = |part: &str| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit());
+    let (whole, fraction) = digits
+        .split_once(|ch| decimal.contains(ch))
+        .map_or((digits, None), |(whole, fraction)| (whole, Some(fraction)));
+    let is_group = |ch: char| grouping.contains(ch) || matches!(ch, '\u{a0}' | '\u{202f}' | ' ');
+    let groups: Vec<&str> = whole.split(is_group).collect();
+    let grouped = match groups.as_slice() {
+        [whole] => all_digits(whole),
+        [first, between @ .., last] => {
+            all_digits(first)
+                && first.len() <= 3
+                && between
+                    .iter()
+                    .all(|group| all_digits(group) && matches!(group.len(), 2 | 3))
+                && all_digits(last)
+                && last.len() == 3
+        }
+        [] => false,
+    };
+    if grouped && fraction.is_none_or(all_digits) {
+        return parse_decimal(text, locale);
+    }
+    let plain = digits
+        .split_once('.')
+        .is_some_and(|(whole, part)| all_digits(whole) && all_digits(part));
+    if plain {
+        text.parse().ok()
+    } else {
+        None
+    }
+}
+
 /// A number written by the `DecimalFormat` `pattern` for `locale`, as Java's `BigDecimalValidator.validate(text,
 /// pattern, locale)` reads it: the pattern's prefix and suffix around the digits (the negative sub-pattern's, else `-`
 /// before the prefix, for a negative number), the locale's decimal separator, its grouping separator only when the
@@ -484,6 +523,28 @@ mod tests {
     use rust_decimal::Decimal;
 
     use super::*;
+
+    #[test]
+    fn a_strict_number_is_grouped_as_numbers_are() {
+        let read =
+            |text: &str, locale: &str| super::parse_decimal_strict(text, locale).map(|number| number.to_string());
+        for (text, locale, number) in [
+            ("1234.5", "en_US", "1234.5"),
+            ("-1,234.50", "en_US", "-1234.50"),
+            ("1.234,5", "de", "1234.5"),
+            ("1234.5", "de", "1234.5"),
+            ("12,34,567", "en_IN", "1234567"),
+            ("1 234,5", "fr", "1234.5"),
+            ("+7", "en_US", "7"),
+        ] {
+            assert_eq!(read(text, locale).as_deref(), Some(number), "{text} {locale}");
+        }
+        for text in [
+            "1,5", "1,2345", ",5", "1,,234", "1.2.3", "12a", "", "-", "$5", "1,234,5",
+        ] {
+            assert_eq!(read(text, "en_US"), None, "{text}");
+        }
+    }
 
     #[test]
     fn shared_vectors() {

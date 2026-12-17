@@ -324,6 +324,58 @@ function timelineView(p) {
   return {}
 }
 
+// ---------- what an agent is not given ----------
+
+/** Of messageList ({chatRoomId, eventSeq}), those an agent's read gets nothing of, as keyList chatRoomId:eventSeq: of a room
+ * kept from agents (find#AgentHiddenRooms, also hiddenRoomIdList) and the disappearing ones. None for a person's read. Each
+ * service that answers what messages say asks it, or get#MessageSummaries, which does. */
+function agentWithheld(p) {
+  const asked = Array.from(p.messageList || []).filter((item) => item && item.chatRoomId)
+  if (!ec.user.agentId || !asked.length) return { keyList: [], hiddenRoomIdList: [] }
+  const hidden = new Set(ec.service.sync().name('org.moqui.chat.ChatServices.find#AgentHiddenRooms')
+    .parameter('chatRoomIdList', Array.from(new Set(asked.map((item) => item.chatRoomId)))).disableAuthz().call()?.hiddenRoomIdList || [])
+  const sent = asked.filter((item) => item.eventSeq != null)
+  return { hiddenRoomIdList: Array.from(hidden), keyList: sent.filter((item) => hidden.has(item.chatRoomId)).map((item) => item.chatRoomId + ':' + Number(item.eventSeq))
+    .concat(expiringOf({ messageList: sent.filter((item) => !hidden.has(item.chatRoomId)) }).keyList) }
+}
+
+/** noticeList, notifications ({titleText, message}), as an agent reads them: one of a message agentWithheld names has
+ * neither the message's summary nor the title that ends with it. A person's are left as they are. */
+function agentNotices(p) {
+  const told = ec.user.agentId ? Array.from(p.noticeList || []).filter((notice) => notice.message && notice.message.chatRoomId && notice.message.summary) : []
+  const withheld = new Set(agentWithheld({ messageList: told.map((notice) => notice.message) }).keyList)
+  for (const notice of told) {
+    if (!withheld.has(notice.message.chatRoomId + ':' + Number(notice.message.eventSeq))) continue
+    delete notice.message.summary
+    notice.titleText = ec.resource.expand('${authorName} mentioned you in ${roomName}', '', notice.message)
+  }
+  return {}
+}
+
+/** Of messageList ({chatRoomId, eventSeq}), the disappearing ones, as keyList chatRoomId:eventSeq. */
+function expiringOf(p) {
+  const asked = Array.from(p.messageList || []).filter((item) => item && item.eventSeq != null)
+  if (!asked.length) return { keyList: [] }
+  const keys = new Set(asked.map((item) => item.chatRoomId + ':' + Number(item.eventSeq)))
+  const rows = find(EVENT).condition('chatRoomId', 'in', Array.from(new Set(asked.map((item) => item.chatRoomId))))
+    .condition('eventSeq', 'in', Array.from(new Set(asked.map((item) => Number(item.eventSeq))))).condition('expireDate', 'not-equals', null)
+    .selectField('chatRoomId').selectField('eventSeq').list()
+  return { keyList: Array.from(rows).map((row) => row.chatRoomId + ':' + Number(row.eventSeq)).filter((key) => keys.has(key)) }
+}
+
+/** A page of get#Timeline for an agent: a disappearing message says that it is one and nothing else, also where a reply
+ * quotes it (repliedRows, the rows that replies of the page are to). */
+function agentView(p) {
+  const expiring = new Set(Array.from(p.repliedRows || []).filter((row) => row.expireDate != null && String(row.expireDate) !== '').map((row) => Number(row.eventSeq)))
+  for (const item of Array.from(p.eventList || [])) {
+    if (item.replyTo && expiring.has(Number(item.replyTo.eventSeq))) item.replyTo.snippet = null
+    if (item.expireDate == null) continue
+    Object.assign(item, { withheld: 'expiring', body: null, bodyText: null, mentions: [], attachments: [], records: [], forwardOf: null, poll: null, calEvent: null,
+      calChange: null, sticker: null, location: null, otp: null, mesh: null, assist: null, rich: null, postback: null, linkPreviews: [], reactions: [] })
+  }
+  return {}
+}
+
 // ---------- the delete ----------
 
 /** The rounds' work: the due events, each room on its own in its own transaction. */
@@ -518,7 +570,7 @@ function expireRoom(p) {
 }
 
 const operations = {
-  expiryOf, checkForward, checkViewOnce, checkBridge, setRoomTimer, openViewOnce, viewOnceFile, fileKind, timelineView, expireDue, expireRoom,
+  expiryOf, checkForward, checkViewOnce, checkBridge, setRoomTimer, openViewOnce, viewOnceFile, fileKind, timelineView, agentWithheld, agentNotices, agentView, expireDue, expireRoom,
 }
 
 function execute(op, parameters) {

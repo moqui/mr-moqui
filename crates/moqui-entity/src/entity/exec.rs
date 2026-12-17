@@ -173,6 +173,34 @@ fn existence_text(text: &str) -> bool {
         || text.contains("duplicate foreign key constraint name")
 }
 
+/// Whether the database ended a transaction for another one at the same moment, a deadlock or a serialization failure
+/// (SQLSTATE 40P01, 40001): nothing of it is kept, and the same transaction begun again goes on.
+pub fn is_transaction_conflict(err: &Error) -> bool {
+    let mut current = Some(err as &dyn std::error::Error);
+    while let Some(item) = current {
+        if conflict_text(&item.to_string()) || conflict_text(&format!("{item:?}")) {
+            return true;
+        }
+        current = item.source();
+    }
+    false
+}
+
+fn conflict_text(text: &str) -> bool {
+    [
+        // Postgres, in whatever language it speaks, and its English words where the code is lost
+        "code: \"40P01\"",
+        "code: \"40001\"",
+        "deadlock detected",
+        "could not serialize access",
+        // MySQL: ERROR 1213 (40001)
+        "(40001)",
+        "Deadlock found when trying to get lock",
+    ]
+    .iter()
+    .any(|known| text.contains(known))
+}
+
 /// How a database quotes and comments SQL text, for [`split_sql_as`] and [`blank_sql`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum SqlSyntax {
@@ -582,7 +610,7 @@ fn redact_sql_to(sql: &str, cap: usize) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{already_exists, redact_sql};
+    use super::{already_exists, is_transaction_conflict, redact_sql};
     use moqui_lib::error::Error;
 
     #[test]
@@ -607,6 +635,26 @@ mod tests {
             "UPDATE t SET a = ?, b = ? WHERE (c, d) IN ((?, ?), (?, ?)) AND e = ?"
         );
         assert!(redact_sql(&format!("SELECT {}", "a, ".repeat(3000))).len() <= 4096 + 3);
+    }
+
+    #[test]
+    fn a_deadlock_is_a_conflict_and_a_value_that_names_one_is_not() {
+        for text in [
+            "postgres execute: deadlock detected",
+            "ERROR 1213 (40001): Deadlock found when trying to get lock; try restarting transaction",
+            "postgres execute: could not serialize access due to concurrent update",
+        ] {
+            assert!(
+                is_transaction_conflict(&Error::new("wrapped").with_source(Error::new(text))),
+                "{text}"
+            );
+        }
+        for text in [
+            "postgres execute: canceling statement due to lock timeout",
+            "there is no order 40001",
+        ] {
+            assert!(!is_transaction_conflict(&Error::new(text)), "{text}");
+        }
     }
 
     #[test]

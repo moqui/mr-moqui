@@ -22,7 +22,7 @@
  *   - the components: m-assist-button (the header), m-shell-assist (one right q-drawer) and m-assist-body (all that is in it,
  *     held in a teleport that moves it into a float while Assist is undocked, plans/archive/Terminal-Fancy.md §10.5),
  *     m-assist-thread, m-assist-markdown, m-assist-card, m-assist-composer, m-assist-history, m-assist-tasks,
- *     m-assist-memory, m-assist-skills and m-assist-skill-editor.
+ *     m-assist-memory, m-assist-skills and m-assist-skill-editor; the card of its workers is js/WebrootAssistWorkers.js.
  *
  * Loaded after WebrootChat.js and before WebrootVue.qvt.js (qapps.xml): its components are in moqui.qvtComponents, which
  * WebrootVue.qvt.js registers (and precompiles into WebrootVue.qvt.render.js); loaded later, they go through
@@ -90,7 +90,7 @@
             landingInto: "lands on", landingCommits: "Commits", landingSigned: "the merge commit is signed as git is set up", landingUnsigned: "the merge commit is not signed", landingMessage: "Message of the merge commit",
             landingSpecs: "Specs that ran on exactly what lands", landingLive: "What goes live", landingGit: "Git runs on this machine with the merge, in", landingOthers: "Changes that are not committed stay as they are, and no spec ran with them, in",
             landingDecides: "Decides security, or what runs", landingRuns: "Runs on this machine once landed", landingRest: "Other files", landingMore: "Show the other files", landingNotWhole: "Files that are not shown whole here", landingWhole: "All of it, in", landingNotRun: "Hooks that are not run, as the merge commit is made beside the tree, in", landingOlder: "older commits are not listed", landingNoPush: "Nothing is pushed.", landingFiles: "Files",
-            toolPage: "On", toolOtherPage: "This is not the page you are on.", toolHiddenPage: "A value of its page is hidden, so it cannot be told whether it is the page you are on.", toolPreview: "What it would change, as the tool says",
+            toolPage: "On", toolOtherPage: "This is not the page you are on.", toolHiddenPage: "A value of its page is hidden, so it cannot be told whether it is the page you are on.", toolPreview: "What it would change, as the tool says", toolDetails: "Details", toolDetailsMore: "Details, more than is said above: {names}", toolAgain: "With your edit it would change more than the values you edited, so look again.",
             fromDefault: "default", fromPage: "from the page", fromReplaceable: "from the page, unless the screen sets another", fromScreen: "set by the screen",
             fromDefaultOrScreen: "default, unless the screen sets another", fromMaybeScreen: "not given; the screen may set it", fromPageOnly: "of the page, which the screen may go by",
             toolStays: "It failed after its change was made, and that stays. Look at it before you ask for it again.",
@@ -471,11 +471,13 @@
 
         isPaused(state) { return PAUSED.indexOf(state) >= 0; },
         // a run paused for its user; one that waits for a command (wait) or this page (page) goes on by itself, and its stream with it
-        waitsForUser(run) { return !!run && assist.isPaused(run.state) && ["AgpsWait", "wait", "AgpsPage", "page"].indexOf(run.pauseKind) < 0; },
+        waitsForUser(run) { return !!run && assist.isPaused(run.state) && ["AgpsWait", "wait", "AgpsPage", "page", "AgpsWorker", "worker"].indexOf(run.pauseKind) < 0; },
         isEnded(state) { return ENDED.indexOf(state) >= 0; },
         emptyState() {
             return { conversationId: null, title: "", agentId: null, items: [], results: {}, output: {}, runs: {}, activeRunId: null, seq: {}, floor: {},
-                approvals: {}, questions: {}, handoffs: {}, grants: [], queued: [], live: {}, references: {}, notes: [], chips: [],
+                approvals: {}, questions: {}, handoffs: {}, grants: [], queued: [],
+                // the tasks its runs gave to workers, and for a worker's own thread the conversation it was opened from (js/WebrootAssistWorkers.js)
+                tasks: [], openedFrom: null, live: {}, references: {}, notes: [], chips: [],
                 follow: { clientId: null, contextVersion: 0, following: false }, followHeld: false, contextVersion: 0, hasEarlier: false, status: "",
                 canvas: null, canvasDraft: null, context: null, memory: null, summarizeNext: false,
                 // the mode chosen, those there are, what the server was told, and the conversation's plan (js/WebrootAssistModes.js)
@@ -614,6 +616,7 @@
                 state.contextVersion = Math.max(Number(state.contextVersion) || 0, state.follow.contextVersion);
             }
             if (assist.modes) assist.modes.snapshot(state, data, ctx);
+            if (assist.workers) assist.workers.snapshot(state, data);
             state.status = assist.statusOf(state);
             return state;
         },
@@ -677,8 +680,14 @@
             const run = assist.runOf(state, id);
             const type = event.type;
             switch (type) {
-                // a worker of this run asks the user something (plans/archive/LLM-A2A-Assist2.md AS30): its card is read with the conversation
+                // what a worker of this run does now, live
+                case "worker.step": if (assist.workers) assist.workers.stepped(state, p); break;
+                // a worker started, ended, asks the user something or goes on, or what it left was sent: its card is read with the conversation
+                case "worker.started":
+                case "worker.ended":
                 case "worker.waiting":
+                case "worker.working":
+                case "worker.sent":
                     effects.push({ kind: "refresh" });
                     break;
                 case "run.state": {
@@ -954,7 +963,7 @@
             if (assist.isPaused(run.state)) {
                 if (run.pauseKind === "AgpsApproval" || run.pauseKind === "approval" || run.state === "TASK_STATE_AUTH_REQUIRED") return labels.waitingApproval;
                 if (run.pauseKind === "AgpsHandoff" || run.pauseKind === "handoff") return labels.waitingHandoff;
-                if (run.pauseKind === "AgpsWorker" || run.pauseKind === "worker") return labels.waitingWorker;
+                if (run.pauseKind === "AgpsWorker" || run.pauseKind === "worker") return assist.workers && assist.workers.asksUser(state) ? labels.workerAsks : labels.waitingWorker;
                 if (run.pauseKind === "AgpsPage" || run.pauseKind === "page") return labels.working;
                 if (!assist.waitsForUser(run)) return labels.waitingCommand;
                 return labels.waitingAnswer;
@@ -1027,7 +1036,7 @@
             state.items.filter((item) => item.role === "user" && item.local === "queued").forEach((item) => rows.push({ key: "queued:" + item.clientMessageId, kind: "queued",
                 text: item.parts.filter((part) => part.kind === "text").map((part) => part.text || "").join("\n"), clientMessageId: item.clientMessageId }));
             state.notes.forEach((note) => rows.push(Object.assign({ kind: "note" }, note)));
-            return rows;
+            return assist.workers ? assist.workers.rowsWith(state, rows) : rows;
         },
         // a stored tool call's status (AgtcDone ...) as a step's
         stepStatus(status) {
@@ -1673,7 +1682,7 @@
         streaming: false, polling: false, error: "", announce: "", busy: {}, canvasLoaded: false, canvasError: "",
         // 13.14: the files of the draft, the suggested prompts and response actions of the page, dictation, the panes' lists, the
         // skill editor, and the features a call the server does not have (501, 404) turned off
-        attachments: [], prompts: { list: [], actions: null, pageActions: [], key: "" }, codeActionCount: 0, dictation: { recording: false, busy: false }, off: {},
+        attachments: [], workerDrafts: {}, prompts: { list: [], actions: null, pageActions: [], key: "" }, codeActionCount: 0, dictation: { recording: false, busy: false }, off: {},
         // listening for the assistant's name on this device (on, and its state: waiting, transcribing, following, speaking)
         listen: { on: false, state: "off", followUntil: 0 },
         // a web page the desktop app handed over (plans/archive/Autofill-Tools.md §3.11): {url, title, text}, sent with the next turn
@@ -1834,18 +1843,22 @@
                 const wanted = assist.wantedConversation();
                 // floated when the page was left (localStorage, per device): a float again, shown or hidden as it was (§10.9)
                 if (moqui.floats && moqui.floats.wasFloated("assist", "")) assist.undock(true);
-                if (wanted.id) {
+                if (wanted.id && wanted.taskId && assist.workers) assist.workers.openAt(wanted.id, wanted.taskId);
+                else if (wanted.id) {
                     assist.load(wanted.id).catch(() => {});
                     if (wanted.open) assist.openDrawer();
                 }
                 assist.refreshTasks();
             }, (err) => { S().available = false; if (err.status && err.status !== 403 && err.status !== 404 && err.status !== 401) console.info("Assist is not available", err.errors); });
         },
-        // ?assist=<conversationId> opens the drawer on it; else the tab's conversation of before a reload, open as it was
+        // ?assist=<conversationId> opens the drawer on it, at the card of &assistTask=<taskId>; else the tab's conversation of before a reload, open as it was
         wantedConversation() {
             const search = root.location && root.location.search ? root.location.search : "";
             const match = /[?&]assist=([^&#]+)/.exec(search);
-            if (match) return { id: decodeURIComponent(match[1]), open: true };
+            const card = /[?&]assistTask=([^&#]+)/.exec(search);
+            // one that is not well formed names nothing
+            const named = (found) => { try { return found ? decodeURIComponent(found[1]) : null; } catch (err) { return null; } };
+            if (named(match)) return { id: named(match), taskId: named(card), open: true };
             return { id: kept("sessionStorage", "moqui.assist.conversation"), open: kept("sessionStorage", "moqui.assist.open") === "true" };
         },
 
@@ -2346,6 +2359,8 @@
                 }
                 if (decision === "approve" && card.document && !card.document.once) assist.grants();
                 assist.resume();
+                // a worker's is no card of this thread once it is decided
+                if (assist.workers && assist.workers.isWorkers(S().convo, card)) assist.refresh();
                 return json;
             }, (err) => {
                 S().error = err.errors;
@@ -2383,6 +2398,7 @@
                 const own = S().convo.questions[card.questionId];
                 if (own) own.status = "answered";
                 assist.resume();
+                if (assist.workers && assist.workers.isWorkers(S().convo, card)) assist.refresh();
                 return json;
             }, (err) => {
                 S().error = err.errors;
@@ -2741,6 +2757,9 @@
         // A hand-off whose page the user leaves is abandoned.
         onUrl(url) {
             if (assist.agentNav) return;
+            // a link to a conversation followed in the page (a reminder's)
+            const link = assist.workers ? assist.workers.linkOf(url) : null;
+            if (link) assist.workers.openAt(link.conversationId, link.taskId);
             // a navigation the page makes by itself just after the agent's (a redirect), with no input of the user's between
             if (assist.agentNavAt && Date.now() - assist.agentNavAt < 1500 && assist.lastInputAt < assist.agentNavAt) return;
             const convo = S().convo;
@@ -2762,11 +2781,19 @@
                 assist.contextTimer = setTimeout(() => assist.postContext(), 200);
             });
         },
-        postContext() {
+        // What the page's components show changed (the state of an m-screen-context): told while the agent works, so a tool asks of the
+        // page as it is (which rows are not saved), and never as a navigation, which would take the agent's own screen along.
+        pageStateChanged() {
+            const convo = S().convo;
+            if (!convo.conversationId || !convo.activeRunId || convo.follow.clientId !== assist.clientId) return;
+            clearTimeout(assist.stateTimer);
+            assist.stateTimer = setTimeout(() => assist.postContext(true), 500);
+        },
+        postContext(stateOnly) {
             const convo = S().convo;
             if (!convo.conversationId) return Promise.resolve(null);
             return assist.call("context", { conversationId: convo.conversationId, clientId: assist.clientId, contextVersion: convo.contextVersion,
-                state: assist.currentPageState() }, "POST").then((json) => {
+                ...(stateOnly === true ? { stateOnly: true } : {}), state: assist.currentPageState() }, "POST").then((json) => {
                 if (json.follow) assist.takeFollow(convo, json.follow);
                 return json;
             }, () => null);
@@ -3591,11 +3618,15 @@
     components["m-assist-body"] = {
         name: "mAssistBody",
         props: { floated: { type: Boolean, default: false } },
-        data() { return { escArmed: false }; },
+        data() { return { escArmed: false, width: 0 }; },
         computed: {
             labels() { return labelsOf(this); },
             s() { return st(); },
             convo() { return st().convo; },
+            // what the header has no room for beside the agent's name is in its menu
+            narrow() { return this.width > 0 && this.width < 480; },
+            slim() { return this.width > 0 && this.width < 400; },
+            actionsInMenu() { return this.narrow || this.pageActions.length > 1; },
             phone() { return this.$q.screen.width < 600; },
             // Undock is offered where something may float (not below 600 px nor on a handheld screen)
             canFloat() { return !!(moqui.floats && moqui.floats.canFloat()); },
@@ -3611,9 +3642,9 @@
             elsewhere() { const follow = this.convo.follow; return !!(this.convo.conversationId && follow.clientId && follow.clientId !== assist.clientId); },
             approvals() { return Object.keys(this.convo.approvals).map((key) => this.convo.approvals[key]); },
             // the status line goes to the approval the run waits on (issue 206)
-            toApproval() { return this.paused && this.approvals.some((card) => card.status === "pending"); },
-            questions() { return Object.keys(this.convo.questions).map((key) => this.convo.questions[key]).filter((card) => card.status === "open" || card.local); },
-            handoffs() { return Object.keys(this.convo.handoffs).map((key) => this.convo.handoffs[key]).filter((card) => card.status === "watching" || card.status === "failed" || card.status === "abandoning"); },
+            toApproval() { return (this.paused && this.approvals.some((card) => card.status === "pending")) || (!!assist.workers && !this.convo.openedFrom && assist.workers.asksUser(this.convo)); },
+            questions() { return Object.keys(this.convo.questions).map((key) => this.convo.questions[key]).filter((card) => (card.status === "open" || card.local) && !this.ofWorker(card)); },
+            handoffs() { return Object.keys(this.convo.handoffs).map((key) => this.convo.handoffs[key]).filter((card) => (card.status === "watching" || card.status === "failed" || card.status === "abandoning") && !this.ofWorker(card)); },
             canvasHidden() { return !!(this.convo.canvas && !this.convo.canvas.closed && this.convo.canvas.hidden); },
             // a canvas the phone's tabs switch to: one there and not closed
             canvasView() { return !!(assist.canvasView(this.convo) && !(this.convo.canvas && this.convo.canvas.closed)); },
@@ -3639,6 +3670,13 @@
                 this.$nextTick(() => { if (this.$refs.thread && this.$refs.thread.restoreScroll) this.$refs.thread.restoreScroll(kept); });
             }
         },
+        mounted() {
+            const el = this.$el;
+            if (!root.ResizeObserver || !el || el.nodeType !== 1) return;
+            this.sizes = new root.ResizeObserver(() => { this.width = el.clientWidth; });
+            this.sizes.observe(el);
+        },
+        beforeUnmount() { if (this.sizes) this.sizes.disconnect(); },
         methods: {
             showCanvas() { assist.showCanvas(); },
             // ask the next run to summarize the earlier messages, or take the request back (POST summarize)
@@ -3648,7 +3686,9 @@
                 assist.call("summarize", { conversationId: convo.conversationId, summarize: wanted }, "POST")
                     .then((json) => { convo.summarizeNext = !!json.summarizeNext; }, (err) => { st().error = err.errors; });
             },
-            showApproval() { if (this.toApproval && this.$refs.thread) this.$refs.thread.firstApproval(); },
+            // a worker's question or hand-off is on its card in the thread
+            ofWorker(card) { return !!assist.workers && assist.workers.isWorkers(this.convo, card); },
+            showApproval() { if (this.toApproval && this.$refs.thread) { if (!this.$refs.thread.firstApproval()) this.$refs.thread.firstWorker(); } },
             setTier(tier) { st().tier = tier; if (assist.auto) assist.auto.tierPicked(); },
             setAgent(agentId) { if (agentId !== st().agentId) { st().agentId = agentId; assist.newConversation(); } },
             // a page action: its agent in a new conversation on this page, with its suggested prompts
@@ -3726,10 +3766,11 @@
                     '<div v-if="!phone && !floated" class="m-assist-resize" @mousedown="startResize" aria-hidden="true"></div>' +
                     '<div class="row items-center no-wrap q-px-sm q-py-xs m-assist-header">' +
                         '<q-icon name="sym_o_auto_awesome" size="sm" class="q-mr-xs text-primary"></q-icon>' +
-                        '<q-select v-if="agentOptions.length > 1" :model-value="convo.agentId || s.agentId" @update:model-value="setAgent" :options="agentOptions" emit-value map-options dense borderless options-dense class="m-assist-agent" for="m-assist-agent" :aria-label="labels.agent"></q-select>' +
+                        '<div v-if="convo.openedFrom" class="text-subtitle2 text-weight-medium ellipsis">{{convo.openedFrom.taskTitle || labels.workers}}</div>' +
+                        '<q-select v-else-if="agentOptions.length > 1" :model-value="convo.agentId || s.agentId" @update:model-value="setAgent" :options="agentOptions" emit-value map-options dense borderless options-dense class="m-assist-agent" for="m-assist-agent" :aria-label="labels.agent"></q-select>' +
                         '<div v-else class="text-subtitle2 text-weight-medium ellipsis">{{agent.name || labels.assist}}</div>' +
                         '<q-space></q-space>' +
-                        '<q-select v-if="tierOptions.length > 1" :model-value="s.tier || tiers[0]" @update:model-value="setTier" :options="tierOptions" emit-value map-options dense borderless options-dense class="m-assist-tier" id="m-assist-tier" :aria-label="labels.tier"><q-tooltip>{{labels.tier}}</q-tooltip></q-select>' +
+                        '<q-select v-if="tierOptions.length > 1 && !convo.openedFrom" :model-value="s.tier || tiers[0]" @update:model-value="setTier" :options="tierOptions" emit-value map-options dense borderless options-dense class="m-assist-tier" id="m-assist-tier" :aria-label="labels.tier"><q-tooltip>{{labels.tier}}</q-tooltip></q-select>' +
                         '<div v-if="meter" class="m-assist-context q-mx-xs cursor-pointer" id="m-assist-context" tabindex="0" role="button" :data-assist-context-level="meter.level" :data-percent="meter.percent" :aria-label="meter.tooltip">' +
                             '<q-circular-progress :value="meter.value" size="24px" :thickness="0.2" :color="meter.level === \'warning\' ? \'warning\' : \'primary\'" track-color="grey-5" show-value font-size="8px">{{meter.percent}}</q-circular-progress>' +
                             '<q-tooltip>{{meter.tooltip}}</q-tooltip>' +
@@ -3737,13 +3778,17 @@
                             '<q-menu anchor="bottom right" self="top right"><q-list dense style="min-width:220px;">' +
                                 '<q-item clickable v-close-popup id="m-assist-summarize" :disable="convo.summarizeNext" @click="summarize(true)"><q-item-section>{{labels.summarizeEarlier}}</q-item-section></q-item>' +
                             '</q-list></q-menu></div>' +
-                        '<q-btn v-for="action in pageActions" :key="action.source + (action.agent || action.screen)" flat round dense :icon="action.icon || \'sym_o_bolt\'" :aria-label="action.label"' +
+                        '<q-btn v-for="action in actionsInMenu ? [] : pageActions" :key="action.source + (action.agent || action.screen)" flat round dense :icon="action.icon || \'sym_o_bolt\'" :aria-label="action.label"' +
                             ' :data-assist-page-action="action.agent || action.screen" @click="runPageAction(action)"><q-tooltip>{{action.label}}</q-tooltip></q-btn>' +
                         '<q-btn flat round dense icon="sym_o_edit_square" id="m-assist-new" :aria-label="labels.newConversation" @click="newConversation"><q-tooltip>{{labels.newConversation}}</q-tooltip></q-btn>' +
-                        '<q-btn flat round dense icon="sym_o_history" id="m-assist-history" :class="{\'text-primary\': s.pane === \'history\'}" :aria-label="labels.history" @click="pane(\'history\')"><q-tooltip>{{labels.history}}</q-tooltip></q-btn>' +
+                        '<q-btn v-if="!slim" flat round dense icon="sym_o_history" id="m-assist-history" :class="{\'text-primary\': s.pane === \'history\'}" :aria-label="labels.history" @click="pane(\'history\')"><q-tooltip>{{labels.history}}</q-tooltip></q-btn>' +
                         '<q-btn flat round dense icon="sym_o_checklist" id="m-assist-tasks" :class="{\'text-primary\': s.pane === \'tasks\'}" :aria-label="labels.tasks" @click="pane(\'tasks\')">' +
                             '<q-badge v-if="s.taskCount" floating rounded color="negative">{{s.taskCount}}</q-badge><q-tooltip>{{labels.tasks}}</q-tooltip></q-btn>' +
                         '<q-btn flat round dense icon="sym_o_more_vert" id="m-assist-menu" :aria-label="labels.menu"><q-menu anchor="bottom right" self="top right"><q-list dense style="min-width:220px;">' +
+                            '<template v-if="actionsInMenu"><q-item v-for="action in pageActions" :key="action.source + (action.agent || action.screen)" clickable v-close-popup :data-assist-page-action="action.agent || action.screen" @click="runPageAction(action)">' +
+                                '<q-item-section avatar style="min-width:32px;"><q-icon :name="action.icon || \'sym_o_bolt\'" size="xs"></q-icon></q-item-section><q-item-section>{{action.label}}</q-item-section></q-item>' +
+                                '<q-separator v-if="pageActions.length"></q-separator></template>' +
+                            '<q-item v-if="slim" clickable v-close-popup id="m-assist-history" :active="s.pane === \'history\'" @click="pane(\'history\')"><q-item-section>{{labels.history}}</q-item-section></q-item>' +
                             '<q-item tag="label" clickable id="m-assist-follow-toggle"><q-item-section>{{labels.followOn}}</q-item-section>' +
                                 '<q-item-section side><q-toggle dense :model-value="s.followOn" @update:model-value="toggleFollow"></q-toggle></q-item-section></q-item>' +
                             '<q-item v-if="memoryOn" tag="label" clickable id="m-assist-remember-toggle"><q-item-section>{{labels.remember}}</q-item-section>' +
@@ -3788,7 +3833,7 @@
                             '<m-assist-card v-for="card in handoffs" :key="\'h\' + card.handoffId" kind="handoff" :card="card"></m-assist-card>' +
                             '<m-assist-card v-for="card in questions" :key="\'q\' + card.questionId" kind="question" :card="card"></m-assist-card>' +
                         '</div>' +
-                        '<m-assist-composer></m-assist-composer>' +
+                        '<m-assist-worker-bar v-if="convo.openedFrom" :from="convo.openedFrom"></m-assist-worker-bar><m-assist-composer v-else></m-assist-composer>' +
                     '</template>' +
                     '<m-reference-dialog v-if="constitutionDialog" :dialog="constitutionDialog"></m-reference-dialog>' +
                     '<m-assist-settings v-if="s.settings.open"></m-assist-settings>' +
@@ -3889,8 +3934,10 @@
             loose() {
                 const calls = {};
                 this.rows.forEach((row) => { if (row.kind === "step") calls[row.toolCallId] = true; });
-                return Object.keys(this.convo.approvals).map((key) => this.convo.approvals[key]).filter((card) => !card.toolCallId || !calls[card.toolCallId]);
+                return Object.keys(this.convo.approvals).map((key) => this.convo.approvals[key]).filter((card) => (!card.toolCallId || !calls[card.toolCallId]) && !(assist.workers && assist.workers.isWorkers(this.convo, card)));
             },
+            // the workers that wait for the user, each brought into view as an approval is
+            askingWorkers() { return assist.workers && !this.convo.openedFrom ? this.convo.tasks.filter((task) => assist.workers.stateOf(this.convo, task, this.labels).asks).map((task) => task.taskId) : []; },
             // the approvals that wait on the user, in the order they came (issue 206: each is brought into view)
             pendingIds() { return Object.keys(this.convo.approvals).filter((key) => this.convo.approvals[key].status === "pending"); },
             scrollKey() {
@@ -3905,6 +3952,12 @@
             pendingIds(now, before) {
                 const fresh = now.filter((id) => !before || before.indexOf(id) < 0);
                 if (fresh.length) this.$nextTick(() => this.showApproval(fresh[fresh.length - 1]));
+            },
+            askingWorkers(now, before) {
+                const fresh = now.filter((id) => !before || before.indexOf(id) < 0);
+                if (!fresh.length) return;
+                st().announce = this.labels.workerAsks;
+                this.$nextTick(() => this.inView('[data-assist-worker="' + fresh[fresh.length - 1] + '"]'));
             }
         },
         // another pane (History, the Rules) unmounts the thread: back on it, it is where the user left it; while it is at the
@@ -3925,9 +3978,18 @@
         methods: {
             // an approval card in view: at the nearest edge, or its end (its buttons) when it is taller than the thread; answers
             // the card's element
-            showApproval(approvalId) {
+            showApproval(approvalId) { return this.inView('[data-approval-id="' + String(approvalId).replace(/["\\]/g, "\\$&") + '"]'); },
+            // the card of one task in view and focused, as a link to it asks; one that is not there leaves the thread as it is
+            showTask(taskId) {
+                const row = this.inView('[data-assist-worker="' + String(taskId).replace(/["\\]/g, "\\$&") + '"]');
+                if (row && row.focus) row.focus({ preventScroll: true });
+                return !!row;
+            },
+            // the status line's jump to the first worker that waits
+            firstWorker() { return this.askingWorkers.length ? this.showTask(this.askingWorkers[0]) : false; },
+            inView(selector) {
                 const el = this.$el;
-                const card = el && el.querySelector ? el.querySelector('[data-approval-id="' + String(approvalId).replace(/["\\]/g, "\\$&") + '"]') : null;
+                const card = el && el.querySelector ? el.querySelector(selector) : null;
                 if (!card) return null;
                 const box = card.getBoundingClientRect();
                 const top = box.top - el.getBoundingClientRect().top - el.clientTop + el.scrollTop;
@@ -4053,6 +4115,7 @@
                         '</div>' +
                         '<m-assist-card v-if="cardsByCall[row.toolCallId]" kind="approval" :card="cardsByCall[row.toolCallId]"></m-assist-card>' +
                     '</template>' +
+                    '<m-assist-workers v-else-if="row.kind === \'workers\'" :tasks="row.tasks"></m-assist-workers>' +
                     '<div v-else-if="row.kind === \'done\'" class="m-assist-done text-caption m-muted q-mb-sm" data-assist-item="done" :data-state="row.state">' +
                         '<span v-if="row.failed" class="text-negative">{{row.errorText || row.errorCode || labels.errorTitle}} </span>{{doneText(row)}}' +
                         '<q-btn v-if="row.failed" flat dense no-caps size="sm" :label="labels.retry" data-assist-action="retry" @click="retry"></q-btn>' +
@@ -4321,6 +4384,22 @@
                 const same = names(now.path) === names(page.path) && keys.every((key) => given[key] === "(hidden)" || String(now.parameters[key] === undefined ? "" : now.parameters[key]) === given[key]);
                 return !same ? this.labels.toolOtherPage : keys.some((key) => given[key] === "(hidden)") ? this.labels.toolHiddenPage : "";
             },
+            // The values in two parts: those shown, and under Details, closed, those that the tool's words say, as the server
+            // folded them. A value of a page that is not the one shown now is shown all the same.
+            changeParts() {
+                const changes = this.card.changes || [], tool = this.card.screenTool, away = !!(tool && this.elsewhere());
+                const folded = changes.filter((change) => tool && change.folded && !(away && change.origin));
+                const open = changes.filter((change) => folded.indexOf(change) < 0);
+                const parts = open.length ? [{ key: "shown", rows: open }] : [];
+                // what the words do not say whole is named on the fold
+                const more = folded.filter((change) => change.more).map((change) => change.label || change.field).join(", ");
+                return folded.length ? parts.concat({ key: "details", details: true, rows: folded, more, page: !away && !!tool.page && this.pending }) : parts;
+            },
+            // the page has a line of its own but where Details has it
+            pageOpen() {
+                const tool = this.card.screenTool;
+                return !!(tool && tool.page && this.pending) && !this.changeParts().some((part) => part.page);
+            },
             pageText() {
                 const tool = this.card.screenTool, given = tool.page.parameters || {};
                 const query = Object.keys(given).map((key) => key + "=" + given[key]).join("&");
@@ -4401,16 +4480,21 @@
                             '<div v-if="card.document.readers" class="text-caption m-muted">{{labels.toolReaders}}: {{card.document.readers}}</div>' +
                             '<div v-if="(card.document.outside || []).length" class="text-caption text-warning" data-assist-outside>{{labels.toolOutside}}: {{card.document.outside.join(", ")}}</div>' +
                             '<div v-if="card.document.unknown" class="text-caption text-warning">{{labels.toolUnknown}}</div></div>' +
-                        '<div v-if="card.screenTool && card.screenTool.page && pending" class="text-caption q-mt-xs" style="overflow-wrap:anywhere" data-assist-tool-page>{{labels.toolPage}} {{pageText()}}' +
-                            '<span v-if="elsewhere()" class="text-warning" data-assist-other-page> {{elsewhere()}}</span></div>' +
+                        '<div v-if="card.screenTool && card.screenTool.again && pending" class="text-caption text-warning q-mt-xs" data-assist-again>{{labels.toolAgain}}</div>' +
                         '<div v-if="card.screenTool && card.screenTool.preview && pending" class="text-caption q-mt-xs"><span class="m-muted">{{labels.toolPreview}}:</span>' +
                             '<div class="m-assist-pre" data-assist-tool-preview>{{card.screenTool.preview}}</div></div>' +
+                        '<div v-if="pageOpen()" class="text-caption q-mt-xs" style="overflow-wrap:anywhere" data-assist-tool-page>{{labels.toolPage}} {{pageText()}}' +
+                            '<span v-if="elsewhere()" class="text-warning q-ml-xs" data-assist-other-page> {{elsewhere()}}</span></div>' +
                         '<component v-if="renderer" :is="renderer" :card="card" :pending="pending" class="q-mt-xs" @arguments="customArgs = $event"></component>' +
-                        '<table v-else-if="(card.changes || []).length && (pending || status === \'conflict\')" class="m-assist-changes q-mt-xs"><tbody>' +
-                            '<tr v-for="change in card.changes" :key="change.field" :data-field="change.field"><td class="text-weight-medium">{{change.label || change.field}}<span v-if="change.origin" class="m-muted" :data-origin="change.origin">{{originOf(change)}}</span></td>' +
-                                '<td v-if="card.screenTool"><span class="m-assist-proposed">{{change.proposed}}</span></td>' +
-                                '<td v-else><span class="m-assist-current">{{change.current === null || change.current === undefined || change.current === \'\' ? \'—\' : change.current}}</span> → <span class="m-assist-proposed">{{change.proposed}}</span></td></tr>' +
-                        '</tbody></table>' +
+                        '<template v-else-if="pending || status === \'conflict\'">' +
+                            '<component v-for="part in changeParts()" :key="part.key" :is="part.details ? \'details\' : \'div\'" :class="part.details ? \'text-caption q-mt-xs\' : null" :data-assist-details="part.details ? \'\' : null">' +
+                                '<summary v-if="part.details" :class="part.more ? null : \'m-muted\'">{{part.more ? labels.toolDetailsMore.replace("{names}", part.more) : labels.toolDetails}}</summary>' +
+                                '<div v-if="part.page" style="overflow-wrap:anywhere" data-assist-tool-page>{{labels.toolPage}} {{pageText()}}</div>' +
+                                '<table v-if="part.rows.length" class="m-assist-changes" :class="part.details ? null : \'q-mt-xs\'"><tbody>' +
+                                    '<tr v-for="change in part.rows" :key="change.field" :data-field="change.field"><td class="text-weight-medium">{{change.label || change.field}}<span v-if="change.origin" class="m-muted" :data-origin="change.origin">{{originOf(change)}}</span></td>' +
+                                        '<td v-if="card.screenTool"><span class="m-assist-proposed">{{change.proposed}}</span></td>' +
+                                        '<td v-else><span class="m-assist-current">{{change.current === null || change.current === undefined || change.current === \'\' ? \'—\' : change.current}}</span> → <span class="m-assist-proposed">{{change.proposed}}</span></td></tr>' +
+                                '</tbody></table></component></template>' +
                         '<div v-if="status === \'conflict\'" class="text-caption text-negative q-mt-xs">{{card.targetName}} {{labels.conflict}}</div>' +
                         '<div v-if="previewRows.length" class="m-assist-preview text-caption q-mt-xs" data-assist-preview>' +
                             '<div v-for="(row, index) in previewRows" :key="index">{{row.action}} {{row.entity}} {{row.key}}: <span v-for="field in row.fields || []" :key="field.field">{{field.field}} {{field.before}} → {{field.after}}; </span></div></div>' +
@@ -4733,7 +4817,10 @@
             }
         },
         methods: {
-            openOne(item) { if (item.conversationId) assist.load(item.conversationId, { pane: "chat" }).catch((err) => { st().error = err.errors; }); },
+            openOne(item) {
+                if (item.kind === "workerAnswer" && assist.workers) assist.workers.openAt(item.conversationId, item.taskId);
+                else if (item.conversationId) assist.load(item.conversationId, { pane: "chat" }).catch((err) => { st().error = err.errors; });
+            },
             cancel(item) { assist.call("cancel", { runId: item.runId }, "POST").then(() => assist.refreshTasks(), (err) => { st().error = err.errors; }); }
         },
         template:
@@ -4742,7 +4829,7 @@
                 '<template v-for="group in groups" :key="group.key">' +
                     '<q-item-label header class="q-pb-xs">{{group.label}}</q-item-label>' +
                     '<q-list dense separator>' +
-                        '<q-item v-for="item in group.items" :key="(item.approvalId || item.questionId || item.handoffId || item.runId) + group.key" :data-assist-task="item.kind">' +
+                        '<q-item v-for="item in group.items" :key="(item.approvalId || item.questionId || item.handoffId || item.taskId || item.runId) + group.key" :data-assist-task="item.kind">' +
                             '<q-item-section><q-item-label lines="2">{{item.summary || item.conversationTitle || item.runId}}</q-item-label>' +
                                 '<q-item-label caption lines="1">{{item.conversationTitle}}{{item.surface ? \' · \' + item.surface : \'\'}}{{item.errorText ? \' · \' + item.errorText : \'\'}}</q-item-label></q-item-section>' +
                             '<q-item-section side class="row no-wrap"><div class="row no-wrap">' +

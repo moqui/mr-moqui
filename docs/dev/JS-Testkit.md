@@ -293,6 +293,7 @@ The rules for renders in the regression suite are in
 `agentTool(path, name, parameters)` runs a [tool a screen defines for agents](JS-Screen-Scripts.md#tools-for-agents) and
 returns its answer: what its script returned, or its service's results. It runs as the current user, as an agent's call
 does once it may run: after the always-actions of the path, authorized as a transition is, and held to what it may change.
+`ec.user.agentId` is `test` in it.
 Nobody is asked to approve it. A refusal or an error throws. It has a transaction of its own and is refused inside another,
 so call it in `parallel` with `transaction: false`. The path is from the webroot, and its query is the page's
 parameters.
@@ -306,6 +307,8 @@ assert.throws(() => agentTool(page, "board_draw", { wikiPageId: "ANOTHER", items
 ```
 
 `{ preview: true }` runs the tool's `preview` instead: what it says the call would change, or null for a tool without one.
+`{ untold: true }` is the names of the values given that those words do not tell whole, for which the card says "more than is
+said above": test that an ordinary call has none.
 `{ inverse: true }` answers `value`, `messages` and `inverse`, what the tool kept to undo the call, and
 `{ takeBack: inverse }` undoes the call of the same parameters with it, by the tool's `take-back`.
 `agentTools(path)` is what the page offers the current user: `location`, `title`, `skill` (`text`, `skill`), `size` (the characters

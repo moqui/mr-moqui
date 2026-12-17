@@ -217,6 +217,13 @@ impl TargetKind {
         matches!(self, TargetKind::Screen | TargetKind::Service | TargetKind::ScreenTool)
     }
 
+    /// Whether its card in a chat room, and its line over a mesh, are short of what is approved: a landing has too much
+    /// for one, and a screen's tool says what is in a document that the others there may not read. It is approved in
+    /// Assist, and may be rejected anywhere.
+    pub fn is_shown_in_short(self) -> bool {
+        matches!(self, TargetKind::ScreenTool | TargetKind::Landing)
+    }
+
     pub fn parse(text: &str) -> Option<Self> {
         [
             TargetKind::Screen,
@@ -247,6 +254,13 @@ pub struct ChangeRow {
     /// `pageOnly`, of the page and no parameter of the tool.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub origin: String,
+    /// The card keeps it under "Details": the words of the tool's preview say what it comes to
+    /// ([`crate::tools::screen_tool`] decides, never the tool).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub folded: bool,
+    /// Of a folded one: the words do not say it whole, so the fold says that there is more.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub more: bool,
 }
 
 /// Where an Edit in screen takes the user: the screen and the form the write came from, and the transition whose save
@@ -556,6 +570,12 @@ pub fn pause_state(kind: PauseKind, surface: Surface) -> run::RunState {
 pub fn link(base_url: &str, conversation_id: &str) -> String {
     // a conversation id is a sequenced id: nothing in it needs encoding
     format!("{}/qapps?assist={conversation_id}", base_url.trim_end_matches('/'))
+}
+
+/// [`link`] on this server to the card of a manager's task in its conversation `conversation_id`: the page opens Assist at
+/// exactly that one, where its worker's result, approval or question waits (docs/ai/Assist.md "Workers").
+pub fn card_path(conversation_id: &str, task_id: &str) -> String {
+    format!("{}&assistTask={task_id}", link("", conversation_id))
 }
 
 /// The data part of an approval decided by link (plan 4.8): `{type: "moqui.approval", approvalId, url, expiresAt,
@@ -997,7 +1017,7 @@ fn deny(
                     limits.max_denials_in_row,
                     limits.max_denials,
                 )?;
-                if let Some(stop) = stop {
+                if let Some(stop) = &stop {
                     row.set(
                         "resultJson",
                         Value::string(json!({auto::denied::STOPPED: stop.denials}).to_string()),
@@ -1021,6 +1041,7 @@ fn deny(
             "status": ApprovalStatus::Rejected.as_str(), "channel": Channel::Auto.as_str(), "auto": view.verdict,
             "targetKind": request.target_kind.as_str(), "targetName": request.target_name}),
     );
+    let stopped = stop.is_some();
     if let Some(stop) = stop {
         ctx.approvals.run_mode = Mode::Manual;
         let manual = Mode::Manual.as_str();
@@ -1030,8 +1051,13 @@ fn deny(
         );
         ctx.events
             .signal(json!({"conversationId": run.conversation_id, "event": "mode.chosen", "mode": manual}));
+        if stop.counted != run.conversation_id {
+            // a worker's denial ended its manager's mode: the manager's tabs show that
+            ctx.events
+                .signal(json!({"conversationId": stop.counted, "event": "mode.chosen", "mode": manual}));
+        }
     }
-    let after = if stop.is_some() {
+    let after = if stopped {
         " That was one denial too many, so Auto-approve is off again: each write asks the user from here on."
     } else {
         ""
@@ -1524,6 +1550,19 @@ pub fn not_run(ctx: &mut TurnContext<'_>, approval_id: &str, why: &str) {
     );
 }
 
+/// The user edited the call of `view`, and it runs as they saw it: the leave to change its document, as [`decide`] gives it
+/// with a call that is approved as it was asked.
+pub fn edited_grant(ctx: &TurnContext<'_>, facade: &EntityFacade, view: &ApprovalView) {
+    let Some(run) = ctx.run else { return };
+    if view.snapshot["grants"] != json!(true) || view.decision_user_id.as_deref() != Some(view.user_id.as_str()) {
+        return;
+    }
+    let _lifted = fence::lift();
+    if let Err(error) = quietly(|| in_tx(facade, || grant::give(facade, view, &run.conversation_id))) {
+        tracing::error!("the leave of approval {} was not kept: {error}", view.approval_id);
+    }
+}
+
 /// Record a conflict found before an approved write ran: the record changed since the snapshot, so nothing ran.
 pub fn conflict(ctx: &mut TurnContext<'_>, approval_id: &str, conflicts: &Json) {
     settle(
@@ -1926,9 +1965,9 @@ fn decide_in(
     }
     // a room's card and a mesh's line have not the whole of it, and an approval is for what was shown
     let in_short = matches!(decider.channel, Channel::Mesh | Channel::Chat);
-    if view.target_kind == TargetKind::Landing && in_short && decision.as_str() == "approve" {
+    if view.target_kind.is_shown_in_short() && in_short && decision.as_str() == "approve" {
         return Err(DecideError::Refused(
-            "a landing is approved where the whole of it shows: the person who asked opens the conversation in Assist"
+            "this is approved where the whole of it shows: the person who asked opens the conversation in Assist"
                 .to_string(),
         ));
     }
@@ -2069,7 +2108,9 @@ fn decide_in(
         if let Some(next) = next {
             mode::choose(facade, &run.conversation_id, next)?;
         }
-        if to == ApprovalStatus::Approved && !member && view.snapshot["grants"] == json!(true) {
+        // of a call they edited the leave waits until it says what they see (`edited_grant`)
+        let edited = matches!(decision, Decision::Approve { arguments: Some(edited) } if *edited != view.args);
+        if to == ApprovalStatus::Approved && !member && !edited && view.snapshot["grants"] == json!(true) {
             grant::give(facade, &view, &run.conversation_id)?;
         }
         run::add_input(

@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- This software is in the public domain under CC0 1.0 Universal plus a Grant of Patent License. -->
+<!-- What the tools that these screens give Assist ask beside their own scripts (docs/ai/Assist.md, "Screen tools"). -->
+<services xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-service-definition.xsd">
+    <service verb="get" noun="SheetReaders" allow-remote="false" read-only="true">
+        <implements service="org.moqui.agent.AgentServices.get#DocumentReaders"/>
+        <description>Who sees an open sheet (documentId its roomId), for the card of the tool that edits it: the owner and the
+            group of a saved document, the user alone for one not saved yet. For a sheet the current user has open.</description>
+        <actions><script><![CDATA[
+            const out = ec.resource.script('component://tools/template/CalcTools.js').readers(documentId)
+            title = out.title
+            readers = out.readers
+            outsideList = out.outsideList
+        ]]></script></actions>
+    </service>
+</services>

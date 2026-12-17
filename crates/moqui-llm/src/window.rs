@@ -127,6 +127,11 @@ impl Entry {
         self.message.role
     }
 
+    /// What the run was told of a task it gave a worker ([`crate::run::tasks`]).
+    fn of_task(&self) -> bool {
+        self.metadata.contains_key(crate::run::tasks::NOTE)
+    }
+
     /// A message of the user's; a note of the server's starts no turn.
     fn starts_turn(&self) -> bool {
         self.role() == Role::User && !self.message.note
@@ -697,6 +702,8 @@ fn transcript_of(history: &History, indexes: &[usize], calls: &HashMap<String, T
     for index in indexes {
         let entry = &history.entries[*index];
         let line = match entry.role() {
+            // what a worker left is the conversation's, as a tool's result is
+            Role::User if entry.of_task() => format!("worker: {}", cut_chars(&entry.message.text, 600)),
             Role::User if entry.message.note => String::new(),
             Role::User => format!("user: {}", cut_chars(&entry.message.text, 600)),
             Role::Assistant => {
@@ -745,6 +752,7 @@ fn fallback_summary(history: &History, indexes: &[usize], calls: &HashMap<String
     for index in indexes {
         let entry = &history.entries[*index];
         match entry.role() {
+            Role::User if entry.of_task() => done.push(cut_chars(&entry.message.text.replace('\n', " "), DIGEST_CAP)),
             Role::User if entry.message.note => {}
             Role::User => {
                 let first = entry
@@ -1163,9 +1171,15 @@ pub fn load(facade: &EntityFacade, conversation_id: &str) -> Result<History, Err
                 history.entries.push(entry);
             }
             Some(crate::run::mode_note::ROLE) => {
-                history
-                    .entries
-                    .push(crate::run::mode_note::entry(text_parts(), metadata, &message_id, seq));
+                let mut images: Vec<ImageRef> = own
+                    .iter()
+                    .filter(|part| kind(part) == "AgpkFile")
+                    .filter_map(|part| crate::images::of_file(&json_map(text_of(part, "dataJson"))))
+                    .collect();
+                image_tokens::mark(&mut images, &metadata);
+                let mut entry = crate::run::mode_note::entry(text_parts(), metadata, &message_id, seq);
+                entry.message.images = images;
+                history.entries.push(entry);
             }
             Some("tool") => {
                 for part in own.iter().filter(|part| kind(part) == "AgpkToolResult") {

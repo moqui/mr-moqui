@@ -43,7 +43,7 @@ An agent's chat read (`ec.user.agentId` set: an MCP or A2A call, a drawer, chat 
 text the server does not have, and no room with a member from outside the organization (`EXTERNAL_USER`), whose
 messages are not sent to an agent's model: `get#Timeline` refuses such a room and `search#ChatEvents` searches only the
 caller's other rooms (`ChatServices.find#AgentHiddenRooms`), the rule the chat agent follows when it is mentioned. `chat_post`
-refuses the same rooms.
+refuses the same rooms. A message that disappears is told as one (`withheld` `expiring`), with nothing of what it says.
 
 ## Claude Code
 

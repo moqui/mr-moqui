@@ -371,8 +371,8 @@ fn live_on_a_model_for_each_agent(factory: &Arc<ExecutionContextFactory>, out: &
     }
     let call = Step::Tool {
         id: "w1".to_string(),
-        name: "run_tool".to_string(),
-        arguments: r#"{"name": "agent__eval-helper", "parameters": {"message": "Say ping"}}"#.to_string(),
+        name: "delegate_task".to_string(),
+        arguments: r#"{"agent": "eval-helper", "title": "Ping", "task": "Say ping", "mode": "wait"}"#.to_string(),
         pieces: 1,
     };
     fake::clear("eval-fake");

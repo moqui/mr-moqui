@@ -49,6 +49,13 @@ replied last.
   everyone. Any member of a direct message sets it; a moderator or owner of another room. A phone, bridged or record
   room has none.
 
+### With Assist
+
+Assist works here with you: ask what is new, what was said about something, or to write an answer, react or pin a message.
+It shows you the text and who will read it first; nothing goes out until you approve it, and you can change the text there.
+Reading with Assist marks nothing read. It is never given an encrypted room, a room with people from outside, or a message that
+disappears, opens once or was removed.
+
 ### Encrypted rooms
 
 A new direct message or private room is end-to-end encrypted when everyone in it has a device for it (Chat sets up this

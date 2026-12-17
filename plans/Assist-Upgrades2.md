@@ -332,7 +332,8 @@ model as it was (E20).
 - **The answer waits for its user.** It is shown whole on the worker's card, where its user reads it whether or not it goes on.
   They choose: **Send it**; **Edit and send**; or **Say only that it is done**, after which the manager knows the state
   and no more. This asks in every mode, also in Auto-approve with no judge, and no policy, lesson or earlier
-  answer decides it. While it waits, the manager is told that the result is with the user.
+  answer decides it. While it waits, the manager is told that the result is with the user. The user is reminded after a day, and
+  after 7 days is settled as **Say only that it is done** (E21).
 - **All that comes back is held, not the answer alone**: its questions, its errors, its pictures and its files. What the manager
   is told without asking is fixed words: started, works, asks its user, ended, failed. The title and the task are the
   manager's own.
@@ -686,6 +687,29 @@ From [Assist-Upgrades](archive/Assist-Upgrades.md), checked against the code on 
 - **The screen index, built in the background once the server is ready.** The first `discover` on a fresh server builds it
   (14 s measured in a debug build with all components; the user has seen 6 to 10 s). It must never delay the server's
   start. Good enough as it is for now (the user, 2026-12-16).
+- **Calendars**, found by J6's reviews and older than it: a changed instance of an all-day series is keyed by the midnight of
+  whoever changed it, so a viewer in another zone also sees the original day (about ten places read or write the key); a
+  monthly rule moved over a week's or a month's edge shifts wrongly. Of J6 itself: Assist cannot make an event with a
+  page of description and many people from outside, as the card would pass its size; the refusal says so.
+- **A clean build as proof**, a button on the landing card: the server builds `moqui` from the worktree itself, in a fresh slot
+  that no agent command used, and runs the specs on it (some 6 minutes, and 17 GB for a while). Specs on a `moqui` that the agent
+  built prove less, as its commands could change it, and the card says so. Later is fine (the user, 2026-12-17).
+- **Sheets calculated in a process of their own.** Assist's edits are tried in a child process with limits, but an open
+  sheet is calculated in the server, under its room's lock, so a person's slow formula holds up everyone in that sheet. Limits
+  inside the server were tried and taken out: ordinary sheets lost their values.
+- **The search index logs an error** for a note or board that was deleted before it was indexed ("not a file"). It is no
+  error then.
+
+## Measured
+
+| Date | What | Model | Result |
+| --- | --- | --- | --- |
+| 2026-12-17 | `boards.agent.js`, two tasks, three runs each | Sonnet 5.5 | 6 of 6, 5 to 7 s and about 0.012 USD a run |
+| 2026-12-17 | the same | `qwen4-iq3`, no reasoning | 6 of 6, 3 to 5 s a run once loaded |
+| 2026-12-17 | `calendar.agent.js` (mr-boss), a free hour for three people, three runs | Sonnet 5.5 | 3 of 3, 4 to 5 s and about 0.016 USD a run |
+| 2026-12-17 | the same | `qwen4-iq3`, no reasoning | 3 of 3, 3 s a run once loaded |
+
+Paid in all so far: about 0.27 USD of the 100 agreed.
 
 ## Build order
 
@@ -733,14 +757,18 @@ A to D, F and G before H.
 | B | merged 2026-12-16 |
 | D's rules and C | merged 2026-12-16 |
 | D, landing | merged 2026-12-16 |
-| F1, F2, F5 | building |
+| F1, F2, F5 | merged 2026-12-17 |
+| F3, E21 | merged 2026-12-17 |
+| E | merged 2026-12-17 |
 | I | merged 2026-12-17 |
-| J6, J8 | building |
+| J6, J8 | merged 2026-12-17 |
 | F4 | merged 2026-12-16 |
 | J3 | merged 2026-12-16 |
 | J2 | merged 2026-12-16 |
 | J4 | merged 2026-12-16 |
-| J5, J7 | fixing their review |
+| J5, J7 | merged 2026-12-17; IronCalc's fork pushed, `d8049aea` |
+| Approval cards and Auto-approve | measured on both models |
+| G | review |
 
 ## Settled before building
 
@@ -892,3 +920,6 @@ The user's, 2026-12-15:
 - **E20** (2026-12-16) The answer of a worker that keeps to local models goes to a manager on a remote model only when its user
   sends it, in every mode, and such a worker writes nothing (F5). Marking data itself as for local models alone is a plan
   of its own ([Future-Plans](Future-Plans.md#data-for-local-models-only)).
+- **E21** (2026-12-17) A user's decision on a local worker's answer does not wait for ever: one reminder after 1 day, and after
+  7 days, within one or two sprints, the manager is told only that the work is done. The answer stays the user's to read.
+  Both times are conf settings.

@@ -35,6 +35,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use moqui_core::context::{Error, ExecutionContextFactory};
 use moqui_core::entity::fence;
 use moqui_core::workbook::ironcalc::base::expressions::types::Area;
+use moqui_core::workbook::ironcalc::base::types::CellType;
 use moqui_core::workbook::ironcalc::base::{Model, UserModel};
 use moqui_core::workbook::parse_area;
 use moqui_lib::sync::lock;
@@ -48,10 +49,18 @@ use crate::structured;
 mod displace;
 #[path = "room_formats.rs"]
 mod formats;
+#[path = "room_places.rs"]
+mod places;
 #[path = "room_rules.rs"]
 mod rules;
+#[path = "room_takeback.rs"]
+mod takeback;
+#[path = "room_try.rs"]
+mod trying;
 pub use formats::{hex_color, MAX_SHEET_MERGES, MAX_VIEW_MERGES};
 pub use rules::{range_cells, MAX_SHEET_RULES, MAX_WORKBOOK_RULES};
+pub use takeback::{check_unmoved, Back};
+pub use trying::Tried;
 
 /// A room not used for this long is dropped.
 pub const IDLE: Duration = Duration::from_secs(20 * 60);
@@ -68,6 +77,10 @@ pub const MAX_EDIT_CELLS: i64 = 100_000;
 /// The most cells one call's edits change in all ([`Room::apply_ops`]): each edit is held to [`MAX_EDIT_CELLS`], and a
 /// call of many is held to this, with the room locked for its whole run (SEC-TLS-93).
 pub const MAX_CALL_CELLS: i64 = 2 * MAX_EDIT_CELLS;
+/// The most cells an agent's edit changes in all, tried on a copy first ([`Room::of_copy`]).
+pub const MAX_TRIED_CELLS: i64 = 50_000;
+/// A workbook whose own formulas take longer than this is told as slow when an agent's edit of it takes too long.
+const SLOW_BY_ITSELF: Duration = Duration::from_secs(2);
 /// How long a member's scope, found the room's, is taken as it was before it is read again (service.rs `room_of`).
 pub const SCOPE_RECHECK: Duration = Duration::from_secs(60);
 /// The rows and columns of a sheet, as the engine has them.
@@ -209,6 +222,8 @@ pub struct Room {
     pub truncated: Vec<String>,
     /// How long the last evaluation took, in milliseconds.
     pub evaluate_ms: f64,
+    /// How long the last evaluation of the whole workbook took.
+    full_ms: f64,
     /// How many times the workbook was evaluated since the room opened.
     evaluations: u64,
     /// The last row of the log applied here: the document's ([`crate::log`]) for a shared room, its own for a scratch
@@ -242,6 +257,15 @@ pub struct Room {
     /// For each undo applied here, by its row, the places of its edit's ops whose steps were all passed by: its redo
     /// leaves them out (an added rule another changed is not added again beside theirs).
     skipped: BTreeMap<i64, Vec<usize>>,
+    /// A copy to try edits on ([`Room::of_copy`]), which nobody has open.
+    tried: bool,
+}
+
+/// An open workbook copied ([`Room::copied`]), with what the edits of it go by.
+pub struct Copied {
+    pub head: Json,
+    /// The workbook with its data and values, as the engine stores it.
+    pub workbook: Vec<u8>,
 }
 
 /// What a room is opened with.
@@ -262,7 +286,7 @@ pub struct Opening {
 }
 
 impl Room {
-    fn build(opening: Opening) -> Result<Self, Error> {
+    pub(crate) fn build(opening: Opening) -> Result<Self, Error> {
         let id = match &opening.shared {
             Some((id, _)) => id.clone(),
             None => scratch_id(),
@@ -300,6 +324,7 @@ impl Room {
             data_rows,
             truncated,
             evaluate_ms: 0.0,
+            full_ms: 0.0,
             evaluations: 0,
             seq: opening.shared.map_or(0, |(_, seq)| seq),
             inverses: BTreeMap::new(),
@@ -315,22 +340,107 @@ impl Room {
             rule_edits: HashMap::new(),
             steps_skipped: 0,
             skipped: BTreeMap::new(),
+            tried: false,
         };
         room.assign_rule_ids();
-        room.timed(took);
+        room.timed(took, true);
         Ok(room)
     }
 
-    /// Keep how long an evaluation took (`ms`), and log one past [`slow_ms`] with the document it is of.
-    fn timed(&mut self, ms: f64) {
+    /// The open workbook copied, to try an agent's edits on elsewhere ([`crate::apart`]).
+    #[must_use]
+    pub fn copied(&self) -> Copied {
+        let sheets: Vec<Json> = self
+            .data_sheets
+            .iter()
+            .map(|sheet| json!([sheet.name, sheet.spec]))
+            .collect();
+        Copied {
+            head: json!({"id": self.id, "title": self.title, "dataSheets": sheets, "charts": self.charts,
+                "dataRows": self.data_rows, "seq": self.seq}),
+            workbook: self.model.to_bytes(),
+        }
+    }
+
+    /// The copy made again, to try edits on ([`Room::edit`]): what a preview says of an edit comes from one, and the room
+    /// that people have open stays as it is. Its edits are no change of an open document, and are held to the cells that
+    /// an agent's may change ([`MAX_TRIED_CELLS`]).
+    ///
+    /// # Errors
+    ///
+    /// Returns the engine's error.
+    pub fn of_copy(copied: Copied) -> Result<Self, Error> {
+        let Copied { mut head, workbook } = copied;
+        let text = |value: &Json| value.as_str().unwrap_or_default().to_string();
+        let mut copy = Self {
+            id: text(&head["id"]),
+            shared: false,
+            members: Arc::default(),
+            profile_id: None,
+            definition_id: None,
+            version: None,
+            title: text(&head["title"]),
+            data_sheets: head["dataSheets"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|sheet| DataSheet {
+                    name: text(&sheet[0]),
+                    spec: sheet[1].clone(),
+                })
+                .collect(),
+            charts: head["charts"].as_array_mut().map(std::mem::take).unwrap_or_default(),
+            data_rows: serde_json::from_value(head["dataRows"].take()).unwrap_or_default(),
+            truncated: Vec::new(),
+            evaluate_ms: 0.0,
+            full_ms: 0.0,
+            evaluations: 0,
+            seq: head["seq"].as_i64().unwrap_or(0),
+            inverses: BTreeMap::new(),
+            own_log: Vec::new(),
+            model: user_model(fill::open_stored(&workbook)?),
+            filled_at: Instant::now(),
+            changed: None,
+            values_only: true,
+            rule_ids: Vec::new(),
+            next_rule_id: 0,
+            rules_passed: 0,
+            rule_restore: Vec::new(),
+            rule_edits: HashMap::new(),
+            steps_skipped: 0,
+            skipped: BTreeMap::new(),
+            tried: true,
+        };
+        copy.assign_rule_ids();
+        Ok(copy)
+    }
+
+    /// Keep how long an evaluation took (`ms`), one of the whole workbook apart (`full`), and log one past [`slow_ms`]
+    /// with the document it is of.
+    fn timed(&mut self, ms: f64, full: bool) {
         self.evaluate_ms = ms;
         self.evaluations += 1;
+        if full {
+            self.full_ms = ms;
+        }
         let slow = slow_ms();
         if ms > slow {
             let document = self.definition_id.as_deref().unwrap_or(&self.id);
             tracing::warn!(document, room = %self.id, ms = (ms * 10.0).round() / 10.0, slow_ms = slow,
                 "A CalcGrid evaluation was slow");
         }
+    }
+
+    /// That the workbook by itself takes long to calculate, in words, for an agent whose edit of it took too long. None for
+    /// one that is quick.
+    #[must_use]
+    pub fn slow_by_itself(&self) -> Option<String> {
+        (self.full_ms > SLOW_BY_ITSELF.as_secs_f64() * 1000.0).then(|| {
+            format!(
+                "This sheet by itself takes {:.0} seconds to calculate, too long for Assist to edit it, whatever the edit",
+                self.full_ms / 1000.0
+            )
+        })
     }
 
     /// How many times the workbook was evaluated since the room opened.
@@ -435,7 +545,7 @@ impl Room {
         let mut model = fill::fill(base, &rows)?;
         let started = Instant::now();
         model.evaluate();
-        self.timed(elapsed_ms(started));
+        self.timed(elapsed_ms(started), true);
         self.model = user_model(model);
         // the same sheets and rules, in the same order: the ids stay
         self.sync_rule_ids();
@@ -481,6 +591,61 @@ impl Room {
         Ok(structured::table_references(&self.data_tables(), &context, &content).into_owned())
     }
 
+    /// The cells of each of `references` (`Summary!B2:D20`) as they are: the `sheet` (its place) and `sheetName`, `row` and
+    /// `column` of the first, and by row what was typed (`contents`, as [`Room::cell_content`]), what is shown
+    /// (`texts`) and what it is kept as (`kinds`: `number`, which a date is too, `text`, `boolean` or `error`); at most [`MAX_BLOCK_CELLS`] in all.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for a text that names no range of the workbook, and for too many cells.
+    pub fn ranges(&self, references: &[String]) -> Result<Json, Error> {
+        let mut left = MAX_BLOCK_CELLS;
+        let tables = self.data_tables();
+        let mut out = Vec::with_capacity(references.len());
+        for reference in references {
+            let area = parse_area(self.model(), reference)?;
+            left -= i64::from(area.last_row - area.row + 1) * i64::from(area.last_column - area.column + 1);
+            if left < 0 {
+                return Err(Error::new(format!("At most {MAX_BLOCK_CELLS} cells are read at once")));
+            }
+            let name = self.sheet_name(area.sheet).unwrap_or_default();
+            let (mut contents, mut texts, mut kinds) = (Vec::new(), Vec::new(), Vec::new());
+            for row in area.row..=area.last_row {
+                let (mut typed, mut shown, mut kept) = (Vec::new(), Vec::new(), Vec::new());
+                for column in area.column..=area.last_column {
+                    let content = self.model.get_cell_content(area.sheet, row, column).map_err(engine)?;
+                    typed.push(if content.starts_with('=') {
+                        structured::table_references(&tables, &name, &content).into_owned()
+                    } else {
+                        content
+                    });
+                    shown.push(
+                        self.model()
+                            .get_formatted_cell_value(area.sheet, row, column)
+                            .map_err(engine)?,
+                    );
+                    kept.push(
+                        match self.model().get_cell_type(area.sheet, row, column).map_err(engine)? {
+                            CellType::Number => "number",
+                            CellType::Text => "text",
+                            CellType::LogicalValue => "boolean",
+                            CellType::ErrorValue => "error",
+                            _ => "other",
+                        },
+                    );
+                }
+                contents.push(typed);
+                texts.push(shown);
+                kinds.push(kept);
+            }
+            out.push(
+                json!({"sheet": area.sheet, "sheetName": name, "row": area.row, "column": area.column,
+                "contents": contents, "texts": texts, "kinds": kinds}),
+            );
+        }
+        Ok(Json::Array(out))
+    }
+
     /// The name of the sheet at `sheet`.
     fn sheet_name(&self, sheet: u32) -> Option<String> {
         Some(self.model().workbook.worksheets.get(sheet as usize)?.get_name())
@@ -521,10 +686,13 @@ impl Room {
         if tables.is_empty() || (kind != "input" && kind != "paste") {
             return None;
         }
-        let sheet = op["sheet"]
-            .as_u64()
-            .and_then(|sheet| u32::try_from(sheet).ok())
-            .unwrap_or(0);
+        let sheet = match op["ref"].as_str() {
+            Some(reference) => parse_area(self.model(), reference).ok()?.sheet,
+            None => op["sheet"]
+                .as_u64()
+                .and_then(|sheet| u32::try_from(sheet).ok())
+                .unwrap_or(0),
+        };
         let context = self.sheet_name(sheet).unwrap_or_default();
         let named = |text: &Json| match text.as_str() {
             Some(formula) if formula.starts_with('=') => {
@@ -607,6 +775,9 @@ impl Room {
     ///
     /// The fence's refusal.
     pub fn check_live(&self) -> Result<(), Error> {
+        if self.tried {
+            return Ok(());
+        }
         fence::check_live(&self.live_names()).map_err(Error::from)
     }
 
@@ -652,7 +823,9 @@ impl Room {
     }
 
     fn push_own(&mut self, user_id: &str, kind: &str, ops: Vec<Json>, target: Option<i64>) -> i64 {
-        fence::note_live_change();
+        if !self.tried {
+            fence::note_live_change();
+        }
         self.seq += 1;
         self.own_log.push(LogRow {
             seq: self.seq,
@@ -686,7 +859,8 @@ impl Room {
         self.model.resume_evaluation();
         let started = Instant::now();
         self.model.evaluate();
-        self.timed(elapsed_ms(started));
+        let full = self.model.last_changes().full;
+        self.timed(elapsed_ms(started), full);
         let changes = self.model.last_changes();
         self.changed = (self.values_only && !changes.full && changes.areas.len() <= MAX_CHANGED_AREAS)
             .then(|| changes.areas.clone());
@@ -702,11 +876,18 @@ impl Room {
         let mut refused = None;
         let mut cells: i64 = 0;
         for op in ops {
+            let op = match self.located(op) {
+                Ok(op) => op,
+                Err(err) => {
+                    refused = Some(err);
+                    break;
+                }
+            };
+            let op = op.as_ref();
             cells = cells.saturating_add(self.op_cells(op));
-            if cells > MAX_CALL_CELLS {
-                refused = Some(Error::new(format!(
-                    "The edits of one call change at most {MAX_CALL_CELLS} cells"
-                )));
+            let most = if self.tried { MAX_TRIED_CELLS } else { MAX_CALL_CELLS };
+            if cells > most {
+                refused = Some(Error::new(format!("The edits of one call change at most {most} cells")));
                 break;
             }
             let taken = self.inverse(op).and_then(|mut inverse| {
@@ -738,6 +919,53 @@ impl Room {
             }
         }
         (applied, parts.into_iter().rev().flatten().collect(), refused)
+    }
+
+    /// `op` with the cells its `ref` names (`Summary!B2:D20`, the sheets as they are when it is applied) as its `sheet`,
+    /// `row`, `column`, `width` and `height`, which are what the log keeps; and a `chart` edit, which names one chart, as
+    /// the `charts` of the document with it.
+    fn located<'a>(&self, op: &'a Json) -> Result<Cow<'a, Json>, Error> {
+        if op["op"] == "chart" {
+            return self.with_chart(op).map(Cow::Owned);
+        }
+        let Some(reference) = op["ref"].as_str() else {
+            return Ok(Cow::Borrowed(op));
+        };
+        let area = parse_area(self.model(), reference)?;
+        let mut placed = op.clone();
+        if let Some(fields) = placed.as_object_mut() {
+            fields.remove("ref");
+        }
+        placed["sheet"] = json!(area.sheet);
+        placed["row"] = json!(area.row);
+        placed["column"] = json!(area.column);
+        placed["width"] = json!(area.last_column - area.column + 1);
+        placed["height"] = json!(area.last_row - area.row + 1);
+        Ok(Cow::Owned(placed))
+    }
+
+    /// The `charts` edit of a `chart` one: the document's charts as they are, with its `chart` changed in what it gives (found
+    /// by its `id`) or added (with none), or with `delete` left out.
+    fn with_chart(&self, op: &Json) -> Result<Json, Error> {
+        let chart = op["chart"].as_object().ok_or_else(|| Error::new("chart is a chart"))?;
+        let mut charts = self.charts.clone();
+        match chart.get("id").and_then(Json::as_str).filter(|id| !id.is_empty()) {
+            None => charts.push(Json::Object(chart.clone())),
+            Some(id) => {
+                let at = charts
+                    .iter()
+                    .position(|chart| chart["id"] == id)
+                    .ok_or_else(|| Error::new(format!("The document has no chart {id}")))?;
+                if op["delete"] == true {
+                    charts.remove(at);
+                } else {
+                    for (key, value) in chart {
+                        charts[at][key.as_str()] = value.clone();
+                    }
+                }
+            }
+        }
+        Ok(json!({"op": "charts", "charts": crate::charts::with_ids(charts)}))
     }
 
     /// [`Self::apply_ops`] of a new edit: with `all_or_none`, one that is refused part way is taken back whole, and
@@ -922,6 +1150,46 @@ impl Room {
         }
     }
 
+    /// The log of a scratch room, its one person's and their agent's.
+    #[must_use]
+    pub fn own_log(&self) -> &[LogRow] {
+        &self.own_log
+    }
+
+    /// Take back one edit of `editor` in this scratch room, `kept` of it ([`Room::kept_undo`]), then evaluate: what is left as
+    /// it is, in words.
+    ///
+    /// # Errors
+    ///
+    /// As [`Room::steps_back`]; fenced ([`Self::check_live`]) nothing is applied.
+    pub fn take_back_own(&mut self, editor: &str, kept: &Json) -> Result<Vec<String>, Error> {
+        self.check_live()?;
+        let seq = kept["seq"].as_i64().unwrap_or(0);
+        let from = self.own_log.partition_point(|row| row.seq < seq);
+        let earlier = |target: i64| self.own_log.iter().find(|row| row.seq == target).cloned();
+        let back = self.steps_back(kept, editor, &self.own_log[from..], &earlier)?;
+        self.model.pause_evaluation();
+        let left = match back {
+            Back::Whole => self.undo_row(seq).map(|_| {
+                let by = self.push_own(editor, log::UNDO, Vec::new(), Some(seq));
+                self.mark_own(seq, by);
+                Vec::new()
+            }),
+            Back::Steps(steps, left) => {
+                if !steps.is_empty() {
+                    self.set_back(&steps);
+                    let by = self.push_own(editor, log::TAKE_BACK, steps, Some(seq));
+                    if left.is_empty() {
+                        self.mark_own(seq, by);
+                    }
+                }
+                Ok(left)
+            }
+        };
+        self.evaluate();
+        left
+    }
+
     /// The ops of an edit a redo of the undo of row `undo` applies again: those the undo did not pass by whole.
     #[must_use]
     pub fn redone_ops(&self, undo: i64, ops: Vec<Json>) -> Vec<Json> {
@@ -958,6 +1226,7 @@ impl Room {
                 // another's undo: its rules passed by are told to its person by their own room
                 self.rules_passed = 0;
             }
+            log::TAKE_BACK => self.set_back(&row.ops),
             _ => return Err(Error::new(REOPEN)),
         }
         self.seq = row.seq;
@@ -1846,12 +2115,16 @@ impl Rooms {
     }
 
     /// Drop the memberships of `user_id` beyond [`MAX_USER_ROOMS`], the one used longest ago first, never `keep`; a
-    /// room with no member left is dropped.
+    /// room with no member left is dropped. A scratch room, whose edits are nowhere else, goes after every saved document's.
     fn limit(rooms: &mut RoomMap, user_id: &str, keep: &str) {
         loop {
-            let held: Vec<(String, Instant)> = rooms
+            let held: Vec<(String, (bool, Instant))> = rooms
                 .iter()
-                .filter_map(|(id, held)| lock(&held.members).get(user_id).map(|member| (id.clone(), member.used)))
+                .filter_map(|(id, held)| {
+                    lock(&held.members)
+                        .get(user_id)
+                        .map(|member| (id.clone(), (!held.shared, member.used)))
+                })
                 .collect();
             if held.len() <= MAX_USER_ROOMS {
                 return;

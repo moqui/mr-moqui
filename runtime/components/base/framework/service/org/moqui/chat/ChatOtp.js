@@ -152,11 +152,14 @@ function recent(p) {
   const rooms = Array.from(find(MEMBER).condition('userId', ec.user.userId).condition('leftDate', null).selectField('chatRoomId').list())
     .map((row) => row.chatRoomId)
   if (!rooms.length) return { codeList: [] }
-  const rows = find(EVENT).condition('chatRoomId', 'in', rooms).condition('eventTypeEnumId', 'CetMessage').condition('senderUserId', null)
+  const found = find(EVENT).condition('chatRoomId', 'in', rooms).condition('eventTypeEnumId', 'CetMessage').condition('senderUserId', null)
     .condition('redactedDate', null).condition('sentDate', '>=', since).orderBy('-sentDate').limit(50).list()
+  const withheld = new Set(ec.resource.script('component://framework/service/org/moqui/chat/ChatExpiry.js').execute('agentWithheld',
+    { messageList: Array.from(found).map((row) => ({ chatRoomId: row.chatRoomId, eventSeq: Number(row.eventSeq) })) }).keyList)
+  const rows = Array.from(found).filter((row) => !withheld.has(row.chatRoomId + ':' + Number(row.eventSeq)))
   const now = Number(ec.user.nowTimestamp)
   const codes = []
-  for (const row of Array.from(rows)) {
+  for (const row of rows) {
     if (codes.length >= 5) break
     if (row.expireDate && Number(row.expireDate) <= now) continue
     const otp = parse(row.contentJson).otp

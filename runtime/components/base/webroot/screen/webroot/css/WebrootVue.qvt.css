@@ -1329,7 +1329,7 @@ body.m-radius-round :is(.q-btn:not(.q-btn--round), .q-field--outlined .q-field__
 .m-assist-resize { position:absolute; left:-3px; top:0; bottom:0; width:6px; cursor:col-resize; z-index:2; }
 .m-assist-resize:hover { background:color-mix(in srgb, var(--q-primary) 30%, transparent); }
 .m-assist-header { min-height:44px; }
-.m-assist-agent { max-width:180px; }
+.m-assist-agent { max-width:180px; min-width:48px; flex:1 1 auto; }
 .m-assist-tier { flex:none; font-size:.8125rem; }
 .m-assist-thread { overflow-y:auto; overscroll-behavior:contain; }
 .m-assist-status--go:hover, .m-assist-status--go:focus-visible { color:var(--q-primary); text-decoration:underline; }
@@ -1356,6 +1356,10 @@ body.m-radius-round :is(.q-btn:not(.q-btn--round), .q-field--outlined .q-field__
 .m-assist-changes td + td { flex:1 1 60%; }
 .m-assist-current { text-decoration:line-through; opacity:0.7; }
 .m-assist-proposed { font-weight:500; }
+/* what the words of a screen's tool say already, opened by the person who wants it */
+[data-assist-details] > summary { display:list-item; list-style:disclosure-closed inside; cursor:pointer; padding:4px 0; }
+[data-assist-details][open] > summary { list-style-type:disclosure-open; }
+[data-assist-details] > summary:focus-visible { outline:2px solid var(--m-link); outline-offset:2px; }
 /* a proposal of several lines, as what a file changes, keeps them and scrolls */
 .m-assist-changes .m-assist-proposed, .m-assist-card-rows .m-assist-proposed { display:inline-block; vertical-align:top; max-width:100%; max-height:200px; overflow:auto; white-space:pre-wrap; overflow-wrap:anywhere; }
 /* a landing's card (m-assist-landing): its files, each opened by itself to its change */
@@ -1363,6 +1367,19 @@ body.m-radius-round :is(.q-btn:not(.q-btn--round), .q-field--outlined .q-field__
 .m-assist-landing summary { display:list-item; cursor:pointer; padding:4px 0; }
 .m-assist-landing-file { border-top:1px solid var(--m-border); }
 .m-assist-landing-why { display:block; padding-inline-start:1em; font-size:.85em; color:var(--m-text-muted); }
+/* the card of an agent's workers: the title gives way last, what is finished is one line, and a long answer scrolls in it */
+.m-assist-worker + .m-assist-worker { border-top:1px solid color-mix(in srgb, currentColor 14%, transparent); }
+.m-assist-worker:focus { outline:2px solid var(--q-primary); outline-offset:-2px; }
+.m-assist-worker-title { min-width:0; flex:0 1 auto; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.m-assist-worker-icon { flex:none; }
+.m-assist-worker-state { flex:none; white-space:nowrap; }
+.m-assist-worker-title--open { white-space:normal; overflow-wrap:anywhere; }
+/* on the line of a finished one its title goes last */
+.m-assist-worker-meta { min-width:0; flex:0 1000 auto; }
+.m-assist-worker-text { max-height:40vh; overflow:auto; overscroll-behavior:contain; }
+.m-assist-worker-text--all { max-height:none; }
+.m-assist-worker-answer .m-assist-pre { padding:6px 8px; border-radius:6px; background:rgba(127,127,127,0.1); }
+.m-assist-worker-back { max-width:100%; }
 .m-assist-landing-diff { max-height:50vh; overflow:auto; overscroll-behavior:contain; white-space:pre-wrap; font-family:var(--m-font-mono); font-size:.8em; line-height:1.5; }
 .m-assist-landing-diff [data-line=added] { background:color-mix(in srgb, var(--q-positive) 16%, transparent); }
 .m-assist-landing-diff [data-line=removed] { background:color-mix(in srgb, var(--q-negative) 16%, transparent); }

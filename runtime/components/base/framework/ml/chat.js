@@ -30,7 +30,7 @@
 //   as it is decoded (whole characters; held back while it could be the start of a stop string); `false` from it
 //   stops. The options (each also a setting): `max_tokens` (new tokens, default 1024), `temperature`, `top_k`,
 //   `top_p`, `repetition_penalty`, `seed`, `stop` (strings), `enable_thinking`, `schema` (a JSON schema the whole
-//   reply is held to), `grammar` (`false` leaves tool calls unconstrained), `cache` (the conversation's key), `echo`
+//   reply is held to, after the thought where the prompt opens one), `grammar` (`false` leaves tool calls unconstrained), `cache` (the conversation's key), `echo`
 //   (the result's `prompt` is `{text, ids}`, the prompt as rendered and encoded).
 //   It answers `{text, finish, usage: {input, cached, output, reasoning}, timings: {prefill_ms, decode_ms,
 //   first_token_ms}}`, `finish` `stop`, `length` or `context_overflow` (a prompt that leaves no room); `reasoning` is

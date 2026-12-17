@@ -714,7 +714,11 @@ fn a_runner_works_only_in_a_directory_of_its_own() {
     drop((first, second));
     assert!(!first_path.exists() && !second_path.exists());
 
-    let root = scratch("work-dir");
+    // under the system's own, as what is above the checkout may be open to all
+    let root = std::env::temp_dir().join(format!("moqui-ci-runner-work-dir-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    let root = root.canonicalize().unwrap();
     let made = root.join("a/work");
     assert_eq!(work_dir(Some(&made), true).unwrap().path(), made);
     // a work directory under a parent other users may write (with no sticky bit) is refused, and kept when named

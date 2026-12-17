@@ -899,6 +899,27 @@ tidy_bs_run "$RUNX" '2020-09-01 00:00:00' 0300000000000000
 check "help tidy-cargo" 0 'keeps the current build' -- "$M" help tidy-cargo
 check "tidy-cargo args" 1 'takes no arguments' -- "$M" tidy-cargo extra
 
+# The agents' build slots: those with this runtime's label go, and one in use stays.
+mkdir -p "$FIX/engines/bin"
+cat >"$FIX/engines/bin/podman" <<'SH'
+#!/bin/sh
+echo "$@" >>"$ENGINE_LOG"
+case "$1 $2" in
+    "volume ls") printf 'moqui-agent-build-1\nmoqui-agent-build-2\n' ;;
+    "volume rm") [ "$3" != moqui-agent-build-2 ] ;;
+esac
+SH
+printf '#!/bin/sh\n' >"$FIX/engines/bin/docker"
+chmod +x "$FIX/engines/bin/podman" "$FIX/engines/bin/docker"
+mv "$R/target" "$R/target-kept"
+ENGINE_LOG=$FIX/engines/log PATH="$FIX/engines/bin:$PATH" "$M" tidy-cargo >"$FIX/engines/out" 2>&1
+mv "$R/target-kept" "$R/target"
+slots_key=$(cd "$R/runtime" && printf '%s' "$(pwd -P)" | sha256sum | cut -c1-16)
+check "tidy-cargo lists the build slots of its own runtime" 0 "--filter label=moqui.devaide.builds --filter label=moqui.devaide.runtime=$slots_key" \
+    -- cat "$FIX/engines/log"
+check "tidy-cargo empties the build slots" 0 "emptied the agents' build slots on podman .1." -- cat "$FIX/engines/out"
+check "tidy-cargo keeps a build slot in use" 0 'kept moqui-agent-build-2 on podman' -- cat "$FIX/engines/out"
+
 if have flock; then
     touch "$R/target/debug/.cargo-lock"
     flock "$R/target/debug/.cargo-lock" sleep 60 &

@@ -31,29 +31,63 @@ use crate::approval::{
     new_id, suspended, ApprovalStatus, ApprovalView, Channel, DecideError, Decider, Grant, APPROVAL,
 };
 use crate::run::context::TurnContext;
-use crate::run::{self, held, in_tx, quietly, Hold, RUN, TOOL_CALL};
+use crate::run::{self, held, in_tx, quietly, Hold, CONVERSATION, RUN, TOOL_CALL};
 use crate::{millis_of, text_of};
 
 /// Why a conversation was put back in Manual: how many denials, and whether they came one after another.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Stop {
     pub denials: u32,
     pub in_row: bool,
+    /// The conversation put back: the manager's for a worker's denial.
+    pub counted: String,
 }
 
-/// The rows of the conversation the classifier judged, newest first: a rule in code (a key that only moves, an act that
-/// always asks) is no answer of it, and breaks no row of denials.
-fn judged(facade: &EntityFacade, conversation_id: &str) -> Result<Vec<EntityValue>, Error> {
-    let runs: Vec<Value> = facade
+/// The conversation whose denials those of `conversation_id` are counted with: its manager's for a worker's, else itself.
+fn counted_in(facade: &EntityFacade, conversation_id: &str) -> Result<String, Error> {
+    let manager = match run::model::manager_of(facade, conversation_id)? {
+        Some(run_id) => run::load_run(facade, &run_id)?,
+        None => None,
+    };
+    Ok(manager.map_or_else(|| conversation_id.to_string(), |run| run.conversation_id))
+}
+
+fn runs_where(facade: &EntityFacade, field: &str, ids: Vec<Value>) -> Result<Vec<Value>, Error> {
+    if ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    Ok(facade
         .find(RUN)?
-        .eq("conversationId", Value::string(conversation_id))
+        .condition(Condition::is_in(field, ids))
         .disable_authz()
         .list()?
         .values()
         .iter()
         .filter_map(|row| text_of(row, "agentRunId"))
         .map(Value::string)
-        .collect();
+        .collect())
+}
+
+/// The rows of the conversation and of its workers' the classifier judged, newest first: a rule in code (a key that only
+/// moves, an act that always asks) is no answer of it, and breaks no row of denials.
+fn judged(facade: &EntityFacade, conversation_id: &str) -> Result<Vec<EntityValue>, Error> {
+    let mut runs = runs_where(facade, "conversationId", vec![Value::string(conversation_id)])?;
+    // by the conversations its runs made, so a user's own turn in a worker's counts too
+    let made: Vec<Value> = if runs.is_empty() {
+        Vec::new()
+    } else {
+        facade
+            .find(CONVERSATION)?
+            .condition(Condition::is_in("parentRunId", runs.clone()))
+            .disable_authz()
+            .list()?
+            .values()
+            .iter()
+            .filter_map(|row| text_of(row, "conversationId"))
+            .map(Value::string)
+            .collect()
+    };
+    runs.extend(runs_where(facade, "conversationId", made)?);
     Ok(facade
         .find(APPROVAL)?
         .condition(Condition::is_in("agentRunId", runs))
@@ -66,7 +100,9 @@ fn judged(facade: &EntityFacade, conversation_id: &str) -> Result<Vec<EntityValu
 }
 
 /// After a denial whose row is written, in its transaction: the conversation goes back to Manual when that was the last
-/// it may have, in a row or in all, counted from the time it last was put back.
+/// it may have, in a row or in all, counted from the time it last was put back. A manager's conversation and its workers'
+/// have one count, and the stop of any of them is the manager's, whose workers are never in a wider mode than it
+/// ([`mode::of_run`]).
 pub(crate) fn after_denial(
     facade: &EntityFacade,
     conversation_id: &str,
@@ -81,7 +117,15 @@ pub(crate) fn after_denial(
                 .and_then(|result| serde_json::from_str::<Json>(&result).ok())
                 .is_some_and(|result| result[STOPPED].is_u64())
     };
-    let rows = judged(facade, conversation_id)?;
+    let counted = counted_in(facade, conversation_id)?;
+    // held to the end of the transaction, so of two denials at once the later sees the first
+    facade
+        .find(CONVERSATION)?
+        .eq("conversationId", Value::string(&counted))
+        .for_update(true)
+        .disable_authz()
+        .one()?;
+    let rows = judged(facade, &counted)?;
     let since: Vec<&EntityValue> = rows.iter().take_while(|row| !stopped(row)).collect();
     let count = |many: usize| u32::try_from(many).unwrap_or(u32::MAX);
     let in_row = count(since.iter().take_while(|row| denied(row)).count());
@@ -90,17 +134,22 @@ pub(crate) fn after_denial(
         Stop {
             denials: in_row,
             in_row: true,
+            ..Stop::default()
         }
     } else if most > 0 && all >= most {
         Stop {
             denials: all,
             in_row: false,
+            ..Stop::default()
         }
     } else {
         return Ok(None);
     };
-    mode::choose(facade, conversation_id, Mode::Manual)?;
-    Ok(Some(stop))
+    mode::choose(facade, &counted, Mode::Manual)?;
+    if counted != conversation_id {
+        mode::choose(facade, conversation_id, Mode::Manual)?;
+    }
+    Ok(Some(Stop { counted, ..stop }))
 }
 
 /// In the result of the denial that ended the mode: after how many.

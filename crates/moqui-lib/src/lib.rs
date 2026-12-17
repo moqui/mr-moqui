@@ -73,6 +73,7 @@ pub mod test_budget;
 #[cfg(feature = "pin")]
 pub mod tls_pin;
 pub mod vfs;
+pub mod visible;
 pub mod write_root;
 pub mod xml_edit;
 

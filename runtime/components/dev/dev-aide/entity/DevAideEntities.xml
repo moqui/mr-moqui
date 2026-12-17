@@ -43,6 +43,8 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="userId" type="id"/>
         <field name="conversationId" type="id"/>
         <field name="treeHash" type="text-medium"/>
+        <field name="moquiOf" type="text-short"><description>Whose moqui ran them: server, or agent for one that the agent's
+            commands built for that tree and could change, which is evidence of nothing</description></field>
         <field name="componentName" type="text-medium"/>
         <field name="specNames" type="text-long"><description>Comma separated</description></field>
         <field name="featureText" type="text-medium"><description>Only the features whose name contains this ran</description></field>

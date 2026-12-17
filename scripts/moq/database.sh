@@ -135,7 +135,36 @@ clean_all_extra_paths() {
 
 task_tidy_cargo() {
     [ $# -eq 0 ] || die "tidy-cargo takes no arguments"
+    tidy_build_slots
     tidy_cargo
+}
+
+# Empty the build slots of agents: the named volumes the Dev AIDE gives their builds as target/ (docs/tools/Dev-AIDE.md), of
+# this checkout's runtime alone, by the labels the server put on them (dev-aide's src/container_run/slots.rs). An engine does not
+# remove one that a container has.
+tidy_build_slots() {
+    local runtime key engine volume count
+    runtime=$(cd "$RUNTIME_DIR" 2>/dev/null && pwd -P) || return 0
+    if command -v sha256sum >/dev/null 2>&1; then
+        key=$(printf '%s' "$runtime" | sha256sum)
+    else
+        key=$(printf '%s' "$runtime" | shasum -a 256)
+    fi
+    key=$(printf '%.16s' "$key")
+    for engine in podman docker; do
+        command -v "$engine" >/dev/null 2>&1 || continue
+        count=0
+        while IFS= read -r volume; do
+            [ -n "$volume" ] || continue
+            if "$engine" volume rm "$volume" >/dev/null 2>&1 </dev/null; then
+                count=$((count + 1))
+            else
+                warn "tidy-cargo: kept $volume on $engine, which a build has now"
+            fi
+        done < <("$engine" volume ls -q --filter label=moqui.devaide.builds \
+            --filter "label=moqui.devaide.runtime=$key" 2>/dev/null </dev/null)
+        [ "$count" -eq 0 ] || info "tidy-cargo: emptied the agents' build slots on $engine ($count)"
+    done
 }
 
 # Drop old cargo artifacts under target/ and keep the current build.
@@ -1146,6 +1175,9 @@ build does not use. Cargo 1.100 and later do not read the earlier layout (.finge
 it goes once a profile has been built in the new one. A build script's run fingerprint does not
 record the profile or the features, so each run that a kept library names stays, along with its
 output under build/.
+
+It also empties the build slots of Dev Assist (the volumes its builds have as target/, on Podman
+and on Docker) of this checkout's runtime; one in use stays.
 
 It does not remove a package's binary (target/<profile>/moqui) or target/moqui-app. A cargo build
 that is running is left alone. load-save does not run this.

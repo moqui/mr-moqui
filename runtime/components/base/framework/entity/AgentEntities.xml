@@ -73,7 +73,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="requireSkill" type="text-medium"/>
         <field name="canvasDialects" type="text-medium"/>
         <field name="constitutionDomains" type="text-medium"/>
-        <!-- the agents this one may call as workers, agentIds comma separated (the tools agent__<id>; plans/archive/LLM-A2A-Assist2.md AS30) -->
+        <!-- the agents this one may give tasks to as workers, agentIds comma separated (delegate_task; docs/ai/Assist.md "Workers") -->
         <field name="allowedWorkers" type="text-medium"/>
         <field name="exposeA2a" type="text-indicator"/>
         <field name="exposeMcp" type="text-indicator"/>
@@ -216,6 +216,8 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="screenStateJson" type="text-very-long"/>
         <field name="screenToolsJson" type="text-long"><description>The pages whose tools its agent was told of, the last
             told last (path, parameters, tools): a call of a screen's tool is of the page it was offered on</description></field>
+        <field name="pageStateJson" type="text-long"><description>What its user's page showed when their tab last told (path,
+            shown: the values by name of the page's m-screen-context), for the tools of that page</description></field>
         <field name="recordEntityName" type="text-medium"/>
         <field name="recordId" type="text-medium"/>
         <!-- a worker's conversation: the manager run that started it (AS30); the user's history leaves it out -->
@@ -223,6 +225,9 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="localOnly" type="text-indicator"><description>Y: a run that keeps to local models put its words here (a
             conversation its tool started or wrote in), so its runs keep to them too, whatever its agent does
             (crates/moqui-llm/src/run/model.rs)</description></field>
+        <field name="sentToEndpoint" type="text-medium"><description>The endpoint, with a digest of its address, that its user sent
+            a local worker's answer to, which its history has: its runs keep to that one and to local ones
+            (crates/moqui-llm/src/run/wall.rs)</description></field>
         <!-- the Constitution domains its prefix carries, set at its start: its agent's and its screen's (AS31) -->
         <field name="constitutionDomains" type="text-medium"/>
         <field name="clientId" type="id"/>
@@ -353,6 +358,79 @@ along with this software (see the LICENSE.md file). If not, see
         <index name="AGENT_RUN_REQUEST" unique="true"><index-field name="userId"/><index-field name="clientRequestId"/></index>
     </entity>
 
+    <entity entity-name="AgentDelegatedTask" package="moqui.agent" use="transactional" cache="never">
+        <description>A task an agent's run (the manager's) gave a worker agent with delegate_task, which works on it in a run
+            and a conversation of its own (childRunId, childConversationId) while the manager goes on. Every change of a row
+            is made under the lock of the manager's run. The first end wins: it sets statusId, terminalCause and what the
+            worker left (resultSummary), and what comes after changes none of them. deliveryStatusId says whether the
+            manager's model has read it. The share of the manager's budget is set aside while settledDate is empty
+            (crates/moqui-llm/src/run/tasks.rs).</description>
+        <field name="taskId" type="id" is-pk="true"/>
+        <field name="parentConversationId" type="id"/>
+        <field name="parentRunId" type="id"/>
+        <field name="parentToolCallId" type="id"><description>The delegate_task call that started it, by which a call made
+            again finds its task</description></field>
+        <field name="childConversationId" type="id"/>
+        <field name="childRunId" type="id"><description>Its run now, or its last: a message after its end starts another
+            (turnSeq)</description></field>
+        <field name="turnSeq" type="number-integer"/>
+        <field name="agentId" type="id"/>
+        <field name="userId" type="id"/>
+        <field name="title" type="text-long"/>
+        <field name="task" type="text-very-long"/>
+        <field name="mode" type="text-short"><description>async, or wait: the manager paused on the call until its
+            end</description></field>
+        <field name="statusId" type="id"/>
+        <field name="terminalCause" type="text-short"><description>What ended it first: answered, failed, stopped (its user
+            did), canceled (the manager did) or manager-ended</description></field>
+        <field name="deliveryStatusId" type="id"/>
+        <field name="resultSummary" type="text-very-long" ai-opt-out="true"><description>What the worker left, whole: its last answer, or why it
+            failed. Its user reads it here when it is theirs to send</description></field>
+        <field name="hiddenCount" type="number-integer"><description>The characters taken out of resultSummary because nobody
+            sees them, 0 for none</description></field>
+        <field name="resultImagesJson" type="text-very-long" ai-opt-out="true"><description>The pictures its answer names</description></field>
+        <field name="askedDate" type="date-time"><description>When the result was put to its user, who decides what of it goes
+            on; none when nobody was asked</description></field>
+        <field name="remindedDate" type="date-time"><description>When its user was reminded of that decision</description></field>
+        <field name="sentAs" type="text-short"><description>How its user let it go on: send, edit (sentText is what they made
+            of it) or done (that it is done, and no more); none when nobody was asked</description></field>
+        <field name="sentText" type="text-very-long" ai-opt-out="true"/>
+        <field name="sentToEndpoint" type="text-medium"><description>The endpoint, with a digest of its address, and the model the
+            user sent it to: it goes to no other elsewhere. With the result at its user again, where they sent it
+            before</description></field>
+        <field name="sentToModel" type="text-medium"/>
+        <field name="decisionUserId" type="id"/>
+        <field name="decisionDate" type="date-time"/>
+        <field name="decisionChannel" type="text-short"><description>Where its user decided, or time: they did not, and the
+            time for it ran out (sentAs is done then)</description></field>
+        <field name="shareTokens" type="number-integer"><description>The share of its manager's tokens set aside for this turn;
+            none when the manager has no limit</description></field>
+        <field name="shareCost" type="currency-precise"/>
+        <field name="settledDate" type="date-time"><description>When what this turn spent was charged to its manager and the
+            rest of its share given back</description></field>
+        <field name="createdDate" type="date-time"/>
+        <field name="endedDate" type="date-time"/>
+        <relationship type="one-nofk" title="Parent" related="moqui.agent.AgentRun" short-alias="parentRun">
+            <key-map field-name="parentRunId" related="agentRunId"/></relationship>
+        <relationship type="one-nofk" title="Child" related="moqui.agent.AgentRun" short-alias="childRun">
+            <key-map field-name="childRunId" related="agentRunId"/></relationship>
+        <relationship type="one-nofk" title="Parent" related="moqui.agent.AgentConversation" short-alias="parentConversation">
+            <key-map field-name="parentConversationId" related="conversationId"/></relationship>
+        <relationship type="one-nofk" title="Child" related="moqui.agent.AgentConversation" short-alias="childConversation">
+            <key-map field-name="childConversationId" related="conversationId"/></relationship>
+        <relationship type="one-nofk" related="moqui.agent.AgentDefinition" short-alias="agent"/>
+        <relationship type="one-nofk" related="moqui.security.UserAccount" short-alias="user"/>
+        <relationship type="one" related="moqui.basic.StatusItem" short-alias="status"/>
+        <relationship type="one" title="Delivery" related="moqui.basic.StatusItem" short-alias="deliveryStatus">
+            <key-map field-name="deliveryStatusId" related="statusId"/></relationship>
+        <index name="AGENT_TASK_RUN"><index-field name="parentRunId"/></index>
+        <index name="AGENT_TASK_ASKED"><index-field name="deliveryStatusId"/><index-field name="askedDate"/></index>
+        <index name="AGENT_TASK_CONV"><index-field name="parentConversationId"/><index-field name="createdDate"/></index>
+        <index name="AGENT_TASK_CALL" unique="true"><index-field name="parentToolCallId"/></index>
+        <index name="AGENT_TASK_CHILD"><index-field name="childRunId"/></index>
+        <index name="AGENT_TASK_CHCONV"><index-field name="childConversationId"/></index>
+    </entity>
+
     <entity entity-name="AgentRunStep" package="moqui.agent" use="transactional" cache="never">
         <description>One step of a run: one model call (callId, the last attempt) and the tool calls it asked for.</description>
         <field name="agentRunId" type="id" is-pk="true"/>
@@ -391,7 +469,9 @@ along with this software (see the LICENSE.md file). If not, see
 
     <entity entity-name="AgentInput" package="moqui.agent" use="transactional" cache="never">
         <description>Input for a run that arrived while it worked or paused: a message folded in at the next step (steering),
-            an answer to its question, a decision, or a remote agent's reply. consumedDate is set when the run takes it.</description>
+            an answer to its question, a decision, a remote agent's reply, or news of a task it gave a worker (its end, or
+            what its user sent of it), which names the task and never holds what the worker said. consumedDate is set when the
+            run takes it.</description>
         <field name="inputId" type="id" is-pk="true"/>
         <field name="agentRunId" type="id"/>
         <field name="inputKindEnumId" type="id"/>

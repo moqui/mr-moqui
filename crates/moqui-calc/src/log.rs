@@ -46,6 +46,9 @@ pub const EDIT: &str = "edit";
 pub const UNDO: &str = "undo";
 /// An undone edit applied again (`target`: the undo).
 pub const REDO: &str = "redo";
+/// One edit of an agent set back on its own (`target`), by the steps in `ops`, which each room applies as they are
+/// ([`crate::room::Room::steps_back`]).
+pub const TAKE_BACK: &str = "takeBack";
 /// The saved version again: each room is opened anew.
 pub const REVERT: &str = "revert";
 
@@ -56,7 +59,7 @@ pub struct LogRow {
     pub user_id: String,
     pub kind: String,
     pub ops: Vec<Json>,
-    /// What an undo takes back, or the undo a redo takes back.
+    /// What an undo or a taking back takes back, or the undo a redo takes back.
     pub target: Option<i64>,
     /// The undo or redo that took this row back.
     pub undone: Option<i64>,

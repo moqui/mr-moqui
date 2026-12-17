@@ -1161,6 +1161,10 @@ fn get_ai_task(parameters: &Parameters, facade: &EntityFacade) -> Out {
         add_error(format!("there is no AI task {task_id}"));
         return Ok(BTreeMap::new());
     };
+    if text_of(&row, "conversationId").is_some_and(|id| run::wall::closed(facade, &id)) {
+        add_error(crate::services::CLOSED);
+        return Ok(BTreeMap::new());
+    }
     let state = text_of(&row, "statusId").and_then(|status| RunState::from_status_id(&status));
     let result = text_of(&row, "resultJson").and_then(|text| serde_json::from_str::<Json>(&text).ok());
     Ok(out([

@@ -122,6 +122,7 @@ fn a_followed_run_is_held_to_its_time_and_its_folder() {
     let hour = Duration::from_secs(3600);
     let id = start("follow-1");
     let bounds = Bounds {
+        target: None,
         timeout: Duration::from_millis(1),
         writes: None,
     };
@@ -131,6 +132,7 @@ fn a_followed_run_is_held_to_its_time_and_its_folder() {
     let id = start("follow-2");
     std::fs::write(scratch.0.join("big"), "x".repeat(50_000)).unwrap();
     let bounds = Bounds {
+        target: None,
         timeout: hour,
         writes: Some(Writes {
             folder: &scratch.0,
@@ -144,6 +146,7 @@ fn a_followed_run_is_held_to_its_time_and_its_folder() {
     assert_eq!(host.inspect(&id).unwrap().unwrap().status, "exited");
     let id = start("follow-3");
     let bounds = Bounds {
+        target: None,
         timeout: hour,
         writes: None,
     };
@@ -156,6 +159,7 @@ fn a_followed_run_is_held_to_its_time_and_its_folder() {
     let soon = || began.elapsed() > Duration::from_millis(400);
     assert_eq!(follow(&host, &id, "follow-slow", &bounds, &soon), End::Cancelled);
     let short = Bounds {
+        target: None,
         timeout: Duration::from_millis(400),
         writes: None,
     };
@@ -276,6 +280,52 @@ fn a_run_is_found_on_the_engine_that_has_it() {
     assert!(find_container(both(), "not-there").unwrap().is_none());
 }
 
+/// A disk is full for a run when it has few files left, whatever it has in bytes; and a slot has too many by how many its disk
+/// lost while it was built in, with those of the builds before.
+#[test]
+fn files_run_out_as_bytes_do() {
+    assert!(super::few_files(499_999, 60_000_000) && !super::few_files(500_000, 60_000_000));
+    assert!(super::few_files(99_999, 1_000_000) && !super::few_files(100_000, 1_000_000));
+    let scratch = crate::container_run::tree::tests::Scratch::new("files");
+    let target = |files, lost: u64| super::Target {
+        volume: "v".into(),
+        most: 1,
+        disk: Some(scratch.0.clone()),
+        files,
+        free_files: super::free_files(&scratch.0).map(|free| free + lost),
+    };
+    if super::free_files(&scratch.0).is_none() {
+        return;
+    }
+    assert!(!target(0, 100_000).has_too_many());
+    assert!(target(0, super::TARGET_FILES + 100_000).has_too_many());
+    assert!(target(super::TARGET_FILES, 100_000).has_too_many());
+    let engine = FakeEngine::docker();
+    let id = start_local(
+        &engine.host(),
+        &run("many", &scratch.0, "EX_ANN", None),
+        &Hardening::default(),
+        &|| false,
+    );
+    let target = target(0, super::TARGET_FILES + 100_000);
+    let bounds = Bounds {
+        target: Some(&target),
+        timeout: Duration::from_secs(30),
+        writes: Some(Writes {
+            folder: &scratch.0,
+            most: 1,
+        }),
+    };
+    let end = super::watch(
+        &std::sync::Arc::new(engine.host()),
+        &id.unwrap(),
+        &bounds,
+        &|| false,
+        None,
+    );
+    assert_eq!(end, End::NoRoom(NoRoom::Target));
+}
+
 /// What a run writes where no walk meets it counts, and what cannot be measured, or not in time, is no small size.
 #[test]
 fn a_run_that_hides_what_it_writes_is_measured_or_stopped() {
@@ -315,10 +365,14 @@ fn a_run_that_hides_what_it_writes_is_measured_or_stopped() {
         assert!(files.get(&inode).is_some_and(|bytes| *bytes >= 3 << 20), "{files:?}");
     }
     // a measurement that does not come back ends the run too
-    let learned = super::Learned::default();
+    let learned = super::Learned::new(super::MEASURING);
     assert_eq!(learned.room(), Ok(()));
     *lock(&learned.measuring) = Instant::now().checked_sub(Duration::from_secs(10));
     assert_eq!(learned.room(), Err(NoRoom::Unmeasured));
+    // a build makes the machine slow by itself, and has longer
+    let build = super::Learned::new(super::MEASURING_BUILD);
+    *lock(&build.measuring) = *lock(&learned.measuring);
+    assert_eq!(build.room(), Ok(()));
 }
 
 /// A folder whose container was not seen to end is left: by the run that drops it, and by a sweep until the engine it is on

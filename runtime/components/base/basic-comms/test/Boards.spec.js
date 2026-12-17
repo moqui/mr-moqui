@@ -172,8 +172,14 @@ feature("a board's tools draw on it, tell it in words and take a call back, unde
         const offered = agentTools(page)
         const preview = agentTool(page, "board_draw", flow, {preview: true})
         const linked = agentTool(page, "board_draw", {items: [{text: "Help", link: "https://example.com/help"}]}, {preview: true})
+        // what the card says is more than its words: nothing of an ordinary call; a text that is cut, and Mermaid's source
+        const untold = (name, p) => agentTool(page, name, p, {untold: true}).join()
+        const styled = {items: [{id: "a", text: "Ship", shape: "ellipse", color: "green", x: 10, y: 20, width: 120, height: 60}], links: [{from: "a", to: "a", text: "again", dashed: true}], direction: "down"}
+        const more = [untold("board_draw", flow), untold("board_draw", styled), untold("board_create", {pageName: "Second sketch"}),
+            untold("board_draw", {items: [{text: "Long ".repeat(20)}]}), untold("board_draw", {frame: "Flow", mermaid: {source: "flowchart LR; A-->B", shapes: [{type: "rectangle", id: "A", x: 0, y: 0, width: 100, height: 40}]}})]
         const before = agentTool(page, "board_read", {})
         const drawn = agentTool(page, "board_draw", flow, {inverse: true})
+        more.push(untold("board_change", {changes: [{id: "ok", delete: true}, {id: "ask", text: "They ask", dx: 10, width: 200, color: "red"}]}), untold("board_change", {changes: [{id: "ask", text: "Long ".repeat(20)}]}))
         const changed = agentTool(page, "board_change", {changes: [{id: "ok", delete: true}, {id: "ask", text: "They ask"}]}, {inverse: true})
         const after = agentTool(page, "board_read", {frame: "Returns"})
         const back = agentTool(page, "board_change", {changes: [{id: "ok", delete: true}, {id: "ask", text: "They ask"}]}, {takeBack: changed.inverse})
@@ -187,12 +193,13 @@ feature("a board's tools draw on it, tell it in words and take a call back, unde
         const other = boardCall("org.moqui.resource.CollabServices.get#CollabBoard", {documentKey: "WikiPage:" + wikiPageId}).error
         const otherReaders = boardCall("org.moqui.resource.WikiServices.get#WikiPageReaders", {documentId: wikiPageId}).error
         ec.user.internalLoginUser("john.doe")
-        return {offered, preview, linked, before, drawn, changed, after, back, again, bad, told, made, other, otherReaders}
+        return {more, offered, preview, linked, before, drawn, changed, after, back, again, bad, told, made, other, otherReaders}
     },
     then(r) {
         r.offered.tools.map(t => t.name).join() === "board_read,board_draw,board_change,board_create" && r.offered.size <= 4000
-        r.preview === 'Draws 2 shapes ("Customer asks", "In time?") and 1 arrow in the new frame "Returns".'
-        r.linked.endsWith("\nWith a link to https://example.com/help")
+        r.preview === 'Draws 2 shapes: "Customer asks", "In time?" (diamond).\nDraws 1 arrow: "Customer asks" to "In time?".\nIn the new frame "Returns".'
+        r.linked.startsWith('Draws 1 shape: "Help" (with a link to https://example.com/help).')
+        r.more.join(" | ") === " |  |  | items | mermaid |  | changes"
         r.before === "The board is empty."
         r.drawn.value.shapes.join() === "ask,ok" && r.drawn.value.frame === "returns" && !r.drawn.value.overlaps
         r.changed.value.alsoDeleted.join() === "ask-to-ok"

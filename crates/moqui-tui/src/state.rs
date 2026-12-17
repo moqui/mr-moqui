@@ -342,6 +342,8 @@ pub enum ConfirmKind {
     /// An Assist approval: its summary and "Field: current → proposed" lines; Approve, Edit in screen (when offered)
     /// or Reject.
     Approval(AssistApproval),
+    /// The answer of a worker, whole, and what its manager gets of it ([`crate::assist::workers::CHOICES`]).
+    Answer(crate::assist::workers::Answer),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -351,6 +353,8 @@ pub struct AssistApproval {
     pub can_edit: bool,
     /// A plan's choices ([`crate::assist::plan::choices`]), in place of the usual ones.
     pub plan: Option<&'static [&'static str]>,
+    /// What the choice Details adds to the lines.
+    pub details: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -389,8 +393,13 @@ impl Confirm {
             ConfirmKind::Leave => &["Stay", "Discard", "Save"],
             ConfirmKind::Ask(_) => &["No", "Yes"],
             ConfirmKind::Approval(card) if card.plan.is_some() => card.plan.unwrap_or_default(),
-            ConfirmKind::Approval(card) if card.can_edit => &["Approve", "Edit in screen", "Reject"],
-            ConfirmKind::Approval(_) => &["Approve", "Reject"],
+            ConfirmKind::Approval(card) => match (card.can_edit, card.details.is_empty()) {
+                (true, true) => &["Approve", "Edit in screen", "Reject"],
+                (true, false) => &["Approve", "Edit in screen", "Reject", "Details"],
+                (false, true) => &["Approve", "Reject"],
+                (false, false) => &["Approve", "Reject", "Details"],
+            },
+            ConfirmKind::Answer(_) => crate::assist::workers::CHOICES,
         }
     }
 

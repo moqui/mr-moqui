@@ -76,7 +76,7 @@ pub struct AgentDef {
     /// The kinds of work it does (`constitutionDomains`, such as `dev`): its prompt gets the Constitution's
     /// application notes for them. Empty is none.
     pub constitution_domains: Vec<String>,
-    /// The agents it may call as workers (`allowedWorkers`, the tools `agent__<id>`; plans/archive/LLM-A2A-Assist2.md AS30).
+    /// The agents it may give tasks to as workers (`allowedWorkers`, [`crate::tools::tasks`]).
     pub allowed_workers: Vec<String>,
     /// The modes it has besides Manual (`modes`), which the user chooses among ([`crate::approval::mode::offered`]).
     pub modes: Vec<crate::approval::mode::Mode>,
@@ -225,6 +225,16 @@ pub struct Budget {
     /// Tokens and cost a tool spent on its own (a delegate's model calls), which the run adds to its totals.
     pub tool_tokens: u64,
     pub tool_cost: Decimal,
+    /// Tokens and cost of the calls made beside the step's own, which are not among its `tokens` and `cost` yet.
+    pub side_tokens: u64,
+    pub side_cost: Decimal,
+    /// Tokens and cost set aside for the run's tasks ([`super::tasks`]): not spent by it, and not its to spend.
+    pub aside_tokens: u64,
+    pub aside_cost: Decimal,
+    /// No model call may use more than is left: a worker's run, whose caps are a share of its manager's, and a manager's
+    /// while its tasks are open, so all together stay within the manager's caps. Any other run is held to its caps
+    /// between its steps.
+    pub bounded: bool,
     /// The tool calls an interactive run on a standard model may make before it asks to go on, when it has no tool-call
     /// cap of its own: its step cap, so one limit (the user's turns) bounds both.
     pub turn_tool_calls: Option<u32>,
@@ -264,10 +274,13 @@ impl Budget {
         {
             return Some(Exhausted::ToolCalls);
         }
-        if caps.max_tokens.is_some_and(|max| self.tokens >= max) {
+        if caps
+            .max_tokens
+            .is_some_and(|max| self.tokens.saturating_add(self.aside_tokens) >= max)
+        {
             return Some(Exhausted::Tokens);
         }
-        if caps.max_cost.is_some_and(|max| self.cost >= max) {
+        if caps.max_cost.is_some_and(|max| self.cost + self.aside_cost >= max) {
             return Some(Exhausted::Cost);
         }
         if caps
@@ -277,6 +290,30 @@ impl Budget {
             return Some(Exhausted::Time);
         }
         None
+    }
+
+    /// What the next model call may use at most, when the run is held to what is left ([`Self::bounded`]) and has caps.
+    pub fn room(&self) -> Option<crate::provider::Room> {
+        let caps = &self.caps;
+        let tokens = self.tokens.saturating_add(self.side_tokens);
+        let cost = self.cost + self.side_cost + self.aside_cost;
+        let room = crate::provider::Room {
+            tokens: caps
+                .max_tokens
+                .map(|max| max.saturating_sub(tokens.saturating_add(self.aside_tokens))),
+            cost: caps.max_cost.map(|max| (max - cost).max(Decimal::ZERO)),
+        };
+        Some(room).filter(|room| self.bounded && *room != crate::provider::Room::default())
+    }
+
+    /// Whether the run would not be at a cap but for what is set aside for its tasks, which comes back as they end.
+    pub fn only_aside(&self) -> bool {
+        let own = Self {
+            aside_tokens: 0,
+            aside_cost: Decimal::ZERO,
+            ..self.clone()
+        };
+        self.exhausted().is_some() && own.exhausted().is_none()
     }
 
     /// Whether one more tool call fits the run's cap.

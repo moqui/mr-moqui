@@ -75,7 +75,7 @@ pub(super) fn pause_code(kind: PauseKind) -> &'static str {
     }
 }
 
-fn surface_code(row: &EntityValue) -> Json {
+pub(super) fn surface_code(row: &EntityValue) -> Json {
     text_of(row, "surfaceEnumId")
         .and_then(|surface| Surface::parse(&surface))
         .map_or(Json::Null, |surface| json!(surface.as_str()))
@@ -946,6 +946,8 @@ pub(super) fn conversation(caller: &Caller, params: &Params) -> Answer {
             "summarizeNext": text_of(&row, "summarizeNext").as_deref() == Some("Y"),
             "mode": super::mode::now(caller, &row)?,
             "modes": super::mode::of_conversation(caller, &row),
+            // a worker's: where its user came from, as it is shown to be read
+            "openedFrom": super::workers::opened_from(caller, &row)?,
         },
         "activeRun": active,
         "runs": runs,
@@ -959,6 +961,8 @@ pub(super) fn conversation(caller: &Caller, params: &Params) -> Answer {
         },
         "canvas": super::canvas::conversation_canvas(caller, &conversation_id),
         "plan": crate::tools::plan::of_conversation(facade, &conversation_id),
+        // the tasks its runs gave to workers
+        "tasks": super::workers::cards(caller, &conversation_id, admin)?,
         "openPlans": crate::tools::plan::open_of_conversation(facade, &conversation_id),
         "context": context_meter(caller, &run_ids, text_of(&row, "agentId").as_deref()),
         "memory": memory_gate(caller, &conversation_id),
@@ -1176,6 +1180,7 @@ pub(super) fn tasks(caller: &Caller) -> Answer {
         item["surface"] = surface;
         waiting.push(item);
     }
+    waiting.extend(super::workers::waiting(caller)?);
     let run_items = |rows: &[&EntityValue]| -> Vec<Json> {
         rows.iter()
             .map(|row| {

@@ -132,6 +132,65 @@
         <default-response type="none"/>
     </transition>
 
+    <!-- what Assist does with a sheet (docs/ai/Assist.md "Sheets and data grids"), in the room the user has it open in; the
+        Grid's calc mode (Tools/Data/Grid.xml) takes the same tools in -->
+    <agent-skill><![CDATA[
+        Spreadsheets over the database, open with others. roomId and selectedRange in the state are the user's sheet and what they mean by "this".
+        Read before you edit. Sheets filled from the database are read only: write beside them, with formulas and not their results.
+        An edit is seen at once and is not saved: save when the user asks.
+    ]]></agent-skill>
+    <agent-tool name="sheet_read" title="Read the sheet" authz-action="view">
+        <description>What is typed in a range and what it comes to. With no range the sheets, the top of each and the charts.</description>
+        <in-parameters>
+            <parameter name="roomId"/>
+            <parameter name="documentId"><description>A saved one, when none is open</description></parameter>
+            <parameter name="range"><description>As Summary!A1:D20</description></parameter>
+        </in-parameters>
+        <actions><script>return ec.resource.script('component://tools/template/CalcTools.js').read(context)</script></actions>
+    </agent-tool>
+    <agent-tool name="sheet_edit" title="Edit the sheet" document="roomId" readers="moqui.tools.AssistToolServices.get#SheetReaders">
+        <description>All of it or nothing: first the sheet and rows, then cells, styles, charts. Answers what the cells come to.</description>
+        <in-parameters>
+            <parameter name="roomId" required="true"/>
+            <parameter name="seq" type="Long" required="true"><description>From the last read or edit</description></parameter>
+            <parameter name="addSheet"><description>Its name</description></parameter>
+            <parameter name="move" type="List"><parameter name="one" type="Map">
+                <parameter name="what"><description>insertRows, deleteRows, insertColumns, deleteColumns</description></parameter>
+                <parameter name="sheet"/><parameter name="at"><description>5 or C</description></parameter><parameter name="count" type="Integer"/>
+            </parameter></parameter>
+            <parameter name="cells" type="List"><description>Each a range and one of rows, formula, clear</description><parameter name="cell" type="Map">
+                <parameter name="range"/>
+                <parameter name="rows" type="List"><description>Lists of cells from the first cell of range</description></parameter>
+                <parameter name="formula"><description>For the first cell; fills the range</description></parameter>
+                <parameter name="clear" type="Boolean"/>
+            </parameter></parameter>
+            <parameter name="style" type="List"><parameter name="one" type="Map">
+                <parameter name="range"/><parameter name="bold" type="Boolean"/><parameter name="italic" type="Boolean"/><parameter name="underline" type="Boolean"/>
+                <parameter name="color"><description>#RRGGBB</description></parameter><parameter name="fill"/>
+                <parameter name="format"><description>#,##0.00</description></parameter><parameter name="align"/><parameter name="wrap" type="Boolean"/>
+            </parameter></parameter>
+            <parameter name="charts" type="List"><parameter name="chart" type="Map">
+                <parameter name="id"><description>To change one</description></parameter><parameter name="title"/>
+                <parameter name="type"><description>column, bar, line, area, pie</description></parameter>
+                <parameter name="categories"><description>A range</description></parameter>
+                <parameter name="series" type="List"><parameter name="one" type="Map"><parameter name="name"/><parameter name="range"/></parameter></parameter>
+                <parameter name="delete" type="Boolean"/>
+            </parameter></parameter>
+        </in-parameters>
+        <preview><script>return ec.resource.script('component://tools/template/CalcTools.js').previewEdit(context)</script></preview>
+        <take-back><script>return ec.resource.script('component://tools/template/CalcTools.js').takeBack(roomId, inverse)</script></take-back>
+        <actions><script>return ec.resource.script('component://tools/template/CalcTools.js').edit(context)</script></actions>
+    </agent-tool>
+    <agent-tool name="sheet_save" title="Save the sheet">
+        <description>The formulas and charts, as a new version; answers the roomId from then on.</description>
+        <in-parameters>
+            <parameter name="roomId" required="true"/>
+            <parameter name="title"/>
+        </in-parameters>
+        <preview><script>return ec.resource.script('component://tools/template/CalcTools.js').previewSave(context)</script></preview>
+        <actions><script>return ec.resource.script('component://tools/template/CalcTools.js').save(context)</script></actions>
+    </agent-tool>
+
     <widgets>
         <render-mode>
             <text type="qvue" location="component://tools/screen/Dashboards/CalcGrid.qvue" template="false"/>

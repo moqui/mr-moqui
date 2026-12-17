@@ -112,7 +112,7 @@ feature("the owner opens a recurring board after early arrivals and revocation e
         const asMember = () => {
             ec.user.internalLoginUser("board.early.reader")
             try {
-                return ec.resource.script("component://framework/service/org/moqui/resource/WikiBoardTools.js").previewDraw({wikiPageId, items:[{text:"From the call"}]})
+                return ec.resource.script("component://framework/service/org/moqui/resource/WikiBoardTools.js").previewDraw({wikiPageId, items:[{text:"From the call"}]}).words
             } catch (e) { return String(e.message) } finally { ec.user.internalLoginUser("john.doe") }
         }
         const toolInCall = asMember()

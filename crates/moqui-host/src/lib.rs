@@ -897,11 +897,16 @@ pub fn main() {
 /// The browser terminal's helper modes (plans/archive/Terminal-Fancy.md §7.2): when the first argument names one, run
 /// it and answer its exit status, else `None`. `term-exec` becomes the program of a host session on its pty, and
 /// answers only when it could not; `term-hold` is the holder of host sessions (`term::hold`), which outlives the
-/// server; `browser-worker` runs the presenter's browsers (plans/archive/Assist-Presenter.md §2.2). Every binary that
+/// server; `browser-worker` runs the presenter's browsers (plans/archive/Assist-Presenter.md §2.2); `calc-try` tries an
+/// agent's edit of a sheet, where it can be ended (`moqui_calc::apart`). Every binary that
 /// hosts a server calls this before anything else: [`main`], and the Desktop app's, whose node in process starts its
 /// own executable. It takes no conf and starts no runtime.
 pub fn terminal_helper(args: &[String]) -> Option<i32> {
+    #[cfg(feature = "xlsx")]
+    moqui_calc::apart::offer();
     match args.first().map(String::as_str) {
+        #[cfg(feature = "xlsx")]
+        Some(moqui_calc::apart::MODE) => Some(moqui_calc::apart::serve()),
         #[cfg(all(feature = "tui", feature = "devtools", unix))]
         Some("term-exec") => Some(term::exec::term_exec()),
         #[cfg(all(feature = "tui", feature = "devtools", unix))]

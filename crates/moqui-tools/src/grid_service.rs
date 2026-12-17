@@ -39,6 +39,7 @@ pub(crate) fn register(map: &mut BTreeMap<&'static str, RustServiceFn>) -> Resul
     rust_service!(map, export_data_grid)?;
     rust_service!(map, get_data_grid_lookup)?;
     rust_service!(map, save_data_grid_changes)?;
+    rust_service!(map, check_data_grid_changes)?;
     rust_service!(map, find_grid_views)?;
     rust_service!(map, store_grid_view)?;
     rust_service!(map, delete_grid_view)?;
@@ -310,6 +311,49 @@ fn save_data_grid_changes(parameters: &BTreeMap<String, Value>, facade: &EntityF
                         .created_keys
                         .into_iter()
                         .map(|key| Value::Map(key.into_iter().collect()))
+                        .collect(),
+                ),
+            );
+            Ok(out)
+        }
+        Err(refusal) => {
+            add_error(refusal.0);
+            none()
+        }
+    }
+}
+
+/// `check#DataGridChanges`: what a save of them would do, as [`grid::check`] tells it.
+fn check_data_grid_changes(parameters: &BTreeMap<String, Value>, facade: &EntityFacade) -> Out {
+    if !may_view_tools() {
+        return none();
+    }
+    let changes = grid::Changes::parse(parameters);
+    match grid::check(facade, &text(parameters, "entityName"), &changes) {
+        Ok(outcome) => {
+            let mut out = BTreeMap::new();
+            out.insert(
+                "refused".to_string(),
+                Value::List(outcome.refused.iter().map(grid::RefusedRow::to_value).collect()),
+            );
+            out.insert("rows".to_string(), Value::List(outcome.rows));
+            out.insert(
+                "rules".to_string(),
+                Value::List(outcome.rules.into_iter().map(Value::String).collect()),
+            );
+            out.insert("otherReferences".to_string(), Value::Bool(outcome.other_references));
+            out.insert(
+                "references".to_string(),
+                Value::List(
+                    outcome
+                        .references
+                        .into_iter()
+                        .map(|(entity_name, count)| {
+                            Value::Map(IndexMap::from_iter([
+                                ("entityName".to_string(), Value::String(entity_name)),
+                                ("count".to_string(), Value::I64(count)),
+                            ]))
+                        })
                         .collect(),
                 ),
             );

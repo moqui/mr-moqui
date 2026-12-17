@@ -175,6 +175,7 @@ impl DelegateTool {
         spec.title = remote.name.clone();
         spec.lazy = true;
         spec.may_pause = true;
+        spec.goes_out = true;
         Self(spec, remote)
     }
 
