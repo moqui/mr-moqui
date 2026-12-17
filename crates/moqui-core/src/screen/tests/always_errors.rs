@@ -430,3 +430,67 @@ fn a_refusal_added_after_a_clear_stands_when_an_error_was_held_before_the_path()
     assert!(!body.contains("SECRET"), "{body}");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// An error the screen's actions leave is shown in a warning box (html, qvt; an `error` node in tui). When each error is
+/// a validation error (a find field's date that does not read, `FindDates.reportInvalid`), the box stands above the
+/// widgets, which still render, so the user corrects the field in place; any other error replaces them. A guard's
+/// refusal still renders nothing of the screen (Big-Reviews1 4.7, Framework A2-2).
+#[test]
+fn a_validation_error_keeps_the_widgets_and_any_other_replaces_them() {
+    let context = ExecutionContextFactory::test_context();
+    let factory = context.factory();
+    let dir = fixture("validation");
+    let screen = |actions: &str| {
+        format!(
+            "<screen require-authentication=\"false\"><actions>{actions}</actions>\
+             <widgets><form-single name=\"FindForm\"><field name=\"thruDate\"><default-field>\
+             <text-line/></default-field></field></form-single><label text=\"WIDGETS-SHOWN\"/></widgets></screen>"
+        )
+    };
+    std::fs::write(
+        dir.join("Root/Invalid.xml"),
+        screen("<script>ec.message.addValidationError(null, 'thruDate', null, \"Thru: '&lt;b&gt;2026-13-01' is not a valid date\")</script>"),
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("Root/Faulty.xml"),
+        screen("<message error=\"true\">FAULT: the lookup failed</message>"),
+    )
+    .unwrap();
+    let standalone = [("lastStandalone", "true")];
+    for mode in ["html", "qvt"] {
+        let box_open = if mode == "html" {
+            "<div class=\"alert m-screen-errors\" data-type=\"warning\""
+        } else {
+            "<m-container-box type=\"warning\" class=\"m-screen-errors\""
+        };
+        let body = get(factory, &dir, "/Invalid", Some(mode), &standalone).body_text();
+        assert!(body.contains(box_open), "{mode}: {body}");
+        assert!(body.contains("is not a valid date"), "{mode}: {body}");
+        assert!(!body.contains("<b>2026"), "{mode}: the error text is encoded: {body}");
+        assert!(
+            body.contains("WIDGETS-SHOWN") && body.contains("thruDate"),
+            "{mode}: {body}"
+        );
+        assert!(body.find(box_open) < body.find("WIDGETS-SHOWN"), "{mode}: {body}");
+        let body = get(factory, &dir, "/Faulty", Some(mode), &standalone).body_text();
+        assert!(
+            body.contains(box_open) && body.contains("FAULT: the lookup failed"),
+            "{mode}: {body}"
+        );
+        assert!(!body.contains("WIDGETS-SHOWN"), "{mode}: {body}");
+        let body = get(factory, &dir, "/Guarded", Some(mode), &standalone).body_text();
+        assert!(body.contains("RECORD_UNAVAILABLE"), "{mode}: {body}");
+        assert!(!body.contains("SECRET"), "{mode}: {body}");
+    }
+    // tui: the error node first in the screen's array, then its widgets
+    let body = get(factory, &dir, "/Invalid", Some("tui"), &standalone).body_text();
+    let error = body.find("\"t\":\"error\"").unwrap_or_else(|| panic!("{body}"));
+    assert!(body.find("WIDGETS-SHOWN").is_some_and(|at| at > error), "{body}");
+    let body = get(factory, &dir, "/Faulty", Some("tui"), &standalone).body_text();
+    assert!(
+        body.contains("FAULT: the lookup failed") && !body.contains("WIDGETS-SHOWN"),
+        "{body}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}

@@ -215,7 +215,7 @@ fn render_def(state: &RenderState, runner: &dyn Runner, def: &Arc<ScreenDef>, is
     // A screen stopped before the render (a required parameter missing) runs no actions and shows why. A subscreen on
     // the path is skipped before it gets here (render_next_screen); this is the first screen rendered.
     if state.override_def.borrow().is_none() && state.stopped.borrow().contains(&def.location) {
-        let errors = ExecutionContext::with_current(|ec| ec.message().errors().join("\n")).unwrap_or_default();
+        let errors = ExecutionContext::with_current(|ec| ec.message().errors().to_vec()).unwrap_or_default();
         write_errors(state, &errors);
         return Ok(());
     }
@@ -577,20 +577,84 @@ fn render_single(
     let Some(unit) = runner.generate(&request)? else {
         return Ok(());
     };
-    let errors = ExecutionContext::with_current(|ec| ec.message().errors().join("\n")).unwrap_or_default();
+    let (errors, only_validation) = ExecutionContext::with_current(|ec| {
+        let messages = ec.message();
+        (messages.errors().to_vec(), messages.only_validation_errors())
+    })
+    .unwrap_or_default();
     if holds && !errors.is_empty() {
-        // Rendering widgets after an error in the actions would only add more errors.
+        // Validation errors alone (a find field's date that does not read) keep the widgets below their box, so the
+        // user corrects the field in place; the services after the error did not run, so the lists are empty. Any other
+        // error replaces the widgets: rendering them would only add more errors. A path screen a guard refused is stopped
+        // before its sections (render_def), and while one stands no section keeps its widgets.
+        if only_validation && state.stopped.borrow().is_empty() {
+            let start = web::output_body_len().unwrap_or(0);
+            if state.output_kind != OutputKind::Json {
+                write_errors(state, &errors);
+            }
+            runner.run(&unit)?;
+            if state.output_kind == OutputKind::Json {
+                prepend_json_error(start, &errors.join("\n"));
+            }
+            return Ok(());
+        }
         write_errors(state, &errors);
         return Ok(());
     }
     runner.run(&unit)
 }
 
-/// The errors written in place of a screen's or section's widgets.
-fn write_errors(state: &RenderState, errors: &str) {
-    if !errors.is_empty() {
-        write_error_text(state, errors);
+/// The errors written in place of a screen's or section's widgets, or above them: in html and qvt a warning box with a
+/// line for each, in a JSON render an `error` node, else the text. Each is written by [`write_error_text`], so the text,
+/// which may quote what the request sent, is encoded for the output.
+fn write_errors(state: &RenderState, errors: &[String]) {
+    if errors.is_empty() {
+        return;
     }
+    let (open, close) = match state.output_kind {
+        OutputKind::Html => (
+            "<div class=\"alert m-screen-errors\" data-type=\"warning\" role=\"alert\">",
+            "</div>\n",
+        ),
+        OutputKind::Vue => (
+            "<m-container-box type=\"warning\" class=\"m-screen-errors\" role=\"alert\"><m-box-body>",
+            "</m-box-body></m-container-box>\n",
+        ),
+        OutputKind::Json | OutputKind::Text => {
+            write_error_text(state, &errors.join("\n"));
+            return;
+        }
+    };
+    write(state, open);
+    for error in errors {
+        write(state, "<div>");
+        write_error_text(state, error);
+        write(state, "</div>");
+    }
+    write(state, close);
+}
+
+/// In a JSON render, the array a section wrote from `start` with an `error` node of `text` first, so the client shows
+/// the errors above the widgets they are about.
+fn prepend_json_error(start: usize, text: &str) {
+    let error = json_error_array(text);
+    let tail = web::with_body(|body| body.get(start..).map(<[u8]>::to_vec).unwrap_or_default());
+    let trimmed = tail.trim_ascii();
+    let inner = trimmed
+        .strip_prefix(b"[")
+        .and_then(|rest| rest.strip_suffix(b"]"))
+        .map(<[u8]>::trim_ascii);
+    let mut next = error.into_bytes();
+    if let Some(inner) = inner.filter(|inner| !inner.is_empty()) {
+        next.pop();
+        next.push(b',');
+        next.extend_from_slice(inner);
+        next.push(b']');
+    } else if inner.is_none() && !trimmed.is_empty() {
+        // not one array: the error is written before it, as the section wrote nothing a client could read anyway
+        next.extend_from_slice(&tail);
+    }
+    web::rewrite_tail(start, &next);
 }
 
 /// Whether `def` is the screen the request names, not one chosen as a default subscreen or included.

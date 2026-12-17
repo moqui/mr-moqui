@@ -339,6 +339,12 @@ impl MessageFacade {
         &self.validation_errors
     }
 
+    /// Whether errors are held and each is a validation error's (a field's value that does not read), so a screen
+    /// still shows its forms with them, as after a failed post.
+    pub fn only_validation_errors(&self) -> bool {
+        !self.errors.is_empty() && self.errors_text().len() == self.validation_errors.len()
+    }
+
     pub fn messages(&self) -> &[String] {
         &self.messages
     }
