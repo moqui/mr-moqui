@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- status-chip (Big-Reviews1 5.1) in every mode: among the widgets an md chip with an id, an icon, a tooltip and a class, a
+     chip of a fixed color, one whose condition is false; in a form-list a chip of each row's text and color, one row's text
+     with braces and markup and its color not a color name, one row with no text. -->
+<screen require-authentication="false">
+    <actions>
+        <set field="rowList" from="[{code: 'A', statusText: 'Approved', statusColor: 'positive'},
+                {code: 'B', statusText: 'On {{hold}} &amp; &lt;b&gt;', statusColor: 'warning&quot; onclick=&quot;x'},
+                {code: 'C', statusText: '', statusColor: 'info'}]"/>
+        <set field="showHidden" from="false"/>
+    </actions>
+    <widgets>
+        <status-chip id="Headline" text="Released" color="primary" icon="sym_o_rocket_launch" tooltip="Since Monday" size="md" style="q-ml-sm"/>
+        <status-chip text="Overdue" color="negative"/>
+        <status-chip text="Hidden chip" color="info" condition="showHidden"/>
+        <form-list name="RowList" list="rowList">
+            <field name="code"><default-field title="Code"><display/></default-field></field>
+            <field name="statusText">
+                <default-field title="Status"><status-chip text="${statusText}" color="${statusColor}"/></default-field>
+            </field>
+        </form-list>
+    </widgets>
+</screen>

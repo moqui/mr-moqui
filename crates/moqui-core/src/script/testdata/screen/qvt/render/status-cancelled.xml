@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- status-bar over statuses whose seeded colors are not their meaning (Big-Reviews1 5.1): a cancelled status seeded grey-7, a
+     submitted one seeded warning, an on-hold one seeded negative, whose words wait. -->
+<screen require-authentication="false">
+    <transition name="setStatus"><default-response type="none"/></transition>
+    <widgets>
+        <status-bar id="Running" status-id="EsRunning" transition="setStatus"/>
+        <status-bar id="Cancelled" status-id="EsCancelled" transition="setStatus"/>
+        <status-bar id="Held" status-id="EsOnHold" transition="setStatus"/>
+    </widgets>
+</screen>

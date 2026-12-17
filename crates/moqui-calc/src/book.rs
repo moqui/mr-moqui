@@ -34,13 +34,15 @@ pub(crate) fn workbook_model(
     bytes: &[u8],
     name: &str,
 ) -> Result<(moqui_core::workbook::ironcalc::base::Model<'static>, Vec<String>), Error> {
-    // refused before either reader parses it: a zip past its expansion (SEC-TLS-114), an xls, an ods past its cells
-    moqui_core::service::spreadsheet::check_book(bytes, moqui_core::service::spreadsheet::MAX_SHEET_CELLS)
-        .map_err(|err| Error::new(err.to_string()))?;
-    match workbook::open_xlsx(bytes, name) {
+    // refused before either reader parses it (a zip past its expansion, SEC-TLS-114; an xls; an ods past its cells; more
+    // styles, strings, sheets or cells than the engine is given), checked once, both readers in its one slot
+    let checked =
+        moqui_core::service::spreadsheet::checked_book(bytes, moqui_core::service::spreadsheet::MAX_SHEET_CELLS, true)
+            .map_err(|err| Error::new(err.to_string()))?;
+    match workbook::open_xlsx_checked(&checked, name) {
         Ok(model) => Ok((model, Vec::new())),
         Err(engine_error) => {
-            let mut sheets = moqui_core::service::spreadsheet::read_book_bytes(bytes).map_err(|_| engine_error)?;
+            let mut sheets = moqui_core::service::spreadsheet::read_book_checked(checked).map_err(|_| engine_error)?;
             let mut writer = workbook::WorkbookWriter::new()?;
             let plain = writer.style(&workbook::CellStyle::default());
             let zone = moqui_core::l10n::time_zone();

@@ -214,6 +214,13 @@ section.box > .body-nopad > table { margin: 0; }
 .status-chip[data-state="current"][data-color="negative"] { background: var(--danger); }
 .status-chip[data-state="current"][data-color="warning"] { background: var(--warning); }
 .status-chip[data-state="current"][data-color="info"] { background: var(--info); }
+/* the status-chip element: a stage chip with no state, its text and border in its color (grey and others muted) */
+.status-chip:not([data-state]) { border-color: currentColor; }
+.status-chip:not([data-state])[data-color="primary"] { color: var(--primary); }
+.status-chip:not([data-state])[data-color="positive"] { color: var(--success); }
+.status-chip:not([data-state])[data-color="negative"] { color: var(--danger); }
+.status-chip:not([data-state])[data-color="warning"] { color: var(--warning); }
+.status-chip:not([data-state])[data-color="info"] { color: var(--info); }
 .status-form { display: inline; margin: 0; }
 .status-form button { margin: 0; }
 

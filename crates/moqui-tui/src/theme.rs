@@ -85,6 +85,19 @@ impl Role {
             _ => return None,
         })
     }
+
+    /// A text's tone, a Quasar color name (a status-chip's color), as a role: a `btn-type` name as [`Role::of_type`], and
+    /// grey in any shade (`grey-7`) muted. None for another color, which is drawn as plain text.
+    pub fn of_tone(name: &str) -> Option<Self> {
+        if name == "grey"
+            || name
+                .strip_prefix("grey-")
+                .is_some_and(|shade| shade.bytes().all(|b| b.is_ascii_digit()))
+        {
+            return Some(Self::Muted);
+        }
+        Self::of_type(name)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

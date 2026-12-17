@@ -1,0 +1,475 @@
+# The status chips of the one shape <q-chip dense square class="q-ma-none m-tonal text-${}">${}</q-chip>, for the scripted sweep of Big-Reviews1 5.1 (plans/big-reviews1/scan/chips.py --out). file is under runtime/components; line, col, end and endcol are
+# the render-mode element's first and last line and the columns (1-based, inclusive) it starts and ends at, so a line
+# it shares with a field is replaced by column; whole is yes when its other texts (html, tui and the text modes) show the chip's text
+# (the tui text exactly the qvt one), so status-chip replaces the whole render-mode, and check when one shows something
+# else (read it first); the tui text's id is carried as the element's id; others are the render-mode's other texts.
+file	line	col	end	endcol	shape	whole	replacement	others
+addon/mr-boss/screen/Accounting/Banking/BankAccountDetail.xml	164	29	172	42	one	check	<status-chip id="BankOpenLines" text="${bankAccount.openCount ? bankAccount.openCount + ' open lines' : 'No open lines'}" color="${bankAccount.openCount ? 'warning' : 'positive'}"/>	html,tui
+addon/mr-boss/screen/Accounting/Banking/BankAccountDetail.xml	407	37	413	50	one	yes	<status-chip text="${stateText}" color="${stateColor}"/>	html,tui
+addon/mr-boss/screen/Accounting/Banking/BankAccounts.xml	197	45	203	58	one	yes	<status-chip text="${openCount}" color="${openCount ? 'warning' : 'positive'}"/>	html,tui
+addon/mr-boss/screen/Accounting/Banking/BankRules.xml	313	45	319	58	one	yes	<status-chip text="${stateText}" color="${stateColor}"/>	html,tui
+addon/mr-boss/screen/Accounting/Banking/FinancialAccountDetail.xml	113	29	120	42	one	yes	<status-chip id="FinancialAccountStatus" text="${financialAccount.statusText}" color="${financialAccount.statusColor}"/>	html,tui
+addon/mr-boss/screen/Accounting/Banking/FinancialAccounts.xml	188	37	194	50	one	yes	<status-chip text="${statusText}" color="${statusColor}"/>	html,tui
+addon/mr-boss/screen/Accounting/Banking/ReconciliationDetail.xml	152	29	158	42	one	yes	<status-chip id="StatementStatus" text="${statement.statusText}" color="${statement.statusColor}"/>	html,tui
+addon/mr-boss/screen/Accounting/Banking/ReconciliationDetail.xml	325	37	331	50	one	yes	<status-chip text="${stateText}" color="${stateColor}"/>	html,tui
+addon/mr-boss/screen/Accounting/Banking/Reconciliations.xml	201	37	207	50	one	yes	<status-chip text="${statusText}" color="${statusColor}"/>	html,tui
+addon/mr-boss/screen/Accounting/Banking/StatementImport.xml	337	37	343	50	one	yes	<status-chip text="${statusText}" color="${statusColor}"/>	html,tui
+addon/mr-boss/screen/Accounting/Banking/UnmatchedTransactions.xml	152	37	159	50	one	yes	<status-chip text="${suggestionReason || ''}" color="${ambiguous ? 'warning' : 'positive'}"/>	html,tui
+addon/mr-boss/screen/Accounting/Budgets/BudgetControls.xml	193	29	199	42	one	yes	<status-chip text="${actionText}" color="${actionColor}"/>	html,tui
+addon/mr-boss/screen/Accounting/Budgets/BudgetControls.xml	495	29	501	42	one	yes	<status-chip text="${statusText}" color="${statusColor}"/>	html,tui
+addon/mr-boss/screen/Accounting/Budgets/BudgetDetail.xml	158	29	165	42	one	yes	<status-chip id="BudgetStatus" text="${budget.statusText}" color="${budget.statusColor}"/>	html,html-print,tui
+addon/mr-boss/screen/Accounting/Budgets/BudgetDetail.xml	761	45	768	58	one	yes	<status-chip text="${statusText}" color="${statusColor}"/>	html,tui
+addon/mr-boss/screen/Accounting/Budgets/Budgets.xml	224	21	229	34	one	yes	<status-chip text="${statusText}" color="${statusColor}"/>	html,tui
+addon/mr-boss/screen/Accounting/FixedAssets/AssetClasses.xml	335	21	340	34	one	yes	<status-chip text="${stateText}" color="${stateColor}"/>	html,tui
+addon/mr-boss/screen/Accounting/FixedAssets/DepreciationRunDetail.xml	118	29	124	42	one	yes	<status-chip id="RunState" text="${run.statusText}" color="${runColor}"/>	html,tui
+addon/mr-boss/screen/Accounting/FixedAssets/DepreciationRunDetail.xml	232	29	238	42	one	yes	<status-chip text="${statusText}" color="${statusColor}"/>	html,tui
+addon/mr-boss/screen/Accounting/FixedAssets/DepreciationRunDetail.xml	386	37	392	50	one	yes	<status-chip text="${statusText}" color="${statusColor}"/>	html,tui
+addon/mr-boss/screen/Accounting/FixedAssets/FixedAssets.xml	181	21	186	34	one	yes	<status-chip text="${stateText}" color="${stateColor}"/>	html,tui
+addon/mr-boss/screen/Accounting/GeneralLedger/AccountDetail.xml	127	29	133	42	one	yes	<status-chip text="${record.disallowPosting == 'Y' ? 'No posting' : 'Posting allowed'}" color="${record.disallowPosting == 'Y' ? 'grey-8' : 'positive'}"/>	tui
+addon/mr-boss/screen/Accounting/GeneralLedger/ChartOfAccounts.xml	209	21	214	34	one	yes	<status-chip text="${disallowPosting == 'Y' ? 'No posting' : 'Posting'}" color="${disallowPosting == 'Y' ? 'grey-8' : 'positive'}"/>	tui
+addon/mr-boss/screen/Accounting/GeneralLedger/JournalBatches.xml	114	21	119	34	one	yes	<status-chip text="${isPosted == 'Y' ? 'Posted' : 'Open'}" color="${isPosted == 'Y' ? 'positive' : 'warning'}"/>	tui
+addon/mr-boss/screen/Accounting/GeneralLedger/JournalEntries.xml	111	21	116	34	one	yes	<status-chip text="${isPosted == 'Y' ? 'Posted' : 'Draft'}" color="${isPosted == 'Y' ? 'positive' : 'warning'}"/>	tui
+addon/mr-boss/screen/Accounting/GeneralLedger/JournalEntryDetail.xml	204	29	209	42	one	yes	<status-chip text="${stateLabel}" color="${stateColor}"/>	tui
+addon/mr-boss/screen/Accounting/GeneralLedger/JournalTemplates.xml	193	21	198	34	one	yes	<status-chip text="${isPublished == 'Y' ? 'Published' : 'Draft'}" color="${isPublished == 'Y' ? 'positive' : 'warning'}"/>	tui
+addon/mr-boss/screen/Accounting/GeneralLedger/JournalTemplates.xml	245	29	250	42	one	yes	<status-chip text="${isPublished ? 'Published' : 'Draft'}" color="${isPublished ? 'positive' : 'warning'}"/>	tui
+addon/mr-boss/screen/Accounting/GeneralLedger/TransactionEntries.xml	74	21	79	34	one	yes	<status-chip text="${isPosted == 'Y' ? 'Posted' : 'Draft'}" color="${isPosted == 'Y' ? 'positive' : 'warning'}"/>	tui
+addon/mr-boss/screen/Accounting/Payables/Bills.xml	421	45	428	58	one	yes	<status-chip text="${statusDescription}" color="${statusColor}"/>	html,html-print,tui
+addon/mr-boss/screen/Accounting/Payables/ExpensePosting.xml	148	45	156	58	one	check	<status-chip text="${statusDescription + (isHeld ? ' · On hold' : '')}" color="${statusColor}"/>	html,html-print,tui
+addon/mr-boss/screen/Accounting/Payables/LegacyMatches.xml	188	37	194	50	one	yes	<status-chip text="${resultNames[result]}" color="${resultColors[result]}"/>	html,tui
+addon/mr-boss/screen/Accounting/Payables/PaymentRunDetail.xml	166	29	173	42	one	yes	<status-chip id="RunStatus" text="${run.statusText}" color="${run.statusColor}"/>	html,html-print,tui
+addon/mr-boss/screen/Accounting/Payables/PaymentRuns.xml	191	37	197	50	one	yes	<status-chip text="${statusText}" color="${statusColor}"/>	html,html-print,tui
+addon/mr-boss/screen/Accounting/Payments/GatewayTransactions.xml	174	37	180	50	one	yes	<status-chip text="${outcomeText || ''}" color="${outcomeColor}"/>	html,tui
+addon/mr-boss/screen/Accounting/Payments/OrganizationSettlement.xml	246	37	250	50	one	yes	<status-chip text="${statusText}" color="${statusColor}"/>	html,html-print,tui
+addon/mr-boss/screen/Accounting/Payments/PaymentDetail.xml	86	29	94	42	one	yes	<status-chip id="PaymentStatus" text="${financePayment.statusDescription}" color="${financePayment.statusColor}"/>	html,html-print,tui
+addon/mr-boss/screen/Accounting/Payments/Payments.xml	218	37	224	50	one	yes	<status-chip text="${statusDescription || ''}" color="${statusColor}"/>	html,tui
+addon/mr-boss/screen/Accounting/Payments/PaymentDetail/Gateway.xml	100	45	107	58	one	yes	<status-chip text="${outcomeText || ''}" color="${outcomeColor}"/>	html,tui
+addon/mr-boss/screen/Accounting/Payments/PaymentDetail/Refunds.xml	239	37	246	50	one	yes	<status-chip text="${statusDescription || ''}" color="${statusColor}"/>	html,tui
+addon/mr-boss/screen/Accounting/PeriodClose/PeriodCloseDetail.xml	134	29	140	42	one	yes	<status-chip id="PeriodState" text="${isClosed ? 'Closed' : 'Open'}" color="${isClosed ? 'grey-8' : 'positive'}"/>	html,tui
+addon/mr-boss/screen/Accounting/PeriodClose/PeriodCloseDetail.xml	295	41	302	54	one	yes	<status-chip text="${checkRow.statusText}" color="${checkRow.statusColor}"/>	html,tui
+addon/mr-boss/screen/Accounting/PeriodClose/PeriodCloseDetail.xml	378	45	385	58	one	yes	<status-chip text="${statusId == 'CrnClosed' ? 'Closed' : 'Reopened'}" color="${statusId == 'CrnClosed' ? 'grey-8' : 'warning'}"/>	html,tui
+addon/mr-boss/screen/Accounting/PeriodClose/PeriodLocks.xml	137	21	142	34	one	yes	<status-chip text="${isHard == 'Y' ? 'Hard' : 'Soft'}" color="${isHard == 'Y' ? 'negative' : 'primary'}"/>	tui
+addon/mr-boss/screen/Accounting/PeriodClose/PeriodRuns.xml	192	37	199	50	one	yes	<status-chip text="${statusText}" color="${statusId == 'PrrFailed' ? 'negative' : statusId == 'PrrPosted' ? 'positive' : 'primary'}"/>	html,tui
+addon/mr-boss/screen/Accounting/PeriodClose/PeriodRuns.xml	304	21	309	34	one	yes	<status-chip text="${statusText}" color="${statusColor}"/>	html,tui
+addon/mr-boss/screen/Accounting/PeriodClose/Periods.xml	115	21	120	34	one	yes	<status-chip text="${isClosed == 'Y' ? 'Closed' : 'Open'}" color="${isClosed == 'Y' ? 'grey-8' : 'positive'}"/>	tui
+addon/mr-boss/screen/Accounting/Receivables/Dunning.xml	359	37	365	50	one	yes	<status-chip text="${statusText}" color="${statusColor}"/>	html,html-print,tui
+addon/mr-boss/screen/Accounting/Receivables/InvoiceDetail.xml	150	29	158	42	one	yes	<status-chip id="InvoiceStatus" text="${receivable.statusDescription}" color="${receivable.statusColor}"/>	html,html-print,tui
+addon/mr-boss/screen/Accounting/Receivables/Invoices.xml	411	45	419	58	one	yes	<status-chip text="${statusDescription}" color="${statusColor}"/>	html,html-print,tui
+addon/mr-boss/screen/Accounting/Receivables/RecurringInvoices.xml	268	37	274	50	one	yes	<status-chip text="${statusText}" color="${statusColor}"/>	html,html-print,tui
+addon/mr-boss/screen/Accounting/Reports/OrganizationBalances.xml	140	29	144	42	one	yes	<status-chip text="${stateText}" color="${stateColor}"/>	csv,html,html-print,tui,xlsx
+addon/mr-boss/screen/Accounting/Settings/CostingPolicies.xml	353	45	358	58	one	yes	<status-chip text="${stateText ?? ''}" color="${ended ? 'grey-8' : coming ? 'info' : 'positive'}"/>	html,tui
+addon/mr-boss/screen/Accounting/Settings/Currencies.xml	301	45	307	58	one	yes	<status-chip text="${success ? 'Stored' : 'Refused'}" color="${success ? 'positive' : 'negative'}"/>	tui
+addon/mr-boss/screen/Accounting/Settings/Setup/OpeningBalances.xml	323	37	329	50	one	yes	<status-chip text="${tieText}" color="${tieColor}"/>	html,html-print,tui
+addon/mr-boss/screen/Accounting/Settings/Setup/Readiness.xml	59	29	65	42	one	yes	<status-chip text="${statusText}" color="${statusColor}"/>	html,html-print,tui
+addon/mr-boss/screen/Accounting/Tax/TaxAuthorities.xml	185	21	191	34	one	yes	<status-chip text="${isNexus == 'Y' ? 'Collects' : 'No nexus'}" color="${isNexus == 'Y' ? 'positive' : 'grey'}"/>	html,tui
+addon/mr-boss/screen/Accounting/Tax/TaxRates.xml	417	21	422	34	one	yes	<status-chip text="${stateText}" color="${stateColor}"/>	html,tui
+addon/mr-boss/screen/Accounting/Tax/TaxStatementDetail.xml	98	29	106	42	one	yes	<status-chip id="TaxStatementExport" text="${statement.exportedText}" color="${statement.exportedColor}"/>	html,html-print,tui
+addon/mr-boss/screen/Accounting/Tax/TaxStatements.xml	253	21	258	34	one	yes	<status-chip text="${exportedText}" color="${exportedColor}"/>	html,tui
+addon/mr-boss/screen/Admin/Home.xml	86	37	91	50	one	yes	<status-chip text="${stateName}" color="${stateColor}"/>	html,tui
+addon/mr-boss/screen/Admin/Home.xml	117	37	122	50	one	yes	<status-chip text="${stateName}" color="${stateColor}"/>	html,tui
+addon/mr-boss/screen/Admin/Protocols/Home.xml	76	37	80	50	one	yes	<status-chip text="${state}" color="${stateColor}"/>	html,tui
+addon/mr-boss/screen/Admin/Security/Devices.xml	244	33	248	46	one	yes	<status-chip text="${stateText}" color="${stateColor}"/>	html,tui
+addon/mr-boss/screen/Commerce/Merchandising/Assortment.xml	214	37	219	50	one	yes	<status-chip text="${stateText}" color="${stateColor}"/>	html,tui
+addon/mr-boss/screen/Commerce/Merchandising/PublishProducts.xml	94	37	99	50	one	yes	<status-chip text="${resultText || ''}" color="${resultColor}"/>	html,tui
+addon/mr-boss/screen/Commerce/Merchandising/Reviews.xml	207	37	212	50	one	yes	<status-chip text="${statusText}" color="${statusColor}"/>	html,tui
+addon/mr-boss/screen/Commerce/Settings/CheckoutSettings.xml	300	33	305	46	one	yes	<status-chip text="${stateText}" color="${stateColor}"/>	html,tui
+addon/mr-boss/screen/Commerce/Settings/CheckoutSettings.xml	526	33	531	46	one	yes	<status-chip text="${stateText}" color="${current ? 'positive' : future ? 'info' : 'grey-7'}"/>	html,tui
+addon/mr-boss/screen/Commerce/Settings/CheckoutSettings.xml	642	33	647	46	one	yes	<status-chip text="${stateText}" color="${enabled ? 'positive' : 'negative'}"/>	html,tui
+addon/mr-boss/screen/Commerce/Stores/Stores.xml	193	29	198	42	one	yes	<status-chip text="${siteText}" color="${siteColor}"/>	html,tui
+addon/mr-boss/screen/Commerce/Stores/StoreDetail/Emails.xml	94	33	99	46	one	yes	<status-chip text="${stateText}" color="${current ? 'positive' : future ? 'info' : 'grey-7'}"/>	html,tui
+addon/mr-boss/screen/Commerce/Stores/StoreDetail/Facilities.xml	71	33	76	46	one	yes	<status-chip text="${stateText}" color="${current ? 'positive' : future ? 'info' : 'grey-7'}"/>	html,tui
+addon/mr-boss/screen/Commerce/Stores/StoreDetail/General.xml	68	33	73	46	one	yes	<status-chip text="${stateText}" color="${stateColor}"/>	html,tui
+addon/mr-boss/screen/Commerce/Stores/StoreDetail/OrderChecks.xml	79	33	84	46	one	yes	<status-chip text="${stateText}" color="${current ? 'positive' : future ? 'info' : 'grey-7'}"/>	html,tui
+addon/mr-boss/screen/Commerce/Stores/StoreDetail/SearchContent.xml	152	33	157	46	one	yes	<status-chip text="${stateText}" color="${current ? 'positive' : future ? 'info' : 'grey-7'}"/>	html,tui
+addon/mr-boss/screen/Commerce/Stores/StoreDetail/Settings.xml	73	33	78	46	one	yes	<status-chip text="${stateText}" color="${current ? 'positive' : future ? 'info' : 'grey-7'}"/>	html,tui
+addon/mr-boss/screen/Commerce/Stores/StoreDetail/Sites.xml	39	33	44	46	one	yes	<status-chip text="${readinessText}" color="${servedColor}"/>	html,tui
+addon/mr-boss/screen/Commerce/Stores/StoreDetail/Staff.xml	73	33	78	46	one	yes	<status-chip text="${stateText}" color="${current ? 'positive' : future ? 'info' : 'grey-7'}"/>	html,tui
+addon/mr-boss/screen/Commerce/Website/Navigation.xml	259	45	264	58	one	yes	<status-chip text="${checkText}" color="${problem ? 'negative' : 'positive'}"/>	html,tui
+addon/mr-boss/screen/Commerce/Website/Themes.xml	190	37	195	50	one	yes	<status-chip text="${validationText}" color="${validationColor}"/>	html,tui
+addon/mr-boss/screen/Commons/Calendar/Schedules/ResourceDetail.xml	105	33	105	330	one	check	<status-chip text="${statusLabel ?? ''}" color="${statusColor}"/>	tui
+addon/mr-boss/screen/CustomerService/Cases/BulkReply.xml	77	37	82	50	one	yes	<status-chip text="${outcomeText}" color="${outcomeColor}"/>	html,tui
+addon/mr-boss/screen/CustomerService/Cases/Cases.xml	249	29	254	42	one	yes	<status-chip text="${statusLabel}" color="${statusColor}"/>	html,tui
+addon/mr-boss/screen/CustomerService/Cases/Cases.xml	259	29	264	42	one	yes	<status-chip text="${bandText}" color="${bandColor}"/>	html,tui
+addon/mr-boss/screen/CustomerService/Cases/ChannelSessions.xml	148	29	153	42	one	yes	<status-chip text="${audienceText}" color="${audienceColor}"/>	html,tui
+addon/mr-boss/screen/CustomerService/Knowledge/ArticleFeedback.xml	184	37	189	50	one	yes	<status-chip text="${helpfulText}" color="${helpfulColor}"/>	html,tui
+addon/mr-boss/screen/CustomerService/Orders/OrderChanges.xml	146	37	151	50	one	yes	<status-chip text="${stateText}" color="${stateColors[state] || 'grey-7'}"/>	html,tui
+addon/mr-boss/screen/CustomerService/Orders/Orders.xml	187	29	192	42	one	yes	<status-chip text="${statusText}" color="${statusColor}"/>	html,tui
+addon/mr-boss/screen/CustomerService/Returns/Returns.xml	184	29	189	42	one	yes	<status-chip text="${statusText}" color="${statusColor}"/>	html,tui
+addon/mr-boss/screen/CustomerService/Returns/WarrantyAssessment.xml	226	29	231	42	one	yes	<status-chip text="${claim.isClaim ? claim.stateText : 'Not a claim yet'}" color="${stateColors[claim.state] || 'grey-7'}"/>	html,tui
+addon/mr-boss/screen/CustomerService/Returns/WarrantyClaims.xml	171	37	176	50	one	yes	<status-chip text="${stateText}" color="${stateColors[state] || 'grey-7'}"/>	html,tui
+addon/mr-boss/screen/CustomerService/Settings/AssignmentRules.xml	211	37	216	50	one	yes	<status-chip text="${stateText}" color="${stateColor}"/>	html,tui
+addon/mr-boss/screen/CustomerService/Settings/CaseTemplates.xml	226	45	231	58	one	yes	<status-chip text="${stateText}" color="${stateColor}"/>	html,tui
+addon/mr-boss/screen/CustomerService/Settings/CaseTemplates.xml	271	33	276	46	one	yes	<status-chip text="${tpl.stateText}" color="${tpl.stateColor}"/>	html,tui
+addon/mr-boss/screen/CustomerService/Settings/CaseTemplates.xml	407	45	412	58	one	yes	<status-chip text="${audienceText}" color="${audienceColor}"/>	html,tui
+addon/mr-boss/screen/CustomerService/Settings/CaseTypes.xml	70	37	75	50	one	yes	<status-chip text="${serviceText}" color="${serviceEnabled == 'Y' ? 'positive' : 'grey-7'}"/>	html,tui
+addon/mr-boss/screen/CustomerService/Settings/KnowledgeSources.xml	165	37	170	50	one	yes	<status-chip text="${audienceText}" color="${audienceColor}"/>	html,tui
+addon/mr-boss/screen/CustomerService/Settings/SavedReplies.xml	163	29	168	42	one	yes	<status-chip text="${activeText}" color="${disabled == 'Y' ? 'grey' : 'positive'}"/>	html,tui
+addon/mr-boss/screen/CustomerService/Settings/ServiceLevelPolicies.xml	234	33	239	46	one	yes	<status-chip text="${policy.state}" color="${policy.stateColor}"/>	html,tui
+addon/mr-boss/screen/CustomerService/Settings/SettingsHome.xml	67	37	72	50	one	yes	<status-chip text="${readyText}" color="${readyColor}"/>	html,tui
+addon/mr-boss/screen/Insights/Flows/FlowMaps.xml	100	25	105	38	one	yes	<status-chip text="${kindText}" color="${template ? 'grey-8' : 'primary'}"/>	html,tui
+addon/mr-boss/screen/Insights/Settings/AnalyticsSettings.xml	154	29	159	42	one	yes	<status-chip text="${state}" color="${stateColor}"/>	html,tui
+addon/mr-boss/screen/Insights/Settings/DataReadiness.xml	104	25	109	38	one	yes	<status-chip text="${stateName}" color="${stateColor}"/>	html,tui
+addon/mr-boss/screen/Maintenance/Preventive/DueMaintenance.xml	187	29	192	42	one	yes	<status-chip text="${dueStateText}" color="${dueStateColor}"/>	html,tui
+addon/mr-boss/screen/Maintenance/Preventive/Plans/Find.xml	242	29	247	42	one	yes	<status-chip text="${dueStateText}" color="${dueStateColor}"/>	html,tui
+addon/mr-boss/screen/Maintenance/Preventive/Plans/Find.xml	253	29	258	42	one	yes	<status-chip text="${statusText}" color="${statusColor}"/>	html,tui
+addon/mr-boss/screen/Maintenance/Preventive/Plans/PlanDetail/DueHistory.xml	83	37	88	50	one	yes	<status-chip text="${statusText}" color="${statusColor}"/>	html,tui
+addon/mr-boss/screen/Maintenance/Preventive/Plans/PlanDetail/Schedule.xml	65	25	70	38	one	yes	<status-chip text="${due.stateText || ''}" color="${due.stateColor}"/>	html,tui
+addon/mr-boss/screen/Maintenance/Procedures/Find.xml	157	29	162	42	one	yes	<status-chip text="${statusText}" color="${statusColor}"/>	html,tui
+addon/mr-boss/screen/Maintenance/Reports/PreventiveComplianceReport.xml	162	37	167	50	one	yes	<status-chip text="${outcomeText}" color="${outcomeColor}"/>	html,tui
+addon/mr-boss/screen/Maintenance/Requests/Find.xml	115	29	120	42	one	yes	<status-chip text="${stateText}" color="${statusColor}"/>	html,tui
+addon/mr-boss/screen/Maintenance/Settings/Lookups.xml	131	45	136	58	one	yes	<status-chip text="${stateText}" color="${ended ? 'grey-8' : 'positive'}"/>	html,tui
+addon/mr-boss/screen/Maintenance/Settings/Readiness.xml	88	37	93	50	one	yes	<status-chip text="${state}" color="${stateColor}"/>	html,tui
+addon/mr-boss/screen/Maintenance/WorkOrders/Find.xml	281	29	286	42	one	yes	<status-chip text="${statusText}" color="${statusColor}"/>	html,tui
+addon/mr-boss/screen/Manufacturing/BillsOfMaterials/Find.xml	329	29	334	42	one	yes	<status-chip text="${state.text}" color="${state.color}"/>	html,tui
+addon/mr-boss/screen/Manufacturing/Planning/Capacity.xml	146	29	150	42	one	check	<status-chip text="${overloadHours}" color="${overloadColor}"/>	csv,html,tui
+addon/mr-boss/screen/Manufacturing/Routings/Find.xml	209	29	214	42	one	yes	<status-chip text="${state.text}" color="${state.color}"/>	html,tui
+addon/mr-boss/screen/Manufacturing/Routings/OperationTemplates.xml	219	29	222	42	one	yes	<status-chip id="TemplateState" text="${selectedTemplate.state.text}" color="${selectedTemplate.state.color}"/>	tui
+addon/mr-boss/screen/Manufacturing/Routings/OperationTemplates.xml	436	29	441	42	one	yes	<status-chip text="${state.text}" color="${state.color}"/>	html,tui
+addon/mr-boss/screen/Manufacturing/Settings/ReasonCodes.xml	232	37	238	50	one	yes	<status-chip text="${activeText}" color="${active ? 'positive' : 'grey'}"/>	html,tui
+addon/mr-boss/screen/Manufacturing/ShopFloor/OperationExecution.xml	402	37	406	50	one	yes	<status-chip text="${stateText}" color="${stateColor}"/>	html,tui
+addon/mr-boss/screen/Manufacturing/ShopFloor/ProductionTime.xml	133	37	137	50	one	yes	<status-chip text="${statusText}" color="${stateColor}"/>	html,tui
+addon/mr-boss/screen/Manufacturing/Subcontracting/SubcontractOperations.xml	181	37	186	50	one	yes	<status-chip text="${stateText}" color="${stateColor}"/>	html,tui
+addon/mr-boss/screen/Manufacturing/WorkCenters/Equipment.xml	95	21	100	34	one	yes	<status-chip text="${availabilityText}" color="${availabilityColor}"/>	html,tui
+addon/mr-boss/screen/Manufacturing/WorkOrders/Find.xml	253	29	258	42	one	yes	<status-chip text="${statusText}" color="${statusColor}"/>	html,tui
+addon/mr-boss/screen/Manufacturing/WorkOrders/WorkOrderDetail/Changes.xml	172	37	177	50	one	yes	<status-chip text="${statusText}" color="${statusColor}"/>	html,tui
+addon/mr-boss/screen/Manufacturing/WorkOrders/WorkOrderDetail/Components.xml	194	37	199	50	one	yes	<status-chip text="${stateText}" color="${stateColor}"/>	html,tui
+addon/mr-boss/screen/Manufacturing/WorkOrders/WorkOrderDetail/Components.xml	330	45	335	58	one	yes	<status-chip text="${statusText}" color="${statusColor}"/>	html,tui
+addon/mr-boss/screen/Manufacturing/WorkOrders/WorkOrderDetail/Operations.xml	72	29	77	42	one	yes	<status-chip text="${readinessText}" color="${readyColor}"/>	html,tui
+addon/mr-boss/screen/Manufacturing/WorkOrders/WorkOrderDetail/ProductionCosts.xml	81	25	86	38	one	check	<status-chip text="${review.statusText || ''}" color="${review.statusId ? 'primary' : 'grey'}"/>	html,tui
+addon/mr-boss/screen/Manufacturing/WorkOrders/WorkOrderDetail/ProductionCosts.xml	251	45	257	58	one	yes	<status-chip text="${valuationStatusEnumId == 'PcvUnvalued' ? valuationText : ledgerText}" color="${valuationStatusEnumId == 'PcvUnvalued' || ledgerStatusEnumId == 'PclNotPosted' ? 'warning' : 'positive'}"/>	html,tui
+addon/mr-boss/screen/Manufacturing/WorkOrders/WorkOrderDetail/Quality.xml	65	21	71	34	one	yes	<status-chip id="GateState" text="${gatesFound.gateStatusText}" color="${gatesFound.gateStatusColor}"/>	html,tui
+addon/mr-boss/screen/Manufacturing/WorkOrders/WorkOrderDetail/Quality.xml	95	37	101	50	one	yes	<status-chip text="${stateText}" color="${stateColor}"/>	html,tui
+addon/mr-boss/screen/Marketing/Audiences/AudienceImport.xml	169	37	173	50	one	yes	<status-chip text="${stateText}" color="${stateColor}"/>	html,tui
+addon/mr-boss/screen/Marketing/Audiences/AudienceImport.xml	317	37	321	50	one	yes	<status-chip text="${outcomeText}" color="${outcomeColor}"/>	html,tui
+addon/mr-boss/screen/Marketing/Audiences/AudiencePreview.xml	202	45	206	58	one	yes	<status-chip text="${bucketText}" color="${bucketColor}"/>	html,tui
+addon/mr-boss/screen/Marketing/Audiences/ListDetail.xml	310	37	314	50	one	yes	<status-chip text="${statusText}" color="${statusColor}"/>	html,tui
+addon/mr-boss/screen/Marketing/Audiences/Lists.xml	126	37	130	50	one	yes	<status-chip text="${stateText}" color="${stateColor}"/>	html,tui
+addon/mr-boss/screen/Marketing/Audiences/MemberDetail.xml	136	37	140	50	one	check	<status-chip text="${statusText}" color="${statusColor}"/>	html,tui
+addon/mr-boss/screen/Marketing/Audiences/SegmentDetail.xml	462	37	466	50	one	yes	<status-chip text="${kindText}" color="${kindColor}"/>	html,tui
+addon/mr-boss/screen/Marketing/Audiences/SegmentDetail.xml	527	45	531	58	one	yes	<status-chip text="${stateText}" color="${stateColor}"/>	html,tui
+addon/mr-boss/screen/Marketing/Audiences/Segments.xml	124	37	128	50	one	yes	<status-chip text="${stateText}" color="${stateColor}"/>	html,tui
+addon/mr-boss/screen/Marketing/Automations/AutomationDetail.xml	494	37	498	50	one	yes	<status-chip text="${statusText}" color="${statusColor}"/>	html,tui
+addon/mr-boss/screen/Marketing/Automations/Automations.xml	124	37	128	50	one	yes	<status-chip text="${statusText}" color="${statusColor}"/>	html,tui
+addon/mr-boss/screen/Marketing/Campaigns/Campaigns.xml	116	37	120	50	one	yes	<status-chip text="${statusText}" color="${statusColor}"/>	html,tui
+addon/mr-boss/screen/Marketing/Content/BlogPostDetail.xml	77	25	81	38	one	yes	<status-chip id="PostState" text="${post.stateText}" color="${post.stateColor}"/>	html,tui
+addon/mr-boss/screen/Marketing/Content/BlogPosts.xml	182	29	186	42	one	yes	<status-chip text="${stateText}" color="${stateColor}"/>	html,tui
+addon/mr-boss/screen/Marketing/Content/Content.xml	111	29	115	42	one	yes	<status-chip text="${stateText}" color="${stateColor}"/>	html,tui
+addon/mr-boss/screen/Marketing/Content/ContentDetail.xml	78	25	82	38	one	yes	<status-chip id="ContentState" text="${content.stateText}" color="${content.stateColor}"/>	html,tui
+addon/mr-boss/screen/Marketing/Content/TrackingLinkDetail.xml	70	25	74	38	one	yes	<status-chip id="LinkState" text="${link.stateText}" color="${link.stateColor}"/>	html,tui
+addon/mr-boss/screen/Marketing/Content/TrackingLinks.xml	125	29	129	42	one	yes	<status-chip text="${stateText}" color="${stateColor}"/>	html,tui
+addon/mr-boss/screen/Marketing/Events/CheckIn.xml	254	53	258	66	one	yes	<status-chip text="${decisionText}" color="${eligible ? 'positive' : reasonCode == 'ALREADY_CHECKED_IN' ? 'info' : 'negative'}"/>	html,tui
+addon/mr-boss/screen/Marketing/Events/Events.xml	121	29	125	42	one	yes	<status-chip text="${stateText}" color="${stateColor}"/>	html,tui
+addon/mr-boss/screen/Marketing/Events/RegistrationDetail.xml	96	25	100	38	one	yes	<status-chip id="RegistrationState" text="${reg.stateText}" color="${reg.stateColor}"/>	html,tui
+addon/mr-boss/screen/Marketing/Events/RegistrationSetup.xml	104	25	108	38	one	yes	<status-chip id="OfferState" text="${offer ? offer.stateText : 'No offer'}" color="${offer ? offer.stateColor : 'grey-6'}"/>	html,tui
+addon/mr-boss/screen/Marketing/Events/RegistrationSetup.xml	263	45	267	58	one	yes	<status-chip text="${stateText}" color="${stateColor}"/>	html,tui
+addon/mr-boss/screen/Marketing/Events/Registrations.xml	164	33	168	46	one	yes	<status-chip text="${stateText}" color="${stateColor}"/>	html,tui
+addon/mr-boss/screen/Marketing/Leads/LeadRuleDetail.xml	316	45	320	58	one	yes	<status-chip text="${statusText}" color="${statusColor}"/>	html,tui
+addon/mr-boss/screen/Marketing/Leads/LeadRules.xml	134	37	138	50	one	yes	<status-chip text="${stateText}" color="${stateColor}"/>	html,tui
+addon/mr-boss/screen/Marketing/Sends/Sends.xml	136	37	140	50	one	yes	<status-chip text="${statusText}" color="${statusColor}"/>	html,tui
+addon/mr-boss/screen/Marketing/Settings/Index.xml	95	29	100	42	one	yes	<status-chip text="${state}" color="${stateColor}"/>	html,tui
+addon/mr-boss/screen/Marketing/Surveys/SurveyDistribution.xml	217	25	222	38	one	yes	<status-chip text="${publication.stateText}" color="${stateColor}"/>	html,tui
+addon/mr-boss/screen/People/MyTeam.xml	136	45	141	58	one	yes	<status-chip text="${availabilityText}" color="${availabilityColors[availability] || 'grey-8'}"/>	html,tui
+addon/mr-boss/screen/People/Reports.xml	315	33	321	46	one	yes	<status-chip text="${stateName}" color="${expired ? 'negative' : 'warning'}"/>	csv,html,tui
+addon/mr-boss/screen/People/Development/TrainingDetail.xml	158	29	163	42	one	yes	<status-chip text="${training.stateText}" color="${stateColors[training.state] || 'grey-8'}"/>	html,tui
+addon/mr-boss/screen/People/Development/TrainingDetail.xml	287	45	292	58	one	yes	<status-chip text="${statusText}" color="${placeColors[statusEnumId] || 'grey-8'}"/>	html,tui
+addon/mr-boss/screen/People/Employees/ChecklistTemplates.xml	165	45	170	58	one	yes	<status-chip text="${stateText}" color="${stateColors[active]}"/>	html,tui
+addon/mr-boss/screen/People/Employees/Grievances.xml	126	37	130	50	one	yes	<status-chip text="${stateText}" color="${stateColor}"/>	html,tui
+addon/mr-boss/screen/People/Employees/List.xml	128	37	133	50	one	yes	<status-chip text="${stateText}" color="${stateColors[state] || 'grey-8'}"/>	html,tui
+addon/mr-boss/screen/People/Employees/OrgStructure.xml	207	45	212	58	one	yes	<status-chip text="${kindText}" color="${kindColors[unitKind] || 'grey-8'}"/>	html,tui
+addon/mr-boss/screen/People/Employees/OrgStructure.xml	318	53	323	66	one	yes	<status-chip text="${stateText}" color="${stateColors[state] || 'grey-8'}"/>	html,tui
+addon/mr-boss/screen/People/Employees/OrgStructure.xml	381	61	386	74	one	yes	<status-chip text="${stateText}" color="${stateColors[state] || 'grey-8'}"/>	html,tui
+addon/mr-boss/screen/People/Employees/EmploymentChange/ImpactAndConfirm.xml	133	45	138	58	one	yes	<status-chip text="${severityText}" color="${severityColors[severity] || 'grey-8'}"/>	html,tui
+addon/mr-boss/screen/People/Employees/HireEmployee/ConfirmHire.xml	135	45	140	58	one	yes	<status-chip text="${severityText}" color="${severityColors[severity] || 'grey-8'}"/>	html,tui
+addon/mr-boss/screen/People/Expenses/EmployeeAdvances.xml	211	37	216	50	one	check	<status-chip text="${stageText}" color="${stageColors[stage] || 'grey-8'}"/>	html,tui
+addon/mr-boss/screen/People/Expenses/ExpenseClaimDetail.xml	204	29	209	42	one	yes	<status-chip text="${claim.stageText}" color="${claim.stageColor}"/>	html,tui
+addon/mr-boss/screen/People/Payroll/PayAdjustments.xml	262	45	267	58	one	yes	<status-chip text="${stateText}" color="${stateColors[statusId] || 'grey-8'}"/>	html,tui
+addon/mr-boss/screen/People/Payroll/PayAssignments.xml	302	45	307	58	one	yes	<status-chip text="${readinessText}" color="${readinessColors[readinessState] || 'grey-8'}"/>	html,tui
+addon/mr-boss/screen/People/Payroll/PayComponentDetail.xml	208	29	213	42	one	yes	<status-chip text="${component.stateText}" color="${stateColors[component.state] || 'grey-8'}"/>	html,tui
+addon/mr-boss/screen/People/Payroll/PayComponentDetail.xml	524	53	529	66	one	yes	<status-chip text="${stateText}" color="${stateColors[state] || 'grey-8'}"/>	html,tui
+addon/mr-boss/screen/People/Payroll/PayComponentDetail.xml	619	45	624	58	one	yes	<status-chip text="${stateText}" color="${stateColors[state] || 'grey-8'}"/>	html,tui
+addon/mr-boss/screen/People/Payroll/PayComponents.xml	171	45	176	58	one	check	<status-chip text="${stateText + (hasDraft &amp;&amp; state !== 'draft' ? ' · draft' : '')}" color="${stateColors[state] || 'grey-8'}"/>	html,tui
+addon/mr-boss/screen/People/Payroll/PayGroups.xml	244	45	249	58	one	yes	<status-chip text="${readinessText}" color="${readinessColors[readinessState] || 'grey-8'}"/>	html,tui
+addon/mr-boss/screen/People/Payroll/PayRunDetail.xml	227	29	232	42	one	yes	<status-chip text="${runInfo.stateText}" color="${stateColors[runInfo.state] || 'grey-8'}"/>	html,tui
+addon/mr-boss/screen/People/Payroll/PayRunDetail.xml	312	53	317	66	one	yes	<status-chip text="${stateText}" color="${stateColors[state] || 'grey-8'}"/>	html,tui
+addon/mr-boss/screen/People/Payroll/PayRunDetail.xml	424	53	429	66	one	yes	<status-chip text="${stateText}" color="${stateColors[state] || 'grey-8'}"/>	html,tui
+addon/mr-boss/screen/People/Payroll/PayRuns.xml	166	37	171	50	one	yes	<status-chip text="${stateText}" color="${stateColors[state] || stateColors[statusId] || 'grey-8'}"/>	html,tui
+addon/mr-boss/screen/People/Payroll/PayStructureDetail.xml	179	29	184	42	one	yes	<status-chip text="${structure.stateText}" color="${stateColors[structure.state] || 'grey-8'}"/>	html,tui
+addon/mr-boss/screen/People/Payroll/PayStructureDetail.xml	379	45	384	58	one	yes	<status-chip text="${stateText}" color="${stateColors[state] || 'grey-8'}"/>	html,tui
+addon/mr-boss/screen/People/Payroll/PayStructureDetail.xml	510	53	515	66	one	check	<status-chip text="${state === 'ok' ? 'Computed' : errorCode}" color="${stateColors[state] || 'grey-8'}"/>	html,tui
+addon/mr-boss/screen/People/Payroll/PayStructures.xml	155	45	160	58	one	yes	<status-chip text="${stateText}" color="${stateColors[state] || 'grey-8'}"/>	html,tui
+addon/mr-boss/screen/People/Payroll/PayrollExchange.xml	308	29	313	42	one	yes	<status-chip text="${batch.statusText}" color="${done ? 'positive' : 'orange-9'}"/>	html,tui
+addon/mr-boss/screen/People/Payroll/PayrollExchange.xml	477	45	482	58	one	yes	<status-chip text="${outcomeText}" color="${outcomeColors[outcome] || 'grey-8'}"/>	html,tui
+addon/mr-boss/screen/People/Payroll/PayslipDetail.xml	122	29	127	42	one	yes	<status-chip text="${slip.stateText}" color="${stateColors[slip.state] || 'grey-8'}"/>	html,tui
+addon/mr-boss/screen/People/Payroll/Payslips.xml	135	37	140	50	one	yes	<status-chip text="${stateText}" color="${stateColors[state] || 'grey-8'}"/>	html,tui
+addon/mr-boss/screen/People/Performance/Goals.xml	173	37	178	50	one	yes	<status-chip text="${stateText}" color="${stateColors[statusId] || 'grey-8'}"/>	html,tui
+addon/mr-boss/screen/People/Performance/ReviewCycles.xml	223	37	228	50	one	yes	<status-chip text="${statusText}" color="${stateColors[statusEnumId] || 'grey-8'}"/>	html,tui
+addon/mr-boss/screen/People/Performance/ReviewDetail.xml	146	29	151	42	one	yes	<status-chip text="${review.statusText}" color="${stateColors[review.statusEnumId] || 'grey-8'}"/>	html,tui
+addon/mr-boss/screen/People/Performance/ReviewDetail.xml	376	45	381	58	one	yes	<status-chip text="${statusText}" color="${stepColors[statusEnumId] || 'grey-8'}"/>	html,tui
+addon/mr-boss/screen/People/Performance/Reviews.xml	98	37	103	50	one	yes	<status-chip text="${statusText}" color="${stateColors[statusEnumId] || 'grey-8'}"/>	html,tui
+addon/mr-boss/screen/People/Settings/ApprovalPolicies.xml	236	45	241	58	one	yes	<status-chip text="${stateText}" color="${stateColors[state] || 'grey-8'}"/>	html,tui
+addon/mr-boss/screen/People/Settings/Lookups.xml	105	45	110	58	one	yes	<status-chip text="${stateText}" color="${ended ? 'grey-8' : 'positive'}"/>	html,tui
+addon/mr-boss/screen/People/Settings/SettingsHome.xml	76	41	81	54	one	yes	<status-chip text="${stateName}" color="${stateColor}"/>	html,tui
+addon/mr-boss/screen/People/Staffing/ApplicantDetail.xml	491	53	496	66	one	yes	<status-chip text="${stateText}" color="${stateColor}"/>	html,tui
+addon/mr-boss/screen/People/Staffing/JobClassDetail.xml	107	29	112	42	one	yes	<status-chip text="${jobClass.stateText}" color="${stateColors[jobClass.state] || 'grey-8'}"/>	html,tui
+addon/mr-boss/screen/People/Staffing/JobClasses.xml	110	45	115	58	one	yes	<status-chip text="${stateText}" color="${stateColors[state] || 'grey-8'}"/>	html,tui
+addon/mr-boss/screen/People/Staffing/OfferDetail.xml	167	29	172	42	one	yes	<status-chip text="${offer.stateText}" color="${offer.stateColor}"/>	html,tui
+addon/mr-boss/screen/People/Staffing/Openings.xml	208	37	213	50	one	yes	<status-chip text="${stateText}" color="${stateColor}"/>	html,tui
+addon/mr-boss/screen/People/Staffing/PayGrades.xml	280	53	285	66	one	yes	<status-chip text="${stateText}" color="${stateColors[state] || 'grey-8'}"/>	html,tui
+addon/mr-boss/screen/People/Staffing/PositionDetail.xml	296	37	301	50	one	yes	<status-chip text="${approval.statusText}" color="${approvalColors[approval.statusId] || 'grey-8'}"/>	html,tui
+addon/mr-boss/screen/People/Staffing/PositionDetail.xml	360	45	365	58	one	yes	<status-chip text="${stateText}" color="${stateColors[state] || 'grey-8'}"/>	html,tui
+addon/mr-boss/screen/People/Staffing/Positions.xml	232	37	237	50	one	yes	<status-chip text="${stateText}" color="${stateColors[state] || 'grey-8'}"/>	html,tui
+addon/mr-boss/screen/People/Time/Attendance.xml	338	45	343	58	one	yes	<status-chip text="${statusText}" color="${correctionColors[statusEnumId] || 'grey-8'}"/>	html,tui
+addon/mr-boss/screen/People/Time/HoursForPay.xml	222	45	227	58	one	yes	<status-chip text="${stateText}" color="${stateColors[state] || 'grey-8'}"/>	html,tui
+addon/mr-boss/screen/People/Time/LeaveAllocations.xml	200	53	205	66	one	yes	<status-chip text="${outcomeText}" color="${outcomeColors[outcome] || 'grey-8'}"/>	html,tui
+addon/mr-boss/screen/People/Time/LeaveBalances.xml	185	53	190	66	one	yes	<status-chip text="${entryTypeText}" color="${entryColors[entryTypeEnumId] || 'grey-8'}"/>	html,tui
+addon/mr-boss/screen/People/Time/LeavePolicies.xml	185	45	190	58	one	yes	<status-chip text="${stateText}" color="${stateColors[state] || 'grey-8'}"/>	html,tui
+addon/mr-boss/screen/People/Time/LeavePolicyDetail.xml	162	29	167	42	one	yes	<status-chip text="${policy.stateText}" color="${stateColors[policy.state] || 'grey-8'}"/>	html,tui
+addon/mr-boss/screen/People/Time/LeavePolicyDetail.xml	346	45	351	58	one	yes	<status-chip text="${stateText}" color="${stateColors[state] || 'grey-8'}"/>	html,tui
+addon/mr-boss/screen/People/Time/LeavePolicyDetail.xml	418	45	423	58	one	yes	<status-chip text="${stateText}" color="${stateColors[state] || 'grey-8'}"/>	html,tui
+addon/mr-boss/screen/People/Time/LeavePolicyDetail.xml	517	45	522	58	one	yes	<status-chip text="${stateText}" color="${stateColors[state] || 'grey-8'}"/>	html,tui
+addon/mr-boss/screen/People/Time/LeaveRequestDetail.xml	94	29	99	42	one	yes	<status-chip text="${leave.statusText}" color="${statusColors[leave.statusEnumId] || 'grey-8'}"/>	html,tui
+addon/mr-boss/screen/People/Time/ShiftRosterTui.xml	200	61	204	74	one	yes	<status-chip text="${kind}" color="${color}"/>	html,tui
+addon/mr-boss/screen/People/Time/TimeImport.xml	199	45	204	58	one	yes	<status-chip text="${outcomeText}" color="${outcomeColors[outcome] || 'grey-8'}"/>	html,tui
+addon/mr-boss/screen/People/Time/WorkingScheduleDetail.xml	126	29	131	42	one	yes	<status-chip text="${schedule.stateText}" color="${stateColors[schedule.state] || 'grey-8'}"/>	html,tui
+addon/mr-boss/screen/People/Time/WorkingScheduleDetail.xml	263	45	268	58	one	yes	<status-chip text="${stateText}" color="${stateColors[state] || 'grey-8'}"/>	html,tui
+addon/mr-boss/screen/People/Time/WorkingScheduleDetail.xml	338	53	343	66	one	yes	<status-chip text="${stateText}" color="${stateColors[state] || 'grey-8'}"/>	html,tui
+addon/mr-boss/screen/People/Time/WorkingSchedules.xml	164	45	169	58	one	yes	<status-chip text="${stateText}" color="${stateColors[state] || 'grey-8'}"/>	html,tui
+addon/mr-boss/screen/Projects/Home.xml	378	29	379	141	one	check	<status-chip text="${statusLabel ?? ''}" color="${statusColor}"/>	tui
+addon/mr-boss/screen/Projects/Code/MergeRequests.xml	144	25	145	156	one	check	<status-chip text="${statusLabel ?? ''}" color="${statusColor}"/>	tui
+addon/mr-boss/screen/Projects/Code/RepositoryDetail/Activity.xml	76	25	77	136	one	check	<status-chip text="${stateLabel ?? ''}" color="${stateColor}"/>	tui
+addon/mr-boss/screen/Projects/Projects/MilestoneDetail.xml	422	37	423	167	one	check	<status-chip text="${statusText ?? ''}" color="${statusColor}"/>	tui
+addon/mr-boss/screen/Projects/Projects/NewProject/Team.xml	123	25	124	137	one	check	<status-chip text="${statusLabel ?? ''}" color="${statusColor}"/>	tui
+addon/mr-boss/screen/Projects/Projects/ProjectDetail/Overview.xml	101	37	102	149	one	check	<status-chip text="${statusLabel ?? ''}" color="${statusColor}"/>	tui
+addon/mr-boss/screen/Projects/Projects/ProjectDetail/Overview.xml	133	37	134	149	one	check	<status-chip text="${statusLabel ?? ''}" color="${statusColor}"/>	tui
+addon/mr-boss/screen/Projects/Projects/ProjectDetail/Team.xml	256	21	257	152	one	check	<status-chip text="${statusLabel ?? ''}" color="${statusColor}"/>	tui
+addon/mr-boss/screen/Projects/Resources/Allocations/Staff.xml	61	21	62	148	one	check	<status-chip text="${fitText ?? ''}" color="${fitColor}"/>	tui
+addon/mr-boss/screen/Projects/Resources/PersonDetail/Allocations.xml	43	21	44	133	one	check	<status-chip text="${statusLabel ?? ''}" color="${statusColor}"/>	tui
+addon/mr-boss/screen/Projects/Resources/PersonDetail/Time.xml	66	29	67	141	one	check	<status-chip text="${statusLabel ?? ''}" color="${statusColor}"/>	tui
+addon/mr-boss/screen/Projects/Resources/PersonDetail/WorkItems.xml	44	21	45	133	one	check	<status-chip text="${statusLabel ?? ''}" color="${statusColor}"/>	tui
+addon/mr-boss/screen/Projects/Settings/Workflows.xml	102	29	103	141	one	check	<status-chip text="${description ?? ''}" color="${colorShown}"/>	tui
+addon/mr-boss/screen/Projects/WorkItems/SprintDetail.xml	269	33	270	145	one	check	<status-chip text="${changeLabel ?? ''}" color="${change == 'added' ? 'warning' : 'info'}"/>	tui
+addon/mr-boss/screen/Purchasing/Agreements/AgreementDetail.xml	268	29	273	42	one	yes	<status-chip text="${agr.statusText}" color="${agr.statusColor}"/>	html,tui
+addon/mr-boss/screen/Purchasing/Agreements/AgreementList.xml	232	29	237	42	one	yes	<status-chip text="${statusText}" color="${statusColor}"/>	html,tui
+addon/mr-boss/screen/Purchasing/Bills/BillList.xml	258	29	263	42	one	yes	<status-chip text="${statusText}" color="${statusColor}"/>	html,tui
+addon/mr-boss/screen/Purchasing/Bills/MatchExceptions.xml	237	37	242	50	one	yes	<status-chip text="${reasonText}" color="${held ? 'negative' : matchColor}"/>	html,tui
+addon/mr-boss/screen/Purchasing/Bills/MatchExceptions.xml	465	45	471	58	one	yes	<status-chip text="${legacyNames[result]}" color="${legacyColors[result]}"/>	html,tui
+addon/mr-boss/screen/Purchasing/Orders/Acknowledgements.xml	125	29	130	42	one	yes	<status-chip text="${responseText}" color="${responseColor}"/>	html,tui
+addon/mr-boss/screen/Purchasing/Orders/PurchaseOrders.xml	255	29	260	42	one	yes	<status-chip text="${statusText}" color="${statusColor}"/>	html,tui
+addon/mr-boss/screen/Purchasing/Performance/ScorecardDetail.xml	267	37	272	50	one	yes	<status-chip text="${severityText}" color="${severityColor}"/>	html,tui
+addon/mr-boss/screen/Purchasing/Performance/Scorecards.xml	197	29	202	42	one	yes	<status-chip text="${scoreText}" color="${resultColor}"/>	html,tui
+addon/mr-boss/screen/Purchasing/Performance/Scorecards.xml	212	29	217	42	one	yes	<status-chip text="${effectText}" color="${effectColor}"/>	html,tui
+addon/mr-boss/screen/Purchasing/Receiving/Inspections.xml	119	29	124	42	one	yes	<status-chip text="${statusText}" color="${statusColor}"/>	html,tui
+addon/mr-boss/screen/Purchasing/Receiving/Receipts.xml	193	29	198	42	one	yes	<status-chip text="${stateText}" color="${stateColor}"/>	html,tui
+addon/mr-boss/screen/Purchasing/Replenishment/ReorderRules/Rules.xml	232	37	237	50	one	yes	<status-chip text="${stateText}" color="${stateColor}"/>	html,tui
+addon/mr-boss/screen/Purchasing/Replenishment/ReorderRules/SuggestLevels.xml	265	45	270	58	one	yes	<status-chip text="${stateText}" color="${stateColor}"/>	html,tui
+addon/mr-boss/screen/Purchasing/Requests/PurchaseRequests.xml	194	29	199	42	one	yes	<status-chip text="${statusText}" color="${statusColor}"/>	html,tui
+addon/mr-boss/screen/Purchasing/Requests/RequestSourcing.xml	159	37	164	50	one	yes	<status-chip text="${stateText}" color="${stateColor}"/>	html,tui
+addon/mr-boss/screen/Purchasing/Requests/RequestSourcing.xml	250	45	255	58	one	yes	<status-chip text="${resultText}" color="${resultColor}"/>	html,tui
+addon/mr-boss/screen/Purchasing/Returns/SupplierReturns.xml	263	29	268	42	one	yes	<status-chip text="${statusText}" color="${statusColor}"/>	html,tui
+addon/mr-boss/screen/Purchasing/Sourcing/Award.xml	176	29	182	42	one	yes	<status-chip id="AwardRfqStatus" text="${rfq.statusText}" color="${rfq.statusColor}"/>	html,tui
+addon/mr-boss/screen/Purchasing/Sourcing/QuoteDetail.xml	161	29	167	42	one	yes	<status-chip id="SupplierQuoteStatus" text="${quote.statusText}" color="${quote.statusColor}"/>	html,tui
+addon/mr-boss/screen/Purchasing/Sourcing/QuoteRequestDetail.xml	192	29	198	42	one	yes	<status-chip id="QuoteRequestStatus" text="${rfq.statusText}" color="${rfq.statusColor}"/>	html,tui
+addon/mr-boss/screen/Purchasing/Sourcing/QuoteRequestDetail.xml	407	37	412	50	one	yes	<status-chip text="${statusText}" color="${statusColor}"/>	html,tui
+addon/mr-boss/screen/Purchasing/Sourcing/QuoteRequests.xml	165	29	170	42	one	yes	<status-chip text="${statusText}" color="${statusColor}"/>	html,tui
+addon/mr-boss/screen/Purchasing/Sourcing/Quotes.xml	201	29	206	42	one	yes	<status-chip text="${statusText}" color="${statusColor}"/>	html,tui
+addon/mr-boss/screen/Purchasing/Suppliers/SupplierList.xml	393	29	398	42	one	yes	<status-chip text="${approvalText}" color="${approvalColor}"/>	html,tui
+addon/mr-boss/screen/Sales/Accounts/Accounts.xml	138	29	141	42	one	yes	<status-chip text="${roleText}" color="${roleTypeId == 'Customer' ? 'primary' : 'secondary'}"/>	tui
+addon/mr-boss/screen/Sales/Agreements/RecurringOrders.xml	186	29	190	42	one	yes	<status-chip text="${stateText}" color="${state == 'active' ? 'positive' : state == 'failing' ? 'negative' : state == 'paused' ? 'warning' : 'grey'}"/>	html,tui
+addon/mr-boss/screen/Sales/Orders/OrderChanges.xml	129	21	133	34	one	yes	<status-chip text="${stateText}" color="${stateColors[state] || 'grey-7'}"/>	html,tui
+addon/mr-boss/screen/Sales/Orders/Orders.xml	173	29	176	42	one	yes	<status-chip text="${statusText}" color="${statusId == 'OrderHold' ? 'negative' : statusId == 'OrderPlaced' ? 'warning' : statusId == 'OrderCancelled' ? 'grey' : 'primary'}"/>	tui
+addon/mr-boss/screen/Sales/Pipeline/Forecast.xml	236	45	239	58	one	yes	<status-chip text="${includedText}" color="${included ? (reasonText ? 'warning' : 'positive') : 'grey'}"/>	tui
+addon/mr-boss/screen/Sales/Pipeline/Leads.xml	256	37	260	50	one	yes	<status-chip text="${statusText}" color="${statusColor}"/>	html,tui
+addon/mr-boss/screen/Sales/Pipeline/Opportunities.xml	233	37	237	50	one	yes	<status-chip text="${statusText}" color="${statusColor}"/>	html,tui
+addon/mr-boss/screen/Sales/Quotes/QuoteRequests.xml	183	29	186	42	one	yes	<status-chip text="${statusText}" color="${statusId == 'ReqSubmitted' || statusId == 'ReqReviewed' ? 'warning' : statusId == 'ReqInProgress' ? 'primary' : statusId == 'ReqCancelled' ? 'grey' : 'positive'}"/>	tui
+addon/mr-boss/screen/Sales/Quotes/QuoteTemplates.xml	131	29	134	42	one	yes	<status-chip text="${stateText}" color="${state == 'current' ? 'positive' : state == 'draft' ? 'secondary' : state == 'scheduled' ? 'primary' : 'grey'}"/>	tui
+addon/mr-boss/screen/Sales/Quotes/Quotes.xml	169	29	172	42	one	yes	<status-chip text="${statusText}" color="${statusId == 'OrderOpen' ? 'secondary' : statusId == 'OrderCancelled' ? 'grey' : 'primary'}"/>	tui
+addon/mr-boss/screen/Sales/Settings/Readiness.xml	83	29	88	42	one	yes	<status-chip text="${state}" color="${stateColor}"/>	html,tui
+addon/mr-boss/screen/Shared/CampaignDelivery.xml	137	37	141	50	one	yes	<status-chip text="${deliveryStateText}" color="${deliveryStateEnumId == 'MdsSent' ? 'positive' : deliveryStateEnumId == 'MdsFailed' ? 'negative' : deliveryStateEnumId == 'MdsUncertain' ? 'warning' : 'grey-7'}"/>	html,tui
+addon/mr-boss/screen/Shared/CatalogChecks.xml	121	37	124	50	one	yes	<status-chip text="${String(severity ?? '')}" color="${severity === 'error' ? 'negative' : severity === 'warning' ? 'warning' : 'info'}"/>	tui
+addon/mr-boss/screen/Shared/Employee360.xml	376	37	381	50	one	check	<status-chip text="${openedState.stateText}" color="${openedState.stateColor}"/>	html,tui
+addon/mr-boss/screen/Shared/Employee360.xml	691	45	696	58	one	yes	<status-chip text="${statusText}" color="${reviewStateColors[statusEnumId] || 'grey-8'}"/>	html,tui
+addon/mr-boss/screen/Shared/Employee360.xml	725	45	730	58	one	yes	<status-chip text="${statusText}" color="${changeColors[statusId] || 'grey-8'}"/>	html,tui
+addon/mr-boss/screen/Shared/Employee360.xml	895	41	900	54	one	check	<status-chip text="${kioskBadge.stateText}" color="${badgeStateColors[kioskBadge.state] || 'grey-8'}"/>	html,tui
+addon/mr-boss/screen/Shared/EquipmentDetail.xml	273	29	279	42	one	yes	<status-chip id="AssetState" text="${asset.stateText}" color="${asset.stateColor}"/>	html,tui
+addon/mr-boss/screen/Shared/EquipmentDetail.xml	790	37	796	50	one	yes	<status-chip text="${stateText}" color="${stateColor}"/>	html,tui
+addon/mr-boss/screen/Shared/FacilityDetail.xml	183	29	189	42	one	yes	<status-chip id="FacilityState" text="${facility.stateText}" color="${facility.stateColor}"/>	html,tui
+addon/mr-boss/screen/Shared/InspectionTemplates.xml	248	29	254	42	one	yes	<status-chip text="${statusText}" color="${statusColor}"/>	html,tui
+addon/mr-boss/screen/Shared/InspectionTemplates.xml	296	29	302	42	one	yes	<status-chip id="TemplateState" text="${template.statusText}" color="${template.statusColor}"/>	html,tui
+addon/mr-boss/screen/Shared/OrderChangeDetail.xml	360	29	365	42	one	yes	<status-chip text="${change.stateText}" color="${stateColors[change.state] || 'grey-7'}"/>	html,tui
+addon/mr-boss/screen/Shared/Pages.xml	204	29	209	42	one	yes	<status-chip text="${stateText}" color="${stateColor}"/>	html,tui
+addon/mr-boss/screen/Shared/PeopleSelfService.xml	275	45	280	58	one	yes	<status-chip text="${onLeave ? 'On leave' : stateText}" color="${stateColors[state] || 'grey-8'}"/>	html,tui
+addon/mr-boss/screen/Shared/PeopleSelfService.xml	363	45	368	58	one	yes	<status-chip text="${statusText}" color="${requestColors[statusId] || 'grey-8'}"/>	html,tui
+addon/mr-boss/screen/Shared/PeopleSelfService.xml	437	45	442	58	one	yes	<status-chip text="${statusText}" color="${leaveRequestColors[statusEnumId] || 'grey-8'}"/>	html,tui
+addon/mr-boss/screen/Shared/PriceListDetail.xml	106	29	109	42	one	yes	<status-chip text="${String(priceList.stateText ?? '')}" color="${({effective:'positive',published:'positive',scheduled:'info',draft:'warning',ended:'grey-7',retired:'grey-7'})[String(priceList.stateText ?? '').toLowerCase()] || 'primary'}"/>	tui
+addon/mr-boss/screen/Shared/PriceLists.xml	264	29	267	42	one	yes	<status-chip text="${String(stateText ?? '')}" color="${({effective:'positive',published:'positive',approved:'positive',active:'positive',scheduled:'info',draft:'warning',pending:'warning',ended:'grey-7',retired:'grey-7',superseded:'grey-7'})[String(stateText ?? '').toLowerCase()] || 'primary'}"/>	tui
+addon/mr-boss/screen/Shared/Prices.xml	547	29	550	42	one	yes	<status-chip text="${String(state ?? '')}" color="${({effective:'positive',published:'positive',approved:'positive',active:'positive',scheduled:'info',draft:'warning',pending:'warning',ended:'grey-7',retired:'grey-7',superseded:'grey-7'})[String(state ?? '').toLowerCase()] || 'primary'}"/>	tui
+addon/mr-boss/screen/Shared/Product360.xml	392	45	397	58	one	yes	<status-chip text="${publicText}" color="${stateColor}"/>	html,tui
+addon/mr-boss/screen/Shared/ProductionCostClose.xml	130	45	134	58	one	yes	<status-chip text="${kindText || ''}" color="${kindColor}"/>	html,tui
+addon/mr-boss/screen/Shared/ProductionCostClose.xml	198	29	203	42	one	yes	<status-chip text="${closeInfo.closed ? 'Cost closed' : previewed?.blocked ? 'Blocked' : hasPreview ? 'Ready to post' : 'Preview not available'}" color="${closeInfo.closed ? 'grey-7' : previewed?.blocked ? 'warning' : 'positive'}"/>	html,tui
+addon/mr-boss/screen/Shared/PromoCodeDetail.xml	138	25	142	38	one	yes	<status-chip id="PromoCodeState" text="${code.state}" color="${stateColor}"/>	html,tui
+addon/mr-boss/screen/Shared/PromoCodes.xml	269	29	274	42	one	yes	<status-chip text="${state}" color="${current ? 'positive' : future ? 'info' : 'grey-7'}"/>	html,tui
+addon/mr-boss/screen/Shared/PromotionDetail.xml	180	25	184	38	one	yes	<status-chip id="PromotionState" text="${promotion.state}" color="${stateColor}"/>	html,tui
+addon/mr-boss/screen/Shared/Promotions.xml	174	29	179	42	one	yes	<status-chip text="${state}" color="${current ? 'positive' : future ? 'info' : 'grey-7'}"/>	html,tui
+addon/mr-boss/screen/Shared/QualityInspection.xml	541	37	547	50	one	yes	<status-chip text="${readingStateText}" color="${readingStateColor}"/>	html,tui
+addon/mr-boss/screen/Shared/RequestDetail.xml	1074	29	1074	326	one	check	<status-chip text="${statusLabel ?? ''}" color="${statusColor}"/>	tui
+addon/mr-boss/screen/Shared/SendingProfiles.xml	130	37	134	50	one	yes	<status-chip text="${ready ? 'Ready' : 'Not ready'}" color="${readinessColor}"/>	html,tui
+addon/mr-boss/screen/Shared/SendingProfiles.xml	158	37	162	50	one	yes	<status-chip text="${state}" color="${stateColor}"/>	html,tui
+addon/mr-boss/screen/Shared/StandardCosts.xml	211	29	214	42	one	yes	<status-chip text="${String(state ?? '')}" color="${({effective:'positive',published:'positive',approved:'positive',active:'positive',scheduled:'info',draft:'warning',pending:'warning',ended:'grey-7',retired:'grey-7',superseded:'grey-7'})[String(state ?? '').toLowerCase()] || 'primary'}"/>	tui
+addon/mr-boss/screen/Shared/Subscriptions.xml	183	29	188	42	one	yes	<status-chip text="${billingText}" color="${billed ? 'grey-8' : 'warning'}"/>	html,tui
+addon/mr-boss/screen/Shared/Subscriptions.xml	193	29	198	42	one	yes	<status-chip text="${accessText}" color="${hasAccess ? 'positive' : 'grey-8'}"/>	html,tui
+addon/mr-boss/screen/Shared/Subscriptions.xml	327	37	332	50	one	yes	<status-chip text="${billingText}" color="${actionNeeded || billingState == 'ScsPastDue' ? 'negative' : billingState == 'ScsActive' ? 'positive' : 'grey-8'}"/>	html,tui
+addon/mr-boss/screen/Shared/Subscriptions.xml	337	37	342	50	one	yes	<status-chip text="${accessText}" color="${hasAccess ? 'positive' : 'grey-8'}"/>	html,tui
+addon/mr-boss/screen/Shared/Supplier360.xml	140	37	145	50	one	check	<status-chip text="${profile.approvalText}" color="${profile.approvalColor}"/>	html,tui
+addon/mr-boss/screen/Shared/SupplierPrices.xml	461	29	464	42	one	yes	<status-chip text="${String(state ?? '')}" color="${({effective:'positive',published:'positive',approved:'positive',active:'positive',scheduled:'info',draft:'warning',pending:'warning',ended:'grey-7',retired:'grey-7',superseded:'grey-7'})[String(state ?? '').toLowerCase()] || 'primary'}"/>	tui
+addon/mr-boss/screen/Shared/SupplyPlanning.xml	356	29	362	42	one	yes	<status-chip id="PlanState" text="${stateText}" color="${stateColor}"/>	html,tui
+addon/mr-boss/screen/Shared/SupplyPlanning.xml	638	53	643	66	one	yes	<status-chip text="${methodText}" color="${methodEnumId == 'PsmMake' ? 'primary' : 'grey'}"/>	html,tui
+addon/mr-boss/screen/Shared/SupplyPlanning.xml	678	53	683	66	one	yes	<status-chip text="${stateText}" color="${stateColor}"/>	html,tui
+addon/mr-boss/screen/Shared/Suppressions.xml	123	37	127	50	one	yes	<status-chip text="${stateText}" color="${stateColor}"/>	html,tui
+addon/mr-boss/screen/Shared/SurveyFormDetail.xml	178	25	183	38	one	yes	<status-chip text="${form.stateText}" color="${form.stateColor}"/>	html,tui
+addon/mr-boss/screen/Shared/SurveyForms.xml	129	37	134	50	one	yes	<status-chip text="${stateText}" color="${stateColor}"/>	html,tui
+addon/mr-boss/screen/Shared/WorkItemDetail.xml	1183	49	1184	156	one	yes	<status-chip text="${labelEntry.label}" color="${labelEntry.colorName}"/>	tui
+addon/mr-boss/screen/Shared/WorkItemDetail.xml	1251	29	1251	326	one	check	<status-chip text="${statusLabel ?? ''}" color="${statusColor}"/>	tui
+addon/mr-boss/screen/Shared/WorkItemDetail.xml	1294	29	1294	326	one	check	<status-chip text="${statusLabel ?? ''}" color="${statusColor}"/>	tui
+addon/mr-boss/screen/Shared/WorkItemDetail.xml	1429	33	1430	164	one	check	<status-chip text="${statusLabel ?? ''}" color="${statusColor}"/>	tui
+addon/mr-boss/screen/Shared/Customer360/SalesAgreements.xml	68	29	71	42	one	yes	<status-chip text="${statusText}" color="${statusId == 'AgmStActive' ? (expiring ? 'warning' : 'positive') : statusId == 'AgmStDraft' ? 'secondary' : 'grey-7'}"/>	tui
+addon/mr-boss/screen/Shared/Customer360/SalesInvoices.xml	47	29	50	42	one	yes	<status-chip text="${statusText}" color="${paid ? 'positive' : 'primary'}"/>	tui
+addon/mr-boss/screen/Shared/Customer360/SalesOrders.xml	52	29	55	42	one	yes	<status-chip text="${statusText}" color="${statusId == 'OrderHold' ? 'warning' : statusId == 'OrderCancelled' ? 'grey-7' : 'primary'}"/>	tui
+addon/mr-boss/screen/Shared/Customer360/SalesQuotes.xml	53	29	56	42	one	yes	<status-chip text="${statusText}" color="${statusId == 'OrderOpen' ? 'secondary' : statusId == 'OrderCancelled' ? 'grey-7' : 'primary'}"/>	tui
+addon/mr-boss/screen/Shared/Customer360/ServiceCases.xml	34	29	39	42	one	yes	<status-chip text="${statusLabel}" color="${statusColor}"/>	html,tui
+addon/mr-boss/screen/Shared/Customer360/ServiceOrders.xml	35	29	40	42	one	yes	<status-chip text="${statusText}" color="${statusColor}"/>	html,tui
+addon/mr-boss/screen/Shared/EquipmentDetail/Assignments.xml	92	37	96	50	one	yes	<status-chip text="${stateText}" color="${stateColor}"/>	html,tui
+addon/mr-boss/screen/Shared/FacilityDetail/Children.xml	105	37	111	50	one	yes	<status-chip text="${stateText}" color="${stateColor}"/>	html,tui
+addon/mr-boss/screen/Shared/FacilityDetail/Locations.xml	366	37	372	50	one	yes	<status-chip text="${stateText}" color="${stateColor}"/>	html,tui
+addon/mr-boss/screen/Shared/InventoryAvailability/Locations.xml	144	29	151	42	one	yes	<status-chip text="${statusText}" color="${statusColor}"/>	html,tui
+addon/mr-boss/screen/Shared/Product360/Replenishment.xml	76	29	83	42	one	yes	<status-chip text="${levelText}" color="${levelColor}"/>	html,tui
+addon/mr-boss/screen/Shared/Supplier360/PurchasingReceipts.xml	67	29	72	42	one	yes	<status-chip text="${stateText}" color="${stateColor}"/>	html,tui
+addon/mr-boss/screen/Shared/Supplier360/SubcontractOrders.xml	60	29	65	42	one	yes	<status-chip text="${stateText}" color="${stateColor}"/>	html,tui
+addon/mr-boss/screen/Warehouse/Counts/CountDetail.xml	242	37	248	50	one	yes	<status-chip text="${statusText}" color="${statusColor}"/>	html,tui
+addon/mr-boss/screen/Warehouse/Counts/CountReview.xml	194	37	200	50	one	yes	<status-chip text="${statusText}" color="${statusColor}"/>	html,tui
+addon/mr-boss/screen/Warehouse/Counts/Counts.xml	145	37	151	50	one	yes	<status-chip text="${dueText}" color="${dueColor}"/>	html,tui
+addon/mr-boss/screen/Warehouse/Counts/Counts.xml	233	29	239	42	one	yes	<status-chip text="${statusText}" color="${statusColor}"/>	html,tui
+addon/mr-boss/screen/Warehouse/Inspection/Inspections.xml	134	21	139	34	one	yes	<status-chip text="${statusText}" color="${statusColor}"/>	html,tui
+addon/mr-boss/screen/Warehouse/Inventory/AssetDetail.xml	80	29	86	42	one	yes	<status-chip id="AssetStatus" text="${asset.statusText}" color="${asset.statusColor}"/>	html,tui
+addon/mr-boss/screen/Warehouse/Inventory/Assets.xml	284	37	290	50	one	yes	<status-chip text="${statusText}" color="${statusColor}"/>	html,tui
+addon/mr-boss/screen/Warehouse/Inventory/ContainerDetail.xml	112	29	119	42	one	yes	<status-chip id="ContainerState" text="${container.assetCount ? container.assetCount + ' assets' : 'Empty'}" color="${container.assetCount ? 'positive' : 'grey'}"/>	html,tui
+addon/mr-boss/screen/Warehouse/Inventory/ContainerDetail.xml	228	37	234	50	one	yes	<status-chip text="${statusText}" color="${statusColor}"/>	html,tui
+addon/mr-boss/screen/Warehouse/Inventory/Lots.xml	180	37	186	50	one	yes	<status-chip text="${expiryText || 'No expiry'}" color="${expiryColor}"/>	html,tui
+addon/mr-boss/screen/Warehouse/Inventory/Lots.xml	345	45	351	58	one	yes	<status-chip text="${statusText}" color="${statusColor}"/>	html,tui
+addon/mr-boss/screen/Warehouse/Locations/BoxTypes.xml	200	29	206	42	one	yes	<status-chip text="${stateLabel}" color="${stateColor}"/>	html,tui
+addon/mr-boss/screen/Warehouse/Locations/Facilities.xml	102	21	107	34	one	yes	<status-chip text="${stateText}" color="${stateColor}"/>	html,tui
+addon/mr-boss/screen/Warehouse/Locations/PutawayRules.xml	305	37	311	50	one	yes	<status-chip text="${stateText}" color="${stateColor}"/>	html,tui
+addon/mr-boss/screen/Warehouse/Locations/PutawayRules.xml	513	37	519	50	one	yes	<status-chip text="${resultText}" color="${resultColor}"/>	html,tui
+addon/mr-boss/screen/Warehouse/Picking/Picklists.xml	186	29	192	42	one	yes	<status-chip text="${statusText}" color="${statusColor}"/>	html,tui
+addon/mr-boss/screen/Warehouse/Receiving/Putaway.xml	257	37	263	50	one	yes	<status-chip text="${statusText}" color="${statusColor}"/>	html,tui
+addon/mr-boss/screen/Warehouse/Receiving/Putaway.xml	398	37	404	50	one	yes	<status-chip text="${resultText}" color="${resultColor}"/>	html,tui
+addon/mr-boss/screen/Warehouse/Receiving/Receipts.xml	167	29	173	42	one	yes	<status-chip text="${statusText}" color="${statusColor}"/>	html,tui
+addon/mr-boss/screen/Warehouse/Returns/Returns.xml	138	29	144	42	one	yes	<status-chip text="${statusText}" color="${statusColor}"/>	html,tui
+addon/mr-boss/screen/Warehouse/Shipping/Shipments.xml	207	29	213	42	one	yes	<status-chip text="${statusText}" color="${statusColor}"/>	html,tui
+addon/mr-boss/screen/Warehouse/Transfers/Move.xml	261	37	267	50	one	yes	<status-chip text="${statusText}" color="${statusColor}"/>	html,tui
+addon/mr-boss/screen/Warehouse/Transfers/StockRequests.xml	112	29	118	42	one	yes	<status-chip text="${statusText}" color="${statusColor}"/>	html,tui
+addon/mr-boss/screen/Warehouse/Transfers/Transfers.xml	150	29	156	42	one	yes	<status-chip text="${statusText}" color="${statusColor}"/>	html,tui
+addon/mr-boss/template/AccountingParts.xml	150	37	156	50	one	yes	<status-chip text="${success ? 'Posted' : valid ? 'Ready' : 'Not ready'}" color="${success ? 'positive' : valid ? 'primary' : 'negative'}"/>	tui
+addon/mr-boss/template/AccountingRecords.xml	754	37	762	50	one	yes	<status-chip id="ReturnStatus" text="${returnDetail.statusDescription}" color="${returnDetail.statusColor}"/>	html,html-print,tui
+addon/mr-boss/template/CustomerServiceCaseDetail.xml	163	37	168	50	one	yes	<status-chip id="CaseStatus" text="${sc.statusLabel}" color="${sc.statusColor}"/>	html,tui
+addon/mr-boss/template/CustomerServiceCaseDetail.xml	510	61	515	74	one	yes	<status-chip text="${stateText}" color="${color}"/>	html,tui
+addon/mr-boss/template/CustomerServiceKnowledge.xml	115	37	120	50	one	yes	<status-chip text="${stateText}" color="${stateColor}"/>	html,tui
+addon/mr-boss/template/CustomerServiceReturnDetail.xml	215	37	222	50	one	yes	<status-chip id="CustomerReturnStatus" text="${rh.statusText}" color="${rh.statusColor}"/>	html,html-print,tui
+addon/mr-boss/template/CustomerServiceTemplates.xml	41	45	46	58	one	yes	<status-chip text="${audienceText}" color="${audienceColor}"/>	html,tui
+addon/mr-boss/template/MaintenanceEquipment.xml	46	29	52	42	one	yes	<status-chip id="AssetState" text="${maintenanceAsset.stateText}" color="${maintenanceAsset.stateColor}"/>	html,tui
+addon/mr-boss/template/MaintenanceSchedulingParts.xml	150	37	155	50	one	yes	<status-chip text="${kindText}" color="${kind == 'actual' ? 'negative' : kind == 'planned' ? 'warning' : kind == 'requested' ? 'info' : 'primary'}"/>	html,tui
+addon/mr-boss/template/MaintenanceSchedulingParts.xml	219	29	224	42	one	yes	<status-chip text="${stateText}" color="${stateColor}"/>	html,tui
+addon/mr-boss/template/ManufacturingDowntime.xml	308	29	313	42	one	yes	<status-chip text="${statusText}" color="${statusColor}"/>	html,tui
+addon/mr-boss/template/ManufacturingEquipment.xml	48	29	54	42	one	yes	<status-chip id="ProductionEquipmentAvailability" text="${productionEquipment.availabilityText}" color="${productionEquipment.availabilityColor}"/>	html,tui
+addon/mr-boss/template/ManufacturingEquipment.xml	267	37	273	50	one	yes	<status-chip text="${statusText}" color="${statusColor}"/>	html,tui
+addon/mr-boss/template/ManufacturingSchedule.xml	123	45	127	58	one	yes	<status-chip text="${kind}" color="${color}"/>	html,tui
+addon/mr-boss/template/MarketingCustomer360.xml	157	45	161	58	one	yes	<status-chip text="${statusText}" color="${withdrawn ? 'negative' : current ? 'positive' : 'grey-7'}"/>	html,tui
+addon/mr-boss/template/MarketingCustomer360.xml	253	45	257	58	one	yes	<status-chip text="${statusText}" color="${granted ? 'positive' : 'negative'}"/>	html,tui
+addon/mr-boss/template/PeopleCaseDetail.xml	89	37	94	50	one	yes	<status-chip text="${pc.stateText}" color="${pc.stateColor}"/>	html,tui
+addon/mr-boss/template/PeopleClock.xml	57	45	62	58	one	yes	<status-chip text="${stateText}" color="${clockedIn ? 'positive' : 'grey-8'}"/>	html,tui
+addon/mr-boss/template/PurchasingOrderDropShip.xml	80	37	85	50	one	yes	<status-chip text="${stateText}" color="${stateColor}"/>	html,tui
+addon/mr-boss/template/PurchasingOrderReceipts.xml	78	45	83	58	one	yes	<status-chip text="${stateText}" color="${stateColor}"/>	html,tui
+addon/mr-boss/template/PurchasingReceiptDetail.xml	226	37	233	50	one	yes	<status-chip id="PurchaseReceiptStatus" text="${rc.statusText}" color="${rc.statusColor}"/>	html,html-print,tui
+addon/mr-boss/template/PurchasingReceiptDetail.xml	472	53	477	66	one	yes	<status-chip text="${statusText}" color="${statusColor}"/>	html,tui
+addon/mr-boss/template/PurchasingRequestDetail.xml	174	37	180	50	one	yes	<status-chip id="PurchaseRequestStatus" text="${pr.statusText}" color="${pr.statusColor}"/>	html,tui
+addon/mr-boss/template/PurchasingReturnDetail.xml	131	37	138	50	one	yes	<status-chip id="SupplierReturnStatus" text="${rh.statusText}" color="${rh.statusColor}"/>	html,html-print,tui
+addon/mr-boss/template/SalesOrderDetail.xml	388	45	391	58	one	yes	<status-chip text="${stateText}" color="${state == 'current' ? 'primary' : state == 'accepted' ? 'positive' : state == 'declined' || state == 'withdrawn' ? 'negative' : 'grey'}"/>	tui
+addon/mr-boss/template/WarehouseCountParts.xml	317	29	323	42	one	yes	<status-chip id="CountState" text="${count.statusText}" color="${count.statusColor}"/>	html,tui
+addon/mr-boss/template/WarehouseEquipment.xml	48	29	54	42	one	yes	<status-chip id="EquipmentAvailability" text="${equipment.availabilityText}" color="${equipment.availabilityColor}"/>	html,tui
+addon/mr-boss/template/WarehouseReceiptDetail.xml	55	37	63	50	one	yes	<status-chip id="ReceiptStatus" text="${receipt.statusText}" color="${receipt.statusColor}"/>	html,html-print,tui
+addon/mr-boss/template/WarehouseRequestDetail.xml	64	37	71	50	one	yes	<status-chip id="StockRequestStatus" text="${stockRequest.statusText}" color="${stockRequest.statusColor}"/>	html,tui
+addon/mr-boss/template/WarehouseReturnDetail.xml	63	37	70	50	one	yes	<status-chip id="ReturnStatus" text="${rh.statusText}" color="${rh.statusColor}"/>	html,html-print,tui
+addon/mr-boss/template/WarehouseReturnDetail.xml	383	29	390	42	one	yes	<status-chip id="ReturnShipmentStatus" text="${rs.statusText}" color="${rs.statusColor}"/>	html,html-print,tui
+addon/mr-boss/template/WarehouseTransferDetail.xml	51	29	58	42	one	yes	<status-chip id="TransferStatus" text="${transfer.statusText}" color="${transfer.statusColor}"/>	html,html-print,tui
+base/tools/screen/Dashboards/AlertRule.xml	169	25	174	38	one	yes	<status-chip text="${alert.stateText}" color="${alert.stateColor}"/>	html,tui
+base/tools/screen/Dashboards/AlertRule.xml	403	49	408	62	one	yes	<status-chip text="${resultText}" color="${resultColor}"/>	html,tui
+base/tools/screen/Dashboards/AlertRule.xml	617	41	622	54	one	yes	<status-chip text="${stateText}" color="${stateColor}"/>	html,tui
+base/tools/screen/Dashboards/AlertRule.xml	650	45	655	58	one	yes	<status-chip text="${stateText}" color="${stateColor}"/>	html,tui
+base/tools/screen/Dashboards/Alerts.xml	116	29	121	42	one	yes	<status-chip text="${stateText}" color="${stateColor}"/>	html,tui
+base/tools/screen/Dashboards/Alerts.xml	160	29	165	42	one	yes	<status-chip text="${stateText}" color="${stateColor}"/>	html,tui
+base/tools/screen/Dashboards/Alerts.xml	168	29	173	42	one	yes	<status-chip text="${ruleStateText}" color="${ruleStateColor}"/>	html,tui
+base/tools/screen/Dashboards/Alerts.xml	228	29	233	42	one	yes	<status-chip text="${stateText}" color="${stateColor}"/>	html,tui
+base/tools/screen/Dashboards/DatasetDetail.xml	79	29	84	42	one	yes	<status-chip text="${dataset.statusName}" color="${dataset.statusColor}"/>	html,tui
+base/tools/screen/Dashboards/DatasetDetail.xml	119	45	124	58	one	yes	<status-chip text="${passedText}" color="${passed ? 'positive' : 'warning'}"/>	html,tui
+base/tools/screen/Dashboards/Datasets.xml	113	29	118	42	one	yes	<status-chip text="${statusName}" color="${statusColor}"/>	html,tui
+base/tools/screen/Dashboards/ReportDelivery.xml	72	29	77	42	one	yes	<status-chip text="${occurrence.stateText}" color="${occurrence.stateColor}"/>	html,tui
+base/tools/screen/Dashboards/ReportDelivery.xml	136	41	141	54	one	yes	<status-chip text="${stateText}" color="${stateColor}"/>	html,tui
+base/tools/screen/Dashboards/ScheduledReportDetail.xml	84	25	89	38	one	yes	<status-chip text="${schedule.stateText}" color="${schedule.stateColor}"/>	html,tui
+base/tools/screen/Dashboards/ScheduledReportDetail.xml	191	49	196	62	one	yes	<status-chip text="${resultText}" color="${resultColor}"/>	html,tui
+base/tools/screen/Dashboards/ScheduledReportDetail.xml	245	41	250	54	one	yes	<status-chip text="${stateText}" color="${stateColor}"/>	html,tui
+base/tools/screen/Dashboards/Schedules.xml	150	29	155	42	one	yes	<status-chip text="${stateText}" color="${stateColor}"/>	html,tui
+base/tools/screen/Dashboards/Schedules.xml	192	29	197	42	one	yes	<status-chip text="${stateText}" color="${stateColor}"/>	html,tui
+base/tools/screen/Maps/Views.xml	99	29	104	42	one	yes	<status-chip text="${statusText}" color="${statusColor}"/>	csv,html,text,tui
+base/tools/screen/Maps/Configuration/Archives.xml	125	37	130	50	one	yes	<status-chip text="${stateText}" color="${stateColor}"/>	csv,html,text,tui
+base/tools/screen/Maps/Configuration/GeoData.xml	145	37	150	50	one	yes	<status-chip text="${licenseAckText}" color="${ackColor}"/>	csv,html,text,tui
+base/tools/screen/Maps/Configuration/GeoData.xml	223	37	228	50	one	yes	<status-chip text="${statusText}" color="${statusColor}"/>	csv,html,text,tui
+base/tools/screen/Maps/Configuration/GeoData.xml	264	37	269	50	one	yes	<status-chip text="${statusText}" color="${statusColor}"/>	csv,html,text,tui
+base/tools/screen/Maps/Configuration/Overture.xml	165	37	170	50	one	yes	<status-chip text="${acknowledgedText}" color="${ackColor}"/>	csv,html,text,tui
+base/tools/screen/Maps/Configuration/Overture.xml	236	37	241	50	one	yes	<status-chip text="${statusText}" color="${statusColor}"/>	csv,html,text,tui
+base/tools/screen/Maps/Configuration/Overture.xml	283	37	288	50	one	yes	<status-chip text="${statusText}" color="${statusColor}"/>	csv,html,text,tui
+base/tools/screen/Maps/Configuration/Projections.xml	84	37	89	50	one	yes	<status-chip text="${stateText}" color="${stateColor}"/>	csv,html,text,tui
+base/tools/screen/Maps/Configuration/Settings.xml	164	45	169	58	one	yes	<status-chip text="${stateText}" color="${stateColor}"/>	csv,html,text,tui
+base/tools/screen/Maps/Configuration/Settings.xml	225	37	230	50	one	yes	<status-chip text="${stateText}" color="${stateColor}"/>	csv,html,text,tui
+base/tools/screen/Maps/Configuration/Settings.xml	252	37	257	50	one	yes	<status-chip text="${stateText}" color="${stateColor}"/>	csv,html,text,tui
+base/tools/screen/Maps/Configuration/Settings.xml	380	37	385	50	one	yes	<status-chip text="${stateText}" color="${stateColor}"/>	csv,html,text,tui
+base/tools/screen/System/Certificates.xml	172	21	172	340	one	check	<status-chip text="${certLabel}" color="${certColor}"/>	html,tui
+base/tools/screen/System/Certificates.xml	177	21	177	345	one	check	<status-chip text="${stateLabel}" color="${stateColor}"/>	html,tui
+base/tools/screen/System/Home.xml	470	89	474	46	one	check	<status-chip text="${severityText}" color="${severityColor}"/>	html,tui
+base/tools/screen/System/Home.xml	500	78	504	38	one	check	<status-chip text="${levelText}" color="${levelColor}"/>	html,tui
+base/tools/screen/System/Home.xml	563	82	567	42	one	check	<status-chip text="${stateText}" color="${stateColor}"/>	html,tui
+base/tools/screen/System/Home.xml	583	82	587	42	one	check	<status-chip text="${stateText}" color="${stateColor}"/>	html,tui
+base/tools/screen/System/Conf/ServicesPorts.xml	335	74	339	34	one	check	<status-chip text="${stateText}" color="${stateColor}"/>	html,tui
+base/tools/screen/System/Conf/ServicesPorts.xml	436	78	440	38	one	check	<status-chip text="${stateText}" color="${stateColor}"/>	html,tui
+base/tools/screen/System/Data/Exports.xml	122	29	126	42	one	yes	<status-chip text="${stateText}" color="${stateColor}"/>	html,tui
+base/tools/screen/System/Data/Imports.xml	146	29	150	42	one	yes	<status-chip text="${stateText}" color="${stateColor}"/>	html,tui
+base/tools/screen/System/EdgeClients/Balancing.xml	78	21	78	252	one	yes	<status-chip text="${workLabel}" color="${workColor}"/>	tui
+base/tools/screen/System/EdgeClients/Clients.xml	331	21	331	255	one	yes	<status-chip text="${stateLabel}" color="${stateColor}"/>	tui
+base/tools/screen/System/EdgeClients/Clients.xml	400	21	400	267	one	yes	<status-chip text="${conditionLabel}" color="${conditionColor}"/>	tui
+base/tools/screen/System/EdgeClients/Domains.xml	159	21	159	252	one	yes	<status-chip text="${modeLabel}" color="${modeColor}"/>	tui
+base/tools/screen/System/EdgeClients/EdgeCluster.xml	127	21	127	252	one	yes	<status-chip text="${liveLabel}" color="${liveColor}"/>	tui
+base/tools/screen/System/EdgeClients/EdgeCluster.xml	151	25	151	259	one	yes	<status-chip text="${stateLabel}" color="${stateColor}"/>	tui
+base/tools/screen/System/EdgeClients/Ports.xml	98	21	98	255	one	yes	<status-chip text="${stateLabel}" color="${stateColor}"/>	tui
+base/tools/screen/System/EdgeNode/Status.xml	384	29	384	263	one	yes	<status-chip text="${stateLabel}" color="${stateColor}"/>	tui
+base/tools/screen/System/EdgeNode/Status.xml	463	70	467	34	one	yes	<status-chip text="${stateLabel}" color="${stateColor}"/>	tui
+base/tools/screen/System/EdgeNode/Status.xml	520	25	520	256	one	yes	<status-chip text="${liveLabel}" color="${liveColor}"/>	tui
+base/tools/screen/System/EdgeNode/Pair/Apply.xml	224	74	227	38	one	yes	<status-chip text="${stateLabel}" color="${stateColor}"/>	tui
+base/tools/screen/System/EdgeNode/Pair/Apply.xml	249	70	252	34	one	yes	<status-chip text="${stateLabel}" color="${stateColor}"/>	tui
+base/tools/screen/System/EdgeNode/Pair/Test.xml	136	75	139	38	one	yes	<status-chip text="${stateLabel}" color="${stateColor}"/>	tui
+base/tools/screen/System/Integrations/Connections.xml	154	29	158	42	one	yes	<status-chip text="${stateText}" color="${stateColor}"/>	html,tui
+base/tools/screen/System/Integrations/MessageTypes.xml	112	29	116	42	one	yes	<status-chip text="${changeText}" color="${changeColor}"/>	html,tui
+base/tools/screen/System/Integrations/SystemMessages.xml	357	29	361	42	one	yes	<status-chip text="${stateText}" color="${stateColor}"/>	html,tui
+base/tools/screen/System/Llm/Models/BuiltIn.xml	209	21	209	350	one	check	<status-chip text="${scriptState}" color="${scriptColor}"/>	html,tui
+base/tools/screen/System/Llm/Models/BuiltIn.xml	297	21	297	345	one	check	<status-chip text="${stateLabel}" color="${stateColor}"/>	html,tui
+base/tools/screen/System/Operations/Health.xml	128	37	133	50	one	yes	<status-chip text="${stateName}" color="${stateColor}"/>	html,tui
+base/tools/screen/System/Operations/JobRunDetail.xml	161	37	165	50	one	yes	<status-chip text="${stateText}" color="${stateColor}"/>	html,tui
+base/tools/screen/System/Operations/JobRuns.xml	102	29	106	42	one	yes	<status-chip text="${stateText}" color="${stateColor}"/>	html,tui
+base/tools/screen/System/Operations/Jobs.xml	123	29	127	42	one	yes	<status-chip text="${stateText}" color="${stateColor}"/>	html,tui
+base/tools/screen/System/Protocols/Home.xml	111	37	115	50	one	yes	<status-chip text="${stateText}" color="${stateColor}"/>	html,tui
+base/tools/screen/System/Protocols/MailQueue.xml	199	29	203	42	one	yes	<status-chip text="${stateText}" color="${stateColor}"/>	html,tui
+base/tools/screen/System/Protocols/MailRelays.xml	105	29	109	42	one	yes	<status-chip text="${stateText}" color="${stateColor}"/>	html,tui
+base/tools/screen/System/Protocols/ServerConfiguration.xml	147	37	151	50	one	yes	<status-chip text="${resultState}" color="${resultColor}"/>	html,tui
+base/tools/screen/System/Security/IdentityProviderDetail.xml	186	29	190	42	one	yes	<status-chip id="ProviderState" text="${provider.readinessText}" color="${stateColor}"/>	html,tui
+base/tools/screen/System/Security/IdentityProviders.xml	120	29	124	42	one	yes	<status-chip text="${readinessText}" color="${stateColor}"/>	html,tui
+base/tools/screen/Tools/Load/Runs.xml	134	25	139	38	one	yes	<status-chip text="${statusText}" color="${statusColor}"/>	html,tui
+base/tools/template/ConnectionParts.xml	151	29	155	42	one	yes	<status-chip id="ConnectionState" text="${connection.stateText}" color="${stateColor}"/>	html,tui
+dev/dev-aide/screen/DevAide/ExistingSystem/Analysis.xml	138	21	143	34	one	yes	<status-chip text="${stateText}" color="${stateColor}"/>	html,tui
+dev/dev-aide/screen/DevAide/UiDesign/Outlines.xml	323	21	328	34	one	yes	<status-chip text="${screenStateText}" color="${stateColor}"/>	html,tui
+dev/dev-aide/screen/DevAide/UiDesign/Outlines.xml	355	21	360	34	one	yes	<status-chip text="${screenInfo.stateText || ''}" color="${screenColor}"/>	html,tui

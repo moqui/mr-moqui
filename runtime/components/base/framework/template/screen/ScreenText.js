@@ -273,6 +273,8 @@ const $formList = (name, cols) => {
         "link": linkMacro,
         "image": stmt((node) => pad(jsString(attr(node, "alt")))),
         "label": stmt((node) => pad(S.labelTextExpr(node))),
+        // a status-chip as its text (Big-Reviews1 5.1)
+        "status-chip": stmt((node) => S.statusChipCode(node, pad("$chip.text").trimEnd())),
         // a number-card as "Title: value (delta)", a dashboard as its children one after another
         "number-card": stmt((node) => {
             const delta = S.expandNoL10nExpr(attr(node, "delta") || "");

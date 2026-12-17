@@ -997,3 +997,40 @@ fn a_primary_link_button_stands_out_and_a_check_icon_is_drawn() {
     assert!(find("✓ Assigned to me").is_some());
     assert!(find("✓ All permitted").is_none());
 }
+
+/// A text's tone (a status-chip's color, Big-Reviews1 5.1) is drawn in the theme's role of that color: a strong one bold,
+/// a grey one muted, a color the theme has no role for in the text's color; in a list cell too, where it is not bold.
+#[test]
+fn a_toned_text_is_drawn_in_its_color() {
+    let model = ScreenModel::from_json(
+        r#"{"v":1,"screen":{"path":"/chips","title":"Chips"},"c":[
+          {"t":"text","id":"done","text":"Shipped","style":"strong","tone":"positive"},
+          {"t":"text","id":"gone","text":"Withdrawn","tone":"grey-7"},
+          {"t":"text","id":"odd","text":"Teal one","tone":"teal"},
+          {"t":"formList","id":"Orders","name":"Orders","columns":[{"title":"Order"},{"title":"Status"}],
+            "rows":[{"id":"O1","cells":["O1",{"t":"text","text":"Approved","style":"strong","tone":"primary"}]},
+                    {"id":"O2","cells":["O2",{"t":"text","text":"Rejected","style":"strong","tone":"negative"}]}]}]}"#,
+    )
+    .unwrap();
+    let theme = Theme::built_in(true);
+    let color = |role: Role| theme.color(role).map(|rgb| Color::rgb(rgb.0, rgb.1, rgb.2));
+    let mut view = view_of(model, FakeLink::from_json(&[]).unwrap());
+    view.set_theme(theme.clone());
+    let mut buffer = Buffer::new(100, 30);
+    view.render(&mut RenderContext::new(&mut buffer, Rect::new(0, 0, 100, 30)));
+    let cell = |text: &str| {
+        let (x, y) = (0..30u16)
+            .find_map(|y| {
+                let line: String = (0..100).map(|x| buffer.get(x, y).unwrap().symbol).collect();
+                line.find(text).map(|at| (line[..at].chars().count() as u16, y))
+            })
+            .unwrap_or_else(|| panic!("{text} is drawn"));
+        *buffer.get(x + 1, y).unwrap()
+    };
+    assert_eq!(cell("Shipped").fg, color(Role::Positive));
+    assert!(cell("Shipped").modifier.contains(Modifier::BOLD));
+    assert_eq!(cell("Withdrawn").fg, color(Role::Muted));
+    assert_eq!(cell("Teal one").fg, color(Role::Text));
+    assert_eq!(cell("Rejected").fg, color(Role::Negative));
+    assert!(!cell("Rejected").modifier.contains(Modifier::BOLD));
+}

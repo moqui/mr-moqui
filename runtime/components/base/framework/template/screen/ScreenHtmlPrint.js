@@ -446,6 +446,8 @@ a { color: blue; }
         "label": labelMacro,
         "number-card": numberCardMacro,
         "nav-card": navCardMacro,
+        // a status-chip printed as its text alone
+        "status-chip": stmt((node) => S.statusChipCode(node, `sri.write("<span class=\\"status-chip\\">" + $e($chip.text) + "</span>\\n");`)),
         // a status-bar printed as the current status's description
         "status-bar": stmt((node) => {
             const line = `{ const $v = ${S.statusTextExpr(node)}; if ($v) sri.write("<div class=\\"status-bar\\">" + $e(ec.l10n.localize("Status")) + ": " + $e($v) + "</div>\\n"); }\n`;

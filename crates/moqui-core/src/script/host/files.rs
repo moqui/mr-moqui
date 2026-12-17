@@ -961,7 +961,8 @@ const TEXT_PAGES: u32 = 50;
 
 /// `extractText(location, cacheKey, maxChars, cacheOnly)`: the text of the PDF, spreadsheet or text file at
 /// `location`, at most `maxChars`. It is kept in `runtime://tmp/file-text/<cacheKey>.txt`, or a `.none` marker when
-/// the file has none or could not be read (logged by location), so it is extracted once; `clean#DriveTempFiles` removes
+/// the file has none or could not be read (logged by location), so it is extracted once; a spreadsheet not read for want
+/// of a slot throws and keeps nothing, for the next index run to read; `clean#DriveTempFiles` removes
 /// old ones. `""` when there is no text or the file is of another kind; with `cacheOnly`, null when nothing is kept yet.
 fn files_extract_text(call: &mut Call<'_>) -> Result<Ret, HostError> {
     let location = call.text_or_empty(0);
@@ -1012,9 +1013,17 @@ fn files_extract_text(call: &mut Call<'_>) -> Result<Ret, HostError> {
             Ok(String::new())
         }
     } else if SHEET_EXTENSIONS.contains(&extension.as_str()) {
-        read_location(&location)?
-            .map_err(|err| err.message().to_string())
-            .and_then(|bytes| sheet_text(&bytes, max_chars))
+        let bytes = read_location(&location)?.map_err(|err| err.message().to_string());
+        match bytes.map(|bytes| sheet_text(&bytes, max_chars)) {
+            Ok(Ok(text)) => Ok(text),
+            Ok(Err(SheetTextError::Busy(err))) => {
+                // not read for want of a slot: nothing is kept, so the next index run reads it again
+                return Err(HostError::message(format!(
+                    "extractText: {location} not read now: {err}"
+                )));
+            }
+            Ok(Err(SheetTextError::Unreadable(err))) | Err(err) => Err(err),
+        }
     } else if moqui_lib::resource::content_type_for_name(name).is_some_and(moqui_lib::resource::is_text_content_type) {
         read_location(&location)?
             .map_err(|err| err.message().to_string())
@@ -1040,14 +1049,32 @@ fn files_extract_text(call: &mut Call<'_>) -> Result<Ret, HostError> {
     Ok(Ret::Value(Value::string(text)))
 }
 
+/// Why a spreadsheet's text was not read: for want of a slot (`Busy`: try again later, record nothing), or because the
+/// file does not read (`Unreadable`: it has no text to find).
+#[derive(Debug)]
+pub(super) enum SheetTextError {
+    // a build without spreadsheets reads none, so is never short of a slot
+    #[cfg_attr(not(feature = "xlsx"), allow(dead_code))]
+    Busy(String),
+    Unreadable(String),
+}
+
 #[cfg(feature = "xlsx")]
-fn sheet_text(bytes: &[u8], max_chars: usize) -> Result<String, String> {
-    crate::service::spreadsheet::sheet_text(bytes, max_chars).map_err(|err| err.message().to_string())
+pub(super) fn sheet_text(bytes: &[u8], max_chars: usize) -> Result<String, SheetTextError> {
+    crate::service::spreadsheet::sheet_text(bytes, max_chars).map_err(|err| {
+        if crate::service::spreadsheet::is_slot_busy(&err) {
+            SheetTextError::Busy(err.message().to_string())
+        } else {
+            SheetTextError::Unreadable(err.message().to_string())
+        }
+    })
 }
 
 #[cfg(not(feature = "xlsx"))]
-fn sheet_text(_bytes: &[u8], _max_chars: usize) -> Result<String, String> {
-    Err("this build reads no spreadsheets (the xlsx feature)".to_string())
+pub(super) fn sheet_text(_bytes: &[u8], _max_chars: usize) -> Result<String, SheetTextError> {
+    Err(SheetTextError::Unreadable(
+        "this build reads no spreadsheets (the xlsx feature)".to_string(),
+    ))
 }
 
 /// A zip of the files at the entries' locations, each under its `path`, written to `target`. An entry that cannot be
