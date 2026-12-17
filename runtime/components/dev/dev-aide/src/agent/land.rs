@@ -30,7 +30,7 @@ use super::landing::card::{self, SpecRun, Specs};
 use super::landing::{self, Landing, NotMade, Pair, Tree};
 use super::{act_place, arg, session_context, unjudged};
 use crate::container_run::agent::Limits;
-use crate::container_run::session::Session;
+use crate::container_run::session::{Session, Unbuilt};
 use crate::git::Mode;
 use crate::tier::Tier;
 use crate::vcs::{audit_git, author_env};
@@ -677,7 +677,7 @@ fn specs_of(context: &Context, user: &str, conversation: &str, landings: &[Landi
         specs.notes.insert(0, none.to_string());
     } else {
         match session.worktree_changes(&git, most) {
-            Ok(changed) => specs.notes.extend(super::specs::old_binary(&changed, "the specs")),
+            Ok(changed) => specs.notes.extend(specs.old_moqui(Unbuilt::in_worktrees(&changed))),
             Err(why) => specs
                 .notes
                 .push(format!("Whether moqui is built from what lands is not known: {why}")),
@@ -720,6 +720,8 @@ fn spec_rows(context: &Context, user: &str, conversation: &str) -> Result<Vec<Ke
                 passed: text("passed") == "Y",
                 result: landing::plain(&text("resultText")),
                 ran: text("ranDate"),
+                // what is not known to be the server's is no evidence
+                agents_moqui: text("moquiOf") != super::specs::OF_SERVER,
                 without: Vec::new(),
             },
             tree: text("treeHash"),

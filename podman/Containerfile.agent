@@ -11,6 +11,11 @@
 # snap) the snapshot of ./moq chromium-download, in the build context's chromium/. It is in /opt/chromium, where nothing
 # looks for a browser, and the label moqui.agent.chromium says where: the server names it to a browser spec's run alone,
 # since only that run's container lets a Chromium make its sandbox.
+# With --rust, what a build of the workspace needs too (Containerfile.build's, without what only the helpers' builds take):
+# a C and C++ toolchain, cmake, pkg-config, the toolchain of rust-toolchain.toml with clippy and rustfmt, and the Postgres
+# archive that the embedded-postgres feature puts in the binary, which a build with no network cannot download. The label
+# moqui.agent.rust says which version, empty when there is none. No crate is in it: the server mounts the host's cargo
+# registry, and a volume at /workspace/target.
 ARG BASE=docker.io/library/debian:testing-slim
 FROM docker.io/library/node:24.22.3-bookworm-slim AS node
 FROM ${BASE}
@@ -60,8 +65,27 @@ COPY chromium/ /opt/chromium/
 RUN if [ "$WITH_CHROMIUM" = "package" ]; then \
         rm /usr/bin/chromium && cp -a /usr/lib/chromium/. /opt/chromium/ && rm -r /usr/lib/chromium; fi
 
+# theseus/ is empty in an image without Rust
+ARG RUST_VERSION=
+ENV RUSTUP_HOME=/usr/local/rustup
+COPY theseus/ /opt/theseus/
+RUN if [ -n "$RUST_VERSION" ]; then \
+        apt-get update \
+        && apt-get install -y --no-install-recommends build-essential cmake pkg-config \
+        && rm -rf /var/lib/apt/lists/* \
+        && curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs -o /tmp/rustup-init.sh \
+        && CARGO_HOME=/usr/local/cargo sh /tmp/rustup-init.sh -y --no-modify-path --profile minimal \
+            --default-toolchain "$RUST_VERSION" --component rustfmt --component clippy \
+        && rm -f /tmp/rustup-init.sh \
+        && ln -s /usr/local/cargo/bin/* /usr/local/bin/ \
+        && chmod -R a+rX /usr/local/rustup /usr/local/cargo; \
+    fi
+# an empty volume takes the permissions of the folder it is mounted at, and a run's user is any uid
+RUN mkdir -p /workspace/target && chmod 1777 /workspace/target
+
 ARG CHROMIUM=
-LABEL moqui.agent.chromium=${CHROMIUM}
+LABEL moqui.agent.chromium=${CHROMIUM} \
+      moqui.agent.rust=${RUST_VERSION}
 USER 1000:1000
 WORKDIR /workspace
 CMD ["bash"]

@@ -58,8 +58,32 @@ pub(crate) struct Changed {
 impl Changed {
     /// Those of its files that a `moqui` is built from, by their paths in the repository.
     pub(crate) fn built(&self) -> Vec<&str> {
+        let has = |path: &str| self.dir.join(path).is_file();
         let paths = self.files.iter().map(|file| file.path.as_str());
-        paths.filter(|path| is_built(&self.dir, path)).collect()
+        paths.filter(|path| is_built(path, &has)).collect()
+    }
+}
+
+/// How many of the files that a `moqui` is built from are not what the server's was built from, as far as that is seen.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Unbuilt {
+    /// In the session's worktrees, what they change.
+    pub changed: usize,
+    /// In the main trees, what is later than the server's `moqui`.
+    pub later: usize,
+}
+
+impl Unbuilt {
+    /// What worktrees change, with nothing known of the main trees.
+    pub(crate) fn in_worktrees(changed: &[Changed]) -> Self {
+        Self {
+            changed: changed.iter().map(|one| one.built().len()).sum(),
+            later: 0,
+        }
+    }
+
+    pub(crate) fn any(self) -> bool {
+        self.changed + self.later > 0
     }
 }
 
@@ -114,6 +138,70 @@ impl Session {
         let mut tree = TreeCopy::unwritten(max_bytes, "agent-run-disk-mb");
         let made = self.fill(&mut tree, git, Some(component))?;
         Ok((tree.hash(), made))
+    }
+
+    /// [`moqui_hash`] of the whole tree as it is now, with nothing copied.
+    ///
+    /// # Errors
+    ///
+    /// When the tree cannot be made out.
+    pub(crate) fn moqui_hash(&self, git: &Git, max_bytes: u64) -> Result<String, String> {
+        let mut tree = TreeCopy::unwritten(max_bytes, "agent-run-disk-mb");
+        self.fill(&mut tree, git, None)?;
+        Ok(moqui_hash(&tree))
+    }
+
+    /// What the `moqui` of the server, built at `server`, does not have of the tree `made` as it was filled: before its files
+    /// are given other times. Those that a worktree does not change are as old as the main tree's, as its own times are those
+    /// of its making: what has landed since the server was built is later, in a new worktree too.
+    pub(crate) fn unbuilt(&self, made: &Made, tree: &TreeCopy, server: Option<std::time::SystemTime>) -> Unbuilt {
+        let changed = self.changed(made).unwrap_or_default();
+        let is_changed = |origin: &Origin| {
+            let mut here = changed.iter().filter(|one| one.dir == origin.top);
+            here.any(|one| one.files.iter().any(|file| file.path == origin.relative))
+        };
+        let time_of = |path: &str, modified: Option<std::time::SystemTime>| {
+            let Some(origin) = self.origin(made, path).filter(|origin| origin.in_worktree) else {
+                return modified;
+            };
+            let swaps = self.worktrees.iter().map(|worktree| &worktree.swap);
+            let main = swaps
+                .filter(|swap| swap.worktree == origin.top)
+                .map(|swap| &swap.main)
+                .next()?;
+            if is_changed(&origin) {
+                return None;
+            }
+            std::fs::metadata(main.join(&origin.relative)).ok()?.modified().ok()
+        };
+        let later = server.map_or(0, |server| {
+            let built = tree.files_where(|path| is_built(path, &|other| tree.has(other)));
+            let times = built.into_iter().filter_map(|(path, modified)| time_of(path, modified));
+            times.filter(|time| *time > server).count()
+        });
+        Unbuilt {
+            later,
+            ..Unbuilt::in_worktrees(&changed)
+        }
+    }
+
+    /// The session's worktree of the main tree `main`, when it has one.
+    pub(crate) fn worktree_of(&self, main: &Path) -> Option<&Path> {
+        let found = self.worktrees.iter().find(|worktree| worktree.swap.main == main);
+        found.map(|worktree| worktree.swap.worktree.as_path())
+    }
+
+    /// The top of the main tree that the folder `folder` of a run's tree is of: the innermost component's repository it is in,
+    /// or the framework's.
+    pub(crate) fn repository_of(&self, folder: &str) -> PathBuf {
+        let held = self.checkout.loaded.iter().filter_map(|component| {
+            let place = self.checkout.place(component);
+            let inside = folder.strip_prefix(&place)?;
+            (inside.is_empty() || inside.starts_with('/')).then_some((place.len(), component))
+        });
+        held.max_by_key(|(length, _)| *length)
+            .and_then(|(_, component)| crate::roots::git_top(&component.dir))
+            .unwrap_or_else(|| self.checkout.top.clone())
     }
 
     /// Whether the session has a worktree of any root.
@@ -235,12 +323,13 @@ const BUILT_IN: &[&str] = &[
     "podman/chromium-seccomp.json",
 ];
 
-/// Whether a `moqui` is built from the file `path` of `worktree`: a crate of the framework, a Cargo file, what is in the
-/// `src` beside one, as a component's is, or one of [`BUILT_IN`].
-fn is_built(worktree: &Path, path: &str) -> bool {
+/// Whether a `moqui` is built from the file `path` of a tree, which `has` says the files of: a crate of the framework, a Cargo
+/// file, what is in the `src` beside one, as a component's is, or one of [`BUILT_IN`].
+pub(super) fn is_built(path: &str, has: &dyn Fn(&str) -> bool) -> bool {
     let name = path.rsplit('/').next().unwrap_or(path);
     path.starts_with("crates/")
         || path.ends_with(".rs")
+        || path == ".cargo/config.toml"
         || matches!(name, "Cargo.toml" | "Cargo.lock" | "rust-toolchain.toml")
         || BUILT_IN
             .iter()
@@ -249,7 +338,13 @@ fn is_built(worktree: &Path, path: &str) -> bool {
             .ancestors()
             .filter(|dir| dir.ends_with("src"))
             .filter_map(Path::parent)
-            .any(|beside| worktree.join(beside).join("Cargo.toml").is_file())
+            .any(|beside| has(&beside.join("Cargo.toml").to_string_lossy().replace('\\', "/")))
+}
+
+/// What tells the `moqui` of a whole tree from another tree's: the hash of the files it is built from. A run of another
+/// component's specs has the same one, whatever its scripts and screens are.
+pub(super) fn moqui_hash(tree: &TreeCopy) -> String {
+    tree.hash_where(|path| is_built(path, &|other| tree.has(other)))
 }
 
 /// Where a run's tree is from, in a few words: `worktree of mr-mantle, 3 files changed`.

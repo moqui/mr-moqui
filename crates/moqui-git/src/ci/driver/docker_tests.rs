@@ -969,6 +969,8 @@ fn a_local_run_has_its_mounts_and_limits_and_a_chromium_alone_its_profile() {
         ],
         memory_mb: 2048,
         cpus: 1.5,
+        cpu_shares: 256,
+        oom_score_adj: 500,
         pids_limit: 512,
         log_mb: 8,
         file_mb: 2,
@@ -990,6 +992,7 @@ fn a_local_run_has_its_mounts_and_limits_and_a_chromium_alone_its_profile() {
         .collect();
     assert!(env.contains(&"HOME=/tmp") && env.contains(&"CI=true"), "{body}");
     assert_eq!(host["NanoCpus"], 1_500_000_000_i64);
+    assert_eq!((&host["CpuShares"], &host["OomScoreAdj"]), (&256.into(), &500.into()));
     assert_eq!(host["NetworkMode"], "none");
     assert_eq!(host["LogConfig"]["Config"]["max-size"], "8m");
     assert_eq!(
@@ -1023,6 +1026,43 @@ fn a_local_run_has_its_mounts_and_limits_and_a_chromium_alone_its_profile() {
         super::local_body(&run, &hardening, super::Engine::Docker).is_err(),
         "no profile, no run"
     );
+}
+
+/// An agent's build has the one volume it is given, at its own place. Any other is refused before the container starts: one it
+/// was not given, its own at another place, and one that the engine made itself.
+#[test]
+fn a_run_has_no_volume_but_the_named_one_at_its_place() {
+    let engine = moqui_lib::docker::fake::FakeEngine::docker();
+    let host = engine.host();
+    let volume = |name: &str, target: &str| super::LocalVolume {
+        name: name.into(),
+        target: target.into(),
+        read_only: false,
+    };
+    let given = volume("moqui-agent-build-1", "/workspace/target");
+    let run = super::LocalRun {
+        name: "moqui-agent-x-2".into(),
+        image: "moqui-agent".into(),
+        volumes: vec![given.clone()],
+        network_mode: "none".into(),
+        ..super::LocalRun::default()
+    };
+    let id = super::start_local(&host, &run, &Hardening::default(), &|| false).unwrap();
+    let made = &engine.containers()[&id].body["HostConfig"]["Mounts"];
+    assert_eq!(
+        made[0],
+        serde_json::json!({"Type": "volume", "Source": given.name, "Target": given.target, "ReadOnly": false})
+    );
+    let allowed = [given];
+    for (allowed, reason) in [
+        (&[][..], "no run has a volume by itself"),
+        (&[volume("moqui-agent-build-2", "/workspace/target")][..], "another's"),
+        (&[volume("moqui-agent-build-1", "/workspace")][..], "elsewhere"),
+    ] {
+        let refused = super::check_made(&host, &id, "x", false, allowed).unwrap_err();
+        assert!(refused.message().contains("/workspace/target"), "{reason}: {refused}");
+    }
+    super::check_made(&host, &id, "x", false, &allowed).unwrap();
 }
 
 /// A Podman start that met another one is tried once more, with nothing left of the first; any other failure is not, nor

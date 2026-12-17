@@ -15,6 +15,7 @@ use std::os::unix::fs::PermissionsExt;
 
 use super::card::{rows, whole, SpecRun, Specs};
 use super::{look, Landing, Pair, Tree};
+use crate::container_run::session::Unbuilt;
 use crate::container_run::tree::tests::{git, git_in, Scratch};
 use crate::roots::RootComponent;
 
@@ -640,6 +641,8 @@ fn a_mark_is_of_what_a_file_does() {
     land.write("wt-shop/data/Mixed.xml", &words.replace("\"1\"", "\"2\""));
     land.write("wt-shop/data/Rows.xml", &words.replace("\"A\"", "\"B\""));
     land.write("wt-shop/.npmrc", "registry=http://example.com\n");
+    // what cargo runs, for the user too once it is in the main tree
+    land.write("wt-shop/.cargo/config.toml", "[build]\nrustc-wrapper = \"./x\"\n");
     let grants = [
         "data/test/Grant.xml",
         "runtime/components/test/x/data/Grant.xml",
@@ -666,6 +669,7 @@ fn a_mark_is_of_what_a_file_does() {
         (mark("data/Rows.xml"), mark(".npmrc")),
         (Some("decides"), Some("decides"))
     );
+    assert_eq!(mark(".cargo/config.toml"), Some("decides"));
 }
 
 /// A submodule's new commit is a change whatever the repository says to ignore, and so is a file whose name no argument can have.
@@ -741,4 +745,48 @@ fn a_run_is_of_what_its_tree_had() {
         super::held_in(&found, &[]),
         (false, vec!["shop".to_string(), "stock".to_string()])
     );
+}
+
+/// A pass on a `moqui` that the agent built is its word, as its commands could put anything there: it is no run that the card
+/// counts or shows as passed, and the note on Rust code stays. A failure counts whatever ran it.
+#[test]
+fn a_pass_on_the_agents_moqui_is_not_counted() {
+    let run = |agents_moqui, passed| SpecRun {
+        component: "shop".into(),
+        specs: "Cart".into(),
+        result: if passed { "3 passed" } else { "1 failed" }.into(),
+        passed,
+        agents_moqui,
+        ..SpecRun::default()
+    };
+    let of = |runs: &[(bool, bool)]| Specs {
+        runs: runs.iter().map(|(agents, passed)| run(*agents, *passed)).collect(),
+        notes: vec!["One thing".into()],
+    };
+    let claim = "Not counted: shop Cart: 3 passed, on a moqui the agent built, which its commands could change";
+    let card = whole(&[], &of(&[(true, true)]));
+    assert_eq!(card["specs"]["counts"], "none");
+    assert_eq!(card["specs"]["runs"], serde_json::json!([]));
+    assert_eq!(card["specs"]["notes"], serde_json::json!([claim, "One thing"]));
+    let told = rows(&[], &of(&[(true, true)]));
+    assert!(
+        told.iter().all(|row| !row.proposed.contains("passed: shop")),
+        "{told:?}"
+    );
+    assert!(told.iter().any(|row| row.proposed.contains(claim)), "{told:?}");
+    let card = whole(&[], &of(&[(true, false), (false, true), (true, true)]));
+    assert_eq!(card["specs"]["counts"], "2 runs, 1 FAILED");
+    assert_eq!(card["specs"]["runs"].as_array().unwrap().len(), 2);
+
+    let rust = Unbuilt { changed: 2, later: 0 };
+    let note = |runs: &[(bool, bool)]| of(runs).old_moqui(rust).unwrap();
+    assert!(note(&[(false, true)]).contains("ran on the server's moqui, built before that"));
+    for runs in [&[(true, true)][..], &[(true, true), (false, true)]] {
+        let note = note(runs);
+        assert!(
+            note.contains("changes 2 files") && note.contains("proves nothing"),
+            "{note}"
+        );
+    }
+    assert_eq!(of(&[(true, true)]).old_moqui(Unbuilt::default()), None);
 }

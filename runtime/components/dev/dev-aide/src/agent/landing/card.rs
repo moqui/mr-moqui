@@ -24,6 +24,8 @@ use serde_json::{json, Value as Json};
 
 use super::files::{plain, File};
 use super::{marks, Landing};
+use crate::agent::specs;
+use crate::container_run::session::Unbuilt;
 
 /// The most files with no mark that are named: every one with a mark is. In the rows, the most of all.
 const FILES: usize = 500;
@@ -49,6 +51,8 @@ pub(in super::super) struct SpecRun {
     pub passed: bool,
     pub result: String,
     pub ran: String,
+    /// The `moqui` that ran them is one that the agent built: a pass on it is its word, and no evidence.
+    pub agents_moqui: bool,
     /// What lands and was not in the tree of the run.
     pub without: Vec<String>,
 }
@@ -60,19 +64,51 @@ impl SpecRun {
         } else {
             format!(", features with \"{}\"", self.feature)
         };
+        let moqui = if self.agents_moqui {
+            ", on a moqui the agent built, which its commands could change"
+        } else {
+            ""
+        };
         let without = match self.without.join(", ") {
             none if none.is_empty() => none,
             some => format!("; it ran without {some}, which lands too"),
         };
-        format!("{} {}{of}: {}{without}", self.component, self.specs, self.result)
+        format!("{} {}{of}: {}{moqui}{without}", self.component, self.specs, self.result)
     }
 }
 
 impl Specs {
+    /// What the runs do not say of the Rust code that lands (`unbuilt`), whichever `moqui` they had.
+    pub fn old_moqui(&self, unbuilt: Unbuilt) -> Option<String> {
+        let servers = self.runs.iter().any(|run| !run.agents_moqui);
+        if self.runs.iter().all(|run| !run.agents_moqui) {
+            return specs::old_binary(unbuilt, "the specs");
+        }
+        let on = if servers {
+            "the server's moqui, built before that, or on one the agent built, which its commands could change"
+        } else {
+            "a moqui the agent built, which its commands could change"
+        };
+        specs::unbuilt_told(unbuilt)
+            .map(|tree| format!("{tree}, and the specs ran on {on}: the result proves nothing of those changes."))
+    }
+
+    /// The runs that count: not a pass on a `moqui` of the agent's.
+    fn counted(&self) -> impl Iterator<Item = &SpecRun> {
+        self.runs.iter().filter(|run| !(run.passed && run.agents_moqui))
+    }
+
+    /// What is to be said with them: the passes that do not count first.
+    fn said(&self) -> Vec<String> {
+        let claimed = self.runs.iter().filter(|run| run.passed && run.agents_moqui);
+        let claimed = claimed.map(|run| format!("Not counted: {}", run.line()));
+        claimed.chain(self.notes.iter().cloned()).collect()
+    }
+
     /// How many runs there are, and how many of them failed.
     fn counts(&self) -> String {
-        let failed = self.runs.iter().filter(|run| !run.passed).count();
-        match (self.runs.len(), failed) {
+        let failed = self.counted().filter(|run| !run.passed).count();
+        match (self.counted().count(), failed) {
             (0, _) => "none".into(),
             (all, 0) => format!("{}, none failed", title::counted(all, "run")),
             (all, failed) => format!("{}, {failed} FAILED", title::counted(all, "run")),
@@ -133,13 +169,12 @@ pub(in super::super) fn whole(landings: &[(&Landing, &str)], specs: &Specs) -> J
         })
         .collect();
     let runs: Vec<Json> = specs
-        .runs
-        .iter()
+        .counted()
         .map(|run| json!({"line": run.line(), "passed": run.passed, "ran": run.ran}))
         .collect();
     json!({
         "repositories": repositories, "files": shown, "moreFiles": more_files(&all),
-        "live": live(&each), "specs": {"runs": runs, "counts": specs.counts(), "notes": specs.notes},
+        "live": live(&each), "specs": {"runs": runs, "counts": specs.counts(), "notes": specs.said()},
         "hidden": moqui_llm::approval::hidden_json(&hidden(landings)),
     })
 }
@@ -239,7 +274,7 @@ pub(in super::super) fn rows(landings: &[(&Landing, &str)], specs: &Specs) -> Ve
         }
     }
     let lines = |passed: bool| -> Vec<String> {
-        let some = specs.runs.iter().filter(|run| run.passed == passed);
+        let some = specs.counted().filter(|run| run.passed == passed);
         some.map(SpecRun::line).collect()
     };
     let failed = lines(false);
@@ -248,7 +283,7 @@ pub(in super::super) fn rows(landings: &[(&Landing, &str)], specs: &Specs) -> Ve
     }
     let mut others = vec![specs.counts()];
     others.extend(lines(true).iter().map(|line| format!("passed: {line}")));
-    others.extend(specs.notes.iter().cloned());
+    others.extend(specs.said());
     row("Specs on exactly this", others.join("\n"));
     let live = live(&each);
     if !live.is_empty() {
