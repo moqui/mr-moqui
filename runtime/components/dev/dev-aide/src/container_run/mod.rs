@@ -992,6 +992,10 @@ fn get_agent_container(
                 Some(why) => out.insert("buildReason".into(), Value::string(why)),
                 None => out.insert("rust".into(), Value::string(image.rust.unwrap_or_default())),
             };
+            if let Ok((now, jobs)) = agent::build_limits(&context.settings) {
+                out.insert("buildMemoryMb".into(), Value::I64(now.memory_mb));
+                out.insert("buildJobs".into(), Value::I64(i64::try_from(jobs).unwrap_or(1)));
+            }
         }
         Err(why) => {
             out.insert("available".into(), Value::Bool(false));

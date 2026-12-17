@@ -721,7 +721,7 @@ fn spec_rows(context: &Context, user: &str, conversation: &str) -> Result<Vec<Ke
                 result: landing::plain(&text("resultText")),
                 ran: text("ranDate"),
                 // what is not known to be the server's is no evidence
-                agents_moqui: !matches!(text("moquiOf").as_str(), "" | super::specs::OF_SERVER),
+                agents_moqui: text("moquiOf") != super::specs::OF_SERVER,
                 without: Vec::new(),
             },
             tree: text("treeHash"),

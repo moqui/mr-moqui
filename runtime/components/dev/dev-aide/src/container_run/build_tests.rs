@@ -18,7 +18,7 @@ use moqui_git::ci::driver::docker::{DockerHost, Engine, LocalMount};
 use moqui_lib::docker::fake::{FakeContainer, FakeEngine};
 
 use super::{AgentRun, Command, Ended, Image, Limits, Made, Own, Progress, Refused, Uses, Whose};
-use crate::container_run::build::{cargo_home, crates, MARK};
+use crate::container_run::build::{cargo_home, crates, fitted, Memory, MARK};
 use crate::container_run::session::moqui_hash;
 use crate::container_run::tests::local;
 use crate::container_run::tree::tests::Scratch;
@@ -26,7 +26,7 @@ use crate::container_run::tree::{fill, TreeCopy};
 use crate::container_run::{slots, LocalEngine, NoRoom};
 
 const LIMITS: Limits = Limits {
-    memory_mb: 512,
+    memory_mb: 6144,
     cpus: 8.0,
     pids: 4096,
     timeout_minutes: 60,
@@ -79,6 +79,7 @@ fn prepared_by(
     AgentRun::build_on(
         image,
         &LIMITS,
+        &|| None,
         100 * MB,
         crates(Some(&home(scratch))),
         &scratch.0,
@@ -130,7 +131,7 @@ fn a_build_has_the_crates_read_only_and_nothing_else_of_cargos_home() {
     assert_eq!(host["ReadonlyRootfs"], true);
     assert_eq!(host["CapDrop"], serde_json::json!(["ALL"]));
     assert!(host.get("CapAdd").is_none());
-    assert_eq!(host["Memory"], 512_i64 * 1024 * 1024);
+    assert_eq!(host["Memory"], 6144_i64 * 1024 * 1024);
     let volume = engine.volumes().into_keys().next().unwrap();
     let home = scratch.0.join("home");
     let mounts: Vec<(String, String, String, bool)> = host["Mounts"]
@@ -363,36 +364,56 @@ fn a_build_that_fills_the_disk_gives_it_back() {
     assert!(!fills_its_slot(Ended::NoRoom(NoRoom::Past)) && !fills_its_slot(Ended::Exited(101)));
 }
 
-/// A build does not start when the machine has less memory free than it may take.
+/// A build has the memory of the setting, or what the machine can give when that is less, with the jobs that are enough for; it
+/// does not start only where that is less than any build needs, and says the setting and what the machine has.
 #[test]
-fn a_build_waits_for_no_memory_that_is_not_there() {
-    use crate::container_run::build::little_memory;
-    assert_eq!(little_memory(&LIMITS, Some(512)), None);
-    assert_eq!(little_memory(&LIMITS, None), None);
-    let why = little_memory(&LIMITS, Some(500)).unwrap();
-    assert!(why.contains("500 MB") && why.contains("agent-build-memory-mb"), "{why}");
-    let scratch = Scratch::new("build-memory");
+fn a_build_is_fitted_to_the_machine() {
     let limits = Limits {
-        memory_mb: i64::MAX,
+        memory_mb: 16384,
+        cpus: 1.0,
         ..LIMITS
     };
-    let engine = FakeEngine::docker();
-    let made = AgentRun::build_on(
-        image(&engine),
-        &limits,
-        MB,
-        Ok(Vec::new()),
-        &scratch.0,
-        ANN,
-        Path::new("/work/mr-moqui"),
-        &|| false,
-        &mut |_| {},
-        &mut a_tree,
-    );
-    if cfg!(target_os = "linux") {
-        assert!(matches!(made, Err(Refused::Unavailable(why)) if why.contains("memory free")));
-        assert!(engine.volumes().is_empty());
+    let of = |free, total| fitted(&limits, Some(Memory { free, total })).map(|(limits, _)| limits.memory_mb);
+    assert_eq!(of(60_000, 64_000), Ok(16384));
+    assert_eq!(of(9_216, 15_900), Ok(8192), "a laptop of 16 GB");
+    let why = of(7_000, 15_900).unwrap_err();
+    for said in ["agent-build-memory-mb is 16384", "7000 of its 15900 MB"] {
+        assert!(why.contains(said), "{why}");
     }
+    let jobs = |free, cpus| {
+        let limits = Limits { cpus, ..limits };
+        fitted(&limits, Some(Memory { free, total: 64_000 })).unwrap().1
+    };
+    let processors = std::thread::available_parallelism().unwrap().get();
+    assert_eq!(jobs(60_000, 1.0), 1);
+    assert_eq!(jobs(60_000, 64.0), 8.min(processors));
+    assert_eq!(jobs(7_168, 0.0), 3.min(processors));
+    assert_eq!(fitted(&limits, None).unwrap().0.memory_mb, 16384);
+
+    let scratch = Scratch::new("build-memory");
+    let engine = FakeEngine::docker();
+    engine.every_run_ends(0, "");
+    let made = |free| {
+        AgentRun::build_on(
+            image(&engine),
+            &limits,
+            &|| Some(Memory { free, total: 15_900 }),
+            MB,
+            Ok(Vec::new()),
+            &scratch.0,
+            ANN,
+            Path::new("/work/mr-moqui"),
+            &|| false,
+            &mut |_| {},
+            &mut a_tree,
+        )
+    };
+    assert!(matches!(made(7_000), Err(Refused::Unavailable(why)) if why.contains("7000 of its 15900 MB")));
+    assert!(engine.volumes().is_empty());
+    runs(&made(9_216).unwrap_or_else(|why| panic!("{why:?}")), "cargo check");
+    let container = last(&engine);
+    assert_eq!(container.body["HostConfig"]["Memory"], 8192_i64 * 1024 * 1024);
+    assert!(env_of(&container).iter().any(|set| set == "CARGO_BUILD_JOBS=1"));
 }
 
 /// What runs in the container: the `moqui` at the command's end is kept under its tree's hash and marked, those that stay are
@@ -471,6 +492,7 @@ fn a_third_build_waits_until_it_is_stopped() {
     let third = AgentRun::build_on(
         image(&engine),
         &LIMITS,
+        &|| None,
         100 * MB,
         Ok(Vec::new()),
         &scratch.0,
@@ -539,7 +561,7 @@ fn in_a_real_engine_this_checkout_is_built() {
     }
     let _emptied = Emptied(&engine, &scratch.0);
     let limits = Limits {
-        memory_mb: 16384,
+        memory_mb: setting("MOQUI_AGENT_BUILD_MB").map_or(16384, |mb| mb.parse().unwrap()),
         disk_mb: 4096,
         ..LIMITS
     };
@@ -558,6 +580,7 @@ fn in_a_real_engine_this_checkout_is_built() {
         let run = AgentRun::build_on(
             image(),
             &limits,
+            &Memory::now,
             40 * 1024 * MB,
             mounts.clone(),
             &scratch.0,

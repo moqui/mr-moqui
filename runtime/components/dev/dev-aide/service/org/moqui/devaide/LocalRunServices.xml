@@ -99,6 +99,9 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="reason"/>
             <parameter name="limits" type="Map"/>
             <parameter name="buildLimits" type="Map"/>
+            <parameter name="buildMemoryMb" type="Long"><description>What a build would have of memory now: the setting, or
+                what this machine can give when that is less</description></parameter>
+            <parameter name="buildJobs" type="Long"/>
         </out-parameters>
     </service>
     <service verb="sweep" noun="ContainerRuns" type="rust" location="dev_aide::container_run::sweep_container_runs" authenticate="false" allow-remote="false" outside-effect="process">

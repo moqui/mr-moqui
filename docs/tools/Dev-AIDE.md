@@ -734,7 +734,7 @@ Its tools ([Assist, Development tools](../ai/Assist.md#development-tools)):
     runs as its main tree has it, and the answer says so. The specs run on the server's own `moqui`: when the tree changes
     Rust code (`crates/`, a component's `src/`, a Cargo file) or a file built into `moqui` (the framework's `template/`,
     `MoquiDefaultConf.xml`) the answer warns that they say nothing of it, unless the agent [built a `moqui` for
-    that tree](#builds-of-rust): then they run on that one, and the answer says so. In the main tree it is the files later than the server's `moqui`.
+    that tree](#builds-of-rust): then they run on that one, and the answer says so. What is later than the server's `moqui` in the main tree counts too, so also what has landed since, in a new worktree.
   - **Where**: in [a container](#the-container-for-agents), several at once; one past the count waits, which its line
     says. Where there is none (no engine, no image, turned off; for browser specs an image with no Chromium) the same tree is
     put together in a folder under `runtime/tmp` and runs on this machine, one run at a time, for five minutes at most; a
@@ -932,8 +932,9 @@ commands could put anything there, so the card of a landing names a pass on it a
 tested by the server. Build and test that yourself, or with CI.
 
 Builds wait in a line of their own, so a long one does not hold up specs, and have the `agent-build-*` limits of the
-[settings](#settings). Their memory is this machine's: 32 GB with both slots in use, unless you lower it. A build does not start while less than one may take is free, and
-says so. Agents' containers have a quarter of everyone's share of the processors when others want them, and are ended first when the
+[settings](#settings). Their memory is this machine's: 32 GB with both slots in use, unless you lower it. Where less is free a build has what there is but for 1 GB, with a job of
+cargo's for each 2 GB, so one runs on a laptop of 16 GB too, slower: the first build took twelve minutes with 6 GB. It needs 6 GB, and says so where that is not there. Settings shows what holds
+on this machine now. Agents' containers have a quarter of everyone's share of the processors when others want them, and are ended first when the
 machine runs out of memory.
 
 ## Tasks
@@ -1164,7 +1165,7 @@ The `dev-aide` conf element (the component's `MoquiConf.xml`; Settings stores so
 | `agent-run-timeout-minutes` | 10 | After which it is stopped |
 | `agent-run-disk-mb` | 4096 | The most its tree may take on the disk with what it writes there, and the least that must stay free there: past either it is stopped |
 | `agent-run-limit` | 4 | Agents' runs at once on the server; the others wait in line |
-| `agent-build-memory-mb`, `agent-build-cpus`, `agent-build-pids` | 16384, 8, 4096 | Each [build of Rust](#builds-of-rust) of an agent's; `/tmp` is in the memory and may take half of it |
+| `agent-build-memory-mb`, `agent-build-cpus`, `agent-build-pids` | 16384, 8, 4096 | The most of each [build of Rust](#builds-of-rust) of an agent's, which has less memory where less is free; `/tmp` is in the memory and may take half of it |
 | `agent-build-timeout-minutes` | 60 | After which a build is stopped; the next goes on from what it made |
 | `agent-build-slots` | 2 | Builds at once on the server, and the volumes kept for their `target`; 0 for none |
 | `agent-build-target-mb` | 40960 | The most one of those volumes may take |

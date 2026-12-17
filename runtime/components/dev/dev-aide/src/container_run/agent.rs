@@ -475,7 +475,7 @@ pub(crate) enum Ended {
     TimedOut,
     /// Stopped for what it wrote, with why.
     NoRoom(NoRoom),
-    /// It, or something in it, was killed at `agent-run-memory-mb`, a build at `agent-build-memory-mb`.
+    /// It, or something in it, was killed at `agent-run-memory-mb`, a build at what it was given ([`build::fitted`]).
     OutOfMemory,
     /// Stopped by the user, or with the agent's run.
     Canceled,
@@ -489,8 +489,8 @@ impl Ended {
             Ended::Canceled => "stopped with the run".to_string(),
             Ended::TimedOut => format!("stopped after {} seconds", limit.as_secs()),
             Ended::OutOfMemory => {
-                "stopped: it took more memory than it may (dev-aide agent-run-memory-mb, for a build \
-                 agent-build-memory-mb)"
+                "stopped: it took more memory than it may (dev-aide agent-run-memory-mb; for a build \
+                 agent-build-memory-mb, or less where this machine had less free)"
                     .to_string()
             }
             Ended::NoRoom(why) => format!("stopped: {why}"),
@@ -732,7 +732,17 @@ pub(super) fn no_builds(settings: &Settings, image: &Image) -> Option<String> {
     if image.rust.is_none() {
         return Some(build::no_rust(image));
     }
-    build::crates(build::cargo_home().as_deref()).err()
+    let crates = build::crates(build::cargo_home().as_deref()).err();
+    crates.or_else(|| build_limits(settings).err())
+}
+
+/// The limits a build would have now, and how many jobs cargo would run.
+///
+/// # Errors
+///
+/// Why none would start.
+pub(super) fn build_limits(settings: &Settings) -> Result<(Limits, usize), String> {
+    build::fitted(&settings.agent_build, build::Memory::now())
 }
 
 /// When the server's `moqui` was built, by its file.
@@ -790,6 +800,8 @@ pub(crate) struct AgentRun {
     target_bytes: u64,
     /// Its last command left the tree's own `moqui` in its slot.
     built: AtomicBool,
+    /// The slot of its last command is emptied, though what ended it does not say so.
+    emptied: AtomicBool,
 }
 
 /// Wait for a turn of `line` and fill the tree of the run `name`.
@@ -1004,6 +1016,7 @@ impl AgentRun {
         let run = Self::build_on(
             image,
             &context.settings.agent_build,
+            &build::Memory::now,
             context.settings.agent_build_target_bytes(),
             build::crates(build::cargo_home().as_deref()),
             context.factory.runtime_dir(),
@@ -1020,12 +1033,13 @@ impl AgentRun {
         Ok(Self { unbuilt, ..run })
     }
 
-    /// [`Self::prepare_build`] of the main tree `root` with the image, the limits and the crates given, and the tree filled by
-    /// `fill`.
+    /// [`Self::prepare_build`] of the main tree `root` with the image, the limits, the machine's memory and the crates given, and
+    /// the tree filled by `fill`.
     #[allow(clippy::too_many_arguments)]
     fn build_on(
         image: Image,
         limits: &Limits,
+        memory: &dyn Fn() -> Option<build::Memory>,
         target_bytes: u64,
         crates: Result<Vec<LocalMount>, String>,
         runtime: &Path,
@@ -1042,7 +1056,7 @@ impl AgentRun {
         let name = super::run_name(NAME_PREFIX).map_err(|err| Refused::Failed(err.to_string()))?;
         let owner = Owner { user: whose.user, root };
         let progress = std::cell::RefCell::new(progress);
-        let (mut uses, mut other) = (None, None);
+        let (mut uses, mut other, mut fitted) = (None, None, *limits);
         let filled = made_tree(
             &BUILDS,
             limits.at_once,
@@ -1053,10 +1067,9 @@ impl AgentRun {
             canceled,
             &mut |now| (progress.borrow_mut())(now),
             &mut |tree| {
-                other = build::little_memory(limits, build::free_memory());
-                if let Some(why) = &other {
-                    return Err(why.clone());
-                }
+                // after the wait for its turn, which another build's memory may end with
+                let (now, jobs) = build::fitted(limits, memory()).inspect_err(|why| other = Some(why.clone()))?;
+                fitted = now;
                 // before the tree, which is of now
                 let slot = slot_for(
                     &image.engine,
@@ -1082,6 +1095,7 @@ impl AgentRun {
                     stay: slot.needed(&before),
                     slot: Arc::new(slot),
                     crates: crates.clone(),
+                    jobs,
                     before,
                 }));
                 Ok(made)
@@ -1094,7 +1108,7 @@ impl AgentRun {
         Ok(Self {
             uses,
             target_bytes,
-            ..Self::new(kept, made, image, name, limits, runtime, whose)
+            ..Self::new(kept, made, image, name, &fitted, runtime, whose)
         })
     }
 
@@ -1120,6 +1134,7 @@ impl AgentRun {
             unbuilt: Unbuilt::default(),
             target_bytes: 0,
             built: AtomicBool::new(false),
+            emptied: AtomicBool::new(false),
         }
     }
 
@@ -1156,6 +1171,11 @@ impl AgentRun {
     /// Whether its last command, a build, left the `moqui` of its tree for the runs to come.
     pub(crate) fn built_moqui(&self) -> bool {
         self.built.load(Ordering::Relaxed)
+    }
+
+    /// Whether the slot of its last command, a build, is emptied, where how that ended does not say so.
+    pub(crate) fn lost_its_slot(&self) -> bool {
+        self.emptied.load(Ordering::Relaxed)
     }
 
     /// The run's tree.
@@ -1282,6 +1302,8 @@ impl AgentRun {
             };
             let built = build.end(tree, changes.as_deref().ok(), &left);
             self.built.store(built, Ordering::Relaxed);
+            let unsaid = left.spent && outcome.ended != Ended::NoRoom(NoRoom::Target);
+            self.emptied.store(unsaid, Ordering::Relaxed);
         }
         Ok(outcome)
     }

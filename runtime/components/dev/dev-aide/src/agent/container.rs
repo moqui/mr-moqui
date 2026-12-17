@@ -369,6 +369,11 @@ fn moqui_told(run: &AgentRun, build: bool, names_it: bool) -> (&'static str, Opt
              container run the server's"
         });
     }
+    if run.lost_its_slot() {
+        let lost = "this build's target is emptied, and a moqui it made is gone: its disk was full, or lost more files than a \
+                    build slot may have while it went, which others on this machine may have made. The next build starts anew.";
+        return ("target", Some(lost.to_string()));
+    }
     if run.has_own_moqui() {
         return said(OWN_MOQUI);
     }

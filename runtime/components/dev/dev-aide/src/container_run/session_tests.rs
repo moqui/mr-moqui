@@ -84,8 +84,20 @@ fn what_the_servers_moqui_does_not_have_is_seen_in_the_main_tree_too() {
     }
     let scratch = Scratch::new("unbuilt-worktree");
     let session = of(&scratch, &["app"]);
-    assert_eq!(unbuilt(&session, before), Unbuilt::default(), "it changes nothing");
+    // Rust that landed in the main tree since the server was built is later in a new worktree too
+    assert_eq!(unbuilt(&session, before), Unbuilt { changed: 0, later: 1 });
+    // its own times say nothing: they are those of its making
+    let main = std::fs::File::open(scratch.0.join("app/crates/a/src/lib.rs")).unwrap();
+    main.set_modified(SystemTime::UNIX_EPOCH + Duration::from_secs(10))
+        .unwrap();
+    let built = SystemTime::UNIX_EPOCH + Duration::from_secs(20);
+    assert_eq!(unbuilt(&session, built), Unbuilt::default());
     scratch.write("wt-app/crates/a/src/lib.rs", "fn a() {}");
+    assert_eq!(
+        unbuilt(&session, before),
+        Unbuilt { changed: 1, later: 0 },
+        "counted once"
+    );
     assert_eq!(unbuilt(&session, after), Unbuilt { changed: 1, later: 0 });
 }
 

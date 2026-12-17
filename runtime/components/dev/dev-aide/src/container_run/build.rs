@@ -152,22 +152,66 @@ pub(super) fn other_rust(image: &Image, tree: &TreeCopy) -> Option<String> {
     })
 }
 
-/// What this machine has free of memory, in MB, with what it would give back; `None` where the system does not say.
-pub(super) fn free_memory() -> Option<i64> {
-    let text = std::fs::read_to_string("/proc/meminfo").ok()?;
-    let line = text.lines().find_map(|line| line.strip_prefix("MemAvailable:"))?;
-    let kilobytes: i64 = line.split_whitespace().next()?.parse().ok()?;
-    Some(kilobytes / 1024)
+/// The memory of this machine, in MB.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Memory {
+    /// What is free, with what the system would give back.
+    pub free: i64,
+    pub total: i64,
 }
 
-/// Why a build of `limits` does not start now with `free` MB free: it may take more, and the server runs on that machine too.
-pub(super) fn little_memory(limits: &Limits, free: Option<i64>) -> Option<String> {
-    let free = free.filter(|free| *free < limits.memory_mb)?;
-    Some(format!(
-        "This machine has {free} MB of memory free, and a build may take {} (dev-aide agent-build-memory-mb): try again when \
-         less runs on it, or an administrator sets a lower limit",
-        limits.memory_mb
-    ))
+impl Memory {
+    /// As it is now; `None` where the system does not say.
+    pub(super) fn now() -> Option<Self> {
+        let text = std::fs::read_to_string("/proc/meminfo").ok()?;
+        let of = |name: &str| -> Option<i64> {
+            let line = text
+                .lines()
+                .find_map(|line| line.strip_prefix(name)?.strip_prefix(':'))?;
+            let kilobytes: i64 = line.split_whitespace().next()?.parse().ok()?;
+            Some(kilobytes / 1024)
+        };
+        Some(Self {
+            free: of("MemAvailable")?,
+            total: of("MemTotal")?,
+        })
+    }
+}
+
+/// What a build of the framework needs at all, with the few jobs that go with it: on 4 GB the last crates did not compile.
+const NEEDED_MB: i64 = 6144;
+/// What is left free for the server and whoever else is there.
+const SPARED_MB: i64 = 1024;
+/// What each of cargo's jobs has.
+const JOB_MB: i64 = 2048;
+
+/// The limits a build has now, with the memory the setting gives (`limits`) or the machine can give, whichever is less, and as
+/// many jobs of cargo's as that and the processors are enough for.
+///
+/// # Errors
+///
+/// That it is less than a build needs, with what to do.
+pub(super) fn fitted(limits: &Limits, memory: Option<Memory>) -> Result<(Limits, usize), String> {
+    let given = memory.map_or(i64::MAX, |memory| memory.free.saturating_sub(SPARED_MB));
+    let memory_mb = limits.memory_mb.min(given);
+    if memory_mb < NEEDED_MB {
+        let machine = memory.map_or(String::new(), |memory| {
+            format!(", and this machine has {} of its {} MB free", memory.free, memory.total)
+        });
+        return Err(format!(
+            "A build needs {NEEDED_MB} MB of memory with {SPARED_MB} left for the server: the setting dev-aide \
+             agent-build-memory-mb is {}{machine}",
+            limits.memory_mb
+        ));
+    }
+    let processors = std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get);
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // a few processors
+    let processors = match limits.cpus {
+        cpus if cpus > 0.0 => processors.min(cpus.ceil() as usize),
+        _ => processors,
+    };
+    let jobs = usize::try_from(memory_mb / JOB_MB).unwrap_or(1).min(processors).max(1);
+    Ok((Limits { memory_mb, ..*limits }, jobs))
 }
 
 /// What a run has of a slot.
@@ -180,6 +224,8 @@ pub(super) enum Uses {
 pub(super) struct Build {
     pub slot: Arc<Slot>,
     pub crates: Vec<LocalMount>,
+    /// How many jobs cargo runs at once ([`fitted`]).
+    pub jobs: usize,
     /// What the slot held before.
     pub before: Record,
     /// The times its files have ([`TreeCopy::stamp`]).
@@ -226,6 +272,7 @@ impl Uses {
                 // a `moqui` of this run comes before the server's
                 env("PATH", format!("{target}/debug:{PATH}"));
                 env("CARGO_HOME", CARGO_HOME.to_string());
+                env("CARGO_BUILD_JOBS", build.jobs.to_string());
                 env("CARGO_NET_OFFLINE", "true".to_string());
                 env("CARGO_TARGET_DIR", target.clone());
                 env("CARGO_TERM_COLOR", "never".to_string());

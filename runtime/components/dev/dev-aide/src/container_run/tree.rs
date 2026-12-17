@@ -521,12 +521,13 @@ impl TreeCopy {
         Ok(touched)
     }
 
-    /// The files whose path `is_of` takes that were modified after `since`, by the time they came with.
-    pub(super) fn later(&self, since: SystemTime, is_of: impl Fn(&str) -> bool) -> Vec<&str> {
-        let later = self.entries.iter().filter(|(path, entry)| {
-            matches!(entry, Entry::File { modified: Some(modified), .. } if *modified > since) && is_of(path)
+    /// The files whose path `is_of` takes, with the time each came with.
+    pub(super) fn files_where(&self, is_of: impl Fn(&str) -> bool) -> Vec<(&str, Option<SystemTime>)> {
+        let files = self.entries.iter().filter_map(|(path, entry)| match entry {
+            Entry::File { modified, .. } => Some((path.as_str(), *modified)),
+            Entry::Link(_) => None,
         });
-        later.map(|(path, _)| path.as_str()).collect()
+        files.filter(|(path, _)| is_of(path)).collect()
     }
 
     /// What became of the tree, path by path, as the server finds it: no link followed, and no list of the run's read. For

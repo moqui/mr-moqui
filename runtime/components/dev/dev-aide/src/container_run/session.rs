@@ -152,14 +152,36 @@ impl Session {
     }
 
     /// What the `moqui` of the server, built at `server`, does not have of the tree `made` as it was filled: before its files
-    /// are given other times.
+    /// are given other times. Those that a worktree does not change are as old as the main tree's, as its own times are those
+    /// of its making: what has landed since the server was built is later, in a new worktree too.
     pub(crate) fn unbuilt(&self, made: &Made, tree: &TreeCopy, server: Option<std::time::SystemTime>) -> Unbuilt {
-        let in_worktrees = self.changed(made).map(|changed| Unbuilt::in_worktrees(&changed));
-        let later = server.map(|server| tree.later(server, |path| is_built(path, &|other| tree.has(other))));
-        let in_main = |path: &&str| self.origin(made, path).is_none_or(|origin| !origin.in_worktree);
+        let changed = self.changed(made).unwrap_or_default();
+        let is_changed = |origin: &Origin| {
+            let mut here = changed.iter().filter(|one| one.dir == origin.top);
+            here.any(|one| one.files.iter().any(|file| file.path == origin.relative))
+        };
+        let time_of = |path: &str, modified: Option<std::time::SystemTime>| {
+            let Some(origin) = self.origin(made, path).filter(|origin| origin.in_worktree) else {
+                return modified;
+            };
+            let swaps = self.worktrees.iter().map(|worktree| &worktree.swap);
+            let main = swaps
+                .filter(|swap| swap.worktree == origin.top)
+                .map(|swap| &swap.main)
+                .next()?;
+            if is_changed(&origin) {
+                return None;
+            }
+            std::fs::metadata(main.join(&origin.relative)).ok()?.modified().ok()
+        };
+        let later = server.map_or(0, |server| {
+            let built = tree.files_where(|path| is_built(path, &|other| tree.has(other)));
+            let times = built.into_iter().filter_map(|(path, modified)| time_of(path, modified));
+            times.filter(|time| *time > server).count()
+        });
         Unbuilt {
-            later: later.into_iter().flatten().filter(in_main).count(),
-            ..in_worktrees.unwrap_or_default()
+            later,
+            ..Unbuilt::in_worktrees(&changed)
         }
     }
 
