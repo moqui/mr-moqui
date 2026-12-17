@@ -868,7 +868,8 @@ confirmation holds. A paste goes into the composer (and the F4 prompt) and is to
 **A screen's tools** (docs/ai/Assist.md "Screen tools"; `assist/tool.rs`). The card says which document the agent asks to change
 in the conversation, who sees it, whether the page is another than the one shown, each value and where it comes from, the page, and what the tool
 says it would change. Enter opens it in a box; when it has no room for all, PgUp, PgDn and the arrows scroll it (Tab goes to
-the next button), and nothing is approved before all of it was shown. Under a step that can be
+the next button), and nothing is approved before all of it was shown. An Enter that is held or pressed twice decides
+nothing, on any approval, and Details opens on Reject. Under a step that can be
 undone is `/back takes it back`: on a Yes it undoes the last such call, as a decision. `/grants` lists the documents that
 change without asking and, on a Yes, ends that for all of them.
 

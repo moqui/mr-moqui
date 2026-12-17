@@ -300,9 +300,51 @@ fn the_details_of_a_tools_card_open_in_its_box() {
     press(&mut view, Key::Enter);
     let open = view.screen_text(100, 30);
     assert!(open.contains("cells: [[1]]") && !open.contains("[ Details ]"), "{open}");
+    // the Enter that opened them is held, or pressed twice: it decides nothing, and stands on what runs nothing
+    (0..40).for_each(|_| press(&mut view, Key::Enter));
+    assert!(view.session().confirm().is_some());
+    assert_eq!(view.session().confirm().unwrap().choice(), "Reject");
     assert!(assist_calls(&link, "decide").is_empty());
+    press(&mut view, Key::Left);
     press(&mut view, Key::Enter);
-    assert!(!assist_calls(&link, "decide").is_empty());
+    assert_eq!(assist_calls(&link, "decide")[0]["decision"], "approve");
+}
+
+/// The Enter that opens an approval and is held, or comes twice, approves nothing: another key comes first, or a second.
+#[test]
+fn an_enter_that_is_held_approves_nothing() {
+    let (mut view, link, _) = asked("Close it");
+    events(
+        &link,
+        0,
+        vec![
+            event(1, "run.state", json!({"runId": "r1", "state": "TASK_STATE_WORKING"})),
+            event(
+                2,
+                "approval.requested",
+                json!({"approvalId": "ap1", "runId": "r1", "toolCallId": "t1", "classification": "write",
+                    "targetKind": "screen", "summary": "Close Ship it", "status": "pending",
+                    "changes": [{"field": "statusId", "label": "Status", "current": "Open", "proposed": "Closed"}]}),
+            ),
+            event(
+                3,
+                "run.state",
+                json!({"runId": "r1", "state": "TASK_STATE_INPUT_REQUIRED", "pauseKind": "approval"}),
+            ),
+        ],
+        "TASK_STATE_INPUT_REQUIRED",
+    );
+    press(&mut view, Key::Enter);
+    view.screen_text(100, 30);
+    press(&mut view, Key::Tab);
+    press(&mut view, Key::Enter);
+    view.screen_text(100, 30);
+    (0..40).for_each(|_| press(&mut view, Key::Enter));
+    assert_eq!(view.session().confirm().unwrap().choice(), "Approve");
+    assert!(assist_calls(&link, "decide").is_empty());
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    press(&mut view, Key::Enter);
+    assert_eq!(assist_calls(&link, "decide")[0]["decision"], "approve");
 }
 
 #[test]
