@@ -2009,7 +2009,7 @@ const CONFLICT: &str = "The row was changed or removed by someone else since you
 /// `delete#` (its authorization, validation, ECA rules and audit log apply). For an entity with `lastUpdatedStamp` an
 /// update or delete must send the stamp the grid read, and a row whose stamp differs (read `for update`), or that is
 /// gone, is refused as a conflict. A refused row rolls back every other: the answer lists the refused rows with their
-/// field errors. Every row is checked before any is written, so all the conflicts and field refusals show at once; a
+/// field errors. Every row is checked before any is written, its values read as their fields' types ([`typed`]), so all the conflicts and field refusals show at once; a
 /// refusal of the entity-auto service stops the rest. Restricted entities, views, `UserAccount` secrets, an existing
 /// account's identity fields and encrypted fields are refused. Writes a `DbaGridSave` audit row with the entity and the counts.
 ///
@@ -2030,18 +2030,9 @@ pub fn save(
     let mut outcome = SaveOutcome::default();
     let started = std::time::Instant::now();
     let ran = tx.run(TransactionAttribute::ForceNew, None, || {
-        // check every row first
-        for (kind, list) in [
-            ("update", &changes.updates),
-            ("create", &changes.creates),
-            ("delete", &changes.deletes),
-        ] {
-            for (index, change) in list.iter().enumerate() {
-                if let Some(refused) = check_change(facade, &entity, &pk_names, kind, index, change, true)? {
-                    outcome.refused.push(refused);
-                }
-            }
-        }
+        // every row first, as `check` reads them
+        let (changes, refused) = typed::ready(facade, &entity, &pk_names, changes, true)?;
+        outcome.refused = refused;
         if !outcome.refused.is_empty() {
             return Err(Error::new("refused rows"));
         }
@@ -2146,8 +2137,11 @@ pub struct CheckOutcome {
     pub rows: Vec<Value>,
     /// The entity rules (EECA) that run with the writes.
     pub rules: Vec<String>,
-    /// The entities with rows that refer to the rows to be deleted by a foreign key, which refuses the delete, and how many.
+    /// The entities with rows that refer to the rows to be deleted by a foreign key, which refuses the delete, and how many
+    /// of them the user sees.
     pub references: Vec<(String, i64)>,
+    /// Rows that the user does not see refer to them too: of which entity, and how many, is not said.
+    pub other_references: bool,
 }
 
 /// What [`save`] of `changes` would do, read and not written: its refusals before a write, each row before and after, the
@@ -2166,17 +2160,18 @@ pub fn check(facade: &EntityFacade, entity_name: &str, changes: &Changes) -> Res
         Some(field) if (field.encrypt || not_for_agent(field)) && !matches!(value, Value::Null) => Value::string(MASK),
         _ => value,
     };
-    let mut outcome = CheckOutcome::default();
+    let (changes, refused) = typed::ready(facade, &entity, &pk_names, changes, false).map_err(failed)?;
+    let mut outcome = CheckOutcome {
+        refused,
+        ..CheckOutcome::default()
+    };
     for (kind, list) in [
         ("update", &changes.updates),
         ("create", &changes.creates),
         ("delete", &changes.deletes),
     ] {
         for (index, change) in list.iter().enumerate() {
-            if let Some(refused) =
-                check_change(facade, &entity, &pk_names, kind, index, change, false).map_err(failed)?
-            {
-                outcome.refused.push(refused);
+            if outcome.refused.iter().any(|row| (row.kind, row.index) == (kind, index)) {
                 continue;
             }
             let current = if kind == "create" {
@@ -2244,16 +2239,16 @@ pub fn check(facade: &EntityFacade, entity_name: &str, changes: &Changes) -> Res
         .map(|rule| rule.id.clone())
         .collect();
     if !changes.deletes.is_empty() {
-        outcome.references = references(facade, &entity, &changes.deletes);
+        (outcome.references, outcome.other_references) = references(facade, &entity, &changes.deletes);
     }
     Ok(outcome)
 }
 
 /// The entities whose rows refer by a foreign key (a relationship of type `one`) to one of the rows to be deleted, and how many
-/// do: one count for each relationship, whatever the number of rows.
-fn references(facade: &EntityFacade, entity: &EntityDefinition, deletes: &[Change]) -> Vec<(String, i64)> {
-    let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
+/// do that the user sees; and whether there are others, of an entity they may not read or of records that are not theirs.
+fn references(facade: &EntityFacade, entity: &EntityDefinition, deletes: &[Change]) -> (Vec<(String, i64)>, bool) {
     let mut found: BTreeMap<String, i64> = BTreeMap::new();
+    let mut others = false;
     for name in moqui_core::entity::info::all_entity_names(facade, "") {
         let pairs: Vec<Vec<(String, String)>> = facade
             .with_entity(&name, |other, _, _| {
@@ -2292,10 +2287,25 @@ fn references(facade: &EntityFacade, entity: &EntityDefinition, deletes: &[Chang
                         .collect(),
                 ),
             };
-            let count = facade.find(&name).and_then(|find| find.condition(condition).count());
-            match count {
+            let count = || {
+                facade
+                    .find(&name)
+                    .and_then(|find| find.condition(condition.clone()).count())
+            };
+            let all = {
+                let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
+                count()
+            };
+            match all {
                 Ok(0) => {}
-                Ok(count) => *found.entry(name.clone()).or_default() += count,
+                Ok(all) => {
+                    let readable = refuse_restricted(facade, &name).is_ok();
+                    let seen = if readable { count().unwrap_or(0) } else { 0 };
+                    others |= seen < all;
+                    if seen > 0 {
+                        *found.entry(name.clone()).or_default() += seen;
+                    }
+                }
                 // a table that is not there yet has none
                 Err(err) => {
                     tracing::debug!(entity = %name, error = %err, "The references of rows to delete were not counted")
@@ -2303,7 +2313,7 @@ fn references(facade: &EntityFacade, entity: &EntityDefinition, deletes: &[Chang
             }
         }
     }
-    found.into_iter().collect()
+    (found.into_iter().collect(), others)
 }
 
 fn stamp_matches(stored: Option<&Value>, given: &str) -> bool {
@@ -2484,6 +2494,9 @@ fn apply_change(
     }
     Err(refused)
 }
+
+#[path = "grid_typed.rs"]
+mod typed;
 
 #[cfg(test)]
 #[path = "grid_save_tests.rs"]

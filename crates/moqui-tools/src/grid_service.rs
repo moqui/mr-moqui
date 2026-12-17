@@ -341,6 +341,7 @@ fn check_data_grid_changes(parameters: &BTreeMap<String, Value>, facade: &Entity
                 "rules".to_string(),
                 Value::List(outcome.rules.into_iter().map(Value::String).collect()),
             );
+            out.insert("otherReferences".to_string(), Value::Bool(outcome.other_references));
             out.insert(
                 "references".to_string(),
                 Value::List(

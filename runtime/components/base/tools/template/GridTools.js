@@ -8,6 +8,7 @@ const {refused} = ec.resource.script("component://framework/service/org/moqui/Re
 const list = value => Array.from(value || [])
 const given = value => value !== null && value !== undefined && value !== ""
 const plain = (text, max) => { const line = String(text ?? "").replace(/[\u0000-\u001f\u007f\u2028\u2029]+/g, " "); return line.length > max ? line.slice(0, max - 1) + "…" : line }
+const some = texts => texts.length < 2 ? texts.join("") : `${texts.slice(0, -1).join(", ")} and ${texts[texts.length - 1]}`
 const count = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`
 const MASK = "••••••"
 const textOf = value => value !== null && typeof value === "object" && !(value instanceof Date) && Object.getPrototypeOf(value) === Object.prototype ? JSON.stringify(value) : String(value)
@@ -113,7 +114,9 @@ function previewSave(p, page = unsavedOf()) {
     const rules = list(told.rules)
     if (rules.length) lines.push(`These entity rules run with it, which may write more: ${rules.slice(0, 10).join(", ")}${rules.length > 10 ? ` and ${rules.length - 10} more` : ""}.`)
     const references = list(told.references)
-    if (references.length) lines.push(`Rows that refer to ${changes.deletes.length === 1 ? "it" : "them"} keep the database from deleting ${changes.deletes.length === 1 ? "it" : "them"}: ${references.slice(0, 8).map(one => `${count(Number(one.count), "row")} of ${one.entityName}`).join(", ")}${references.length > 8 ? " and others" : ""}.`)
+    const it = changes.deletes.length === 1 ? "it" : "them"
+    const refer = [...references.slice(0, 8).map(one => `${count(Number(one.count), "row")} of ${one.entityName}`), ...(told.otherReferences === true || references.length > 8 ? ["other records"] : [])]
+    if (refer.length) lines.push(`Rows that refer to ${it} keep the database from deleting ${it}: ${some(refer)}.`)
     return lines.join("\n")
 }
 function save(p, page = unsavedOf()) {

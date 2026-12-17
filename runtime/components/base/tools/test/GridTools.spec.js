@@ -50,12 +50,17 @@ feature("rows are read, and a save of them is told, made, and refused when it is
             secret: tool("grid_read", {entity: "moqui.security.UserGroupMember"}).refused, filter: tool("grid_read", {entity: KIND, filter: [{field: "enumTypeId", type: "sql", value: "x"}]}).refused,
             none: tool("grid_save", {entity: KIND}, {preview: true}).refused, field: tool("grid_save", {entity: KIND, creates: [{fields: {nope: "x"}}]}, {preview: true}).refused
         }
-        return {offered, told, made, read, total, change, unsaved, saved, stale, removal, refused}
+        // a value is shown as it will be stored, and one that would be stored as another is refused, with a key that is there
+        const typed = fields => tool("grid_save", {entity: "moqui.basic.Uom", creates: [{fields: {uomId: "SpecGridU", ...fields}}]}, {preview: true})
+        const values = {right: typed({fractionDigits: "2"}), whole: typed({fractionDigits: "1.5"}).refused, number: typed({fractionDigits: "1,5"}).refused}
+        const again = tool("grid_save", {entity: KIND, creates: [creates[0]]}, {preview: true}).refused
+        return {values, again, offered, told, made, read, total, change, unsaved, saved, stale, removal, refused}
     },
     then(r) {
         r.offered.tools.map(t => t.name).join() === "grid_read,grid_count,grid_save,sheet_read,sheet_edit,sheet_save" && r.offered.size <= 4000
         r.told === `Adds 2 rows of ${KIND}:\n  SpecGridA: description "First"\n  SpecGridB: description "Second"`
         r.made.created === 2
+        r.values.right.includes('fractionDigits "2"') && r.values.whole.includes("not a whole number") && r.values.number.includes("not a number") && r.again.includes("there already")
         r.read.rows.map(row => row.enumTypeId).join() === "SpecGridB,SpecGridA" && r.read.columns[0] === "enumTypeId (text, key)" && r.total.count === 2
         r.change === `Changes 1 row of ${KIND}:\n  SpecGridA: description from "First" to "First of all"`
         r.unsaved[0].includes("2 changes in the grid that they have not saved, also of SpecGridA") && r.unsaved[1] === r.change && r.unsaved[2].includes("perhaps of SpecGridA") && r.unsaved[3] === r.change

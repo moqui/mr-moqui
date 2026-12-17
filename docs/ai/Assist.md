@@ -668,8 +668,11 @@ On the rows of Tools › Data › Grid, for administrators (`Tools/Data/Grid.xml
 
 - **The rights are the grid's**: the Tools app, the entities kept from generic tools, masked values. An opted-out field is in
   no row, takes no filter or sort, and no change. There is no SQL.
-- **The card** has each row before and after. It names the entity rules that run with the save and the rows that refer to one
-  to be deleted (`check#DataGridChanges`). A row changed since it was read is refused, and so is the approval when another
+- **The card** has each row before and after, each value as it will be stored. One that does not read as its field's type is
+  refused (`1,5` is no number where a comma groups, a date is `2026-12-31`), and so are a key that is there already and two
+  changes of one row; the save reads them the same way (`grid_typed.rs`). The card names the entity rules that run with the
+  save and the rows that refer to one to be deleted, those the user may not see as "other records"
+  (`check#DataGridChanges`). A row changed since it was read is refused, and so is the approval when another
   look at the rows says something else. What a service or a rule refuses as it runs shows only then; nothing is saved then.
 - **The user's unsaved cells** stay theirs. The grid's state names the rows that hold some, and a save of one of those is
   refused. Where no page of theirs follows, the stamp of the row still keeps the later save from writing over the earlier.
