@@ -237,12 +237,21 @@ fn run_spec(
         .map(String::as_str)
         .filter(|feature| !moqui_core::build_info::has_feature(feature))
         .collect();
+    // a replay of a spec with no recording at all does not ask its setup, which may need what only a live run has
+    let unrecorded = match &options.mode {
+        Mode::Replay { dir } => {
+            let recorded = |task: &spec::TaskPlan| dir.join(&file.name).join(format!("{}-1.jsonl", task.slug)).is_file();
+            (!plan.tasks.iter().any(recorded)).then(|| format!("{} has no recording of it", dir.display()))
+        }
+        Mode::Live { .. } => None,
+    };
     let spec_skip = (!missing.is_empty()).then(|| {
         format!(
             "requires {}, not built into this binary (moqui version)",
             missing.join(", ")
         )
     });
+    let spec_skip = spec_skip.or(unrecorded);
     let target = cast.and_then(|cast| cast.of(&feature));
     if cast.is_some() && target.is_none() {
         fail_all(

@@ -276,7 +276,13 @@
         // what a verify measured, a line each, for the report
         let notes = [];
         if (typeof task.verify === "function") {
-            try { notes = [].concat(task.verify(view) || []).map(String); } catch (e) { failures.push(`verify: ${message(e)}`); }
+            // or {notes, failures}, so that what it measured is told of a run that fails too
+            try {
+                const told = task.verify(view) || [];
+                const both = typeof told === "object" && !Array.isArray(told);
+                notes = [].concat((both ? told.notes : told) || []).map(String);
+                if (both) failures.push(...[].concat(told.failures || []).map((one) => `verify: ${one}`));
+            } catch (e) { failures.push(`verify: ${message(e)}`); }
         }
         return JSON.stringify({ failures, notes });
     };

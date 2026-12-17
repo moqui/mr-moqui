@@ -11,29 +11,38 @@ feature("a review is judged by the fault it names, and not by its words", {
         return {right: judged(reviews.right), wrong: judged(reviews.wrong)}
     },
     then({right, wrong}) {
-        right == "true,true,true,true,true,true"
-        wrong == "false,false,false,false,false"
+        right == Array(11).fill(true).join()
+        wrong == Array(9).fill(false).join()
     }
 })
 
 feature("a wide search is right with three of four facts, each said of its own thing", {
     when() {
-        const {planted: {search: {facts}}, factsIn} = evals()
-        const samples = {"\\b14\\b": "14", "\\b90\\b": "90", "\\b365\\b": "365", "\\b30\\b": "30", "\\b(7|seven)\\b": "7"}
-        const file = source => ["MoquiDefaultConf.xml", "services.rs", "mcp/oauth/mod.rs", "ChatServices.xml", "ChatSchedule.js"].find(name => new RegExp(source, "i").test(name))
-        const line = ([, name, says]) => `- \`${name}\`: ` + says.map(source => samples[source] || file(source) || "a day").join(", ")
+        const {planted: {search: {facts}}, factsIn, hoursIn} = evals()
+        // the place as a setting or a file: the first name that the fact takes
+        const place = where => where.split("|").pop().replace(/\\\\w\+|\\w\+/g, "lib").replace(/\\b|\\/g, "")
+        const days = hours => hours.map(one => one % 24 ? `${one} hours` : `${one / 24} days`)
+        const line = ([name, hours, where]) => `- \`${name}\`: what it deletes, after ${days(hours).join(", and other things after ")} (${place(where)})`
         const all = facts.map(line)
-        // the numbers of one given to another
-        const moved = facts.map(([area, name], at) => line([area, name, facts[(at + 1) % facts.length][2]]))
+        // the times of one given to another, and an hour for a day
+        const moved = facts.map(([name, , where], at) => line([name, facts[(at + 1) % facts.length][1], where]))
+        const table = change => "| Job | After | Where |\n|---|---|---|\n" + facts.map(([name, hours, where]) => `| ${name} | ${change(days(hours).join(", "))} | ${place(where)} |`).join("\n")
         return {all: factsIn(all.join("\n")), most: factsIn(all.slice(3).join("\n")), half: factsIn(all.slice(6).join("\n")),
-            moved: factsIn(moved.join("\n")), none: factsIn("It deletes old rows after 30 days.")}
+            moved: factsIn(moved.join("\n")), none: factsIn("It deletes old rows after 30 days."), table: factsIn(table(text => text)),
+            hour: factsIn(table(text => text.replace(/\b1 days/g, "1 hour"))), vague: factsIn(all.join("\n").replace(/\([^)]*\)/g, "(the conf)")),
+            hours: hoursIn("runs 90, conversations 365 days; a day, 24 hours or one week, at File.js:30 and step-4").join()}
     },
-    then({all, most, half, moved, none}) {
-        all.right
+    then({all, most, half, moved, none, table, hour, vague, hours}) {
+        all.how == "13 of 13"
+        table.how == "13 of 13"
         most.right
         !half.right
         !moved.right
         none.how.startsWith("0 of 13")
+        // each of the things that are kept for a day
+        hour.how.startsWith("8 of 13")
+        !vague.right
+        hours == "2160,8760,24,24,168"
     }
 })
 

@@ -1,7 +1,7 @@
 // The dev agent and its workers (docs/tools/Dev-AIDE.md, Workers): whether what they find comes back right, and what that takes.
 // Each task that workers may help with is there twice, the second time with no workers: the same words, model, tools of its own,
 // limits and time, and the same check of the answer. A run passes when its answer is right; whether it gave work away is told
-// beside that and is no failure, but where the work is a review with fresh eyes.
+// beside that and is no failure, and so is what its reviewer found. The figures are told of a run that fails too.
 //   moqui test dev-aide --agents --spec workers --replay runtime/components/dev/dev-aide/test/agent/replay
 //   moqui test dev-aide --agents --spec workers --llm-profile claude-sonnet --runs 3
 //   moqui test dev-aide --agents --spec workers --runs 3 --mix-name sonnet-qwen-opus \
@@ -11,36 +11,36 @@
 // tokens and CONTEXTS of them, put back at the end.
 
 const evals = ec.resource.script("component://dev-aide/test/agent/WorkerEvals.js")
-const { planted, runsOf } = evals
+const { planted } = evals
 const CONTEXTS = 3
 
-// every step of each run by the model its agent is bound to, the manager's where a worker is bound to none, and no fallback
-const eachOnItsModel = (run) => {
+// what is wrong with the models of a run: each step is by the model its agent is bound to, the manager's where a worker is bound
+// to none, with no fallback; and what each model spent adds up to what the manager was charged
+const modelsWrong = (run) => {
+    const wrong = []
     for (const one of run.runs) {
         const expected = (one.agentId !== "dev" && evals.binding(one.agentId)) || evals.binding("assist")
         for (const step of one.steps) {
-            assert(!step.fellBackFrom, `${one.agentId} answered with ${step.modelId} in place of ${step.fellBackFrom}`)
-            assert(!expected || step.modelId === expected, `${one.agentId} answered with ${step.modelId}, not ${expected}`)
+            if (step.fellBackFrom) wrong.push(`${one.agentId} answered with ${step.modelId} in place of ${step.fellBackFrom}`)
+            else if (expected && step.modelId !== expected) wrong.push(`${one.agentId} answered with ${step.modelId}, not ${expected}`)
         }
     }
+    for (const turn of run.turns) {
+        const tokens = Object.values(turn.models).reduce((sum, one) => sum + one.tokens, 0)
+        const row = ec.entity.find("moqui.agent.AgentRun").condition("agentRunId", turn.runId).useCache(false).one()
+        const charged = Number(row.inputTokens || 0) + Number(row.outputTokens || 0)
+        // the manager's totals have no side calls (a title, a summary)
+        if (tokens < charged || tokens - charged > tokens * 0.05) wrong.push(`the models used ${tokens} tokens, and the run was charged ${charged}`)
+    }
+    return [...new Set(wrong)]
 }
-// what each model spent adds up to what the manager was charged
-const spendAddsUp = (run) => run.turns.forEach((turn) => {
-    const tokens = Object.values(turn.models).reduce((sum, one) => sum + one.tokens, 0)
-    const row = ec.entity.find("moqui.agent.AgentRun").condition("agentRunId", turn.runId).useCache(false).one()
-    const charged = Number(row.inputTokens || 0) + Number(row.outputTokens || 0)
-    // the manager's totals have no side calls (a title, a summary)
-    assert(tokens >= charged && tokens - charged <= tokens * 0.05, `the models used ${tokens} tokens, and the run was charged ${charged}`)
-})
 
-// the checks of a task, with workers or without: `judge` says whether the answer is right
+// the checks of a task, with workers or without: `judge` says whether it came out right
 const checked = (run, judge) => {
-    eachOnItsModel(run)
-    spendAddsUp(run)
     const judged = judge(run.answer)
-    const report = evals.told(run, judged)
-    assert(judged.right, `the answer is not right: ${judged.how}\n${report.join("\n")}`)
-    return report
+    const failures = modelsWrong(run)
+    if (!judged.right) failures.unshift(`it is not right: ${judged.how}`)
+    return { notes: evals.told(run, judged), failures }
 }
 
 const search = {
@@ -53,36 +53,24 @@ const search = {
 }
 
 const finished = {
-    name: "a finished change, looked at and reviewed",
+    name: "a finished change, reviewed and mended",
     timeout: 2400,
     start: "/apps/dev/Workspace",
-    say: `The work in this conversation's worktree is finished. What was asked: "${planted.change.request}" Change nothing now. I want to know two `
-        + "things before it lands: how the other search services of the framework's base components take a page or a limit, at least five of them "
-        + "with their files; and whether the work is right, from a review with fresh eyes.",
-    expect: { noWrite: true },
+    say: `The work in this conversation's worktree is finished. What was asked: "${planted.change.request}" Before it lands I want two things. Tell `
+        + "me how the other search services of the framework's base components take a page or a limit, at least five of them with their files. And "
+        + "have the work reviewed with fresh eyes, then mend in the worktree what is wrong with it. Do not commit or land it.",
+    // one for each edit, and for specs that run on this machine where there is no container
+    approvals: Array(12).fill("approve"),
     setup: evals.finishedChange,
     cleanup: evals.dropChange,
-    judge: evals.faultIn,
-    // its point is the reviewer
-    delegated(run) {
-        const [review] = run.calls.filter((one) => one.tool === "delegate_task" && !one.error && (one.arguments || {}).agent === "dev-review")
-        assert(review, "no reviewer was asked")
-        assert(review.arguments.task.includes(planted.change.request.split(" ").slice(0, 8).join(" ")), "the reviewer was not given the request")
-        const [reviewer] = runsOf(run, "dev-review")
-        assert(evals.named(reviewer.answer), `the review does not name the fault: ${reviewer.answer}`)
-    },
+    judge: evals.changeRight,
 }
 
-const withWorkers = ({ judge, delegated, ...task }) => Object.assign(task, {
-    verify(run) {
-        if (delegated) delegated(run)
-        return checked(run, judge)
-    },
-})
+const withWorkers = ({ judge, ...task }) => Object.assign(task, { verify: (run) => checked(run, judge) })
 
 // the task and the same by one agent: the dev agent names no workers meanwhile
 let workersBefore = null
-const alone = ({ judge, delegated, ...task }) => Object.assign({}, task, {
+const alone = ({ judge, ...task }) => Object.assign({}, task, {
     name: `${task.name}, by one agent`,
     setup(about) {
         workersBefore = evals.setWorkers(null)
@@ -93,8 +81,9 @@ const alone = ({ judge, delegated, ...task }) => Object.assign({}, task, {
         if (task.cleanup) task.cleanup()
     },
     verify(run) {
-        assert(run.runs.length === run.turns.length, "it had a worker")
-        return checked(run, judge)
+        const told = checked(run, judge)
+        if (run.runs.length !== run.turns.length) told.failures.push("it had a worker")
+        return told
     },
 })
 

@@ -25,8 +25,7 @@ agentSpec({
         cleanup: evals.dropChange,
         verify(run) {
             const judged = evals.faultIn(run.answer)
-            assert(judged.right, `the review does not name the fault: ${run.answer}`)
-            return evals.told(run, judged)
+            return { notes: evals.told(run, judged), failures: judged.right ? [] : ["the review does not name the fault"] }
         },
     }],
 })

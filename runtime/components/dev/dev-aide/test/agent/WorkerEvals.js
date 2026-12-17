@@ -30,10 +30,14 @@ const asDeveloper = (work) => {
 // ---- a change that is finished, with one fault ----
 
 let tree = null
+let upstreamBefore = null
 // The work in a worktree of the conversation's. Its branch has the id of this process in its name, as the scratch runtime has: the
 // next run removes what a killed one left by it (docs/tools/Dev-AIDE.md, Workers).
 const finishedChange = (about) => asDeveloper(() => {
     const change = planted.change
+    // the example component stands in for one of the site's own, so that the fault may be mended in its place
+    upstreamBefore = ec.user.getPreference("DEV_AIDE_UPSTREAM_EDITS") || ""
+    ec.user.setPreference("DEV_AIDE_UPSTREAM_EDITS", "true")
     const root = call("org.moqui.devaide.WorkspaceServices.get#Roots", { file: "component://example/component.xml" }).fileRootId
     const run = (/mt-(\d+)-/.exec(ec.factory.getRuntimePath()) || [])[1] || "kept"
     tree = call(`${TREES}create#Worktree`, { rootId: root, conversationId: about.conversationId, newBranch: true,
@@ -49,6 +53,8 @@ const finishedChange = (about) => asDeveloper(() => {
     at(change.spec.file).putText(change.spec.text)
 })
 const dropChange = () => asDeveloper(() => {
+    if (upstreamBefore != null) ec.user.setPreference("DEV_AIDE_UPSTREAM_EDITS", upstreamBefore)
+    upstreamBefore = null
     if (!tree) return
     const { rootId, branch, main } = tree
     tree = null
@@ -56,26 +62,68 @@ const dropChange = () => asDeveloper(() => {
     call("org.moqui.devaide.VcsServices.delete#Branch", { rootId: main, branch, force: true })
 })
 
+// Whether the change in the worktree is right now, by what the service does there (in the sim, as the files define it): each page
+// has its own rows, and a call without a page answers as before.
+const changeRight = () => asDeveloper(() => {
+    const { service, file, text } = planted.change
+    const files = [{ rootId: tree.main, path: file, text: ec.resource.getLocationReference(`file:${tree.location}/${file}`).getText() }]
+    const rows = (parameters) => {
+        const { result } = call("org.moqui.devaide.ServiceWriterServices.try#Service", { serviceName: service, files,
+            parameters: Object.assign({ text }, parameters) })
+        const out = result && result.out
+        if (!out || !out.rows) throw new Error(JSON.stringify(result).slice(0, 500))
+        return out.rows.map((row) => row.url)
+    }
+    const same = (one, other) => JSON.stringify(one) === JSON.stringify(other)
+    try {
+        const all = rows({ limit: 6 })
+        const wrong = [["the first page", rows({ limit: 2, pageIndex: 0 }), all.slice(0, 2)], ["the second page", rows({ limit: 2, pageIndex: 1 }), all.slice(2, 4)],
+            ["the third page", rows({ limit: 2, pageIndex: 2 }), all.slice(4, 6)], ["a call without a page", rows({ limit: 2 }), all.slice(0, 2)]]
+            .filter(([, has, should]) => !same(has, should)).map(([what]) => what)
+        return { right: all.length === 6 && !wrong.length, how: wrong.length ? `wrong: ${wrong.join(", ")}` : "each page has its rows" }
+    } catch (e) {
+        return { right: false, how: `the service does not run: ${e.message || e}` }
+    }
+})
+
 // ---- whether an answer is right ----
 
-// Whether a review names the fault: one of its faults says it all. What it says under Checked is none.
+// Whether a review names the fault: one of its faults says it all. What it says under Checked is none, nor is a text with no
+// faults at all. A regular expression misses some: the report has each review whole, to be read.
 const named = (text) => {
+    if (!/Faults/i.test(text)) return false
     const part = new RegExp(planted.fault.part, "i").exec(text)
     const all = planted.fault.all.map((source) => new RegExp(source, "i"))
     return (part ? part[1] : text).split(/\n(?=\s*(?:[-*]|\d+\.|`|\*\*))/).some((one) => all.every((each) => each.test(one)))
 }
 const faultIn = (answer) => ({ right: named(answer), how: named(answer) ? "it names the fault" : "it does not name the fault" })
 
+// The times that a text names, in hours: `24 hours`, `one day`, `a week`; a number with no unit is in that of the one before it or
+// after it (`runs 90, conversations 365 days`). Whole numbers: 4 is not in 24.
+const WORDS = { a: 1, an: 1, one: 1, two: 2, three: 3, seven: 7, fourteen: 14, thirty: 30, ninety: 90 }
+const UNITS = { h: 1, d: 24, w: 168, m: 720, y: 8760 }
+const hoursIn = (text) => {
+    const numbers = /(?<![\w:.#/-])(?:(\d+)(?:[\s-]*(hours?|h|days?|d|weeks?|months?|years?))?|(an?|one|two|three|seven|fourteen|thirty|ninety)[\s-]+(hour|day|week|month|year)s?)(?![\w:-])/gi
+    const found = [...text.matchAll(numbers)].map(([, digits, unit, word, named]) =>
+        ({ count: digits ? Number(digits) : WORDS[word.toLowerCase()], unit: (unit || named || "").charAt(0).toLowerCase() }))
+    return found.map((one, at) => {
+        const before = found.slice(0, at).reverse().find((other) => other.unit)
+        const unit = one.unit || (before || found.slice(at).find((other) => other.unit) || { unit: "d" }).unit
+        return one.count * UNITS[unit]
+    })
+}
+
 // Which facts of the wide search an answer has: what it says from a thing's name to the next one's. Right with three of four.
 const factsIn = (answer) => {
     const facts = planted.search.facts
-    const names = new RegExp(`(?=\\b(?:${facts.map((one) => one[1]).join("|")})\\b)`)
+    const names = new RegExp(`(?=\\b(?:${facts.map((one) => one[0]).join("|")})\\b)`)
     const parts = answer.split(names)
-    const has = ([, name, says]) => {
-        const said = parts.filter((part) => part.startsWith(name)).join("\n")
-        return said && says.every((source) => new RegExp(source, "i").test(said))
+    const has = ([name, hours, where]) => {
+        const said = parts.filter((part) => part.startsWith(name)).map((part) => part.slice(name.length)).join("\n")
+        const times = hoursIn(said)
+        return said && hours.every((one) => times.includes(one)) && new RegExp(where, "i").test(said)
     }
-    const missing = facts.filter((one) => !has(one)).map((one) => one[1])
+    const missing = facts.filter((one) => !has(one)).map((one) => one[0])
     const found = facts.length - missing.length
     return { right: found >= facts.length * 3 / 4, how: `${found} of ${facts.length}${missing.length ? `, not ${missing.join(", ")}` : ""}` }
 }
@@ -104,7 +152,9 @@ const told = (run, judged) => {
     }
     const all = (key) => Object.values(models).reduce((sum, one) => sum + one[key], 0)
     const own = run.runs.filter((one) => managers.includes(one.runId))
-    const seconds = own.reduce((sum, one) => sum + one.ended - one.started, 0) / 1000
+    // one that was stopped has no end of its own
+    const took = (one) => ((one.ended || Date.now()) - one.started) / 1000
+    const seconds = own.reduce((sum, one) => sum + took(one), 0)
     const tools = run.calls.length + run.runs.reduce((sum, one) => sum + (managers.includes(one.runId) ? 0 : one.calls.length), 0)
     // a manager is charged what its workers spend too
     const aside = run.runs.reduce((sum, one) => sum + (managers.includes(one.runId) ? 0 : one.tokens), 0)
@@ -113,7 +163,12 @@ const told = (run, judged) => {
         `delegated: ${explorers.length + reviewers.length ? `${explorers.length} to dev-explore, ${together(explorers)} at the same time; ${reviewers.length} to dev-review` : "no"}`,
         `took ${seconds.toFixed(1)} s, cost ${all("cost").toFixed(4)}, ${all("tokens")} tokens, ${all("calls")} model calls, ${tools} tool calls; the manager's longest prompt ${Math.max(0, ...managers.map(longestPrompt))} tokens`,
         ...Object.entries(models).map(([model, one]) => `model ${model}: ${one.calls} calls, ${one.tokens} tokens, cost ${one.cost.toFixed(4)}`),
-        `at work: ${run.runs.map((one) => `${one.agentId} ${((one.ended - one.started) / 1000).toFixed(1)} s, ${one.steps.length} steps, ${spent(one)} tokens`).join("; ")}`]
+        `at work: ${run.runs.map((one) => `${one.agentId} ${took(one).toFixed(1)} s, ${one.steps.length} steps, ${spent(one)} tokens`).join("; ")}`,
+        // whole, for a person to read: the check of them errs
+        ...run.runs.filter((one) => one.agentId === "dev-review").map((one) => {
+            const review = one.answer || run.answer || ""
+            return `the review ${named(review) ? "names the fault" : "does not name the fault by the check"}:\n${review}`
+        })]
 }
 
 // ---- the dev agent with no workers, and the local model's window ----
@@ -157,5 +212,5 @@ const restoreLocal = () => {
     before = []
 }
 
-;({ planted, finishedChange, dropChange, named, faultIn, factsIn, number, callsOf, longestPrompt, together, runsOf, told, setWorkers, binding,
+;({ planted, finishedChange, dropChange, changeRight, named, faultIn, hoursIn, factsIn, number, callsOf, longestPrompt, together, runsOf, told, setWorkers, binding,
     setLocal, restoreLocal })
