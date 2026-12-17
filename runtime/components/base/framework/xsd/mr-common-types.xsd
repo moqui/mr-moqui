@@ -111,8 +111,16 @@ along with this software (see the LICENSE.md file). If not, see
         <xs:enumeration value="not-in"/>
         <xs:enumeration value="between"/>
         <xs:enumeration value="not-between"/>
-        <xs:enumeration value="like"/>
+        <xs:enumeration value="like"><xs:annotation><xs:documentation>SQL LIKE with the value as the pattern: its % and _
+            are wildcards, and nothing else is rewritten.</xs:documentation></xs:annotation></xs:enumeration>
         <xs:enumeration value="not-like"/>
+        <xs:enumeration value="contains"><xs:annotation><xs:documentation>The value's text anywhere in the field, taken
+            as written: its % and _ are those characters, escaped for the database (LIKE '%text%' ESCAPE '!').
+            With ignore-case, without regard to case.</xs:documentation></xs:annotation></xs:enumeration>
+        <xs:enumeration value="not-contains"><xs:annotation><xs:documentation>The value's text nowhere in the field,
+            escaped as for contains. A field with no value matches neither.</xs:documentation></xs:annotation></xs:enumeration>
+        <xs:enumeration value="begins"><xs:annotation><xs:documentation>The field starts with the value's text, escaped as
+            for contains (LIKE 'text%' ESCAPE '!').</xs:documentation></xs:annotation></xs:enumeration>
         <xs:enumeration value="is-null"/>
         <xs:enumeration value="is-not-null"/>
     </xs:restriction></xs:simpleType>

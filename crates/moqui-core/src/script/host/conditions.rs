@@ -78,6 +78,9 @@ pub(crate) fn comparison(field: &str, operator: &str, value: Value) -> Result<Co
         "greater-equals" | ">=" => Condition::greater_equal(field, value),
         "like" => Condition::like(field, value),
         "not-like" => Condition::not_like(field, value),
+        "contains" => Condition::contains(field, value),
+        "not-contains" => Condition::not_contains(field, value),
+        "begins" => Condition::begins(field, value),
         "in" => Condition::is_in(field, list_values(value)),
         "not-in" => Condition::not_in(field, list_values(value)),
         "between" => {
@@ -343,7 +346,10 @@ fn condition_text(call: &mut Call<'_>) -> Result<Ret, HostError> {
             }
             Condition::Like(field, pattern) => format!("{} LIKE {}", field.name, value(pattern)),
             Condition::NotLike(field, pattern) => format!("{} NOT LIKE {}", field.name, value(pattern)),
-            Condition::Matches(field, words) => format!("{} MATCHES {}", field.name, value(words)),
+            Condition::Contains(field, text) => format!("{} CONTAINS {}", field.name, value(text)),
+            Condition::NotContains(field, text) => format!("{} NOT CONTAINS {}", field.name, value(text)),
+            Condition::Begins(field, text) => format!("{} BEGINS {}", field.name, value(text)),
+            Condition::FullText(field, words) => format!("{} FULL TEXT {}", field.name, value(words)),
             Condition::IsNull(field) => format!("{} IS NULL", field.name),
             Condition::IsNotNull(field) => format!("{} IS NOT NULL", field.name),
             Condition::And(parts) | Condition::Or(parts) => {
