@@ -1924,6 +1924,14 @@ fn decide_in(
             view.status.as_str()
         )));
     }
+    // a room's card and a mesh's line have not the whole of it, and an approval is for what was shown
+    let in_short = matches!(decider.channel, Channel::Mesh | Channel::Chat);
+    if view.target_kind == TargetKind::Landing && in_short && decision.as_str() == "approve" {
+        return Err(DecideError::Refused(
+            "a landing is approved where the whole of it shows: the person who asked opens the conversation in Assist"
+                .to_string(),
+        ));
+    }
     // a screen tool's card edits what the call gives the tool, never the tool or its page
     let edited;
     let decision = match decision {

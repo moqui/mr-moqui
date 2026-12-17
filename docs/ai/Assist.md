@@ -795,10 +795,11 @@ messages before that sequence, for an earlier page).
   `origin` of a change the call does not give (`default`, `page`, `replaceable` when the screen may set another than the
   page's, `screen`, `defaultOrScreen`, `maybeScreen`, and `pageOnly` for a parameter of the page alone); and for one of a document `document`:
   `{title, field, id, readers, outside: ["…"], unknown, once}`, `once` when approving it is for this call alone. A landing's has
-  `landing`: `{repositories: [{label, into, head, branch, branchHead, message, signed, commitCount, commits: [{id, subject, author}],
-  gitRuns: ["…"], others: ["…"], otherCount, fileCount}], files: [{repository, path, change, lines, mark (decides|runs|null), why,
-  diff, cut}], moreFiles, live: ["…"], specs: {runs: [{line, passed, ran}], notes: ["…"]}}`, the files that decide first; its
-  `changes` say the same in rows, for a card that draws no landing.
+  `landing`: `{repositories: [{label, into, head, branch, branchHead, message, signed, commitCount, olderCommits, commits: [{id, subject, author}],
+  gitRuns: ["…"], notRun: ["…"], notWhole, diffCommand, others: ["…"], otherCount, fileCount}], files: [{repository, path, change, lines, mark (decides|runs|null), why,
+  diff, cut}], moreFiles, live: ["…"], specs: {counts, runs: [{line, passed, ran}], notes: ["…"]}}`, the files that decide first; its
+  `changes` say the same in rows with no line of a file, `origin` `failed` on that of the specs that failed, for a card that draws
+  no landing, as a chat room's, which does not approve it (`inAssist`).
 - **The question card**: `{questionId, runId, toolCallId, text, options: [{label, recommended}], multi, fields: [{name,
   label, type, required?, options?, search?}], freeText, kind (ask|budget), status, createdDate, expiresAt}`. A budget
   question ("This run reached its limit of 100 turns. Continue?") has the options `continue` and `stop`; Continue adds
@@ -2535,7 +2536,8 @@ tasks, `ec.llm.summarize`/`classify`/`extract`/`startRun`, `propose#AiFieldValue
   (`send#AssistCard`), changed in place by `update#AssistCard` (pushed as `update`, `fields.assist`); when the run ends
   each approval card shows how its approval ended. The answer is a message of kind `reply` naming the run, so a client
   offers "View run" to the requester. Steps stay out of the room.
-- **Who decides** (answered question 12). Any human user who may post in the room decides an approval card, through
+- **Who decides** (answered question 12). A landing's card is only rejected in the room: the person who asked approves it in
+  Assist, which the card opens. Any human user who may post in the room decides any other approval card, through
   the card's button: `POST /chatAssistCard` (webroot.xml) → `org.moqui.agent.AgentServices.decide#ChatCard`, taken only
   from a browser session by its cookie with the session token (`approval::Decider::from_request` with channel `chat`, so a
   header login, an agent's context and internal code are refused); an agent member, the chat or run-as user of any agent,
