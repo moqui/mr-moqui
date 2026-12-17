@@ -1224,6 +1224,9 @@ fn show_waiting(
     run: &RunRow,
     room: &Room,
 ) -> Result<(), Error> {
+    if !run.caps.has(crate::tools::caps::WORKERS) || run::tasks::of_run(facade, &run.run_id)?.is_empty() {
+        return Ok(());
+    }
     let waiting = run::tasks::waiting(facade, vec![Value::string(&run.run_id)])?
         .remove(&run.run_id)
         .unwrap_or_default();
@@ -1253,14 +1256,15 @@ fn show_waiting(
     }
     let requester = display_name(facade, &run.user_id);
     for one in waiting.iter().filter(|one| !had.contains(&one.item)) {
-        let summary = format!("A worker waits for {requester} to decide: {}", one.task.title);
+        // the message says it, above its card
+        let says = format!("A worker waits for {requester} to decide: {}", one.task.title);
         let assist = json!({"kind": "waiting", "runId": run.run_id, "conversationId": run.conversation_id,
             "itemId": one.item, "waitsFor": run.run_id, "requesterUserId": run.user_id, "requesterName": requester,
-            "title": "Decision needed", "summary": summary, "state": "pending"});
+            "title": "Decision needed", "state": "pending"});
         chat_call(
             "send#AssistCard",
-            &json!({"chatRoomId": room.room_id, "senderUserId": room.agent_user_id, "body": html_of(&summary),
-                "bodyText": summary, "threadRootEventSeq": room.thread_root, "assist": assist}),
+            &json!({"chatRoomId": room.room_id, "senderUserId": room.agent_user_id, "body": html_of(&says),
+                "bodyText": says, "threadRootEventSeq": room.thread_root, "assist": assist}),
         )?;
     }
     if waits_for_workers(run) {

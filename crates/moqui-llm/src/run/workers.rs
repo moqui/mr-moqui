@@ -131,17 +131,11 @@ pub(crate) fn sweep(factory: &Arc<ExecutionContextFactory>) {
                 RunState::InputRequired,
                 RunState::AuthRequired,
             ];
-            let workers = facade
-                .find(RUN)?
-                .condition(Condition::is_not_null("parentRunId"))
-                .condition(Condition::is_in(
-                    "statusId",
-                    open.iter().map(|state| Value::string(state.status_id())).collect(),
-                ))
-                .order_by("agentRunId", false)
-                .limit(super::lease::SWEEP_MAX)
-                .disable_authz()
-                .list()?;
+            let workers = super::lease::every_run(&facade, |find| {
+                let open = open.iter().map(|state| Value::string(state.status_id())).collect();
+                find.condition(Condition::is_not_null("parentRunId"))
+                    .condition(Condition::is_in("statusId", open))
+            })?;
             let mut orphans = Vec::new();
             for run_id in tasks::left_at_work(&facade, super::lease::SWEEP_MAX)? {
                 // one told to stop does as soon as its step sees it; a paused one has no step
@@ -151,7 +145,7 @@ pub(crate) fn sweep(factory: &Arc<ExecutionContextFactory>) {
                     orphans.push(run_id);
                 }
             }
-            for worker in workers.values().iter().map(super::RunRow::of) {
+            for worker in workers {
                 let manager = worker.parent_run_id.as_deref().unwrap_or_default();
                 if load_run(&facade, manager)?.is_none_or(|run| run.state.is_terminal()) {
                     orphans.push(worker.run_id);

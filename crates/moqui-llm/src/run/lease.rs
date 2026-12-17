@@ -41,7 +41,7 @@ use moqui_lib::object::Value;
 
 use super::{engine, facade_of, now_millis, quietly, stamp, Change, EventSink, RunRow, RunState, RUN};
 use moqui_core::context::ExecutionContextFactory;
-use moqui_core::entity::EntityFacade;
+use moqui_core::entity::{EntityFacade, EntityFind};
 use moqui_core::transaction::TransactionAttribute;
 
 /// The most runs one [`sweep`] takes over, and the most expired pauses one [`expire_pauses`] ends: the oldest first, the
@@ -244,6 +244,34 @@ pub(crate) fn sweep_logged(factory: &Arc<ExecutionContextFactory>) {
     }
     super::workers::sweep(factory);
     super::waits::sweep(factory);
+}
+
+/// Every run `wanted` narrows a find of runs to, read [`SWEEP_MAX`] at a time by their ids: for runs that may stay as they
+/// are for weeks, which the first of them would otherwise hide.
+///
+/// # Errors
+///
+/// Returns an error when the rows cannot be read.
+pub(super) fn every_run(
+    facade: &EntityFacade,
+    wanted: impl Fn(EntityFind) -> EntityFind,
+) -> Result<Vec<RunRow>, Error> {
+    let mut runs: Vec<RunRow> = Vec::new();
+    loop {
+        let mut page = wanted(facade.find(RUN)?);
+        if let Some(last) = runs.last() {
+            page = page.condition(Condition::greater("agentRunId", Value::string(&last.run_id)));
+        }
+        let rows = page
+            .order_by("agentRunId", false)
+            .limit(SWEEP_MAX)
+            .disable_authz()
+            .list()?;
+        runs.extend(rows.values().iter().map(RunRow::of));
+        if i64::try_from(rows.values().len()).unwrap_or(i64::MAX) < SWEEP_MAX {
+            return Ok(runs);
+        }
+    }
 }
 
 /// Take over every Submitted or Working run whose lease lapsed (or that was never leased, a lease's time after it was

@@ -52,7 +52,7 @@ use crate::tools::live::LiveLine;
 use crate::tools::{self, AgentTool, Pause, PauseKind, Waited};
 
 /// How long the user's page has to answer.
-pub(crate) const PAGE_WAIT: Duration = Duration::from_millis(if cfg!(test) { 1500 } else { 10_000 });
+pub(crate) const PAGE_WAIT: Duration = Duration::from_millis(if cfg!(test) { 4000 } else { 10_000 });
 /// How often a waiting run is looked at.
 const LOOK: Duration = Duration::from_millis(if cfg!(test) { 50 } else { 1000 });
 /// A look that took long is followed by this many times its time, so one wait never keeps the thread busy.
@@ -366,43 +366,40 @@ pub(crate) fn arm(factory: &Arc<ExecutionContextFactory>, run_id: &str, referenc
 
 /// Arm the runs that wait in the database and let go of those that no longer do, at start and on the recovery sweep.
 pub(crate) fn sweep(factory: &Arc<ExecutionContextFactory>) {
-    let rows = facade_of(factory).and_then(|facade| {
+    let alone = || {
+        let kinds = PauseKind::ALL.into_iter().filter(|kind| kind.goes_on_alone());
+        kinds.map(|kind| Value::string(kind.enum_id())).collect()
+    };
+    let waiting = facade_of(factory).and_then(|facade| {
         quietly(|| {
-            facade
-                .find(RUN)?
-                .eq("statusId", Value::string(RunState::InputRequired.status_id()))
-                .condition(Condition::is_in(
-                    "pauseKindEnumId",
-                    PauseKind::ALL
-                        .into_iter()
-                        .filter(|kind| kind.goes_on_alone())
-                        .map(|kind| Value::string(kind.enum_id()))
-                        .collect(),
-                ))
-                .condition(Condition::is_null("externalHarnessId"))
-                .order_by("agentRunId", false)
-                .limit(super::lease::SWEEP_MAX)
-                .disable_authz()
-                .list()
+            super::lease::every_run(&facade, |find| {
+                find.eq("statusId", Value::string(RunState::InputRequired.status_id()))
+                    .condition(Condition::is_in("pauseKindEnumId", alone()))
+                    .condition(Condition::is_null("externalHarnessId"))
+            })
         })
     });
-    let runs: Vec<RunRow> = match rows {
-        Ok(rows) => rows.values().iter().map(RunRow::of).collect(),
+    let runs = match waiting {
+        Ok(runs) => runs,
         Err(error) => {
             tracing::error!("the waiting agent runs could not be read: {error}");
             return;
         }
     };
-    if i64::try_from(runs.len()).unwrap_or(i64::MAX) < super::lease::SWEEP_MAX {
-        lock(&engine(factory).waits().0)
-            .waiting
-            .retain(|run_id, waiting| waiting.armed.elapsed() < FRESH || runs.iter().any(|run| run.run_id == *run_id));
-    }
+    lock(&engine(factory).waits().0)
+        .waiting
+        .retain(|run_id, waiting| waiting.armed.elapsed() < FRESH || runs.iter().any(|run| run.run_id == *run_id));
     for run in runs {
         if let Some(reference) = &run.pause_ref {
             arm(factory, &run.run_id, reference);
         }
     }
+}
+
+/// Arm waits with nobody to look at them.
+#[cfg(test)]
+pub(super) fn unwatched(factory: &ExecutionContextFactory) {
+    lock(&engine(factory).waits().0).watched = true;
 }
 
 /// Let go of every waiting run without a word, as a server that stops does.

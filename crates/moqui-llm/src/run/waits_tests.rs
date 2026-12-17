@@ -339,3 +339,25 @@ fn a_look_that_fails_ends_no_wait_and_a_stopped_run_is_not_looked_at() {
         std::thread::sleep(Duration::from_millis(20));
     }
 }
+
+/// Runs that wait for weeks do not keep the newer ones from being looked at after a restart, however many they are.
+#[test]
+fn every_waiting_run_is_armed() {
+    let bed = bed("waits-many");
+    let _entered = bed.ctx.enter();
+    waits::unwatched(&bed.factory);
+    let most = usize::try_from(crate::run::lease::SWEEP_MAX).unwrap();
+    let ids: Vec<String> = (0..most * 2 + 1).map(|at| format!("W{at:05}")).collect();
+    for run_id in &ids {
+        let fields = [
+            ("agentRunId", run_id.as_str()),
+            ("statusId", "AgrInputRequired"),
+            ("pauseKindEnumId", PauseKind::Worker.enum_id()),
+            ("pauseRef", "all@1"),
+        ];
+        crate::run::model::tests::row(&bed.facade, RUN, &fields);
+    }
+    waits::sweep(&bed.factory);
+    let armed = |run_id: &String| engine(&bed.factory).waits().has(run_id);
+    assert_eq!(ids.iter().filter(|run_id| armed(run_id)).count(), ids.len());
+}

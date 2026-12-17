@@ -856,9 +856,10 @@ fn an_agent_that_waits_for_its_worker_says_so_in_the_room() {
         json!(manager().conversation_id),
         "where ann decides"
     );
-    assert!(
-        card["assist"]["summary"].as_str().unwrap().contains("Count the staff"),
-        "{card}"
+    assert_eq!(
+        card.to_string().matches("Count the staff").count(),
+        1,
+        "said once: {card}"
     );
     let task = tasks::of_run(&bed.facade, &run_id).unwrap().remove(0);
     run::submit_input(&bed.factory, &task.child_run_id, "ann", "answer", "Yes", None).unwrap();
