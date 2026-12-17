@@ -22,6 +22,7 @@ use std::path::{Path, PathBuf};
 
 use moqui_core::context::ExecutionContextFactory;
 use moqui_core::entity::EntityFacade;
+use moqui_lib::error::Error;
 use moqui_lib::object::Value;
 use serde::Serialize;
 
@@ -165,9 +166,18 @@ struct Found {
     components: Vec<(String, PathBuf)>,
 }
 
-/// Every root of `factory`, repositories first in the order their first component loads.
-#[must_use]
-pub fn roots(factory: &ExecutionContextFactory, settings: &Settings, facade: Option<&EntityFacade>) -> Vec<Root> {
+/// Every root of `factory`, repositories first in the order their first component loads. The rows of Settings and of the
+/// sessions' worktrees are the server's own, read whatever the user may do with them: each caller has checked the tier.
+///
+/// # Errors
+///
+/// When those rows cannot be read: without them a session's worktree would not be known, and its tools would work in the
+/// main tree.
+pub fn roots(
+    factory: &ExecutionContextFactory,
+    settings: &Settings,
+    facade: Option<&EntityFacade>,
+) -> Result<Vec<Root>, Error> {
     let canonical = |path: &Path| path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
     // (root path, kind) -> its components, in load order
     let mut found: Vec<Found> = Vec::new();
@@ -220,55 +230,54 @@ pub fn roots(factory: &ExecutionContextFactory, settings: &Settings, facade: Opt
         }
     }
     if let Some(facade) = facade {
-        if let Ok(rows) = facade.find(ROOT_ENTITY).and_then(|find| find.list()) {
-            for row in rows.iter() {
-                let text = |field: &str| {
-                    row.get(field)
-                        .map(moqui_lib::object::to_plain_string)
-                        .unwrap_or_default()
-                };
-                if text("rootKind") == crate::hosted::KIND {
-                    hosted_roots.extend(crate::hosted::root_of(row));
-                    continue;
-                }
-                let path = canonical(Path::new(&text("location")));
-                if !path.is_dir() {
-                    tracing::warn!("Dev AIDE root {} is not a directory; left out", path.display());
-                    continue;
-                }
-                let kind = if is_repository(&path) {
-                    RootKind::Git
-                } else {
-                    RootKind::Plain
-                };
-                add(&mut found, path.clone(), kind, None);
-                if !text("label").is_empty() {
-                    labels.insert(path.clone(), text("label"));
-                }
-                read_only.insert(path.clone(), text("readOnly") == "Y");
-                developed.insert(path.clone(), text("developed") == "Y");
-                let branch = Some(text("publishBranch")).filter(|branch| !branch.is_empty());
-                if !text("hostedServerId").is_empty() {
-                    let repository: serde_json::Value =
-                        serde_json::from_str(&text("hostedJson")).unwrap_or(serde_json::Value::Null);
-                    hosted.insert(
-                        path.clone(),
-                        serde_json::json!({ "serverId": text("hostedServerId"), "remote": text("hostedRemote"),
-                            "repository": repository, "date": text("hostedDate") }),
-                    );
-                }
-                if !text("worktreeOf").is_empty() {
-                    worktrees.insert(
-                        path.clone(),
-                        (
-                            canonical(Path::new(&text("worktreeOf"))),
-                            Some(text("conversationId")).filter(|id| !id.is_empty()),
-                            Some(text("worktreeUserId")).filter(|id| !id.is_empty()),
-                        ),
-                    );
-                }
-                publish.insert(path, (branch, text("publishBranchRequired") == "Y"));
+        let rows = facade.find(ROOT_ENTITY)?.disable_authz().list()?;
+        for row in rows.iter() {
+            let text = |field: &str| {
+                row.get(field)
+                    .map(moqui_lib::object::to_plain_string)
+                    .unwrap_or_default()
+            };
+            if text("rootKind") == crate::hosted::KIND {
+                hosted_roots.extend(crate::hosted::root_of(row));
+                continue;
             }
+            let path = canonical(Path::new(&text("location")));
+            if !path.is_dir() {
+                tracing::warn!("Dev AIDE root {} is not a directory; left out", path.display());
+                continue;
+            }
+            let kind = if is_repository(&path) {
+                RootKind::Git
+            } else {
+                RootKind::Plain
+            };
+            add(&mut found, path.clone(), kind, None);
+            if !text("label").is_empty() {
+                labels.insert(path.clone(), text("label"));
+            }
+            read_only.insert(path.clone(), text("readOnly") == "Y");
+            developed.insert(path.clone(), text("developed") == "Y");
+            let branch = Some(text("publishBranch")).filter(|branch| !branch.is_empty());
+            if !text("hostedServerId").is_empty() {
+                let repository: serde_json::Value =
+                    serde_json::from_str(&text("hostedJson")).unwrap_or(serde_json::Value::Null);
+                hosted.insert(
+                    path.clone(),
+                    serde_json::json!({ "serverId": text("hostedServerId"), "remote": text("hostedRemote"),
+                            "repository": repository, "date": text("hostedDate") }),
+                );
+            }
+            if !text("worktreeOf").is_empty() {
+                worktrees.insert(
+                    path.clone(),
+                    (
+                        canonical(Path::new(&text("worktreeOf"))),
+                        Some(text("conversationId")).filter(|id| !id.is_empty()),
+                        Some(text("worktreeUserId")).filter(|id| !id.is_empty()),
+                    ),
+                );
+            }
+            publish.insert(path, (branch, text("publishBranchRequired") == "Y"));
         }
     }
     let mut ids: BTreeMap<String, usize> = BTreeMap::new();
@@ -353,7 +362,7 @@ pub fn roots(factory: &ExecutionContextFactory, settings: &Settings, facade: Opt
         }
         all.push(root);
     }
-    all
+    Ok(all)
 }
 
 /// The root of id `id`.
@@ -384,6 +393,7 @@ pub fn root_row(facade: &EntityFacade, location: &Path) -> Option<moqui_core::en
         .find(ROOT_ENTITY)
         .ok()?
         .eq("location", Value::string(location.display().to_string()))
+        .disable_authz()
         .one()
         .ok()?
 }

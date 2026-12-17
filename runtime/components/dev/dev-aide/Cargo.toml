@@ -23,6 +23,8 @@ tracing = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 sha2 = { workspace = true }
+# The id git gives a file's text, to compare a worktree by content (src/container_run/base.rs). A workspace dependency already.
+sha1 = { workspace = true }
 # The PKCE challenge of a group server sign-in (src/hosting).
 base64 = { workspace = true }
 regex = { workspace = true }

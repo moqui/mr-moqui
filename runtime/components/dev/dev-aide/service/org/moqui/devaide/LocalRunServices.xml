@@ -100,7 +100,8 @@ along with this software (see the LICENSE.md file). If not, see
     <service verb="sweep" noun="ContainerRuns" type="rust" location="dev_aide::container_run::sweep_container_runs" authenticate="false" allow-remote="false" outside-effect="process">
         <description>Remove what container runs left behind on this machine (the job sweep_DevAideContainerRuns_frequent):
             the containers of agents' runs this server made and follows no more, as after it was killed, those of Run locally
-            that ended a day ago, and the folders and executables their runs worked on.</description>
+            that ended a day ago, and the folders and executables their runs worked on; and the kept spec runs (DevAideSpecRun)
+            older than 30 days.</description>
         <out-parameters><parameter name="removedCount" type="Integer"/></out-parameters>
     </service>
     <service verb="stop" noun="LocalRun" type="rust" location="dev_aide::local_run::stop_local_run" allow-remote="false" outside-effect="process">
