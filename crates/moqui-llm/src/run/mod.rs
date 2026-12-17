@@ -26,6 +26,7 @@
 //! Every change is an event ([`events`]): stored ones in `AgentRunEvent`, live ones in the node's hub ([`hub`]), and
 //! the low-rate signals on the `AgentRun` notification topic. [`state`] is the state table.
 
+pub(crate) mod answers;
 pub mod context;
 pub mod events;
 pub mod external;
@@ -1944,6 +1945,11 @@ fn moved(
             tasks::ended(sink.factory().as_ref(), facade, &row)?;
             // once it is committed: its workers end, and a worker's manager goes on
             workers::after_end(facade, sink.factory(), run_id, text_of(&row, "parentRunId"));
+        }
+        let parent = text_of(&row, "parentRunId");
+        let was_asked = run.state.is_paused() && !run.pause_kind.is_some_and(PauseKind::goes_on_alone);
+        if let (Some(parent), RunState::Working, true) = (parent, to, was_asked) {
+            workers::after_resume(facade, sink.factory(), run_id, parent);
         }
         // a worker that waits on the user: its manager's conversation shows the card
         if to.is_paused() {

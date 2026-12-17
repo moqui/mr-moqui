@@ -1408,9 +1408,12 @@ impl Turn {
         }
         let holder = self.sink.holder().clone();
         // where the next call goes, which decides what it may be told of a worker that keeps to local models
-        let calls = fallen_back(&self.factory, &run_id, target, self.local_only);
-        let calls = calls.as_ref().unwrap_or(target);
-        let (mut held_local, mut told_events) = (false, Vec::new());
+        let kept = quietly(|| super::wall::kept_to(&facade, &self.run.conversation_id))?;
+        let mut calls = fallen_back(&self.factory, &run_id, target, self.local_only)
+            .filter(|fallback| super::wall::may_read(kept.as_deref(), fallback))
+            .unwrap_or_else(|| target.clone());
+        let (mut held_local, mut goes, mut told_events) = (false, None, Vec::new());
+        let mut moved = false;
         for input in inputs {
             let folded = quietly(|| {
                 in_tx(&facade, || {
@@ -1427,10 +1430,12 @@ impl Turn {
                     if input.kind == "task" {
                         consume_input(&facade, &input.input_id)?;
                         let news = input.data.clone().unwrap_or(Json::Null);
-                        let Some(told) = super::tasks::tell(&self.factory, &facade, &self.run, calls, &news)? else {
+                        let told = super::tasks::tell(&self.factory, &facade, &self.run, &calls, target, &news)?;
+                        let Some(told) = told else {
                             return Ok(false);
                         };
                         held_local |= told.holds_local;
+                        goes = told.goes;
                         told_events.extend(told.event);
                         super::mode_note::store_parts(&facade, &self.run, &told.parts, &told.metadata)?;
                         return Ok(true);
@@ -1484,6 +1489,9 @@ impl Turn {
                     Ok(true)
                 })
             })?;
+            if let Some(there) = goes.take() {
+                (calls, moved) = (there, true);
+            }
             if folded {
                 self.sink
                     .emit("input.folded", json!({"inputId": input.input_id, "kind": input.kind}));
@@ -1493,9 +1501,8 @@ impl Turn {
             self.sink.emit(event, payload);
         }
         // the conversation has a local worker's words from here on, so no call of this step goes elsewhere either
-        let calls = calls.clone();
-        let target = if held_local {
-            self.local_only = true;
+        let target = if held_local || moved {
+            self.local_only |= held_local;
             self.target = Some(calls.clone());
             &calls
         } else {
@@ -1936,10 +1943,20 @@ impl Turn {
         let facade = self.facade.clone();
         let run_id = self.run.run_id.clone();
         // an endpoint this run found down: its fallback at once, with its window, not the timeouts again
-        let remembered = fallen_back(&self.factory, &run_id, target, self.local_only);
+        let kept = quietly(|| super::wall::kept_to(&facade, &self.run.conversation_id))?;
+        let may_read = |target: &Target| super::wall::may_read(kept.as_deref(), target);
+        let remembered = fallen_back(&self.factory, &run_id, target, self.local_only).filter(may_read);
         let target = remembered.as_ref().unwrap_or(target);
         if self.local_only && !target.endpoint.local {
             let text = format!("this run keeps to local models, and model {} is not", target.model.id);
+            return fail(&facade, &mut self.sink, &run_id, "no_model", &text);
+        }
+        if !may_read(target) {
+            let text = format!(
+                "This conversation has the answer of a local worker that you sent to another provider than the one of model {}, \
+                 so it keeps to that one. Choose the model it had then, or start a new conversation.",
+                target.model.id
+            );
             return fail(&facade, &mut self.sink, &run_id, "no_model", &text);
         }
         let (mut request, mut history, frozen) = self.build_request(target)?;
@@ -2122,7 +2139,9 @@ impl Turn {
         // the bound endpoint could not be reached and nothing came back: once more on the binding's fallback or a local
         // endpoint (plans/archive/Chat-Mesh.md §4.5), with no compaction of its own
         let registry = llm.registry(&facade);
-        let fallback = unreachable_fallback(&registry, target, &reply, self.local_only);
+        let fallback = unreachable_fallback(&registry, target, &reply, self.local_only)
+            .filter(may_read)
+            .or_else(|| unreachable_fallback(&registry, target, &reply, true).filter(|_| kept.is_some()));
         if let Some(fallback) = &fallback {
             tracing::warn!(
                 "agent run {run_id} step {step_seq}: model {} could not be reached ({}); trying {}",
@@ -2745,6 +2764,7 @@ impl Turn {
                 "arguments": call.arguments, "classification": call.classification.map(Classification::as_str)});
             self.sink
                 .emit("tool.call", with_text(payload, "title", title.as_deref()));
+            super::workers::does(&self.factory, &run, title.as_deref().unwrap_or(&call.name));
         }
         for (call, error) in &bad {
             let text = format!(

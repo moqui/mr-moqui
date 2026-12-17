@@ -872,10 +872,17 @@ messages before that sequence, for an earlier page).
   out, which the agent can present again.
 - `grants` are the documents the agent may change here without asking, as [`GET grants`](#get-grants-post-grants) has them.
 - `tasks` are the cards of the tasks its runs gave to [workers](#workers), the newest 50, oldest first: `taskId`, `title`,
-  `agentId`, `agentName`, `managerRunId`, the worker's `runId` and `conversationId`, `turn`, `state` (`working`, `completed`,
-  `failed`, `canceled`), `cause`, `waitsFor` (a pause kind, while it works), `lastLine`, `modelId`, `fellBackFrom`, `spend` by
-  model, `delivery` (`pending`, `with-user`, `delivered`, `withheld`, `disposed`), `sentAs`, the dates, and while the result waits for the
-  user `answer` (`{text, images, shown}`; an image is read as one of the worker's conversation).
+  `agentId`, `agentName`, `managerRunId`, `managerName` (the agent that gave it, as its user knows it), `toolCallId` (the call
+  that gave it), the worker's `runId` and `conversationId`, `turn`, `state` (`working`, `completed`,
+  `failed`, `canceled`), `cause`, `waitsFor` (a pause kind, while it works), `lastLine`, `seconds` it worked, `model` (`{modelId,
+  name, at, local}`, the one that answers and where its endpoint is), `fellBackFrom`, `spend` by
+  model, `delivery` (`pending`, `with-user`, `delivered`, `withheld`, `disposed`), `sentAs`, `timedOut` (the time for the user's
+  decision ran out), the dates, and while the result waits for the
+  user `answer` (`{text, hidden, images, shown, to, again, yours, until}`: `hidden` is how many characters were taken out of `text`
+  because nobody sees them; `again` is true when they sent it, with the text `yours` if that was another, and the manager went to another model before it read it; `to` is the model and the endpoint the manager's next call goes to, read as the
+  call would choose it, and null when that cannot be read, so only `done` is taken; `until` is when the time to decide is over;
+  an image is read as one of the worker's conversation).
+- `conversation.openedFrom`, of a worker's thread: `{conversationId, title, taskId, taskTitle}`, the manager's conversation.
 - `follow` is the follow owner (`clientId`), the page version the server has (`contextVersion`), and whether the
   asking tab is the owner.
 - `canvas` is the conversation's canvas (null when it has none): the merged program, its version, its statement and
@@ -1075,8 +1082,9 @@ resumes with the decision (`approval.decided`, then the call's events).
 
 What the user lets go on to the manager of a result of a local worker that waits for them ([Workers](#workers)): `taskId`,
 `as` (`send`, `edit` with the `text` to send instead, at most 64,000 characters, or `done`) and `shown`, the mark of what the
-card showed, so a result is sent only as it was read. Decided as an approval is: only from the user's own session (403
-otherwise). 409 when it was decided already, the manager ended, or the result is another than the one shown. Answers
+card showed, the result and the endpoint and model it would go to, so it is sent only as it was read and where. Decided as an approval is: only from the user's own session (403
+otherwise). 409 when it was decided already, the manager ended, or the result or where it would go is another than the one shown (the
+latter not for `done`). Answers
 `{taskId, sentAs}`, and the manager goes on.
 
 ### `POST allowOnce`
@@ -1126,8 +1134,8 @@ empty removes it), as a reaction in a room gives (below). `{"messageId", "feedba
 ### `GET tasks`
 
 The tasks pane, across every surface: `{"waiting": [...], "running": [...], "failed": [...], "done": [...], "inbox": [],
-"counts": {"waiting": 2, "running": 1}}`. A waiting item is `{"kind": "approval|question|budget|handoff", the card's id
-(approvalId, questionId or handoffId), runId, conversationId, conversationTitle, surface, summary, createdDate,
+"counts": {"waiting": 2, "running": 1}}`. A waiting item is `{"kind": "approval|question|budget|handoff|workerAnswer", the card's id
+(approvalId, questionId, handoffId or taskId), runId, conversationId, conversationTitle, surface, summary, createdDate,
 expiresAt}`; a run item is `{"kind": "run", runId, agentId, conversationId, conversationTitle, surface, state,
 pauseKind, submittedDate, endedDate, errorCode, errorText}`. A run in a [long wait](#long-waits) is
 a running one, here and in the conversations' `running` filter. `failed` covers the last 7 days, `done` the last day;
@@ -1321,7 +1329,8 @@ the caller's own rows only; anything of another user's is 404.
   its name and its steps), and a `save` of it (or of it edited: the same name, or one of its steps word for word), or
   one that names a `runId`, is learned whatever `learned` says.
 - **`GET events`**: `runId`, `after`: the run's stored events as `/assist/runs/{runId}/events.json` gives them, through
-  a screen transition, for a client of the screen API (the terminal's pane) that has no host route.
+  a screen transition, for a client of the screen API (the terminal's pane) that has no host route. While the run has workers,
+  `tasks` are the cards of the open ones as they stand now, which such a client does not hear live.
 
 **Memory** (plan 7.6, answered question 5). The agent makes a memory only with `remember`, when the user asks, and the
 user makes one in the drawer's Memory pane. Creation is the user's choice: the permanent gate is the `ASSIST_MEMORY`
@@ -1396,6 +1405,11 @@ The events (`crates/moqui-llm/src/run/events.rs` is the sink; the payloads are b
 | `tool.call` | stored | `toolCallId, messageId, name, title?, arguments, classification`; [Tool lines](#tool-lines) |
 | `tool.output` | live | `toolCallId, line`: the last line a tool printed while it works, in place of the one before |
 | `tool.result` | stored | `toolCallId, name, status (done|failed|unknown-outcome|denied), isError, text, brief?, images?` |
+| `worker.started` | stored | `taskId, workerRunId, …`: a [worker](#workers) began |
+| `worker.waiting`, `worker.working` | stored | `workerRunId`, and `pauseKind` of the wait: a worker waits for the user, or goes on |
+| `worker.ended` | stored | `taskId, workerRunId, state, withUser` (its result waits for the user's decision) |
+| `worker.sent` | stored | `taskId, sentAs (send|edit|done), timedOut?`: what the manager gets of that result, or that the time to decide ran out |
+| `worker.step` | live | `workerRunId, line`: the tool line a worker is at |
 | `input.folded` | stored | `inputId, kind`: a queued message became part of the history |
 | `mode.changed` | stored | `conversationId, mode`: the run works in this mode from here on, and the model was told |
 | `usage` | stored | `stepSeq, modelId, input, cachedInput, cacheRatio, output, reasoning, cost` (`cacheRatio`, the share of the prompt read from the provider's cache, is the cache-hit ratio of the call) |
@@ -1734,7 +1748,8 @@ which the client registers and `WebrootVue.qvt.render.js` precompiles (a `webapp
 that loads later registers through `qvt.registerLate(name, def)`. The page's settings carry `assist` (the `llm` feature built
 and enabled and the user's `AgentUse`, from `qapps.xml`); without it the drawer makes no request at all. With it the root
 calls `moqui.assist.start(root)` once mounted, which reads `bootstrap` (the button shows when an agent answers), the tasks
-count, and reopens the tab's conversation of before a reload (`sessionStorage`), or the one `?assist=<conversationId>` names.
+count, and reopens the tab's conversation of before a reload (`sessionStorage`), or the one `?assist=<conversationId>` names,
+at the card of `&assistTask=<taskId>`. Such a link followed within the page opens it too.
 
 **The components.** `m-assist-button` (rightmost in the header, the waiting count as its badge) and `m-shell-assist`, one
 right `q-drawer` of the shell's layout, mounted on first open and kept; what is in it is `m-assist-body`, held in a
@@ -1744,7 +1759,8 @@ teleport that is off while docked (Undocked, below). It is
 default, 320–720 by the handle on its left edge (kept as `localStorage` `ASSIST_WIDTH`), the full width below 600 px; it
 pushes the page from 1440 px and overlays it below. Inside: the header (agent picker when there are several, which starts
 a new conversation; the tier unless the agent fixes it; New, History, Tasks with the badge, a menu with Follow on this
-page, Settings, Close), the status line, "Following in another tab" with Follow here, the chips, then `m-assist-thread`,
+page, Settings, Close; a page's action has a button of its own when there is one and the drawer has 480 px or more, else the
+menu has them, and below 400 px History too), the status line, "Following in another tab" with Follow here, the chips, then `m-assist-thread`,
 `m-assist-card`s and `m-assist-composer`, or `m-assist-history` or `m-assist-tasks`.
 
 **History** (`m-assist-history`): a search, filter chips (All, This record when the page names a record, Running,
@@ -2033,6 +2049,26 @@ said in the polite region.
   replays changes none of them.
 - A write Plan refused (`plan_mode`) is a step that says "Not done: Plan is on, so nothing was changed", not a failure. A
   plan file written with no card (`decisionChannel` `mode`) is a step with a link that opens the file in Dev AIDE.
+
+**The card of the workers** (`js/WebrootAssistWorkers.js`, `moqui.assist.workers`, `m-assist-workers`; [Workers](#workers)). A run has
+one card for all the tasks it gave, above its last line, from `tasks` of `GET conversation`; so it is the same after a reload,
+on another tab and in an old conversation.
+
+- A worker at work has its title, its state in plain words, the agent, the time, the tokens and cost, the model ("fallback" when it
+  stands in for another) and what it does now, with **Stop** and **Open**. A finished one is a line. The tool line moves with
+  `worker.step`; any other `worker.` event has the conversation read again.
+- What a worker waits with, an approval or a question, is under its title with the card it has anywhere, and each is decided by itself.
+- An answer that waits for the user's decision is there whole, as plain text (a long one scrolls until **Show all of it**), with where it would go
+  (`answer.to`), how many hidden characters were taken out, the pictures it names and what becomes of them, until when the user may
+  decide, and **Send it**, **Edit and send** (begun from the answer; Escape leaves it, and it is sent only once it was changed) and
+  **Say only that it is done**. The three look alike and none has the focus by itself; Cancel comes where Edit and send was. A text
+  being written is kept while another pane or conversation is open. Decided, by the user here or elsewhere or by the time, the
+  card says how.
+- The `delegate_task` lines of the thread whose tasks are on the card are left out.
+- **Open** shows the worker's thread in the drawer to read: a bar with **Back to** the manager's conversation is where the composer was,
+  and goes back to the worker's place on the card.
+- A worker that begins to wait is said to a screen reader and brought into view, and "A worker waits for you" of the status
+  line goes to it.
 
 **Auto-approve** (`js/WebrootAssistAuto.js`, `moqui.assist.auto`; [Auto-approve](#auto-approve)), where the server lists it:
 
@@ -2448,7 +2484,9 @@ Sessions tab, or `vcs` `worktree`) has its file and git tools rooted in the work
   keeps; a run completing checks for one under the conversation's lock (the lock a queued message takes first) and goes
   on one more step instead (`Change::unless_input`).
 - **Links from other surfaces.** An approval of an A2A task or an MCP call ([MCP.md](MCP.md)) is decided in the drawer:
-  its link (`/qapps?assist=<conversationId>`) opens the conversation, whose `pending.approvals` has the card. An MCP
+  its link (`/qapps?assist=<conversationId>`) opens the conversation, whose `pending.approvals` has the card. With
+  `&assistTask=<taskId>` it opens at the card of that [worker](#workers). For anyone but the conversation's user it is a
+  conversation that does not exist. An MCP
   call's conversation (surface `mcp`, agent `mcp`) holds a user line naming the client, the tool call and its result;
   its run is never stepped by the pool, so a decision there is read by the MCP client's retry, which runs the write.
 - **The tier.** `AgentRun.tier` keeps the client's choice; a step uses the agent's feature binding unless the agent
@@ -2791,6 +2829,22 @@ surface but MCP; a worker's run has none of them.
   decides it. The manager waits for it as for a task's end. The user learns of it where the manager answers: on its card in the drawer and the
   terminal, by a card in the chat room that opens Assist ([Chat agent members](#chat-agent-members)), and on the task over A2A, by its
   link. With nobody to ask (a job, a chat run of no room) the manager is told that it is done, and no more.
+  - *What is shown is what is sent*, character for character. Characters that nobody sees or that turn the direction of the text
+    (Unicode tags, zero width spaces, variation selectors, overrides) are taken out as the worker ends, and the card says how many. One
+    stays only where it changes what is drawn (a joiner of an emoji sequence or between letters that would join), and what can be
+    written in two ways that look the same is written in one: spaces, tabs, white space at a line's end, composed letters
+    (`moqui_lib::visible::visible_text`). The user's own text goes through the same.
+  - *Where it goes.* The decision is for the endpoint, with its address, and the model on the card. When the manager goes
+    to another by the time it reads the answer (a new binding, a fallback), nothing is sent and the user is asked again with the new
+    names. Sent, the answer is in the conversation's history, so the conversation keeps to that endpoint and local models
+    (`AgentConversation.sentToEndpoint`): a fallback elsewhere is passed over, and a turn on another provider's model fails and says why. A chat room has no way to start another conversation, so there the
+    agent does it by itself and says so in a line. The wording of a skill draft keeps to the endpoint too.
+  - *The time to decide.* After `llm-facade/limits@worker-answer-remind-hours` (24) the user gets one reminder in their agent
+    inbox, with the task's title and the link to the decision. After `worker-answer-days` (7) the manager is told that the task is done and that
+    nobody decided in time, and nothing of the answer; the card says so too. 0 is never, for each. The recovery sweep does both, on any
+    node and at a start, each once; a decision made at the same moment wins or loses as a whole. The answer stays in the
+    worker's thread, where the user can read it and tell the manager what they want of it, until
+    retention (`llm-facade/retention@conversation-days`) removes the conversation.
   - *How it stands* is told in fixed words alone: working, waits for its user, completed, failed, canceled. `task_status` has no
     tool line, no count and no cost of it.
   - *It writes nothing*: it is offered only the reads of its policy, and a write or a request for one is refused (`local_worker`),
@@ -2811,9 +2865,8 @@ surface but MCP; a worker's run has none of them.
   last tool line, the model that answers and what it stands in for, the spend by model, the result that waits for the user
   (`answer`), and the worker's run and conversation to open or stop) beside the approvals and questions of the conversation's runs and of their workers' runs, which are the
   user's to decide there, each by itself, while the others work on. A worker's question is never answered by its manager:
-  `task_send` is refused while it waits for the user. The manager's stream carries `worker.started`, `worker.waiting`
-  (`{runId, workerRunId, pauseKind}`), `worker.ended` (`{runId, taskId, workerRunId, state, withUser}`) and `worker.sent`
-  (`{runId, taskId, sentAs}`), also sent as signals to the user's tabs.
+  `task_send` is refused while it waits for the user. The manager's stream carries the `worker.` events
+  ([The event stream](#the-event-stream)), the stored ones also sent as signals to the user's tabs.
 - **One level.** A worker gives no tasks, nor does a later turn in its conversation, the user's own too. An agent is not
   its own worker, and a name that is not an agent is refused when the agent is saved.
 

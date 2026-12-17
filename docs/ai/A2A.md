@@ -137,7 +137,7 @@ An agent's workers ([Assist, Workers](Assist.md#workers)) are no tasks of the ca
 none is listed, read, followed, messaged or canceled over A2A. What a worker waits for the owner with (an approval, a
 question, a result that is theirs to send) is on the task of the agent the caller asked: `TASK_STATE_AUTH_REQUIRED` while that agent waits
 for its workers, else still `TASK_STATE_WORKING`, with a text part that names the workers' titles and a data part `{type:
-"moqui.workers", waiting, url}`, the link as for an approval. While its workers work and nobody is asked, the task is
+"moqui.workers", waiting, url}`, the link as for an approval, at the card of the first of them. While its workers work and nobody is asked, the task is
 `TASK_STATE_WORKING`, its streams stay open, and a message to it is read at once.
 
 ## Streams

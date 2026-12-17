@@ -42,6 +42,8 @@ ammonia = { workspace = true }
 # HTML to markdown, for a page captured from the web (src/html_md.rs)
 html5ever = { workspace = true }
 url = { workspace = true }
+# NFC of a text that a person reads before they let it go on (src/visible.rs)
+unicode-normalization = { workspace = true }
 # The ETL CsvExtractor (src/etl.rs), streamed.
 csv = { workspace = true }
 # The Geo data reader (src/geo/text.rs): one member of a zip read as it inflates, within limits.

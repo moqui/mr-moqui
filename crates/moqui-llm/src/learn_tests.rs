@@ -464,6 +464,12 @@ fn a_skill_saved_from_a_run_is_found_in_a_fresh_conversation_and_loads_as_untrus
     assert!(!plain.markdown.contains("name: restock-shelf\n"), "{}", plain.markdown);
     assert_eq!(fake::requests(&bed.endpoint).len(), asked);
     local_only("N");
+    // nor the words of a conversation that keeps to another provider
+    let run = crate::run::load_run(&bed.facade, &done.run_id).unwrap().unwrap();
+    crate::run::wall::keep_to(&bed.facade, &run.conversation_id, "elsewhere 0").unwrap();
+    let plain = learn::draft_from_run(&bed.factory, &bed.facade, ANN, &done.run_id).unwrap();
+    assert!(!plain.markdown.contains("name: restock-shelf\n"), "{}", plain.markdown);
+    assert_eq!(fake::requests(&bed.endpoint).len(), asked);
     let (skill_id, name, _) = learn::save_personal(&bed.facade, ANN, &draft.markdown, None, true).unwrap();
     assert_eq!(name, "restock-shelf");
     // a learned skill does not take a site skill's name

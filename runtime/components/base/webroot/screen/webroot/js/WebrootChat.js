@@ -319,7 +319,7 @@
             const formHere = card.kind === "question" && !!card.hasFields && fields.length > 0 && !fields.some((field) => field.type === "record");
             return {
                 kind: card.kind, state, pending, stateLabel, mine,
-                itemId: card.itemId || null, runId: card.runId || null, conversationId: card.conversationId || null,
+                itemId: card.itemId || null, taskId: card.taskId || null, runId: card.runId || null, conversationId: card.conversationId || null,
                 title: card.title || "", summary: card.summary || "",
                 rows: Array.isArray(card.rows) ? card.rows.map((row) => Object.assign({ label: row.label || row.field || "", current: row.current ?? "", proposed: row.proposed ?? "" },
                     row.origin === "failed" ? { failed: true } : null)) : [],
@@ -3362,6 +3362,8 @@
             viewRun() {
                 const assist = root.moqui && root.moqui.assist;
                 if (!assist || !this.card || !this.card.conversationId) return;
+                // what an agent's worker waits with: at the card of its task
+                if (this.card.taskId && assist.workers) { assist.workers.openAt(this.card.conversationId, this.card.taskId); return; }
                 assist.openDrawer();
                 assist.load(this.card.conversationId);
             }

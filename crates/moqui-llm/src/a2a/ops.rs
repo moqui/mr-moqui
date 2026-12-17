@@ -272,7 +272,15 @@ fn status_message(task: &TaskRow, base_url: &str, pauses: &Pauses) -> Option<Jso
     let agent = |id: String, parts: Vec<Json>| types::message(&id, context_id, run_id, true, parts);
     let reference = task.run.pause_ref.clone().unwrap_or_default();
     if let Some(waiting) = pauses.workers.get(run_id) {
-        let url = approval::link(base_url, context_id);
+        // at the card of the first of them
+        let url = match waiting.first() {
+            Some(one) => format!(
+                "{}{}",
+                base_url.trim_end_matches('/'),
+                approval::card_path(context_id, &one.task.task_id)
+            ),
+            None => approval::link(base_url, context_id),
+        };
         // fixed words and the titles the task's own agent gave: what a worker asks or found is for the owner
         let titles: Vec<String> = waiting
             .iter()

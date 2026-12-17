@@ -71,10 +71,16 @@ pub fn place(session: &Session, width: u16, breakpoints: &Breakpoints) -> Option
 /// The key line while the pane has the keys.
 pub fn key_line(session: &Session) -> String {
     match session.assist().area {
+        Area::Composer if session.assist().thread.opened_from.is_some() => {
+            " Enter=Back  Tab=Next  F2=Close  Esc=Screen"
+        }
         Area::Composer if !session.assist().modes().is_empty() => {
             " Enter=Send  Shift+Tab=Mode  F4=Lines  Tab=Next  Alt+X=Stop  F10=Assist  F2=Close  Esc=Screen"
         }
         Area::Composer => " Enter=Send  F4=Lines  Tab=Next  Alt+X=Stop  F10=Assist  F2=Close  Esc=Screen",
+        Area::Cards if matches!(session.assist().card(), Some(Card::Worker(_))) => {
+            " Enter=Choose  o=Open  s=Stop  Up/Down=Card  Tab=Next  F10=Assist  Esc=Screen"
+        }
         Area::Cards => " Enter=Review  Up/Down=Card  Tab=Next  o=Canvas  F10=Assist  Esc=Screen",
         Area::Transcript => " Up/Down/PgUp/PgDn=Scroll  Tab=Next  o=Canvas  F10=Assist  Esc=Screen",
     }
@@ -144,7 +150,10 @@ fn draw_body(paint: &mut Painter, session: &Session, x: u16, room: usize, top: u
     }
     let inner = room.saturating_sub(display_width(&mark));
     let text_x = x + u16::try_from(display_width(&mark)).unwrap_or(2);
-    if assist.composer.is_empty() && !on_composer {
+    if thread.opened_from.is_some() {
+        let says = "A worker's thread, to read. Enter goes back";
+        paint.fixed(text_x, composer_row, says, Look::role(Role::Muted), inner);
+    } else if assist.composer.is_empty() && !on_composer {
         paint.fixed(
             text_x,
             composer_row,
@@ -296,8 +305,12 @@ fn card_lines(session: &Session, room: usize) -> Vec<CardLine> {
                 } else {
                     format!(" · {}", card.classification)
                 };
+                let of = thread
+                    .worker_of(&card.run_id)
+                    .map(|task| format!(" · for {}", task.title))
+                    .unwrap_or_default();
                 push(
-                    &format!("! Approval{kind}"),
+                    &format!("! Approval{kind}{of}"),
                     Look::role(Role::Warning).bold().focused(focused),
                 );
                 push(&card.summary, Look::role(Role::Text));
@@ -329,6 +342,39 @@ fn card_lines(session: &Session, room: usize) -> Vec<CardLine> {
                 if card.free_text || card.options.is_empty() {
                     push("  Other: type an answer", Look::role(Role::Muted));
                 }
+            }
+            Card::Worker(at) => {
+                let task = &thread.tasks[at];
+                let role = if task.asks { Role::Warning } else { Role::Info };
+                let mark = if task.asks { "!" } else { "·" };
+                push(
+                    &format!("{mark} {}: {}", task.title, task.state),
+                    Look::role(role).bold().focused(focused),
+                );
+                push(&format!("  {}", task.meta), Look::role(Role::Muted));
+                let buttons = match &task.answer {
+                    Some(answer) => {
+                        // the first of it; its box has all
+                        let lines: Vec<&str> = answer.text.lines().collect();
+                        for line in lines.iter().take(3) {
+                            push(&format!("  | {line}"), Look::role(Role::Text));
+                        }
+                        if lines.len() > 3 {
+                            push("  | …", Look::role(Role::Text));
+                        }
+                        "  [ Read and decide ]  [ Open ]"
+                    }
+                    None => {
+                        if !task.line.is_empty() && !task.asks {
+                            push(
+                                &format!("  {}", truncate_width(&task.line, room.saturating_sub(2))),
+                                Look::role(Role::Muted),
+                            );
+                        }
+                        "  [ Open ]  [ Stop ]"
+                    }
+                };
+                push(buttons, Look::role(Role::Primary));
             }
             Card::Handoff(at) => {
                 let card = &thread.handoffs[at];
