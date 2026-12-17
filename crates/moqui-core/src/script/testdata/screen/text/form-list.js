@@ -34,7 +34,7 @@ $formList("Rows", [
     }],
     [{
         "name": "amt",
-        "align": "",
+        "align": "right",
         "printWidth": "",
         "printWidthType": "",
         "hide": () => (hideAmt),

@@ -10,7 +10,7 @@
             <field name="day"><default-field><hidden/></default-field></field>
             <field name="clock"><default-field><display/></default-field></field>
             <field name="dateText"><default-field><hidden/></default-field></field>
-            <field name="lookup"><default-field><drop-down><dynamic-options transition="go/~scope=all?lookup=yes"/></drop-down></default-field></field>
+            <field name="lookup"><default-field><drop-down><dynamic-options transition="go/~scope=all?lookup=yes" server-search="false"/></drop-down></default-field></field>
         </form-single>
         <form-list name="Rows" list="rows" transition="go">
             <field name="id"><default-field><display/></default-field></field>

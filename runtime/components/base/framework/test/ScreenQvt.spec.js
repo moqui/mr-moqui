@@ -235,7 +235,15 @@ feature('server-static forms also separate Saved Finds from Find Options', { exp
     let html = '';
     const context = { sri: { write: text => { html += text; }, staticUrl: () => ({ path: '/qapps/FindThing', exists: true }), staticDisableKey: () => 'mqDisable_test' } };
     runInContext(module.runtime, context);
-    context.$mqQvtS.formList({ attrs: { name: 'PaymentList', list: 'payments', 'saved-finds': 'true', 'header-dialog': 'true' }, children: [] }, [], []);
+    // a find field, as a list with none draws no Find Options dialog (Big-Reviews1 4.3)
+    const node = (name, attrs = {}, children = []) => {
+        const result = { name, attrs, children };
+        children.forEach(child => { child.parent = result; });
+        return result;
+    };
+    const find = node('field', { name: 'paymentId' }, [node('header-field', {}, [node('text-find')])]);
+    context.$mqQvtS.formList(node('form-list', { name: 'PaymentList', list: 'payments', 'saved-finds': 'true', 'header-dialog': 'true' }, [find]), [], [find]);
+    assert.match(dialog(html, 'PaymentList_hdialog'), /Find Options/);
     assert.match(dialog(html, 'PaymentList_sfdialog'), /icon="find_in_page"/);
     assert.match(dialog(html, 'PaymentList_sfdialog'), /Save New Find/);
     assert.match(dialog(html, 'PaymentList_sfdialog'), /nv\.findUrl\('_clear'\)/);
