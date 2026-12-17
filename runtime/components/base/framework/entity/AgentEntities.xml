@@ -223,6 +223,9 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="localOnly" type="text-indicator"><description>Y: a run that keeps to local models put its words here (a
             conversation its tool started or wrote in), so its runs keep to them too, whatever its agent does
             (crates/moqui-llm/src/run/model.rs)</description></field>
+        <field name="sentToEndpoint" type="text-medium"><description>The endpoint, with a digest of its address, that its user sent
+            a local worker's answer to, which its history has: its runs keep to that one and to local ones
+            (crates/moqui-llm/src/run/wall.rs)</description></field>
         <!-- the Constitution domains its prefix carries, set at its start: its agent's and its screen's (AS31) -->
         <field name="constitutionDomains" type="text-medium"/>
         <field name="clientId" type="id"/>
@@ -381,13 +384,23 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="deliveryStatusId" type="id"/>
         <field name="resultSummary" type="text-very-long" ai-opt-out="true"><description>What the worker left, whole: its last answer, or why it
             failed. Its user reads it here when it is theirs to send</description></field>
+        <field name="hiddenCount" type="number-integer"><description>The characters taken out of resultSummary because nobody
+            sees them, 0 for none</description></field>
         <field name="resultImagesJson" type="text-very-long" ai-opt-out="true"><description>The pictures its answer names</description></field>
+        <field name="askedDate" type="date-time"><description>When the result was put to its user, who decides what of it goes
+            on; none when nobody was asked</description></field>
+        <field name="remindedDate" type="date-time"><description>When its user was reminded of that decision</description></field>
         <field name="sentAs" type="text-short"><description>How its user let it go on: send, edit (sentText is what they made
             of it) or done (that it is done, and no more); none when nobody was asked</description></field>
         <field name="sentText" type="text-very-long" ai-opt-out="true"/>
+        <field name="sentToEndpoint" type="text-medium"><description>The endpoint, with a digest of its address, and the model the
+            user sent it to: it goes to no other elsewhere. With the result at its user again, where they sent it
+            before</description></field>
+        <field name="sentToModel" type="text-medium"/>
         <field name="decisionUserId" type="id"/>
         <field name="decisionDate" type="date-time"/>
-        <field name="decisionChannel" type="text-short"/>
+        <field name="decisionChannel" type="text-short"><description>Where its user decided, or time: they did not, and the
+            time for it ran out (sentAs is done then)</description></field>
         <field name="shareTokens" type="number-integer"><description>The share of its manager's tokens set aside for this turn;
             none when the manager has no limit</description></field>
         <field name="shareCost" type="currency-precise"/>
@@ -409,6 +422,7 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one" title="Delivery" related="moqui.basic.StatusItem" short-alias="deliveryStatus">
             <key-map field-name="deliveryStatusId" related="statusId"/></relationship>
         <index name="AGENT_TASK_RUN"><index-field name="parentRunId"/></index>
+        <index name="AGENT_TASK_ASKED"><index-field name="deliveryStatusId"/><index-field name="askedDate"/></index>
         <index name="AGENT_TASK_CONV"><index-field name="parentConversationId"/><index-field name="createdDate"/></index>
         <index name="AGENT_TASK_CALL" unique="true"><index-field name="parentToolCallId"/></index>
         <index name="AGENT_TASK_CHILD"><index-field name="childRunId"/></index>

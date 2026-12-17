@@ -77,6 +77,13 @@ pub(crate) fn last_sent(endpoint: &str) -> String {
     fake::requests(endpoint).last().map(Json::to_string).unwrap_or_default()
 }
 
+/// The mark of what the card of `task` shows now.
+pub(crate) fn shown(bed: &Bed, task: &Task) -> String {
+    let run = run_of(bed, &task.run_id);
+    let to = super::super::wall::calls_now(&bed.factory, &bed.facade, &run).unwrap();
+    task.shown(Some(&Place::of(&to)))
+}
+
 /// The manager waits for its workers.
 pub(crate) fn waits(bed: &Bed, run_id: &str) -> bool {
     let run = run_of(bed, run_id);

@@ -963,7 +963,11 @@
         }
         const location = root.location;
         const path = location && location.origin && text.indexOf(location.origin) === 0 ? text.slice(location.origin.length) || "/" : text;
-        if (rootVm() && rootVm().setUrl) rootVm().setUrl(path);
+        // a link to a card of Assist opens it over the page the user is on (js/WebrootAssistWorkers.js)
+        const workers = rootVm() && moqui.assist && moqui.assist.state && moqui.assist.state.available && moqui.assist.workers;
+        const card = workers && path.split(/[?#]/)[0] === rootVm().linkBasePath ? workers.linkOf(path) : null;
+        if (card) workers.openAt(card.conversationId, card.taskId);
+        else if (rootVm() && rootVm().setUrl) rootVm().setUrl(path);
         else if (location) location.href = path;
     };
     // The vault screens (docs/security/Vaults.md, "The vault screens' policy"): a path under /qapps/ or /apps/ naming one of
@@ -12861,11 +12865,13 @@
             getLinkPath(path) {
                 if (moqui.isPlainObject(path)) path = moqui.makeHref(path);
                 if (this.appRootPath && this.appRootPath.length && path.indexOf(this.appRootPath) !== 0) path = this.appRootPath + path;
-                const pathList = path.split("/");
+                // the query and the hash may follow the base itself (/qapps?assist=...)
+                const end = path.search(/[?#]/);
+                const pathList = (end < 0 ? path : path.slice(0, end)).split("/");
                 // element 0 is the empty text before the leading slash
                 const wrapperIdx = this.appRootPath.split("/").length;
                 pathList[wrapperIdx] = this.linkBasePath.split("/").slice(-1)[0];
-                return pathList.join("/");
+                return pathList.join("/") + (end < 0 ? "" : path.slice(end));
             },
             getQuasarColor(bootstrapColor) { return moqui.getQuasarColor(bootstrapColor); },
             notifyIcon(type) {

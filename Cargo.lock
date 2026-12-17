@@ -5816,6 +5816,7 @@ dependencies = [
  "tar",
  "tokio",
  "tracing",
+ "unicode-normalization",
  "url",
  "zeroize",
  "zip",

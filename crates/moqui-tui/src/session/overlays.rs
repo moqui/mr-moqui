@@ -15,7 +15,10 @@
 //! The overlays' keys: the confirmation, the login (and its setup of the first administrator), a drop-down, the date
 //! picker and the drawer; and opening them.
 
+use std::time::{Duration, Instant};
+
 use super::{DropDown, Intent, Login, Overlay, Picker, Session};
+use crate::assist::workers;
 use crate::edit::{self, Limits};
 use crate::forms::{self, FocusKind};
 use crate::keys::{Action, Key, KeyPress, KeyScheme};
@@ -26,7 +29,24 @@ use crate::state::{Confirm, ConfirmKind, Purpose, Then};
 impl Session {
     pub(super) fn confirm_key(&mut self, mut confirm: Confirm, press: &KeyPress) {
         // An approval has no letter keys and Esc leaves it pending: only Enter on a choice decides (plan 4.11).
-        let approval = matches!(confirm.kind, ConfirmKind::Approval(_));
+        let approval = matches!(confirm.kind, ConfirmKind::Approval(_) | ConfirmKind::Answer(_));
+        let lets_through =
+            confirm.choice().starts_with("Approve") || matches!(confirm.choice(), workers::SEND | workers::EDIT);
+        if let ConfirmKind::Answer(answer) = &confirm.kind {
+            let held = press.key == Key::Enter && self.enter_is_held();
+            if press.key != Key::Enter {
+                self.answer_enter = None;
+            }
+            if held || (press.key == Key::Enter && lets_through && !answer.known) {
+                let says = if held {
+                    "Choose with Left and Right, then Enter."
+                } else {
+                    "Where it would go could not be read, so it cannot be sent now."
+                };
+                self.set_message(says.to_string(), !held);
+                return;
+            }
+        }
         // what its box had no room for is scrolled to, and nothing is approved before all of it was shown
         let (room, lines) = self.confirm_room.get();
         let more = if approval { lines.saturating_sub(room) } else { 0 };
@@ -37,9 +57,9 @@ impl Session {
             Key::PageUp => Some(confirm.from.saturating_sub(page)),
             Key::Down => Some(confirm.from + 1),
             Key::Up => Some(confirm.from.saturating_sub(1)),
-            Key::Enter if confirm.seen < lines && confirm.choice().starts_with("Approve") => {
+            Key::Enter if confirm.seen < lines && lets_through => {
                 self.set_message(
-                    "Read all of it before you approve: PgDn shows the rest.".to_string(),
+                    "Read all of it before you decide: PgDn shows the rest.".to_string(),
                     true,
                 );
                 Some(confirm.from + page)
@@ -89,6 +109,14 @@ impl Session {
         }
     }
 
+    /// Whether this Enter follows another with no other key between and too soon to be meant: a key that is held comes
+    /// again within a second, its first time too.
+    pub(super) fn enter_is_held(&mut self) -> bool {
+        let now = Instant::now();
+        let last = self.answer_enter.replace(now);
+        last.is_some_and(|last| now.duration_since(last) < Duration::from_secs(1))
+    }
+
     pub(super) fn pop_confirm(&mut self) {
         if let Some(at) = self
             .overlays
@@ -118,6 +146,10 @@ impl Session {
             (ConfirmKind::Approval(card), choice) => {
                 let id = card.approval_id.clone();
                 self.assist_decide(&id, choice);
+            }
+            (ConfirmKind::Answer(answer), choice) => {
+                let answer = answer.clone();
+                self.worker_decide(&answer, choice);
             }
             _ => {}
         }

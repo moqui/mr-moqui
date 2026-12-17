@@ -342,6 +342,8 @@ pub enum ConfirmKind {
     /// An Assist approval: its summary and "Field: current → proposed" lines; Approve, Edit in screen (when offered)
     /// or Reject.
     Approval(AssistApproval),
+    /// The answer of a worker, whole, and what its manager gets of it ([`crate::assist::workers::CHOICES`]).
+    Answer(crate::assist::workers::Answer),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -391,6 +393,7 @@ impl Confirm {
             ConfirmKind::Approval(card) if card.plan.is_some() => card.plan.unwrap_or_default(),
             ConfirmKind::Approval(card) if card.can_edit => &["Approve", "Edit in screen", "Reject"],
             ConfirmKind::Approval(_) => &["Approve", "Reject"],
+            ConfirmKind::Answer(_) => crate::assist::workers::CHOICES,
         }
     }
 

@@ -872,6 +872,14 @@ the next button), and nothing is approved before all of it was shown. Under a st
 undone is `/back takes it back`: on a Yes it undoes the last such call, as a decision. `/grants` lists the documents that
 change without asking and, on a Yes, ends that for all of them.
 
+**The workers of an agent** (docs/ai/Assist.md "Workers"; `assist/workers.rs`). One at work, or with an answer that waits for the
+user, is a card: its title and state, the agent, time, tokens and model, and what it does now. On it `o` opens its thread, `s` stops
+it and Enter asks which. Its approval or question is the card under it, and a finished one is a line of the thread. Enter on an answer that
+waits opens it whole in a box, with where it would go, on **Say only that it is done**. **Send it** and **Edit and send** are taken
+only when all of it was shown, and an Enter that is held decides nothing. The edit is a box of several lines begun from the answer,
+with the cursor keys, PgUp and PgDn; Alt+Enter sends it once it was changed. **Open** shows the thread. In a worker's thread,
+which is there to read, Enter in the composer goes back to the conversation it was opened from.
+
 A plan that waits is in the thread as written, with its card under it. Enter reviews it: **Approve, ask for each change** (for
 Assist **Approve, show me each step**), **Approve, auto-approve** where the server offers it, or **Keep planning**, which asks
 what should change. Approved, its steps end the thread, `[x]` for one that is done. A plan is edited in its file or in the
