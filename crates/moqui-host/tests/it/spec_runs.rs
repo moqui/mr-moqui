@@ -15,7 +15,7 @@
 //! [`crate::plan_mode`]'s: a worktree's changes are asked for before they run on this machine, refused in Plan, judged in
 //! Auto-approve with the changed files named, and what runs is what was approved.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use moqui_core::context::ExecutionContextFactory;
@@ -27,7 +27,7 @@ use moqui_llm::testkit::agents::{answer_approval, ApprovalApplied, ScriptedAppro
 use serde_json::json;
 
 use crate::auto_mode::{approvals, JUDGE};
-use crate::plan_mode::{calls, running, running_in, WAIT};
+use crate::plan_mode::{calls, running_in, WAIT};
 
 fn git(dir: &Path, args: &[&str]) {
     let done = std::process::Command::new("git")
@@ -55,6 +55,110 @@ fn kept(factory: &Arc<ExecutionContextFactory>, conversation: &str) -> Vec<[Stri
         .collect()
 }
 
+/// A session of `user` with a worktree of my-site, whose repository is made here.
+struct Session {
+    user: &'static str,
+    conversation: String,
+    worktree: PathBuf,
+}
+
+impl Session {
+    fn of(factory: &Arc<ExecutionContextFactory>, site: &Path, user: &'static str, username: &str) -> Self {
+        git(site, &["init", "-q"]);
+        std::fs::create_dir_all(site.join("test")).unwrap();
+        std::fs::write(site.join("test/Site.spec.js"), "spec({})\n").unwrap();
+        git(site, &["add", "."]);
+        git(site, &["commit", "-q", "-m", "Start"]);
+        let (first, _, _) = running_in(factory, user, Mode::Manual, None, vec![Reply::text("Hello.")]);
+        let facade = factory.entity().unwrap();
+        let conversation = run::load_run(&facade, &first).unwrap().unwrap().conversation_id;
+        let ctx = factory.new_context();
+        let _entered = ctx.enter();
+        moqui_core::user::internal_login_user(username).unwrap();
+        let parameters = [("rootId", "my-site"), ("conversationId", conversation.as_str())]
+            .map(|(name, value)| (name.to_string(), Value::string(value)));
+        let made = moqui_core::service::sync(
+            "org.moqui.devaide.WorktreeServices.create#Worktree",
+            &parameters.into_iter().collect(),
+        )
+        .unwrap();
+        Self {
+            user,
+            conversation,
+            worktree: PathBuf::from(made.get("location").map(to_plain_string).unwrap()),
+        }
+    }
+
+    /// A run of it whose model replies so: its run, its state and the tool results.
+    fn go(
+        &self,
+        factory: &Arc<ExecutionContextFactory>,
+        mode: Mode,
+        replies: Vec<Reply>,
+    ) -> (String, RunState, Vec<String>) {
+        running_in(factory, self.user, mode, Some(self.conversation.clone()), replies)
+    }
+
+    /// Approve what `run_id` waits for, as its user: what the model was sent then.
+    fn approve(&self, factory: &Arc<ExecutionContextFactory>, run_id: &str) -> String {
+        let approval = ScriptedApproval {
+            kind: "approve".to_string(),
+            ..ScriptedApproval::default()
+        };
+        let applied = answer_approval(factory, run_id, self.user, &approval);
+        assert_eq!(applied, ApprovalApplied::Applied);
+        assert_eq!(run::wait_for(factory, run_id, WAIT).unwrap(), RunState::Completed);
+        fake::requests(crate::plan_mode::ENDPOINT).last().unwrap().to_string()
+    }
+}
+
+fn specs() -> Reply {
+    calls(&[(
+        "run_specs".to_string(),
+        json!({"component": "my-site", "specs": ["Site"]}),
+    )])
+}
+
+/// A site extender, who may not read the Dev AIDE's records themselves, works in their session's worktree as anyone does: an
+/// edit is written there and never in the main tree, which is live, and the specs are the worktree's. One whose worktree is
+/// gone is refused, not sent to the main tree.
+#[test]
+fn an_extenders_session_works_in_its_worktree() {
+    if !crate::common::own_process() {
+        return;
+    }
+    let gate = crate::plan_mode::gate();
+    let factory = gate.server.factory();
+    let site = &gate.runtime.join("components/addon/my-site");
+    let context = factory.new_context();
+    let _entered = context.enter();
+    let session = Session::of(factory, site, "PLAN_EXT", "plan.ext");
+    let edit = || {
+        calls(&[(
+            "propose_edit".to_string(),
+            json!({"summary": "x", "files": [{"file": "component://my-site/test/Site.spec.js", "text": "spec({})\n// mine\n"}]}),
+        )])
+    };
+    let skill = || calls(&[("skill".to_string(), json!({"name": "moqui-dev"}))]);
+    let (run_id, state, results) = session.go(factory, Mode::Manual, vec![skill(), edit(), Reply::text("Done.")]);
+    assert_eq!(state, RunState::InputRequired, "{results:?}");
+    session.approve(factory, &run_id);
+    let read = |dir: &Path| std::fs::read_to_string(dir.join("test/Site.spec.js")).unwrap();
+    assert_eq!(read(site), "spec({})\n", "the main tree is as it was");
+    assert_eq!(read(&session.worktree), "spec({})\n// mine\n");
+    // the main tree's specs would run in Plan; the worktree's changes are refused there
+    let (_, _, results) = session.go(factory, Mode::Plan, vec![specs(), Reply::text("Done.")]);
+    assert!(results.last().unwrap().contains("\"plan_mode\""), "{results:?}");
+
+    std::fs::remove_dir_all(&session.worktree).unwrap();
+    for call in [edit(), specs()] {
+        let (_, state, results) = session.go(factory, Mode::Manual, vec![skill(), call, Reply::text("Done.")]);
+        assert_eq!(state, RunState::Completed, "{results:?}");
+        assert!(results.last().unwrap().contains("\"no_worktree\""), "{results:?}");
+    }
+    assert_eq!(read(site), "spec({})\n");
+}
+
 #[test]
 fn a_worktrees_specs_are_asked_for_on_this_machine() {
     if !crate::common::own_process() {
@@ -65,50 +169,13 @@ fn a_worktrees_specs_are_asked_for_on_this_machine() {
     let site = &gate.runtime.join("components/addon/my-site");
     let context = factory.new_context();
     let _entered = context.enter();
-    git(site, &["init", "-q"]);
-    std::fs::create_dir_all(site.join("test")).unwrap();
-    std::fs::write(site.join("test/Site.spec.js"), "spec({})\n").unwrap();
-    git(site, &["add", "."]);
-    git(site, &["commit", "-q", "-m", "Start"]);
-    let (first, _, _) = running(factory, Mode::Manual, vec![Reply::text("Hello.")]);
+    let session = Session::of(factory, site, "EX_JOHN_DOE", "john.doe");
     let facade = factory.entity().unwrap();
-    let conversation = run::load_run(&facade, &first).unwrap().unwrap().conversation_id;
-    let made = {
-        let ctx = factory.new_context();
-        let _entered = ctx.enter();
-        moqui_core::user::internal_login_user("john.doe").unwrap();
-        let _authz = ctx.disable_authz();
-        let parameters = [("rootId", "my-site"), ("conversationId", conversation.as_str())]
-            .map(|(name, value)| (name.to_string(), Value::string(value)));
-        moqui_core::service::sync(
-            "org.moqui.devaide.WorktreeServices.create#Worktree",
-            &parameters.into_iter().collect(),
-        )
-        .unwrap()
-    };
-    let worktree = std::path::PathBuf::from(made.get("location").map(to_plain_string).unwrap());
-    let spec = worktree.join("test/Site.spec.js");
+    let conversation = session.conversation.clone();
+    let spec = session.worktree.join("test/Site.spec.js");
     std::fs::write(&spec, "spec({})\n// the session's\n").unwrap();
-    let specs = || {
-        calls(&[(
-            "run_specs".to_string(),
-            json!({"component": "my-site", "specs": ["Site"]}),
-        )])
-    };
-    let go = |mode: Mode| {
-        let replies = vec![specs(), Reply::text("Done.")];
-        running_in(factory, mode, Some(conversation.clone()), replies)
-    };
-    let approve = |run_id: &str| {
-        let approval = ScriptedApproval {
-            kind: "approve".to_string(),
-            ..ScriptedApproval::default()
-        };
-        let applied = answer_approval(factory, run_id, "EX_JOHN_DOE", &approval);
-        assert_eq!(applied, ApprovalApplied::Applied);
-        assert_eq!(run::wait_for(factory, run_id, WAIT).unwrap(), RunState::Completed);
-        fake::requests(crate::plan_mode::ENDPOINT).last().unwrap().to_string()
-    };
+    let go = |mode: Mode| session.go(factory, mode, vec![specs(), Reply::text("Done.")]);
+    let approve = |run_id: &str| session.approve(factory, run_id);
 
     let (run_id, state, results) = go(Mode::Plan);
     assert_eq!(state, RunState::Completed, "{results:?}");

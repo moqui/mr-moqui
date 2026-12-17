@@ -143,6 +143,52 @@ pub fn redirects(roots: &[Root], conversation_id: &str, user_id: &str) -> Vec<(S
         .collect()
 }
 
+/// [`redirects`] of a session's `context`, as the rows have them.
+///
+/// # Errors
+///
+/// When a worktree the session has is not among the roots (its directory, or its main tree's root, is gone): its tools would
+/// work in the main tree in its place, which is live.
+pub(crate) fn session_redirects(
+    context: &Context,
+    conversation_id: &str,
+    user_id: &str,
+) -> Result<Vec<(String, String)>, LibError> {
+    let found = redirects(&context.roots, conversation_id, user_id);
+    if conversation_id.is_empty() || user_id.is_empty() {
+        return Ok(found);
+    }
+    let rows = context
+        .facade
+        .find(ROOT_ENTITY)?
+        .eq("conversationId", Value::string(conversation_id))
+        .eq("worktreeUserId", Value::string(user_id))
+        .disable_authz()
+        .list()?;
+    let known = |location: &str| {
+        let path = Path::new(location);
+        let path = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+        found
+            .iter()
+            .any(|(_, id)| context.root(id).is_ok_and(|root| root.path == path))
+    };
+    for row in rows.iter() {
+        let text = |field: &str| {
+            row.get(field)
+                .map(moqui_lib::object::to_plain_string)
+                .unwrap_or_default()
+        };
+        if !text("worktreeOf").is_empty() && !known(&text("location")) {
+            return Err(LibError::new(format!(
+                "This conversation's worktree {} is not there, and nothing is done in the main tree in its place: work in a \
+                 new conversation",
+                text("location")
+            )));
+        }
+    }
+    Ok(found)
+}
+
 /// Why a session with worktrees (`redirect`) may not reach `root`: another worktree (not one of the session's), or a
 /// root inside a tree the session has a worktree of (a nested repository of the running checkout), which is the live
 /// tree the worktree stands in for. `None` when it may, and always outside a session with worktrees.
@@ -313,7 +359,7 @@ fn create_worktree(
         "worktree-add",
         json!({ "location": location.display().to_string(), "branch": branch, "conversationId": conversation }),
     );
-    let roots = crate::roots::roots(&context.factory, &context.settings, Some(&context.facade));
+    let roots = crate::roots::roots(&context.factory, &context.settings, Some(&context.facade))?;
     let made = roots.iter().find(|root| root.path == location);
     let mut out = Parameters::new();
     out.insert(

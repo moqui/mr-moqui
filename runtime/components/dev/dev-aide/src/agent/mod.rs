@@ -60,7 +60,8 @@ pub(crate) fn context(least: Tier) -> Result<Context, ToolError> {
 pub(crate) fn session_context(ctx: &TurnContext<'_>, least: Tier) -> Result<Context, ToolError> {
     let mut context = context(least)?;
     if let Some(run) = ctx.run {
-        context.redirect = crate::worktree::redirects(&context.roots, &run.conversation_id, &ctx.user.user_id);
+        context.redirect = crate::worktree::session_redirects(&context, &run.conversation_id, &ctx.user.user_id)
+            .map_err(|err| ToolError::new("no_worktree", err.to_string()))?;
     }
     Ok(context)
 }
@@ -74,7 +75,8 @@ pub(crate) fn session_context(ctx: &TurnContext<'_>, least: Tier) -> Result<Cont
 pub fn session_file(conversation_id: &str, named: &str) -> Result<PathBuf, String> {
     let mut context = context(Tier::View).map_err(|error| error.instruction)?;
     let user = moqui_core::user::current_user_id().ok().flatten().unwrap_or_default();
-    context.redirect = crate::worktree::redirects(&context.roots, conversation_id, &user);
+    context.redirect =
+        crate::worktree::session_redirects(&context, conversation_id, &user).map_err(|err| err.to_string())?;
     file(&context, named)
         .map(|found| found.path)
         .map_err(|error| error.instruction)

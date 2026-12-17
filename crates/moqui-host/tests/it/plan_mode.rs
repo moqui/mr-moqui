@@ -180,6 +180,11 @@ pub(crate) fn gate() -> crate::common::Gate {
     <moqui.llm.LlmEndpoint llmEndpointId="{judge}" protocol="fake" description="Auto-approve fake" isLocal="Y"/>
     <moqui.llm.LlmModel modelId="{judge}" llmEndpointId="{judge}" providerModel="fake-2" tier="fast" contextWindow="65536"/>
     <moqui.llm.LlmFeatureBinding featureId="auto-approve" modelId="{judge}" reasoningLevel="low"/>
+    <moqui.security.UserAccount userId="PLAN_EXT" username="plan.ext" userFullName="Site Extender"/>
+    <moqui.security.UserGroupMember userGroupId="DEV_AIDE_EXTENDERS" userId="PLAN_EXT" fromDate="0"/>
+    <moqui.security.UserGroup userGroupId="PLAN_AGENTS" description="Plan mode test"/>
+    <moqui.security.UserGroupPermission userGroupId="PLAN_AGENTS" userPermissionId="AgentUse" fromDate="0"/>
+    <moqui.security.UserGroupMember userGroupId="PLAN_AGENTS" userId="PLAN_EXT" fromDate="0"/>
     <moqui.basic.EnumerationType enumTypeId="PlanType" description="Plan"/>
     <moqui.basic.Enumeration enumId="PLAN_E1" enumTypeId="PlanType" description="Old"/>
     <moqui.agent.AgentToolExposure toolName="plan_enum_update" serviceName="update#moqui.basic.Enumeration"
@@ -260,12 +265,13 @@ pub(crate) fn running(
     mode: Mode,
     replies: Vec<Reply>,
 ) -> (String, RunState, Vec<String>) {
-    running_in(factory, mode, None, replies)
+    running_in(factory, "EX_JOHN_DOE", mode, None, replies)
 }
 
-/// [`running`] in `conversation`, a new one when none is given.
+/// [`running`] as `user_id`, in `conversation_id`, a new one when none is given.
 pub(crate) fn running_in(
     factory: &Arc<ExecutionContextFactory>,
+    user_id: &str,
     mode: Mode,
     conversation_id: Option<String>,
     replies: Vec<Reply>,
@@ -275,7 +281,7 @@ pub(crate) fn running_in(
     let started = run::start_run(
         factory,
         &StartRequest {
-            user_id: "EX_JOHN_DOE".to_string(),
+            user_id: user_id.to_string(),
             agent_id: "dev".to_string(),
             conversation_id,
             text: "Change it all".to_string(),

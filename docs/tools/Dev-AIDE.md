@@ -749,7 +749,8 @@ under `runtime/worktrees`, so two sessions do not share uncommitted changes; tha
 in it, and `run_specs` tests it. A worktree is not loaded: its files are checked and committed there, not run live, which its banner says. When
 the conversation is archived (Assist's History › Archive) or deleted, a clean worktree is removed (its branch stays) and
 one with changes is kept, with a notice; a conversation whose run is still at work keeps its worktree until a sweep job
-ends it.
+ends it. One whose directory is gone stops the conversation's dev tools, which never work in the main tree in its place:
+go on in a new conversation.
 
 **Plan** (a mode of Dev Assist, [Assist, Modes](../ai/Assist.md#modes)): it looks, tries services in the sim and runs
 specs, changes nothing, and ends with a plan you approve or send back with what to change. Approved, it does the steps,

@@ -1306,7 +1306,7 @@ fn get_hemp_overview(
     // the instance's own work: the site components, then the components of the roots developed here (not upstream)
     let own = own_components(
         &settings.site_components,
-        &crate::roots::roots(factory, &settings, facade.as_ref()),
+        &crate::roots::roots(factory, &settings, facade.as_ref())?,
     );
     let asked = text(parameters, "component");
     let name = if asked.is_empty() {
