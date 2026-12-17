@@ -16,7 +16,7 @@
 //! edit or a commit that stays in the session's own worktree is not live. Each is looked at here, on the disk and in git, and
 //! nothing the model says is taken for it; what is not seen to stay is live.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use moqui_lib::error::Error;
 use moqui_llm::approval::ActPlace;
@@ -59,6 +59,10 @@ pub(super) fn stays(dir: &Path, relative: &str) -> bool {
 /// in the worktree, unless the repository has git run something with it, which may be the worktree's code. One that no
 /// person approved is not signed, so no program signs it.
 pub(crate) fn of_commit(context: &Context, root: &Root) -> (ActPlace, Vec<String>) {
+    in_own_branch(context, root, &COMMIT)
+}
+
+fn in_own_branch(context: &Context, root: &Root, act: &Act) -> (ActPlace, Vec<String>) {
     if !is_own(context, root) {
         return (ActPlace::Live, Vec::new());
     }
@@ -70,7 +74,17 @@ pub(crate) fn of_commit(context: &Context, root: &Root) -> (ActPlace, Vec<String
     if !made_with.is_some_and(|branch| on_branch(&git, &root.path, &branch)) {
         return (ActPlace::Live, Vec::new());
     }
-    let runs = runs_with_commit(&git, &root.path).unwrap_or_else(|err| vec![format!("not known: {err}")]);
+    by_what_runs(runs_with(&git, &root.path, act))
+}
+
+/// Where making a worktree of `main` takes effect: nothing live changes, unless git runs a program of the repository's settings
+/// as it fills the new tree.
+pub(super) fn of_new_worktree(context: &Context, main: &Root) -> (ActPlace, Vec<String>) {
+    by_what_runs(runs_with(&context.git(), &main.path, &CHECKOUT))
+}
+
+fn by_what_runs(runs: Result<Vec<String>, Error>) -> (ActPlace, Vec<String>) {
+    let runs = runs.unwrap_or_else(|err| vec![format!("not known: {err}")]);
     if runs.is_empty() {
         (ActPlace::Worktree, runs)
     } else {
@@ -87,45 +101,46 @@ fn on_branch(git: &Git, dir: &Path, branch: &str) -> bool {
     !branch.is_empty() && head.trim() == name && on.count() == 1
 }
 
-/// The hooks that a commit runs.
-const HOOKS: [&str; 7] = [
-    "pre-commit",
-    "prepare-commit-msg",
-    "commit-msg",
-    "post-commit",
-    "post-index-change",
-    "reference-transaction",
-    "pre-auto-gc",
-];
+/// What git may run of a repository's settings with one of its commands.
+pub(super) struct Act {
+    pub(super) hooks: &'static [&'static str],
+    /// The parts of a filter that it runs, as a pattern.
+    filters: &'static str,
+    /// It merges files, which a driver may do.
+    merges: bool,
+}
 
-/// What git runs on this machine with a commit in `dir`, by its settings: its hooks, a monitor of the files, and a filter
-/// that stages them, but Git LFS's. The folder of the hooks may be one of the tree itself (`core.hooksPath`).
-fn runs_with_commit(git: &Git, dir: &Path) -> Result<Vec<String>, Error> {
-    let set = |args: &[&str], keys: &str| -> Result<Vec<(String, String)>, Error> {
-        let all = [&["config", "--show-scope", "-z"][..], args, &["--get-regexp", keys]].concat();
-        let out = git.run(dir, Mode::Read, &all, &[], None)?;
-        // 1 is that none is set
-        if !matches!(out.code, Some(0 | 1)) {
-            return Err(out
-                .checked("config")
-                .map_or_else(|err| err, |_| Error::new("git config")));
-        }
-        let mut parts = out.stdout.split('\0');
-        let mut found = Vec::new();
-        while let (Some(scope), Some(entry)) = (parts.next(), parts.next()) {
-            // the read's own arguments, which keep hooks and monitors from it
-            if scope != "command" {
-                let (key, value) = entry.split_once('\n').unwrap_or((entry, ""));
-                found.push((key.to_string(), value.to_string()));
-            }
-        }
-        Ok(found)
-    };
+pub(super) const COMMIT: Act = Act {
+    hooks: &[
+        "pre-commit",
+        "prepare-commit-msg",
+        "commit-msg",
+        "post-commit",
+        "post-index-change",
+        "reference-transaction",
+        "pre-auto-gc",
+    ],
+    filters: "clean|process",
+    merges: false,
+};
+
+/// A tree filled with the files of a commit.
+pub(super) const CHECKOUT: Act = Act {
+    hooks: &["post-checkout", "post-index-change", "reference-transaction"],
+    filters: "smudge|process",
+    merges: false,
+};
+
+/// What git runs on this machine with `act` in `dir`, by its settings: its hooks, a monitor of the files, a filter but Git
+/// LFS's, and a merge driver.
+pub(super) fn runs_with(git: &Git, dir: &Path, act: &Act) -> Result<Vec<String>, Error> {
     let mut runs = Vec::new();
-    for (key, value) in set(
-        &[],
-        r"^(core\.fsmonitor|hook\..*\.command|filter\..*\.(clean|process))$",
-    )? {
+    let drivers = if act.merges { r"|merge\..*\.driver" } else { "" };
+    let keys = format!(
+        r"^(core\.fsmonitor|hook\..*\.command|filter\..*\.({}){drivers})$",
+        act.filters
+    );
+    for (key, value) in settings(git, dir, &[], &keys)? {
         let plain = match key.as_str() {
             "core.fsmonitor" => matches!(
                 value.to_ascii_lowercase().as_str(),
@@ -137,20 +152,45 @@ fn runs_with_commit(git: &Git, dir: &Path) -> Result<Vec<String>, Error> {
             runs.push(key);
         }
     }
-    let hooks = match set(&["--type=path"], r"^core\.hookspath$")?.pop() {
-        Some((_, path)) if !path.is_empty() => dir.join(path),
-        _ => {
-            let common = git.read(dir, &["rev-parse", "--git-common-dir"])?;
-            dir.join(common.trim_end_matches(['\n', '\r'])).join("hooks")
-        }
-    };
-    runs.extend(
-        HOOKS
-            .iter()
-            .filter(|name| runs_as(&hooks, name))
-            .map(ToString::to_string),
-    );
+    let hooks = hooks_dir(git, dir)?;
+    let found = act.hooks.iter().filter(|name| runs_as(&hooks, name));
+    runs.extend(found.map(ToString::to_string));
     Ok(runs)
+}
+
+/// The settings that git has in `dir` whose names fit the pattern `keys`, but those the read itself is given, which keep hooks
+/// and monitors from it.
+fn settings(git: &Git, dir: &Path, args: &[&str], keys: &str) -> Result<Vec<(String, String)>, Error> {
+    let all = [&["config", "--show-scope", "-z"][..], args, &["--get-regexp", keys]].concat();
+    let out = git.run(dir, Mode::Read, &all, &[], None)?;
+    // 1 is that none is set
+    if !matches!(out.code, Some(0 | 1)) {
+        return Err(out
+            .checked("config")
+            .map_or_else(|err| err, |_| Error::new("git config")));
+    }
+    let mut parts = out.stdout.split('\0');
+    let mut found = Vec::new();
+    while let (Some(scope), Some(entry)) = (parts.next(), parts.next()) {
+        if scope != "command" {
+            let (key, value) = entry.split_once('\n').unwrap_or((entry, ""));
+            found.push((key.to_string(), value.to_string()));
+        }
+    }
+    Ok(found)
+}
+
+/// Where git looks for the hooks of `dir`, which may be a folder of the tree itself (`core.hooksPath`).
+pub(super) fn hooks_dir(git: &Git, dir: &Path) -> Result<PathBuf, Error> {
+    Ok(
+        match settings(git, dir, &["--type=path"], r"^core\.hookspath$")?.pop() {
+            Some((_, path)) if !path.is_empty() => dir.join(path),
+            _ => {
+                let common = git.read(dir, &["rev-parse", "--git-common-dir"])?;
+                dir.join(common.trim_end_matches(['\n', '\r'])).join("hooks")
+            }
+        },
+    )
 }
 
 /// Whether git would run the hook `name` of the folder `hooks`.

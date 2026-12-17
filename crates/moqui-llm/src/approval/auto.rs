@@ -69,6 +69,7 @@ const ACTS: &[(&str, &str, Do)] = &[
     ("vcs", "push", Do::Ask("other people get what is pushed")),
     ("vcs", "publish", Do::Ask("other people get what is pushed")),
     ("vcs", "commit", Do::Judge),
+    ("vcs", "worktree", Do::Judge),
     ("propose_edit", "*", Do::Judge),
     ("try_service", "*", Do::Judge),
     ("run_tool", "*", Do::Judge),

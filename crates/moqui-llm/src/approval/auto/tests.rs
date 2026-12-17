@@ -46,6 +46,7 @@ fn some_acts_always_ask() {
         ("vcs", Tool, "x", json!({"action": "push"}), true),
         ("vcs", Tool, "x", json!({"action": "publish"}), true),
         ("vcs", Tool, "x", json!({"action": "commit"}), false),
+        ("vcs", Tool, "x", json!({"action": "worktree"}), false),
         ("present", Tool, "x", json!({}), true),
         ("remember", Tool, "memory", json!({}), true),
         ("save_skill", Tool, "x", json!({}), true),
