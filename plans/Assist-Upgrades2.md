@@ -773,7 +773,7 @@ A to D, F and G before H.
 | J4 | merged 2026-12-16 |
 | J5, J7 | merged 2026-12-17; IronCalc's fork pushed, `d8049aea` |
 | Approval cards and Auto-approve, the judge loaded ahead | merged 2026-12-17 |
-| G | fixing its second review |
+| G | merged 2026-12-17; the live evaluations next |
 
 ## Settled before building
 
