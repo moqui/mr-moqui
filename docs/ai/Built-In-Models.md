@@ -300,7 +300,7 @@ downloads it, and nothing else does. The `vision` setting on the model's Set up 
 - **What it costs text.** Nothing while the tower has room of its own: on two GPUs of 16 GB UD-Q4_K_XL answers at 114 tokens
   a second with the tower, before and after an image, as without it, and no layer moves. On one such GPU, which the model
   fills, it answers at 70 until the first image, which moves the experts of two layers to RAM (a larger one may move more):
-  58 from then on, until the model loads again. The log says so when it happens.
+  58 until the GPU has had room for them again for a minute ([Room on a GPU](#room-on-a-gpu)). The log says so when it happens.
 - **What it costs the others.** Images are read and encoded one at a time on the model's own thread, in turns of about a
   tenth of a second with the other callers' steps between them, so their replies go on, slower meanwhile: beside ten
   1920 by 1080 images, which took 31 s, another's reply on two GPUs came at 11 pieces a second and stood still for 1.5 s at
@@ -670,6 +670,10 @@ for which model, and its tokens a second now and before.
 
 **With two GPUs, put the speech models on the second** (the device `cuda:1` in their Settings): a model with no device of its
 own loads on the first, which Qwen4 fills, while most of the second is free. Nothing has to move then.
+
+Measured in [Assist-Upgrades2](../../plans/Assist-Upgrades2.md#measured), by the opt-in tests of
+`crates/moqui-ml/tests/qwen4_room.rs` on the real files: what Qwen4's contexts leave, what a layer moved costs, an unload
+against the next answer, and speech beside its replies and prompts.
 
 ### Devices and `auto`
 

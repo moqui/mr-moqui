@@ -394,6 +394,58 @@ layers on one GPU took it from 70 to 58), and the time from an unload to the nex
 engine's start in it; the load alone about 15 s). Then the case it is for: a call with ASR and TTS on the GPU while Qwen4
 answers as Assist. If stepping aside does not keep speech live and Qwen4 usable, say so here and leave the unload alone.
 
+### Measured
+
+2026-12-16, `crates/moqui-ml/tests/qwen4_room.rs` on the reference box: the 3 bit file (GSQ-RCO IQ3_S) at 131,072 tokens,
+fp8 caches, no drafts, a release build. Other lanes were at work, so the machine's load was 2 to 6 unless said; Qwen4's
+speeds alone are the best of three runs, and the speech figures the worst of four.
+
+**What its contexts leave** (GiB free on the 5070 Ti / the 5060 Ti once each context has run). Speech to text and text to
+speech at 0.6B, the embedder and the reranker all load beside it on the second GPU, and none on the first.
+
+| Contexts | With the vision tower | Without it | The second GPU with the four small models too |
+| --- | --- | --- | --- |
+| 1 | 0.8 / 12.5 | 1.0 / 13.1 | 6.6, 7.1 without the tower |
+| 2 | 0.9 / 10.6 | 0.8 / 11.6 | 4.7, 5.6 |
+| 3 | 0.9 / 8.7 | 0.9 / 9.7 | 2.9, 3.7 |
+| 4 | 1.1 / 7.1 | 1.0 / 8.0 | 1.3, 2.2 |
+
+**A layer moved** takes 2 to 3 ms to RAM (its pages are the file's) and 0.09 to 0.15 s back, once the body's header is kept
+and not read again for each (0.26 and 0.37 s before). On one GPU, from the plan's 8 layers in RAM: 84 tokens a second, 70.9 at 12, 62.2 at 16,
+56.0 at 20, 47.9 at 28, about 0.45 ms a token for each layer; a 2,048-token prompt goes from 2,450 tokens a second to
+1,007. On two GPUs 8 layers from the first take 126 to 77 and 5 from the second 126 to 87 (load 4 to 8).
+
+**An unload** costs 6 to 8 s to the next answer, on one GPU or two, with the files in the page cache; from the engine's start
+34 to 38 s, most of it the SHA-256 of 38 GB. A conversation then runs its prompt again: 5,800 tokens 1.8 s on two GPUs
+(2.9 on one), 24,000 7.8 s (11.7), 75,500 26.5 s, against 0.1 to 0.3 s to park it and 0.3 to 1 GiB of RAM each. So parked
+conversations go with the model: keeping them would hold up to `parked_mb` of RAM for a model that is not loaded, to save
+about 2 s of 9 for a usual Assist conversation.
+
+**A call beside Qwen4**: the 0.6B speech models, each sentence and each 9 s turn over and over. "Late" is the longest a 100 ms
+push of a turn was held up, "waited" how long a player that starts at the first sound would have stood still in all, in a
+sentence of about 6 s.
+
+| | Qwen4 alone | Speech alone | Speech while it writes a reply | Speech while it runs 4,600-token prompts |
+| --- | --- | --- | --- | --- |
+| Two GPUs, speech on the second: nothing moves | 126 tok/s | RTF 0.23, first sound 25 ms, late 99 ms | RTF 0.31, 41 ms, late 114 ms, waited 15 ms | RTF 0.25, 80 ms, late 114 ms, waited 1 ms |
+| Two GPUs, speech on the first: 24 layers aside | 52 tok/s | 0.21, 23 ms, 88 ms | 0.34, 32 ms, 440 ms, waited 25 ms | 0.34, 23 ms, 518 ms, waited 0.4 s |
+| One GPU: 22 layers aside, 30 in RAM | 45 tok/s (86 before) | 0.22, 30 ms, 87 ms | 0.36, 43 ms, 526 ms, waited 33 ms | 0.39, 0.57 s, 565 ms, waited 0 |
+
+- **Moving layers alone did not keep speech live.** Beside prompts the RTF was 4.6 to 4.9 on one GPU, with 25 s of waiting, and 1.3 to
+  1.4 on two: the GPU runs all models' work in turn, and each of speech's small steps waited behind a prompt's. So a
+  prompt's next piece now waits while a speech call runs on its GPU, for a second at most. A prompt of 4,600 tokens then
+  takes 5 to 10 s beside speech that never pauses, against about 4.
+- **Nor with no more room than the load asks.** A long prompt ran out of GPU memory beside speech, because the loaded models' working
+  memory was free when the room was counted. What steps aside now leaves that, and what its own steps need, which is
+  about 5 more layers in RAM.
+- With both, speech stays live and Qwen4 is usable, so 3 to 5 are built. After the speech models' unload the layers
+  were back in 70 to 91 s, and the same prompt gave the same reply at the first speed.
+- **On two GPUs the better answer is the second one**: a model with no device of its own goes to the first, which Qwen4
+  fills. Setting the small models' device to `cuda:1` moves nothing and costs nothing. `auto` could choose the GPU
+  with room by itself; that is not built.
+
+Not measured: the 1.7B speech models, the 4 bit file, and the voice agent in a real call.
+
 ## J. Screen tools
 
 A screen defines tools for agents in its own XML, with their script and a few words of skill. The agent gets them when

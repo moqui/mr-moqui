@@ -212,7 +212,7 @@ pub enum VisionPlace {
     /// Kept on this GPU, in what the decoder leaves free there.
     Kept(String),
     /// In RAM, and copied to this GPU for an image. Where its free memory is not enough then, the experts of as many
-    /// layers as that takes move to RAM at the first image, and stay there: `moves` as the plan sees it.
+    /// layers as that takes move to RAM at the image, until there is room again: `moves` as the plan sees it.
     Copied { device: String, moves: usize },
     /// On the CPU, where no GPU can take it.
     Cpu,
