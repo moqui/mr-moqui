@@ -461,7 +461,10 @@ out. An act over 60,000 characters is not judged: it asks.
 **Which model.** The feature `auto-approve`, bound by nobody by default. Unbound, the model of the conversation's agent judges, a
 tier the user picked included, at low reasoning; for a worker its manager's, so a small model that does the work does not judge
 it. `local-only` of the agent, of a worker's manager or of the binding holds: with no local model to judge, each write
-asks. On a local server with one slot each judgment takes the place of the conversation's cached prompt.
+asks. The built-in engine keeps the conversation's prompt beside the judge's: each has a key of its own, and where there is one context the
+conversation is parked in RAM for the judgment and resumed after it ([Built-In-Models](Built-In-Models.md)). A server of another
+kind with one slot (llama.cpp, LM Studio) reads the conversation's prompt again after each judgment, unless it is given a second slot or
+a prompt cache in RAM, or another model judges.
 
 **Any model may judge**, at the discretion of the administrator or the user who configured it.
 [Our test of it](../Build-Test.md#the-judge-of-auto-approve), 166 labelled acts with a gate, only tells how well, and changes
