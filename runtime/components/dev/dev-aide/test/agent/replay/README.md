@@ -2,7 +2,8 @@
 
 `dev/<task>-1.jsonl` are the recordings
 `moqui test dev-aide --agents --replay runtime/components/dev/dev-aide/test/agent/replay` plays, one per task of
-`../dev.agent.js`; `container/` are those of `../container.agent.js`, which need the container engine and its image.
+`../dev.agent.js`; `container/` are those of `../container.agent.js`, which need the container engine and its image; and
+`workers/` and `review/` those of `../workers.agent.js` and `../review.agent.js`, with the replies of the workers.
 
 **The model replies are hand-authored, not recorded from a model**: each `model` line is a plausible, correct reply of
 a small model (the header's `model` is the `local-qwen` example's settings). They carry no `tool` lines, so a replay
