@@ -23,6 +23,7 @@
 //! access rule with its admin overrides; and a delete that takes the page's rows.
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use indexmap::IndexMap;
 use moqui_lib::object::{to_plain_string, Value};
@@ -1585,13 +1586,16 @@ fn search_and_page_lists_leave_out_what_a_user_may_not_view() {
     document.insert("wikiPageId".to_string(), text(&value_of(&guide, "wikiPageId")));
     document.insert("wikiSpaceId".to_string(), text("PUB"));
     document.insert("pagePath".to_string(), text("Welcome Guide"));
-    let out = call_named(
-        &format!("{WIKI}.get#WikiPageManualDocumentData"),
-        &[
-            ("dataDocumentId", text("TestWikiPage")),
-            ("document", Value::Map(document)),
-        ],
-    );
+    let indexed = || {
+        call_named(
+            &format!("{WIKI}.get#WikiPageManualDocumentData"),
+            &[
+                ("dataDocumentId", text("TestWikiPage")),
+                ("document", Value::Map(document.clone())),
+            ],
+        )
+    };
+    let out = indexed();
     let Some(Value::Map(document)) = out.get("document") else {
         panic!("no document: {out:?}");
     };
@@ -1601,6 +1605,32 @@ fn search_and_page_lists_leave_out_what_a_user_may_not_view() {
     assert_eq!(field(document, "updatedDate"), BASE_TIME.to_string());
     assert_eq!(field(document, "restrictView"), "N");
     assert!(field(document, "content").contains("How we work."));
+    // deleted after it was found: there is nothing to index, and that is no error
+    moqui_core::service::register_callback(&format!("{WIKI}.get#WikiPageFile"), Arc::new(Deletes(facade.clone())));
+    let out = indexed();
+    let Some(Value::Map(document)) = out.get("document") else {
+        panic!("no document: {out:?}");
+    };
+    assert!(!document.contains_key("content"), "{document:?}");
+    assert!(
+        !exists(&ctx, "dbresource://WikiSpace/PUB/Welcome Guide.md"),
+        "it was there until then"
+    );
+    assert_eq!(errors(), "");
+}
+
+/// Deletes the file of a page of this test's database as soon as it was found.
+struct Deletes(EntityFacade);
+
+impl moqui_core::service::ServiceCallback for Deletes {
+    fn receive_result(&self, _context: &BTreeMap<String, Value>, result: &BTreeMap<String, Value>) {
+        let guide = "dbresource://WikiSpace/PUB/Welcome Guide.md";
+        if result.get("pageLocation") == Some(&text(guide)) {
+            self.0.delete_db_resource(guide).unwrap();
+        }
+    }
+
+    fn receive_error(&self, _context: &BTreeMap<String, Value>, _error: &moqui_lib::error::Error) {}
 }
 
 /// A member of a space as create#WikiSpace takes one in memberList.

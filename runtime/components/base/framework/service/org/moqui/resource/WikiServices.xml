@@ -2330,7 +2330,14 @@ along with this software (see the LICENSE.md file). If not, see
                 if (fileOut == null || !fileOut.exists) return;
                 const pageLocation = fileOut.pageLocation;
                 const there = !fileOut.folderPage || !!fileOut.pageReference?.exists;
-                const text = there ? (ec.resource.getLocationText(pageLocation) || "") : "";
+                let text = "";
+                try {
+                    if (there) text = ec.resource.getLocationText(pageLocation) || "";
+                } catch (e) {
+                    // deleted since it was found, so there is nothing to index
+                    if (/not a file: |resource not found: /.test(String(e))) return;
+                    throw e;
+                }
                 if (pageLocation.endsWith('.excalidraw')) {
                     try {
                         const elements = JSON.parse(text).elements

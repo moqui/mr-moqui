@@ -225,4 +225,15 @@ test("the header has room for the agent's name: the page's actions, and at a pho
     await settle();
     assert.deepEqual(Array.from(document.querySelectorAll(".q-menu [data-assist-page-action]")).map((item) => item.lastElementChild.textContent.trim()), ["Design this page", "Add to a dashboard"]);
     assert.ok($(".q-menu #m-assist-history"));
+    // and the page's own header on a small phone goes to the edges, so its last button, Assist's, is whole
+    const frame = document.createElement("iframe");
+    document.body.appendChild(frame);
+    const inner = frame.contentDocument;
+    inner.body.innerHTML = '<div id="top"><div class="q-toolbar"><hr class="m-header-divider"></div></div>';
+    for (const href of ["/libs/quasar/quasar.prod.css", "/css/WebrootVue.qvt.css"]) {
+        await new Promise((resolve) => { const link = inner.createElement("link"); link.rel = "stylesheet"; link.href = href; link.onload = resolve; inner.head.appendChild(link); });
+    }
+    const looks = (width) => { frame.style.width = width + "px"; const of = (selector) => frame.contentWindow.getComputedStyle(inner.querySelector(selector)); return [of(".q-toolbar").paddingRight, of(".m-header-divider").display === "none"]; };
+    assert.deepEqual([looks(360), looks(500)], [["4px", true], ["12px", false]]);
+    frame.remove();
 });
