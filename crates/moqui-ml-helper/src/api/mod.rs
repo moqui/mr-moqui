@@ -210,6 +210,9 @@ pub fn run(setup: Setup, shutdown: impl Future<Output = ()> + Send + 'static) ->
     } = setup;
     // the devices opened and probed before the sandbox holds, as the stdin mode's hello does: a GPU driver's files and
     // state are opened now
+    if let Some(kernels) = &config.configure.kernel_cache {
+        crate::hello::keep_cuda_kernels(kernels);
+    }
     let hello = crate::hello::hello(crate::VERSION, devices);
     for device in &hello.devices {
         tracing::info!(device = %device.name, free = ?device.free_bytes, total = ?device.total_bytes, "a device the engine computes on");

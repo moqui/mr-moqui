@@ -189,6 +189,7 @@ impl Driver for MeshtasticDriver {
         let spawn = self.spawn.clone().unwrap_or_else(|| {
             Arc::new(CommandSpawn {
                 program: helper_command(),
+                env: Vec::new(),
             })
         });
         let launch = HelperLaunch {

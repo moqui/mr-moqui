@@ -514,6 +514,7 @@ fn a_helper_not_installed_or_not_speaking_the_protocol_is_not_available() {
     let memory: Arc<dyn ResidentMemory> = Arc::new(FixedMemory::default());
     let missing = CommandSpawn {
         program: scratch.path().join("no-such-helper").to_string_lossy().into_owned(),
+        env: Vec::new(),
     };
     for spawn in [Arc::new(missing) as Arc<dyn Spawn>, Arc::new(Silent)] {
         let pool = start_with(spawn, config(), Arc::clone(&memory));
@@ -1074,7 +1075,10 @@ fn a_real_helper_probes_and_thumbnails() {
     config.root_base = Some(base(&scratch));
     config.watch_memory = super::memory::watched_here();
     let pool = start_with(
-        Arc::new(CommandSpawn { program }),
+        Arc::new(CommandSpawn {
+            program,
+            env: Vec::new(),
+        }),
         config,
         Arc::new(super::memory::SystemMemory::new()),
     );

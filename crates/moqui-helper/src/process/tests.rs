@@ -296,6 +296,7 @@ fn a_helper_silent_at_its_hello_or_refusing_it_or_not_installed_is_said_so() {
         Arc::clone(&layer) as Arc<dyn Layer>,
         Arc::new(CommandSpawn {
             program: "moqui-gpl-helper-not-installed-for-this-test".to_string(),
+            env: Vec::new(),
         }),
         Backoff::new(Duration::from_millis(20), Duration::from_millis(100)),
         "moqui-test-helper",
@@ -432,6 +433,7 @@ fn a_kill_takes_the_helpers_process_group() {
     use crate::proto::{read_line, ReadLine};
     let spawn = CommandSpawn {
         program: "sh".to_string(),
+        env: Vec::new(),
     };
     let mut process = spawn
         .spawn(&["-c".to_string(), "sleep 30 & echo $!; wait".to_string()])
@@ -463,6 +465,7 @@ fn a_helper_keeps_only_the_path_home_locale_and_log_filter_of_the_environment() 
     use crate::proto::{read_line, ReadLine};
     let spawn = CommandSpawn {
         program: "sh".to_string(),
+        env: vec![("HELPER_OWN".to_string(), "/a/cache".into())],
     };
     let mut process = spawn.spawn(&["-c".to_string(), "env | sort".to_string()]).unwrap();
     let mut out = BufReader::new(process.stdout);
@@ -470,6 +473,9 @@ fn a_helper_keeps_only_the_path_home_locale_and_log_filter_of_the_environment() 
     while let Ok(ReadLine::Line(line)) = read_line(&mut out) {
         seen.push(line);
     }
+    // and what it is given itself
+    let given = seen.iter().position(|line| line == "HELPER_OWN=/a/cache").unwrap();
+    seen.remove(given);
     for line in &seen {
         let name = line.split('=').next().unwrap_or_default();
         assert!(
