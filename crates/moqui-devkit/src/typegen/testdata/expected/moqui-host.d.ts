@@ -537,7 +537,23 @@ interface ServiceCallSync extends ServiceCallOptions<ServiceCallSync> {
 interface ServiceCallSyncNamed<S extends string> extends ServiceCallOptions<ServiceCallSyncNamed<S>> {
     parameters(parameters: MoquiIn<S>): ServiceCallSyncNamed<S>;
     parameter<K extends keyof MoquiIn<S> & string>(name: K, value: MoquiIn<S>[K]): ServiceCallSyncNamed<S>;
+    /** An optional call: in a transaction of its own, its errors taken back; `call()` answers `{out, failure}`. */
+    optional(flag?: boolean): ServiceCallOptional<S>;
     call(): MoquiOut<S>;
+}
+
+/** Why an optional call gave no results: `code` is a refusal's `CODE: ` prefix, `reason` text a page may show. */
+interface ServiceCallFailure {
+    kind: "refusal" | "unauthorized" | "authenticationRequired" | "fault" | "skipped";
+    code: string | null;
+    reason: string | null;
+}
+
+interface ServiceCallOptional<S extends string> extends ServiceCallOptions<ServiceCallOptional<S>> {
+    parameters(parameters: MoquiIn<S>): ServiceCallOptional<S>;
+    parameter<K extends keyof MoquiIn<S> & string>(name: K, value: MoquiIn<S>[K]): ServiceCallOptional<S>;
+    /** The results when it worked (`failure` null), else `out` null and why. */
+    call(): {out: MoquiOut<S> | null; failure: ServiceCallFailure | null};
 }
 
 interface ServiceCallAsync extends ServiceCallOptions<ServiceCallAsync> {

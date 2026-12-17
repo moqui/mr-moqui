@@ -190,6 +190,24 @@ A service fails in one of three ways, and in each the caller gets a results map 
 Clearing the errors does not clear the transaction's rollback mark; see [A probe
 call](../logic/Services.md#a-probe-call) for a call whose failure the caller gets past.
 
+### An optional call
+
+A read the page can do without (a side panel's count, a record another user may hide) is an optional call:
+`<service-call optional="true" failure-field="failure" .../>` in XML actions, `ec.service.sync().name(...).optional().call()`
+in a script, which answers `{out, failure}` (`service/optional.rs`, Big-Reviews1 4.6).
+
+- It runs in a transaction of its own (a new one, or with a declared `transaction="ignore"` none, the caller's suspended),
+  so its failure rolls back only its own work and never marks the caller's.
+- When it refuses or fails, the errors it added are taken back, the earlier ones stay, and the calls skipped under it are
+  not counted as skips (a screen's report errors still keep its widgets). Its caller gets no results: `out` is null and an
+  `out-map` is left as it was.
+- With errors standing before it, it does not run, they stay and the failure is `skipped`, as any call.
+- `failure` tells why: `refusal` (an error or validation error it added, or a thrown text with a code, `RECORD_UNAVAILABLE:
+  ...` or one of the services' single-word codes: for the optional call only, where a plain call records it as a fault),
+  `unauthorized` (the framework's authorization refusal too, which it catches), `authenticationRequired`, `fault` or
+  `skipped`. `code` is a refusal's code, `reason` its words (at most 300 characters), or for the others a fixed sentence that
+  a page may show: the fault's own text stays in the log, and the request gets one `warning` message for all its faults.
+
 ## Transactions
 
 The `transaction` attribute of the service says what its call does with the transaction

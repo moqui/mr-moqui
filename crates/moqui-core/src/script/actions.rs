@@ -473,8 +473,38 @@ fn reject(node: &MNode) -> Result<(), Error> {
             node.attribute("name").unwrap_or_default()
         )));
     }
+    if node.has_name("service-call") {
+        reject_optional(node)?;
+    }
     for child in node.child_iter() {
         reject(&child)?;
+    }
+    Ok(())
+}
+
+/// An optional call (`optional="true"`, Big-Reviews1 4.6) runs in a transaction of its own and takes back its errors, so
+/// it goes with no `ignore-error`, no async run and no transaction but a new one; `failure-field` is its alone.
+fn reject_optional(node: &MNode) -> Result<(), Error> {
+    let name = node.attribute("name").unwrap_or_default();
+    let refused = |why: &str| Err(Error::new(format!("service-call {name}: {why}")));
+    if !node.attribute_is("optional", "true") {
+        if node.attribute("failure-field").is_some_and(|text| !text.is_empty()) {
+            return refused("failure-field is for an optional call (optional=\"true\")");
+        }
+        return Ok(());
+    }
+    if node.attribute_is("ignore-error", "true") {
+        return refused("an optional call takes back its own errors, so it has no ignore-error");
+    }
+    if node.has_attribute("async") && !node.attribute_is("async", "false") {
+        return refused("an optional call gives its results or its failure, so it is not async");
+    }
+    if let Some(tx) = node.attribute("transaction").filter(|text| !text.is_empty()) {
+        if tx != "force-new" && tx != "force-cache" {
+            return refused(
+                "an optional call runs in a transaction of its own: transaction is force-new or force-cache",
+            );
+        }
     }
     Ok(())
 }

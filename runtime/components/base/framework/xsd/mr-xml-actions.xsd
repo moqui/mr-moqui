@@ -125,6 +125,19 @@ along with this software (see the LICENSE.md file). If not, see
             </xs:attribute>
             -->
             <xs:attribute name="ignore-error" type="boolean" default="false"/>
+            <xs:attribute name="optional" type="boolean" default="false">
+                <xs:annotation><xs:documentation>A read the page can do without. It runs in a transaction of its own; when
+                    it refuses or fails, its errors are taken back, the out-map gets nothing and the actions go on. With
+                    errors standing before it, it does not run and they stay. Not with ignore-error, async, or a
+                    transaction other than force-new or force-cache.</xs:documentation></xs:annotation>
+            </xs:attribute>
+            <xs:attribute name="failure-field" type="xs:string">
+                <xs:annotation><xs:documentation>For an optional call: the field set to null when it worked, else to
+                    {kind, code, reason}. kind is refusal (validation and a coded throw such as RECORD_UNAVAILABLE: ...
+                    included), unauthorized, authenticationRequired, fault, or skipped (errors stood before it); code is a
+                    refusal's CODE: prefix; reason is a refusal's own words, or a fixed sentence for the others, which
+                    leave the exception's text to the log.</xs:documentation></xs:annotation>
+            </xs:attribute>
             <xs:attribute name="multi" default="false">
                 <xs:annotation><xs:documentation>true: a multi call, once for each row of name_0, name_1 parameters. In one
                     a screen transition makes, a row value is taken only for a field of the screen's multi forms that
