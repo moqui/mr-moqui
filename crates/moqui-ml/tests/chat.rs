@@ -694,6 +694,40 @@ fn a_schema_holds_the_whole_reply() {
     }
 }
 
+/// A reply that begins in a thought is held to its schema from the thought's end on: what the model thinks is its own, and
+/// the JSON is after it.
+#[test]
+fn a_schema_holds_what_comes_after_the_thought() {
+    let dir = scratch("schema-think");
+    chat_model(&dir, false);
+    let engine = engine(common::tiny_device());
+    let thinking = TEMPLATE.replace("assistant\n{% endif %}", "assistant\n<think>\n{% endif %}");
+    let session = engine
+        .open(&chat_spec(&dir, json!({"chat_template": thinking})), "test", json!({}))
+        .expect("open");
+    // the tiny model ends its thought by chance
+    let mut ended = 0;
+    for seed in 0..200 {
+        let (_, result) = generate(
+            &session,
+            json!([user("classify this")]),
+            json!({"temperature": 1.0, "seed": seed, "max_tokens": 400, "schema": {"enum": ["spam", "ham"]}}),
+        );
+        let text = result["text"].as_str().unwrap();
+        let Some((_, after)) = text.split_once("</think>") else {
+            continue;
+        };
+        ended += 1;
+        let value: Value = serde_json::from_str(after).unwrap_or_else(|e| panic!("{after:?}: {e}"));
+        assert!(["spam", "ham"].contains(&value.as_str().unwrap()), "{text}");
+        assert_eq!(result["finish"], "stop", "{result}");
+        if ended == 2 {
+            return;
+        }
+    }
+    panic!("{ended} thoughts ended");
+}
+
 #[test]
 fn a_tool_call_names_a_tool_and_its_arguments_parse() {
     let dir = scratch("tools");

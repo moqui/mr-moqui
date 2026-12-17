@@ -1016,6 +1016,31 @@ fn a_better_match_that_is_not_usable_keeps_a_place() {
     assert_eq!(heads(one, 1), ["r"]);
 }
 
+/// Screens whose tools match a word better do not take the place of the agent to switch to.
+#[test]
+fn the_agent_that_has_the_tool_keeps_a_place_among_the_screens() {
+    let found = |score: i64, status, head: &str| {
+        let found = Found {
+            status,
+            head: head.to_string(),
+            title: String::new(),
+            why: String::new(),
+        };
+        (score, found)
+    };
+    let screens = || -> Vec<(i64, Found)> { (0..4).map(|n| found(5, Status::Ready, &format!("s{n}"))).collect() };
+    let agents = || vec![found(1, Status::Agent, "check"), found(3, Status::Agent, "source")];
+    let heads = |agents, screens, places| -> Vec<String> {
+        let shared = shared(agents, screens, places);
+        shared.into_iter().map(|(_, found)| found.head).collect()
+    };
+    assert_eq!(heads(agents(), screens(), 3), ["s0", "s1", "source"]);
+    assert_eq!(heads(agents(), Vec::new(), 3), ["source", "check"]);
+    assert_eq!(heads(Vec::new(), screens(), 3), ["s0", "s1", "s2"]);
+    assert_eq!(heads(agents(), screens(), 1), ["source"]);
+    assert!(heads(agents(), screens(), 0).is_empty());
+}
+
 /// A user of Dev AIDE asking an agent without its tools for a file is told of the agent that has them; a read's words
 /// match the verbs services are named with.
 #[test]

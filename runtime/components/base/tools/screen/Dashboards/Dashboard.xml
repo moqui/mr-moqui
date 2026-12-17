@@ -51,55 +51,13 @@
             }
         ]]></script></actions><default-response url="." parameter-map="variableParameters"/>
     </transition>
+    <!-- a panel copied beside itself or taken out (ReportServices.change#DashboardPanels): a dashboard the viewer may not read is
+        not available, and one not theirs is refused -->
     <transition name="duplicatePanel" method="post" authz-action="update">
-        <actions><script><![CDATA[
-            // a dashboard the viewer may not read (another's unshared one, or none): a form error, not a failure
-            const definition=ec.resource.script('component://tools/template/ReportDelivery.js').ask('get#Definition',{definitionId:String(definitionId || '')}).out?.definition
-            const unavailable=ec.l10n.localize('This dashboard does not exist or is not shared with you')
-            if (!definition) {ec.message.addError(unavailable);ec.web.sendJsonError(404,unavailable)} else {
-                const panels=definition.body && definition.body.panels
-                if (definition.type!=='dashboard' || !panels || !panels[panelId]) throw new Error(ec.l10n.localize('Choose a panel of this dashboard'))
-                let copyId=String(panelId).slice(0,70)+'-copy'
-                while (panels[copyId]) copyId+='-copy'
-                if (copyId.length>80) throw new Error('This panel has too many copies; rename one first')
-                panels[copyId]=JSON.parse(JSON.stringify(panels[panelId]))
-                if (panels[copyId].title) panels[copyId].title=panels[copyId].title+' (copy)'
-                // The copy goes after the original: below the grid, or next to it in a list of panel placements.
-                const bottom=node=>(node && node.items || []).reduce((n,item)=>Math.max(n,item.layout?0:(Number(item.y) || 0)+(Number(item.h) || 1)),0)
-                const place=node=>{
-                    if (!node || typeof node!=='object') return false
-                    const items=node.items || node.children || []
-                    const at=items.findIndex(item=>item===panelId || item && item.panelId===panelId)
-                    if (at>=0) {const item=items[at];items.splice(at+1,0,typeof item==='string'?copyId:Object.assign({},item,{panelId:copyId},node.type==='grid'?{y:bottom(node)}:{}));return true}
-                    return items.some(item=>item && place(item.layout || (item.items?item:null)))
-                }
-                if (definition.body.layout) place(definition.body.layout)
-                ec.service.sync().name('org.moqui.report.ReportServices.save#Definition').parameters({definition,note:'Duplicated panel '+panelId}).call()
-                ec.web.sendJsonResponse({panelId:copyId})
-            }
-        ]]></script></actions><default-response type="none"/>
+        <actions><script>ec.resource.script('component://tools/template/DashboardTools.js').press('copy', definitionId, panelId)</script></actions><default-response type="none"/>
     </transition>
     <transition name="removePanel" method="post" authz-action="update">
-        <actions><script><![CDATA[
-            // a dashboard the viewer may not read (another's unshared one, or none): a form error, not a failure
-            const definition=ec.resource.script('component://tools/template/ReportDelivery.js').ask('get#Definition',{definitionId:String(definitionId || '')}).out?.definition
-            const unavailable=ec.l10n.localize('This dashboard does not exist or is not shared with you')
-            if (!definition) {ec.message.addError(unavailable);ec.web.sendJsonError(404,unavailable)} else {
-                const panels=definition.body && definition.body.panels
-                if (definition.type!=='dashboard' || !panels || !panels[panelId]) throw new Error(ec.l10n.localize('Choose a panel of this dashboard'))
-                delete panels[panelId]
-                const prune=node=>{
-                    if (!node || typeof node!=='object') return
-                    for (const key of ['items','children']) if (Array.isArray(node[key])) {
-                        node[key]=node[key].filter(item=>item!==panelId && !(item && item.panelId===panelId))
-                        for (const item of node[key]) prune(item && (item.layout || (item.items?item:null)))
-                    }
-                }
-                prune(definition.body.layout)
-                ec.service.sync().name('org.moqui.report.ReportServices.save#Definition').parameters({definition,note:'Removed panel '+panelId}).call()
-                ec.web.sendJsonResponse({removed:panelId})
-            }
-        ]]></script></actions><default-response type="none"/>
+        <actions><script>ec.resource.script('component://tools/template/DashboardTools.js').press('remove', definitionId, panelId)</script></actions><default-response type="none"/>
     </transition>
     <transition name="edit"><default-response url="${ec.resource.script('component://tools/template/ReportMount.js').url('definition')}"/></transition>
     <!-- the owner shares this dashboard with a group offered here, or makes it private: refused without the mount's share
@@ -109,6 +67,60 @@
         <default-response url="."><parameter name="definitionId"/></default-response>
         <error-response url="."><parameter name="definitionId"/></error-response>
     </transition>
+    <!-- what Assist does with the dashboard (docs/ai/Assist.md "Dashboards"); a mount's screen takes them in as the transitions -->
+    <agent-skill><![CDATA[
+        A dashboard of charts and tables over datasets; each viewer sees the rows they may read. Read it before you change it. Give a new panel one question
+        and a title that says it. A dataset's fields come from dashboard_read with dataset. A change is saved for all its readers; a filter only shows the user other values.
+    ]]></agent-skill>
+    <agent-tool name="dashboard_read" title="Read the dashboard" authz-action="view">
+        <description>The panels with the data each shows, the variables and the datasets there are. With panel more of its rows.</description>
+        <in-parameters>
+            <parameter name="definitionId" required="true"/>
+            <parameter name="panel"><description>Its id</description></parameter>
+            <parameter name="dataset"><description>An id, for its fields</description></parameter>
+        </in-parameters>
+        <actions><script>return ec.resource.script('component://tools/template/DashboardTools.js').read(context)</script></actions>
+    </agent-tool>
+    <agent-tool name="dashboard_change" title="Change the dashboard" document="definitionId" readers="org.moqui.report.ReportServices.get#DefinitionReaders">
+        <description>Add, copy, remove or place panels, all or none.</description>
+        <in-parameters>
+            <parameter name="definitionId" required="true"/>
+            <parameter name="changes" type="List" required="true"><parameter name="change" type="Map">
+                <parameter name="do"><description>add, copy, remove, place</description></parameter>
+                <parameter name="id"><description>The panel's</description></parameter>
+                <parameter name="before"><description>A panel's id</description></parameter><parameter name="after"/>
+                <parameter name="section"><description>A row's or tab's title</description></parameter>
+                <parameter name="x" type="Integer"><description>In a grid of 24 columns</description></parameter><parameter name="y" type="Integer"/>
+                <parameter name="w" type="Integer"/><parameter name="h" type="Integer"/>
+                <parameter name="panel" type="Map"><description>To add</description>
+                    <parameter name="title"/>
+                    <parameter name="show"><description>table, bar, line, area, stat, gauge, pie, donut</description></parameter>
+                    <parameter name="library"><description>A library panel's id, and nothing else</description></parameter>
+                    <parameter name="dataset"/>
+                    <parameter name="columns" type="List"><description>Fields, for a list of records</description></parameter>
+                    <parameter name="aggregate"><description>count, sum, avg, min, max, cardinality</description></parameter>
+                    <parameter name="measure"><description>Its field</description></parameter>
+                    <parameter name="groupBy" type="List"><description>One or two fields</description></parameter>
+                    <parameter name="timeGrain"><description>day, week, month, quarter, year</description></parameter>
+                    <parameter name="filters" type="List"><parameter name="one" type="Map"><parameter name="field"/>
+                        <parameter name="op"><description>=, !=, in, &lt;, &lt;=, >, >=, exists, missing</description></parameter>
+                        <parameter name="value" type="Object"><description>A date may be now or now-7d</description></parameter></parameter></parameter>
+                </parameter>
+            </parameter></parameter>
+        </in-parameters>
+        <preview><script>return ec.resource.script('component://tools/template/DashboardTools.js').previewChange(context)</script></preview>
+        <take-back><script>return ec.resource.script('component://tools/template/DashboardTools.js').takeBack(definitionId, inverse)</script></take-back>
+        <actions><script>return ec.resource.script('component://tools/template/DashboardTools.js').change(context)</script></actions>
+    </agent-tool>
+    <agent-tool name="dashboard_filter" title="Filter the dashboard" authz-action="view">
+        <description>The address that shows it with other values of its variables or another time. Saves nothing.</description>
+        <in-parameters>
+            <parameter name="definitionId" required="true"/>
+            <parameter name="values" type="Map"><description>By variable</description></parameter>
+            <parameter name="since"><description>now-30d</description></parameter><parameter name="until"/>
+        </in-parameters>
+        <actions><script>return ec.resource.script('component://tools/template/DashboardTools.js').filter({definitionId, values, from: since, thru: until})</script></actions>
+    </agent-tool>
     <actions><script><![CDATA[
         // The mount (template/ReportMount.js): its default range and its links.
         const mount = ec.resource.script('component://tools/template/ReportMount.js').state()
@@ -125,44 +137,8 @@
         const definition = dashboardSource
         dashboardTitle = ec.l10n.localize(definition.title || "")
         dashboardDefinition = JSON.parse(JSON.stringify(definition.body || {}))
-        const activeFilters = [...(dashboardDefinition.filters || []),...JSON.parse(filtersJson || '[]')]
-        dashboardDefinition.variableValues = {}
-        // The time form carries the current values as one JSON parameter; a var-* parameter wins over it.
-        let carriedValues = {}
-        try { carriedValues = JSON.parse(ec.web.parameters.variableValuesJson || '{}') || {} } catch (error) { ec.logger.warn('Dashboard variableValuesJson ignored: '+String(error)) }
-        // The mount's fixed variables (a scope predicate): a viewer's value never replaces one.
-        const fixedVariables = ec.context.get('reportFixedVariables') || {}
-        for (const variable of dashboardDefinition.variables || []) {
-            // A label in the viewer's language when the catalog has it, as the panel titles are (report/mod.rs).
-            if (variable.label) variable.label = ec.l10n.localize(variable.label)
-            if (variable.kind === 'query') {
-                try {
-                    const found = ec.service.sync().name('org.moqui.report.ReportServices.run#Query').parameters({query:{
-                        datasetId:variable.datasetId,from,thru,filters:activeFilters.filter(pill=>!pill.datasetId || pill.datasetId===variable.datasetId),
-                        aggregations:[{id:'value',type:'terms',role:'x-axis',params:{field:variable.field,size:1000}}]
-                    }}).call()
-                    const frame = (found.frames || [])[0] || {fields:[]}
-                    const field = frame.fields.find(field=>field.name==='value')
-                    variable.options = field ? field.values : []
-                } catch (error) {
-                    ec.logger.error('Dashboard variable '+variable.name+' failed: '+String(error))
-                    variable.options = []
-                }
-            }
-            const fixed = Object.prototype.hasOwnProperty.call(fixedVariables, variable.name)
-            const supplied = fixed ? fixedVariables[variable.name] : ec.web.parameters['var-'+variable.name] ?? carriedValues[variable.name]
-            let value = supplied == null ? variable.default : supplied
-            if (value == null) value = variable.includeAll ? '$__all' : (variable.options || [])[0]
-            if (value && typeof value === 'object' && !Array.isArray(value)) value = value.value
-            const values = Array.isArray(value) ? value : (value == null || value === '' ? [] : [value])
-            // a fixed value is kept as the mount gives it (one organization, or the list of the viewer's)
-            dashboardDefinition.variableValues[variable.name] = fixed ? supplied : variable.multi ? values : values[0]
-            if (variable.field && variable.kind !== 'groupBy' && values.length && !values.includes('$__all')) {
-                activeFilters.push({datasetId:variable.datasetId,query:{field:{name:variable.field,op:'in',values}}})
-            }
-            // shown as a constant, so neither the browser nor the terminal offers it for editing
-            if (fixed) variable.kind = 'constant'
-        }
+        const view = ec.resource.script('component://tools/template/DashboardTools.js')
+        dashboardDefinition.variableValues = view.variableValues(dashboardDefinition, {from, thru, filters:JSON.parse(filtersJson || '[]'), supplied:view.carried()})
         // a render the engine refuses leaves its error as the page's message and shows no panels, not a render failure
         const rendered = (ec.service.sync().name('org.moqui.report.ReportServices.render#Dashboard').parameters({definitionId,
             variables:dashboardDefinition.variableValues,filters:JSON.parse(filtersJson || '[]'),from,thru,panelId:panelId || undefined}).call() || {}).dashboard || {}

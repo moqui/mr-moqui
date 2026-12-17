@@ -9751,7 +9751,12 @@
             // the props are undefined, not empty, where the element has none of them
             stateOnly() { return !!this.state && [this.recordEntity, this.recordId, this.title, this.selectionForm].every((prop) => prop === undefined); }
         },
-        watch: { value(newValue) { if (this.$root.setScreenContext && !this.stateOnly) this.$root.setScreenContext(this.contextKey, newValue, moqui.loadFor(this)); } },
+        watch: {
+            value(newValue) { if (this.$root.setScreenContext && !this.stateOnly) this.$root.setScreenContext(this.contextKey, newValue, moqui.loadFor(this)); },
+            state(now, before) {
+                if (moqui.assist && moqui.assist.pageStateChanged && JSON.stringify(now) !== JSON.stringify(before)) moqui.assist.pageStateChanged();
+            }
+        },
         mounted() {
             moqui.screenStates.push(this);
             if (this.$root.setScreenContext && !this.stateOnly) this.$root.setScreenContext(this.contextKey, this.value, moqui.loadFor(this));

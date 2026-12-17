@@ -19,6 +19,7 @@
 //! `dispatch` holds the Rust bodies for the `rest.xml` transitions. Widgets are slice 2.
 
 pub mod agent_tools;
+pub mod agent_words;
 pub(crate) mod aggregate;
 mod cache;
 pub(crate) mod db_form;

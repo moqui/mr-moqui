@@ -685,3 +685,58 @@ fn a_sims_rows_do_not_come_into_a_room() {
     lock(&room).refresh(vec![orders(&[99.0], "West")]).unwrap();
     assert_ne!(value(&room), before);
 }
+
+/// An agent's edit of a saved document is taken back after a save, by one room, and the document's other room follows; what
+/// was typed over it since stays.
+#[test]
+fn an_agents_edit_is_taken_back_after_a_save_in_every_room() {
+    let (_ctx, facade) = log_context();
+    let rooms = Rooms::default();
+    let west = scope_room(&rooms, "ann", "west", orders(&[10.0, 20.0], "West"));
+    let east = scope_room(&rooms, "otto", "east", orders(&[100.0], "East"));
+    let all = How {
+        all_or_none: true,
+        ..How::default()
+    };
+    let start = [
+        json!({"op": "addSheet"}),
+        json!({"op": "renameSheet", "sheet": 1, "name": "Summary"}),
+        json!({"op": "paste", "ref": "Summary!A1", "rows": [["1"], ["=SUM(Orders[amount])"]]}),
+    ];
+    let read = edit(&facade, &mut lock(&west), "ann", &start, all.clone()).unwrap().seq;
+    let how = How {
+        read_at: Some(read),
+        keeps_undo: true,
+        ..all.clone()
+    };
+    let fill = [json!({"op": "paste", "ref": "Summary!A1", "rows": [["7"], ["8"], ["9"]]})];
+    let kept = edit(&facade, &mut lock(&west), "assist:ann", &fill, how.clone())
+        .unwrap()
+        .undo
+        .unwrap();
+    save(&facade, &mut lock(&west), "ann", |_, version| Ok(version)).unwrap();
+    catch_up(&facade, &mut lock(&east)).unwrap();
+    let typed = [json!({"op": "input", "ref": "Summary!A1", "value": "5"})];
+    edit(&facade, &mut lock(&east), "otto", &typed, all.clone()).unwrap();
+
+    let left = take_back(&facade, &mut lock(&west), "assist:ann", &kept).unwrap();
+    assert_eq!(left, ["Summary!A1"]);
+    catch_up(&facade, &mut lock(&east)).unwrap();
+    for (room, total) in [(&west, "30"), (&east, "100")] {
+        let read = lock(room).ranges(&["Summary!A1:A3".to_string()]).unwrap();
+        assert_eq!(read[0]["contents"], json!([["5"], ["=SUM(Orders[amount])"], [""]]));
+        assert_eq!(read[0]["texts"][1][0], total, "over its own rows");
+    }
+    assert!(take_back(&facade, &mut lock(&west), "ann", &kept).is_err());
+
+    // rows moved since it was read: an edit by place is refused, and changes nothing
+    let moved = [json!({"op": "insertRows", "sheet": 1, "row": 1, "count": 1})];
+    let at = edit(&facade, &mut lock(&east), "otto", &moved, all.clone())
+        .unwrap()
+        .seq;
+    assert!(edit(&facade, &mut lock(&west), "assist:ann", &fill, how).is_err());
+    assert_eq!(
+        (lock(&west).seq, log::head(&facade, "doc-1").unwrap().unwrap().last_seq),
+        (at, at)
+    );
+}

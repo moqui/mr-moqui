@@ -57,6 +57,15 @@ function schedulesPath(mount) {
 // use.
 function access() {
     const mount = mountLib.state()
+    const schedules = schedulesPath(mount)
+    return Object.assign(offers(mount), {
+        canShare: mount.policy.features.share === true,
+        canSchedule: !!schedules,
+        schedulesPath: schedules
+    })
+}
+// The part of it that no screen is needed for: the accesses, the current one, and whether they author.
+function offers(mount = mountLib.state()) {
     const found = ask(CALC + ".get#CalcProfiles", {})
     const fixed = mount.policy.calcProfile
     const profiles = Array.from(found.profiles || []).filter(profile => !fixed || profile.profileId === fixed)
@@ -75,7 +84,6 @@ function access() {
               : profiles.length
                 ? profiles[0].profileId
                 : null
-    const schedules = schedulesPath(mount)
     return {
         errors: found.errors,
         userId: ec.user.userId,
@@ -83,10 +91,7 @@ function access() {
         tools,
         current,
         profiles,
-        canAuthor: found.canAuthor === true,
-        canShare: mount.policy.features.share === true,
-        canSchedule: !!schedules,
-        schedulesPath: schedules
+        canAuthor: found.canAuthor === true
     }
 }
 // Keep the access the viewer chose (a profile, or the Tools app's own) as their current one: what a dashboard panel and
@@ -180,15 +185,17 @@ const refresh = () => ask(CALC + ".refresh#CalcDocument", {profileId: profileId(
 const state = () => ask(CALC + ".get#CalcState", {profileId: profileId(), roomId: ec.context.get("roomId")})
 // Discard everyone's edits since the document was saved (an author's): the room again, as open answers it.
 const revert = () => ask(CALC + ".revert#CalcDocument", {profileId: profileId(), roomId: ec.context.get("roomId")})
-// Save the room's document; a group is named only where the mount's policy lets the viewer share.
+// Save the room's document; a group is named only where the mount's policy lets the viewer share. With no userGroupId sent
+// it is shared as it is; with an empty one, with no one.
 function save() {
-    const group = text(ec.context.get("userGroupId"))
+    const sent = ec.context.get("userGroupId"), group = text(sent)
     if (group && mountLib.state().policy.features.share !== true) return {errors: ec.l10n.localize("Sharing is not offered to you here")}
     return ask(CALC + ".save#CalcDocument", {
         profileId: profileId(),
         roomId: ec.context.get("roomId"),
         title: text(ec.context.get("title")) || null,
-        userGroupId: group || null
+        userGroupId: group || null,
+        makePrivate: sent !== null && sent !== undefined && !group
     })
 }
 const exported = () => ask(CALC + ".export#CalcDocument", {profileId: profileId(), roomId: ec.context.get("roomId")})
@@ -240,18 +247,17 @@ function addPanel() {
     if (read && (read.errors || !read.frame)) return {errors: read.errors || ec.l10n.localize("The document has no such chart")}
     const found = ask(REPORT + ".get#Definition", {definitionId: dashboardId})
     if (found.errors || !found.definition || found.definition.type !== "dashboard") return {errors: found.errors || "Choose a dashboard"}
-    const dashboard = found.definition
-    dashboard.body = dashboard.body || {}
-    dashboard.body.panels = dashboard.body.panels || {}
+    const panels = found.definition.body?.panels || {}
     let panelId = "calc-" + definitionId.replace(/[^a-zA-Z0-9_.:-]/g, "-").slice(0, 60)
-    for (let n = 2; dashboard.body.panels[panelId]; n++) panelId = panelId.replace(/(-\d+)?$/, "-" + n)
+    for (let n = 2; panels[panelId]; n++) panelId = panelId.replace(/(-\d+)?$/, "-" + n)
     const source = chart ? {definitionId, chart} : {definitionId, range}
-    dashboard.body.panels[panelId] = Object.assign(
+    const panel = Object.assign(
         {title: text(ec.context.get("panelTitle")) || (read && text(read.chartTitle)) || document.definition.title || "CalcGrid"},
         read ? CHART_PANELS[text(read.chartType)] || CHART_PANELS.column : {visualization},
         {queries: [{datasetId: "calcgrid", parameters: Object.assign(source, panelProfile ? {profileId: panelProfile} : {})}]}
     )
-    const saved = ask(REPORT + ".save#Definition", {definition: dashboard, note: chart ? "Added a CalcGrid chart" : "Added a CalcGrid range"})
+    const saved = ask(REPORT + ".change#DashboardPanels", {definitionId: dashboardId, expectedVersion: found.definition.version, changes: [{do: "add", id: panelId, panel}],
+        note: chart ? "Added a CalcGrid chart" : "Added a CalcGrid range"})
     return {errors: saved.errors, dashboardId, panelId, link: mountLib.state().links.dashboard}
 }
 // The groups the viewer may share a document with: their own.
@@ -266,4 +272,4 @@ function shareGroups() {
     }
 }
 
-;({access, choose, entities, documents, dashboards, addPanel, open, upload, cells, edit, content, refresh, revert, state, save, exported, close, remove, shareGroups, profileId})
+;({access, offers, choose, entities, documents, dashboards, addPanel, open, upload, cells, edit, content, refresh, revert, state, save, exported, close, remove, shareGroups, profileId})

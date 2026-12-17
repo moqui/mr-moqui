@@ -90,7 +90,7 @@
             landingInto: "lands on", landingCommits: "Commits", landingSigned: "the merge commit is signed as git is set up", landingUnsigned: "the merge commit is not signed", landingMessage: "Message of the merge commit",
             landingSpecs: "Specs that ran on exactly what lands", landingLive: "What goes live", landingGit: "Git runs on this machine with the merge, in", landingOthers: "Changes that are not committed stay as they are, and no spec ran with them, in",
             landingDecides: "Decides security, or what runs", landingRuns: "Runs on this machine once landed", landingRest: "Other files", landingMore: "Show the other files", landingNotWhole: "Files that are not shown whole here", landingWhole: "All of it, in", landingNotRun: "Hooks that are not run, as the merge commit is made beside the tree, in", landingOlder: "older commits are not listed", landingNoPush: "Nothing is pushed.", landingFiles: "Files",
-            toolPage: "On", toolOtherPage: "This is not the page you are on.", toolHiddenPage: "A value of its page is hidden, so it cannot be told whether it is the page you are on.", toolPreview: "What it would change, as the tool says",
+            toolPage: "On", toolOtherPage: "This is not the page you are on.", toolHiddenPage: "A value of its page is hidden, so it cannot be told whether it is the page you are on.", toolPreview: "What it would change, as the tool says", toolDetails: "Details", toolDetailsMore: "Details, more than is said above: {names}", toolAgain: "With your edit it would change more than the values you edited, so look again.",
             fromDefault: "default", fromPage: "from the page", fromReplaceable: "from the page, unless the screen sets another", fromScreen: "set by the screen",
             fromDefaultOrScreen: "default, unless the screen sets another", fromMaybeScreen: "not given; the screen may set it", fromPageOnly: "of the page, which the screen may go by",
             toolStays: "It failed after its change was made, and that stays. Look at it before you ask for it again.",
@@ -2781,11 +2781,19 @@
                 assist.contextTimer = setTimeout(() => assist.postContext(), 200);
             });
         },
-        postContext() {
+        // What the page's components show changed (the state of an m-screen-context): told while the agent works, so a tool asks of the
+        // page as it is (which rows are not saved), and never as a navigation, which would take the agent's own screen along.
+        pageStateChanged() {
+            const convo = S().convo;
+            if (!convo.conversationId || !convo.activeRunId || convo.follow.clientId !== assist.clientId) return;
+            clearTimeout(assist.stateTimer);
+            assist.stateTimer = setTimeout(() => assist.postContext(true), 500);
+        },
+        postContext(stateOnly) {
             const convo = S().convo;
             if (!convo.conversationId) return Promise.resolve(null);
             return assist.call("context", { conversationId: convo.conversationId, clientId: assist.clientId, contextVersion: convo.contextVersion,
-                state: assist.currentPageState() }, "POST").then((json) => {
+                ...(stateOnly === true ? { stateOnly: true } : {}), state: assist.currentPageState() }, "POST").then((json) => {
                 if (json.follow) assist.takeFollow(convo, json.follow);
                 return json;
             }, () => null);
@@ -4376,6 +4384,22 @@
                 const same = names(now.path) === names(page.path) && keys.every((key) => given[key] === "(hidden)" || String(now.parameters[key] === undefined ? "" : now.parameters[key]) === given[key]);
                 return !same ? this.labels.toolOtherPage : keys.some((key) => given[key] === "(hidden)") ? this.labels.toolHiddenPage : "";
             },
+            // The values in two parts: those shown, and under Details, closed, those that the tool's words say, as the server
+            // folded them. A value of a page that is not the one shown now is shown all the same.
+            changeParts() {
+                const changes = this.card.changes || [], tool = this.card.screenTool, away = !!(tool && this.elsewhere());
+                const folded = changes.filter((change) => tool && change.folded && !(away && change.origin));
+                const open = changes.filter((change) => folded.indexOf(change) < 0);
+                const parts = open.length ? [{ key: "shown", rows: open }] : [];
+                // what the words do not say whole is named on the fold
+                const more = folded.filter((change) => change.more).map((change) => change.label || change.field).join(", ");
+                return folded.length ? parts.concat({ key: "details", details: true, rows: folded, more, page: !away && !!tool.page && this.pending }) : parts;
+            },
+            // the page has a line of its own but where Details has it
+            pageOpen() {
+                const tool = this.card.screenTool;
+                return !!(tool && tool.page && this.pending) && !this.changeParts().some((part) => part.page);
+            },
             pageText() {
                 const tool = this.card.screenTool, given = tool.page.parameters || {};
                 const query = Object.keys(given).map((key) => key + "=" + given[key]).join("&");
@@ -4456,16 +4480,21 @@
                             '<div v-if="card.document.readers" class="text-caption m-muted">{{labels.toolReaders}}: {{card.document.readers}}</div>' +
                             '<div v-if="(card.document.outside || []).length" class="text-caption text-warning" data-assist-outside>{{labels.toolOutside}}: {{card.document.outside.join(", ")}}</div>' +
                             '<div v-if="card.document.unknown" class="text-caption text-warning">{{labels.toolUnknown}}</div></div>' +
-                        '<div v-if="card.screenTool && card.screenTool.page && pending" class="text-caption q-mt-xs" style="overflow-wrap:anywhere" data-assist-tool-page>{{labels.toolPage}} {{pageText()}}' +
-                            '<span v-if="elsewhere()" class="text-warning" data-assist-other-page> {{elsewhere()}}</span></div>' +
+                        '<div v-if="card.screenTool && card.screenTool.again && pending" class="text-caption text-warning q-mt-xs" data-assist-again>{{labels.toolAgain}}</div>' +
                         '<div v-if="card.screenTool && card.screenTool.preview && pending" class="text-caption q-mt-xs"><span class="m-muted">{{labels.toolPreview}}:</span>' +
                             '<div class="m-assist-pre" data-assist-tool-preview>{{card.screenTool.preview}}</div></div>' +
+                        '<div v-if="pageOpen()" class="text-caption q-mt-xs" style="overflow-wrap:anywhere" data-assist-tool-page>{{labels.toolPage}} {{pageText()}}' +
+                            '<span v-if="elsewhere()" class="text-warning q-ml-xs" data-assist-other-page> {{elsewhere()}}</span></div>' +
                         '<component v-if="renderer" :is="renderer" :card="card" :pending="pending" class="q-mt-xs" @arguments="customArgs = $event"></component>' +
-                        '<table v-else-if="(card.changes || []).length && (pending || status === \'conflict\')" class="m-assist-changes q-mt-xs"><tbody>' +
-                            '<tr v-for="change in card.changes" :key="change.field" :data-field="change.field"><td class="text-weight-medium">{{change.label || change.field}}<span v-if="change.origin" class="m-muted" :data-origin="change.origin">{{originOf(change)}}</span></td>' +
-                                '<td v-if="card.screenTool"><span class="m-assist-proposed">{{change.proposed}}</span></td>' +
-                                '<td v-else><span class="m-assist-current">{{change.current === null || change.current === undefined || change.current === \'\' ? \'—\' : change.current}}</span> → <span class="m-assist-proposed">{{change.proposed}}</span></td></tr>' +
-                        '</tbody></table>' +
+                        '<template v-else-if="pending || status === \'conflict\'">' +
+                            '<component v-for="part in changeParts()" :key="part.key" :is="part.details ? \'details\' : \'div\'" :class="part.details ? \'text-caption q-mt-xs\' : null" :data-assist-details="part.details ? \'\' : null">' +
+                                '<summary v-if="part.details" :class="part.more ? null : \'m-muted\'">{{part.more ? labels.toolDetailsMore.replace("{names}", part.more) : labels.toolDetails}}</summary>' +
+                                '<div v-if="part.page" style="overflow-wrap:anywhere" data-assist-tool-page>{{labels.toolPage}} {{pageText()}}</div>' +
+                                '<table v-if="part.rows.length" class="m-assist-changes" :class="part.details ? null : \'q-mt-xs\'"><tbody>' +
+                                    '<tr v-for="change in part.rows" :key="change.field" :data-field="change.field"><td class="text-weight-medium">{{change.label || change.field}}<span v-if="change.origin" class="m-muted" :data-origin="change.origin">{{originOf(change)}}</span></td>' +
+                                        '<td v-if="card.screenTool"><span class="m-assist-proposed">{{change.proposed}}</span></td>' +
+                                        '<td v-else><span class="m-assist-current">{{change.current === null || change.current === undefined || change.current === \'\' ? \'—\' : change.current}}</span> → <span class="m-assist-proposed">{{change.proposed}}</span></td></tr>' +
+                                '</tbody></table></component></template>' +
                         '<div v-if="status === \'conflict\'" class="text-caption text-negative q-mt-xs">{{card.targetName}} {{labels.conflict}}</div>' +
                         '<div v-if="previewRows.length" class="m-assist-preview text-caption q-mt-xs" data-assist-preview>' +
                             '<div v-for="(row, index) in previewRows" :key="index">{{row.action}} {{row.entity}} {{row.key}}: <span v-for="field in row.fields || []" :key="field.field">{{field.field}} {{field.before}} → {{field.after}}; </span></div></div>' +

@@ -505,15 +505,24 @@ Assist draws, in a sheet it writes cells. They work on the data on the server, a
 - **What holds**: the user's permission, asked as for a transition of the screen; the agent's tool policy, by the tool's
   name, and its role; and what the user turned off for agents, the tool by its name too. A tool for `view` is a read and
   runs at once in the read fence. One for `delete` is destructive, and any other is a write.
-- **A write asks**, with a card of its own kind (`targetKind` `screen-tool`). The card shows the screen and the page the call
-  works on with all its parameters, which the agent may have written itself, and says when that is not the page the user is
-  on. It shows what the tool says it would change, else Preview effects where the sim can run it, and each value and where
-  it comes from: the agent, a default, the page, or the screen. What the screen sets is known from the tool's `preview`;
-  without one the card says that the screen sets it. The page's parameters that are none of the tool's are listed too, since
-  the screen may go by them. A value shaped like a secret is hidden, and so is one under a secret's name that the tool does
-  not declare; the card then says that it cannot tell whether the page is the user's. The values the agent gave can be
+- **A write asks**, with a card of its own kind (`targetKind` `screen-tool`), in the drawer and the terminal. It says first in plain words what the tool would change (its `preview`). Then come only the things those words may not say: a
+  default, a value the screen sets, a page that is not the one the user is on with its values, a value that is hidden, and
+  the id of a document whose title is not known. What the agent gave and the page's own values are under **Details**,
+  closed; in the terminal the choice Details opens them. The server says which rows are folded (`folded`), never the tool.
+  Where the words do not have a value whole, and the tool does not say that they tell it in their own way (`tells`), the
+  fold says so (`more`): "Details, more than is said above: updates". The source of a Mermaid diagram is always such a one. Of a tool with no preview, or whose preview says nothing, is too long for the card or has a secret taken
+  out, nothing is folded.
+- **A chat room's card** says which tool and document, and how many values the call gives and how many people outside see the
+  document. It shows nothing of what is in it, as the room's members may not read it. The person who asked opens it in
+  Assist and approves it there; anyone who may decide in the room may reject it. Over a mesh it is not asked at all.
+- **Where a value comes from** is said with it: a default, the page, or the screen. What the screen sets is known from the
+  tool's `preview`; without one the card says that the screen sets it. The page's parameters that are none of the tool's are
+  listed too, since the screen may go by them. A value shaped like a secret is hidden, and so is one under a secret's name
+  that the tool does not declare; the card then says that it cannot tell whether the page is the user's. The values the agent gave can be
   edited: the edited call is checked before it is approved, may not name another document, and does not run when the
-  screen would put a value where the edit took one out.
+  screen would put a value where the edit took one out. When its preview then says more than the edit itself (who is told,
+  what the formulas come to, a value the screen sets), the card asks again with it before anything runs, and the leave for
+  the document waits for that.
 - **What runs is what was shown.** The call is checked again as it runs: when the tool, its page, a default or a value the
   screen sets is not what the card showed, nothing runs. For a tool with no `document` so is its preview, so a preview must
   say the same each time it is asked of the same data: no times and no random ids in it.
@@ -688,6 +697,84 @@ The skill `board-drawing` (basic-comms) says how to draw a process from a text. 
 `BoardDraw.spec.js` (framework), the tools by `Boards.spec.js` (basic-comms), and the measure of text against the browser's
 by `BoardTextWidths.spec.js` (framework, client).
 
+### Sheets and data grids
+
+On a [sheet](../tools/Database.md#calcgrid-and-access-profiles) (Dashboards › CalcGrid, Insights, and the calc mode of
+Tools › Data › Grid) Assist has three tools, defined in `Dashboards/CalcGrid.xml` (`tools/template/CalcTools.js`):
+
+| Tool | Does | Asks |
+| --- | --- | --- |
+| `sheet_read` | What is typed in a range and what it comes to; with no range the sheets, the top of each and the charts | no |
+| `sheet_edit` | Cells, rows and columns, styles, charts, a new sheet | once for the sheet |
+| `sheet_save` | Saves it: the formulas and charts, with everyone's edits | each time |
+
+- **The open sheet.** They work in the room the user has it open in (`roomId`, which the page's state says with the range
+  selected and how many edits are not saved), so an edit shows at once to everyone who has it open. `sheet_read` with a
+  `documentId` opens a saved one. A sheet not saved yet lives on one server: on another the tool says to save it first.
+- **An edit is whole or nothing**, and an agent's own: "Assist for Ana" in the document's log. The user's undo never takes it
+  back, nor the reverse. Cells are named by their place, so an edit gives the `seq` it read the sheet at. It is refused when
+  rows, columns or sheets moved since, or another changed a cell that it writes.
+- **The card** says what is typed, filled, styled and drawn, what is written over, and what the formulas come to: it is tried
+  on a copy that nobody sees. The card and the answer also tell each cell of any sheet that the edit makes an error, and a
+  number or a date that stays a text (`1,5`). An edit that would be refused is told before anyone is asked.
+- **What an edit may take.** It is made on the copy first, with the sheet free for the others: at most 50,000 cells, and 6
+  seconds and a gigabyte for all that the server does with it, which is to open, edit and calculate the sheet and to make
+  the form that a save stores. One that takes more is refused, and for a sheet that takes long by itself the answer says so.
+  The copy is in a process of its own (`moqui calc-try`, `apart.rs`), which the server ends then, so no formula can stop
+  the server. It adds some tens of milliseconds to a preview and to an edit. Where the server cannot start one, Assist
+  edits no sheet.
+- **Saving** keeps the group a sheet is shared with and its folder.
+- **Take back** sets back that call's cells, sizes and charts where they are now, also after a save, but for what was changed
+  since: that is named. So is a formula that names a sheet renamed since, or reads cells that moved. Cells taken out and put
+  back by an undo are followed. Rows, columns and sheets it put in or took out go back only while nothing else changed and
+  the sheet was not saved. After a discard, or for a sheet not saved yet that was closed or first saved since, it says that
+  it cannot.
+- **What a sheet may not tell.** A sheet with a data sheet whose entity has an [opted-out](#ai-opt-out) field, or one over
+  SQL, is refused whole to an agent, its panels on a dashboard too: a formula beside it may hold the value. One over a search
+  dataset is not looked at so: a DataDocument that indexes such a text gives it to a sheet as it does to `search`.
+
+On the rows of Tools › Data › Grid, for administrators (`Tools/Data/Grid.xml`, `tools/template/GridTools.js`):
+
+| Tool | Does | Asks |
+| --- | --- | --- |
+| `grid_read` | Rows of an entity, a view or a data document, filtered, sorted, by page, with the `_stamp` of each | no |
+| `grid_count` | How many there are | no |
+| `grid_save` | Rows changed, added and deleted, in one transaction | each time |
+
+- **The rights are the grid's**: the Tools app, the entities kept from generic tools, masked values. An opted-out field is in
+  no row, takes no filter or sort, and no change. There is no SQL.
+- **The card** has each row before and after, each value as it will be stored. One that does not read as its field's type is
+  refused (`1,5` is no number where a comma groups, a date is `2026-12-31`), and so are a key that is there already and two
+  changes of one row; the save reads them the same way (`grid_typed.rs`). The card names the entity rules that run with the
+  save and the rows that refer to one to be deleted, those the user may not see as "other records"
+  (`check#DataGridChanges`). A row changed since it was read is refused, and so is the approval when another
+  look at the rows says something else. What a service or a rule refuses as it runs shows only then; nothing is saved then.
+- **The user's unsaved cells** stay theirs. The grid's state names the rows that hold some, and a save of one of those is
+  refused. Where no page of theirs follows, the stamp of the row still keeps the later save from writing over the earlier.
+
+### Dashboards
+
+On a saved [dashboard](../tools/Monitoring.md#the-dashboards-app) (Dashboards, and Insights in BOSS) Assist has three tools,
+defined in `Dashboards/Dashboard.xml` (`tools/template/DashboardTools.js`):
+
+| Tool | Does | Asks |
+| --- | --- | --- |
+| `dashboard_read` | The panels with the data each shows on the user's page (its time, variables and filters), the variables and the datasets; a dataset's fields | no |
+| `dashboard_change` | Adds, copies, removes and places panels | once for the dashboard |
+| `dashboard_filter` | The address that shows it with other values of its variables or another time | no |
+
+- **A new panel** is a library panel, or a dataset with a list of records or one measure, grouped and filtered. Its query is run
+  before the user is asked, so one that the engine refuses (an amount across currencies) is told. A variable over a field that
+  the dataset does not have is left out of it, which the card says.
+- **A change is a version** of the dashboard, its owner's alone, saved for all its readers, whom the card names. The folder and
+  the group it is shared with stay. One that comes with an application is copied first. Take back leaves out a panel that
+  someone changed since, and where the panels stand when that was changed.
+- **The filter saves nothing**, as the screen's own does not: the agent opens the address on the user's page. Each viewer sees
+  the rows they may read, so what Assist reads there is what its user may.
+
+The tools are tested by `SheetTools.spec.js`, `GridTools.spec.js` and `DashboardTools.spec.js` (tools), taking back by
+`room_takeback_tests.rs` (`crates/moqui-calc`), and two tasks of the agent evaluation are in `tools/test/agent/documents.agent.js`.
+
 ## Choosing a model
 
 The agent evaluation ([Build-Test, Agent evaluation](../Build-Test.md#agent-evaluation)) runs the same tasks on each
@@ -848,14 +935,16 @@ messages before that sequence, for an earlier page).
   once and watching again), and the messages queued for the active run that it has not folded in yet ("Queued" rows).
 - **The approval card** (also the payload of `approval.requested`): `{approvalId, runId, toolCallId, classification
   (read|write|destructive|external), targetKind (screen|service|tool|file|plan|screen-tool|landing), targetName, summary, changes: [{field, label,
-  current, proposed, origin?}], record, recordRefs, status (pending|approved|executing|executed|failed|rejected|expired|conflict|
+  current, proposed, origin?, folded?}], record, recordRefs, status (pending|approved|executing|executed|failed|rejected|expired|conflict|
   handed-off), decisionChannel, feedback, expiresAt, canEdit (Edit in screen is offered), preview, result, tool,
   canPreview}`. A plan's has `plan`: `{title, summary, steps: ["…"], text, file, artifactId, next}`, `text` in Markdown,
   `file` the plan's file or null and `next` the modes it may be approved with; its `changes` are the summary and the
   steps, for a card that draws no plan. A [screen's tool](#screen-tools)'s has `screenTool`: `{tool, title, page: {path,
   parameters}, screen, preview}`, `preview` what it says it would change or null; `arguments`, what the call gives, which may be edited; the
   `origin` of a change the call does not give (`default`, `page`, `replaceable` when the screen may set another than the
-  page's, `screen`, `defaultOrScreen`, `maybeScreen`, and `pageOnly` for a parameter of the page alone); and for one of a document `document`:
+  page's, `screen`, `defaultOrScreen`, `maybeScreen`, and `pageOnly` for a parameter of the page alone), `folded` on one that a card
+  keeps under Details, but for a value of a page that is not the one shown, `more` on a folded one that the words do not say
+  whole, and `again` in `screenTool` for a call its user edited that is asked again; and for one of a document `document`:
   `{title, field, id, readers, outside: ["…"], unknown, once}`, `once` when approving it is for this call alone. A landing's has
   `landing`: `{repositories: [{label, into, head, branch, branchHead, message, signed, commitCount, olderCommits, commits: [{id, subject, author}],
   gitRuns: ["…"], notRun: ["…"], notWhole, diffCommand, others: ["…"], otherCount, fileCount}], files: [{repository, path, change, lines, mark (decides|runs|null), why,
@@ -1022,6 +1111,10 @@ The user navigated (or changed the page) while a conversation is open: `conversa
 does) the server keeps the version and syncs the page into the session, so the agent goes on from where the user went;
 from another tab nothing changes (the owner is checked and claimed under one lock). `{"conversationId", "applied",
 "follow": {"clientId", "contextVersion"}}`; the tab's own version is at least the answer's.
+
+With `stateOnly` true the user stayed and only what the page shows changed (its `state`): the server keeps that for the tools of
+the screen (`get#PageState`), and the session stays where the agent has it. The tab sends it half a second after such a change,
+while a run works.
 
 ### `POST page`
 
@@ -2653,8 +2746,9 @@ tasks, `ec.llm.summarize`/`classify`/`extract`/`startRun`, `propose#AiFieldValue
   `working`), and types "Waiting for its workers…" meanwhile. What a worker waits for the person who asked with, an approval, a question
   or a result that is theirs to send, is a card of kind `waiting` in the thread: fixed words and the task's title, and for
   that person **Open in Assist**, where its cards are. Nothing a worker asks or found is in the room, and nobody decides it there.
-- **Who decides** (answered question 12). A landing's card is only rejected in the room: the person who asked approves it in
-  Assist, which the card opens. Any human user who may post in the room decides any other approval card, through
+- **Who decides** (answered question 12). The card of a landing or of a [screen's tool](#screen-tools) is only rejected in the
+  room: the person who asked approves it in Assist, which the card opens. A write that a remote member asks for by such a
+  tool has nobody to approve it there. Any human user who may post in the room decides any other approval card, through
   the card's button: `POST /chatAssistCard` (webroot.xml) → `org.moqui.agent.AgentServices.decide#ChatCard`, taken only
   from a browser session by its cookie with the session token (`approval::Decider::from_request` with channel `chat`, so a
   header login, an agent's context and internal code are refused); an agent member, the chat or run-as user of any agent,

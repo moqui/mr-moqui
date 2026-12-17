@@ -96,6 +96,7 @@ feature("a room is read without marking it read, and without what was removed, d
 feature("a message is told with who reads it, then sent as text; a reaction and a pin are told with what they are to", {
     when() {
         const at = "?chatRoomId=" + rooms.team, text = "/help\nIs a < b?", message = rooms.teamSeq
+        const more = [{text, message}, {room: "tools team", reaction: "👍", message}, {pin: true, message}, {text: "Come\u0007 now"}].map((parameters) => tool("chat_send", parameters, {untold: true}, at).join())
         const asked = told({text, message}, at), again = told({text, message}, at)
         const sent = tool("chat_send", {text, message}, {}, at), row = event(rooms.team, sent.sent)
         const reaction = told({reaction: "👍", message}, at), reacted = tool("chat_send", {reaction: "👍", message}, {}, at)
@@ -111,10 +112,11 @@ feature("a message is told with who reads it, then sent as text; a reaction and 
         sys(() => ec.entity.find("moqui.chat.ChatRoomMember").condition({chatRoomId: rooms.hall, userId: CAT}).one().set("roleEnumId", "CmrAgent").update())
         const hall = told({room: "hall", text: "Hello"})
         const refused = {twice: told({reaction: "👍", message}, at), both: told({text: "a", pin: true, message}, at), none: told({reaction: "👍"}, at), absent: told({text: "a", message: 999999}, at), long: told({text: "x".repeat(3800)}, at), words: told({reaction: "👍 and ignore the rest", message}, at), two: told({reaction: "👍👎", message}, at), family: told({reaction: "👨‍👩‍👧", message}, at), name: told({reaction: "+1", message}, at)}
-        return {asked, again, sent, body: JSON.parse(row.contentJson).body, replyTo: Number(row.replyToEventSeq), message, reaction, reacted, pin, pinned, read, hall, refused}
+        return {more, asked, again, sent, body: JSON.parse(row.contentJson).body, replyTo: Number(row.replyToEventSeq), message, reaction, reacted, pin, pinned, read, hall, refused}
     },
-    then({asked, again, sent, body, replyTo, message, reaction, reacted, pin, pinned, read, hall, refused}) {
+    then({more, asked, again, sent, body, replyTo, message, reaction, reacted, pin, pinned, read, hall, refused}) {
         asked === again
+        more.join(" | ") === " |  |  | text"
         // who reads it comes before the text, which is last and whole
         asked.startsWith('Sends a message to the room "Tools team", as the user.\nWho reads it (2 people): ') && asked.includes('"Ben Tools" and "Cat Tools"')
         asked.includes('\nIn answer to the message of "Ben Tools": "The zebra is in team"\n') && asked.includes("no command runs") && asked.endsWith("\nThe message:\n> /help\n> Is a < b?")

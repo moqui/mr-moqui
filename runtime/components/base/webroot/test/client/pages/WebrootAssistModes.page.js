@@ -594,6 +594,43 @@ test("a screen's tool asks for its document with what it would change and who se
     assert.ok(s.convo.notes.some((note) => note.text === "One shape was moved since"));
 });
 
+test("a screen's tool says in words what it would change; what the words say is under Details, what they may not say is not", async () => {
+    const rows = [{ field: "cells", label: "cells", current: "", proposed: "[[1]]", folded: true }, { field: "roomId", label: "roomId", current: "", proposed: "r1", origin: "page", folded: true },
+        { field: "orgId", label: "orgId", current: "", proposed: "OTHER", origin: "screen" }];
+    const asked = { approvalId: "P9", runId: "R1", toolCallId: "T1", targetKind: "screen-tool", summary: "Edit the sheet: Goods", status: "pending", canPreview: false, changes: rows,
+        screenTool: { preview: "Types 1 cell", screen: "CalcGrid", page: { path: "/apps/dashboards/CalcGrid", parameters: { roomId: "r1" } } }, arguments: {}, document: { title: "Goods", readers: "Ana", outside: [] } };
+    const pageNow = assist.pageNow, plain = Object.assign({}, asked, { approvalId: "P8", toolCallId: "T2", screenTool: Object.assign({}, asked.screenTool, { preview: null }),
+        changes: rows.map((row) => Object.assign({}, row, { folded: undefined })) });
+    const shownIn = (id) => {
+        const details = card(id).querySelector("[data-assist-details]"), fields = (within) => Array.from(within.querySelectorAll("[data-field]")).map((row) => row.dataset.field);
+        const folded = details ? fields(details) : [];
+        return { closed: details ? !details.open : null, folded, open: fields(card(id)).filter((name) => folded.indexOf(name) < 0), page: card(id).querySelector("[data-assist-tool-page]").closest("[data-assist-details]") ? "details" : "open" };
+    };
+    const at = async (path) => {
+        assist.pageNow = () => ({ path, parameters: { roomId: "r1" } });
+        await open(ASSIST);
+        read("assist", { mode: "manual", steps: [step("T1", "run_tool"), step("T2", "run_tool")], approvals: [asked, plain] });
+        await settle();
+    };
+    try {
+        await at("/qapps/dashboards/CalcGrid");
+        assert.deepEqual(shownIn("P9"), { closed: true, folded: ["cells", "roomId"], open: ["orgId"], page: "details" });
+        assert.ok(card("P9").textContent.indexOf("Types 1 cell") < card("P9").textContent.indexOf("orgId"), "the words first");
+        assert.equal(card("P9").querySelector("summary").textContent, "Details");
+        assert.equal(card("P9").querySelector("[data-assist-again]"), null);
+        rows[0].more = true;
+        asked.screenTool.again = true;
+        await at("/qapps/dashboards/CalcGrid");
+        assert.equal(card("P9").querySelector("summary").textContent, "Details, more than is said above: cells");
+        assert.ok(card("P9").querySelector("[data-assist-again]"));
+        assert.deepEqual(shownIn("P8"), { closed: null, folded: [], open: ["cells", "roomId", "orgId"], page: "open" }, "with no words the arguments are open");
+        // on another page what the tool has of its own page is no longer said by the one shown
+        read("assist", { mode: "manual", steps: [], approvals: [] });
+        await at("/qapps/dashboards/Other");
+        assert.deepEqual(shownIn("P9"), { closed: true, folded: ["cells"], open: ["roomId", "orgId"], page: "open" });
+    } finally { assist.pageNow = pageNow; }
+});
+
 test("an approval's rows stay in the card, however long a name is: a file's path is above what it changes", async () => {
     const host = document.createElement("div");
     host.style.width = "376px";
@@ -614,4 +651,29 @@ test("an approval's rows stay in the card, however long a name is: a file's path
     assert.ok(boxes[1][1].top >= boxes[1][0].bottom - 1, "a long one is above them");
     app.unmount();
     host.remove();
+});
+
+test("what a component shows is told by itself while the agent works, by the tab it follows, and as no navigation", async () => {
+    await open(ASSIST);
+    const shown = Vue.reactive({ unsaved: "" });
+    const at = document.createElement("div");
+    document.body.appendChild(at);
+    const app = Vue.createApp({ data: () => ({ shown }), template: '<m-screen-context :state="{unsaved: shown.unsaved}"></m-screen-context>' });
+    app.component("m-screen-context", qvt.components["m-screen-context"]);
+    app.mount(at);
+    const told = async (unsaved) => {
+        calls = [];
+        shown.unsaved = unsaved;
+        await Vue.nextTick();
+        await new Promise((resolve) => setTimeout(resolve, 600));
+        return made("context").map((one) => [one.stateOnly, one.contextVersion]);
+    };
+    Object.assign(s.convo, { conversationId: "C1", activeRunId: null, contextVersion: 4, follow: { clientId: "tab-a", contextVersion: 4, following: true } });
+    assert.deepEqual(await told("1"), [], "no agent works: the next message says it");
+    s.convo.activeRunId = "R1";
+    assert.deepEqual(await told("2"), [[true, 4]]);
+    s.convo.follow.clientId = "tab-b";
+    assert.deepEqual(await told("3"), []);
+    app.unmount();
+    at.remove();
 });

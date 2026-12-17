@@ -216,6 +216,8 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="screenStateJson" type="text-very-long"/>
         <field name="screenToolsJson" type="text-long"><description>The pages whose tools its agent was told of, the last
             told last (path, parameters, tools): a call of a screen's tool is of the page it was offered on</description></field>
+        <field name="pageStateJson" type="text-long"><description>What its user's page showed when their tab last told (path,
+            shown: the values by name of the page's m-screen-context), for the tools of that page</description></field>
         <field name="recordEntityName" type="text-medium"/>
         <field name="recordId" type="text-medium"/>
         <!-- a worker's conversation: the manager run that started it (AS30); the user's history leaves it out -->
