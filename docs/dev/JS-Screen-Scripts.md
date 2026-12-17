@@ -73,7 +73,8 @@ For a request to a screen path (`render.rs` `render_screens`):
   are written in a warning box (an `error` node in tui, the text in csv and text) in place of its widgets.
 - A screen may keep its widgets below the box by adding its errors with `ec.message.addReportError(message, field)`: a
   validation error it adds on purpose for a value of its own request it could not read (a find field's date, BOSS's
-  `FindDates.reportInvalid`), knowing that what it shows does not depend on it. While each error held is a report error
+  `FindDates.reportInvalid`), knowing that what it shows does not depend on it. The author vouches for the screen by it: call it last, after every
+  guard and filter of the actions, since a check of `hasError()` after it would leave the rest out. While each error held is a report error
   and no service call was skipped since the render started, the box stands above the widgets, which still render, so a
   find form keeps its fields. Any other error replaces them, a validation error that `addValidationError`, a find's
   `search-form-inputs` or a service's parameters added included: after one, a `service-call` (or a script's own
