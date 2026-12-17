@@ -519,3 +519,16 @@ fn a_secrets_name_is_known() {
         assert!(!secret_name(name), "{name}");
     }
 }
+
+/// A process that is ending shuts its descriptors as one that hides them does, and only the second stops a run.
+#[test]
+fn a_process_that_is_ending_hides_nothing() {
+    let ended = crate::container_run::folder::ended;
+    assert!(ended("7 (moqui) R 1 7 7 0 -1 4194572 0 0"), "it gives back its memory");
+    assert!(ended("7 (moqui) Z 1 7 7 0 -1 4194560 0 0") && ended("7 (moqui) X 1") && ended(""));
+    assert!(!ended("7 (moqui) S 1 7 7 0 -1 4194560 0 0"));
+    assert!(
+        !ended("7 (a) Z 1 1 1 1 1 4 (b) S 1 7 7 0 -1 4194560 0"),
+        "a name may hold anything"
+    );
+}

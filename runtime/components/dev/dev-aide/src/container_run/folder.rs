@@ -322,20 +322,28 @@ mod unix {
         Size::Bytes(files.values().sum())
     }
 
-    /// The descriptors of `process` (its folder in `/proc`). One that is ending shuts them for a moment, and one that ended
-    /// and is not waited for yet has none.
+    /// Whether the process that `/proc/<pid>/stat` says this of has ended, or is ending: from when it gives back its memory,
+    /// which takes a large one a tenth of a second, its descriptors are shut to everyone, though it writes no more.
+    pub(in super::super) fn ended(stat: &str) -> bool {
+        const EXITING: u32 = 0x4;
+        // `<pid> (<name>) <state> <ppid> <pgrp> <session> <tty> <tpgid> <flags> ...`, where a name may hold anything
+        let mut fields = stat
+            .rsplit_once(')')
+            .map_or("", |(_, rest)| rest)
+            .split_ascii_whitespace();
+        let state = fields.next();
+        let flags = fields.nth(5).and_then(|flags| flags.parse::<u32>().ok());
+        matches!(state, Some("Z" | "X") | None) || flags.is_some_and(|flags| flags & EXITING != 0)
+    }
+
+    /// The descriptors of `process` (its folder in `/proc`). One that [`ended`] has none to count.
     fn descriptors(process: &Path) -> Result<std::fs::ReadDir> {
         for _ in 0..3 {
             match std::fs::read_dir(process.join("fd")) {
                 Err(err) if err.kind() == ErrorKind::PermissionDenied => {}
                 opened => return opened,
             }
-            // `<pid> (<name>) <state> ...`, where a name may hold anything
-            let stat = String::from_utf8_lossy(&std::fs::read(process.join("stat"))?).into_owned();
-            let state = stat
-                .rsplit_once(')')
-                .and_then(|(_, rest)| rest.trim_start().chars().next());
-            if matches!(state, Some('Z' | 'X') | None) {
+            if ended(&String::from_utf8_lossy(&std::fs::read(process.join("stat"))?)) {
                 return Err(ErrorKind::NotFound.into());
             }
             std::thread::sleep(Duration::from_millis(10));
