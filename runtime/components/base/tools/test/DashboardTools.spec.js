@@ -52,6 +52,23 @@ feature("panels are placed beside another, in a row and in a grid, where what st
     }
 })
 
+feature("a panel that stands in tabs or rows by itself is copied beside itself, placed and taken out", {
+    when() {
+        const on = type => ({panels: {a: {title: "A"}, b: {title: "B"}, c: {title: "C"}}, layout: {type, items: [{title: "First", panelId: "a"}, "b", {title: "More", layout: {type: "autoGrid", items: ["c"]}}]}})
+        return Object.fromEntries(["tabs", "rows"].map(type => [type, {
+            copied: change(on(type), [{do: "copy", id: "a", newId: "a2"}]).body, copiedText: change(on(type), [{do: "copy", id: "b", newId: "b2"}]).body.layout.items.length,
+            removed: change(on(type), [{do: "remove", id: "a"}, {do: "remove", id: "b"}]).body, placed: change(on(type), [{do: "place", id: "c", before: "b"}]).body.layout.items, where: places(on(type)).b}]))
+    },
+    then(r) {
+        ["tabs", "rows"].every(type => {
+            const {copied, copiedText, removed, placed, where} = r[type]
+            return JSON.stringify(copied.layout.items.slice(0, 3)) === '[{"title":"First","panelId":"a"},{"title":"First (copy)","panelId":"a2"},"b"]' && copied.panels.a2.title === "A (copy)" && copiedText === 4
+                && Object.keys(removed.panels).join() === "c" && removed.layout.items.length === 1 && removed.layout.items[0].title === "More"
+                && placed[1].panelId === "c" && placed[2] === "b" && placed[3].layout.items.length === 0 && where === "number 2"
+        })
+    }
+})
+
 feature("a dashboard's tools read what the page shows, change its panels as one version and take that back", {
     when() {
         const offered = agentTools(page)

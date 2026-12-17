@@ -22,7 +22,8 @@ const inner = item => item && typeof item === "object" && !item.panelId ? item.l
 // Each list that holds panels, in reading order: {node, section (the titles of the rows and tabs it is in), items}.
 function lists(layout, section = []) {
     const items = itemsOf(layout), within = items.filter(inner)
-    const own = !["rows", "tabs"].includes(layout.type) ? [{node: layout, section, items}] : []
+    // rows and tabs hold rows and tabs, and a panel may stand as one of them
+    const own = !["rows", "tabs"].includes(layout.type) || items.some(idOf) ? [{node: layout, section, items}] : []
     return [...own, ...within.flatMap(item => lists(inner(item), item.title ? [...section, String(item.title)] : section))]
 }
 // A panel's place: the list it is in and its position there.
@@ -166,7 +167,10 @@ function change(from, changes) {
                 const item = {...(typeof stands.items[stands.at] === "object" ? stands.items[stands.at] : {}), panelId: id}
                 item.y = Math.max(0, ...stands.items.filter(idOf).map(other => box(other).y + box(other).h))
                 stands.items.splice(stands.at + 1, 0, item)
-            } else stands.items.splice(stands.at + 1, 0, typeof stands.items[stands.at] === "string" ? id : {...stands.items[stands.at], panelId: id})
+            } else {
+                const item = stands.items[stands.at]
+                stands.items.splice(stands.at + 1, 0, typeof item === "string" ? id : {...item, panelId: id, ...(given(item.title) ? {title: `${item.title} (copy)`} : {})})
+            }
             done.push({do: "copy", id, of})
         } else if (one.do === "remove") {
             const id = panelOf(one.id, what)
