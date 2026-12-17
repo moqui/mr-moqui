@@ -442,7 +442,7 @@ fn the_library_baseline_is_sorted_with_no_repeated_entry() {
         .lines()
         .filter(|line| !line.is_empty() && !line.starts_with('#'))
         .collect();
-    assert!(lines.len() > 1000, "{} entries", lines.len());
+    // no floor on its size: the baseline only shrinks, to none when the last copy goes
     assert!(lines.windows(2).all(|pair| pair[0] < pair[1]), "sorted, each once");
     assert!(lines.iter().all(|line| line.split(' ').count() == 2), "<file> <name>");
 }
