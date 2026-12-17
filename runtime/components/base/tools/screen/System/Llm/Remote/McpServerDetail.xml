@@ -52,7 +52,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <field name="perUserAuth"><default-field title="Per User Token" tooltip="Each user calls with a token of their own"><drop-down allow-empty="true"><option key="Y"/><option key="N"/></drop-down></default-field></field>
                 <field name="allowedAgents"><default-field title="Allowed Agents" tooltip="Comma separated agent ids, * for all, empty for none"><text-line size="60"/></default-field></field>
                 <field name="allowPrivateNetwork"><default-field title="Allow Private Network" tooltip="Loopback or LAN addresses, and http"><drop-down allow-empty="true"><option key="Y"/><option key="N"/></drop-down></default-field></field>
-                <field name="timeoutSeconds"><default-field title="Timeout Seconds" tooltip="Else the conf's mcp call-timeout"><text-line size="6"/></default-field></field>
+                <field name="timeoutSeconds"><default-field title="Timeout Seconds" tooltip="Else the conf's mcp call-timeout-seconds"><text-line size="6"/></default-field></field>
                 <field name="disabled"><default-field><drop-down allow-empty="true"><option key="Y"/><option key="N"/></drop-down></default-field></field>
                 <field name="credential"><default-field title="Credential">
                     <display text="${server?.authJson ? 'set' : 'none'}"/></default-field></field>

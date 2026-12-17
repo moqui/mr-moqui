@@ -2104,6 +2104,14 @@ organization's) keeps its old rule ids and holds on every rule; reset or edit it
    DELETE FROM instance_setting WHERE setting_key IN ('instance.defaultLocale', 'instance.defaultTimeZone');
    ```
 
+   Since Big-Reviews1 4.1 (December 2026) the times MR Moqui added to the conf name their unit, with no alias:
+   `web-protection/ban@seconds` is `window-seconds` and `ban@duration` is `duration-seconds`; under `llm-facade`,
+   `endpoint@connect-timeout`, `a2a/push@timeout`, `a2a@blocking-wait`, `mcp@call-timeout`, `mcp@approval-wait` and
+   `gateway@timeout` each end in `-seconds`; and `dev-aide@git-network-timeout` is `git-network-timeout-seconds`. The
+   values carry over. A conf file or an environment name (`moqui_conf__llm_facade__mcp__approval_wait`) that still sets
+   an old name is refused at boot, naming the new one: rename it in a component's `MoquiConf.xml`, `runtime/conf` and
+   `.env`.
+
    The data model review's second batch (late December 2026) renames and moves fields of the framework's own entities
    (the retry, lease, expiry, hash and JSON names, running state moved to companion rows such as `VoiceTrunkState`,
    `MeshRadioState`, `EmailAccountSync` and `UserLoginKeyUse`, and `enabled`/`active` inverted to `disabled`). The

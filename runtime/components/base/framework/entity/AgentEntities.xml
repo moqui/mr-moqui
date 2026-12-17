@@ -1021,7 +1021,7 @@ along with this software (see the LICENSE.md file). If not, see
             each user calls with a token of their own (AgentMcpUserToken), the local agents that may call it
             (allowedAgents, comma separated, * for all; empty for none), whether its address may be a private one
             (allowPrivateNetwork), and the seconds a call may take (timeoutSeconds, else the conf's mcp
-            call-timeout).</description>
+            call-timeout-seconds).</description>
         <field name="mcpServerId" type="id" is-pk="true"/>
         <field name="serverName" type="text-medium"/>
         <field name="description" type="text-long"/>
