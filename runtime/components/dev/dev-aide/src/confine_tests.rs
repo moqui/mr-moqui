@@ -132,6 +132,28 @@ fn a_runtime_root_does_not_reach_the_denied_directories() {
     assert!(resolve(&runtime_root, &runtime, &[], "environment.md").is_ok());
 }
 
+/// The scratch runtime of a test run is in the checkout's own runtime: neither the secrets nor the logs of that, the transcripts
+/// of other agent evaluations among them, are read through the checkout's root, and the scratch runtime's own files are.
+#[test]
+fn a_test_runs_runtime_opens_nothing_of_the_checkouts() {
+    let (_scratch, root, _) = scratch("outer");
+    let root = root.canonicalize().unwrap();
+    let runtime = root.join("runtime/tmp/mt-5-a");
+    std::fs::create_dir_all(runtime.join("fixtures")).unwrap();
+    for path in [
+        "runtime/log/agent-eval/x.jsonl",
+        "runtime/.env",
+        "runtime/tmp/mt-6-b/x",
+        "runtime/db/x",
+    ] {
+        let err = resolve(&root, &runtime, &[], path).unwrap_err().to_string();
+        assert!(err.contains("does not open"), "{path}: {err}");
+    }
+    assert!(resolve(&root, &runtime, &[], "runtime/components/x.xml").is_ok());
+    let fixtures = runtime.join("fixtures");
+    assert!(resolve(&fixtures, &runtime, &[], "x.xml").is_ok());
+}
+
 /// SEC-DEV-04: the conf files are the full tier's; a root a non-admin adds is in the runtime or a root there is.
 #[test]
 fn conf_files_are_the_full_tier_s_and_a_non_admin_s_root_stays_near() {

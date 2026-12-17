@@ -108,7 +108,7 @@ A file path of a request is relative to a root and goes through `confine::resolv
 
 The loaded runtime and the loaded components are never build output, though a root's `target` may hold them (a disposable runtime under the repository's `target`, whose components have no repository of their own and so take the enclosing one as their root): a path inside one of them is measured from the deepest such directory that holds it, so its own `target` is still refused, and so is the root's other build output. The path is canonical first, so a symlink from them into build output is refused, and a base that is not a plain prefix of the path counts as build output, so the check fails closed (`confine::build_output`).
 
-The deny list (`DENIED_RUNTIME`) has those ten runtime names. `runtime/conf` is not on it; it is refused below the full tier on every resolve (`src/workspace.rs:108-117`).
+The deny list (`DENIED_RUNTIME`) has those ten runtime names. They hold for the checkout's runtime too while a test run is served from a scratch one in its `tmp` (`outer_runtime`), so an agent that is evaluated reads neither the checkout's `.env` nor the transcripts of other runs. `runtime/conf` is not on it; it is refused below the full tier on every resolve (`src/workspace.rs:108-117`).
 
 `get#File` treats a file with a NUL in its first 8 KB as binary and applies `max-edit-bytes` (2097152 in the component's conf). `save#File` refuses content over `max-edit-bytes`. `get#FileAt` (view tier) resolves the path the same way and runs `git show <rev>:<path>` after `valid_rev`.
 

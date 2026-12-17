@@ -115,17 +115,21 @@ pub fn resolve(root: &Path, runtime: &Path, components: &[&Path], relative: &str
         return Err(Error::new(format!("{relative} is a build output (target)")));
     }
     if let Some(runtime) = runtime {
-        for denied in DENIED_RUNTIME {
-            if inside(&canonical, &runtime.join(denied)) {
+        // a runtime of a test run is in the checkout's own, whose secrets and logs are no more open for that
+        let outer = outer_runtime(&runtime).filter(|_| !inside(&canonical, &runtime));
+        for runtime in std::iter::once(&runtime).chain(&outer) {
+            for denied in DENIED_RUNTIME {
+                if inside(&canonical, &runtime.join(denied)) {
+                    return Err(Error::new(format!(
+                        "{relative} is runtime/{denied}, which the dev-aide does not open"
+                    )));
+                }
+            }
+            if env_copy(&canonical, runtime) {
                 return Err(Error::new(format!(
-                    "{relative} is runtime/{denied}, which the dev-aide does not open"
+                    "{relative} is a copy of runtime/.env, which the dev-aide does not open"
                 )));
             }
-        }
-        if env_copy(&canonical, &runtime) {
-            return Err(Error::new(format!(
-                "{relative} is a copy of runtime/.env, which the dev-aide does not open"
-            )));
         }
         // the agents' worktrees are roots of their own (crate::worktree), not files of the tree that holds the runtime
         let worktrees = runtime.join(WORKTREES);
@@ -150,6 +154,14 @@ pub fn resolve(root: &Path, runtime: &Path, components: &[&Path], relative: &str
         relative: parts.join("/"),
         real,
     })
+}
+
+/// The runtime whose `tmp` holds `runtime`, for the scratch runtime of `moqui test` (`runtime/tmp/mt-<pid>-<hex>`).
+fn outer_runtime(runtime: &Path) -> Option<PathBuf> {
+    let tmp = runtime.parent()?;
+    tmp.file_name()
+        .is_some_and(|name| name == "tmp")
+        .then(|| tmp.parent().map(Path::to_path_buf))?
 }
 
 /// Whether `path` (canonical, in `root`) is build output: under the root's `target`. The loaded runtime and components

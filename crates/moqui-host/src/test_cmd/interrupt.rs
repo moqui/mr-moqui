@@ -130,13 +130,9 @@ pub(super) const KEEP_MARK: &str = ".moqui-test-keep";
 const SCRATCH_BRANCH: &str = "agent/scratch-";
 
 /// Take the git worktrees in the scratch runtime `dir` (`worktrees/`, which Dev AIDE makes there) out of the repositories they
-/// are of: with the directory alone gone, git would keep each, and its branch. A branch is deleted when its name says that the
-/// process of this runtime made it.
+/// are of: with the directory alone gone, git would keep each, and its branch. Then delete the branches of the checkout's
+/// repository whose names say that the process of this runtime made them, one killed before its worktree was there too.
 fn drop_worktrees(dir: &Path) {
-    let Ok(entries) = std::fs::read_dir(dir.join("worktrees")) else {
-        return;
-    };
-    let pid = dir.file_name().and_then(|name| name.to_str()).and_then(owner_pid);
     let git = |at: &Path, args: &[&str]| {
         let mut command = std::process::Command::new("git");
         command
@@ -148,7 +144,7 @@ fn drop_worktrees(dir: &Path) {
             .success()
             .then(|| String::from_utf8_lossy(&out.stdout).trim().to_string())
     };
-    for entry in entries.flatten() {
+    for entry in std::fs::read_dir(dir.join("worktrees")).into_iter().flatten().flatten() {
         let worktree = entry.path();
         // a worktree's own `.git` is a file; a repository of a spec's is left to the removal of the runtime
         if !worktree.join(".git").is_file() {
@@ -157,18 +153,21 @@ fn drop_worktrees(dir: &Path) {
         let Some(common) = git(&worktree, &["rev-parse", "--path-format=absolute", "--git-common-dir"]) else {
             continue;
         };
-        let common = PathBuf::from(common);
-        let branch = git(&worktree, &["symbolic-ref", "--short", "HEAD"]);
         let location = worktree.display().to_string();
-        if git(&common, &["worktree", "remove", "--force", "--force", &location]).is_none() {
-            tracing::warn!("could not remove the worktree {location} from {}", common.display());
-            continue;
+        let remove = ["worktree", "remove", "--force", "--force", &location];
+        if git(Path::new(&common), &remove).is_none() {
+            tracing::warn!("could not remove the worktree {location} from {common}");
         }
-        let made = pid.map(|pid| format!("{SCRATCH_BRANCH}{pid}-"));
-        if let Some(branch) = branch.filter(|branch| made.is_some_and(|made| branch.starts_with(&made))) {
-            if git(&common, &["branch", "-D", &branch]).is_none() {
-                tracing::warn!("could not delete the branch {branch} of {}", common.display());
-            }
+    }
+    let name = dir.file_name().and_then(|name| name.to_str());
+    let (Some(pid), Some(parent)) = (name.and_then(owner_pid), dir.parent()) else {
+        return;
+    };
+    let made = format!("refs/heads/{SCRATCH_BRANCH}{pid}-*");
+    let made = git(parent, &["for-each-ref", "--format=%(refname:short)", &made]).unwrap_or_default();
+    for branch in made.lines() {
+        if git(parent, &["branch", "-D", branch]).is_none() {
+            tracing::warn!("could not delete the branch {branch} that a killed test run made");
         }
     }
 }
@@ -511,7 +510,8 @@ mod tests {
     #[test]
     fn a_stale_runtimes_worktrees_go_from_their_repository() {
         let root = moqui_lib::private_fs::new_dir_in(&std::env::temp_dir(), "moqui-test-sweep").unwrap();
-        let (repository, parent) = (root.join("repository"), root.join("runtime/tmp"));
+        let repository = root.join("repository");
+        let parent = repository.join("runtime/tmp");
         let stale = parent.join("mt-2147483647-1");
         std::fs::create_dir_all(&repository).unwrap();
         std::fs::create_dir_all(stale.join("worktrees")).unwrap();
@@ -546,10 +546,14 @@ mod tests {
             git(&["worktree", "add", "-q", "-b", branch, &at]);
             std::fs::write(stale.join("worktrees").join(name).join("new.txt"), "x").unwrap();
         }
+        // killed before its worktree was there, and one of a process that may be at work
+        git(&["branch", "agent/scratch-2147483647-6"]);
+        git(&["branch", "agent/scratch-21474836-6"]);
         super::remove_stale(&parent, &root.join("install"));
         assert!(!stale.exists());
         assert_eq!(git(&["worktree", "list"]).lines().count(), 1);
-        assert_eq!(git(&["branch", "--format=%(refname:short)"]), "agent/100001\nmaster\n");
+        let left = git(&["branch", "--format=%(refname:short)"]);
+        assert_eq!(left, "agent/100001\nagent/scratch-21474836-6\nmaster\n");
         std::fs::remove_dir_all(root).unwrap();
     }
 
