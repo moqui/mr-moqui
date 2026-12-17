@@ -171,6 +171,124 @@ fn an_edit_that_could_not_be_saved_is_refused() {
     assert!(refused.message().contains("a document stores at most"), "{refused:?}");
 }
 
+/// The process that tries an edit: this binary again, whose test below answers as `moqui calc-try` does.
+#[cfg(unix)]
+struct Again;
+
+#[cfg(unix)]
+impl Spawn for Again {
+    fn spawn(&self, args: &[String]) -> io::Result<HelperProcess> {
+        assert_eq!(args, [MODE]);
+        let program = std::env::current_exe()?.to_string_lossy().into_owned();
+        let args = ["apart::tests::answers", "--exact", "--ignored", "--nocapture"];
+        let mut started = CommandSpawn { program }.spawn(&args.map(str::to_string))?;
+        started.stdout = Box::new(AfterMark {
+            from: io::BufReader::new(started.stdout),
+            found: false,
+        });
+        Ok(started)
+    }
+
+    fn program(&self) -> String {
+        "this again".to_string()
+    }
+}
+
+/// What a test binary writes before it runs a test is left out.
+#[cfg(unix)]
+struct AfterMark<R> {
+    from: io::BufReader<R>,
+    found: bool,
+}
+
+#[cfg(unix)]
+impl<R: Read> Read for AfterMark<R> {
+    fn read(&mut self, into: &mut [u8]) -> io::Result<usize> {
+        use std::io::BufRead;
+        while !self.found {
+            let mut line = String::new();
+            if self.from.read_line(&mut line)? == 0 {
+                return Ok(0);
+            }
+            self.found = line.ends_with("ANSWER\n");
+        }
+        self.from.read(into)
+    }
+}
+
+#[cfg(unix)]
+#[test]
+#[ignore = "run by Again"]
+fn answers() {
+    println!("ANSWER");
+    std::process::exit(serve());
+}
+
+/// A workbook with rows from the database, and an edit of it that types `formula` beside them.
+#[cfg(unix)]
+fn beside_rows(formula: &str) -> Request {
+    use crate::fill::{CellData, SheetRows};
+    let room = Room::build(Opening {
+        user_id: "ana".to_string(),
+        shared: None,
+        profile_id: None,
+        definition_id: None,
+        version: None,
+        title: "Orders".to_string(),
+        data_sheets: vec![crate::room::DataSheet {
+            name: "Orders".to_string(),
+            spec: json!({"name": "Orders"}),
+        }],
+        charts: Vec::new(),
+        base: crate::fill::new_model("Orders").unwrap(),
+        rows: vec![SheetRows {
+            name: "Orders".to_string(),
+            columns: vec!["region".to_string()],
+            rows: vec![vec![CellData::Text("West".to_string())]],
+            truncated: false,
+        }],
+    })
+    .unwrap();
+    Request {
+        copied: room.copied(),
+        editor: "assist:ana".to_string(),
+        ops: vec![
+            json!({"op": "addSheet"}),
+            json!({"op": "renameSheet", "sheet": 1, "name": "Sums"}),
+            json!({"op": "input", "ref": "Sums!A1", "value": formula}),
+        ],
+        since: Vec::new(),
+        ranges: vec!["Sums!A1".to_string()],
+    }
+}
+
+/// A save calculates the workbook with its rows emptied. A formula that is quick beside the rows and has no end without them
+/// would hold everyone then, so the process that tries the edit does not get through.
+#[cfg(unix)]
+#[test]
+fn what_a_save_would_calculate_is_tried_too() {
+    let without_rows = |formula: &str| format!("=IF(COUNTA(Orders!A2:A9)>0,1,{formula})");
+    let endless = "SUM(MAP(SEQUENCE(1000000),LAMBDA(x,SUM(SEQUENCE(1000000)*x))))";
+    let tried = |formula: &str, seconds: u64| {
+        let bounds = Bounds {
+            time: Duration::from_secs(seconds),
+            ..Bounds::default()
+        };
+        run_with(&Again, bounds, beside_rows(formula))
+    };
+    let told = tried(&without_rows("2"), 6).unwrap();
+    assert_eq!(told["ranges"][0]["texts"], json!([["1"]]));
+    let started = Instant::now();
+    assert_eq!(tried(&without_rows(endless), 3).unwrap_err().message(), TOO_MUCH);
+    assert!(started.elapsed() < Duration::from_secs(5), "{:?}", started.elapsed());
+    // the engine ends this one, as an error in its cell, so it can be saved
+    let lambda = "LET(f,LAMBDA(g,n,g(g,n+1)),f(f,0))";
+    let told = tried(&without_rows(lambda), 6).unwrap();
+    assert_eq!(told["ranges"][0]["texts"], json!([["1"]]));
+    let told = tried(&format!("={lambda}"), 6).unwrap();
+    assert_eq!(told["broken"], json!(["Sums!A1 #NUM!"]));
+}
+
 /// The other half of the next test: a process that held itself as the one that tries an edit does.
 #[cfg(target_os = "linux")]
 #[test]
@@ -209,4 +327,42 @@ fn a_process_holds_itself_to_its_bounds() {
         assert!(!told.contains("HELD"), "{told}");
     }
     assert!(started.elapsed() < Duration::from_secs(15), "{:?}", started.elapsed());
+}
+
+/// The server that asked, as the next test has it: it starts one that has no end, says which, and is gone.
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "run by a_process_ends_when_the_server_that_asked_is_gone"]
+fn asks_and_is_gone() {
+    let child = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["apart::tests::held", "--exact", "--ignored", "--nocapture"])
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    println!("PID {}", child.id());
+    std::process::exit(0);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_process_ends_when_the_server_that_asked_is_gone() {
+    let out = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["apart::tests::asks_and_is_gone", "--exact", "--ignored", "--nocapture"])
+        .output()
+        .unwrap();
+    let told = String::from_utf8_lossy(&out.stdout).into_owned();
+    let pid = told.split("PID ").nth(1).unwrap().lines().next().unwrap().to_string();
+    let runs = || {
+        let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).unwrap_or_default();
+        stat.rsplit(") ")
+            .next()
+            .is_some_and(|rest| !rest.is_empty() && !rest.starts_with('Z'))
+    };
+    assert!(runs(), "it goes on when who asked is gone");
+    let started = Instant::now();
+    while runs() {
+        assert!(started.elapsed() < Duration::from_secs(10), "{pid} still runs");
+        std::thread::sleep(Duration::from_millis(50));
+    }
 }
