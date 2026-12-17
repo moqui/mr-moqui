@@ -73,7 +73,7 @@ along with this software (see the LICENSE.md file). If not, see
         <actions><script><![CDATA[
             const boards = ec.resource.script('component://dev-aide/service/org/moqui/devaide/Boards.js')
             try {
-                const out = ec.resource.script('component://framework/service/org/moqui/resource/WikiBoardTools.js').redraw(text || null, board)
+                const out = ec.resource.script('component://framework/service/org/moqui/resource/WikiBoardTools.js').redraw(text || null, board, ['hemp', 'artifact'])
                 const problem = boards.sceneProblem(out.text)
                 if (problem) ec.message.addError(problem)
                 else ({text, words, overlaps} = out)

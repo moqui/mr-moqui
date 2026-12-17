@@ -4,12 +4,13 @@
 // of them in between it is worked out anew, so nothing is written over.
 
 const COLLAB = 'org.moqui.resource.CollabServices.'
-const {board, fileText, short, given} = ec.resource.script('component://framework/service/org/moqui/resource/WikiBoardDraw.js')
+const {denied, refused} = ec.resource.script('component://framework/service/org/moqui/Refusals.js')
+const {board, fileText, short, given, idOf} = ec.resource.script('component://framework/service/org/moqui/resource/WikiBoardDraw.js')
 const call = (name, parameters) => ec.service.sync().name(name).parameters(parameters).disableAuthz().call() || {}
 const find = (name, fields) => ec.entity.find(name).condition(fields).disableAuthz()
-const failed = () => { if (ec.message.hasError()) { const why = ec.message.errorsString; ec.message.clearErrors(); throw Error(why) } }
+const failed = () => { if (ec.message.hasError()) { const why = ec.message.errorsString; ec.message.clearErrors(); throw refused(why) } }
 const count = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`
-const named = (id, text) => text ? `"${short(text, 40)}"` : id
+const named = (id, text) => text ? `"${short(text, 40)}"` : idOf(id)
 
 // The user's leg in a live call that has the board open and lets them do more there than the wiki does: a board on a call's
 // stage is seen and drawn on by those in the call, whoever may open its page.
@@ -29,11 +30,11 @@ function legOf(wikiPageId, edit) {
     return {}
 }
 function open(wikiPageId, edit) {
-    if (!wikiPageId) throw Error('wikiPageId is required: the id of the board\'s page')
+    if (!wikiPageId) throw refused('wikiPageId is required: the id of the board\'s page')
     const leg = legOf(wikiPageId, edit)
     const read = call(COLLAB + 'get#CollabBoard', {documentKey: 'WikiPage:' + wikiPageId, ...leg})
     failed()
-    if (edit && !read.canEdit) throw Error('You may look at this board and not change it')
+    if (edit && !read.canEdit) throw denied('You may look at this board and not change it')
     return {leg, board: board(read.scene)}
 }
 // Work out a change of the board and write it; again when someone changed a part of it meanwhile.
@@ -45,7 +46,7 @@ function write(wikiPageId, work) {
         failed()
         if (!out.changedIdList?.length) return made
     }
-    throw Error('Others are changing these shapes just now: read the board and try again')
+    throw refused('Others are changing these shapes just now: read the board and try again')
 }
 
 function read({wikiPageId, frame, ids}) {
@@ -56,8 +57,8 @@ const plan = p => ({items: Array.from(p.items || []), links: Array.from(p.links 
 // Shapes of Mermaid come as {source, shapes} once the user's page turned it into them (agent-tool mermaid), else as its text.
 function drawing(p) {
     if (!given(p.mermaid)) return b => b.draw(plan(p))
-    if (!p.mermaid.shapes) throw Error('Mermaid is turned into shapes by the user\'s open page, and none did: give items and links instead')
-    if (p.items?.length || p.links?.length) throw Error('Give mermaid, or items and links, not both')
+    if (!p.mermaid.shapes) throw refused('Mermaid is turned into shapes by the user\'s open page, and none follows this conversation: give items and links instead')
+    if (p.items?.length || p.links?.length) throw refused('Give mermaid, or items and links, not both')
     return b => b.trace(p.mermaid, p.frame)
 }
 function draw(p) {
@@ -79,6 +80,11 @@ function takeBack(wikiPageId, inverse) {
 // is told before anyone is asked.
 const previewDraw = p => wordsOfDraw(p, open(p.wikiPageId, true).board)
 const previewChange = p => wordsOfChange(p, open(p.wikiPageId, true).board)
+// where the shapes of a call lead, each address once
+const linksOf = links => {
+    const all = [...new Set(links.filter(given).map(link => short(link, 120)))]
+    return all.length ? `\nWith ${all.length === 1 ? 'a link' : 'links'} to ${all.slice(0, 10).join(', ')}${all.length > 10 ? ` and ${all.length - 10} more` : ''}` : ''
+}
 function wordsOfDraw(p, b) {
     const asked = plan(p), made = drawing(p)(b)
     if (given(p.mermaid)) return `Draws a Mermaid diagram of ${count(made.shapes.length, 'shape')} and ${count(made.arrows.length, 'line')} in the new frame "${short(p.frame || 'Mermaid', 60)}".`
@@ -86,7 +92,7 @@ function wordsOfDraw(p, b) {
     const some = texts.slice(0, 12).map(text => `"${text}"`).join(', ') + (texts.length > 12 ? ` and ${texts.length - 12} more` : '')
     const parts = [...(asked.items.length ? [count(asked.items.length, 'shape') + (some ? ` (${some})` : '')] : []), ...(asked.links.length ? [count(made.arrows.length, 'arrow')] : [])]
     return `Draws ${parts.join(' and ')}${made.frame ? ` in the ${made.newFrame ? 'new ' : ''}frame "${short(p.frame, 60)}"` : ' in free room'}.`
-        + (made.overlaps.length ? `\n${made.overlaps.join('\n')}` : '')
+        + linksOf(asked.items.map(item => item.link)) + (made.overlaps.length ? `\n${made.overlaps.join('\n')}` : '')
 }
 function wordsOfChange(p, b) {
     const changes = Array.from(p.changes || [])
@@ -100,16 +106,16 @@ function wordsOfChange(p, b) {
     })
     const made = b.change(changes)
     if (made.alsoDeleted.length) lines.push(`Deletes ${count(made.alsoDeleted.length, 'more part')} that hung on those`)
-    return lines.slice(0, 40).join('\n') + (lines.length > 40 ? `\nand ${lines.length - 40} more` : '')
+    return [...lines.slice(0, 40), ...(lines.length > 40 ? [`and ${lines.length - 40} more`] : []), ...made.overlaps].join('\n')
 }
 
 // A board kept as a file (Dev AIDE's): its text after a call's shapes or changes, made by the same rules, and what that does in
 // words. `text` is null for a board that is not there yet.
-function redraw(text, p) {
+function redraw(text, p, schemes) {
     const scene = text ? JSON.parse(text) : {type: 'excalidraw', elements: []}
     const changing = p.changes && p.changes.length
-    const words = changing ? wordsOfChange(p, board(scene)) : wordsOfDraw(p, board(scene))
-    const made = changing ? board(scene).change(Array.from(p.changes)) : drawing(p)(board(scene))
+    const words = changing ? wordsOfChange(p, board(scene, schemes)) : wordsOfDraw(p, board(scene, schemes))
+    const made = changing ? board(scene, schemes).change(Array.from(p.changes)) : drawing(p)(board(scene, schemes))
     return {text: fileText(scene, made.elements), words, overlaps: made.overlaps}
 }
 // A board's text in words, as board_read tells it.
@@ -126,11 +132,14 @@ function create({wikiSpaceId, pageName}) {
 // Who sees a wiki page, for the card of an agent's tool that changes it (AgentServices.get#DocumentReaders).
 function readers(wikiPageId) {
     const page = find('moqui.resource.wiki.WikiPage', {wikiPageId}).one()
-    const may = page && (call('org.moqui.resource.WikiServices.get#WikiPageAccess', {wikiPageId}).canView || legOf(wikiPageId).callLegId)
+    const sees = page && call('org.moqui.resource.WikiServices.get#WikiPageAccess', {wikiPageId}).canView
+    const may = sees || page && legOf(wikiPageId).callLegId
     ec.message.clearErrors()
     if (!may) { ec.message.addError(ec.l10n.localize('Page not found')); return {} }
     const space = find('moqui.resource.wiki.WikiSpace', {wikiSpaceId: page.wikiSpaceId}).one()
     const title = String(page.pagePath || '').split('/').pop() || space?.description || page.wikiSpaceId
+    // one whom only a call lets see it is told no more than that: who is in its space or its room is not theirs to know
+    if (!sees) return {title, readers: 'those in the call that shows it', outsideList: []}
     const people = ids => {
         const others = [...new Set(ids)].filter(id => id !== ec.user.userId)
         const names = others.slice(0, 5).map(id => { const user = find('moqui.security.UserAccount', {userId: id}).one(); return user?.userFullName || user?.username || id })

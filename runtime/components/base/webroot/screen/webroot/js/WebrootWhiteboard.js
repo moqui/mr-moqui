@@ -86,7 +86,9 @@
     board.shownNow = (elements, state) => {
         const live = elements.filter(e => !e.isDeleted), picked = new Set();
         for (const e of live) if (state.selectedElementIds && state.selectedElementIds[e.id]) picked.add(e.containerId || e.id);
-        const ids = [...picked], zoom = (state.zoom && state.zoom.value) || 1;
+        // an id is a text of anyone's who drew: one of no plain form is told in quotes, cut, as the server tells it
+        const told = id => /^[A-Za-z0-9_-]{1,40}$/.test(id) ? id : JSON.stringify(id.replace(/\s+/g, " ").trim().slice(0, 40));
+        const ids = [...picked].map(told), zoom = (state.zoom && state.zoom.value) || 1;
         const left = -state.scrollX, top = -state.scrollY, right = left + state.width / zoom, bottom = top + state.height / zoom;
         let frame = null, most = 0;
         for (const e of live) if (e.type === "frame") {
@@ -94,7 +96,7 @@
             if (area > most) { most = area; frame = e; }
         }
         return {...(ids.length ? {selectedShapes: ids.slice(0, 8).join(", ") + (ids.length > 8 ? " and " + (ids.length - 8) + " more" : "")} : {}),
-            ...(frame ? {frameInView: frame.id + (frame.name ? " (" + String(frame.name).slice(0, 60) + ")" : "")} : {})};
+            ...(frame ? {frameInView: told(frame.id) + (frame.name ? " " + JSON.stringify(String(frame.name).replace(/\s+/g, " ").slice(0, 60)) : "")} : {})};
     };
     /** The shapes a Mermaid source comes to, as the converter's element skeletons; one it can only draw as a picture is refused. */
     board.shapesOf = async source => {

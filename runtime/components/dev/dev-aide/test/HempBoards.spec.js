@@ -307,6 +307,7 @@ feature("what an agent draws on a board file is made by the server, beside what 
         scene.elements.every(e => e.version >= 1) && scene.elements.slice(2).every(e => e.index)
         const changed = make({text: drawn.text, board: {changes: [{id: "ship", delete: true}]}})
         changed.words.startsWith('Deletes the rectangle "Ship"') && !changed.text.includes("pack-to-ship")
+        make({text: drawn.text, board: {changes: [{id: "ship", x: 0, y: 40}]}}).words.includes("overlaps")
         make({text: "", board: {items: [{text: "First"}]}}).text.includes('"First"')
         make({text: SCENE, board: {items: [{text: "x", link: "javascript:alert(1)"}]}}).error.includes("A board's link is to")
         make({text: SCENE, board: {items: [{shape: "iframe"}]}}).error.includes("iframe is no shape")

@@ -578,15 +578,17 @@ On a [whiteboard](../tools/Comms.md#whiteboards) (Boards › Board) Assist has f
   A version's note names Assist for the user.
 - **The model gives a simple form**, words and links, never Excalidraw's JSON. The server makes whole elements, sized by the
   widths of the board's fonts (`org/moqui/resource/WikiBoardDraw.js`). Shapes without a place are laid out along their links as
-  a flow: in layers, with few crossings, room for the words on the arrows, and a way around for a step that goes back. The
-  answer names what stands on something else.
+  a flow: in layers, with few crossings, each arrow's words in a place of their own, and a way around for a step that goes
+  back. What is drawn later keeps off the lines that are there. The answer names (`overlaps`) what stands on something else,
+  words under a line and lines that run on each other. A locked shape is never changed, also not with its frame.
 - **Mermaid**, for other kinds of diagram (a sequence, classes, a Gantt chart), is laid out only in a browser. `board_draw`
   with `mermaid` first asks the tab that follows for the shapes (`page.request` with action `mermaid`, as the
   [`page` tool](#the-users-page) asks), and the server checks them and puts them in a frame that keeps the source, for
-  **Edit as Mermaid**. With no tab that answers the tool says to give items and links.
+  **Edit as Mermaid**. When none come the agent is told why (the source does not read, the diagram is too large, no answer in
+  time) and the user is not asked. With no tab the tool says to give items and links.
 - **Access** is the page's (`get#WikiPageAccess`). In a call that shows the board a member may also do there what the call
   lets them. The card says who sees it (`WikiServices.get#WikiPageReaders`): those the space or the page lets in, or the
-  members of the chat room. A link in a shape must be one a click may open.
+  members of the chat room. One whom only the call lets see the board is told no names of those. A link in a shape must be one a click may open.
 - **Take back** leaves out a shape that someone changed since, with its words, and one that someone tied an arrow of theirs
   to.
 

@@ -116,6 +116,16 @@ feature("the owner opens a recurring board after early arrivals and revocation e
             } catch (e) { return String(e.message) } finally { ec.user.internalLoginUser("john.doe") }
         }
         const toolInCall = asMember()
+        // the card of one whom only the call lets see the board names nobody of its space
+        const page = find("moqui.resource.wiki.WikiSpaceUser", {wikiSpaceId, userId:reader}).one()
+        const space = find("moqui.resource.wiki.WikiSpace", {wikiSpaceId}).one()
+        const readersAs = user => { ec.user.internalLoginUser(user); const out = service(wiki + "get#WikiPageReaders", {documentId:wikiPageId}); ec.user.internalLoginUser("john.doe"); return out.readers }
+        const readersBefore = readersAs("board.early.reader")
+        ec.artifactExecution.disableAuthz()
+        page.set("allowView", "N"); page.update(); space.set("restrictView", "Y"); space.update()
+        const readersInCall = readersAs("board.early.reader")
+        page.set("allowView", "Y"); page.update(); space.set("restrictView", null); space.update()
+        ec.artifactExecution.enableAuthz()
         const bound = service(calls + "bind#Connection", {callSessionId, callLegId:opened.callLegId})
         service("org.moqui.call.StageServices.change#CallStage", {callSessionId, callLegId:opened.callLegId,
             generation:bound.generation, action:"take", kind:"screen"})
@@ -132,12 +142,13 @@ feature("the owner opens a recurring board after early arrivals and revocation e
         const history = () => find("moqui.resource.wiki.WikiPageHistory", {wikiPageId}).count()
         const revisions = history()
         service(calls + "end#Call", {callSessionId})
-        return {toolInCall, toolAfter:asMember(), afterGuest, afterMember, member, rights, opened, reopened, wikiPageId, uploaded, read, before, restored, revoked,
+        return {readersBefore, readersInCall, toolInCall, toolAfter:asMember(), afterGuest, afterMember, member, rights, opened, reopened, wikiPageId, uploaded, read, before, restored, revoked,
             refusedRead, refusedWrite, reissued, rows:boardRows(), clean:history() === revisions}
     },
     then(r) {
         r.afterGuest === 0 && r.afterMember === 0 && !!r.member.callLegId
         r.rights.canView && !r.rights.canUpdate
+        r.readersBefore.startsWith("every user") && r.readersInCall === "those in the call that shows it"
         r.toolInCall.startsWith("Draws 1 shape") && r.toolAfter.includes("not change it")
         r.opened.call.stage.wikiPageId === r.wikiPageId && r.rows === 1
         r.reopened.call.stage.kind === "screen" && r.reopened.call.stage.callLegId === r.opened.callLegId

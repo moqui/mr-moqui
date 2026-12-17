@@ -171,6 +171,7 @@ feature("a board's tools draw on it, tell it in words and take a call back, unde
         const flow = {frame: "Returns", items: [{id: "ask", text: "Customer asks"}, {id: "ok", shape: "diamond", text: "In time?"}], links: [{from: "ask", to: "ok"}]}
         const offered = agentTools(page)
         const preview = agentTool(page, "board_draw", flow, {preview: true})
+        const linked = agentTool(page, "board_draw", {items: [{text: "Help", link: "https://example.com/help"}]}, {preview: true})
         const before = agentTool(page, "board_read", {})
         const drawn = agentTool(page, "board_draw", flow, {inverse: true})
         const changed = agentTool(page, "board_change", {changes: [{id: "ok", delete: true}, {id: "ask", text: "They ask"}]}, {inverse: true})
@@ -186,17 +187,18 @@ feature("a board's tools draw on it, tell it in words and take a call back, unde
         const other = boardCall("org.moqui.resource.CollabServices.get#CollabBoard", {documentKey: "WikiPage:" + wikiPageId}).error
         const otherReaders = boardCall("org.moqui.resource.WikiServices.get#WikiPageReaders", {documentId: wikiPageId}).error
         ec.user.internalLoginUser("john.doe")
-        return {offered, preview, before, drawn, changed, after, back, again, bad, told, made, other, otherReaders}
+        return {offered, preview, linked, before, drawn, changed, after, back, again, bad, told, made, other, otherReaders}
     },
     then(r) {
         r.offered.tools.map(t => t.name).join() === "board_read,board_draw,board_change,board_create" && r.offered.size <= 4000
         r.preview === 'Draws 2 shapes ("Customer asks", "In time?") and 1 arrow in the new frame "Returns".'
+        r.linked.endsWith("\nWith a link to https://example.com/help")
         r.before === "The board is empty."
         r.drawn.value.shapes.join() === "ask,ok" && r.drawn.value.frame === "returns" && !r.drawn.value.overlaps
         r.changed.value.alsoDeleted.join() === "ask-to-ok"
         r.after.includes('ask rectangle "They ask"') && !r.after.includes("diamond")
         r.back.undone > 0 && r.again.includes('"Customer asks"') && r.again.includes("ask-to-ok arrow: ask -> ok")
-        r.bad[0].includes("is not one a board may have") && r.bad[1].includes('no "gone" on the board') && r.bad[2].includes("give items and links instead")
+        r.bad[0].includes("is no link a board may have") && r.bad[1].includes('no "gone" on the board') && r.bad[2].includes("give items and links instead")
         r.told.title === "Tool sketch" && r.told.readers.startsWith("only you") && !r.told.outsideList?.length
         r.made.screen.endsWith("/Boards/Board?wikiPageId=" + r.made.wikiPageId)
         r.other.includes("board not found") && r.otherReaders.includes("Page not found")

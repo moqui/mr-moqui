@@ -18,7 +18,15 @@ function fontOf(family) {
     }
     return tables.get(Number(family)) || tables.get(HAND) || {runs: [], lineHeight: 1.25}
 }
+const known = new Map()
 function charWidth(font, code) {
+    let widths = known.get(font)
+    if (!widths) known.set(font, widths = new Map())
+    let width = widths.get(code)
+    if (width === undefined) widths.set(code, width = findWidth(font, code))
+    return width
+}
+function findWidth(font, code) {
     let low = 0, high = font.runs.length - 1
     while (low <= high) {
         const middle = (low + high) >> 1, [first, widths] = font.runs[middle]
@@ -43,26 +51,27 @@ function measure(text, size, family) {
     const lines = String(text).split('\n')
     return {width: Math.max(...lines.map(line => lineWidth(line, size, family))), height: lines.length * size * lineHeightOf(family)}
 }
-// Lines of at most `width`, broken at spaces, and within a word that is longer alone.
+// Lines of at most `width`, broken at spaces, and within a word that is longer alone. The widths are added up as it goes, so
+// a long text takes a time of its length.
 function wrap(text, width, size, family) {
-    const fits = line => lineWidth(line, size, family) <= width
+    const font = fontOf(family), most = width * 1000 / size, space = charWidth(font, 32)
+    const wide = line => { let sum = 0; for (const char of line) sum += charWidth(font, char.codePointAt(0)); return sum }
     return String(text).split('\n').flatMap(paragraph => {
-        if (fits(paragraph)) return [paragraph]
+        if (wide(paragraph) <= most) return [paragraph]
         const lines = []
-        let line = ''
-        for (let word of paragraph.split(/\s+/).filter(Boolean)) {
-            if (line && fits(line + ' ' + word)) { line += ' ' + word; continue }
+        let line = '', used = 0
+        for (const word of paragraph.split(/\s+/).filter(Boolean)) {
+            const size = wide(word)
+            if (line && used + space + size <= most) { line += ' ' + word; used += space + size; continue }
             if (line) lines.push(line)
-            line = ''
-            while (!fits(word)) {
-                const chars = Array.from(word)
-                let count = chars.length - 1
-                while (count > 1 && !fits(chars.slice(0, count).join(''))) count--
-                if (count < 1) break
-                lines.push(chars.slice(0, count).join(''))
-                word = chars.slice(count).join('')
+            line = word; used = size
+            if (size <= most) continue
+            line = ''; used = 0
+            for (const char of word) {
+                const more = charWidth(font, char.codePointAt(0))
+                if (line && used + more > most) { lines.push(line); line = ''; used = 0 }
+                line += char; used += more
             }
-            line = word
         }
         return line ? lines.concat(line) : lines
     }).join('\n')
@@ -87,24 +96,31 @@ const TEXT_WIDTH = 200, MIN_WIDTH = 130, MIN_HEIGHT = 60
 const GAP = 40, MARGIN = 40, LAYER_GAP = 80, TRACK = 18
 // from a shape's edge to the end of an arrow at it, Excalidraw's own distance
 const BINDING_GAP = 5
+// the heads of an arrow the editor draws
+const HEADS = ['arrow', 'bar', 'dot', 'circle', 'circle_outline', 'triangle', 'triangle_outline', 'diamond', 'diamond_outline', 'crowfoot_one', 'crowfoot_many', 'crowfoot_one_or_many']
+const CROWD = 120
 const MAX_ITEMS = 200, MAX_TEXT = 2000
-const refuse = message => { throw Error(message) }
+const refuse = message => { throw ec.resource.script('component://framework/service/org/moqui/Refusals.js').refused(message) }
 const isShape = e => ['rectangle', 'ellipse', 'diamond', 'image', 'text'].includes(e.type) && !e.containerId
 const isLine = e => e.type === 'arrow' || e.type === 'line'
 const plain = text => String(text ?? '').replace(/\s+/g, ' ').trim()
+// An id as it is told to a model: one of a plain form as it is, any other in quotes, as a text that someone wrote.
+const PLAIN_ID = /^[A-Za-z0-9_-]{1,40}$/
+const idOf = id => PLAIN_ID.test(id) ? id : JSON.stringify(short(id, 40))
 const short = (text, max = 60) => { const line = plain(text); return line.length > max ? line.slice(0, max - 1) + '…' : line }
 const round = value => Math.round(Number(value) * 100) / 100
 const given = value => value !== null && value !== undefined && value !== ''
+const shapeOf = name => { const key = String(name || 'rectangle').toLowerCase(); return Object.hasOwn(SHAPES, key) ? SHAPES[key] : null }
 function number(value, name) {
     const n = Number(value)
     if (!Number.isFinite(n) || Math.abs(n) > 1e6) refuse(`${name} is a number within a million of 0`)
     return n
 }
 function colorOf(name) {
-    const color = COLORS[String(name).toLowerCase()]
-    if (color) return color
+    const key = String(name).toLowerCase()
+    if (Object.hasOwn(COLORS, key)) return COLORS[key]
     if (/^#[0-9a-f]{6}$/i.test(name)) return [INK, String(name)]
-    return refuse(`${name} is no color here: ${Object.keys(COLORS).join(', ')}, or #rrggbb for the fill`)
+    return refuse(`${short(name)} is no color here: ${Object.keys(COLORS).join(', ')}, or #rrggbb for the fill`)
 }
 const words = text => {
     const value = String(text ?? '').replace(/\r\n?/g, '\n').replace(/<br\s*\/?>/gi, '\n').trim()
@@ -182,29 +198,48 @@ function edge(shape, [tx, ty], gap = BINDING_GAP) {
     const at = part + gap / far
     return [cx + dx * at, cy + dy * at]
 }
-// The middle of a side of a shape, the gap past its edge, and the way out of it there.
+// A place on a side of a shape, `off` the middle of it, the gap past its edge, and the way out of it there.
 const SIDES = [[1, 0], [-1, 0], [0, 1], [0, -1]]
-const port = (e, [dx, dy]) => [e.x + e.width / 2 + dx * (e.width / 2 + BINDING_GAP), e.y + e.height / 2 + dy * (e.height / 2 + BINDING_GAP)]
+const port = (e, [dx, dy], off = 0) => {
+    const [cx, cy] = center(e), depth = dx ? e.width / 2 : e.height / 2, half = dx ? e.height / 2 : e.width / 2
+    const out = depth - rim(e.type || e.shape, off / half, depth) + BINDING_GAP
+    return dx ? [cx + dx * out, cy + off] : [cx + off, cy + dy * out]
+}
+// How far the edge of a shape of that type lies inside its box, at `part` of the way from the middle of a side to its end.
+const rim = (type, part, depth) => type === 'diamond' ? depth * Math.min(1, Math.abs(part)) : type === 'ellipse' ? depth * (1 - Math.sqrt(Math.max(0, 1 - part * part))) : 0
 const lengthOf = points => points.reduce((sum, p, i) => i ? sum + Math.abs(p[0] - points[i - 1][0]) + Math.abs(p[1] - points[i - 1][1]) : 0, 0)
-// The shortest route of right angles between two shapes, from the middle of a side to the middle of one, that `blocked`
-// lets through and that leaves and comes to each shape from outside; null when there is none.
-function elbow(from, to, blocked = () => false) {
+// A path without the points on its way that turn nothing.
+const corners = points => points.filter((p, i) => !i || i === points.length - 1 ||
+    ![0, 1].some(k => Math.abs(p[k] - points[i - 1][k]) < 0.5 && Math.abs(p[k] - points[i + 1][k]) < 0.5))
+// The best route of right angles between two shapes, from a side to a side: short, with few corners, out of and into them
+// from outside, and with the least `worth` of what it meets on its way; null when there is none. Infinity bars a path.
+function elbow(from, to, worth = () => 0) {
     let best = null, least = Infinity
-    const ends = [box(from), box(to)]
+    const ends = [box(from), box(to)], offs = half => [0, half * 0.45, -half * 0.45]
+    const consider = (a, b, out, into, path) => {
+        // with room for the arrow's head
+        const [p, q] = [path[1], path.at(-2)]
+        if ((p[0] - a[0]) * out[0] + (p[1] - a[1]) * out[1] < 20 || (q[0] - b[0]) * into[0] + (q[1] - b[1]) * into[1] < 20) return
+        const cost = lengthOf(path) + path.length * 25
+        if (cost >= least || path.some((p, i) => i && ends.some(e => crosses(path[i - 1], p, e)))) return
+        const whole = cost + worth(path, least - cost)
+        if (whole < least) { least = whole; best = path }
+    }
     for (const out of SIDES) for (const into of SIDES) {
-        const a = port(from, out), b = port(to, into), upright = out[0] ? 0 : 1, paths = []
-        if (!!out[0] === !!into[0]) {
-            const [near, far] = [Math.min(a[upright], b[upright]), Math.max(a[upright], b[upright])]
-            if (Math.abs(a[1 - upright] - b[1 - upright]) < 1) paths.push([a, b])
-            else for (const m of [(near + far) / 2, near - 30, far + 30, ...Array.from({length: 9}, (_, i) => near + (far - near) * (i + 1) / 10)])
-                paths.push(upright ? [a, [a[0], m], [b[0], m], b] : [a, [m, a[1]], [m, b[1]], b])
-        } else paths.push([a, upright ? [a[0], b[1]] : [b[0], a[1]], b])
-        for (const path of paths) {
-            // out of the first shape and into the second, with room for the arrow's head
-            const [p, q] = [path[1], path.at(-2)]
-            if ((p[0] - a[0]) * out[0] + (p[1] - a[1]) * out[1] < 15 || (q[0] - b[0]) * into[0] + (q[1] - b[1]) * into[1] < 15) continue
-            const worth = lengthOf(path) + path.length * 20
-            if (worth < least && !path.some((p, i) => i && ends.some(e => crosses(path[i - 1], p, e))) && !blocked(path)) { least = worth; best = path }
+        const upright = out[0] ? 0 : 1, facing = !!out[0] === !!into[0], [c, d] = [center(from), center(to)]
+        const [h, k] = [out[0] ? from.height / 2 : from.width / 2, into[0] ? to.height / 2 : to.width / 2]
+        if (facing) for (const off of offs(Math.min(h, k))) {
+            // a straight line where the two sides face each other
+            const at = d[1 - upright] + off
+            if (Math.abs(at - c[1 - upright]) < h * 0.8) { const [a, b] = [port(from, out, at - c[1 - upright]), port(to, into, off)]; consider(a, b, out, into, [a, b]) }
+        }
+        for (const [i, o1] of offs(h).entries()) for (const [j, o2] of offs(k).entries()) {
+            const a = port(from, out, o1), b = port(to, into, o2), off = i || j ? 12 : 0
+            if (facing) {
+                const [near, far] = [Math.min(a[upright], b[upright]), Math.max(a[upright], b[upright])]
+                for (const m of [(near + far) / 2, near - 30, far + 30, ...Array.from({length: off ? 3 : 9}, (_, i) => near + (far - near) * (i + 1) / (off ? 4 : 10))])
+                    consider(a, b, out, into, upright ? [a, [a[0], m], [b[0], m], b] : [a, [m, a[1]], [m, b[1]], b])
+            } else consider(a, b, out, into, [a, upright ? [a[0], b[1]] : [b[0], a[1]], b])
         }
     }
     return best
@@ -212,21 +247,56 @@ function elbow(from, to, blocked = () => false) {
 // The route of an arrow of right angles after a shape at an end of it moved from `was`: its ends go along, its other
 // corners stay. Null when that is no route any more.
 function bend(points, from, to, was) {
-    const path = points.map(p => [...p]), n = path.length
+    const path = corners(points).map(p => [...p]), n = path.length
     if (n < 4) return null
     for (const [shape, at, next] of [[from, 0, 1], [to, n - 1, n - 2]]) {
         const old = shape && was.get(shape.id)
         if (!old) continue
-        const upright = Math.abs(path[at][0] - path[next][0]) < 1 ? 0 : 1, end = path[at]
-        const share = [(end[0] - old.x) / old.width, (end[1] - old.y) / old.height]
-        const side = [0, 1].map(k => share[k] >= 1 ? 1 : share[k] <= 0 ? -1 : 0)
-        const moved = [0, 1].map(k => { const [start, size] = k ? [shape.y, shape.height] : [shape.x, shape.width]; return side[k] ? start + (side[k] > 0 ? size : 0) + side[k] * BINDING_GAP : start + size * share[k] })
-        const way = Math.sign(path[next][1 - upright] - end[1 - upright])
+        const upright = Math.abs(path[at][0] - path[next][0]) < 1 ? 0 : 1, end = path[at], way = Math.sign(path[next][1 - upright] - end[1 - upright])
+        const [w, h] = upright ? [old.height, shape.height] : [old.width, shape.width], part = ((end[upright] - center(old)[upright]) / (w / 2)) || 0
+        const side = upright ? [way, 0] : [0, way]
+        const moved = port(shape, side, part * h / 2)
         path[at] = moved
         path[next][upright] = moved[upright]
         if (Math.sign(path[next][1 - upright] - moved[1 - upright]) !== way || Math.abs(path[next][1 - upright] - moved[1 - upright]) < 10) return null
     }
     return path
+}
+// `path` with points added on its way, so that its middle point is `at`, which lies on it: there the editor draws the words.
+function centredOn(path, at) {
+    const on = path.findIndex((p, i) => i && [0, 1].every(k => at[k] > Math.min(p[k], path[i - 1][k]) - 0.6 && at[k] < Math.max(p[k], path[i - 1][k]) + 0.6))
+    if (on < 1) return path
+    const parts = [path.slice(0, on), path.slice(on)]
+    while (parts[0].length !== parts[1].length) {
+        // another point in the longest stretch of the side that has fewer
+        const few = parts[0].length < parts[1].length ? 0 : 1, line = few ? [at, ...parts[1]] : [...parts[0], at]
+        const size = i => lengthOf([line[i - 1], line[i]])
+        let long = 1
+        for (let i = 2; i < line.length; i++) if (size(i) > size(long)) long = i
+        line.splice(long, 0, [0, 1].map(k => (line[long - 1][k] + line[long][k]) / 2))
+        parts[few] = few ? line.slice(1) : line.slice(0, -1)
+    }
+    return [...parts[0], at, ...parts[1]]
+}
+// The place on a route for words of that size: in the middle of it, or the nearest place where `meets` counts the least.
+function placeOn(path, size, meets) {
+    const whole = lengthOf(path)
+    let best = null, least = Infinity, past = 0
+    for (let i = 1; i < path.length; i++) {
+        const [p, q] = [path[i - 1], path[i]], far = lengthOf([p, q]), level = Math.abs(p[1] - q[1]) < 1, half = (level ? size.width : size.height) / 2
+        // clear of the corners, and of the arrow's head
+        const [low, high] = [half + 8, far - half - (i === path.length - 1 ? 32 : 8)]
+        const spots = low > high ? [far / 2] : Array.from({length: Math.min(24, Math.floor((high - low) / 15) + 1)}, (_, n, steps = Math.min(24, Math.floor((high - low) / 15) + 1)) => steps === 1 ? (low + high) / 2 : low + (high - low) * n / (steps - 1)).concat(far / 2)
+        for (const spot of spots) {
+            const at = [0, 1].map(k => p[k] + (q[k] - p[k]) * spot / (far || 1))
+            const cost = Math.abs(past + spot - whole / 2) + (low > high ? 300 : spot < low || spot > high ? 100 : 0)
+            if (cost >= least) continue
+            const all = cost + 1000 * meets({left: at[0] - size.width / 2, top: at[1] - size.height / 2, right: at[0] + size.width / 2, bottom: at[1] + size.height / 2})
+            if (all < least) { least = all; best = at }
+        }
+        past += far
+    }
+    return best
 }
 function setPoints(arrow, points) {
     const [x, y] = points[0], at = points.map(p => [round(p[0] - x), round(p[1] - y)])
@@ -252,9 +322,9 @@ function binding(shape, point, elbowed) {
 }
 const ANGLED = {fixedSegments: null, startIsSpecial: null, endIsSpecial: null}
 const endsOf = arrow => arrow.points.map(p => [arrow.x + p[0], arrow.y + p[1]])
-// Draw a bound arrow between its shapes: of right angles where it was, else straight, unless that runs over a shape and a
-// route of right angles does not. `was` has the places of what moved, before.
-function reroute(arrow, from, to, blocked, was = new Map()) {
+// Draw a bound arrow between its shapes: of right angles where it was, else straight, unless that meets something on its way
+// and a route of right angles meets less. `worth` weighs what a path meets, `was` has the places of what moved, before.
+function reroute(arrow, from, to, worth, was = new Map()) {
     const ends = endsOf(arrow)
     // a line with more corners keeps those between its ends
     const inner = arrow.elbowed ? [] : ends.slice(1, -1)
@@ -264,8 +334,11 @@ function reroute(arrow, from, to, blocked, was = new Map()) {
     let points = null
     if (arrow.elbowed && from && to) {
         points = bend(ends, from, to, was)
-        if (!points || blocked(points)) points = elbow(from, to, blocked) || points
-    } else if (from && to && !inner.length && blocked(straight)) points = elbow(from, to, blocked)
+        if (!points || worth(points)) points = elbow(from, to, worth) || points
+    } else if (from && to && !inner.length && worth(straight)) {
+        points = elbow(from, to, worth)
+        if (points && worth(points) >= worth(straight)) points = null
+    }
     Object.assign(arrow, {elbowed: !!points}, points ? {...ANGLED, roundness: null} : {fixedSegments: undefined, startIsSpecial: undefined, endIsSpecial: undefined})
     points = points || straight
     setPoints(arrow, points)
@@ -275,15 +348,16 @@ function reroute(arrow, from, to, blocked, was = new Map()) {
 
 // ---- the layout of a flow: layers along the links, ordered to cross little, each line in a track of its own.
 // nodes {id, width, height}, links {from, to, width, height} (the size of its words, 0 for none), all of them one
-// connected group; the places are set on the nodes (x, y) and the routes on the links (points). `down` lays the layers
-// from top to bottom. The work is done in (along, across) coordinates, so both directions are one.
+// connected group; the places are set on the nodes (x, y), and on the links the routes (points) and where the words go
+// (label). `down` lays the layers from top to bottom. The work is done in (along, across) coordinates, so both directions are
+// one. The words of a link stand in a layer of their own, as a cell that no other line or text shares.
+const HEAD = 42, TURN = 24
 function layer(nodes, links, down) {
-    const byId = new Map(nodes.map(n => [n.id, n]))
     const along = down ? 'height' : 'width', across = down ? 'width' : 'height'
     const out = new Map(nodes.map(n => [n.id, []]))
     for (const link of links) if (link.from !== link.to) out.get(link.from).push(link)
-    // a link that closes a circle goes around the outside
-    const seen = new Map(), back = new Set(links.filter(l => l.from === l.to))
+    // the links that close a circle
+    const seen = new Map(), back = new Set()
     const visit = id => {
         seen.set(id, 1)
         for (const link of out.get(id)) {
@@ -294,8 +368,8 @@ function layer(nodes, links, down) {
     }
     const targets = new Set(links.filter(l => l.from !== l.to).map(l => l.to))
     for (const n of [...nodes.filter(n => !targets.has(n.id)), ...nodes]) if (!seen.has(n.id)) visit(n.id)
-    const ahead = links.filter(l => !back.has(l))
-    // the longest way to each node is its layer, and a node nothing leads to stands just before what it leads to
+    const loops = new Map(links.filter(l => l.from === l.to).map(l => [l.from, l])), ahead = links.filter(l => l.from !== l.to && !back.has(l))
+    // the longest way to each node is its level, and a node nothing leads to stands just before what it leads to
     const level = new Map(nodes.map(n => [n.id, 0]))
     for (let pass = 0, moved = true; moved && pass <= nodes.length; pass++) {
         moved = false
@@ -305,64 +379,212 @@ function layer(nodes, links, down) {
         const next = ahead.filter(l => l.from === n.id)
         if (next.length && !ahead.some(l => l.to === n.id)) level.set(n.id, Math.min(...next.map(l => level.get(l.to))) - 1)
     }
-    const layers = Array.from({length: Math.max(...level.values()) + 1}, () => [])
-    for (const n of nodes) layers[level.get(n.id)].push({node: n, size: n[across], links: []})
-    const cells = new Map(layers.flat().map(cell => [cell.node.id, cell]))
-    // a link past a layer takes a place in it
+    // A link back goes around the outside when both its ends stand at the edge of their layers, below all or above all, else
+    // through the layers as the others do, the other way round. What goes through changes the order, so the edge is asked again.
+    const outer = new Set(back)
+    let plan
+    for (;;) {
+        plan = arrange(nodes, ahead, [...back].filter(l => !outer.has(l)), loops, level, along, across)
+        const lost = [...outer].filter(l => {
+            const ends = [l.from, l.to].map(id => plan.cells.get(id)), rows = ends.map(c => plan.layers[c.stage])
+            l.side = rows.every((row, i) => row.at(-1) === ends[i]) ? 1 : rows.every((row, i) => row[0] === ends[i] && !loops.has(ends[i].node.id)) ? -1 : 0
+            return !l.side
+        })
+        if (!lost.length) break
+        for (const l of lost) outer.delete(l)
+    }
+    const {layers, hops, cells, routes} = plan
+    const mid = cell => cell.at + (cell.pad || 0) / 2
+
+    // along: in the room between two layers each line that turns has a track, so that no two run on each other
+    let start = 0
+    const starts = [], ends = [], tracks = []
+    layers.forEach((row, i) => {
+        const size = Math.max(...row.map(cell => cell.node ? cell.node[along] : cell.label ? cell.label[along] : 0))
+        starts.push(start); ends.push(start + size)
+        const here = hops.filter(h => h.stage === i), turning = here.filter(h => Math.abs(h.a - h.b) >= 1)
+        // of lines that go the same way the one that starts furthest that way turns first
+        turning.sort((a, b) => {
+            const da = Math.sign(a.b - a.a), db = Math.sign(b.b - b.a)
+            return da - db || (da > 0 ? b.a - a.a : a.a - b.a)
+        })
+        const used = []
+        const together = (a, b) => a.from === b.from && a.a === b.a || a.to === b.to && a.b === b.b
+        for (const hop of turning) {
+            const span = [Math.min(hop.a, hop.b) - 4, Math.max(hop.a, hop.b) + 4]
+            let track = used.find(list => list.every(o => together(o.hop, hop) || o.span[1] <= span[0] || o.span[0] >= span[1]))
+            if (!track) used.push(track = [])
+            track.push({hop, span})
+        }
+        // a line that leaves at the height where another arrives turns before that one does, or they would run on each other
+        const order = [], left = used.slice()
+        const before = (a, b) => a.some(x => b.some(y => !together(x.hop, y.hop) && Math.abs(x.hop.a - y.hop.b) < 8))
+        while (left.length) {
+            const at = Math.max(0, left.findIndex(b => !left.some(a => a !== b && before(a, b))))
+            order.push(...left.splice(at, 1))
+        }
+        order.forEach((list, at) => { for (const o of list) o.hop.track = at })
+        const last = i === layers.length - 1, words = row.some(c => c.label) || layers[i + 1]?.some(c => c.label)
+        // room for the heads of the arrows on the side that they come to
+        const [lead, tail] = [here.some(h => h.of.reversed && h.from.node), here.some(h => !h.of.reversed && h.to.node)].map(heads => heads ? HEAD : TURN)
+        const gap = last ? 0 : Math.max(words ? lead + tail : LAYER_GAP, lead + tail + Math.max(0, order.length - 1) * TRACK)
+        const half = start + size + (gap + lead - tail) / 2
+        tracks.push(track => half + (track - (order.length - 1) / 2) * TRACK)
+        start += size + gap
+    })
+    const place = (a, c) => down ? [c, a] : [a, c]
+    const span = cell => { const free = ends[cell.stage] - starts[cell.stage] - cell.node[along]; return [starts[cell.stage] + free / 2, starts[cell.stage] + free / 2 + cell.node[along]] }
+    for (const cell of cells.values()) [cell.node.x, cell.node.y] = place(span(cell)[0], mid(cell) - cell.node[across] / 2)
+    // the edge of a node at an end of a hop, the gap past it
+    const edgeOf = (cell, at, way) => {
+        const [low, high] = span(cell), inside = rim(cell.node.shape, (at - mid(cell)) / (cell.node[across] / 2), cell.node[along] / 2)
+        return way > 0 ? high - inside + BINDING_GAP : low + inside - BINDING_GAP
+    }
+    for (const {link, hops: own, reversed} of routes) {
+        let path = [[edgeOf(own[0].from, own[0].a, 1), own[0].a]]
+        for (const hop of own) if (hop.track !== undefined) {
+            const at = tracks[hop.stage](hop.track)
+            path.push([at, hop.a], [at, hop.b])
+        }
+        path.push([edgeOf(own.at(-1).to, own.at(-1).b, -1), own.at(-1).b])
+        // less than a pixel aside is no corner
+        path.forEach((p, i) => { if (i && Math.abs(p[1] - path[i - 1][1]) < 1) p[1] = path[i - 1][1] })
+        const words = own.map(h => h.to).find(c => c.label)
+        if (words) link.label = place((starts[words.stage] + ends[words.stage]) / 2, path.reduce((y, p) => Math.abs(p[1] - words.at) < 1 ? p[1] : y, words.at))
+        if (reversed) path = path.reverse()
+        link.points = corners(path).map(p => place(...p))
+    }
+
+    // around the outside: a lane for each, the shortest nearest, under the layers it passes
+    const reach = (from, to, side) => Math.max(...layers.slice(from, to + 1).flat().map(c => side * c.at + c.size / 2))
+    const lanes = [...outer].map(link => { const a = cells.get(link.from), b = cells.get(link.to); return {link, a, b, low: Math.min(a.stage, b.stage), high: Math.max(a.stage, b.stage)} })
+        .sort((x, y) => x.high - x.low - (y.high - y.low))
+    lanes.forEach((lane, i) => {
+        const half = (lane.link[across] || 0) / 2
+        const under = lanes.slice(0, i).filter(o => o.link.side === lane.link.side && o.low <= lane.high && o.high >= lane.low).map(o => o.depth + (o.link[across] || 0) / 2 + TRACK / 2)
+        lane.depth = Math.max(reach(lane.low, lane.high, lane.link.side) + GAP - TRACK / 2, ...under) + half + TRACK / 2
+    })
+    // the ends at a side are spread on it, so that no line crosses another there
+    for (const cell of cells.values()) for (const side of [1, -1]) {
+        const here = lanes.filter(l => l.link.side === side && (l.a === cell || l.b === cell)).map(lane => ({lane, left: (lane.a === cell ? lane.b : lane.a).stage < cell.stage}))
+        here.sort((x, y) => y.left - x.left || (x.left ? x.lane.depth - y.lane.depth : y.lane.depth - x.lane.depth))
+        const [low, high] = span(cell), step = Math.min(34, (high - low) / (here.length + 1))
+        here.forEach(({lane}, i) => { lane[lane.a === cell ? 'atA' : 'atB'] = (low + high) / 2 + (i - (here.length - 1) / 2) * step })
+    }
+    for (const lane of lanes) {
+        const {link, a, b, atA, atB, depth} = lane, side = link.side
+        const foot = (cell, at) => { const [low, high] = span(cell); return mid(cell) + side * (cell.node[across] / 2 - rim(cell.node.shape, (at - (low + high) / 2) / ((high - low) / 2), cell.node[across] / 2) + BINDING_GAP) }
+        link.points = [[atA, foot(a, atA)], [atA, side * depth], [atB, side * depth], [atB, foot(b, atB)]].map(p => place(...p))
+        if (!link[along]) continue
+        // its words where no line of a deeper lane comes down through them
+        const half = link[along] / 2, [low, high] = [Math.min(atA, atB), Math.max(atA, atB)], middle = (low + high) / 2
+        const through = lanes.filter(o => o !== lane && o.link.side === side && o.depth > depth).flatMap(o => [o.atA, o.atB])
+        let at = middle
+        for (let aside = 0; aside <= (high - low) / 2 - half - 10; aside += 10) {
+            const free = [middle + aside, middle - aside].find(x => !through.some(t => Math.abs(t - x) < half + 6))
+            if (free !== undefined) { at = free; break }
+        }
+        link.label = place(at, side * depth)
+    }
+    // a link of a shape to itself: over it, in the room its cell has for that
+    for (const [id, link] of loops) {
+        const cell = cells.get(id), [low, high] = span(cell), reachOf = Math.min(45, (high - low) * 0.3), x = (low + high) / 2
+        const top = mid(cell) - cell.node[across] / 2, lane = cell.at - cell.size / 2 + (link[across] || 0) / 2
+        const foot = top + rim(cell.node.shape, reachOf / ((high - low) / 2), cell.node[across] / 2) - BINDING_GAP
+        link.points = [[x + reachOf, foot], [x + reachOf, lane], [x - reachOf, lane], [x - reachOf, foot]].map(p => place(...p))
+        link.label = place(x, lane)
+    }
+}
+// The cells of a flow in their layers, ordered and placed across. `through` are the links back that go through the layers.
+function arrange(nodes, ahead, through, loops, level, along, across) {
+    const inner = [...ahead.map(link => ({link, a: link.from, b: link.to})), ...through.map(link => ({link, a: link.to, b: link.from, reversed: true}))]
+    // the rooms between levels that have a layer for words: each link's words stand next to where it leaves, and a link back has a
+    // cell there too, so that it does not lie on the link that goes forth
+    for (const t of inner) if (t.link[across] || t.reversed) t.room = t.reversed ? level.get(t.b) - 1 : level.get(t.a)
+    const rooms = new Set(inner.map(t => t.room).filter(r => r !== undefined))
+    const stageOf = new Map()
+    let count = 0
+    for (let l = 0; l <= Math.max(...level.values()); l++) { stageOf.set(l, count++); if (rooms.has(l)) count++ }
+    const layers = Array.from({length: count}, () => []), cells = new Map()
+    for (const node of nodes) {
+        const loop = loops.get(node.id), pad = loop ? (loop[across] || 0) + 35 : 0, stage = stageOf.get(level.get(node.id))
+        const cell = {node, size: node[across] + pad, pad, stage, links: []}
+        cells.set(node.id, cell); layers[stage].push(cell)
+    }
     const hops = []
-    for (const link of ahead) {
-        let from = cells.get(link.from)
-        link.cells = [from]
-        for (let i = level.get(link.from) + 1; i <= level.get(link.to); i++) {
-            const last = i === level.get(link.to)
-            const to = last ? cells.get(link.to) : {node: null, size: Math.max(link[across] || 0, 10), links: []}
-            if (!last) layers[i].push(to)
-            const hop = {from, to, level: i - 1, link}
-            hops.push(hop)
+    for (const t of inner) {
+        t.hops = []
+        let from = cells.get(t.a)
+        const last = cells.get(t.b), words = t.room === undefined ? -1 : stageOf.get(t.room) + 1
+        for (let i = from.stage + 1; i <= last.stage; i++) {
+            const label = i === words && t.link[across] ? t.link : null
+            const to = i === last.stage ? last : {node: null, label, size: label ? label[across] : 10, stage: i, links: []}
+            if (to !== last) layers[i].push(to)
+            const hop = {from, to, stage: i - 1, of: t}
+            hops.push(hop); t.hops.push(hop)
             from.links.push(hop); to.links.push(hop)
-            link.cells.push(to)
             from = to
         }
     }
-    const between = layers.map((_, i) => hops.filter(h => h.level === i))
+    const between = layers.map((_, i) => hops.filter(h => h.stage === i))
     const crossings = () => {
-        layers.forEach(cells => cells.forEach((cell, i) => { cell.order = i }))
+        layers.forEach(row => row.forEach((cell, i) => { cell.order = i }))
         let count = 0
         for (const some of between) for (let i = 0; i < some.length; i++) for (let j = i + 1; j < some.length; j++) {
-            const a = some[i], b = some[j]
-            if ((a.from.order - b.from.order) * (a.to.order - b.to.order) < 0) count++
+            if ((some[i].from.order - some[j].from.order) * (some[i].to.order - some[j].to.order) < 0) count++
         }
         return count
     }
-    const average = (cell, before) => {
-        const near = cell.links.filter(h => before ? h.to === cell : h.from === cell).map(h => (before ? h.from : h.to).order)
-        return near.length ? near.reduce((a, b) => a + b, 0) / near.length : cell.order
+    const mean = list => list.reduce((a, b) => a + b, 0) / list.length
+    for (const cell of layers.flat()) {
+        cell.before = cell.links.filter(h => h.to === cell).map(h => h.from)
+        cell.after = cell.links.filter(h => h.from === cell).map(h => h.to)
     }
-    let best = crossings(), kept = layers.map(cells => cells.slice())
-    for (let pass = 0; best && pass < 16; pass++) {
-        const before = pass % 2 === 0
-        const turn = before ? layers.map((_, i) => i).slice(1) : layers.map((_, i) => i).slice(0, -1).reverse()
-        for (const i of turn) {
-            layers[i].forEach((cell, at) => { cell.order = at })
-            const want = new Map(layers[i].map(cell => [cell, average(cell, before)]))
-            layers[i].sort((a, b) => want.get(a) - want.get(b) || a.order - b.order)
-            layers[i].forEach((cell, at) => { cell.order = at })
+    const near = (cell, before) => before ? cell.before : cell.after
+    const swapped = row => {
+        // two neighbours change places when their lines then cross less
+        let moved = false
+        for (let i = 1; i < row.length; i++) {
+            const a = row[i - 1], b = row[i]
+            let now = 0, then = 0
+            for (const before of [true, false]) for (const x of near(a, before)) for (const y of near(b, before)) if (x.order > y.order) now++; else if (x.order < y.order) then++
+            if (now > then) { row[i - 1] = b; row[i] = a; b.order = i - 1; a.order = i; moved = true }
         }
-        const count = crossings()
-        if (count < best) { best = count; kept = layers.map(cells => cells.slice()) }
+        return moved
     }
-    kept.forEach((cells, i) => { layers[i] = cells })
+    // from two beginnings, the lines that pass a layer after its shapes and before them, as either may come to less
+    let best = Infinity, kept = null
+    const first = layers.map(row => row.slice())
+    for (const beginning of [first, first.map(row => [...row.filter(c => !c.node), ...row.filter(c => c.node)])]) {
+        if (!best) break
+        beginning.forEach((row, i) => { layers[i] = row.slice() })
+        const look = () => { const found = crossings(); if (found < best) { best = found; kept = layers.map(row => row.slice()) } return found }
+        look()
+        for (let pass = 0; best && pass < 12; pass++) {
+            const before = pass % 2 === 0
+            const turn = before ? layers.map((_, i) => i).slice(1) : layers.map((_, i) => i).slice(0, -1).reverse()
+            for (const i of turn) {
+                layers[i].forEach((cell, at) => { cell.order = at })
+                const want = new Map(layers[i].map(cell => { const some = near(cell, before); return [cell, some.length ? mean(some.map(c => c.order)) : cell.order] }))
+                layers[i].sort((a, b) => want.get(a) - want.get(b) || a.order - b.order)
+                layers[i].forEach((cell, at) => { cell.order = at })
+            }
+            for (let again = 0; again < 4 && layers.map(swapped).some(Boolean); again++);
+            look()
+        }
+    }
+    kept.forEach((row, i) => { layers[i] = row })
     // across: each cell as near the middle of those it is linked to as the others of its layer let it
-    const worded = cell => cell.links.some(h => h.to === cell && h.link[across])
-    const space = (a, b) => (a.size + b.size) / 2 + (a.node && b.node ? GAP + (worded(a) || worded(b) ? GAP / 2 : 0) : GAP / 2)
-    for (const cells of layers) cells.forEach((cell, i) => { cell.at = i ? cells[i - 1].at + space(cells[i - 1], cell) : 0 })
-    const settle = (cells, want) => {
+    const mid = cell => cell.at + (cell.pad || 0) / 2
+    const space = (a, b) => (a.size + b.size) / 2 + (a.node && b.node ? GAP : GAP / 2)
+    for (const row of layers) row.forEach((cell, i) => { cell.at = i ? row[i - 1].at + space(row[i - 1], cell) : 0 })
+    const settle = (row, want) => {
         // blocks of cells that touch, each at the mean of what its cells want
         const blocks = []
         let offset = 0
-        cells.forEach((cell, i) => {
-            if (i) offset += space(cells[i - 1], cell)
-            blocks.push({sum: (want[i] - offset) * 1, weight: 1, cells: [[cell, offset]]})
+        row.forEach((cell, i) => {
+            if (i) offset += space(row[i - 1], cell)
+            blocks.push({sum: want[i] - offset, weight: 1, cells: [[cell, offset]]})
             while (blocks.length > 1 && blocks.at(-2).sum / blocks.at(-2).weight > blocks.at(-1).sum / blocks.at(-1).weight) {
                 const last = blocks.pop(), into = blocks.at(-1)
                 into.sum += last.sum; into.weight += last.weight; into.cells.push(...last.cells)
@@ -370,93 +592,56 @@ function layer(nodes, links, down) {
         })
         for (const block of blocks) for (const [cell, at] of block.cells) cell.at = block.sum / block.weight + at
     }
-    const mean = list => list.reduce((a, b) => a + b, 0) / list.length
     for (let pass = 0; pass < 24; pass++) {
         const before = pass % 2 === 0
-        for (const cells of before ? layers.slice(1) : layers.slice(0, -1).reverse()) settle(cells, cells.map(cell => {
-            const near = cell.links.filter(h => before ? h.to === cell : h.from === cell).map(h => (before ? h.from : h.to).at)
-            return near.length ? mean(near) : cell.at
+        for (const row of before ? layers.slice(1) : layers.slice(0, -1).reverse()) settle(row, row.map(cell => {
+            const some = near(cell, before)
+            return some.length ? mean(some.map(mid)) - (cell.pad || 0) / 2 : cell.at
         }))
     }
     // lines that are nearly straight are straight, where there is room
-    for (const cells of layers) cells.forEach((cell, i) => {
-        const near = cell.links.filter(h => h.to === cell).map(h => h.from.at)
-        if (near.length !== 1 || Math.abs(near[0] - cell.at) > 12) return
-        if (i && near[0] - cells[i - 1].at < space(cells[i - 1], cell) - 1 || cells[i + 1] && cells[i + 1].at - near[0] < space(cell, cells[i + 1]) - 1) return
-        cell.at = near[0]
+    for (const row of layers) row.forEach((cell, i) => {
+        const some = near(cell, true).map(c => mid(c) - (cell.pad || 0) / 2)
+        if (some.length !== 1 || Math.abs(some[0] - cell.at) > 12) return
+        if (i && some[0] - row[i - 1].at < space(row[i - 1], cell) - 1 || row[i + 1] && row[i + 1].at - some[0] < space(cell, row[i + 1]) - 1) return
+        cell.at = some[0]
     })
-    // along: in the room between two layers each line that turns has a track, so that no two run on each other
-    let start = 0
-    const starts = [], ends = [], tracks = []
-    layers.forEach((cells, i) => {
-        const size = Math.max(...cells.map(cell => cell.node ? cell.node[along] : 0))
-        starts.push(start); ends.push(start + size)
-        const turning = hops.filter(h => h.level === i && Math.abs(h.from.at - h.to.at) >= 1)
-        // of lines that go the same way the one that starts furthest that way turns first
-        turning.sort((a, b) => {
-            const da = Math.sign(a.to.at - a.from.at), db = Math.sign(b.to.at - b.from.at)
-            return da - db || (da > 0 ? b.from.at - a.from.at : a.from.at - b.from.at)
-        })
-        const used = []
-        for (const hop of turning) {
-            const span = [Math.min(hop.from.at, hop.to.at) - 4, Math.max(hop.from.at, hop.to.at) + 4]
-            let track = used.findIndex(list => list.every(o => o.hop.from === hop.from || o.hop.to === hop.to || o.span[1] <= span[0] || o.span[0] >= span[1]))
-            if (track < 0) track = used.push([]) - 1
-            used[track].push({hop, span})
-            hop.track = track
-        }
-        const labels = hops.filter(h => h.level === i).map(h => h.link[along] || 0)
-        const gap = i === layers.length - 1 ? 0 : Math.max(LAYER_GAP, Math.max(0, ...labels) + 50) + Math.max(0, used.length - 1) * TRACK
-        const half = start + size + gap / 2
-        tracks.push(track => half + (track - (used.length - 1) / 2) * TRACK)
-        start += size + gap
-    })
-    const place = (a, c) => down ? [c, a] : [a, c]
-    const span = cell => { const i = level.get(cell.node.id), free = ends[i] - starts[i] - cell.node[along]; return [starts[i] + free / 2, starts[i] + free / 2 + cell.node[along]] }
-    for (const cell of cells.values()) [cell.node.x, cell.node.y] = place(span(cell)[0], cell.at - cell.size / 2)
-    for (const link of ahead) {
-        const path = [[span(link.cells[0])[1] + BINDING_GAP, link.cells[0].at]]
-        for (const hop of hops.filter(h => h.link === link)) if (hop.track !== undefined) {
-            const at = tracks[hop.level](hop.track)
-            path.push([at, hop.from.at], [at, hop.to.at])
-        }
-        path.push([span(link.cells.at(-1))[0] - BINDING_GAP, link.cells.at(-1).at])
-        // less than a pixel aside is no corner
-        path.forEach((p, i) => { if (i && Math.abs(p[1] - path[i - 1][1]) < 1) p[1] = path[i - 1][1] })
-        link.points = path.map(p => place(...p))
+    // where each hop leaves and arrives: at the middle of a side, but for a link back, whose end is aside of those of the others
+    for (const hop of hops) { hop.a = mid(hop.from); hop.b = mid(hop.to) }
+    for (const cell of cells.values()) for (const leaving of [true, false]) {
+        const here = cell.links.filter(h => (leaving ? h.from : h.to) === cell), [theirs, others] = [here.filter(h => h.of.reversed), here.filter(h => !h.of.reversed)]
+        if (!theirs.length || !others.length) continue
+        const far = some => mean(some.map(h => mid(leaving ? h.to : h.from))), aside = Math.min(24, cell.node[across] * 0.32) * (far(theirs) >= far(others) ? 1 : -1)
+        for (const hop of theirs) hop[leaving ? 'a' : 'b'] += aside
     }
-    // what goes back runs under the layers it passes, a lane for each, the nearest first
-    let lane = Math.max(...layers.flat().map(cell => cell.at + cell.size / 2)) + GAP
-    for (const link of [...back].sort((a, b) => Math.abs(level.get(a.from) - level.get(a.to)) - Math.abs(level.get(b.from) - level.get(b.to)))) {
-        const from = cells.get(link.from), to = cells.get(link.to), last = cell => layers[level.get(cell.node.id)].at(-1) === cell
-        const [a, b] = [span(from), span(to)], at = lane + (link[across] || 0) / 2
-        lane = at + (link[across] || 0) / 2 + TRACK
-        const path = []
-        // from the side below when nothing stands there, else around by the room beside it
-        const share = from === to ? 0.3 : 0.5
-        if (last(from)) { const x = b[1] < a[0] || from === to ? a[1] - (a[1] - a[0]) * share : (a[0] + a[1]) / 2; path.push([x, from.at + from.size / 2 + BINDING_GAP], [x, at]) }
-        else path.push([a[1] + BINDING_GAP, from.at], [a[1] + 25, from.at], [a[1] + 25, at])
-        if (last(to)) { const x = b[0] + (b[1] - b[0]) * share; path.push([x, at], [x, to.at + to.size / 2 + BINDING_GAP]) }
-        else path.push([b[0] - 25, at], [b[0] - 25, to.at], [b[0] - BINDING_GAP, to.at])
-        link.points = path.map(p => place(...p))
-    }
-    for (const link of links) delete link.cells
-    return byId
+    return {layers, hops, cells, routes: inner}
 }
 // Lay out nodes along their links, to the right or down: the way that is nearer the shape of a screen when none is asked.
 function layOut(nodes, links, direction) {
     const tall = n => ({...n})
     if (!direction && links.length) {
-        const worth = ['right', 'down'].map(way => {
-            const [some, ties] = [nodes.map(tall), links.map(tall)]
+        const ways = ['right', 'down'].map(way => {
+            const some = nodes.map(tall), ties = links.map(tall)
             lay(some, ties, way === 'down')
             const b = around(some.map(box)), ratio = (b.right - b.left) / (b.bottom - b.top) / 1.6
-            return Math.max(ratio, 1 / ratio)
+            return {some, ties, worth: Math.max(ratio, 1 / ratio)}
         })
         // to the right reads as a process does, so down only when that is much nearer
-        direction = worth[1] * 1.5 < worth[0] ? 'down' : 'right'
+        const {some, ties} = ways[1].worth * 1.5 < ways[0].worth ? ways[1] : ways[0]
+        nodes.forEach((n, i) => { n.x = some[i].x; n.y = some[i].y })
+        links.forEach((l, i) => { l.points = ties[i].points; l.label = ties[i].label })
+        return
     }
     lay(nodes, links, direction === 'down')
+}
+// What a route takes of the board, with its words, and the route moved.
+const reachOf = route => {
+    const of = ([x, y]) => ({left: x, top: y, right: x, bottom: y}), [x, y] = route.label || []
+    return around([...route.points.map(of), ...(route.label ? [{left: x - route.width / 2, top: y - route.height / 2, right: x + route.width / 2, bottom: y + route.height / 2}] : [])])
+}
+const move = (route, dx, dy) => {
+    route.points = route.points.map(([x, y]) => [x + dx, y + dy])
+    if (route.label) route.label = [route.label[0] + dx, route.label[1] + dy]
 }
 // Each connected group by itself, one under another (beside, when down), and what has no link in rows. Sets the places and
 // routes from 0, 0.
@@ -472,10 +657,10 @@ function lay(nodes, links, down) {
         if (alone.includes(list[0])) continue
         const own = links.filter(l => list.some(n => n.id === l.from))
         layer(list, own, down)
-        const bounds = around([...list.map(box), ...own.map(l => around(l.points.map(([x, y]) => ({left: x, top: y, right: x, bottom: y}))))])
+        const bounds = around([...list.map(box), ...own.map(reachOf)])
         const [dx, dy] = down ? [at - bounds.left, -bounds.top] : [-bounds.left, at - bounds.top]
         for (const n of list) { n.x += dx; n.y += dy }
-        for (const l of own) l.points = l.points.map(([x, y]) => [x + dx, y + dy])
+        for (const l of own) move(l, dx, dy)
         at += (down ? bounds.right - bounds.left : bounds.bottom - bounds.top) + LAYER_GAP
     }
     if (alone.length) {
@@ -491,7 +676,7 @@ function lay(nodes, links, down) {
 }
 
 // ---- a board: its scene read, and what is changed of it
-function board(text) {
+function board(text, schemes = []) {
     const scene = typeof text === 'string' ? JSON.parse(text) : text
     const all = new Map((scene.elements || []).filter(e => e && !e.isDeleted).map(e => [e.id, e]))
     const taken = new Set([...all.keys(), ...(scene.deleted || []).map(e => e.id)])
@@ -508,9 +693,16 @@ function board(text) {
     const textOf = e => e.type === 'frame' ? e.name || 'Frame' : e.type === 'text' ? e.originalText || e.text : labelOf(e)?.originalText || labelOf(e)?.text || ''
     const arrowsOf = id => live().filter(e => isLine(e) && (e.startBinding?.elementId === id || e.endBinding?.elementId === id))
     const frames = () => live().filter(e => e.type === 'frame')
+    // a link that a click on a board opens, or of a scheme the caller allows (Dev AIDE's hemp: and artifact:)
+    const linkOf = (value, where) => {
+        const link = String(value).trim(), plainLink = link.length <= 2000 && !/[\s\u0000-\u001f\u007f-\u009f]/.test(link)
+        if (plainLink && (/^(https?:\/\/|mailto:|\/(?![\/\\]))/i.test(link) || schemes.some(scheme => link.startsWith(scheme + ':')))) return link
+        return refuse(`${where}: ${JSON.stringify(short(link, 80))} is no link a board may have: a web address, mailto: or a path of this server`)
+    }
+    const unlocked = e => e.locked ? refuse(`${idOf(e.id)}${textOf(e) ? ` ("${short(textOf(e), 30)}")` : ''} is locked: the user unlocks it first`) : e
     function freeId(wish, text) {
         const name = plain(wish || text).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 30).replace(/-$/, '') || 'shape'
-        let id = /^[A-Za-z0-9_-]{1,40}$/.test(wish || '') ? wish : name
+        let id = PLAIN_ID.test(wish || '') ? wish : name
         for (let n = 2, first = id; taken.has(id); n++) id = `${first}-${n}`
         return id
     }
@@ -520,7 +712,9 @@ function board(text) {
         if (found && !found.isDeleted) return found.containerId ? get(found.containerId) : found
         const same = live().filter(e => !e.containerId && plain(textOf(e)).toLowerCase() === plain(name).toLowerCase() && plain(name))
         if (same.length === 1) return same[0]
-        const list = live().filter(e => isShape(e) || e.type === 'frame').slice(0, 12).map(e => e.id).join(', ')
+        const cut = live().find(e => !e.containerId && short(e.id, 40) === String(name))
+        if (cut) return cut
+        const list = live().filter(e => isShape(e) || e.type === 'frame').slice(0, 12).map(e => idOf(e.id)).join(', ')
         return refuse(`${where}: there is no ${JSON.stringify(short(name))} on the board${same.length ? ' by that text alone, several have it' : ''}. Use an id board_read gave${list ? ': ' + list : ''}`)
     }
     const bindTo = (shape, id, type) => {
@@ -550,7 +744,8 @@ function board(text) {
         if (text) fitText(e, labelled(e, text, FONT_SIZE))
         return e
     }
-    function connect(from, to, text, points, style = {}) {
+    function connect(from, to, text, route, style = {}) {
+        const points = route?.points
         const arrow = add({...base(freeId(`${from.id}-to-${to.id}`.slice(0, 40)), 'arrow', 0, 0, 0, 0), points: [[0, 0], [0, 0]], lastCommittedPoint: null,
             startBinding: null, endBinding: null, startArrowhead: null, endArrowhead: 'arrow', elbowed: !!points, roundness: {type: 2}})
         if (style.color) arrow.strokeColor = style.color[0]
@@ -560,28 +755,37 @@ function board(text) {
             setPoints(arrow, points)
             arrow.startBinding = binding(from, points[0], true)
             arrow.endBinding = binding(to, points.at(-1), true)
-        } else reroute(arrow, from, to, blocked(from, to))
+        } else reroute(arrow, from, to, meeting(arrow.id, from, to))
         if (from.frameId && from.frameId === to.frameId) arrow.frameId = from.frameId
         for (const e of [from, to]) bindTo(touched.get(e.id) || edit(e.id), arrow.id, 'arrow')
-        if (text) placeLabel(arrow, labelled(arrow, wrap(text, TEXT_WIDTH, LABEL_SIZE, HAND), LABEL_SIZE))
+        if (text) settleLabel(arrow, labelled(arrow, wrap(text, TEXT_WIDTH, LABEL_SIZE, HAND), LABEL_SIZE), route?.label)
         return arrow
     }
     // Free room of that size: beside `near` when there is some, else to the right of all or under it, whichever keeps the
     // board nearer the shape of a screen.
     function room(width, height, near, within, anchor) {
-        const others = live().filter(e => !e.containerId && (within ? e.frameId === within.id : true)).map(box)
-        const free = (x, y) => !others.some(b => meet({left: x, top: y, right: x + width, bottom: y + height}, b, GAP - 1))
+        const here = live().filter(e => !e.containerId && (within ? e.frameId === within.id : true)), others = here.filter(e => !isLine(e)).map(box)
+        // a line takes the room along it, not all that it goes around, and one through a frame takes room in it too
+        const paths = live().filter(isLine).map(line => corners(endsOf(line)))
+        const free = (x, y) => {
+            const b = {left: x, top: y, right: x + width, bottom: y + height}, wider = {left: x - GAP / 2, top: y - GAP / 2, right: b.right + GAP / 2, bottom: b.bottom + GAP / 2}
+            return !others.some(o => meet(b, o, GAP - 1)) && !paths.some(path => path.some((p, i) => i && crosses(path[i - 1], p, wider)))
+        }
         if (within) {
             const left = within.x + MARGIN, top = within.y + MARGIN
             const [nx, ny] = near && near.frameId === within.id ? center(near) : [left, top]
-            let best = null, least = Infinity
-            for (let y = top; y + height + MARGIN <= within.y + within.height; y += 20) for (let x = left; x + width + MARGIN <= within.x + within.width; x += 20) {
-                const far = Math.hypot(x + width / 2 - nx, y + height / 2 - ny)
-                if (far < least && free(x, y)) { least = far; best = [x, y] }
-            }
-            if (best) return best
-            const bounds = around(others)
-            return bounds ? [left, bounds.bottom + GAP] : [left, top]
+            // the nearest of places that are 20 apart, or further in a frame larger than a screen or two
+            const step = Math.max(20, within.width / 80, within.height / 80), spots = []
+            for (let y = top; y + height + MARGIN <= within.y + within.height; y += step) for (let x = left; x + width + MARGIN <= within.x + within.width; x += step)
+                spots.push([x, y, Math.hypot(x + width / 2 - nx, y + height / 2 - ny)])
+            const best = spots.sort((a, b) => a[2] - b[2]).find(([x, y]) => free(x, y))
+            if (best) return best.slice(0, 2)
+            const bounds = around(here.map(box))
+            if (!bounds) return [left, top]
+            // under what is there, where no line goes
+            const under = bounds.bottom + GAP
+            for (const y of [under, under + GAP, under + 2 * GAP]) for (let x = left; x <= Math.max(left, within.x + within.width - width - MARGIN); x += step) if (free(x, y)) return [x, y]
+            return [left, under]
         }
         if (near) {
             // beside it, or beside the frame that it is in, with the point `anchor` of what comes (the middle of the shape that
@@ -590,7 +794,7 @@ function board(text) {
             const [left, top] = anchor ? [cx - anchor[0], cy - anchor[1]] : [b.left, b.top]
             for (const [x, y] of [[f.right + LAYER_GAP, top], [f.left - LAYER_GAP - width, top], [left, f.bottom + LAYER_GAP], [left, f.top - LAYER_GAP - height]]) if (free(x, y)) return [x, y]
         }
-        const bounds = around(others)
+        const bounds = around(here.map(box))
         if (!bounds) return [0, 0]
         const w = bounds.right - bounds.left, h = bounds.bottom - bounds.top
         const beside = Math.max((w + LAYER_GAP + width) / Math.max(h, height), 1.6) / 1.6, under = Math.max(Math.max(w, width) / (h + LAYER_GAP + height), 1.6) / 1.6
@@ -598,26 +802,69 @@ function board(text) {
         // a frame's title stands above it
         return beside * tall <= under * long ? [bounds.right + LAYER_GAP, bounds.top] : [bounds.left, bounds.bottom + LAYER_GAP]
     }
-    // whether a path between two shapes runs over another, or so near that it seems to
-    const blocked = (from, to) => {
-        const others = live().filter(e => isShape(e) && e.id !== from?.id && e.id !== to?.id).map(box)
-            .map(b => ({left: b.left - 11, top: b.top - 11, right: b.right + 11, bottom: b.bottom + 11}))
-        return path => others.some(b => path.some((p, i) => i && crosses(path[i - 1], p, b)))
+    const otherLines = id => live().filter(e => e.type === 'arrow' && e.id !== id)
+    // What a path between two shapes meets on its way: another shape, or one so near that it seems to, the words of another
+    // line, and a line that it would run along or end at.
+    const meeting = (id, from, to) => {
+        const wider = by => b => ({left: b.left - by, top: b.top - by, right: b.right + by, bottom: b.bottom + by})
+        const corridor = around([from, to].filter(Boolean).map(box).map(wider(45))), between = b => !corridor || meet(b, corridor)
+        const shapes = live().filter(e => isShape(e) && e.id !== from?.id && e.id !== to?.id).map(box).map(wider(11)).filter(between)
+        const lines = otherLines(id).filter(line => between(box(line))), texts = lines.map(labelOf).filter(Boolean).map(box).map(wider(3)), paths = lines.map(line => [line, corners(endsOf(line))])
+        const runs = (path, b) => path.some((p, i) => i && crosses(path[i - 1], p, b))
+        // a way through hundreds of shapes is not looked for
+        if (shapes.length > CROWD) return () => 0
+        // counted no further than `most`
+        return (path, most = Infinity) => {
+            let worth = 0
+            for (const b of shapes) { if (runs(path, b)) worth += 1500; if (worth > most) return worth }
+            for (const b of texts) { if (runs(path, b)) worth += 400; if (worth > most) return worth }
+            for (const [line, other] of paths) {
+                if (worth > most) return worth
+                if (together(path, other, {from: from?.id, to: to?.id}, line)) worth += 400
+                worth += 15 * crossed(path, other)
+            }
+            return worth
+        }
     }
-    // What stands on something else, and each line that runs over a shape: for the one who drew it to put right.
+    // Put the words of an arrow where they meet the least: its route gets points on its way so that its middle is there.
+    function settleLabel(arrow, label, at) {
+        if (arrow.elbowed) {
+            const path = corners(endsOf(arrow))
+            const others = live().filter(e => isShape(e) || e.containerId && e.id !== label.id && isLine(get(e.containerId) || {})).map(box), lines = otherLines(arrow.id).map(line => corners(endsOf(line)))
+            const meets = b => others.filter(o => meet(b, o)).length + lines.filter(line => line.some((p, i) => i && crosses(line[i - 1], p, {left: b.left - 4, top: b.top - 4, right: b.right + 4, bottom: b.bottom + 4}))).length
+            const spot = at || placeOn(path, label, meets)
+            if (spot) setPoints(arrow, centredOn(path, spot))
+        }
+        placeLabel(arrow, label)
+    }
+    // What stands on something else, and each line that runs over a shape, over words or along another line: for the one who
+    // drew it to put right.
     function overlaps(ids) {
         const found = []
-        const name = e => `${e.id}${textOf(e) ? ` ("${short(textOf(e), 30)}")` : ''}`
-        const shapes = live().filter(isShape), own = new Set(ids)
+        const name = e => `${idOf(e.id)}${textOf(e) ? ` ("${short(textOf(e), 30)}")` : ''}`
+        const shapes = live().filter(isShape), own = new Set(ids), arrows = live().filter(isLine), mine = (...some) => some.some(e => own.has(e.id))
         for (let i = 0; i < shapes.length && found.length < 10; i++) for (let j = i + 1; j < shapes.length; j++) {
             const a = shapes[i], b = shapes[j]
-            if ((own.has(a.id) || own.has(b.id)) && meet(box(a), box(b), -2)) found.push(`${name(a)} overlaps ${name(b)}`)
+            if (mine(a, b) && meet(box(a), box(b), -2)) found.push(`${name(a)} overlaps ${name(b)}`)
         }
-        for (const line of live().filter(isLine)) for (const shape of shapes) {
-            if ((own.has(line.id) || own.has(shape.id)) && over(line, shape)) found.push(`the line ${line.id} runs over ${name(shape)}`)
+        for (const line of arrows) for (const shape of shapes) {
+            if (mine(line, shape) && over(line, shape)) found.push(`the line ${idOf(line.id)} runs over ${name(shape)}`)
         }
         for (const frame of frames()) for (const shape of shapes) {
-            if (shape.frameId !== frame.id && (own.has(shape.id) || own.has(frame.id)) && meet(box(shape), box(frame), -2)) found.push(`${name(shape)} stands on the frame ${name(frame)} and is not of it`)
+            if (shape.frameId !== frame.id && mine(shape, frame) && meet(box(shape), box(frame), -2)) found.push(`${name(shape)} stands on the frame ${name(frame)} and is not of it`)
+        }
+        const worded = arrows.map(line => [line, labelOf(line)]).filter(([, label]) => label), paths = arrows.map(line => [line, corners(endsOf(line))])
+        for (const [i, [line, label]] of worded.entries()) {
+            if (found.length >= 10) break
+            const b = box(label)
+            for (const [other, text] of worded.slice(i + 1)) if (mine(line, other) && meet(b, box(text), -2)) found.push(`the words of ${idOf(line.id)} are on those of ${idOf(other.id)}`)
+            for (const shape of shapes) if (mine(line, shape) && meet(b, box(shape), -2)) found.push(`the words of ${idOf(line.id)} are on ${name(shape)}`)
+            for (const [other, path] of paths) if (other !== line && mine(line, other) && path.some((p, i) => i && crosses(path[i - 1], p, {left: b.left - 3, top: b.top - 3, right: b.right + 3, bottom: b.bottom + 3}))) found.push(`the line ${idOf(other.id)} runs through the words of ${idOf(line.id)}`)
+        }
+        const boxes = arrows.map(box)
+        for (let i = 0; i < paths.length && found.length < 10; i++) for (let j = i + 1; j < paths.length; j++) {
+            const [a, path] = paths[i], [b, other] = paths[j]
+            if (mine(a, b) && meet(boxes[i], boxes[j], 8) && together(path, other, {from: a.startBinding?.elementId, to: a.endBinding?.elementId}, b)) found.push(`the lines ${idOf(a.id)} and ${idOf(b.id)} run on each other`)
         }
         return found.slice(0, 10)
     }
@@ -637,10 +884,10 @@ function board(text) {
         if (given(direction) && !['right', 'down'].includes(direction)) refuse('direction is right or down')
         const names = new Map()
         const specs = items.map((item, i) => {
-            const shape = SHAPES[String(item.shape || 'rectangle').toLowerCase()] || refuse(`item ${i + 1}: ${item.shape} is no shape here: rectangle, ellipse, diamond, note or text`)
+            const shape = shapeOf(item.shape) || refuse(`item ${i + 1}: ${short(item.shape)} is no shape here: rectangle, ellipse, diamond, note or text`)
             const text = words(item.text)
             if (shape === 'text' && !text) refuse(`item ${i + 1}: a text needs words`)
-            const spec = {shape, text, color: given(item.color) ? colorOf(item.color) : null, link: given(item.link) ? String(item.link) : null, size: FONT_SIZE}
+            const spec = {shape, text, color: given(item.color) ? colorOf(item.color) : null, link: given(item.link) ? linkOf(item.link, `item ${i + 1}`) : null, size: FONT_SIZE}
             if (shape === 'text') {
                 if (given(item.width)) spec.wide = Math.max(40, number(item.width, 'width'))
                 const fit = measure(wrap(text, spec.wide || 600, FONT_SIZE, HAND), FONT_SIZE, HAND)
@@ -662,7 +909,7 @@ function board(text) {
             spec.id = freeId(item.id, text || shape)
             taken.add(spec.id)
             for (const name of [item.id, spec.id]) if (given(name)) {
-                if (names.has(String(name)) && names.get(String(name)) !== spec) refuse(`two items have the id ${name}`)
+                if (names.has(String(name)) && names.get(String(name)) !== spec) refuse(`two items have the id ${short(name)}`)
                 names.set(String(name), spec)
             }
             return spec
@@ -672,7 +919,7 @@ function board(text) {
         const pairs = new Map(), ties = []
         links.forEach((link, i) => {
             const from = end(link.from, i), to = end(link.to, i), key = JSON.stringify([from.id, to.id]), text = words(link.text)
-            for (const e of [from, to]) if (e.type && !isShape(e)) refuse(`link ${i + 1}: an arrow goes to a shape, not to ${e.type} ${e.id}`)
+            for (const e of [from, to]) if (e.type && !isShape(e)) refuse(`link ${i + 1}: an arrow goes to a shape, not to ${e.type} ${idOf(e.id)}`)
             // two lines from one shape to another would lie on each other: one has both texts
             if (pairs.has(key)) { const had = pairs.get(key); had.text = [had.text, text].filter(Boolean).join('\n'); return }
             const tie = {from, to, text, color: given(link.color) ? colorOf(link.color) : null, dashed: String(link.dashed) === 'true'}
@@ -693,14 +940,11 @@ function board(text) {
         })
         layOut(loose, routes, direction || null)
         const placed = specs.filter(s => s.placed)
-        const bounds = around([...loose.map(box), ...routes.map(r => around(r.points.map(([x, y]) => ({left: x, top: y, right: x, bottom: y})))), ...ties.filter(t => t.route && t.text).map(t => {
-            const [x, y] = middle({x: 0, y: 0, points: t.route.points})
-            return {left: x - t.route.width / 2, top: y - t.route.height / 2, right: x + t.route.width / 2, bottom: y + t.route.height / 2}
-        })])
+        const bounds = around([...loose.map(box), ...routes.map(reachOf)])
         let made = null
         const shift = (dx, dy, list) => {
             for (const s of list) { s.x += dx; s.y += dy }
-            for (const t of ties) if (t.route && list.includes(t.from)) t.route.points = t.route.points.map(([x, y]) => [x + dx, y + dy])
+            for (const t of ties) if (t.route && list.includes(t.from)) move(t.route, dx, dy)
         }
         if (title && !target) {
             // a new frame: what has a place counts it from the frame's corner, and the rest goes under that
@@ -729,9 +973,10 @@ function board(text) {
             s.element = e
             if (into) for (const part of [e, labelOf(e)]) if (part) part.frameId = into.id
         }
-        for (const t of ties) {
+        // first those laid out, so that the others find their way around them
+        for (const t of [...ties].sort((a, b) => !!b.route - !!a.route)) {
             const [from, to] = [t.from, t.to].map(e => e.element || edit(e.id))
-            t.arrow = connect(from, to, t.text, t.route?.points, t)
+            t.arrow = connect(from, to, t.text, t.route, t)
         }
         // the frame after what is in it, as the editor orders them
         if (made) { for (const t of ties) for (const part of [t.arrow, labelOf(t.arrow)]) if (part && t.from.element && t.to.element) part.frameId = made.id; add(made) }
@@ -740,7 +985,7 @@ function board(text) {
             const need = around(specs.map(s => box(s.element))), has = box(target)
             if (need.right + MARGIN / 2 > has.right || need.bottom + MARGIN / 2 > has.bottom) {
                 grown = true
-                const f = edit(target.id)
+                const f = edit(unlocked(target).id)
                 f.width = round(Math.max(has.right, need.right + MARGIN) - f.x); f.height = round(Math.max(has.bottom, need.bottom + MARGIN) - f.y)
             }
         }
@@ -762,7 +1007,7 @@ function board(text) {
         // the converter is ahead of the editor in the names of a relation's ends
         const ends = {cardinality_one: 'crowfoot_one', cardinality_exactly_one: 'crowfoot_one', cardinality_zero_or_one: 'crowfoot_one', cardinality_many: 'crowfoot_many',
             cardinality_one_or_many: 'crowfoot_one_or_many', cardinality_zero_or_many: 'crowfoot_many'}
-        const head = value => ends[value] || (/^[a-z_]{1,40}$/.test(value || '') ? value : null)
+        const head = value => Object.hasOwn(ends, value || '') ? ends[value] : of(value, HEADS, null)
         const made = new Map(), groups = new Map(), all = [], links = []
         const group = ids => Array.from(ids || []).slice(0, 5).map(id => { if (!groups.has(id)) groups.set(id, freeId(null, 'group-' + (groups.size + 1))); return groups.get(id) })
         const name = title || 'Mermaid'
@@ -775,6 +1020,7 @@ function board(text) {
             fitText(e, text)
         }
         for (const s of shapes) {
+            if (!s || typeof s !== 'object') refuse('a shape of the diagram does not read')
             const x = number(s.x || 0, 'x'), y = number(s.y || 0, 'y')
             let e
             if (s.type === 'text') {
@@ -823,10 +1069,9 @@ function board(text) {
         if (!changes.length) refuse('there is nothing to change: give changes, each with an id')
         if (changes.length > MAX_ITEMS) refuse(`at most ${MAX_ITEMS} changes at once`)
         const moved = new Set(), gone = [], did = []
-        const unlocked = e => e.locked ? refuse(`${e.id} is locked: the user unlocks it first`) : e
         const shift = (e, dx, dy) => {
             for (const one of [e, labelOf(e), ...(e.type === 'frame' ? live().filter(c => c.frameId === e.id && !c.containerId).flatMap(c => [c, labelOf(c)]) : [])]) if (one) {
-                const part = edit(one.id)
+                const part = edit(unlocked(one).id)
                 part.x = round(part.x + dx); part.y = round(part.y + dy)
                 moved.add(one.id)
             }
@@ -837,7 +1082,7 @@ function board(text) {
             for (const part of parts) if (part !== e && !part.containerId) remove(part)
             // an arrow with nothing at one end says nothing: it goes with the shape
             if (isShape(e)) arrowsOf(e.id).forEach(remove)
-            for (const part of parts) if (part === e || part.containerId) { edit(part.id).isDeleted = true; gone.push(part.id) }
+            for (const part of parts) if (part === e || part.containerId) { edit(unlocked(part).id).isDeleted = true; gone.push(part.id) }
             if (isLine(e)) for (const end of [e.startBinding?.elementId, e.endBinding?.elementId]) {
                 const shape = end && get(end)
                 if (shape && !shape.isDeleted) edit(end).boundElements = (shape.boundElements || []).filter(b => b.id !== e.id)
@@ -846,16 +1091,16 @@ function board(text) {
         const seen = new Set()
         for (const [i, c] of changes.entries()) {
             const e = unlocked(find(c.id, `change ${i + 1}`)), name = `change ${i + 1}`
-            if (seen.has(e.id)) refuse(`${name}: ${e.id} is changed twice; give one change with all of it`)
+            if (seen.has(e.id)) refuse(`${name}: ${idOf(e.id)} is changed twice; give one change with all of it`)
             seen.add(e.id)
             if (String(c.delete) === 'true') { remove(e); did.push(e.id); continue }
             const asked = ['x', 'y', 'dx', 'dy', 'text', 'width', 'height', 'color', 'link', 'frame'].filter(k => given(c[k]) || c[k] === '' && ['text', 'link', 'frame'].includes(k))
-            if (!asked.length) refuse(`${name} of ${e.id} changes nothing: give x and y, dx and dy, text, width, height, color, link, frame or delete`)
+            if (!asked.length) refuse(`${name} of ${idOf(e.id)} changes nothing: give x and y, dx and dy, text, width, height, color, link, frame or delete`)
             did.push(e.id)
             const el = edit(e.id)
             let moves = false
             if (asked.includes('width') || asked.includes('height')) {
-                if (!isShape(el) && el.type !== 'frame' || el.type === 'text' && asked.includes('height')) refuse(`${name}: ${e.id} has no ${asked.includes('height') ? 'height' : 'width'} to set`)
+                if (!isShape(el) && el.type !== 'frame' || el.type === 'text' && asked.includes('height')) refuse(`${name}: ${idOf(e.id)} has no ${asked.includes('height') ? 'height' : 'width'} to set`)
                 if (given(c.width)) el.width = Math.max(20, number(c.width, 'width'))
                 if (given(c.height)) el.height = Math.max(20, number(c.height, 'height'))
                 if (el.type === 'text') {
@@ -873,7 +1118,7 @@ function board(text) {
                     const wrapped = el.autoResize === false ? wrap(text, el.width, el.fontSize, el.fontFamily) : text
                     const size = measure(wrapped, el.fontSize, el.fontFamily)
                     Object.assign(el, {text: wrapped, originalText: text, height: round(size.height)}, el.autoResize === false ? {} : {width: round(size.width)})
-                } else if (!isShape(el) && !isLine(el) || el.type === 'image') refuse(`${name}: ${el.type} ${e.id} holds no text`)
+                } else if (!isShape(el) && !isLine(el) || el.type === 'image') refuse(`${name}: ${el.type} ${idOf(e.id)} holds no text`)
                 else if (!text) { if (label) { edit(label.id).isDeleted = true; el.boundElements = el.boundElements.filter(b => b.id !== label.id) } }
                 else if (label) edit(label.id).originalText = text
                 else if (isLine(el)) labelled(el, text, LABEL_SIZE)
@@ -886,7 +1131,7 @@ function board(text) {
                 if (isLine(el)) {
                     const wrapped = wrap(part.originalText, TEXT_WIDTH, part.fontSize, part.fontFamily), size = measure(wrapped, part.fontSize, part.fontFamily)
                     Object.assign(part, {text: wrapped, width: round(size.width), height: round(size.height)})
-                    placeLabel(el, part)
+                    settleLabel(el, part)
                 } else fitText(el, part)
             }
             if (asked.includes('color')) {
@@ -895,15 +1140,15 @@ function board(text) {
                 if (isShape(el) && el.type !== 'text' && el.type !== 'image') [el.strokeColor, el.backgroundColor] = el.strokeColor === el.backgroundColor ? [color[1], color[1]] : color
                 else el.strokeColor = color[0]
             }
-            if (asked.includes('link')) el.link = words(c.link) || null
+            if (asked.includes('link')) el.link = given(c.link) ? linkOf(c.link, name) : null
             if (asked.includes('frame')) {
                 if (el.type === 'frame') refuse(`${name}: a frame is in no other`)
                 const to = words(c.frame) ? find(c.frame, name) : null
-                if (to && to.type !== 'frame') refuse(`${name}: ${c.frame} is no frame`)
+                if (to && to.type !== 'frame') refuse(`${name}: ${short(c.frame)} is no frame`)
                 for (const part of [el, labelOf(el)]) if (part) edit(part.id).frameId = to ? to.id : null
             }
             if (asked.some(k => ['x', 'y', 'dx', 'dy'].includes(k))) {
-                if (isLine(el) && (el.startBinding || el.endBinding)) refuse(`${name}: ${e.id} is an arrow between shapes: move those`)
+                if (isLine(el) && (el.startBinding || el.endBinding)) refuse(`${name}: ${idOf(e.id)} is an arrow between shapes: move those`)
                 const b = box(el)
                 shift(el, (given(c.x) ? number(c.x, 'x') - b.left : 0) + (given(c.dx) ? number(c.dx, 'dx') : 0), (given(c.y) ? number(c.y, 'y') - b.top : 0) + (given(c.dy) ? number(c.dy, 'dy') : 0))
                 moves = true
@@ -915,13 +1160,13 @@ function board(text) {
         for (const line of live().filter(isLine)) {
             const [from, to] = [line.startBinding, line.endBinding].map(b => b && get(b.elementId)).map(e => e && !e.isDeleted ? e : null)
             if (moved.has(line.id) || ![from, to].some(e => e && moved.has(e.id))) continue
-            const arrow = edit(line.id)
-            reroute(arrow, from, to, blocked(from, to), before)
+            const arrow = edit(unlocked(line).id)
+            reroute(arrow, from, to, meeting(arrow.id, from, to), before)
             const label = labelOf(arrow)
-            if (label) placeLabel(arrow, edit(label.id))
+            if (label) settleLabel(arrow, edit(label.id))
         }
         const alsoGone = gone.filter(id => !seen.has(id) && !(before.get(id) || {}).containerId)
-        return {...result(), changed: did, alsoDeleted: alsoGone, overlaps: overlaps([...did, ...moved])}
+        return {...result(), changed: did.map(id => short(id, 40)), alsoDeleted: alsoGone.map(id => short(id, 40)), overlaps: overlaps([...did, ...moved])}
     }
 
     // Undo what `inverse` says a call did, but for each part that someone changed since: a shape with its words is one part.
@@ -947,11 +1192,38 @@ function board(text) {
             elements.push({...old, version: e.version, versionNonce: e.versionNonce, index: e.index || old.index, isDeleted: false,
                 boundElements: tied.filter((b, i) => tied.findIndex(o => o.id === b.id) === i)})
         }
-        // a shape that stays holds no arrow that goes
+        // what is put right of the rest, on the board as it will be
+        for (const e of elements) touched.set(e.id, e)
+        const alive = id => { const e = id && get(id); return e && !e.isDeleted ? e : null }
         const going = new Set(elements.filter(e => e.isDeleted).map(e => e.id))
-        for (const id of left) { const e = all.get(id); if (e && (e.boundElements || []).some(b => going.has(b.id))) elements.push({...e, boundElements: e.boundElements.filter(b => !going.has(b.id))}) }
-        for (const e of elements) if (!e.isDeleted && e.boundElements) e.boundElements = e.boundElements.filter(b => !going.has(b.id))
-        return {elements, left: left.map(id => ({id, text: short(all.has(id) ? textOf(all.get(id)) : '', 40)}))}
+        const gone = id => { const e = edit(id); if (all.has(id)) e.isDeleted = true; else touched.delete(id); going.add(id) }
+        for (const line of live().filter(isLine)) {
+            const ends = [line.startBinding, line.endBinding], shapes = ends.map(b => alive(b?.elementId))
+            if (!ends.some(Boolean)) continue
+            if (touched.has(line.id) && was.has(line.id) && ends.some((b, i) => b && !shapes[i])) {
+                // put back, it would point at nothing: someone took its shape away since
+                const label = labelOf(line)
+                for (const part of [label, line]) if (part) gone(part.id)
+                left.push(line.id)
+                continue
+            }
+            // an end that its shape is no longer at: the shape went back, or someone moved it since
+            const points = endsOf(line), off = shapes.some((shape, i) => shape && (touched.has(line.id) || touched.has(shape.id)) && !at(shape, points.at(-i)))
+            if (off && !line.locked) {
+                const arrow = edit(line.id)
+                reroute(arrow, shapes[0], shapes[1], meeting(arrow.id, shapes[0], shapes[1]))
+                const label = labelOf(arrow)
+                if (label) settleLabel(arrow, edit(label.id))
+            }
+            for (const shape of shapes) if (shape && !(shape.boundElements || []).some(b => b.id === line.id)) bindTo(edit(shape.id), line.id, 'arrow')
+        }
+        // a shape that stays holds no arrow that goes, and is in no frame that does
+        for (const e of live()) {
+            if ((e.boundElements || []).some(b => going.has(b.id))) { const part = edit(e.id); part.boundElements = part.boundElements.filter(b => !going.has(b.id)) }
+            if (e.frameId && going.has(e.frameId)) edit(e.id).frameId = null
+        }
+        elements.splice(0, elements.length, ...JSON.parse(JSON.stringify([...touched.values()])))
+        return {elements, left: left.map(id => ({id, text: short(all.has(id) ? textOf(all.get(id)) : was.has(id) ? was.get(id).text || '' : '', 40)}))}
     }
 
     // The board in words: its frames with what is in them, each shape with its id, words and place, and what is linked.
@@ -959,11 +1231,11 @@ function board(text) {
         const shown = live().filter(e => !e.containerId)
         const line = e => {
             const color = Object.keys(COLORS).find(name => name !== 'black' && (COLORS[name][1] === e.backgroundColor || COLORS[name][0] === e.strokeColor && e.type === 'text'))
-            return `${e.id} ${e.type}${textOf(e) ? ' ' + JSON.stringify(short(textOf(e), 300)) : ''} ${place(box(e))}${color ? ' ' + color : ''}${e.link ? ` link ${short(e.link, 200)}` : ''}${e.locked ? ' locked' : ''}`
+            return `${idOf(e.id)} ${e.type}${textOf(e) ? ' ' + JSON.stringify(short(textOf(e), 300)) : ''} ${place(box(e))}${color ? ' ' + color : ''}${e.link ? ` link ${JSON.stringify(short(e.link, 200))}` : ''}${e.locked ? ' locked' : ''}`
         }
         const tie = e => {
-            const end = b => b ? (get(b.elementId) && !get(b.elementId).isDeleted ? b.elementId : 'nothing') : 'nothing'
-            return `${e.id} ${e.type}: ${end(e.startBinding)} -> ${end(e.endBinding)}${textOf(e) ? ' ' + JSON.stringify(short(textOf(e), 200)) : ''}`
+            const end = b => b ? (get(b.elementId) && !get(b.elementId).isDeleted ? idOf(b.elementId) : 'nothing') : 'nothing'
+            return `${idOf(e.id)} ${e.type}: ${end(e.startBinding)} -> ${end(e.endBinding)}${textOf(e) ? ' ' + JSON.stringify(short(textOf(e), 200)) : ''}`
         }
         const part = list => {
             const order = (a, b) => Math.round((a.y - b.y) / 40) || a.x - b.x
@@ -973,7 +1245,7 @@ function board(text) {
         let some = shown
         if (given(frame)) {
             const one = find(frame, 'frame')
-            if (one.type !== 'frame') refuse(`${frame} is no frame`)
+            if (one.type !== 'frame') refuse(`${short(frame)} is no frame`)
             some = shown.filter(e => e.id === one.id || e.frameId === one.id)
         } else if (ids && ids.length) {
             const asked = new Set(ids.map(id => find(id, 'ids').id))
@@ -981,7 +1253,7 @@ function board(text) {
         }
         const lines = []
         const inFrames = some.filter(e => e.type === 'frame').sort((a, b) => a.y - b.y || a.x - b.x)
-        for (const f of inFrames) lines.push(`frame ${line(f).replace(' frame ', ' ')}`, ...part(some.filter(e => e.frameId === f.id)).map(l => '  ' + l))
+        for (const f of inFrames) lines.push(`frame ${line(f).replace(`${idOf(f.id)} frame`, () => idOf(f.id))}`, ...part(some.filter(e => e.frameId === f.id)).map(l => '  ' + l))
         const rest = part(some.filter(e => e.type !== 'frame' && !inFrames.some(f => f.id === e.frameId)))
         if (rest.length) lines.push(...(inFrames.length ? ['in no frame'] : []), ...rest.map(l => inFrames.length ? '  ' + l : l))
         const whole = around(shown.map(box))
@@ -1033,6 +1305,39 @@ function crosses([ax, ay], [bx, by], b) {
     }
     return from < to
 }
+// Whether a point is at the edge of a shape, as the end of an arrow at it is.
+function at(shape, [x, y]) {
+    const b = box(shape), inside = Math.min(x - b.left, b.right - x, y - b.top, b.bottom - y)
+    if (inside > 0) return ['diamond', 'ellipse'].includes(shape.type) ? inside < Math.min(shape.width, shape.height) / 4 : inside < 4
+    return Math.hypot(Math.max(b.left - x, 0, x - b.right), Math.max(b.top - y, 0, y - b.bottom)) < 12
+}
+// Whether two lines seem one: they run along each other, or one starts where the other ends. Lines that leave one shape
+// together, or come to one together, may.
+function together(path, other, ends, line) {
+    const near = (p, q) => Math.abs(p[0] - q[0]) < 8 && Math.abs(p[1] - q[1]) < 8
+    if (near(path[0], other[other.length - 1]) || near(path[path.length - 1], other[0])) return true
+    if (ends.from && line.startBinding?.elementId === ends.from || ends.to && line.endBinding?.elementId === ends.to) return false
+    for (let i = 1; i < path.length; i++) for (let k = 0; k < 2; k++) {
+        const a = path[i - 1], b = path[i], o = 1 - k
+        if (Math.abs(a[k] - b[k]) > 1) continue
+        const low = Math.min(a[o], b[o]), high = Math.max(a[o], b[o])
+        for (let j = 1; j < other.length; j++) {
+            const c = other[j - 1], d = other[j]
+            if (Math.abs(a[k] - c[k]) <= 10 && Math.abs(c[k] - d[k]) <= 1 && Math.min(high, Math.max(c[o], d[o])) - Math.max(low, Math.min(c[o], d[o])) > 8) return true
+        }
+    }
+    return false
+}
+// How often two paths cross.
+function crossed(path, other) {
+    const side = (a, b, p) => Math.sign((b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0]))
+    let count = 0
+    for (let i = 1; i < path.length; i++) for (let j = 1; j < other.length; j++) {
+        const [a, b, c, d] = [path[i - 1], path[i], other[j - 1], other[j]]
+        if (side(a, b, c) * side(a, b, d) < 0 && side(c, d, a) * side(c, d, b) < 0) count++
+    }
+    return count
+}
 // Whether a line runs over a shape that is at none of its ends.
 function over(line, shape) {
     if ([line.startBinding?.elementId, line.endBinding?.elementId].includes(shape.id)) return false
@@ -1057,4 +1362,4 @@ function mark(e) {
     h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909)
     return (4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(36)
 }
-;({board, measure, fileText, short, given})
+;({board, measure, fileText, short, given, idOf})
