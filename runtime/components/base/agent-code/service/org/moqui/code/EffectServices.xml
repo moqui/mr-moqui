@@ -40,7 +40,7 @@ along with this software (see the LICENSE.md file). If not, see
         </out-parameters>
     </service>
 
-    <service verb="recover" noun="HarnessSessions" type="rust" location="moqui_code::services::recover_harness_sessions"
+    <service verb="recover" noun="HarnessSessions" type="rust" location="moqui_code::services::recover_harness_sessions" outside-effect="process"
             transaction="ignore" allow-remote="false">
         <description>Recover the harness sessions this node left open (plans/agent-code/02-Orchestration.md section 5):
             stop each session with no live handle, set its harness thread idle and keep its native ref, mark open

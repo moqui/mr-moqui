@@ -84,7 +84,7 @@ along with this software (see the LICENSE.md file). If not, see
         <out-parameters><parameter name="rollout" type="Map"/></out-parameters>
     </service>
 
-    <service verb="export" noun="FocusCost" type="rust" location="moqui_code::services::export_focus_cost" transaction="ignore">
+    <service verb="export" noun="FocusCost" type="rust" location="moqui_code::services::export_focus_cost" read-only="true" transaction="ignore">
         <description>Export one UTC day of FOCUS 1.4 cost rows (plan 18 §8, CO-FOCUS, AgentCodeAdmin).</description>
         <in-parameters><parameter name="dayMillis"/></in-parameters>
         <out-parameters>
@@ -93,7 +93,7 @@ along with this software (see the LICENSE.md file). If not, see
         </out-parameters>
     </service>
 
-    <service verb="get" noun="ClusterStatus" type="rust" location="moqui_code::services::get_cluster_status" transaction="ignore">
+    <service verb="get" noun="ClusterStatus" type="rust" location="moqui_code::services::get_cluster_status" outside-effect="remote-call" transaction="ignore">
         <description>Read live Kubernetes node inventory, UIDs, heavy slots, and general-purpose GPUs (D100).</description>
         <in-parameters><parameter name="context"/></in-parameters>
         <out-parameters><parameter name="nodes" type="List"/></out-parameters>

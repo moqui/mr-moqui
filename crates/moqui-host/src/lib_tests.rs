@@ -444,6 +444,10 @@ fn server_sources() -> (std::path::PathBuf, Vec<std::path::PathBuf>) {
 #[test]
 fn the_server_has_unsafe_code_only_at_the_listed_reviewed_sites() {
     let listed: std::collections::BTreeMap<&str, usize> = [
+        // SO_PEERCRED writes a sized ucred on a borrowed open socket. FICLONE borrows both open files.
+        // statvfs receives a zeroed C result structure and a checked, NUL-terminated path.
+        ("crates/moqui-code/src/exec/mod.rs", 1),
+        ("crates/moqui-code/src/reflink.rs", 3),
         ("crates/moqui-core/src/seal/memory.rs", 1),
         ("crates/moqui-drivers/src/embedded.rs", 1),
         ("crates/moqui-drivers/src/mysql.rs", 4),
@@ -512,6 +516,12 @@ fn the_server_has_unsafe_code_only_at_the_listed_reviewed_sites() {
 #[test]
 fn a_secret_is_compared_in_constant_time_or_the_site_is_listed() {
     let listed: std::collections::BTreeMap<&str, usize> = [
+        // Local content identities for allocation reuse, staged builds and registered coordinator versions.
+        ("crates/moqui-code/src/compute/kube.rs", 3),
+        ("crates/moqui-code/src/compute/process.rs", 3),
+        ("crates/moqui-code/src/device_host.rs", 1),
+        ("crates/moqui-code/src/durable.rs", 2),
+        ("crates/moqui-code/src/improve/mod.rs", 3),
         // ids and transaction or frame tokens, not secrets
         ("crates/moqui-core/src/edge/signal.rs", 1),
         ("crates/moqui-core/src/service/call.rs", 1),

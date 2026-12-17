@@ -248,7 +248,7 @@ pub fn approve(
         if l.expires <= now {
             return Ok(Err(LeaseRefusal::Expired));
         }
-        if l.digest != signed_digest {
+        if !moqui_lib::codec::constant_time_eq(l.digest.as_bytes(), signed_digest.as_bytes()) {
             return Ok(Err(LeaseRefusal::Digest));
         }
         if l.status != "asked" {

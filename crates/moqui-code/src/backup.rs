@@ -290,7 +290,7 @@ pub fn verify_chain(records: &[Record], head: &Head, key: &VerifyingKey) -> Resu
     if last < head.seq {
         return Err(ChainFault::Missing(last + 1));
     }
-    if last != head.seq || prev != head.digest {
+    if last != head.seq || !moqui_lib::codec::constant_time_eq(prev.as_bytes(), head.digest.as_bytes()) {
         return Err(ChainFault::HeadMismatch);
     }
     Ok(chain)
@@ -394,7 +394,7 @@ pub fn check_activation(a: &Activation, expect: &Expect<'_>, now: i64) -> Result
     if a.project_epoch != expect.project_epoch {
         return Err(ActivationFault::StaleEpoch);
     }
-    if a.challenge != expect.challenge {
+    if !moqui_lib::codec::constant_time_eq(a.challenge.as_bytes(), expect.challenge.as_bytes()) {
         return Err(ActivationFault::WrongChallenge);
     }
     if now < a.issued_ms || now - a.issued_ms > ACTIVATION_TTL_MS {

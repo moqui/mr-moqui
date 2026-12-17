@@ -650,7 +650,7 @@ pub fn record_approval(
         if !current(&row, attempt_id, Status::Verifying) || text_of(&row, "receiptId").is_none() {
             return Ok(Err(ResultRefusal::StaleAttempt));
         }
-        if tuple_digest(&row) != digest {
+        if !moqui_lib::codec::constant_time_eq(tuple_digest(&row).as_bytes(), digest.as_bytes()) {
             return Ok(Err(ResultRefusal::WrongDigest));
         }
         row.set("approvedDigest", Value::string(digest));

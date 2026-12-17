@@ -618,7 +618,7 @@ impl Broker {
             moqui_lib::codec::constant_time_eq(approval.seal.as_bytes(), self.mac(&approval.canonical()).as_bytes());
         if !sealed
             || approval.operation != op.id
-            || approval.digest != digest(args)
+            || !moqui_lib::codec::constant_time_eq(approval.digest.as_bytes(), digest(args).as_bytes())
             || approval.run_id != caller.run_id
             || approval.attempt != caller.attempt
             || caller.now >= approval.expires

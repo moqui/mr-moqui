@@ -121,7 +121,9 @@ pub fn publish_protected_ref(
     // --- Step A: validate signature, human approval, provenance ACLs, write fence, and expected base ---
     let signer_index =
         verify_against_allowed_signers(&req.signed_commit_bytes, allowed_signers).map_err(PublishError::BadSignature)?;
-    if req.approval_digest.is_empty() || req.approval_digest != req.expected_approval_digest {
+    if req.approval_digest.is_empty()
+        || !moqui_lib::codec::constant_time_eq(req.approval_digest.as_bytes(), req.expected_approval_digest.as_bytes())
+    {
         return Err(PublishError::ApprovalMismatch);
     }
     check_mirror_push(&req.objects, &req.destination_acls).map_err(PublishError::ProvenanceRefused)?;

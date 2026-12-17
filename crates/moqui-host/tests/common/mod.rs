@@ -329,6 +329,30 @@ pub fn start_with_data(label: &str, data: &str) -> Gate {
     start_seeded(label, false, Some((data, None)), "", &[], &[], &[])
 }
 
+#[derive(Clone, Copy)]
+enum BaseSet {
+    Linked,
+    Copied,
+    NativeAgents,
+}
+
+/// The Assist recordings use the native AgentRun statuses, before Agent Code adds harness states.
+/// Select that component set for both the initial seed and the server that reads it.
+#[allow(dead_code)]
+pub fn start_native_agents(label: &str, data: &str) -> Gate {
+    start_seeded_under(
+        Some(serial()),
+        label,
+        false,
+        Some((data, None)),
+        "",
+        &[],
+        &[],
+        &[],
+        BaseSet::NativeAgents,
+    )
+}
+
 /// Load the seed (the framework files and each component's `data` directory), the demo users, and the grants of the fixture, then serve on an
 /// ephemeral port. With `static_fixture` a `screen-extend` marks the fixture server-static for qvt.
 pub fn start_with(label: &str, static_fixture: bool) -> Gate {
@@ -493,7 +517,7 @@ pub fn start_apart(
         properties,
         files,
         copies,
-        true,
+        BaseSet::Copied,
     )
 }
 
@@ -612,6 +636,7 @@ impl Drop for PropertyReset {
 /// stopped cluster. The template is keyed by the inputs of the load, so an edit to the data, the framework or the sources of the
 /// crates builds a new one, and the old ones are removed.
 struct Template {
+    native_agents: bool,
     /// The fixture screens. The grants name them by location, so a gate's conf must point at these files.
     companion: PathBuf,
     widgets: PathBuf,
@@ -708,7 +733,7 @@ pub fn build_missing_template() {
 fn template() -> &'static Template {
     test_crypt_pass();
     static TEMPLATE: std::sync::OnceLock<Template> = std::sync::OnceLock::new();
-    TEMPLATE.get_or_init(build_template)
+    TEMPLATE.get_or_init(|| build_template(false))
 }
 
 /// The `target/<profile>` directory of this test binary, the home of the caches the test runs share. Cargo 1.100's
@@ -723,14 +748,20 @@ pub fn profile_dir() -> PathBuf {
         .to_path_buf()
 }
 
-fn build_template() -> Template {
+fn build_template(native_agents: bool) -> Template {
     let profile_dir = profile_dir();
-    let cache = profile_dir.join("moqui-test-template");
+    // Each cache prunes stale keys. Keep the two component sets in separate caches.
+    let cache = profile_dir.join(if native_agents {
+        "moqui-test-template-native-agents"
+    } else {
+        "moqui-test-template"
+    });
     let key = template_key();
     let fixtures = cache.join(format!("fixtures-{key}"));
     let done = cache.join(&key);
     std::fs::create_dir_all(&fixtures).unwrap();
     let template = Template {
+        native_agents,
         companion: fixtures.join("GateCompanion.xml"),
         widgets: fixtures.join("GateWidgets.xml"),
         static_list: fixtures.join("GateStaticList.xml"),
@@ -808,7 +839,23 @@ fn prepare_runtime(runtime: &Path, fixtures: &Template, extra_conf: &str) {
     .unwrap();
     let base =
         std::fs::canonicalize(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../runtime/components/base")).unwrap();
-    moqui_core::context::layout::link_base_set(&base, runtime).unwrap();
+    if fixtures.native_agents {
+        let set = runtime.join("components/base");
+        std::fs::create_dir_all(&set).unwrap();
+        std::fs::copy(
+            base.parent().unwrap().join("components.xml"),
+            runtime.join("components/components.xml"),
+        )
+        .unwrap();
+        for entry in std::fs::read_dir(&base).unwrap() {
+            let entry = entry.unwrap();
+            if entry.file_name() != "agent-code" && entry.path().is_dir() {
+                moqui_lib::fs_link::link(&entry.path(), &set.join(entry.file_name())).unwrap();
+            }
+        }
+    } else {
+        moqui_core::context::layout::link_base_set(&base, runtime).unwrap();
+    }
     // The example dev component (its gallery, the Example entity, the token route screen) loads from component/ here, so
     // the gates have it on their production purpose; in the repository runtime it loads only on a dev instance.
     let example = std::fs::canonicalize(repo_root().join("runtime/components/dev/example")).unwrap();
@@ -965,7 +1012,7 @@ pub fn start_second(label: &str, data: Option<&str>, extra_conf: &str) -> Gate {
         &[],
         &[],
         &[],
-        false,
+        BaseSet::Linked,
     )
 }
 
@@ -974,7 +1021,17 @@ pub fn start_second(label: &str, data: Option<&str>, extra_conf: &str) -> Gate {
 /// first gate's server has read its own properties already; the two still share every property neither sets.
 #[allow(dead_code)]
 pub fn start_second_with(label: &str, extra_conf: &str, properties: &[(&str, &str)], files: &[(&str, &str)]) -> Gate {
-    start_seeded_under(None, label, false, None, extra_conf, properties, files, &[], false)
+    start_seeded_under(
+        None,
+        label,
+        false,
+        None,
+        extra_conf,
+        properties,
+        files,
+        &[],
+        BaseSet::Linked,
+    )
 }
 
 /// Another member of a gate's cluster, in this process (a child process the gate's test started): a server on its own
@@ -1091,7 +1148,7 @@ fn start_seeded(
         properties,
         files,
         links,
-        false,
+        BaseSet::Linked,
     )
 }
 
@@ -1105,15 +1162,22 @@ fn start_seeded_under(
     properties: &[(&str, &str)],
     files: &[(&str, &str)],
     links: &[(&str, &str)],
-    apart: bool,
+    base_set: BaseSet,
 ) -> Gate {
+    let apart = matches!(base_set, BaseSet::Copied);
     assert_own_process();
     let mut reset = PropertyReset::of(&properties.iter().map(|(name, _)| *name).collect::<Vec<_>>());
     for (name, value) in properties {
         moqui_lib::env::set_property(&property_name(name), (*value).to_string());
     }
     listeners_off();
-    let template = template();
+    let native;
+    let template = if matches!(base_set, BaseSet::NativeAgents) {
+        native = build_template(true);
+        &native
+    } else {
+        template()
+    };
     let runtime = temp_dir(&format!("moqui-gate3-rt-{label}"));
     // A simulation adds sim-<pid>/data below the cluster. Keep its canonical socket path below macOS's
     // 103-byte limit even when the test's descriptive label is long; the runtime still carries that label.

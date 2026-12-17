@@ -176,7 +176,10 @@ impl Matcher {
             });
         }
         out.sort();
-        out.dedup_by(|a, b| a.value_hmac == b.value_hmac && !a.value_hmac.is_empty());
+        out.dedup_by(|a, b| {
+            !a.value_hmac.is_empty()
+                && moqui_lib::codec::constant_time_eq(a.value_hmac.as_bytes(), b.value_hmac.as_bytes())
+        });
         out
     }
 }
