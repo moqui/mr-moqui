@@ -314,7 +314,14 @@ fn group_values(user_id: Option<&str>) -> Result<Vec<Value>, Error> {
     Ok(user_group_ids(user_id)?.into_iter().map(Value::String).collect())
 }
 
+/// The process property or environment value (`.env` included) of `key`, never one that holds a secret: a preference is
+/// read by any screen or script, also one an agent proposed, so a key named as a password, token, API key or conf
+/// attribute is read from the preference rows alone ([`crate::context::identity::script_refused_property`], as for
+/// `System.getProperty` in a script).
 fn property(key: &str) -> Option<String> {
+    if crate::context::identity::script_refused_property(key) {
+        return None;
+    }
     let value = moqui_lib::env::get_prop_or_env(key);
     if !value.is_empty() {
         return Some(value);

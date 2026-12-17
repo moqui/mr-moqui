@@ -132,6 +132,25 @@ fn set_and_get_preference_with_group_and_default_fallback() {
     session::reset_session();
 }
 
+/// A secret of the process or of `.env` is no preference, by any of its names; another property still overrides as in Java.
+#[test]
+fn a_secret_of_the_environment_is_no_preference() {
+    let (ctx, _facade) = open_ctx();
+    let _guard = ctx.enter();
+    let secret = "moqui_conf__llm_facade__endpoint__ACME__api_key";
+    moqui_lib::env::set_property(secret, "sk-not-for-scripts");
+    moqui_lib::env::set_property("acme_api_token", "tok-not-for-scripts");
+    moqui_lib::env::set_property("acme.export.dir", "/srv/out");
+    let read = |key: &str| get_preference_for(key, None).unwrap();
+    assert_eq!(read(secret), None);
+    assert_eq!(read("acme_api_token"), None);
+    assert_eq!(read("acme.api.token"), None, "by the dotted name too");
+    assert_eq!(read("acme.export.dir").as_deref(), Some("/srv/out"));
+    for key in [secret, "acme_api_token", "acme.export.dir"] {
+        moqui_lib::env::clear_property(key);
+    }
+}
+
 #[test]
 fn scripts_reach_preferences_groups_permissions_and_session_attributes() {
     let (ctx, facade) = open_ctx();
