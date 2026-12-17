@@ -675,9 +675,9 @@ fn specs_of(context: &Context, user: &str, conversation: &str, landings: &[Landi
     }
     if specs.runs.is_empty() {
         specs.notes.insert(0, none.to_string());
-    } else {
+    } else if let Some(what) = specs.on_the_servers_moqui() {
         match session.worktree_changes(&git, most) {
-            Ok(changed) => specs.notes.extend(super::specs::old_binary(&changed, "the specs")),
+            Ok(changed) => specs.notes.extend(super::specs::old_binary(&changed, what)),
             Err(why) => specs
                 .notes
                 .push(format!("Whether moqui is built from what lands is not known: {why}")),
@@ -720,6 +720,7 @@ fn spec_rows(context: &Context, user: &str, conversation: &str) -> Result<Vec<Ke
                 passed: text("passed") == "Y",
                 result: landing::plain(&text("resultText")),
                 ran: text("ranDate"),
+                own_moqui: text("ownMoqui") == "Y",
                 without: Vec::new(),
             },
             tree: text("treeHash"),

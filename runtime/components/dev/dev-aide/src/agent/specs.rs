@@ -76,6 +76,8 @@ const MAX_SHOWN: usize = 20;
 const OUT: &str = "runtime/tmp/run-specs";
 /// How long a run that ended is kept.
 const KEPT: Duration = Duration::from_secs(30 * 24 * 3600);
+/// That a run had the tree's own `moqui`.
+pub(super) const OWN_MOQUI: &str = "the one built from this very tree, not the server's";
 pub(super) const SPEC_RUN: &str = "moqui.dev.DevAideSpecRun";
 /// How long a child that was told to stop may take: it stops its database and its browser.
 #[cfg(unix)]
@@ -404,6 +406,8 @@ struct Ran {
     place: String,
     /// The tree it ran on: its hash and what it was made of. `None` for the server's own.
     tree: Option<(String, Made)>,
+    /// The `moqui` that ran it was built from that tree.
+    own_moqui: bool,
 }
 
 /// Run the groups one after the other, until one is stopped: the answer, and the pictures that go with it.
@@ -426,7 +430,7 @@ fn carry_out(
     let mut show = |line: &str| live.show(events, line);
     let mut images = Vec::new();
     let mut answers: Vec<Json> = Vec::new();
-    let (mut spent, mut places, mut made) = (Duration::ZERO, Vec::new(), None);
+    let (mut spent, mut places, mut made, mut own_moqui) = (Duration::ZERO, Vec::new(), None, true);
     for group in groups {
         if answers.last().is_some_and(|last| last["stopped"].is_string()) {
             break;
@@ -447,9 +451,10 @@ fn carry_out(
         // a run in which nothing ran says nothing of its tree
         let ran_some = answer["nothing"].is_null();
         if let (Some((hash, _)), Ended::Exited(_), true) = (&ran.tree, &ran.ended, ran_some) {
-            record(job, group, whose, hash, &answer);
+            record(job, group, whose, (hash, ran.own_moqui), &answer);
         }
         places.push(ran.place);
+        own_moqui &= ran.own_moqui;
         made = ran.tree.map(|(_, made)| made).or(made);
         answers.push(answer);
     }
@@ -459,13 +464,13 @@ fn carry_out(
     answer["seconds"] = json!(spent.as_secs());
     places.dedup();
     answer["where"] = json!(places.join("; the browser specs "));
-    tree_into(job, made.as_ref(), &mut answer);
+    tree_into(job, made.as_ref(), own_moqui, &mut answer);
     Ok((answer, images))
 }
 
 /// What tree was run, in the answer: the session's worktrees in it with how many files they change, a component that ran as
 /// its main tree has it though the session has a worktree, and what the result does not say.
-fn tree_into(job: &Job<'_>, made: Option<&Made>, answer: &mut Json) {
+fn tree_into(job: &Job<'_>, made: Option<&Made>, own_moqui: bool, answer: &mut Json) {
     answer["tree"] = json!(told(&[]));
     let (Some(session), Some(made)) = (job.session, made) else {
         return;
@@ -479,7 +484,16 @@ fn tree_into(job: &Job<'_>, made: Option<&Made>, answer: &mut Json) {
         Err(why) => (format!("this session's worktrees; {why}"), None),
     };
     answer["tree"] = json!(tree);
-    answer["warning"] = warning.map_or(Json::Null, Json::String);
+    if own_moqui {
+        answer["moqui"] = json!(OWN_MOQUI);
+    } else {
+        let to_test = |warning: String| {
+            json!(format!(
+                "{warning} To test them, first run cargo build -p moqui with container."
+            ))
+        };
+        answer["warning"] = warning.map_or(Json::Null, to_test);
+    }
 }
 
 /// The tree of a run for `component`, of which its session has no worktree though it has others when `main_copy`.
@@ -518,6 +532,7 @@ fn worded(answer: &Json) -> String {
         "specs",
         "tree",
         "where",
+        "moqui",
         "warning",
         "passed",
         "nothing",
@@ -596,6 +611,7 @@ fn in_container(
         took: outcome.took,
         place: format!("in a container, on {}", run.image.engine.name()),
         tree: Some((tree.hash(), run.made.clone())),
+        own_moqui: run.has_own_moqui(),
     })
 }
 
@@ -653,12 +669,13 @@ fn on_host(
         took: started.elapsed(),
         place: format!("on this machine, with no container: {why}"),
         tree: copy.map(|copy| (copy.tree().hash(), copy.made.clone())),
+        own_moqui: false,
     })
 }
 
-/// Keep that `group` ran to its end on the tree of `hash`: the specs that a landing of these very files can show. A failure is
-/// logged.
-fn record(job: &Job<'_>, group: &Group<'_>, whose: Whose<'_>, hash: &str, answer: &Json) {
+/// Keep that `group` ran to its end on the tree of `hash`, and whether with the `moqui` of that tree: the specs that a landing
+/// of these very files can show. A failure is logged.
+fn record(job: &Job<'_>, group: &Group<'_>, whose: Whose<'_>, (hash, own_moqui): (&str, bool), answer: &Json) {
     // the tool is a read, and this is the server's own record of it
     let _lifted = moqui_core::entity::fence::lift();
     let store = || -> Result<(), moqui_lib::error::Error> {
@@ -667,6 +684,7 @@ fn record(job: &Job<'_>, group: &Group<'_>, whose: Whose<'_>, hash: &str, answer
         row.set("userId", Value::string(whose.user));
         row.set("conversationId", Value::string(whose.conversation));
         row.set("treeHash", Value::string(hash));
+        row.set("ownMoqui", Value::string(if own_moqui { "Y" } else { "N" }));
         row.set("componentName", Value::string(job.component));
         row.set("specNames", Value::string(group.names.join(", ")));
         if let Some(feature) = job.feature {

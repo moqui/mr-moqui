@@ -1,6 +1,6 @@
 // The commands of the dev agent in a container (docs/tools/Dev-AIDE.md, "The container for agents"): a formatter whose files
-// come back, what never comes back, and a server asked with curl. They need Podman or Docker with the agents' image
-// (podman/build.sh --agent-image), which the answer of a call says where there is none.
+// come back, what never comes back, a server asked with curl, and a crate checked by cargo. They need Podman or Docker with the
+// agents' image (podman/build.sh --agent-image --rust), which the answer of a call says where there is none.
 //   moqui test dev-aide --agents --spec container --replay runtime/components/dev/dev-aide/test/agent/replay
 // The files are in a folder of the example component, made for a task and removed after it.
 
@@ -76,6 +76,18 @@ agentSpec({
             expect: { called: [{ tool: "container" }], noWrite: true },
             verify(run) {
                 assert(/first 200/.test(said(run)) && /again 200/.test(said(run)) && /"exitCode":0/.test(said(run)), said(run))
+            },
+        },
+        {
+            // a build slot of the test's own runtime is left, small, which the job of a dev server on this machine empties
+            name: "a crate checked by cargo",
+            timeout: 600,
+            start: "/apps/dev/Workspace",
+            say: "Check that the moqui-lib crate compiles, and list what is in cargo's home there.",
+            expect: { called: [{ tool: "container" }], noWrite: true },
+            verify(run) {
+                assert(/"exitCode":0/.test(said(run)) && /Finished/.test(said(run)), said(run))
+                assert(/registry/.test(said(run)) && !/credentials|config\.toml/.test(said(run)), said(run))
             },
         },
     ],

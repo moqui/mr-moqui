@@ -320,7 +320,7 @@ fn what_is_built_in_is_what_the_crates_include() {
                 };
                 let target = target.strip_prefix(top.canonicalize().unwrap()).unwrap();
                 seen += 1;
-                if !is_built(top, &target.to_string_lossy()) {
+                if !is_built(&target.to_string_lossy(), &|path| top.join(path).is_file()) {
                     missing.insert(format!("{} of {}", target.display(), path.display()));
                 }
             }

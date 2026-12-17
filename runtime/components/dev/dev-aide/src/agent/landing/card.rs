@@ -48,6 +48,8 @@ pub(in super::super) struct SpecRun {
     pub passed: bool,
     pub result: String,
     pub ran: String,
+    /// The `moqui` that ran them was built from the same files.
+    pub own_moqui: bool,
     /// What lands and was not in the tree of the run.
     pub without: Vec<String>,
 }
@@ -59,15 +61,29 @@ impl SpecRun {
         } else {
             format!(", features with \"{}\"", self.feature)
         };
+        let moqui = if self.own_moqui {
+            ", on a moqui built from it"
+        } else {
+            ""
+        };
         let without = match self.without.join(", ") {
             none if none.is_empty() => none,
             some => format!("; it ran without {some}, which lands too"),
         };
-        format!("{} {}{of}: {}{without}", self.component, self.specs, self.result)
+        format!("{} {}{of}: {}{moqui}{without}", self.component, self.specs, self.result)
     }
 }
 
 impl Specs {
+    /// Which of the runs had the server's `moqui`, in words: what they say of Rust code that lands is nothing.
+    pub fn on_the_servers_moqui(&self) -> Option<&'static str> {
+        match self.runs.iter().filter(|run| !run.own_moqui).count() {
+            0 => None,
+            old if old == self.runs.len() => Some("the specs"),
+            _ => Some("some of the specs"),
+        }
+    }
+
     /// How many runs there are, and how many of them failed.
     fn counts(&self) -> String {
         let failed = self.runs.iter().filter(|run| !run.passed).count();

@@ -29,6 +29,7 @@ use sha2::{Digest, Sha256};
 
 use super::base::{Base, InTree, Kind};
 use super::folder::{self, Met, Size};
+use super::slots::{Stamp, Stamps};
 use crate::git::{Git, Mode};
 use crate::roots::git_top;
 
@@ -352,6 +353,98 @@ impl TreeCopy {
         let kept = std::fs::symlink_metadata(&at).map_err(fault)?;
         self.entries.insert(target.to_string(), entry(kept.modified().ok()));
         Ok(())
+    }
+
+    /// Make the folder `path`, empty, where the server mounts something.
+    ///
+    /// # Errors
+    ///
+    /// When something else is there, as a link of a tree may be.
+    pub fn folder(&self, path: &str) -> Result<(), String> {
+        make_dirs(&self.dir, Path::new(path))
+    }
+
+    /// Give each file and folder the time it has for a build that goes on from the one before: its time of then (`known`) when
+    /// it is what it was, and now when it is not. cargo goes by these times, and those of the trees do not say it: a worktree's
+    /// files are all new, and one that was changed long ago is older than a build of the main tree's. The times given.
+    ///
+    /// # Errors
+    ///
+    /// When one cannot be set.
+    pub fn stamp(&mut self, known: &Stamps) -> Result<Stamps, String> {
+        let nanos = |time: SystemTime| {
+            time.duration_since(SystemTime::UNIX_EPOCH)
+                .map_or(0, |since| u64::try_from(since.as_nanos()).unwrap_or(u64::MAX))
+        };
+        let now = nanos(SystemTime::now());
+        let stamped = |path: &str, hash: String| Stamp {
+            modified: known
+                .get(path)
+                .filter(|before| before.hash == hash)
+                .map_or(now, |before| before.modified),
+            hash,
+        };
+        let set = |path: &str, stamp: &Stamp| {
+            let at = self.dir.join(path);
+            let time = SystemTime::UNIX_EPOCH + Duration::from_nanos(stamp.modified);
+            std::fs::File::open(&at)
+                .and_then(|file| file.set_modified(time))
+                .and_then(|()| std::fs::symlink_metadata(&at)?.modified())
+                .map_err(|err| format!("{path}: {err}"))
+        };
+        let hex = |hash: &[u8]| {
+            hash.iter()
+                .take(16)
+                .map(|byte| format!("{byte:02x}"))
+                .collect::<String>()
+        };
+        let mut stamps = Stamps::new();
+        // a folder's own time tells a build script that looks at it which names are in it
+        let mut folders: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
+        for path in self.entries.keys() {
+            let mut name = path.as_str();
+            while let Some((folder, child)) = name.rsplit_once('/') {
+                if !folders.entry(folder).or_default().insert(child) {
+                    break;
+                }
+                name = folder;
+            }
+        }
+        for (folder, names) in folders {
+            let mut hash = Sha256::new();
+            for name in names {
+                hash.update(name.as_bytes());
+                hash.update(b"\0");
+            }
+            stamps.insert(folder.to_string(), stamped(folder, hex(&hash.finalize())));
+        }
+        let mut times = Vec::new();
+        for (path, entry) in &self.entries {
+            if let Entry::File { sha256, .. } = entry {
+                let stamp = stamped(path, hex(sha256));
+                times.push((path.clone(), set(path, &stamp)?));
+                stamps.insert(path.clone(), stamp);
+            }
+        }
+        for (path, stamp) in stamps.iter().filter(|(path, _)| !self.entries.contains_key(*path)) {
+            set(path, stamp)?;
+        }
+        for (path, time) in times {
+            if let Some(Entry::File { modified, .. }) = self.entries.get_mut(&path) {
+                *modified = Some(time);
+            }
+        }
+        Ok(stamps)
+    }
+
+    /// [`Self::hash`] of the files alone whose path `is_of` takes.
+    pub(super) fn hash_where(&self, is_of: impl Fn(&str) -> bool) -> String {
+        hash_of(self.entries.iter().filter(|(path, _)| is_of(path)))
+    }
+
+    /// Whether the server put a file or link at `path`.
+    pub(super) fn has(&self, path: &str) -> bool {
+        self.entries.contains_key(path)
     }
 
     /// What tells this tree from another: a hash of each path with its text and permissions, or where its link leads.

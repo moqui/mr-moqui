@@ -1963,7 +1963,9 @@ OpenSearch, and `podman/quadlet/` runs the single container as a systemd service
 
 On a dev instance `podman/build.sh --agent-image --chromium` makes the image that Dev Assist's specs run in
 ([Dev-AIDE, The container for agents](tools/Dev-AIDE.md#the-container-for-agents)): make it on the server's own machine, and again
-after an upgrade of its system. Without it the specs run on the machine itself, and those of a worktree with changes ask
+after an upgrade of its system. With `--rust` (1 GB more) agents also [build Rust](tools/Dev-AIDE.md#builds-of-rust) there, which takes 16 GB of
+memory for each build and some 20 GB of the container engine's disk for each of two build slots; make it again after a change of
+`rust-toolchain.toml`. Without it the specs run on the machine itself, and those of a worktree with changes ask
 first. On a shared dev server it is used once an administrator sets `dev-aide@agent-container` to `true`.
 
 ### Upgrading

@@ -733,7 +733,8 @@ Its tools ([Assist, Development tools](../ai/Assist.md#development-tools)):
     where it left the main tree, compared by content and not by git's index), so a result is never read as another tree's. An add-on the conversation has no worktree of
     runs as its main tree has it, and the answer says so. The specs run on the server's own `moqui`: when the tree changes
     Rust code (`crates/`, a component's `src/`, a Cargo file) or a file built into `moqui` (the framework's `template/`,
-    `MoquiDefaultConf.xml`) the answer warns that they say nothing of it.
+    `MoquiDefaultConf.xml`) the answer warns that they say nothing of it, unless the agent [built that very
+    `moqui`](#builds-of-rust): then they run on that one, and the answer says so.
   - **Where**: in [a container](#the-container-for-agents), several at once; one past the count waits, which its line
     says. Where there is none (no engine, no image, turned off; for browser specs an image with no Chromium) the same tree is
     put together in a folder under `runtime/tmp` and runs on this machine, one run at a time, for five minutes at most; a
@@ -755,7 +756,10 @@ Its tools ([Assist, Development tools](../ai/Assist.md#development-tools)):
   own sessions and for what must run on this machine.
   - **Each call starts anew** on the conversation's tree, its worktree where it has one, at `/workspace` or in the folder of
     `root`. Nothing of it stays, so it needs no approval in any mode. There is no network and no `.git`. A `moqui` it runs is the server's own,
-    and the answer warns when the tree changes Rust code.
+    and the answer warns when the tree changes Rust code, or the one [built from the tree](#builds-of-rust).
+  - **It builds Rust**: a line with `cargo check`, `cargo test -p <crate> <name>` or `cargo lint` is a
+    [build](#builds-of-rust), with its own limits; `build: true` says so for a script that runs cargo. Of a long answer the errors
+    come first.
   - **The answer** is the exit code, the end of what it printed, with the whole as the result's artifact (`data` reads it by lines
     or by text), and the files it changed. All that the command wrote is untrusted text to the model.
   - **`keep`** names by globs the changed files that come back (`src/**/*.js`, `data/*.xml`), for a formatter, golden files or generated
@@ -893,12 +897,39 @@ What an agent's specs and commands run in (`run_specs`, `container`), where Podm
   podman/build.sh --agent-image --chromium --engine docker    # for Docker, where Podman is installed too
   ```
 
-  It is on this system's own release (on an older one than Debian 13 or Ubuntu 24.04, on those), since the server's own
+  `--rust` adds what [builds](#builds-of-rust) need. It is on this system's own release (on an older one than Debian 13 or Ubuntu 24.04, on those), since the server's own
   `moqui` is mounted in it, read only, and needs a glibc as new as the one it was built with: make it again after an upgrade
   of the system. On macOS and Windows the server's `moqui` does not run there, so the image is `moqui-build`, when its
   `moqui` is of the server's version. A server that runs as root has none of this: a container never does.
-- **Settings** shows whether it is on, or what to do; **Check the image** starts the server's `moqui` in it, as the first run
+- **Settings** shows whether it is on, whether Rust is built there, or what to do; **Check the image** starts the server's `moqui` in it, as the first run
   does.
+
+### Builds of Rust
+
+With the image of `podman/build.sh --agent-image --chromium --rust` an agent builds and tests the Rust of its tree with
+`container`: the same container, with no network, and besides the tree
+
+- **the toolchain** of `rust-toolchain.toml`, as it was when the image was made. A tree that asks for another is refused, with the command that makes
+  the image again;
+- **your crates**: `registry` and `git` of cargo's home (`CARGO_HOME`, or `~/.cargo`), read only, and nothing else of it, with
+  cargo offline. A crate that is not there fails, and the answer says what to do: `cargo fetch` on this machine, by you or as a `terminal`
+  line you approve, in the worktree when its `Cargo.lock` changed;
+- **a build slot**: a volume of the container engine as `target`, so the next build makes only what changed. It is yours alone for that
+  repository: your conversations, their worktrees and the main tree share it, one build at a time. A second one of yours has another while there
+  is room for it. There are `agent-build-slots` of them; the one longest unused makes place for another person's.
+
+A whole build of the framework takes minutes the first time (four on eight CPUs, two more for a check), and a check after a change
+in `moqui-core` some ten seconds. A slot takes about 17 GB after `cargo build -p moqui` and a check, 21 GB with `cargo lint`, on the
+disk where the engine keeps its volumes (`/var/lib/docker`, or `~/.local/share/containers` for a rootless Podman), and the Rust of the image 1 GB.
+A build past `agent-build-target-mb` is stopped and its slot emptied; the five-minute job empties those that are too large or were not built
+in for 14 days, and `./moq tidy-cargo` all of them.
+
+Once a build has made `moqui` (`cargo build -p moqui`), `run_specs` and `container` run that one in place of the server's, as long as no
+file it is built from changes: the server knows it by the hash of those files, which it takes itself before the build. It is the work of
+code the agent wrote, so it runs in a container and never on this machine, and the specs of a landing say which runs had it.
+
+Builds wait in a line of their own, so a long one does not hold up specs, and have the `agent-build-*` limits of the
+[settings](#settings). Their memory is this machine's: 32 GB with both slots in use, unless you lower it.
 
 ## Tasks
 
@@ -1128,6 +1159,10 @@ The `dev-aide` conf element (the component's `MoquiConf.xml`; Settings stores so
 | `agent-run-timeout-minutes` | 10 | After which it is stopped |
 | `agent-run-disk-mb` | 4096 | The most its tree may take on the disk with what it writes there, and the least that must stay free there: past either it is stopped |
 | `agent-run-limit` | 4 | Agents' runs at once on the server; the others wait in line |
+| `agent-build-memory-mb`, `agent-build-cpus`, `agent-build-pids` | 16384, 8, 4096 | Each [build of Rust](#builds-of-rust) of an agent's; `/tmp` is in the memory and may take half of it |
+| `agent-build-timeout-minutes` | 60 | After which a build is stopped; the next goes on from what it made |
+| `agent-build-slots` | 2 | Builds at once on the server, and the volumes kept for their `target`; 0 for none |
+| `agent-build-target-mb` | 40960 | The most one of those volumes may take |
 | `hosted-max-deleted` | 2000 | The most files a delete of a hosted root's folder removes in its one commit; a folder with more is refused |
 
 The framework's `dev-reload` element (`MoquiDefaultConf.xml`) has the dev tools' own: `index-writers` (3), the

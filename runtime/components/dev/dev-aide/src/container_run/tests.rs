@@ -122,6 +122,7 @@ fn a_followed_run_is_held_to_its_time_and_its_folder() {
     let hour = Duration::from_secs(3600);
     let id = start("follow-1");
     let bounds = Bounds {
+        target: None,
         timeout: Duration::from_millis(1),
         writes: None,
     };
@@ -131,6 +132,7 @@ fn a_followed_run_is_held_to_its_time_and_its_folder() {
     let id = start("follow-2");
     std::fs::write(scratch.0.join("big"), "x".repeat(50_000)).unwrap();
     let bounds = Bounds {
+        target: None,
         timeout: hour,
         writes: Some(Writes {
             folder: &scratch.0,
@@ -144,6 +146,7 @@ fn a_followed_run_is_held_to_its_time_and_its_folder() {
     assert_eq!(host.inspect(&id).unwrap().unwrap().status, "exited");
     let id = start("follow-3");
     let bounds = Bounds {
+        target: None,
         timeout: hour,
         writes: None,
     };
@@ -156,6 +159,7 @@ fn a_followed_run_is_held_to_its_time_and_its_folder() {
     let soon = || began.elapsed() > Duration::from_millis(400);
     assert_eq!(follow(&host, &id, "follow-slow", &bounds, &soon), End::Cancelled);
     let short = Bounds {
+        target: None,
         timeout: Duration::from_millis(400),
         writes: None,
     };
@@ -315,10 +319,14 @@ fn a_run_that_hides_what_it_writes_is_measured_or_stopped() {
         assert!(files.get(&inode).is_some_and(|bytes| *bytes >= 3 << 20), "{files:?}");
     }
     // a measurement that does not come back ends the run too
-    let learned = super::Learned::default();
+    let learned = super::Learned::new(super::MEASURING);
     assert_eq!(learned.room(), Ok(()));
     *lock(&learned.measuring) = Instant::now().checked_sub(Duration::from_secs(10));
     assert_eq!(learned.room(), Err(NoRoom::Unmeasured));
+    // a build makes the machine slow by itself, and has longer
+    let build = super::Learned::new(super::MEASURING_BUILD);
+    *lock(&build.measuring) = *lock(&learned.measuring);
+    assert_eq!(build.room(), Ok(()));
 }
 
 /// A folder whose container was not seen to end is left: by the run that drops it, and by a sweep until the engine it is on

@@ -722,3 +722,26 @@ fn a_run_is_of_what_its_tree_had() {
         (false, vec!["shop".to_string(), "stock".to_string()])
     );
 }
+
+/// The card says which runs had the `moqui` built from what lands, and only the others are said to have the server's.
+#[test]
+fn a_run_on_the_built_moqui_is_told_from_one_on_the_servers() {
+    let run = |own_moqui| SpecRun {
+        component: "shop".into(),
+        specs: "Cart".into(),
+        result: "3 passed".into(),
+        passed: true,
+        own_moqui,
+        ..SpecRun::default()
+    };
+    let of = |runs: &[bool]| Specs {
+        runs: runs.iter().map(|own| run(*own)).collect(),
+        notes: Vec::new(),
+    };
+    assert_eq!(of(&[true, true]).on_the_servers_moqui(), None);
+    assert_eq!(of(&[true, false]).on_the_servers_moqui(), Some("some of the specs"));
+    assert_eq!(of(&[false]).on_the_servers_moqui(), Some("the specs"));
+    let told = whole(&[], &of(&[true, false])).to_string();
+    assert!(told.contains("shop Cart: 3 passed, on a moqui built from it"), "{told}");
+    assert_eq!(told.matches("on a moqui built from it").count(), 1, "{told}");
+}

@@ -58,8 +58,9 @@ pub(crate) struct Changed {
 impl Changed {
     /// Those of its files that a `moqui` is built from, by their paths in the repository.
     pub(crate) fn built(&self) -> Vec<&str> {
+        let has = |path: &str| self.dir.join(path).is_file();
         let paths = self.files.iter().map(|file| file.path.as_str());
-        paths.filter(|path| is_built(&self.dir, path)).collect()
+        paths.filter(|path| is_built(path, &has)).collect()
     }
 }
 
@@ -114,6 +115,30 @@ impl Session {
         let mut tree = TreeCopy::unwritten(max_bytes, "agent-run-disk-mb");
         let made = self.fill(&mut tree, git, Some(component))?;
         Ok((tree.hash(), made))
+    }
+
+    /// [`moqui_hash`] of the whole tree as it is now, with nothing copied.
+    ///
+    /// # Errors
+    ///
+    /// When the tree cannot be made out.
+    pub(crate) fn moqui_hash(&self, git: &Git, max_bytes: u64) -> Result<String, String> {
+        let mut tree = TreeCopy::unwritten(max_bytes, "agent-run-disk-mb");
+        self.fill(&mut tree, git, None)?;
+        Ok(moqui_hash(&tree))
+    }
+
+    /// The top of the main tree that the folder `folder` of a run's tree is of: the innermost component's repository it is in,
+    /// or the framework's.
+    pub(crate) fn repository_of(&self, folder: &str) -> PathBuf {
+        let held = self.checkout.loaded.iter().filter_map(|component| {
+            let place = self.checkout.place(component);
+            let inside = folder.strip_prefix(&place)?;
+            (inside.is_empty() || inside.starts_with('/')).then_some((place.len(), component))
+        });
+        held.max_by_key(|(length, _)| *length)
+            .and_then(|(_, component)| crate::roots::git_top(&component.dir))
+            .unwrap_or_else(|| self.checkout.top.clone())
     }
 
     /// Whether the session has a worktree of any root.
@@ -235,12 +260,13 @@ const BUILT_IN: &[&str] = &[
     "podman/chromium-seccomp.json",
 ];
 
-/// Whether a `moqui` is built from the file `path` of `worktree`: a crate of the framework, a Cargo file, what is in the
-/// `src` beside one, as a component's is, or one of [`BUILT_IN`].
-fn is_built(worktree: &Path, path: &str) -> bool {
+/// Whether a `moqui` is built from the file `path` of a tree, which `has` says the files of: a crate of the framework, a Cargo
+/// file, what is in the `src` beside one, as a component's is, or one of [`BUILT_IN`].
+pub(super) fn is_built(path: &str, has: &dyn Fn(&str) -> bool) -> bool {
     let name = path.rsplit('/').next().unwrap_or(path);
     path.starts_with("crates/")
         || path.ends_with(".rs")
+        || path == ".cargo/config.toml"
         || matches!(name, "Cargo.toml" | "Cargo.lock" | "rust-toolchain.toml")
         || BUILT_IN
             .iter()
@@ -249,7 +275,13 @@ fn is_built(worktree: &Path, path: &str) -> bool {
             .ancestors()
             .filter(|dir| dir.ends_with("src"))
             .filter_map(Path::parent)
-            .any(|beside| worktree.join(beside).join("Cargo.toml").is_file())
+            .any(|beside| has(&beside.join("Cargo.toml").to_string_lossy().replace('\\', "/")))
+}
+
+/// What tells the `moqui` of a whole tree from another tree's: the hash of the files it is built from. A run of another
+/// component's specs has the same one, whatever its scripts and screens are.
+pub(super) fn moqui_hash(tree: &TreeCopy) -> String {
+    tree.hash_where(|path| is_built(path, &|other| tree.has(other)))
 }
 
 /// Where a run's tree is from, in a few words: `worktree of mr-mantle, 3 files changed`.

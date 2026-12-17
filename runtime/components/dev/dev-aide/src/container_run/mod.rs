@@ -37,8 +37,10 @@ use crate::workspace::{flag, json_value, Context};
 
 pub(crate) mod agent;
 pub(crate) mod base;
+mod build;
 mod folder;
 pub(crate) mod session;
+pub(crate) mod slots;
 pub(crate) mod tree;
 
 pub(crate) fn register(registry: &mut NativeRegistry) -> Result<(), Error> {
@@ -326,6 +328,8 @@ pub(crate) enum NoRoom {
     Unmeasured,
     /// The disk has less free than one run may take, whoever wrote it.
     DiskFull,
+    /// The `target` of a build takes more than it may.
+    Target,
 }
 
 impl std::fmt::Display for NoRoom {
@@ -334,7 +338,11 @@ impl std::fmt::Display for NoRoom {
             NoRoom::Past => "it wrote more than a run may (dev-aide agent-run-disk-mb)",
             NoRoom::Unmeasured => {
                 "what it wrote cannot be measured: a folder it made cannot be listed, a path is too long, one of its \
-                 processes shuts its open files, or there is too much to look through in a second"
+                 processes shuts its open files, or there is too much to look through in the time there is"
+            }
+            NoRoom::Target => {
+                "its target took more than a build slot may (dev-aide agent-build-target-mb), so it is emptied and the \
+                 next build starts anew"
             }
             NoRoom::DiskFull => "this machine's disk has less free than one run may take (dev-aide agent-run-disk-mb)",
         })
@@ -372,23 +380,43 @@ impl Writes<'_> {
     }
 }
 
+/// The volume a build writes, and how much it may take.
+#[derive(Clone, Debug)]
+pub(crate) struct Target {
+    pub volume: String,
+    pub most: u64,
+    /// A folder on its disk, which keeps as much free as that of the run's folder does.
+    pub disk: Option<PathBuf>,
+}
+
 /// What a run is held to while it is followed, besides its container's own limits.
 pub(crate) struct Bounds<'a> {
     pub timeout: Duration,
     pub writes: Option<Writes<'a>>,
+    pub target: Option<&'a Target>,
 }
+
+/// How often the engine is asked what a build's volume takes, which is work for it. Between two, the disk's free space holds.
+const TARGET_MEASURED: Duration = if cfg!(test) {
+    Duration::from_millis(300)
+} else {
+    Duration::from_secs(30)
+};
 
 /// How often a followed run's folder is measured, and how long that may take: a second time in a row that it takes longer, what
 /// the run wrote is past measuring.
 const MEASURED: Duration = Duration::from_secs(2);
 const MEASURING: Duration = Duration::from_secs(1);
+/// How long it may take for a build, which has the machine's processors busy for minutes by itself.
+const MEASURING_BUILD: Duration = Duration::from_secs(15);
 /// How often a followed run is looked at for Stop, its time and the disk's free space.
 const LOOK: Duration = Duration::from_millis(200);
 
 /// What the threads beside a followed run learn of it: its engine's answers, and the size of what it writes. Either may be
 /// slow, or kept from ending by what the run does, so the thread that holds the run to its bounds waits for neither.
-#[derive(Default)]
 struct Learned {
+    /// How long a measurement may take.
+    patience: Duration,
     /// The run is followed no more: the threads end.
     over: AtomicBool,
     end: Mutex<Option<End>>,
@@ -400,6 +428,17 @@ struct Learned {
 }
 
 impl Learned {
+    fn new(patience: Duration) -> Self {
+        Self {
+            patience,
+            over: AtomicBool::new(false),
+            end: Mutex::default(),
+            line: Mutex::default(),
+            no_room: Mutex::default(),
+            measuring: Mutex::default(),
+        }
+    }
+
     fn over(&self) -> bool {
         self.over.load(Ordering::Relaxed)
     }
@@ -446,7 +485,7 @@ impl Learned {
             }
             let now = Instant::now();
             *lock(&self.measuring) = Some(now);
-            let answer = writes.measured(id, now + MEASURING);
+            let answer = writes.measured(id, now + self.patience);
             *lock(&self.measuring) = None;
             measured = Instant::now();
             let why = match answer {
@@ -467,9 +506,29 @@ impl Learned {
         }
     }
 
+    /// Ask the engine now and then what a build's volume takes, until that is past its cap.
+    fn measure_target(&self, host: &DockerHost, target: &Target) {
+        let mut asked = Instant::now();
+        while !self.over() {
+            if asked.elapsed() < TARGET_MEASURED {
+                std::thread::sleep(LOOK);
+                continue;
+            }
+            match host.volume_sizes() {
+                Ok(sizes) if sizes.get(&target.volume).is_some_and(|size| *size > target.most) => {
+                    *lock(&self.no_room) = Some(NoRoom::Target);
+                    return;
+                }
+                Ok(_) => {}
+                Err(err) => tracing::debug!("Dev AIDE: what {} takes was not learned: {err}", target.volume),
+            }
+            asked = Instant::now();
+        }
+    }
+
     fn room(&self) -> Result<(), NoRoom> {
         // one that does not come back from the system is past measuring as well
-        let stuck = lock(&self.measuring).is_some_and(|since| since.elapsed() > 3 * MEASURING);
+        let stuck = lock(&self.measuring).is_some_and(|since| since.elapsed() > 3 * self.patience);
         match *lock(&self.no_room) {
             Some(why) => Err(why),
             None if stuck => Err(NoRoom::Unmeasured),
@@ -521,7 +580,12 @@ pub(crate) fn watch(
     mut live: Option<&mut dyn FnMut(&str)>,
 ) -> End {
     let started = Instant::now();
-    let learned = Over(Arc::default());
+    let patience = if bounds.target.is_some() {
+        MEASURING_BUILD
+    } else {
+        MEASURING
+    };
+    let learned = Over(Arc::new(Learned::new(patience)));
     {
         let (learned, host, id) = (Arc::clone(&learned.0), Arc::clone(host), id.to_string());
         let lines = live.is_some();
@@ -530,6 +594,10 @@ pub(crate) fn watch(
     if let Some(Writes { folder, most }) = bounds.writes {
         let (learned, folder, id) = (Arc::clone(&learned.0), folder.to_path_buf(), id.to_string());
         std::thread::spawn(move || learned.measure(Writes { folder: &folder, most }, &id));
+    }
+    if let Some(target) = bounds.target {
+        let (learned, host, target) = (Arc::clone(&learned.0), Arc::clone(host), target.clone());
+        std::thread::spawn(move || learned.measure_target(&host, &target));
     }
     let learned = &learned.0;
     let mut told = String::new();
@@ -545,7 +613,9 @@ pub(crate) fn watch(
         }
         if let Some(writes) = bounds.writes {
             // nothing it does hides what is free, so this holds whatever is measured
-            if writes.disk_full() {
+            let disk = bounds.target.and_then(|target| target.disk.as_deref());
+            let target_full = disk.is_some_and(|folder| Writes { folder, ..writes }.disk_full());
+            if writes.disk_full() || target_full {
                 return End::NoRoom(NoRoom::DiskFull);
             }
             if let Err(why) = learned.room() {
@@ -831,7 +901,15 @@ fn sweep_container_runs(
     _parameters: &Parameters,
 ) -> Result<Parameters, LibError> {
     let runtime = ec.factory().runtime_dir().to_path_buf();
-    let removed = sweep(&engines(&runtime), &runtime);
+    let engines = engines(&runtime);
+    let removed = sweep(&engines, &runtime);
+    let settings = crate::settings::Settings::of(ec.factory(), None);
+    slots::sweep(
+        &engines,
+        &runtime,
+        settings.agent_build.at_once,
+        settings.agent_build_target_bytes(),
+    );
     if let Some(facade) = ec.factory().entity() {
         if let Err(err) = crate::agent::specs::sweep_runs(&facade) {
             tracing::error!("Dev AIDE: the old spec runs were not deleted: {err}");
@@ -866,6 +944,10 @@ fn get_agent_container(
             out.insert("available".into(), Value::Bool(true));
             out.insert("engine".into(), Value::string(image.engine.name()));
             out.insert("browser".into(), Value::Bool(image.chromium.is_some()));
+            match agent::no_builds(&context.settings, &image) {
+                Some(why) => out.insert("buildReason".into(), Value::string(why)),
+                None => out.insert("rust".into(), Value::string(image.rust.unwrap_or_default())),
+            };
         }
         Err(why) => {
             out.insert("available".into(), Value::Bool(false));
@@ -874,6 +956,7 @@ fn get_agent_container(
     }
     out.insert("image".into(), Value::string(agent::image_name(&context.settings)));
     out.insert("limits".into(), json_value(&agent::Limits::of(&context.settings)));
+    out.insert("buildLimits".into(), json_value(&context.settings.agent_build));
     Ok(out)
 }
 

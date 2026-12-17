@@ -91,6 +91,8 @@ struct State {
     containers: BTreeMap<String, FakeContainer>,
     pulled: BTreeSet<String>,
     volumes: BTreeMap<String, serde_json::Value>,
+    /// What the volumes take, those that take anything.
+    volume_sizes: BTreeMap<String, u64>,
     networks: BTreeSet<String>,
     secrets: BTreeMap<String, Vec<u8>>,
     removed: Vec<(String, bool)>,
@@ -277,6 +279,11 @@ impl FakeEngine {
         lock(&self.state).volumes.clone()
     }
 
+    /// The volume `name` takes `bytes` from now on.
+    pub fn volume_takes(&self, name: &str, bytes: u64) {
+        lock(&self.state).volume_sizes.insert(name.to_string(), bytes);
+    }
+
     /// The networks held.
     pub fn networks(&self) -> BTreeSet<String> {
         lock(&self.state).networks.clone()
@@ -457,6 +464,34 @@ fn entries(bytes: &[u8]) -> Result<Vec<FakeFile>, String> {
     Ok(files)
 }
 
+/// The labels a listing is filtered by: `filters={"label":["name=value", "name", ...]}`.
+fn wanted_labels(target: &str) -> Vec<String> {
+    query(target, "filters")
+        .and_then(|filters| serde_json::from_str::<serde_json::Value>(&decode(filters)).ok())
+        .and_then(|filters| serde_json::from_value(filters["label"].clone()).ok())
+        .unwrap_or_default()
+}
+
+/// Whether `label` (`name=value`, or a name for any value) is one of `labels`.
+fn has_label(labels: &BTreeMap<String, String>, label: &str) -> bool {
+    match label.split_once('=') {
+        Some((name, value)) => labels.get(name).is_some_and(|have| have == value),
+        None => labels.contains_key(label),
+    }
+}
+
+/// The mounts of a container made of `body`, as its inspection says them.
+fn mounts_of(body: &serde_json::Value) -> Vec<serde_json::Value> {
+    let mounts = body["HostConfig"]["Mounts"].as_array();
+    let each = mounts.into_iter().flatten().map(|mount| {
+        let mut made = json!({"Type": mount["Type"], "Destination": mount["Target"], "RW": mount["ReadOnly"] != true});
+        let source = if mount["Type"] == "volume" { "Name" } else { "Source" };
+        made[source] = mount["Source"].clone();
+        made
+    });
+    each.collect()
+}
+
 /// The container `reference` names, by id or name.
 fn find<'a>(state: &'a mut State, reference: &str) -> Option<&'a mut FakeContainer> {
     let id = state
@@ -625,21 +660,14 @@ fn answer(state: &mut State, request: &FakeRequest) -> Answer {
         }
         ("GET", ["containers", "json"]) => {
             // filters={"label":["name=value", "name", ...]}: those with all of them
-            let wanted: Vec<String> = query(&request.target, "filters")
-                .and_then(|filters| serde_json::from_str::<serde_json::Value>(&decode(filters)).ok())
-                .and_then(|filters| serde_json::from_value(filters["label"].clone()).ok())
-                .unwrap_or_default();
-            let has = |container: &FakeContainer, label: &String| match label.split_once('=') {
-                Some((name, value)) => container.labels.get(name).is_some_and(|have| have == value),
-                None => container.labels.contains_key(label),
-            };
+            let wanted = wanted_labels(&request.target);
             let now = std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .map_or(0, |since| since.as_secs());
             let listed: Vec<serde_json::Value> = state
                 .containers
                 .values()
-                .filter(|container| wanted.iter().all(|label| has(container, label)))
+                .filter(|container| wanted.iter().all(|label| has_label(&container.labels, label)))
                 .map(|container| json!({"Id": container.id, "Labels": container.labels, "Created": now}))
                 .collect();
             json_answer(200, &json!(listed))
@@ -659,6 +687,7 @@ fn answer(state: &mut State, request: &FakeRequest) -> Answer {
                 },
                 "Image": format!("sha256:{}", "ab".repeat(32)),
                 "Config": { "Labels": container.labels, "Env": container.body["Env"] },
+                "Mounts": mounts_of(&container.body),
             });
             if checked {
                 answer["State"]["Health"] = json!({ "Status": "healthy" });
@@ -718,10 +747,41 @@ fn answer(state: &mut State, request: &FakeRequest) -> Answer {
             Some(volume) => json_answer(200, volume),
             None => message(404, "no such volume"),
         },
-        ("DELETE", ["volumes", name]) => match state.volumes.remove(*name) {
-            Some(_) => (204, "application/json", Vec::new()),
-            None => message(404, "no such volume"),
-        },
+        ("DELETE", ["volumes", name]) => {
+            let uses = |container: &FakeContainer| {
+                let mounts = mounts_of(&container.body);
+                mounts.iter().any(|mount| mount["Name"].as_str() == Some(name))
+            };
+            if let Some(user) = state.containers.values().find(|container| uses(container)) {
+                return message(409, &format!("remove {name}: volume is in use - [{}]", user.id));
+            }
+            state.volume_sizes.remove(*name);
+            match state.volumes.remove(*name) {
+                Some(_) => (204, "application/json", Vec::new()),
+                None => message(404, "no such volume"),
+            }
+        }
+        ("GET", ["volumes"]) => {
+            let wanted = wanted_labels(&request.target);
+            let labels = |volume: &serde_json::Value| super::container::string_map(&volume["Labels"]);
+            let listed: Vec<&serde_json::Value> = state
+                .volumes
+                .values()
+                .filter(|volume| wanted.iter().all(|label| has_label(&labels(volume), label)))
+                .collect();
+            json_answer(200, &json!({ "Volumes": listed, "Warnings": null }))
+        }
+        ("GET", ["system", "df"]) => {
+            let volumes: Vec<serde_json::Value> = state
+                .volumes
+                .keys()
+                .map(|name| {
+                    let size = state.volume_sizes.get(name).copied().unwrap_or_default();
+                    json!({"Name": name, "UsageData": {"RefCount": 0, "Size": size}})
+                })
+                .collect();
+            json_answer(200, &json!({ "Volumes": volumes }))
+        }
         ("POST", ["networks", "create"]) => {
             let name = body["Name"].as_str().unwrap_or_default().to_string();
             if !state.networks.insert(name.clone()) {
