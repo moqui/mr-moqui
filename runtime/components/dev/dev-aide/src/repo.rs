@@ -335,7 +335,7 @@ fn rename_branch(
 ) -> Result<Parameters, LibError> {
     let (from, to) = (text(parameters, "branch"), text(parameters, "newName"));
     valid_branch(&from)?;
-    valid_branch(&to)?;
+    crate::vcs::valid_new_branch(&to)?;
     branch_write(ec, parameters, &["branch", "-m", &from, &to], "branch -m")
 }
 

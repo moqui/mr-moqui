@@ -85,12 +85,12 @@ fn load_embedded_document<R: BufRead>(
     Ok(total)
 }
 
-fn is_data_root(name: &str) -> bool {
+pub(super) fn is_data_root(name: &str) -> bool {
     name == "seed-data" || name == "entity-facade-xml"
 }
 
 /// The data elements under `node`, outermost first; one inside another is not read again.
-fn collect_data_blocks(node: &MNode, out: &mut Vec<MNode>) {
+pub(super) fn collect_data_blocks(node: &MNode, out: &mut Vec<MNode>) {
     for child in node.child_iter() {
         if is_data_root(&child.name()) {
             out.push(child);

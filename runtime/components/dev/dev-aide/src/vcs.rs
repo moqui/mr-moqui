@@ -1158,7 +1158,7 @@ fn create_branch(
     let _authz = ec.disable_authz();
     let root = git_write_root(&context, parameters, "makes branches")?;
     let name = text(parameters, "branch");
-    valid_branch(&name)?;
+    valid_new_branch(&name)?;
     let switch = text(parameters, "switch") != "false";
     let start = text(parameters, "startPoint");
     let mut args: Vec<&str> = if switch {
@@ -1201,6 +1201,16 @@ fn set_current_task(
         (!task.is_empty()).then_some(task.as_str()),
     )?;
     Ok(Parameters::new())
+}
+
+/// [`valid_branch`] for one that is made: not called like a commit's short id, which git would take for the branch.
+pub(crate) fn valid_new_branch(name: &str) -> Result<(), LibError> {
+    if name.len() >= 7 && name.chars().all(|ch| ch.is_ascii_hexdigit()) {
+        return Err(LibError::new(format!(
+            "{name} reads as a commit's id: name the branch otherwise"
+        )));
+    }
+    valid_branch(name)
 }
 
 pub(crate) fn valid_branch(name: &str) -> Result<(), LibError> {
@@ -1518,8 +1528,17 @@ mod tests {
 
     #[test]
     fn branch_names() {
-        for good in ["feature/due-date", "PROJ-12-due", "publish/john.doe"] {
-            assert!(valid_branch(good).is_ok(), "{good}");
+        for good in [
+            "feature/due-date",
+            "PROJ-12-due",
+            "publish/john.doe",
+            "facade",
+            "agent/1234567",
+        ] {
+            assert!(valid_branch(good).is_ok() && valid_new_branch(good).is_ok(), "{good}");
+        }
+        for id in ["57e19e7af", "ABCDEF0"] {
+            assert!(valid_branch(id).is_ok() && valid_new_branch(id).is_err(), "{id}");
         }
         for bad in ["", "-x", "a..b", "a/", "x.lock", "a b", "a;rm"] {
             assert!(valid_branch(bad).is_err(), "{bad}");

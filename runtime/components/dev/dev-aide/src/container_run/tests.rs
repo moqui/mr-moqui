@@ -301,13 +301,18 @@ fn a_run_that_hides_what_it_writes_is_measured_or_stopped() {
     std::fs::hard_link(dir.join("one"), dir.join("two")).unwrap();
     assert_eq!(measured("no-container"), Some(Ok(())));
     // a file taken out of its folder while it is open, by this very process
-    let groups = std::fs::read_to_string("/proc/self/cgroup").unwrap_or_default();
-    if let Some(id) = groups.trim().rsplit('/').next().filter(|id| id.len() > 8) {
+    let own = Path::new("/proc/self");
+    if own.join("task").is_dir() {
+        use std::os::unix::fs::MetadataExt;
         let file = std::fs::File::create(dir.join("gone")).unwrap();
         std::io::Write::write_all(&mut &file, &[1; 3 << 20]).unwrap();
         file.sync_all().unwrap();
         std::fs::remove_file(dir.join("gone")).unwrap();
-        assert_eq!(measured(id), Some(Err(NoRoom::Past)));
+        let (disk, inode) = (std::fs::metadata(&dir).unwrap().dev(), file.metadata().unwrap().ino());
+        let (mut files, mut looked) = (std::collections::BTreeMap::new(), 0);
+        let until = Instant::now() + Duration::from_secs(30);
+        assert!(super::folder::taken_out(own, disk, &mut files, &mut looked, until).is_none());
+        assert!(files.get(&inode).is_some_and(|bytes| *bytes >= 3 << 20), "{files:?}");
     }
     // a measurement that does not come back ends the run too
     let learned = super::Learned::default();

@@ -851,7 +851,9 @@ The card shows, what decides first:
   commit (`pre-merge-commit`, `prepare-commit-msg`, `commit-msg`) that the repository has and that are **not run**;
 - every file with its change, each opened by itself: first those that decide security or what runs, then those this machine
   runs once landed, then the others. Those that decide are the files of [the list that always asks](../ai/Assist.md#auto-approve),
-  but a file of data goes by the rows that changed in it, and tests and documents never by their words. Every file with a mark is
+  but a file of data goes by the rows it would load before and after, read as the loader reads them: one is marked when those that
+  decide who may do what are others, load for another type or cannot be read, wherever the file is. The words of documents and of a
+  test's code do not count. Every file with a mark is
   named and shows a part of its change, the short ones whole: one file at most 800 lines, the card 400,000 characters, and
   what is cut stands beside its name. The text of a file named as a secret's is not shown, and a character that shows nothing, or hides
   others, is shown by its number.
@@ -862,8 +864,9 @@ Assist and approves it there. It is never approved over a mesh.
 
 The commits and the tree you were shown are held: a commit made meanwhile on either side ends that approval, and the agent asks again.
 The merge commit is made of that tree beside the working tree, and signed as git is set up, as you approved it. Only then git brings
-the main tree forward to it, all of its files or, with one in the way, none: a signature that fails, or an edit of yours meanwhile,
-changes nothing. Then the files are reloaded and the artifact index is brought up to date as after a pull. The worktree stays, as the conversation goes on.
+the main tree forward to it: a signature that fails, an edit of yours in its way or a commit made or taken back meanwhile changes
+nothing. Where a folder cannot be written, git stops there: no commit has landed, the files it had written by then are changed,
+and the answer names them. Then the files are reloaded and the artifact index is brought up to date as after a pull. The worktree stays, as the conversation goes on.
 With two repositories each merge is checked before the first is made; should the second fail all the same (its signature, an edit made meanwhile), the
 first stays and the answer says what is left. Each landing is in the audit (`DAA_GIT`, `land`).
 

@@ -323,6 +323,13 @@ pub fn file_asks(shown: &str, texts: &[&str]) -> Option<String> {
         .then(|| format!("{shown} has rows that decide who may do what"))
 }
 
+/// Whether a row of data decides who may do what, or what an agent may, by what `text` says of it: its entity, the records in it
+/// and their values.
+#[must_use]
+pub fn row_decides(text: &str) -> bool {
+    decides(DATA, text).is_some()
+}
+
 /// `component://name/path`, `root:path` and a bare name alike in lower case, with a `/` before the path.
 fn slashed(path: &str) -> String {
     let path = path.rsplit_once("://").map_or(path, |(_, rest)| rest);

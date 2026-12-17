@@ -1310,3 +1310,68 @@ fn a_document_read_whole_and_a_csv_line_are_held_to_the_unit_size() {
         assert_eq!(std::io::copy(&mut many, &mut std::io::sink()).unwrap(), unit + 1);
     }
 }
+
+/// What a data file would load is told however it is written: what only a comment, the root's type, an escape or an alias
+/// changes is there, and what changes nothing is not.
+#[test]
+fn the_rows_of_a_data_file_are_what_it_loads() {
+    let facade = open_empty();
+    let rows = |name: &str, text: &str| super::data_rows(Some(&facade), name, text).unwrap();
+    let member = r#"<moqui.security.UserGroupMember userGroupId="ADMIN" userId="X"/>"#;
+    let file = |kind: &str, body: &str| format!("<entity-facade-xml{kind}>{body}</entity-facade-xml>");
+    let plain = rows("a.xml", &file(" type=\"seed\"", member));
+    assert_eq!((plain.len(), plain[0].file_type.as_deref()), (1, Some("seed")));
+    assert!(rows("a.xml", &file("", &format!("<!-- {member} -->"))).is_empty());
+    assert_eq!(
+        rows("a.xml", &file(" type=\"none\"", member))[0].file_type.as_deref(),
+        Some("none")
+    );
+    let moved =
+        "<moqui.security.UserGroupMember\n  userId='X'\n  userGroupId=\"&#65;DMIN\"></moqui.security.UserGroupMember>";
+    assert_eq!(rows("a.xml", &file(" type=\"seed\"", moved)), plain);
+    assert_eq!(rows("a.xml", &format!("<seed-data>{member}</seed-data>")), plain);
+    assert_eq!(
+        rows(
+            "a.xml",
+            &format!("<entities><entity/><seed-data>{member}</seed-data></entities>")
+        ),
+        plain
+    );
+    assert!(rows("a.xml", "<screen><widgets/></screen>").is_empty() && rows("a.sh", member).is_empty());
+    // an alias is told by its entity, at the top and for a relationship
+    let alias = &rows("a.xml", &file("", "<users userId=\"X\"/>"))[0];
+    assert!(
+        alias.text.contains("moqui.security.UserAccount") && alias.unknown.is_none(),
+        "{alias:?}"
+    );
+    let within =
+        r#"<moqui.agent.AgentConversation conversationId="C"><user userId="X"/></moqui.agent.AgentConversation>"#;
+    assert!(rows("a.xml", &file("", within))[0]
+        .text
+        .contains("<user is moqui.security.UserAccount"));
+    assert_eq!(
+        rows("a.xml", &file("", "<noSuch a=\"1\"/>"))[0].unknown.as_deref(),
+        Some("noSuch")
+    );
+    assert!(rows("a.xml", &file("", "<my.NewThing a=\"1\"/>"))[0].unknown.is_none());
+    // JSON by what its escapes say, and CSV by its entity line
+    let json = rows(
+        "a.json",
+        r#"[{"_dataType": "seed"}, {"_entity": "moqui.sec\u0075rity.UserGroupMember", "userId": "X"}]"#,
+    );
+    assert!(json[0].text.contains("moqui.security.UserGroupMember") && json[0].file_type.as_deref() == Some("seed"));
+    let csv = rows(
+        "a.csv",
+        "# one\nmoqui.security.UserGroupMember, seed\nuserGroupId,userId\n\"ADMIN\",X\n",
+    );
+    assert!(
+        csv.len() == 1
+            && csv[0]
+                .text
+                .contains("UserGroupMember userGroupId=\"ADMIN\" userId=\"X\""),
+        "{csv:?}"
+    );
+    for (name, text) in [("a.xml", "<entity-facade-xml><a>"), ("a.json", "[{"), ("a.json", "7")] {
+        assert!(super::data_rows(None, name, text).is_err(), "{text}");
+    }
+}

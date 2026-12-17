@@ -386,6 +386,9 @@ fn create_worktree(
     };
     crate::vcs::valid_branch(&branch)?;
     let exists = there(&branch);
+    if !exists {
+        crate::vcs::valid_new_branch(&branch)?;
+    }
     if exists && new_only {
         return Err(LibError::new(format!(
             "{} has a branch {branch} already: name a new one",

@@ -32,7 +32,11 @@ impl Land {
                 "docs/a.md",
                 "docs/b.md",
             ] {
-                scratch.write(&format!("{name}/{file}"), "one\ntwo\nthree\n");
+                let text = match file {
+                    "entity/Things.xml" => "<entities/>\n",
+                    _ => "one\ntwo\nthree\n",
+                };
+                scratch.write(&format!("{name}/{file}"), text);
             }
             scratch.write(&format!("{name}/.gitignore"), "*.local\n");
             let dir = scratch.0.join(name);
@@ -89,12 +93,12 @@ impl Land {
 
     fn look(&self, names: &[&str]) -> Vec<Landing> {
         let pairs: Vec<Pair> = names.iter().map(|name| self.pair(name)).collect();
-        look(&git(), &pairs).unwrap()
+        look(&git(), None, &pairs).unwrap()
     }
 
     fn refused(&self, names: &[&str]) -> (String, String) {
         let pairs: Vec<Pair> = names.iter().map(|name| self.pair(name)).collect();
-        let why = look(&git(), &pairs).unwrap_err();
+        let why = look(&git(), None, &pairs).unwrap_err();
         (why.code, why.instruction)
     }
 
@@ -327,6 +331,14 @@ fn a_merge_is_the_one_that_was_shown_or_none() {
         (theirs, "one\ntwo\nthree\n".to_string())
     );
     let found = land.look(&["shop"]).remove(0);
+    // a commit that the person takes back meanwhile does not come again with the landing
+    land.run("shop", &["reset", "-q", "--hard", &start]);
+    let not = found.make(&git(), &[], "Land").unwrap_err();
+    assert!(
+        not.why.contains("at the commit that was shown") && head() == start,
+        "{not:?}"
+    );
+    let found = land.look(&["shop"]).remove(0);
     let made = found.make(&git(), &[], "Land").unwrap();
     assert_eq!((head(), land.read("shop/docs/a.md")), (made, "new\n".to_string()));
     assert!(land.0 .0.join("shop/ran.txt").is_file());
@@ -339,13 +351,13 @@ fn the_card_begins_with_what_decides() {
     let land = Land::new("card", &["shop", "stock"]);
     land.write("wt-shop/docs/a.md", "one\ntwo \u{202e}eerht\nthree\n");
     land.write("wt-shop/secrets.json", "{\"key\": \"hush\"}\n");
-    land.write("wt-shop/entity/Things.xml", "one\ntwo\nthree\nfour\n");
+    land.write("wt-shop/entity/Things.xml", "<entities>\n  <entity/>\n</entities>\n");
     land.write("wt-shop/docs/large.txt", &"0123456789\n".repeat(400_000));
     land.commit("wt-shop", "Entities\n\nbody");
     land.hook("wt-stock/tools/run", "echo hello");
     land.write("wt-stock/build.rs", "fn main() {}\n");
     let rows_of =
-        "<entity-facade-xml>\n  <moqui.security.UserGroupMember\n a=\"1\"\n b=\"1\"\n c=\"1\"\n d=\"1\"\n e=\"X\"/>\n";
+        "<entity-facade-xml>\n  <moqui.security.UserGroupMember\n a=\"1\"\n b=\"1\"\n c=\"1\"\n d=\"1\"\n e=\"X\"/>\n</entity-facade-xml>\n";
     land.write("stock/data/Groups.xml", rows_of);
     land.commit("stock", "Data");
     land.run("wt-stock", &["merge", "-q", "--no-edit", "master"]);
@@ -428,6 +440,9 @@ fn the_card_begins_with_what_decides() {
     assert_eq!(card["specs"]["counts"], "2 runs, 1 FAILED");
     let one = &card["repositories"][0];
     assert_eq!(one["notWhole"], 2);
+    // a branch called like a short id is not taken for the commit, and no attribute leaves a file out
+    land.run("shop", &["branch", &found[0].branch_head[..9], "master"]);
+    land.write("shop/.git/info/attributes", "*.json -diff\n");
     let shows = land.run(
         "shop",
         &one["diffCommand"]
@@ -489,6 +504,28 @@ fn a_long_change_says_what_is_cut() {
         found.make(&git(), &[], "Land").is_ok(),
         "a folder that a file takes the place of"
     );
+}
+
+/// A folder that cannot be written stops git half way: no commit has landed, and the files it had written are named.
+#[test]
+fn files_that_git_has_left_are_named() {
+    let land = Land::new("left", &["shop"]);
+    land.write("wt-shop/docs/a.md", "new\n");
+    land.write("wt-shop/service/Things.xml", "new\n");
+    land.commit("wt-shop", "New");
+    let found = land.look(&["shop"]).remove(0);
+    let folder = land.0 .0.join("shop/service");
+    let mode = |mode| std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(mode)).unwrap();
+    mode(0o555);
+    let written = std::fs::write(folder.join("as-root"), "").is_ok();
+    let made = found.make(&git(), &[], "Land");
+    mode(0o755);
+    if written {
+        return; // a user whom no permission holds
+    }
+    let not = made.unwrap_err();
+    assert_eq!(not.left, Some(vec!["docs/a.md".to_string()]), "{not:?}");
+    assert_eq!(land.run("shop", &["rev-parse", "HEAD"]), found.head);
 }
 
 /// The hooks of a folder in the tree run as the landing brings them, so they are named before it.
@@ -583,6 +620,15 @@ fn a_mark_is_of_what_a_file_does() {
     land.write("wt-shop/data/Mixed.xml", &words.replace("\"1\"", "\"2\""));
     land.write("wt-shop/data/Rows.xml", &words.replace("\"A\"", "\"B\""));
     land.write("wt-shop/.npmrc", "registry=http://example.com\n");
+    let grants = [
+        "data/test/Grant.xml",
+        "runtime/components/test/x/data/Grant.xml",
+        "tests/data/Grant.xml",
+        "test/data/a.zip",
+    ];
+    for file in grants {
+        land.write(&format!("wt-shop/{file}"), words);
+    }
     land.commit("wt-shop", "Change");
     let found = land.look(&["shop"]).remove(0);
     let mark = |path: &str| {
@@ -591,6 +637,9 @@ fn a_mark_is_of_what_a_file_does() {
     };
     for file in runs {
         assert_eq!(mark(file), Some("runs"), "{file}");
+    }
+    for file in grants {
+        assert_eq!(mark(file), Some("decides"), "{file}");
     }
     assert_eq!((mark("docs/words.md"), mark("data/Mixed.xml")), (None, None));
     assert_eq!(

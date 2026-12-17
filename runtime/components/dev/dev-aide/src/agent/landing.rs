@@ -18,6 +18,7 @@
 
 use std::path::{Path, PathBuf};
 
+use moqui_core::entity::EntityFacade;
 use moqui_llm::tools::format::ToolError;
 use moqui_llm::tools::title;
 
@@ -107,16 +108,16 @@ pub(super) struct NotMade {
     pub left: Option<Vec<String>>,
 }
 
-/// Work out each of `pairs`. Where one cannot land, every reason is told, as they land together or not at all.
+/// Work out each of `pairs`, with the entities of `facade` for what their data is of. Where one cannot land, every reason is told, as they land together or not at all.
 ///
 /// # Errors
 ///
 /// What keeps them from landing, and what to do about it.
-pub(super) fn look(git: &Git, pairs: &[Pair]) -> Result<Vec<Landing>, ToolError> {
+pub(super) fn look(git: &Git, facade: Option<&EntityFacade>, pairs: &[Pair]) -> Result<Vec<Landing>, ToolError> {
     let mut landings = Vec::new();
     let mut refused: Vec<ToolError> = Vec::new();
     for pair in pairs {
-        match look_at(git, pair) {
+        match look_at(git, facade, pair) {
             Ok(landing) => landings.push(landing),
             Err(why) => refused.push(why),
         }
@@ -177,7 +178,7 @@ fn show(git: &Git, landings: &mut [Landing]) -> Result<(), ToolError> {
     Ok(())
 }
 
-fn look_at(git: &Git, pair: &Pair) -> Result<Landing, ToolError> {
+fn look_at(git: &Git, facade: Option<&EntityFacade>, pair: &Pair) -> Result<Landing, ToolError> {
     let Pair { from, into } = pair;
     let fault = |tree: &Tree, why: &moqui_lib::error::Error| ToolError::new("git", format!("{}: {why}.", tree.label));
     let branch = branch_of(git, from)?;
@@ -205,7 +206,7 @@ fn look_at(git: &Git, pair: &Pair) -> Result<Landing, ToolError> {
         from: &head,
         to: &tree,
     };
-    mark(&into.components, &between, &mut files).map_err(|why| fault(into, &why))?;
+    mark(&into.components, facade, &between, &mut files).map_err(|why| fault(into, &why))?;
     let mut runs = runs_with(git, &into.dir, &FORWARD).map_err(|why| fault(into, &why))?;
     runs.extend(landed_hooks(git, into, &files).map_err(|why| fault(into, &why))?);
     let signed = git
@@ -232,21 +233,21 @@ fn look_at(git: &Git, pair: &Pair) -> Result<Landing, ToolError> {
 /// Mark each of `files`, and put those first that decide security, then those that run here.
 fn mark(
     components: &[RootComponent],
+    facade: Option<&EntityFacade>,
     between: &Between<'_>,
     files: &mut [File],
 ) -> Result<(), moqui_lib::error::Error> {
     for file in files.iter_mut() {
         file.mark = marks::of_path(components, file);
     }
-    let decided =
-        |file: &File| matches!(file.mark, Some(Mark::Decides(_))) || file.after.is_none() && file.mark.is_some();
+    let decided = |file: &File| matches!(file.mark, Some(Mark::Decides(_)));
     let some: Vec<&File> = files.iter().filter(|file| !decided(file)).collect();
     let texts = between.texts(&some)?;
     let found: Vec<(String, Mark)> = some
         .iter()
         .zip(texts)
         .filter_map(|(file, text)| {
-            let mark = marks::of_text(&file.path, &text);
+            let mark = marks::of_text(facade, &file.path, &text);
             mark.map(|mark| (file.path.clone(), mark))
         })
         .collect();
@@ -526,10 +527,14 @@ impl Landing {
             sign,
         ])?;
         let made = made.stdout.trim();
-        // another branch that a person switched to meanwhile is not the one that was shown
-        let still = branch_of(git, &self.pair.into).is_ok_and(|on| on == self.on);
+        // a branch that a person switched to or moved back meanwhile would be brought forward as well
+        let still = branch_of(git, &self.pair.into).is_ok_and(|on| on == self.on)
+            && commit_of(git, &self.pair.into).is_ok_and(|head| head == self.head);
         if made.is_empty() || !still {
-            return Err(not(format!("{} is not on {} any more", self.pair.into.label, self.on)));
+            return Err(not(format!(
+                "{} is not on {} at the commit that was shown any more",
+                self.pair.into.label, self.on
+            )));
         }
         // what the branch's own settings would add
         let options = format!("branch.{}.mergeOptions=", self.on);

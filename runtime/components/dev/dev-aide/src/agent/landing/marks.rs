@@ -16,6 +16,7 @@
 
 use std::path::Path;
 
+use moqui_core::entity::EntityFacade;
 use moqui_devkit::reload::{kind_of, ArtifactKind};
 use moqui_llm::approval::auto;
 use moqui_llm::tools::title;
@@ -82,7 +83,7 @@ pub(super) fn kind(components: &[RootComponent], path: &str) -> (ArtifactKind, b
 pub(super) fn of_path(components: &[RootComponent], file: &File) -> Option<Mark> {
     let of_test = of_test(&file.path);
     // a test of what decides is none of it
-    let tests = of_test && [".rs", ".js"].iter().any(|end| file.path.ends_with(end));
+    let tests = of_test && code(&file.path);
     if let Some(why) = asks(&file.path, "").filter(|_| !tests) {
         return Some(Mark::Decides(why));
     }
@@ -105,6 +106,11 @@ pub(super) fn of_path(components: &[RootComponent], file: &File) -> Option<Mark>
     }
     let path = format!("/{}", file.path.to_ascii_lowercase());
     let ends = |ends: &[&str]| ends.iter().any(|end| name.ends_with(end));
+    if path.contains("/data/") && ends(&[".zip", ".gz", ".tgz", ".tar", ".7z"]) {
+        return Some(Mark::Decides(
+            "is an archive in a folder of data, which is not looked into".into(),
+        ));
+    }
     let under = |folders: &[&str]| folders.iter().any(|folder| path.contains(folder));
     if NAMES.contains(&name.as_str())
         || ["dockerfile", "containerfile"]
@@ -201,31 +207,24 @@ fn of_test(path: &str) -> bool {
         || name.ends_with(".spec.js")
 }
 
-/// The mark that what changed in a file gives it, where its path has not said already that it decides. The words of a test or of a
-/// document decide nothing.
-pub(super) fn of_text(path: &str, text: &Text) -> Option<Mark> {
-    if of_test(path) || path.to_ascii_lowercase().ends_with(".md") {
-        return match text {
-            Text::Unread => Some(Mark::Decides(UNREAD.into())),
-            _ => None,
-        };
-    }
+/// The mark that what changed in a file gives it, where its path has not said already that it decides. The words of a test's code or
+/// of a document decide nothing; data does wherever it is, as the loader takes it from a folder of tests too.
+pub(super) fn of_text(facade: Option<&EntityFacade>, path: &str, text: &Text) -> Option<Mark> {
+    let decides = |why: &str| Some(Mark::Decides(why.to_string()));
+    let words_alone = (of_test(path) && code(path)) || path.to_ascii_lowercase().ends_with(".md");
     match text {
-        // a line far from the change says what it is of
-        Text::Is(text) if is_table(path) => asks(path, text).map(Mark::Decides),
-        Text::Is(text) => asks(path, &changed::of(text)).map(Mark::Decides),
-        Text::Large => Some(Mark::Decides("is too large to look through for what it decides".into())),
-        Text::Unread => Some(Mark::Decides(UNREAD.into())),
+        Text::Unread => decides("could not be read, by its name, so what it changes is not known"),
+        _ if words_alone => None,
+        Text::Large => decides("is too large to look through for what it decides"),
+        Text::Is(text) if changed::is_data_kind(path) => changed::rows(facade, path, text).map(Mark::Decides),
+        Text::Is(text) => asks(path, &changed::lines(text)).map(Mark::Decides),
     }
 }
 
-/// Whether the file is data of which the first line, or any before, names what the others are.
-fn is_table(path: &str) -> bool {
-    let path = format!("/{}", path.to_ascii_lowercase());
-    path.ends_with(".csv") || (path.contains("/data/") && path.ends_with(".json"))
+/// Whether the file is Rust or JavaScript.
+fn code(path: &str) -> bool {
+    [".rs", ".js"].iter().any(|end| path.ends_with(end))
 }
-
-const UNREAD: &str = "could not be read, by its name, so what it changes is not known";
 
 /// Why the file is of the always-ask list, without its name.
 fn asks(path: &str, text: &str) -> Option<String> {

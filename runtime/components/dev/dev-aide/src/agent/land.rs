@@ -366,7 +366,7 @@ fn look(context: &Context, written: &str) -> Result<Landings, ToolError> {
             "This conversation has no worktree, so there is nothing to land: its changes are in the main tree.",
         ));
     }
-    let all = landing::look(&context.git(), &pairs)?;
+    let all = landing::look(&context.git(), Some(&context.facade), &pairs)?;
     let messages = all
         .iter()
         .map(|one| match written {

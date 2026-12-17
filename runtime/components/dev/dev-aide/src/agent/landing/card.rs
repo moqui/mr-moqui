@@ -165,7 +165,11 @@ fn not_whole(landing: &Landing) -> usize {
 
 /// What shows the whole of it in the repository.
 fn diff_command(landing: &Landing) -> String {
-    format!("git diff {}...{}", short(&landing.head), short(&landing.branch_head))
+    // whole ids, as a branch may be called like a short one, and no setting or attribute that leaves a file out
+    format!(
+        "git diff --text --no-ext-diff --no-textconv {}...{}",
+        landing.head, landing.branch_head
+    )
 }
 
 fn live(landings: &[&Landing]) -> Vec<String> {
@@ -241,16 +245,10 @@ pub(in super::super) fn rows(landings: &[(&Landing, &str)], specs: &Specs) -> Ve
             row(&format!("Hooks of {label} that are not run"), one.not_run.join(", "));
         }
         if !one.others.is_empty() {
-            let some: Vec<String> = one.others.iter().take(OTHERS).map(|path| plain(path)).collect();
-            let more = one.others.len() - some.len();
-            let more = if more > 0 {
-                format!(" and {more} more")
-            } else {
-                String::new()
-            };
+            // their names are the owner's, and everyone in a room reads this
             row(
                 &format!("Not committed in {label}, and left so"),
-                format!("{}{more}. No spec ran with them", some.join(", ")),
+                format!("{}; no spec ran with them", title::counted(one.others.len(), "file")),
             );
         }
     }
