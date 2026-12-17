@@ -163,6 +163,7 @@ test("a landing says what decides before its files, and opens each to its change
     const file = card.host.querySelector('[data-assist-landing-file="build.rs"]');
     assert.equal(file.querySelector(".m-assist-landing-diff"), null);
     assert.ok(file.querySelector("summary [data-assist-landing-cut]").textContent.indexOf("1 of 9 lines") >= 0, "what is cut is on the closed line");
+    assert.ok(squash(file.querySelector("summary").textContent).indexOf("+1 −1; 1 of 9 lines shown") >= 0, "apart from the count before it");
     assert.equal(squash(card.host.querySelector("[data-assist-landing-whole] code").textContent), "git diff abc...def");
     file.open = true;
     await settle();
