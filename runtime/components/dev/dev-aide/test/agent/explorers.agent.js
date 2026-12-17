@@ -7,10 +7,9 @@
 // Each task tells, in its notes: for each explorer its tokens, its longest prompt, its tokens a second while it wrote, its longest
 // wait for a first token and how much of its first prompt it shared with another conversation's; and the tokens a second of all.
 
-const LOCAL = "qwen4-35b-a3b-gsq-rco-iq3_s"
+const evals = ec.resource.script("component://dev-aide/test/agent/WorkerEvals.js")
+const { number, callsOf, setWorkers } = evals
 const CONTEXTS = 3
-const AGENT = "moqui.agent.AgentDefinition"
-const LOCAL_MODEL = "moqui.llm.LlmLocalModel"
 
 const FILES = [
     "crates/moqui-llm/src/run/step.rs",
@@ -22,9 +21,6 @@ const question = (files) => `Read all of ${files} in this repository, from the f
 
 const PASSED = 30000
 const NAMES = ["one explorer", "two explorers at once", "three explorers at once"]
-const callsOf = (runId) => ec.entity.find("moqui.llm.LlmCall").condition("agentRunId", runId).orderBy("startDate").useCache(false).list()
-    .filter((one) => !one.errorClass)
-const number = (value) => Number(value || 0)
 const rate = (tokens, ms) => (ms > 0 ? (tokens * 1000 / ms).toFixed(1) : "-")
 
 const measured = (run, agentId, files) => {
@@ -49,15 +45,7 @@ const measured = (run, agentId, files) => {
     return lines
 }
 
-let before = null
 let workersBefore = null
-const setWorkers = (value) => {
-    const row = ec.entity.find(AGENT).condition("agentId", "dev").useCache(false).one()
-    const had = row.allowedWorkers
-    row.allowedWorkers = value
-    row.update()
-    return had
-}
 
 agentSpec({
     agent: "dev",
@@ -66,22 +54,9 @@ agentSpec({
     timeout: 3600,
     setup() {
         ec.artifactExecution.disableAuthz()
-        const row = ec.entity.find(LOCAL_MODEL).condition("localModelId", LOCAL).useCache(false).one()
-        before = row ? row.getMap() : null
-        const value = ec.entity.makeValue(LOCAL_MODEL)
-        value.setFields({ localModelId: LOCAL, contextLength: 131072,
-            settingsJson: JSON.stringify(Object.assign(JSON.parse((before && before.settingsJson) || "{}"), { contexts: CONTEXTS, parked_mb: 8192 })) }, true, null, null)
-        value.createOrUpdate()
+        assert(evals.setLocal(CONTEXTS).length, "none of the bound models is the built-in engine's (LOCAL in WorkerEvals.js)")
     },
-    cleanup() {
-        ec.entity.find(LOCAL_MODEL).condition("localModelId", LOCAL).deleteAll()
-        if (before) {
-            const value = ec.entity.makeValue(LOCAL_MODEL)
-            value.setFields(before, true, null, null)
-            value.create()
-        }
-        ec.artifactExecution.enableAuthz()
-    },
+    cleanup() { evals.restoreLocal(); ec.artifactExecution.enableAuthz() },
     tasks: NAMES.map((name, at) => ({
         name,
         start: "/apps/dev/Workspace",

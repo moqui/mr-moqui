@@ -22,3 +22,7 @@ drift where a live run's ids differ (the conversation's artifact names, the appr
 
 To replace a recording with one from a model, run the task live and copy its transcript here as `dev/<task>-1.jsonl`
 (`runtime/log/agent-eval/<run>/dev/<task>-<n>.jsonl`).
+
+The lines of `workers/`, `review/` and that bug's recording have the first letter of each word escaped (`\u0053earch`), so that an
+agent that is tested here finds none of their words by a search of this repository. A transcript of a spec with `unread: true` is
+written so; a hand-written one needs the same.

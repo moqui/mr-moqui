@@ -1689,9 +1689,12 @@ environment, nightly and before a phase closes; the design's `--live` is `--llm-
 files proposed and written are the expected ones and check clean. Copy a passing run's transcript into the replay set to
 keep it.
 `workers.agent.js` has the dev agent with its [workers](tools/Dev-AIDE.md#workers): a wide search in three places, a question about one file, which it is to
-answer itself, and a finished change to look at and have reviewed, the first and last also by one agent alone, for the comparison. `review.agent.js` is the
-reviewer alone, on a change with one fault that its spec does not catch. Both make a worktree of this repository on a branch of its own for the
-change and remove both; after a run that was killed look at `git worktree list` and `git branch --list 'agent/*'`. `explorers.agent.js` measures one, two and three
+answer itself, and a finished change to look at and have reviewed, the first and last also by one agent alone, for the comparison, with the same words, model,
+limits, time and check. Each run notes whether the answer is right, whether work was given away, and what it took: time, cost, calls, the tokens of
+each model and the manager's longest prompt; not giving work away fails no run but the one that is to be reviewed. `review.agent.js` is the
+reviewer alone, on a change with one fault that its spec does not catch. What is planted is in `planted.b64`, not to be read by the agents that are
+tested here; `WorkerEvals.js` says how to change it. Both make a worktree of this repository on a branch of its own for the
+change and remove both ([what a killed run leaves](tools/Dev-AIDE.md#workers)). `explorers.agent.js` measures one, two and three
 explorers on the built-in model and has no recording. With several models:
 `moqui test dev-aide --agents --spec workers --runs 3 --mix-name sonnet-qwen-opus --llm-profile
 assist=claude-sonnet,dev-explore=qwen4-iq3-128k:low,dev-review=claude-opus:medium` (`assist` is Dev Assist's own feature).
