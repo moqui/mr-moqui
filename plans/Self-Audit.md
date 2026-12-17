@@ -90,6 +90,9 @@ set and taken back at any time, not only at the start. This is of use without th
 - **What stays**: the tokens and the cost, which budgets need, with no content; and what the user had it change, whose record is the
   entity audit log.
 - The header shows that it is private, and when it will be deleted, in plain words. The list of conversations marks it.
+- **An administrator may open one by hand**, as any conversation, but never without a reason. It is kept in `AgentAuditLog`,
+  whose `reason` may be empty for others, and its user is told who read it and why. The button's words say so, so that
+  nobody takes private for more than it is.
 - A call in a chat room has no such button: what is said there is the room's, with the room's retention.
 
 ## Who may use it
@@ -146,14 +149,13 @@ The user's, 2026-12-16:
   analytics, and kept for about 7 days in place of 365.
 - **SA2** Who may use it goes by artifact authorization and not by a permission: denied by default also to those with the
   System app, and administrators have it by their Always allow.
+- **SA6** An administrator may open a private conversation by hand, with a stated reason.
 
 ## To decide
 
 - **SA3** On a schedule: proposed for later, as a job that makes the internal report and tells the administrator.
 - **SA4** Where issues go: GitHub today. The tools are meant not to depend on it, so the address is one setting of the
   release, and the report is plain Markdown.
-- **SA6** Whether an administrator may still open a private conversation by hand. Proposed: yes, since the server is theirs,
-  but with a reason given, which its user is told of.
 - **SA5** A minimum of use, below which an audit says that there is too little to see a pattern. Proposed: 20 conversations.
 
 ## What others do
