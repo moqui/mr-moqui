@@ -1251,7 +1251,7 @@ fn auto_approve_is_explained_once_and_a_denied_call_is_allowed_once() {
 /// The task cards of `GET conversation`: one worker at work, one that asks, and one whose answer waits for the user.
 fn workers() -> Value {
     let card = |id: &str, title: &str, more: Value| {
-        let mut card = json!({"taskId": id, "title": title, "agentName": "Explore", "managerRunId": "r1", "runId": format!("r{id}"),
+        let mut card = json!({"taskId": id, "title": title, "agentName": "Explore", "managerName": "Pip", "managerRunId": "r1", "toolCallId": format!("call{id}"), "runId": format!("r{id}"),
             "conversationId": format!("c{id}"), "state": "working", "seconds": 130,
             "spend": [{"modelId": "q", "inputTokens": 4000, "outputTokens": 120}], "model": {"name": "Qwen4", "local": true}});
         card.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
@@ -1265,7 +1265,7 @@ fn workers() -> Value {
         card(
             "T3",
             "Count the staff",
-            json!({"state": "completed", "answer": {"text": long, "shown": "mark", "to": to, "images": []}})
+            json!({"state": "completed", "answer": {"text": long, "shown": "mark", "to": to, "images": [], "hidden": 3}})
         ),
         card(
             "T4",
@@ -1286,7 +1286,10 @@ fn the_workers_of_a_run_are_lines_with_keys_to_stop_open_and_decide() {
     let read = |tasks: Value| {
         json!({"conversation": {"conversationId": "c1", "title": "Plan the move", "agentId": "assist"},
             "activeRun": {"runId": "r1", "state": "TASK_STATE_INPUT_REQUIRED", "pauseKind": "worker", "lastEventSeq": 1},
-            "items": [{"messageId": "m1", "role": "user", "runId": "r1", "parts": [{"kind": "text", "text": "Plan the move"}]}],
+            "items": [{"messageId": "m1", "role": "user", "runId": "r1", "parts": [{"kind": "text", "text": "Plan the move"}]},
+                {"messageId": "m2", "role": "assistant", "runId": "r1", "parts": [
+                    {"kind": "tool-call", "toolCallId": "callT1", "name": "delegate_task", "title": "delegate_task · explore: Read the orders"},
+                    {"kind": "tool-call", "toolCallId": "other", "name": "search", "title": "search · stores"}]}],
             "tasks": tasks, "pending": {"questions": [question]}})
     };
     link.answer_json("/assist/conversation", BTreeMap::new(), read(workers()));
@@ -1312,56 +1315,86 @@ fn the_workers_of_a_run_are_lines_with_keys_to_stop_open_and_decide() {
         assert!(shown.contains(line), "{line} in\n{shown}");
     }
     assert!(!shown.contains("Line 4 of it"), "{shown}");
+    // the call that gave a task is said by its card alone
+    assert!(
+        shown.contains("search · stores") && !shown.contains("delegate_task"),
+        "{shown}"
+    );
 
     // the cards: the first is the one at work
     press(&mut view, Key::Tab);
     press(&mut view, Key::Char('s'));
     assert_eq!(assist_calls(&link, "cancel").last().unwrap()["runId"], "rT1");
-    // the third, after the question of the second: read to its end before it goes
+    // the third, after the question of the second: it opens on what sends nothing, and an Enter that is held decides nothing
     (0..3).for_each(|_| press(&mut view, Key::Down));
-    press(&mut view, Key::Enter);
+    (0..40).for_each(|_| press(&mut view, Key::Enter));
     let shown = view.screen_text(100, 24);
     assert!(
         shown.contains("The answer of a worker") && shown.contains("[ Say only that it is done ]"),
         "{shown}"
     );
-    press(&mut view, Key::Enter);
-    assert!(assist_calls(&link, "taskAnswer").is_empty(), "not all of it was read");
+    let answers = || assist_calls(&link, "taskAnswer");
+    assert!(answers().is_empty());
+    // neither sent nor edited before all of it was read
+    for (left, choice) in [(1, "edit"), (1, "send")] {
+        (0..left).for_each(|_| press(&mut view, Key::Left));
+        press(&mut view, Key::Enter);
+        let shown = view.screen_text(100, 24);
+        assert!(
+            shown.contains("The answer of a worker") && answers().is_empty(),
+            "{choice}: {shown}"
+        );
+    }
     for _ in 0..4 {
         press(&mut view, Key::PageDown);
         view.screen_text(100, 24);
     }
     let shown = view.screen_text(100, 24);
-    assert!(
-        shown.contains("Assist runs on Claude Sonnet, at Anthropic") && shown.contains("0 below"),
-        "{shown}"
-    );
+    for says in [
+        "Pip runs on Claude Sonnet, at Anthropic",
+        "3 hidden characters were taken out",
+        "0 below",
+    ] {
+        assert!(shown.contains(says), "{says} in {shown}");
+    }
     link.answer_json(
         "/assist/taskAnswer",
         BTreeMap::new(),
         json!({"taskId": "T3", "sentAs": "send"}),
     );
     press(&mut view, Key::Enter);
-    let sent = assist_calls(&link, "taskAnswer").pop().unwrap();
+    let sent = answers().pop().unwrap();
     let of = |name: &str| sent.get(name).map(String::as_str);
     assert_eq!(
         (of("taskId"), of("as"), of("shown"), of("text")),
         (Some("T3"), Some("send"), Some("mark"), None)
     );
 
-    // a text of the user's in its place, begun from it
+    // a text of the user's in its place, begun from it: its box shows where they type, and its keys
     press(&mut view, Key::Enter);
-    press(&mut view, Key::Right);
+    view.screen_text(100, 60);
+    press(&mut view, Key::Left);
     press(&mut view, Key::Enter);
-    typed(&mut view, "Thirty");
-    view.on_key(&KeyPress {
+    let alt_enter = KeyPress {
         alt: true,
         ..KeyPress::plain(Key::Enter)
-    });
-    let sent = assist_calls(&link, "taskAnswer").pop().unwrap();
+    };
+    view.on_key(&alt_enter);
+    assert_eq!(answers().len(), 1, "the answer as it is goes by Send it alone");
+    let shown = view.screen_text(100, 24);
+    assert!(
+        shown.contains("Line 30 of it") && shown.contains("Alt+Enter=Send this text"),
+        "{shown}"
+    );
+    assert!(shown.contains("lines above, 0 below"), "{shown}");
+    (0..40).for_each(|_| press(&mut view, Key::Up));
+    typed(&mut view, "Thirty: ");
+    assert!(view.screen_text(100, 24).contains("Thirty: _Line 1 of it"));
+    view.on_key(&alt_enter);
+    let sent = answers().pop().unwrap();
     assert_eq!(sent["as"], "edit");
     assert!(
-        sent["text"].starts_with("Line 1 of it") && sent["text"].ends_with("Thirty"),
+        sent["text"].starts_with("Thirty: Line 1 of it") && sent["text"].ends_with("Line 30 of it"),
         "{sent:?}"
     );
 

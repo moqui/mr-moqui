@@ -32,6 +32,8 @@ pub const OPEN: &str = "Open";
 pub struct Task {
     pub task_id: String,
     pub manager_run: String,
+    /// The call that gave it, whose line the card stands for.
+    pub tool_call_id: String,
     pub run_id: String,
     pub conversation_id: String,
     pub title: String,
@@ -60,10 +62,16 @@ pub struct Answer {
     pub manager: String,
     /// Where it would go and what goes with it, in sentences.
     pub says: Vec<String>,
+    /// Where it would go is known; it is sent nowhere else.
+    pub known: bool,
+    /// What an edit begins from: the answer, or the text the user made of it before.
+    pub draft: String,
 }
 
 impl Task {
-    pub fn of(card: &Value, agent: &str) -> Self {
+    pub fn of(card: &Value) -> Self {
+        let manager = text(card, "managerName");
+        let agent = if manager.is_empty() { "the agent" } else { &manager };
         let working = text(card, "state") == "working";
         let answer = card.get("answer").filter(|answer| answer.is_object());
         let spend = list(card, "spend");
@@ -112,12 +120,17 @@ impl Task {
             (_, "send") => "You sent its answer".to_string(),
             (_, "edit") => "You sent your own text of its answer".to_string(),
             (_, "done") => "You said only that it is done".to_string(),
+            // withheld, or the agent that asked for it ended before it had it
             _ if text(card, "delivery") == "withheld" => "Its answer was not sent on".to_string(),
+            _ if text(card, "delivery") == "disposed" && text(card, "state") != "canceled" => {
+                "Its answer was not sent on".to_string()
+            }
             _ => String::new(),
         };
         Self {
             task_id: text(card, "taskId"),
             manager_run: text(card, "managerRunId"),
+            tool_call_id: text(card, "toolCallId"),
             run_id: text(card, "runId"),
             conversation_id: text(card, "conversationId"),
             title: text(card, "title"),
@@ -156,13 +169,28 @@ impl Answer {
         } else {
             format!("{name}, at {at}")
         };
-        let mut says = vec![if name.is_empty() {
+        let mut says = Vec::new();
+        match number(answer, "hidden") {
+            0 => {}
+            1 => says.push("1 hidden character was taken out of it.".to_string()),
+            count => says.push(format!("{count} hidden characters were taken out of it.")),
+        }
+        if answer["again"] == true {
+            says.push(format!(
+                "You sent it, and {manager} runs on another model now, so nothing was sent. Decide again."
+            ));
+        }
+        says.push(if name.is_empty() {
             "Where it would go could not be read now.".to_string()
         } else if to["local"] == true {
             format!("{manager} runs on {model}, which is on this site now. This answer has not been sent there.")
         } else {
             format!("{manager} runs on {model}. This answer has not been sent there.")
-        }];
+        });
+        if !name.is_empty() && to["local"] != true {
+            let keeps = "What you send stays in this conversation, which from then on keeps to that provider and to models on this site.";
+            says.push(keeps.to_string());
+        }
         let files: Vec<String> = list(answer, "images").map(|image| text(image, "name")).collect();
         if !files.is_empty() {
             says.push(format!(
@@ -181,6 +209,10 @@ impl Answer {
             shown: text(answer, "shown"),
             manager: manager.to_string(),
             says,
+            known: !name.is_empty(),
+            draft: Some(text(answer, "yours"))
+                .filter(|yours| !yours.is_empty())
+                .unwrap_or_else(|| text(answer, "text")),
         }
     }
 
@@ -221,10 +253,10 @@ mod tests {
     #[test]
     fn a_task_says_in_plain_words_how_it_stands_and_what_became_of_its_answer() {
         let of = |more: Value| {
-            let mut card = json!({"taskId": "T1", "title": "Count", "agentName": "Explore", "state": "completed", "seconds": 125,
+            let mut card = json!({"taskId": "T1", "title": "Count", "managerName": "Dev Assist", "agentName": "Explore", "state": "completed", "seconds": 125,
                 "spend": [{"inputTokens": 1000, "outputTokens": 200}], "model": {"name": "Qwen4"}, "fellBackFrom": "big"});
             card.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
-            Task::of(&card, "Dev Assist")
+            Task::of(&card)
         };
         assert_eq!(
             of(json!({"sentAs": "done", "timedOut": true})).done_line(),
@@ -259,6 +291,9 @@ mod tests {
             lines[3].contains("Dev Assist runs on Sonnet, at Anthropic (api.anthropic.com)"),
             "{lines:?}"
         );
-        assert!(lines[4].contains("F1.png"), "{lines:?}");
+        assert!(
+            lines[4].contains("keeps to that provider") && lines[5].contains("F1.png"),
+            "{lines:?}"
+        );
     }
 }

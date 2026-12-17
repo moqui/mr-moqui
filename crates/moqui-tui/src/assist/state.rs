@@ -278,8 +278,6 @@ pub struct Thread {
     pub tool: Option<String>,
     /// The agent the conversation is with, once the server said it.
     pub agent_id: String,
-    /// The agent's name as the user knows it, for what its workers' cards say of it.
-    pub agent_name: String,
     /// The mode chosen; empty is Manual.
     pub mode: String,
     /// The mode the server was told or said last.
@@ -608,7 +606,7 @@ impl Thread {
     /// The tasks `tasks` of an answer names, as they stand now: those of `GET conversation`, or the open ones of `GET events`.
     pub fn take_tasks(&mut self, json: &Value) {
         for card in list(json, "tasks") {
-            let task = Task::of(card, &self.agent_name);
+            let task = Task::of(card);
             match self.tasks.iter_mut().find(|known| known.task_id == task.task_id) {
                 Some(known) => *known = task,
                 None => self.tasks.push(task),
@@ -739,6 +737,11 @@ impl Thread {
                 Part::Step(step) if step.tool_call_id == tool_call_id => Some(step),
                 _ => None,
             })
+    }
+
+    /// Whether the call gave a task to a worker.
+    fn gave(&self, tool_call_id: &str) -> bool {
+        !tool_call_id.is_empty() && self.tasks.iter().any(|task| task.tool_call_id == tool_call_id)
     }
 
     /// A line of the pane's own in the thread.
@@ -1166,6 +1169,8 @@ impl Thread {
                         rows.push(row(RowKind::Assistant, text.clone()));
                     }
                     (Part::Text(text), Role::Note) => rows.push(row(RowKind::Note, text.clone())),
+                    // the call that gave a task is said by the task's card
+                    (Part::Step(step), _) if self.gave(&step.tool_call_id) => {}
                     (Part::Step(step), _) => {
                         let failed = matches!(step.status.as_str(), "failed" | "denied" | "AgtcFailed");
                         let kind = if failed { RowKind::StepFailed } else { RowKind::Step };

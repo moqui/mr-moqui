@@ -287,10 +287,13 @@ impl Session {
             Some(Card::Worker(at)) => {
                 let task = self.assist.thread.tasks[at].clone();
                 if let Some(answer) = task.answer {
+                    // it opens on the choice that sends nothing
+                    let done = workers::CHOICES.iter().position(|choice| *choice == workers::DONE);
+                    self.enter_is_held();
                     self.overlays.push(Overlay::Confirm(Confirm {
                         kind: ConfirmKind::Answer(answer),
                         then: Then::Nothing,
-                        at: 0,
+                        at: done.unwrap_or(0),
                         from: 0,
                         seen: 0,
                     }));
@@ -470,14 +473,40 @@ impl Session {
             _ => false,
         };
         if !send {
-            let mut cursor = prompt.text.chars().count();
+            let end = prompt.text.chars().count();
+            let mut cursor = match prompt.then {
+                PromptThen::WorkerAnswer { cursor, .. } => cursor,
+                _ => end,
+            };
             let limits = Limits {
                 multiline,
                 ..Limits::default()
             };
-            edit::apply(&mut prompt.text, &mut cursor, press, &limits);
+            let (line, times) = match &press.key {
+                Key::PageUp => (Some(Key::Up), 10),
+                Key::PageDown => (Some(Key::Down), 10),
+                _ => (None, 1),
+            };
+            let press = line.map_or_else(|| press.clone(), KeyPress::plain);
+            for _ in 0..times {
+                edit::apply(&mut prompt.text, &mut cursor, &press, &limits);
+            }
+            if let PromptThen::WorkerAnswer { cursor: at, .. } = &mut prompt.then {
+                *at = cursor;
+            }
             self.overlays.push(Overlay::Prompt(prompt));
             return;
+        }
+        if let PromptThen::WorkerAnswer { answer, .. } = &prompt.then {
+            let text = prompt.text.trim();
+            if text.is_empty() || text == answer.trim() {
+                self.set_message(
+                    "Change the text first; Send it sends the answer as it is.".to_string(),
+                    true,
+                );
+                self.overlays.push(Overlay::Prompt(prompt));
+                return;
+            }
         }
         // a password is sent as it was typed
         if prompt.then == PromptThen::AssistConfirm {
@@ -490,7 +519,7 @@ impl Session {
         let text = prompt.text.trim().to_string();
         match prompt.then {
             PromptThen::AssistText => self.assist_send(&text),
-            PromptThen::WorkerAnswer { task_id, shown } => self.send_answer(&task_id, "edit", &shown, Some(text)),
+            PromptThen::WorkerAnswer { task_id, shown, .. } => self.send_answer(&task_id, "edit", &shown, Some(text)),
             PromptThen::AssistReject(approval_id) => {
                 let mut params = self.assist_ids();
                 params.extend([
@@ -584,11 +613,13 @@ impl Session {
             workers::SEND => self.send_answer(&answer.task_id, "send", &answer.shown, None),
             workers::DONE => self.send_answer(&answer.task_id, "done", &answer.shown, None),
             workers::EDIT => self.overlays.push(Overlay::Prompt(Prompt {
-                title: format!("What {} gets · Enter is a new line, Alt+Enter sends", answer.manager),
-                text: answer.text.clone(),
+                title: format!("What {} gets in its place", answer.manager),
+                text: answer.draft.clone(),
                 then: PromptThen::WorkerAnswer {
                     task_id: answer.task_id.clone(),
                     shown: answer.shown.clone(),
+                    answer: answer.text.clone(),
+                    cursor: answer.draft.chars().count(),
                 },
             })),
             workers::OPEN => {

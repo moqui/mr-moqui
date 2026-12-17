@@ -212,7 +212,6 @@ impl Session {
             self.assist.thread = Thread::default();
             self.assist.thread.context_version = version;
             self.assist.serial += 1;
-            self.assist.thread.agent_name = self.assist.agent_name();
             self.assist.thread.snapshot(value, client);
             self.assist.card_at = 0;
             self.assist.scroll = 0;
@@ -220,7 +219,6 @@ impl Session {
         }
         let shown = self.assist.thread.mode().to_string();
         let told = self.assist.thread.mode_told.clone();
-        self.assist.thread.agent_name = self.assist.agent_name();
         self.assist.thread.snapshot(value, client);
         if asked.clock != self.assist.mode_clock || self.mode_on_its_way() {
             self.assist.thread.mode = shown;

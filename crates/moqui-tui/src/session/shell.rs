@@ -184,8 +184,13 @@ pub enum PromptThen {
     /// The text answer to a question.
     AssistAnswer { run_id: String, question_id: String },
     /// What a manager gets in place of its worker's answer, several lines: Alt+Enter sends it. `shown` is the mark of the
-    /// answer it began from.
-    WorkerAnswer { task_id: String, shown: String },
+    /// answer it began from, `answer`, which is sent as it is by another choice; `cursor` is where the user types.
+    WorkerAnswer {
+        task_id: String,
+        shown: String,
+        answer: String,
+        cursor: usize,
+    },
     /// The password that confirms who the user is, so a decision over `moqui tui --server` counts (drawn as dots).
     AssistConfirm,
     /// The code of the user's second factor after that password (kept until it is sent with the code).
