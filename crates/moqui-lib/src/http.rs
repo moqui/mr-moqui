@@ -1037,6 +1037,26 @@ pub fn internal_literal(url: &reqwest::Url) -> bool {
     host_ip(url).is_some_and(internal_address)
 }
 
+/// Whether the host of `url` is a link-local or cloud metadata address written out ([`crate::net::link_local_address`]),
+/// for a client with the [`NotLinkLocal`] resolver, as [`internal_literal`] is for [`PublicOnly`].
+pub fn link_local_literal(url: &reqwest::Url) -> bool {
+    host_ip(url).is_some_and(crate::net::link_local_address)
+}
+
+/// The refusal of a [`PublicOnly`] or [`NotLinkLocal`] resolver in the causes of a request's error (`10.0.0.1 is an
+/// internal address and is not allowed here`), which reqwest's own text leaves out; none for another failure.
+pub fn guard_refusal(error: &(dyn std::error::Error + 'static)) -> Option<String> {
+    let mut source = Some(error);
+    while let Some(cause) = source {
+        let text = cause.to_string();
+        if text.contains("is an internal address") || text.contains("is a link-local address") {
+            return Some(text);
+        }
+        source = cause.source();
+    }
+    None
+}
+
 /// How often an abortable open checks its abort.
 const ABORT_CHECK: Duration = Duration::from_millis(100);
 
@@ -1143,9 +1163,9 @@ impl std::io::Read for AbortableBody {
 
 /// The resolver of a client that denies internal addresses: the system lookup, failing when any address is
 /// internal. The lookup runs on its own thread, as reqwest's own resolver does, so it does not hold up the client's
-/// runtime. Public for a client built outside [`RestClient`] (the SSO client's); such a client checks an address
-/// written out itself ([`internal_literal`]), which no resolver sees, and calls `no_proxy()`, since a proxy resolves
-/// the name itself.
+/// runtime. Public for a client built outside [`RestClient`] (the SSO and IPP clients, MTA-STS); such a client checks
+/// an address written out itself ([`internal_literal`]), which no resolver sees, follows no redirect (a hop's address
+/// written out would pass), and calls `no_proxy()`, since a proxy resolves the name itself.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct PublicOnly;
 
@@ -1157,9 +1177,12 @@ impl reqwest::dns::Resolve for PublicOnly {
 }
 
 /// The resolver of a client that refuses only link-local and metadata addresses, as [`PublicOnly`] refuses every
-/// internal one.
+/// internal one: the guard of an endpoint an administrator configures, which may be on this machine or the private
+/// network. Public for a client built outside [`RestClient`] (Rspamd's, and the SSO and IPP clients allowed the
+/// private network); such a client checks an address written out itself ([`link_local_literal`]) and follows no
+/// redirect.
 #[derive(Debug, Clone, Copy, Default)]
-struct NotLinkLocal;
+pub struct NotLinkLocal;
 
 impl reqwest::dns::Resolve for NotLinkLocal {
     fn resolve(&self, name: reqwest::dns::Name) -> reqwest::dns::Resolving {

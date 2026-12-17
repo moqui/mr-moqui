@@ -453,6 +453,7 @@ pub fn run(args: &ClientArgs, print: &mut dyn FnMut(&str)) -> Result<(), Error> 
 
 /// The HTTP client of a run: redirects are the session's to follow, and `insecure` accepts any certificate.
 fn http_client(insecure: bool) -> Result<reqwest::blocking::Client, Error> {
+    // no outbound address guard (moqui_lib::http): the operator's own command, to the server they name on their machine
     moqui_lib::dev_ca::builder(insecure)?
         .redirect(reqwest::redirect::Policy::none())
         .user_agent(concat!("moqui-test-client/", env!("CARGO_PKG_VERSION")))
