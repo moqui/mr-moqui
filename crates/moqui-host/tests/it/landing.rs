@@ -15,6 +15,8 @@
 //! [`crate::plan_mode`]'s: what is free in Auto-approve, what is the user's in every mode, and that what lands is what was
 //! shown. The merges themselves are tested in the dev-aide crate.
 
+#![cfg(unix)]
+
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
