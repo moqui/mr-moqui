@@ -32,8 +32,14 @@ pub const EXIT_SEALED_BUSY: i32 = 75;
 /// `seal@drain-seconds` when it is not set.
 pub const DRAIN_DEFAULT: Duration = Duration::from_secs(30);
 
+/// In the environment of a command that an agent runs in a container of its own (the dev-aide's `container`), where a server
+/// keeps no one's keys: it stays open to its user's other processes, since the dev-aide measures by its open files what the
+/// run wrote ([`harden_process`]).
+pub const AGENT_RUN: &str = "MOQUI_AGENT_RUN";
+
 /// No core dump (every Unix), and on Linux not dumpable, so neither a crash nor another process of the server's user
-/// (`ptrace`, `/proc/<pid>/mem`) reads its keys. A failure is logged and the server goes on.
+/// (`ptrace`, `/proc/<pid>/mem`) reads its keys. A failure is logged and the server goes on. In an agent's run ([`AGENT_RUN`])
+/// no core dump alone, with a warning, so a server that has the variable by mistake says so.
 pub fn harden_process() {
     #[cfg(unix)]
     {
@@ -48,6 +54,10 @@ pub fn harden_process() {
         ) {
             tracing::warn!("Could not turn core dumps off (RLIMIT_CORE=0): {err}");
         }
+    }
+    if std::env::var_os(AGENT_RUN).is_some() {
+        tracing::warn!("{AGENT_RUN} is set: other processes of this server's user can read its memory");
+        return;
     }
     #[cfg(target_os = "linux")]
     {
