@@ -34,6 +34,9 @@ use serde::Serialize;
 pub enum Mode {
     Read,
     Write,
+    /// A write that runs nothing the repository's config names, as a read runs nothing: a worktree's removal, which looks
+    /// through files that nobody may have looked at.
+    QuietWrite,
     Network,
 }
 
@@ -192,16 +195,20 @@ impl Git {
         let repo_lock = (mode != Mode::Read).then(|| write_lock(repo));
         let _held = repo_lock.as_deref().map(lock);
         let mut command = Command::new(&self.command);
-        if mode == Mode::Read {
+        command.args(["-c", "core.quotepath=off", "-c", "color.ui=false"]);
+        // a canonical root on Windows is verbatim (`\\?\C:\...`), which Git for Windows refuses as its directory
+        let dir = moqui_lib::fs_link::plain_path(repo);
+        // what the config is read with too, and once more below, over the defaults
+        command.envs(env.iter().map(|(name, value)| (name, value)));
+        if matches!(mode, Mode::Read | Mode::QuietWrite) {
             // a read runs nothing the repository's config names: no lazy fetch from a promisor remote (whose URL may
-            // be ext::<command>), no fsmonitor, no hooks, no inherited GIT_DIR (moqui_lib::git_read)
-            moqui_lib::git_read::harden(&mut command);
+            // be ext::<command>), no fsmonitor, no hooks, no filter or diff program (moqui_lib::git_read)
+            moqui_lib::git_read::harden(&mut command, dir.as_ref(), args)
+                .map_err(|err| Error::new(format!("could not run {}: {err}", self.command)))?;
+        } else {
+            command.args(args).current_dir(dir);
         }
         command
-            .args(["-c", "core.quotepath=off", "-c", "color.ui=false"])
-            .args(args)
-            // a canonical root on Windows is verbatim (`\\?\C:\...`), which Git for Windows refuses as its directory
-            .current_dir(moqui_lib::fs_link::plain_path(repo))
             .env("LC_ALL", "C")
             .env("GIT_TERMINAL_PROMPT", "0")
             // a path the page names is that file, never a pattern (`a[1].xml`, `*`)
@@ -278,7 +285,7 @@ impl Git {
         let _registered = Registered(id);
         let timeout = match mode {
             Mode::Read => self.read_timeout,
-            Mode::Write => self.write_timeout,
+            Mode::Write | Mode::QuietWrite => self.write_timeout,
             Mode::Network => self.network_timeout,
         };
         let deadline = Instant::now() + timeout;

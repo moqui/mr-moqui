@@ -416,7 +416,7 @@ fn remove_worktree(
     args.push(&location);
     context
         .git()
-        .run(&main.path, Mode::Write, &args, &[], None)?
+        .run(&main.path, Mode::QuietWrite, &args, &[], None)?
         .checked("worktree remove")?;
     if let Some(row) = crate::roots::root_row(&context.facade, &root.path) {
         row.delete(&context.facade)?;
@@ -612,7 +612,7 @@ fn end_one(context: &Context, root: &Root) -> Result<bool, LibError> {
             let location = root.path.display().to_string();
             context
                 .git()
-                .run(&main.path, Mode::Write, &["worktree", "remove", &location], &[], None)?
+                .run(&main.path, Mode::QuietWrite, &["worktree", "remove", &location], &[], None)?
                 .checked("worktree remove")?;
             if let Some(row) = row {
                 row.delete(&context.facade)?;

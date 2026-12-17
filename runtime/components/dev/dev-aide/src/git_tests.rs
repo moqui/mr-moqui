@@ -189,3 +189,37 @@ fn activities_are_read_from_whole_lines() {
     );
     assert!(activity_lines("Activity: my-site:story/X#a1b2").is_empty());
 }
+
+/// The server looks at a worktree by itself, after each save and when its conversation ends, so neither its status nor its
+/// removal runs a filter that the main repository's config has in the tree: nobody looked at that file.
+#[cfg(unix)]
+#[test]
+fn a_look_at_a_worktree_and_its_removal_run_no_filter_of_it() {
+    use crate::container_run::tree::tests::{git, git_in, Scratch};
+    let scratch = Scratch::new("git-filter");
+    scratch.write("main/a.txt", "a");
+    scratch.write("main/.gitattributes", "*.txt filter=tidy\n");
+    let main = scratch.0.join("main");
+    let ran = scratch.0.join("ran");
+    git_in(&main, &["init", "-q"]);
+    git_in(&main, &["add", "."]);
+    git_in(&main, &["commit", "-q", "-m", "Start"]);
+    let tree = scratch.0.join("tree");
+    let location = tree.display().to_string();
+    git_in(&main, &["worktree", "add", "-q", "-b", "one", &location]);
+    git_in(&main, &["config", "filter.tidy.clean", "sh tidy.sh"]);
+    scratch.write("tree/tidy.sh", &format!("touch {}\ncat\n", ran.display()));
+    scratch.write("tree/a.txt", "b");
+    let status = git().read(&tree, &["status", "--porcelain"]).unwrap();
+    assert_eq!(status, " M a.txt\n?? tidy.sh\n");
+    let remove = |args: &[&str]| git().run(&main, Mode::QuietWrite, args, &[], None).unwrap().success();
+    assert!(!remove(&["worktree", "remove", &location]), "it has changes");
+    assert!(!ran.exists());
+    git_in(&tree, &["status", "--porcelain"]);
+    assert!(
+        std::fs::remove_file(&ran).is_ok(),
+        "an ordinary status does not run it, so nothing is proven"
+    );
+    assert!(remove(&["worktree", "remove", "--force", &location]));
+    assert!(!ran.exists() && !tree.exists());
+}

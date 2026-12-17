@@ -538,10 +538,12 @@ fn changed_files(extensions: &[&str]) -> Result<Vec<PathBuf>, Error> {
 /// check` runs as a pre-commit hook).
 fn git(args: &[&str]) -> Result<String, Error> {
     let mut command = std::process::Command::new("git");
-    moqui_lib::git_read::harden(&mut command);
-    let output = command
-        .args(["-c", "core.quotepath=off", "-c", "color.ui=false"])
-        .args(args)
+    command.args(["-c", "core.quotepath=off", "-c", "color.ui=false"]);
+    let output = moqui_lib::git_read::harden(&mut command, Path::new("."), args)
+        .map(|()| &mut command)
+        .map_err(|err| {
+            Error::new("moqui check with no paths runs git, which did not read its config").with_source(err)
+        })?
         .env("LC_ALL", "C")
         .env("GIT_TERMINAL_PROMPT", "0")
         .env("GIT_OPTIONAL_LOCKS", "0")

@@ -49,7 +49,7 @@ fn the_deploy_token_is_in_git_s_environment_not_its_arguments() {
         token: Some("s3cret-token".to_string()),
         ..DeployRequest::default()
     };
-    let command = super::git_process_with(None, &request, &["fetch", "origin"], None, &[]);
+    let command = super::git_process_with(None, &request, &["fetch", "origin"], None, &[]).unwrap();
     let args: Vec<String> = command
         .get_args()
         .map(|arg| arg.to_string_lossy().into_owned())
@@ -73,7 +73,7 @@ fn the_deploy_token_is_in_git_s_environment_not_its_arguments() {
         assert!(env.contains(&(name.to_string(), value)), "{name} in {env:?}");
     }
     // with no token, no configuration is added
-    let plain = super::git_process_with(None, &DeployRequest::default(), &["status"], None, &[]);
+    let plain = super::git_process_with(None, &DeployRequest::default(), &["status"], None, &[]).unwrap();
     assert!(plain.get_envs().all(|(name, _)| name != "GIT_CONFIG_COUNT"));
 }
 
@@ -117,7 +117,7 @@ fn a_clone_fetch_is_pinned_to_the_checked_address() {
         ..DeployRequest::default()
     };
     let pins = super::pins_to(&request.url, "git.example.com", 443, v4).unwrap();
-    let command = super::git_process_with(None, &request, &["fetch", "origin"], None, &pins);
+    let command = super::git_process_with(None, &request, &["fetch", "origin"], None, &pins).unwrap();
     let env: Vec<(String, String)> = command
         .get_envs()
         .filter_map(|(name, value)| {

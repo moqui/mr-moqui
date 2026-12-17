@@ -1797,7 +1797,7 @@ fn git_command_with(
     config: &[(String, String)],
 ) -> Result<String, String> {
     let output = git_process_with(dir, request, args, target, config)
-        .output()
+        .and_then(|mut command| command.output())
         .map_err(|err| format!("the clone storage needs the git command: {err}"))?;
     if output.status.success() {
         Ok(String::from_utf8_lossy(&output.stdout).into_owned())
@@ -1820,21 +1820,21 @@ fn git_process_with(
     args: &[&str],
     target: Option<&Path>,
     config: &[(String, String)],
-) -> Command {
+) -> std::io::Result<Command> {
     let mut command = Command::new("git");
     // a read of the clone runs nothing its config names (moqui_lib::git_read); a fetch or a merge reaches on purpose
-    if args.first().is_some_and(|sub| {
+    let reads = args.first().is_some_and(|sub| {
         matches!(
             *sub,
             "status" | "rev-parse" | "merge-base" | "diff" | "log" | "show" | "ls-files"
         )
-    }) {
-        moqui_lib::git_read::isolate(&mut command);
-    }
-    command.env("GIT_TERMINAL_PROMPT", "0");
-    if let Some(dir) = dir {
+    });
+    if reads {
+        moqui_lib::git_read::isolate(&mut command, dir.unwrap_or(Path::new(".")), args)?;
+    } else if let Some(dir) = dir {
         command.current_dir(dir);
     }
+    command.env("GIT_TERMINAL_PROMPT", "0");
     let mut entries: Vec<(String, String)> = Vec::new();
     if let Some(token) = request.token.as_deref().filter(|token| !token.is_empty()) {
         use base64::Engine;
@@ -1855,11 +1855,13 @@ fn git_process_with(
                 .env(format!("GIT_CONFIG_VALUE_{index}"), value);
         }
     }
-    command.args(args);
+    if !reads {
+        command.args(args);
+    }
     if let Some(target) = target {
         command.arg(target);
     }
-    command
+    Ok(command)
 }
 
 /// The deploy request a row was made with: its URL, branch and credentials.
