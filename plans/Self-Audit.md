@@ -85,8 +85,10 @@ set and taken back at any time, not only at the start. This is of use without th
 - **It keeps to local models** (SA7), as `AgentConversation.localOnly` holds one today: its model, its fallback, its workers,
   its searches and side calls. A worker or another agent that gets something of it is held as well, and what would go from there to
   a remote manager waits for its user ([Assist-Upgrades2 F5](Assist-Upgrades2.md#f5-what-a-local-worker-may-send-to-a-remote-manager)).
-  - *With no local model on the server* a private conversation is still left out of analysis and kept for 7 days, and goes on with its
-    remote model. The button and the header say which of the two it is, by the model's name, before the next message is sent.
+  - *With no local model available* it goes on with its remote model, and a note in the chat says so, with the model's name: no
+    dialog, and who writes the next message has taken note. It is still left out of analysis and kept for 7 days. The
+    note comes when the conversation becomes private, and again if the local model is gone later, before anything is sent: a
+    message written while one was there is not sent elsewhere without it.
   - *Made private later*: what was said before has gone to the remote model already, and the button says so.
   - *Taken back*: the longer retention and analysis come back, but it stays with local models, as its next message would send
     all of it out. The way to a remote model again is a new conversation.
@@ -159,7 +161,8 @@ The user's, 2026-12-16:
   System app, and administrators have it by their Always allow.
 - **SA6** An administrator may open a private conversation by hand, with a stated reason, and its user is told who and why.
 - **SA7** Private is our first setting for local only as well: a private conversation keeps to local models. If that asks too
-  much of one word, the two are split later. (What happens with no local model there is proposed above.)
+  much of one word, the two are split later. With no local model available, a note in the chat says that it goes to a
+  remote one; no dialog.
 
 ## To decide
 
