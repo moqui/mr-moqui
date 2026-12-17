@@ -20,7 +20,9 @@ use moqui_devkit::reload::{kind_of, ArtifactKind};
 use moqui_llm::approval::auto;
 use moqui_llm::tools::title;
 
-use super::files::{File, EXECUTABLE, LINK, SUBMODULE};
+use super::changed;
+use super::files::{File, Text, EXECUTABLE, LINK, SUBMODULE};
+use crate::container_run::tree::secret_name;
 use crate::roots::RootComponent;
 
 /// Why a file comes before the others on the card.
@@ -47,18 +49,22 @@ impl Mark {
     }
 }
 
-/// The kind of the file `path` of a repository with `components`, and whether it is in one of them, which are loaded. One in a
-/// component that is not, as a new one, is of the kind its folder says.
-pub(super) fn kind(components: &[RootComponent], path: &str) -> (ArtifactKind, bool) {
+/// The component of `components` that the file `path` of their repository is in, the innermost, and its path in that.
+pub(super) fn component<'a>(components: &'a [RootComponent], path: &str) -> Option<(&'a RootComponent, String)> {
     let inside = |component: &RootComponent| match component.path.as_str() {
         "" => Some(path.to_string()),
         at => path.strip_prefix(at)?.strip_prefix('/').map(str::to_string),
     };
     let found = components
         .iter()
-        .filter_map(|component| Some((component, inside(component)?)))
-        .max_by_key(|(component, _)| component.path.len());
-    if let Some((component, relative)) = found {
+        .filter_map(|component| Some((component, inside(component)?)));
+    found.max_by_key(|(component, _)| component.path.len())
+}
+
+/// The kind of the file `path` of a repository with `components`, and whether it is in one of them, which are loaded. One in a
+/// component that is not, as a new one, is of the kind its folder says.
+pub(super) fn kind(components: &[RootComponent], path: &str) -> (ArtifactKind, bool) {
+    if let Some((component, relative)) = component(components, path) {
         return (kind_of(&component.name, Path::new(&relative)), true);
     }
     let parts: Vec<&str> = path.split('/').collect();
@@ -74,8 +80,16 @@ pub(super) fn kind(components: &[RootComponent], path: &str) -> (ArtifactKind, b
 
 /// The mark of `file` by its path and what it is.
 pub(super) fn of_path(components: &[RootComponent], file: &File) -> Option<Mark> {
-    if let Some(why) = asks(&file.path, "") {
+    let of_test = of_test(&file.path);
+    // a test of what decides is none of it
+    let tests = of_test && [".rs", ".js"].iter().any(|end| file.path.ends_with(end));
+    if let Some(why) = asks(&file.path, "").filter(|_| !tests) {
         return Some(Mark::Decides(why));
+    }
+    if secret_name(&file.path) {
+        return Some(Mark::Decides(
+            "has a secret's name, so its text is not shown; some, as .npmrc, say what a program runs".into(),
+        ));
     }
     let mode = |side: &Option<(String, String)>, mode: &str| side.as_ref().is_some_and(|(found, _)| found == mode);
     let runs = |why: &str| Some(Mark::Runs(why.to_string()));
@@ -89,25 +103,23 @@ pub(super) fn of_path(components: &[RootComponent], file: &File) -> Option<Mark>
     if mode(&file.after, LINK) {
         return runs("is a link, which leads where it says");
     }
+    let path = format!("/{}", file.path.to_ascii_lowercase());
     let ends = |ends: &[&str]| ends.iter().any(|end| name.ends_with(end));
-    if matches!(
-        name.as_str(),
-        "makefile" | "justfile" | "package.json" | "package-lock.json" | "requirements.txt" | "pyproject.toml"
-    ) || ["dockerfile", "containerfile"]
-        .iter()
-        .any(|start| name.starts_with(start))
-        || ends(&[
-            ".sh", ".bash", ".zsh", ".py", ".pl", ".rb", ".ps1", ".bat", ".cmd", ".service",
-        ])
-        || (mode(&file.after, EXECUTABLE) && !mode(&file.before, EXECUTABLE))
+    let under = |folders: &[&str]| folders.iter().any(|folder| path.contains(folder));
+    if NAMES.contains(&name.as_str())
+        || ["dockerfile", "containerfile"]
+            .iter()
+            .any(|start| name.starts_with(start))
+        || ends(PROGRAMS)
+        || (under(FOLDERS) && !ends(&[".md"]))
+        || mode(&file.after, EXECUTABLE)
     {
         return runs("is a program, or says what one does, on this machine");
     }
-    if ends(&[".lock"]) || name == "rust-toolchain.toml" {
-        return runs("says what the next build of moqui takes in");
+    if ends(&[".lock", ".patch", ".diff"]) || under(&["/patches/"]) || BUILDS.contains(&name.as_str()) {
+        return runs("says what the next build takes in");
     }
     let (kind, _) = kind(components, &file.path);
-    let of_test = file.path.split('/').any(|part| part == "test" || part == "tests");
     match kind {
         ArtifactKind::Entity => runs("is an entity file, which changes the database"),
         ArtifactKind::Seca | ArtifactKind::Eeca => runs("has rules that the server runs"),
@@ -119,19 +131,101 @@ pub(super) fn of_path(components: &[RootComponent], file: &File) -> Option<Mark>
         ArtifactKind::Script => runs("is a script that the server runs"),
         ArtifactKind::Client => runs("is a script or a style of the pages"),
         ArtifactKind::Conf => runs("says what the server loads"),
+        ArtifactKind::Rust if of_test => runs("runs with the tests"),
         ArtifactKind::Rust => runs("is built into moqui"),
         ArtifactKind::Skill => runs("is what agents are told"),
+        // a page, a style or a setting of one of the apps
+        _ if path.starts_with("/crates/") && !ends(&[".md"]) => runs("is built into moqui or one of its apps"),
         ArtifactKind::Data | ArtifactKind::Hemp | ArtifactKind::Board | ArtifactKind::Other => None,
     }
 }
 
-/// The mark of a file that has none by its path, by what is in it: `None` where that was too large to look through.
-pub(super) fn of_text(path: &str, text: Option<&str>) -> Option<Mark> {
+/// Files by their names, the ends of them and the folders they are in that are programs of this machine or say what one does.
+const NAMES: &[&str] = &[
+    "makefile",
+    "justfile",
+    "package.json",
+    "package-lock.json",
+    "requirements.txt",
+    "pyproject.toml",
+    ".yarnrc",
+    ".yarnrc.yml",
+    ".pre-commit-config.yaml",
+    "gradlew",
+    "gradle.properties",
+    "gradle-wrapper.properties",
+    "pom.xml",
+];
+const PROGRAMS: &[&str] = &[
+    ".sh",
+    ".bash",
+    ".zsh",
+    ".fish",
+    ".py",
+    ".pl",
+    ".rb",
+    ".lua",
+    ".ps1",
+    ".bat",
+    ".cmd",
+    ".mjs",
+    ".cjs",
+    ".mts",
+    ".ts",
+    ".gradle",
+    ".gradle.kts",
+    ".kts",
+    ".mk",
+    ".cmake",
+    ".service",
+    ".jar",
+    ".class",
+    ".wasm",
+    ".so",
+    ".dylib",
+    ".dll",
+    ".exe",
+    ".node",
+];
+const FOLDERS: &[&str] = &["/podman/", "/.vscode/", "/.idea/", "/.devcontainer/"];
+/// Files that say what a build or the server takes in.
+const BUILDS: &[&str] = &["rust-toolchain.toml", "deny.toml", "addons.xml", "components.xml"];
+
+/// Whether the file is one of tests, which run with them alone.
+fn of_test(path: &str) -> bool {
+    let name = path.rsplit('/').next().unwrap_or(path);
+    let folder = path.strip_suffix(name).unwrap_or_default();
+    folder.split('/').any(|part| part == "test" || part == "tests")
+        || name == "tests.rs"
+        || name.ends_with("_tests.rs")
+        || name.ends_with(".spec.js")
+}
+
+/// The mark that what changed in a file gives it, where its path has not said already that it decides. The words of a test or of a
+/// document decide nothing.
+pub(super) fn of_text(path: &str, text: &Text) -> Option<Mark> {
+    if of_test(path) || path.to_ascii_lowercase().ends_with(".md") {
+        return match text {
+            Text::Unread => Some(Mark::Decides(UNREAD.into())),
+            _ => None,
+        };
+    }
     match text {
-        Some(text) => asks(path, text).map(Mark::Decides),
-        None => Some(Mark::Decides("is too large to look through for what it decides".into())),
+        // a line far from the change says what it is of
+        Text::Is(text) if is_table(path) => asks(path, text).map(Mark::Decides),
+        Text::Is(text) => asks(path, &changed::of(text)).map(Mark::Decides),
+        Text::Large => Some(Mark::Decides("is too large to look through for what it decides".into())),
+        Text::Unread => Some(Mark::Decides(UNREAD.into())),
     }
 }
+
+/// Whether the file is data of which the first line, or any before, names what the others are.
+fn is_table(path: &str) -> bool {
+    let path = format!("/{}", path.to_ascii_lowercase());
+    path.ends_with(".csv") || (path.contains("/data/") && path.ends_with(".json"))
+}
+
+const UNREAD: &str = "could not be read, by its name, so what it changes is not known";
 
 /// Why the file is of the always-ask list, without its name.
 fn asks(path: &str, text: &str) -> Option<String> {

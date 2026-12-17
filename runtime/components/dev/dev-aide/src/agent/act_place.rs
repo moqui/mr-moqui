@@ -151,6 +151,28 @@ pub(super) const MERGE: Act = Act {
     merges: true,
 };
 
+/// A commit that is there brought into a tree whose own it follows: no merge is made, and no commit.
+pub(super) const FORWARD: Act = Act {
+    hooks: &[
+        "post-merge",
+        "post-index-change",
+        "reference-transaction",
+        "pre-auto-gc",
+    ],
+    filters: "clean|smudge|process",
+    merges: false,
+};
+
+/// The hooks that git runs for a merge commit it makes in a tree.
+const COMMIT_HOOKS: [&str; 3] = ["pre-merge-commit", "prepare-commit-msg", "commit-msg"];
+
+/// Those of [`COMMIT_HOOKS`] that the repository of `dir` has.
+pub(super) fn commit_hooks(git: &Git, dir: &Path) -> Result<Vec<String>, Error> {
+    let hooks = hooks_dir(git, dir)?;
+    let found = COMMIT_HOOKS.iter().filter(|name| runs_as(&hooks, name));
+    Ok(found.map(ToString::to_string).collect())
+}
+
 /// What git runs on this machine with `act` in `dir`, by its settings: its hooks, a monitor of the files, a filter but Git
 /// LFS's, and a merge driver.
 pub(super) fn runs_with(git: &Git, dir: &Path, act: &Act) -> Result<Vec<String>, Error> {

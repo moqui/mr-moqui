@@ -37,8 +37,10 @@ use crate::vcs::{audit_git, author_env};
 use crate::workspace::Context;
 
 /// The most spec runs a card has, and components whose tree is made out to find them.
-const RUNS: usize = 20;
+const RUNS: usize = 50;
 const COMPONENTS: usize = 8;
+/// The most kept runs that are read.
+const ROWS: i64 = 500;
 /// The most characters of a merge's message.
 const MESSAGE_CHARS: usize = 4_000;
 
@@ -525,10 +527,14 @@ fn merge_all(context: &Context, approval_id: &str, landings: &Landings) -> Json 
             .skip(made.len())
             .map(|(one, _)| one.pair.into.label.as_str())
             .collect();
-        let state = if not.left {
-            "It could not be taken back whole: tell the user to look at git status there before anything else."
-        } else {
-            "It is as it was."
+        let state = match &not.left {
+            Some(left) if left.is_empty() => "It is as it was.".to_string(),
+            Some(left) => format!(
+                "These files there are not as they are committed, by the user's edit or by what git left: {}. Tell the user to \
+                 look at git status there before anything else.",
+                landing::named(left)
+            ),
+            None => "Tell the user to look at git status there before anything else.".to_string(),
         };
         answer["failed"] = json!(format!("{} was not merged: {} {state}", one.pair.into.label, not.why));
         answer["notLanded"] = json!(rest);
@@ -597,47 +603,78 @@ fn specs_of(context: &Context, user: &str, conversation: &str, landings: &[Landi
     };
     let git = context.git();
     let most = Limits::of(&context.settings).disk_bytes();
-    let mut hashes: Vec<(String, Option<String>)> = Vec::new();
-    let mut unread = Vec::new();
-    let mut others = 0;
+    /// The tree a run for a component is given now: its hash, whether it holds anything that lands, and what of it not.
+    struct Now {
+        hash: String,
+        holds: bool,
+        without: Vec<String>,
+    }
+    let mut trees: Vec<(String, Option<Now>)> = Vec::new();
+    let (mut others, mut elsewhere, mut not_looked) = (0, 0, 0);
     for row in &rows {
         let component = &row.run.component;
-        if !hashes.iter().any(|(name, _)| name == component) {
-            if hashes.len() == COMPONENTS {
-                others += 1;
+        if !trees.iter().any(|(name, _)| name == component) {
+            if trees.len() == COMPONENTS {
+                not_looked += 1;
                 continue;
             }
-            let hash = session.hash_for(&git, component, most);
-            if let Err(why) = &hash {
-                unread.push(format!("The tree of {component} could not be looked at: {why}"));
-            }
-            hashes.push((component.clone(), hash.ok()));
+            let now = match session.look_for(&git, component, most) {
+                Ok((hash, made)) => {
+                    let dirs: Vec<_> = made.worktrees.into_iter().map(|there| there.dir).collect();
+                    let (holds, without) = landing::held_in(landings, &dirs);
+                    Some(Now { hash, holds, without })
+                }
+                Err(why) => {
+                    let told =
+                        format!("The tree of {component} could not be looked at, so its runs are not named: {why}");
+                    specs.notes.push(told);
+                    None
+                }
+            };
+            trees.push((component.clone(), now));
         }
-        let now = hashes
-            .iter()
-            .find(|(name, _)| name == component)
-            .and_then(|(_, hash)| hash.as_ref());
-        if now == Some(&row.tree) {
-            specs.runs.push(row.run.clone());
-        } else {
+        let now = trees.iter().find(|(name, _)| name == component);
+        let Some(now) = now.and_then(|(_, now)| now.as_ref()) else {
+            continue;
+        };
+        if now.hash != row.tree {
             others += 1;
+        } else if !now.holds {
+            elsewhere += 1;
+        } else {
+            specs.runs.push(SpecRun {
+                without: now.without.clone(),
+                ..row.run.clone()
+            });
         }
     }
-    let more = specs.runs.len().saturating_sub(RUNS);
-    specs.runs.truncate(RUNS);
-    if more > 0 {
-        specs.notes.push(format!("{more} earlier runs on it are not named"));
+    // the newest first in each
+    specs.runs.sort_by_key(|run| run.passed);
+    if specs.runs.len() > RUNS {
+        let rest = specs.runs.split_off(RUNS);
+        let failed = rest.iter().filter(|run| !run.passed).count();
+        specs.notes.push(format!(
+            "{} more runs on it are not named, {failed} of them FAILED",
+            rest.len()
+        ));
+    }
+    let mut left_out = |count: usize, why: &str| {
+        if count > 0 {
+            specs
+                .notes
+                .push(format!("{} not counted: {why}", title::counted(count, "run")));
+        }
+    };
+    left_out(others, "on another state of the files");
+    left_out(elsewhere, "of specs whose tree holds nothing of what lands");
+    left_out(not_looked, "of more components than are looked at");
+    if i64::try_from(rows.len()) == Ok(ROWS) {
+        specs.notes.push(format!(
+            "Runs before the last {ROWS} of this conversation are not looked at"
+        ));
     }
     if specs.runs.is_empty() {
-        let before = if others > 0 {
-            format!(
-                "; {} on another state of the files, which say nothing of this one",
-                title::counted(others, "run")
-            )
-        } else {
-            String::new()
-        };
-        specs.notes.push(format!("{none}{before}"));
+        specs.notes.insert(0, none.to_string());
     } else {
         match session.worktree_changes(&git, most) {
             Ok(changed) => specs.notes.extend(super::specs::old_binary(&changed, "the specs")),
@@ -646,7 +683,6 @@ fn specs_of(context: &Context, user: &str, conversation: &str, landings: &[Landi
                 .push(format!("Whether moqui is built from what lands is not known: {why}")),
         }
     }
-    specs.notes.extend(unread);
     specs
 }
 
@@ -665,7 +701,7 @@ fn spec_rows(context: &Context, user: &str, conversation: &str) -> Result<Vec<Ke
             .eq("conversationId", Value::string(conversation))
             .eq("userId", Value::string(user))
             .order_by("ranDate", true)
-            .limit(500)
+            .limit(ROWS)
             .disable_authz()
             .list()
     };
@@ -684,6 +720,7 @@ fn spec_rows(context: &Context, user: &str, conversation: &str) -> Result<Vec<Ke
                 passed: text("passed") == "Y",
                 result: landing::plain(&text("resultText")),
                 ran: text("ranDate"),
+                without: Vec::new(),
             },
             tree: text("treeHash"),
         }

@@ -13,8 +13,9 @@
  */
 
 //! What a landing asks with: the whole of it for the drawer's card and the terminal client's ([`whole`]), and as the rows that
-//! every approval has ([`rows`]), which a chat room shows. In both, what decides comes before what the agent wrote: where it
-//! lands, what was tested, what it makes live, what git runs, and the files that decide security or run here.
+//! every approval has ([`rows`]), with nothing of the files but their names, which a chat room shows. In both, what decides
+//! comes before what the agent wrote: where it lands, what was tested, what it makes live, what git runs, and the files that
+//! decide security or run here.
 
 use moqui_llm::approval::ChangeRow;
 use moqui_llm::tools::title;
@@ -23,18 +24,16 @@ use serde_json::{json, Value as Json};
 use super::files::{plain, File};
 use super::{marks, Landing};
 
-/// The most files that are named, and in the rows those whose change is shown, with the most lines and characters of one.
+/// The most files with no mark that are named: every one with a mark is. In the rows, the most of all.
 const FILES: usize = 500;
 const ROW_FILES: usize = 100;
-const ROW_SHOWN: usize = 20;
-const ROW_LINES: usize = 40;
-const ROW_CHARS: usize = 3_000;
 /// The most paths of other changes that are named.
 const OTHERS: usize = 50;
 
 /// The specs that ran on exactly what lands.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(in super::super) struct Specs {
+    /// Those that failed first.
     pub runs: Vec<SpecRun>,
     /// Why there are none, or what they do not say.
     pub notes: Vec<String>,
@@ -49,6 +48,8 @@ pub(in super::super) struct SpecRun {
     pub passed: bool,
     pub result: String,
     pub ran: String,
+    /// What lands and was not in the tree of the run.
+    pub without: Vec<String>,
 }
 
 impl SpecRun {
@@ -58,7 +59,23 @@ impl SpecRun {
         } else {
             format!(", features with \"{}\"", self.feature)
         };
-        format!("{} {}{of}: {}", self.component, self.specs, self.result)
+        let without = match self.without.join(", ") {
+            none if none.is_empty() => none,
+            some => format!("; it ran without {some}, which lands too"),
+        };
+        format!("{} {}{of}: {}{without}", self.component, self.specs, self.result)
+    }
+}
+
+impl Specs {
+    /// How many runs there are, and how many of them failed.
+    fn counts(&self) -> String {
+        let failed = self.runs.iter().filter(|run| !run.passed).count();
+        match (self.runs.len(), failed) {
+            (0, _) => "none".into(),
+            (all, 0) => format!("{}, none failed", title::counted(all, "run")),
+            (all, failed) => format!("{}, {failed} FAILED", title::counted(all, "run")),
+        }
     }
 }
 
@@ -95,7 +112,9 @@ pub(in super::super) fn whole(landings: &[(&Landing, &str)], specs: &Specs) -> J
             json!({
                 "label": one.pair.into.label, "into": one.on, "head": short(&one.head), "branch": one.branch,
                 "branchHead": short(&one.branch_head), "message": plain_lines(message), "signed": one.signed,
-                "commitCount": one.commit_count, "commits": commits, "gitRuns": one.runs,
+                "commitCount": one.commit_count, "olderCommits": one.commit_count.saturating_sub(one.commits.len()),
+                "commits": commits, "gitRuns": one.runs, "notRun": one.not_run, "notWhole": not_whole(one),
+                "diffCommand": diff_command(one),
                 "others": one.others.iter().take(OTHERS).map(|path| plain(path)).collect::<Vec<_>>(),
                 "otherCount": one.others.len(), "fileCount": one.files.len(),
             })
@@ -103,7 +122,7 @@ pub(in super::super) fn whole(landings: &[(&Landing, &str)], specs: &Specs) -> J
         .collect();
     let shown: Vec<Json> = all
         .iter()
-        .take(FILES)
+        .take(named(&all))
         .map(|(landing, file)| {
             json!({
                 "repository": landing.pair.into.label, "path": plain(&file.path), "change": file.word(),
@@ -119,21 +138,34 @@ pub(in super::super) fn whole(landings: &[(&Landing, &str)], specs: &Specs) -> J
         .collect();
     json!({
         "repositories": repositories, "files": shown, "moreFiles": more_files(&all),
-        "live": live(&each), "specs": {"runs": runs, "notes": specs.notes},
+        "live": live(&each), "specs": {"runs": runs, "counts": specs.counts(), "notes": specs.notes},
     })
 }
 
-/// That not every file is named, and whether one of those decides security: `null` when all are.
+/// How many of `all` files are named: every one with a mark, and the first of the others.
+fn named(all: &[(&Landing, &File)]) -> usize {
+    let marked = all.iter().filter(|(_, file)| file.mark.is_some()).count();
+    all.len().min(marked + FILES)
+}
+
+/// That not every file is named: `null` when all are.
 fn more_files(all: &[(&Landing, &File)]) -> Json {
-    let rest = all.get(FILES..).unwrap_or_default();
-    if rest.is_empty() {
-        return Json::Null;
+    match all.len() - named(all) {
+        0 => Json::Null,
+        more => json!(format!(
+            "{more} more files, which neither decide security nor run here, are not named"
+        )),
     }
-    let marked = rest.iter().filter(|(_, file)| file.mark.is_some()).count();
-    json!(format!(
-        "{} more files are not named here, {marked} of them decide security or run on this machine",
-        rest.len()
-    ))
+}
+
+/// How many files of `landing` have a change that is not shown whole.
+fn not_whole(landing: &Landing) -> usize {
+    landing.files.iter().filter(|file| file.cut.is_some()).count()
+}
+
+/// What shows the whole of it in the repository.
+fn diff_command(landing: &Landing) -> String {
+    format!("git diff {}...{}", short(&landing.head), short(&landing.branch_head))
 }
 
 fn live(landings: &[&Landing]) -> Vec<String> {
@@ -148,7 +180,8 @@ fn plain_lines(text: &str) -> String {
     text.lines().map(plain).collect::<Vec<_>>().join("\n")
 }
 
-/// The landing as rows, for where an approval has no card of its own kind.
+/// The landing as rows, for where an approval has no card of its own kind: what it is and which files it changes, with no line of
+/// any. One whose `origin` is `failed` stands out.
 pub(in super::super) fn rows(landings: &[(&Landing, &str)], specs: &Specs) -> Vec<ChangeRow> {
     let mut rows: Vec<ChangeRow> = Vec::new();
     let mut row = |label: &str, proposed: String| {
@@ -172,14 +205,29 @@ pub(in super::super) fn rows(landings: &[(&Landing, &str)], specs: &Specs) -> Ve
                 if one.signed { "" } else { "not " }
             ),
         );
+        if let count @ 1.. = not_whole(one) {
+            row(
+                &format!("Not shown whole in {}", one.pair.into.label),
+                format!(
+                    "{}: {} there shows all",
+                    title::counted(count, "file"),
+                    diff_command(one)
+                ),
+            );
+        }
     }
-    let mut lines: Vec<String> = specs
-        .runs
-        .iter()
-        .map(|run| format!("{} {}", if run.passed { "passed:" } else { "FAILED:" }, run.line()))
-        .collect();
-    lines.extend(specs.notes.iter().cloned());
-    row("Specs on exactly this", lines.join("\n"));
+    let lines = |passed: bool| -> Vec<String> {
+        let some = specs.runs.iter().filter(|run| run.passed == passed);
+        some.map(SpecRun::line).collect()
+    };
+    let failed = lines(false);
+    if !failed.is_empty() {
+        row("Specs that FAILED on exactly this", failed.join("\n"));
+    }
+    let mut others = vec![specs.counts()];
+    others.extend(lines(true).iter().map(|line| format!("passed: {line}")));
+    others.extend(specs.notes.iter().cloned());
+    row("Specs on exactly this", others.join("\n"));
     let live = live(&each);
     if !live.is_empty() {
         row("What goes live", live.join("\n"));
@@ -188,6 +236,9 @@ pub(in super::super) fn rows(landings: &[(&Landing, &str)], specs: &Specs) -> Ve
         let label = &one.pair.into.label;
         if !one.runs.is_empty() {
             row(&format!("Git runs on this machine in {label}"), one.runs.join(", "));
+        }
+        if !one.not_run.is_empty() {
+            row(&format!("Hooks of {label} that are not run"), one.not_run.join(", "));
         }
         if !one.others.is_empty() {
             let some: Vec<String> = one.others.iter().take(OTHERS).map(|path| plain(path)).collect();
@@ -204,7 +255,7 @@ pub(in super::super) fn rows(landings: &[(&Landing, &str)], specs: &Specs) -> Ve
         }
     }
     let all = files(&each);
-    for (at, (landing, file)) in all.iter().take(ROW_FILES).enumerate() {
+    for (landing, file) in all.iter().take(ROW_FILES) {
         let name = if landings.len() > 1 {
             format!("{}: {}", landing.pair.into.label, plain(&file.path))
         } else {
@@ -214,17 +265,8 @@ pub(in super::super) fn rows(landings: &[(&Landing, &str)], specs: &Specs) -> Ve
         if let Some(mark) = &file.mark {
             text = format!("{text}; it {}", mark.why());
         }
-        let cut = file.cut.as_deref().map(str::to_string);
-        if at < ROW_SHOWN && !file.diff.is_empty() {
-            let lines: Vec<&str> = file.diff.lines().collect();
-            let shown = moqui_llm::tools::format::cut(&lines[..lines.len().min(ROW_LINES)].join("\n"), ROW_CHARS);
-            text = format!("{text}\n{shown}");
-            if lines.len() > ROW_LINES {
-                text = format!("{text}\n… {} more lines", lines.len() - ROW_LINES);
-            }
-        }
-        if let Some(cut) = cut {
-            text = format!("{text}\n{cut}");
+        if let Some(cut) = &file.cut {
+            text = format!("{text}; in Assist: {cut}");
         }
         row(&name, text);
     }
@@ -237,14 +279,23 @@ pub(in super::super) fn rows(landings: &[(&Landing, &str)], specs: &Specs) -> Ve
     }
     for (one, message) in landings {
         let subjects: Vec<String> = one.commits.iter().map(|commit| plain(&commit.subject)).collect();
+        let older = match one.commit_count.saturating_sub(one.commits.len()) {
+            0 => String::new(),
+            older => format!("\nand {older} older"),
+        };
         row(
             &format!("Commits in {}, as they are written", one.pair.into.label),
             format!(
-                "{}\nMessage of the merge: {}",
+                "{}{older}\nMessage of the merge: {}",
                 subjects.join("\n"),
                 plain_lines(message)
             ),
         );
+    }
+    for row in &mut rows {
+        if row.label.contains("FAILED") && row.label.starts_with("Specs") {
+            row.origin = "failed".into();
+        }
     }
     rows
 }

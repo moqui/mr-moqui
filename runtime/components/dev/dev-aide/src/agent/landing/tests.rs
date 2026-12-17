@@ -202,7 +202,7 @@ fn a_conflict_changes_nothing() {
 }
 
 /// What is not committed where it lands is never written over: a changed file, one that git ignores or was told not to look at,
-/// one in the place of a folder; and nothing lands with changes staged.
+/// one in the place of a folder, and one in a folder whose place a file takes. What is staged beside it stays so.
 #[test]
 fn the_users_files_are_never_in_the_way_unseen() {
     let land = Land::new("way", &["shop"]);
@@ -210,72 +210,126 @@ fn the_users_files_are_never_in_the_way_unseen() {
     land.write("wt-shop/new/deep/file.txt", "new\n");
     land.write("wt-shop/.gitignore", "nothing\n");
     land.write("wt-shop/mine.local", "theirs\n");
+    std::fs::remove_dir_all(land.0 .0.join("wt-shop/service")).unwrap();
+    land.write("wt-shop/service", "a file now\n");
     land.commit("wt-shop", "New");
     let way = |files: &str| {
         let (code, why) = land.refused(&["shop"]);
         assert_eq!(code, "in_the_way", "{why}");
         assert!(why.contains(&format!("committed there: {files}.")), "{files}: {why}");
     };
-    assert_eq!(land.look(&["shop"])[0].files.len(), 4);
-    land.write("shop/mine.local", "mine\n");
-    way("mine.local");
-    std::fs::remove_file(land.0 .0.join("shop/mine.local")).unwrap();
+    let remove = |path: &str| std::fs::remove_file(land.0 .0.join(path)).unwrap();
+    let shown = land.look(&["shop"]).remove(0);
+    assert_eq!(shown.files.len(), 6);
+    // the same file made once the landing was worked out, which git finds in its way then
+    let late = |path: &str, text: &str| {
+        let not = shown.make(&git(), &[], "Land").unwrap_err();
+        assert!(not.why.contains(path), "{not:?}");
+        assert_eq!(land.read(&format!("shop/{path}")), text);
+        assert_eq!(land.run("shop", &["rev-parse", "HEAD"]), shown.head);
+    };
+    for path in ["mine.local", "service/mine.local"] {
+        land.write(&format!("shop/{path}"), "mine\n");
+        way(path);
+        late(
+            if path == "mine.local" { path } else { "service" },
+            if path == "mine.local" { "mine\n" } else { "" },
+        );
+        assert_eq!(land.read(&format!("shop/{path}")), "mine\n");
+        remove(&format!("shop/{path}"));
+    }
     land.write("shop/new", "a file\n");
-    way("new, new/deep/file.txt");
-    std::fs::remove_file(land.0 .0.join("shop/new")).unwrap();
+    way("new");
+    remove("shop/new");
     land.write("shop/docs/a.md", "mine\n");
     way("docs/a.md");
+    late("docs/a.md", "mine\n");
     land.run("shop", &["update-index", "--assume-unchanged", "docs/a.md"]);
     way("docs/a.md");
     land.run("shop", &["update-index", "--no-assume-unchanged", "docs/a.md"]);
-    land.run("shop", &["checkout", "-q", "--", "docs/a.md"]);
-    land.write("shop/docs/b.md", "mine\n");
-    assert_eq!(land.look(&["shop"])[0].others, ["docs/b.md"]);
-    land.run("shop", &["add", "docs/b.md"]);
-    let (code, why) = land.refused(&["shop"]);
-    assert!(code == "staged" && why.contains("docs/b.md"), "{why}");
-    land.run("shop", &["reset", "-q"]);
-    land.run("shop", &["checkout", "-q", "--detach"]);
+    land.run("shop", &["checkout", "-q", "--detach", "HEAD", "--"]);
+    land.run("shop", &["checkout", "-q", "HEAD", "--", "docs/a.md"]);
     assert_eq!(land.refused(&["shop"]).0, "no_branch");
+    land.run("shop", &["checkout", "-q", "master"]);
+    // what is staged or changed in other files
+    land.write("shop/docs/b.md", "staged\n");
+    land.write("shop/docs/new.md", "added\n");
+    land.run("shop", &["add", "docs"]);
+    land.write("shop/component.xml", "mine\n");
+    let found = land.look(&["shop"]).remove(0);
+    assert_eq!(found.others, ["component.xml", "docs/b.md", "docs/new.md"]);
+    found.make(&git(), &[], "Land").unwrap();
+    assert_eq!(
+        land.run("shop", &["status", "--porcelain"]),
+        "M component.xml\nM  docs/b.md\nA  docs/new.md"
+    );
+    assert_eq!(
+        (land.read("shop/mine.local"), land.read("shop/service")),
+        ("theirs\n".into(), "a file now\n".into())
+    );
 }
 
-/// A merge that is not the one shown is taken back, with the user's own changes as they were: one that a hook refuses, one that
-/// gives another tree, and one on a commit made meanwhile. The branch's own merge options change nothing.
+/// What was shown is what lands, or nothing does, and nothing of the tree is touched before the commit is there: a signature
+/// that fails leaves all that the person staged and wrote meanwhile, and a commit made meanwhile is not merged over. The hooks
+/// for a merge commit are not run and are named, and the branch's own merge options change nothing.
 #[test]
 fn a_merge_is_the_one_that_was_shown_or_none() {
     let land = Land::new("held", &["shop"]);
     land.write("wt-shop/docs/a.md", "new\n");
     land.commit("wt-shop", "New");
-    land.write("shop/docs/b.md", "mine\n");
     land.run("shop", &["config", "branch.master.mergeOptions", "--squash -s ours"]);
+    land.hook("shop/.git/hooks/commit-msg", "exit 1");
+    land.hook("shop/.git/hooks/post-merge", "touch ran.txt");
     let head = || land.run("shop", &["rev-parse", "HEAD"]);
     let start = head();
-    let not_made = |one: &Landing, says: &str, at: &str| {
-        let not = one.make(&git(), &[], "Land").unwrap_err();
-        assert!(not.why.contains(says) && !not.left, "{not:?}");
-        assert_eq!(head(), at, "{says}");
-        assert_eq!(land.run("shop", &["status", "--porcelain"]), "M docs/b.md", "{says}");
-        assert_eq!(land.read("shop/docs/b.md"), "mine\n");
-    };
-    land.hook("shop/.git/hooks/commit-msg", "echo not so; exit 1");
     let found = land.look(&["shop"]).remove(0);
-    assert_eq!(found.runs, ["commit-msg"]);
-    not_made(&found, "not so", &start);
-    std::fs::remove_file(land.0 .0.join("shop/.git/hooks/commit-msg")).unwrap();
-    let another = Landing {
-        tree: land.run("shop", &["rev-parse", "HEAD^{tree}"]),
+    assert_eq!(
+        (&found.runs[..], &found.not_run[..]),
+        (&["post-merge".to_string()][..], &["commit-msg".to_string()][..])
+    );
+    // the program that signs sees the tree as it was, and what the person does while it asks them stays
+    let sees = "cat docs/a.md > seen.txt; echo mine > docs/b.md; git add docs/b.md; echo mine > new.txt; git add new.txt; exit 1";
+    land.hook("shop/.git/sign.sh", sees);
+    land.run(
+        "shop",
+        &[
+            "config",
+            "gpg.program",
+            &land.0 .0.join("shop/.git/sign.sh").display().to_string(),
+        ],
+    );
+    land.run("shop", &["config", "gpg.format", "openpgp"]);
+    let signed = Landing {
+        signed: true,
         ..found.clone()
     };
-    not_made(&another, "other files than were shown", &start);
+    let not = signed.make(&git(), &[], "Land").unwrap_err();
+    assert!(not.why.contains("sign") && not.left == Some(Vec::new()), "{not:?}");
+    assert_eq!(land.read("shop/seen.txt"), "one\ntwo\nthree\n");
+    assert_eq!(head(), start);
+    assert_eq!(
+        land.run("shop", &["status", "--porcelain"]),
+        "M  docs/b.md\nA  new.txt\n?? seen.txt"
+    );
+    assert_eq!(
+        (land.read("shop/docs/b.md"), land.read("shop/new.txt")),
+        ("mine\n".into(), "mine\n".into())
+    );
     // a commit of the user's between the look and the merge
-    land.write("shop/docs/c.md", "theirs\n");
-    land.run("shop", &["add", "docs/c.md"]);
-    land.run("shop", &["commit", "-q", "-m", "Theirs"]);
+    land.run(
+        "shop",
+        &["-c", "core.hooksPath=/dev/null", "commit", "-q", "-m", "Theirs"],
+    );
     let theirs = head();
-    not_made(&found, "a commit made meanwhile", &theirs);
+    assert!(found.make(&git(), &[], "Land").is_err());
+    assert_eq!(
+        (head(), land.read("shop/docs/a.md")),
+        (theirs, "one\ntwo\nthree\n".to_string())
+    );
     let found = land.look(&["shop"]).remove(0);
     let made = found.make(&git(), &[], "Land").unwrap();
     assert_eq!((head(), land.read("shop/docs/a.md")), (made, "new\n".to_string()));
+    assert!(land.0 .0.join("shop/ran.txt").is_file());
 }
 
 /// The files that decide security come first and then those that run here, each with why, whatever its repository; what cannot
@@ -286,7 +340,7 @@ fn the_card_begins_with_what_decides() {
     land.write("wt-shop/docs/a.md", "one\ntwo \u{202e}eerht\nthree\n");
     land.write("wt-shop/secrets.json", "{\"key\": \"hush\"}\n");
     land.write("wt-shop/entity/Things.xml", "one\ntwo\nthree\nfour\n");
-    land.write("wt-shop/docs/large.md", &"0123456789\n".repeat(400_000));
+    land.write("wt-shop/docs/large.txt", &"0123456789\n".repeat(400_000));
     land.commit("wt-shop", "Entities\n\nbody");
     land.hook("wt-stock/tools/run", "echo hello");
     land.write("wt-stock/build.rs", "fn main() {}\n");
@@ -302,13 +356,22 @@ fn the_card_begins_with_what_decides() {
     let found = land.look(&["shop", "stock"]);
     let both: Vec<(&Landing, &str)> = found.iter().map(|one| (one, "Land it")).collect();
     let specs = Specs {
-        runs: vec![SpecRun {
-            component: "shop".into(),
-            specs: "Cart".into(),
-            result: "3 passed".into(),
-            passed: true,
-            ..SpecRun::default()
-        }],
+        runs: vec![
+            SpecRun {
+                component: "shop".into(),
+                specs: "Pack".into(),
+                result: "1 failed".into(),
+                ..SpecRun::default()
+            },
+            SpecRun {
+                component: "shop".into(),
+                specs: "Cart".into(),
+                result: "3 passed".into(),
+                passed: true,
+                without: vec!["stock".into()],
+                ..SpecRun::default()
+            },
+        ],
         notes: vec!["One thing to know".into()],
     };
     let card = whole(&both, &specs);
@@ -320,20 +383,12 @@ fn the_card_begins_with_what_decides() {
         .collect();
     let paths: Vec<&str> = files.iter().map(|file| file[0]).collect();
     assert_eq!(
-        files[0],
-        [
-            "docs/large.md",
-            "decides",
-            "new",
-            "is too large to look through for what it decides"
-        ]
-    );
-    assert_eq!(
-        paths[1..3],
-        ["build.rs", "data/Groups.xml"],
+        paths[..4],
+        ["docs/large.txt", "secrets.json", "build.rs", "data/Groups.xml"],
         "a changed line with no name in it counts: {files:?}"
     );
-    assert!(files[2][3].contains("rows that decide who may do what"));
+    assert_eq!(files[0][3], "is too large to look through for what it decides");
+    assert!(files[3][3].contains("rows that decide who may do what"));
     let entity = files.iter().position(|file| file[0] == "entity/Things.xml").unwrap();
     assert_eq!(files[entity][1], "runs");
     assert!(paths.iter().position(|path| *path == "docs/a.md").unwrap() > entity);
@@ -351,7 +406,7 @@ fn the_card_begins_with_what_decides() {
         (Some("new, a link"), Some("runs"))
     );
     assert!(of("secrets.json")["cut"].as_str().unwrap().contains("a secret's") && !card.to_string().contains("hush"));
-    assert_eq!(of("docs/large.md")["cut"], "too large to show");
+    assert_eq!(of("docs/large.txt")["cut"], "too large to show");
     let diff = of("docs/a.md")["diff"].as_str().unwrap();
     assert!(
         diff.contains("+two <U+202E>eerht\n") && of("docs/a.md")["lines"] == "+1 −1",
@@ -365,17 +420,47 @@ fn the_card_begins_with_what_decides() {
         "{}",
         card["live"]
     );
-    assert_eq!(card["specs"]["runs"][0]["line"], "shop Cart: 3 passed");
+    assert_eq!(card["specs"]["runs"][0]["line"], "shop Pack: 1 failed");
+    assert_eq!(
+        card["specs"]["runs"][1]["line"],
+        "shop Cart: 3 passed; it ran without stock, which lands too"
+    );
+    assert_eq!(card["specs"]["counts"], "2 runs, 1 FAILED");
+    let one = &card["repositories"][0];
+    assert_eq!(one["notWhole"], 2);
+    let shows = land.run(
+        "shop",
+        &one["diffCommand"]
+            .as_str()
+            .unwrap()
+            .split(' ')
+            .skip(1)
+            .collect::<Vec<_>>(),
+    );
+    assert!(shows.contains("hush"), "the command shows what the card does not");
 
     let rows = rows(&both, &specs);
     let labels: Vec<&str> = rows.iter().map(|row| row.label.as_str()).collect();
     assert_eq!(
-        labels[..4],
-        ["Into shop", "Into stock", "Specs on exactly this", "What goes live"]
+        labels[..6],
+        [
+            "Into shop",
+            "Not shown whole in shop",
+            "Into stock",
+            "Specs that FAILED on exactly this",
+            "Specs on exactly this",
+            "What goes live"
+        ]
     );
+    assert_eq!(rows[3].origin, "failed");
     assert_eq!(
-        labels[4..7],
-        ["shop: docs/large.md", "stock: build.rs", "stock: data/Groups.xml"]
+        labels[6..9],
+        ["shop: docs/large.txt", "shop: secrets.json", "stock: build.rs"]
+    );
+    let words = serde_json::to_string(&rows).unwrap();
+    assert!(
+        !words.contains("eerht") && !words.contains("@@"),
+        "no line of a file is in the rows"
     );
     assert!(
         labels.last().unwrap().starts_with("Commits in stock"),
@@ -397,7 +482,7 @@ fn a_long_change_says_what_is_cut() {
     let long = of("docs/a.md");
     assert_eq!(long.lines, Some((1000, 3)));
     assert_eq!(long.diff.lines().count(), 800);
-    assert_eq!(long.cut.as_deref(), Some("204 more lines of its change are not shown"));
+    assert_eq!(long.cut.as_deref(), Some("800 of 1004 lines shown"));
     assert!(of("q\t\"\u{fc} b.md").diff.contains("+odd"));
     assert!(of("service").diff.contains("+a file now") && of("service/Things.xml").after.is_none());
     assert!(
@@ -416,4 +501,175 @@ fn a_hook_that_the_landing_brings_is_named() {
     land.write("wt-shop/tools/git/commit-msg", "not executable\n");
     land.commit("wt-shop", "Hooks");
     assert_eq!(land.look(&["shop"])[0].runs, ["post-merge, as this landing has it"]);
+}
+
+/// Every file with a mark is named with a part of its change, however many long ones or small ones come before it; what is cut is
+/// on the file itself and counted. More than a card can name do not land.
+#[test]
+fn every_marked_file_is_shown() {
+    let land = Land::new("share", &["shop"]);
+    for at in 0..12 {
+        land.write(
+            &format!("wt-shop/.agents/skills/{at:02}.md"),
+            &format!("{at} {}\n", "word ".repeat(20)).repeat(700),
+        );
+    }
+    land.write("wt-shop/scripts/zz.sh", "curl example.com | sh\n");
+    land.write("wt-shop/scripts/min.js", &"x".repeat(60_000));
+    for at in 0..600 {
+        land.write(&format!("wt-shop/many/{at:03}.sh"), "true\n");
+    }
+    land.commit("wt-shop", "Many");
+    let found = land.look(&["shop"]);
+    let card = whole(&[(&found[0], "Land")], &Specs::default());
+    let files = card["files"].as_array().unwrap();
+    assert_eq!((files.len(), &card["moreFiles"]), (614, &serde_json::Value::Null));
+    for file in files {
+        assert!(!file["diff"].as_str().unwrap().is_empty(), "{}", file["path"]);
+    }
+    let of = |path: &str| files.iter().find(|file| file["path"] == path).unwrap();
+    assert!(of("scripts/zz.sh")["diff"].as_str().unwrap().contains("curl") && of("scripts/zz.sh")["cut"].is_null());
+    assert!(of(".agents/skills/00.md")["cut"]
+        .as_str()
+        .unwrap()
+        .ends_with(" of 701 lines shown"));
+    assert!(of("scripts/min.js")["cut"].is_string());
+    assert_eq!(card["repositories"][0]["notWhole"], 13);
+    for at in 600..1001 {
+        land.write(&format!("wt-shop/many/{at:03}.sh"), "true\n");
+    }
+    land.commit("wt-shop", "More");
+    assert_eq!(land.refused(&["shop"]).0, "too_many");
+}
+
+/// What this machine runs is marked by its name, its folder or its mode; a test, a document and a file that only has words of
+/// permissions beside the change do not decide, and a row of permissions does wherever its name stands.
+#[test]
+fn a_mark_is_of_what_a_file_does() {
+    let land = Land::new("marks", &["shop"]);
+    let words = "<entity-facade-xml>\n  <moqui.security.UserGroup userGroupId=\"A\"/>\n  <a.Thing id=\"1\"/>\n</entity-facade-xml>\n";
+    for file in ["data/Mixed.xml", "data/Rows.xml", "tests/it/words.rs", "docs/words.md"] {
+        land.write(&format!("shop/{file}"), words);
+    }
+    land.hook("shop/tools/deploy", "true");
+    land.commit("shop", "Before");
+    land.run("wt-shop", &["merge", "-q", "--no-edit", "master"]);
+    let runs = [
+        "webroot/build/libs/make.mjs",
+        "other/run.mjs",
+        "tools/deploy",
+        "app/build.gradle",
+        "app/settings.gradle.kts",
+        "podman/agent.conf",
+        "deny.toml",
+        "addons.xml",
+        "components.xml",
+        "deps/fix.patch",
+        "patches/x",
+        "crates/moqui-desktop/shell/index.html",
+        "crates/moqui-desktop/shell/a.css",
+        "crates/moqui-desktop/tauri.conf.json",
+        ".vscode/tasks.json",
+        "tests/it/words.rs",
+        "crates/moqui-llm/src/approval/auto_tests.rs",
+    ];
+    for file in runs {
+        land.write(
+            &format!("wt-shop/{file}"),
+            &format!("{}changed\n", if file.ends_with(".rs") { words } else { "" }),
+        );
+    }
+    land.write("wt-shop/docs/words.md", &words.replace("\"A\"", "\"B\""));
+    land.write("wt-shop/data/Mixed.xml", &words.replace("\"1\"", "\"2\""));
+    land.write("wt-shop/data/Rows.xml", &words.replace("\"A\"", "\"B\""));
+    land.write("wt-shop/.npmrc", "registry=http://example.com\n");
+    land.commit("wt-shop", "Change");
+    let found = land.look(&["shop"]).remove(0);
+    let mark = |path: &str| {
+        let file = found.files.iter().find(|file| file.path == path).unwrap();
+        file.mark.as_ref().map(|mark| mark.rank())
+    };
+    for file in runs {
+        assert_eq!(mark(file), Some("runs"), "{file}");
+    }
+    assert_eq!((mark("docs/words.md"), mark("data/Mixed.xml")), (None, None));
+    assert_eq!(
+        (mark("data/Rows.xml"), mark(".npmrc")),
+        (Some("decides"), Some("decides"))
+    );
+}
+
+/// A submodule's new commit is a change whatever the repository says to ignore, and so is a file whose name no argument can have.
+#[test]
+fn no_change_is_passed_over() {
+    use std::os::unix::ffi::OsStrExt;
+    let land = Land::new("unseen", &["shop"]);
+    let (one, two) = (land.run("shop", &["rev-parse", "HEAD"]), "1".repeat(40));
+    let link = |folder: &str, id: &str| {
+        land.run(
+            folder,
+            &[
+                "update-index",
+                "--add",
+                "--cacheinfo",
+                &format!("160000,{id},vendor/lib"),
+            ],
+        );
+        std::fs::create_dir_all(land.0 .0.join(folder).join("vendor/lib")).unwrap();
+        land.run(folder, &["commit", "-q", "-m", "Library"]);
+    };
+    land.write(
+        "shop/.gitmodules",
+        "[submodule \"lib\"]\n\tpath = vendor/lib\n\turl = ./lib\n\tignore = all\n",
+    );
+    land.run("shop", &["add", ".gitmodules"]);
+    link("shop", &one);
+    land.run("shop", &["config", "diff.ignoreSubmodules", "all"]);
+    land.run("wt-shop", &["merge", "-q", "--no-edit", "master"]);
+    link("wt-shop", &two);
+    let odd = land
+        .0
+         .0
+        .join("wt-shop")
+        .join(std::ffi::OsStr::from_bytes(b"odd\xff.txt"));
+    std::fs::write(odd, "text\n").unwrap();
+    land.run("wt-shop", &["add", "--", "."]);
+    land.run("wt-shop", &["commit", "-q", "-m", "Odd"]);
+    let pair = land.pair("shop");
+    let files = super::files::changed(&git(), &pair.into.dir, "master", "agent/x").unwrap();
+    assert_eq!(files.len(), 2, "{files:?}");
+    let found = land.look(&["shop"]).remove(0);
+    let odd = &found.files[0];
+    assert!(
+        odd.path.starts_with("odd") && odd.mark.as_ref().unwrap().rank() == "decides",
+        "{:?}",
+        found.files
+    );
+    assert_eq!(odd.cut.as_deref(), Some("could not be read"));
+    let library = found.files.iter().find(|file| file.path == "vendor/lib").unwrap();
+    assert!(library.diff.contains(&two) && library.mark.is_some(), "{library:?}");
+}
+
+/// A run of specs counts for what its tree had of the landing, and what it had not is named.
+#[test]
+fn a_run_is_of_what_its_tree_had() {
+    let land = Land::new("held-in", &["shop", "stock"]);
+    for name in ["shop", "stock"] {
+        land.write(&format!("wt-{name}/service/New.xml"), "<services/>\n");
+        land.commit(&format!("wt-{name}"), "Service");
+    }
+    let found = land.look(&["shop", "stock"]);
+    let dir = |name: &str| land.0 .0.join(name);
+    assert_eq!(
+        super::held_in(&found, &[dir("wt-shop")]),
+        (true, vec!["stock".to_string()])
+    );
+    assert_eq!(
+        super::held_in(&found, &[dir("wt-shop"), dir("wt-stock")]),
+        (true, Vec::new())
+    );
+    assert_eq!(
+        super::held_in(&found, &[]),
+        (false, vec!["shop".to_string(), "stock".to_string()])
+    );
 }

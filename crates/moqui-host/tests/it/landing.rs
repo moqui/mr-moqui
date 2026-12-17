@@ -243,7 +243,12 @@ fn a_landing_is_the_users_and_is_what_was_shown() {
     let (card, run_id) = ask(Mode::Auto);
     let specs = specs_of(&card);
     assert_eq!(specs["runs"], json!([]), "a run on another tree is not shown");
-    assert!(specs["notes"].to_string().contains("1 run on another state"), "{specs}");
+    assert!(
+        specs["notes"]
+            .to_string()
+            .contains("1 run not counted: on another state"),
+        "{specs}"
+    );
     write(site, "docs/b.md", "# Main\n");
     commit(site, "Main");
     let told = last(&session.approve(factory, &run_id));
@@ -351,9 +356,13 @@ fn a_conflict_is_solved_in_the_worktree_and_worktrees_land_together() {
     commit(&second, "C");
     let (_, _, results) = go(Mode::Auto, json!({"action": "land", "root": "my-site"}));
     assert!(results.last().unwrap().contains("land together"), "{results:?}");
-    let hook = other.join(".git/hooks/commit-msg");
-    write(other, ".git/hooks/commit-msg", "#!/bin/sh\necho not today\nexit 1\n");
-    std::fs::set_permissions(&hook, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    // the second asks for a signature that its program does not give
+    write(other, ".git/sign.sh", "#!/bin/sh\necho not today >&2\nexit 1\n");
+    let sign = other.join(".git/sign.sh");
+    std::fs::set_permissions(&sign, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    git(other, &["config", "gpg.program", &sign.display().to_string()]);
+    git(other, &["config", "gpg.format", "openpgp"]);
+    git(other, &["config", "commit.gpgsign", "true"]);
     let (run_id, _, _) = go(Mode::Auto, json!({"action": "land"}));
     let card = asked(factory, &run_id).to_json();
     assert_eq!(card["landing"]["repositories"].as_array().unwrap().len(), 2, "{card}");
@@ -364,7 +373,7 @@ fn a_conflict_is_solved_in_the_worktree_and_worktrees_land_together() {
     );
     let landed = |dir: &Path| out(dir, &["log", "-1", "--format=%s"]).starts_with("Merge branch 'agent/");
     assert_eq!((landed(site), landed(other)), (true, false));
-    std::fs::remove_file(&hook).unwrap();
+    git(other, &["config", "commit.gpgsign", "false"]);
     let (run_id, _, _) = go(Mode::Auto, json!({"action": "land"}));
     session.approve(factory, &run_id);
     assert!(landed(other) && other.join("docs/c.md").is_file());

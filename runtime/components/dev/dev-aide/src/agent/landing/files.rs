@@ -26,15 +26,18 @@ use crate::git::{Git, Mode};
 /// The most bytes of a file, as it was and as it lands, whose change is shown, and of all those of one repository.
 const FILE_BYTES: u64 = 4 * 1024 * 1024;
 const ALL_BYTES: u64 = 64 * 1024 * 1024;
-/// The most lines and characters that are shown of one file, and characters of all.
+/// The most lines and characters that are shown of one file, and characters of all that lands.
 const FILE_LINES: usize = 800;
 const FILE_CHARS: usize = 40_000;
-const ALL_CHARS: usize = 400_000;
+pub(super) const ALL_CHARS: usize = 400_000;
 /// How many paths one git command is given.
-const PATHS: usize = 200;
+pub(super) const PATHS: usize = 200;
 /// Around a change as a diff has it, and the whole file.
 const AROUND: u32 = 3;
 const WHOLE: u32 = 100_000_000;
+
+/// A submodule's commit is a change, whatever the repository says to ignore of it.
+const WHOLLY: &str = "--ignore-submodules=none";
 
 pub(super) const LINK: &str = "120000";
 pub(super) const SUBMODULE: &str = "160000";
@@ -86,7 +89,10 @@ impl File {
 
 /// The files that differ between the commits or trees `from` and `to`, in git's order.
 pub(super) fn changed(git: &Git, dir: &Path, from: &str, to: &str) -> Result<Vec<File>, Error> {
-    let listed = git.read(dir, &["diff-tree", "-r", "-z", "--raw", "--no-renames", from, to])?;
+    let listed = git.read(
+        dir,
+        &["diff-tree", "-r", "-z", "--raw", "--no-renames", WHOLLY, from, to],
+    )?;
     let mut parts = listed.split('\0');
     let mut files = Vec::new();
     while let (Some(what), Some(path)) = (parts.next(), parts.next()) {
@@ -105,6 +111,15 @@ pub(super) fn changed(git: &Git, dir: &Path, from: &str, to: &str) -> Result<Vec
     Ok(files)
 }
 
+/// What a file of a landing has in it, as its diff says.
+pub(super) enum Text {
+    Is(String),
+    /// Too much to look into.
+    Large,
+    /// It changes, and git gave nothing of it: by a name that is no UTF-8, which no argument can have.
+    Unread,
+}
+
 /// The sides of a landing's diff, and where git finds them.
 pub(super) struct Between<'a> {
     pub git: &'a Git,
@@ -114,8 +129,8 @@ pub(super) struct Between<'a> {
 }
 
 impl Between<'_> {
-    /// Which of `files` are small enough to look into, the first before the others.
-    fn within(&self, files: &[&File]) -> Result<Vec<bool>, Error> {
+    /// The bytes of each of `files` on both sides, and whether they are few enough to look into, the first before the others.
+    fn within(&self, files: &[&File]) -> Result<Vec<(u64, bool)>, Error> {
         let ids: Vec<&str> = files
             .iter()
             .flat_map(|file| [&file.before, &file.after])
@@ -147,7 +162,7 @@ impl Between<'_> {
                 if fits {
                     left -= size;
                 }
-                fits
+                (size, fits)
             })
             .collect())
     }
@@ -163,6 +178,7 @@ impl Between<'_> {
                 "-p",
                 "--text",
                 "--no-renames",
+                WHOLLY,
                 "--no-color",
                 "--src-prefix=a/",
                 "--dst-prefix=b/",
@@ -177,51 +193,73 @@ impl Between<'_> {
         Ok(found)
     }
 
-    /// The whole text of each of `files`, as it was and as it lands, in one; `None` for one too large to look into.
-    pub(super) fn texts(&self, files: &[&File]) -> Result<Vec<Option<String>>, Error> {
-        let fits = self.within(files)?;
-        let some: Vec<&File> = files
-            .iter()
-            .zip(&fits)
-            .filter(|(_, fits)| **fits)
-            .map(|(file, _)| *file)
-            .collect();
-        let mut texts = self.hunks(&some, WHOLE)?;
-        let each = files.iter().zip(fits);
-        Ok(each
-            .map(|(file, fits)| fits.then(|| texts.remove(&file.path).unwrap_or_default()))
+    /// What each of `files` has changed, with `around` lines around each change.
+    fn read(&self, files: &[&File], around: u32) -> Result<Vec<Text>, Error> {
+        let sizes = self.within(files)?;
+        let each = || files.iter().zip(&sizes);
+        let some: Vec<&File> = each().filter(|(_, (_, fits))| *fits).map(|(file, _)| *file).collect();
+        let mut hunks = self.hunks(&some, around)?;
+        Ok(each()
+            .map(|(file, (size, fits))| {
+                let id = |side: &Option<(String, String)>| side.as_ref().map(|(_, id)| id.clone());
+                match hunks.remove(&file.path) {
+                    Some(text) => Text::Is(text),
+                    None if !fits => Text::Large,
+                    None if *size > 0 && id(&file.before) != id(&file.after) => Text::Unread,
+                    None => Text::Is(String::new()),
+                }
+            })
             .collect())
     }
 
-    /// Give each of `files` its lines and its diff, the first before the others where not all is shown.
-    pub(super) fn show(&self, files: &mut [File]) -> Result<(), Error> {
+    /// The whole text of each of `files`, as it was and as it lands, in one.
+    pub(super) fn texts(&self, files: &[&File]) -> Result<Vec<Text>, Error> {
+        self.read(files, WHOLE)
+    }
+
+    /// Give each of `files` its lines and its diff, of `most` characters in all: what does not fit is shared out, so that each
+    /// file with a mark has a part of its change shown, the short ones whole.
+    pub(super) fn show(&self, files: &mut [File], most: usize) -> Result<(), Error> {
         let counted = self.counted()?;
-        let (fits, mut hunks) = {
-            let all: Vec<&File> = files.iter().collect();
-            let fits = self.within(&all)?;
-            let some: Vec<&File> = all
-                .iter()
-                .zip(&fits)
-                .filter(|(_, fits)| **fits)
-                .map(|(file, _)| *file)
-                .collect();
-            let hunks = self.hunks(&some, AROUND)?;
-            (fits, hunks)
-        };
-        let mut left = ALL_CHARS;
-        for (file, fits) in files.iter_mut().zip(fits) {
+        let texts = self.read(&files.iter().collect::<Vec<_>>(), AROUND)?;
+        let mut whole = Vec::new();
+        for (file, text) in files.iter_mut().zip(texts) {
             file.lines = counted.get(&file.path).copied();
-            let text = hunks.remove(&file.path).unwrap_or_default();
-            if secret_name(&file.path) {
-                file.cut = Some("not shown: its name is usually a secret's".into());
-            } else if !fits {
-                file.cut = Some("too large to show".into());
-            } else if text.contains('\0') {
-                file.cut = Some("not a text".into());
-            } else {
-                file.lines = Some(count(&text));
-                (file.diff, file.cut) = bounded(&text, left);
-                left -= file.diff.chars().count().min(left);
+            let cut = match &text {
+                _ if secret_name(&file.path) => "not shown: its name is usually a secret's",
+                Text::Large => "too large to show",
+                Text::Unread => "could not be read",
+                Text::Is(text) if text.contains('\0') => "not a text",
+                Text::Is(text) => {
+                    file.lines = Some(count(text));
+                    whole.push(text.clone());
+                    continue;
+                }
+            };
+            file.cut = Some(cut.into());
+            whole.push(String::new());
+        }
+        let needs: Vec<usize> = whole
+            .iter()
+            .map(|text| bounded(text, FILE_CHARS).0.chars().count())
+            .collect();
+        let of = |rank: Option<&str>| -> Vec<usize> {
+            let each = files.iter().enumerate();
+            each.filter(|(_, file)| file.mark.as_ref().map(Mark::rank) == rank)
+                .map(|(at, _)| at)
+                .collect()
+        };
+        let sum = |some: &[usize]| some.iter().map(|at| needs[*at]).sum::<usize>();
+        let (decides, runs, rest) = (of(Some("decides")), of(Some("runs")), of(None));
+        // those that decide have the larger part, and what the others leave of theirs
+        let mut left = most;
+        let first = (most / 5 * 3).max(most.saturating_sub(sum(&runs)));
+        for (some, pool) in [(decides, first), (runs, most), (rest, most)] {
+            for (at, share) in shares(&some, &needs, pool.min(left)) {
+                if files[at].cut.is_none() {
+                    (files[at].diff, files[at].cut) = bounded(&whole[at], share);
+                    left -= share.min(left);
+                }
             }
         }
         Ok(())
@@ -229,7 +267,16 @@ impl Between<'_> {
 
     /// The lines each text file adds and removes, by its path.
     fn counted(&self) -> Result<HashMap<String, (usize, usize)>, Error> {
-        let args = ["diff-tree", "-r", "-z", "--numstat", "--no-renames", self.from, self.to];
+        let args = [
+            "diff-tree",
+            "-r",
+            "-z",
+            "--numstat",
+            "--no-renames",
+            WHOLLY,
+            self.from,
+            self.to,
+        ];
         let listed = self.git.read(self.dir, &args)?;
         let each = listed.split('\0').filter_map(|line| {
             let mut parts = line.splitn(3, '\t');
@@ -297,8 +344,23 @@ fn named(names: &str) -> Option<String> {
     String::from_utf8_lossy(&bytes).strip_prefix("a/").map(str::to_string)
 }
 
-/// `text` as it is shown, within the limits of a file and of `left` characters, and what is not.
-fn bounded(text: &str, left: usize) -> (String, Option<String>) {
+/// What each of the files at `some` may have of `pool` characters: what it needs where that is no more than an equal part of what
+/// the shorter ones leave, and else that part.
+fn shares(some: &[usize], needs: &[usize], pool: usize) -> Vec<(usize, usize)> {
+    let mut order: Vec<usize> = some.to_vec();
+    order.sort_by_key(|at| needs[*at]);
+    let (mut left, count) = (pool, order.len());
+    let each = order.into_iter().enumerate();
+    each.map(|(done, at)| {
+        let share = needs[at].min(left / (count - done));
+        left -= share;
+        (at, share)
+    })
+    .collect()
+}
+
+/// `text` as it is shown, within the limits of a file and of `most` characters, and what is not.
+fn bounded(text: &str, most: usize) -> (String, Option<String>) {
     // a line ends with a newline alone: what else is there is shown
     let each = || {
         text.strip_suffix('\n')
@@ -307,24 +369,26 @@ fn bounded(text: &str, left: usize) -> (String, Option<String>) {
             .filter(|_| !text.is_empty())
     };
     let all = each().count();
-    let most = FILE_CHARS.min(left);
+    let mut left = FILE_CHARS.min(most);
     let mut shown = String::new();
-    let (mut lines, mut chars) = (0, 0);
+    let mut lines = 0;
     for line in each().take(FILE_LINES) {
         let line = plain(line);
-        chars += line.chars().count() + 1;
-        if chars > most {
+        let length = line.chars().count() + 1;
+        if length > left {
+            // a part of a long line is more than nothing
+            if left > 1 {
+                shown.extend(line.chars().take(left - 2));
+                shown.push_str("…\n");
+            }
             break;
         }
+        left -= length;
         shown.push_str(&line);
         shown.push('\n');
         lines += 1;
     }
-    let cut = match all - lines {
-        0 => None,
-        _ if lines == 0 && left < FILE_CHARS => Some(format!("not shown, as the card is full: {all} lines")),
-        more => Some(format!("{more} more lines of its change are not shown")),
-    };
+    let cut = (lines < all).then(|| format!("{lines} of {all} lines shown"));
     (shown, cut)
 }
 
@@ -333,8 +397,10 @@ fn bounded(text: &str, left: usize) -> (String, Option<String>) {
 pub(in super::super) fn plain(text: &str) -> String {
     let hides = |ch: char| {
         (ch.is_control() && ch != '\t')
-            || matches!(ch, '\u{ad}' | '\u{61c}' | '\u{180e}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}'
-                | '\u{2060}'..='\u{206f}' | '\u{feff}' | '\u{fff9}'..='\u{fffb}' | '\u{e0000}'..='\u{e0fff}')
+            || matches!(ch, '\u{ad}' | '\u{34f}' | '\u{61c}' | '\u{115f}' | '\u{1160}' | '\u{17b4}' | '\u{17b5}'
+                | '\u{180b}'..='\u{180f}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}'
+                | '\u{2800}' | '\u{3164}' | '\u{fe00}'..='\u{fe0f}' | '\u{feff}' | '\u{ffa0}' | '\u{fff9}'..='\u{fffb}'
+                | '\u{e0000}'..='\u{e0fff}')
     };
     if !text.contains(hides) {
         return text.to_string();

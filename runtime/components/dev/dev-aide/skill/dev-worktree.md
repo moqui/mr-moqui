@@ -46,7 +46,8 @@ Say before you land when an entity file is in it: the database changes at once, 
 - `uncommitted`: commit it, or take it back, and run the specs again.
 - `conflict`: nothing was changed. `merge_main`, solve each file with `propose_edit` so that no `<<<<<<<`, `=======` or
   `>>>>>>>` line stays, commit those files by name, run the specs, and land.
-- `in_the_way`, `staged`, `in_progress` or `no_branch` in a main tree: those are the user's own changes there. Tell them
+- `in_the_way`, `in_progress` or `no_branch` in a main tree: those are the user's own changes there. Tell them
   which files, and let them commit or take them back. Never do it for them.
 - `moved`: someone committed while the card waited. Look at what came (`vcs` log), and land again.
+- `too_many`: more files than a card can name. Say so, and divide the work.
 - Only a part landed: what landed stays. Tell the user which, and why the rest did not.

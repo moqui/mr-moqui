@@ -13,20 +13,21 @@
  */
 //! The landing of worktrees (docs/tools/Dev-AIDE.md, Dev Assist): the branch of each merged into the tree it was made of, with
 //! a merge commit and no push. Each is worked out whole before any is made ([`look`]): what the merge gives, with no file
-//! touched, and what keeps it from being made. The merge itself ([`Landing::make`]) is held to the commits and the tree that
-//! were shown. What a pair lands in is the caller's: a main tree, or another worktree of the repository.
+//! touched, and what keeps it from being made. The merge commit itself ([`Landing::make`]) is made of the commits and the tree
+//! that were shown, beside the working tree, which is then brought forward to it. What a pair lands in is the caller's: a main tree, or another worktree of the repository.
 
 use std::path::{Path, PathBuf};
 
 use moqui_llm::tools::format::ToolError;
 use moqui_llm::tools::title;
 
-use super::act_place::{hooks_dir, runs_with, MERGE};
+use super::act_place::{commit_hooks, hooks_dir, runs_with, FORWARD};
 use crate::container_run::tree::{self, Swap};
 use crate::git::{self, Commit, Git, Mode, StatusEntry};
 use crate::roots::{Root, RootComponent};
 
 pub(super) mod card;
+mod changed;
 mod files;
 mod marks;
 
@@ -36,6 +37,8 @@ use marks::Mark;
 
 /// The most commits a card names, and files an error does.
 const COMMITS: usize = 50;
+/// The most files with a mark that land at once: a card names each.
+const MARKED: usize = 1_000;
 const NAMED: usize = 20;
 
 /// A working tree of a landing.
@@ -88,17 +91,20 @@ pub(super) struct Landing {
     pub files: Vec<File>,
     /// What git runs on this machine with the merge, by the repository's settings.
     pub runs: Vec<String>,
+    /// The hooks for a merge commit that the repository has and that are not run, as the commit is made beside the tree.
+    pub not_run: Vec<String>,
     pub signed: bool,
     /// Files with changes that are not committed where it lands, which it does not touch.
     pub others: Vec<String>,
 }
 
-/// What became of a merge that was not made as shown.
+/// Why a landing was not made.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct NotMade {
     pub why: String,
-    /// The tree is not as it was before.
-    pub left: bool,
+    /// Files of the landing that are not as they are committed there now, `None` when that is not known: an edit made meanwhile,
+    /// or what a filter that failed has left.
+    pub left: Option<Vec<String>>,
 }
 
 /// Work out each of `pairs`. Where one cannot land, every reason is told, as they land together or not at all.
@@ -115,13 +121,60 @@ pub(super) fn look(git: &Git, pairs: &[Pair]) -> Result<Vec<Landing>, ToolError>
             Err(why) => refused.push(why),
         }
     }
+    let marked = landings
+        .iter()
+        .flat_map(|one| &one.files)
+        .filter(|file| file.mark.is_some())
+        .count();
+    if refused.is_empty() && marked > MARKED {
+        refused.push(
+            ToolError::new(
+                "too_many",
+                format!(
+                    "{marked} files that decide security or run on this machine would land, more than the {MARKED} a card can \
+                     name."
+                ),
+            )
+            .hint(
+                "Tell the user: they may look at the branch with git and merge it themselves, or have the work divided over \
+                 conversations.",
+            ),
+        );
+    }
     let Some(first) = refused.first().cloned() else {
+        show(git, &mut landings)?;
         return Ok(landings);
     };
     let told: Vec<&str> = refused.iter().map(|why| why.instruction.as_str()).collect();
     let mut all = ToolError::new(&first.code, format!("{} Nothing was changed.", told.join(" ")));
     all.more.hint = first.more.hint;
     Err(all)
+}
+
+/// Give the files of each landing their changes as the card shows them, which have one limit: a landing leaves what it does not
+/// need to the others, so that with the fewest files is first.
+fn show(git: &Git, landings: &mut [Landing]) -> Result<(), ToolError> {
+    let mut order: Vec<&mut Landing> = landings.iter_mut().collect();
+    order.sort_by_key(|one| one.files.len());
+    let (mut left, count) = (files::ALL_CHARS, order.len());
+    for (done, one) in order.into_iter().enumerate() {
+        let between = Between {
+            git,
+            dir: &one.pair.into.dir,
+            from: &one.head,
+            to: &one.tree,
+        };
+        between
+            .show(&mut one.files, left / (count - done))
+            .map_err(|why| ToolError::new("git", format!("{}: {why}.", one.pair.into.label)))?;
+        left -= one
+            .files
+            .iter()
+            .map(|file| file.diff.chars().count())
+            .sum::<usize>()
+            .min(left);
+    }
+    Ok(())
 }
 
 fn look_at(git: &Git, pair: &Pair) -> Result<Landing, ToolError> {
@@ -139,10 +192,13 @@ fn look_at(git: &Git, pair: &Pair) -> Result<Landing, ToolError> {
     let range = format!("{head}..{branch_head}");
     let newest = COMMITS.to_string();
     let commits = git::parse_log(&read(&["log", git::LOG_FORMAT, "-n", &newest, &range])?);
-    let commit_count = read(&["rev-list", "--count", &range])?
-        .trim()
-        .parse()
-        .unwrap_or(commits.len());
+    let commit_count = read(&["rev-list", "--count", &range])?.trim().parse().unwrap_or(0);
+    if commits.len() != commit_count.min(COMMITS) {
+        return Err(ToolError::new(
+            "git",
+            format!("{}: not every commit that lands could be read.", into.label),
+        ));
+    }
     let between = Between {
         git,
         dir: &into.dir,
@@ -150,8 +206,7 @@ fn look_at(git: &Git, pair: &Pair) -> Result<Landing, ToolError> {
         to: &tree,
     };
     mark(&into.components, &between, &mut files).map_err(|why| fault(into, &why))?;
-    between.show(&mut files).map_err(|why| fault(into, &why))?;
-    let mut runs = runs_with(git, &into.dir, &MERGE).map_err(|why| fault(into, &why))?;
+    let mut runs = runs_with(git, &into.dir, &FORWARD).map_err(|why| fault(into, &why))?;
     runs.extend(landed_hooks(git, into, &files).map_err(|why| fault(into, &why))?);
     let signed = git
         .read(&into.dir, &["config", "--type=bool", "--get", "commit.gpgsign"])
@@ -168,6 +223,7 @@ fn look_at(git: &Git, pair: &Pair) -> Result<Landing, ToolError> {
         commit_count,
         files,
         runs,
+        not_run: commit_hooks(git, &into.dir).map_err(|why| fault(into, &why))?,
         signed,
         others,
     })
@@ -190,7 +246,7 @@ fn mark(
         .iter()
         .zip(texts)
         .filter_map(|(file, text)| {
-            let mark = marks::of_text(&file.path, text.as_deref());
+            let mark = marks::of_text(&file.path, &text);
             mark.map(|mark| (file.path.clone(), mark))
         })
         .collect();
@@ -235,7 +291,7 @@ pub(super) fn commit_of(git: &Git, tree: &Tree) -> Result<String, ToolError> {
 }
 
 /// `files`, the first of them, as an error names them.
-fn named(files: &[String]) -> String {
+pub(super) fn named(files: &[String]) -> String {
     let some: Vec<String> = files.iter().take(NAMED).map(|file| plain(file)).collect();
     match files.len().saturating_sub(NAMED) {
         0 => some.join(", "),
@@ -350,36 +406,36 @@ fn merged(
 fn beside(git: &Git, into: &Tree, files: &[File]) -> Result<Vec<String>, ToolError> {
     let fault = |why: moqui_lib::error::Error| ToolError::new("git", format!("{}: {why}.", into.label));
     let status = git.status(&into.dir, &["--untracked-files=all"]).map_err(fault)?;
-    let staged: Vec<StatusEntry> = status.entries.iter().filter(|entry| entry.staged()).cloned().collect();
-    if !staged.is_empty() && !files.is_empty() {
-        return Err(ToolError::new(
-            "staged",
-            format!(
-                "Changes are staged in {}, with which git does not merge: {}.",
-                into.label,
-                named(&paths_of(&staged))
-            ),
-        )
-        .hint("They are the user's: ask them to commit or unstage them."));
-    }
     let hidden = told_not_to_look(git, &into.dir).map_err(fault)?;
     let there = |path: &str| into.dir.join(path).symlink_metadata();
     let (mut in_way, mut others): (Vec<String>, Vec<String>) = paths_of(&status.entries)
         .into_iter()
         .partition(|path| files.iter().any(|file| meets(path, &file.path)));
+    let new: Vec<&str> = files
+        .iter()
+        .filter(|file| file.before.is_none())
+        .map(|file| file.path.as_str())
+        .collect();
+    // git ignores a file, or what is in a folder whose place a file takes, and says nothing of it: each is listed here
+    for some in new.chunks(files::PATHS) {
+        let listed = git
+            .read(&into.dir, &[&["ls-files", "--others", "-z", "--"], some].concat())
+            .map_err(fault)?;
+        in_way.extend(listed.split('\0').filter(|path| !path.is_empty()).map(str::to_string));
+    }
     for file in files {
-        let deleted = |path: &str| files.iter().any(|one| one.after.is_none() && meets(&one.path, path));
-        // git writes over a file that it ignores, and says nothing
-        let unknown = file.before.is_none()
-            && Path::new(&file.path).ancestors().any(|at| {
-                let at = at.to_string_lossy();
-                !at.is_empty() && there(&at).is_ok_and(|meta| at == file.path || !meta.is_dir()) && !deleted(&at)
-            });
-        let marked = hidden.contains(&file.path) && there(&file.path).is_ok();
-        if (unknown || marked) && !in_way.contains(&file.path) {
+        let deleted = |path: &str| files.iter().any(|one| one.after.is_none() && one.path == path);
+        // a file or a link where the landing has a folder
+        let above = Path::new(&file.path).ancestors().skip(1).map(Path::to_string_lossy);
+        let above = above.filter(|at| file.before.is_none() && !at.is_empty());
+        let above = above.filter(|at| there(at).is_ok_and(|meta| !meta.is_dir()) && !deleted(at));
+        in_way.extend(above.map(|at| at.to_string()));
+        if hidden.contains(&file.path) && there(&file.path).is_ok() {
             in_way.push(file.path.clone());
         }
     }
+    in_way.sort();
+    in_way.dedup();
     if in_way.is_empty() {
         others.sort();
         return Ok(others);
@@ -420,7 +476,7 @@ fn landed_hooks(git: &Git, into: &Tree, files: &[File]) -> Result<Vec<String>, m
         let runs = |file: &File| file.after.as_ref().is_some_and(|(mode, _)| mode != "100644");
         files.iter().any(|file| file.path == path && runs(file))
     };
-    let found = MERGE.hooks.iter().filter(|name| brought(name));
+    let found = FORWARD.hooks.iter().filter(|name| brought(name));
     Ok(found.map(|name| format!("{name}, as this landing has it")).collect())
 }
 
@@ -435,86 +491,108 @@ impl Landing {
         serde_json::json!({
             "root": self.pair.into.id, "into": self.on, "head": self.head,
             "branch": self.branch, "branchHead": self.branch_head, "tree": self.tree,
-            "message": message, "gitRuns": self.runs,
+            "message": message, "gitRuns": self.runs, "notRun": self.not_run,
         })
     }
 
-    /// Make the merge commit, with the author `env` says, and answer it. One whose tree or parents are not those shown is taken
-    /// back.
+    /// Make the merge commit, with the author `env` says, and bring the tree it lands in forward to it. The commit is made of the
+    /// very tree that was shown, beside the working tree: until it is there, signed where git is set up so, nothing of that
+    /// changes, and git then brings in its files or, where one is in the way, none of them.
     ///
     /// # Errors
     ///
-    /// Why there is none.
+    /// Why it has not landed.
     pub(super) fn make(&self, git: &Git, env: &[(&str, String)], message: &str) -> Result<String, NotMade> {
         let dir = &self.pair.into.dir;
-        // what the branch's own settings add, as a strategy that drops one side
+        let not = |why: String| NotMade {
+            why,
+            left: self.left(git),
+        };
+        let run = |args: &[&str]| {
+            git.run(dir, Mode::Write, args, env, None)
+                .and_then(|out| out.checked(if args[0] == "-c" { args[2] } else { args[0] }))
+                .map_err(|why| not(why.to_string()))
+        };
+        let sign = if self.signed { "-S" } else { "--no-gpg-sign" };
+        let made = run(&[
+            "commit-tree",
+            &self.tree,
+            "-p",
+            &self.head,
+            "-p",
+            &self.branch_head,
+            "-m",
+            message,
+            sign,
+        ])?;
+        let made = made.stdout.trim();
+        // another branch that a person switched to meanwhile is not the one that was shown
+        let still = branch_of(git, &self.pair.into).is_ok_and(|on| on == self.on);
+        if made.is_empty() || !still {
+            return Err(not(format!("{} is not on {} any more", self.pair.into.label, self.on)));
+        }
+        // what the branch's own settings would add
         let options = format!("branch.{}.mergeOptions=", self.on);
-        let args = [
+        run(&[
             "-c",
             &options,
             "merge",
-            "--no-ff",
-            "--commit",
-            "--no-squash",
+            "--ff-only",
+            "--no-overwrite-ignore",
             "--no-autostash",
-            "--no-edit",
-            "--strategy=ort",
-            "-m",
-            message,
-            &self.branch_head,
-        ];
-        let said = match git.run(dir, Mode::Write, &args, env, None) {
-            Ok(out) if out.success() => None,
-            Ok(out) => Some(format!("{}{}", out.stdout, out.stderr).trim().to_string()),
-            Err(why) => Some(why.to_string()),
-        };
-        let one = |name: &str| {
-            let found = git.read(dir, &["rev-parse", "--verify", "--quiet", name]);
-            found.map(|id| id.trim().to_string()).unwrap_or_default()
-        };
-        if let Some(why) = said {
-            // a hook refused it, or git was stopped: the files are merged and no commit is made
-            if half_done(git, dir) == Some("merge") {
-                let _ = git.run(dir, Mode::Write, &["merge", "--abort"], &[], None);
-            }
-            let left = half_done(git, dir).is_some() || one("HEAD") != self.head;
-            return Err(NotMade { why, left });
-        }
-        let made = one("HEAD");
-        if made == self.head || one("HEAD^2") != self.branch_head {
-            return Err(NotMade {
-                why: "git made no merge commit of the branch".into(),
-                left: made != self.head,
-            });
-        }
-        let before = one("HEAD^1");
-        if before == self.head && one("HEAD^{tree}") == self.tree {
-            return Ok(made);
-        }
-        let back = git.run(dir, Mode::Write, &["reset", "--keep", &before], &[], None);
-        let left = !back.is_ok_and(|out| out.success());
-        Err(NotMade {
-            why: "the merge gave other files than were shown: a hook, a setting or a commit made meanwhile changed it"
-                .into(),
-            left,
-        })
+            "--no-squash",
+            "--commit",
+            made,
+        ])?;
+        Ok(made.to_string())
+    }
+
+    /// The files of the landing that are not as they are committed where it lands.
+    fn left(&self, git: &Git) -> Option<Vec<String>> {
+        let status = git.status(&self.pair.into.dir, &["--untracked-files=all"]).ok()?;
+        let mut left = paths_of(&status.entries);
+        left.retain(|path| self.files.iter().any(|file| meets(path, &file.path)));
+        Some(left)
     }
 }
 
-/// What a landing is called: `worktree of mr-mantle` and its files.
+/// Whether any of the worktrees' folders `dirs` in a run's tree holds something that `landings` land, and what none of them holds:
+/// the components and repositories of those files, but for what no server runs and belongs to no component.
+pub(super) fn held_in(landings: &[Landing], dirs: &[PathBuf]) -> (bool, Vec<String>) {
+    let (mut any, mut without) = (false, Vec::new());
+    for one in landings {
+        for file in &one.files {
+            let at = one.pair.from.dir.join(&file.path);
+            if dirs.iter().any(|dir| at.starts_with(dir)) {
+                any = true;
+                continue;
+            }
+            let of = marks::component(&one.pair.into.components, &file.path);
+            if of.is_some() || file.mark.is_some() {
+                let name = of.map_or(&one.pair.into.label, |(component, _)| &component.name);
+                if !without.contains(name) {
+                    without.push(name.clone());
+                }
+            }
+        }
+    }
+    (any, without)
+}
+
+/// What a landing is called, its counts first: `15 commits, 80 files: 15 on master of mr-moqui`.
 pub(super) fn told(landings: &[&Landing]) -> String {
     let each: Vec<String> = landings
         .iter()
-        .map(|one| {
-            format!(
-                "{} into {} of {}",
-                title::counted(one.commit_count, "commit"),
-                one.on,
-                one.pair.into.label
-            )
-        })
+        .map(|one| format!("{} on {} of {}", one.commit_count, one.on, one.pair.into.label))
         .collect();
-    each.join(" and ")
+    let commits = landings.iter().map(|one| one.commit_count).sum();
+    let files = landings.iter().map(|one| one.files.len()).sum();
+    format!(
+        "{}, {}: {}",
+        title::counted(commits, "commit"),
+        title::counted(files, "file"),
+        each.join(" and ")
+    )
 }
 
 #[cfg(all(test, unix))]

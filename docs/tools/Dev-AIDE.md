@@ -833,31 +833,38 @@ looked at first, with no file touched, and where one cannot land none does:
 
 - work in a worktree that is in no commit, files that git was told not to look at (`assume-unchanged`) among it;
 - a conflict (worked out with `git merge-tree`, git 2.38 or later), which the agent solves in the worktree with `merge_main`;
-- a file that the landing changes and that is not as it was committed in the main tree, one that git ignores among them; staged
-  changes, with which git does not merge; a merge or rebase that is not finished, or no branch. What else is not committed there
-  stays as it is, and the card names it.
+- a file that the landing changes and that is not as it was committed in the main tree, one that git ignores among them, also in a
+  folder whose place a file takes; a merge or rebase that is not finished, or no branch. What else is changed or staged there stays
+  as it is, and the card names it;
+- more than 1,000 files that decide security or run here: a card names each.
 
 The card shows, what decides first:
 
-- the branch, where it lands, and the commits;
-- the specs that ran on **exactly the files that land**, with their results: a run before a later edit is not shown, and none is when
-  the main tree has commits that the worktree has not. A line says when there is none, and when Rust code changed, which the specs
-  ran without;
+- the branch, where it lands, and the commits; how many files are not shown whole, with the `git diff` that shows all;
+- the specs that ran on **exactly the files that land**, how many and those that failed first. A run before a later edit, or of
+  specs whose tree holds nothing of what lands, is counted apart and not shown, and one whose tree had only a part says what it
+  ran without. None is shown when the main tree has commits that the worktree has not. A line says when Rust code changed, which the
+  specs ran without;
 - what goes live: an entity file changes the database, which taking the landing back does not undo; services, rules, screens and
   scripts run from then on; Rust code once moqui is built again;
-- the hooks, filters and merge drivers that git runs on this machine with the merge, one the landing brings among them;
-- every file with its change, each opened by itself: first those that decide security or what runs (the list that always
-  asks), then those this machine runs once landed, then the others. One file shows at most 800 lines and the card 400,000
-  characters, and what is cut is said. The text of a file named as a secret's is not shown, and a character that hides others is shown
-  by its number.
+- the hooks and filters that git runs on this machine as the files come in, one the landing brings among them, and the hooks for a merge
+  commit (`pre-merge-commit`, `prepare-commit-msg`, `commit-msg`) that the repository has and that are **not run**;
+- every file with its change, each opened by itself: first those that decide security or what runs, then those this machine
+  runs once landed, then the others. Those that decide are the files of [the list that always asks](../ai/Assist.md#auto-approve),
+  but a file of data goes by the rows that changed in it, and tests and documents never by their words. Every file with a mark is
+  named and shows a part of its change, the short ones whole: one file at most 800 lines, the card 400,000 characters, and
+  what is cut stands beside its name. The text of a file named as a secret's is not shown, and a character that shows nothing, or hides
+  others, is shown by its number.
 
-In the terminal client the same stands as lines in the approval's box, whose Approve works once they were scrolled through; in a
-chat room as the card's rows, where only the person who asked decides it.
+In the terminal client the same stands as lines in the approval's box, whose Approve works once they were scrolled through. The card
+in a chat room names the files with no line of them, as everyone in the room sees it: the person who asked opens the conversation in
+Assist and approves it there. It is never approved over a mesh.
 
 The commits and the tree you were shown are held: a commit made meanwhile on either side ends that approval, and the agent asks again.
-The merge is checked against them and taken back when it differs. It is signed as git is set up, as you approved it. Then the
-files are reloaded and the artifact index is brought up to date as after a pull. The worktree stays, as the conversation goes on.
-With two repositories each merge is checked before the first is made; should the second fail all the same (a hook refuses it), the
+The merge commit is made of that tree beside the working tree, and signed as git is set up, as you approved it. Only then git brings
+the main tree forward to it, all of its files or, with one in the way, none: a signature that fails, or an edit of yours meanwhile,
+changes nothing. Then the files are reloaded and the artifact index is brought up to date as after a pull. The worktree stays, as the conversation goes on.
+With two repositories each merge is checked before the first is made; should the second fail all the same (its signature, an edit made meanwhile), the
 first stays and the answer says what is left. Each landing is in the audit (`DAA_GIT`, `land`).
 
 ### The container for agents
