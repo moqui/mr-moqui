@@ -2190,7 +2190,7 @@
             in bytes -->
         <dictionary-type type="text-long" java-type="String" default-sql-type="VARCHAR(4095)"/>
         <dictionary-type type="text-very-long" java-type="String" default-sql-type="CLOB"/>
-        <!-- text-fts is a string column whose LIKE / NOT LIKE use the database fts-style. Storage matches text-very-long per database. -->
+        <!-- text-fts is a string column with the full-text index of the database fts-style; its LIKE is SQL LIKE. Storage matches text-very-long per database. -->
         <dictionary-type type="text-fts" java-type="String" default-sql-type="CLOB"/>
 
         <dictionary-type type="binary-very-long" java-type="Blob" default-sql-type="BLOB"/>
@@ -2249,7 +2249,7 @@
 
         NOTE: for MS SQL Server 2012 and later can use offset-style=fetch for better performance and consistent behavior
         -->
-        <database name="mssql" fts-style="mssql-contains" fts-config="english" join-style="ansi" default-isolation-level="ReadCommitted" offset-style="fetch" from-lateral-style="apply"
+        <database name="mssql" fts-style="none" join-style="ansi" default-isolation-level="ReadCommitted" offset-style="fetch" from-lateral-style="apply"
                 default-test-query="SELECT 1" default-jdbc-driver="com.microsoft.sqlserver.jdbc.SQLServerDriver"
                 default-xa-ds-class="com.microsoft.sqlserver.jdbc.SQLServerXADataSource"
                 default-startup-add-missing="true" default-runtime-add-missing="false" never-nulls="true">
@@ -2375,7 +2375,7 @@
             <inline-jdbc jdbc-uri="jdbc:oracle:thin:@127.0.0.1:1521:moqui" jdbc-username="moqui" jdbc-password="moqui"/>
         </datasource>
         -->
-        <database name="oracle" fts-style="oracle-text" fts-config="english" add-unique-as="true" join-style="ansi" from-lateral-style="apply" default-isolation-level="ReadCommitted"
+        <database name="oracle" fts-style="none" add-unique-as="true" join-style="ansi" from-lateral-style="apply" default-isolation-level="ReadCommitted"
                 default-test-query="SELECT 1 FROM DUAL" default-jdbc-driver="oracle.jdbc.driver.OracleDriver"
                 default-xa-ds-class="oracle.jdbc.xa.client.OracleXADataSource"
                 default-startup-add-missing="true" default-runtime-add-missing="false">
