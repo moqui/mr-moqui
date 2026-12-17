@@ -444,7 +444,8 @@ fn a_screens_tool_asks_by_what_it_reaches() {
     let board = "component://basic-comms/screen/Comms/Board.xml";
     let asks = |request: &ApprovalRequest| matches!(act_of("a_tool", request), Act::Ask(_));
     let text = json!({"text": "moqui.security.UserGroup"});
-    assert!(!asks(&call(board, "event_move", json!({"to": "noon"}), None)));
+    assert!(!asks(&call(board, "row_move", json!({"to": "noon"}), None)));
+    assert!(asks(&call(board, "event_move", json!({"start": "noon"}), None)));
     assert!(asks(&call(
         "component://tools/screen/Tools/Entity.xml",
         "grid_save",

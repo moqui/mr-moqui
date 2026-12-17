@@ -381,7 +381,7 @@ what it reaches, whichever tool makes it (a screen, `run_tool`, a real `try_serv
   and invite; capture, authorize, charge, refund, pay and void; release, publish and post; permissions, keys and sign-ins; also
   a verb that pushes, deploys, imports or loads, and one whose arguments name an entity, a service or a file that decides
   security. A canvas's write goes by its transition's service as `screen` does, and a screen's tool by its service and the words
-  of its own name (`chat_send`);
+  of its own name (`chat_send`, and an `event_`, which invites or tells people);
 - a change of a file that decides security, steers agents or runs on this machine: conf files and `runtime/conf`, `.env` and key
   files, data (XML, CSV, JSON) with permissions, artifact groups, users, agent definitions, tool policies or approval settings in
   it, as it was or as it would be, an agent's instructions, `AGENTS.md`, `.agents/`, hooks, `moq`, `scripts/`, `build.rs`,
@@ -599,6 +599,68 @@ board_draw (write): Draw on the board. Add shapes, text and arrows, or a flow th
 
 The tests are in `tools/screen_tool_tests.rs` and `run/screen_note_tests.rs`, and of MCP in `tests/mcp_present.rs` of
 `moqui-llm`.
+
+### Calendars
+
+On the calendar of Commons, and on the other screens that show one (a project's, Marketing's campaign calendar, the work
+centers', the team's, the interviews'; mr-boss), Assist has those of these tools that the screen itself can serve. They are
+defined in `Commons/Calendar.xml`, work by the functions that the screens' transitions call
+(`ironstone/commons/CalendarPlaces.js`, `CalendarTools.js`), and have the rules of those.
+
+| Tool | Does | Where | Asks |
+| --- | --- | --- | --- |
+| `calendar_read` | The events shown from a day to a day, events by words of them, or one event with its people and their answers | all six | no |
+| `calendar_free` | The first hours that the user, the people named and a room all have free | Commons | no |
+| `event_create` | An event, with its room, its repeat and its invitations | Commons, a project | each time |
+| `event_move` | Another time for an event, or for one, this and the following, or all of a repeating one | Commons, a project, Marketing | each time |
+| `event_respond` | The user's yes, maybe or no to an invitation, with a message | Commons, a project, Marketing | each time |
+
+- **The card** says in words what is made or moved, from when to when, and right after it who is told: each person by name, and whether by a
+  notice in the app or by email, with the address, and whom nothing can reach. It says what they get (an email's calendar file
+  names everyone on the event), who is busy then and where the user is not the organizer. What people typed comes last and whole: a
+  call with more than a card can show is refused. The answer names only those who were in fact invited or told. What would be refused (a room that is taken, an event that the user may not change) is told to the agent, and nobody
+  is asked. A change of it between the card and the approval, such as another booking of the room, stops the call.
+- **People** are named by name or by party id, among those the user may reach. A name that fits several is not guessed: the
+  agent is told who they are, to ask.
+- **Times** are by the user's clock. Every answer and every card names the zone, gives the time of those in another one, as far as the
+  user may know it, and that of the calendar's second zone. `zone` takes a time as it is told in another place. An hour that a change of clocks leaves
+  out or brings twice is refused.
+- **A repeating event** is never moved by guess: the call says which occurrence, and whether this one, the following too or all.
+  All of them move by the clock of the series' own zone, which the card names when it is not the user's, with the user's hours for those
+  to come. One that was changed on its own stays as it is, also when the call names it.
+- **Busy stays busy.** What the calendar shows its user only as Busy has no title, no id and no more here either, and `calendar_free` and
+  the cards say that someone is busy, never with what. Who may open any event, as an administrator, can have one read by its id, as on its own
+  screen. Of someone with no user here nothing is known, and they are told apart from those who are free.
+- A milestone, a work item or a send has its day on the screen that the calendar names, and does not move here.
+
+They are tested by `CalendarTools.spec.js` (mr-boss).
+
+### Chat
+
+On Chat (`BasicComms/Chat.xml`, also as an app mounts it) Assist has four tools over the services the screen and the
+[MCP tools](Connect-Claude.md) call (`org/moqui/chat/ChatTools.js`):
+
+| Tool | Does | Asks |
+| --- | --- | --- |
+| `chat_read` | The latest messages of a room, those before, after or around one, a thread, the pinned ones; or the list of rooms | no |
+| `chat_search` | Messages with words, in the user's rooms or in one | no |
+| `chat_unread` | The rooms with something the user has not read, and from where to read on | no |
+| `chat_send` | A text, also in answer to a message or in a thread; a reaction; a pin, or taking one off | each time |
+
+- **Rooms kept from agents** are in none of them: encrypted rooms, and rooms with a person from outside the organization
+  (`ChatServices.find#AgentHiddenRooms`). They are not in the list, the counts or a search, and a call that names one is
+  refused in the same words as one that names no room. So is a room the user cannot open, one in Spam & blocked, and the server's
+  [command room](../tools/Chat-Commands.md).
+- **What a message does not give**: one that was removed, that disappears, that opens once, with a one-time code or of someone the
+  user blocked is told as that and nothing more. What a disappearing message says, and all of a room kept from agents, is left out of every
+  agent's read of messages, lists, files, links, reactions and reminders by the chat services themselves (`ChatExpiry.js` `agentWithheld`).
+- **Reading marks nothing read**, and what others have read is not told.
+- **The card** says who reads it first: the people in the room, everyone when it is public,
+  those who see its record, a network it goes out to, with what may cost money there, and the agents in it, which may answer. Then comes the
+  text, last and whole: one longer than the card shows is refused. It can be edited there (**Edit arguments**). It is sent as plain text: a `/` runs no command and an `@` calls nobody.
+- `room` names the room by its id or its name. Without it a call works in the one the page shows.
+
+They are tested by `ChatTools.spec.js` (basic-comms).
 
 ### Whiteboards
 

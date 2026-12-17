@@ -240,6 +240,9 @@ none: the `screen` tool works those. `agent-skill`, `agent-tool` and `agent-tool
 - **`authz-action`** is the service's for a `service-call`, else `update`. The tool is authorized as a transition of its
   name is: an `AT_XML_SCREEN_TRANS` record for `<screen location>/<tool name>`, or the screen's inheritable grant for
   that action. An included tool is the including screen's.
+- **It works for the agent**: `ec.user.agentId` is the agent's id in the tool, its preview and the services they call, so a
+  service can keep from an agent what it shows a person, as chat does with encrypted rooms. It is not set in a `take-back`,
+  which is the user's.
 - **`view`** makes it a read: it runs at once, in [the read fence](../security/Attack-Surface-AI.md#the-read-fence), where a
   write fails, also one the script catches. Any other tool asks the user first.
 - **`document`** is for a tool that changes one open, unsaved or versioned document and nothing else. The user is asked

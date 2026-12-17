@@ -49,7 +49,7 @@ use super::gate::{self, OriginGuard, RenderOrigin};
 use super::render::{self, ActiveGuard, Frames, RenderState};
 use super::url::ScreenUrlInfo;
 use super::ScreenFacade;
-use crate::context::{Authz, Error, ErrorKind, ExecutionContext, ExecutionContextFactory, Tarpit};
+use crate::context::{AgentOrigin, Authz, Error, ErrorKind, ExecutionContext, ExecutionContextFactory, Tarpit};
 use crate::entity::fence::{self, Document};
 use crate::script::{self, IsolatedContext};
 use crate::service::call::{CallOptions, ToolService};
@@ -464,18 +464,25 @@ pub(super) fn merge_extend(screen: &MNode, extend: &MNode) {
     }
 }
 
-/// `text` without the indent its lines share, and without blank lines around it.
+/// `text` without the indent its lines share, and without blank lines around it. The first line may have lost its own, as the
+/// text of an element is read without the space around it.
 fn dedent(text: &str) -> String {
     let lines: Vec<&str> = text.lines().collect();
     let indent = lines
         .iter()
+        .skip(usize::from(text.starts_with(|c: char| !c.is_whitespace())))
         .filter(|line| !line.trim().is_empty())
         .map(|line| line.len() - line.trim_start().len())
         .min()
         .unwrap_or(0);
     let lines: Vec<&str> = lines
         .iter()
-        .map(|line| line.get(indent..).unwrap_or("").trim_end())
+        .map(|line| {
+            let own = line.len() - line.trim_start().len();
+            line.get(own.min(indent)..)
+                .unwrap_or_else(|| line.trim_start())
+                .trim_end()
+        })
         .collect();
     lines.join("\n").trim().to_string()
 }
@@ -1173,6 +1180,40 @@ impl Drop for OwnErrors {
     }
 }
 
+/// The context works for the agent while its tool runs or tells what it would do, so that a service keeps from it what it
+/// keeps from any agent (`ec.user.agentId`: the rooms of `find#AgentHiddenRooms`), also where a person's own request asks:
+/// the preview of a call its user edited. A run's own context says so already and stays as it is.
+struct WorksFor(Option<AgentOrigin>);
+
+impl WorksFor {
+    fn begin(origin: &RenderOrigin) -> Option<Self> {
+        let RenderOrigin::Agent { agent_id, run_id } = origin else {
+            return None;
+        };
+        ExecutionContext::with_current(|ec| {
+            if agent_id.is_empty() || ec.agent_origin().is_some() {
+                return None;
+            }
+            let before = ec.carried_origin();
+            ec.set_agent_origin(Some(AgentOrigin {
+                agent_id: agent_id.clone(),
+                run_id: run_id.clone(),
+                withheld: None,
+                floor_scope: None,
+                mesh_session: None,
+            }));
+            Some(Self(before))
+        })
+        .flatten()
+    }
+}
+
+impl Drop for WorksFor {
+    fn drop(&mut self) {
+        ExecutionContext::with_current(|ec| ec.set_agent_origin(self.0.take()));
+    }
+}
+
 /// Which of a tool's scripts runs.
 #[derive(Clone, Copy)]
 enum Part<'a> {
@@ -1203,6 +1244,8 @@ fn perform(
     let label = format!("the {what} {} of {}", tool.name, call.path);
     refuse_in_transaction(&label)?;
     let _origin = OriginGuard::install(call.origin.clone(), true);
+    // not a taking back, which is its user's
+    let _works_for = (!matches!(part, Part::TakeBack(_))).then(|| WorksFor::begin(&call.origin));
     let errors = OwnErrors::begin();
     let messages_before = ExecutionContext::with_current(|ec| ec.message().messages().len()).unwrap_or(0);
     let _context = IsolatedContext::push();
