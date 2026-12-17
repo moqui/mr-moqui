@@ -1748,6 +1748,28 @@ fn a_load_ahead_is_one_for_all_who_wait_for_it() {
     assert_eq!(engine.unload("tiny-embed"), 1);
     std::thread::sleep(JUST_OPENED + Duration::from_millis(600));
     assert!(!engine.in_memory(&embedder), "it was unloaded");
+    // a plain call loads it again: it is not in memory until that is done
+    engine
+        .embed(&embedder, &["a".to_string()], EmbedKind::Document, &within())
+        .unwrap();
+    while !engine.idle("tiny-embed") {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    std::thread::sleep(JUST_OPENED);
+    assert_eq!(engine.unload("tiny-embed"), 1);
+    std::thread::sleep(Duration::from_millis(600));
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            engine
+                .embed(&embedder, &["a".to_string()], EmbedKind::Document, &within())
+                .unwrap()
+        });
+        while lock(&engine.opens)["tiny-embed"].opening == 0 {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        std::thread::sleep(Duration::from_millis(200));
+        assert!(!engine.in_memory(&embedder), "a call loads it");
+    });
     let missing = model("m", "tiny-classify");
     assert!(matches!(
         engine.load(&missing, &within()),

@@ -1453,6 +1453,19 @@ impl BuiltIn {
         self.session_now(model, mode, extra, call, caller_key, affinity)
     }
 
+    /// A session of model `id` begins to open: what was opened before counts no more when the model went since.
+    fn begins_to_open(&self, id: &str) {
+        let old = |opens: &Opens| opens.opening == 0 && opens.opened.is_some_and(|at| at.elapsed() >= JUST_OPENED);
+        let asks = lock(&self.opens).get(id).is_some_and(old);
+        let gone = asks && !self.engine.loaded().iter().any(|loaded| loaded.id == id);
+        let mut opens = lock(&self.opens);
+        let opens = opens.entry(id.to_string()).or_default();
+        if gone && old(opens) {
+            opens.opened = None;
+        }
+        opens.opening += 1;
+    }
+
     /// Whether a session of model `id` is free for the next call.
     fn idle(&self, id: &str) -> bool {
         let loaded = self.engine.loaded();
@@ -1662,7 +1675,7 @@ impl BuiltIn {
             affinity,
         };
         let who = caller_key.map_or_else(caller, str::to_string);
-        lock(&self.opens).entry(spec.id.clone()).or_default().opening += 1;
+        self.begins_to_open(&spec.id);
         let opened = self.engine.open_bounded(spec, &who, Json::Object(options), bounds);
         if let Some(opens) = lock(&self.opens).get_mut(&spec.id) {
             opens.opening -= 1;

@@ -475,10 +475,10 @@ kind with one slot (llama.cpp, LM Studio) reads the conversation's prompt again 
 a prompt cache in RAM, or another model judges.
 
 <a id="the-model-is-loaded-ahead"></a>**A built-in model is loaded ahead** (`approval/auto/ready.rs`), as a load takes longer than a judgment may: the server begins it in
-the background when a run begins to work in Auto-approve (a conversation's first, one taken up again, a worker's) and when the user turns the mode on. It is
+the background as a step of a run in Auto-approve begins (a conversation's first, one taken up again, a worker's) and when the user turns the mode on. It is
 the model that would judge there. Nothing waits for it, and a failure is a line in the log. There is one load for all who need the model, which has
-the room on the GPU that a call of it would have and no more; it is not begun where the conversation works with another built-in model
-and both do not fit. The model stays for its usual idle time. A judgment that comes while it loads, or finds it unloaded, waits for that load
+the room on the GPU that a call of it would have and no more; where the conversation works with another built-in model it is begun only
+once that one is loaded and both fit. One that failed is begun ahead again after 5 minutes. The model stays for its usual idle time. A judgment that comes while it loads, or finds it unloaded, waits for that load
 at most `load-timeout-seconds`, and `timeout-seconds` count from its end; the status line says "Loading the model that judges" (`auto.loading`). Past
 the limit the act asks.
 
