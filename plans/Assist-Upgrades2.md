@@ -748,9 +748,9 @@ A to D, F and G before H.
 | B | merged 2026-12-16 |
 | D's rules and C | merged 2026-12-16 |
 | D, landing | merged 2026-12-16 |
-| F1, F2, F5 | fixing their review |
+| F1, F2, F5 | second review |
 | I | merged 2026-12-17 |
-| J6, J8 | last fixes after the second review |
+| J6, J8 | merged 2026-12-17 |
 | F4 | merged 2026-12-16 |
 | J3 | merged 2026-12-16 |
 | J2 | merged 2026-12-16 |
