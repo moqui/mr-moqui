@@ -1900,4 +1900,24 @@ mod tests {
         assert!(refused.message().contains("more than 4000000 elements"), "{refused}");
         check_book(&bytes, REQUEST_CELLS).unwrap();
     }
+
+    /// Big-Reviews1 6.6 fifth review: the engine follows a relationship to a part of any name, so a worksheet named
+    /// `s1.dat` of too many elements is refused by open_xlsx as one named `.xml` is; a part that is not XML (a printer's
+    /// settings) is counted to where it stops parsing, as the engine stops there, and does not refuse the book.
+    #[test]
+    fn the_engine_counts_a_part_of_any_name() {
+        let mut part = String::from(r#"<?xml version="1.0" encoding="UTF-8"?><worksheet><sheetData>"#);
+        for _ in 0..=MAX_ENGINE_ELEMENTS {
+            part.push_str("<x/>");
+        }
+        part.push_str("</sheetData></worksheet>");
+        let bytes = xlsx_with_part("xl/worksheets/s1.dat", part.as_bytes());
+        let refused = crate::workbook::open_xlsx(&bytes, "s1").err().expect("refused");
+        assert!(refused.message().contains("more than 4000000 elements"), "{refused}");
+        check_book(&bytes, REQUEST_CELLS).unwrap();
+
+        let settings: Vec<u8> = (0..4096_u32).map(|byte| (byte % 251) as u8).collect();
+        let bytes = xlsx_with_part("xl/printerSettings/printerSettings1.bin", &settings);
+        crate::workbook::open_xlsx(&bytes, "settings").unwrap();
+    }
 }
