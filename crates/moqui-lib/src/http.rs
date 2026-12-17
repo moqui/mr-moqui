@@ -1221,8 +1221,8 @@ impl reqwest::dns::Resolve for NotMetadata {
     }
 }
 
-/// A lookup that checks the addresses it finds: [`crate::net::public_addresses`] or
-/// [`crate::net::non_link_local_addresses`].
+/// A lookup that checks the addresses it finds: [`crate::net::public_addresses`],
+/// [`crate::net::non_link_local_addresses`] or [`crate::net::non_metadata_addresses`].
 type CheckedLookup = fn(&str, u16) -> Result<Vec<std::net::SocketAddr>, Box<dyn std::error::Error + Send + Sync>>;
 
 type LookupResult = Result<reqwest::dns::Addrs, Box<dyn std::error::Error + Send + Sync>>;

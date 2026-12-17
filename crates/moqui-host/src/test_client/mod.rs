@@ -1238,6 +1238,7 @@ impl ClientHost {
         let client = moqui_lib::dev_ca::builder(insecure)
             .map_err(|e| e.to_string())?
             .redirect(reqwest::redirect::Policy::none())
+            .no_proxy()
             .dns_resolver(Arc::new(moqui_lib::http::NotLinkLocal))
             .user_agent(load::LOAD_AGENT)
             .build()
@@ -1280,9 +1281,16 @@ impl ClientHost {
         }))
     }
 
-    /// A load run in a server checks each URL its users reach; `moqui test-client` checks none.
+    /// A load run in a server checks each URL its users reach, and never reaches a link-local or metadata address
+    /// written out (its resolver refuses one by name); `moqui test-client` checks none.
     fn allow(&self, url: &str) -> Result<(), String> {
         match &self.in_server {
+            Some(_) if reqwest::Url::parse(url).is_ok_and(|parsed| moqui_lib::http::link_local_literal(&parsed)) => {
+                Err(format!(
+                    "{} is a link-local address, which a load run never reaches",
+                    moqui_lib::http::redacted(url)
+                ))
+            }
             Some(in_server) => in_server.allow(url),
             None => Ok(()),
         }
@@ -2034,6 +2042,47 @@ impl SpecHost for ClientHost {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A load run in the server never reaches a link-local or metadata address written out, whatever its target rule
+    /// allows (Big-Reviews1 R:A4).
+    #[test]
+    fn a_load_run_in_the_server_reaches_no_link_local_address() {
+        struct AllowAll;
+        impl InServer for AllowAll {
+            fn allow(&self, _url: &str) -> Result<(), String> {
+                Ok(())
+            }
+            fn allow_ssh(&self, _host: &str, _port: u16) -> Result<(), String> {
+                Ok(())
+            }
+            fn service_call(&self, _args: &Value) -> Result<Value, String> {
+                Ok(Value::Null)
+            }
+            fn thread_start(&self) -> Option<String> {
+                None
+            }
+            fn check_call(&self, _name: &str, _args: &Value) -> Result<(), String> {
+                Ok(())
+            }
+        }
+        let host = ClientHost::for_server_run(
+            "http://10.0.0.5:8080",
+            None,
+            BTreeMap::new(),
+            false,
+            PathBuf::new(),
+            Arc::new(AllowAll),
+        )
+        .unwrap();
+        for url in [
+            "http://169.254.169.254/latest/meta-data/",
+            "http://[fd00:ec2::254]/",
+            "http://[fe80::1]:8080/",
+        ] {
+            assert!(host.allow(url).is_err_and(|err| err.contains("link-local")), "{url}");
+        }
+        assert_eq!(host.allow("http://10.0.0.5:8080/qapps"), Ok(()));
+    }
 
     #[test]
     fn each_spec_has_its_own_loopback_requester_address() {

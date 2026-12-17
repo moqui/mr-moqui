@@ -142,15 +142,27 @@ pub fn internal_address(address: std::net::IpAddr) -> bool {
     }
 }
 
-/// The cloud metadata addresses outside `169.254.0.0/16`: Alibaba's `100.100.100.200`, Azure's WireServer
-/// `168.63.129.16` (a public-range address answered only inside the virtual machine) and Oracle Cloud's `192.0.0.192`.
-const METADATA_V4: [[u8; 4]; 3] = [[100, 100, 100, 200], [168, 63, 129, 16], [192, 0, 0, 192]];
+/// The cloud metadata and credential addresses besides `169.254.169.254`: Alibaba's `100.100.100.200`, Azure's
+/// WireServer `168.63.129.16` (a public-range address answered only inside the virtual machine), Oracle Cloud's
+/// `192.0.0.192`, AWS ECS's task credentials `169.254.170.2`, EKS Pod Identity's `169.254.170.23` and Tencent Cloud's
+/// `169.254.0.23`. Those in `169.254.0.0/16` are listed for [`metadata_address`], which allows the rest of it.
+const METADATA_V4: [[u8; 4]; 6] = [
+    [100, 100, 100, 200],
+    [168, 63, 129, 16],
+    [192, 0, 0, 192],
+    [169, 254, 170, 2],
+    [169, 254, 170, 23],
+    [169, 254, 0, 23],
+];
 
-/// The cloud metadata addresses in IPv6 outside `fe80::/10`: AWS's `fd00:ec2::254` and Google Compute Engine's
-/// `fd20:ce::254` (its IPv6-only instances' metadata server).
-const METADATA_V6: [[u16; 8]; 2] = [
+/// The cloud metadata and credential addresses in IPv6 outside `fe80::/10`: AWS's `fd00:ec2::254`, EKS Pod Identity's
+/// `fd00:ec2::23`, Google Compute Engine's `fd20:ce::254` (its IPv6-only instances' metadata server) and Oracle Cloud's
+/// `fd00:c1::a9fe:a9fe` (on IPv6-only VNICs, Oracle's "Getting Instance Metadata").
+const METADATA_V6: [[u16; 8]; 4] = [
     [0xfd00, 0x0ec2, 0, 0, 0, 0, 0, 0x0254],
+    [0xfd00, 0x0ec2, 0, 0, 0, 0, 0, 0x0023],
     [0xfd20, 0x00ce, 0, 0, 0, 0, 0, 0x0254],
+    [0xfd00, 0x00c1, 0, 0, 0, 0, 0xa9fe, 0xa9fe],
 ];
 
 /// Whether `address` is link-local or a cloud metadata address: `169.254.0.0/16` (`169.254.169.254` among it),
@@ -370,5 +382,19 @@ mod tests {
         assert!(non_metadata_addresses("169.254.10.5", 80).is_ok());
         assert!(non_metadata_addresses("[::ffff:169.254.169.254]", 80).is_err());
         assert!(!metadata_address("169.254.10.5".parse().unwrap()));
+        // the metadata and credential addresses of ECS, EKS Pod Identity, Tencent and Oracle's IPv6-only VNICs
+        for ip in [
+            "169.254.170.2",
+            "169.254.170.23",
+            "fd00:ec2::23",
+            "169.254.0.23",
+            "fd00:c1::a9fe:a9fe",
+        ] {
+            let ip: std::net::IpAddr = ip.parse().unwrap();
+            assert!(
+                metadata_address(ip) && link_local_address(ip) && internal_address(ip),
+                "{ip}"
+            );
+        }
     }
 }
