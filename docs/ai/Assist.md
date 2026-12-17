@@ -1190,7 +1190,7 @@ user may not use on that surface is 404.
              "turns": {"value": 200, "default": 100, "choices": [25, 50, 100, 200, 400], "ceiling": 400},
              "surfaces": ["drawer", "tui"]},
  "off": {"tools": 1, "permissions": 0, "authorizations": 2},
- "tools": [{"name": "run_tool", "kind": "builtin|service|remote|other", "classification": "READ", "description": "…",
+ "tools": [{"name": "run_tool", "kind": "builtin|service|remote|screen|other", "classification": "READ", "description": "…",
             "on": true}],
  "permissions": [{"id": "ORDER_APPROVE", "description": "…", "bundle": {"userGroupId", "appName", "description", "kind"},
                   "groups": [{"userGroupId", "description"}], "on": true, "locked": true, "why": "…"}],
@@ -1199,6 +1199,10 @@ user may not use on that surface is 404.
                      "groups": [...], "members": [{"artifactType", "artifactName", "pattern", "inherit"}],
                      "on": false, "deny": false}]}
 ```
+
+A tool of the kind `screen` is one that [a screen has for agents](#screen-tools), of the screens the user may open, with the title of its screen in the
+description. An administrator turns one off for an agent as any tool, with a rule for its name in the agent's tool policy
+(System › LLM › Tools › Policies).
 
 An item turned off that the user no longer holds stays listed with `on: false` and a `why`, so it can be turned back
 on. `POST`: `kind` (`tool`, `permission` or `authz`), `id` or `ids` (a list or its JSON text, at most 500), `on`, and

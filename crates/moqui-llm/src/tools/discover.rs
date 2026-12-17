@@ -1309,6 +1309,34 @@ impl Reach {
     }
 }
 
+/// The tools of the screens the current user may open, each with the title of its screen, the first of a name.
+pub(crate) fn screen_tools(
+    factory: &std::sync::Arc<ExecutionContextFactory>,
+) -> Vec<(moqui_core::screen::index::IndexedTool, String)> {
+    let root = crate::screen::root_screen(factory);
+    let index = match moqui_core::screen::index::screen_index(factory, &root, APPS) {
+        Ok(index) => index,
+        Err(error) => {
+            tracing::error!("the tools of the screens could not be read: {error}");
+            return Vec::new();
+        }
+    };
+    let reach = Reach::now();
+    let mut out: Vec<(moqui_core::screen::index::IndexedTool, String)> = Vec::new();
+    for screen in index.screens.iter().filter(|screen| !screen.tools.is_empty()) {
+        let opens = || matches!(path_access(factory, &root, &screen.path), Ok(Access::Permitted));
+        if !reach.to(&screen.user_groups) || !opens() {
+            continue;
+        }
+        for tool in &screen.tools {
+            if !out.iter().any(|(known, _)| known.name == tool.name) {
+                out.push((tool.clone(), screen.title.clone()));
+            }
+        }
+    }
+    out
+}
+
 /// `discover what=screens|actions`: the screens (or the transitions that run something) of the index under the top,
 /// ranked by `text` as `search` ranks screens, the best 3×limit judged. A screen behind a subscreens item limited to
 /// a user group the user is not in is left out, as a render refuses it and the menu hides it.
