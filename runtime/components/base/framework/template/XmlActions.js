@@ -310,6 +310,8 @@
         let flags = 0;
         if (attr(node, "disable-authz") === "true") flags |= 1;
         if (attr(node, "multi") === "true") flags |= 2;
+        // optional="true": the call answers {out, failure} (service/optional.rs, Big-Reviews1 4.6)
+        if (attr(node, "optional") === "true") flags |= 64;
         if (has(node, "transaction")) {
             if (tx === "ignore") flags |= 4;
             if (tx === "force-new" || tx === "force-cache") flags |= 8;
@@ -387,7 +389,17 @@
         "service-call": stmt((node) => {
             const name = attr(node, "name");
             const isAsync = has(node, "async") && attr(node, "async") !== "false";
-            const call = serviceCallChain(node, isAsync);
+            const optional = attr(node, "optional") === "true" && !isAsync;
+            // An optional call answers {out, failure}: its results when it worked, else why not, its errors taken back
+            // (service/optional.rs). failure-field is set to the failure, null when it worked.
+            const call = optional ? "mq_optional.out" : serviceCallChain(node, isAsync);
+            const failureField = attr(node, "failure-field");
+            const optionalLines = optional
+                ? js`
+                    var mq_optional = ${serviceCallChain(node, isAsync)};
+                    ${failureField ? `${failureField} = mq_optional.failure;` : ""}
+                `
+                : "";
             const outMap = attr(node, "out-map");
             let callLines;
             if (outMap && !isAsync) {
@@ -402,6 +414,8 @@
                     `
                     : add
                     ? `if (call_service_result != null) ${outMap} = Object.assign({}, ${outMap} || {}, call_service_result);`
+                    : optional
+                    ? `if (call_service_result != null) ${outMap} = call_service_result;`
                     : `${outMap} = call_service_result;`;
                 callLines = js`
                     var call_service_result = ${call};
@@ -422,8 +436,12 @@
             // ignore-error takes back only the errors of its own call. With an error standing before it the call does not
             // run (`Found error(s) before service`), and that earlier error (a guard's refusal) stays (Big-Reviews1 NEW-1).
             const ignoreError = attr(node, "ignore-error") === "true";
-            const before = ignoreError ? "const mq_error_before = ec.message.hasError();" : "";
-            const errorLines = ignoreError
+            const before = ignoreError ? "const mq_error_before = ec.message.hasError();" : optionalLines;
+            // an optional call leaves no error of its own, so an error now stood before it (a guard's refusal, which
+            // kept it from running): the actions return there, as after a plain call, so nothing after it runs
+            const errorLines = optional
+                ? "if (ec.message.hasError()) return;"
+                : ignoreError
                 ? js`
                     if (!mq_error_before && ec.message.hasError()) {
                         ec.logger.warn(${jsString(`Ignoring error running service ${name}: `)} + ec.message.getErrorsString());

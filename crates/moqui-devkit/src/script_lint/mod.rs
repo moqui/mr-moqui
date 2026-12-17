@@ -19,9 +19,14 @@
 //! - `find-map-unknown-field` and `find-map-pk-drops` ([`find_maps`], Big-Reviews1 2.8): errors everywhere. A baseline
 //!   (`--baseline FILE`) holds the ones there are, by rule, file, entity and keys (no line, so an edit above one does not
 //!   make it new); a new one fails, and one fixed is counted as retired, for its entry to be removed.
+//! - `script-lib-copy` ([`library_copies`], Big-Reviews1 5.2): a local copy of a function of the framework's script
+//!   library (`ScriptLib.js`) in a server script, an error everywhere; the copies there were are a baseline built in
+//!   (`crates/moqui-devkit/script-lint-baseline/library-copies.txt`) that only shrinks, and an entry whose copy is gone
+//!   is named, for it to be removed.
 
 mod find_maps;
 mod lex;
+mod library_copies;
 mod refusals;
 
 use std::collections::BTreeSet;
@@ -73,6 +78,11 @@ pub struct Report {
     pub known: usize,
     /// Baseline entries no longer found.
     pub retired: usize,
+    /// Library copies the built-in baseline holds, left out of `findings`.
+    pub library_known: usize,
+    /// Entries of the built-in library baseline whose copy is gone from a file the run read (or the file itself), to be
+    /// removed from it.
+    pub library_retired: Vec<String>,
 }
 
 impl Report {
@@ -122,15 +132,26 @@ impl Report {
                 finding.detail
             );
         }
+        for entry in &self.library_retired {
+            let _ = writeln!(
+                out,
+                "retired {} {entry}: the copy is gone, remove the line from {}",
+                library_copies::RULE,
+                library_copies::BASELINE_FILE
+            );
+        }
         let _ = writeln!(
             out,
-            "Script lint: {} files, {} errors, {} warnings, {} known, {} retired, {} finds of an entity no definition has",
+            "Script lint: {} files, {} errors, {} warnings, {} known, {} retired, {} finds of an entity no definition has, \
+             {} library copies known, {} retired",
             self.files,
             self.errors(),
             self.findings.len() - self.errors(),
             self.known,
             self.retired,
-            self.unresolved
+            self.unresolved,
+            self.library_known,
+            self.library_retired.len()
         );
         out
     }
@@ -211,6 +232,33 @@ fn lint_with<'e>(
                 ),
                 key: format!("unmarked-refusal {path} {snippet}"),
             });
+        }
+        if library_copies::applies(path, source == Source::Xml) {
+            for copy in library_copies::sites(code, &masked) {
+                let import = if copy.name == copy.library {
+                    copy.name.clone()
+                } else {
+                    format!("{}: {}", copy.library, copy.name)
+                };
+                let authz = if library_copies::AUTHZ_OFF.contains(&copy.library) {
+                    " (the library's runs with artifact authorization off: a read or call that must keep it is a \
+                     function of another name)"
+                } else {
+                    ""
+                };
+                findings.push(Finding {
+                    level: Level::Error,
+                    rule: library_copies::RULE,
+                    path: path.to_string(),
+                    line: line(copy.at),
+                    detail: format!(
+                        "{} copies ScriptLib's {}: take it from the library, \
+                         const {{{import}}} = ec.resource.script(\"component://framework/service/org/moqui/ScriptLib.js\"){authz}",
+                        copy.name, copy.library
+                    ),
+                    key: format!("{} {}", library_copies::RULE, library_copies::entry(path, &copy.name)),
+                });
+            }
         }
         let (sites, missing) = find_maps::sites(code, &masked, entities, imported);
         unresolved += missing;
@@ -355,6 +403,19 @@ const MAX_BYTES: u64 = 1 << 20;
 ///
 /// None today: a file that cannot be read is logged and passed over.
 pub fn lint_tree(components: &Path, roots: &[PathBuf], entities: &dyn Entities) -> Result<Report, Error> {
+    let (mut report, read) = lint_files(components, roots, entities);
+    // an entry is checked when its file was read, or is gone from under a root the run read
+    let covered = |entry: &str| {
+        let file = entry.rsplit_once(' ').map_or(entry, |(file, _)| file);
+        let path = components.join(file);
+        read.contains(file) || (roots.iter().any(|root| path.starts_with(root)) && !path.exists())
+    };
+    apply_library_baseline(&mut report, &library_copies::baseline(), covered);
+    Ok(report)
+}
+
+/// The findings of every file under `roots`, no baseline applied, and the names of the files read.
+fn lint_files(components: &Path, roots: &[PathBuf], entities: &dyn Entities) -> (Report, BTreeSet<String>) {
     let mut files = Vec::new();
     let mut seen = BTreeSet::new();
     for root in roots {
@@ -403,7 +464,32 @@ pub fn lint_tree(components: &Path, roots: &[PathBuf], entities: &dyn Entities) 
         report.unresolved += unresolved;
         report.findings.extend(findings);
     }
-    Ok(report)
+    let read = texts.into_iter().map(|(name, _, _)| name).collect();
+    (report, read)
+}
+
+/// Leaves out the library copies `known` holds, and names its entries that a file the run read (or should have, by its
+/// path under a root) no longer has.
+fn apply_library_baseline(report: &mut Report, known: &BTreeSet<String>, covered: impl Fn(&str) -> bool) {
+    let prefix = format!("{} ", library_copies::RULE);
+    let found: BTreeSet<String> = report
+        .findings
+        .iter()
+        .filter_map(|finding| finding.key.strip_prefix(&prefix).map(str::to_string))
+        .collect();
+    report.library_retired = known
+        .iter()
+        .filter(|entry| !found.contains(*entry) && covered(entry))
+        .cloned()
+        .collect();
+    let before = report.findings.len();
+    report.findings.retain(|finding| {
+        finding
+            .key
+            .strip_prefix(&prefix)
+            .is_none_or(|entry| !known.contains(entry))
+    });
+    report.library_known = before - report.findings.len();
 }
 
 fn walk(dir: &Path, seen: &mut BTreeSet<PathBuf>, files: &mut Vec<PathBuf>) {

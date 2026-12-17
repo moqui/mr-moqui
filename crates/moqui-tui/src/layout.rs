@@ -591,6 +591,8 @@ pub struct LaidText {
     pub id: String,
     /// `h1` to `h6`, `pre`, `quote`, `li`, `rule`, `code`, or empty for plain text.
     pub style: String,
+    /// A color name the text is drawn in (`Node::Text`'s tone), or empty.
+    pub tone: String,
     pub lines: Vec<String>,
 }
 
@@ -1027,7 +1029,9 @@ fn place_one(node: &Node, ctx: &Ctx<'_>, width: u16) -> Vec<Piece> {
                 lines: form_lines(std::slice::from_ref(node), ctx, width),
             })]
         }
-        Node::Text { id, text, style } => vec![Piece::Text(text_piece(id, text, style, width, ctx.in_dialog))],
+        Node::Text { id, text, style, tone } => {
+            vec![Piece::Text(text_piece(id, text, style, tone, width, ctx.in_dialog))]
+        }
         Node::Markdown { id, text } => {
             let (blocks, links) = crate::markdown::blocks(text);
             let mut pieces = html_pieces(id, &blocks, width);
@@ -1050,6 +1054,7 @@ fn place_one(node: &Node, ctx: &Ctx<'_>, width: u16) -> Vec<Piece> {
                 Piece::Text(LaidText {
                     id: format!("{id}.value"),
                     style: "h3".to_string(),
+                    tone: String::new(),
                     lines: vec![value.clone()],
                 })
             } else {
@@ -1068,6 +1073,7 @@ fn place_one(node: &Node, ctx: &Ctx<'_>, width: u16) -> Vec<Piece> {
                 body.push(Piece::Text(LaidText {
                     id: format!("{id}.spark"),
                     style: "muted".to_string(),
+                    tone: String::new(),
                     lines: vec![crate::components::report::bars(spark, 24)],
                 }));
             }
@@ -1094,6 +1100,7 @@ fn place_one(node: &Node, ctx: &Ctx<'_>, width: u16) -> Vec<Piece> {
         Node::Image { id, alt, .. } => vec![Piece::Text(LaidText {
             id: id.clone(),
             style: "image".to_string(),
+            tone: String::new(),
             lines: vec![alt.clone()],
         })],
         Node::Component { id, name, props, .. } => {
@@ -1200,6 +1207,7 @@ fn place_subscreens(
             pieces.push(Piece::Text(LaidText {
                 id: id.to_string(),
                 style: "crumbs".to_string(),
+                tone: String::new(),
                 lines: vec![truncate_width(&trail.join(" ▸ "), usize::from(width))],
             }));
             pieces.extend(place_nodes(c, ctx, width));
@@ -1231,6 +1239,7 @@ fn references(id: &str, links: &[HtmlLink], width: u16) -> Vec<Piece> {
     let mut pieces = vec![Piece::Text(LaidText {
         id: format!("{id}#refs"),
         style: "h6".to_string(),
+        tone: String::new(),
         lines: vec!["References".to_string()],
     })];
     for (at, link) in links.iter().enumerate() {
@@ -1246,7 +1255,7 @@ fn references(id: &str, links: &[HtmlLink], width: u16) -> Vec<Piece> {
     pieces
 }
 
-fn text_piece(id: &str, text: &str, style: &str, width: u16, in_dialog: bool) -> LaidText {
+fn text_piece(id: &str, text: &str, style: &str, tone: &str, width: u16, in_dialog: bool) -> LaidText {
     let width = usize::from(width);
     let lines = if style == "pre" || style == "code" {
         if in_dialog {
@@ -1260,6 +1269,7 @@ fn text_piece(id: &str, text: &str, style: &str, width: u16, in_dialog: bool) ->
     LaidText {
         id: id.to_string(),
         style: style.to_string(),
+        tone: tone.to_string(),
         lines,
     }
 }
@@ -1296,6 +1306,7 @@ fn html_pieces(id: &str, blocks: &[HtmlBlock], width: u16) -> Vec<Piece> {
             Piece::Text(LaidText {
                 id: format!("{id}.{at}"),
                 style: block.kind.clone(),
+                tone: String::new(),
                 lines,
             })
         })
@@ -1731,8 +1742,8 @@ fn collect_form(
                 }
                 collect_form(c, ctx, width, label_width, lines, buttons);
             }
-            Node::Text { id, text, style } => {
-                lines.push(FormLine::Text(text_piece(id, text, style, width, ctx.in_dialog)));
+            Node::Text { id, text, style, tone } => {
+                lines.push(FormLine::Text(text_piece(id, text, style, tone, width, ctx.in_dialog)));
             }
             // a field's link is the field's value, under its label; another goes with the buttons
             Node::Link { label, .. } if !label.is_empty() => {

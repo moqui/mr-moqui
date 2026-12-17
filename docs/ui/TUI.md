@@ -465,6 +465,10 @@ A `status-bar` is a row of its stages and a link per transition the user may tak
 confirmation; the stages, the current status's text, the links and their confirmations take the bar's `labels` (an
 app's titles by status id, as a board's `column-labels` are) where it names the status, else its description.
 
+A `status-chip` is its text in bold, drawn in its color: a text node's `tone` (`positive`, `warning`, `negative`, `info`,
+`primary`) in that role of the theme, a grey one muted, a color the theme has no role for as plain text; in a list cell
+it is not bold. A terminal older than the `tone` draws the text plain.
+
 An `editor-type="md"` text area shows its Markdown source styled as it is typed: headings and links in the primary
 color, bold and italic, code in the info color, and the markers (`#`, `**`, backticks, a link's brackets and url, list
 bullets) muted. The source is the value, so nothing is converted and nothing is lost. F4 shows the preview and the

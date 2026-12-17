@@ -437,6 +437,29 @@ fn an_out_map_on_an_async_call_is_a_load_error() {
     generate(r#"<actions><service-call name="example.do#It" async="true"/></actions>"#).unwrap();
 }
 
+/// An optional call (Big-Reviews1 4.6) takes back its own errors in a transaction of its own, so it is refused with
+/// ignore-error, async, a multi call or another transaction, and failure-field without it.
+#[test]
+fn an_optional_call_with_what_it_replaces_is_a_load_error() {
+    for actions in [
+        r#"<actions><service-call name="example.do#It" optional="true" ignore-error="true"/></actions>"#,
+        r#"<actions><service-call name="example.do#It" optional="true" async="true"/></actions>"#,
+        r#"<actions><service-call name="example.do#It" optional="true" transaction="use-or-begin"/></actions>"#,
+        r#"<actions><service-call name="example.do#It" optional="true" multi="true"/></actions>"#,
+        r#"<actions><service-call name="example.do#It" optional="true" multi="parameter"/></actions>"#,
+        r#"<actions><if condition="true"><service-call name="example.do#It" failure-field="failure"/></if></actions>"#,
+    ] {
+        let err = generate(actions).unwrap_err();
+        assert!(err.to_string().contains("example.do#It"), "{actions}: {err}");
+    }
+    for actions in [
+        r#"<actions><service-call name="example.do#It" optional="true" failure-field="failure" out-map="out"/></actions>"#,
+        r#"<actions><service-call name="example.do#It" optional="true" transaction="force-cache"/></actions>"#,
+    ] {
+        generate(actions).unwrap();
+    }
+}
+
 #[test]
 fn entity_data_is_not_implemented() {
     let err = run_actions("<actions><entity-data/></actions>").unwrap_err();

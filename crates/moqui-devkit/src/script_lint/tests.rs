@@ -231,7 +231,15 @@ row(F + "Draft", {draftId: id, userId: u})
         .map(|finding| format!("{} {}:{}", finding.rule, finding.path, finding.line))
         .collect();
     lines.sort();
-    assert_eq!(lines, ["find-map-pk-drops addon/app/service/Use.js:5"]);
+    assert_eq!(
+        lines,
+        [
+            "find-map-pk-drops addon/app/service/Use.js:5",
+            // their `one` helpers are copies of the library's too
+            "script-lib-copy addon/app/service/Core.js:2",
+            "script-lib-copy addon/app/service/Lib.js:1"
+        ]
+    );
 }
 
 #[test]
@@ -287,8 +295,189 @@ throw new Error("PERMISSION_DENIED: W")
     assert_eq!(report.findings.len(), 1, "the unknown field stays");
 }
 
+/// Each library copy of a server script as `name library line`.
+fn copies(path: &str, text: &str, source: Source) -> Vec<String> {
+    let (findings, _) = lint_text(path, text, source, &model());
+    findings
+        .iter()
+        .filter(|finding| finding.rule == library_copies::RULE)
+        .map(|finding| {
+            let library = finding.detail.split("ScriptLib's ").nth(1).unwrap_or_default();
+            let library = library.split(':').next().unwrap_or_default();
+            format!("{} {library} {}", finding.key.rsplit(' ').next().unwrap(), finding.line)
+        })
+        .collect()
+}
+
+#[test]
+fn a_local_copy_of_a_library_function_is_found_by_its_name_and_shape() {
+    let text = r#"const blank = value => value == null || String(value).trim() === ""
+const text = (value) =>
+    String(value ?? "")
+        .trim()
+function find(entity, conditions) {
+    return ec.entity.find(entity).condition(conditions).disableAuthz()
+}
+const ms = value => (value == null ? null : Date.parse(String(value)))
+const nowMs = () => ms(ec.user.nowTimestamp)
+async function yes(value) { return value === true || value === "Y" }
+const map = (list, fn) => list.map(fn)
+const find2 = entity => ec.entity.find(entity)
+const page = 3
+const one = lib.one
+const {text: label} = lib
+const dec = value => Number(value)
+// const blank = value => value.trim()
+const quoted = "const json = value => JSON.parse(value)"
+function work(p) {
+    const json = value => JSON.parse(String(value))
+    return json(p.body)
+}
+const call = (name, parameters) => ec.service.sync().name(name).parameters(parameters).call()
+"#;
+    assert_eq!(
+        copies("addon/app/service/app/Thing.js", text, Source::Js),
+        [
+            "blank blank 1",
+            "text text 2",
+            "find find 5",
+            "ms toMillis 8",
+            "nowMs nowMillis 9",
+            "yes yes 10",
+            "json json 20"
+        ]
+    );
+    let (findings, _) = lint_text("addon/app/service/app/Thing.js", text, Source::Js, &model());
+    let find = findings
+        .iter()
+        .find(|finding| finding.detail.starts_with("find "))
+        .unwrap();
+    assert!(find.detail.contains("authorization off"), "{}", find.detail);
+}
+
+#[test]
+fn the_rule_reads_server_scripts_and_not_the_library_or_tests() {
+    let text = "const blank = value => value == null || String(value).trim() === \"\"\n";
+    let xml = "<services>\n  <service verb=\"get\" noun=\"Thing\"><actions><script><![CDATA[\nconst blank = value => value == null || String(value).trim() === ''\n]]></script></actions></service>\n</services>\n";
+    assert_eq!(
+        copies("addon/app/service/app/Thing.js", text, Source::Js),
+        ["blank blank 1"]
+    );
+    assert_eq!(
+        copies("addon/app/service/app/Things.xml", xml, Source::Xml),
+        ["blank blank 3"]
+    );
+    assert_eq!(
+        copies("addon/app/screen/app/Thing.xml", xml, Source::Xml),
+        ["blank blank 3"]
+    );
+    assert!(
+        copies("addon/app/screen/app/js/Thing.js", text, Source::Js).is_empty(),
+        "browser code"
+    );
+    assert!(
+        copies("addon/app/test/service/Thing.js", text, Source::Js).is_empty(),
+        "a test"
+    );
+    assert!(
+        copies("base/framework/service/org/moqui/ScriptLib.js", text, Source::Js).is_empty(),
+        "the library"
+    );
+    assert_eq!(
+        copies("test/app/service/Thing.js", text, Source::Js),
+        ["blank blank 1"],
+        "the test set's components"
+    );
+}
+
+/// The library's own definitions have the shapes the rule looks for, so a copy of any of them is found: every function
+/// it gives but `denied` (Refusals.js's, given on).
+#[test]
+fn each_function_of_the_library_has_the_shape_of_its_copies() {
+    let root =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../runtime/components/base/framework/service/org/moqui");
+    let text = std::fs::read_to_string(root.join("ScriptLib.js")).unwrap();
+    let found: BTreeSet<String> = copies("addon/app/service/Copy.js", &text, Source::Js)
+        .into_iter()
+        .map(|copy| copy.split(' ').next().unwrap().to_string())
+        .collect();
+    let exported = text.rsplit(";({").next().unwrap();
+    let given: BTreeSet<String> = exported
+        .split(|char: char| !char.is_ascii_alphanumeric())
+        .filter(|name| !name.is_empty() && *name != "denied")
+        .map(str::to_string)
+        .collect();
+    assert_eq!(found, given);
+}
+
+#[test]
+fn the_library_baseline_leaves_out_its_copies_and_names_those_gone() {
+    let text =
+        "const blank = value => value == null || String(value).trim() === \"\"\nconst yes = value => value === \"Y\"\n";
+    let (findings, _) = lint_text("addon/app/service/app/Thing.js", text, Source::Js, &model());
+    let mut report = Report {
+        findings,
+        ..Report::default()
+    };
+    let known: BTreeSet<String> = [
+        "addon/app/service/app/Thing.js blank",
+        "addon/app/service/app/Thing.js text",
+        "addon/app/service/app/Unread.js text",
+    ]
+    .into_iter()
+    .map(str::to_string)
+    .collect();
+    apply_library_baseline(&mut report, &known, |entry| entry.contains("Thing.js"));
+    assert_eq!(report.library_known, 1);
+    assert_eq!(report.library_retired, ["addon/app/service/app/Thing.js text"]);
+    assert_eq!(report.errors(), 1, "{}", report.render());
+    assert!(report
+        .render()
+        .contains("retired script-lib-copy addon/app/service/app/Thing.js text"));
+}
+
+#[test]
+fn the_library_baseline_is_sorted_with_no_repeated_entry() {
+    let lines: Vec<&str> = library_copies::BASELINE
+        .lines()
+        .filter(|line| !line.is_empty() && !line.starts_with('#'))
+        .collect();
+    assert!(lines.len() > 1000, "{} entries", lines.len());
+    assert!(lines.windows(2).all(|pair| pair[0] < pair[1]), "sorted, each once");
+    assert!(lines.iter().all(|line| line.split(' ').count() == 2), "<file> <name>");
+}
+
+/// Writes the library copies of the whole component tree as a baseline file, for a new rule's first entries; never to
+/// clear a failure (an entry is removed when its copy is, and a new copy is not added).
+#[test]
+#[ignore = "writes a library baseline: LIBRARY_BASELINE_OUT=<file> cargo test -p moqui-devkit --lib write_library_baseline -- --ignored"]
+fn write_library_baseline() {
+    let out = std::env::var("LIBRARY_BASELINE_OUT").expect("LIBRARY_BASELINE_OUT");
+    let components = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../runtime/components");
+    let roots: Vec<PathBuf> = std::fs::read_dir(&components)
+        .unwrap()
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| path.is_dir())
+        .collect();
+    let (report, _) = lint_files(&components, &roots, &model());
+    let prefix = format!("{} ", library_copies::RULE);
+    let entries: BTreeSet<&str> = report
+        .findings
+        .iter()
+        .filter_map(|finding| finding.key.strip_prefix(&prefix))
+        .collect();
+    let mut text = String::from(library_copies::HEADER);
+    for entry in entries {
+        text.push_str(entry);
+        text.push('\n');
+    }
+    std::fs::write(&out, text).unwrap();
+}
+
 /// The framework's components (`base` and `dev`) have no unmarked refusal and no dropped find map key (Big-Reviews1
-/// 2.5, 2.8): the rules are errors there, so the framework's own regression run holds them.
+/// 2.5, 2.8): the rules are errors there, so the framework's own regression run holds them. Their library copies are the
+/// baseline's, which names none that is gone (Big-Reviews1 5.2).
 #[test]
 fn the_framework_components_pass_the_script_rules() {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../runtime");
@@ -307,4 +496,6 @@ fn the_framework_components_pass_the_script_rules() {
     let report = lint_tree(&root.join("components"), &[base, dev], &model).unwrap();
     assert!(report.files > 1000, "{} files", report.files);
     assert_eq!(report.errors(), 0, "{}", report.render());
+    assert!(report.library_known > 100, "{}", report.render());
+    assert!(report.library_retired.is_empty(), "{}", report.render());
 }

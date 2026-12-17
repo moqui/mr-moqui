@@ -1089,8 +1089,11 @@
     <!-- system-home-dashboard: the dashboard the System home shows as its Activity strip, by its definition id, in place
         of the shipped system-home; empty for that one. It gets the period of the home and, as its instance variable,
         this server. -->
+    <!-- list-warn-rows: the rows a form-list may draw with no page keys ({list}Count, {list}PageMaxIndex) before the log
+        warns of it, once for each screen's form; 0 never warns. Not for csv, xlsx or pageNoLimit, which ask for every
+        row. -->
     <screen-facade boundary-comments="false" default-autocomplete-rows="20" default-paginate-rows="20"
-            check-interval-ms="" stream-threshold="65536" tx-cache="true" system-home-dashboard="">
+            check-interval-ms="" stream-threshold="65536" tx-cache="true" system-home-dashboard="" list-warn-rows="500">
         <!-- PDF, the html-print render through headless Chromium. chromium-path names the executable (below);
             page-limit is the pages that print (or preview) at once; timeout is the seconds one
             document may take; preview-max-size is the largest PDF, in bytes, that Files previews. -->

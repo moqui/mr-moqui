@@ -252,9 +252,56 @@ pub fn open_form_list(state: &RenderState, name: &str, streamed: bool) -> Result
     }
     let rows = form_rows(&form)?;
     let count = rows.len();
+    warn_unpaged_rows(state, &form, count);
     let mut lists = state.form_lists.borrow_mut();
     lists.push(Some(FormRows { rows, stream: None }));
     Ok((lists.len() - 1, Some(count)))
+}
+
+/// The rows a list may draw with no page keys before the log says so (`screen-facade@list-warn-rows`) when that is not
+/// a whole number.
+const LIST_WARN_ROWS: usize = 500;
+
+/// A list that draws more than `screen-facade@list-warn-rows` rows (0 is never) with no page keys
+/// (`{list}Count`, `{list}PageMaxIndex`) is logged as a warning, once for each screen's form in the process (Big-Reviews1
+/// 4.8, plans/big-reviews1/Framework.md A1-3): a list that grows with its table is slow to draw, and one its service cuts
+/// says so. Not for a csv or xlsx document, nor with `pageNoLimit`, which ask for every row; a streamed list is drawn
+/// from its cursor and not counted here.
+fn warn_unpaged_rows(state: &RenderState, form: &FormInstance, count: usize) {
+    if count == 0 || matches!(state.render_mode.as_str(), "csv" | "xlsx") {
+        return;
+    }
+    let setting = crate::context::conf_env::setting("screen-facade@list-warn-rows");
+    let limit = setting.parse::<usize>().unwrap_or(LIST_WARN_ROWS);
+    if limit == 0 || count <= limit {
+        return;
+    }
+    let text = |name: &str| script::context_value(name).map(|value| moqui_lib::object::to_plain_string(&value));
+    if text("pageNoLimit").as_deref() == Some("true") {
+        return;
+    }
+    let keyed = ["Count", "PageMaxIndex"].iter().any(|key| {
+        script::context_value(&format!("{}{key}", form.list_name)).is_some_and(|value| !matches!(value, Value::Null))
+    });
+    if keyed {
+        return;
+    }
+    static TOLD: std::sync::OnceLock<std::sync::Mutex<std::collections::HashSet<String>>> = std::sync::OnceLock::new();
+    let screen = active_def(state).location.clone();
+    let first = moqui_lib::sync::lock(TOLD.get_or_init(Default::default)).insert(format!("{screen}#{}", form.name));
+    if first {
+        tracing::warn!(
+            screen = %screen,
+            form = %form.name,
+            rows = count,
+            "form-list {} of {screen} drew {count} rows of {} with no page keys ({}Count, {}PageMaxIndex), over \
+             screen-facade@list-warn-rows {limit}: page the list in its service or find, or say where it is cut",
+            form.name,
+            form.list_name,
+            form.list_name,
+            form.list_name
+        );
+    }
 }
 
 /// The field a find parameter is for: its name without a find suffix (`note_op`, `note_not`, `note_ic`, `when_from` and

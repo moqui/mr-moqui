@@ -9,7 +9,7 @@ scripts are in [JS-Screen-Scripts](JS-Screen-Scripts.md); the declarations an ed
 
 Contents: [Bare names](#bare-names) · [Decimals](#decimals) · [Dates and times](#dates-and-times) ·
 [Converting and comparing](#converting-and-comparing) · [List helpers](#list-helpers) ·
-[Text helpers](#text-helpers) · [Helper objects](#helper-objects) · [MNode](#mnode) ·
+[Text helpers](#text-helpers) · [The script library](#the-script-library) · [Helper objects](#helper-objects) · [MNode](#mnode) ·
 [System, ResourceReference, EdiHandler, SftpClient](#system-resourcereference-edihandler-sftpclient) ·
 [Uploaded files and streams](#uploaded-files-and-streams) · [sri](#sri) ·
 [Differences from Moqui Java and Groovy](#differences-from-moqui-java-and-groovy)
@@ -260,6 +260,60 @@ orderMapList(members, ["-fromDate", "userGroupId"]);
 | `numberToWords(value, useAnd)` | A whole number in English words, the first letter capital: `numberToWords(21)` is `"Twenty one"`. Zero is `""`. `useAnd` puts `and` before the last part |
 | `numberToWordsWithDecimal(amount)` | The whole part in words, then the cents: `"Five and 00/100"` |
 | `elasticQueryAutoWildcard(query, allFieldPrefix)` | A `*` after each plain word so partial words match, and with `allFieldPrefix` true `*:` before it. `AND`, `OR`, `NOT` and words with query syntax are left alone. Null or blank is `"*"` |
+
+## The script library
+
+The helpers server scripts used to copy into each file (`blank`, `text`, `ms`, `find`, `enumText` and the rest) are one
+module, `component://framework/service/org/moqui/ScriptLib.js`, with one meaning for each name. They are not globals: a
+global named `text` would hide a service parameter of that name ([Bare names](#bare-names)). A script imports what it
+uses by destructuring, under its own name where that differs:
+
+```js
+const {blank, textOrNull: text, find, one} = ec.resource.script("component://framework/service/org/moqui/ScriptLib.js")
+```
+
+The line goes first in a service module, an inline `<script>`, or a screen's actions; in an inline script, take a name the
+service has as a parameter under an alias (`const {text: trimmed} = ...`). An `.html.fancy` template reads it with
+`<#assign lib = ec.resource.script("...")>`. Browser code (`.qvue`, webroot JavaScript) cannot. The module is inert, so
+it is made once for the run however many scripts import it ([JS-Service-Scripts, Script modules](JS-Service-Scripts.md#script-modules)).
+Keep `const L = text => ec.l10n.localize(text)` in each file: a table of `L("...")` labels is inert only with its own `L`.
+
+| Function | |
+|---|---|
+| `blank(v)` | Null, undefined, or only white space |
+| `text(v)` | Trimmed text, `""` for null: safe to join, compare and measure |
+| `textOrNull(v)` | Trimmed text, null when blank: for a field to write or a parameter to leave out |
+| `dec(v)` | A decimal, 0 for null and `""`; other text that is not a number throws. Not for checking input |
+| `yes(v)` | `true`, `"true"` or `"Y"`, and nothing else (not `basicConvert`'s rule, where `1` and `"y"` are true) |
+| `likeText(v)` | A `like` pattern that finds the text anywhere, its `\`, `%` and `_` escaped. A new search uses the `contains` operator ([JS-Core-API, Conditions](JS-Core-API.md#conditions)) |
+| `unique(list)` | The distinct values in their first order, without null and `""` |
+| `quantityText(v)` | `#,##0.###` in the session's locale; `""` for null and `""` |
+| `bytesText(v)` | `B`, `KiB`, `MiB`, `GiB`, `TiB`, one decimal under 10; `""` for blank and what is not a size |
+| `json(text, fallback)` | Parsed JSON, or the fallback (null) for empty or unreadable text, which it logs |
+| `toMillis(v)` | Epoch milliseconds as a number from epoch text, a number or a `Date`, other text through `ec.user.timestampMillis` (no offset: the session's zone); null for null, `""` and what is not a time |
+| `nowMillis()` | `ec.user.nowTimestamp` as milliseconds: the effective time when one is set. Never `Date.now()` |
+| `dayKey(v)` | A time's day, `yyyy-MM-dd` in the session's zone, to compare and key; `""` for none |
+| `dayText(v)` | A time's day to read, `d MMM yyyy` in the session's zone; `""` for none. Timestamps only |
+| `calendarDateText(v)` | A `date` field's own day (midnight UTC), `yyyy-MM-dd`, in any session zone; `""` for null; not a time throws |
+| `dayNumber(day)` | The day count since 1970-01-01 of a `yyyy-MM-dd`; null for anything else |
+| `active(row, date)` | Whether a dated row is in effect at a time (now for none): `[fromDate, thruDate)`. A date given that is not a time throws, so it never counts as in effect |
+| `rowInEffect(rows, date, rank)` | The row in effect with the highest rank, then the latest start; null for none |
+| `find(entity, map)`, `one(entity, map)`, `rows(entity, map)` | A find with artifact authorization off, its row, its rows |
+| `oneWith(entity, key, match)` | The row of a whole primary key when it also has `match`'s values (a missing value matches none) |
+| `rowsIn(entity, field, values, map)` | The rows whose field is one of the values; none for none |
+| `map(row)`, `pick(row, fields)` | A row as a plain map; the fields it has |
+| `enumText(id)`, `statusText(id)` | The `Enumeration` or `StatusItem` description (cached and localized by the entity), else the id; `""` for none. An app's own status words stay its own (`StatusLabels.js`) |
+| `page(query, p, field, count, options)`, `pageList(list, p, field, options)` | One page with a form-list's page fields; `pageSize` 1 to 100, `options.pageSize` when the request gives none (else 20) |
+| `refusal(code, reason, extra)` | A refusal as an answer: `{applied: false, reasonCode, reason, ...extra}`. Not Refusals.js's `refused`, an error to throw |
+| `denied(text)` | Refusals.js's: **returns** an error, which the caller throws (`throw denied("PERMISSION_DENIED: ...")`), a 403. Mantle's `EntityLib.denied(reason, message)` throws by itself: a call written for one does nothing, or the wrong thing, with the other |
+| `reasonCode(error)`, `check(test)` | A refusal's code (`error.reason`, else the `CODE:` of its text); whether a check passes, `{allowed, reasonCode}` |
+| `call(name, parameters)`, `probe(name, parameters)`, `errorsError()` | A service called with authorization off, its errors thrown; the same in its own transaction and error frame, for an expected failure; the errors left as an error to throw |
+
+**The reads and calls turn authorization off**: the script checks its own permission first. A read or call that must
+keep authorization on calls `ec.entity.find` or `ec.service` itself, in a function of another name. `moqui lint --scripts` refuses a new local copy of one of these
+functions ([JS-Types-Tooling](JS-Types-Tooling.md), `script-lib-copy`); the copies there were are being replaced where
+they are proved to answer the same (`plans/big-reviews1/scan/libeq.mjs`). Mantle's `EntityLib.js` keeps its own (`money`, `amount`,
+`dateText`, `partyName`, the posting operations) beside the ones it shares.
 
 ## Helper objects
 
