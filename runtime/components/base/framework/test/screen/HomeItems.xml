@@ -4,7 +4,7 @@
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Items">
     <widgets>
-        <form-list name="ItemList" list="itemList" skip-form="true">
+        <form-list name="ItemList" list="itemList" skip-form="true" header-dialog="false">
             <entity-find entity-name="moqui.test.TestEntity" list="itemList"><search-form-inputs/></entity-find>
             <field name="testId"><header-field><text-find/></header-field><default-field><display/></default-field></field>
             <field name="testMedium"><header-field><text-find/></header-field><default-field><display/></default-field></field>

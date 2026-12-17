@@ -118,7 +118,7 @@
                     <box-body-nopad>
                         <section name="RecipientOutcomesSection" condition="deliveries.length">
                             <widgets>
-                                <form-list name="RecipientOutcomes" list="deliveries" paginate="false">
+                                <form-list name="RecipientOutcomes" list="deliveries" paginate="false" skip-form="false">
                                     <row-selection id-field="deliveryId" parameter="deliveryIds" list-mode="true" condition="canRetry &amp;&amp; failedCount &gt; 0">
                                         <action>
                                             <dialog button-text="Retry" title="Retry the selected failed deliveries"/>

@@ -60,7 +60,7 @@ along with this software (see the LICENSE.md file). If not, see
 
         <container-split id="CountrySplit" side-width="320" min-main="480" select-parameter="geoId" back-text="Countries">
             <split-side>
-                <form-list name="CountryList" list="countryList" skip-form="true" paginate="false">
+                <form-list name="CountryList" list="countryList" skip-form="true" paginate="false" header-dialog="false">
                     <field name="geoName">
                         <header-field title="Country" show-order-by="true"><text-find size="12" default-operator="begins"/></header-field>
                         <default-field><link url="." text="${geoName}" style="${geoId == shownGeoId ? 'text-weight-bold' : ''}" parameter-map="countryFindParameters">

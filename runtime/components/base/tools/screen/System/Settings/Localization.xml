@@ -332,7 +332,7 @@ along with this software (see the LICENSE.md file). If not, see
                                 <field name="submitButton"><default-field title="Create"><submit/></default-field></field>
                             </form-single>
                         </container-dialog>
-                        <form-list name="UpdateLocalizedMessages" list="localizedMessageList" transition="updateLocalizedMessage" multi="true">
+                        <form-list name="UpdateLocalizedMessages" list="localizedMessageList" transition="updateLocalizedMessage" multi="true" header-dialog="false">
                             <field name="rows"><header-field><hidden/></header-field></field>
                             <field name="kind"><header-field><hidden/></header-field></field>
                             <field name="original">
@@ -374,7 +374,7 @@ along with this software (see the LICENSE.md file). If not, see
                                 <field name="submitButton"><default-field title="Create"><submit/></default-field></field>
                             </form-single>
                         </container-dialog>
-                        <form-list name="UpdateLocalizedEntityFields" list="localizedEntityFieldList" transition="updateLocalizedEntityField" multi="true">
+                        <form-list name="UpdateLocalizedEntityFields" list="localizedEntityFieldList" transition="updateLocalizedEntityField" multi="true" header-dialog="false">
                             <field name="rows"><header-field><hidden/></header-field></field>
                             <field name="kind"><header-field><hidden/></header-field></field>
                             <field name="entityName">

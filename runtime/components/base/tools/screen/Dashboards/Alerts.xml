@@ -93,7 +93,7 @@
                     text="${found.operational ? 'No alert rule yet. Create one to evaluate a query and track its state, or copy a template.' : 'You have no alert yet. Copy a template, or start one from a panel\'s menu on a dashboard.'}"/>
             <section name="AlertRulesSection" condition="alertList.length">
                 <widgets>
-                    <form-list name="AlertRules" list="alertList" paginate="false">
+                    <form-list name="AlertRules" list="alertList" paginate="false" skip-form="false">
                         <row-selection id-field="definitionId" parameter="definitionIds" list-mode="true">
                             <action>
                                 <dialog button-text="Pause" title="Pause the selected alerts"/>

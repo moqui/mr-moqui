@@ -294,7 +294,7 @@ along with this software (see the LICENSE.md file). If not, see
 
         <!-- 4. list -->
         <container-box><box-header title="List (4.4): header find, sort, paging, row selection, row actions"/><box-body-nopad>
-            <form-list name="EnumList" list="enumList" skip-form="true" paginate="true" show-page-size="true" select-columns="true">
+            <form-list name="EnumList" list="enumList" skip-form="true" paginate="true" show-page-size="true" select-columns="true" header-dialog="false">
                 <entity-find entity-name="moqui.basic.Enumeration" list="enumList">
                     <search-form-inputs default-order-by="enumTypeId,sequenceNum,enumId"/>
                 </entity-find>

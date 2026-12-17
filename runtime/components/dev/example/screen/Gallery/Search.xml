@@ -61,7 +61,7 @@ along with this software (see the LICENSE.md file). If not, see
                         </entity-options></drop-down>
                     </default-field></field>
                     <field name="stateProvinceGeoId"><default-field title="State">
-                        <drop-down><dynamic-options transition="getGeoCountryStates" value-field="geoId">
+                        <drop-down><dynamic-options transition="getGeoCountryStates" value-field="geoId" server-search="false">
                             <depends-on field="countryGeoId"/></dynamic-options></drop-down>
                     </default-field></field>
                     <field name="submitButton"><default-field title="Add"><submit/></default-field></field>

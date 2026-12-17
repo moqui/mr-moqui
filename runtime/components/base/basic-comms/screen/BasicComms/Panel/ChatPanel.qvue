@@ -49,7 +49,7 @@ along with this software (see the LICENSE.md file). If not, see
                     data-filter="phone" @click="phoneOnly = true">{{t('Phone')}}</q-chip>
         </div>
         <div v-if="newOpen && !home" class="q-pb-sm">
-            <m-drop-down v-model="newUserIds" name="panelDirectUserIds" multiple server-search :options-url="url('searchUsers')" :options-parameters="pickParameters" :options-extra="contactOptions" :label="toLabel"></m-drop-down>
+            <m-drop-down v-model="newUserIds" name="panelDirectUserIds" multiple server-search :server-min-length="1" :options-url="url('searchUsers')" :options-parameters="pickParameters" :options-extra="contactOptions" :label="toLabel"></m-drop-down>
             <m-text-line v-if="pickKind === 'group'" v-model="newName" name="panelRoomName" :label="t('Name (optional): makes a room')" class="q-mt-xs"></m-text-line>
             <m-drop-down v-if="(pickKind === 'number' || pickKind === 'numbers') && numbers.length > 1" v-model="fromNumber" name="panelFromNumber" :options="numbers" :label="t('From')" class="q-mt-xs"></m-drop-down>
             <div v-if="pickKind === 'mixed'" class="text-caption text-negative q-mt-xs">{{pickHint}}</div>
@@ -130,7 +130,7 @@ along with this software (see the LICENSE.md file). If not, see
                     <div class="text-h6 q-ml-sm col">{{t('New conversation')}}</div>
                 </div>
                 <div class="q-px-md">
-                    <m-drop-down v-model="newUserIds" name="panelDirectUserIds" multiple server-search :options-url="url('searchUsers')" :options-parameters="pickParameters" :options-extra="contactOptions" :label="toLabel"></m-drop-down>
+                    <m-drop-down v-model="newUserIds" name="panelDirectUserIds" multiple server-search :server-min-length="1" :options-url="url('searchUsers')" :options-parameters="pickParameters" :options-extra="contactOptions" :label="toLabel"></m-drop-down>
                     <m-text-line v-if="pickKind === 'group'" v-model="newName" name="panelRoomName" :label="t('Name (optional): makes a room')" class="q-mt-sm"></m-text-line>
                     <m-drop-down v-if="(pickKind === 'number' || pickKind === 'numbers') && numbers.length > 1" v-model="fromNumber" name="panelFromNumber" :options="numbers" :label="t('From')" class="q-mt-sm"></m-drop-down>
                     <div class="text-caption q-mt-sm m-chat-new-hint" :class="pickKind === 'mixed' ? 'text-negative' : 'm-muted'">{{pickHint}}</div>

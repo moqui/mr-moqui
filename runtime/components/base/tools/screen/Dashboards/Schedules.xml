@@ -129,7 +129,7 @@
                     text="${view == 'shared' ? 'You own no schedule that delivers to other people.' : 'You have no schedule yet. Start one with New schedule.'}"/>
             <section name="ScreenScheduledListSection" condition="scheduleList.length">
                 <widgets>
-                    <form-list name="ScreenScheduledList" list="scheduleList" paginate="false">
+                    <form-list name="ScreenScheduledList" list="scheduleList" paginate="false" skip-form="false">
                         <row-selection id-field="screenScheduledId" parameter="screenScheduledIds" list-mode="true">
                             <action>
                                 <dialog button-text="Pause" title="Pause the selected schedules"/>

@@ -766,7 +766,7 @@ along with this software (see the LICENSE.md file). If not, see
                     <div class="col-12 col-sm-6"><m-drop-down v-model="formProps.fields.postingEnumId" name="postingEnumId" :options="postingOptions" :label="t('Who may post')"></m-drop-down></div>
                     <div class="col-12 col-sm-6"><m-drop-down v-model="formProps.fields.defaultDeliveryEnumId" name="defaultDeliveryEnumId" :options="deliveryOptions" :label="t('Posts go to')"></m-drop-down></div>
                 </div>
-                <m-drop-down v-model="formProps.fields.memberPartyIds" name="memberPartyIds" multiple server-search :options-url="url('searchUsers')" :label="t('Members')" class="q-mt-xs"></m-drop-down>
+                <m-drop-down v-model="formProps.fields.memberPartyIds" name="memberPartyIds" multiple server-search :server-min-length="1" :options-url="url('searchUsers')" :label="t('Members')" class="q-mt-xs"></m-drop-down>
                 <div class="row q-mt-md"><q-btn type="submit" unelevated no-caps color="primary" :label="t('Create mailbox')"></q-btn></div>
             </m-form>
         </inbox-done>
@@ -811,7 +811,7 @@ along with this software (see the LICENSE.md file). If not, see
                     </q-item>
                 </q-list>
                 <div v-if="mailbox.canModerate && !mailbox.isArchived" class="row items-end q-gutter-sm q-mt-sm">
-                    <div class="col"><m-drop-down v-model="mailboxDialog.addPartyId" name="addMember" server-search :options-url="url('searchUsers')" :label="t('Add a member')"></m-drop-down></div>
+                    <div class="col"><m-drop-down v-model="mailboxDialog.addPartyId" name="addMember" server-search :server-min-length="1" :options-url="url('searchUsers')" :label="t('Add a member')"></m-drop-down></div>
                     <q-btn dense unelevated no-caps class="m-btn-tonal" :label="t('Add')" :disable="!mailboxDialog.addPartyId" @click="mailboxAddMember"></q-btn>
                 </div>
             </div>

@@ -32,7 +32,7 @@ along with this software (see the LICENSE.md file). If not, see
             <field name="submitButton"><default-field title="Select"><submit/></default-field></field>
             <field-layout><field-row-big><field-ref name="aen"/><field-ref name="submitButton"/></field-row-big></field-layout>
         </form-single>
-        <form-list name="EntityList" list="masterEntityList">
+        <form-list name="EntityList" list="masterEntityList" skip-form="false">
             <!-- the pretty name is looked up for each row on the server, so a server-static template reads it from the row -->
             <row-actions><set field="entityPrettyName" from="ec.entity.getEntityDefinition(entityName).getPrettyName(null, null)"/></row-actions>
             <field name="package">

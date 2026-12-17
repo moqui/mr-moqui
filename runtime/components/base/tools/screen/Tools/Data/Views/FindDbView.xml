@@ -39,7 +39,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <field-ref name="cache"/><field-ref name="isDataView"/><field-ref name="submitButton"/>
             </field-row-big></field-layout>
         </form-single>
-        <form-list name="ListDbViewEntities" list="dbViewEntityList">
+        <form-list name="ListDbViewEntities" list="dbViewEntityList" skip-form="false">
             <field name="dbViewEntityName">
                 <header-field title="Entity" show-order-by="true"/>
                 <default-field><display also-hidden="false"/></default-field>

@@ -7,7 +7,7 @@
         <if condition="ec.user.getPreference('HOME_SPEC_REFUSE') == 'Y'"><return error="true" message="Not this list"/></if>
     </always-actions>
     <widgets>
-        <form-list name="GuardedList" list="guardedList" skip-form="true">
+        <form-list name="GuardedList" list="guardedList" skip-form="true" header-dialog="false">
             <entity-find entity-name="moqui.test.TestEntity" list="guardedList"><search-form-inputs/></entity-find>
             <field name="testId"><header-field><text-find/></header-field><default-field><display/></default-field></field>
             <field name="testMedium"><header-field><text-find/></header-field><default-field><display/></default-field></field>
