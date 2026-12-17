@@ -778,8 +778,7 @@ fn mermaid_of(target: &ScreenTarget, parameters: &Json) -> Option<(String, Strin
     (!source.is_empty()).then_some((name, source))
 }
 
-/// Go on with a call whose Mermaid source the user's page was asked to turn into shapes: with them, or with the source as it
-/// is when none came, which its tool says what to do about.
+/// Go on with a call whose Mermaid source the user's page was asked to turn into shapes: with them, or say why none came.
 pub(super) fn with_shapes(
     ctx: &mut TurnContext<'_>,
     entry: &Entry,
@@ -787,11 +786,50 @@ pub(super) fn with_shapes(
     parameters: &Json,
     input: &ToolInput,
 ) -> ToolOutcome {
-    let found = waits::Ended::of(input).map_or(Json::Null, |ended| ended.found);
-    let shapes = Some(&found["shapes"]).filter(|shapes| shapes.is_array());
-    match begin(ctx, entry, target, parameters, shapes) {
+    let ended = waits::Ended::of(input);
+    let shapes = match ended.as_ref().map_or(Err("no answer came from it".to_string()), shapes_of) {
+        Ok(shapes) => shapes,
+        Err(why) => {
+            return ToolError::new(
+                "mermaid",
+                format!(
+                    "Nothing was drawn and the user was not asked: their page did not turn the Mermaid into shapes: {why}. Put \
+                     the source right, or call {} without it, as its other parameters say.",
+                    entry.name
+                ),
+            )
+            .outcome()
+        }
+    };
+    match begin(ctx, entry, target, parameters, Some(shapes)) {
         Ok(outcome) => outcome,
         Err(error) => error.outcome(),
+    }
+}
+
+/// The shapes that the user's page answered, or why there are none.
+fn shapes_of(ended: &waits::Ended) -> Result<&Json, String> {
+    match ended.why {
+        waits::Why::Over => {}
+        waits::Why::Message => return Err("the user wrote first, so read that before you go on".to_string()),
+        waits::Why::Time | waits::Why::Lost => {
+            return Err(format!(
+                "it did not answer in {} seconds (its tab is closed, out of sight or of an older version)",
+                waits::PAGE_WAIT.as_secs()
+            ))
+        }
+    }
+    let found = &ended.found;
+    let detail = found["detail"].as_str().unwrap_or_default();
+    match (&found["shapes"], found["problem"].as_str()) {
+        (shapes @ Json::Array(_), None) => Ok(shapes),
+        (_, Some("mermaid")) => Err(format!(
+            "the source does not read as a diagram it can draw ({})",
+            crate::prompt::untrusted("page", detail)
+        )),
+        (_, Some("changed" | "elsewhere")) => Err("the user went on to another page or tab meanwhile".to_string()),
+        (Json::String(_), None) => Err("the diagram is too large, so draw a part of it".to_string()),
+        _ => Err("it could not".to_string()),
     }
 }
 

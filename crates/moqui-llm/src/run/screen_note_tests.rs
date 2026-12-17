@@ -425,8 +425,8 @@ fn a_drawers_message_carries_its_page_also_when_it_is_sent_again_or_queued() {
     );
 }
 
-/// A screen's tool that takes Mermaid has the user's tab turn it into shapes before it runs, and has the text alone when
-/// none answers.
+/// A screen's tool that takes Mermaid has the user's tab turn it into shapes before it runs. When none come the agent is told
+/// why and nothing runs; a client with no tab that answers has the tool say what else it takes.
 #[test]
 fn mermaid_is_turned_into_shapes_by_the_tab_before_the_tool_runs() {
     let boards = boards("note-mermaid");
@@ -472,15 +472,16 @@ fn mermaid_is_turned_into_shapes_by_the_tab_before_the_tool_runs() {
         (&asked["action"], &asked["source"]),
         (&json!("mermaid"), &json!("graph LR; A-->B"))
     );
-    let body = json!({"runId": run_id, "requestId": asked["requestId"], "clientId": asked["clientId"],
-        "contextVersion": asked["contextVersion"],
-        "answer": {"ok": true, "path": "/qapps/Flow", "shapes": [{"type": "rectangle"}, {"type": "arrow"}]}});
-    {
+    let answer = |run_id: &str, asked: &Json, answer: Json| {
+        let body = json!({"runId": run_id, "requestId": asked["requestId"], "clientId": asked["clientId"],
+            "contextVersion": asked["contextVersion"], "answer": answer});
         let ctx = bed.factory.new_context();
         let _entered = ctx.enter();
         moqui_core::user::internal_login_user(USER).unwrap();
         assist::call("page", &Params::of_json(&body)).unwrap();
-    }
+    };
+    let shapes = json!({"ok": true, "path": "/qapps/Flow", "shapes": [{"type": "rectangle"}, {"type": "arrow"}]});
+    answer(&run_id, &asked, shapes);
     wait_for(&bed.factory, &run_id, WAIT).unwrap();
     let last = |run_id: &str| {
         let deadline = Instant::now() + WAIT;
@@ -491,10 +492,30 @@ fn mermaid_is_turned_into_shapes_by_the_tab_before_the_tool_runs() {
     };
     let told = last(&run_id);
     assert!(told.contains("graph LR; A-->B: 2"), "{told}");
+    for (what, why) in [
+        (
+            json!({"ok": false, "problem": "mermaid", "detail": "Parse error on line 2"}),
+            "Parse error on line 2",
+        ),
+        (
+            json!({"ok": true, "path": "/qapps/Flow", "shapes": ["x".repeat(500_001)]}),
+            "too large",
+        ),
+    ] {
+        let failed = draw(vec![caps::PAGE.to_string()]);
+        let asked = stored(bed, &failed)
+            .into_iter()
+            .find(|event| event.event_type == "page.request")
+            .unwrap()
+            .payload;
+        answer(&failed, &asked, what);
+        let told = last(&failed);
+        assert!(told.contains("Nothing was drawn") && told.contains(why), "{told}");
+    }
     // a tab that does not answer, and a client that has none
     let silent = draw(vec![caps::PAGE.to_string()]);
     let told = last(&silent);
-    assert!(told.contains("no page for graph LR; A-->B"), "{told}");
+    assert!(told.contains("did not answer in"), "{told}");
     let none = draw(Vec::new());
     assert!(!stored(bed, &none)
         .iter()

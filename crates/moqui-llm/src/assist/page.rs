@@ -31,9 +31,9 @@ use crate::tools::page::{Asked, MAX_CHARS};
 use crate::tools::{caps, PauseKind};
 
 /// What a tab says it could not do ([`crate::tools::page`] has the words the model reads).
-const PROBLEMS: [&str; 19] = [
+const PROBLEMS: [&str; 20] = [
     "gone", "hidden", "closed", "off", "path", "loading", "unsaved", "busy", "failed", "write", "unknown", "link",
-    "leave", "secret", "disabled", "kind", "choice", "withheld", "refused",
+    "leave", "secret", "disabled", "kind", "choice", "withheld", "refused", "mermaid",
 ];
 /// The forms with unsaved changes that are named, and the longest name.
 const MAX_FORMS: usize = 10;
@@ -188,7 +188,9 @@ fn found_of(answer: &Json, redact_keys: &[String]) -> Result<Json, DrawerError> 
         "elements": answer.get("elements").and_then(Json::as_u64).map_or(Json::Null, |count| json!(count)),
         "parts": parts,
         "view": crate::tools::page_picture::view_of(answer, redact_keys),
-        "shapes": answer.get("shapes").filter(|shapes| shapes.is_array() && shapes.to_string().len() <= MAX_SHAPES),
+        "shapes": answer.get("shapes").filter(|shapes| shapes.is_array()).map(|shapes| {
+            if shapes.to_string().len() <= MAX_SHAPES { shapes.clone() } else { json!("too large") }
+        }),
         "image": answer.get("image").and_then(Json::as_str).map(|name| plain(name, 60)),
     }))
 }
