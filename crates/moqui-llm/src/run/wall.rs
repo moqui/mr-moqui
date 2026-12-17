@@ -155,7 +155,7 @@ impl Place {
 /// # Errors
 ///
 /// Returns an error when the row cannot be read.
-pub(super) fn kept_to(facade: &EntityFacade, conversation_id: &str) -> Result<Option<String>, Error> {
+pub(crate) fn kept_to(facade: &EntityFacade, conversation_id: &str) -> Result<Option<String>, Error> {
     let row = facade
         .find(super::CONVERSATION)?
         .eq("conversationId", Value::string(conversation_id))
@@ -164,12 +164,33 @@ pub(super) fn kept_to(facade: &EntityFacade, conversation_id: &str) -> Result<Op
     Ok(row.and_then(|row| crate::text_of(&row, "sentToEndpoint")))
 }
 
+/// Whether a new run of the agent `agent_id` in the conversation could not go on with it: it keeps to an endpoint
+/// ([`kept_to`]) and the agent's model is at another elsewhere by now. Not so when no model can be told, which the run says.
+///
+/// # Errors
+///
+/// Returns an error when the rows cannot be read.
+pub(crate) fn has_left(
+    factory: &ExecutionContextFactory,
+    facade: &EntityFacade,
+    conversation_id: &str,
+    agent_id: &str,
+) -> Result<bool, Error> {
+    let (Some(kept), Some(agent)) = (kept_to(facade, conversation_id)?, AgentDef::load(facade, agent_id)?) else {
+        return Ok(false);
+    };
+    let registry = crate::facade(factory).registry(facade);
+    let local_only = model::conversation_keeps_local(&registry, facade, conversation_id)?;
+    let target = model::of_agent_held(&registry, &agent, None, local_only);
+    Ok(target.is_ok_and(|target| !may_read(Some(&kept), &target)))
+}
+
 /// The conversation has an answer that its user sent to `endpoint`, from here on.
 ///
 /// # Errors
 ///
 /// Returns an error when the row cannot be written.
-pub(super) fn keep_to(facade: &EntityFacade, conversation_id: &str, endpoint: &str) -> Result<(), Error> {
+pub(crate) fn keep_to(facade: &EntityFacade, conversation_id: &str, endpoint: &str) -> Result<(), Error> {
     facade
         .find(super::CONVERSATION)?
         .eq("conversationId", Value::string(conversation_id))
@@ -180,7 +201,7 @@ pub(super) fn keep_to(facade: &EntityFacade, conversation_id: &str, endpoint: &s
 
 /// Whether a call to `target` may have the history of a conversation that is `kept` to an endpoint ([`kept_to`]): that one
 /// and local ones may, so a model bound later, a tier picked or a fallback takes no answer elsewhere.
-pub(super) fn may_read(kept: Option<&str>, target: &Target) -> bool {
+pub(crate) fn may_read(kept: Option<&str>, target: &Target) -> bool {
     target.endpoint.local || kept.is_none_or(|kept| kept == Place::of(target).endpoint)
 }
 

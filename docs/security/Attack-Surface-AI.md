@@ -349,7 +349,7 @@ What such a worker read may be in its answer, its errors, the titles of its tool
 it out. None of them reaches the manager's model but by the user's decision on the task (`tasks::decide`, with a `Decider` as an
 approval's: no agent, program or key), for exactly the result they were shown and the endpoint and model they were shown it would go
 to (`Place` in `run/wall.rs`, checked as they decide and again as the manager's step reads it; another by then asks them again). What
-nobody sees in it (`moqui_lib::string::visible_text`) is taken out before it is shown, so it cannot carry words past them. The
+nobody sees in it (`moqui_lib::visible::visible_text`; letters of other scripts that look alike are drawn, and stay) is taken out before it is shown, so it cannot carry words past them. The
 conversation that has a sent answer keeps to that endpoint and to local ones, for its steps, summaries and fallbacks
 (`AgentConversation.sentToEndpoint`, `wall::may_read`). Not held by that: what the manager writes itself after reading it, into a
 tool's arguments (which the model that judges for Auto-approve reads), a record or another worker's task, and the user's other agents, which may read the conversation

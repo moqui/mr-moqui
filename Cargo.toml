@@ -253,7 +253,8 @@ aws-lc-rs = "=1.19.0"
 sha2 = "0.11"
 # Substring search of multipart bodies (crates/moqui-core/src/web/multipart.rs). Already in the graph.
 memchr = "2.8"
-# NFC of a CalcGrid sheet name before it is compared with a data sheet's (crates/moqui-calc/src/upload.rs). Already in
+# NFC of a CalcGrid sheet name before it is compared with a data sheet's (crates/moqui-calc/src/upload.rs), and of a
+# text a person reads before it is sent on (crates/moqui-lib/src/visible.rs). Already in
 # the graph, through gix.
 unicode-normalization = "0.1.26"
 sha1 = { version = "0.11", features = ["oid"] }

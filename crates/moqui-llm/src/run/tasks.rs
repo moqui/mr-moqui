@@ -750,7 +750,7 @@ pub(super) fn ended(
 /// `text` as its user reads it and as it is sent on, the same in every character: without what nobody sees, which is
 /// counted, and without the marks of the runtime's own wrappers.
 fn seen(text: &str) -> (String, usize) {
-    let (text, hidden) = moqui_lib::string::visible_text(text);
+    let (text, hidden) = moqui_lib::visible::visible_text(text);
     (crate::prompt::elide_markers(&text), hidden)
 }
 

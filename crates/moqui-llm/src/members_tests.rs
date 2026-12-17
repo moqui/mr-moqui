@@ -884,6 +884,30 @@ fn an_agent_that_waits_for_its_worker_says_so_in_the_room() {
     }
     let all = format!("{:?}", agent_messages(&bed.facade, &room));
     assert!(!all.contains(SECRET), "{all}");
+
+    // its conversation keeps to a provider that the agent is not at any more: the next message starts a new one, which
+    // goes on as any does, and the room reads why, once
+    let before = manager().conversation_id;
+    run::wall::keep_to(&bed.facade, &before, "elsewhere 0").unwrap();
+    let mut seen = vec![before];
+    for at in 0..2 {
+        fake::clear(&bed.endpoint);
+        fake::script(&bed.endpoint, vec![fake::Reply::text(&format!("Again {at}."))]);
+        let said = [
+            ("chatRoomId", text(&room)),
+            ("body", text("<p>and now?</p>")),
+            ("threadRootEventSeq", Value::I64(root)),
+        ];
+        call("org.moqui.chat.ChatServices.send#Message", &said);
+        drain(&bed);
+        until("it answers", &|| of_kind("reply").len() == 4 + at);
+        let last = of_kind("reply").pop().unwrap().1;
+        assert!(last["body"].to_string().contains(&format!("Again {at}.")), "{last}");
+        seen.push(last["assist"]["conversationId"].as_str().unwrap().to_string());
+    }
+    assert!(seen[0] != seen[1] && seen[1] == seen[2], "{seen:?}");
+    let all = format!("{:?}", agent_messages(&bed.facade, &room));
+    assert_eq!(all.matches("I started a new conversation").count(), 1, "{all}");
 }
 
 /// A form question of a chat agent (plans/archive/LLM-A2A-Assist2.md AS11): its card carries the fields, so the person who

@@ -2830,12 +2830,15 @@ surface but MCP; a worker's run has none of them.
   terminal, by a card in the chat room that opens Assist ([Chat agent members](#chat-agent-members)), and on the task over A2A, by its
   link. With nobody to ask (a job, a chat run of no room) the manager is told that it is done, and no more.
   - *What is shown is what is sent*, character for character. Characters that nobody sees or that turn the direction of the text
-    (Unicode tags, zero width spaces, overrides) are taken out as the worker ends, and the card says how many; joiners and
-    variation selectors that a script or an emoji needs stay (`moqui_lib::string::visible_text`). The user's own text goes through the same.
+    (Unicode tags, zero width spaces, variation selectors, overrides) are taken out as the worker ends, and the card says how many. One
+    stays only where it changes what is drawn (a joiner of an emoji sequence or between letters that would join), and what can be
+    written in two ways that look the same is written in one: spaces, tabs, white space at a line's end, composed letters
+    (`moqui_lib::visible::visible_text`). The user's own text goes through the same.
   - *Where it goes.* The decision is for the endpoint, with its address, and the model on the card. When the manager goes
     to another by the time it reads the answer (a new binding, a fallback), nothing is sent and the user is asked again with the new
     names. Sent, the answer is in the conversation's history, so the conversation keeps to that endpoint and local models
-    (`AgentConversation.sentToEndpoint`): a fallback elsewhere is passed over, and a turn on another provider's model fails and says why.
+    (`AgentConversation.sentToEndpoint`): a fallback elsewhere is passed over, and a turn on another provider's model fails and says why. A chat room has no way to start another conversation, so there the
+    agent does it by itself and says so in a line. The wording of a skill draft keeps to the endpoint too.
   - *The time to decide.* After `llm-facade/limits@worker-answer-remind-hours` (24) the user gets one reminder in their agent
     inbox, with the task's title and the link to the decision. After `worker-answer-days` (7) the manager is told that the task is done and that
     nobody decided in time, and nothing of the answer; the card says so too. 0 is never, for each. The recovery sweep does both, on any
