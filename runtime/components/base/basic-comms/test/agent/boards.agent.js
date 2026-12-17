@@ -20,15 +20,20 @@ const asUser = (work) => {
 }
 const boardOf = (scene) => ec.resource.script("component://framework/service/org/moqui/resource/WikiBoardDraw.js").board(scene)
 const onBoard = (page) => boardOf(service_("org.moqui.resource.CollabServices.get#CollabBoard", { documentKey: "WikiPage:" + page }).scene)
-// the page by a fixed id, so that the task's page can name it
+// the page by a fixed id, so that the task's page can name it. What the run before drew is there for a minute after, so the
+// board is cleared as it is now, and drawn on the same way
 const makeBoard = (wikiPageId, drawing) => {
     const wikiSpaceId = service_("org.moqui.resource.WikiServices.ensure#UserNotesSpace", {}).wikiSpaceId
     const page = ec.entity.makeValue("moqui.resource.wiki.WikiPage")
     page.setFields({ wikiPageId, wikiSpaceId, pagePath: wikiPageId, createdByUserId: ec.user.userId }, true, null, null)
     page.createOrUpdate()
-    const elements = drawing ? boardOf({ elements: [] }).draw(drawing).elements.map((e, i) => ({ ...e, version: 1, versionNonce: i + 1, index: "a" + i.toString(36) })) : []
     service_("org.moqui.resource.WikiServices.update#WikiPage", { wikiPageId, wikiSpaceId, pageName: wikiPageId, wikiType: "excalidraw",
-        pageText: JSON.stringify({ type: "excalidraw", version: 2, elements, appState: {}, files: {} }) })
+        pageText: JSON.stringify({ type: "excalidraw", version: 2, elements: [], appState: {}, files: {} }) })
+    const put = (elementList) => elementList.length && service_("org.moqui.resource.CollabServices.edit#CollabBoard", { documentKey: "WikiPage:" + wikiPageId, elementList })
+    put(onBoard(wikiPageId).live().map((e) => ({ ...e, isDeleted: true })))
+    if (drawing) put(onBoard(wikiPageId).draw(drawing).elements)
+    const left = onBoard(wikiPageId).live().filter((e) => e.type != "arrow" && !e.containerId).length
+    assert(left == (drawing ? drawing.items.length + (drawing.frame ? 1 : 0) : 0), `the board begins with ${left} shapes`)
 }
 const removeBoard = (wikiPageId) => {
     try { service_("org.moqui.resource.WikiServices.delete#WikiPage", { wikiPageId, deleteAttachments: true }) } catch (e) { ec.logger.warn("The board of an agent evaluation was not removed: " + e.message) }

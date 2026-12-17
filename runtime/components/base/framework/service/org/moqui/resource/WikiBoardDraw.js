@@ -1260,7 +1260,9 @@ function board(text, schemes = []) {
         const shown = live().filter(e => !e.containerId)
         const line = e => {
             const color = Object.keys(COLORS).find(name => name !== 'black' && (COLORS[name][1] === e.backgroundColor || COLORS[name][0] === e.strokeColor && e.type === 'text'))
-            return `${idOf(e.id)} ${e.type}${textOf(e) ? ' ' + JSON.stringify(short(textOf(e), 300)) : ''} ${place(box(e))}${color ? ' ' + color : ''}${e.link ? ` link ${JSON.stringify(short(e.link, 200))}` : ''}${e.locked ? ' locked' : ''}`
+            // a note is a rectangle of one color, its edge too
+            const type = e.type === 'rectangle' && color && e.strokeColor === e.backgroundColor ? 'note' : e.type
+            return `${idOf(e.id)} ${type}${textOf(e) ? ' ' + JSON.stringify(short(textOf(e), 300)) : ''} ${place(box(e))}${color ? ' ' + color : ''}${e.link ? ` link ${JSON.stringify(short(e.link, 200))}` : ''}${e.locked ? ' locked' : ''}`
         }
         const tie = e => {
             const end = b => b ? (get(b.elementId) && !get(b.elementId).isDeleted ? idOf(b.elementId) : 'nothing') : 'nothing'
