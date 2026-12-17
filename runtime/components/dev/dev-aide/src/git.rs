@@ -18,7 +18,7 @@
 //! and `GIT_OPTIONAL_LOCKS=0` for reads so status polling never takes the index lock from the developer's terminal. One
 //! write at a time per repository; reads in parallel; reads time out after 15 s and network commands after 300 s.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -34,6 +34,8 @@ use serde::Serialize;
 pub enum Mode {
     Read,
     Write,
+    /// A write that runs nothing the repository's config names, as a read runs nothing: a worktree's removal.
+    QuietWrite,
     Network,
 }
 
@@ -192,16 +194,20 @@ impl Git {
         let repo_lock = (mode != Mode::Read).then(|| write_lock(repo));
         let _held = repo_lock.as_deref().map(lock);
         let mut command = Command::new(&self.command);
-        if mode == Mode::Read {
+        command.args(["-c", "core.quotepath=off", "-c", "color.ui=false"]);
+        // a canonical root on Windows is verbatim (`\\?\C:\...`), which Git for Windows refuses as its directory
+        let dir = moqui_lib::fs_link::plain_path(repo);
+        // what the config is read with too, and once more below, over the defaults
+        command.envs(env.iter().map(|(name, value)| (name, value)));
+        if matches!(mode, Mode::Read | Mode::QuietWrite) {
             // a read runs nothing the repository's config names: no lazy fetch from a promisor remote (whose URL may
-            // be ext::<command>), no fsmonitor, no hooks, no inherited GIT_DIR (moqui_lib::git_read)
-            moqui_lib::git_read::harden(&mut command);
+            // be ext::<command>), no fsmonitor, no hooks, no filter or diff program (moqui_lib::git_read)
+            moqui_lib::git_read::harden(&mut command, dir.as_ref(), args)
+                .map_err(|err| Error::new(format!("could not run {}: {err}", self.command)))?;
+        } else {
+            command.args(args).current_dir(dir);
         }
         command
-            .args(["-c", "core.quotepath=off", "-c", "color.ui=false"])
-            .args(args)
-            // a canonical root on Windows is verbatim (`\\?\C:\...`), which Git for Windows refuses as its directory
-            .current_dir(moqui_lib::fs_link::plain_path(repo))
             .env("LC_ALL", "C")
             .env("GIT_TERMINAL_PROMPT", "0")
             // a path the page names is that file, never a pattern (`a[1].xml`, `*`)
@@ -278,7 +284,7 @@ impl Git {
         let _registered = Registered(id);
         let timeout = match mode {
             Mode::Read => self.read_timeout,
-            Mode::Write => self.write_timeout,
+            Mode::Write | Mode::QuietWrite => self.write_timeout,
             Mode::Network => self.network_timeout,
         };
         let deadline = Instant::now() + timeout;
@@ -314,6 +320,83 @@ impl Git {
             },
             capped,
         ))
+    }
+
+    /// The status of `repo` by `args` (`--branch`, `--untracked-files=...`, `--` and paths), with what can be known of a file
+    /// that a filter of the config changes, which a read does not run: one that is as git's checkout or stage left it, by
+    /// the times and the size the index has of it, is not changed, and any other is [`StatusEntry::filtered`].
+    ///
+    /// # Errors
+    ///
+    /// Returns git's message when it fails.
+    pub fn status(&self, repo: &Path, args: &[&str]) -> Result<Status, Error> {
+        let mut status = parse_status(&self.read(repo, &[&["status", "--porcelain=v2", "-z"], args].concat())?);
+        let changed: Vec<&str> = status
+            .entries
+            .iter()
+            .filter(|entry| entry.worktree == 'M' && !entry.conflicted)
+            .map(|entry| entry.path.as_str())
+            .collect();
+        let filtered = self.filtered(repo, &changed)?;
+        if filtered.is_empty() {
+            return Ok(status);
+        }
+        let left = self.as_git_left(repo, &filtered)?;
+        for entry in &mut status.entries {
+            if entry.worktree != 'M' || entry.conflicted {
+                continue;
+            }
+            if left.contains(&entry.path) {
+                entry.worktree = '.';
+            } else {
+                entry.filtered = filtered.contains(&entry.path);
+            }
+        }
+        status
+            .entries
+            .retain(|entry| (entry.index, entry.worktree) != ('.', '.'));
+        Ok(status)
+    }
+
+    /// Those of `paths` that a filter changes which a read does not run ([`moqui_lib::git_read::emptied_filters`]).
+    ///
+    /// # Errors
+    ///
+    /// Returns git's message when it fails.
+    pub fn filtered(&self, repo: &Path, paths: &[&str]) -> Result<HashSet<String>, Error> {
+        if paths.is_empty() {
+            return Ok(HashSet::new());
+        }
+        let emptied = moqui_lib::git_read::emptied_filters(&self.command, &moqui_lib::fs_link::plain_path(repo))
+            .map_err(|err| Error::new(format!("git config: {err}")))?;
+        if emptied.is_empty() {
+            return Ok(HashSet::new());
+        }
+        let args = ["check-attr", "-z", "--stdin", "filter"];
+        let out = self
+            .run(repo, Mode::Read, &args, &[], Some(&paths.join("\0")))?
+            .checked("check-attr")?;
+        // the path, the attribute and its value of each
+        let parts: Vec<&str> = out.stdout.split('\0').collect();
+        let (each, _) = parts.as_chunks::<3>();
+        Ok(each
+            .iter()
+            .filter(|[_, _, filter]| emptied.iter().any(|name| name == filter))
+            .map(|[path, _, _]| (*path).to_string())
+            .collect())
+    }
+
+    /// Those of `paths` that nobody wrote since git did, by what the index has of each: its size, when it was written and when
+    /// anything of it changed, which no program sets. None where the system does not say.
+    fn as_git_left(&self, repo: &Path, paths: &HashSet<String>) -> Result<HashSet<String>, Error> {
+        let mut left = HashSet::new();
+        let paths: Vec<&str> = paths.iter().map(String::as_str).collect();
+        for some in paths.chunks(500) {
+            let listed = self.read(repo, &[&["ls-files", "--debug", "-z", "--"], some].concat())?;
+            let found = parse_index(&listed).into_iter().filter(|known| known.is(repo));
+            left.extend(found.map(|known| known.path));
+        }
+        Ok(left)
     }
 
     /// A read whose failure is an error.
@@ -401,6 +484,77 @@ pub struct StatusEntry {
     pub index: char,
     pub worktree: char,
     pub conflicted: bool,
+    /// A filter of the config changes it, which is not run to look at it, and it was touched: whether it differs from what is
+    /// staged is not known ([`Git::status`]).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub filtered: bool,
+}
+
+/// What the index has of a file as git left it.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct Left {
+    path: String,
+    /// Seconds and nanoseconds: of any change of the file, and of its text.
+    changed: (i64, i64),
+    written: (i64, i64),
+    size: u64,
+}
+
+impl Left {
+    /// Whether the file in `repo` is the one that git left.
+    fn is(&self, repo: &Path) -> bool {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            std::fs::symlink_metadata(repo.join(&self.path)).is_ok_and(|meta| {
+                meta.is_file()
+                    && self.changed == (meta.ctime(), meta.ctime_nsec())
+                    && self.written == (meta.mtime(), meta.mtime_nsec())
+                    // git writes 0 for one to look at again, and 32 bits of any
+                    && (self.size == 0 || self.size == meta.size() & 0xffff_ffff)
+            })
+        }
+        #[cfg(not(unix))]
+        {
+            let _ = repo;
+            false
+        }
+    }
+}
+
+/// Parse `git ls-files --debug -z`: each path, then lines of what the index has of it (`  ctime: 17:5`). One whose lines are not
+/// as they are known has times that fit no file.
+fn parse_index(out: &str) -> Vec<Left> {
+    let mut found: Vec<Left> = Vec::new();
+    // what is before a NUL is the lines of the path before and then the next path
+    for part in out.split('\0') {
+        let mut rest = part;
+        while let Some(line) = rest.strip_prefix("  ") {
+            let (line, after) = line.split_once('\n').unwrap_or((line, ""));
+            rest = after;
+            let Some(last) = found.last_mut() else { break };
+            let time = |text: &str| {
+                let (seconds, nanos) = text.trim().split_once(':')?;
+                Some((seconds.parse().ok()?, nanos.parse().ok()?))
+            };
+            match line.split_once(':') {
+                Some(("ctime", text)) => last.changed = time(text).unwrap_or_default(),
+                Some(("mtime", text)) => last.written = time(text).unwrap_or_default(),
+                Some(("size", text)) => {
+                    let size = text.split_whitespace().next().and_then(|size| size.parse().ok());
+                    last.size = size.unwrap_or(u64::MAX);
+                }
+                _ => {}
+            }
+        }
+        if !rest.is_empty() {
+            found.push(Left {
+                path: rest.to_string(),
+                ..Left::default()
+            });
+        }
+    }
+    found
 }
 
 impl StatusEntry {
@@ -499,6 +653,7 @@ pub fn parse_status(out: &str) -> Status {
                     index: xy.first().copied().unwrap_or('.'),
                     worktree: xy.get(1).copied().unwrap_or('.'),
                     conflicted: kind == b'u',
+                    filtered: false,
                 });
             }
             b'?' | b'!' => {
@@ -509,6 +664,7 @@ pub fn parse_status(out: &str) -> Status {
                     index: mark,
                     worktree: mark,
                     conflicted: false,
+                    filtered: false,
                 });
             }
             _ => {}

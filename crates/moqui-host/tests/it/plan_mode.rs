@@ -17,6 +17,8 @@
 //! here it says where it is tested. The tools made from rows, remote agents' and MCP servers', are in moqui-llm's
 //! `tools/remote_tests.rs`, and a worker's writes in `approval/plan_tests.rs`.
 
+#![cfg(unix)]
+
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -109,6 +111,11 @@ fn table() -> Vec<(&'static str, Does)> {
             Does::Writes(vec![json!({"fact": "The office closes at five"})]),
         ),
         ("rule", Does::Reads(json!({"id": "C01"}))),
+        (
+            "container",
+            Does::Writes(vec![json!({"command": "ls", "keep": ["**"]})]),
+        ),
+        ("test_keeps", Does::Elsewhere("a test's, for container: spec_runs.rs")),
         (
             "run_specs",
             Does::Elsewhere(

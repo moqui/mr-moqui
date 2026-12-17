@@ -172,6 +172,12 @@ fn apply_hunks(ec: &ExecutionContext, parameters: &Parameters, how: HunkWrite) -
     if how == HunkWrite::Discard {
         context.may_write(root, &path)?;
     }
+    // the diff is of the file as it lies there: what its filter takes out of it would be staged with a hunk
+    if how != HunkWrite::Unstage && !context.git().filtered(&root.path, &[&path])?.is_empty() {
+        return Err(LibError::new(format!(
+            "git runs a filter on {path}, which a hunk would pass by: stage or discard the whole file"
+        )));
+    }
     let diff = file_diff(&context, root, &path, how == HunkWrite::Unstage)?;
     let expected = text(parameters, "diffHash");
     if !expected.is_empty() && expected != sha256(diff.as_bytes()) {

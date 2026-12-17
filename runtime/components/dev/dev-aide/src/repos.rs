@@ -29,7 +29,6 @@ use moqui_lib::object::Value;
 use serde_json::{json, Value as Json};
 
 use crate::audit::{self, Write};
-use crate::git;
 use crate::roots::RootKind;
 use crate::tier::Tier;
 use crate::workspace::{flag, json_value, text, Context};
@@ -69,12 +68,11 @@ fn list_repositories(
                 "components": root.components.iter().map(|component| component.name.as_str()).collect::<Vec<_>>().join(", "),
             });
             if root.kind == RootKind::Git && git_available {
-                match context.git().read(
-                    &root.path,
-                    &["status", "--porcelain=v2", "-z", "--branch", "--untracked-files=normal"],
-                ) {
-                    Ok(out) => {
-                        let status = git::parse_status(&out);
+                match context
+                    .git()
+                    .status(&root.path, &["--branch", "--untracked-files=normal"])
+                {
+                    Ok(status) => {
                         row["branch"] = json!(status.branch);
                         // the branch it tracks; `upstream` stays the root's ownership (no site component in it)
                         row["tracking"] = json!(status.upstream);

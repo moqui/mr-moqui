@@ -6384,6 +6384,12 @@
           "pack": "excalidraw-cjk"
         },
         {
+          "path": "excalidraw/widths.json",
+          "from": "build",
+          "size": 29142,
+          "sha256": "01c61d14cdc2b266253e4fcb192518d16111de567aaec0df9eae64ab9119bbcd"
+        },
+        {
           "path": "excalidraw/editor.css",
           "from": "build",
           "size": 144689,

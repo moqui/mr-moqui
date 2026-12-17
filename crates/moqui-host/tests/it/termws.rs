@@ -2083,6 +2083,112 @@ fn each_line_is_judged_in_auto(factory: &std::sync::Arc<moqui_core::context::Exe
     assert_eq!(card.target_name, format!("terminal-type:{session}"));
     assert_eq!(card.verdict.unwrap()["rule"], "always asks");
     assert_eq!(approvals_of(factory, &started.run_id), 6, "each but the second read");
+    a_line_is_judged_with_the_worktrees_files(factory, session);
+}
+
+/// A line typed by a conversation that has a worktree may run what is in it, so its judge is told which files nobody judged,
+/// those that steer a build apart.
+#[cfg(feature = "devtools")]
+fn a_line_is_judged_with_the_worktrees_files(
+    factory: &std::sync::Arc<moqui_core::context::ExecutionContextFactory>,
+    session: &str,
+) {
+    use moqui_lib::object::Value;
+    use moqui_llm::provider::fake::{self, Reply};
+    use serde_json::json;
+    let runtime = std::fs::canonicalize(factory.runtime_dir()).unwrap();
+    let (main, worktree) = (runtime.join("judged-main"), runtime.join("worktrees/judged"));
+    let git = |dir: &std::path::Path, args: &[&str]| {
+        let done = std::process::Command::new("git")
+            .args(["-c", "user.name=Test", "-c", "user.email=test@example.com"])
+            .args(["-c", "commit.gpgsign=false"])
+            .args(args)
+            .current_dir(dir)
+            .status();
+        assert!(done.unwrap().success(), "git {args:?}");
+    };
+    std::fs::create_dir_all(&main).unwrap();
+    std::fs::create_dir_all(runtime.join("worktrees")).unwrap();
+    std::fs::write(main.join("a.rs"), "a").unwrap();
+    git(&main, &["init", "-q"]);
+    git(&main, &["add", "."]);
+    git(&main, &["commit", "-q", "-m", "Start"]);
+    git(
+        &main,
+        &["worktree", "add", "-q", "-b", "own", worktree.to_str().unwrap()],
+    );
+    std::fs::write(worktree.join("a.rs"), "changed").unwrap();
+    std::fs::write(worktree.join("build.rs"), "fn main() {}").unwrap();
+
+    let say = |conversation: Option<String>, replies: Vec<Reply>| {
+        fake::clear(TOOL_ENDPOINT);
+        fake::script(TOOL_ENDPOINT, replies);
+        let request = moqui_llm::run::StartRequest {
+            user_id: "EX_JOHN_DOE".to_string(),
+            agent_id: "dev".to_string(),
+            conversation_id: conversation,
+            text: "Check that it builds".to_string(),
+            mode: Some(moqui_llm::approval::mode::Mode::Auto),
+            said: Some(json!(true)),
+            ..Default::default()
+        };
+        let started = moqui_llm::run::start_run(factory, &request).unwrap();
+        moqui_llm::run::wait_for(factory, &started.run_id, Duration::from_secs(30)).unwrap();
+        started.run_id
+    };
+    let facade = factory.entity().unwrap();
+    let first = say(None, vec![Reply::text("Hello.")]);
+    let conversation = moqui_llm::run::load_run(&facade, &first)
+        .unwrap()
+        .unwrap()
+        .conversation_id;
+    let root = |id: &str, fields: &[(&str, &str)]| {
+        let mut row = facade.make_value("moqui.dev.DevAideRoot").unwrap();
+        row.set("rootId", Value::string(id));
+        for (field, value) in fields {
+            row.set(*field, Value::string(*value));
+        }
+        moqui_core::context::ExecutionContext::with_current(|ec| {
+            let _authz = ec.disable_authz();
+            row.create(&facade).unwrap();
+        });
+    };
+    let main = main.display().to_string();
+    root("JUDGED", &[("location", &main), ("label", "judged")]);
+    let worktree = worktree.display().to_string();
+    let own = [
+        ("location", worktree.as_str()),
+        ("worktreeOf", &main),
+        ("conversationId", &conversation),
+        ("worktreeUserId", "EX_JOHN_DOE"),
+    ];
+    root("JUDGED_WT", &own);
+    let line = json!({"action": "send", "sessionId": session, "text": "cargo check", "keys": "Enter"});
+    say(
+        Some(conversation.clone()),
+        vec![terminal_call("w1", line.clone()), Reply::text("no answer, so it asks")],
+    );
+    let asked = fake::requests(TOOL_ENDPOINT).pop().unwrap();
+    assert!(asked["system"]
+        .as_str()
+        .unwrap()
+        .contains("nobody has judged those files"));
+    let act = asked["messages"][0]["text"].as_str().unwrap();
+    for told in [
+        r#""decideSecurityOrRunHere":["build.rs"]"#,
+        r#""changedFiles":["a.rs","build.rs"]"#,
+    ] {
+        assert!(act.contains(told), "{told}: {act}");
+    }
+    // what cannot be read is said, and is no worktree with nothing changed
+    std::fs::remove_dir_all(&worktree).unwrap();
+    say(
+        Some(conversation),
+        vec![terminal_call("w2", line), Reply::text("no answer, so it asks")],
+    );
+    let asked = fake::requests(TOOL_ENDPOINT).pop().unwrap();
+    let act = asked["messages"][0]["text"].as_str().unwrap();
+    assert!(act.contains("nobody judged could not be read"), "{act}");
 }
 
 /// The dev tools' `terminal` tool (plans/archive/Terminal-Fancy2.md §4.3, D4): a run's first read of a session asks once, with

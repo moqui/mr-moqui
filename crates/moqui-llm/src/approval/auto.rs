@@ -25,7 +25,7 @@
 use serde_json::Value as Json;
 
 use self::typed::Line;
-use super::{ApprovalRequest, TargetKind};
+use super::{ActPlace, ApprovalRequest, TargetKind};
 
 pub(crate) mod denied;
 pub mod judge;
@@ -235,8 +235,13 @@ const MOVES: &[&str] = &[
 ];
 
 /// What is done with `request` of `tool` (the tool itself, not `run_tool`). A tool's own acts are in [`ACTS`]; what any
-/// tool does by a service, a screen or a file goes by that one, whichever tool it is.
+/// tool does by a service, a screen or a file goes by that one, whichever tool it is. Where it takes effect comes first: in the
+/// session's own worktree nothing is live, whatever file it is, and the code of a changed worktree that this machine would run
+/// is judged, unless its tool knows why the user decides.
 pub fn act_of(tool: &str, request: &ApprovalRequest) -> Act {
+    if request.place == ActPlace::Worktree {
+        return Act::Free("it stays in this conversation's own worktree, which is not live");
+    }
     let args = &request.args;
     let action = args["action"].as_str().unwrap_or_default();
     if let Some(why) = request.asks.clone().filter(|why| !why.is_empty()) {
@@ -244,6 +249,9 @@ pub fn act_of(tool: &str, request: &ApprovalRequest) -> Act {
     }
     if request.always_asks {
         return Act::Ask("it deletes files".to_string());
+    }
+    if request.place == ActPlace::WorktreeHost {
+        return Act::Judge;
     }
     if request.target_kind == TargetKind::Plan {
         return Act::Ask("a plan is yours to approve".to_string());

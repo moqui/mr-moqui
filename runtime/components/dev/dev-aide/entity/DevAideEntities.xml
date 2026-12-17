@@ -75,6 +75,8 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="worktreeOf" type="text-medium"><description>A worktree of an agent's session (plans/archive/design-dev-aide.md
             21.8): the location of the working tree it is a worktree of</description></field>
         <field name="worktreeBranch" type="text-medium"/>
+        <field name="worktreeBranchMade" type="text-indicator"><description>Y when the branch was made with the worktree: a
+            commit on one that was there before is not the session's alone</description></field>
         <field name="conversationId" type="id"><description>The Assist conversation whose tools are rooted in the
             worktree</description></field>
         <field name="worktreeUserId" type="id"><description>Who made the worktree</description></field>

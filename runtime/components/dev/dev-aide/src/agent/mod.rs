@@ -19,8 +19,11 @@
 //! again when called. The read tools are listed over MCP too (13.6). `terminal` reads and drives the user's command
 //! lines and shells after an approval per session per run (plans/archive/Terminal-Fancy2.md §4.3).
 
+mod act_place;
 pub mod artifact;
 pub mod check;
+pub mod container;
+mod container_files;
 pub mod hosting;
 mod place;
 mod plan_files;
@@ -31,6 +34,7 @@ pub mod specs;
 mod specs_output;
 pub mod terminal;
 pub mod try_service;
+mod unjudged;
 pub mod vcs;
 
 use std::path::{Path, PathBuf};

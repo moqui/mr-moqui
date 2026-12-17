@@ -31,7 +31,6 @@ use moqui_lib::error::Error as LibError;
 use moqui_lib::object::Value;
 use serde_json::json;
 
-use crate::git;
 use crate::roots::{Root, RootKind};
 use crate::tier::Tier;
 use crate::workspace::{json_value, text, Context};
@@ -58,9 +57,9 @@ const MAX_FILE_BYTES: u64 = 2 << 20;
 /// the untracked files (and every file of a root with no commit yet) whole; and whether the diff was cut.
 fn changed_files(context: &Context, root: &Root, dirs: &[String]) -> Result<(Vec<Changed>, bool), LibError> {
     let git = context.git();
-    let mut status_args = vec!["status", "--porcelain=v2", "-z", "--untracked-files=all", "--"];
+    let mut status_args = vec!["--untracked-files=all", "--"];
     status_args.extend(dirs.iter().map(String::as_str));
-    let entries = git::parse_status(&git.read(&root.path, &status_args)?).entries;
+    let entries = git.status(&root.path, &status_args)?.entries;
     let has_head = git
         .read(&root.path, &["rev-parse", "--verify", "--quiet", "HEAD"])
         .is_ok_and(|head| !head.trim().is_empty());

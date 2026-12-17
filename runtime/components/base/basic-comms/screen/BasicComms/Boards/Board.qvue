@@ -11,6 +11,7 @@
         </q-item></q-list>
     </template>
     <template v-else-if="board">
+        <m-screen-context record-entity="moqui.resource.wiki.WikiPage" :record-id="pageId" :title="board.title"></m-screen-context>
         <div class="row items-center q-gutter-sm q-mb-sm">
             <h1 class="text-h5 q-my-none">{{board.title}}</h1>
             <q-space/>

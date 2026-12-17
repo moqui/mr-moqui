@@ -984,6 +984,8 @@ along with this software (see the LICENSE.md file). If not, see
             document's state, in its transaction; get#CollabDocument answers them as unsavedUserIdList.</description>
         <field name="documentKey" type="id-long" is-pk="true"/>
         <field name="userId" type="id" is-pk="true"/>
+        <field name="byAssist" type="text-indicator" is-pk="true"><description>Y: changes an agent made for the user, which
+            the version's note names apart; N: the user's own</description></field>
         <relationship type="one-nofk" related="moqui.resource.CollabDocument" short-alias="document">
             <description>No FK: a wiki page's removal deletes its document (WikiServices), and a member on an older version
                 deletes it without these rows.</description></relationship>

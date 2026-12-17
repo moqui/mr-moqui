@@ -1,0 +1,19 @@
+{
+  "cacheHit": 0.652,
+  "invented": 0,
+  "passAt1": 1.0,
+  "profile": "replay",
+  "runs": 1,
+  "tasks": {
+    "boards/add-to-a-drawn-board-without-covering-it": {
+      "passAt1": 1.0,
+      "tokens": 14383
+    },
+    "boards/draw-a-process-from-a-text": {
+      "passAt1": 1.0,
+      "tokens": 14502
+    }
+  },
+  "tokens": 14442,
+  "wrongCalls": 0.0
+}

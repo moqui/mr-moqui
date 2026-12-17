@@ -16,6 +16,8 @@
 //! so one added later fails the test until it says what it does. What cannot be called here is a row of
 //! `some_acts_always_ask` in moqui-llm's `approval/auto/tests.rs`, where the rules are.
 
+#![cfg(unix)]
+
 use std::path::Path;
 use std::sync::Arc;
 
@@ -60,6 +62,11 @@ fn table() -> Vec<(&'static str, Does)> {
         ("discover", reads()),
         ("find_tools", reads()),
         ("rule", reads()),
+        (
+            "container",
+            Does::None("it reads, and its files come back as propose_edit's: spec_runs.rs"),
+        ),
+        ("test_keeps", Does::None("a test's, for container: spec_runs.rs")),
         (
             "run_specs",
             Does::None("it reads; a worktree's on this machine is judged: spec_runs.rs"),

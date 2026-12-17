@@ -1001,6 +1001,9 @@
         if (p.action === "read") return loaded(READ_WAIT, () => read(p));
         // the Desktop app's own capture when it is there (js/WebrootAssistPicture.js), else what the server draws the page by
         if (p.action === "screenshot") return loaded(READ_WAIT, () => (page.picture ? page.picture(p) : Promise.resolve({ ok: false, problem: "failed" })).then((found) => (found.problem === "failed" ? page.view(p) : found)));
+        // a screen's tool takes Mermaid, which only a browser lays out: nothing of the page is read or changed
+        if (p.action === "mermaid") return moqui.loadScript("/js/WebrootWhiteboard.js", null, () => !!moqui.whiteboard)
+            .then(() => moqui.whiteboard.shapesOf(p.source)).then((shapes) => ({ ok: true, shapes }), (err) => ({ ok: false, problem: "mermaid", detail: String((err && err.message) || err).slice(0, 600) }));
         // the user's page is moved and marked only while it follows
         if (!assist.state.followOn) return Promise.resolve({ ok: false, problem: "off" });
         if (p.action === "point") return loaded(READ_WAIT, () => page.point(p.ref, p.label));
