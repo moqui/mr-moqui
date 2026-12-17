@@ -286,6 +286,22 @@ Decided by the owner on 2026-12-16.
 | Q17 | The digest's default topics | Approvals, and work overdue or due soon. |
 | Q18 | Random ids in forum and Smithy | Only for public records. Internal ones are sequenced. |
 
+Decided by the owner during the fix pass of 2026-12-16, for item 2.1's party rule:
+
+| | Question | Decided |
+|---|---|---|
+| Q19 | An internal organization's contact information | BOSS's rule: ADMIN_SETTINGS_MANAGE and working in it. Marble's Setup group loses it. |
+| Q20 | Another user's account's contact information | CONTACT_ADMIN or ADMIN_IDENTITY_MANAGE, and never an account that holds access the editor lacks (`heldBeyond`). |
+| Q21 | A shipment's from and to party | A person may change them until the shipment ships, never to another internal organization than the user's. |
+
+Chosen by the coordinator in the same pass, each with its reason in the batch's commit:
+
+- A person's payment from one of our organizations to another party (`internal(from) && from !== to`) starts Proposed or
+  Promised, by the paying organization's staff (or an ACCOUNTING_ALL_ORGANIZATIONS holder); an incoming one may be
+  recorded Delivered. A system administrator keeps the legacy `create#` and `update#Payment`.
+- A person who accepts an invitation stops being anyone's personal contact.
+- `PostingGuard` refuses a call with no user and no Mantle service beneath it, as before.
+
 ## 10. Left out, and why
 
 **Mistaken, or not a fault now**
