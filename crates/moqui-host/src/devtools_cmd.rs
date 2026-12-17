@@ -361,6 +361,7 @@ fn check_agreement() -> Result<(), Error> {
     };
     let server = target.base.clone();
     // no redirect is followed: the key goes to the server named and nowhere it points
+    // no outbound address guard (moqui_lib::http): the operator's own command, to the group server they name
     let client = moqui_lib::dev_ca::builder(false)?
         .timeout(std::time::Duration::from_secs(20))
         .redirect(reqwest::redirect::Policy::none())

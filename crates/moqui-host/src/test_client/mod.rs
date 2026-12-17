@@ -1234,9 +1234,11 @@ impl ClientHost {
         let server = Server::parse(server, true)
             .map_err(|err| err.to_string())?
             .with_ssh(ssh.map(|(host, port)| SshTarget { host, port }));
+        // inside the server (the load runner): beside in_server's target rule, never a link-local or metadata address
         let client = moqui_lib::dev_ca::builder(insecure)
             .map_err(|e| e.to_string())?
             .redirect(reqwest::redirect::Policy::none())
+            .dns_resolver(Arc::new(moqui_lib::http::NotLinkLocal))
             .user_agent(load::LOAD_AGENT)
             .build()
             .map_err(|err| format!("HTTP client: {err}"))?;

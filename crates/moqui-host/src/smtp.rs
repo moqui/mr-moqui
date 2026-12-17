@@ -2272,7 +2272,8 @@ struct Rspamd {
 /// `recipients`, within 20 seconds; `queue_id` names it in Rspamd's log. The URL is the administrator's
 /// (`smtp-server@rspamd-url`), so it may be this machine or the private network, as for any configured endpoint
 /// (`moqui_lib::http::RestClient::deny_link_local_addresses`), but never a link-local or cloud metadata address: the
-/// resolver refuses such a name, an address written out is refused here, and no redirect is followed.
+/// resolver leaves such addresses out of a name, an address written out is refused here, and no redirect or proxy is
+/// followed.
 async fn rspamd(
     url: &str,
     raw: &[u8],
@@ -2288,6 +2289,7 @@ async fn rspamd(
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(20))
         .redirect(reqwest::redirect::Policy::none())
+        .no_proxy()
         .dns_resolver(std::sync::Arc::new(moqui_lib::http::NotLinkLocal))
         .build()
         .map_err(|err| err.to_string())?;

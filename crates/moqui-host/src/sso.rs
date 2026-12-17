@@ -68,7 +68,8 @@ impl ReqwestTransport {
     /// loopback, private or link-local address, as `moqui_lib::http::RestClient::deny_internal_addresses` does, and
     /// [`send`](Self::send) refuses such an address written out. Without it the flow may use the private network, but
     /// never a link-local or cloud metadata address, as `RestClient::deny_link_local_addresses` refuses for any
-    /// configured endpoint. Neither client follows a redirect.
+    /// configured endpoint. Neither client follows a redirect or uses a proxy named in the environment, which would
+    /// resolve the name past the resolver.
     fn new(deny_internal: bool) -> Result<Self, Error> {
         static OPEN: OnceLock<Result<reqwest::Client, String>> = OnceLock::new();
         static PUBLIC: OnceLock<Result<reqwest::Client, String>> = OnceLock::new();
@@ -81,7 +82,7 @@ impl ReqwestTransport {
                 builder = if deny_internal {
                     builder.no_proxy().dns_resolver(Arc::new(moqui_lib::http::PublicOnly))
                 } else {
-                    builder.dns_resolver(Arc::new(moqui_lib::http::NotLinkLocal))
+                    builder.no_proxy().dns_resolver(Arc::new(moqui_lib::http::NotLinkLocal))
                 };
                 builder.build().map_err(|err| err.to_string())
             })

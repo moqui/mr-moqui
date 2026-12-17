@@ -408,8 +408,10 @@ impl RestClient {
 
     /// Refuse only link-local and cloud metadata addresses (`moqui_lib::net::link_local_address`), checked as
     /// [`deny_internal_addresses`](Self::deny_internal_addresses) checks: for a request that may go to the private
-    /// network, such as a monitoring scrape of an exporter beside the server. `deny_internal_addresses(true)` refuses
-    /// these too. Unlike that guard this one keeps a proxy named in the environment, which then resolves the name.
+    /// network, such as a monitoring scrape of an exporter beside the server. A name's link-local addresses are left out
+    /// and the rest connected to, so a `.local` name (which has `fe80::` ones on macOS) still works.
+    /// `deny_internal_addresses(true)` refuses these too. Unlike that guard this one keeps a proxy named in the
+    /// environment, which then resolves the name.
     #[must_use]
     pub fn deny_link_local_addresses(mut self, deny: bool) -> Self {
         if deny && self.guard == AddressGuard::Off {
@@ -1043,13 +1045,26 @@ pub fn link_local_literal(url: &reqwest::Url) -> bool {
     host_ip(url).is_some_and(crate::net::link_local_address)
 }
 
-/// The refusal of a [`PublicOnly`] or [`NotLinkLocal`] resolver in the causes of a request's error (`10.0.0.1 is an
+/// Whether the host of `url` is a cloud metadata address written out ([`crate::net::metadata_address`]), for a client
+/// with the [`NotMetadata`] resolver.
+pub fn metadata_literal(url: &reqwest::Url) -> bool {
+    host_ip(url).is_some_and(crate::net::metadata_address)
+}
+
+/// The refusal of a [`PublicOnly`], [`NotLinkLocal`] or [`NotMetadata`] resolver in the causes of a request's error (`10.0.0.1 is an
 /// internal address and is not allowed here`), which reqwest's own text leaves out; none for another failure.
 pub fn guard_refusal(error: &(dyn std::error::Error + 'static)) -> Option<String> {
     let mut source = Some(error);
     while let Some(cause) = source {
         let text = cause.to_string();
-        if text.contains("is an internal address") || text.contains("is a link-local address") {
+        if [
+            "is an internal address",
+            "is a link-local address",
+            "is a cloud metadata address",
+        ]
+        .iter()
+        .any(|refusal| text.contains(refusal))
+        {
             return Some(text);
         }
         source = cause.source();
@@ -1178,9 +1193,10 @@ impl reqwest::dns::Resolve for PublicOnly {
 
 /// The resolver of a client that refuses only link-local and metadata addresses, as [`PublicOnly`] refuses every
 /// internal one: the guard of an endpoint an administrator configures, which may be on this machine or the private
-/// network. Public for a client built outside [`RestClient`] (Rspamd's, and the SSO and IPP clients allowed the
-/// private network); such a client checks an address written out itself ([`link_local_literal`]) and follows no
-/// redirect.
+/// network. A name's link-local addresses are left out and the rest connected to
+/// ([`crate::net::non_link_local_addresses`]). Public for a client built outside [`RestClient`] (Rspamd's, the SSO
+/// client allowed the private network, the load runner's); such a client checks an address written out itself
+/// ([`link_local_literal`]), follows no redirect, and calls `no_proxy()`, since a proxy resolves the name itself.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct NotLinkLocal;
 
@@ -1188,6 +1204,20 @@ impl reqwest::dns::Resolve for NotLinkLocal {
     fn resolve(&self, name: reqwest::dns::Name) -> reqwest::dns::Resolving {
         let host = name.as_str().to_string();
         Box::pin(Lookup::start(host, crate::net::non_link_local_addresses))
+    }
+}
+
+/// The resolver of a client for a device on the LAN (a printer allowed the private network), which may have a
+/// self-assigned link-local address: only the cloud metadata addresses are left out
+/// ([`crate::net::non_metadata_addresses`]). Such a client checks an address written out itself
+/// ([`metadata_literal`]), follows no redirect and calls `no_proxy()`.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct NotMetadata;
+
+impl reqwest::dns::Resolve for NotMetadata {
+    fn resolve(&self, name: reqwest::dns::Name) -> reqwest::dns::Resolving {
+        let host = name.as_str().to_string();
+        Box::pin(Lookup::start(host, crate::net::non_metadata_addresses))
     }
 }
 
