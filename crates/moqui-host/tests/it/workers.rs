@@ -238,7 +238,9 @@ fn workers_that_end_together_are_each_read_once_on_postgres() {
         lock(&run_id);
         fake::open_gate("rw-crossed");
         // the end is on its way to the manager's run, with the worker's in its hand
-        until("the worker's end waits", || waiting(&facade));
+        until("the worker's end waits", || {
+            waiting(&facade) && has(&facade, &worker_id)
+        });
         lock(&worker_id);
         Ok(())
     })
@@ -281,6 +283,14 @@ fn conflicts(facade: &moqui_core::entity::EntityFacade) -> i64 {
         facade,
         "select deadlocks from pg_stat_database where datname = current_database()",
     )
+}
+
+/// Whether a transaction has the row of a run: one that only waits for the other, as the step that just paused may, does not.
+fn has(facade: &moqui_core::entity::EntityFacade, run_id: &str) -> bool {
+    let free = format!(
+        "select count(*) from (select 1 from agent_run where agent_run_id = '{run_id}' for update skip locked) as free"
+    );
+    number(facade, &free) == 0
 }
 
 /// Whether a transaction waits for a row another one holds.
