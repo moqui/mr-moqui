@@ -18,6 +18,24 @@ use std::os::unix::fs::{symlink, PermissionsExt};
 
 use super::*;
 
+/// What a test does to a file of its own name as soon as it was read whole, before it is recorded.
+static WHILE_READ: Mutex<Vec<WhileRead>> = Mutex::new(Vec::new());
+
+/// A file, and what is done to it.
+type WhileRead = (PathBuf, fn(&Path));
+
+pub(super) fn read_whole(path: &Path) {
+    let then = WHILE_READ
+        .lock()
+        .unwrap()
+        .iter()
+        .find(|(of, _)| of == path)
+        .map(|(_, then)| *then);
+    if let Some(then) = then {
+        then(path);
+    }
+}
+
 struct Dir(PathBuf);
 
 impl Dir {
@@ -157,4 +175,46 @@ fn a_check_goes_on_without_those_who_wait() {
     assert_eq!(checks.checked_at(&paths[0], &right), Some(first));
     checks.check(&paths[..1], true, ALWAYS);
     assert!(checks.checked_at(&paths[0], &right).unwrap() > first);
+}
+
+/// A file written while it is read whole is not recorded, whatever it has after.
+#[test]
+fn a_file_written_while_it_is_read_is_not_recorded() {
+    let dir = Dir::new("while");
+    let path = dir.file("a.gguf", "weights");
+    WHILE_READ.lock().unwrap().push((path.clone(), |path| {
+        tick();
+        fs::write(path, "weights").unwrap();
+    }));
+    let checks = dir.checks();
+    checks.check(std::slice::from_ref(&path), false, ALWAYS);
+    assert_eq!(checks.unchanged(&path, &sha("weights")), None);
+    assert!(!dir.0.join("db/ml-checked.json").exists(), "nothing was kept of it");
+    WHILE_READ.lock().unwrap().clear();
+    checks.check(std::slice::from_ref(&path), false, ALWAYS);
+    assert!(checks.unchanged(&path, &sha("weights")).is_some());
+}
+
+/// The record holds for one start of the system, and only the record itself is read: not where a link in its place leads.
+#[test]
+fn the_record_is_of_this_start_and_is_no_link() {
+    let dir = Dir::new("boot");
+    let path = dir.file("a.gguf", "weights");
+    let record = dir.0.join("db/ml-checked.json");
+    dir.checks().check(std::slice::from_ref(&path), false, ALWAYS);
+    assert!(dir.checks().unchanged(&path, &sha("weights")).is_some());
+    let kept: serde_json::Value = serde_json::from_slice(&fs::read(&record).unwrap()).unwrap();
+    if let Some(boot) = boot() {
+        assert_eq!(kept["boot"], boot.as_str());
+        let mut other = kept.clone();
+        other["boot"] = serde_json::json!("another start");
+        fs::write(&record, other.to_string()).unwrap();
+        assert_eq!(dir.checks().unchanged(&path, &sha("weights")), None);
+    }
+    let elsewhere = dir.0.join("elsewhere.json");
+    fs::write(&elsewhere, kept.to_string()).unwrap();
+    fs::set_permissions(&elsewhere, fs::Permissions::from_mode(0o600)).unwrap();
+    fs::remove_file(&record).unwrap();
+    symlink(&elsewhere, &record).unwrap();
+    assert_eq!(dir.checks().unchanged(&path, &sha("weights")), None);
 }

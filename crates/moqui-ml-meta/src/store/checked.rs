@@ -15,8 +15,9 @@
 //! Which of the models' files were found to have the SHA-256 the catalog gives, so one that did not change since is not
 //! read whole again at each start (Qwen4's 37 GB take half a minute).
 //!
-//! A file is unchanged when it is the same file ([`FileIdentity`]): the device and the inode, the size, the time of its
-//! last write and that of its last change of any kind, which no copy and no `touch` sets back. That is known on file
+//! A file is unchanged when it is the same file ([`FileIdentity`]): the device, the mount and the inode, the size, the time
+//! of its last write and that of its last change of any kind, which no copy and no `touch` sets back; and the system has
+//! not started again since ([`boot`]), as a disk can be written beneath the file system while it is not running. That is known on file
 //! systems of this machine whose inodes and change times are the disk's own; on any other (a network mount, FUSE, FAT)
 //! a file has no identity, and it is checked as if it was never seen. So is one that changed less than [`SETTLED`]
 //! before its check, whose times may be too coarse to tell a later write.
@@ -47,6 +48,9 @@ const AT_ONCE: usize = 4;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FileIdentity {
     pub device: u64,
+    /// The mount, where the system tells it (Linux's `statx`), so the same disk mounted anew is another; else 0.
+    #[serde(default)]
+    pub mount: u64,
     /// The inode, or both halves of a Windows file id.
     pub file: [u64; 2],
     pub size: u64,
@@ -96,6 +100,9 @@ struct Found {
 
 #[derive(Debug, Default, Serialize, Deserialize)]
 struct Record {
+    /// The start of the system it was made in ([`boot`]).
+    #[serde(default)]
+    boot: Option<String>,
     files: BTreeMap<PathBuf, Found>,
 }
 
@@ -263,6 +270,8 @@ impl Checks {
                 read => hasher.update(&piece[..read]),
             }
         }
+        #[cfg(all(test, unix))]
+        tests::read_whole(path);
         // written, or another file in its place, while it was read
         if FileIdentity::of(&file) != Some(identity) || FileIdentity::of_path(path) != Some(identity) {
             return Ok(None);
@@ -294,6 +303,7 @@ impl Checks {
             let mut state = self.state();
             state.found.retain(|path, _| path.exists());
             Record {
+                boot: boot(),
                 files: state.found.clone(),
             }
         };
@@ -330,12 +340,35 @@ fn millis(time: SystemTime) -> i64 {
 }
 
 fn read(path: &Path) -> io::Result<BTreeMap<PathBuf, Found>> {
-    let mut file = File::open(path)?;
+    let mut options = fs::OpenOptions::new();
+    options.read(true);
+    // the record itself, never where a link would lead
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::custom_flags(&mut options, rustix::fs::OFlags::NOFOLLOW.bits().cast_signed());
+    let mut file = options.open(path)?;
+    if !file.metadata()?.is_file() {
+        return Err(io::Error::other("it is not a file"));
+    }
     system::is_ours(&file)?;
     let mut text = String::new();
     file.read_to_string(&mut text)?;
     let record: Record = serde_json::from_str(&text)?;
+    // of another start of the system, when a disk may have been written beneath its file system; none where it is not known
+    if record.boot != boot() {
+        return Ok(BTreeMap::new());
+    }
     Ok(record.files)
+}
+
+/// The start of this system: Linux's boot id; `None` where it is not known.
+fn boot() -> Option<String> {
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    {
+        let id = fs::read_to_string("/proc/sys/kernel/random/boot_id").ok()?;
+        Some(id.trim().to_string()).filter(|id| !id.is_empty())
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "android")))]
+    None
 }
 
 /// In place at once, and its owner's alone.
@@ -375,11 +408,27 @@ mod system {
         }
         Some(FileIdentity {
             device: meta.dev(),
+            mount: mount_of(file),
             file: [meta.ino(), 0],
             size: meta.len(),
             modified: nanos(meta.mtime(), meta.mtime_nsec())?,
             changed: nanos(meta.ctime(), meta.ctime_nsec())?,
         })
+    }
+
+    /// Linux's id of the mount the file is on (`statx`, since 5.8), 0 where it does not tell.
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    fn mount_of(file: &File) -> u64 {
+        use rustix::fs::{statx, AtFlags, StatxFlags};
+        statx(file, "", AtFlags::EMPTY_PATH, StatxFlags::MNT_ID)
+            .ok()
+            .filter(|stat| stat.stx_mask & StatxFlags::MNT_ID.bits() != 0)
+            .map_or(0, |stat| stat.stx_mnt_id)
+    }
+
+    #[cfg(not(any(target_os = "linux", target_os = "android")))]
+    fn mount_of(_file: &File) -> u64 {
+        0
     }
 
     fn nanos(seconds: i64, nanos: i64) -> Option<i64> {
@@ -472,6 +521,7 @@ mod system {
         let whole = u128::from_le_bytes(id.FileId.Identifier);
         Some(FileIdentity {
             device: id.VolumeSerialNumber,
+            mount: 0,
             file: [(whole & u128::from(u64::MAX)) as u64, (whole >> 64) as u64],
             size: meta.len(),
             modified: times.LastWriteTime,
