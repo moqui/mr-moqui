@@ -300,7 +300,7 @@ feature("what an agent draws on a board file is made by the server, beside what 
         }
         const items = [{text: "Pack", link: "hemp:hbrd-site:story/Pack#a1pck"}, {text: "Ship"}]
         const drawn = make({text: SCENE, board: {items, links: [{from: "Pack", to: "Ship"}], frame: "Flow"}})
-        drawn.error == "" && drawn.words == 'Draws 2 shapes ("Pack", "Ship") and 1 arrow in the new frame "Flow".'
+        drawn.error == "" && drawn.words == 'Draws 2 shapes ("Pack", "Ship") and 1 arrow in the new frame "Flow".\nWith a link to hemp:hbrd-site:story/Pack#a1pck'
         boards().sceneProblem(drawn.text) == ""
         const scene = JSON.parse(drawn.text)
         scene.elements.map(e => e.id) == ["t1", "r1", "pack", "pack-text", "ship", "ship-text", "pack-to-ship", "flow"]
@@ -309,7 +309,7 @@ feature("what an agent draws on a board file is made by the server, beside what 
         changed.words.startsWith('Deletes the rectangle "Ship"') && !changed.text.includes("pack-to-ship")
         make({text: drawn.text, board: {changes: [{id: "ship", x: 0, y: 40}]}}).words.includes("overlaps")
         make({text: "", board: {items: [{text: "First"}]}}).text.includes('"First"')
-        make({text: SCENE, board: {items: [{text: "x", link: "javascript:alert(1)"}]}}).error.includes("A board's link is to")
+        make({text: SCENE, board: {items: [{text: "x", link: "javascript:alert(1)"}]}}).error.includes("a web address, hemp:, artifact:, mailto:")
         make({text: SCENE, board: {items: [{shape: "iframe"}]}}).error.includes("iframe is no shape")
     }
 })

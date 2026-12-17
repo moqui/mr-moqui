@@ -697,7 +697,7 @@ function board(text, schemes = []) {
     const linkOf = (value, where) => {
         const link = String(value).trim(), plainLink = link.length <= 2000 && !/[\s\u0000-\u001f\u007f-\u009f]/.test(link)
         if (plainLink && (/^(https?:\/\/|mailto:|\/(?![\/\\]))/i.test(link) || schemes.some(scheme => link.startsWith(scheme + ':')))) return link
-        return refuse(`${where}: ${JSON.stringify(short(link, 80))} is no link a board may have: a web address, mailto: or a path of this server`)
+        return refuse(`${where}: ${JSON.stringify(short(link, 80))} is no link a board may have: a web address, ${[...schemes, 'mailto'].map(scheme => scheme + ':').join(', ')} or a path of this server`)
     }
     const unlocked = e => e.locked ? refuse(`${idOf(e.id)}${textOf(e) ? ` ("${short(textOf(e), 30)}")` : ''} is locked: the user unlocks it first`) : e
     function freeId(wish, text) {

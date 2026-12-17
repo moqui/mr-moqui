@@ -59,6 +59,7 @@ fn install() {
         "EmailServices.xml",
         "mail/EmailServices.xml",
         "ui/NotificationServices.xml",
+        "agent/AgentServices.xml",
         "resource/WikiServices.xml",
         "git/GitServices.xml",
     ]
