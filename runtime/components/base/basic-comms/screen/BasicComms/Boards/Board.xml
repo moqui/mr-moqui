@@ -70,6 +70,71 @@
         else ec.web.sendJsonResponse({boards:(out.allChildFileFlatList || []).filter(p => p.wikiPageId && p.location.endsWith('.excalidraw'))
             .map(p => ({wikiPageId:p.wikiPageId,title:p.name}))})
     ]]></script></actions><default-response type="none"/></transition>
+    <!-- what Assist does on a board (docs/ai/Assist.md "Whiteboards"), on the scene as it is now and never by the page -->
+    <agent-skill skill="board-drawing"><![CDATA[
+        A whiteboard people draw on together. Read it before you change it, and put new work beside what is there, in a frame
+        with a title. selectedShapes in the state is what the user means by "this". Give the shapes and their links and no places: the server lays them out in free room. Say in the answer
+        what you drew, and put right what overlaps names.
+    ]]></agent-skill>
+    <agent-tool name="board_read" title="Read the board" authz-action="view">
+        <description>The frames, shapes, texts and arrows as text, with ids and places: the whole board, one frame, or ids.</description>
+        <in-parameters>
+            <parameter name="wikiPageId" required="true"/>
+            <parameter name="frame"><description>Its id or title</description></parameter>
+            <parameter name="ids" type="List"><parameter name="id"/></parameter>
+        </in-parameters>
+        <actions><script>return ec.resource.script('component://framework/service/org/moqui/resource/WikiBoardTools.js').read(context)</script></actions>
+    </agent-tool>
+    <agent-tool name="board_draw" title="Draw on the board" document="wikiPageId" mermaid="mermaid" readers="org.moqui.resource.WikiServices.get#WikiPageReaders">
+        <description>Add shapes, notes and texts with arrows between them. Without x and y they are laid out along the links, as a flow, in free room. Answers their ids and what overlaps.</description>
+        <in-parameters>
+            <parameter name="wikiPageId" required="true"/>
+            <parameter name="items" type="List"><parameter name="item" type="Map">
+                <parameter name="id"><description>A short name for links</description></parameter>
+                <parameter name="shape"><description>rectangle (default), ellipse, diamond, note, text</description></parameter>
+                <parameter name="text"/>
+                <parameter name="color"><description>blue, green, yellow, orange, red, gray, ...</description></parameter>
+                <parameter name="link"><description>A URL or path</description></parameter>
+                <parameter name="x" type="BigDecimal"/><parameter name="y" type="BigDecimal"/>
+                <parameter name="width" type="BigDecimal"/><parameter name="height" type="BigDecimal"/>
+            </parameter></parameter>
+            <parameter name="links" type="List"><description>Arrows between ids, new or on the board</description>
+                <parameter name="tie" type="Map"><parameter name="from"/><parameter name="to"/><parameter name="text"/>
+                    <parameter name="color"/><parameter name="dashed" type="Boolean"/></parameter></parameter>
+            <parameter name="frame"><description>Title of a new frame around it, or a frame on the board to draw in</description></parameter>
+            <parameter name="direction"><description>right or down</description></parameter>
+            <parameter name="mermaid" type="Object"><description>Mermaid source, in place of items and links, for other kinds of diagram. Needs the user's open page</description></parameter>
+        </in-parameters>
+        <preview><script>return ec.resource.script('component://framework/service/org/moqui/resource/WikiBoardTools.js').previewDraw(context)</script></preview>
+        <take-back><script>return ec.resource.script('component://framework/service/org/moqui/resource/WikiBoardTools.js').takeBack(wikiPageId, inverse)</script></take-back>
+        <actions><script>return ec.resource.script('component://framework/service/org/moqui/resource/WikiBoardTools.js').draw(context)</script></actions>
+    </agent-tool>
+    <agent-tool name="board_change" title="Change the board" document="wikiPageId" readers="org.moqui.resource.WikiServices.get#WikiPageReaders">
+        <description>Move, reword, recolor, resize or delete parts by id. Arrows go along with their shapes.</description>
+        <in-parameters>
+            <parameter name="wikiPageId" required="true"/>
+            <parameter name="changes" type="List" required="true"><parameter name="change" type="Map">
+                <parameter name="id" required="true"/>
+                <parameter name="x" type="BigDecimal"/><parameter name="y" type="BigDecimal"/>
+                <parameter name="dx" type="BigDecimal"/><parameter name="dy" type="BigDecimal"/>
+                <parameter name="text"/><parameter name="color"/><parameter name="link"/>
+                <parameter name="width" type="BigDecimal"/><parameter name="height" type="BigDecimal"/>
+                <parameter name="frame"/><parameter name="delete" type="Boolean"/>
+            </parameter></parameter>
+        </in-parameters>
+        <preview><script>return ec.resource.script('component://framework/service/org/moqui/resource/WikiBoardTools.js').previewChange(context)</script></preview>
+        <take-back><script>return ec.resource.script('component://framework/service/org/moqui/resource/WikiBoardTools.js').takeBack(wikiPageId, inverse)</script></take-back>
+        <actions><script>return ec.resource.script('component://framework/service/org/moqui/resource/WikiBoardTools.js').change(context)</script></actions>
+    </agent-tool>
+    <agent-tool name="board_create" title="Make a new board" authz-action="create">
+        <description>An empty board in the user's notes, or in a wiki space. Answers its id and screen.</description>
+        <in-parameters>
+            <parameter name="pageName" required="true"/>
+            <parameter name="wikiSpaceId"/>
+        </in-parameters>
+        <preview><script>return `Makes an empty board "${pageName}" in ${wikiSpaceId ? 'the space ' + wikiSpaceId : 'your notes'}`</script></preview>
+        <actions><script>return ec.resource.script('component://framework/service/org/moqui/resource/WikiBoardTools.js').create(context)</script></actions>
+    </agent-tool>
     <widgets><render-mode>
         <text type="qvue" location="component://basic-comms/screen/BasicComms/Boards/Board.qvue" template="false"/>
         <text type="tui" location="component://basic-comms/screen/BasicComms/Boards/Board.tui.json" template="fancy"/>

@@ -37,12 +37,13 @@ use serde_json::{json, Value as Json};
 use super::schema::{object, Property};
 use super::screen_tool::ScreenBinding;
 use super::{caps, page_picture, AgentTool, Classification, ToolInput, ToolOutcome, ToolResult, ToolSpec};
-use crate::assist::follow_stamp;
+use crate::assist::{follow_stamp, FollowStamp};
 use crate::prompt::untrusted;
 use crate::run::context::TurnContext;
 use crate::run::{screen_note, waits};
 use crate::screen;
 use moqui_core::context::{ExecutionContext, ExecutionContextFactory};
+use moqui_core::entity::EntityFacade;
 
 /// The event that carries a request to the tab.
 pub const REQUEST: &str = "page.request";
@@ -333,17 +334,7 @@ impl AgentTool for PageTool {
                 "No tab of the user's browser follows this conversation now, so their page cannot be reached. {USE_SCREEN}"
             ));
         };
-        let asked = Asked {
-            tool_call_id: ctx.call.tool_call_id.clone(),
-            context_version: stamp.context_version,
-            client_id,
-        };
-        let mut request = act.to_json();
-        request["toolCallId"] = json!(asked.tool_call_id);
-        // with something turned off for agents the tab asks whether an act's screen may be worked, before it does it
-        request["guarded"] = json!(moqui_core::user::withhold::withheld().is_some());
-        stamp.apply(&mut request);
-        ToolOutcome::Pause(waits::ask_page(&asked.key(), REQUEST, request))
+        ask(ctx, &stamp, client_id, act.to_json())
     }
 
     /// What the tab answered, or why nothing came.
@@ -414,6 +405,35 @@ impl AgentTool for PageTool {
             ..ToolResult::default()
         })
     }
+}
+
+/// Pause the call for what the tab `client_id` is asked.
+fn ask(ctx: &TurnContext<'_>, stamp: &FollowStamp, client_id: String, mut request: Json) -> ToolOutcome {
+    let asked = Asked {
+        tool_call_id: ctx.call.tool_call_id.clone(),
+        context_version: stamp.context_version,
+        client_id,
+    };
+    request["toolCallId"] = json!(asked.tool_call_id);
+    // with something turned off for agents the tab asks whether an act's screen may be worked, before it does it
+    request["guarded"] = json!(moqui_core::user::withhold::withheld().is_some());
+    stamp.apply(&mut request);
+    ToolOutcome::Pause(waits::ask_page(&asked.key(), REQUEST, request))
+}
+
+/// Ask the user's tab to turn Mermaid `source` into shapes, for a screen's tool that draws them: Mermaid is laid out only in
+/// a browser. None when no tab that answers follows the conversation. The wait ends as one of the `page` tool, with the
+/// shapes in `found`.
+pub(super) fn ask_shapes(ctx: &TurnContext<'_>, facade: &EntityFacade, source: &str) -> Option<ToolOutcome> {
+    let run = ctx.run.filter(|_| ctx.caps.has(caps::PAGE))?;
+    let stamp = follow_stamp(facade, &run.conversation_id);
+    let client_id = stamp.client_id.clone()?;
+    Some(ask(
+        ctx,
+        &stamp,
+        client_id,
+        json!({"action": "mermaid", "source": source}),
+    ))
 }
 
 /// The page a `go` came to, which the tab said is at `path`: with the parameters the conversation's own screen took from

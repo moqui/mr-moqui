@@ -111,7 +111,12 @@ pub fn of(facade: &EntityFacade, user_id: &str, field: &str, id: &str, readers: 
 fn told(service: &str, id: &str) -> Result<Audience, Error> {
     let parameters = BTreeMap::from([("documentId".to_string(), Value::string(id))]);
     let mark = moqui_core::context::ExecutionContext::with_current(|ec| ec.message().error_mark());
-    let out = sync_checked(service, &parameters, &CallOptions::default());
+    // the screen names the service, and it checks itself what the user may see: a user need hold no right to it
+    let options = CallOptions {
+        disable_authz: true,
+        ..CallOptions::default()
+    };
+    let out = sync_checked(service, &parameters, &options);
     if let Some(mark) = mark {
         moqui_core::context::ExecutionContext::with_current(|ec| ec.message().take_errors_since(mark));
     }
