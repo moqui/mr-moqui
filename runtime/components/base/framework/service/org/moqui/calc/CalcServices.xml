@@ -118,7 +118,10 @@
             <parameter name="profileId"><description>Under a profile only an author saves (update on org.moqui.calc.document).</description></parameter>
             <parameter name="title"/>
             <parameter name="definitionId"/>
-            <parameter name="userGroupId"><description>Share the document with this group, as save#Definition allows.</description></parameter>
+            <parameter name="userGroupId"><description>Share the document with this group, as save#Definition allows. With none a
+                saved one is shared as it is.</description></parameter>
+            <parameter name="makePrivate" type="Boolean" default="false"><description>With no userGroupId: share the document with
+                no one.</description></parameter>
             <parameter name="note"/>
         </in-parameters>
         <out-parameters>
@@ -177,13 +180,25 @@
             the document's other rooms follow; undo and redo, each alone, take back the caller's own last edit since the
             document was saved, or their last undo. restore (sheet, row, column, cells: rows of contents as typed,
             styles: rows of the engine's styles), clearFormatting (a rectangle) and moveSheet (sheet, to) are edits too.
-            Nothing is saved: save#CalcDocument saves.</description>
+            An edit may name its cells by ref (Summary!B2:D20) in place of sheet, row, column, width and height, and
+            chart is an edit of one chart: the chart (found by its id and changed in what is given, or added), or delete. What an
+            agent edits for its user (a screen's tool) has an author of its own in the log, so neither one's undo takes
+            back the other's. Nothing is saved: save#CalcDocument saves.</description>
         <in-parameters>
             <parameter name="roomId" required="true"/>
             <parameter name="profileId"/>
             <parameter name="ops" type="List" required="true"/>
             <parameter name="allOrNone" type="Boolean" default="false"><description>Take back the edits before a refused
                 one, so a refusal leaves the room as it was: for a caller with no one at the sheet to see what stayed.</description></parameter>
+            <parameter name="readSeq" type="Long"><description>The document's last edit (seq) when the caller read the cells it
+                names: refused when rows, columns or sheets moved since, or another changed a cell that the edits write.</description></parameter>
+            <parameter name="tryOnly" type="Boolean" default="false"><description>Try the edits on a copy that nobody sees: ranges
+                after them, rangesBefore, charts and broken, and a refusal as the error. The room stays as it is. Edits that take
+                over two seconds to calculate, or change over 50,000 cells, are refused, here and when an agent makes them.</description></parameter>
+            <parameter name="readRanges" type="List"><description>Ranges answered as they are after the edits, as get#CalcRanges
+                answers them.</description></parameter>
+            <parameter name="keepUndo" type="Boolean" default="false"><description>Answer what takes these edits back on their
+                own, for takeBack#CalcEdit.</description></parameter>
         </in-parameters>
         <out-parameters>
             <parameter name="roomId"/>
@@ -206,6 +221,52 @@
             <parameter name="changed" type="List"><description>When the edits changed values only (input, paste, clear,
                 fill), the areas they and the evaluation changed, each a map of sheet, row, column, width and height: a
                 view reads those cells again and keeps the rest. Absent when anything may have changed.</description></parameter>
+            <parameter name="ranges" type="List"/>
+            <parameter name="rangesBefore" type="List"><description>With tryOnly: each range before the edits, null for one that
+                was not there.</description></parameter>
+            <parameter name="undo" type="Map"/>
+            <parameter name="broken" type="List"><description>With tryOnly and for an agent's edit: the cells of any sheet that the
+                edits make an error, each with the error (Summary!B2 #REF!).</description></parameter>
+        </out-parameters>
+    </service>
+    <service verb="takeBack" noun="CalcEdit" type="rust" location="moqui_calc::service::take_back_calc_edit" transaction="ignore" allow-remote="false">
+        <description>Take back one edit that an agent made for the caller, whatever was edited or saved since, as an edit of its
+            own: the cells, sizes and charts it changed are set back where they are now, but for what a later edit changed,
+            and the rows, columns and sheets it put in or took out only while nothing else changed since. Only within the
+            taking back of a screen's tool.</description>
+        <in-parameters>
+            <parameter name="roomId" required="true"/>
+            <parameter name="profileId"/>
+            <parameter name="undo" type="Map" required="true"><description>What edit#CalcDocument answered with keepUndo.</description></parameter>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="seq" type="Long"/>
+            <parameter name="left" type="List"><description>What is left as it is, in words: cells (Summary!D5), rows, charts.</description></parameter>
+        </out-parameters>
+    </service>
+    <service verb="get" noun="CalcRoom" type="rust" location="moqui_calc::service::get_calc_room" transaction="ignore" allow-remote="false">
+        <description>Which document a room is that the caller has open on this server, and its title: for one who asks from outside
+            the sheet's screen who reads it. It answers nothing of the sheet.</description>
+        <in-parameters><parameter name="roomId" required="true"/></in-parameters>
+        <out-parameters>
+            <parameter name="isOpen" type="Boolean"><description>False, and nothing else, for a room that the caller does not have open
+                here.</description></parameter>
+            <parameter name="profileId"><description>The access profile it is read under; null for the Tools app's own.</description></parameter>
+            <parameter name="title"/>
+            <parameter name="definitionId"><description>Null for a sheet not saved yet.</description></parameter>
+        </out-parameters>
+    </service>
+    <service verb="get" noun="CalcRanges" type="rust" location="moqui_calc::service::get_calc_ranges" transaction="ignore">
+        <description>The cells of several ranges, at most 20,000 in all: what was typed and what is shown.</description>
+        <in-parameters>
+            <parameter name="roomId" required="true"/>
+            <parameter name="profileId"/>
+            <parameter name="ranges" type="List" required="true"><description>As in a formula: Summary!A1:D20.</description></parameter>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="ranges" type="List"><description>Each range: sheet (its place), sheetName, row and column of its first
+                cell, and by row contents (as typed: a formula with its =) and texts (as shown).</description></parameter>
+            <parameter name="seq" type="Long"><description>The document's last edit the cells hold.</description></parameter>
         </out-parameters>
     </service>
     <service verb="get" noun="CalcCellContent" type="rust" location="moqui_calc::service::get_calc_cell_content" transaction="ignore">

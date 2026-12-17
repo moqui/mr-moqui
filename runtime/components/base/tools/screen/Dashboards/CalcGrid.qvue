@@ -103,7 +103,7 @@ module.exports = {
             newOpen: false, newEntity: null, newTitle: '', newFile: null, entityOptions: [], newFrom: 'now-30d',
             rangeOptions: [{ value: 'now-7d', label: 'The last 7 days' }, { value: 'now-30d', label: 'The last 30 days' },
                 { value: 'now-90d', label: 'The last 90 days' }, { value: 'now-1y', label: 'The last year' }],
-            saveOpen: false, saveTitle: '', saveGroup: null, shareGroups: [],
+            saveOpen: false, saveTitle: '', saveGroup: null, saveGroupKnown: false, shareGroups: [],
             panelOpen: false, dashboardOptions: [], panel: { dashboardId: null, what: 'range', range: '', chart: null, title: '', visualization: 'table', profileId: '' }
         };
     },
@@ -240,12 +240,15 @@ module.exports = {
             this.saveTitle = this.room.title || '';
             const doc = this.documents.find((found) => found.definitionId === this.room.definitionId);
             this.saveGroup = doc ? doc.userGroupId : null;
+            this.saveGroupKnown = !!doc || !this.room.definitionId;
             this.saveOpen = true;
             if (this.access.canShare && !this.shareGroups.length) this.call('calcShareGroups').then((out) => { this.shareGroups = (out && out.groups) || []; });
         },
         save() {
             this.busy = true;
-            this.call('calcSave', { roomId: this.room.roomId, title: this.saveTitle, userGroupId: this.saveGroup || '' }, 'POST').then((out) => {
+            this.call('calcSave', Object.assign({ roomId: this.room.roomId, title: this.saveTitle },
+                // the group as it is chosen, where the one it had is shown
+                this.access.canShare && this.shareGroups.length && this.saveGroupKnown ? { userGroupId: this.saveGroup || '' } : {}), 'POST').then((out) => {
                 this.busy = false;
                 if (!out || !out.definitionId) return;
                 this.saveOpen = false;

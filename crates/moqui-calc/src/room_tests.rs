@@ -125,6 +125,21 @@ fn a_refresh_reads_other_rows_and_the_stored_form_has_none() {
         .all(|text| !text.starts_with("Region")));
 }
 
+/// Documents opened one after another, as an agent may, do not close the sheet that is not saved.
+#[test]
+fn a_sheet_not_saved_is_dropped_after_the_saved_ones() {
+    let rooms = Rooms::default();
+    let scratch = lock(&rooms.open(opening("alice", 1)).unwrap()).id.clone();
+    for n in 0..MAX_USER_ROOMS {
+        let mut saved = opening("alice", 1);
+        saved.shared = Some((format!("d{n}"), 0));
+        saved.definition_id = Some(format!("doc-{n}"));
+        rooms.open(saved).unwrap();
+    }
+    assert!(rooms.get("alice", &scratch).is_some());
+    assert!(rooms.get("alice", "d0").is_none());
+}
+
 #[test]
 fn a_user_holds_a_limited_number_of_rooms_and_a_closed_one_is_gone() {
     let rooms = Rooms::default();

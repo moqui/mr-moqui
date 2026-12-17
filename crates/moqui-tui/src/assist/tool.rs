@@ -25,30 +25,48 @@ use super::state::{list, text, Change};
 /// The most characters of the page's address on a card: each of its parameters has a line of its own.
 const ADDRESS_MAX: usize = 200;
 
-/// What the card of an approval says under its summary. Of a screen's tool, what decides comes first: the document it asks
-/// for and who sees it, whether the page it works on is another than the one shown (`path` with `parameters`), each value
-/// with where it comes from, then the page, and what the tool says it would change, each line marked as its words. A landing
-/// has lines of its own ([`super::landing`]).
+/// What the card of an approval says under its summary, and what it keeps under Details. Of a screen's tool first the
+/// document it asks for and who sees it, then what the tool says it would change, each line marked as its words, whether the
+/// page it works on is another than the one shown (`path` with `parameters`), and each value that those words may not say,
+/// with where it comes from. The rest is Details: the values the server folded, and the page when it is the one shown. A
+/// landing has lines of its own ([`super::landing`]). What the words do not say whole is named as the last line.
 pub fn card_lines(
     card: Option<&Value>,
     changes: &[Change],
     agent: &str,
     (path, parameters): (&str, &BTreeMap<String, String>),
-) -> Vec<String> {
-    let values = changes.iter().map(change_line);
+) -> (Vec<String>, Vec<String>) {
     let Some(card) = card else {
-        return values.collect();
+        return (changes.iter().map(change_line).collect(), Vec::new());
     };
     if card["landing"].is_object() {
-        return super::landing::lines(&card["landing"]);
+        return (super::landing::lines(&card["landing"]), Vec::new());
     }
     let mut lines = document_lines(&card["document"], agent);
     let tool = &card["screenTool"];
-    let page = &tool["page"];
-    if page.is_object() {
-        lines.extend(elsewhere(page, path, parameters).map(str::to_string));
+    if tool["again"] == true {
+        lines.push("With your edit it would change more than the values you edited, so look again.".to_string());
     }
-    lines.extend(values);
+    let preview = text(tool, "preview");
+    if !preview.is_empty() {
+        lines.push("What it would change, as the tool says:".to_string());
+        lines.extend(preview.lines().map(|line| format!("| {line}")));
+    }
+    let page = &tool["page"];
+    let elsewhere = page.is_object().then(|| elsewhere(page, path, parameters)).flatten();
+    lines.extend(elsewhere.map(str::to_string));
+    // the values of a page that is not the one shown are no news to the person only where it is
+    let (details, open): (Vec<&Change>, Vec<&Change>) = changes
+        .iter()
+        .partition(|change| change.folded && (elsewhere.is_none() || change.origin.is_empty()));
+    lines.extend(open.into_iter().map(change_line));
+    let more: Vec<&str> = details
+        .iter()
+        .filter(|change| change.more)
+        .map(|change| change.label.as_str())
+        .collect();
+    let more = (!more.is_empty()).then(|| format!("Details, more than is said above: {}", more.join(", ")));
+    let mut details: Vec<String> = details.into_iter().map(change_line).collect();
     if page.is_object() {
         let given: Vec<String> = page["parameters"]
             .as_object()
@@ -63,14 +81,15 @@ pub fn card_lines(
         } else {
             address
         };
-        lines.push(format!("On {} ({address})", text(tool, "screen")));
+        let on = format!("On {} ({address})", text(tool, "screen"));
+        if elsewhere.is_none() && !details.is_empty() {
+            details.push(on);
+        } else {
+            lines.push(on);
+        }
     }
-    let preview = text(tool, "preview");
-    if !preview.is_empty() {
-        lines.push("What it would change, as the tool says:".to_string());
-        lines.extend(preview.lines().map(|line| format!("| {line}")));
-    }
-    lines
+    lines.extend(more);
+    (lines, details)
 }
 
 fn document_lines(document: &Value, agent: &str) -> Vec<String> {
@@ -187,34 +206,60 @@ mod tests {
             "screenTool": {"preview": "Adds 1 shape\nOutside: nobody", "screen": "Board",
                 "page": {"path": "/apps/board", "parameters": {"org": "VICTIM"}}}});
         let none = BTreeMap::new();
-        let value = [Change {
-            label: "tenantId".to_string(),
+        let value = |label: &str, origin: &str, folded: bool| Change {
+            label: label.to_string(),
             proposed: "VICTIM".to_string(),
-            origin: "screen".to_string(),
+            origin: origin.to_string(),
             given: true,
+            folded,
             ..Change::default()
-        }];
+        };
+        let values = [
+            value("shapes", "", true),
+            value("org", "page", true),
+            value("tenantId", "screen", false),
+        ];
+        let (lines, details) = card_lines(Some(&card), &values, "Assist", ("/apps/board", &none));
         assert_eq!(
-            card_lines(Some(&card), &value, "Assist", ("/apps/board", &none)),
+            lines,
             [
                 "Let Assist change Q3 flow in this conversation?",
                 "Who sees it: Ana",
                 "Outside: Gus",
-                "This is not the page you are on.",
-                "tenantId (set by the screen): VICTIM",
-                "On Board (/apps/board?org=VICTIM)",
                 "What it would change, as the tool says:",
                 "| Adds 1 shape",
-                "| Outside: nobody"
+                "| Outside: nobody",
+                "This is not the page you are on.",
+                "org (from the page): VICTIM",
+                "tenantId (set by the screen): VICTIM",
+                "On Board (/apps/board?org=VICTIM)",
             ],
-            "what decides comes first, and the tool's words are told from the card's"
+            "the plain words first, marked as the tool's, then what they do not say"
+        );
+        assert_eq!(details, ["shapes: VICTIM"]);
+        let unsaid = Change {
+            more: true,
+            ..value("shapes", "", true)
+        };
+        let (lines, _) = card_lines(Some(&card), &[unsaid], "Assist", ("/apps/board", &none));
+        assert_eq!(lines.last().unwrap(), "Details, more than is said above: shapes");
+        let here = BTreeMap::from([("org".to_string(), "VICTIM".to_string())]);
+        let (lines, details) = card_lines(Some(&card), &values, "Assist", ("/apps/board", &here));
+        assert_eq!(lines.last().unwrap(), "tenantId (set by the screen): VICTIM");
+        assert_eq!(
+            details,
+            [
+                "shapes: VICTIM",
+                "org (from the page): VICTIM",
+                "On Board (/apps/board?org=VICTIM)"
+            ]
         );
         let once = json!({"document": {"title": "Q3 flow", "once": true, "unknown": true}});
         assert_eq!(
-            card_lines(Some(&once), &[], "Assist", ("", &none))[0],
+            card_lines(Some(&once), &[], "Assist", ("", &none)).0[0],
             "Let Assist change Q3 flow this once?"
         );
-        assert!(card_lines(None, &[], "Assist", ("", &none)).is_empty());
+        assert!(card_lines(None, &[], "Assist", ("", &none)).0.is_empty());
         let change = |given: bool| Change {
             label: "id".to_string(),
             proposed: "P1".to_string(),
@@ -255,7 +300,7 @@ mod tests {
             assert!(said.contains(says), "{path} {org}: {said}");
         }
         let long = json!({"screenTool": {"screen": "Board", "page": page("/apps/board", &"z".repeat(2000))}});
-        let address = card_lines(Some(&long), &[], "Assist", ("/apps/board", &here)).pop();
+        let address = card_lines(Some(&long), &[], "Assist", ("/apps/board", &here)).0.pop();
         assert!(address.is_some_and(|line| line.chars().count() < ADDRESS_MAX + 20 && line.ends_with("…)")));
     }
 }

@@ -2,7 +2,7 @@
 # by its name, and by its code where the name left a doubt. A line of the first part has services whose code does act outside the database, or writes through what does, and
 # refuses that itself where it happens: the resource facade, mail, printing, git on the disk, HTTP, the terminals, SQL, an open document. What
 # media and speech keep of a file they read is a cache of their own.
-org.moqui.calc.CalcServices: close#CalcDocument edit#CalcDocument export#CalcDocument open#CalcDocument refresh#CalcDocument revert#CalcDocument save#CalcDocument set#CalcProfile
+org.moqui.calc.CalcServices: close#CalcDocument edit#CalcDocument export#CalcDocument open#CalcDocument refresh#CalcDocument revert#CalcDocument save#CalcDocument set#CalcProfile takeBack#CalcEdit
 org.moqui.agent.RemoteAgentServices: deliver#ChatTurn store#AgentMcpServer store#AgentMcpServerTool store#AgentRemoteA2a store#AgentRemoteEndpoint test#AgentMcpServer test#AgentRemoteA2a
 org.moqui.call.SpeechServices: prepare#SpeechAudio speak#Text stream#Speech transcribe#Audio
 org.moqui.chat.ChatPushServices: queue#ReadClear run#ChatPush wake#ChatPush

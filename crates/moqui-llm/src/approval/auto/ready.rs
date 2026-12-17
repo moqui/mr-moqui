@@ -124,7 +124,7 @@ impl Opening {
             options.deadline = Some(until);
             options.length_retry = false;
             options.max_attempts = 1;
-            Ok(provider::call(target, &mut asked, &mut options).finish)
+            Ok(provider::call(target, &asked, &mut options).finish)
         });
         match reply {
             Some(Ok(finish)) if finish.error().is_none() => {}

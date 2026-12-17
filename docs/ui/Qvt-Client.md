@@ -1832,8 +1832,8 @@ In file mode supply `scene` (an object or JSON text) and a `save-url` that accep
 
 The CalcGrid sheet (`moqui.calc.sheet`, `js/WebrootCalc.js`; [Database](../tools/Database.md#calc-mode)) reads cells
 and posts edits over its screen's transitions; the notification socket only tells it when to read again and where the
-others are (`crates/moqui-host/src/notws/calc.rs`). A sheet of a saved document's room (`room.shared`) registers a
-listener on `calc:<roomId>` and sends, as JSON frames with `calc`:
+others are (`crates/moqui-host/src/notws/calc.rs`). A sheet registers a listener on `calc:<roomId>` (one
+not saved yet too, for what Assist does there for its person) and sends, as JSON frames with `calc`:
 
 | Frame | When |
 | --- | --- |
@@ -1844,10 +1844,10 @@ listener on `calc:<roomId>` and sends, as JSON frames with `calc`:
 It gets, on its room's topic: `joined` (`userId`, the socket's own user, whose other clients among the peers the sheet
 names "You, in another tab"; `peers`: who has the document open, each `client`, `userId`, `name`, `sheet`,
 `area`), `peer` (one came or went, `joined`), `select` (where one is now), and `changed` (`seq`, `userId`, `name`,
-`kind`: `edit`, `undo`, `redo`, `save`, `refresh` or `revert`) after this server's rooms of the document applied an edit
+`kind`: `edit`, `undo`, `redo`, `takeBack`, `save`, `refresh` or `revert`) after this server's rooms of the document applied an edit
 made on any server. A `changed` past the sheet's own edit (or a save or refresh) reads the room's state (`calcState`)
 and its cells again, after a cell being typed in is set, and says who (`You edited in another tab` for its own user's,
-unless one of its own edits is unanswered then); one with `reopen` means the room could not follow and was
+unless one of its own edits is unanswered then; `Assist for Ana edited` for an agent's, whose `userId` is `assist:<userId>`); one with `reopen` means the room could not follow and was
 dropped, and the screen opens the document again. Presence is by document, across the rooms of every scope and server
 (cluster topic `calc-presence`); it carries names and places, never a value. The frames and the cluster topic
 `calc-update` carry no cell. The terminal's `calcgrid` component ([TUI](TUI.md#components)) sends and takes the same

@@ -39,6 +39,7 @@ use moqui_core::context::ExecutionContext;
 use moqui_core::entity::exec::{blank_sql, SqlSyntax};
 use moqui_core::entity::sensitive;
 use moqui_core::entity::{Condition, EntityFacade, EntityFind, EntityValue};
+use moqui_core::screen::agent_tools::for_agent;
 use moqui_core::service::call::{sync_checked, CallOptions};
 use moqui_core::transaction::TransactionAttribute;
 use moqui_db::model::{EntityDefinition, FieldDefinition};
@@ -318,9 +319,34 @@ fn is_account_identity(entity_name: &str, field: &str) -> bool {
     sensitive::is_user_account_entity(entity_name) && sensitive::USER_ACCOUNT_IDENTITY_FIELDS.contains(&field)
 }
 
-/// A field the grid never sorts, filters or puts a condition on: a secret or an encrypted one.
+/// A field the grid never sorts, filters or puts a condition on: a secret or an encrypted one, and for an agent one kept
+/// from AI, as the rows it keeps would tell its text.
 fn hidden_value(entity: &EntityDefinition, field: &str) -> bool {
-    is_secret(field) || entity.field(field).is_some_and(|field| field.encrypt)
+    is_secret(field)
+        || entity
+            .field(field)
+            .is_some_and(|field| field.encrypt || not_for_agent(field))
+}
+
+/// Whether `field` is kept from AI (`ai-opt-out`) and an agent reads now: it is in no row and takes no change then.
+fn not_for_agent(field: &FieldDefinition) -> bool {
+    field.ai_opt_out && for_agent()
+}
+
+/// The fields of `entity_name` whose text reaches no model (`ai-opt-out`), of those in `requested` or with none of the ones
+/// the grid shows.
+#[must_use]
+pub fn kept_from_ai(facade: &EntityFacade, entity_name: &str, requested: &[String]) -> Vec<String> {
+    definition(facade, entity_name).map_or_else(
+        |_| Vec::new(),
+        |entity| {
+            grid_fields(&entity, requested)
+                .into_iter()
+                .filter(|field| field.ai_opt_out)
+                .map(|field| field.name.clone())
+                .collect()
+        },
+    )
 }
 
 /// The related entity a field is the single key of: a `one` relationship whose one key pair is this field.
@@ -482,7 +508,7 @@ pub fn columns(
             Ok(ColumnsOutcome {
                 columns: fields
                     .into_iter()
-                    .filter(|field| !is_secret(&field.name))
+                    .filter(|field| !is_secret(&field.name) && !not_for_agent(field))
                     .map(|field| field_column(&entity, field, reason.is_none()))
                     .collect(),
                 entity_name: reason.is_none().then(|| entity.full_name.clone()),
@@ -1101,7 +1127,7 @@ fn row_value(facade: &EntityFacade, entity: &EntityDefinition, value: &EntityVal
     let mut map = IndexMap::default();
     for field in grid_fields(entity, columns) {
         let name = field.name.as_str();
-        if is_secret(name) {
+        if is_secret(name) || not_for_agent(field) {
             continue;
         }
         // an expression field of a data document is computed on read
@@ -1983,7 +2009,7 @@ const CONFLICT: &str = "The row was changed or removed by someone else since you
 /// `delete#` (its authorization, validation, ECA rules and audit log apply). For an entity with `lastUpdatedStamp` an
 /// update or delete must send the stamp the grid read, and a row whose stamp differs (read `for update`), or that is
 /// gone, is refused as a conflict. A refused row rolls back every other: the answer lists the refused rows with their
-/// field errors. Every row is checked before any is written, so all the conflicts and field refusals show at once; a
+/// field errors. Every row is checked before any is written, its values read as their fields' types ([`typed`]), so all the conflicts and field refusals show at once; a
 /// refusal of the entity-auto service stops the rest. Restricted entities, views, `UserAccount` secrets, an existing
 /// account's identity fields and encrypted fields are refused. Writes a `DbaGridSave` audit row with the entity and the counts.
 ///
@@ -1996,26 +2022,7 @@ pub fn save(
     changes: &Changes,
     actor: &Actor,
 ) -> Result<SaveOutcome, Refusal> {
-    refuse_restricted(facade, entity_name)?;
-    let entity = definition(facade, entity_name)?;
-    // the entity audit log and Monitor's recovery and ingest rows: read here, written only by their own services
-    if !sensitive::generic_access(facade, &entity.full_name).write {
-        return Err(refusal(format!(
-            "{} is written only by its own services",
-            entity.full_name
-        )));
-    }
-    // a data document's definition holds expressions that run as whoever reads the document: changed on its own
-    // screens, not by any Tools viewer through the grid
-    if entity.full_name.starts_with("moqui.entity.document.DataDocument") {
-        return Err(refusal(format!("{} is not saved in the data grid", entity.full_name)));
-    }
-    if let Some(reason) = read_only_reason(&entity) {
-        return Err(refusal(reason));
-    }
-    if changes.len() == 0 {
-        return Err(refusal("There are no changes to save"));
-    }
+    let entity = savable(facade, entity_name, changes)?;
     let pk_names: Vec<String> = entity.pk_field_names().into_iter().map(str::to_string).collect();
     let tx = facade
         .transactions_for(&entity.full_name)
@@ -2023,18 +2030,9 @@ pub fn save(
     let mut outcome = SaveOutcome::default();
     let started = std::time::Instant::now();
     let ran = tx.run(TransactionAttribute::ForceNew, None, || {
-        // check every row first
-        for (kind, list) in [
-            ("update", &changes.updates),
-            ("create", &changes.creates),
-            ("delete", &changes.deletes),
-        ] {
-            for (index, change) in list.iter().enumerate() {
-                if let Some(refused) = check_change(facade, &entity, &pk_names, kind, index, change)? {
-                    outcome.refused.push(refused);
-                }
-            }
-        }
+        // every row first, as `check` reads them
+        let (changes, refused) = typed::ready(facade, &entity, &pk_names, changes, true)?;
+        outcome.refused = refused;
         if !outcome.refused.is_empty() {
             return Err(Error::new("refused rows"));
         }
@@ -2099,6 +2097,225 @@ pub fn save(
     Ok(outcome)
 }
 
+/// The entity `entity_name` as the grid may save `changes` of its rows.
+///
+/// # Errors
+///
+/// Returns the refusal of a save that does not start: a restricted entity, one written only by its own services, a view, no
+/// changes.
+fn savable(facade: &EntityFacade, entity_name: &str, changes: &Changes) -> Result<EntityDefinition, Refusal> {
+    refuse_restricted(facade, entity_name)?;
+    let entity = definition(facade, entity_name)?;
+    // the entity audit log and Monitor's recovery and ingest rows: read here, written only by their own services
+    if !sensitive::generic_access(facade, &entity.full_name).write {
+        return Err(refusal(format!(
+            "{} is written only by its own services",
+            entity.full_name
+        )));
+    }
+    // a data document's definition holds expressions that run as whoever reads the document: changed on its own
+    // screens, not by any Tools viewer through the grid
+    if entity.full_name.starts_with("moqui.entity.document.DataDocument") {
+        return Err(refusal(format!("{} is not saved in the data grid", entity.full_name)));
+    }
+    if let Some(reason) = read_only_reason(&entity) {
+        return Err(refusal(reason));
+    }
+    if changes.len() == 0 {
+        return Err(refusal("There are no changes to save"));
+    }
+    Ok(entity)
+}
+
+/// What a save of changes would do, as far as it is told without writing ([`check`]).
+#[derive(Clone, Debug, Default)]
+pub struct CheckOutcome {
+    /// The rows a save would refuse before it writes any.
+    pub refused: Vec<RefusedRow>,
+    /// Each change (`kind`, `index`, `pk`) with its `fields`: the name, the value `before` and `after`; of a deleted row
+    /// every value it has.
+    pub rows: Vec<Value>,
+    /// The entity rules (EECA) that run with the writes.
+    pub rules: Vec<String>,
+    /// The entities with rows that refer to the rows to be deleted by a foreign key, which refuses the delete, and how many
+    /// of them the user sees.
+    pub references: Vec<(String, i64)>,
+    /// Rows that the user does not see refer to them too: of which entity, and how many, is not said.
+    pub other_references: bool,
+}
+
+/// What [`save`] of `changes` would do, read and not written: its refusals before a write, each row before and after, the
+/// rules that run with it, and the rows that refer to one to be deleted. What a service or a rule refuses as it runs is
+/// not told. An encrypted field's value, and for an agent one kept from AI, is masked.
+///
+/// # Errors
+///
+/// As [`save`].
+pub fn check(facade: &EntityFacade, entity_name: &str, changes: &Changes) -> Result<CheckOutcome, Refusal> {
+    let entity = savable(facade, entity_name, changes)?;
+    let pk_names: Vec<String> = entity.pk_field_names().into_iter().map(str::to_string).collect();
+    let failed = |err: Error| db_refusal(&refusal(err.to_string()));
+    let shown = |name: &str, value: Value| match entity.field(name) {
+        _ if is_secret(name) => Value::string(MASK),
+        Some(field) if (field.encrypt || not_for_agent(field)) && !matches!(value, Value::Null) => Value::string(MASK),
+        _ => value,
+    };
+    let (changes, refused) = typed::ready(facade, &entity, &pk_names, changes, false).map_err(failed)?;
+    let mut outcome = CheckOutcome {
+        refused,
+        ..CheckOutcome::default()
+    };
+    for (kind, list) in [
+        ("update", &changes.updates),
+        ("create", &changes.creates),
+        ("delete", &changes.deletes),
+    ] {
+        for (index, change) in list.iter().enumerate() {
+            if outcome.refused.iter().any(|row| (row.kind, row.index) == (kind, index)) {
+                continue;
+            }
+            let current = if kind == "create" {
+                None
+            } else {
+                let mut find = facade.find(&entity.full_name).map_err(failed)?;
+                for pk in &pk_names {
+                    find = find.eq(pk, change.pk.get(pk).cloned().unwrap_or(Value::Null));
+                }
+                find.one().map_err(failed)?
+            };
+            let before = |name: &str| {
+                current
+                    .as_ref()
+                    .and_then(|row| row.get(name))
+                    .cloned()
+                    .unwrap_or(Value::Null)
+            };
+            let mut fields = Vec::new();
+            let mut field = |name: &str, after: Value| {
+                let mut entry = IndexMap::default();
+                entry.insert("name".to_string(), Value::string(name));
+                entry.insert("before".to_string(), shown(name, before(name)));
+                entry.insert("after".to_string(), shown(name, after));
+                fields.push(Value::Map(entry));
+            };
+            if kind == "delete" {
+                for column in grid_fields(&entity, &[]) {
+                    if !is_empty(&before(&column.name)) && !column.name.eq(STAMP) && !column.is_pk {
+                        field(&column.name, Value::Null);
+                    }
+                }
+            } else {
+                for (name, after) in &change.fields {
+                    field(name, after.clone());
+                }
+            }
+            let mut entry = IndexMap::default();
+            entry.insert("kind".to_string(), Value::string(kind));
+            entry.insert(
+                "index".to_string(),
+                Value::I64(i64::try_from(index).unwrap_or(i64::MAX)),
+            );
+            let key = if kind == "create" { &change.fields } else { &change.pk };
+            entry.insert(
+                "pk".to_string(),
+                Value::Map(
+                    pk_names
+                        .iter()
+                        .filter_map(|pk| key.get(pk).map(|value| (pk.clone(), value.clone())))
+                        .collect(),
+                ),
+            );
+            entry.insert("fields".to_string(), Value::List(fields));
+            outcome.rows.push(Value::Map(entry));
+        }
+    }
+    outcome.rules = moqui_core::entity::load_feed::eca_rules(facade, &entity.full_name)
+        .iter()
+        .filter(|rule| {
+            (rule.on_update && !changes.updates.is_empty())
+                || (rule.on_create && !changes.creates.is_empty())
+                || (rule.on_delete && !changes.deletes.is_empty())
+        })
+        .map(|rule| rule.id.clone())
+        .collect();
+    if !changes.deletes.is_empty() {
+        (outcome.references, outcome.other_references) = references(facade, &entity, &changes.deletes);
+    }
+    Ok(outcome)
+}
+
+/// The entities whose rows refer by a foreign key (a relationship of type `one`) to one of the rows to be deleted, and how many
+/// do that the user sees; and whether there are others, of an entity they may not read or of records that are not theirs.
+fn references(facade: &EntityFacade, entity: &EntityDefinition, deletes: &[Change]) -> (Vec<(String, i64)>, bool) {
+    let mut found: BTreeMap<String, i64> = BTreeMap::new();
+    let mut others = false;
+    for name in moqui_core::entity::info::all_entity_names(facade, "") {
+        let pairs: Vec<Vec<(String, String)>> = facade
+            .with_entity(&name, |other, _, _| {
+                Ok(other
+                    .relationships
+                    .iter()
+                    .filter(|relationship| {
+                        !other.is_view
+                            && relationship.relationship_type == "one"
+                            && (relationship.related == entity.full_name
+                                || (!relationship.related.contains('.')
+                                    && entity.full_name.ends_with(&format!(".{}", relationship.related))))
+                    })
+                    .map(|relationship| relationship.key_pairs.clone())
+                    .collect())
+            })
+            .unwrap_or_default();
+        for pairs in pairs.iter().filter(|pairs| !pairs.is_empty()) {
+            let key = |change: &Change, related: &str| change.pk.get(related).cloned().unwrap_or(Value::Null);
+            let condition = match pairs.as_slice() {
+                [(field, related)] => Condition::In(
+                    field.as_str().into(),
+                    deletes.iter().map(|change| key(change, related)).collect(),
+                ),
+                pairs => Condition::or(
+                    deletes
+                        .iter()
+                        .map(|change| {
+                            Condition::and(
+                                pairs
+                                    .iter()
+                                    .map(|(field, related)| Condition::equals(field.as_str(), key(change, related)))
+                                    .collect(),
+                            )
+                        })
+                        .collect(),
+                ),
+            };
+            let count = || {
+                facade
+                    .find(&name)
+                    .and_then(|find| find.condition(condition.clone()).count())
+            };
+            let all = {
+                let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
+                count()
+            };
+            match all {
+                Ok(0) => {}
+                Ok(all) => {
+                    let readable = refuse_restricted(facade, &name).is_ok();
+                    let seen = if readable { count().unwrap_or(0) } else { 0 };
+                    others |= seen < all;
+                    if seen > 0 {
+                        *found.entry(name.clone()).or_default() += seen;
+                    }
+                }
+                // a table that is not there yet has none
+                Err(err) => {
+                    tracing::debug!(entity = %name, error = %err, "The references of rows to delete were not counted")
+                }
+            }
+        }
+    }
+    (found.into_iter().collect(), others)
+}
+
 fn stamp_matches(stored: Option<&Value>, given: &str) -> bool {
     let Some(Value::Timestamp(stored)) = stored else {
         // no stamp stored: nothing to compare
@@ -2123,6 +2340,7 @@ fn check_change(
     kind: &'static str,
     index: usize,
     change: &Change,
+    locks: bool,
 ) -> Result<Option<RefusedRow>, Error> {
     let mut refused = RefusedRow {
         kind,
@@ -2143,7 +2361,11 @@ fn check_change(
                 .insert(name.clone(), format!("{name} is not a field of {}", entity.full_name));
             continue;
         };
-        if is_secret(name) {
+        if not_for_agent(field) {
+            refused
+                .field_errors
+                .insert(name.clone(), format!("{name} is kept from AI: its user changes it"));
+        } else if is_secret(name) {
             refused
                 .field_errors
                 .insert(name.clone(), format!("{name} is not written through the data grid"));
@@ -2174,7 +2396,7 @@ fn check_change(
         if stamped && change.stamp.is_none() {
             refused.message = "Reload the row: a change of it needs the stamp it was loaded with".to_string();
         } else {
-            let mut find = facade.find(&entity.full_name)?.for_update(true);
+            let mut find = facade.find(&entity.full_name)?.for_update(locks);
             for pk in pk_names {
                 find = find.eq(pk, change.pk.get(pk).cloned().unwrap_or(Value::Null));
             }
@@ -2272,6 +2494,9 @@ fn apply_change(
     }
     Err(refused)
 }
+
+#[path = "grid_typed.rs"]
+mod typed;
 
 #[cfg(test)]
 #[path = "grid_save_tests.rs"]

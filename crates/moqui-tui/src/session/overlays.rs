@@ -32,11 +32,11 @@ impl Session {
         let approval = matches!(confirm.kind, ConfirmKind::Approval(_) | ConfirmKind::Answer(_));
         let lets_through =
             confirm.choice().starts_with("Approve") || matches!(confirm.choice(), workers::SEND | workers::EDIT);
+        let held = approval && press.key == Key::Enter && self.enter_is_held();
+        if approval && press.key != Key::Enter {
+            self.decision_enter = None;
+        }
         if let ConfirmKind::Answer(answer) = &confirm.kind {
-            let held = press.key == Key::Enter && self.enter_is_held();
-            if press.key != Key::Enter {
-                self.answer_enter = None;
-            }
             if held || (press.key == Key::Enter && lets_through && !answer.known) {
                 let says = if held {
                     "Choose with Left and Right, then Enter."
@@ -71,6 +71,13 @@ impl Session {
             confirm.seen = confirm.seen.max(confirm.from + room);
             self.pop_confirm();
             self.overlays.push(Overlay::Confirm(confirm));
+            return;
+        }
+        if held {
+            self.set_message(
+                "An Enter that is held decides nothing: press it again once you have read this.".to_string(),
+                false,
+            );
             return;
         }
         let chosen = match &press.key {
@@ -113,7 +120,7 @@ impl Session {
     /// again within a second, its first time too.
     pub(super) fn enter_is_held(&mut self) -> bool {
         let now = Instant::now();
-        let last = self.answer_enter.replace(now);
+        let last = self.decision_enter.replace(now);
         last.is_some_and(|last| now.duration_since(last) < Duration::from_secs(1))
     }
 
@@ -143,6 +150,20 @@ impl Session {
                 }
             }
             (ConfirmKind::Ask(_), "Yes") => self.run_then(confirm.then.clone()),
+            (ConfirmKind::Approval(card), "Details") => {
+                let mut card = card.clone();
+                card.lines.push("Details:".to_string());
+                card.lines.append(&mut card.details);
+                let mut opened = Confirm {
+                    kind: ConfirmKind::Approval(card),
+                    at: 0,
+                    ..confirm.clone()
+                };
+                // on the choice that runs nothing: the Enter that opened this may come again
+                let reject = opened.choices().iter().position(|choice| *choice == "Reject");
+                opened.at = reject.unwrap_or(0);
+                self.overlays.push(Overlay::Confirm(opened));
+            }
             (ConfirmKind::Approval(card), choice) => {
                 let id = card.approval_id.clone();
                 self.assist_decide(&id, choice);

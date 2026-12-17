@@ -244,13 +244,16 @@ impl Session {
                 let shown = (self.path(), self.parameters());
                 let agent = self.assist.agent_name();
                 // the box wraps them
-                lines.extend(tool::card_lines(card.tool.as_ref(), changes, &agent, shown));
+                let (told, details) = tool::card_lines(card.tool.as_ref(), changes, &agent, shown);
+                lines.extend(told);
+                self.enter_is_held();
                 self.overlays.push(Overlay::Confirm(Confirm {
                     kind: ConfirmKind::Approval(AssistApproval {
                         approval_id: card.approval_id,
                         lines,
                         can_edit: card.can_edit,
                         plan,
+                        details,
                     }),
                     then: Then::Nothing,
                     at: 0,

@@ -466,7 +466,8 @@ Dashboards (menu index 96, `DASHBOARDS_APP`) holds the general tool.
   (401, 403), so the server's plain refusal page replaces it, or when the playlist changed under it ([Shared devices](../security/Shared-Devices.md)).
   The time picker has quick ranges, the viewer's recent ranges and an absolute range. Each panel's menu has view,
   edit, share (a link with the time made absolute), explore, inspect, drill ([Drill](#drill)), duplicate, remove and
-  new alert rule. A dashboard's owner shares it with a group from its Share dialog ([Sharing](#sharing)). The
+  new alert rule. `change#DashboardPanels` adds, copies, removes and places the panels of a dashboard of one's own: the
+  panel's menu, Analysis and CalcGrid use it, and [Assist's tools](../ai/Assist.md#dashboards). A dashboard's owner shares it with a group from its Share dialog ([Sharing](#sharing)). The
   editor suggests visualizations from the query's or the data's columns. Tables can have footer calculations
   (computed from every row, not the ones shown) and sparkline cells; text panels take `${name}` variables and
   `${__from}`/`${__thru}`, escaped as text, and a data link takes `${__from}`/`${__thru}` too, so a drill-down (such as

@@ -17,7 +17,7 @@
 //!
 //! - [`catch_up`] brings a room up to the log's last edit: before a room is read, under the log's lock before an edit,
 //!   and when the host is told of an edit on any server ([`catch_up_document`], `notws/calc.rs` in moqui-host).
-//! - [`edit`], [`save`] and [`revert`] lock the log, so edits of every room and server are one order.
+//! - [`edit`], [`take_back`], [`save`] and [`begin_again`] lock the log, so edits of every room and server are one order.
 //! - The presence ([`Presence`]) is who has a document open and where: a name, a sheet and a selection, never a value.
 //!   The host's socket sets it for a browser, a terminal's reads set it for a terminal, and both read it.
 
@@ -27,12 +27,13 @@ use std::time::{Duration, Instant};
 
 use moqui_core::context::{Error, ExecutionContextFactory};
 use moqui_core::entity::{fence, EntityFacade};
+use moqui_core::screen::agent_tools;
 use moqui_core::workbook::ironcalc::base::expressions::types::Area;
 use moqui_lib::sync::lock;
 use serde_json::{json, Value as Json};
 
 use crate::log::{self, LogRow};
-use crate::room::{single_kind, Room, Rooms, SharedRoom, REOPEN};
+use crate::room::{check_unmoved, single_kind, Back, Room, Rooms, SharedRoom, REOPEN};
 
 /// A viewer not heard from for this long is no longer shown.
 pub const PRESENCE_TTL: Duration = Duration::from_secs(60);
@@ -152,6 +153,33 @@ pub struct Edited {
     pub seq: i64,
     pub kind: &'static str,
     pub refused: Option<Error>,
+    /// What takes a new edit back on its own, when [`How::keeps_undo`] asked for it.
+    pub undo: Option<Json>,
+}
+
+/// How a caller's edits are applied.
+#[derive(Clone, Default)]
+pub struct How {
+    /// A refusal takes back the edits before it.
+    pub all_or_none: bool,
+    /// The edit the caller read the document at: refused when rows, columns or sheets moved since
+    /// ([`crate::room::check_unmoved`]).
+    pub read_at: Option<i64>,
+    /// The edit as it came out on a copy ([`crate::room::Tried`]): with `read_at`, refused when what it writes was changed
+    /// since ([`Room::check_unchanged`]).
+    pub tried: Vec<Json>,
+    /// Answer what takes the edit back on its own ([`Room::kept_undo`]).
+    pub keeps_undo: bool,
+}
+
+/// With `all_or_none` alone.
+impl From<bool> for How {
+    fn from(all_or_none: bool) -> Self {
+        Self {
+            all_or_none,
+            ..Self::default()
+        }
+    }
 }
 
 /// Apply `ops` of `user_id` to a shared room as the next edit of its document's log, then evaluate. A lone `undo` or
@@ -163,14 +191,15 @@ pub struct Edited {
 ///
 /// An error when nothing was written: the log refused, the room could not follow it ([`REOPEN`]: the caller drops it),
 /// or there was nothing to undo or redo. A refusal part way is [`Edited::refused`], with the edits before it written, or
-/// with `all_or_none` nothing of them kept.
+/// with [`How::all_or_none`] nothing of them kept.
 pub fn edit(
     facade: &EntityFacade,
     room: &mut Room,
     user_id: &str,
     ops: &[Json],
-    all_or_none: bool,
+    how: impl Into<How>,
 ) -> Result<Edited, Error> {
+    let how = how.into();
     // before the room is changed: the log's rows are written after
     room.check_live()?;
     let _own = fence::own_save(&room.live_names());
@@ -209,6 +238,7 @@ pub fn edit(
                     seq,
                     kind: log::UNDO,
                     refused: None,
+                    undo: None,
                 })
             }
             Some(log::REDO) => {
@@ -234,28 +264,38 @@ pub fn edit(
                     seq,
                     kind: log::REDO,
                     refused,
+                    undo: None,
                 })
             }
             _ => {
-                touched = true;
                 // named over this room's rows, now it has followed the log; the log keeps the table
+                if let Some(read) = how.read_at {
+                    let since = log.rows_after(read)?;
+                    check_unmoved(&since, log.head.last_seq, read)?;
+                    room.check_unchanged(&since, &how.tried)?;
+                }
+                touched = true;
+                let charts = room.charts.clone();
                 let ops = room.with_table_references(ops);
-                let (applied, inverse, refused) = room.apply_edit(&ops, all_or_none);
+                let (applied, inverse, refused) = room.apply_edit(&ops, how.all_or_none);
                 if applied.is_empty() {
                     return Ok(Edited {
                         seq: room.seq,
                         kind: log::EDIT,
                         refused,
+                        undo: None,
                     });
                 }
                 let seq = log.append(log::EDIT, &applied, None)?;
                 kept = true;
                 room.record(seq, inverse);
                 room.seq = seq;
+                let undo = how.keeps_undo.then(|| room.kept_undo(seq, &applied, &charts)).flatten();
                 Ok(Edited {
                     seq,
                     kind: log::EDIT,
                     refused,
+                    undo,
                 })
             }
         }
@@ -276,6 +316,77 @@ pub fn edit(
         log::announce(facade, &definition_id, edited.seq, user_id, edited.kind);
     }
     Ok(edited)
+}
+
+/// Take back one edit of `editor` in a shared room, `kept` of it ([`Room::kept_undo`]), as the next row of its document's
+/// log: what is left as it is, in words ([`Room::steps_back`]).
+///
+/// # Errors
+///
+/// As [`edit`] and [`Room::steps_back`]; nothing was written then.
+pub fn take_back(facade: &EntityFacade, room: &mut Room, editor: &str, kept: &Json) -> Result<Vec<String>, Error> {
+    room.check_live()?;
+    let _own = fence::own_save(&room.live_names());
+    let definition_id = room
+        .definition_id
+        .clone()
+        .ok_or_else(|| Error::new("Not a saved document"))?;
+    let seq = kept["seq"].as_i64().unwrap_or(0);
+    let mut touched = false;
+    let written = log::locked(facade, &definition_id, editor, |log| {
+        let rows = log.rows_after(room.seq)?;
+        follow_paused(room, &rows, &log.head)?;
+        let rows = log.rows_after(seq - 1)?;
+        if rows.last().map(|row| row.seq) != Some(log.head.last_seq) {
+            return Err(Error::new("Too much changed since, so this change is not taken back"));
+        }
+        let earlier = |target: i64| {
+            log.rows_after(target - 1)
+                .ok()?
+                .into_iter()
+                .next()
+                .filter(|row| row.seq == target)
+        };
+        let back = room.steps_back(kept, editor, &rows, &earlier)?;
+        room.pause();
+        touched = true;
+        let (kind, steps, left) = match back {
+            Back::Whole => {
+                let skipped = room.undo_row(seq)?;
+                let by = log.append(log::UNDO, &[], Some(seq))?;
+                log.mark_undone(seq, by)?;
+                room.record_skipped(by, skipped);
+                room.seq = by;
+                return Ok((Some((by, log::UNDO)), Vec::new()));
+            }
+            Back::Steps(steps, left) => (log::TAKE_BACK, steps, left),
+        };
+        if steps.is_empty() {
+            return Ok((None, left));
+        }
+        room.set_back(&steps);
+        let by = log.append(kind, &steps, Some(seq))?;
+        if left.is_empty() {
+            log.mark_undone(seq, by)?;
+        }
+        room.seq = by;
+        Ok((Some((by, kind)), left))
+    });
+    room.evaluate();
+    match written {
+        Ok((row, left)) => {
+            if let Some((by, kind)) = row {
+                fence::note_live_change();
+                log::announce(facade, &definition_id, by, editor, kind);
+            }
+            Ok(left)
+        }
+        Err(err) if touched => {
+            tracing::warn!(room = %room.id, error = %err, "A CalcGrid change taken back was not written to its log; the room is opened anew");
+            Err(Error::new(REOPEN))
+        }
+        Err(err) => Err(err),
+    }
 }
 
 /// Whether `user_id` has an edit of their own to undo in the room, and an undo to redo: from the document's log for a
@@ -387,8 +498,12 @@ pub fn opening_seq(
     }
 }
 
-/// A user's name as the others see it: their full name, else their username.
+/// A user's name as the others see it: their full name, else their username; "Assist for Ana" for what an agent does for
+/// them ([`agent_tools::editor_key`]).
 pub fn display_name(facade: &EntityFacade, user_id: &str) -> String {
+    if let Some(user_id) = user_id.strip_prefix(agent_tools::ASSIST_EDITOR) {
+        return format!("Assist for {}", display_name(facade, user_id));
+    }
     let _authz =
         moqui_core::context::ExecutionContext::with_current(moqui_core::context::ExecutionContext::disable_authz);
     facade

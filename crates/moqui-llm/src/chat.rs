@@ -1219,6 +1219,23 @@ pub(crate) fn observe(factory: &ExecutionContextFactory, batch: &RunEvents) {
     }
 }
 
+/// What a room is told of the call of a screen's tool: how many values it gives and how many people outside see its
+/// document, and nothing of what is in them, as the room's members may not read that document.
+pub(crate) fn in_numbers(card: &Json) -> Json {
+    let count = |list: &Json| list.as_array().map_or(0, Vec::len);
+    let given = card["changes"].as_array().into_iter().flatten();
+    let given = given
+        .filter(|row| row["origin"].as_str().unwrap_or_default().is_empty())
+        .count();
+    let outside = count(&card["document"]["outside"]);
+    let row = |label: &str, number: usize| json!({"label": label, "current": "", "proposed": number.to_string()});
+    let mut rows = vec![row("Values it gives", given)];
+    if outside > 0 {
+        rows.push(row("People outside who see the document", outside));
+    }
+    Json::Array(rows)
+}
+
 fn post_approval(facade: &EntityFacade, run: &RunRow, room: &Room, card: &Json) -> Result<(), Error> {
     let approval_id = card.get("approvalId").and_then(Json::as_str).unwrap_or_default();
     if approval_id.is_empty() || card_of(facade, room, approval_id)?.is_some() {
@@ -1230,14 +1247,20 @@ fn post_approval(facade: &EntityFacade, run: &RunRow, room: &Room, card: &Json) 
         .unwrap_or_default()
         .to_string();
     let requester = display_name(facade, &run.user_id);
-    let landing = card["targetKind"] == TargetKind::Landing.as_str();
+    let kind = card["targetKind"].as_str().and_then(TargetKind::parse);
+    let in_short = kind.is_some_and(TargetKind::is_shown_in_short);
+    let rows = if kind == Some(TargetKind::ScreenTool) {
+        in_numbers(card)
+    } else {
+        card.get("changes").cloned().unwrap_or(json!([]))
+    };
     let assist = json!({"kind": "approval", "runId": run.run_id, "conversationId": run.conversation_id,
         "itemId": approval_id, "requesterUserId": run.user_id, "requesterName": requester,
-        "title": "Approval needed", "summary": summary, "rows": card.get("changes").cloned().unwrap_or(json!([])),
+        "title": "Approval needed", "summary": summary, "rows": rows,
         "hidden": card.get("hidden"), "classification": card.get("classification"), "risk": card.get("risk"),
         "expiresAt": card.get("expiresAt"), "state": "pending", "moderatorsDecide": room.turn,
         // its card here is short of what is approved: the requester opens it in Assist
-        "inAssist": landing});
+        "inAssist": in_short});
     // the room's line and the mesh's say how much is hidden, which the card has a line for; first, as a radio's is cut
     let summary = crate::approval::said_first(card);
     let text = format!("Approval needed for {requester}: {summary}");
@@ -1249,7 +1272,7 @@ fn post_approval(facade: &EntityFacade, run: &RunRow, room: &Room, card: &Json) 
     .map(|_| ())?;
     // a run an unlocked mesh admin session started: the address is asked `confirm <n>: <summary>` too, a second way to
     // decide (plans/archive/Chat-Mesh.md §4.5); silence leaves the card for the web
-    if !landing {
+    if !in_short {
         moqui_core::service::mesh_admin::approval_requested(facade, &room.room_id, &run.run_id, approval_id, &summary);
     }
     Ok(())
