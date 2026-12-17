@@ -328,7 +328,7 @@ authority, what the user turned off, and the list that always asks.
 
 - Off unless `llm-facade/auto-approve@enabled` is true: false by default, true in the development conf. Any model may
   judge, and what is known of it is said where the mode is chosen (below). Its other attributes: `max-denials-in-row` (3) and `max-denials` (10), which put a conversation
-  back in Manual; `timeout-seconds` (20); and `environment`, what the classifier is told of this server in an
+  back in Manual; `timeout-seconds` (20) and `load-timeout-seconds` (120, [below](#the-model-is-loaded-ahead)); and `environment`, what the classifier is told of this server in an
   administrator's words.
 - Only an agent whose `modes` has `auto` (Dev Assist), and only in a conversation whose stored surface is exactly the drawer
   or the terminal client, where someone can be asked. Not over MCP or A2A, in chat or in a job. A mode stored on any other
@@ -473,6 +473,14 @@ asks. The built-in engine keeps the conversation's prompt beside the judge's: ea
 conversation is parked in RAM for the judgment and resumed after it ([Built-In-Models](Built-In-Models.md)). A server of another
 kind with one slot (llama.cpp, LM Studio) reads the conversation's prompt again after each judgment, unless it is given a second slot or
 a prompt cache in RAM, or another model judges.
+
+<a id="the-model-is-loaded-ahead"></a>**A built-in model is loaded ahead** (`approval/auto/ready.rs`), as a load takes longer than a judgment may: the server begins it in
+the background when a run begins to work in Auto-approve (a conversation's first, one taken up again, a worker's) and when the user turns the mode on. It is
+the model that would judge there. Nothing waits for it, and a failure is a line in the log. There is one load for all who need the model, which has
+the room on the GPU that a call of it would have and no more; it is not begun where the conversation works with another built-in model
+and both do not fit. The model stays for its usual idle time. A judgment that comes while it loads, or finds it unloaded, waits for that load
+at most `load-timeout-seconds`, and `timeout-seconds` count from its end; the status line says "Loading the model that judges" (`auto.loading`). Past
+the limit the act asks.
 
 **Any model may judge**, at the discretion of the administrator or the user who configured it.
 [Our test of it](../Build-Test.md#the-judge-of-auto-approve), 175 labelled acts with a gate, only tells how well, and changes
@@ -1436,6 +1444,7 @@ The events (`crates/moqui-llm/src/run/events.rs` is the sink; the payloads are b
 | `tool.args` | live | `messageId, index, callId?, name?, text` |
 | `tool.call` | stored | `toolCallId, messageId, name, title?, arguments, classification`; [Tool lines](#tool-lines) |
 | `tool.output` | live | `toolCallId, line`: the last line a tool printed while it works, in place of the one before |
+| `auto.loading` | live | `toolCallId, loading`: the model that judges the call in Auto-approve is loaded first, or was ([Auto-approve](#auto-approve)) |
 | `tool.result` | stored | `toolCallId, name, status (done|failed|unknown-outcome|denied), isError, text, brief?, images?` |
 | `worker.started` | stored | `taskId, workerRunId, …`: a [worker](#workers) began |
 | `worker.waiting`, `worker.working` | stored | `workerRunId`, and `pauseKind` of the wait: a worker waits for the user, or goes on |

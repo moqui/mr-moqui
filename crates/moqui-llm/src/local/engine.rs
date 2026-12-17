@@ -71,10 +71,10 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, RwLock};
+use std::sync::{Arc, Condvar, Mutex, RwLock};
 use std::time::{Duration, Instant};
 
-use moqui_lib::sync::{lock, read, write};
+use moqui_lib::sync::{lock, read, wait_timeout, write};
 use serde_json::Value as Json;
 
 use moqui_helper::process::Spawn;
@@ -94,8 +94,8 @@ use super::models::{files_location_for, mount_point, HttpFetch, MlSettings, Sour
 use super::remote::{Event, HelperConf, OpenBounds, RemoteEngine as Engine, RemoteSession as Session};
 use super::rows::LocalModelRow;
 use super::{
-    Call, ChatReply, ChatRequest, Classified, EmbedKind, LocalEngine, LocalError, ModelStatus, Segment, SpeakOptions,
-    Timing, TranscribeOptions, TranscribeStream, Transcript, Voice,
+    Call, ChatReply, ChatRequest, Classified, EmbedKind, LocalEngine, LocalError, ModelStatus, Opened, Segment,
+    SpeakOptions, Timing, TranscribeOptions, TranscribeStream, Transcript, Voice,
 };
 use crate::conf::ModelConf;
 use crate::provider::CancelToken;
@@ -260,6 +260,18 @@ impl LocalEngine for Dispatch {
         Self::engine(model).ok().and_then(|engine| engine.revision(model))
     }
 
+    fn in_memory(&self, model: &ModelConf) -> bool {
+        Self::engine(model).is_ok_and(|engine| engine.in_memory(model))
+    }
+
+    fn load(&self, model: &ModelConf, call: &Call<'_>) -> Result<(), LocalError> {
+        Self::engine(model)?.load(model, call)
+    }
+
+    fn fits_beside(&self, model: &ModelConf) -> bool {
+        Self::engine(model).is_ok_and(|engine| engine.fits_beside(model))
+    }
+
     fn embed(
         &self,
         model: &ModelConf,
@@ -404,6 +416,13 @@ fn retried(error: &StoreError) -> bool {
     )
 }
 
+/// How often one that waits for a load looks at its own bounds.
+const LOAD_POLL: Duration = Duration::from_millis(50);
+/// The longest a load waits for its model to be free for the next call.
+const FRESH_WAIT: Duration = Duration::from_secs(5);
+/// How long after a session opened its model is in memory, whatever the helper said last.
+const JUST_OPENED: Duration = Duration::from_secs(1);
+
 /// The built-in engine: the components' catalogs, the store and the engine in its helper ([`Engine`]).
 pub struct BuiltIn {
     engine: Engine,
@@ -442,6 +461,43 @@ pub struct BuiltIn {
     /// Each model's last load that was refused or failed, when and why (with an admission refusal's numbers, or its
     /// script's own, as Qwen4's plan says them), until it next opens ([`BuiltIn::refusal`]).
     refusals: Mutex<HashMap<String, Refused>>,
+    /// How each model's sessions open: which are opening, and when one last did ([`BuiltIn::place_of`]).
+    opens: Mutex<HashMap<String, Opens>>,
+    /// The models (by the name asked for) that [`LocalEngine::load`] loads now.
+    loads: Mutex<HashSet<String>>,
+    /// A load of `loads` ended.
+    load_ended: Condvar,
+}
+
+/// The sessions of a model as they open.
+#[derive(Debug, Default)]
+struct Opens {
+    /// Opening now: the model loads, or they wait for a place.
+    opening: usize,
+    /// When one last opened, while the model is in memory since.
+    opened: Option<Instant>,
+}
+
+/// Where a model is for its next call.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Place {
+    InMemory,
+    /// A call that came before loads it.
+    Opening,
+    Out,
+}
+
+/// A load in [`BuiltIn::loads`], until it is dropped.
+struct Loading<'a> {
+    engine: &'a BuiltIn,
+    name: String,
+}
+
+impl Drop for Loading<'_> {
+    fn drop(&mut self) {
+        lock(&self.engine.loads).remove(&self.name);
+        self.engine.load_ended.notify_all();
+    }
 }
 
 /// A model's load that was refused or failed: when, and the engine's words with their numbers.
@@ -628,6 +684,9 @@ impl BuiltIn {
             files_taken: Mutex::new(HashMap::new()),
             files_mounts: Mutex::new(HashSet::new()),
             refusals: Mutex::new(HashMap::new()),
+            opens: Mutex::new(HashMap::new()),
+            loads: Mutex::new(HashSet::new()),
+            load_ended: Condvar::new(),
         }
     }
 
@@ -1387,6 +1446,64 @@ impl BuiltIn {
         caller_key: Option<&str>,
         affinity: Option<&str>,
     ) -> Result<Session, LocalError> {
+        // one that is being loaded is waited for, never loaded a second time beside it
+        while self.load_runs(&model.name) {
+            call.check()?;
+        }
+        self.session_now(model, mode, extra, call, caller_key, affinity)
+    }
+
+    /// Whether a session of model `id` is free for the next call.
+    fn idle(&self, id: &str) -> bool {
+        let loaded = self.engine.loaded();
+        loaded.iter().any(|loaded| loaded.id == id && loaded.idle > 0)
+    }
+
+    /// Where `model` is, by what the helper says of its sessions and what opens here.
+    fn place_of(&self, model: &ModelConf) -> Place {
+        let id = match self.named(&model.name) {
+            None => return Place::Out,
+            Some(Named::Catalog(entry, _)) => entry.id.clone(),
+            Some(Named::Hand(row)) => row.id,
+        };
+        let loaded = self.engine.loaded().into_iter().find(|loaded| loaded.id == id);
+        let mut opens = lock(&self.opens);
+        let opens = opens.entry(id).or_default();
+        // what the helper says may be a moment old
+        if opens.opened.is_some_and(|at| at.elapsed() < JUST_OPENED) {
+            return Place::InMemory;
+        }
+        let Some(loaded) = loaded else {
+            opens.opened = None;
+            return if opens.opening > 0 { Place::Opening } else { Place::Out };
+        };
+        // one that loads counts as busy there, as one at work does
+        if loaded.idle > 0 || opens.opened.is_some() || opens.opening == 0 {
+            Place::InMemory
+        } else {
+            Place::Opening
+        }
+    }
+
+    /// Whether [`LocalEngine::load`] loads `name` now, after a short wait for the end of that.
+    fn load_runs(&self, name: &str) -> bool {
+        let loads = lock(&self.loads);
+        if !loads.contains(name) {
+            return false;
+        }
+        wait_timeout(&self.load_ended, loads, LOAD_POLL).0.contains(name)
+    }
+
+    /// [`BuiltIn::session_for`] with no regard to a load that runs, which is this one.
+    fn session_now(
+        &self,
+        model: &ModelConf,
+        mode: Mode,
+        extra: Json,
+        call: &Call<'_>,
+        caller_key: Option<&str>,
+        affinity: Option<&str>,
+    ) -> Result<Session, LocalError> {
         call.check()?;
         if self.catalog.get(&model.name).is_none() && self.catalog.is_family(&model.name) {
             return self.family_session(model, mode, extra, call, caller_key, affinity);
@@ -1545,7 +1662,14 @@ impl BuiltIn {
             affinity,
         };
         let who = caller_key.map_or_else(caller, str::to_string);
+        lock(&self.opens).entry(spec.id.clone()).or_default().opening += 1;
         let opened = self.engine.open_bounded(spec, &who, Json::Object(options), bounds);
+        if let Some(opens) = lock(&self.opens).get_mut(&spec.id) {
+            opens.opening -= 1;
+            if opened.is_ok() {
+                opens.opened = Some(Instant::now());
+            }
+        }
         match &opened {
             Ok(_) => {
                 lock(&self.refusals).remove(&spec.id);
@@ -1614,6 +1738,58 @@ impl LocalEngine for BuiltIn {
                 settings(Some(&row))
             )),
         }
+    }
+
+    fn in_memory(&self, model: &ModelConf) -> bool {
+        !lock(&self.loads).contains(&model.name) && self.place_of(model) == Place::InMemory
+    }
+
+    fn load(&self, model: &ModelConf, call: &Call<'_>) -> Result<(), LocalError> {
+        let mode = self.mode_of(&model.name).ok_or_else(|| self.unknown(model))?;
+        loop {
+            call.check()?;
+            if self.load_runs(&model.name) {
+                continue;
+            }
+            match self.place_of(model) {
+                Place::InMemory => return Ok(()),
+                // a call loads it
+                Place::Opening => {
+                    std::thread::sleep(LOAD_POLL);
+                    continue;
+                }
+                Place::Out => {}
+            }
+            // a place among the engine's calls first, as one that waits for this load may hold one
+            let led = super::with_permit(call, || {
+                if !lock(&self.loads).insert(model.name.clone()) {
+                    return Ok(false);
+                }
+                let _loading = Loading {
+                    engine: self,
+                    name: model.name.clone(),
+                };
+                let opened = Opened::default();
+                drop(self.session_now(model, mode, Json::Null, &call.noting(&opened), None, None)?);
+                // let go, its model is made fresh for the next call, which would load a second one until then
+                let until = Instant::now() + FRESH_WAIT;
+                while opened.model().is_some_and(|id| !self.idle(&id)) && Instant::now() < until {
+                    std::thread::sleep(LOAD_POLL);
+                }
+                Ok(true)
+            });
+            match led {
+                Ok(true) => return Ok(()),
+                Ok(false) => {}
+                // the load ran to its end all the same
+                Err(LocalError::Timeout(_)) if self.in_memory(model) => return Ok(()),
+                Err(error) => return Err(error),
+            }
+        }
+    }
+
+    fn fits_beside(&self, model: &ModelConf) -> bool {
+        self.fit_of(&model.name) == Some(ml::Fit::Fits)
     }
 
     fn status(&self, model: &ModelConf) -> ModelStatus {

@@ -36,13 +36,29 @@ struct Bed {
 
 /// A server with Auto-approve as `setting` has it: `assist` has the mode, `helper` has Plan alone.
 fn bed(name: &str, setting: &str) -> Bed {
+    bed_of(name, setting, r#"protocol="fake""#, r#"name="fake-judge""#, "")
+}
+
+/// [`bed`] whose classifier is a built-in model, `fake:judge-` and the name, that takes `load_ms` to load.
+fn bed_that_loads(name: &str, setting: &str, load_ms: u64) -> Bed {
+    let api = format!(r#"<api-config>{{"load_ms": {load_ms}}}</api-config>"#);
+    bed_of(
+        name,
+        setting,
+        r#"protocol="local" local="true""#,
+        &format!(r#"name="fake:judge-{name}""#),
+        &api,
+    )
+}
+
+fn bed_of(name: &str, setting: &str, protocol: &str, model: &str, api: &str) -> Bed {
     let endpoint = format!("auto-{name}");
     let judge = format!("auto-{name}-judge");
     let conf = format!(
         r#"<moqui-conf><llm-facade>
-            <endpoint id="{endpoint}" protocol="fake"/><endpoint id="{judge}" protocol="fake"/>
+            <endpoint id="{endpoint}" protocol="fake"/><endpoint id="{judge}" {protocol}/>
             <model id="{endpoint}" endpoint="{endpoint}" name="fake-1" context-window="32768"/>
-            <model id="{judge}" endpoint="{judge}" name="fake-judge" context-window="32768"/>
+            <model id="{judge}" endpoint="{judge}" {model} context-window="32768">{api}</model>
             <bind feature="assist" model="{endpoint}" reasoning="none"/>
             <bind feature="auto-approve" model="{judge}" reasoning="low"/>
             <auto-approve {setting}/>
@@ -1271,4 +1287,76 @@ fn a_card_shows_what_is_hidden_in_what_is_approved() {
     assert_eq!(landing["hidden"]["count"], 7);
     let plain = card(TargetKind::Service, json!({"text": "ok"}), json!({"summary": "ok"})).to_json();
     assert_eq!((&plain["hidden"], &plain["arguments"]), (&Json::Null, &Json::Null));
+}
+
+/// The model that judges is loaded as a conversation works in Auto-approve, or is put in it, and nothing waits for that; a
+/// judgment that comes meanwhile waits for the same load and has its whole time then, and says so.
+#[test]
+fn the_model_that_judges_loads_before_it_judges() {
+    let setting = r#"enabled="true" timeout-seconds="1" load-timeout-seconds="60""#;
+    let bed = bed_that_loads("ahead", setting, 2_500);
+    let _entered = bed.ctx.enter();
+    let name = "fake:judge-ahead";
+    let soon = |name: &str| {
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while !crate::local::fake::load_began(name) && std::time::Instant::now() < until {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        crate::local::fake::load_began(name)
+    };
+    let run = say(&bed, None, "Hello", None, vec![fake::Reply::text("Hi.")]);
+    assert!(!crate::local::fake::load_began(name), "in Manual nothing judges");
+    run::in_tx(&bed.facade, || {
+        mode::choose(&bed.facade, &run.conversation_id, Mode::Auto)
+    })
+    .unwrap();
+    let agent = AgentDef::load(&bed.facade, "assist").unwrap().unwrap();
+    auto::ready::begin_for(&bed.factory, &bed.facade, &run.conversation_id, &agent);
+    assert!(soon(name), "put in Auto-approve");
+    fake::script(&bed.judge, vec![answer("approve", "explicit", "You asked for it.")]);
+    let run = say(
+        &bed,
+        Some(&run.conversation_id),
+        "Write it",
+        None,
+        vec![
+            tool_step("t1", "test_approve", json!({"key": "ahead"})),
+            fake::Reply::text("Done."),
+        ],
+    );
+    let act = &approvals(&bed, &run.run_id)[0];
+    assert_eq!(act.status, ApprovalStatus::Executed, "{:?}", act.verdict);
+    let told: Vec<Json> = run::engine(&bed.factory)
+        .hub()
+        .wait(&run.run_id, None, std::time::Duration::ZERO)
+        .iter()
+        .filter(|event| event.event_type == "auto.loading")
+        .map(|event| event.payload["loading"].clone())
+        .collect();
+    assert_eq!(told, [json!(true), json!(false)]);
+
+    // a run that begins in it loads it too, and one that still loads past its own limit asks
+    let slow = bed_that_loads(
+        "slow",
+        r#"enabled="true" timeout-seconds="1" load-timeout-seconds="1""#,
+        8_000,
+    );
+    let _entered = slow.ctx.enter();
+    let run = say(&slow, None, "Hello", Some(Mode::Auto), vec![fake::Reply::text("Hi.")]);
+    assert_eq!(run.state, run::RunState::Completed, "it does not wait");
+    assert!(soon("fake:judge-slow"));
+    let run = say(
+        &slow,
+        Some(&run.conversation_id),
+        "Write it",
+        None,
+        vec![tool_step("t1", "test_approve", json!({"key": "slow"}))],
+    );
+    let act = &approvals(&slow, &run.run_id)[0];
+    let why = act.verdict.as_ref().unwrap()["reason"].as_str().unwrap().to_string();
+    assert!(
+        act.status == ApprovalStatus::Pending && why.contains("still loading after 1 seconds"),
+        "{why}"
+    );
+    assert!(fake::requests(&slow.judge).is_empty());
 }

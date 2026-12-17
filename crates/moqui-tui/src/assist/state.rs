@@ -278,6 +278,8 @@ pub struct Thread {
     pub context_version: u64,
     /// The tool the active run calls now, for the status line.
     pub tool: Option<String>,
+    /// The model that judges in Auto-approve loads, which the call waits for.
+    pub judge_loading: bool,
     /// The agent the conversation is with, once the server said it.
     pub agent_id: String,
     /// The mode chosen; empty is Manual.
@@ -911,7 +913,9 @@ impl Thread {
                     step.brief = brief_of(&p);
                 }
                 self.tool = None;
+                self.judge_loading = false;
             }
+            "auto.loading" => self.judge_loading = p["loading"] == true,
             "input.folded" => {
                 let input = text(&p, "inputId");
                 match self.queued.iter().position(|entry| entry.input_id == input) {
@@ -1114,6 +1118,7 @@ impl Thread {
             self.active_run = None;
         }
         self.tool = None;
+        self.judge_loading = false;
     }
 
     /// The active run.
@@ -1138,6 +1143,9 @@ impl Thread {
                 _ => "Waiting for your answer",
             }
             .to_string();
+        }
+        if self.judge_loading {
+            return "Loading the model that judges".to_string();
         }
         match &self.tool {
             Some(tool) if !tool.is_empty() => format!("Working: {tool}"),

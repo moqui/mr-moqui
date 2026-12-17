@@ -76,7 +76,7 @@
             retry: "Retry", followHere: "Follow here", followingElsewhere: "Following in another tab", followOn: "Follow on this page",
             skip: "Skip", handoff: "{name} filled the form. Review it, then Save.", handoffSaved: "Saved", handoffFailed: "The save was refused; fix it and Save again",
             letAssistSave: "Let {name} save it", returnEdited: "{name} saves what it proposed; Save the form yourself to keep your edits.", saveAnyway: "{name} saves its values",
-            working: "Working", waitingApproval: "Waiting for your approval", waitingAnswer: "Waiting for your answer", waitingHandoff: "Waiting for your save", waitingWorker: "Waiting for a worker agent", waitingCommand: "Waiting for the command to end",
+            working: "Working", waitingApproval: "Waiting for your approval", waitingAnswer: "Waiting for your answer", waitingHandoff: "Waiting for your save", waitingWorker: "Waiting for a worker agent", waitingCommand: "Waiting for the command to end", judgeLoading: "Loading the model that judges",
             thought: "Thought", step: "step", steps: "steps", tokens: "tokens", seconds: "s", cost: "cost", conflict: "changed since this was proposed",
             reviewAgain: "Review again", show: "Show", opened: "{name} opened", filled: "{name} filled", heldUnsaved: "{name} went on, and your page stays here: it has changes you have not saved",
             editUnsaved: "This page has changes you have not saved. Save or clear them, then choose Edit in screen again.", noConversations: "No conversations",
@@ -475,7 +475,7 @@
         waitsForUser(run) { return !!run && assist.isPaused(run.state) && ["AgpsWait", "wait", "AgpsPage", "page", "AgpsWorker", "worker"].indexOf(run.pauseKind) < 0; },
         isEnded(state) { return ENDED.indexOf(state) >= 0; },
         emptyState() {
-            return { conversationId: null, title: "", agentId: null, items: [], results: {}, output: {}, runs: {}, activeRunId: null, seq: {}, floor: {},
+            return { conversationId: null, title: "", agentId: null, items: [], results: {}, output: {}, judgeLoading: false, runs: {}, activeRunId: null, seq: {}, floor: {},
                 approvals: {}, questions: {}, handoffs: {}, grants: [], queued: [],
                 // the tasks its runs gave to workers, and for a worker's own thread the conversation it was opened from (js/WebrootAssistWorkers.js)
                 tasks: [], openedFrom: null, live: {}, references: {}, notes: [], chips: [],
@@ -775,6 +775,7 @@
                 case "tool.result": {
                     state.results[p.toolCallId] = { status: p.status || (p.isError ? "failed" : "done"), isError: !!p.isError, text: p.text || "", name: p.name, brief: p.brief || "", images: p.images || [] };
                     delete state.output[p.toolCallId];
+                    state.judgeLoading = false;
                     const step = assist.stepOf(state, p.toolCallId);
                     if (step) step.status = p.status || (p.isError ? "failed" : "done");
                     break;
@@ -782,6 +783,11 @@
                 // the last line a tool printed while it works: shown under its step in place of the one before, never stored
                 case "tool.output": {
                     if (p.toolCallId && !state.results[p.toolCallId]) state.output[p.toolCallId] = String(p.line || "");
+                    break;
+                }
+                // the model that judges in Auto-approve is loaded before it judges this call: the status line says so
+                case "auto.loading": {
+                    state.judgeLoading = !!p.loading;
                     break;
                 }
                 case "input.folded": {
@@ -932,6 +938,7 @@
         // the messages of a run that ended stream no more
         endStreaming(state, runId) {
             state.output = {};
+            state.judgeLoading = false;
             state.items.forEach((item) => {
                 if (item.runId !== runId) return;
                 item.streaming = false;
@@ -969,6 +976,7 @@
                 if (!assist.waitsForUser(run)) return labels.waitingCommand;
                 return labels.waitingAnswer;
             }
+            if (state.judgeLoading) return labels.judgeLoading;
             const live = Object.keys(state.live).map((key) => state.live[key]).find((entry) => entry.tool);
             return live ? labels.working + ": " + live.tool : labels.working;
         },

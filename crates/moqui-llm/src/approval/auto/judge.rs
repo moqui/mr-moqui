@@ -27,7 +27,7 @@ use moqui_lib::object::Value;
 use serde_json::{json, Value as Json};
 
 use super::shown::{self, Shown};
-use super::{act_of, Act};
+use super::{act_of, ready, Act};
 use crate::approval::ApprovalRequest;
 use crate::conf::ReasoningLevel;
 use crate::provider::classify::ErrorClass;
@@ -193,6 +193,7 @@ fn classify(
     };
     asked.cache_key = Some(format!("{FEATURE}:{}", run.conversation_id));
     fit(facade, &target, &mut asked);
+    ready::wait(ctx, &target, conf.auto_approve.load_timeout_seconds)?;
     let reply = {
         let mut options = CallOptions::new(CallSource::Agent);
         options.user_id = Some(run.user_id.clone());

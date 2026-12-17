@@ -34,6 +34,7 @@ use super::{ActPlace, ApprovalRequest, TargetKind};
 pub(crate) mod denied;
 pub mod judge;
 pub(crate) mod line;
+pub(crate) mod ready;
 pub mod results;
 mod shell;
 pub mod shown;

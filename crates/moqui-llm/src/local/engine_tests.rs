@@ -1706,3 +1706,52 @@ fn a_familys_variant_may_go_to_another_gpu_unless_one_is_set() {
     assert!(!may(None, auto, DeviceKind::Cpu) && !may(None, gpu, gpu));
     assert!(!may(Some(DeviceKind::Cuda(1)), auto, DeviceKind::Cuda(1)));
 }
+
+/// A model that is loaded ahead is loaded once: those who ask for it again, and a call that comes meanwhile, wait for that load.
+#[test]
+fn a_load_ahead_is_one_for_all_who_wait_for_it() {
+    let scratch = Scratch::new("ahead");
+    scratch.downloaded("tiny-embed");
+    let begins = "function load(weights, conf) {";
+    let slow = EMBED.replacen(
+        begins,
+        &format!("{begins} const until = Date.now() + 700; while (Date.now() < until) {{}}"),
+        1,
+    );
+    assert_ne!(slow, EMBED);
+    scratch.write("fw/ml/tiny_embed.js", slow.as_bytes());
+    let engine = scratch.engine("ask", Arc::new(MemoryFetch::default()));
+    let embedder = model("embed-model", "tiny-embed");
+    assert!(!engine.in_memory(&embedder));
+    std::thread::scope(|scope| {
+        for _ in 0..3 {
+            scope.spawn(|| engine.load(&embedder, &within()).unwrap());
+        }
+        while lock(&engine.loads).is_empty() && !engine.in_memory(&embedder) {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        let texts = ["a".to_string()];
+        assert_eq!(
+            engine
+                .embed(&embedder, &texts, EmbedKind::Document, &within())
+                .unwrap()
+                .len(),
+            1
+        );
+    });
+    let loaded = engine.engine().loaded();
+    assert_eq!((loaded.len(), loaded[0].busy + loaded[0].idle), (1, 1), "{loaded:?}");
+    assert!(engine.in_memory(&embedder) && lock(&engine.loads).is_empty());
+    while !engine.idle("tiny-embed") {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(engine.unload("tiny-embed"), 1);
+    std::thread::sleep(JUST_OPENED + Duration::from_millis(600));
+    assert!(!engine.in_memory(&embedder), "it was unloaded");
+    let missing = model("m", "tiny-classify");
+    assert!(matches!(
+        engine.load(&missing, &within()),
+        Err(LocalError::NotDownloaded(_))
+    ));
+    assert!(lock(&engine.loads).is_empty());
+}
