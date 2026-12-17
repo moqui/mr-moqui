@@ -176,6 +176,7 @@ impl Update {
 fn update_of(context: &Context, root: &str) -> Result<Option<Update>, ToolError> {
     let id = super::session_root(context, root)?;
     let worktree = context.root(&id).map_err(fault)?;
+    super::owned(context, worktree)?;
     let Some(main) = worktree.worktree_of.as_deref() else {
         return Err(ToolError::new(
             "no_worktree",
@@ -390,6 +391,9 @@ fn message_of(args: &Json) -> String {
 pub(super) fn land(ctx: &mut TurnContext<'_>, args: &Json) -> Result<ToolOutcome, ToolError> {
     // as merge#Branch
     let context = session_context(ctx, Tier::Full)?;
+    for (_, worktree) in &context.redirect {
+        super::owned(&context, context.root(worktree).map_err(fault)?)?;
+    }
     let conversation = conversation(ctx)?;
     if let Some(root) = arg(args, "root") {
         let id = super::session_root(&context, root)?;
@@ -721,6 +725,7 @@ fn spec_rows(context: &Context, user: &str, conversation: &str) -> Result<Vec<Ke
                 result: landing::plain(&text("resultText")),
                 ran: text("ranDate"),
                 // what is not known to be the server's is no evidence
+                worker: text("workerAgentId"),
                 agents_moqui: text("moquiOf") != super::specs::OF_SERVER,
                 without: Vec::new(),
             },

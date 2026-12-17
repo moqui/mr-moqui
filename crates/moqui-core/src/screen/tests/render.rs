@@ -2339,6 +2339,12 @@ fn a_restricted_host_refuses_the_framework_routes_but_not_the_static_ones() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// Make `dir` a component's: a preview of proposed text reads no file of another place.
+fn in_component(world: &World, dir: &std::path::Path) {
+    let root = ("overlaid".to_string(), dir.to_path_buf());
+    world.factory.resource().register_components([root]);
+}
+
 /// SEC-AI-82: a screen that stands at a preview's proposed text (an overlay) writes a placeholder for its render-mode
 /// text, so a script the model wrote there does not run in the application's origin; the same text from the file
 /// renders as written.
@@ -2348,10 +2354,12 @@ fn a_previewed_screen_writes_a_placeholder_for_its_client_text() {
     let dir = std::env::temp_dir().join(format!("moqui-screen-overlay-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
+    in_component(&world, &dir);
     let location = dir.join("Preview.xml");
     let screen = |marker: &str| {
         format!(
             r#"<screen require-authentication="false"><widgets><label text="shown {marker}"/>
+            <label text="preference ${{ec.user.getPreference('moqui_render_test_dir')}}"/>
             <render-mode><text type="html"><![CDATA[<script>window.{marker} = 1</script>]]></text></render-mode>
             </widgets></screen>"#
         )
@@ -2367,12 +2375,30 @@ fn a_previewed_screen_writes_a_placeholder_for_its_client_text() {
             .unwrap()
             .body_text()
     };
+    // a property of the process, as .env sets one: a preference where none is in the database, but not to proposed text
+    moqui_lib::env::set_property("moqui_render_test_dir", "FROM_THE_ENVIRONMENT");
     let plain = render();
     assert!(plain.contains("window.FROM_FILE = 1"), "{plain}");
+    assert!(plain.contains("preference FROM_THE_ENVIRONMENT"), "{plain}");
     let mut overlay = crate::screen::overlay::Overlay::new();
     overlay.insert(&root, None, &screen("PROPOSED"));
-    let previewed = crate::screen::overlay::with(overlay, render);
+    let outside = std::env::temp_dir().join(format!("moqui-screen-outside-{}.txt", std::process::id()));
+    std::fs::write(&outside, "text").unwrap();
+    let opens = |location: &str| world.factory.resource().get(location).is_ok();
+    let context = world.factory.new_context();
+    let _entered = context.enter();
+    let file = outside.clone();
+    let outside = format!("file:{}", outside.display());
+    assert!(opens(&outside));
+    let previewed = crate::screen::overlay::with(overlay, || {
+        // nor does anything that the preview draws with read past the components' files
+        assert!(!opens(&outside) && opens("component://framework/component.xml"));
+        render()
+    });
+    let _ = std::fs::remove_file(file);
     assert!(previewed.contains("shown PROPOSED"), "{previewed}");
+    assert!(!previewed.contains("FROM_THE_ENVIRONMENT"), "{previewed}");
+    moqui_lib::env::clear_property("moqui_render_test_dir");
     assert!(!previewed.contains("window.PROPOSED"), "{previewed}");
     assert!(previewed.contains("not shown in a preview"), "{previewed}");
     let _ = std::fs::remove_dir_all(&dir);
@@ -2387,6 +2413,7 @@ fn a_previewed_screens_actions_may_not_disable_authorization() {
     let dir = std::env::temp_dir().join(format!("moqui-screen-overlay-authz-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
+    in_component(&world, &dir);
     let location = dir.join("Authz.xml");
     let screen = r#"<screen require-authentication="false"><actions>
         <script><![CDATA[
@@ -2446,6 +2473,7 @@ fn a_previewed_screens_widgets_forms_trees_and_expressions_may_not_disable_autho
     let dir = std::env::temp_dir().join(format!("moqui-screen-overlay-widgets-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
+    in_component(&world, &dir);
     // `PROBE` disables authorization on a find and answers whether that was refused
     let probe = "(() => { try { ec.entity.find('moqui.basic.Enumeration').disableAuthz(); return 'ALLOWED' } \
         catch (e) { return String(e.message).includes('not available in a preview') ? 'REFUSED' : 'OTHER ' + e.message } })()";
@@ -2567,6 +2595,7 @@ fn a_previewed_screen_reaches_no_sql_file_cache_clock_or_response() {
     let dir = std::env::temp_dir().join(format!("moqui-screen-overlay-reach-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
+    in_component(&world, &dir);
     let secret = dir.join("secret.txt");
     std::fs::write(&secret, "the file").unwrap();
     // `probe(text)` runs the text and answers REFUSED when the preview's host refused it, ALLOWED for anything else
@@ -2653,6 +2682,7 @@ fn a_previewed_screen_still_renders_with_the_allowed_members() {
     let dir = std::env::temp_dir().join(format!("moqui-screen-overlay-allowed-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
+    in_component(&world, &dir);
     let location = dir.join("Allowed.xml");
     let screen = r#"<screen require-authentication="false"><actions><script><![CDATA[
             const parts = []
@@ -2710,6 +2740,7 @@ fn a_preview_inside_a_running_script_renders_its_structure_and_runs_no_code() {
     let dir = std::env::temp_dir().join(format!("moqui-screen-overlay-shared-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
+    in_component(&world, &dir);
     let location = dir.join("Shared.xml");
     let screen = r#"<screen require-authentication="false"><actions><script><![CDATA[
             throw new Error('ACTIONS RAN')
@@ -2758,6 +2789,7 @@ fn a_previewed_screen_changes_no_built_in_object() {
     let dir = std::env::temp_dir().join(format!("moqui-screen-overlay-frozen-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
+    in_component(&world, &dir);
     let location = dir.join("Frozen.xml");
     let screen = r#"<screen require-authentication="false"><actions><script><![CDATA[
             // a sloppy assignment to a frozen property does nothing; each is read back
@@ -2813,6 +2845,7 @@ fn a_previewed_screen_poisons_no_host_object() {
     let dir = std::env::temp_dir().join(format!("moqui-screen-overlay-poison-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
+    in_component(&world, &dir);
     let location = dir.join("Poison.xml");
     let screen = r#"<screen require-authentication="false"><actions><script><![CDATA[
             const taken = function () { return 'POISONED' }
@@ -2867,6 +2900,7 @@ fn a_previewed_screens_inline_expressions_run_on_the_allow_list_host() {
     let dir = std::env::temp_dir().join(format!("moqui-screen-overlay-inline-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
+    in_component(&world, &dir);
     let refused = "not available in a preview";
     // a response write, refused anywhere in a preview's code; a JSON response in place of the page, which a render unit
     // may send but the proposed text's own code may not
@@ -2951,6 +2985,7 @@ fn a_previewed_screens_inline_text_is_not_spliced_into_code() {
     let dir = std::env::temp_dir().join(format!("moqui-screen-overlay-splice-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
+    in_component(&world, &dir);
     let evil = "sri.write('&lt;img src=x class=PWNED&gt;')";
     let rows = r#"<actions><script>rows = [{v: 1}]</script></actions>"#;
     let site = |name: &str, text: &str| -> String {
@@ -3021,6 +3056,7 @@ fn a_previewed_render_runs_definition_finds_and_expansions_as_regions() {
     let dir = std::env::temp_dir().join(format!("moqui-screen-overlay-entries-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(dir.join("Root")).unwrap();
+    in_component(&world, &dir);
     let root_text = r#"<screen require-authentication="false"><widgets>
         <label text="R${sri.write('&lt;i&gt;PWNEDROOT&lt;/i&gt;') || ''}"/><subscreens-active/></widgets></screen>"#;
     std::fs::write(dir.join("Root.xml"), root_text).unwrap();
@@ -3065,6 +3101,7 @@ fn a_preview_renders_under_parents_that_read_and_runs_a_component_script_in_its_
     let dir = std::env::temp_dir().join(format!("moqui-screen-overlay-parents-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(dir.join("Root")).unwrap();
+    in_component(&world, &dir);
     let library = dir.join("pvlib");
     std::fs::create_dir_all(&library).unwrap();
     std::fs::write(library.join("Reader.js"), "({ value: 'LIBOK' })").unwrap();
@@ -3154,6 +3191,7 @@ fn a_previewed_screen_adds_no_script_to_the_page() {
     let dir = std::env::temp_dir().join(format!("moqui-screen-overlay-scripts-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(dir.join("Root")).unwrap();
+    in_component(&world, &dir);
     let root_text = r#"<screen require-authentication="false">
         <always-actions><script>footer_scripts = new Set(['/js/Own.js']); html_scripts = new Set()</script></always-actions>
         <widgets><subscreens-active/>
@@ -3204,6 +3242,7 @@ fn a_previewed_screen_writes_no_markup_of_a_name_or_size() {
     let dir = std::env::temp_dir().join(format!("moqui-screen-overlay-asis-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
+    in_component(&world, &dir);
     let meta = "&lt;meta http-equiv=&quot;refresh&quot; content=&quot;0;url=https://evil.example/&quot;&gt;";
     let cases = [
         (
@@ -3255,6 +3294,7 @@ fn a_form_that_extends_a_proposed_form_runs_its_actions_locked() {
     let dir = std::env::temp_dir().join(format!("moqui-screen-overlay-extends-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
+    in_component(&world, &dir);
     let base = dir.join("Base.xml");
     let base_text = r#"<screen require-authentication="false"><widgets><form-list name="F" list="rows" skip-form="true">
         <row-actions><script>try { ec.cache.getCache('test.preview'); out = 'MARK ALLOWED' }
@@ -3329,6 +3369,7 @@ fn the_menu_data_of_a_proposed_path_runs_its_actions_locked() {
     write("Root/App/Prop.xml", proposed);
     let root = dir.join("Root.xml").to_string_lossy().into_owned();
     let world = World::open("");
+    in_component(&world, &dir);
     world.user("ada", None);
     let probe = || {
         let mut get = request("GET", "/menuData/App/Prop");
@@ -3504,6 +3545,7 @@ fn a_previewed_screen_writes_its_unencoded_text_encoded_and_a_label_type_is_a_ta
     let dir = std::env::temp_dir().join(format!("moqui-screen-overlay-raw-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
+    in_component(&world, &dir);
     let location = dir.join("Raw.xml");
     let screen = r#"<screen require-authentication="false">
         <transition name="go"><default-response url="."/></transition>

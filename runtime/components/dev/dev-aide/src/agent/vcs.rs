@@ -41,7 +41,8 @@ impl Default for VcsTool {
     fn default() -> Self {
         let mut spec = ToolSpec::new(
             "vcs",
-            "Git in the Workspace's roots: status, diff (a file's), log; commit named files with a summary (the user \
+            "Git in the Workspace's roots: status, log, diff (a file's two sides; with no path, or with against main, the lines \
+             that this conversation's work changes, committed or not); commit named files with a summary (the user \
              approves); push the current branch (the user approves; for a site extender this is Publish, which commits \
              the site's changes and may name the activities they deliver). For work that is not live: worktree makes one of a \
              root for this conversation, merge_main merges the main tree's branch into it, and land merges all of the \
@@ -56,10 +57,11 @@ impl Default for VcsTool {
                 Property::optional(
                     "root",
                     "string",
-                    "The root's id (a repository: my-site, mr-mantle ...), for all but land",
+                    "The root's id (a repository: my-site, mr-mantle ...), for all but land and a diff with no path",
                 ),
                 Property::optional("branch", "string", "worktree: the new branch's name, agent/... when none is given"),
                 Property::optional("path", "string", "diff, log: a path in the root"),
+                Property::optional("against", "string", "diff: main, where the conversation's worktree left its main tree"),
                 Property::optional("files", "array", "commit: the paths to commit"),
                 Property::optional("summary", "string", "commit, land: the message's first line"),
                 Property::optional("body", "string", "commit, land: the message's body"),
@@ -165,10 +167,25 @@ fn run(ctx: &mut TurnContext<'_>, args: &Json) -> Result<ToolOutcome, ToolError>
         _ => {}
     }
     let context = session_context(ctx, Tier::View)?;
+    if arg(args, "action") == Some("diff") && (arg(args, "path").is_none() || arg(args, "against").is_some()) {
+        let root = arg(args, "root").map(|id| main_of(&context, id)).transpose()?;
+        let trees = super::worked::of(&context, &super::tree_conversation(ctx, &context), root.as_deref())?;
+        let path = arg(args, "path").unwrap_or_default();
+        return Ok(ToolOutcome::text(super::worked::answer(trees, &context.git(), path)));
+    }
     // in a session with a worktree of the root, its worktree (21.8)
     let root = session_root(&context, arg(args, "root").unwrap_or(""))?;
     let path = arg(args, "path").unwrap_or("").to_string();
-    match arg(args, "action").unwrap_or("status") {
+    let action = arg(args, "action").unwrap_or("status");
+    if matches!(action, "commit" | "push") {
+        super::owned(
+            &context,
+            context
+                .root(&root)
+                .map_err(|err| ToolError::new("no_root", err.to_string()))?,
+        )?;
+    }
+    match action {
         "status" => Ok(super::json(&service("get#Status", &[("rootId", root)])?)),
         "diff" => Ok(super::json(&service("get#Diff", &[("rootId", root), ("path", path)])?)),
         "log" => Ok(super::json(&service("get#Log", &[("rootId", root), ("path", path)])?)),
@@ -258,6 +275,13 @@ fn run(ctx: &mut TurnContext<'_>, args: &Json) -> Result<ToolOutcome, ToolError>
             format!("{other}: the action is status, diff, log, commit, push, worktree, merge_main or land."),
         )),
     }
+}
+
+/// The main root that `id` names, itself or by its worktree in the session.
+fn main_of(context: &crate::workspace::Context, id: &str) -> Result<String, ToolError> {
+    let root = session_root(context, id)?;
+    let main = context.redirect.iter().find(|(_, worktree)| *worktree == root);
+    Ok(main.map_or(root, |(main, _)| main.clone()))
 }
 
 /// What the server knows of a commit, for Auto-approve: the state of each file named, what is staged beside them, and the

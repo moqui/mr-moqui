@@ -44,6 +44,67 @@ use crate::text_of;
 const TEXT_MAX: usize = 64_000;
 const TITLE_MAX: usize = 200;
 
+/// What a component adds to the tasks of some workers, so that they get it from the server and not in their manager's words: a
+/// reviewer's change, which the development tools (dev-aide) read from the tree. This crate knows nothing of what it is.
+pub trait TaskAdds: Send + Sync {
+    /// What goes after the task or message that the run of `ctx` gives its worker `worker_id`; `None` for a worker that gets
+    /// nothing more.
+    ///
+    /// # Errors
+    ///
+    /// Why the worker could not do the task without it, for the model: it is not started then.
+    fn adds(&self, ctx: &TurnContext<'_>, worker_id: &str) -> Result<Option<Added>, ToolError>;
+
+    /// Whether the worker in the conversation `worker` can go on with one more message.
+    ///
+    /// # Errors
+    ///
+    /// Why not, for the model: it needs a new task.
+    fn goes_on(&self, _ctx: &TurnContext<'_>, _worker: &str) -> Result<(), ToolError> {
+        Ok(())
+    }
+}
+
+/// What is added to a task.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Added {
+    /// What goes after the manager's text.
+    pub text: String,
+    /// That in a few words, for the line of the call that its user sees and for the manager: `with the change of 3 files`.
+    pub said: String,
+}
+
+/// What adds to tasks, submitted with [`submit_task_adds!`](crate::submit_task_adds).
+pub struct TaskAddsRegistration {
+    pub adds: &'static dyn TaskAdds,
+}
+
+inventory::collect!(TaskAddsRegistration);
+
+/// Register what adds to workers' tasks (a static) from a linked crate.
+#[macro_export]
+macro_rules! submit_task_adds {
+    ($adds:expr) => {
+        $crate::tools::submit! {
+            $crate::tools::tasks::TaskAddsRegistration { adds: $adds }
+        }
+    };
+}
+
+/// `text` with what the server adds to it for the worker `worker_id`, and that in a few words.
+fn with_added(ctx: &TurnContext<'_>, worker_id: &str, text: String) -> Result<Added, ToolOutcome> {
+    let (mut text, mut said) = (text, String::new());
+    for registered in inventory::iter::<TaskAddsRegistration> {
+        let added = registered.adds.adds(ctx, worker_id).map_err(|error| error.outcome())?;
+        if let Some(added) = added {
+            text.push_str("\n\n");
+            text.push_str(&added.text);
+            said.push_str(&format!(", {}", added.said));
+        }
+    }
+    Ok(Added { text, said })
+}
+
 /// The agents `agent` may give tasks to: those its `allowedWorkers` names that are there and not disabled, and not itself.
 pub(crate) fn workers_of(facade: &EntityFacade, agent: &AgentDef) -> Vec<AgentDef> {
     let mut out: Vec<AgentDef> = Vec::new();
@@ -285,6 +346,7 @@ impl AgentTool for DelegateTask {
             Ok(known) => known,
             Err(error) => return unread(&error),
         };
+        let mut said = String::new();
         let found = match known {
             Some(task) => task,
             None => {
@@ -293,6 +355,13 @@ impl AgentTool for DelegateTask {
                 if let Some(refused) = refused.or_else(|| refused_to_read(class, &facade, &worker.agent_id)) {
                     return refused;
                 }
+                let task = match with_added(ctx, &worker.agent_id, task) {
+                    Ok(added) => {
+                        said = added.said;
+                        added.text
+                    }
+                    Err(outcome) => return outcome,
+                };
                 // the run of the worker is the runtime's own record, also where the tool is a read
                 let _lifted = fence::lift();
                 let ask = workers::Ask {
@@ -324,10 +393,10 @@ impl AgentTool for DelegateTask {
             return wait_for(&facade, &manager_id, &Until::Task(found.task_id.clone()));
         }
         ToolOutcome::text(format!(
-            "Task {} is with {}: {}. Go on with your own work; what it leaves comes to you when it ends.",
+            "Task {} is with {}{said}: {}. Go on with your own work; what it leaves comes to you when it ends.",
             found.task_id, found.agent_id, found.title
         ))
-        .with_brief(format!("task {}", found.task_id))
+        .with_brief(format!("task {}{said}", found.task_id))
     }
 
     fn resume(&self, _ctx: &mut TurnContext<'_>, _args: Json, input: &ToolInput) -> ToolOutcome {
@@ -557,6 +626,15 @@ impl AgentTool for TaskSend {
         if let Some(refused) = refused.or_else(|| refused_to_read(self.0.classification, &facade, &task.agent_id)) {
             return refused;
         }
+        for registered in inventory::iter::<TaskAddsRegistration> {
+            if let Err(error) = registered.adds.goes_on(ctx, &task.child_conversation_id) {
+                return error.outcome();
+            }
+        }
+        let message = match with_added(ctx, &task.agent_id, message) {
+            Ok(added) => added.text,
+            Err(outcome) => return outcome,
+        };
         let _lifted = fence::lift();
         // a message to its run would be lost with it
         if task.state != TaskState::Working && !task.settled() {

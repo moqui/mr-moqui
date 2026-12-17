@@ -47,6 +47,8 @@ pub mod waits;
 pub(crate) mod wall;
 pub(crate) mod workers;
 
+pub use workers::{managed_by, Managed};
+
 #[cfg(test)]
 pub(crate) mod test_support;
 #[cfg(test)]
@@ -755,8 +757,9 @@ pub fn start_run(factory: &Arc<ExecutionContextFactory>, request: &StartRequest)
             .flatten();
         let limits = RunLimits::of(&agent, &llm.conf().limits, &request.limits, user_steps);
         let quota = crate::usage::check_quota(&facade, &llm.conf().limits, &request.user_id, "agent", now_millis())?;
-        // an @name of a skill loads it after the message (plan 7.5)
-        let mentions = request.text.contains('@').then(|| {
+        // an @name of a skill loads it after the message (plan 7.5), when a user wrote it: a worker's task has its manager's
+        // words, and what the server adds to them (a change)
+        let mentions = (request.task.is_none() && request.text.contains('@')).then(|| {
             crate::skills::SkillIndex::for_audience(
                 factory,
                 &facade,

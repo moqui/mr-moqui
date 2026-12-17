@@ -43,6 +43,9 @@ pub const DIR: &str = crate::confine::WORKTREES;
 /// An Assist conversation, whose user a session's worktree must be.
 const CONVERSATION: &str = "moqui.agent.AgentConversation";
 
+/// The worktrees that were removed, by their conversation.
+const GONE: &str = "moqui.dev.DevAideWorktreeGone";
+
 /// What the session panel says of every worktree (question 19).
 pub const NOT_LOADED: &str = "A worktree is not loaded: its files are checked and committed here, and merged or \
     proposed from its branch, and run_specs tests it, but the running server keeps the main tree's. A session that needs \
@@ -172,6 +175,59 @@ fn kept_submodules(git: &Git, path: &Path) -> Option<String> {
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => None,
         Err(err) => unread(&err.to_string()),
     }
+}
+
+/// Take the root at `location` out of the roots, and keep for the workers of its conversation, when it was a session's worktree,
+/// that it is gone ([`gone_since`]).
+pub(crate) fn forget(context: &Context, location: &Path) -> Result<(), LibError> {
+    let Some(row) = crate::roots::root_row(&context.facade, location) else {
+        return Ok(());
+    };
+    if let Some(conversation) = row.get("conversationId").filter(|id| !moqui_lib::object::is_empty(id)) {
+        // the clock's, as a run's dates are
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default();
+        let now = moqui_core::user::stamp_value(i64::try_from(now.as_millis()).unwrap_or(i64::MAX));
+        let mut gone = context.facade.make_value(GONE)?;
+        gone.set_sequenced_id_primary(&context.facade)?;
+        gone.set("conversationId", conversation.clone());
+        gone.set("location", Value::string(location.display().to_string()));
+        gone.set("goneDate", now);
+        gone.create(&context.facade)?;
+    }
+    row.delete(&context.facade).map(|_| ())
+}
+
+/// A worktree of the conversation `manager` that was removed since its worker's conversation `worker` began: the tree that the
+/// worker was given its task about, in place of which it would read another.
+///
+/// # Errors
+///
+/// When the rows cannot be read.
+pub(crate) fn gone_since(context: &Context, manager: &str, worker: &str) -> Result<Option<String>, LibError> {
+    let first = context
+        .facade
+        .find("moqui.agent.AgentRun")?
+        .eq("conversationId", Value::string(worker))
+        .order_by("submittedDate", false)
+        .limit(1)
+        .disable_authz()
+        .list()?;
+    let Some(began) = first.iter().next().and_then(|run| run.get("submittedDate").cloned()) else {
+        return Ok(None);
+    };
+    let gone = context
+        .facade
+        .find(GONE)?
+        .eq("conversationId", Value::string(manager))
+        .condition(moqui_core::entity::Condition::greater_equal("goneDate", began))
+        .limit(1)
+        .disable_authz()
+        .list()?;
+    let location = |row: &moqui_core::entity::EntityValue| row.get("location").map(moqui_lib::object::to_plain_string);
+    let found = gone.iter().next().map(|row| location(row).unwrap_or_default());
+    Ok(found)
 }
 
 /// Remove the worktree `root` of `main`, which holds nothing to keep or is to go all the same. Git is told not to look through
@@ -487,9 +543,7 @@ fn remove_worktree(
         .unwrap_or_default();
     let location = root.path.display().to_string();
     remove(&context, main, root)?;
-    if let Some(row) = crate::roots::root_row(&context.facade, &root.path) {
-        row.delete(&context.facade)?;
-    }
+    forget(&context, &root.path)?;
     audit_git(
         &context,
         main,
@@ -572,12 +626,31 @@ fn sweep_conversation_worktrees(
             tracing::error!("Dev AIDE: the worktrees of conversation {conversation} were not swept: {err}");
         }
     }
+    if let Err(err) = sweep_gone(&context) {
+        tracing::error!("Dev AIDE: the rows of removed worktrees were not swept: {err}");
+    }
     let mut out = Parameters::new();
     out.insert(
         "conversationCount".into(),
         Value::I64(i64::try_from(conversations.len()).unwrap_or(0)),
     );
     Ok(out)
+}
+
+/// Delete what is kept of removed worktrees ([`GONE`]) whose conversation is gone.
+fn sweep_gone(context: &Context) -> Result<(), LibError> {
+    for row in context.facade.find(GONE)?.list()?.iter() {
+        let conversation = row.get("conversationId").cloned().unwrap_or(Value::Null);
+        let there = context
+            .facade
+            .find(CONVERSATION)?
+            .eq("conversationId", conversation)
+            .count()?;
+        if there == 0 {
+            row.delete(&context.facade)?;
+        }
+    }
+    Ok(())
 }
 
 /// The worktrees of `conversation`, when it ended (archived, or deleted): each clean one removed as `remove#Worktree`
@@ -680,9 +753,7 @@ fn end_one(context: &Context, root: &Root) -> Result<bool, LibError> {
         Ending::Remove => {
             let location = root.path.display().to_string();
             remove(context, main, root)?;
-            if let Some(row) = row {
-                row.delete(&context.facade)?;
-            }
+            forget(context, &root.path)?;
             audit_git(
                 context,
                 main,

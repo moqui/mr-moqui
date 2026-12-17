@@ -129,6 +129,7 @@ mod pg_external;
 mod auto_mode;
 #[cfg(feature = "devtools")]
 mod plan_mode;
+mod proposed_code;
 mod presenter_worker;
 mod query_rest;
 mod qvt_report;
@@ -158,6 +159,8 @@ mod smtp;
 mod landing;
 #[cfg(feature = "devtools")]
 mod spec_runs;
+#[cfg(feature = "devtools")]
+mod dev_workers;
 mod ssh;
 mod sso;
 mod system_sync;

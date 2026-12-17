@@ -114,7 +114,7 @@ pub fn resolve(root: &Path, runtime: &Path, components: &[&Path], relative: &str
     if build_output(&canonical, root, runtime.as_deref(), components) {
         return Err(Error::new(format!("{relative} is a build output (target)")));
     }
-    if let Some(runtime) = runtime {
+    for runtime in runtimes(&canonical, Some(root), runtime.as_deref()) {
         for denied in DENIED_RUNTIME {
             if inside(&canonical, &runtime.join(denied)) {
                 return Err(Error::new(format!(
@@ -150,6 +150,28 @@ pub fn resolve(root: &Path, runtime: &Path, components: &[&Path], relative: &str
         relative: parts.join("/"),
         real,
     })
+}
+
+/// The runtimes that hold `path`: the server's, and that of any checkout or worktree it is in, which keeps its secrets and
+/// logs in the same places though this server runs on another. Such a one is a directory `runtime` at the top of `root`, or
+/// one with a runtime's directories. The server's own decides alone for what is in it, though it may be in another's `tmp`
+/// (the scratch runtime of `moqui test`). All are canonical.
+fn runtimes(path: &Path, root: Option<&Path>, server: Option<&Path>) -> Vec<PathBuf> {
+    let own = server.filter(|server| inside(path, server));
+    let named = |dir: &&Path| {
+        dir.file_name()
+            .is_some_and(|name| name.to_string_lossy().eq_ignore_ascii_case("runtime"))
+    };
+    let is_one = |dir: &&Path| {
+        root.is_some_and(|root| dir.parent() == Some(root))
+            || ["components", CONF]
+                .iter()
+                .chain(&moqui_core::context::layout::JAVA_DIRS)
+                .any(|name| dir.join(name).is_dir())
+    };
+    let held = path.ancestors().filter(named).filter(is_one);
+    let held = held.filter(|dir| own.is_none_or(|own| *dir != own && inside(dir, own)));
+    own.into_iter().chain(held).map(Path::to_path_buf).collect()
 }
 
 /// Whether `path` (canonical, in `root`) is build output: under the root's `target`. The loaded runtime and components
@@ -220,9 +242,23 @@ fn env_copy(path: &Path, runtime: &Path) -> bool {
 /// (SEC-DEV-04): the conf files hold the datasource passwords.
 #[must_use]
 pub fn hidden_below_full(path: &Path, runtime: &Path) -> bool {
-    runtime
-        .canonicalize()
-        .is_ok_and(|runtime| inside(path, &runtime.join(CONF)))
+    let server = runtime.canonicalize().ok();
+    runtimes(path, None, server.as_deref())
+        .iter()
+        .any(|runtime| inside(path, &runtime.join(CONF)))
+}
+
+/// What of a runtime no root may be, when `location` (canonical) is in it: `log`.
+#[must_use]
+pub fn denied_place(location: &Path, runtime: &Path) -> Option<&'static str> {
+    let server = runtime.canonicalize().ok();
+    let held = runtimes(location, None, server.as_deref());
+    let of = |runtime: &PathBuf| {
+        DENIED_RUNTIME
+            .iter()
+            .find(|denied| inside(location, &runtime.join(denied)))
+    };
+    held.iter().find_map(of).copied()
 }
 
 /// Whether `location` (canonical) may become a root of a user who is not an admin: a directory in the runtime or in a

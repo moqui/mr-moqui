@@ -1635,6 +1635,10 @@ fn execute(
     if let Some(effect) = def.outside_effect {
         crate::entity::fence::check_effect(effect, &def.name)?;
     }
+    // a component's own crate's too, which are of another kind
+    if matches!(def.kind, ServiceKind::Rust | ServiceKind::Native) {
+        crate::context::proposed::refuse_service(&def.name, &def.location)?;
+    }
     match def.kind {
         ServiceKind::Rust => match def.rust_fn {
             Some(run) => run(parameters, facade),

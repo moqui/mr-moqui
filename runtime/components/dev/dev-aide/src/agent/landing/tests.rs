@@ -774,6 +774,10 @@ fn a_pass_on_the_agents_moqui_is_not_counted() {
         "{told:?}"
     );
     assert!(told.iter().any(|row| row.proposed.contains(claim)), "{told:?}");
+    let mut reviewed = of(&[(false, true)]);
+    reviewed.runs[0].worker = "dev-review".into();
+    let line = whole(&[], &reviewed)["specs"]["runs"][0]["line"].to_string();
+    assert_eq!(line, "\"shop Cart: 3 passed, run by the worker dev-review\"");
     let card = whole(&[], &of(&[(true, false), (false, true), (true, true)]));
     assert_eq!(card["specs"]["counts"], "2 runs, 1 FAILED");
     assert_eq!(card["specs"]["runs"].as_array().unwrap().len(), 2);

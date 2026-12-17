@@ -251,6 +251,43 @@ fn a_message_wakes_a_manager_that_waits_and_the_tasks_go_on() {
     assert!(last_sent("wakes-a").contains("Found it"));
 }
 
+/// An `@name` of a skill loads it for a user who wrote it. In a manager's task or message, which has what the server adds to it
+/// too (a change, with any text in it), it is text.
+#[test]
+fn a_skills_name_in_a_task_loads_nothing() {
+    let bed = bed("names", BINDS);
+    let _entered = bed.ctx.enter();
+    let given = json!({"agent": "explore", "title": "Look", "task": "Look at @dates"});
+    fake::script(
+        "names-a",
+        vec![calls(&[("delegate_task", given)]), fake::Reply::text("It looks.")],
+    );
+    fake::script(
+        "names-b",
+        vec![behind("names-1", "Found"), fake::Reply::text("Found more")],
+    );
+    let run_id = start(&bed);
+    until(|| waits(&bed, &run_id));
+    let task_id = tasks_of(&bed, &run_id)[0].task_id.clone();
+    let more = json!({"task": task_id, "message": "And at @screen-use"});
+    fake::script(
+        "names-a",
+        vec![
+            calls(&[("task_send", more)]),
+            fake::Reply::text("Nearly."),
+            fake::Reply::text("Done"),
+        ],
+    );
+    write(&bed, &run_id, "And what does @dates say?");
+    until(|| asked("names-a") == 4);
+    assert!(last_sent("names-a").contains("mention-"), "the user's loads it");
+    fake::open_gate("names-1");
+    assert_eq!(ended(&bed, &run_id), RunState::Completed);
+    let sent = last_sent("names-b");
+    assert!(sent.contains("@dates") && sent.contains("@screen-use"), "{sent}");
+    assert!(!sent.contains("mention-"), "{sent}");
+}
+
 /// A wait for any ends with the first end, a wait for one with that one's.
 #[test]
 fn a_wait_ends_with_what_it_is_for() {

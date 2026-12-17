@@ -47,6 +47,10 @@ pub struct ModelReply {
     /// JSON tool mode: the text the model wrote, which a replay plays (its calls and answer are read from it again).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub raw: Option<String>,
+    /// In a recording: the model of a replay takes this many milliseconds to begin it, as a hand-written one asks for where
+    /// workers are to be at work at the same time.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub delay_ms: Option<u64>,
 }
 
 /// A tool call of a reply: the provider's id, the tool, and its arguments; `raw` holds the text of arguments that did
@@ -120,6 +124,17 @@ pub struct RunSeen {
     pub started: Option<i64>,
     pub ended: Option<i64>,
     pub steps: Vec<StepSeen>,
+    /// How a worker's task begins, as its manager wrote it.
+    pub task: String,
+    /// A worker's answer.
+    pub answer: String,
+    /// The tool calls of a worker's run; the agent's own are the turn's.
+    pub calls: Vec<CallSeen>,
+    /// The tokens that the model read and wrote in the run.
+    pub tokens: u64,
+    /// A worker's replies, for the transcript.
+    #[serde(skip)]
+    pub replies: Vec<ModelReply>,
 }
 
 /// The model of a step, and the one it answered in place of.
@@ -227,6 +242,11 @@ fn runs_of(facade: &EntityFacade, run_id: &str) -> Result<Vec<RunSeen>, Error> {
                 .disable_authz()
                 .list()?;
             let millis = |field: &str| row.get(field).and_then(crate::millis_of);
+            let (replies, calls, _) = if run.run_id == run_id {
+                Default::default()
+            } else {
+                said(facade, &run.run_id)?
+            };
             Ok(RunSeen {
                 state: state_name(run.state),
                 started: millis("startedDate").or_else(|| millis("submittedDate")),
@@ -241,65 +261,40 @@ fn runs_of(facade: &EntityFacade, run_id: &str) -> Result<Vec<RunSeen>, Error> {
                     .collect(),
                 run_id: run.run_id,
                 agent_id: run.agent_id,
+                tokens: run.input_tokens + run.output_tokens,
+                task: task_of(facade, &run.conversation_id)?,
+                answer: text_of(row, "resultJson")
+                    .and_then(|text| serde_json::from_str::<Json>(&text).ok())
+                    .and_then(|result| Some(result.get("text")?.as_str()?.to_string()))
+                    .unwrap_or_default(),
+                replies,
+                calls,
             })
         })
         .collect()
 }
 
-fn observe_quietly(facade: &EntityFacade, conversation_id: &str, run_id: &str, say: &str) -> Result<TurnSeen, Error> {
-    let run = load_run(facade, run_id)?.ok_or_else(|| Error::new(format!("there is no agent run {run_id}")))?;
-    let run_row = facade
-        .find("moqui.agent.AgentRun")?
-        .eq("agentRunId", Value::string(run_id))
+/// The characters of a task that tell it from another.
+const TASK_CHARS: usize = 200;
+
+/// How the task begins that the worker's conversation `conversation_id` was made for; empty for one that is no worker's.
+fn task_of(facade: &EntityFacade, conversation_id: &str) -> Result<String, Error> {
+    let row = facade
+        .find("moqui.agent.AgentDelegatedTask")?
+        .eq("childConversationId", Value::string(conversation_id))
         .disable_authz()
         .one()?;
-    let mut turn = TurnSeen {
-        say: say.to_string(),
-        run_id: run_id.to_string(),
-        state: state_name(run.state),
-        ..TurnSeen::default()
-    };
-    if let Some(row) = &run_row {
-        if let Some(result) = text_of(row, "resultJson").and_then(|text| serde_json::from_str::<Json>(&text).ok()) {
-            turn.answer = result
-                .get("text")
-                .and_then(Json::as_str)
-                .unwrap_or_default()
-                .to_string();
-            turn.invented = result
-                .get("invented")
-                .and_then(Json::as_array)
-                .map(|list| list.iter().filter_map(Json::as_str).map(str::to_string).collect())
-                .unwrap_or_default();
-        }
-        let code = text_of(row, "errorCode");
-        let text = text_of(row, "errorText").or_else(|| text_of(row, "statusReason"));
-        if code.is_some() || (run.state == RunState::Failed && text.is_some()) {
-            turn.error = Some([code, text].into_iter().flatten().collect::<Vec<_>>().join(": "));
-        }
-    }
+    let task = row.and_then(|row| text_of(&row, "task")).unwrap_or_default();
+    Ok(task.chars().take(TASK_CHARS).collect())
+}
 
-    // every call of the run, the side calls and its workers' among them
-    for (model, spend) in spend::by_model(facade, run_id)? {
-        turn.spent.add(&Usage {
-            input: spend.input,
-            cached: spend.cached,
-            output: spend.output,
-        });
-        let cost = spend.cost.to_string().parse::<f64>().unwrap_or(0.0);
-        turn.cost += cost;
-        turn.models.insert(
-            model,
-            ModelSpend {
-                calls: spend.calls,
-                tokens: spend.input + spend.output,
-                cost,
-            },
-        );
-    }
-
-    turn.runs = runs_of(facade, run_id)?;
-
+/// The replies of the run's model and the tool calls it made, in their order, and the tool of each call by its id.
+#[allow(clippy::type_complexity)]
+fn said(
+    facade: &EntityFacade,
+    run_id: &str,
+) -> Result<(Vec<ModelReply>, Vec<CallSeen>, BTreeMap<String, String>), Error> {
+    let (mut replies, mut seen) = (Vec::new(), Vec::new());
     // the steps, for the finish and usage of each reply
     let steps = facade
         .find("moqui.agent.AgentRunStep")?
@@ -394,7 +389,7 @@ fn observe_quietly(facade: &EntityFacade, conversation_id: &str, run_id: &str, s
                     reply.usage = *usage;
                 }
                 step_index += 1;
-                turn.replies.push(reply);
+                replies.push(reply);
             }
             "tool" => {
                 for part in parts {
@@ -445,7 +440,7 @@ fn observe_quietly(facade: &EntityFacade, conversation_id: &str, run_id: &str, s
             let repaired = tools::repair::repair(&arguments, schema);
             !repaired.fixed.is_empty() || !repaired.ignored.is_empty()
         });
-        turn.calls.push(CallSeen {
+        seen.push(CallSeen {
             classification: text_of(row, "classificationEnumId")
                 .and_then(|id| Classification::parse(&id))
                 .map(|class| class.as_str().to_string())
@@ -458,6 +453,70 @@ fn observe_quietly(facade: &EntityFacade, conversation_id: &str, run_id: &str, s
             repaired,
         });
     }
+    let tools_of = calls
+        .values()
+        .iter()
+        .filter_map(|row| Some((text_of(row, "toolCallId")?, text_of(row, "toolName")?)))
+        .collect();
+    Ok((replies, seen, tools_of))
+}
+
+fn observe_quietly(facade: &EntityFacade, conversation_id: &str, run_id: &str, say: &str) -> Result<TurnSeen, Error> {
+    let run = load_run(facade, run_id)?.ok_or_else(|| Error::new(format!("there is no agent run {run_id}")))?;
+    let run_row = facade
+        .find("moqui.agent.AgentRun")?
+        .eq("agentRunId", Value::string(run_id))
+        .disable_authz()
+        .one()?;
+    let mut turn = TurnSeen {
+        say: say.to_string(),
+        run_id: run_id.to_string(),
+        state: state_name(run.state),
+        ..TurnSeen::default()
+    };
+    if let Some(row) = &run_row {
+        if let Some(result) = text_of(row, "resultJson").and_then(|text| serde_json::from_str::<Json>(&text).ok()) {
+            turn.answer = result
+                .get("text")
+                .and_then(Json::as_str)
+                .unwrap_or_default()
+                .to_string();
+            turn.invented = result
+                .get("invented")
+                .and_then(Json::as_array)
+                .map(|list| list.iter().filter_map(Json::as_str).map(str::to_string).collect())
+                .unwrap_or_default();
+        }
+        let code = text_of(row, "errorCode");
+        let text = text_of(row, "errorText").or_else(|| text_of(row, "statusReason"));
+        if code.is_some() || (run.state == RunState::Failed && text.is_some()) {
+            turn.error = Some([code, text].into_iter().flatten().collect::<Vec<_>>().join(": "));
+        }
+    }
+
+    // every call of the run, the side calls and its workers' among them
+    for (model, spend) in spend::by_model(facade, run_id)? {
+        turn.spent.add(&Usage {
+            input: spend.input,
+            cached: spend.cached,
+            output: spend.output,
+        });
+        let cost = spend.cost.to_string().parse::<f64>().unwrap_or(0.0);
+        turn.cost += cost;
+        turn.models.insert(
+            model,
+            ModelSpend {
+                calls: spend.calls,
+                tokens: spend.input + spend.output,
+                cost,
+            },
+        );
+    }
+
+    turn.runs = runs_of(facade, run_id)?;
+
+    let (replies, calls, tools_of) = said(facade, run_id)?;
+    (turn.replies, turn.calls) = (replies, calls);
 
     // the approvals the run asked for, in order
     let approvals = facade
@@ -466,11 +525,6 @@ fn observe_quietly(facade: &EntityFacade, conversation_id: &str, run_id: &str, s
         .order_by("createdDate", false)
         .disable_authz()
         .list()?;
-    let tools_of: BTreeMap<String, String> = calls
-        .values()
-        .iter()
-        .filter_map(|row| Some((text_of(row, "toolCallId")?, text_of(row, "toolName")?)))
-        .collect();
     for row in approvals.values() {
         let view = crate::approval::ApprovalView::of(row);
         // a plan to approve is no write, and neither is a plan's file, which Plan writes with no card

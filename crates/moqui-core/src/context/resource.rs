@@ -481,6 +481,11 @@ impl ResourceFacade {
         moqui_lib::sync::write(&self.components).extend(roots);
     }
 
+    /// The directories of the `component://` roots.
+    pub(crate) fn component_dirs(&self) -> Vec<PathBuf> {
+        moqui_lib::sync::read(&self.components).values().cloned().collect()
+    }
+
     /// Drop the `component://` roots of `names`: a component whose load on a running server was rolled back.
     pub(crate) fn unregister_components(&self, names: &[String]) {
         if names.is_empty() {
@@ -536,6 +541,19 @@ impl ResourceFacade {
         if location.is_empty() {
             return Err(Error::new("resource location is empty"));
         }
+        let found = self.find(location)?;
+        // proposed code reads the files of components alone, and nothing of what another storage keeps
+        match &found.stored {
+            Stored::File(file) => moqui_lib::proposal::check(file.path()).map_err(|err| Error::new(err.to_string()))?,
+            Stored::Native(_) if moqui_lib::proposal::current().is_some() => {
+                return Err(Error::new(format!("{location} is not open to proposed code")))
+            }
+            _ => {}
+        }
+        Ok(found)
+    }
+
+    fn find(&self, location: &str) -> Result<ResourceRef, Error> {
         if let Some(provider) = self.provider(location) {
             // A `#version` suffix names a version (`getLocationText`), not part of the path.
             return Ok(ResourceRef {

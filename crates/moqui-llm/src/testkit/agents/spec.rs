@@ -47,6 +47,9 @@ pub struct SpecPlan {
     pub timeout: Option<f64>,
     #[serde(default)]
     pub requires: Vec<String>,
+    /// Its transcripts are written so that no word of them can be searched for ([`super::transcript::unread`]).
+    #[serde(default)]
+    pub unread: bool,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -125,8 +128,14 @@ pub fn load(spec: &SpecFile) -> Result<Plan, String> {
 
 /// Run the spec's `setup` or `cleanup` (`task` `None`), or a task's. `Err` is what it threw.
 pub fn phase(task: Option<usize>, name: &str) -> Result<(), String> {
+    phase_with(task, name, &Json::Null)
+}
+
+/// [`phase`], the function given `about`: for a task's setup its conversation (`conversationId`, `userId`) and whether it is
+/// a `replay`.
+pub fn phase_with(task: Option<usize>, name: &str, about: &Json) -> Result<(), String> {
     let call = match task {
-        Some(index) => format!("__agentEval.taskPhase({index}, {})", Json::from(name)),
+        Some(index) => format!("__agentEval.taskPhase({index}, {}, {about})", Json::from(name)),
         None => format!("__agentEval.specPhase({})", Json::from(name)),
     };
     let out: Json = serde_json::from_str(&eval(&call, PRELUDE_NAME)?).unwrap_or(Json::Null);
@@ -136,16 +145,25 @@ pub fn phase(task: Option<usize>, name: &str) -> Result<(), String> {
     }
 }
 
-/// The task's checks over what its run did (`observed`, [`super::observe::Observed`] as JSON): the failures.
-pub fn check(task: usize, observed: &Json) -> Vec<String> {
+/// What the checks of a task came to.
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Deserialize)]
+pub struct Checked {
+    pub failures: Vec<String>,
+    /// What its `verify` gave back to be told.
+    #[serde(default)]
+    pub notes: Vec<String>,
+}
+
+/// The task's checks over what its run did (`observed`, [`super::observe::Observed`] as JSON).
+pub fn check(task: usize, observed: &Json) -> Checked {
     let text = serde_json::to_string(&observed.to_string()).unwrap_or_default();
+    let failed = |why: String| Checked {
+        failures: vec![why],
+        notes: Vec::new(),
+    };
     match eval(&format!("__agentEval.check({task}, {text})"), PRELUDE_NAME) {
-        Ok(out) => serde_json::from_str::<Json>(&out)
-            .ok()
-            .and_then(|out| out.get("failures").cloned())
-            .and_then(|failures| serde_json::from_value(failures).ok())
-            .unwrap_or_else(|| vec![format!("the checks answered {out}")]),
-        Err(error) => vec![format!("the checks failed: {error}")],
+        Ok(out) => serde_json::from_str(&out).unwrap_or_else(|_| failed(format!("the checks answered {out}"))),
+        Err(error) => failed(format!("the checks failed: {error}")),
     }
 }
 

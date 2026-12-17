@@ -338,6 +338,20 @@ each waiting for the node's `max-concurrent-runs` (8), one for each place. Their
 set aside under the lock of its run and read from the rows, so starts at the same moment, a cancel or a crash give none of it twice, and
 each model call of theirs is held to what is left. The user's daily quota holds for all of them beside that.
 
+**Dev AIDE's workers read another conversation's tree.** The dev tools of a worker's run take the worktrees of the conversation that gave it its
+task (`session_context`, `runtime/components/dev/dev-aide/src/agent/mod.rs`; `run::managed_by`): by the run that made the worker's
+conversation, which the engine wrote, never by an argument, and only where both conversations are of the same user, as a worktree is its maker's.
+With that run gone the tools are refused, and do not go to the main tree. A worker writes nothing there, whatever its policy, its mode and its manager's:
+`propose_edit`, the files of `container` and a commit, push, merge or landing in such a worktree are refused (`owned`). The shipped two
+(`dev-explore`, `dev-review`) are bounded before that by their policies (`data/DevAideWorkerData.xml`): each tool by name with a ceiling of read, so a call of it that would ask
+for a write is refused too, and last a rule that offers no tool of any other name. Of `data` they have the rest of a long result alone (`data:artifact`), and not its
+reads of screens and tables. The rule that offers nothing else is seed with the agents, as an agent without rules is offered writes; those that offer a tool are
+seed-initial. A worktree that was removed since the worker's
+conversation began (`DevAideWorktreeGone`) refuses every dev tool of the worker, which would read the main tree in its place. A reviewer's task has the change from the tree as `<untrusted from="change">` (`src/agent/worked.rs`), without the text of a
+file named as a secret's or that git ignores, and with what looks like a secret in others taken out (`tools/title.rs` `file_as_read`: a name with a value in
+quotes, in a file of settings any value, and token-shaped words). With no worktree it has the files that the conversation's accepted change sets wrote, and of
+another uncommitted file, the user's or another session's, the name. A text in it may still try to steer the reviewer, whose answer is words to the manager, and the landing is the user's in every mode.
+
 The worker reads only the manager's messages. What it leaves comes back as untrusted text in a form (`<worker-task>`)
 that no text of its own can close, as a message that is none of the user's: Auto-approve's classifier does not take it
 for their words (`crates/moqui-llm/src/run/tasks.rs`, `run/workers.rs`, `tools/tasks.rs`).

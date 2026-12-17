@@ -1593,7 +1593,9 @@ cache-hit ratio, the prompt prefix size, compactions and wall time; the cost of 
 A transcript is also a recording: `--replay` takes its `model` lines (a line's `raw`, the text a model wrote in JSON tool
 mode or a call it wrote as text, is played as that text) and compares its `tool` lines with what the tools
 answer now, dates, clock times and long ids left out. A change shows as a `replay drift` note, so a change of a tool's
-output is seen without a model; the checks decide whether it fails. To record a live run, copy its transcripts into
+output is seen without a model; the checks decide whether it fails. A worker's replies are in it too, each `model` line with
+its `agent` and how its `task` begins, by which a replay gives every worker its own, whichever asks first; `delayMs` on a line has the replay's
+model wait before it answers, so that workers overlap. To record a live run, copy its transcripts into
 the replay directory.
 
 A committed `test/agent/baseline-<profile>.json` holds each task's pass@1 and tokens a run, and the suite's wrong-call
@@ -1686,6 +1688,17 @@ environment, nightly and before a phase closes; the design's `--live` is `--llm-
 `moqui test dev-aide --agents --llm-profile <profile> --runs 3 --min-pass 0.8`, a pass being the checks of the task: the
 files proposed and written are the expected ones and check clean. Copy a passing run's transcript into the replay set to
 keep it.
+`workers.agent.js` has the dev agent with its [workers](tools/Dev-AIDE.md#workers): a wide search in three places, a question about one file, which it is to
+answer itself, and a finished change to have reviewed and mended, the first and last also by one agent alone, for the comparison, with the same words, model,
+limits, time and check. Each run notes whether the answer is right, whether work was given away, and what it took: time, cost, calls, the tokens of
+each model, the manager's longest prompt and each review whole, of a run that fails too; not giving work away fails no run. The change is judged by what
+the service does then; a review by a regular expression, which misses some: read them. `review.agent.js` is the
+reviewer alone, on a change with one fault that its spec does not catch. What is planted is in `planted.b64`, not to be read by the agents that are
+tested here; `WorkerEvals.js` says how to change it. Both make a worktree of this repository on a branch of its own for the
+change and remove both ([what a killed run leaves](tools/Dev-AIDE.md#workers)). `explorers.agent.js` measures one, two and three
+explorers on the built-in model and has no recording. With several models:
+`moqui test dev-aide --agents --spec workers --runs 3 --mix-name sonnet-qwen-opus --llm-profile
+assist=claude-sonnet,dev-explore=qwen4-iq3-128k:low,dev-review=claude-opus:medium` (`assist` is Dev Assist's own feature).
 `container.agent.js` beside it runs real commands in [the container for agents](tools/Dev-AIDE.md#the-container-for-agents), a
 formatter whose file comes back, what never comes back, and a server asked with `curl`; it needs Podman or Docker with
 that image, so without one name the other set alone (`--spec dev`).

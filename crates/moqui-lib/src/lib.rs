@@ -54,6 +54,7 @@ pub mod object;
 pub mod pim;
 pub mod pmtiles;
 pub mod private_fs;
+pub mod proposal;
 pub mod reconnect;
 pub mod remote_login;
 pub mod resource;

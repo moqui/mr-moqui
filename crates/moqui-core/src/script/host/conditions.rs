@@ -561,6 +561,7 @@ fn make_condition_where(call: &mut Call<'_>) -> Result<Ret, HostError> {
     if text.is_empty() {
         return Ok(Ret::Value(Value::Null));
     }
+    super::not_proposed("makeConditionWhere")?;
     Ok(condition_ret(Some(Condition::where_sql(text))))
 }
 

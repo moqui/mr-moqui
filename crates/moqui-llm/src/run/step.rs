@@ -1468,7 +1468,13 @@ impl Turn {
                         metadata.as_ref(),
                         None,
                     )?;
-                    if input.text.contains('@') {
+                    // a user's, and no manager's words nor what the server adds to them
+                    let manager = super::workers::FROM_MANAGER;
+                    let given = input
+                        .client_message_id
+                        .as_ref()
+                        .is_some_and(|id| id.starts_with(manager));
+                    if !given && input.text.contains('@') {
                         let index = crate::skills::SkillIndex::for_audience(
                             &self.factory,
                             &facade,
@@ -1814,7 +1820,9 @@ impl Turn {
                         let domains = crate::constitution::snapshot::kept_domains(facade, &conversation_id)
                             .unwrap_or_else(|| self.agent.constitution_domains.clone());
                         let compact = crate::constitution::snapshot::compact_for(target.model.context_window);
-                        crate::constitution::snapshot::section(facade, picked, &domains, compact)
+                        let has = |name: &str| tools.iter().any(|tool| tool.name == name);
+                        let looks_up = has("find_tools") && has("run_tool");
+                        crate::constitution::snapshot::section(facade, picked, &domains, compact, looks_up)
                     })
                     .unwrap_or_default();
                 let instructions = self

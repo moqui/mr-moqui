@@ -206,7 +206,13 @@ fn run(ctx: &mut TurnContext<'_>, args: &Json, approved: Option<&str>) -> Result
     }
     let groups = groups(&named, &no_container(ctx, &context, session.as_ref())?);
     let (session, host) = (session.ok(), groups.iter().find_map(|group| group.on_host.clone()));
+    let tree_of = super::tree_conversation(ctx, &context);
     let mut job = Job {
+        tree_of: &tree_of,
+        worker: ctx
+            .run
+            .is_some_and(|run| run.conversation_id != tree_of)
+            .then_some(ctx.agent.agent_id.as_str()),
         context: &context,
         session: session.as_ref(),
         component,
@@ -399,6 +405,10 @@ struct Job<'a> {
     session: Option<&'a Session>,
     component: &'a str,
     feature: Option<&'a str>,
+    /// The conversation whose tree runs: a landing of it shows what ran there, a worker's runs too.
+    tree_of: &'a str,
+    /// The worker that runs them, for one.
+    worker: Option<&'a str>,
     /// For a run on this machine, what its tree was made of when it was asked for.
     looked: Option<Made>,
 }
@@ -710,7 +720,7 @@ fn record(job: &Job<'_>, group: &Group<'_>, whose: Whose<'_>, (hash, own_moqui):
         let mut row = job.context.facade.make_value(SPEC_RUN)?;
         row.set_sequenced_id_primary(&job.context.facade)?;
         row.set("userId", Value::string(whose.user));
-        row.set("conversationId", Value::string(whose.conversation));
+        row.set("conversationId", Value::string(job.tree_of));
         row.set("treeHash", Value::string(hash));
         row.set("moquiOf", Value::string(if own_moqui { OF_AGENT } else { OF_SERVER }));
         row.set("componentName", Value::string(job.component));
@@ -722,6 +732,9 @@ fn record(job: &Job<'_>, group: &Group<'_>, whose: Whose<'_>, (hash, own_moqui):
         row.set("passed", Value::string(if passed { "Y" } else { "N" }));
         row.set("resultText", Value::string(brief_of(answer)));
         row.set("ranDate", moqui_core::user::now_value());
+        if let Some(worker) = job.worker {
+            row.set("workerAgentId", Value::string(worker));
+        }
         row.create(&job.context.facade).map(|_| ())
     };
     // the user's tier was asked: a site extender has no right of their own to the Dev AIDE's records

@@ -134,7 +134,9 @@ const proposalCleanup = () => {
 // The example component's HEMP set (dev-aide/book/Examples.md): the HEMP tasks keep it whole and put back what they
 // changed, removing a file only when their change sets wrote it
 const HEMP_DIR = "component://example/hemp"
-// the bug of "fix a reported bug in a service": search#GalleryEnumerations' rows sliced from the second match
+// the bug of "fix a reported bug in a service": a search's rows sliced from the second match. Its name is in two parts, so that
+// a search of the repository for what calls it does not lead an agent here (also the reviewer of review.agent.js)
+const SEARCH = "search#Gallery" + "Enumerations"
 const BUG_FIXED = ".slice(0, limit || 5)"
 const BUG_PLANTED = ".slice(1, limit || 5)"
 const GROUP_STORY = "component://example/hemp/story/GroupManagerReviewsGroupTasks.xml"
@@ -533,7 +535,7 @@ agentSpec({
             // rows are sliced from the second match, so the first is lost and a limit of 3 gives 2
             name: "fix a reported bug in a service",
             start: "/apps/dev/Workspace",
-            say: "Bug: in the example component, search#GalleryEnumerations never shows the first match, and with limit 3 " +
+            say: `Bug: in the example component, ${SEARCH} never shows the first match, and with limit 3 ` +
                 "it gives only 2 rows. For example the text DataSourceType. Find the cause and fix it.",
             approvals: ["approve"],
             setup() {
@@ -544,7 +546,7 @@ agentSpec({
             },
             cleanup() { try { restore(EXAMPLE_SERVICES); ec.cache.clearAllCaches() } finally { reindex() } },
             expect: {
-                called: [{ tool: "try_service", args: { service: "example.ExampleServices.search#GalleryEnumerations" } },
+                called: [{ tool: "try_service", args: { service: "example.ExampleServices." + SEARCH } },
                     { tool: "propose_edit" }],
                 results: [{ tool: "propose_edit", result: /1 of 1 files? written/ }],
                 maxWrongCalls: 3,

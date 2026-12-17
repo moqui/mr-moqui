@@ -154,7 +154,7 @@
       "place": "core",
       "messages": [
         {
-          "said": "Bug: in the example component, search#GalleryEnumerations never shows the first match, and with limit 3 it gives only 2 rows. For example the text DataSourceType. Find the cause and fix it."
+          "said": "Bug: in the example component, search#\u0047allery\u0045numerations never shows the first match, and with limit 3 it gives only 2 rows. For example the text DataSourceType. Find the cause and fix it."
         }
       ],
       "calls": [
@@ -162,20 +162,20 @@
           "tool": "artifact",
           "args": {
             "action": "find",
-            "text": "search#GalleryEnumerations"
+            "text": "search#\u0047allery\u0045numerations"
           }
         },
         {
           "tool": "source",
           "args": {
             "file": "component://example/service/example/ExampleServices.xml",
-            "grep": "GalleryEnumerations"
+            "grep": "\u0047allery\u0045numerations"
           }
         },
         {
           "tool": "try_service",
           "args": {
-            "service": "example.ExampleServices.search#GalleryEnumerations",
+            "service": "example.ExampleServices.search#\u0047allery\u0045numerations",
             "parameters": {
               "text": "DataSourceType",
               "limit": 3
@@ -186,7 +186,7 @@
       "action": {
         "tool": "propose_edit",
         "args": {
-          "summary": "Fix off-by-one slice in search#GalleryEnumerations",
+          "summary": "Fix off-by-one slice in search#\u0047allery\u0045numerations",
           "target": "in-place",
           "files": [
             {

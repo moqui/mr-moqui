@@ -16,7 +16,8 @@
 //!
 //! - `header`: the spec, the task, the run number, the profile, the model's settings (`LlmModel` fields), the seed.
 //! - `user`: a turn's message. `model`: one model reply (`text`, `toolCalls` of `{id, name, arguments}` or `raw`,
-//!   `finish`, `usage`). `tool`: a call and its full result. `question`: a question the agent asked and the scripted
+//!   `finish`, `usage`), a worker's with its `agent` and how its `task` begins. `tool`: a call and its full result, and
+//!   `workerTool` a worker's. `question`: a question the agent asked and the scripted
 //!   answer. `approval`: a held write, what became of it and how it was decided. `answer`: the turn's answer and run state.
 //! - `result`: passed or not, the failures and the metrics.
 //!
@@ -24,6 +25,7 @@
 //! a replay ([`Recording::script`]) queues the replies on the fake endpoint, so the tools run live on what the model
 //! said then. The `tool` lines are compared with what the tools answer now ([`drift`]), dates and long ids left out.
 
+use std::collections::BTreeMap;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
@@ -39,6 +41,8 @@ pub const REPLAY_END: &str = "[the recording has no more model replies]";
 /// A transcript being written.
 pub struct Transcript {
     path: PathBuf,
+    /// Its words are escaped ([`unread`]).
+    unread: bool,
     out: Option<std::io::BufWriter<std::fs::File>>,
 }
 
@@ -57,7 +61,19 @@ impl Transcript {
                 None
             }
         };
-        Self { path, out }
+        Self {
+            path,
+            unread: false,
+            out,
+        }
+    }
+
+    /// With the words of its lines escaped when `unread`: the recordings of a spec whose agents can read the repository they
+    /// are kept in.
+    #[must_use]
+    pub fn unread(mut self, unread: bool) -> Self {
+        self.unread = unread;
+        self
     }
 
     pub fn path(&self) -> &Path {
@@ -66,7 +82,8 @@ impl Transcript {
 
     pub fn line(&mut self, value: &Json) {
         if let Some(out) = &mut self.out {
-            if let Err(error) = writeln!(out, "{value}") {
+            let line = if self.unread { unread(value) } else { value.to_string() };
+            if let Err(error) = writeln!(out, "{line}") {
                 tracing::error!(
                     "the agent transcript {} could not be written: {error}",
                     self.path.display()
@@ -94,6 +111,25 @@ impl Transcript {
         }
         for call in calls {
             self.call(index, turn.replies.len(), call);
+        }
+        // the workers' after the manager's, each with how its task begins, by which a replay gives it its own
+        for worker in turn.runs.iter().skip(1) {
+            for (step, reply) in worker.replies.iter().enumerate() {
+                let mut line = serde_json::to_value(reply).unwrap_or(Json::Null);
+                line["type"] = json!("model");
+                line["turn"] = json!(index);
+                line["agent"] = json!(worker.agent_id);
+                line["task"] = json!(worker.task);
+                line["step"] = json!(step);
+                self.line(&line);
+            }
+            for call in &worker.calls {
+                self.line(
+                    &json!({"type": "workerTool", "turn": index, "agent": worker.agent_id, "task": worker.task,
+                    "name": call.tool, "arguments": call.arguments, "status": call.status, "error": call.error,
+                    "result": call.result}),
+                );
+            }
         }
         for held in &turn.held {
             self.line(
@@ -129,11 +165,41 @@ impl Transcript {
     }
 }
 
+/// `value` as JSON in whose texts no word can be searched for: the first letter of each, and each capital, is escaped
+/// (`\\u0053earch`). It reads as the same value.
+pub fn unread(value: &Json) -> String {
+    match value {
+        Json::Object(map) => {
+            let fields = map.iter().map(|(key, item)| format!("{}:{}", json!(key), unread(item)));
+            format!("{{{}}}", fields.collect::<Vec<_>>().join(","))
+        }
+        Json::Array(items) => format!("[{}]", items.iter().map(unread).collect::<Vec<_>>().join(",")),
+        Json::String(text) => {
+            let mut out = String::from("\"");
+            let mut in_word = false;
+            for ch in text.chars() {
+                if ch.is_ascii_alphabetic() && (!in_word || ch.is_ascii_uppercase()) {
+                    out.push_str(&format!("\\u{:04x}", u32::from(ch)));
+                } else {
+                    let quoted = Json::from(ch.to_string()).to_string();
+                    out.push_str(&quoted[1..quoted.len() - 1]);
+                }
+                in_word = ch.is_ascii_alphanumeric();
+            }
+            out.push('"');
+            out
+        }
+        other => other.to_string(),
+    }
+}
+
 /// What a replay plays: the recorded model's settings, its replies and the tool results then.
 #[derive(Clone, Debug, Default)]
 pub struct Recording {
     pub model: Json,
     pub replies: Vec<ModelReply>,
+    /// Those of the workers, by how the task of each begins (a `model` line's `task`).
+    pub workers: BTreeMap<String, Vec<ModelReply>>,
     /// `(tool, result)` in order.
     pub results: Vec<(String, String)>,
 }
@@ -160,10 +226,15 @@ impl Recording {
                 serde_json::from_str(line).map_err(|err| format!("line {} is not JSON: {err}", number + 1))?;
             match value.get("type").and_then(Json::as_str) {
                 Some("header") => recording.model = value.get("model").cloned().unwrap_or(Json::Null),
-                Some("model") => recording.replies.push(
-                    serde_json::from_value(value)
-                        .map_err(|err| format!("line {} is not a model reply: {err}", number + 1))?,
-                ),
+                Some("model") => {
+                    let task = value.get("task").and_then(Json::as_str).map(str::to_string);
+                    let reply: ModelReply = serde_json::from_value(value)
+                        .map_err(|err| format!("line {} is not a model reply: {err}", number + 1))?;
+                    match task {
+                        None => recording.replies.push(reply),
+                        Some(task) => recording.workers.entry(task).or_default().push(reply),
+                    }
+                }
                 Some("tool") => recording.results.push((
                     value.get("name").and_then(Json::as_str).unwrap_or_default().to_string(),
                     value
@@ -188,17 +259,33 @@ impl Recording {
         let mut replies: Vec<Reply> = self.replies.iter().map(reply_of).collect();
         replies.extend((0..3).map(|_| Reply::text(REPLAY_END)));
         fake::script(endpoint_id, replies);
+        for (task, replies) in &self.workers {
+            let mut replies: Vec<Reply> = replies.iter().map(reply_of).collect();
+            replies.push(Reply::text(REPLAY_END));
+            fake::script_for(endpoint_id, task, replies);
+        }
+    }
+
+    /// How many replies it has, the workers' too.
+    pub fn len(&self) -> usize {
+        self.replies.len() + self.workers.values().map(Vec::len).sum::<usize>()
+    }
+
+    /// Whether it has none.
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
     }
 }
 
 /// The fake's reply for a recorded one: its text, its calls with their arguments in one piece, and `tool_calls` or
 /// `stop`; a JSON tool mode reply's own text (`raw`) and `stop`.
 pub fn reply_of(reply: &ModelReply) -> Reply {
+    let mut steps: Vec<Step> = reply.delay_ms.map(Step::Delay).into_iter().collect();
     // a JSON tool mode reply is played as the text the model wrote
     if let Some(raw) = &reply.raw {
-        return Reply::steps(vec![Step::Text(raw.clone()), Step::Finish("stop".to_string())]);
+        steps.extend([Step::Text(raw.clone()), Step::Finish("stop".to_string())]);
+        return Reply::steps(steps);
     }
-    let mut steps = Vec::new();
     if !reply.text.is_empty() {
         steps.push(Step::Text(reply.text.clone()));
     }

@@ -721,7 +721,9 @@ Its tools ([Assist, Development tools](../ai/Assist.md#development-tools)):
   works in Plan and is never judged. A proposal that does not parse or compile comes back with its problems, and one whose page
   would call a service that acts outside the database as it is drawn is refused with its name. It shows neither an open dialog nor what you typed.
 - **`try_service`** runs a service in the sim, as it is saved, as a change set of yours defines it, or as files it
-  names.
+  names. As proposed, its code reads only the components' files and the sim's rows, with no encrypted value: no `.env`, conf secret,
+  environment or SQL text, and few of the framework's Rust services
+  ([Attack-Surface-Dev](../security/Attack-Surface-Dev.md#tiers-as-the-services-check-them)). What needs those is tried once it is written.
 - **`run_specs`** runs a component's regression specs (`test/`, not acceptance, load or agent specs; at most
   five a call) as `moqui test <component> --spec ...` does, in a scratch database of the run's own, and answers each
   feature's result and each failure's text. A spec of `test/client/` runs as
@@ -815,6 +817,45 @@ agent's fence or in a sim: `try_service` refuses them, and the writes refuse the
 Agents outside the app edit files on disk, the watcher makes that live, and they read the index and the checks through
 `moqui check`, `moqui refs`, `moqui lsp` and the MCP tools `artifact`, `source` and `check` ([MCP](../ai/MCP.md)); the
 coding-agent skill (`runtime/components/base/framework/skill/moqui-coding-agent.md`) says how.
+
+### Workers
+
+Dev Assist may give work to two other agents, up to three tasks at once, and goes on meanwhile ([Assist, Workers](../ai/Assist.md#workers)). Each
+has a card under its answer, with its state and what it spent.
+
+| Agent | For | Uses |
+| --- | --- | --- |
+| `dev-explore` | One question each: where a thing is, how it works, what uses it | `artifact`, `source`, `check`, `vcs` (status, log, diff), and `data` for the rest of a long result alone |
+| `dev-review` | Finished work, read with fresh eyes: its faults, the worst first | Those, with `run_specs`, and `container` with no `keep` |
+
+- **They only read.** The rules of their tool policies say so, and not their prompts: the last rule offers nothing but the tools above, also of tools
+  that are added later. So they work in Plan too, where an exploration belongs.
+- **They read your conversation's tree**: its worktree where it has one, with what is not committed, else the main tree. They write nothing there, and
+  an agent of your own that Dev Assist gives work to, whose rules let it write, is refused in that worktree as well. A worktree that is removed while
+  a worker reads it is gone for that worker: it says so, and reads no other tree in its place.
+- **The reviewer gets your request and the change**, and nothing that the agent which made it thinks of it. The server adds the change to its task from the
+  tree: the lines themselves, or only the files where they come to more than 24,000 characters, which it then reads one at a time. With no
+  worktree it is the files that this conversation's change sets wrote in the main trees; whatever else is not committed there, yours or another session's,
+  is named with no line of it, and the call's line says how many. The text of a file with a secret's name, or that git ignores, is left out, and what looks
+  like a secret in another is `[redacted]`. With nothing changed no reviewer starts. Leave the files alone until the review is in.
+- **An answer has a form**: what was found, each fact with `file:line`, and what was not looked at. The specs that a reviewer ran count on the card
+  of a landing as your conversation's, and it says that the reviewer ran them.
+- **When**: separate questions, a wide search, a review of finished work; not for one file. Ask for it in words ("have it reviewed") or leave it to the agent; its
+  skill `dev-delegate` has the practice.
+- **Their models**: with none set they run on the model of your conversation. System › LLM › Models has a feature for each (`dev-explore`,
+  `dev-review`), so a local or a small model may do the searching and a strong one the review: `<bind feature="dev-explore" model="qwen4"
+  reasoning="low"/>`. One that keeps to local models under a remote Dev Assist has its answer wait for you
+  ([Assist, Workers](../ai/Assist.md#workers)).
+- **Their rules** are yours to change and to reorder (System › LLM › Tools › Policies); a load of the seed leaves them as they are. They are
+  seed-initial, so an instance that had Dev AIDE before them loads them once, `./moq load -l
+  runtime/components/dev/dev-aide/data/DevAideWorkerData.xml`; until then the two have no tool.
+
+Their evaluations (`test/agent/workers.agent.js`, `review.agent.js`, `explorers.agent.js`; [Build-Test](../Build-Test.md#agent-evaluation)) plant a change in a
+worktree of this repository. One that is killed (`kill -9`) leaves its scratch runtime under `runtime/tmp/mt-<pid>-...` with that worktree and a running
+Postgres, and the branch `agent/scratch-<pid>-...` in this repository. The next `moqui test` of any component removes all four.
+
+`vcs` with `diff` and no path, or with `against` `main`, answers what the conversation's work changes, committed or not, for any of them and for Dev Assist
+itself.
 
 ### Work in a worktree
 

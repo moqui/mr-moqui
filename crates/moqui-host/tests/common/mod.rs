@@ -1493,12 +1493,14 @@ impl Drop for DirGuard {
     }
 }
 
-/// The rows of the dev agent and of its tool policy rules, a data file of their own, to put in a test's data.
+/// The rows of the dev agent and its workers and of their tool policy rules, to put in a test's data.
 #[allow(dead_code)]
 pub fn dev_agent_rows() -> String {
     [
         include_str!("../../../../runtime/components/dev/dev-aide/data/DevAideAgentData.xml"),
         include_str!("../../../../runtime/components/dev/dev-aide/data/DevAideAgentPolicyData.xml"),
+        include_str!("../../../../runtime/components/dev/dev-aide/data/DevAideWorkerAgentData.xml"),
+        include_str!("../../../../runtime/components/dev/dev-aide/data/DevAideWorkerData.xml"),
     ]
     .map(|file| {
         let start = file.find("<moqui.agent.").unwrap();
