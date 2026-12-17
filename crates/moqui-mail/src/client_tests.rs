@@ -3340,9 +3340,10 @@ fn a_client_message_is_signed_only_from_an_account_delivered_here() {
 }
 
 /// A thread's `fromVerdict` (SEC-MAIL-10): `own` for a message of the account, `pass` only for DMARC passing for the
-/// From domain in an `Authentication-Results` of this server's authserv-id on mail its listener delivered (never on a
-/// synced account's), `fail` for a DMARC failure, else none, so a received message forged as from the reader does not
-/// load remote images.
+/// From domain, or DKIM for that very domain, in the topmost `Authentication-Results`, of this server's authserv-id,
+/// on mail its listener delivered (never on a synced account's), `fail` for a DMARC failure, else none, so a received
+/// message forged as from the reader does not load remote images. `ec.mail.authVerdict` reads the field (R:B2-8): a
+/// quoted value that holds `; dmarc=pass` is no result.
 #[test]
 fn a_thread_says_whether_its_from_passed_this_servers_check() {
     let (ctx, facade) = setup_with(r#"<moqui-conf><smtp-server authserv-id="mx.example.com"/></moqui-conf>"#);
@@ -3375,6 +3376,29 @@ fn a_thread_says_whether_its_from_passed_this_servers_check() {
             results("mx.example.com; dmarc=fail header.from=example.com"),
         ),
         ("V5", "ES_SENT", Value::Null),
+        // a quoted property that holds `; dmarc=pass ...` is one value, not a result (R:B2-8): the result is none
+        (
+            "V6",
+            "ES_RECEIVED",
+            results(
+                r#"mx.example.com; spf=none smtp.mailfrom="x; dmarc=pass header.from=example.com"; dmarc=none header.from=example.com"#,
+            ),
+        ),
+        // a DKIM signature that passed for the From domain itself (strict alignment)
+        (
+            "V7",
+            "ES_RECEIVED",
+            results("mx.example.com; dkim=pass header.d=example.com; dmarc=none header.from=example.com"),
+        ),
+        // only the topmost field counts: a lower one of the same authserv-id is no proof, since a sender can write it
+        (
+            "V8",
+            "ES_RECEIVED",
+            text(
+                "Subject: x\r\nAuthentication-Results: mx.example.com; dmarc=none header.from=example.com\r\n\
+                 Authentication-Results: mx.example.com; dmarc=pass header.from=example.com\r\n",
+            ),
+        ),
     ];
     for (index, (id, status, headers)) in cases.iter().enumerate() {
         let index = i64::try_from(index).unwrap();
@@ -3400,7 +3424,7 @@ fn a_thread_says_whether_its_from_passed_this_servers_check() {
             .collect()
     };
     // a synced account keeps the provider's header as it came: a pass naming this server is not believed there
-    assert_eq!(verdicts(), ["", "", "", "fail", "own"]);
+    assert_eq!(verdicts(), ["", "", "", "fail", "own", "", "", ""]);
     // delivered here (no incoming server): this server's listener wrote the field
     {
         let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
@@ -3410,7 +3434,7 @@ fn a_thread_says_whether_its_from_passed_this_servers_check() {
         server.set("storeHost", Value::Null);
         server.update(&facade).unwrap();
     }
-    assert_eq!(verdicts(), ["pass", "", "", "fail", "own"]);
+    assert_eq!(verdicts(), ["pass", "", "", "fail", "own", "", "pass", ""]);
 }
 
 /// SEC-MAIL-68: the listener routes mail to an identity's address, so an account delivered here (shared, no incoming

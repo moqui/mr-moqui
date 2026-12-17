@@ -1706,6 +1706,22 @@ interface MoquiServerEc {
     readonly llm: MoquiLlmFacade;
     /** A vault value, only from the lease the code runs under (plans/archive/Vault-Instances.md §3.7). */
     readonly vault: MoquiVaultFacade;
+    /** The verdict of a message's Authentication-Results on its From. */
+    readonly mail: MoquiMailFacade;
+}
+
+/**
+ * `ec.mail`: the one reader of a received message's Authentication-Results (RFC 8601), quoted strings and comments
+ * read as the RFC has them.
+ */
+interface MoquiMailFacade {
+    /**
+     * `"pass"`, `"fail"` or null for the From address `from`. `headers` is the raw header block, or the
+     * Authentication-Results values topmost first; `trusted` an authserv-id or a list. `"fail"` when any field's first
+     * DMARC result is fail; `"pass"` only from the topmost field, of a trusted authserv-id, whose first DMARC result
+     * passed for the From domain or whose first DKIM result passed for that very domain (strict alignment).
+     */
+    authVerdict(headers: string | string[] | null, from: string | null, trusted?: string | string[] | null): "pass" | "fail" | null;
 }
 
 /**

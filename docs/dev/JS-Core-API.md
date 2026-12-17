@@ -72,6 +72,7 @@ The top-level members.
 | `factory` | [`ec.factory`](#ecfactory) |
 | `llm` | [`ec.llm`](#ecllm); only in a build with the `llm` feature |
 | `vault` | [`ec.vault`](#ecvault): a value from the vault lease the code runs under |
+| `mail` | [`ec.mail`](#ecmail): the verdict of a message's `Authentication-Results` on its From |
 | `getTool(name, ...parameters)` | The object of a component's Rust tool factory; the same as `ec.factory.getTool` ([tools](#tools)) |
 | `makeNotificationMessage()` | A notification builder ([below](#ecmakenotificationmessage)) |
 | `getNotificationMessages(topic)` | The signed-in user's notification messages, of one topic or of all, as plain objects; empty with nobody signed in |
@@ -1381,6 +1382,17 @@ queued call or a call's tx rules whose parameters or results hold one of its sec
 goes into a log or an event. The lease is the thread's while the operation runs, so every script on that thread under
 it (a rule a call fires, another service it calls) reads it too ([Vaults](../security/Vaults.md#leases)). A build
 without the `vault` feature throws that the vault is not built in.
+
+## `ec.mail`
+
+The one reader of a received message's `Authentication-Results` (RFC 8601), for code that trusts "the receiving server
+authenticated this sender": the mail client's remote images, a post by mail, a held message's sender. It reads quoted
+strings and comments as the RFC has them, so a sender's text inside a quoted property (`smtp.mailfrom="x; dmarc=pass
+header.from=a.org"`) is never a result. In every build (`moqui_lib::mail_auth`, which the mail listener reads with too).
+
+| Member | |
+|---|---|
+| `authVerdict(headers, from, trusted)` | `"pass"`, `"fail"` or null for the From address `from` (`ann@a.org` or `Ann <ann@a.org>`). `headers` is the raw header block (`headersString`), or a list of the `Authentication-Results` values, topmost first; `trusted` is an authserv-id or a list of them. `"fail"` when any field's first DMARC result is `fail`. `"pass"` only from the topmost field, when its authserv-id is one of `trusted` and its first DMARC result passed with `header.from` the From domain, or its first DKIM result passed with `header.d` (or `header.i`) that very domain (strict alignment). A lower field of a trusted id, another server's, another domain's or a later result of a method counts for nothing. With `trusted` empty there is no pass |
 
 ## Differences from Moqui Java
 
