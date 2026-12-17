@@ -86,14 +86,57 @@ def norm(text):
     return re.sub(r'\s+', '', unwrap_cdata(text or ''))
 
 
+def plain(expr):
+    """An expression as compared: no spaces, double quotes, and no String() or empty fallback around it."""
+    e = re.sub(r'\s+', '', expr).replace("'", '"')
+    changed = True
+    while changed:
+        changed = False
+        m = re.fullmatch(r'String\((.*)\)', e)
+        if m and balanced(m.group(1)): e = m.group(1); changed = True
+        m = re.fullmatch(r'(.*?)(?:\?\?|\|\|)""', e)
+        if m and balanced(m.group(1)): e = m.group(1); changed = True
+        if e.startswith('(') and e.endswith(')') and balanced(e[1:-1]): e = e[1:-1]; changed = True
+    return e
+
+
+def props(obj):
+    """The top-level key: value parts of an object literal's text (no braces), or None when it is not one."""
+    out, depth, quote, start, escaped = {}, 0, None, 0, False
+    parts = []
+    for j, ch in enumerate(obj):
+        if quote:
+            if escaped: escaped = False
+            elif ch == '\\': escaped = True
+            elif ch == quote: quote = None
+        elif ch in '\'"`': quote = ch
+        elif ch in '([{': depth += 1
+        elif ch in ')]}': depth -= 1
+        elif ch == ',' and depth == 0: parts.append(obj[start:j]); start = j + 1
+    parts.append(obj[start:])
+    for part in parts:
+        m = re.match(r'^\s*([A-Za-z_$][\w$]*)\s*:(.*)$', part, re.S)
+        if not m: return None
+        out[m.group(1)] = m.group(2).strip()
+    return out
+
+
+def tui_parts(body):
+    """The keys of a tui text that is one JSON.stringify of a text node, or None."""
+    b = unwrap_cdata(body).strip()
+    m = re.fullmatch(r'\$\{\s*JSON\.stringify\(\s*\{(.*)\}\s*\)\s*\}', b, re.S)
+    return props(m.group(1)) if m else None
+
+
 def same_text(kind, body, text_expr):
-    """Whether a render-mode's other text shows the chip's text: ${text} for html and the text modes, the tui JSON of it."""
+    """Whether a render-mode's other text shows the chip's text: ${text} for html and the text modes; for tui one text node
+    whose text is the qvt text, with only an id and a style beside it."""
     if kind == 'tui':
-        b = norm(body).replace("'", '"')
-        t = re.sub(r'\s+', '', text_expr).replace("'", '"')
-        return b.startswith('${JSON.stringify({t:"text"') and (t in b) and 'tone' not in b and b.count('JSON.stringify') == 1
+        p = tui_parts(body)
+        return (p is not None and p.get('t', '').strip('"\'') == 'text' and 'text' in p and set(p) <= {'t', 'id', 'style', 'text'}
+                and plain(p['text']) == plain(text_expr))
     parts = [p for p in exprs(unwrap_cdata(body).strip()) if p != ('lit', '')]
-    return len(parts) == 1 and parts[0][0] == 'expr' and bare(parts[0][1]).replace("'", '"') == text_expr.replace("'", '"')
+    return len(parts) == 1 and parts[0][0] == 'expr' and plain(bare(parts[0][1])) == plain(text_expr)
 
 
 def element(attrs):
@@ -115,6 +158,9 @@ for d, ds, fs in os.walk(root):
             q = t.get('qvt', '')
             ln = s[:m.start()].count('\n') + 1
             end = s[:m.end()].count('\n') + 1
+            # the columns (1-based) where the render-mode starts on its first line and ends on its last, for a line it shares
+            col = m.start() - (s.rfind('\n', 0, m.start()) + 1) + 1
+            endcol = m.end() - (s.rfind('\n', 0, m.end()) + 1)
             tu = t.get('tui')
             if tu is not None and re.sub(r'\s|<!\[CDATA\[|\]\]>', '', tu) in ('', '[]'): empt[c] += 1; ef[c].add(r)
             if 'q-chip' in q or 'm-chip' in q:
@@ -145,14 +191,19 @@ for d, ds, fs in os.walk(root):
                 text_expr = bare(tparts[0][1]) if len(tparts) == 1 and tparts[0][0] == 'expr' else None
                 others = {k: v for k, v in t.items() if k != 'qvt'}
                 whole = all(same_text(k, v, text_expr) for k, v in others.items()) if text_expr else False
+                # the tui text's id, which the terminal's node keeps (a literal one; an expression is left to the row's check)
+                tp = tui_parts(others.get('tui', '')) or {}
+                tid = re.fullmatch(r'"([^"]*)"|\'([^\']*)\'', tp.get('id', ''))
+                tui_id = [('id', tid.group(1) if tid.group(1) is not None else tid.group(2))] if tid else []
+                if 'id' in tp and not tid: whole = False
                 if 'm-tonal' not in cls: continue  # a tag chip (text-mono and the like), not a state
                 if body == ONE:
-                    el = element([('text', '${' + text_expr + '}'), ('color', color)])
-                    sweep.append((r, ln, end, 'one', 'yes' if whole else 'check', el, ','.join(sorted(others))))
+                    el = element(tui_id + [('text', '${' + text_expr + '}'), ('color', color)])
+                    sweep.append((r, ln, col, end, endcol, 'one', 'yes' if whole else 'check', el, ','.join(sorted(others))))
                     continue
                 # a relative: what differs, and a status-chip where every part is one the element has
                 notes = []
-                el_attrs = []
+                el_attrs = list(tui_id)
                 if text_expr: el_attrs.append(('text', '${' + text_expr + '}'))
                 else: notes.append('text: ' + chip.group('body').strip()[:80])
                 if color: el_attrs.append(('color', color))
@@ -166,7 +217,7 @@ for d, ds, fs in os.walk(root):
                 if extra: notes.append('attributes: ' + ' '.join(sorted(extra)))
                 if chip.group('tail').strip(): notes.append('after the chip: ' + chip.group('tail').strip()[:80])
                 derived = not notes and text_expr and color
-                relatives.append((r, ln, end, body[:160], 'yes' if derived and whole else 'check',
+                relatives.append((r, ln, col, end, endcol, body[:160], 'yes' if derived and whole else 'check',
                                   element(el_attrs) if derived else '', '; '.join(notes) or ','.join(sorted(others))))
 
 print('chips', sum(tot.values()), dict(tot), 'files', sum(len(v) for v in files.values()), 'nohtml', dict(nohtml), sum(nohtml.values()), 'notui', dict(notui), 'multi', dict(many))
@@ -174,19 +225,22 @@ print('empty tui', sum(empt.values()), dict(empt), 'files', {k: len(v) for k, v 
 print(len(shapes))
 for b, n in shapes.most_common(22): print(n, b[:300], samples[b])
 print(colorsrc.most_common(30))
-print('sweep', len(sweep), collections.Counter(x[4] for x in sweep), 'relatives', len(relatives), collections.Counter(x[4] for x in relatives))
+print('sweep', len(sweep), collections.Counter(x[6] for x in sweep), 'relatives', len(relatives), collections.Counter(x[6] for x in relatives),
+      'with an id', sum('status-chip id=' in x[7] for x in sweep + relatives))
 
 if out_dir:
     os.makedirs(out_dir, exist_ok=True)
-    head = ('# {what} (plans/big-reviews1/scan/chips.py --out). file is under runtime/components; line and end are the render-mode\n'
-            '# element\'s; whole is yes when its other texts ({modes}) show the chip\'s text, so status-chip replaces the whole\n'
-            '# render-mode, and check when one shows something else (read it first); others are the render-mode\'s other texts.\n')
+    head = ('# {what} (plans/big-reviews1/scan/chips.py --out). file is under runtime/components; line, col, end and endcol are\n'
+            '# the render-mode element\'s first and last line and the columns (1-based, inclusive) it starts and ends at, so a line\n'
+            '# it shares with a field is replaced by column; whole is yes when its other texts ({modes}) show the chip\'s text\n'
+            '# (the tui text exactly the qvt one), so status-chip replaces the whole render-mode, and check when one shows something\n'
+            '# else (read it first); the tui text\'s id is carried as the element\'s id; others are the render-mode\'s other texts.\n')
     with open(os.path.join(out_dir, 'chips-sweep.tsv'), 'w') as f:
         f.write(head.format(what='The status chips of the one shape ' + ONE + ', for the scripted sweep of Big-Reviews1 5.1', modes='html, tui and the text modes'))
-        f.write('file\tline\tend\tshape\twhole\treplacement\tothers\n')
+        f.write('file\tline\tcol\tend\tendcol\tshape\twhole\treplacement\tothers\n')
         for row in sweep: f.write('\t'.join(str(x) for x in row) + '\n')
     with open(os.path.join(out_dir, 'chips-relatives.tsv'), 'w') as f:
         f.write(head.format(what='The close relatives of the one chip shape, to read by hand before the sweep; replacement is given where every part maps to status-chip, else note says what does not', modes='html, tui and the text modes'))
-        f.write('file\tline\tend\tshape\twhole\treplacement\tnote\n')
+        f.write('file\tline\tcol\tend\tendcol\tshape\twhole\treplacement\tnote\n')
         for row in relatives: f.write('\t'.join(str(x) for x in row) + '\n')
     print('wrote', os.path.join(out_dir, 'chips-sweep.tsv'), os.path.join(out_dir, 'chips-relatives.tsv'))
