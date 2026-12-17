@@ -20,7 +20,9 @@
 //! The ways out of such a worker, and what closes each:
 //!
 //! - **Its answer, its errors and the pictures it names** are on the task alone. They reach the manager's model in one
-//!   place, [`super::tasks::tell`], which asks [`Standing`] of the very model the step calls.
+//!   place, [`super::tasks::tell`], which asks [`Standing`] of the very model the step calls. Sent by the user, they go to the
+//!   endpoint and model the user was shown ([`Place`]); from then on the conversation's calls keep to that endpoint and
+//!   local ones ([`may_read`]).
 //! - **How it stands**, between the two: fixed words ([`super::tasks::status_line`]), with no line of its tools, no count
 //!   and no cost.
 //! - **Its questions and approvals** go to its user and never to its manager, whatever the models are.
@@ -45,6 +47,7 @@ use std::sync::Arc;
 use moqui_core::context::{ExecutionContext, ExecutionContextFactory};
 use moqui_core::entity::EntityFacade;
 use moqui_lib::error::Error;
+use moqui_lib::object::Value;
 
 use super::context::TurnContext;
 use super::model::{self, Standing};
@@ -124,27 +127,109 @@ fn at_local(factory: &Arc<ExecutionContextFactory>, facade: &EntityFacade, run: 
     })
 }
 
-/// The model the next call of `run` goes to, as far as is known outside its own step: the one that stands in for its own
-/// where that did not answer.
+/// Where the words of a worker go once its user sends them: the endpoint, with a digest of its address, and the model.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Place {
+    pub endpoint: String,
+    pub model: String,
+}
+
+impl Place {
+    pub(crate) fn of(target: &Target) -> Self {
+        let address = serde_json::json!([target.endpoint.url, target.endpoint.path]);
+        Self {
+            endpoint: format!("{} {}", target.endpoint.id, moqui_lib::json::canonical_sha256(&address)),
+            model: format!("{} {}", target.model.id, target.model.name),
+        }
+    }
+
+    /// What names it in the mark of what its user was shown.
+    pub(crate) fn mark(&self) -> String {
+        moqui_lib::json::canonical_sha256(&serde_json::json!([self.endpoint, self.model]))
+    }
+}
+
+/// The endpoint that the answers in the history of a conversation were sent to by its user ([`Place::endpoint`]); none
+/// when it has none.
 ///
 /// # Errors
 ///
-/// Returns an error when the rows cannot be read, or no model can take its calls.
+/// Returns an error when the row cannot be read.
+pub(super) fn kept_to(facade: &EntityFacade, conversation_id: &str) -> Result<Option<String>, Error> {
+    let row = facade
+        .find(super::CONVERSATION)?
+        .eq("conversationId", Value::string(conversation_id))
+        .disable_authz()
+        .one()?;
+    Ok(row.and_then(|row| crate::text_of(&row, "sentToEndpoint")))
+}
+
+/// The conversation has an answer that its user sent to `endpoint`, from here on.
+///
+/// # Errors
+///
+/// Returns an error when the row cannot be written.
+pub(super) fn keep_to(facade: &EntityFacade, conversation_id: &str, endpoint: &str) -> Result<(), Error> {
+    facade
+        .find(super::CONVERSATION)?
+        .eq("conversationId", Value::string(conversation_id))
+        .disable_authz()
+        .update_all([("sentToEndpoint".to_string(), Value::string(endpoint))])?;
+    Ok(())
+}
+
+/// Whether a call to `target` may have the history of a conversation that is `kept` to an endpoint ([`kept_to`]): that one
+/// and local ones may, so a model bound later, a tier picked or a fallback takes no answer elsewhere.
+pub(super) fn may_read(kept: Option<&str>, target: &Target) -> bool {
+    target.endpoint.local || kept.is_none_or(|kept| kept == Place::of(target).endpoint)
+}
+
+/// The model that stood in for `bound`, the run's own, in its last step, whatever node that was on; none when its own answered.
+///
+/// # Errors
+///
+/// Returns an error when the rows cannot be read.
+pub(super) fn stood_in(
+    registry: &crate::registry::Registry,
+    facade: &EntityFacade,
+    run_id: &str,
+    bound: &Target,
+) -> Result<Option<Target>, Error> {
+    let own = bound.fell_back_from.as_ref().unwrap_or(&bound.model.id);
+    let last = model::last_model(facade, run_id)?
+        .filter(|(model, from)| from.as_ref() == Some(own) && *model != bound.model.id);
+    Ok(last
+        .and_then(|(model, _)| registry.resolve_model(&model, bound.reasoning).ok())
+        .map(|target| Target {
+            feature: bound.feature.clone(),
+            fell_back_from: Some(own.clone()),
+            ..target
+        }))
+}
+
+/// Where the next call of `run` goes, as far as is known outside its own step: its own model, or the one that stood in
+/// for that in its last step.
+///
+/// # Errors
+///
+/// Returns an error when the rows cannot be read, no model can take its calls, or the conversation keeps to another
+/// endpoint.
 pub(crate) fn calls_now(
     factory: &Arc<ExecutionContextFactory>,
     facade: &EntityFacade,
     run: &RunRow,
-) -> Result<String, Error> {
+) -> Result<Target, Error> {
     let registry = crate::facade(factory).registry(facade);
     let agent = AgentDef::load(facade, &run.agent_id)?.ok_or_else(|| Error::new("the run's agent is gone"))?;
-    let (target, local_only) = model::of_run(&registry, facade, &agent, run)?;
-    if let Some(now) = super::step::fallen_back(factory, &run.run_id, &target, local_only) {
-        return Ok(now.model.id);
+    let (target, _) = model::of_run(&registry, facade, &agent, run)?;
+    let target = stood_in(&registry, facade, &run.run_id, &target)?.unwrap_or(target);
+    if !may_read(kept_to(facade, &run.conversation_id)?.as_deref(), &target) {
+        return Err(Error::new(format!(
+            "the conversation keeps to another endpoint than the one of model {}",
+            target.model.id
+        )));
     }
-    Ok(match model::last_model(facade, &run.run_id)? {
-        Some((model, Some(_))) => model,
-        _ => target.model.id,
-    })
+    Ok(target)
 }
 
 /// What the manager's own step, whose calls go to `target`, may be told of `child`: the wall as that call will have it.

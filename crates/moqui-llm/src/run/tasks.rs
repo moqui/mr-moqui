@@ -43,7 +43,7 @@ use rust_decimal::Decimal;
 use serde_json::{json, Map, Value as Json};
 
 use super::step::Part;
-use super::wall::{self, Wall};
+use super::wall::{self, Place, Wall};
 use super::{now_millis, stamp, RunLimits, RunRow, RunState, StartRequest, INPUT, MESSAGE, PART, RUN};
 use crate::approval::{DecideError, Decider};
 use crate::images::ImageRef;
@@ -192,6 +192,8 @@ pub(crate) struct Task {
     pub run_id: String,
     pub child_conversation_id: String,
     pub child_run_id: String,
+    /// The call that started it.
+    pub tool_call_id: String,
     pub turn: i64,
     pub agent_id: String,
     pub title: String,
@@ -201,8 +203,14 @@ pub(crate) struct Task {
     pub delivery: Option<Delivery>,
     pub result: String,
     pub images: Vec<ImageRef>,
+    /// The characters taken out of the result because nobody sees them.
+    pub hidden: i64,
     /// How its user let the result go on; none when nobody was asked, or they did not decide yet.
     pub sent_as: Option<SentAs>,
+    /// Where they sent it, also while it is theirs to send again.
+    pub sent_to: Option<Place>,
+    /// The text they made of it.
+    pub sent_text: Option<String>,
     share: Share,
     pub created: Option<i64>,
     pub ended: Option<i64>,
@@ -225,6 +233,7 @@ impl Task {
             run_id: id_of("parentRunId"),
             child_conversation_id: id_of("childConversationId"),
             child_run_id: id_of("childRunId"),
+            tool_call_id: id_of("parentToolCallId"),
             turn: int_of(row, "turnSeq").unwrap_or(1),
             agent_id: id_of("agentId"),
             title: text("title"),
@@ -238,7 +247,13 @@ impl Task {
             images: text_of(row, "resultImagesJson")
                 .and_then(|text| serde_json::from_str(&text).ok())
                 .unwrap_or_default(),
+            hidden: int_of(row, "hiddenCount").unwrap_or(0),
             sent_as: text_of(row, "sentAs").and_then(|text| SentAs::parse(&text)),
+            sent_to: text_of(row, "sentToEndpoint").map(|endpoint| Place {
+                endpoint,
+                model: text("sentToModel"),
+            }),
+            sent_text: text_of(row, "sentText"),
             share: Share {
                 tokens: int_of(row, "shareTokens").and_then(|tokens| u64::try_from(tokens).ok()),
                 cost: crate::decimal_of(row, "shareCost"),
@@ -267,9 +282,11 @@ impl Task {
         self.state == TaskState::Working || self.delivery == Some(Delivery::WithUser)
     }
 
-    /// What names the result as its user was shown it, which their decision is for.
-    pub(crate) fn shown(&self) -> String {
-        moqui_lib::json::canonical_sha256(&json!([self.turn, self.result, self.images]))
+    /// What names the result as its user was shown it, with where it would go (`to`, none when that could not be read):
+    /// their decision is for that result there.
+    pub(crate) fn shown(&self, to: Option<&Place>) -> String {
+        let result = moqui_lib::json::canonical_sha256(&json!([self.turn, self.result, self.images]));
+        format!("{result}.{}", to.map(Place::mark).unwrap_or_default())
     }
 
     pub(super) fn user_id(&self) -> String {
@@ -339,7 +356,8 @@ pub(crate) fn with_user(facade: &EntityFacade, user_id: &str) -> Result<Vec<Task
         .collect())
 }
 
-/// The task the call `tool_call_id` started.///
+/// The task the call `tool_call_id` started.
+///
 /// # Errors
 ///
 /// Returns an error when the rows cannot be read.
@@ -548,11 +566,14 @@ pub(super) fn begin(
             "terminalCause",
             "deliveryStatusId",
             "resultSummary",
+            "hiddenCount",
             "resultImagesJson",
             "askedDate",
             "remindedDate",
             "sentAs",
             "sentText",
+            "sentToEndpoint",
+            "sentToModel",
             "decisionUserId",
             "decisionDate",
             "decisionChannel",
@@ -682,7 +703,7 @@ pub(super) fn ended(
         RunState::Canceled => Cause::Stopped,
         _ => Cause::Failed,
     };
-    let (answer, images) = left(facade, &child.run_id)?;
+    let (answer, mut images) = left(facade, &child.run_id)?;
     let error = text_of(row, "errorText").filter(|_| cause == Cause::Failed);
     let result = [error.map(|error| format!("It failed: {error}")), Some(answer)]
         .into_iter()
@@ -690,6 +711,10 @@ pub(super) fn ended(
         .filter(|text| !text.trim().is_empty())
         .collect::<Vec<_>>()
         .join("\n\n");
+    let (result, hidden) = seen(&result);
+    for image in &mut images {
+        image.name = seen(&image.name).0;
+    }
     let manager = RunRow::of(&manager);
     let open = !manager.state.is_terminal();
     // asked again as the manager is told ([`tell`]), which alone lets anything through; here it is put to the user early
@@ -706,6 +731,7 @@ pub(super) fn ended(
         ("terminalCause", Value::string(cause.as_str())),
         ("deliveryStatusId", Value::string(delivery.status_id())),
         ("resultSummary", Value::string(result)),
+        ("hiddenCount", Value::I64(i64::try_from(hidden).unwrap_or(i64::MAX))),
         ("endedDate", now.clone()),
     ];
     if delivery == Delivery::WithUser {
@@ -719,6 +745,13 @@ pub(super) fn ended(
         news(facade, &task, &child.user_id)?;
     }
     Ok(())
+}
+
+/// `text` as its user reads it and as it is sent on, the same in every character: without what nobody sees, which is
+/// counted, and without the marks of the runtime's own wrappers.
+fn seen(text: &str) -> (String, usize) {
+    let (text, hidden) = moqui_lib::string::visible_text(text);
+    (crate::prompt::elide_markers(&text), hidden)
 }
 
 /// What the worker's run spent is its manager's: its tokens and cost added to the totals of `manager`, the manager's row,
@@ -1047,6 +1080,8 @@ pub(super) struct Told {
     pub metadata: Map<String, Json>,
     /// The conversation has the words of a worker that keeps to local models, so it keeps to them too from here on.
     pub holds_local: bool,
+    /// The run's next call goes there, where its user sent the words, and not where it would have.
+    pub goes: Option<Target>,
     /// What the clients are told once it is committed.
     pub event: Option<(&'static str, Json)>,
 }
@@ -1067,10 +1102,12 @@ fn can_ask(facade: &EntityFacade, run: &RunRow) -> Result<bool, Error> {
 }
 
 /// Read the news `data` of a run's input in the transaction that holds the run and takes the input: what the model at
-/// `target`, where the run's next call goes, is told of the task; none when it was told already or the task went on since.
+/// `target`, where the run's next call goes (`bound` is its own model, when another stands in for that), is told of the
+/// task; none when it was told already or the task went on since.
 ///
 /// The one place where a worker's words, errors and pictures reach its manager's model. Those of a worker that keeps to
-/// local models reach one elsewhere only as its user sent them ([`decide`]); with nobody to ask, never.
+/// local models reach one elsewhere only as its user sent them ([`decide`]), and where: they are asked again when it is
+/// another by now. With nobody to ask, never.
 ///
 /// # Errors
 ///
@@ -1080,6 +1117,7 @@ pub(super) fn tell(
     facade: &EntityFacade,
     run: &RunRow,
     target: &Target,
+    bound: &Target,
     data: &Json,
 ) -> Result<Option<Told>, Error> {
     let task_id = data["taskId"].as_str().unwrap_or_default();
@@ -1090,13 +1128,22 @@ pub(super) fn tell(
         return Ok(None);
     }
     let whole = |task: &Task| format!("{}\n{}", says(task), worker_words(task, &task.result));
-    let mut holds_local = false;
+    let (mut holds_local, mut goes) = (false, None);
+    if task.delivery == Some(Delivery::Pending) && matches!(task.sent_as, Some(SentAs::Send | SentAs::Edit)) {
+        goes = sent_there(factory, facade, run, target, bound, &task)?;
+        if goes.is_none() {
+            return ask_again(facade, run, task).map(Some);
+        }
+        if let Some(to) = &task.sent_to {
+            wall::keep_to(facade, &run.conversation_id, &to.endpoint)?;
+        }
+    }
     let (delivery, text, images) = match (task.delivery, task.sent_as) {
         // it was put to its user as it ended
         (Some(Delivery::WithUser), _) => return Ok(Some(told(&task, is_with_user(&task), Vec::new()))),
         (Some(Delivery::Pending), Some(SentAs::Send)) => (Delivery::Delivered, whole(&task), task.images.clone()),
         (Some(Delivery::Pending), Some(SentAs::Edit)) => {
-            let sent = text_of(&task.row, "sentText").unwrap_or_default();
+            let sent = task.sent_text.clone().unwrap_or_default();
             (
                 Delivery::Delivered,
                 format!("{EDITED}\n{}", worker_words(&task, &sent)),
@@ -1133,8 +1180,58 @@ pub(super) fn tell(
     let images = carried(factory, facade, run, &images);
     Ok(Some(Told {
         holds_local,
+        goes: goes.filter(|goes| Place::of(goes) != Place::of(target)),
         ..told(&task, &text, images)
     }))
+}
+
+/// Where the next call of `run` goes with the answer its user sent: `target` when that is where they sent it or is local,
+/// else another that the run may call now and that is where they sent it (its own model, `bound`, or the one that stood in
+/// for that in its last step). None when it is none of these, or the conversation keeps to another endpoint.
+fn sent_there(
+    factory: &Arc<ExecutionContextFactory>,
+    facade: &EntityFacade,
+    run: &RunRow,
+    target: &Target,
+    bound: &Target,
+    task: &Task,
+) -> Result<Option<Target>, Error> {
+    let kept = wall::kept_to(facade, &run.conversation_id)?;
+    let there = |one: &Target| Some(Place::of(one)) == task.sent_to && wall::may_read(kept.as_deref(), one);
+    if target.endpoint.local || there(target) {
+        return Ok(Some(target.clone()));
+    }
+    if there(bound) {
+        return Ok(Some(bound.clone()));
+    }
+    let registry = crate::facade(factory).registry(facade);
+    Ok(wall::stood_in(&registry, facade, &run.run_id, bound)?.filter(there))
+}
+
+/// The result of `task` is its user's to send once more: it would go to another model than the one they sent it to.
+fn ask_again(facade: &EntityFacade, run: &RunRow, mut task: Task) -> Result<Told, Error> {
+    if !can_ask(facade, run)? {
+        task.set(
+            facade,
+            vec![("deliveryStatusId", Value::string(Delivery::Withheld.status_id()))],
+        )?;
+        return Ok(told(&task, KEPT, Vec::new()));
+    }
+    task.set(
+        facade,
+        vec![
+            ("deliveryStatusId", Value::string(Delivery::WithUser.status_id())),
+            ("askedDate", stamp(now_millis())),
+            ("remindedDate", Value::Null),
+            ("sentAs", Value::Null),
+            ("decisionUserId", Value::Null),
+            ("decisionDate", Value::Null),
+            ("decisionChannel", Value::Null),
+        ],
+    )?;
+    let mut told = told(&task, is_with_user(&task), Vec::new());
+    told.event = Some(("worker.ended", event(&task)));
+    Ok(told)
 }
 
 /// What the clients are told of a task that ended: `withUser` when its result waits for its user.
@@ -1188,7 +1285,8 @@ pub(crate) fn decide(
     shown: &str,
 ) -> Result<(), DecideError> {
     let facade = super::facade_of(factory)?;
-    let text = text.map(str::trim).filter(|text| !text.is_empty());
+    let text = text.map(|text| seen(text.trim()).0);
+    let text = text.as_deref().filter(|text| !text.trim().is_empty());
     if sent == SentAs::Edit && text.is_none_or(|text| text.chars().count() > SENT_MAX) {
         return Err(DecideError::Refused(format!(
             "write what is to be sent, at most {SENT_MAX} characters"
@@ -1215,8 +1313,31 @@ pub(crate) fn decide(
                     }
                     _ => return refused("this was decided already"),
                 }
-                if task.shown() != shown {
+                // nothing of it goes anywhere when it is only done, so where it would have does not matter then
+                let to = if sent == SentAs::Done {
+                    None
+                } else {
+                    let manager = super::load_run(&facade, &task.run_id)?;
+                    let to = manager.map(|run| wall::calls_now(factory, &facade, &run)).transpose();
+                    match to {
+                        Ok(Some(to)) => Some(Place::of(&to)),
+                        Ok(None) => return refused("the agent that asked for it is gone"),
+                        Err(error) => {
+                            tracing::error!("where the answer of task {task_id} goes could not be read: {error}");
+                            return refused("where it would go could not be read now: try again");
+                        }
+                    }
+                };
+                let (now, read) = (task.shown(to.as_ref()), |mark: &str| {
+                    mark.split('.').next() == shown.split('.').next()
+                });
+                if !read(&now) {
                     return refused("the result is another than the one shown: read it again");
+                }
+                if to.is_some() && now != shown {
+                    return refused(
+                        "it would go to another model now than the one shown: read where, and decide again",
+                    );
                 }
                 task.set(
                     &facade,
@@ -1226,6 +1347,14 @@ pub(crate) fn decide(
                         (
                             "sentText",
                             text.filter(|_| sent == SentAs::Edit).map_or(Value::Null, Value::string),
+                        ),
+                        (
+                            "sentToEndpoint",
+                            to.as_ref().map_or(Value::Null, |to| Value::string(&to.endpoint)),
+                        ),
+                        (
+                            "sentToModel",
+                            to.as_ref().map_or(Value::Null, |to| Value::string(&to.model)),
                         ),
                         ("decisionUserId", Value::string(decider.user_id())),
                         ("decisionDate", stamp(now_millis())),
@@ -1291,6 +1420,7 @@ fn told(task: &Task, text: &str, images: Vec<ImageRef>) -> Told {
         parts,
         metadata,
         holds_local: false,
+        goes: None,
         event: None,
     }
 }

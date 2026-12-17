@@ -20,7 +20,7 @@ use moqui_core::context::ExecutionContext;
 
 use super::super::model::tests::{asked, bed, ended, row, start, until, Bed, USER};
 use super::super::tasks::decide;
-use super::super::tasks::tests::{behind, calls, give, last_sent, tasks_of, waits};
+use super::super::tasks::tests::{behind, calls, give, last_sent, shown, tasks_of, waits};
 use super::super::RunState;
 use super::*;
 use crate::approval::{Channel, DecideError, Decider};
@@ -169,14 +169,15 @@ fn a_decision_and_the_end_of_its_time_leave_one() {
         let (run_id, task) = waiting_for_user(&bed, "close");
         asked_ago(&bed, &task, 8 * 24);
         let together = Arc::new(Barrier::new(2));
+        let mark = shown(&bed, &task);
         let decided = std::thread::scope(|scope| {
-            let (factory, task, at) = (&bed.factory, &task, Arc::clone(&together));
+            let (factory, task, mark, at) = (&bed.factory, &task, &mark, Arc::clone(&together));
             let decided = scope.spawn(move || {
                 let context = factory.new_context();
                 let _entered = context.enter();
                 at.wait();
                 let user = Decider::scripted(USER, Channel::Drawer);
-                decide(factory, &task.task_id, &user, SentAs::Send, None, &task.shown())
+                decide(factory, &task.task_id, &user, SentAs::Send, None, mark)
             });
             together.wait();
             sweep(&bed.factory);

@@ -872,13 +872,15 @@ messages before that sequence, for an earlier page).
   out, which the agent can present again.
 - `grants` are the documents the agent may change here without asking, as [`GET grants`](#get-grants-post-grants) has them.
 - `tasks` are the cards of the tasks its runs gave to [workers](#workers), the newest 50, oldest first: `taskId`, `title`,
-  `agentId`, `agentName`, `managerRunId`, the worker's `runId` and `conversationId`, `turn`, `state` (`working`, `completed`,
+  `agentId`, `agentName`, `managerRunId`, `managerName` (the agent that gave it, as its user knows it), `toolCallId` (the call
+  that gave it), the worker's `runId` and `conversationId`, `turn`, `state` (`working`, `completed`,
   `failed`, `canceled`), `cause`, `waitsFor` (a pause kind, while it works), `lastLine`, `seconds` it worked, `model` (`{modelId,
   name, at, local}`, the one that answers and where its endpoint is), `fellBackFrom`, `spend` by
   model, `delivery` (`pending`, `with-user`, `delivered`, `withheld`, `disposed`), `sentAs`, `timedOut` (the time for the user's
   decision ran out), the dates, and while the result waits for the
-  user `answer` (`{text, images, shown, to, until}`: `to` is the model and the endpoint the manager's next call goes to, read as the
-  call would choose it, and null when that cannot be read; `until` is when the time to decide is over;
+  user `answer` (`{text, hidden, images, shown, to, again, yours, until}`: `hidden` is how many characters were taken out of `text`
+  because nobody sees them; `again` is true when they sent it, with the text `yours` if that was another, and the manager went to another model before it read it; `to` is the model and the endpoint the manager's next call goes to, read as the
+  call would choose it, and null when that cannot be read, so only `done` is taken; `until` is when the time to decide is over;
   an image is read as one of the worker's conversation).
 - `conversation.openedFrom`, of a worker's thread: `{conversationId, title, taskId, taskTitle}`, the manager's conversation.
 - `follow` is the follow owner (`clientId`), the page version the server has (`contextVersion`), and whether the
@@ -1080,8 +1082,9 @@ resumes with the decision (`approval.decided`, then the call's events).
 
 What the user lets go on to the manager of a result of a local worker that waits for them ([Workers](#workers)): `taskId`,
 `as` (`send`, `edit` with the `text` to send instead, at most 64,000 characters, or `done`) and `shown`, the mark of what the
-card showed, so a result is sent only as it was read. Decided as an approval is: only from the user's own session (403
-otherwise). 409 when it was decided already, the manager ended, or the result is another than the one shown. Answers
+card showed, the result and the endpoint and model it would go to, so it is sent only as it was read and where. Decided as an approval is: only from the user's own session (403
+otherwise). 409 when it was decided already, the manager ended, or the result or where it would go is another than the one shown (the
+latter not for `done`). Answers
 `{taskId, sentAs}`, and the manager goes on.
 
 ### `POST allowOnce`
@@ -1756,7 +1759,8 @@ teleport that is off while docked (Undocked, below). It is
 default, 320–720 by the handle on its left edge (kept as `localStorage` `ASSIST_WIDTH`), the full width below 600 px; it
 pushes the page from 1440 px and overlays it below. Inside: the header (agent picker when there are several, which starts
 a new conversation; the tier unless the agent fixes it; New, History, Tasks with the badge, a menu with Follow on this
-page, Settings, Close), the status line, "Following in another tab" with Follow here, the chips, then `m-assist-thread`,
+page, Settings, Close; a page's action has a button of its own when there is one and the drawer has 480 px or more, else the
+menu has them, and below 400 px History too), the status line, "Following in another tab" with Follow here, the chips, then `m-assist-thread`,
 `m-assist-card`s and `m-assist-composer`, or `m-assist-history` or `m-assist-tasks`.
 
 **History** (`m-assist-history`): a search, filter chips (All, This record when the page names a record, Running,
@@ -2055,9 +2059,12 @@ on another tab and in an old conversation.
   `worker.step`; any other `worker.` event has the conversation read again.
 - What a worker waits with, an approval or a question, is under its title with the card it has anywhere, and each is decided by itself.
 - An answer that waits for the user's decision is there whole, as plain text (a long one scrolls until **Show all of it**), with where it would go
-  (`answer.to`), the pictures it names and what becomes of them, until when the user may decide, and **Send it**, **Edit and send** (begun from the
-  answer; Escape leaves it) and **Say only that it is done**. Decided, by the user here or elsewhere or by the time, the
+  (`answer.to`), how many hidden characters were taken out, the pictures it names and what becomes of them, until when the user may
+  decide, and **Send it**, **Edit and send** (begun from the answer; Escape leaves it, and it is sent only once it was changed) and
+  **Say only that it is done**. The three look alike and none has the focus by itself; Cancel comes where Edit and send was. A text
+  being written is kept while another pane or conversation is open. Decided, by the user here or elsewhere or by the time, the
   card says how.
+- The `delegate_task` lines of the thread whose tasks are on the card are left out.
 - **Open** shows the worker's thread in the drawer to read: a bar with **Back to** the manager's conversation is where the composer was,
   and goes back to the worker's place on the card.
 - A worker that begins to wait is said to a screen reader and brought into view, and "A worker waits for you" of the status
@@ -2822,6 +2829,13 @@ surface but MCP; a worker's run has none of them.
   decides it. The manager waits for it as for a task's end. The user learns of it where the manager answers: on its card in the drawer and the
   terminal, by a card in the chat room that opens Assist ([Chat agent members](#chat-agent-members)), and on the task over A2A, by its
   link. With nobody to ask (a job, a chat run of no room) the manager is told that it is done, and no more.
+  - *What is shown is what is sent*, character for character. Characters that nobody sees or that turn the direction of the text
+    (Unicode tags, zero width spaces, overrides) are taken out as the worker ends, and the card says how many; joiners and
+    variation selectors that a script or an emoji needs stay (`moqui_lib::string::visible_text`). The user's own text goes through the same.
+  - *Where it goes.* The decision is for the endpoint, with its address, and the model on the card. When the manager goes
+    to another by the time it reads the answer (a new binding, a fallback), nothing is sent and the user is asked again with the new
+    names. Sent, the answer is in the conversation's history, so the conversation keeps to that endpoint and local models
+    (`AgentConversation.sentToEndpoint`): a fallback elsewhere is passed over, and a turn on another provider's model fails and says why.
   - *The time to decide.* After `llm-facade/limits@worker-answer-remind-hours` (24) the user gets one reminder in their agent
     inbox, with the task's title and the link to the decision. After `worker-answer-days` (7) the manager is told that the task is done and that
     nobody decided in time, and nothing of the answer; the card says so too. 0 is never, for each. The recovery sweep does both, on any

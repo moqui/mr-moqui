@@ -26,7 +26,8 @@ use super::read::pause_code;
 use super::{Answer, Caller, DrawerError, Params};
 use crate::registry::Registry;
 use crate::run::tasks::{self, Delivery, SentAs, Task, TaskState};
-use crate::run::{self, answers, quietly, wall, AgentDef, RunRow};
+use crate::run::wall::{self, Place};
+use crate::run::{self, answers, quietly, AgentDef, RunRow};
 use crate::{millis_of, text_of};
 
 /// The tasks a conversation answers at most, the newest.
@@ -163,6 +164,22 @@ pub(super) fn task_answer(caller: &Caller, params: &Params) -> Answer {
     Ok(json!({"taskId": task_id, "sentAs": sent.as_str()}))
 }
 
+/// The name of the agent that gave `task`, as its user knows it: their own for their assistant.
+fn manager_name(caller: &Caller, task: &Task) -> Result<String, Error> {
+    let Some(manager) = run::load_run(&caller.facade, &task.run_id)? else {
+        return Ok(crate::name::DEFAULT_NAME.to_string());
+    };
+    if crate::name::personal(&manager.agent_id, manager.surface) {
+        return Ok(crate::name::assistant_name(
+            &manager.agent_id,
+            &caller.user_id,
+            manager.surface,
+        ));
+    }
+    let name = AgentDef::load(&caller.facade, &manager.agent_id)?.map(|agent| agent.name);
+    Ok(name.filter(|name| !name.is_empty()).unwrap_or(manager.agent_id))
+}
+
 /// A task's card: who has it, how it stands, what its worker does now, the model that answers it and what it spent.
 fn card(caller: &Caller, task: &Task, admin: bool) -> Result<Json, DrawerError> {
     let facade = &caller.facade;
@@ -186,22 +203,29 @@ fn card(caller: &Caller, task: &Task, admin: bool) -> Result<Json, DrawerError> 
         .collect();
     // the result that waits for the user: whole, with where it would go and until when they may say
     let answer = if task.delivery == Some(Delivery::WithUser) {
-        let to = quietly(|| -> Result<Json, Error> {
-            let Some(manager) = run::load_run(facade, &task.run_id)? else {
-                return Ok(Json::Null);
-            };
-            spoken(facade, &registry, &wall::calls_now(&caller.factory, facade, &manager)?)
+        let to = quietly(|| -> Result<(Json, Place), Error> {
+            let manager =
+                run::load_run(facade, &task.run_id)?.ok_or_else(|| Error::new("the run that asked for it is gone"))?;
+            let to = wall::calls_now(&caller.factory, facade, &manager)?;
+            Ok((spoken(facade, &registry, &to.model.id)?, Place::of(&to)))
         });
-        // what it would go to is shown as not known then, and the user decides knowing that
-        let to = to.unwrap_or_else(|error: Error| {
-            tracing::error!(
-                "where the answer of task {} would go could not be read: {error}",
-                task.task_id
-            );
-            Json::Null
-        });
+        // it cannot be sent then, only told as done
+        let (to, place) = to.map_or_else(
+            |error: Error| {
+                tracing::error!(
+                    "where the answer of task {} would go could not be read: {error}",
+                    task.task_id
+                );
+                (Json::Null, None)
+            },
+            |(to, place)| (to, Some(place)),
+        );
         let times = answers::Times::of(&caller.factory);
-        json!({"text": task.result, "images": super::pictures::shown(&task.images), "shown": task.shown(), "to": to,
+        // they sent it, and it would have gone to another model than that by then
+        let again = task.sent_to.is_some();
+        json!({"text": task.result, "hidden": task.hidden, "images": super::pictures::shown(&task.images),
+            "shown": task.shown(place.as_ref()), "to": to, "again": again,
+            "yours": task.sent_text.as_ref().filter(|_| again),
             "until": task.asked.zip(times.over).map(|(asked, over)| asked + over)})
     } else {
         Json::Null
@@ -212,7 +236,10 @@ fn card(caller: &Caller, task: &Task, admin: bool) -> Result<Json, DrawerError> 
         "title": task.title,
         "agentId": task.agent_id,
         "agentName": worker.map(|worker| worker.name).filter(|name| !name.is_empty()).unwrap_or_else(|| task.agent_id.clone()),
+        // as the user knows it
+        "managerName": quietly(|| manager_name(caller, task))?,
         "managerRunId": task.run_id,
+        "toolCallId": task.tool_call_id,
         "runId": task.child_run_id,
         "conversationId": task.child_conversation_id,
         "turn": task.turn,

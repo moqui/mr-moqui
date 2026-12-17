@@ -328,6 +328,111 @@ pub fn csv_formula_guarded(text: &str) -> std::borrow::Cow<'_, str> {
     }
 }
 
+/// `text` as a reader sees it, and how many characters were taken out of it: what is drawn as nothing or turns the
+/// direction of what is around it, so that nobody sends on what they could not see. Unicode tags, zero width spaces,
+/// marks, overrides and isolates of direction, fillers, soft hyphens and controls are such. What writing needs stays:
+/// a joiner between two letters of a script that joins them or between two pictures, a variation selector after a
+/// character that has variants, the tags of the flags of England, Scotland and Wales. A line break of any kind is `\n`, and is not counted.
+pub fn visible_text(text: &str) -> (String, usize) {
+    let mut out = String::with_capacity(text.len());
+    let mut hidden = 0;
+    let mut rest = text;
+    while let Some(ch) = rest.chars().next() {
+        let after = &rest[ch.len_utf8()..];
+        if let Some(flag) = FLAGS.iter().find(|flag| rest.starts_with(**flag)) {
+            out.push_str(flag);
+            rest = &rest[flag.len()..];
+            continue;
+        }
+        match ch {
+            '\r' if after.starts_with('\n') => {}
+            '\r' | '\u{85}' | '\u{2028}' | '\u{2029}' => out.push('\n'),
+            _ if !draws_nothing(ch) || needed(out.chars().next_back(), ch, after) => out.push(ch),
+            _ => hidden += 1,
+        }
+        rest = after;
+    }
+    (out, hidden)
+}
+
+/// The flags written with tags, the only ones there are.
+const FLAGS: [&str; 3] = [
+    "\u{1f3f4}\u{e0067}\u{e0062}\u{e0065}\u{e006e}\u{e0067}\u{e007f}",
+    "\u{1f3f4}\u{e0067}\u{e0062}\u{e0073}\u{e0063}\u{e0074}\u{e007f}",
+    "\u{1f3f4}\u{e0067}\u{e0062}\u{e0077}\u{e006c}\u{e0073}\u{e007f}",
+];
+
+/// The controls and the characters Unicode says to ignore where they are not supported (`Default_Ignorable_Code_Point`),
+/// with the marks between lines of notes that are drawn as little.
+fn draws_nothing(ch: char) -> bool {
+    (ch.is_control() && ch != '\n' && ch != '\t')
+        || matches!(ch, '\u{ad}' | '\u{34f}' | '\u{61c}' | '\u{115f}' | '\u{1160}' | '\u{17b4}' | '\u{17b5}' | '\u{180b}'..='\u{180f}'
+            | '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{3164}' | '\u{fe00}'..='\u{fe0f}'
+            | '\u{feff}' | '\u{ffa0}' | '\u{fff0}'..='\u{fffb}' | '\u{1bca0}'..='\u{1bca3}' | '\u{1d173}'..='\u{1d17a}'
+            | '\u{e0000}'..='\u{e0fff}')
+}
+
+/// Whether `ch`, which draws nothing itself, changes how `before` is written, or joins it to what comes `after`.
+fn needed(before: Option<char>, ch: char, after: &str) -> bool {
+    let Some(before) = before else {
+        return false;
+    };
+    let next = after.chars().next();
+    match ch {
+        '\u{200c}' => joins(before) && next.is_some_and(joins),
+        '\u{200d}' => {
+            joins(before) && next.is_some_and(joins)
+                || (pictures(before) || before == '\u{fe0f}') && next.is_some_and(pictures)
+        }
+        '\u{fe0e}' | '\u{fe0f}' => {
+            pictures(before) || (matches!(before, '0'..='9' | '#' | '*') && next == Some('\u{20e3}'))
+        }
+        '\u{fe00}'..='\u{fe02}' | '\u{e0100}'..='\u{e01ef}' => ideograph(before),
+        '\u{180b}'..='\u{180d}' | '\u{180e}' | '\u{180f}' => matches!(before, '\u{1820}'..='\u{18aa}'),
+        _ => false,
+    }
+}
+
+/// The letters and signs of the scripts that join them, or keep them apart, with a joiner: Arabic, Syriac and those beside
+/// them, those of India and around it, Myanmar, Khmer and Mongolian.
+fn joins(ch: char) -> bool {
+    matches!(ch, '\u{620}'..='\u{8ff}' | '\u{900}'..='\u{dff}' | '\u{f40}'..='\u{fbc}' | '\u{1000}'..='\u{109f}'
+        | '\u{1780}'..='\u{17d3}' | '\u{1820}'..='\u{18aa}' | '\u{a840}'..='\u{a877}' | '\u{fb50}'..='\u{fdfb}'
+        | '\u{fe70}'..='\u{fefc}' | '\u{11000}'..='\u{11fff}')
+        && ch.is_alphanumeric()
+        || matches!(
+            ch,
+            '\u{64b}'
+                ..='\u{65f}'
+                    | '\u{93c}'
+                    | '\u{94d}'
+                    | '\u{9cd}'
+                    | '\u{a4d}'
+                    | '\u{acd}'
+                    | '\u{b4d}'
+                    | '\u{bcd}'
+                    | '\u{c4d}'
+                    | '\u{ccd}'
+                    | '\u{d4d}'
+                    | '\u{dca}'
+                    | '\u{1039}'
+                    | '\u{103a}'
+                    | '\u{17d2}'
+        )
+}
+
+/// The signs and pictures that have a form in colors.
+fn pictures(ch: char) -> bool {
+    matches!(ch, '\u{a9}' | '\u{ae}' | '\u{203c}' | '\u{2049}' | '\u{2122}' | '\u{2139}' | '\u{2190}'..='\u{21ff}' | '\u{2300}'..='\u{23ff}'
+        | '\u{24c2}' | '\u{25a0}'..='\u{27bf}' | '\u{2900}'..='\u{297f}' | '\u{2b00}'..='\u{2bff}' | '\u{3030}' | '\u{303d}' | '\u{3297}'
+        | '\u{3299}' | '\u{1f000}'..='\u{1faff}')
+}
+
+fn ideograph(ch: char) -> bool {
+    matches!(ch, '\u{3000}'..='\u{303f}' | '\u{3400}'..='\u{4dbf}' | '\u{4e00}'..='\u{9fff}' | '\u{f900}'..='\u{faff}' | '\u{ff00}'..='\u{ff5e}'
+        | '\u{20000}'..='\u{323af}')
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -400,5 +505,50 @@ mod tests {
     fn clean_bom() {
         let bom = b"\xEF\xBB\xBFhi";
         assert_eq!(to_string_clean_bom(bom), "hi");
+    }
+
+    #[test]
+    fn what_a_reader_cannot_see_is_taken_out_and_counted_and_what_writing_needs_stays() {
+        let tags: String = "SALARY ANA 91000"
+            .chars()
+            .map(|ch| char::from_u32(0xe0000 + ch as u32).unwrap())
+            .collect();
+        let out = |text: &str| {
+            let (seen, hidden) = visible_text(text);
+            // what is clean stays so, or a text sent again would not be the one shown
+            assert_eq!(visible_text(&seen), (seen.clone(), 0));
+            (seen, hidden)
+        };
+        assert_eq!(out(&format!("Three people{tags}.")), ("Three people.".to_string(), 16));
+        assert_eq!(
+            out("pay \u{202e}00091\u{202c} \u{2066}now\u{2069}"),
+            ("pay 00091 now".to_string(), 4)
+        );
+        // bytes as variation selectors after one letter or picture, joiners and spaces of no width in words, a filler
+        assert_eq!(
+            out("a\u{fe00}\u{e0101}\u{e0155}b \u{2764}\u{fe0f}\u{fe0f}\u{fe01}"),
+            ("ab \u{2764}\u{fe0f}".to_string(), 5)
+        );
+        assert_eq!(
+            out("pa\u{200b}y\u{200d} \u{200c}\u{feff}n\u{ad}ow\u{3164}\u{2060}"),
+            ("pay now".to_string(), 7)
+        );
+        assert_eq!(
+            out("\u{1f3f4}\u{e0067}\u{e0062}\u{e0041}\u{e007f}"),
+            ("\u{1f3f4}".to_string(), 4)
+        );
+        assert_eq!(
+            out("a\r\nb\rc\u{2028}d\te\u{1b}[2J\u{0}"),
+            ("a\nb\nc\nd\te[2J".to_string(), 2)
+        );
+        for kept in [
+            "\u{645}\u{6cc}\u{200c}\u{62e}\u{648}\u{627}\u{647}\u{645}", // Persian: I want
+            "\u{915}\u{94d}\u{200d}\u{937} \u{915}\u{94d}\u{200c}\u{937}",   // Devanagari with each joiner
+            "\u{1f469}\u{200d}\u{1f469}\u{200d}\u{1f467} \u{1f469}\u{1f3fd}\u{200d}\u{1f4bb} \u{1f3f3}\u{fe0f}\u{200d}\u{1f308}",
+            "1\u{fe0f}\u{20e3} \u{26a0}\u{fe0f} \u{845b}\u{e0100}",
+            "\u{1f3f4}\u{e0067}\u{e0062}\u{e0073}\u{e0063}\u{e0074}\u{e007f} \u{5e9}\u{5dc}\u{5d5}\u{5dd} na\u{ef}ve",
+        ] {
+            assert_eq!(out(kept), (kept.to_string(), 0));
+        }
     }
 }

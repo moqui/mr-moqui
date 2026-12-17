@@ -868,7 +868,7 @@ fn an_agent_that_waits_for_its_worker_says_so_in_the_room() {
     until("the agent waits again", &|| of_kind("reply").len() == 2);
     let task = tasks::of_run(&bed.facade, &run_id).unwrap().remove(0);
     let ann = Decider::scripted("ann", Channel::Drawer);
-    tasks::decide(&bed.factory, &task.task_id, &ann, SentAs::Done, None, &task.shown()).unwrap();
+    tasks::decide(&bed.factory, &task.task_id, &ann, SentAs::Done, None, &task.shown(None)).unwrap();
     until("the card says so at once", &|| states() == ["answered", "answered"]);
     fake::open_gate("chatworker");
     until("its last answer is there", &|| of_kind("reply").len() == 3);
