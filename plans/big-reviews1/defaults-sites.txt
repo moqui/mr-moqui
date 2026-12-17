@@ -1,7 +1,7 @@
 # The sites where the form defaults of Big-Reviews1 4.3 answer otherwise with the new defaults than with the old (moqui_lib::form_defaults, in force: the new), from moqui lint --report-defaults.
 # path:line<TAB>element@attribute<TAB>old<TAB>new
-# drop-down@allow-empty: 10
-# field@align: 89
+# drop-down@allow-empty: 8
+# field@align: 88
 runtime/components/addon/mr-boss/screen/Commerce/Settings/CheckoutSettings.xml:728	field@align	left	right
 runtime/components/addon/mr-boss/screen/Commerce/Settings/CheckoutSettings.xml:729	field@align	left	right
 runtime/components/addon/mr-boss/screen/Commerce/Stores/StoreGroups.xml:120	field@align	left	right
@@ -29,8 +29,6 @@ runtime/components/addon/mr-marble/screen/SimpleScreens/Accounting/OrgSettings/G
 runtime/components/addon/mr-marble/screen/SimpleScreens/Accounting/Payment/EditPayment.xml:423	field@align	left	right
 runtime/components/addon/mr-marble/screen/SimpleScreens/Accounting/Payment/EditPayment.xml:424	field@align	left	right
 runtime/components/addon/mr-marble/screen/SimpleScreens/Accounting/Payment/EditPayment.xml:926	field@align	left	right
-runtime/components/addon/mr-marble/screen/SimpleScreens/Accounting/Reports/AccountBalance.xml:51	drop-down@allow-empty	false	true
-runtime/components/addon/mr-marble/screen/SimpleScreens/Accounting/Reports/AccountLedger.xml:61	drop-down@allow-empty	false	true
 runtime/components/addon/mr-marble/screen/SimpleScreens/Accounting/Reports/AccountLedger.xml:69	drop-down@allow-empty	false	true
 runtime/components/addon/mr-marble/screen/SimpleScreens/Accounting/Reports/AssetReceiptTransaction.xml:131	drop-down@allow-empty	false	true
 runtime/components/addon/mr-marble/screen/SimpleScreens/Accounting/Reports/PostedAmountSummary.xml:60	field@align	left	right
@@ -63,7 +61,6 @@ runtime/components/addon/mr-marble/screen/SimpleScreens/Party/PartyAgreements/Ed
 runtime/components/addon/mr-marble/screen/SimpleScreens/Party/PartyRelated.xml:109	drop-down@allow-empty	false	true
 runtime/components/addon/mr-marble/screen/SimpleScreens/Party/PartyRelated.xml:130	drop-down@allow-empty	false	true
 runtime/components/addon/mr-marble/screen/SimpleScreens/Party/PaymentMethod/PaymentGatewayResponses.xml:39	field@align	left	right
-runtime/components/addon/mr-marble/screen/SimpleScreens/Party/PaymentMethod/PaymentMethodChecks.xml:34	field@align	left	right
 runtime/components/addon/mr-marble/screen/SimpleScreens/Party/PaymentMethod/PaymentMethodChecks.xml:46	field@align	left	right
 runtime/components/addon/mr-marble/screen/SimpleScreens/Project/MilestoneSummary.xml:101	field@align	left	right
 runtime/components/addon/mr-marble/screen/SimpleScreens/Request/EditTasks.xml:177	field@align	left	right

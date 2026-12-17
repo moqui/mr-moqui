@@ -12,7 +12,7 @@
         ]]></script>
     </actions>
     <widgets>
-        <form-list name="ItemList" list="itemList" paginate="false">
+        <form-list name="ItemList" list="itemList" paginate="false" skip-form="false">
             <field name="itemId"><default-field><display/></default-field></field>
             <field name="name"><default-field><display/></default-field></field>
             <field name="status">

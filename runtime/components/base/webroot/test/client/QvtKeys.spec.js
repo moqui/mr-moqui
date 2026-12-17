@@ -174,8 +174,8 @@ feature("remote choices retain a selection through form renders and search pages
 })
 
 // Big-Reviews1 4.4 (Q14): a server search that may not be empty took the first row of any answer as its value, so opening
-// a picker, or typing and leaving, chose a record nobody picked. With the new form defaults (qvt.formDefaultsV2, off until
-// the 4.3 sweep) only the one row an empty term answers is taken; the old answers still take the first.
+// a picker, or typing and leaving, chose a record nobody picked. With the new form defaults (qvt.formDefaultsV2, in force
+// since the 4.3 sweep) only the one row an empty term answers is taken; the old answers still take the first.
 feature("opening a server-search picker chooses nothing with the new form defaults, and the first row with the old", {
     expect() {
         const picker = (v2) => mount(`<div><m-drop-down id="pick" name="pick" v-model="fields.pick" server-search :server-min-length="0"

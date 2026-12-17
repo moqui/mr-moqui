@@ -582,7 +582,9 @@
             if (at(n, "ac-transition")) {
                 const info = remote(n, at(n, "ac-transition"));
                 Object.assign(out, {
-                    name, form: owner(), "allow-empty": true, "server-search": true, "server-min-length": at(n, "ac-min-length") || null,
+                    name, form: owner(), "allow-empty": true, "server-search": true,
+                    // ac-min-length unset is 1, as the XSD, html and tui have it; the browser's own default is the dynamic-options rule
+                    ":server-min-length": /^\s*\d+\s*$/.test(at(n, "ac-min-length")) ? at(n, "ac-min-length").trim() : "1",
                     "server-delay": at(n, "ac-delay") || null, combo: at(n, "ac-use-actual") === "true" ? true : null, "options-url": info.url,
                     "options-method": info.method, ":options-parameters": info.params, ":depends-on": info.dependsOn, "depends-optional": at(n, "depends-optional") === "true" ? true : null
                 });
@@ -872,7 +874,7 @@
                     "options-url": info.url, "options-method": info.method, "value-field": at(dyn, "value-field") || "value", "label-field": at(dyn, "label-field") || "label",
                     "depends-optional": at(dyn, "depends-optional") === "true" ? true : null, ":depends-on": info.dependsOn, ":options-parameters": info.params,
                     "server-search": serverSearch || null, ":server-delay": at(dyn, "delay") || null,
-                    // with the new answers the resolved length, always: the browser's own default is 1
+                    // with the new answers the resolved length, always (min-length unset is 0, as the browser's own default); with the old, as written
                     ":server-min-length": $F.v2 && serverSearch ? String($F.minLength(at(dyn, "min-length"))) : at(dyn, "min-length") || null,
                     "options-load-init": dyn.children.length > 1 || undefined
                 });

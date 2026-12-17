@@ -505,7 +505,7 @@ Framework fixes for defects the review of the BOSS apps found worked around in t
 
 ## Form defaults (Big-Reviews1 4.3 and 4.4, 2026-12-17)
 
-The rules are in `moqui-lib/src/form_defaults.rs` and `formDefaults` of `ScreenSupport.js`, read by every renderer, and in force (`FORM_DEFAULTS_V2`); `mr-xml-form.xsd` documents each. The sweep wrote the old value on the 192 sites that relied on it (`skip-form="false"`, `header-dialog="false"`, `server-search="false"`, `min-length="1"`, `:server-min-length="1"` on hand-written pickers); `moqui lint --report-defaults` lists the sites where the answers differ.
+The rules are in `moqui-lib/src/form_defaults.rs` and `formDefaults` of `ScreenSupport.js`, read by every renderer, and in force (`FORM_DEFAULTS_V2`); `mr-xml-form.xsd` documents each. The sweep wrote the old value on the 188 sites that relied on it (`skip-form="false"`, `header-dialog="false"`, `server-search="false"`, `min-length="1"`, `:server-min-length="1"` on hand-written pickers), and `align="right"` on 4 number columns shown only in a `conditional-field`; `moqui lint --report-defaults` lists the sites where the answers differ.
 
 | Area | Difference | Rationale / where documented |
 |---|---|---|
