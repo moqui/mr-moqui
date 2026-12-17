@@ -66,7 +66,10 @@ impl ReqwestTransport {
     /// A transport over one of the two SSO clients, so connections and the TLS setup are reused across logins. With
     /// `deny_internal` (a flow whose `allowPrivateNetwork` is `N`) the client's resolver refuses a host with a
     /// loopback, private or link-local address, as `moqui_lib::http::RestClient::deny_internal_addresses` does, and
-    /// [`send`](Self::send) refuses such an address written out. Neither client follows a redirect.
+    /// [`send`](Self::send) refuses such an address written out. Without it the flow may use the private network, but
+    /// never a link-local or cloud metadata address, as `RestClient::deny_link_local_addresses` refuses for any
+    /// configured endpoint. Neither client follows a redirect or uses a proxy named in the environment, which would
+    /// resolve the name past the resolver.
     fn new(deny_internal: bool) -> Result<Self, Error> {
         static OPEN: OnceLock<Result<reqwest::Client, String>> = OnceLock::new();
         static PUBLIC: OnceLock<Result<reqwest::Client, String>> = OnceLock::new();
@@ -76,9 +79,11 @@ impl ReqwestTransport {
                 let mut builder = reqwest::Client::builder()
                     .redirect(reqwest::redirect::Policy::none())
                     .timeout(TIMEOUT);
-                if deny_internal {
-                    builder = builder.no_proxy().dns_resolver(Arc::new(moqui_lib::http::PublicOnly));
-                }
+                builder = if deny_internal {
+                    builder.no_proxy().dns_resolver(Arc::new(moqui_lib::http::PublicOnly))
+                } else {
+                    builder.no_proxy().dns_resolver(Arc::new(moqui_lib::http::NotLinkLocal))
+                };
                 builder.build().map_err(|err| err.to_string())
             })
             .as_ref()
@@ -91,32 +96,30 @@ impl ReqwestTransport {
 
     async fn send(&self, request: http::Request<Bytes>) -> Result<HttpResponse, String> {
         let (parts, body) = request.into_parts();
-        if self.deny_internal {
-            let url = reqwest::Url::parse(&parts.uri.to_string()).map_err(|err| err.to_string())?;
-            if moqui_lib::http::internal_literal(&url) {
-                return Err(format!(
-                    "{} is an internal address, which this provider may not use",
-                    url.host_str().unwrap_or_default()
-                ));
-            }
+        let url = reqwest::Url::parse(&parts.uri.to_string()).map_err(|err| err.to_string())?;
+        if self.deny_internal && moqui_lib::http::internal_literal(&url) {
+            return Err(format!(
+                "{} is an internal address, which this provider may not use",
+                url.host_str().unwrap_or_default()
+            ));
+        }
+        if moqui_lib::http::link_local_literal(&url) {
+            return Err(format!(
+                "{} is a link-local address, which no provider may use",
+                url.host_str().unwrap_or_default()
+            ));
         }
         let method = reqwest::Method::from_bytes(parts.method.as_str().as_bytes()).map_err(|err| err.to_string())?;
         let mut builder = self.client.request(method, parts.uri.to_string());
         for (name, value) in &parts.headers {
             builder = builder.header(name.as_str(), value.as_bytes());
         }
-        let mut response = builder.body(body.to_vec()).send().await.map_err(|err| {
-            // the resolver's refusal of an internal address is the reason, under reqwest's own text
-            let mut source = std::error::Error::source(&err);
-            while let Some(cause) = source {
-                let text = cause.to_string();
-                if text.contains("is an internal address") {
-                    return text;
-                }
-                source = cause.source();
-            }
-            err.to_string()
-        })?;
+        let mut response = builder
+            .body(body.to_vec())
+            .send()
+            .await
+            // the resolver's refusal of an address is the reason, under reqwest's own text
+            .map_err(|err| moqui_lib::http::guard_refusal(&err).unwrap_or_else(|| err.to_string()))?;
         let status = http::StatusCode::from_u16(response.status().as_u16()).map_err(|err| err.to_string())?;
         let mut headers = http::HeaderMap::new();
         for (name, value) in response.headers() {

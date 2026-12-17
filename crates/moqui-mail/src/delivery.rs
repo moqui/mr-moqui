@@ -54,6 +54,9 @@
 use std::collections::{HashMap, HashSet};
 
 use moqui_lib::error::Error as LibError;
+// the one reader of Authentication-Results (moqui_lib::mail_auth), which ec.mail.authVerdict reads with too
+pub(crate) use moqui_lib::mail_auth::authserv_id as authserv_of;
+use moqui_lib::mail_auth::{first_result, results};
 use moqui_lib::object::Value;
 
 use super::implementation::{find_one, force_cache, force_new};
@@ -902,90 +905,15 @@ pub(crate) fn notice_authenticated(authserv_id: &str, results: &[String], mail_f
     if authserv_id.trim().is_empty() {
         return false;
     }
-    // the result word of an entry: `pass` of `spf=pass smtp.mailfrom=a.org`
-    let result_of = |entry: &str| {
-        entry
-            .split_whitespace()
-            .next()
-            .and_then(|token| token.split_once('='))
-            .map(|(_, result)| result.to_ascii_lowercase())
-            .unwrap_or_default()
-    };
-    if first_entry(results, "spf").is_some_and(|entry| result_of(&entry) == "pass") {
+    if first_result(results, "spf").is_some_and(|spf| spf.result == "pass") {
         return true;
     }
-    let Some(dmarc) = first_entry(results, "dmarc") else {
+    let Some(dmarc) = first_result(results, "dmarc").filter(|dmarc| dmarc.result == "pass") else {
         return false;
     };
-    let mut words = dmarc.split_whitespace();
-    if words.next().map(result_of).as_deref() != Some("pass") {
-        return false;
-    }
-    let header_from = words
-        .filter_map(|word| word.split_once('='))
-        .find(|(property, _)| property.eq_ignore_ascii_case("header.from"))
-        .map(|(_, domain)| domain.trim_matches('"').to_string())
-        .unwrap_or_default();
+    let header_from = dmarc.property("header.from").unwrap_or_default();
     let sender_domain = mail_from.rsplit_once('@').map(|(_, domain)| domain).unwrap_or_default();
-    relaxed_aligned(&header_from, sender_domain)
-}
-
-/// The first `method` entry (`dmarc=pass header.from=a.org`) of these `Authentication-Results` values, with its
-/// comments taken out, so that text inside one is never read as a property.
-fn first_entry(values: &[String], method: &str) -> Option<String> {
-    for value in values {
-        for part in entries(value).into_iter().skip(1) {
-            let part = without_comments(part);
-            let named = part
-                .split_whitespace()
-                .next()
-                .and_then(|token| token.split_once('='))
-                .is_some_and(|(name, _)| name.eq_ignore_ascii_case(method));
-            if named {
-                return Some(part.trim().to_string());
-            }
-        }
-    }
-    None
-}
-
-/// `text` with its RFC 5322 comments (parenthesized, nested, outside quoted strings) taken out.
-fn without_comments(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    let (mut quoted, mut escaped, mut comment) = (false, false, 0usize);
-    for ch in text.chars() {
-        if escaped {
-            escaped = false;
-            if comment == 0 {
-                out.push(ch);
-            }
-            continue;
-        }
-        match ch {
-            '\\' if quoted || comment > 0 => {
-                escaped = true;
-                if comment == 0 {
-                    out.push(ch);
-                }
-                continue;
-            }
-            '"' if comment == 0 => quoted = !quoted,
-            '(' if !quoted => {
-                comment += 1;
-                out.push(' ');
-                continue;
-            }
-            ')' if !quoted && comment > 0 => {
-                comment -= 1;
-                continue;
-            }
-            _ => {}
-        }
-        if comment == 0 {
-            out.push(ch);
-        }
-    }
-    out
+    relaxed_aligned(header_from, sender_domain)
 }
 
 /// Whether two domains are aligned in DMARC's relaxed mode, as far as it can be told with no DNS query: the same
@@ -1293,66 +1221,19 @@ pub(crate) fn field_name_value(field: &[u8]) -> (String, String) {
     (name.trim().to_string(), value)
 }
 
-/// The authserv-id of an `Authentication-Results` value: its first word before the first `;`.
-pub(crate) fn authserv_of(value: &str) -> String {
-    value
-        .split(';')
-        .next()
-        .and_then(|first| first.split_whitespace().next())
-        .unwrap_or_default()
-        .to_ascii_lowercase()
-}
-
 /// The first result of each method (`spf=pass dkim=pass dmarc=pass`) in these `Authentication-Results` values.
 pub(crate) fn verdict(values: &[String]) -> String {
     let mut found: Vec<String> = Vec::new();
-    for value in values {
-        for part in entries(value).into_iter().skip(1) {
-            let Some(token) = part.split_whitespace().next() else {
-                continue;
-            };
-            let Some((method, result)) = token.split_once('=') else {
-                continue;
-            };
-            let method = method.to_ascii_lowercase();
-            if !matches!(method.as_str(), "spf" | "dkim" | "dmarc" | "arc") {
-                continue;
-            }
-            if found.iter().any(|seen| seen.starts_with(&format!("{method}="))) {
-                continue;
-            }
-            found.push(format!("{method}={}", result.to_ascii_lowercase()));
-        }
-    }
-    found.join(" ")
-}
-
-/// The parts of an `Authentication-Results` value between its `;` (RFC 8601): a `;` inside a quoted string (a
-/// property's value, such as a quoted `smtp.mailfrom`) or a comment separates nothing, so what a sender wrote there is
-/// never read as a result.
-fn entries(value: &str) -> Vec<&str> {
-    let mut parts = Vec::new();
-    let (mut quoted, mut escaped, mut comment) = (false, false, 0usize);
-    let mut start = 0;
-    for (index, ch) in value.char_indices() {
-        if escaped {
-            escaped = false;
+    for read in values.iter().flat_map(|value| results(value)) {
+        let named = format!("{}=", read.method);
+        if !matches!(read.method.as_str(), "spf" | "dkim" | "dmarc" | "arc")
+            || found.iter().any(|seen| seen.starts_with(&named))
+        {
             continue;
         }
-        match ch {
-            '\\' if quoted || comment > 0 => escaped = true,
-            '"' if comment == 0 => quoted = !quoted,
-            '(' if !quoted => comment += 1,
-            ')' if !quoted => comment = comment.saturating_sub(1),
-            ';' if !quoted && comment == 0 => {
-                parts.push(&value[start..index]);
-                start = index + 1;
-            }
-            _ => {}
-        }
+        found.push(format!("{named}{}", read.result));
     }
-    parts.push(&value[start..]);
-    parts
+    found.join(" ")
 }
 
 /// A spam verdict field that says yes: `YES`, `Yes, score=7.2`, `true`.

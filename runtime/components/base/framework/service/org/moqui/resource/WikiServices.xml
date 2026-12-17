@@ -1271,7 +1271,7 @@ along with this software (see the LICENSE.md file). If not, see
         <actions><script><![CDATA[
             const KINDS = ['db', 'local', 'remote']
             if (!KINDS.includes(repositoryKind)) { ec.message.addError(`Unknown space storage ${repositoryKind} (db, local or remote)`); return }
-            const isAdmin = ec.artifactExecution.authzDisabled() || ec.user.isInGroup('ADMIN')
+            const isAdmin = ec.artifactExecution.authzDisabled() || ec.user.hasPermission('GIT_REPOSITORY_ADMIN')
             if (repositoryKind === 'remote' && !isAdmin) { ec.message.addError(ec.l10n.localize('Only an administrator adds a mirror')); return }
             if (repositoryKind === 'remote' && !remoteUrl) { ec.message.addError(ec.l10n.localize('A mirror needs the URL to fetch')); return }
             // a credential in the URL would be kept in clear and shown with the repository: it goes in username and
@@ -1612,7 +1612,7 @@ along with this software (see the LICENSE.md file). If not, see
                 const ownRoot = String(rootPageLocation).startsWith(ownDb) && !String(rootPageLocation).slice(ownDb.length).includes('/')
                 if (!dba || !ownRoot) wikiSpace.allowScriptPages = null
                 if (!dba) wikiSpace.decoratorScreenLocation = null
-                if (!system && !ec.user.isInGroup('ADMIN')) wikiSpace.allowAnyHtml = null
+                if (!system && !ec.user.hasPermission('WIKI_ANY_HTML')) wikiSpace.allowAnyHtml = null
             ]]></script>
             <if condition="description"><set field="wikiSpace.description" from="description"/></if>
             <entity-create value-field="wikiSpace"/>

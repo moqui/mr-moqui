@@ -440,6 +440,74 @@ feature("the overview and the support summary are a reader's; the summary's JSON
     }
 })
 
+// A refusal is a 4xx a client does not try again, never a 500 fault (Big-Reviews1 2.5): a caller without the permission
+// gets a 403 from the readiness services and from each owner's provider (with artifact authorization off, so the
+// provider's own check refuses), and a refresh no row registers a 400.
+feature("a refusal of the readiness services and of their providers is a 403, an unknown refresh a 400", {
+    when() {
+        // the status a web answer with the errors the call left gets
+        const status = (userId, name, parameters, checked = true) =>
+            as(userId, () => {
+                const call = ec.service.sync().name(name).parameters(parameters)
+                try {
+                    ;(checked ? call : call.disableAuthz()).call()
+                } catch (e) {
+                    return "thrown " + ec.message.errorClass(e)
+                }
+                return ec.message.errorStatus()
+            })
+        const provider = (name, providerKey) => status(users.none, name, {providerKey}, false)
+        return {
+            overview: status(users.none, S + "get#Overview", {}),
+            instanceSetup: status(users.none, CHECK, {providerKey: "admin.mailServer"}),
+            refreshDenied: status(users.reader, S + "request#Refresh", {refreshKey: key("refresh")}),
+            refreshUnknown: status(users.operator, S + "request#Refresh", {refreshKey: key("none")}),
+            geoData: provider("org.moqui.maps.MapServices.check#GeoDataReadiness", "maps.geodata"),
+            overture: provider("org.moqui.maps.OvertureServices.check#OvertureReadiness", "maps.overture"),
+            archives: provider("org.moqui.maps.MapSourceServices.check#ArchiveReadiness", "maps.archives"),
+            profile: provider("org.moqui.maps.MapServices.check#Readiness", "maps.profile"),
+            providers: provider("org.moqui.maps.MapServices.check#Readiness", "maps.providers"),
+            radios: provider("org.moqui.chat.MeshRadioServices.check#RadioReadiness", "chat.meshRadios"),
+            // the Rust providers
+            clock: provider("org.moqui.chat.MeshClockServices.check#ClockReadiness", "chat.meshClock"),
+            presenter: provider("org.moqui.agent.PresenterServices.check#PresenterReadiness", "agent.presenterWorkers"),
+            localModels: provider("org.moqui.agent.AgentAdminServices.check#LocalModelReadiness", "llm.localModels"),
+            media: provider("org.moqui.media.MediaServices.check#MediaReadiness", "media.helper")
+        }
+    },
+    then({
+        overview,
+        instanceSetup,
+        refreshDenied,
+        refreshUnknown,
+        geoData,
+        overture,
+        archives,
+        profile,
+        providers,
+        radios,
+        clock,
+        presenter,
+        localModels,
+        media
+    }) {
+        overview == 403
+        instanceSetup == 403
+        refreshDenied == 403
+        refreshUnknown == 400
+        geoData == 403
+        overture == 403
+        archives == 403
+        profile == 403
+        providers == 403
+        radios == 403
+        clock == 403
+        presenter == 403
+        localModels == 403
+        media == 403
+    }
+})
+
 feature("telemetry readiness summarizes each configured exporter without publishing source or counter details", {
     expect() {
         const {telemetryCheck} = ec.resource.script("component://framework/service/org/moqui/admin/Readiness.js")

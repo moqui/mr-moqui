@@ -816,11 +816,10 @@ const check = (checkKey, title, state, reasonCode, message, extra) =>
     Object.assign({checkKey, title, state, reasonCode, message, subject: "Instance"}, extra || {})
 function readiness(p) {
     if (text(p.providerKey) !== "maps.overture") throw new Error("Unknown Overture readiness check " + text(p.providerKey))
-    if (!ec.user.hasPermission("ADMIN_OVERVIEW_VIEW")) {
-        const error = new Error("PERMISSION_DENIED: ADMIN_OVERVIEW_VIEW is required")
-        error.reason = "PERMISSION_DENIED"
-        throw error
-    }
+    if (!ec.user.hasPermission("ADMIN_OVERVIEW_VIEW"))
+        throw ec.resource
+            .script("component://framework/service/org/moqui/Refusals.js")
+            .denied("PERMISSION_DENIED: ADMIN_OVERVIEW_VIEW is required")
     const fix = {fixRoute: "mapsConfiguration"}
     const regionThemes = rows(REGION_THEME)
     if (!regionThemes.length)
@@ -976,8 +975,8 @@ const operations = {
 // The services an operation runs for, asked of the caller's own grants (isPermittedOwn), as Geo data's (plans/archive/Maps.md §8):
 // runImport asks its own of start#OvertureImport, readiness ADMIN_OVERVIEW_VIEW, and searchPlaces is Browse's (public
 // reference data, local rows only).
-// Whether the caller's own grants allow service S + name. With authorization turned off by the caller this answers yes;
-// the run's read (read#OvertureTheme, in Rust) asks again with authorization required.
+// Whether the caller's own grants allow service S + name, asked with authorization required even when the caller turned
+// it off (the import job's run as its administrator); the run's read (read#OvertureTheme, in Rust) asks again.
 const ownGrant = (name, action) => !!ec.artifactExecution.isPermittedOwn(S + name, "AT_SERVICE", action)
 const OWN_GRANTS = {
     findData: ["find#OvertureData", "view"],

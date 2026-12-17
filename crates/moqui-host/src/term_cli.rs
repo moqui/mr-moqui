@@ -75,6 +75,7 @@ impl Client {
                 )),
             },
         };
+        // no outbound address guard (moqui_lib::http): the operator's own command, to the server they name on their machine
         let http = moqui_lib::dev_ca::builder(false)?
             .timeout(Duration::from_secs(WAIT_SLICE + 30))
             .user_agent(concat!("moqui-term/", env!("CARGO_PKG_VERSION")))
