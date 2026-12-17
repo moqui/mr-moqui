@@ -21,17 +21,17 @@ const cardOf = (vector) => ({
     arguments: { files: vector.files.map((file) => (file.text ? { file: file.file, text: file.text } : { file: file.file, edits: file.edits })) },
 });
 
-const mount = async (card, pending) => {
+const mount = async (card, pending, name = "m-assist-change-set") => {
     const host = document.createElement("div");
     document.body.appendChild(host);
     const emitted = [];
     const app = Vue.createApp({
         data() { return { card, pending }; },
         methods: { got(args) { emitted.push(args); } },
-        template: '<m-assist-change-set :card="card" :pending="pending" @arguments="got"></m-assist-change-set>',
+        template: "<" + name + ' :card="card" :pending="pending" @arguments="got"></' + name + ">",
     });
     app.use(Quasar);
-    app.component("m-assist-change-set", assist.components["m-assist-change-set"]);
+    app.component(name, assist.components[name]);
     app.mount(host);
     await settle();
     return { host, emitted, unmount: () => { app.unmount(); host.remove(); } };
@@ -137,5 +137,39 @@ test("once decided the card keeps its summary, with no titles to word and no Pre
     assert.equal(card.host.querySelectorAll("[data-assist-change-row]").length, vector.card.rows.length);
     assert.equal(card.host.querySelectorAll("[data-assist-change-value]").length, 0);
     assert.equal(card.host.querySelector('[data-assist-action="preview-change-set"]'), null);
+    card.unmount();
+});
+
+// A landing's card (docs/tools/Dev-AIDE.md, Work in a worktree), as src/agent/landing/card.rs makes it.
+const landingCard = (files) => ({
+    approvalId: "AP3", targetKind: "landing", landing: {
+        repositories: [{ label: "my-site", into: "master", head: "abc", branch: "agent/1", branchHead: "def", message: "Land", signed: false, commitCount: 1,
+            commits: [{ id: "def", subject: "<b>Work</b>", author: "Ann" }], gitRuns: ["post-merge"], others: ["notes.txt"], otherCount: 1, fileCount: files.length }],
+        files, moreFiles: null, live: ["1 entity file: the database"],
+        specs: { runs: [{ line: "my-site Site: 1 failed", passed: false, ran: "" }], notes: ["Not the Rust code"] },
+    },
+});
+const landingFile = (path, mark, diff, cut) => ({ repository: "my-site", path, change: "changed", lines: "+1 −1", mark, why: mark ? "is why" : null, diff, cut });
+
+test("a landing says what decides before its files, and opens each to its change and what is cut of it", async () => {
+    const plain = Array.from({ length: 25 }, (one, at) => landingFile("docs/" + at + ".md", null, "", null));
+    const card = await mount(landingCard([landingFile("build.rs", "decides", "@@ -1 +1 @@\n-a\n+<i>b</i>\n", "9 more lines of its change are not shown")].concat(plain)), true, "m-assist-landing");
+    const text = squash(card.host.textContent);
+    const order = ["agent/1", "my-site Site: 1 failed", "Not the Rust code", "the database", "post-merge", "notes.txt", "build.rs", "docs/0.md"].map((part) => text.indexOf(part));
+    assert.deepEqual(order.slice().sort((a, b) => a - b), order, text);
+    assert.ok(order[0] >= 0 && text.indexOf("<b>Work</b>") >= 0, text);
+    // its change is drawn once it is opened, as text
+    const file = card.host.querySelector('[data-assist-landing-file="build.rs"]');
+    assert.equal(file.querySelector(".m-assist-landing-diff"), null);
+    file.open = true;
+    await settle();
+    await settle();
+    assert.deepEqual(Array.from(file.querySelectorAll("[data-line]")).map((line) => line.dataset.line + " " + line.textContent), ["place @@ -1 +1 @@", "removed -a", "added +<i>b</i>"]);
+    assert.ok(file.querySelector("[data-assist-landing-cut]").textContent.indexOf("9 more lines") >= 0);
+    // the files with no mark after the first wait for a click
+    assert.equal(card.host.querySelectorAll("[data-assist-landing-file]").length, 21);
+    card.host.querySelector('[data-assist-action="landing-all"]').click();
+    await settle();
+    assert.equal(card.host.querySelectorAll("[data-assist-landing-file]").length, 26);
     card.unmount();
 });

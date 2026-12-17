@@ -24,6 +24,7 @@ use crate::link::LinkError;
 
 #[cfg(feature = "ui")]
 pub(crate) mod draw;
+mod landing;
 pub mod plan;
 pub mod settings;
 pub mod state;

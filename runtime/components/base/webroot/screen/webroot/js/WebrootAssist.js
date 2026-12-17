@@ -87,6 +87,9 @@
             approved: "Approved", rejected: "Rejected", executed: "Done", executing: "Running", unknownOutcome: "Outcome unknown", reverted: "Reverted", handedOff: "Handed to you", decided: "Decided",
             toolAsk: "Let {name} change {title} in this conversation?", toolAskOnce: "Let {name} change {title} this once?", toolAllow: "Allow",
             toolReaders: "Who sees it", toolOutside: "Outside", toolUnknown: "Who else sees it could not be told, so each change asks.",
+            landingInto: "lands on", landingCommits: "Commits", landingSigned: "the merge commit is signed as git is set up", landingUnsigned: "the merge commit is not signed", landingMessage: "Message of the merge commit",
+            landingSpecs: "Specs that ran on exactly what lands", landingLive: "What goes live", landingGit: "Git runs on this machine with the merge, in", landingOthers: "Changes that are not committed stay as they are, and no spec ran with them, in",
+            landingDecides: "Decides security, or what runs", landingRuns: "Runs on this machine once landed", landingRest: "Other files", landingMore: "Show the other files", landingNoPush: "Nothing is pushed.", landingFiles: "Files",
             toolPage: "On", toolOtherPage: "This is not the page you are on.", toolHiddenPage: "A value of its page is hidden, so it cannot be told whether it is the page you are on.", toolPreview: "What it would change, as the tool says",
             fromDefault: "default", fromPage: "from the page", fromReplaceable: "from the page, unless the screen sets another", fromScreen: "set by the screen",
             fromDefaultOrScreen: "default, unless the screen sets another", fromMaybeScreen: "not given; the screen may set it", fromPageOnly: "of the page, which the screen may go by",
@@ -4206,6 +4209,63 @@
             '</div>'
     };
     assist.approvalRenderers.file = "m-assist-change-set";
+
+    // The card body of a landing (approval kind "landing", docs/tools/Dev-AIDE.md Dev Assist): the branches of the conversation's
+    // worktrees merged into their main trees. What decides comes first: where each lands, the specs that ran on exactly it, what is
+    // live at once, what git runs; then each file, those that decide security before those that run here and the rest, opened by
+    // itself. The server cuts what is long and says what it cut. Decided, it is the branches and the files.
+    components["m-assist-landing"] = {
+        name: "mAssistLanding",
+        props: { card: Object, pending: Boolean },
+        data() { return { opened: {}, all: {} }; },
+        computed: {
+            labels() { return labelsOf(this); },
+            landing() { return this.card.landing || {}; },
+            repositories() { return this.landing.repositories || []; },
+            specs() { return Object.assign({ runs: [], notes: [] }, this.landing.specs); },
+            files() { return (this.landing.files || []).map((file, at) => Object.assign({ at }, file)); },
+            // each part with its files: all of those that decide, and of the others the first, with how many there are more
+            groups() {
+                const group = (key, label) => {
+                    const all = this.files.filter((file) => (file.mark || "rest") === key);
+                    const files = key === "decides" || this.all[key] ? all : all.slice(0, 20);
+                    return { key, label, files, count: all.length, more: all.length - files.length };
+                };
+                return [group("decides", this.labels.landingDecides), group("runs", this.labels.landingRuns), group("rest", this.labels.landingRest)].filter((one) => one.count);
+            },
+            several() { return this.repositories.length > 1; }
+        },
+        methods: {
+            open(file, event) { if (event.target.open) this.opened[file.at] = true; },
+            lines(file) { return String(file.diff || "").replace(/\n$/, "").split("\n").map((text) => ({ text: text || " ", kind: { "+": "added", "-": "removed", "@": "place" }[text.charAt(0)] || null })); }
+        },
+        template:
+            '<div class="m-assist-landing" data-assist-landing>' +
+                '<div v-for="one in repositories" :key="one.label" class="q-mb-xs" data-assist-landing-into><div><span class="text-weight-medium">{{one.label}}</span>: {{one.branch}} <span class="m-muted">{{labels.landingInto}}</span> {{one.into}}</div>' +
+                    '<details class="text-caption"><summary>{{labels.landingCommits}}: {{one.commitCount}}; {{one.signed ? labels.landingSigned : labels.landingUnsigned}}</summary>' +
+                        '<div v-for="commit in one.commits" :key="commit.id" data-assist-landing-commit><span class="m-muted">{{commit.id}} {{commit.author}}:</span> {{commit.subject}}</div>' +
+                        '<div class="q-mt-xs"><span class="m-muted">{{labels.landingMessage}}:</span><div class="m-assist-pre">{{one.message}}</div></div></details></div>' +
+                '<template v-if="pending">' +
+                    '<div class="q-mt-sm" data-assist-landing-specs><div class="text-caption text-weight-medium">{{labels.landingSpecs}}</div>' +
+                        '<div v-for="(run, at) in specs.runs" :key="at" :class="run.passed ? \'text-positive\' : \'text-negative\'"><q-icon :name="run.passed ? \'sym_o_check_circle\' : \'sym_o_cancel\'" size="xs" aria-hidden="true"></q-icon> {{run.line}}</div>' +
+                        '<div v-for="note in specs.notes" :key="note" class="text-warning"><q-icon name="sym_o_warning" size="xs" aria-hidden="true"></q-icon> {{note}}</div></div>' +
+                    '<div v-if="(landing.live || []).length" class="q-mt-sm" data-assist-landing-live><div class="text-caption text-weight-medium">{{labels.landingLive}}</div><div v-for="line in landing.live" :key="line">{{line}}</div></div>' +
+                    '<template v-for="one in repositories" :key="one.label">' +
+                        '<div v-if="(one.gitRuns || []).length" class="q-mt-sm text-warning" data-assist-landing-git>{{labels.landingGit}} {{one.label}}: {{one.gitRuns.join(", ")}}</div>' +
+                        '<details v-if="one.otherCount" class="q-mt-sm" data-assist-landing-others><summary class="text-warning">{{labels.landingOthers}} {{one.label}}: {{one.otherCount}}</summary>' +
+                            '<div v-for="path in one.others" :key="path" class="text-caption">{{path}}</div><div v-if="one.otherCount > one.others.length" class="text-caption">…</div></details></template>' +
+                '</template>' +
+                '<div v-for="group in groups" :key="group.key" class="q-mt-sm" :data-assist-landing-group="group.key"><div class="text-caption text-weight-medium" :class="group.key === \'decides\' ? \'text-warning\' : null">{{group.label}}: {{group.count}}</div>' +
+                    '<details v-for="file in group.files" :key="file.at" class="m-assist-landing-file" :data-assist-landing-file="file.path" @toggle="open(file, $event)">' +
+                        '<summary><span v-if="several" class="m-muted">{{file.repository}}: </span>{{file.path}} <span class="m-muted">{{file.change}} {{file.lines}}</span><span v-if="file.why" class="m-assist-landing-why">{{file.why}}</span></summary>' +
+                        '<template v-if="opened[file.at]"><div v-if="file.diff" class="m-assist-landing-diff" tabindex="0" role="region" :aria-label="file.path"><div v-for="(line, at) in lines(file)" :key="at" :data-line="line.kind">{{line.text}}</div></div>' +
+                            '<div v-if="file.cut" class="text-caption text-warning" data-assist-landing-cut>{{file.cut}}</div></template></details>' +
+                    '<q-btn v-if="group.more" flat dense no-caps size="sm" icon="sym_o_unfold_more" :label="labels.landingMore + \': \' + group.more" data-assist-action="landing-all" @click="all[group.key] = true"></q-btn></div>' +
+                '<div v-if="landing.moreFiles" class="text-warning q-mt-xs" data-assist-landing-more>{{landing.moreFiles}}</div>' +
+                '<div v-if="pending" class="text-caption m-muted q-mt-sm">{{labels.landingNoPush}}</div>' +
+            '</div>'
+    };
+    assist.approvalRenderers.landing = "m-assist-landing";
 
     components["m-assist-card"] = {
         name: "mAssistCard",
