@@ -465,6 +465,13 @@ fn a_screens_tool_knows_what_the_page_shows_as_the_tab_last_told_it() {
         "/apps/Board",
         "the agent's own screen is not taken along"
     );
+    // the tab lets the conversation go: what it last showed is told no more
+    post(
+        "follow",
+        json!({"conversationId": conversation, "clientId": "tab", "release": true}),
+    );
+    let left = crate::tools::screen_tool::page_state_of(&bed.facade, &run_id).unwrap();
+    assert!(left.is_empty(), "{left:?}");
     assert!(crate::tools::screen_tool::page_state_of(&bed.facade, "none")
         .unwrap()
         .is_empty());

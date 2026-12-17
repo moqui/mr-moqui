@@ -263,6 +263,48 @@ fn a_card_that_does_not_fit_is_read_to_its_end_before_it_is_approved() {
     assert!(decided(), "{end}");
 }
 
+/// What the words of a screen's tool say already is kept under Details, which a choice opens in the box.
+#[test]
+fn the_details_of_a_tools_card_open_in_its_box() {
+    let (mut view, link, _) = asked("Fill it");
+    let cells = json!({"field": "cells", "label": "cells", "current": "", "proposed": "[[1]]", "folded": true});
+    let events_of = vec![
+        event(1, "run.state", json!({"runId": "r1", "state": "TASK_STATE_WORKING"})),
+        event(
+            2,
+            "approval.requested",
+            json!({"approvalId": "ap1", "runId": "r1", "toolCallId": "t1", "classification": "write",
+                "targetKind": "screen-tool", "summary": "Edit the sheet: Goods", "status": "pending", "changes": [cells],
+                "screenTool": {"screen": "CalcGrid", "preview": "Types 1 cell"}}),
+        ),
+        event(
+            3,
+            "run.state",
+            json!({"runId": "r1", "state": "TASK_STATE_INPUT_REQUIRED", "pauseKind": "approval"}),
+        ),
+    ];
+    events(&link, 0, events_of, "TASK_STATE_INPUT_REQUIRED");
+    press(&mut view, Key::Enter);
+    let pane = view.screen_text(100, 30);
+    assert!(pane.contains("> Details"), "{pane}");
+    press(&mut view, Key::Tab);
+    press(&mut view, Key::Enter);
+    let closed = view.screen_text(100, 30);
+    assert!(
+        closed.contains("| Types 1 cell") && closed.contains("[ Details ]") && !closed.contains("cells: [[1]]"),
+        "{closed}"
+    );
+    for _ in 0..2 {
+        press(&mut view, Key::Right);
+    }
+    press(&mut view, Key::Enter);
+    let open = view.screen_text(100, 30);
+    assert!(open.contains("cells: [[1]]") && !open.contains("[ Details ]"), "{open}");
+    assert!(assist_calls(&link, "decide").is_empty());
+    press(&mut view, Key::Enter);
+    assert!(!assist_calls(&link, "decide").is_empty());
+}
+
 #[test]
 fn an_approval_card_reviews_in_a_confirmation_and_reject_asks_for_feedback() {
     let (mut view, link, _) = asked("Close Ship it");

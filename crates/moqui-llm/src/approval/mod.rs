@@ -247,6 +247,10 @@ pub struct ChangeRow {
     /// `pageOnly`, of the page and no parameter of the tool.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub origin: String,
+    /// The card keeps it under "Details": the words of the tool's preview say what it comes to
+    /// ([`crate::tools::screen_tool`] decides, never the tool).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub folded: bool,
 }
 
 /// Where an Edit in screen takes the user: the screen and the form the write came from, and the transition whose save

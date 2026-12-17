@@ -1121,9 +1121,21 @@ fn post_approval(facade: &EntityFacade, run: &RunRow, room: &Room, card: &Json) 
         .to_string();
     let requester = display_name(facade, &run.user_id);
     let landing = card["targetKind"] == TargetKind::Landing.as_str();
+    let mut rows = card.get("changes").cloned().unwrap_or(json!([]));
+    // no one in a room is on the page that a screen's tool works on, so what it has of that page is shown
+    for row in rows.as_array_mut().into_iter().flatten() {
+        if row["origin"].as_str().is_some_and(|origin| !origin.is_empty()) {
+            if let Some(row) = row.as_object_mut() {
+                row.remove("folded");
+            }
+        }
+    }
+    let (document, tool) = (&card["document"], &card["screenTool"]);
     let assist = json!({"kind": "approval", "runId": run.run_id, "conversationId": run.conversation_id,
         "itemId": approval_id, "requesterUserId": run.user_id, "requesterName": requester,
-        "title": "Approval needed", "summary": summary, "rows": card.get("changes").cloned().unwrap_or(json!([])),
+        "title": "Approval needed", "summary": summary, "rows": rows,
+        "preview": tool.get("preview"), "page": tool["page"].get("path"), "readers": document.get("readers"),
+        "outside": document.get("outside"), "readersUnknown": document["unknown"] == true,
         "classification": card.get("classification"), "risk": card.get("risk"),
         "expiresAt": card.get("expiresAt"), "state": "pending", "moderatorsDecide": room.turn,
         // its card here is short of what is approved: the requester opens it in Assist

@@ -997,6 +997,13 @@ fn a_card_shows_the_page_and_what_the_screen_makes_of_it() {
         ]
         .concat()
     );
+    // under Details only what the tool's words say: not what the screen sets, nor that a value is hidden
+    let folded = |card: &Json| -> Vec<String> {
+        let changes = card["changes"].as_array().unwrap().iter();
+        let folded = changes.filter(|row| row["folded"] == true);
+        folded.map(|row| row["field"].as_str().unwrap().to_string()).collect()
+    };
+    assert_eq!(folded(&card), ["note", "org", "other"]);
     assert!(!card.to_string().contains("s3cret"), "{card}");
     assert_eq!(bed.approve(&started.run_id).status, ApprovalStatus::Executed);
     assert_eq!(bed.drawn(), [format!("VICTIM N by assist:{USER}")]);
@@ -1011,6 +1018,7 @@ fn a_card_shows_the_page_and_what_the_screen_makes_of_it() {
         ]
         .concat()
     );
+    assert_eq!(folded(&card), [""; 0], "a tool that says nothing shows all of it");
 }
 
 /// An edit that takes out a value the card showed does not leave the screen to put another there; one on a page whose document

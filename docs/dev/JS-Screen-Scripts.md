@@ -254,7 +254,9 @@ none: the `screen` tool works those. `agent-skill`, `agent-tool` and `agent-tool
   the same names as the actions and runs in the read fence. Write one for what the sim cannot show, such as a change of an
   open document. It must say the same each time for the same data, with no time and no random id in it: for a tool with no
   `document` it runs again once the user has approved, and another text is a conflict. With a preview the card also shows
-  the values that the always-actions set, and the run is held to them, so do not set a parameter to the time there.
+  the values that the always-actions set, and the run is held to them, so do not set a parameter to the time there. The
+  card keeps what the call gives under Details, closed, when there is a preview: say in it everything that the call would
+  change, and name records by their titles.
 - **`take-back`** undoes a call when its user takes it back from the call's line, once. The actions return what undoes the
   call as `inverse` (a plain value: the ids added, the values before), which is taken out of the answer, so the agent does
   not see it, and is kept with the call, up to 256 KB. The script has the call's parameters and that value as `inverse`. It
@@ -264,9 +266,9 @@ none: the `screen` tool works those. `agent-skill`, `agent-tool` and `agent-tool
   `take-back`, so the user's undo never takes back Assist's work, nor the reverse. Rust code that changes such a document
   names its editor by `moqui_core::screen::agent_tools::editor_key(user_id)`.
 - **`readers`** names the service that tells who sees the document, for the card. It implements
-  `org.moqui.agent.AgentServices.get#DocumentReaders`: from `documentId` the `title` the card calls it by, `readers` (a
-  line, such as "Ana, Ben and the members of Design"), and `outsideList`, the people outside who see it (`id`, the same at
-  each look, and `name`), such as by a public link. It runs as the user in the read fence, with no right to it asked: it
+  `org.moqui.agent.AgentServices.get#DocumentReaders`: from `documentId` the `title` the card calls it by (with none the
+  card shows its id), `readers` (a line, such as "Ana, Ben and the members of Design"), and `outsideList`, the people
+  outside who see it (`id`, the same at each look, and `name`), such as by a public link. It runs as the user in the read fence, with no right to it asked: it
   refuses itself a document the user may not see. When someone new is outside, the
   user is asked again; when the service fails, each change asks. `moqui check` refuses a `document` tool without it, and
   one whose `authz-action` is `delete`: what deletes asks each time. The guests of live calls are looked at without it.

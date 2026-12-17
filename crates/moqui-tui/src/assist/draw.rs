@@ -302,8 +302,12 @@ fn card_lines(session: &Session, room: usize) -> Vec<CardLine> {
                 );
                 push(&card.summary, Look::role(Role::Text));
                 let shown = (session.path(), session.parameters());
-                for line in tool::card_lines(card.tool.as_ref(), &card.changes, &assist.agent_name(), shown) {
+                let (told, details) = tool::card_lines(card.tool.as_ref(), &card.changes, &assist.agent_name(), shown);
+                for line in told {
                     push(&line, Look::role(Role::Changed));
+                }
+                if !details.is_empty() {
+                    push("> Details: Enter, then Details", Look::role(Role::Muted));
                 }
                 let buttons = if card.can_edit {
                     "[ Approve ]  [ Edit in screen ]  [ Reject ]"

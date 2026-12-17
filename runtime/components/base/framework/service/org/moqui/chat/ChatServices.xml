@@ -5290,7 +5290,9 @@ along with this software (see the LICENSE.md file). If not, see
     <service verb="send" noun="AssistCard" allow-remote="false">
         <description>Internal (an agent member's run, plans/archive/LLM-A2A-Assist.md 4.13): a message of an agent member with a card,
             content.assist {kind (approval, question or reply), runId, conversationId, itemId (the approval or question),
-            requesterUserId, requesterName, title, summary, rows (an approval's changes: field, label, current, proposed)
+            requesterUserId, requesterName, title, summary, rows (an approval's changes: field, label, current, proposed, the
+            origin of a value that the agent did not give, and folded for one kept under Details), of a screen's tool its
+            preview, page, and the readers, outside and readersUnknown of the document it changes,
             or options (a question's), state (pending, then the decision: approved, rejected, executed, expired, answered;
             done for a reply), pictures (a reply's: what the agent was given to see: {name, chatAttachmentId} of a room's
             picture, {name, screen: true} of the screen that person shared in the room's call)}, the pattern of

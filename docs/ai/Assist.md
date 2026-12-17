@@ -505,13 +505,16 @@ Assist draws, in a sheet it writes cells. They work on the data on the server, a
 - **What holds**: the user's permission, asked as for a transition of the screen; the agent's tool policy, by the tool's
   name, and its role; and what the user turned off for agents, the tool by its name too. A tool for `view` is a read and
   runs at once in the read fence. One for `delete` is destructive, and any other is a write.
-- **A write asks**, with a card of its own kind (`targetKind` `screen-tool`). The card shows the screen and the page the call
-  works on with all its parameters, which the agent may have written itself, and says when that is not the page the user is
-  on. It shows what the tool says it would change, else Preview effects where the sim can run it, and each value and where
-  it comes from: the agent, a default, the page, or the screen. What the screen sets is known from the tool's `preview`;
-  without one the card says that the screen sets it. The page's parameters that are none of the tool's are listed too, since
-  the screen may go by them. A value shaped like a secret is hidden, and so is one under a secret's name that the tool does
-  not declare; the card then says that it cannot tell whether the page is the user's. The values the agent gave can be
+- **A write asks**, with a card of its own kind (`targetKind` `screen-tool`), in the drawer, the terminal and a chat room. It
+  says first in plain words what the tool would change (its `preview`). Then come only the things those words may not say: a
+  default, a value the screen sets, a page that is not the one the user is on with its values, a value that is hidden, and
+  the id of a document whose title is not known. What the agent gave and the page's own values are under **Details**,
+  closed; in the terminal the choice Details opens them. The server says which rows are folded (`folded`), never the tool,
+  and of a tool with no preview, or one too long for the card, it folds none.
+- **Where a value comes from** is said with it: a default, the page, or the screen. What the screen sets is known from the
+  tool's `preview`; without one the card says that the screen sets it. The page's parameters that are none of the tool's are
+  listed too, since the screen may go by them. A value shaped like a secret is hidden, and so is one under a secret's name
+  that the tool does not declare; the card then says that it cannot tell whether the page is the user's. The values the agent gave can be
   edited: the edited call is checked before it is approved, may not name another document, and does not run when the
   screen would put a value where the edit took one out.
 - **What runs is what was shown.** The call is checked again as it runs: when the tool, its page, a default or a value the
@@ -860,14 +863,15 @@ messages before that sequence, for an earlier page).
   once and watching again), and the messages queued for the active run that it has not folded in yet ("Queued" rows).
 - **The approval card** (also the payload of `approval.requested`): `{approvalId, runId, toolCallId, classification
   (read|write|destructive|external), targetKind (screen|service|tool|file|plan|screen-tool|landing), targetName, summary, changes: [{field, label,
-  current, proposed, origin?}], record, recordRefs, status (pending|approved|executing|executed|failed|rejected|expired|conflict|
+  current, proposed, origin?, folded?}], record, recordRefs, status (pending|approved|executing|executed|failed|rejected|expired|conflict|
   handed-off), decisionChannel, feedback, expiresAt, canEdit (Edit in screen is offered), preview, result, tool,
   canPreview}`. A plan's has `plan`: `{title, summary, steps: ["…"], text, file, artifactId, next}`, `text` in Markdown,
   `file` the plan's file or null and `next` the modes it may be approved with; its `changes` are the summary and the
   steps, for a card that draws no plan. A [screen's tool](#screen-tools)'s has `screenTool`: `{tool, title, page: {path,
   parameters}, screen, preview}`, `preview` what it says it would change or null; `arguments`, what the call gives, which may be edited; the
   `origin` of a change the call does not give (`default`, `page`, `replaceable` when the screen may set another than the
-  page's, `screen`, `defaultOrScreen`, `maybeScreen`, and `pageOnly` for a parameter of the page alone); and for one of a document `document`:
+  page's, `screen`, `defaultOrScreen`, `maybeScreen`, and `pageOnly` for a parameter of the page alone), `folded` on one that a card
+  keeps under Details, but for a value of a page that is not the one shown; and for one of a document `document`:
   `{title, field, id, readers, outside: ["…"], unknown, once}`, `once` when approving it is for this call alone. A landing's has
   `landing`: `{repositories: [{label, into, head, branch, branchHead, message, signed, commitCount, olderCommits, commits: [{id, subject, author}],
   gitRuns: ["…"], notRun: ["…"], notWhole, diffCommand, others: ["…"], otherCount, fileCount}], files: [{repository, path, change, lines, mark (decides|runs|null), why,

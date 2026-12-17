@@ -615,21 +615,24 @@ fn screen_values(checked: &CheckedCall, ran: &BTreeMap<String, Value>) -> BTreeM
 
 /// The rows of the card, each saying where its value comes from (`origin`): what the call gives, the defaults, the page's
 /// values, what the path's screens set (`set`, when the preview told it), and what the page has that is no parameter of the
-/// tool, which the screens may still go by.
+/// tool, which the screens may still go by. With a preview that says `all`, what the call gives and the page's own values
+/// are folded; what the screen adds or sets, and a value that is not shown whole, never is.
 fn rows(
     checked: &CheckedCall,
     set: Option<&BTreeMap<String, Value>>,
     page: &ScreenBinding,
     secrets: &Secrets,
+    all: bool,
 ) -> Vec<ChangeRow> {
     let row = |name: &String, value: &Value, origin: &str| {
-        let shown = secrets.shown(name, value);
+        let hidden = secrets.hides(name, &lazy::plain(&to_json(value)));
         ChangeRow {
             field: name.clone(),
             label: crate::prompt::one_line(name, 100),
             current: String::new(),
-            proposed: shown,
+            proposed: secrets.shown(name, value),
             origin: origin.to_string(),
+            folded: all && !hidden && matches!(origin, "" | "page" | "pageOnly"),
         }
     };
     // the value the screen set, when that is known: the origin is the screen's where it is not the one it stood at
@@ -762,7 +765,8 @@ pub(crate) fn page_state(facade: &EntityFacade) -> Result<BTreeMap<String, Value
     }
 }
 
-/// What the page shows that follows the conversation of `run_id`.
+/// What the page shows that follows the conversation of `run_id`; nothing when none follows it, whose last word may be of a
+/// page long gone.
 pub(crate) fn page_state_of(facade: &EntityFacade, run_id: &str) -> Result<BTreeMap<String, Value>, Error> {
     let mut out = BTreeMap::new();
     let kept = quietly(|| {
@@ -784,7 +788,8 @@ pub(crate) fn page_state_of(facade: &EntityFacade, run_id: &str) -> Result<BTree
             .disable_authz()
             .one()
     })?;
-    let text = kept.as_ref().and_then(|row| crate::text_of(row, "pageStateJson"));
+    let follows = kept.filter(|row| crate::text_of(row, "clientId").is_some());
+    let text = follows.and_then(|row| crate::text_of(&row, "pageStateJson"));
     if let Some(Json::Object(state)) = text.and_then(|text| serde_json::from_str(&text).ok()) {
         out.extend(state.iter().map(|(name, value)| (name.clone(), from_json(value))));
     }
@@ -955,10 +960,11 @@ fn begin(
             &document.id,
             checked.tool.readers.as_deref(),
         );
+        // with no title the card's row of its id, which is not folded, says which
         let title = audience
             .title
             .clone()
-            .unwrap_or_else(|| format!("{} {}", target.screen_title, document.id));
+            .unwrap_or_else(|| format!("a document of {}", target.screen_title));
         DocumentAsk {
             screen_location: target.location.clone(),
             field: document.field.clone(),
@@ -988,13 +994,20 @@ fn begin(
     let set = preview.as_ref().map(|shown| screen_values(&checked, &shown.ran));
     let hash = preview.as_ref().map(|shown| preview_hash(&shown.text));
     let preview = preview.map(|shown| super::format::cut(&shown.text, PREVIEW_CHARS));
+    // a preview that is cut does not say all
+    let says_all = hash.is_some() && hash == preview.as_deref().map(preview_hash);
     answer.document = document.as_ref().map(named);
     let label = if entry.title.is_empty() {
         &entry.name
     } else {
         &entry.title
     };
-    let mut changes = rows(&checked, set.as_ref(), &target.binding, &secrets);
+    let mut changes = rows(&checked, set.as_ref(), &target.binding, &secrets, says_all);
+    if let Some(document) = document.as_ref().filter(|document| document.audience.title.is_none()) {
+        for row in changes.iter_mut().filter(|row| row.field == document.field) {
+            row.folded = false;
+        }
+    }
     // the card has the Mermaid text, not the shapes it came to, which the preview counts
     for row in changes
         .iter_mut()

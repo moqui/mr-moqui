@@ -115,6 +115,16 @@ impl Session {
                 }
             }
             (ConfirmKind::Ask(_), "Yes") => self.run_then(confirm.then.clone()),
+            (ConfirmKind::Approval(card), "Details") => {
+                let mut card = card.clone();
+                card.lines.push("Details:".to_string());
+                card.lines.append(&mut card.details);
+                self.overlays.push(Overlay::Confirm(Confirm {
+                    kind: ConfirmKind::Approval(card),
+                    at: 0,
+                    ..confirm.clone()
+                }));
+            }
             (ConfirmKind::Approval(card), choice) => {
                 let id = card.approval_id.clone();
                 self.assist_decide(&id, choice);
