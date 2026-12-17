@@ -758,8 +758,8 @@ A to D, F and G before H.
 | D's rules and C | merged 2026-12-16 |
 | D, landing | merged 2026-12-16 |
 | F1, F2, F5 | merged 2026-12-17 |
-| F3, E21 | building |
-| E | building |
+| F3, E21 | merged 2026-12-17 |
+| E | last small fixes after the second review |
 | I | merged 2026-12-17 |
 | J6, J8 | merged 2026-12-17 |
 | F4 | merged 2026-12-16 |
