@@ -832,7 +832,16 @@ fn plan_gives_tasks_to_readers_alone() {
         vec![
             calls(&[give("explore"), give("review")]),
             calls(&[("task_wait", json!({}))]),
-            fake::Reply::text("The plan."),
+            fake::Reply::steps(vec![
+                Step::Gate("plans-1".to_string()),
+                Step::Tool {
+                    id: "look".to_string(),
+                    name: "task_status".to_string(),
+                    arguments: "{}".to_string(),
+                    pieces: 1,
+                },
+                Step::Finish("tool_calls".to_string()),
+            ]),
         ],
     );
     fake::script("plans-b", vec![fake::Reply::text("Found it")]);
@@ -843,12 +852,32 @@ fn plan_gives_tasks_to_readers_alone() {
         ..super::super::StartRequest::default()
     };
     let run_id = super::super::start_run(&bed.factory, &request).unwrap().run_id;
-    assert_eq!(ended(&bed, &run_id), RunState::Completed);
+    until(|| asked("plans-a") == 3);
     let tasks = tasks_of(&bed, &run_id);
     assert_eq!(tasks.len(), 1);
     assert_eq!(tasks[0].agent_id, "explore");
-    assert!(last_sent("plans-a").contains("plan_mode"));
+    let refusals = || last_sent("plans-a").matches("plan_mode").count();
+    let once = refusals();
+    assert!(once > 0);
     assert_eq!(asked("plans-c"), 0);
+    // nor is more given to one that may write by now
+    let last = ("agentToolPolicyId", "explore-9");
+    set(
+        &bed,
+        "moqui.agent.AgentToolPolicy",
+        last,
+        "classificationEnumId",
+        "AgclWrite",
+    );
+    let more = json!({"task": tasks[0].task_id, "message": "And then?"});
+    fake::script(
+        "plans-a",
+        vec![calls(&[("task_send", more)]), fake::Reply::text("The plan.")],
+    );
+    fake::open_gate("plans-1");
+    assert_eq!(ended(&bed, &run_id), RunState::Completed);
+    assert!(refusals() > once);
+    assert_eq!((asked("plans-b"), tasks_of(&bed, &run_id)[0].turn), (1, 1));
 }
 
 /// A worker whose model is down fails, and its manager is told so and goes on.
