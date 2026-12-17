@@ -691,6 +691,12 @@ From [Assist-Upgrades](archive/Assist-Upgrades.md), checked against the code on 
   whoever changed it, so a viewer in another zone also sees the original day (about ten places read or write the key); a
   monthly rule moved over a week's or a month's edge shifts wrongly. Of J6 itself: Assist cannot make an event with a
   page of description and many people from outside, as the card would pass its size; the refusal says so.
+- **A clean build as proof**, a button on the landing card: the server builds `moqui` from the worktree itself, in a fresh slot
+  that no agent command used, and runs the specs on it (some 6 minutes, and 17 GB for a while). Specs on a `moqui` that the agent
+  built prove less, as its commands could change it, and the card says so. Later is fine (the user, 2026-12-17).
+- **Sheets calculated in a process of their own.** Assist's edits are tried in a child process with limits, but an open
+  sheet is calculated in the server, under its room's lock, so a person's slow formula holds up everyone in that sheet. Limits
+  inside the server were tried and taken out: ordinary sheets lost their values.
 - **The search index logs an error** for a note or board that was deleted before it was indexed ("not a file"). It is no
   error then.
 
