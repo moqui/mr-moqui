@@ -43,6 +43,9 @@ fn row(factory: &ExecutionContextFactory) -> moqui_core::startup::Entry {
         .expect("the cluster port's row")
 }
 
+/// How long a step waits for what it expects: each wait ends when it comes, so this is long enough for a loaded machine.
+const STEP: Duration = Duration::from_secs(30);
+
 fn wait_until(limit: Duration, what: &str, done: impl Fn() -> bool) {
     let until = Instant::now() + limit;
     while !done() {
@@ -201,6 +204,9 @@ fn a_lone_member_opens_its_cluster_port_when_a_second_member_starts() {
         ],
     );
     let factory = Arc::clone(first.server.factory());
+    // The joiner's row is written as it starts and its port opens later, so the first member's clear may find the port
+    // closed and back off: a short backoff, as the joiner's below, so the clear comes again soon.
+    moqui_core::cluster::set_peer_backoff(&factory, Duration::from_millis(300));
     assert_eq!(
         first.server.cluster_address(),
         None,
@@ -217,6 +223,14 @@ fn a_lone_member_opens_its_cluster_port_when_a_second_member_starts() {
         )
         .unwrap()
     };
+    // The first member reads the member table alone before the joiner's row is written. Its first read is a second
+    // after it starts, and a peer found in a first read is owed no clear (nothing this member wrote was kept from it), so
+    // a joiner that wrote its row sooner would get none.
+    {
+        let context = factory.new_context();
+        let _entered = context.enter();
+        moqui_core::cluster::heartbeat(&factory);
+    }
     let held = Held::on(port);
     let (second, second_runtime) = crate::common::start_member(
         "cluster-auto-2",
@@ -232,11 +246,9 @@ fn a_lone_member_opens_its_cluster_port_when_a_second_member_starts() {
     assert!(matches!(row(&joiner).state, State::On(_)), "{:?}", row(&joiner).state);
     // its first post finds the first member's port closed (held here): it fails every try and backs off
     write(&joiner, "JOINER-1");
-    wait_until(Duration::from_secs(5), "the joiner's three tries", || {
-        held.accepted() >= 3
-    });
+    wait_until(STEP, "the joiner's three tries", || held.accepted() >= 3);
     // the first member notices the second within its lone check and asks for a pass, which finds the port busy
-    wait_until(Duration::from_secs(5), "the first member's pass", || {
+    wait_until(STEP, "the first member's pass", || {
         matches!(row(&factory).state, State::Failed(_))
     });
     let failed = row(&factory);
@@ -245,7 +257,7 @@ fn a_lone_member_opens_its_cluster_port_when_a_second_member_starts() {
     assert!(cause.contains("signal cluster member"), "{cause}");
     assert_eq!(first.server.cluster_address(), None);
     // the first sends the joiner its clear of every cache at once: the joiner's port is open
-    wait_until(Duration::from_secs(5), "the first member's clear at the joiner", || {
+    wait_until(STEP, "the first member's clear at the joiner", || {
         !second.cluster_posts().is_empty()
     });
 
@@ -256,12 +268,12 @@ fn a_lone_member_opens_its_cluster_port_when_a_second_member_starts() {
     assert_eq!(first.server.cluster_address().map(|address| address.port()), Some(port));
     assert!(matches!(row(&factory).state, State::On(_)), "{:?}", row(&factory).state);
     // the joiner owes it a clear: it sends it at its next short check once its backoff is over, with no write to carry it
-    wait_until(Duration::from_secs(5), "the joiner's clear at the first member", || {
+    wait_until(STEP, "the joiner's clear at the first member", || {
         seen.cleared_since(from)
     });
     // and its next write arrives after it
     let mut written = 1;
-    let until = Instant::now() + Duration::from_secs(8);
+    let until = Instant::now() + STEP;
     while seen.cleared_before_applied(from, "JOINER-").0.is_none() {
         assert!(
             Instant::now() < until,
@@ -298,7 +310,7 @@ fn a_lone_member_opens_its_cluster_port_when_a_second_member_starts() {
         let _entered = context.enter();
         moqui_core::cluster::heartbeat(&factory);
     }
-    wait_until(Duration::from_secs(5), "the first member's port closed", || {
+    wait_until(STEP, "the first member's port closed", || {
         first.server.cluster_address().is_none()
     });
     assert_eq!(row(&factory).state, State::off("no other member"));

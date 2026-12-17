@@ -23,6 +23,7 @@
 //! made before the option was on stays as it is, with a warning, until `partition_table` moves its rows.
 
 use std::collections::HashSet;
+use std::sync::Arc;
 
 use jiff::civil::Date;
 use jiff::Timestamp;
@@ -242,14 +243,32 @@ impl PostgresBackend {
     }
 
     /// Keep a partitioned table's day partitions made ahead, or warn, once a process, that a table made before the
-    /// option was on is not partitioned. Nothing without the option.
+    /// option was on is not partitioned. Nothing without the option. In this process the first use of a table makes its
+    /// days under that table's own lock, and its other writers meanwhile (this server's own slow spans, say) wait for
+    /// them: a row written before its day's partition would land in the default partition, and that day's partition
+    /// could then not be made. A writer of another table does not wait. A day that could not be made is logged and made
+    /// by the daily retention job (`once` false), not by the table's next writer.
     pub(super) fn maintain(&self, mapping: &DocumentMapping, once: bool) {
         let Some(split) = self.new_split(mapping) else {
             return;
         };
-        if once && !lock(&self.maintained).insert(mapping.document_id.clone()) {
+        if !once {
+            self.keep_days(mapping, split);
             return;
         }
+        if lock(&self.maintained).contains(&mapping.document_id) {
+            return;
+        }
+        let table_lock = Arc::clone(lock(&self.maintaining).entry(mapping.document_id.clone()).or_default());
+        let _maintaining = lock(&table_lock);
+        if lock(&self.maintained).contains(&mapping.document_id) {
+            return;
+        }
+        self.keep_days(mapping, split);
+        lock(&self.maintained).insert(mapping.document_id.clone());
+    }
+
+    fn keep_days(&self, mapping: &DocumentMapping, split: Split) {
         if self.is_partitioned(mapping) {
             let table = self.table(mapping);
             self.add_days(mapping, &table, split, &self.upcoming_days());
