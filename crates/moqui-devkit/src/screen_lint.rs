@@ -292,6 +292,11 @@ pub struct FileReport {
     /// its verb, and an `anchor` or `anchor-button` link to a transition of the file with actions that is not read-only,
     /// which the server answers 400 with its parameters on the URL. A failure.
     pub transition_reads: Vec<(u32, String)>,
+    /// Paged form-lists whose page keys the screen sets under another name ([`scan_page_keys`], Big-Reviews1 1.10): a
+    /// `paginate="true"` list `slipRows` with no `slipRowsCount` or `slipRowsPageMaxIndex` set while `payslipsPageMaxIndex`
+    /// is, so the page bar, which reads the list's own keys, is never drawn and the rows past the first page cannot be
+    /// reached. A failure.
+    pub page_keys: Vec<(u32, String)>,
     /// Attributes the XSD does not define on their element (`<container condition>`), which the renderers ignore: the
     /// schema.unknown-attribute warning of `moqui check`. A warning, not a failure, as every schema finding is: the XSD
     /// may lag what the framework reads.
@@ -413,7 +418,7 @@ impl ScreenLintReport {
                     file.path.display()
                 ));
             }
-            for (line, detail) in &file.transition_reads {
+            for (line, detail) in file.transition_reads.iter().chain(&file.page_keys) {
                 out.push(format!("{}:{line} {detail}", file.path.display()));
             }
             for (line, error) in file.generated_errors.iter().chain(&file.template_errors) {
@@ -788,6 +793,7 @@ fn scan_screen_text(
     scan_client_context(&root, &mut file);
     scan_plain_screen_links(&root, &mut file);
     scan_transition_reads(&root, &mut file);
+    scan_page_keys(&root, &mut file);
     scan_form_field_names(&root, &mut file);
     scan_list_priorities(&root, &mut file);
     crate::shortcut_lint::scan(&root, &mut file.shortcut_findings);
@@ -1034,6 +1040,101 @@ fn scan_transition_reads(root: &MNode, file: &mut FileReport) {
     if !writes.is_empty() {
         scan_write_anchors(root, &writes, file);
     }
+}
+
+/// A page key set by a script or a `set`: `slipRowsCount = ...`, `context.slipRowsPageMaxIndex = ...`, or the name as a
+/// string (`ec.context.put('slipRowsCount', ...)`, `out['slipRowsCount']`).
+static PAGE_KEY_SET: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+    regex::Regex::new(r#"\b([A-Za-z_]\w*?)(Count|PageMaxIndex)(?:\s*=(?:[^=]|$)|['"])"#).expect("the page key pattern")
+});
+
+/// [`FileReport::page_keys`]: each `paginate="true"` form-list whose list (a plain name) has no `Count` or
+/// `PageMaxIndex` the file sets, nor an `entity-find` of that list, which sets them, while the file sets another list's
+/// `PageMaxIndex`. Only what the file says: a screen whose actions take a service's results onto the context
+/// (`out-map="context"`) or run a script from a location is not read, and neither is a key built at run time
+/// (`context[name + 'Count']`), which sets no other name either.
+fn scan_page_keys(root: &MNode, file: &mut FileReport) {
+    let mut lists = Vec::new();
+    collect_named(root, "form-list", &mut lists);
+    let paged: Vec<(u32, String, String)> = lists
+        .iter()
+        .filter(|list| list.attribute_is("paginate", "true"))
+        .filter_map(|list| {
+            let name = list.attribute("list")?;
+            let plain = !name.is_empty() && name.chars().all(|ch| ch.is_ascii_alphanumeric() || ch == '_');
+            plain.then(|| (list.line(), list.attribute("name").unwrap_or_default(), name))
+        })
+        .collect();
+    if paged.is_empty() {
+        return;
+    }
+    let mut texts = Vec::new();
+    let mut found = BTreeSet::new();
+    if !page_key_texts(root, false, &mut texts, &mut found) {
+        return;
+    }
+    let mut counts = BTreeSet::new();
+    let mut max_indexes = BTreeSet::new();
+    for text in &texts {
+        for set in PAGE_KEY_SET.captures_iter(text) {
+            let (name, key) = (set[1].to_string(), &set[2]);
+            if key == "Count" {
+                counts.insert(name);
+            } else {
+                max_indexes.insert(name);
+            }
+        }
+    }
+    for (line, form, list) in paged {
+        if found.contains(&list) || counts.contains(&list) || max_indexes.contains(&list) {
+            continue;
+        }
+        let Some(other) = max_indexes.iter().next() else {
+            continue;
+        };
+        file.page_keys.push((
+            line,
+            format!(
+                "form-list {form} pages list {list}, but the screen sets the page keys of {other} ({other}PageMaxIndex),                  not {list}Count or {list}PageMaxIndex: the page bar reads the list's own, so it is not drawn and the                  rows past the first page cannot be reached; name the keys for the list shown"
+            ),
+        ));
+    }
+}
+
+/// The attribute values and texts of the elements under `node` into `texts`, a `set` element's field as an
+/// assignment, and the lists an `entity-find` makes into `found`; false when a service's results go onto the context
+/// outside a transition or a script runs from a location, so what the file sets is not known.
+fn page_key_texts(node: &MNode, in_transition: bool, texts: &mut Vec<String>, found: &mut BTreeSet<String>) -> bool {
+    for child in node.child_iter() {
+        let name = child.name();
+        let in_transition = in_transition || name == "transition";
+        if !in_transition
+            && ((name == "service-call" && child.attribute_is("out-map", "context"))
+                || (name == "script" && child.attribute("location").is_some_and(|location| !location.is_empty())))
+        {
+            return false;
+        }
+        if name == "entity-find" {
+            if let Some(list) = child.attribute("list") {
+                found.insert(list);
+            }
+        }
+        if name == "set" {
+            if let Some(field) = child.attribute("field") {
+                texts.push(format!("{field} = set"));
+            }
+        }
+        for (_, value) in child.attributes() {
+            texts.push(value);
+        }
+        if let Some(text) = child.text() {
+            texts.push(text);
+        }
+        if !page_key_texts(&child, in_transition, texts, found) {
+            return false;
+        }
+    }
+    true
 }
 
 /// The action elements that write an entity row.
