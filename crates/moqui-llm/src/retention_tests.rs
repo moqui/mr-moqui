@@ -107,6 +107,14 @@ fn conversation(facade: &EntityFacade, id: &str, age: i64, status: &str) {
     );
     row(
         facade,
+        crate::approval::grant::GRANT,
+        &[
+            ("agentDocumentGrantId", s(&format!("{id}_G"))),
+            ("conversationId", s(id)),
+        ],
+    );
+    row(
+        facade,
         "moqui.agent.AgentArtifact",
         &[("agentArtifactId", s(&format!("{id}_F"))), ("conversationId", s(id))],
     );
@@ -188,6 +196,7 @@ fn an_old_conversation_goes_with_what_it_wrote_and_the_audit_and_lessons_stay() 
         ("moqui.agent.AgentMessage", "conversationId", "RT_OLD"),
         ("moqui.agent.AgentMessagePart", "agentMessageId", "RT_OLD_M"),
         ("moqui.agent.AgentArtifact", "conversationId", "RT_OLD"),
+        (crate::approval::grant::GRANT, "conversationId", "RT_OLD"),
         ("moqui.agent.AgentArtifactPart", "agentArtifactId", "RT_OLD_F"),
     ] {
         assert!(!exists(&facade, entity, field, id), "{entity} of RT_OLD is left");

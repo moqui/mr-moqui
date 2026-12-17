@@ -61,6 +61,7 @@ const DATA: &str = r#"<entity-facade-xml type="seed">
     <moqui.agent.AgentToolExposure toolName="delete_enum_type" serviceName="delete#moqui.basic.EnumerationType"
         title="Remove an enumeration type" lockVersion="1"/>
     <moqui.agent.AgentToolPolicy agentToolPolicyId="ASSIST_5" agentId="assist" sequenceNum="5" toolPattern="delete_enum_type" allowDestructive="Y"/>
+    <moqui.agent.AgentToolPolicy agentToolPolicyId="ASSIST_TYPE_DELETE" agentId="assist" sequenceNum="105" toolPattern="type_delete" allowDestructive="Y"/>
     <moqui.security.ArtifactGroup artifactGroupId="AGENT_SCREENS" description="Agent screen sessions test"/>
     <moqui.security.ArtifactGroupMember artifactGroupId="AGENT_SCREENS" artifactName="component://agentscreens/.*"
         nameIsPattern="Y" artifactTypeEnumId="AT_XML_SCREEN" inheritAuthz="Y"/>
@@ -135,6 +136,7 @@ const EDIT: &str = r#"<screen require-authentication="true" default-menu-title="
 </screen>"#;
 
 const OTHER: &str = r#"<screen require-authentication="true" default-menu-title="Other">
+    <agent-tool name="type_delete" title="Delete a type"><service-call name="delete#moqui.basic.EnumerationType"/></agent-tool>
     <widgets><label text="the other screen"/></widgets>
 </screen>"#;
 
@@ -261,7 +263,16 @@ fn agent_screen_sessions_hold_writes_sync_in_and_follow() {
     an_unchanged_press_is_said_back_once(&factory);
     a_save_is_refused_in_plan(&factory);
     a_held_write_previews_in_the_sim(&factory);
-    a_destructive_service_previews_before_its_card(&factory);
+    for tool in [
+        ("delete_enum_type", None, "delete#moqui.basic.EnumerationType"),
+        (
+            "type_delete",
+            Some("/apps/agentscreens/Other"),
+            "component://agentscreens/screen/AgentScreens/Other.xml/type_delete",
+        ),
+    ] {
+        a_destructive_tool_previews_before_its_card(&factory, tool);
+    }
     a_header_login_session_never_decides(&factory, address);
     a_preview_reaches_nothing_outside_the_sim(&factory);
     narrowed_sessions_and_sims(&factory, sessions.as_ref());
@@ -1113,9 +1124,13 @@ fn a_held_write_previews_in_the_sim(factory: &Arc<ExecutionContextFactory>) {
     let _ = moqui_llm::run::cancel_run(factory, &run_id, Some(OWNER));
 }
 
-/// A DESTRUCTIVE service tool (`run_tool` of an exposed entity-auto delete) is previewed in the sim before its card is
-/// shown: the approval carries the row it would delete, and production keeps it; a rejection then runs nothing.
-fn a_destructive_service_previews_before_its_card(factory: &Arc<ExecutionContextFactory>) {
+/// A DESTRUCTIVE tool (`run_tool` of an exposed entity-auto delete, and of a screen's tool that deletes) is previewed in the
+/// sim before its card is shown: the approval carries the row it would delete, and production keeps it; a rejection then
+/// runs nothing.
+fn a_destructive_tool_previews_before_its_card(
+    factory: &Arc<ExecutionContextFactory>,
+    (name, screen, target): (&str, Option<&str>, &str),
+) {
     fake::clear(ENDPOINT);
     fake::script(
         ENDPOINT,
@@ -1124,7 +1139,7 @@ fn a_destructive_service_previews_before_its_card(factory: &Arc<ExecutionContext
                 Step::Tool {
                     id: "d1".to_string(),
                     name: "run_tool".to_string(),
-                    arguments: json!({"name": "delete_enum_type", "parameters": {"enumTypeId": "AGT_DELETE"}})
+                    arguments: json!({"name": name, "screen": screen, "parameters": {"enumTypeId": "AGT_DELETE"}})
                         .to_string(),
                     pieces: 1,
                 },
@@ -1153,7 +1168,7 @@ fn a_destructive_service_previews_before_its_card(factory: &Arc<ExecutionContext
     let (_, approval_id) = pause_of(factory, &run_id);
     let approval = row_of(factory, "moqui.agent.AgentApproval", "agentApprovalId", &approval_id).unwrap();
     assert_eq!(field(&approval, "classificationEnumId"), "AgclDestructive");
-    assert_eq!(field(&approval, "targetName"), "delete#moqui.basic.EnumerationType");
+    assert_eq!(field(&approval, "targetName"), target);
     let facade = factory.entity().unwrap();
     if moqui_llm::approval::preview::available(&facade) {
         let preview: serde_json::Value = serde_json::from_str(&field(&approval, "previewJson")).unwrap();

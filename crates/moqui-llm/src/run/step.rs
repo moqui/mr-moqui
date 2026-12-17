@@ -694,6 +694,7 @@ pub(super) fn close_waiting_call(facade: &EntityFacade, run: &RunRow, sink: &mut
         sink,
         Hold::LeaseOrNone,
         None,
+        None,
     )
 }
 
@@ -741,11 +742,13 @@ fn store_result(
         sink,
         hold,
         None,
+        None,
     )
 }
 
 /// [`store_result`] with the short result the clients show (`brief`), its stored images, and the artifact of a spilled
-/// result, written in the same transaction under the lease check; an artifact whose result is not stored is removed.
+/// result, written in the same transaction under the lease check; an artifact whose result is not stored is removed. `told`
+/// is the mark of the screen's tools the text ends with ([`super::screen_note`]).
 #[allow(clippy::too_many_arguments)]
 fn store_result_with(
     facade: &EntityFacade,
@@ -759,8 +762,17 @@ fn store_result_with(
     sink: &mut EventSink,
     hold: Hold,
     artifact: Option<&tools::spill::Artifact>,
+    told: Option<&Json>,
 ) -> Result<(), Error> {
     let holder = sink.holder().clone();
+    let mut metadata = with_text(
+        json!({"providerCallId": call.provider_id, "name": call.name, "isError": is_error}),
+        "brief",
+        brief,
+    );
+    if let Some(mark) = told {
+        metadata[super::screen_note::TOOLS] = mark.clone();
+    }
     // the artifact is a resource of the run's factory
     let factory = match artifact {
         Some(_) => Some(sink.factory().ok_or_else(|| Error::new("the server is stopping"))?),
@@ -796,11 +808,7 @@ fn store_result_with(
                 text: Some(text.to_string()),
                 data: crate::images::result_data(images),
                 tool_call_id: Some(call.tool_call_id.clone()),
-                metadata: Some(with_text(
-                    json!({"providerCallId": call.provider_id, "name": call.name, "isError": is_error}),
-                    "brief",
-                    brief,
-                )),
+                metadata: Some(metadata),
             }],
             None,
             None,
@@ -1354,7 +1362,8 @@ impl Turn {
                         .data
                         .as_ref()
                         .and_then(|data| data.get(crate::approval::auto::shown::SAID));
-                    let metadata = super::message_metadata(tail.as_deref(), said);
+                    let page = input.data.as_ref().and_then(|data| data.get(super::screen_note::PAGE));
+                    let metadata = super::message_metadata(tail.as_deref(), page, said);
                     let attachments: Vec<Json> = input
                         .data
                         .as_ref()
@@ -1433,6 +1442,12 @@ impl Turn {
             );
         }
         Ok(())
+    }
+
+    /// The tools of its list that are not turned off.
+    fn usable_tools(&self) -> BTreeSet<String> {
+        let names = self.offered.iter().map(|offered| offered.tool.spec().name.clone());
+        names.filter(|name| !self.tool_off(name)).collect()
     }
 
     /// Why the user's quota is used up (with the calls in flight), when it is; each attempt of the step's model call is
@@ -1795,6 +1810,20 @@ impl Turn {
         if target.model.behavior.intent_hint && self.intent_hint(target, &mut history) {
             request = request_from(&frozen, &history, target, &self.run.conversation_id);
         }
+        let holder = self.sink.holder().clone();
+        let screens = super::screen_note::ScreenNotes {
+            factory: &self.factory,
+            facade: &self.facade,
+            conversation_id: Some(&self.run.conversation_id),
+            user_id: &self.user.user_id,
+            agent: &self.agent,
+            surface: self.run.surface,
+            policy: &self.policy,
+            usable: self.usable_tools(),
+        };
+        if screens.tell(&mut history, &self.run, &holder)? {
+            request = request_from(&frozen, &history, target, &self.run.conversation_id);
+        }
         let json_tools = frozen.json_tools;
         let window = Window::for_agent(
             &target.model,
@@ -1802,7 +1831,6 @@ impl Turn {
             target.reasoning != crate::conf::ReasoningLevel::None,
             self.agent.min_context_window,
         );
-        let holder = self.sink.holder().clone();
         let compactor = Compactor {
             factory: &self.factory,
             facade: &self.facade,
@@ -1821,6 +1849,7 @@ impl Turn {
                 mode: self.mode,
                 holder: &holder,
             },
+            screens,
         };
         let mut compactions = Vec::new();
         // the user asked to summarize the earlier messages (the drawer, plan AS10): this run's first call does it,
@@ -3239,7 +3268,11 @@ impl Turn {
                 };
                 let (images, unkept) =
                     crate::images::store::keep(self.factory.resource(), &facade, &place, result.images);
-                let text = text + &unkept + &note;
+                let mut text = text + &unkept + &note;
+                if let Some(told) = &result.told {
+                    text.push('\n');
+                    text.push_str(&told.text);
+                }
                 let llm = crate::facade(&self.factory);
                 let redact_keys = &llm.conf().content_log.redact_keys;
                 let brief = result.brief.and_then(|brief| tools::live::brief(&brief, redact_keys));
@@ -3256,6 +3289,7 @@ impl Turn {
                         &mut self.sink,
                         Hold::Lease,
                         artifact.as_ref(),
+                        result.told.as_ref().map(|told| &told.mark),
                     )
                 })?;
                 Ok(None)
@@ -3372,6 +3406,7 @@ struct Compactor<'a> {
     cancel: &'a provider::CancelToken,
     side: &'a std::sync::Mutex<SideSpend>,
     notes: super::mode_note::ModeNotes<'a>,
+    screens: super::screen_note::ScreenNotes<'a>,
 }
 
 /// Why a conversation is compacted.
@@ -3444,6 +3479,7 @@ impl Compactor<'_> {
         if outcome.changed() {
             self.store(history)?;
             self.notes.after_compaction(history)?;
+            self.screens.after_compaction(history, self.notes.run, self.holder)?;
             history.anchor = None;
             tracing::info!(
                 "agent run {} compacted its conversation {} ({}): about {} to {} tokens",

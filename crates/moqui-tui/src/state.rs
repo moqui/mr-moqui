@@ -325,6 +325,10 @@ pub enum Then {
     AssistPlanAuto(String),
     /// Let the call this approval denied through, once.
     AssistAllow(String),
+    /// Undo this call of a screen's tool.
+    AssistBack(String),
+    /// End the leave to change documents without asking.
+    AssistGrants,
     /// Only close: an Esc that leaves the form's edits.
     Nothing,
 }

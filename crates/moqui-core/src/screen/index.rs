@@ -144,6 +144,14 @@ pub fn screen_index(factory: &ExecutionContextFactory, root: &str, top: &str) ->
     Ok(index)
 }
 
+/// Whether [`screen_index`] was built here before for `root` and `top`. The first one reads every screen, which takes seconds;
+/// a later one only those that changed.
+pub fn is_built(factory: &ExecutionContextFactory, root: &str, top: &str) -> bool {
+    let kept = factory.extension::<Kept>(|_| Mutex::new(HashMap::new()));
+    let built = lock(&kept).contains_key(&format!("{root}\n{top}"));
+    built
+}
+
 /// What a build gathers beside the screens.
 struct Building<'a> {
     factory: &'a ExecutionContextFactory,

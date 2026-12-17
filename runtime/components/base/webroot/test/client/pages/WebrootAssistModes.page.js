@@ -560,3 +560,55 @@ test("an approval's rows stay in the card, however long a name is: a file's path
     app.unmount();
     host.remove();
 });
+
+test("a screen's tool asks for its document with what it would change and who sees it; a later change is a step with Take back, and its leave has an End", async () => {
+    const asked = { approvalId: "P9", runId: "R1", toolCallId: "T1", targetKind: "screen-tool", summary: "Draw on the board: Q3 flow", status: "pending", canPreview: false,
+        changes: [{ field: "items", label: "items", current: "", proposed: "[box]" }, { field: "wikiPageId", label: "wikiPageId", current: "", proposed: "P1", origin: "page" },
+            { field: "orgId", label: "orgId", current: "", proposed: "VICTIM", origin: "screen" }, { field: "org", label: "org", current: "", proposed: "VICTIM", origin: "pageOnly" }],
+        screenTool: { preview: "Adds 1 shape", screen: "Board", page: { path: "/apps/comms/Board", parameters: { wikiPageId: "P1", org: "VICTIM" } } }, arguments: { items: ["box"] }, document: { title: "Q3 flow", readers: "Ana and Ben", outside: ["Gus (a guest of a call)"], unknown: false, once: false } };
+    await open(ASSIST);
+    read("assist", { mode: "manual", steps: [step("T1", "run_tool")], approvals: [asked] });
+    await settle();
+    const ask = card("P9");
+    const said = (selector) => ask.querySelector(selector).textContent;
+    assert.ok(said("[data-assist-document]").indexOf("Let Assist change Q3 flow in this conversation?") >= 0, said("[data-assist-document]"));
+    assert.ok(said("[data-assist-document]").indexOf("Ana and Ben") > 0 && said("[data-assist-outside]").indexOf("Gus") > 0);
+    assert.equal(said("[data-assist-tool-preview]"), "Adds 1 shape");
+    assert.ok(said('[data-origin="page"]').indexOf("from the page") > 0);
+    assert.ok(said('[data-origin="screen"]').indexOf("set by the screen") > 0 && said('[data-origin="pageOnly"]').indexOf("of the page") > 0);
+    // the page it works on, with all it has, and that it is another than the one shown; nothing to say when it is the one
+    assert.ok(said("[data-assist-tool-page]").indexOf("On Board (/apps/comms/Board?wikiPageId=P1&org=VICTIM)") >= 0, said("[data-assist-tool-page]"));
+    assert.ok(said("[data-assist-other-page]").indexOf("not the page you are on") > 0);
+    const { otherPage } = assist.components["m-assist-card"].methods;
+    const pageNow = assist.currentPageState;
+    const other = (path, parameters) => { assist.currentPageState = () => ({ path, parameters }); return otherPage.call({ card: asked }); };
+    try {
+        assert.equal(other("/qapps/comms/Board", { wikiPageId: "P1", org: "VICTIM", pageIndex: 1 }), false);
+        assert.equal(other("/qapps/comms/Board", { wikiPageId: "P1" }), true);
+    } finally { assist.currentPageState = pageNow; }
+    answers.decide = () => ({ approvalId: "P9", status: "approved" });
+    answers.grants = (params) => ({ grants: params.end ? [] : [{ grantId: "G1", title: "Q3 flow" }] });
+    assert.equal(button(ask, "approve").textContent.trim(), "Allow");
+    button(ask, "approve").click();
+    await settle();
+    const left = button($("[data-assist-grants]"), "end-grant");
+    assert.ok($('[data-grant="G1"]').textContent.indexOf("Q3 flow") >= 0);
+
+    const decided = { approvalId: "P10", runId: "R1", toolCallId: "T2", targetKind: "screen-tool", status: "executed", decisionChannel: "grant", takeBack: "open" };
+    const failed = Object.assign({}, decided, { approvalId: "P11", toolCallId: "T3", status: "failed", takeBack: undefined, stays: true });
+    left.click();
+    await settle();
+    assert.equal($("[data-assist-grants]"), null);
+    assert.deepEqual(made("grants").map((one) => one.end), [undefined, "G1"]);
+    read("assist", { mode: "manual", steps: [step("T2", "run_tool", { approval: decided }), step("T3", "run_tool", { approval: failed })] });
+    await settle();
+    const rows = document.querySelectorAll('[data-assist-item="step"]');
+    assert.equal(document.querySelectorAll('[data-assist-card="approval"]').length, 0, "what the leave let through has no card");
+    assert.ok(rows[1].querySelector("[data-assist-tool-stays]"));
+    answers.takeBack = () => ({ approvalId: "P10", status: "reverted", messages: ["One shape was moved since"] });
+    button(rows[0], "take-back").click();
+    await settle();
+    assert.ok(rows[0].querySelector("[data-assist-taken-back]") && !button(rows[0], "take-back"));
+    assert.deepEqual(made("takeBack").map((one) => one.toolCallId), ["T2"]);
+    assert.ok(s.convo.notes.some((note) => note.text === "One shape was moved since"));
+});

@@ -43,9 +43,10 @@
     // offered them: {location, title, skill, tools, size}.
     define("agentTools", (path) => JSON.parse(__moquiTestHost.agentTools(String(path))));
     // Run one, as an agent's call of it once it may run, and return its answer; its refusal or error is thrown. With
-    // {preview: true} what its preview says, and null when it has none.
+    // {preview: true} what its preview says, and null when it has none; with {inverse: true} {value, inverse, messages}, the
+    // inverse being what undoes the call; and with {takeBack: inverse} the call is undone, with the answer of its take-back.
     define("agentTool", (path, name, params, options) => JSON.parse(__moquiTestHost.agentTool(String(path), String(name),
-        JSON.stringify(params == null ? null : T.plain(params, 0)), options != null && options.preview === true)));
+        JSON.stringify(params == null ? null : T.plain(params, 0)), JSON.stringify(options == null ? null : T.plain(options, 0)))));
 
     // Run fn(threadNum, args) on n threads, each with its own execution context. fn runs from its source text in each
     // thread's own engine, so it must not use variables of the spec file; args are copied as JSON.

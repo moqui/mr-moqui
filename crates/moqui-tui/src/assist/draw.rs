@@ -19,7 +19,7 @@
 use revue::layout::Rect;
 
 use super::state::{Row, RowKind};
-use super::{plan, Area, Card, PANE_WIDTH};
+use super::{plan, tool, Area, Card, PANE_WIDTH};
 use crate::layout::{display_width, truncate_width, wrap, Breakpoints};
 use crate::session::Session;
 use crate::theme::{Glyph, Role};
@@ -301,8 +301,15 @@ fn card_lines(session: &Session, room: usize) -> Vec<CardLine> {
                     Look::role(Role::Warning).bold().focused(focused),
                 );
                 push(&card.summary, Look::role(Role::Text));
+                for line in card
+                    .tool
+                    .iter()
+                    .flat_map(|card| tool::card_lines(card, &assist.agent_name(), session.path(), session.parameters()))
+                {
+                    push(&line, Look::role(Role::Text));
+                }
                 for change in &card.changes {
-                    push(&change.line(), Look::role(Role::Changed));
+                    push(&tool::change_line(change), Look::role(Role::Changed));
                 }
                 let buttons = if card.can_edit {
                     "[ Approve ]  [ Edit in screen ]  [ Reject ]"

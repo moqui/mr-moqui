@@ -148,6 +148,7 @@ impl AgentTool for RememberTool {
                 label: label.to_string(),
                 current: String::new(),
                 proposed: keep.fact.clone(),
+                ..ChangeRow::default()
             }],
             preview: PreviewMode::None,
             ..ApprovalRequest::default()

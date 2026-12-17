@@ -23,10 +23,10 @@ use std::time::{Duration, Instant};
 use serde_json::Value;
 
 use super::{encode, shell, Intent, MenuAct, MenuEntry, Overlay, Prompt, PromptThen, Session, Timer};
-use crate::assist::plan;
 use crate::assist::settings::Settings;
 use crate::assist::state::{is_ended, Effect, Follow};
 use crate::assist::{answered_error, error_text, Act, Area, Assist, Bootstrap, Card, Thread};
+use crate::assist::{plan, tool};
 use crate::edit::{self, Edited, Limits};
 use crate::forms;
 use crate::keys::{Action, Key, KeyPress};
@@ -215,8 +215,15 @@ impl Session {
                         plan.next.iter().any(|mode| mode == plan::AUTO),
                     )
                 });
+                for line in card
+                    .tool
+                    .iter()
+                    .flat_map(|card| tool::card_lines(card, &self.assist.agent_name(), self.path(), self.parameters()))
+                {
+                    lines.extend(crate::layout::wrap(&line, 72));
+                }
                 let changes = if plan.is_some() { &[][..] } else { &card.changes[..] };
-                lines.extend(changes.iter().map(crate::assist::state::Change::line));
+                lines.extend(changes.iter().map(tool::change_line));
                 self.overlays.push(Overlay::Confirm(Confirm {
                     kind: ConfirmKind::Approval(AssistApproval {
                         approval_id: card.approval_id,
@@ -670,8 +677,11 @@ impl Session {
         // a decision carries the decider ticket while one holds, and is kept to send again should it be refused for
         // want of one (over `moqui tui --server`, plans/archive/LLM-A2A-Assist2.md AS18)
         // likewise what turns on Auto-approve, and with a ticket a message and an answer are the user's own words there
-        let decides = matches!(call, "decide" | "allowOnce" | "submitted" | "returnHandoff")
-            || (matches!(call, "mode" | "turn") && parameters.get("mode").is_some_and(|mode| mode == plan::AUTO));
+        let decides = matches!(
+            call,
+            "decide" | "allowOnce" | "takeBack" | "submitted" | "returnHandoff"
+        ) || (matches!(call, "mode" | "turn")
+            && parameters.get("mode").is_some_and(|mode| mode == plan::AUTO));
         if decides || matches!(call, "turn" | "answer") {
             if let Some(ticket) = &self.assist.decider_ticket {
                 parameters.insert("deciderTicket".to_string(), ticket.clone());
@@ -735,10 +745,18 @@ impl Session {
         ])
     }
 
-    /// The screen as the turn's `state`: its path and parameters, as JSON text.
+    /// The screen as the turn's `state`, as JSON text: its path, parameters and title, its record and what it shows (the
+    /// `context` element). The terminal draws no component of its own, so it has no live state of one.
     pub(super) fn page_state(&self) -> String {
-        serde_json::json!({"path": self.path(), "parameters": self.parameters(), "title": self.model().screen.title})
-            .to_string()
+        let mut state = serde_json::json!({"path": self.path(), "parameters": self.parameters(), "title": self.model().screen.title});
+        if let Some((entity, id, label)) = self.screen_record() {
+            state["record"] = serde_json::json!({"entityName": entity, "id": id, "label": label});
+        }
+        let shown = self.screen_state();
+        if !shown.is_empty() {
+            state["state"] = serde_json::json!(shown);
+        }
+        state.to_string()
     }
 
     pub(super) fn read_conversation(&mut self, id: &str) {
@@ -859,7 +877,7 @@ impl Session {
                 let call = lane.split(':').next().unwrap_or(lane);
                 if matches!(
                     call,
-                    "decide" | "allowOnce" | "submitted" | "returnHandoff" | "mode" | "turn"
+                    "decide" | "allowOnce" | "takeBack" | "submitted" | "returnHandoff" | "mode" | "turn"
                 ) && result_code.as_deref() == Some("decider_ticket")
                 {
                     // the key this terminal signs in by is a program's: the user confirms who they are once
@@ -913,7 +931,7 @@ impl Session {
         }
         if matches!(
             call,
-            "decide" | "allowOnce" | "submitted" | "returnHandoff" | "mode" | "turn"
+            "decide" | "allowOnce" | "takeBack" | "submitted" | "returnHandoff" | "mode" | "turn"
         ) {
             let own = self.assist.decider_pending.as_ref().is_some_and(|(of, ..)| of == lane);
             let decided = if own { self.assist.decider_pending.take() } else { None };
@@ -978,6 +996,8 @@ impl Session {
                 self.mode_answered(lane, &value);
             }
             "allowOnce" => self.allowed_once(),
+            "takeBack" => self.taken_back(&value),
+            "grants" => self.grants_read(lane, &value),
             "follow" | "context" => {
                 if let Some(follow) = value.get("follow").filter(|follow| follow.is_object()) {
                     self.assist.thread.take_follow(follow, &client);

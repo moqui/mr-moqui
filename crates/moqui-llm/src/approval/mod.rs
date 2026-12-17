@@ -14,10 +14,11 @@
 
 //! Approvals (plans/archive/LLM-A2A-Assist.md 4.8, D3 and D4): every write an agent makes is an `AgentApproval` the server
 //! issues, bound to the user, the agent, the tool and the canonical hash of exactly what runs, single use and
-//! expiring, and decided by its user in an interactive session. Four things decide in the user's place, each named by the
-//! row's `decisionChannel`: a background agent's policy rule (`policy`), Plan for a plan's own file (`mode`), and in
-//! Auto-approve, which the user turned on for the conversation, its classifier and its rules (`auto`, [`auto`]), which may
-//! approve or deny; a room member decides a chat run's card in its requester's place. An approval of any of them runs through
+//! expiring, and decided by its user in an interactive session. Five things decide in the user's place, each named by the
+//! row's `decisionChannel`: a background agent's policy rule (`policy`), Plan for a plan's own file (`mode`), the leave the
+//! user gave for a document in the conversation (`grant`, [`grant`]), and in Auto-approve, which the user turned on for the
+//! conversation, its classifier and its rules (`auto`, [`auto`]), which may approve or deny; a room member decides a chat
+//! run's card in its requester's place. An approval of any of them runs through
 //! the same hash check as the user's.
 //!
 //! A tool that writes (a held screen save, a service tool, a call to another system) does its precheck (the
@@ -33,7 +34,9 @@
 //! runs at most once; one whose step stopped while it was Executing is UnknownOutcome, never run again and never
 //! reported as not run ([`close_for_call`], [`expire_for_run`]). [`preview`] runs a write in the sim overlay on demand, or always for a tool configured so.
 
+pub mod audience;
 pub mod auto;
+pub mod grant;
 pub mod handoff;
 pub(crate) mod learn;
 pub mod mode;
@@ -188,6 +191,9 @@ pub enum TargetKind {
     /// A plan ([`crate::tools::plan`]): the arguments are its title, summary, steps and text. Approving it ends Plan and
     /// runs nothing.
     Plan,
+    /// A tool a screen defines ([`crate::tools::screen_tool`]): the arguments are the page it was offered on, its name
+    /// and what the call gives it.
+    ScreenTool,
 }
 
 impl TargetKind {
@@ -198,12 +204,13 @@ impl TargetKind {
             TargetKind::Tool => "tool",
             TargetKind::File => "file",
             TargetKind::Plan => "plan",
+            TargetKind::ScreenTool => "screen-tool",
         }
     }
 
-    /// Whether the sim can run it.
+    /// Whether the sim can run it ([`ApprovalView::can_preview`] for one approval).
     pub fn in_sim(self) -> bool {
-        matches!(self, TargetKind::Screen | TargetKind::Service)
+        matches!(self, TargetKind::Screen | TargetKind::Service | TargetKind::ScreenTool)
     }
 
     pub fn parse(text: &str) -> Option<Self> {
@@ -213,6 +220,7 @@ impl TargetKind {
             TargetKind::Tool,
             TargetKind::File,
             TargetKind::Plan,
+            TargetKind::ScreenTool,
         ]
         .into_iter()
         .find(|kind| kind.as_str() == text.trim())
@@ -228,6 +236,12 @@ pub struct ChangeRow {
     pub label: String,
     pub current: String,
     pub proposed: String,
+    /// Where a value of a screen's tool comes from when the call does not give it: `default`; `page`; `replaceable`, the
+    /// page's unless the screen sets another; `screen`, what the screen sets (no value when that is not known before it
+    /// runs); `defaultOrScreen` and `maybeScreen`, a default or none unless a script of the screen sets one; and
+    /// `pageOnly`, of the page and no parameter of the tool.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub origin: String,
 }
 
 /// Where an Edit in screen takes the user: the screen and the form the write came from, and the transition whose save
@@ -306,6 +320,8 @@ pub struct ApprovalRequest {
     /// What the server knows of the act, for Auto-approve's classifier ([`auto`]): facts of the tool's own, never a word
     /// the agent wrote of it.
     pub facts: Json,
+    /// The one document it changes, for a tool held to it: the user is asked once for it in a conversation ([`grant`]).
+    pub document: Option<grant::DocumentAsk>,
 }
 
 /// What [`request`] came to. A tool gives the model the text of [`Requested::Denied`] as it is.
@@ -433,6 +449,24 @@ impl ApprovalView {
         plan
     }
 
+    /// Whether the sim can show what it would change: not for a tool that says so itself, nor for one that changes an open
+    /// document, which the sim does not hold.
+    pub fn can_preview(&self) -> bool {
+        self.target_kind.in_sim()
+            && self.snapshot["document"].is_null()
+            && self.snapshot["screenTool"]["preview"].is_null()
+    }
+
+    /// The document of a screen tool's card, and whether approving it lets the agent go on changing it.
+    fn document(&self) -> Json {
+        let Ok(ask) = serde_json::from_value::<grant::DocumentAsk>(self.snapshot["document"].clone()) else {
+            return Json::Null;
+        };
+        let mut card = ask.card();
+        card["once"] = json!(self.snapshot["grants"] != json!(true));
+        card
+    }
+
     /// What a card shows: never the hash.
     pub fn to_json(&self) -> Json {
         json!({
@@ -458,10 +492,16 @@ impl ApprovalView {
             // a change set's card: the artifacts it changes, its files with their counts, and its editable values
             "changeSet": self.snapshot.get("changeSet").cloned().unwrap_or(Json::Null),
             "plan": self.plan(),
+            // a screen's tool: its page, what it says it would change, and the document it asks for
+            "screenTool": crate::tools::screen_tool::card(&self.snapshot["screenTool"]),
+            "document": self.document(),
             // a change set's, and a card whose Approve acts in the page first (`pageAction` in its snapshot: the drawer's
             // moqui.assist.approvalActions, as the dev tools' terminal open), which approves with them
+            // a screen's tool: what the call gives it, which the user may edit
             "arguments": if self.target_kind == TargetKind::File || self.snapshot["pageAction"] == json!(true) {
                 self.args.clone()
+            } else if self.target_kind == TargetKind::ScreenTool {
+                self.args["arguments"].clone()
             } else {
                 Json::Null
             },
@@ -553,7 +593,8 @@ fn factory_and_facade() -> Option<(Arc<ExecutionContextFactory>, EntityFacade)> 
 /// call is taken before anything is judged.
 pub fn request(ctx: &mut TurnContext<'_>, request: &ApprovalRequest) -> Requested {
     // the round's calls began in a mode that a stop, or the user, may have ended since
-    if mode::judging(ctx) {
+    // a call the user's leave may let through is as good as judged: it never runs by a mode they have ended
+    if mode::judging(ctx) || (request.document.is_some() && !mode::planning(ctx)) {
         ctx.approvals.run_mode = mode::now(ctx);
     }
     if let Some(why) = mode::check(ctx, request) {
@@ -575,6 +616,12 @@ pub fn request(ctx: &mut TurnContext<'_>, request: &ApprovalRequest) -> Requeste
         );
     };
     let by_mode = mode::approves(ctx, request);
+    let by_grant = request
+        .document
+        .as_ref()
+        .filter(|_| !request.always_asks)
+        .zip(factory_and_facade())
+        .and_then(|(document, (_, facade))| grant::covering(ctx, &facade, document, class));
     let by_policy =
         (ctx.approvals.mode == ApprovalMode::Policy && is_background(ctx)) || ctx.approvals.mcp_policy.is_some();
     let what = if request.summary.is_empty() {
@@ -582,7 +629,7 @@ pub fn request(ctx: &mut TurnContext<'_>, request: &ApprovalRequest) -> Requeste
     } else {
         request.summary.clone()
     };
-    if !by_mode && !(by_policy && !request.always_asks) && !ctx.approvals.can_ask {
+    if !by_mode && by_grant.is_none() && !(by_policy && !request.always_asks) && !ctx.approvals.can_ask {
         return Requested::Refused(format!(
             "{what} needs the user's approval, and nobody can give it here, so nothing was changed"
         ));
@@ -620,7 +667,7 @@ pub fn request(ctx: &mut TurnContext<'_>, request: &ApprovalRequest) -> Requeste
         }
     }
     let mut judged = None;
-    if mode::judging(ctx) && !by_policy {
+    if mode::judging(ctx) && !by_policy && by_grant.is_none() {
         let Some(verdict) = auto::judge::judge(ctx, &factory, &facade, request) else {
             return Requested::Refused("the run was stopped, so nothing was changed".to_string());
         };
@@ -644,12 +691,14 @@ pub fn request(ctx: &mut TurnContext<'_>, request: &ApprovalRequest) -> Requeste
         .as_ref()
         .is_some_and(|verdict| verdict.decision == Judged::Approve);
     ctx.approvals.by_auto = by_auto;
-    let policy = by_mode || by_auto || (by_policy && !request.always_asks);
+    let policy = by_mode || by_auto || by_grant.is_some() || (by_policy && !request.always_asks);
     // a change set's snapshot is what its card shows: the artifacts, the files and their counts
     let mut snapshot = if request.target_kind == TargetKind::File {
         json!({"summary": what, "changes": request.changes, "changeSet": request.snapshot})
     } else if is_plan {
         json!({"summary": what, "changes": request.changes, "plan": request.snapshot})
+    } else if request.target_kind == TargetKind::ScreenTool {
+        json!({"summary": what, "changes": request.changes, "screenTool": request.snapshot})
     } else {
         // `pageAction` is the card's, not the record's: its Approve acts in the page first, with the arguments
         let mut record = request.snapshot.clone();
@@ -668,12 +717,18 @@ pub fn request(ctx: &mut TurnContext<'_>, request: &ApprovalRequest) -> Requeste
     if let Some(target) = &request.handoff {
         snapshot["handoff"] = serde_json::to_value(target).unwrap_or(Json::Null);
     }
+    if let Some(document) = &request.document {
+        snapshot["document"] = serde_json::to_value(document).unwrap_or(Json::Null);
+        // approving it lets the agent go on
+        snapshot["grants"] = json!(!document.audience.unknown && grant::may_give(ctx, &facade, class));
+    }
     let auto_preview = match request.preview {
         PreviewMode::Always => true,
         PreviewMode::OnDemand => class == Classification::Destructive,
         PreviewMode::None => false,
     };
-    let previewed = (!policy && auto_preview && preview::available(&facade)).then(|| {
+    let in_sim = request.document.is_none() && request.snapshot["preview"].is_null();
+    let previewed = (!policy && auto_preview && in_sim && preview::available(&facade)).then(|| {
         preview::run_target(
             &factory,
             &preview::PreviewTarget {
@@ -687,13 +742,15 @@ pub fn request(ctx: &mut TurnContext<'_>, request: &ApprovalRequest) -> Requeste
             },
         )
     });
-    let channel = match (by_mode, by_auto) {
-        (true, _) => Channel::Mode,
-        (_, true) => Channel::Auto,
+    let channel = match (by_mode, &by_grant, by_auto) {
+        (true, _, _) => Channel::Mode,
+        (_, Some(_), _) => Channel::Grant,
+        (_, _, true) => Channel::Auto,
         _ => Channel::Policy,
     };
     let policy_name = policy.then(|| match (&ctx.approvals.mcp_policy, rule.sequence) {
         _ if by_mode => Mode::Plan.as_str().to_string(),
+        _ if by_grant.is_some() => format!("AgentDocumentGrant {}", by_grant.as_deref().unwrap_or_default()),
         _ if by_auto => auto::judge::FEATURE.to_string(),
         (Some(exposure), _) => exposure.clone(),
         (None, Some(sequence)) => format!("AgentToolPolicy {}#{sequence}", ctx.agent.agent_id),
@@ -790,7 +847,7 @@ pub fn request(ctx: &mut TurnContext<'_>, request: &ApprovalRequest) -> Requeste
     // a tool call's write (another system's, a canvas Mutation) has no sim preview
     // a change set previews on the canvas, not in the sim
     // a plan has its services tried while it is made
-    card["canPreview"] = json!(request.target_kind.in_sim() && preview::available(&facade));
+    card["canPreview"] = json!(view.can_preview() && preview::available(&facade));
     ctx.events
         .signal(json!({"runId": run.run_id, "conversationId": run.conversation_id,
         "approvalId": approval_id, "event": "approval.requested", "summary": what}));
@@ -799,6 +856,33 @@ pub fn request(ctx: &mut TurnContext<'_>, request: &ApprovalRequest) -> Requeste
         reference: approval_id,
         expires: Some(expires),
         event: Some(("approval.requested".to_string(), card)),
+    })
+}
+
+/// Whether the user's leave for `document` in the conversation lets the call of `ctx` change it now ([`grant`]), in the mode
+/// it works in.
+pub(crate) fn granted(ctx: &TurnContext<'_>, document: &grant::DocumentAsk, class: Classification) -> bool {
+    !mode::planning(ctx)
+        && mode::now(ctx) != Mode::Plan
+        && factory_and_facade().is_some_and(|(_, facade)| grant::covering(ctx, &facade, document, class).is_some())
+}
+
+/// An approved call that its user took back: Executed goes to Reverted. Answers it as it is now.
+pub(crate) fn reverted(facade: &EntityFacade, view: &ApprovalView) -> Result<ApprovalView, Error> {
+    quietly(|| {
+        in_tx(facade, || {
+            move_status(
+                facade,
+                &view.approval_id,
+                &[ApprovalStatus::Executed],
+                ApprovalStatus::Reverted,
+                Vec::new(),
+            )
+        })
+    })?;
+    Ok(ApprovalView {
+        status: ApprovalStatus::Reverted,
+        ..view.clone()
     })
 }
 
@@ -829,6 +913,12 @@ fn deny(
     let (Some(run), Ok(approval_id)) = (ctx.run, new_id()) else {
         return refused();
     };
+    let mut snapshot = json!({"summary": what, "changes": request.changes});
+    if request.target_kind == TargetKind::ScreenTool {
+        // what the call is checked against as it runs, should the user allow it once
+        snapshot["screenTool"] = request.snapshot.clone();
+        snapshot["document"] = serde_json::to_value(&request.document).unwrap_or(Json::Null);
+    }
     let limits = crate::facade(factory).conf().auto_approve.clone();
     let holder = ctx.events.holder().clone();
     let tool_call_id = ctx.call.tool_call_id.clone();
@@ -850,10 +940,7 @@ fn deny(
                     ("targetName", &request.target_name),
                     ("argumentsJson", &request.args.to_string()),
                     ("argumentsHash", hash),
-                    (
-                        "snapshotJson",
-                        &json!({"summary": what, "changes": request.changes}).to_string(),
-                    ),
+                    ("snapshotJson", &snapshot.to_string()),
                     ("statusId", ApprovalStatus::Rejected.status_id()),
                     ("decisionChannel", Channel::Auto.as_str()),
                 ] {
@@ -1396,6 +1483,8 @@ pub enum Channel {
     Policy,
     /// The conversation's mode ([`mode`]): a plan's file written in Plan.
     Mode,
+    /// The user's leave for the document in the conversation ([`grant`]).
+    Grant,
     /// Auto-approve ([`auto`]): its classifier, or a rule of its own.
     Auto,
     /// The user's click on a Button a canvas drew (open question 13: the click is the approval).
@@ -1414,6 +1503,7 @@ impl Channel {
             Channel::Link => "link",
             Channel::Policy => "policy",
             Channel::Mode => "mode",
+            Channel::Grant => "grant",
             Channel::Auto => "auto",
             Channel::Canvas => "canvas",
             Channel::Mesh => "mesh",
@@ -1707,6 +1797,7 @@ pub(crate) fn decider_may_write(
         TargetKind::Service => moqui_core::service::call::ToolService::of(target_name)
             .map_err(|_| refused(target_name))
             .and_then(|service| crate::tools::catalog::user_permitted(&service).map_err(|_| refused(target_name))),
+        TargetKind::ScreenTool => crate::tools::screen_tool::may_run(factory, args).map_err(|_| refused(target_name)),
         TargetKind::Tool | TargetKind::File | TargetKind::Plan => Err(refused(target_name)),
     }
 }
@@ -1738,6 +1829,24 @@ fn decide_in(
             view.status.as_str()
         )));
     }
+    // a screen tool's card edits what the call gives the tool, never the tool or its page
+    let edited;
+    let decision = match decision {
+        Decision::Approve {
+            arguments: Some(arguments),
+        } if view.target_kind == TargetKind::ScreenTool => {
+            if !arguments.is_object() {
+                return Err(DecideError::Refused("the arguments are an object".to_string()));
+            }
+            let mut args = view.args.clone();
+            args["arguments"] = arguments.clone();
+            // refused while it waits: approving it lets the agent go on with the document the card names
+            crate::tools::screen_tool::check_edit(&view, &args).map_err(DecideError::Refused)?;
+            edited = Decision::Approve { arguments: Some(args) };
+            &edited
+        }
+        decision => decision,
+    };
     let now = run::now_millis();
     let run = run::load_run(facade, &view.run_id)?;
     let waiting = run.filter(|run| {
@@ -1851,6 +1960,9 @@ fn decide_in(
         }
         if let Some(next) = next {
             mode::choose(facade, &run.conversation_id, next)?;
+        }
+        if to == ApprovalStatus::Approved && !member && view.snapshot["grants"] == json!(true) {
+            grant::give(facade, &view, &run.conversation_id)?;
         }
         run::add_input(
             facade,

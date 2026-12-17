@@ -1129,7 +1129,8 @@ fn a_spec_runs_a_screens_tools_for_agents() {
             <agent-tool name="board_draw" title="Draw" document="boardId"><description>Adds shapes.</description>
                 <in-parameters><parameter name="boardId"/><parameter name="items" type="List"/></in-parameters>
                 <preview><script>return `adds ${items.length}`</script></preview>
-                <actions><script>return { on: boardId, shapes: items.map((item) => item.shape) }</script></actions></agent-tool>
+                <take-back><script>return { gone: inverse }</script></take-back>
+                <actions><script>return { on: boardId, shapes: items.map((item) => item.shape), inverse: items.length }</script></actions></agent-tool>
             <widgets><label text="board"/></widgets></screen>"#,
     )
     .unwrap();
@@ -1160,6 +1161,10 @@ feature("a tool", {
         const drawn = agentTool(page, "board_draw", { items: [{ shape: "note" }] })
         assert.equal(drawn.on, "B1")
         assert.equal(drawn.shapes.join(), "note")
+        assert.equal(drawn.inverse, undefined)
+        const undo = agentTool(page, "board_draw", { items: [1, 2] }, { inverse: true })
+        assert.equal(`${undo.inverse} ${undo.value.on} ${undo.messages.length}`, "2 B1 0")
+        assert.equal(agentTool(page, "board_draw", { items: [1, 2] }, { takeBack: undo.inverse }).gone, 2)
         assert.equal(agentTool(page, "board_draw", { items: [1, 2] }, { preview: true }), "adds 2")
         assert.throws(() => agentTool(page, "board_draw", { boardId: "B2" }), /is the page's/)
         assert.throws(() => agentTool(page, "no_tool"), /has no tool no_tool/)

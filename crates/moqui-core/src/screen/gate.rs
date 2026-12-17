@@ -282,6 +282,16 @@ impl Drop for OriginGuard {
     }
 }
 
+/// Whether what runs on this thread runs for an agent: its screen session's render, or a tool it called.
+pub(super) fn rendering_for_agent() -> bool {
+    ORIGIN.with(|stack| {
+        let stack = stack.borrow();
+        stack
+            .last()
+            .is_some_and(|frame| matches!(frame.origin, RenderOrigin::Agent { .. }))
+    })
+}
+
 /// The transition of the innermost render presented the session token, and it matched.
 pub(super) fn note_session_token_checked() {
     ORIGIN.with(|stack| {

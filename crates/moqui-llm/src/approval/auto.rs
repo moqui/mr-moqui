@@ -263,6 +263,7 @@ pub fn act_of(tool: &str, request: &ApprovalRequest) -> Act {
         }
         (_, TargetKind::File) => files_ask(args),
         (_, TargetKind::Service) => service_asks(&request.target_name, args).or_else(|| named_in(args)),
+        (_, TargetKind::ScreenTool) => screen_tool_asks(request),
         // the files of a commit are there already, and their changes were asked for as they were made
         ("vcs", _) => None,
         // a canvas's write is a screen's, whatever kind it asks as; any other tool's goes by what its arguments name
@@ -435,6 +436,36 @@ fn screen_asks(name: &str, args: &Json, facts: &Json) -> Option<String> {
         .or_else(|| facts["service"].as_str())
         .and_then(|service| service_asks(service, fields))
         .or_else(|| named_in(args))
+}
+
+/// A call of a tool a screen defines: by its screen and its service as a save there is, and by its own name and what its
+/// arguments name. What a tool held to one document puts there is text, not a name.
+fn screen_tool_asks(request: &ApprovalRequest) -> Option<String> {
+    let args = &request.args;
+    let path = args["path"].as_str().unwrap_or_default();
+    let at = format!("{} {path}", request.target_name).to_ascii_lowercase();
+    if OWN_SCREENS.iter().any(|own| at.contains(own)) {
+        return Some("it is a tool of a screen of the server's own administration".to_string());
+    }
+    if let Some(why) = request.facts["service"]
+        .as_str()
+        .and_then(|service| service_asks(service, &args["arguments"]))
+    {
+        return Some(why);
+    }
+    if request.document.is_some() {
+        return None;
+    }
+    // chat_send as chatSend: felt reads the words of a service's verb
+    let mut name = String::new();
+    for word in args["tool"].as_str().unwrap_or_default().split('_') {
+        let mut chars = word.chars();
+        if let Some(first) = chars.next() {
+            name.push(first.to_ascii_uppercase());
+            name.extend(chars);
+        }
+    }
+    felt(&name).map(str::to_string).or_else(|| named_in(&args["arguments"]))
 }
 
 /// What the values of an act name, whichever service or screen gets them: an entity that decides security, another

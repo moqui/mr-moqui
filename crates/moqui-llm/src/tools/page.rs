@@ -35,11 +35,12 @@ use std::sync::Arc;
 use serde_json::{json, Value as Json};
 
 use super::schema::{object, Property};
+use super::screen_tool::ScreenBinding;
 use super::{caps, page_picture, AgentTool, Classification, ToolInput, ToolOutcome, ToolResult, ToolSpec};
 use crate::assist::follow_stamp;
 use crate::prompt::untrusted;
 use crate::run::context::TurnContext;
-use crate::run::waits;
+use crate::run::{screen_note, waits};
 use crate::screen;
 use moqui_core::context::{ExecutionContext, ExecutionContextFactory};
 
@@ -399,15 +400,38 @@ impl AgentTool for PageTool {
             .unwrap_or_default()
             .to_string();
         let text = format!("url: {}\ntitle: {}\n{}", field("path"), field("title"), field("text"));
+        let told = (action == "go")
+            .then(|| came_to(ctx, &args, field("path")))
+            .flatten()
+            .and_then(|page| screen_note::on_go(ctx, &page, true));
         ToolOutcome::Done(ToolResult {
             text: untrusted("page", &text),
             data: Some(json!({"action": action, "path": field("path"), "title": field("title")})),
             brief: found["elements"]
                 .as_u64()
                 .map(|count| super::title::counted(usize::try_from(count).unwrap_or(0), "element")),
+            told,
             ..ToolResult::default()
         })
     }
+}
+
+/// The page a `go` came to, which the tab said is at `path`: with the parameters the conversation's own screen took from
+/// the tab's page state, else those of the path asked for.
+fn came_to(ctx: &TurnContext<'_>, args: &Json, path: &str) -> Option<ScreenBinding> {
+    let none = std::collections::BTreeMap::new();
+    let page = ScreenBinding::new(path, &none)?;
+    let conversation_id = &ctx.run?.conversation_id;
+    let facade = ExecutionContext::with_current(|ec| ec.factory().entity()).flatten()?;
+    let kept = crate::run::quietly(|| screen::load_state(&facade, conversation_id))
+        .ok()
+        .flatten()
+        .and_then(|state| ScreenBinding::new(&state.path, &state.parameters));
+    let asked = || ScreenBinding::new(args["path"].as_str()?, &none);
+    let same = |found: &ScreenBinding| found.path == page.path;
+    kept.filter(same)
+        .or_else(|| asked().filter(same))
+        .or(Some(page.clone()))
 }
 
 pub(super) const USE_SCREEN: &str =

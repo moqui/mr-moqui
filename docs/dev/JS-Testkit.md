@@ -306,9 +306,11 @@ assert.throws(() => agentTool(page, "board_draw", { wikiPageId: "ANOTHER", items
 ```
 
 `{ preview: true }` runs the tool's `preview` instead: what it says the call would change, or null for a tool without one.
+`{ inverse: true }` answers `value`, `messages` and `inverse`, what the tool kept to undo the call, and
+`{ takeBack: inverse }` undoes the call of the same parameters with it, by the tool's `take-back`.
 `agentTools(path)` is what the page offers the current user: `location`, `title`, `skill` (`text`, `skill`), `size` (the characters
 its block takes of a prompt) and `tools`, each with `name`, `title`, `description`, `authzAction`, `readOnly`,
-`document`, `hasPreview` and `inputSchema`.
+`document`, `hasPreview`, `hasTakeBack` and `inputSchema`.
 
 ### `parallel`
 

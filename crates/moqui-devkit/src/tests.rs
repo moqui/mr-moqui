@@ -480,7 +480,10 @@ fn a_screens_agent_tools_are_checked() {
     let tool = |name: &str, rest: &str, body: &str| format!(r#"<agent-tool name="{name}" {rest}>{body}</agent-tool>"#);
     let actions = "<actions><script>return 1</script></actions>";
     let parameters = r#"<in-parameters><parameter name="wikiPageId"/></in-parameters>"#;
-    let on_page = |body: &str| tool("t", r#"document="wikiPageId""#, &format!("{parameters}{body}"));
+    let on_page = |body: &str| {
+        let document = r#"document="wikiPageId" readers="devtest.Acts.draw#Board""#;
+        tool("t", document, &format!("{parameters}{body}"))
+    };
     bed.write(
         "screen/Shared.xml",
         &format!(
@@ -488,7 +491,7 @@ fn a_screens_agent_tools_are_checked() {
             tool("shared_tool", "", actions),
             tool(
                 "shared_document",
-                r#"document="wikiPageId""#,
+                r#"document="wikiPageId" readers="devtest.Acts.draw#Board""#,
                 &format!("{parameters}{actions}")
             )
         ),
@@ -515,8 +518,13 @@ fn a_screens_agent_tools_are_checked() {
         on_page("<actions><script>const m = new Map(); m.delete('a'); return m</script></actions>"),
         tool(
             "t",
-            r#"document="wikiPageId""#,
+            r#"document="wikiPageId" readers="devtest.Acts.draw#Board""#,
             r#"<service-call name="devtest.Acts.draw#Board"/>"#,
+        ),
+        tool(
+            "t",
+            r#"document="wikiPageId" readers="devtest.Acts.draw#Board""#,
+            &format!("{parameters}<take-back><script>return inverse.ids</script></take-back>{actions}"),
         ),
         include("shared_tool", "Shared"),
         include("shared_document", "Shared"),
@@ -548,7 +556,7 @@ fn a_screens_agent_tools_are_checked() {
         (include("missing", "Shared"), "agent-tool.include", "no such tool"),
         (include("shared_tool", "None"), "agent-tool.include", "shared_tool"),
         (
-            tool("t", r#"document="roomId""#, &format!("{parameters}{actions}")),
+            tool("t", r#"document="roomId" readers="devtest.Acts.draw#Board""#, &format!("{parameters}{actions}")),
             "agent-tool.document",
             "roomId is not one of its parameters",
         ),
@@ -560,6 +568,35 @@ fn a_screens_agent_tools_are_checked() {
             ),
             "agent-tool.document",
             "only reads",
+        ),
+        (
+            tool("t", r#"readers="devtest.Acts.draw#Board""#, actions),
+            "agent-tool.definition",
+            "readers is for a document",
+        ),
+        (
+            tool("t", r#"authz-action="view""#, &format!("<take-back/>{actions}")),
+            "agent-tool.definition",
+            "has nothing to take back",
+        ),
+        (
+            on_page("<take-back><script>value.delete()</script></take-back><actions/>"),
+            "agent-tool.document",
+            "it deletes",
+        ),
+        (
+            tool("t", r#"document="wikiPageId""#, &format!("{parameters}{actions}")),
+            "agent-tool.document",
+            "has no readers",
+        ),
+        (
+            tool(
+                "t",
+                r#"document="wikiPageId" readers="devtest.Acts.draw#Board" authz-action="delete""#,
+                &format!("{parameters}{actions}"),
+            ),
+            "agent-tool.document",
+            "asks each time",
         ),
         (
             on_page("<actions><script>value.delete()</script></actions>"),

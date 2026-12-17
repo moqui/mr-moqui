@@ -105,6 +105,7 @@ impl HeldMutation {
                 label: name.clone(),
                 current: String::new(),
                 proposed: value.clone(),
+                ..ChangeRow::default()
             })
             .collect()
     }
