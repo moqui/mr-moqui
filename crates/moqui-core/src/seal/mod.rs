@@ -584,6 +584,7 @@ static KEEPERS: LazyLock<Mutex<HashMap<PathBuf, Arc<Keeper>>>> = LazyLock::new(M
 ///
 /// An existing `seal.json` that cannot be read.
 pub fn keeper_for(runtime_dir: &Path, conf: SealConf) -> Result<Arc<Keeper>, Error> {
+    memory::close_production(conf.production());
     let mut keepers = lock(&KEEPERS);
     if let Some(keeper) = keepers.get(runtime_dir) {
         *write(&keeper.conf) = conf;

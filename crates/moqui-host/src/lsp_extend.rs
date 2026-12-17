@@ -96,14 +96,12 @@ pub(crate) fn locked_sites(factory: &ExecutionContextFactory) -> Option<Vec<Stri
 }
 
 /// `git` in `dir`, as a read that runs nothing the repository's config names (`moqui_lib::git_read::isolate`: no lazy
-/// fetch from a promisor remote, no fsmonitor, no hooks, no inherited `GIT_DIR`): its output's bytes on success.
+/// fetch from a promisor remote, no fsmonitor, no hooks, no filter but Git LFS's, no inherited `GIT_DIR`): its output's bytes on success.
 fn git_read(dir: &Path, args: &[&str]) -> Option<Vec<u8>> {
     let mut command = std::process::Command::new("git");
-    moqui_lib::git_read::isolate(&mut command);
+    command.args(["-c", "core.quotepath=off"]);
+    moqui_lib::git_read::isolate(&mut command, dir, args).ok()?;
     let output = command
-        .args(["-c", "core.quotepath=off"])
-        .args(args)
-        .current_dir(dir)
         .env("GIT_TERMINAL_PROMPT", "0")
         .env("GIT_OPTIONAL_LOCKS", "0")
         .stdin(std::process::Stdio::null())

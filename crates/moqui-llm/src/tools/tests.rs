@@ -236,7 +236,7 @@ impl AgentTool for TestSneaky {
 
 /// A write that asks for its approval through [`crate::approval`], as a service tool does: `key` is what it
 /// writes, `conflict` makes the record change before it runs, `handoff` offers Edit in screen. It notes the key when it
-/// runs. `test_held` is the same as a READ tool that holds its writes, as `screen` does.
+/// runs. `place` is where it says the write takes effect, and `marked` has it ask always. `test_held` is the same as a READ tool that holds its writes, as `screen` does.
 pub(crate) struct TestApprove(ToolSpec);
 
 fn approving(name: &str, classification: Classification) -> ToolSpec {
@@ -254,6 +254,8 @@ fn approving(name: &str, classification: Classification) -> ToolSpec {
                 Property::optional("member", "boolean", ""),
                 Property::optional("pageAction", "boolean", ""),
                 Property::optional("swap", "boolean", ""),
+                Property::optional("place", "string", ""),
+                Property::optional("marked", "boolean", ""),
             ]),
             classification,
         )
@@ -279,8 +281,11 @@ impl Default for TestHeld {
 pub(crate) const TEST_HANDOFF_SCREEN: &str = "component://test/screen/Test.xml";
 
 pub(crate) fn approval_call(ctx: &mut TurnContext<'_>, args: Json) -> ToolOutcome {
-    use crate::approval::{self, ApprovalRequest, ChangeRow, HandoffTarget, PreviewMode, Requested, TargetKind};
+    use crate::approval::{
+        self, ActPlace, ApprovalRequest, ChangeRow, HandoffTarget, PreviewMode, Requested, TargetKind,
+    };
     let key = key_of(&args);
+    let marked = args["marked"] == json!(true);
     let handoff = args.get("handoff").and_then(Json::as_bool).unwrap_or(false);
     let request = ApprovalRequest {
         target_kind: TargetKind::Tool,
@@ -310,6 +315,13 @@ pub(crate) fn approval_call(ctx: &mut TurnContext<'_>, args: Json) -> ToolOutcom
             fields: vec!["value".to_string()],
             ..HandoffTarget::default()
         }),
+        place: match args["place"].as_str() {
+            Some("worktree") => ActPlace::Worktree,
+            Some("worktree-host") => ActPlace::WorktreeHost,
+            _ => ActPlace::Live,
+        },
+        always_asks: marked,
+        asks: marked.then(|| "it decides security".to_string()),
         ..ApprovalRequest::default()
     };
     match approval::request(ctx, &request) {

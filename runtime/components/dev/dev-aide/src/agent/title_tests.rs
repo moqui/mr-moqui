@@ -80,6 +80,16 @@ fn a_dev_tools_call_says_what_it_works_on() {
             "run_specs · mr-mantle OrderFlow, OrderSplit \"places\"",
         ),
         (
+            "container",
+            json!({"command": "npm ci\nnpm run format", "root": "mr-mantle", "keep": ["src/**"]}),
+            "container · npm ci ⏎ npm run format in mr-mantle",
+        ),
+        (
+            "container",
+            json!({"command": "PASSWORD=hunter2 ls"}),
+            "container · PASSWORD=[redacted] ls",
+        ),
+        (
             "try_service",
             json!({"service": "a.B.place#Order", "parameters": {"password": "hunter2"}, "real": true}),
             "try_service · a.B.place#Order for real",

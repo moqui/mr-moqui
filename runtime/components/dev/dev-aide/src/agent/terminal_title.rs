@@ -94,7 +94,7 @@ fn line(args: &Json, session: Option<&str>) -> Option<String> {
 }
 
 /// What is typed on one line: each line end as the Enter it is.
-fn typed(text: &str) -> String {
+pub(in crate::agent) fn typed(text: &str) -> String {
     text.replace("\r\n", "\n")
         .replace(['\n', '\r'], " ⏎ ")
         .trim()

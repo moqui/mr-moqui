@@ -16,19 +16,21 @@
 //! files with its message (a write the user approves, the card naming the files); and a push (EXTERNAL, the card naming
 //! the remote and the commits). For the extend tier the push is Publish of the site component, which may name the
 //! activities its commit delivers (plans/Dev-HEMP.md H21), checked as publish#Site checks them. Each runs the dev-aide's
-//! own VcsServices as the user, so the git layer's rules (argv, no prompt, the author, the audit) hold.
+//! own VcsServices as the user, so the git layer's rules (argv, no prompt, the author, the audit) hold. Auto-approve lets a
+//! commit on the branch of the session's own worktree through unjudged, when git runs nothing with it ([`super::act_place`]).
+//! A commit that no person approved is not signed.
 
 use std::collections::BTreeMap;
 
 use moqui_lib::object::Value;
-use moqui_llm::approval::{self, ApprovalRequest, ChangeRow, Requested, Resumed, TargetKind};
+use moqui_llm::approval::{self, ActPlace, ApprovalRequest, ChangeRow, Requested, Resumed, TargetKind};
 use moqui_llm::run::context::TurnContext;
 use moqui_llm::tools::format::ToolError;
 use moqui_llm::tools::schema::{object, Property};
 use moqui_llm::tools::{caps, title, AgentTool, Classification, ToolInput, ToolOutcome, ToolSpec};
 use serde_json::{json, Value as Json};
 
-use super::{arg, list_arg, session_context, session_root};
+use super::{arg, list_arg, session_context, session_root, unjudged};
 use crate::tier::Tier;
 
 const VCS: &str = "org.moqui.devaide.VcsServices.";
@@ -149,11 +151,18 @@ fn run(ctx: &mut TurnContext<'_>, args: &Json) -> Result<ToolOutcome, ToolError>
                     "A commit names its files and a summary.",
                 ));
             }
-            let facts = if approval::mode::judging(ctx) {
-                commit_facts(&context, &root, &files)
-            } else {
-                Json::Null
-            };
+            let (place, runs) = context
+                .root(&root)
+                .map(|root| super::act_place::of_commit(&context, root))
+                .unwrap_or_default();
+            let mut facts = Json::Null;
+            if approval::mode::judging(ctx) && place != ActPlace::Worktree {
+                facts = commit_facts(&context, &root, &files);
+                if !runs.is_empty() {
+                    facts["runsOnThisMachine"] = json!(runs);
+                    facts["worktrees"] = unjudged::facts(ctx, &context);
+                }
+            }
             // git commits all that is staged, not the files named alone
             let others = facts["alsoStaged"].as_array().map_or(0, Vec::len);
             let asks = (others > 0).then(|| {
@@ -161,6 +170,7 @@ fn run(ctx: &mut TurnContext<'_>, args: &Json) -> Result<ToolOutcome, ToolError>
                 format!("it also commits {files} staged before, which the call does not name")
             });
             let request = ApprovalRequest {
+                place,
                 asks,
                 facts,
                 target_kind: TargetKind::Tool,
@@ -229,9 +239,25 @@ fn commit_facts(context: &crate::workspace::Context, root: &str, files: &[String
     let read = |args: &[&str]| context.git().read(&root.path, args).unwrap_or_default();
     let named = |file: &str| files.iter().any(|one| one.trim_start_matches("./") == file);
     let staged = read(&["diff", "--cached", "--name-only"]);
-    let mut args = vec!["status", "--porcelain", "--"];
+    let mut args = vec!["--"];
     args.extend(files.iter().map(String::as_str));
-    let status: Vec<String> = read(&args).lines().take(200).map(str::to_string).collect();
+    let status = match context.git().status(&root.path, &args) {
+        Ok(status) => status,
+        Err(why) => return json!({"notRead": format!("what is committed could not be read: {why}")}),
+    };
+    let status: Vec<String> = status
+        .entries
+        .iter()
+        .take(200)
+        .map(|entry| {
+            let unknown = if entry.filtered {
+                " (touched; whether it is changed is not known)"
+            } else {
+                ""
+            };
+            format!("{}{} {}{unknown}", entry.index, entry.worktree, entry.path)
+        })
+        .collect();
     let mut args = vec!["diff", "HEAD", "--shortstat", "--"];
     args.extend(files.iter().map(String::as_str));
     json!({
@@ -293,6 +319,8 @@ fn approved(ctx: &mut TurnContext<'_>, approval_id: &str, args: &Json) -> ToolOu
                         ("rootId", root.clone()),
                         ("summary", args["summary"].as_str().unwrap_or("").to_string()),
                         ("body", args["body"].as_str().unwrap_or("").to_string()),
+                        // a signature is its owner's word for the commit, which nobody has given for this one
+                        ("unsigned", (!approval::decided_by_person(approval_id)).to_string()),
                     ],
                 )
             })

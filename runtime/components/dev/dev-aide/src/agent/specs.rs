@@ -40,7 +40,7 @@ use std::time::{Duration, Instant};
 use moqui_core::context::ExecutionContext;
 use moqui_lib::object::Value;
 use moqui_lib::sync::lock;
-use moqui_llm::approval::{self, ApprovalRequest, ChangeRow, PreviewMode, Requested, Resumed, TargetKind};
+use moqui_llm::approval::{self, ActPlace, ApprovalRequest, ChangeRow, PreviewMode, Requested, Resumed, TargetKind};
 use moqui_llm::images::ToolImage;
 use moqui_llm::run::context::TurnContext;
 use moqui_llm::tools::format::ToolError;
@@ -50,7 +50,7 @@ use moqui_llm::tools::{caps, title, AgentTool, Classification, ToolInput, ToolOu
 use serde_json::{json, Value as Json};
 
 use super::specs_output::{attach, brief_of, merged, read_output, MAX_PICTURE_BYTES};
-use super::{arg, list_arg, session_context};
+use super::{arg, list_arg, session_context, unjudged};
 use crate::container_run::agent::{self as container, AgentRun, HostTree, Progress, Refused, Whose};
 use crate::container_run::session::{told, Changed, Session};
 use crate::container_run::tree::{Made, TreeCopy};
@@ -69,7 +69,7 @@ const NOT_REGRESSION: [&str; 6] = ["acceptance", "client", "load", "proofs", "ag
 const NOT_CLIENT: [&str; 1] = ["process"];
 /// The characters of a feature's name that a call gives.
 const FEATURE_CHARS: usize = 200;
-/// The files of a worktree that a card and the facts of an approval name, and those whose change the card shows.
+/// The files of a worktree that a card names, and those whose change it shows.
 const MAX_NAMED: usize = 100;
 const MAX_SHOWN: usize = 20;
 /// Where a browser run in a container leaves its pictures: a folder of its tree.
@@ -302,8 +302,13 @@ fn refused(why: Refused) -> ToolError {
     match why {
         Refused::Unavailable(why) => ToolError::new("no_container", why),
         Refused::Canceled => ToolError::new("stopped", "The specs were stopped with the run."),
-        Refused::Failed(why) => ToolError::new("no_tree", format!("The tree to test was not made: {why}")),
+        Refused::Failed(why) => no_tree(&why),
     }
+}
+
+/// That the tree to run on was not made.
+pub(super) fn no_tree(why: &str) -> ToolError {
+    ToolError::new("no_tree", format!("The tree to run on was not made: {why}"))
 }
 
 /// What a call runs, the server specs first.
@@ -361,18 +366,6 @@ fn asked_for(
             rows.push(row(more, "the main tree's", format!("changed in the {}", one.label)));
         }
     }
-    let changes: Vec<Json> = changed
-        .iter()
-        .map(|one| {
-            let named: Vec<&str> = one
-                .files
-                .iter()
-                .take(MAX_NAMED)
-                .map(|file| file.path.as_str())
-                .collect();
-            json!({"tree": one.label, "changedFiles": named, "moreFiles": one.files.len() - named.len()})
-        })
-        .collect();
     ApprovalRequest {
         target_kind: TargetKind::Tool,
         target_name: format!("specs of {component} on this machine"),
@@ -385,8 +378,9 @@ fn asked_for(
         ),
         changes: rows,
         preview: PreviewMode::None,
+        place: ActPlace::WorktreeHost,
         facts: json!({"runs": "the worktree's code, as the server's user, with no container around it",
-            "noContainer": why, "worktrees": changes}),
+            "noContainer": why, "worktrees": unjudged::told(changed, &[])}),
         ..ApprovalRequest::default()
     }
 }
@@ -479,7 +473,7 @@ fn tree_into(job: &Job<'_>, made: Option<&Made>, answer: &mut Json) {
     let (tree, warning) = match session.changed(made) {
         Ok(changed) => (
             tree_told(job.component, session.is_main_copy(job.component), &changed),
-            old_binary(&changed),
+            old_binary(&changed, "the specs"),
         ),
         Err(why) => (format!("this session's worktrees; {why}"), None),
     };
@@ -500,17 +494,15 @@ fn tree_told(component: &str, main_copy: bool, changed: &[Changed]) -> String {
     format!("the main tree of {component}, as this session has no worktree of it{beside}")
 }
 
-/// What a result does not say of Rust code that the session's tree changed.
-fn old_binary(changed: &[Changed]) -> Option<String> {
-    let built: Vec<&str> = changed.iter().flat_map(Changed::built).collect();
-    let first = built.first()?;
-    let more = match built.len() - 1 {
-        0 => String::new(),
-        more => format!(" and {more} more"),
+/// What the result of `what` does not say of Rust code that the session's tree changed.
+pub(super) fn old_binary(changed: &[Changed], what: &str) -> Option<String> {
+    let built = match changed.iter().map(|changed| changed.built().len()).sum() {
+        0 => return None,
+        count => title::counted(count, "file"),
     };
     Some(format!(
-        "This tree changes what moqui is built from ({first}{more}), and the specs ran on the server's moqui, built before \
-         that: they say nothing of those changes."
+        "This tree changes {built} that moqui is built from, and {what} ran on the server's moqui, built before \
+         that: the result says nothing of those changes."
     ))
 }
 
@@ -541,7 +533,7 @@ fn worded(answer: &Json) -> String {
 }
 
 /// The line while a run is made.
-fn progress_line(progress: Progress) -> String {
+pub(super) fn progress_line(progress: Progress) -> String {
     match progress {
         Progress::Waits(0) => "Waiting for its turn: it is the next".to_string(),
         Progress::Waits(before) => format!("Waiting for its turn: {} before it", title::counted(before, "run")),
@@ -597,12 +589,8 @@ fn in_container(
     Ok(Ran {
         ended: match outcome.ended {
             container::Ended::Exited(code) => Ended::Exited(code),
-            container::Ended::TimedOut => Ended::past(limit),
             container::Ended::Canceled => Ended::Canceled,
-            container::Ended::OutOfMemory => {
-                Ended::Stopped("stopped: it took more memory than a run may (dev-aide agent-run-memory-mb)".into())
-            }
-            container::Ended::NoRoom(why) => Ended::Stopped(format!("stopped: {why}")),
+            other => Ended::Stopped(other.stopped(limit).unwrap_or_default()),
         },
         took: outcome.took,
         place: format!("in a container, on {}", run.image.engine.name()),

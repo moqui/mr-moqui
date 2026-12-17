@@ -59,6 +59,7 @@ const MAX_OUTPUT: u32 = 4_000;
 /// them, and a name that ends in `*` any tool so begun. The act itself is shown whole ([`action`]).
 const PROSE: &[(&str, &str)] = &[
     ("propose_edit", "summary"),
+    ("container", "summary"),
     ("vcs", "summary"),
     ("vcs", "body"),
     ("ask", "*"),
@@ -376,16 +377,19 @@ fn decided(approval: Option<&EntityValue>) -> String {
     let status = text_of(approval, "statusId").and_then(|status| ApprovalStatus::from_status_id(&status));
     let auto = text_of(approval, "decisionChannel").as_deref() == Some(Channel::Auto.as_str());
     let by_user = text_of(approval, "decisionUserId").is_some();
-    decided_as(status, auto, by_user, feedback_of(approval))
+    let judged = text_of(approval, "verdictModelId").is_some();
+    decided_as(status, auto, judged, by_user, feedback_of(approval))
 }
 
 /// The words for a call with no approval.
 pub(crate) const NOT_ASKED: &str = "no approval was asked";
 
-/// The words for an approval of this status, decided by Auto-approve or by the user, with their `feedback`.
+/// The words for an approval of this status, decided by Auto-approve (its classifier when `judged`, else a rule in code) or by
+/// the user, with their `feedback`.
 pub(crate) fn decided_as(
     status: Option<ApprovalStatus>,
     auto: bool,
+    judged: bool,
     by_user: bool,
     feedback: Option<String>,
 ) -> String {
@@ -396,7 +400,8 @@ pub(crate) fn decided_as(
             None => "the user rejected it".to_string(),
         },
         Some(ApprovalStatus::Expired) => "nobody decided it in time".to_string(),
-        Some(_) if auto => "Auto-approve let it through".to_string(),
+        Some(_) if auto && judged => "Auto-approve let it through".to_string(),
+        Some(_) if auto => "it ran with nobody judging it, by a rule".to_string(),
         Some(_) if by_user => "the user approved it".to_string(),
         _ => "it was not decided".to_string(),
     }
