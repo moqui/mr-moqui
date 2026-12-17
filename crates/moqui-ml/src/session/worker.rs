@@ -38,7 +38,8 @@ use super::convert::{
 };
 use super::reply::{Reply, Sent};
 use super::{
-    Chunk, Classification, ErrorKind, Event, Mode, Pcm, Request, Response, SessionError, SpeechEvent, Transcript,
+    Aside, Chunk, Classification, ErrorKind, Event, GpuHeld, Mode, Pcm, Request, Response, SessionError, SpeechEvent,
+    Transcript,
 };
 use crate::js::{self, LogLevel, MlEnv};
 
@@ -206,6 +207,88 @@ pub(super) enum ToWorker {
     /// The caller let the session go: drop its stream, give the model a fresh state (`reset(model)` when the script
     /// has one, `load` again otherwise), then tell the engine through `Start::released`.
     Release,
+    /// Have the model free `bytes` of the GPU `device` for another's load (the script's `make_room`), then answer. A
+    /// running call waits for it, between two of its steps.
+    MakeRoom {
+        device: String,
+        bytes: u64,
+        done: Sender<Result<(), String>>,
+    },
+    /// Have the model take back what it gave of `device` (the script's `move_back`, a part at a time, running calls' steps
+    /// between them), as long as the engine lets each part go ([`Start::may_go_back`]).
+    MoveBack { device: String },
+}
+
+/// The speech calls running on each GPU. A GPU runs the work of all its models in turn, so a prompt's pieces, each a
+/// large part of a second, would hold up every one of a speech model's many small steps: a model that steps several
+/// calls holds its prompts back meanwhile ([`batched`]).
+#[derive(Default)]
+pub(super) struct Speech {
+    running: std::sync::Mutex<std::collections::HashMap<String, usize>>,
+    ended: std::sync::Condvar,
+}
+
+impl Speech {
+    fn lock(&self) -> std::sync::MutexGuard<'_, std::collections::HashMap<String, usize>> {
+        self.running.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// A call of `mode` on `gpu`, until the last of its guard goes; none for one that is not speech or not on a GPU.
+    pub(super) fn begin(self: &Arc<Self>, mode: Mode, gpu: Option<&str>) -> Option<Rc<Speaking>> {
+        let gpu = gpu.filter(|_| matches!(mode, Mode::Stt | Mode::Tts | Mode::Vad))?;
+        self.count(gpu, true);
+        Some(Rc::new(Speaking(Arc::clone(self), gpu.to_string())))
+    }
+
+    /// A call on `gpu` runs, or it ended.
+    fn count(&self, gpu: &str, runs: bool) {
+        let mut running = self.lock();
+        let calls = running.entry(gpu.to_string()).or_default();
+        *calls = if runs { *calls + 1 } else { calls.saturating_sub(1) };
+        if *calls == 0 {
+            running.remove(gpu);
+            self.ended.notify_all();
+        }
+    }
+
+    /// Whether a speech call runs on one of `gpus`.
+    pub(super) fn running(&self, gpus: &[String]) -> bool {
+        let running = self.lock();
+        gpus.iter().any(|gpu| running.contains_key(gpu))
+    }
+
+    /// Waits while a speech call runs on one of `gpus`, for at most `limit`.
+    pub(super) fn give_way(&self, gpus: &[String], limit: Duration) {
+        let until = Instant::now() + limit;
+        let mut running = self.lock();
+        while gpus.iter().any(|gpu| running.contains_key(gpu)) {
+            let left = until.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return;
+            }
+            running = self
+                .ended
+                .wait_timeout(running, left)
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .0;
+        }
+    }
+}
+
+/// A speech call that runs ([`Speech::begin`]).
+pub(super) struct Speaking(Arc<Speech>, String);
+
+impl Speaking {
+    /// The call waits for its caller to take what it made (`true`), and nothing of it runs; or it goes on.
+    pub(super) fn waits(&self, waits: bool) {
+        self.0.count(&self.1, !waits);
+    }
+}
+
+impl Drop for Speaking {
+    fn drop(&mut self) {
+        self.0.count(&self.1, false);
+    }
 }
 
 /// What a session thread needs to start.
@@ -234,8 +317,18 @@ pub(super) struct Start {
     pub logger: ScriptLogger,
     /// Its engine's `ml@map-weights` ([`MlEnv::map_weights`]).
     pub map_weights: bool,
+    /// The engine's speech calls, this session's among them where it is one of speech on the GPU `gpu`.
+    pub speech: Arc<Speech>,
+    pub gpu: Option<String>,
     /// Called after a release with whether the session can serve again.
     pub released: Released,
+    /// Called with what the model holds now, after a release and after it gave or took back room.
+    pub holds: Holds,
+    /// Asked before a part goes back to a GPU: the bytes that are to stay free there beside it, or `None` where it is to
+    /// stay in RAM now (another model loads there, or the room went). The part's place is taken until [`Start::holds`].
+    pub may_go_back: MayGoBack,
+    /// What the other models will take of each GPU's free memory, for a model that places itself ([`MlEnv::others`]).
+    pub others: Vec<(String, i64)>,
 }
 
 /// Where a session's `ec.logger` writes.
@@ -243,6 +336,12 @@ pub(super) type ScriptLogger = Arc<dyn Fn(LogLevel, &str) + Send + Sync>;
 
 /// The engine's hook for a finished release.
 pub(super) type Released = Box<dyn Fn(bool) + Send>;
+
+/// The engine's hook for what a loaded model holds now.
+pub(super) type Holds = Box<dyn Fn(Held) + Send>;
+
+/// The engine's answer to a part that would go back to a GPU.
+pub(super) type MayGoBack = Box<dyn Fn(&str) -> Option<u64> + Send>;
 
 /// A session's runtime and the script's objects; the runtime drops last.
 struct Loaded {
@@ -279,7 +378,7 @@ pub(super) fn run(
             }
             let _ = loaded.send(Ok(LoadedAs {
                 places: start.batch,
-                mapped_bytes: mapped_of(&session),
+                held: held_of(&session),
             }));
             session
         }
@@ -322,8 +421,21 @@ pub(super) fn run(
                 if !fresh {
                     control.mark_dead();
                 }
+                (start.holds)(held_of(&session));
                 (start.released)(fresh);
                 if !fresh {
+                    return;
+                }
+            }
+            ToWorker::MakeRoom { device, bytes, done } => {
+                let _ = done.send(make_room(&session, &start, &control, &device, bytes));
+                if control.dead() {
+                    return;
+                }
+            }
+            ToWorker::MoveBack { device } => {
+                while move_back(&session, &start, &control, &device) {}
+                if control.dead() {
                     return;
                 }
             }
@@ -457,6 +569,7 @@ fn load(start: &Start, control: &Arc<Control>) -> Result<Loaded, ErrorKind> {
         logger: Arc::clone(&start.logger),
         lib_roots: start.lib_roots.clone(),
         map_weights: start.map_weights,
+        others: start.others.clone(),
     };
     js::install(&mut context, env).map_err(|e| ErrorKind::Load(format!("installing ec: {e}")))?;
     let filename = start.script.display().to_string();
@@ -519,23 +632,128 @@ fn places_of(session: &Loaded, asked: usize) -> usize {
 pub(super) struct LoadedAs {
     /// The sessions it holds at once ([`places_of`]).
     pub places: usize,
-    /// What its load mapped from its files, when its model says (`mapped_bytes`: Qwen4's, from the plan it loaded
-    /// with); `None` keeps the engine's figure from the files' headers.
-    pub mapped_bytes: Option<u64>,
+    pub held: Held,
 }
 
-/// The loaded model's `mapped_bytes`, when it gives a number.
-fn mapped_of(session: &Loaded) -> Option<u64> {
+/// What a loaded model holds now, as its script's `held(model)` says it (Qwen4's); nothing from a script without one.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub(super) struct Held {
+    /// What it keeps of its files as mapped pages; `None` keeps the engine's figure from the files' headers.
+    pub mapped_bytes: Option<u64>,
+    /// What it holds on each GPU, for a model that places itself.
+    pub gpus: Vec<GpuHeld>,
+    /// What it moved to RAM for want of room on its GPUs.
+    pub aside: Option<Aside>,
+    /// What its conversations kept in RAM take.
+    pub parked: u64,
+}
+
+/// The script's `held(model)`: `{mapped_bytes, parked, gpus: [{device, bytes, movable, steps, back}], aside: {layers, of,
+/// rate, rate_before}}`, each where it is so.
+fn held_of(session: &Loaded) -> Held {
     let mut cx = session.context.clone();
-    get(&mut cx, &session.model, "mapped_bytes")
+    let Ok(held) = function(&mut cx, &session.script, "held") else {
+        return Held::default();
+    };
+    let value = cx
+        .call(
+            &held,
+            Value::Object(session.script.clone()),
+            std::slice::from_ref(&session.model),
+        )
         .ok()
-        .and_then(|value| match value {
-            Value::Int(n) => Some(f64::from(n)),
-            Value::Float(f) => Some(f),
-            _ => None,
+        .and_then(|value| js_to_json(&mut cx, &value).ok())
+        .unwrap_or_default();
+    let bytes = |value: &serde_json::Value, key: &str| {
+        let n = value.get(key)?.as_f64()?;
+        (n >= 0.0).then_some(n as u64)
+    };
+    let gpu = |value: &serde_json::Value| {
+        Some(GpuHeld {
+            device: value.get("device")?.as_str()?.to_string(),
+            bytes: bytes(value, "bytes")?,
+            movable: bytes(value, "movable").unwrap_or(0),
+            steps: bytes(value, "steps").unwrap_or(0),
+            back: bytes(value, "back").unwrap_or(0),
         })
-        .filter(|n| n.is_finite() && *n >= 0.0)
-        .map(|n| n as u64)
+    };
+    let aside = value.get("aside").and_then(|aside| {
+        Some(Aside {
+            layers: bytes(aside, "layers").filter(|&n| n > 0)? as usize,
+            of: bytes(aside, "of").unwrap_or(0) as usize,
+            rate: bytes(aside, "rate"),
+            rate_before: bytes(aside, "rate_before"),
+            model: None,
+        })
+    });
+    Held {
+        mapped_bytes: bytes(&value, "mapped_bytes"),
+        parked: bytes(&value, "parked").unwrap_or(0),
+        gpus: value
+            .get("gpus")
+            .and_then(serde_json::Value::as_array)
+            .map(|gpus| gpus.iter().filter_map(gpu).collect())
+            .unwrap_or_default(),
+        aside,
+    }
+}
+
+/// The script's `name(model, device, bytes)`, its value as JSON; then the engine is told what the model holds.
+fn about_room(
+    session: &Loaded,
+    start: &Start,
+    control: &Control,
+    name: &str,
+    device: &str,
+    bytes: u64,
+) -> Result<serde_json::Value, String> {
+    let mut cx = session.context.clone();
+    let callable = function(&mut cx, &session.script, name)?;
+    control.start(control.next_seq(), start.load_timeout);
+    let outcome = catch_unwind(AssertUnwindSafe(|| {
+        let device = string(&mut cx, device)?;
+        let args = [session.model.clone(), device, Value::from(bytes as f64)];
+        let value = cx
+            .call(&callable, Value::Object(session.script.clone()), &args)
+            .map_err(|e| error_text(&mut cx, control, e))?;
+        js_to_json(&mut cx, &value)
+    }));
+    control.finish();
+    let value = outcome.unwrap_or_else(|panic| {
+        control.mark_dead();
+        Err(panic_text(&panic))
+    });
+    if !control.dead() {
+        (start.holds)(held_of(session));
+    }
+    value
+}
+
+/// [`ToWorker::MakeRoom`], its failure logged too.
+fn make_room(session: &Loaded, start: &Start, control: &Control, device: &str, bytes: u64) -> Result<(), String> {
+    match about_room(session, start, control, "make_room", device, bytes) {
+        Ok(_) => Ok(()),
+        Err(error) => {
+            let text = format!("'{}' made no room on {device} for another model: {error}", start.model);
+            (start.logger)(LogLevel::Warn, &text);
+            Err(error)
+        }
+    }
+}
+
+/// A part of [`ToWorker::MoveBack`]; whether something moved, so more may.
+fn move_back(session: &Loaded, start: &Start, control: &Control, device: &str) -> bool {
+    let Some(keep) = (start.may_go_back)(device) else {
+        return false;
+    };
+    match about_room(session, start, control, "move_back", device, keep) {
+        Ok(moved) => moved == serde_json::Value::Bool(true),
+        Err(error) => {
+            let text = format!("'{}' did not go back to {device}: {error}", start.model);
+            (start.logger)(LogLevel::Warn, &text);
+            false
+        }
+    }
 }
 
 /// A fresh model state for the next caller: `reset(model)` when the script has it, else `load` again (cheap by the
@@ -692,11 +910,22 @@ fn call(
     };
     let frames = Rc::new(Cell::new(0usize));
     let stopped = Rc::new(Cell::new(false));
+    // until this returns, less the time it waits for a caller slow to take its frames
+    let speaking = start.speech.begin(start.mode, start.gpu.as_deref());
     // The callback's way to the caller, taken away when the call returns: a callback the script kept is inert.
     let channel = Rc::new(RefCell::new(Some(reply.clone())));
     let mut args = args;
     if matches!(request, Request::Speak { .. } | Request::Generate { .. }) {
-        let callback = stream_callback(&mut cx, &request, &channel, control, &frames, &stopped).map_err(contract)?;
+        let callback = stream_callback(
+            &mut cx,
+            &request,
+            &channel,
+            control,
+            &frames,
+            &stopped,
+            speaking.as_ref(),
+        )
+        .map_err(contract)?;
         args.push(callback);
     }
     let result = cx
@@ -851,8 +1080,11 @@ fn stream_callback(
     control: &Arc<Control>,
     count: &Rc<Cell<usize>>,
     stopped: &Rc<Cell<bool>>,
+    speaking: Option<&Rc<Speaking>>,
 ) -> Result<Value, String> {
     let speak = matches!(request, Request::Speak { .. });
+    // the speech call itself holds it: a script may keep the callback
+    let speaking = speaking.map(Rc::downgrade);
     let channel = Rc::clone(channel);
     let count = Rc::clone(count);
     let stopped = Rc::clone(stopped);
@@ -890,7 +1122,12 @@ fn stream_callback(
                 // the deadline still ends the wait
                 let reply = channel.borrow().clone();
                 let sent = reply.map_or(Sent::Gone, |reply| {
-                    reply.chunk(chunk, || control.stopped() || control.reason().is_some())
+                    let waits = |waits| {
+                        if let Some(speaking) = speaking.as_ref().and_then(std::rc::Weak::upgrade) {
+                            speaking.waits(waits);
+                        }
+                    };
+                    reply.chunk(chunk, || control.stopped() || control.reason().is_some(), waits)
                 });
                 // a deadline or a close that ended the wait interrupts the script as it goes on
                 if sent == Sent::Gone || control.stopped() {

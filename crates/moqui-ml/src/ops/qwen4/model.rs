@@ -293,13 +293,67 @@ pub struct Qwen4 {
     /// A decode step's CPU work (the experts held there beside a GPU, or the whole step on a CPU alone) runs on this
     /// pool's few threads (see [`Placement::decode_threads`]); prompts on the global pool.
     pub decode_pool: Option<std::sync::Arc<rayon::ThreadPool>>,
-    /// The bytes of its weights borrowed from the body's map (the experts left on the CPU, or every quantized tensor of
-    /// a model on the CPU alone or on Metal): file pages, which the engine's admission counts held (its slot's `mapped`).
-    pub mapped_bytes: u64,
     /// The threads of [`Self::decode_pool`], for layers moved to RAM later ([`Self::make_room`]).
     decode_threads: usize,
-    /// The body's file and whether it is mapped, to read such a layer from.
-    body: (PathBuf, bool),
+    /// The body, its tensors' places in the file kept and its metadata dropped, to read a layer's experts from again.
+    body: Gguf,
+    /// The layers whose experts went to RAM since the load, in the order they went ([`Self::make_room`]).
+    aside: Vec<usize>,
+    /// The layers, from the first, that the plan had no room for.
+    planned_aside: usize,
+    /// What a step takes on a GPU beyond what the model holds there ([`super::placement::working_bytes`]).
+    work: u64,
+    /// The plan's ([`PlacementConfig::reserve`]).
+    reserve: u64,
+    /// By GPU, what the model holds there besides the layers' experts: the other weights, the caches and the states.
+    besides: Vec<(Device, u64)>,
+}
+
+/// How much more than its steps need a GPU has free before a layer the plan had no room for goes to it.
+const SETTLED: u64 = 1 << 30;
+
+/// What must be free of a GPU for the last of the layers `aside` (each one's experts' bytes, and whether the plan had no
+/// room for it) to go back to it, its steps taking `work`: its own bytes and, while others stay in RAM, the `copied` bytes
+/// of one copied up for a prompt; or, for those the plan had there, room for them all, which needs no such copy once they
+/// are back. A layer the plan had no room for needs [`SETTLED`] more, so that it does not come and go with the plan's own
+/// reserve.
+fn room_to_return(aside: &[(u64, bool)], copied: u64, work: u64) -> u64 {
+    let Some((&(next, unplanned), rest)) = aside.split_last() else {
+        return 0;
+    };
+    let with_a_copy = next + if rest.is_empty() { 0 } else { copied };
+    if unplanned {
+        return with_a_copy + work + SETTLED;
+    }
+    let all: u64 = aside
+        .iter()
+        .filter(|(_, unplanned)| !unplanned)
+        .map(|(bytes, _)| bytes)
+        .sum();
+    let stay = aside.iter().any(|(_, unplanned)| *unplanned);
+    with_a_copy.min(all + if stay { copied } else { 0 }) + work
+}
+
+/// What the model holds on one GPU ([`Qwen4::gpus`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GpuUse {
+    /// Its name (`cuda:0`).
+    pub device: String,
+    /// The weights, the experts among them, the caches and the states of every context.
+    pub bytes: u64,
+    /// What moving experts to RAM could free there for another model.
+    pub movable: u64,
+    /// What its own steps need free there beside that ([`Qwen4::own_room`]).
+    pub steps: u64,
+    /// What must be free there for the next layer's experts to come back ([`Qwen4::back_room`]).
+    pub back: u64,
+}
+
+/// `device`'s free memory once its work is done and what was dropped is given back.
+fn free_on(device: &Device) -> Result<u64> {
+    device.synchronize().op(OP, &[])?;
+    let free = crate::device::gpu_memory(device).and_then(|m| m.available_bytes);
+    free.ok_or_else(|| Error::Device("the GPU's free memory is not known".to_string()))
 }
 
 /// A pool of `threads` for a decode step's CPU work; none for 0.
@@ -600,7 +654,8 @@ impl Qwen4 {
         } else {
             None
         };
-        Ok(Qwen4 {
+        let (head_hc, output) = (g.hyper("output", hc, d, low_rank, eps)?, g.linear("output.weight")?);
+        let mut model = Qwen4 {
             // from the file the header and the map are (the plan above read a header of its own, by path, first)
             embed: EngramTable::from_content(
                 body,
@@ -619,8 +674,8 @@ impl Qwen4 {
                 .ok()
                 .filter(|_| turns_images)
                 .map(|t| t as u32),
-            head_hc: g.hyper("output", hc, d, low_rank, eps)?,
-            output: g.linear("output.weight")?,
+            head_hc,
+            output,
             mtp,
             kv_cache: placement.kv_cache,
             layers,
@@ -632,10 +687,17 @@ impl Qwen4 {
                 0 => None,
                 _ => decode_pool(placement.decode_threads)?,
             },
-            mapped_bytes: g.mapped_bytes,
             decode_threads: placement.decode_threads,
-            body: (body.to_path_buf(), placement.map_weights),
-        })
+            aside: Vec::new(),
+            planned_aside: 0,
+            work: 0,
+            reserve: 0,
+            besides: Vec::new(),
+            body: g,
+        };
+        // its tokenizer, which the caller reads apart
+        model.body.content.metadata.clear();
+        Ok(model)
     }
 
     /// A sequence's state before any token, for at most `max_len` positions.
@@ -715,6 +777,20 @@ impl Qwen4 {
         };
         let mut model = Self::load_on(body, engram, &placement)?;
         model.prefill_chunk = config.prefill_chunk;
+        model.reserve = config.reserve;
+        model.work = super::placement::working_bytes(config, plan.contexts);
+        if !model.device.is_cpu() {
+            let besides = plan.besides_experts(model.work, model.layers.iter().map(|l| l.moe.experts.bytes()));
+            model.besides.push((model.device.clone(), besides.0));
+            if let Some((second, _)) = &placement.split {
+                model.besides.push((second.clone(), besides.1));
+            }
+            if config.cpu_expert_layers.is_none() {
+                // those the plan had no room for go to the GPU too, the last first, where there is room later
+                model.aside = (0..plan.cpu_expert_layers).collect();
+                model.planned_aside = plan.cpu_expert_layers;
+            }
+        }
         Ok((model, plan))
     }
 
@@ -736,6 +812,10 @@ impl Qwen4 {
 
     /// [`Self::planned`] of a body's sizes.
     fn placed(mut sizes: ModelSizes, config: &PlacementConfig) -> Result<(Device, Option<Device>, Plan)> {
+        let free_of = |device: &Device| {
+            let free = crate::device::gpu_memory(device).and_then(|m| m.available_bytes)?;
+            Some(config.left_of(&crate::device::device_name(device), free))
+        };
         use moqui_ml_meta::device::DeviceKind;
         let kind = DeviceKind::parse(&config.device).map_err(|e| Error::Device(e.to_string()))?;
         let device = crate::device::device(kind)?;
@@ -776,10 +856,10 @@ impl Qwen4 {
                 vision: None,
             }
         } else {
-            let free = crate::device::gpu_memory(&device).and_then(|m| m.available_bytes);
+            let free = free_of(&device);
             match &second {
                 Some(s) => {
-                    let second_free = crate::device::gpu_memory(s).and_then(|m| m.available_bytes);
+                    let second_free = free_of(s);
                     Plan::split(config, &sizes, free, second_free)?
                 }
                 // Metal's memory is the system's, as an integrated GPU's on Vulkan is where its heap is the system's RAM
@@ -817,66 +897,166 @@ impl Qwen4 {
     }
 
     /// Moves layers' experts from `device`, the first that has any and on, to RAM until `need` bytes of its memory are
-    /// free: for an image's encoding there, once, as a layer moved stays. Gives how many moved.
+    /// free: for an image's encoding, or another model's load with [`Self::own_room`] beside it. [`Self::move_back`]
+    /// undoes it. Gives how many moved.
     ///
     /// # Errors
     ///
     /// Moving all of them would not free as much, or the body does not read: those moved before stay moved.
     pub fn make_room(&mut self, device: &Device, need: u64) -> Result<usize> {
-        let free = || {
-            device.synchronize().op(OP, &[])?;
-            let free = crate::device::gpu_memory(device).and_then(|m| m.available_bytes);
-            free.ok_or_else(|| Error::Device("the GPU's free memory is not known".to_string()))
-        };
-        let on = |l: &Layer| matches!(l.moe.experts, Experts::Stacked { on_cpu: false, .. });
         // nothing moves for room there is not
-        let there = self.layers.iter().filter(|l| on(l) && l.device.same_device(device));
-        let most = free()? + there.map(|l| l.moe.experts.bytes()).sum::<u64>();
+        let before = free_on(device)?;
+        let most = before + self.movable(device);
         if most < need {
             let gib = |b: u64| b as f64 / (1u64 << 30) as f64;
             return Err(Error::Device(format!(
-                "an image needs {:.1} GB of the GPU, which would have {:.1} with all the experts in RAM",
+                "{:.1} GB of the GPU are needed, which would have {:.1} with all the experts in RAM",
                 gib(need),
                 gib(most)
             )));
         }
-        let mut moved = 0;
-        while free()? < need {
+        let (mut moved, mut freed) = (0, 0);
+        // Vulkan may give memory back later than it is dropped: no more moves there than what is short
+        while free_on(device)? < need && !(device.is_vulkan() && before + freed >= need) {
             let next = self
                 .layers
                 .iter()
-                .position(|l| on(l) && l.device.same_device(device))
+                .position(|l| l.moe.experts.on_gpu() && l.device.same_device(device))
                 .ok_or_else(|| {
                     Error::Device(format!(
-                        "the GPU has no {:.1} GB free for an image",
+                        "the GPU has no {:.1} GB free",
                         need as f64 / (1u64 << 30) as f64
                     ))
                 })?;
-            self.experts_to_ram(next)?;
+            freed += self.layers[next].moe.experts.bytes();
+            self.place_experts(next, &Device::Cpu)?;
             moved += 1;
         }
         Ok(moved)
     }
 
-    /// Layer `il`'s experts read from the body again, for the CPU, in place of those on its GPU.
-    fn experts_to_ram(&mut self, il: usize) -> Result<()> {
-        let (body, map_weights) = &self.body;
-        let mut g = Gguf::open(body, &Device::Cpu, *map_weights)?;
-        let p = |name: &str| format!("blk.{il}.{name}");
-        let experts = Experts::Stacked {
-            gate: g.stacked(&p("ffn_gate_exps.weight"), &Device::Cpu)?,
-            up: g.stacked(&p("ffn_up_exps.weight"), &Device::Cpu)?,
-            down: g.stacked(&p("ffn_down_exps.weight"), &Device::Cpu)?,
-            on_cpu: true,
+    /// The layer whose experts are to come back to `device` next, and what must be free there for them ([`room_to_return`]).
+    fn back_room(&self, device: &Device) -> Option<(usize, u64)> {
+        let on = |il: &&usize| self.layers[**il].device.same_device(device);
+        let there: Vec<usize> = self.aside.iter().filter(on).copied().collect();
+        let bytes = |il: &usize| (self.layers[*il].moe.experts.bytes(), *il < self.planned_aside);
+        let aside: Vec<(u64, bool)> = there.iter().map(bytes).collect();
+        let copied = self.own_room(device).saturating_sub(self.work + self.reserve);
+        // the run's own memory is taken by now, so it is not free besides
+        let work = self.work.saturating_sub(super::placement::RUNTIME);
+        Some((*there.last()?, room_to_return(&aside, copied, work)))
+    }
+
+    /// The experts that went to RAM last back on their GPU `on`, where that leaves `keep` bytes beside what
+    /// [`GpuUse::back`] says free; the layer, or `None` where there is no such room or nothing is in RAM.
+    ///
+    /// # Errors
+    ///
+    /// The body does not read or the GPU does not take them: the layer stays in RAM.
+    pub fn move_back(&mut self, on: &Device, keep: u64) -> Result<Option<usize>> {
+        let Some((il, room)) = self.back_room(on) else {
+            return Ok(None);
         };
-        let router = Linear::dense(g.dense_on(&p("ffn_gate_inp.weight"), &Device::Cpu)?, None);
+        if free_on(on)? < room.saturating_add(keep) {
+            return Ok(None);
+        }
+        self.place_experts(il, on)?;
+        Ok(Some(il))
+    }
+
+    /// The bytes of the experts `device` holds, which [`Self::make_room`] can free; none on a GPU whose memory is the
+    /// system's.
+    pub fn movable(&self, device: &Device) -> u64 {
+        if shares_system_memory(device) {
+            return 0;
+        }
+        let there = self.layers.iter().filter(|l| l.device.same_device(device));
+        there
+            .filter(|l| l.moe.experts.on_gpu())
+            .map(|l| l.moe.experts.bytes())
+            .sum()
+    }
+
+    /// What is to stay free on `device` beside what it holds there when another model comes to it: its steps' working
+    /// area, a layer's experts where those in RAM are copied up for a prompt, and the plan's reserve (what is freed is
+    /// the allocator's for a while yet).
+    pub fn own_room(&self, device: &Device) -> u64 {
+        let there = self.layers.iter().filter(|l| l.device.same_device(device));
+        let copied = there.filter(|l| l.moe.copies_up()).map(|l| l.moe.experts.bytes()).max();
+        self.work + copied.unwrap_or(0) + self.reserve
+    }
+
+    /// What it holds on each of its GPUs.
+    pub fn gpus(&self) -> Vec<GpuUse> {
+        let of = |(device, besides): &(Device, u64)| {
+            let there = self.layers.iter().filter(|l| l.device.same_device(device));
+            let experts = there.filter(|l| l.moe.experts.on_gpu()).map(|l| l.moe.experts.bytes());
+            GpuUse {
+                device: crate::device::device_name(device),
+                bytes: besides + experts.sum::<u64>(),
+                movable: self.movable(device),
+                steps: self.own_room(device),
+                back: self.back_room(device).map_or(0, |(_, room)| room),
+            }
+        };
+        self.besides.iter().map(of).collect()
+    }
+
+    /// The layers whose experts are in RAM for want of room on their GPU: those its plan had none for, then those that
+    /// went since ([`Self::make_room`]), in order. A placement that names its CPU layers keeps them there.
+    pub fn aside(&self) -> &[usize] {
+        &self.aside
+    }
+
+    /// Layer `il`'s experts read again from the body for `on`, the CPU or the layer's GPU, in place of those it has.
+    fn place_experts(&mut self, il: usize, on: &Device) -> Result<()> {
+        let g = &mut self.body;
+        let before = std::mem::take(&mut g.mapped_bytes);
+        let p = |name: &str| format!("blk.{il}.{name}");
+        let mut read = || -> Result<(Experts, Option<Linear>)> {
+            let experts = Experts::Stacked {
+                gate: g.stacked(&p("ffn_gate_exps.weight"), on)?,
+                up: g.stacked(&p("ffn_up_exps.weight"), on)?,
+                down: g.stacked(&p("ffn_down_exps.weight"), on)?,
+                on_cpu: on.is_cpu(),
+            };
+            let router = match on.is_cpu() {
+                true => Some(Linear::dense(
+                    g.dense_on(&p("ffn_gate_inp.weight"), &Device::Cpu)?,
+                    None,
+                )),
+                false => None,
+            };
+            Ok((experts, router))
+        };
+        let read = read();
+        let mapped = std::mem::replace(&mut g.mapped_bytes, before);
+        let (experts, router) = read?;
         let moe = &mut self.layers[il].moe;
-        (moe.experts, moe.router_host) = (experts, Some(router));
-        self.mapped_bytes += g.mapped_bytes;
-        if self.decode_pool.is_none() {
-            self.decode_pool = decode_pool(self.decode_threads)?;
+        let was = std::mem::replace(&mut moe.experts, experts);
+        moe.router_host = router;
+        if on.is_cpu() {
+            self.body.mapped_bytes += mapped;
+            self.aside.push(il);
+            if self.decode_pool.is_none() {
+                self.decode_pool = decode_pool(self.decode_threads)?;
+            }
+        } else {
+            // the layer's pages of the map are no longer the model's
+            let held = if self.body.map_weights { was.bytes() } else { 0 };
+            self.body.mapped_bytes = self.body.mapped_bytes.saturating_sub(held);
+            self.aside.retain(|&l| l != il);
+            if !self.layers.iter().any(|l| l.moe.router_host.is_some()) {
+                self.decode_pool = None;
+            }
         }
         Ok(())
+    }
+
+    /// The bytes of its weights borrowed from the body's map (the experts in RAM, or every quantized tensor of a model
+    /// on the CPU alone or on Metal): file pages, which the engine's admission counts held (its slot's `mapped`).
+    pub fn mapped_bytes(&self) -> u64 {
+        self.body.mapped_bytes
     }
 
     /// [`Self::forward`], showing `trace` the intermediate tensors under llama.cpp's names for them (`hc_mixed-0`,
@@ -1227,4 +1407,26 @@ fn shares_system_memory(device: &Device) -> bool {
         return total.is_some_and(|total| vulkan.info().memory >= total / 10 * 9);
     }
     false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{room_to_return, SETTLED};
+
+    /// Two layers that fit together go back though a prompt's copy would not fit beside one of them; more than fit go
+    /// while a copy does; and with layers the plan left in RAM the copy stays needed.
+    #[test]
+    fn layers_go_back_when_they_all_fit_or_a_copy_does() {
+        let (layer, copied, work) = (100, 250, 20);
+        assert_eq!(room_to_return(&[], copied, work), 0);
+        assert_eq!(room_to_return(&[(layer, false); 1], copied, work), 120);
+        assert_eq!(room_to_return(&[(layer, false); 2], copied, work), 220, "both");
+        assert_eq!(
+            room_to_return(&[(layer, false); 9], copied, work),
+            370,
+            "one and a copy"
+        );
+        assert_eq!(room_to_return(&[(layer, true), (layer, false)], copied, work), 370);
+        assert_eq!(room_to_return(&[(layer, true); 2], copied, work), 370 + SETTLED);
+    }
 }
